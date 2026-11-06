@@ -5,3 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ticad-model = { path = "../ticad-model" }
+wgpu = "30"
+pollster = "1"
+bytemuck = { version = "1", features = ["derive"] }
+lyon_tessellation = "1"
+png = "0.18"
+font8x8 = "0.3"

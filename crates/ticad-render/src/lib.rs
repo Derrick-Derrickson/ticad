@@ -1,1 +1,12 @@
-//! ticad-render — see the master plan; not yet implemented.
+//! ticad 2D board renderer (wgpu). One pipeline serves both the AI `view` tool (offscreen)
+//! and, later, the interactive UI.
+
+pub mod gpu;
+pub mod overlay;
+pub mod scene;
+pub mod text;
+pub mod view;
+
+pub use gpu::{Gpu, GpuError, GpuScene};
+pub use scene::{Scene, SceneLayer};
+pub use view::{Image, LayerFilter, TokenModel, View, ViewRequest};
