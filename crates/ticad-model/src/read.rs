@@ -316,9 +316,17 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     }
     let mut graphics = Vec::new();
     let mut pads = Vec::new();
+    // Footprint-level clearance override applies to its pads (PAD::GetClearanceOverrides).
+    let fp_clearance = e.child("clearance").map(|c| mm(c.arg(0)));
     for c in e.args() {
         match c.head() {
-            Some("pad") => pads.push(read_pad(ctx, c, xf)),
+            Some("pad") => {
+                let mut p = read_pad(ctx, c, xf);
+                if p.clearance.is_none() {
+                    p.clearance = fp_clearance;
+                }
+                pads.push(p)
+            }
             Some(h) if h.starts_with("fp_") && h != "fp_text" => {
                 if let Some(g) = read_graphic(ctx, c, Some(xf)) {
                     graphics.push(g);

@@ -93,7 +93,7 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
                     continue;
                 }
                 let jt = &idx.items[j as usize];
-                if jt.hole_only || jt.net != it.net || !jt.bbox.intersects(&it.bbox.inflate(1)) {
+                if jt.hole_only || !(jt.net == it.net || jt.has_net(it.net) || it.has_net(jt.net)) || !jt.bbox.intersects(&it.bbox.inflate(1)) {
                     continue;
                 }
                 if uf.find(i as u32) == uf.find(j) {
@@ -106,10 +106,7 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
             // Fills fully containing this item (no edge in its cells).
             if it.fill.is_none() {
                 if let Some(p) = it.prims.first() {
-                    let probe = match p {
-                        ticad_geom::Prim::Cap { a, .. } => *a,
-                        ticad_geom::Prim::Poly { pts } => pts[0],
-                    };
+                    let probe = p.anchor();
                     for f in idx.fills_containing(l, probe) {
                         if idx.items[f as usize].net == it.net {
                             uf.union(i as u32, f);

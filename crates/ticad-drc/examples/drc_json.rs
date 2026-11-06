@@ -1,4 +1,4 @@
-//! Per-kind violation counts as JSON (for comparison with KiCad goldens).
+//! Violations as JSON lines with item uuids (for comparison with KiCad goldens).
 fn main() {
     let p = std::env::args().nth(1).unwrap();
     let (b, _) = ticad_model::load(&p).unwrap();
@@ -6,11 +6,10 @@ fn main() {
     let t = std::time::Instant::now();
     let v = ticad_drc::run(&b, &idx, &Default::default());
     let ms = t.elapsed().as_millis();
-    let mut c: std::collections::BTreeMap<&str, usize> = Default::default();
+    let mut out = Vec::new();
     for x in &v {
-        *c.entry(x.kind).or_default() += 1;
+        let ids: Vec<String> = x.items.iter().filter_map(|i| ticad_drc::item_uuid(&b, *i)).map(|u| format!("\"{u}\"")).collect();
+        out.push(format!("{{\"type\":\"{}\",\"items\":[{}]}}", x.kind, ids.join(",")));
     }
-    let parts: Vec<String> = c.iter().map(|(k, n)| format!("\"{k}\":{n}")).collect();
-    let sep = if parts.is_empty() { "" } else { "," };
-    println!("{{\"ms\":{ms}{sep}{}}}", parts.join(","));
+    println!("{{\"ms\":{ms},\"violations\":[{}]}}", out.join(","));
 }

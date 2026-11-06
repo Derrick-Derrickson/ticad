@@ -1515,6 +1515,13 @@ dependencies = [
 [[package]]
 name = "ticad-bridge"
 version = "0.0.1"
+dependencies = [
+ "libloading",
+ "serde_json",
+ "ticad-drc",
+ "ticad-geom",
+ "ticad-model",
+]
 
 [[package]]
 name = "ticad-conn"

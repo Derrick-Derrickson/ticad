@@ -163,7 +163,7 @@ impl Route {
         for &l in layers {
             for j in idx.query_items(l, &bb.inflate(max_clear)) {
                 let it = &idx.items[j as usize];
-                if it.net == self.net && !self.net.is_none() && !it.hole_only {
+                if it.has_net(self.net) && !it.hole_only {
                     continue;
                 }
                 if it.fill.is_some() && !self.opts.zones_are_obstacles {
@@ -208,20 +208,15 @@ impl Route {
                 if g < req as f64 - ticad_drc::DRC_EPSILON {
                     let deficit = req as f64 - g;
                     if worst.as_ref().is_none_or(|w| deficit > w.0) {
-                        let at = match e {
-                            Prim::Cap { a, .. } => Point::new(a.x as i64, a.y as i64),
-                            _ => Point::ZERO,
-                        };
+                        let a = e.anchor();
+                        let at = Point::new(a.x as i64, a.y as i64);
                         worst = Some((deficit, Blocker { item: None, what: "board edge (Edge.Cuts)".into(), required: req, actual: g.max(0.0) as Nm, at }));
                     }
                 }
             }
             // Must stay inside the outline.
             if let Some(outline) = &self.outline {
-                let (a, bpt) = match prim {
-                    Prim::Cap { a, b, .. } => (*a, *b),
-                    Prim::Poly { pts } => (pts[0], pts[0]),
-                };
+                let (a, bpt) = prim.ends();
                 if !pt_in_poly(a, outline) || !pt_in_poly(bpt, outline) {
                     return Some(Blocker { item: None, what: "outside the board outline".into(), required: 0, actual: 0, at: Point::new(bpt.x as i64, bpt.y as i64) });
                 }
@@ -349,9 +344,14 @@ pub fn board_outline(b: &Board) -> Option<Vec<P>> {
     let edges = ticad_drc::edge_prims(b);
     let segs: Vec<(P, P)> = edges
         .iter()
-        .filter_map(|e| match e {
-            Prim::Cap { a, b, .. } => Some((*a, *b)),
-            _ => None,
+        .flat_map(|e| match e {
+            Prim::Cap { a, b, .. } => vec![(*a, *b)],
+            Prim::Arc { .. } => {
+                // Chain arcs by their end points (outline polygon approximates the arc chord).
+                let c = e.arc_c().unwrap();
+                (0..16).map(|i| (c.point(i as f64 / 16.0), c.point((i + 1) as f64 / 16.0))).collect()
+            }
+            _ => vec![],
         })
         .collect();
     if segs.len() < 3 {

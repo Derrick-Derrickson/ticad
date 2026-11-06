@@ -64,11 +64,9 @@ impl Resolver {
 
     fn local(b: &Board, it: ItemRef) -> Option<Nm> {
         match it {
+            // Only pads (incl. footprint-level overrides) override clearance in KiCad's DRC;
+            // a zone's own clearance drives the filler, not DRC.
             ItemRef::Pad { fp, pad } => b.footprints[fp as usize].pads[pad as usize].clearance,
-            ItemRef::ZoneFill { zone, .. } => {
-                let z = &b.zones[zone as usize];
-                (z.clearance > 0).then_some(z.clearance)
-            }
             _ => None,
         }
     }
@@ -129,14 +127,23 @@ pub fn pair_clearance(b: &Board, a: ItemRef, an: NetId, c: ItemRef, cn: NetId) -
 
 fn anchor(prims: &[Prim]) -> Point {
     match prims.first() {
-        Some(Prim::Cap { a, b, .. }) => Point::new(((a.x + b.x) / 2.0) as i64, ((a.y + b.y) / 2.0) as i64),
-        Some(Prim::Poly { pts }) => Point::new(pts[0].x as i64, pts[0].y as i64),
+        Some(p) => {
+            let (a, b) = p.ends();
+            Point::new(((a.x + b.x) / 2.0) as i64, ((a.y + b.y) / 2.0) as i64)
+        }
         None => Point::ZERO,
     }
 }
 
 pub fn run(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
     let mut out = copper_clearance(b, idx, opt);
+    // KiCad reports an item pair once, not once per shared layer.
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|v| {
+        let mut k = v.items.clone();
+        k.sort();
+        seen.insert((v.kind, k))
+    });
     out.extend(edge_clearance(b, idx, opt));
     out.extend(sizes(b));
     out.extend(hole_to_hole(b));
@@ -189,7 +196,7 @@ pub fn copper_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<V
                         continue;
                     }
                     let jt = &idx.items[j as usize];
-                    if jt.net == it.net && !it.net.is_none() {
+                    if (jt.net == it.net && !it.net.is_none()) || it.has_net(jt.net) || jt.has_net(it.net) {
                         continue;
                     }
                     if it.hole_only && jt.hole_only {
@@ -233,7 +240,7 @@ pub fn edge_prims(b: &Board) -> Vec<Prim> {
     let mut add = |g: &Graphic| {
         let mut g = g.clone();
         g.width = 0;
-        v.extend(ticad_geom::index::graphic_prims(&g).into_iter().filter(|p| matches!(p, Prim::Cap { .. })));
+        v.extend(ticad_geom::index::graphic_prims(&g).into_iter().filter(|p| !matches!(p, Prim::Poly { .. })));
     };
     for g in b.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS) {
         add(g);
@@ -417,4 +424,15 @@ pub fn describe(b: &Board, it: ItemRef) -> String {
         ItemRef::Graphic(i) => format!("copper graphic #{i} on {}", b.graphics[i as usize].layer),
         ItemRef::FpGraphic { fp, idx } => format!("copper graphic of {} #{idx}", b.footprints[fp as usize].reference),
     }
+}
+
+/// Stable KiCad uuid for an item (for cross-checking with KiCad).
+pub fn item_uuid(b: &Board, it: ItemRef) -> Option<String> {
+    Some(match it {
+        ItemRef::Track(i) => b.tracks.get(i as usize)?.uuid.clone(),
+        ItemRef::Via(i) => b.vias.get(i as usize)?.uuid.clone(),
+        ItemRef::Pad { fp, pad } => b.footprints.get(fp as usize)?.pads.get(pad as usize)?.uuid.clone(),
+        ItemRef::ZoneFill { zone, .. } => b.zones.get(zone as usize)?.uuid.clone(),
+        _ => return None,
+    })
 }

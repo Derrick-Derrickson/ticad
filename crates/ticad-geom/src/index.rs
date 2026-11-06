@@ -2,7 +2,7 @@
 
 use crate::prim::*;
 use std::collections::HashMap;
-use ticad_model::geom::{arc_points, pad_polygon};
+use ticad_model::geom::pad_polygon;
 use ticad_model::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -78,19 +78,27 @@ pub struct CopperItem {
     /// Only a drilled hole on these layers (via/pad not flashed there): no copper, never
     /// connects, checked with hole clearance.
     pub hole_only: bool,
+    /// Extra nets this item legitimately joins (footprint copper graphics touching pads,
+    /// net ties). Clearance/shorts against these nets are not violations.
+    pub alt_nets: Vec<NetId>,
 }
 
 impl CopperItem {
+    /// Does this item belong to (or legitimately join) net `n`?
+    pub fn has_net(&self, n: NetId) -> bool {
+        !n.is_none() && (self.net == n || self.alt_nets.contains(&n))
+    }
     /// Representative points (used for containment tests against fills).
     fn probe_points(&self) -> Vec<P> {
         let mut v = Vec::new();
         for p in &self.prims {
             match p {
-                Prim::Cap { a, b, .. } => {
-                    v.push(*a);
-                    v.push(*b);
-                }
                 Prim::Poly { pts } => v.extend(pts.iter().copied()),
+                _ => {
+                    let (a, b) = p.ends();
+                    v.push(a);
+                    v.push(b);
+                }
             }
         }
         v
@@ -123,6 +131,7 @@ impl CopperIndex {
                 fill: None,
                 bbox: Rect::EMPTY,
                 hole_only: false,
+                alt_nets: Vec::new(),
             });
         }
         // Track endpoints per (net, layer) for "remove unused layers" flashing decisions.
@@ -147,6 +156,7 @@ impl CopperIndex {
                 fill: None,
                 bbox: Rect::EMPTY,
                 hole_only: false,
+                alt_nets: Vec::new(),
             });
             if !holes.is_empty() {
                 items.push(CopperItem {
@@ -157,6 +167,7 @@ impl CopperIndex {
                     fill: None,
                     bbox: Rect::EMPTY,
                     hole_only: true,
+                alt_nets: Vec::new(),
                 });
             }
         }
@@ -181,6 +192,7 @@ impl CopperIndex {
                     fill: None,
                     bbox: Rect::EMPTY,
                     hole_only: false,
+                alt_nets: Vec::new(),
                 });
                 if let (false, Some(d)) = (holes.is_empty(), &p.drill) {
                     let c = p.pos + d.offset.rotated(p.angle);
@@ -194,16 +206,28 @@ impl CopperIndex {
                         fill: None,
                         bbox: Rect::EMPTY,
                         hole_only: true,
+                alt_nets: Vec::new(),
                     });
                 }
             }
             for (gi, g) in f.graphics.iter().enumerate() {
                 if g.layer.is_copper() {
+                    let prims = graphic_prims(g);
+                    // KiCad: a footprint's copper graphic takes the net(s) of the pads it touches.
+                    let mut nets: Vec<NetId> = Vec::new();
+                    for p in f.pads.iter().filter(|p| p.layers.contains(g.layer) && !p.net.is_none()) {
+                        let pp = pad_prims(p);
+                        if prims.iter().any(|a| pp.iter().any(|b| crate::prim::gap(a, b) <= 1.0)) && !nets.contains(&p.net) {
+                            nets.push(p.net);
+                        }
+                    }
+                    let net = if g.net.is_none() { nets.first().copied().unwrap_or(NetId::NONE) } else { g.net };
                     items.push(CopperItem {
                         item: ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 },
-                        net: g.net,
+                        net,
+                        alt_nets: nets,
                         layers: LayerSet::single(g.layer),
-                        prims: graphic_prims(g),
+                        prims,
                         fill: None,
                         bbox: Rect::EMPTY,
                         hole_only: false,
@@ -221,6 +245,7 @@ impl CopperIndex {
                     fill: None,
                     bbox: Rect::EMPTY,
                     hole_only: false,
+                alt_nets: Vec::new(),
                 });
             }
         }
@@ -240,6 +265,7 @@ impl CopperIndex {
                     fill: Some(FillPoly::new(pts.iter().map(|p| P::from(*p)).collect())),
                     bbox: Rect::EMPTY,
                     hole_only: false,
+                alt_nets: Vec::new(),
                 });
             }
         }
@@ -350,10 +376,7 @@ impl CopperIndex {
                 let _ = layer;
                 // Inside the fill?
                 for p in prims {
-                    let probe = match p {
-                        Prim::Cap { a, .. } => *a,
-                        Prim::Poly { pts } => pts[0],
-                    };
+                    let probe = p.anchor();
                     if f.contains(probe) {
                         return 0.0;
                     }
@@ -445,9 +468,7 @@ pub fn via_layers(stack: &[LayerId], v: &Via) -> LayerSet {
 pub fn track_prims(t: &Track) -> Vec<Prim> {
     match t.geom {
         TrackGeom::Segment { a, b } => vec![Prim::cap(a, b, t.width / 2)],
-        TrackGeom::Arc { start, mid, end } => {
-            arc_points(start, mid, end, ARC_ERR).windows(2).map(|w| Prim::cap(w[0], w[1], t.width / 2)).collect()
-        }
+        TrackGeom::Arc { start, mid, end } => vec![Prim::arc(start, mid, end, t.width / 2)],
     }
 }
 
@@ -475,9 +496,7 @@ pub fn graphic_prims(g: &Graphic) -> Vec<Prim> {
     let r = g.width / 2;
     match &g.geom {
         GraphicGeom::Simple(Shape::Segment { a, b }) => vec![Prim::cap(*a, *b, r)],
-        GraphicGeom::Simple(Shape::Arc { start, mid, end }) => {
-            arc_points(*start, *mid, *end, ARC_ERR).windows(2).map(|w| Prim::cap(w[0], w[1], r)).collect()
-        }
+        GraphicGeom::Simple(Shape::Arc { start, mid, end }) => vec![Prim::arc(*start, *mid, *end, r)],
         GraphicGeom::Simple(Shape::Circle { center, radius }) => {
             if g.filled {
                 vec![Prim::cap(*center, *center, radius + r)]

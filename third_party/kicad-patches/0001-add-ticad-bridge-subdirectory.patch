@@ -1,0 +1,16 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 420f18bc..34099476 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1235,6 +1235,11 @@ add_subdirectory( 3d-viewer )
+ add_subdirectory( eeschema )
+ add_subdirectory( gerbview )
+ add_subdirectory( pcbnew )
++
++# ticad: headless bridge library (cpp/ticad_bridge, symlinked by scripts/fetch-kicad.sh)
++if( EXISTS ${CMAKE_SOURCE_DIR}/ticad_bridge/CMakeLists.txt )
++    add_subdirectory( ticad_bridge )
++endif()
+ add_subdirectory( pagelayout_editor )
+ add_subdirectory( bitmap2component )
+ add_subdirectory( pcb_calculator )

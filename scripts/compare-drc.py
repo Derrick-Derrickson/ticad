@@ -1,26 +1,34 @@
 #!/usr/bin/env python3
-"""Compare ticad's native DRC with KiCad's (corpus/golden/*.drc.json) per violation type."""
-import json, subprocess, sys, glob, os
+"""Compare ticad's native DRC with KiCad's (corpus/golden/*.drc.json).
+
+KiCad stops at the first violation per reference item, so raw counts differ by design.
+We compare at item level per violation type:
+  miss = KiCad violations none of whose items ticad flags (for that type)
+  fp   = ticad violations none of whose items KiCad flags (for that type)
+"""
+import json, subprocess, glob, os
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 exe = os.path.join(root, "target/release/examples/drc_json")
-KINDS = ["clearance", "shorting_items", "copper_edge_clearance", "track_width", "via_diameter",
-         "annular_width", "drill_out_of_range", "hole_to_hole", "unconnected_items"]
-tot_k = tot_t = 0
-print(f"{'board':<38}" + "".join(f"{k[:10]:>12}" for k in KINDS) + "   ticad ms")
+KINDS = ["clearance", "shorting_items", "hole_clearance", "copper_edge_clearance", "track_width", "via_diameter",
+         "annular_width", "drill_out_of_range", "hole_to_hole"]
+print(f"{'board':<30}" + "".join(f"{k[:11]:>13}" for k in KINDS) + "   unconn     ms")
+tot_miss = tot_fp = tot_k = tot_t = 0
 for g in sorted(glob.glob(os.path.join(root, "corpus/golden/*.drc.json"))):
     name = os.path.basename(g)[:-len(".drc.json")]
     pcb = glob.glob(os.path.join(root, "corpus/boards/*", name + ".kicad_pcb"))
     if not pcb: continue
     k = json.load(open(g))
-    kc = {}
-    for v in k["violations"]:
-        kc[v["type"]] = kc.get(v["type"], 0) + 1
-    kc["unconnected_items"] = len(k["unconnected_items"])
     t = json.loads(subprocess.run([exe, pcb[0]], capture_output=True, text=True).stdout)
     cells = []
     for kind in KINDS:
-        a, b = kc.get(kind, 0), t.get(kind, 0)
-        tot_k += a; tot_t += b
-        cells.append(f"{a:>5}/{b:<5}" + ("  " if a == b else " *"))
-    print(f"{name[:38]:<38}" + "".join(cells) + f"   {t['ms']}")
-print("cells are kicad/ticad; * = mismatch")
+        kv = [set(i.get("uuid", "") for i in v["items"]) for v in k["violations"] if v["type"] == kind]
+        tv = [set(v["items"]) for v in t["violations"] if v["type"] == kind]
+        kitems = set().union(*kv) if kv else set()
+        titems = set().union(*tv) if tv else set()
+        miss = sum(1 for s in kv if not (s & titems))
+        fp = sum(1 for s in tv if not (s & kitems))
+        tot_miss += miss; tot_fp += fp; tot_k += len(kv); tot_t += len(tv)
+        cells.append(f"{len(kv):>4}/{len(tv):<4}" + (" ok " if miss == 0 and fp == 0 else f"{miss:>1}m{fp:<2}"[:4]))
+    ku = len(k["unconnected_items"]); tu = sum(1 for v in t["violations"] if v["type"] == "unconnected_items")
+    print(f"{name[:30]:<30}" + "".join(f"{c:>13}" for c in cells) + f"  {ku:>3}/{tu:<3}{' ' if ku == tu else '*'} {t['ms']:>5}")
+print(f"cells: kicad/ticad counts, then 'ok' or <misses>m<false-positives>. totals: {tot_k} kicad, {tot_t} ticad, {tot_miss} missed, {tot_fp} false positives")
