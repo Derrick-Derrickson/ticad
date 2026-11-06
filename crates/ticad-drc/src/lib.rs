@@ -6,6 +6,8 @@
 //! annular ring [annular_width], minimum hole [drill_out_of_range], hole-to-hole
 //! [hole_to_hole], unconnected [unconnected_items].
 
+pub mod rules;
+
 use rayon::prelude::*;
 use ticad_geom::prim::{seg_seg, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
@@ -33,22 +35,96 @@ pub struct DrcOptions {
     pub region: Option<Rect>,
 }
 
-/// Effective clearance of one item: local override else netclass.
-pub fn item_clearance(b: &Board, it: ItemRef, net: NetId) -> Nm {
-    let local = match it {
-        ItemRef::Pad { fp, pad } => b.footprints[fp as usize].pads[pad as usize].clearance,
-        ItemRef::ZoneFill { zone, .. } => {
-            let z = &b.zones[zone as usize];
-            (z.clearance > 0).then_some(z.clearance)
-        }
-        _ => None,
-    };
-    local.unwrap_or_else(|| b.net_clearance(net)).max(b.rules.min_clearance)
+/// Clearance resolution following KiCad's DRC_ENGINE::EvalRules precedence:
+/// local overrides (max of both, board min) > custom rules (last matching wins) >
+/// netclass diff-pair override > netclass clearance (max of both) > board minimum.
+pub struct Resolver {
+    pub custom: std::sync::Arc<Vec<rules::Rule>>,
+    has_custom_clearance: bool,
 }
 
-/// Required clearance between two items.
+fn custom_rules(b: &Board) -> std::sync::Arc<Vec<rules::Rule>> {
+    use std::collections::HashMap;
+    use std::hash::{Hash, Hasher};
+    use std::sync::{Arc, Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<u64, Arc<Vec<rules::Rule>>>>> = OnceLock::new();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    b.custom_rules.hash(&mut h);
+    let k = h.finish();
+    let mut c = CACHE.get_or_init(Default::default).lock().unwrap();
+    c.entry(k).or_insert_with(|| Arc::new(rules::parse_rules(&b.custom_rules))).clone()
+}
+
+impl Resolver {
+    pub fn new(b: &Board) -> Resolver {
+        let custom = custom_rules(b);
+        let has_custom_clearance = custom.iter().any(|r| r.constraint("clearance").is_some());
+        Resolver { custom, has_custom_clearance }
+    }
+
+    fn local(b: &Board, it: ItemRef) -> Option<Nm> {
+        match it {
+            ItemRef::Pad { fp, pad } => b.footprints[fp as usize].pads[pad as usize].clearance,
+            ItemRef::ZoneFill { zone, .. } => {
+                let z = &b.zones[zone as usize];
+                (z.clearance > 0).then_some(z.clearance)
+            }
+            _ => None,
+        }
+    }
+
+    /// Required copper clearance between two items on `layer`.
+    pub fn clearance(&self, b: &Board, a: rules::Subject, c: rules::Subject, layer: Option<LayerId>) -> Nm {
+        let min = b.rules.min_clearance;
+        let (la, lc) = (Self::local(b, a.item), Self::local(b, c.item));
+        if la.is_some() || lc.is_some() {
+            return la.unwrap_or(0).max(lc.unwrap_or(0)).max(min);
+        }
+        if self.has_custom_clearance {
+            let ctx = rules::Ctx { b, a, bb: Some(c), layer };
+            let mut hit = None;
+            for r in self.custom.iter() {
+                let Some(v) = r.constraint("clearance").and_then(|v| v.min) else { continue };
+                if r.layer_ok(layer, b) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                    hit = Some(v);
+                }
+            }
+            if let Some(v) = hit {
+                return v.max(min);
+            }
+        }
+        if b.is_coupled_pair(a.net, c.net) {
+            let gap = |n: NetId| b.netclass_for(n).filter(|k| k.diff_pair_gap > 0 && k.diff_pair_gap < k.clearance).map(|k| k.diff_pair_gap);
+            if let Some(g) = gap(a.net).or(gap(c.net)) {
+                return g.max(min);
+            }
+        }
+        let nc = |n: NetId| b.netclass_for(n).map_or(b.rules.clearance, |k| k.clearance);
+        nc(a.net).max(nc(c.net)).max(min)
+    }
+
+    /// Required clearance between a drilled hole and copper.
+    pub fn hole_clearance(&self, b: &Board, a: rules::Subject, c: rules::Subject, layer: Option<LayerId>) -> Nm {
+        let mut v = b.rules.min_hole_clearance;
+        let ctx = rules::Ctx { b, a, bb: Some(c), layer };
+        for r in self.custom.iter() {
+            if let Some(m) = r.constraint("hole_clearance").and_then(|v| v.min) {
+                if r.layer_ok(layer, b) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                    v = m;
+                }
+            }
+        }
+        v
+    }
+}
+
+fn subj(it: &ticad_geom::CopperItem) -> rules::Subject<'_> {
+    rules::Subject { item: it.item, net: it.net, prims: &it.prims }
+}
+
+/// Convenience for callers without geometry (no area conditions): required clearance.
 pub fn pair_clearance(b: &Board, a: ItemRef, an: NetId, c: ItemRef, cn: NetId) -> Nm {
-    item_clearance(b, a, an).max(item_clearance(b, c, cn))
+    Resolver::new(b).clearance(b, rules::Subject { item: a, net: an, prims: &[] }, rules::Subject { item: c, net: cn, prims: &[] }, None)
 }
 
 fn anchor(prims: &[Prim]) -> Point {
@@ -80,6 +156,8 @@ pub fn run(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
 }
 
 pub fn copper_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
+    let res = Resolver::new(b);
+    let max_custom = res.custom.iter().filter_map(|r| r.constraint("clearance").and_then(|c| c.min)).max().unwrap_or(0);
     let max_clear = b
         .rules
         .netclasses
@@ -89,7 +167,9 @@ pub fn copper_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<V
         .chain(b.zones.iter().map(|z| z.clearance))
         .chain(b.footprints.iter().flat_map(|f| f.pads.iter().filter_map(|p| p.clearance)))
         .max()
-        .unwrap_or(0);
+        .unwrap_or(0)
+        .max(max_custom)
+        .max(b.rules.min_hole_clearance);
     (0..idx.items.len() as u32)
         .into_par_iter()
         .flat_map_iter(|i| {
@@ -112,6 +192,10 @@ pub fn copper_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<V
                     if jt.net == it.net && !it.net.is_none() {
                         continue;
                     }
+                    if it.hole_only && jt.hole_only {
+                        continue; // hole-to-hole is its own check
+                    }
+                    let hole = it.hole_only || jt.hole_only;
                     // Items of the same footprint without nets (e.g. NPTH-less mechanical pads) are skipped.
                     if it.net.is_none() && jt.net.is_none() {
                         if let (ItemRef::Pad { fp: f1, .. }, ItemRef::Pad { fp: f2, .. }) = (it.item, jt.item) {
@@ -120,15 +204,15 @@ pub fn copper_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<V
                             }
                         }
                     }
-                    let req = pair_clearance(b, it.item, it.net, jt.item, jt.net);
+                    let req = if hole { res.hole_clearance(b, subj(it), subj(jt), Some(l)) } else { res.clearance(b, subj(it), subj(jt), Some(l)) };
                     if !it.bbox.inflate(req).intersects(&jt.bbox) {
                         continue;
                     }
                     let g = idx.gap_items(i, j, l, req as f64);
                     if g < req as f64 - DRC_EPSILON {
-                        let short = g <= 0.0 && !it.net.is_none() && !jt.net.is_none();
+                        let short = !hole && g <= 0.0 && !it.net.is_none() && !jt.net.is_none();
                         v.push(Violation {
-                            kind: if short { "shorting_items" } else { "clearance" },
+                            kind: if hole { "hole_clearance" } else if short { "shorting_items" } else { "clearance" },
                             items: vec![it.item, jt.item],
                             pos: anchor(if it.fill.is_none() { &it.prims } else { &jt.prims }),
                             layer: Some(l),
@@ -194,41 +278,64 @@ pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Vio
         .collect()
 }
 
+impl Resolver {
+    /// Last matching custom rule's (min, max) for a single-item constraint, else `default`.
+    pub fn item_limits(&self, b: &Board, kind: &str, it: rules::Subject, layer: Option<LayerId>, default: (Option<Nm>, Option<Nm>)) -> (Option<Nm>, Option<Nm>) {
+        let ctx = rules::Ctx { b, a: it, bb: None, layer };
+        let mut out = default;
+        for r in self.custom.iter() {
+            if let Some(v) = r.constraint(kind) {
+                if r.layer_ok(layer, b) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                    out = (v.min.or(out.0), v.max);
+                }
+            }
+        }
+        out
+    }
+}
+
 pub fn sizes(b: &Board) -> Vec<Violation> {
     let r = &b.rules;
+    let res = Resolver::new(b);
     let mut v = Vec::new();
-    for (i, t) in b.tracks.iter().enumerate() {
-        if t.width < r.min_track_width {
-            let (a, _) = t.endpoints();
-            v.push(Violation { kind: "track_width", items: vec![ItemRef::Track(i as u32)], pos: a, layer: Some(t.layer), required: Some(r.min_track_width), actual: Some(t.width) });
+    let mut check = |kind: &'static str, it: ItemRef, prims: &[Prim], net: NetId, pos: Point, layer: Option<LayerId>, actual: Nm, default_min: Nm| {
+        let s = rules::Subject { item: it, net, prims };
+        let (min, max) = res.item_limits(b, match kind {
+            "drill_out_of_range" => "hole_size",
+            k => k,
+        }, s, layer, (Some(default_min), None));
+        let bad_min = min.is_some_and(|m| (actual as f64) < m as f64 - DRC_EPSILON);
+        let bad_max = max.is_some_and(|m| (actual as f64) > m as f64 + DRC_EPSILON);
+        if bad_min || bad_max {
+            v.push(Violation { kind, items: vec![it], pos, layer, required: if bad_min { min } else { max }, actual: Some(actual) });
         }
+    };
+    for (i, t) in b.tracks.iter().enumerate() {
+        let (a, _) = t.endpoints();
+        let prims = ticad_geom::index::track_prims(t);
+        check("track_width", ItemRef::Track(i as u32), &prims, t.net, a, Some(t.layer), t.width, r.min_track_width);
     }
     for (i, via) in b.vias.iter().enumerate() {
-        let it = vec![ItemRef::Via(i as u32)];
-        if via.size < r.min_via_diameter {
-            v.push(Violation { kind: "via_diameter", items: it.clone(), pos: via.pos, layer: None, required: Some(r.min_via_diameter), actual: Some(via.size) });
-        }
-        let ring = (via.size - via.drill) / 2;
-        if ring < r.min_annular_ring {
-            v.push(Violation { kind: "annular_width", items: it.clone(), pos: via.pos, layer: None, required: Some(r.min_annular_ring), actual: Some(ring) });
-        }
-        if via.drill < r.min_through_hole {
-            v.push(Violation { kind: "drill_out_of_range", items: it, pos: via.pos, layer: None, required: Some(r.min_through_hole), actual: Some(via.drill) });
-        }
+        let it = ItemRef::Via(i as u32);
+        let prims = [Prim::cap(via.pos, via.pos, via.size / 2)];
+        check("via_diameter", it, &prims, via.net, via.pos, None, via.size, r.min_via_diameter);
+        check("annular_width", it, &prims, via.net, via.pos, None, (via.size - via.drill) / 2, r.min_annular_ring);
+        check("drill_out_of_range", it, &prims, via.net, via.pos, None, via.drill, r.min_through_hole);
     }
     for (fi, f) in b.footprints.iter().enumerate() {
         for (pi, p) in f.pads.iter().enumerate() {
-            if let Some(d) = &p.drill {
-                let m = d.size.0.min(d.size.1);
-                if m > 0 && m < r.min_through_hole {
-                    v.push(Violation {
-                        kind: "drill_out_of_range",
-                        items: vec![ItemRef::Pad { fp: fi as u32, pad: pi as u32 }],
-                        pos: p.pos,
-                        layer: None,
-                        required: Some(r.min_through_hole),
-                        actual: Some(m),
-                    });
+            let Some(d) = &p.drill else { continue };
+            let m = d.size.0.min(d.size.1);
+            if m <= 0 {
+                continue;
+            }
+            let it = ItemRef::Pad { fp: fi as u32, pad: pi as u32 };
+            let prims = ticad_geom::index::pad_prims(p);
+            if p.kind == PadKind::ThruHole {
+                check("drill_out_of_range", it, &prims, p.net, p.pos, None, m, r.min_through_hole);
+                let ring = (p.size.0.min(p.size.1) - m) / 2;
+                if matches!(p.shape, PadShape::Circle | PadShape::Oval | PadShape::Rect | PadShape::RoundRect { .. }) && d.offset == Point::ZERO {
+                    check("annular_width", it, &prims, p.net, p.pos, None, ring, r.min_annular_ring);
                 }
             }
         }

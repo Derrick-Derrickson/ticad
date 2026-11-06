@@ -76,6 +76,8 @@ pub enum PadShape {
 pub struct Drill {
     /// (x, y) diameter; equal for round holes.
     pub size: (Nm, Nm),
+    /// Hole centre relative to the pad's copper centre (pad-local, unrotated). Note KiCad files
+    /// store the opposite (shape offset from the hole); the reader converts.
     pub offset: Point,
 }
 
@@ -84,7 +86,7 @@ pub struct Pad {
     pub number: String,
     pub kind: PadKind,
     pub shape: PadShape,
-    /// Absolute centre.
+    /// Absolute centre of the copper shape.
     pub pos: Point,
     /// Absolute orientation in degrees.
     pub angle: f64,
@@ -93,7 +95,18 @@ pub struct Pad {
     pub layers: LayerSet,
     pub net: NetId,
     pub clearance: Option<Nm>,
+    /// Unflashed-layer removal (KiCad "remove unused layers").
+    pub unused: UnusedLayers,
     pub uuid: String,
+}
+
+/// KiCad's per-via/pad "remove unused layers" settings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UnusedLayers {
+    pub remove: bool,
+    pub keep_end_layers: bool,
+    /// Layers where a zone connects (precomputed by KiCad's zone filler).
+    pub zone_connections: LayerSet,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +158,7 @@ pub struct Via {
     pub layers: (LayerId, LayerId),
     pub net: NetId,
     pub locked: bool,
+    pub unused: UnusedLayers,
     pub uuid: String,
 }
 
@@ -224,7 +238,32 @@ pub struct NetClass {
     pub track_width: Nm,
     pub via_diameter: Nm,
     pub via_drill: Nm,
+    pub diff_pair_gap: Nm,
     pub patterns: Vec<String>,
+}
+
+/// KiCad's diff-pair suffix match (BOARD::MatchDpSuffix): the complementary net name for
+/// names ending in P/N or +/- (optionally followed by digits/underscores).
+pub fn dp_complement(name: &str) -> Option<String> {
+    let chars: Vec<char> = name.chars().collect();
+    let mut count = 0;
+    for &ch in chars.iter().rev() {
+        count += 1;
+        let comp = match ch {
+            '0'..='9' | '_' => continue,
+            '+' => '-',
+            '-' => '+',
+            'N' => 'P',
+            'P' => 'N',
+            _ => return None,
+        };
+        let cut = chars.len() - count;
+        let mut out: String = chars[..cut].iter().collect();
+        out.push(comp);
+        out.extend(&chars[cut + 1..]);
+        return Some(out);
+    }
+    None
 }
 
 #[derive(Clone, Debug, Default)]
@@ -241,6 +280,8 @@ pub struct Board {
     pub graphics: Vec<Graphic>,
     pub thickness: Nm,
     pub rules: Rules,
+    /// Contents of the sibling `.kicad_dru` (custom design rules), if any.
+    pub custom_rules: String,
 }
 
 impl Board {
@@ -349,6 +390,11 @@ impl Board {
     pub fn net_clearance(&self, net: NetId) -> Nm {
         self.netclass_for(net).map_or(self.rules.clearance, |c| c.clearance)
     }
+    /// Are two nets the members of one differential pair?
+    pub fn is_coupled_pair(&self, a: NetId, b: NetId) -> bool {
+        !a.is_none() && !b.is_none() && dp_complement(self.net_name(a)).as_deref() == Some(self.net_name(b))
+    }
+
     pub fn net_track_width(&self, net: NetId) -> Nm {
         self.netclass_for(net).map_or(self.rules.track_width, |c| c.track_width)
     }
@@ -366,4 +412,17 @@ pub fn glob_match(pat: &str, s: &str) -> bool {
         }
     }
     rec(pat.as_bytes(), s.as_bytes())
+}
+
+#[cfg(test)]
+mod dp_tests {
+    use super::dp_complement;
+    #[test]
+    fn dp_suffix() {
+        assert_eq!(dp_complement("/USB_C.D_P").as_deref(), Some("/USB_C.D_N"));
+        assert_eq!(dp_complement("/HDMI_P0.D2_N").as_deref(), Some("/HDMI_P0.D2_P"));
+        assert_eq!(dp_complement("PCIE_TX_P_1").as_deref(), Some("PCIE_TX_N_1"));
+        assert_eq!(dp_complement("D+").as_deref(), Some("D-"));
+        assert_eq!(dp_complement("GND"), None);
+    }
 }

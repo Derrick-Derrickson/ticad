@@ -9,3 +9,4 @@ ticad-model = { path = "../ticad-model" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-conn = { path = "../ticad-conn" }
 rayon = "1"
+ticad-sexpr = { path = "../ticad-sexpr" }

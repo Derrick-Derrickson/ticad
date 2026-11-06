@@ -75,6 +75,9 @@ pub struct CopperItem {
     pub prims: Vec<Prim>,
     pub fill: Option<FillPoly>,
     pub bbox: Rect,
+    /// Only a drilled hole on these layers (via/pad not flashed there): no copper, never
+    /// connects, checked with hole clearance.
+    pub hole_only: bool,
 }
 
 impl CopperItem {
@@ -119,17 +122,43 @@ impl CopperIndex {
                 prims: track_prims(t),
                 fill: None,
                 bbox: Rect::EMPTY,
+                hole_only: false,
             });
         }
+        // Track endpoints per (net, layer) for "remove unused layers" flashing decisions.
+        let mut ends: HashMap<(NetId, u8), Vec<Point>> = HashMap::new();
+        for t in &b.tracks {
+            let (a, e) = t.endpoints();
+            let v = ends.entry((t.net, t.layer.0)).or_default();
+            v.push(a);
+            v.push(e);
+        }
+        let touches = |net: NetId, l: LayerId, p: Point, r: i64| {
+            ends.get(&(net, l.0)).is_some_and(|v| v.iter().any(|q| q.dist(p) <= r as f64))
+        };
         for (i, v) in b.vias.iter().enumerate() {
+            let span = via_layers(&stack, v);
+            let (flash, holes) = split_flash(span, &v.unused, (v.layers.0, v.layers.1), |l| touches(v.net, l, v.pos, v.size / 2));
             items.push(CopperItem {
                 item: ItemRef::Via(i as u32),
                 net: v.net,
-                layers: via_layers(&stack, v),
+                layers: flash,
                 prims: vec![Prim::cap(v.pos, v.pos, v.size / 2)],
                 fill: None,
                 bbox: Rect::EMPTY,
+                hole_only: false,
             });
+            if !holes.is_empty() {
+                items.push(CopperItem {
+                    item: ItemRef::Via(i as u32),
+                    net: v.net,
+                    layers: holes,
+                    prims: vec![Prim::cap(v.pos, v.pos, v.drill / 2)],
+                    fill: None,
+                    bbox: Rect::EMPTY,
+                    hole_only: true,
+                });
+            }
         }
         for (fi, f) in b.footprints.iter().enumerate() {
             for (pi, p) in f.pads.iter().enumerate() {
@@ -137,14 +166,36 @@ impl CopperIndex {
                 if layers.is_empty() || p.kind == PadKind::NpThruHole {
                     continue;
                 }
+                let ends_pair = (stack[0], *stack.last().unwrap());
+                let r = p.size.0.max(p.size.1) / 2;
+                let (flash, holes) = if p.kind == PadKind::ThruHole {
+                    split_flash(layers, &p.unused, ends_pair, |l| touches(p.net, l, p.pos, r))
+                } else {
+                    (layers, LayerSet::EMPTY)
+                };
                 items.push(CopperItem {
                     item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 },
                     net: p.net,
-                    layers,
+                    layers: flash,
                     prims: pad_prims(p),
                     fill: None,
                     bbox: Rect::EMPTY,
+                    hole_only: false,
                 });
+                if let (false, Some(d)) = (holes.is_empty(), &p.drill) {
+                    let c = p.pos + d.offset.rotated(p.angle);
+                    let (w, h) = d.size;
+                    let half = Point::new((w - w.min(h)) / 2, (h - h.min(w)) / 2).rotated(p.angle);
+                    items.push(CopperItem {
+                        item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 },
+                        net: p.net,
+                        layers: holes,
+                        prims: vec![Prim::cap(c - half, c + half, w.min(h) / 2)],
+                        fill: None,
+                        bbox: Rect::EMPTY,
+                        hole_only: true,
+                    });
+                }
             }
             for (gi, g) in f.graphics.iter().enumerate() {
                 if g.layer.is_copper() {
@@ -155,6 +206,7 @@ impl CopperIndex {
                         prims: graphic_prims(g),
                         fill: None,
                         bbox: Rect::EMPTY,
+                        hole_only: false,
                     });
                 }
             }
@@ -168,6 +220,7 @@ impl CopperIndex {
                     prims: graphic_prims(g),
                     fill: None,
                     bbox: Rect::EMPTY,
+                    hole_only: false,
                 });
             }
         }
@@ -186,6 +239,7 @@ impl CopperIndex {
                     prims: Vec::new(),
                     fill: Some(FillPoly::new(pts.iter().map(|p| P::from(*p)).collect())),
                     bbox: Rect::EMPTY,
+                    hole_only: false,
                 });
             }
         }
@@ -358,6 +412,24 @@ impl CopperIndex {
     pub fn item_probe_points(&self, i: u32) -> Vec<P> {
         self.items[i as usize].probe_points()
     }
+}
+
+/// Split a via/pad's copper span into (flashed layers, hole-only layers), KiCad-style.
+pub fn split_flash(span: LayerSet, u: &UnusedLayers, ends: (LayerId, LayerId), connected: impl Fn(LayerId) -> bool) -> (LayerSet, LayerSet) {
+    if !u.remove {
+        return (span, LayerSet::EMPTY);
+    }
+    let mut flash = LayerSet::EMPTY;
+    let mut holes = LayerSet::EMPTY;
+    for l in span.iter() {
+        let keep = (u.keep_end_layers && (l == ends.0 || l == ends.1)) || u.zone_connections.contains(l) || connected(l);
+        if keep {
+            flash.insert(l);
+        } else {
+            holes.insert(l);
+        }
+    }
+    (flash, holes)
 }
 
 pub fn via_layers(stack: &[LayerId], v: &Via) -> LayerSet {

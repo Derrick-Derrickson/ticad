@@ -80,7 +80,7 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
     let mut uf = UnionFind::new(n);
     let mut cand = Vec::new();
     for (i, it) in idx.items.iter().enumerate() {
-        if it.net.is_none() {
+        if it.net.is_none() || it.hole_only {
             continue;
         }
         for l in it.layers.iter() {
@@ -93,7 +93,7 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
                     continue;
                 }
                 let jt = &idx.items[j as usize];
-                if jt.net != it.net || !jt.bbox.intersects(&it.bbox.inflate(1)) {
+                if jt.hole_only || jt.net != it.net || !jt.bbox.intersects(&it.bbox.inflate(1)) {
                     continue;
                 }
                 if uf.find(i as u32) == uf.find(j) {
@@ -125,7 +125,7 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
     let mut per_net: HashMap<NetId, HashMap<u32, Vec<(Point, ItemRef)>>> = HashMap::new();
     let mut has_pad: HashMap<u32, bool> = HashMap::new();
     for (i, it) in idx.items.iter().enumerate() {
-        if it.net.is_none() {
+        if it.net.is_none() || it.hole_only {
             continue;
         }
         let c = cluster[i];
@@ -186,7 +186,7 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
     let dangling = (0..n as u32)
         .filter(|&i| {
             let it = &idx.items[i as usize];
-            matches!(it.item, ItemRef::Track(_) | ItemRef::Via(_)) && !has_pad.get(&cluster[i as usize]).copied().unwrap_or(false)
+            !it.hole_only && matches!(it.item, ItemRef::Track(_) | ItemRef::Via(_)) && !has_pad.get(&cluster[i as usize]).copied().unwrap_or(false)
         })
         .collect();
     Connectivity { cluster, ratsnest, dangling }

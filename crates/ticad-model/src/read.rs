@@ -34,6 +34,9 @@ pub fn load(path: impl AsRef<Path>) -> Result<(Board, Sexpr), ReadError> {
     if let Ok(s) = std::fs::read_to_string(&pro) {
         apply_project(&mut b, &s);
     }
+    if let Ok(s) = std::fs::read_to_string(path.with_extension("kicad_dru")) {
+        b.custom_rules = s;
+    }
     Ok((b, tree))
 }
 
@@ -170,6 +173,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
                     layers: (*ls.first().unwrap_or(&LayerId::F_CU), *ls.get(1).unwrap_or(&LayerId::B_CU)),
                     net: ctx.net(item),
                     locked: yes(item, "locked"),
+                    unused: unused_layers(item),
                     uuid: item.child_str("uuid").unwrap_or("").to_owned(),
                 };
                 ctx.b.vias.push(v);
@@ -382,6 +386,25 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         let y = if oval { *nums.get(1).unwrap_or(&x) } else { x };
         Some(Drill { size: (x, y), offset: child_pt(d, "offset").unwrap_or_default() })
     });
+    // KiCad: the drill offset moves the *copper shape* away from the hole (PAD::ShapePos).
+    // We store the shape position in `pos` and the hole offset relative to it.
+    let (pos, drill, shape) = match drill {
+        Some(mut d) if d.offset != Point::ZERO => {
+            let delta = d.offset.rotated(angle);
+            d.offset = -d.offset;
+            let shape = match shape {
+                PadShape::Custom { anchor_circle, mut prims } => {
+                    for g in &mut prims {
+                        translate_graphic(g, delta);
+                    }
+                    PadShape::Custom { anchor_circle, prims }
+                }
+                s => s,
+            };
+            (pos + delta, Some(d), shape)
+        }
+        d => (pos, d, shape),
+    };
     Pad {
         number: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         kind,
@@ -393,8 +416,38 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         layers: ctx.layers(e),
         net: ctx.net(e),
         clearance: e.child("clearance").map(|c| mm(c.arg(0))),
+        unused: unused_layers(e),
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
+}
+
+fn translate_graphic(g: &mut Graphic, d: Point) {
+    match &mut g.geom {
+        GraphicGeom::Simple(Shape::Segment { a, b }) | GraphicGeom::Simple(Shape::Rect { a, b }) => {
+            *a = *a + d;
+            *b = *b + d;
+        }
+        GraphicGeom::Simple(Shape::Arc { start, mid, end }) => {
+            *start = *start + d;
+            *mid = *mid + d;
+            *end = *end + d;
+        }
+        GraphicGeom::Simple(Shape::Circle { center, .. }) => *center = *center + d,
+        GraphicGeom::Poly(pts) => pts.iter_mut().for_each(|p| *p = *p + d),
+        GraphicGeom::Text { at, .. } => *at = *at + d,
+    }
+}
+
+fn unused_layers(e: &Sexpr) -> UnusedLayers {
+    let mut zc = LayerSet::EMPTY;
+    if let Some(z) = e.child("zone_layer_connections") {
+        for a in z.args() {
+            if let Some(l) = a.as_str().and_then(LayerId::from_name) {
+                zc.insert(l);
+            }
+        }
+    }
+    UnusedLayers { remove: yes(e, "remove_unused_layers"), keep_end_layers: yes(e, "keep_end_layers"), zone_connections: zc }
 }
 
 fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
@@ -472,6 +525,7 @@ pub fn apply_project(b: &mut Board, json: &str) {
                     track_width: g("track_width"),
                     via_diameter: g("via_diameter"),
                     via_drill: g("via_drill"),
+                    diff_pair_gap: g("diff_pair_gap"),
                     patterns: Vec::new(),
                 });
             }

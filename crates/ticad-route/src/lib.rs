@@ -144,25 +144,32 @@ impl Route {
         })
     }
 
-    fn clearance_for(&self, b: &Board, other: ItemRef, other_net: NetId) -> Nm {
-        ticad_drc::pair_clearance(b, ItemRef::Track(u32::MAX), self.net, other, other_net)
+    fn clearance_for(&self, b: &Board, res: &ticad_drc::Resolver, prim: &Prim, other: &ticad_geom::CopperItem, layer: LayerId) -> Nm {
+        let me = ticad_drc::rules::Subject { item: ItemRef::Track(u32::MAX), net: self.net, prims: std::slice::from_ref(prim) };
+        let them = ticad_drc::rules::Subject { item: other.item, net: other.net, prims: &other.prims };
+        if other.hole_only {
+            res.hole_clearance(b, me, them, Some(layer))
+        } else {
+            res.clearance(b, me, them, Some(layer))
+        }
     }
 
     /// Check a primitive on given layers. Returns the worst blocker, if any.
     pub fn check(&self, b: &Board, idx: &CopperIndex, prim: &Prim, layers: &[LayerId]) -> Option<Blocker> {
         let max_clear = b.rules.netclasses.iter().map(|c| c.clearance).chain([b.rules.clearance]).max().unwrap_or(0) + 1_000_000;
         let bb = prim.bbox();
+        let res = ticad_drc::Resolver::new(b);
         let mut worst: Option<(f64, Blocker)> = None;
         for &l in layers {
             for j in idx.query_items(l, &bb.inflate(max_clear)) {
                 let it = &idx.items[j as usize];
-                if it.net == self.net && !self.net.is_none() {
+                if it.net == self.net && !self.net.is_none() && !it.hole_only {
                     continue;
                 }
                 if it.fill.is_some() && !self.opts.zones_are_obstacles {
                     continue;
                 }
-                let req = self.clearance_for(b, it.item, it.net);
+                let req = self.clearance_for(b, &res, prim, it, l);
                 let g = idx.gap_prims_item(std::slice::from_ref(prim), l, j, req as f64);
                 if g < req as f64 - ticad_drc::DRC_EPSILON {
                     let deficit = req as f64 - g;
@@ -288,7 +295,7 @@ impl Route {
                 }
             }
         }
-        self.vias.push(Via { pos: self.head, size: self.via_size, drill: self.via_drill, layers: (LayerId::F_CU, LayerId::B_CU), net: self.net, locked: false, uuid: new_uuid() });
+        self.vias.push(Via { pos: self.head, size: self.via_size, drill: self.via_drill, layers: (LayerId::F_CU, LayerId::B_CU), net: self.net, locked: false, unused: Default::default(), uuid: new_uuid() });
         self.steps.push((true, self.head, self.layer));
         self.layer = layer;
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }

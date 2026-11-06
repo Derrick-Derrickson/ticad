@@ -1544,6 +1544,7 @@ dependencies = [
  "ticad-conn",
  "ticad-geom",
  "ticad-model",
+ "ticad-sexpr",
 ]
 
 [[package]]
