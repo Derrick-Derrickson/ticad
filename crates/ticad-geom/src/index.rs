@@ -1,0 +1,440 @@
+//! Spatial index of every copper object on a board, per copper layer.
+
+use crate::prim::*;
+use std::collections::HashMap;
+use ticad_model::geom::{arc_points, pad_polygon};
+use ticad_model::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ItemRef {
+    Track(u32),
+    Via(u32),
+    Pad { fp: u32, pad: u32 },
+    /// One filled polygon of a zone.
+    ZoneFill { zone: u32, fill: u32 },
+    /// Copper graphic (board-level or footprint-level).
+    Graphic(u32),
+    FpGraphic { fp: u32, idx: u32 },
+}
+
+/// Polygon with a y-slab edge index for fast containment and nearest-edge queries.
+#[derive(Clone, Debug)]
+pub struct FillPoly {
+    pub pts: Vec<P>,
+    slab_h: f64,
+    y0: f64,
+    slabs: Vec<Vec<u32>>,
+}
+
+impl FillPoly {
+    pub fn new(pts: Vec<P>) -> FillPoly {
+        let (mut y0, mut y1) = (f64::INFINITY, f64::NEG_INFINITY);
+        for p in &pts {
+            y0 = y0.min(p.y);
+            y1 = y1.max(p.y);
+        }
+        let n = ((pts.len() as f64).sqrt().ceil() as usize).clamp(1, 4096);
+        let slab_h = ((y1 - y0) / n as f64).max(1.0);
+        let mut slabs = vec![Vec::new(); n + 1];
+        let m = pts.len();
+        for i in 0..m {
+            let (a, b) = (pts[i], pts[(i + 1) % m]);
+            let s0 = (((a.y.min(b.y)) - y0) / slab_h).floor().max(0.0) as usize;
+            let s1 = ((((a.y.max(b.y)) - y0) / slab_h).floor() as usize).min(n);
+            for s in &mut slabs[s0..=s1] {
+                s.push(i as u32);
+            }
+        }
+        FillPoly { pts, slab_h, y0, slabs }
+    }
+    pub fn edge(&self, i: u32) -> (P, P) {
+        let m = self.pts.len();
+        (self.pts[i as usize], self.pts[(i as usize + 1) % m])
+    }
+    pub fn contains(&self, p: P) -> bool {
+        let s = ((p.y - self.y0) / self.slab_h).floor();
+        if s < 0.0 || s as usize >= self.slabs.len() {
+            return false;
+        }
+        let mut inside = false;
+        for &i in &self.slabs[s as usize] {
+            let (a, b) = self.edge(i);
+            if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CopperItem {
+    pub item: ItemRef,
+    pub net: NetId,
+    pub layers: LayerSet,
+    pub prims: Vec<Prim>,
+    pub fill: Option<FillPoly>,
+    pub bbox: Rect,
+}
+
+impl CopperItem {
+    /// Representative points (used for containment tests against fills).
+    fn probe_points(&self) -> Vec<P> {
+        let mut v = Vec::new();
+        for p in &self.prims {
+            match p {
+                Prim::Cap { a, b, .. } => {
+                    v.push(*a);
+                    v.push(*b);
+                }
+                Prim::Poly { pts } => v.extend(pts.iter().copied()),
+            }
+        }
+        v
+    }
+}
+
+/// Grid entry: item index + primitive (or fill edge) index.
+type Entry = (u32, u32);
+
+pub struct CopperIndex {
+    pub items: Vec<CopperItem>,
+    cell: i64,
+    grid: HashMap<(u8, i32, i32), Vec<Entry>>,
+}
+
+/// Chord tolerance for arcs, nm.
+pub const ARC_ERR: f64 = 1_000.0;
+
+impl CopperIndex {
+    pub fn build(b: &Board) -> CopperIndex {
+        let mut items = Vec::new();
+        let copper = b.copper_layers();
+        let stack = b.copper_stack();
+        for (i, t) in b.tracks.iter().enumerate() {
+            items.push(CopperItem {
+                item: ItemRef::Track(i as u32),
+                net: t.net,
+                layers: LayerSet::single(t.layer),
+                prims: track_prims(t),
+                fill: None,
+                bbox: Rect::EMPTY,
+            });
+        }
+        for (i, v) in b.vias.iter().enumerate() {
+            items.push(CopperItem {
+                item: ItemRef::Via(i as u32),
+                net: v.net,
+                layers: via_layers(&stack, v),
+                prims: vec![Prim::cap(v.pos, v.pos, v.size / 2)],
+                fill: None,
+                bbox: Rect::EMPTY,
+            });
+        }
+        for (fi, f) in b.footprints.iter().enumerate() {
+            for (pi, p) in f.pads.iter().enumerate() {
+                let layers = p.layers.intersect(copper);
+                if layers.is_empty() || p.kind == PadKind::NpThruHole {
+                    continue;
+                }
+                items.push(CopperItem {
+                    item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 },
+                    net: p.net,
+                    layers,
+                    prims: pad_prims(p),
+                    fill: None,
+                    bbox: Rect::EMPTY,
+                });
+            }
+            for (gi, g) in f.graphics.iter().enumerate() {
+                if g.layer.is_copper() {
+                    items.push(CopperItem {
+                        item: ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 },
+                        net: g.net,
+                        layers: LayerSet::single(g.layer),
+                        prims: graphic_prims(g),
+                        fill: None,
+                        bbox: Rect::EMPTY,
+                    });
+                }
+            }
+        }
+        for (gi, g) in b.graphics.iter().enumerate() {
+            if g.layer.is_copper() {
+                items.push(CopperItem {
+                    item: ItemRef::Graphic(gi as u32),
+                    net: g.net,
+                    layers: LayerSet::single(g.layer),
+                    prims: graphic_prims(g),
+                    fill: None,
+                    bbox: Rect::EMPTY,
+                });
+            }
+        }
+        for (zi, z) in b.zones.iter().enumerate() {
+            if z.keepout.is_some() {
+                continue;
+            }
+            for (k, (l, pts)) in z.fills.iter().enumerate() {
+                if pts.len() < 3 {
+                    continue;
+                }
+                items.push(CopperItem {
+                    item: ItemRef::ZoneFill { zone: zi as u32, fill: k as u32 },
+                    net: z.net,
+                    layers: LayerSet::single(*l),
+                    prims: Vec::new(),
+                    fill: Some(FillPoly::new(pts.iter().map(|p| P::from(*p)).collect())),
+                    bbox: Rect::EMPTY,
+                });
+            }
+        }
+        let mut idx = CopperIndex { items: Vec::new(), cell: 1_000_000, grid: HashMap::new() };
+        for it in items {
+            idx.insert(it);
+        }
+        idx
+    }
+
+    pub fn insert(&mut self, mut it: CopperItem) -> u32 {
+        let id = self.items.len() as u32;
+        let mut bb = Rect::EMPTY;
+        let mut boxes: Vec<(u32, Rect)> = Vec::new();
+        if let Some(f) = &it.fill {
+            for e in 0..f.pts.len() as u32 {
+                let (a, b) = f.edge(e);
+                let r = Prim::Cap { a, b, r: 0.0 }.bbox();
+                bb = bb.union(&r);
+                boxes.push((e, r));
+            }
+        } else {
+            for (k, p) in it.prims.iter().enumerate() {
+                let r = p.bbox();
+                bb = bb.union(&r);
+                boxes.push((k as u32, r));
+            }
+        }
+        it.bbox = bb;
+        for l in it.layers.iter() {
+            for (k, r) in &boxes {
+                let grid = &mut self.grid;
+                cells(self.cell, r, |cx, cy| {
+                    grid.entry((l.0, cx, cy)).or_default().push((id, *k));
+                });
+            }
+        }
+        self.items.push(it);
+        id
+    }
+
+    fn for_cells(&self, r: &Rect, f: impl FnMut(i32, i32)) {
+        cells(self.cell, r, f)
+    }
+}
+
+fn cells(c: i64, r: &Rect, mut f: impl FnMut(i32, i32)) {
+    {
+        let (x0, x1) = (r.min.x.div_euclid(c) as i32, r.max.x.div_euclid(c) as i32);
+        let (y0, y1) = (r.min.y.div_euclid(c) as i32, r.max.y.div_euclid(c) as i32);
+        for cy in y0..=y1 {
+            for cx in x0..=x1 {
+                f(cx, cy);
+            }
+        }
+    }
+}
+
+impl CopperIndex {
+    /// All (item, prim) entries on `layer` whose cells overlap `r`. May contain duplicates.
+    pub fn query(&self, layer: LayerId, r: &Rect, out: &mut Vec<Entry>) {
+        self.for_cells(r, |cx, cy| {
+            if let Some(v) = self.grid.get(&(layer.0, cx, cy)) {
+                out.extend_from_slice(v);
+            }
+        });
+    }
+
+    /// Distinct items on `layer` with geometry possibly within `r`.
+    pub fn query_items(&self, layer: LayerId, r: &Rect) -> Vec<u32> {
+        let mut v = Vec::new();
+        self.query(layer, r, &mut v);
+        let mut ids: Vec<u32> = v.into_iter().map(|e| e.0).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.retain(|&i| self.items[i as usize].bbox.intersects(r));
+        // Fills: interior cells have no edges, so also test fills whose bbox contains r.
+        ids
+    }
+
+    /// Fill items on `layer` that contain point p.
+    pub fn fills_containing(&self, layer: LayerId, p: P) -> Vec<u32> {
+        let pt = Point::new(p.x as i64, p.y as i64);
+        self.items
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| it.fill.is_some() && it.layers.contains(layer) && it.bbox.contains(pt))
+            .filter(|(_, it)| it.fill.as_ref().unwrap().contains(p))
+            .map(|(i, _)| i as u32)
+            .collect()
+    }
+
+    /// Gap between a (non-fill) primitive set and an item, considering only geometry within
+    /// `maxd` (returns `f64::INFINITY` if farther). `layer` restricts fill containment checks.
+    pub fn gap_prims_item(&self, prims: &[Prim], layer: LayerId, j: u32, maxd: f64) -> f64 {
+        let it = &self.items[j as usize];
+        match &it.fill {
+            None => {
+                let mut best = f64::INFINITY;
+                for p in prims {
+                    for q in &it.prims {
+                        best = best.min(gap(p, q));
+                    }
+                }
+                best
+            }
+            Some(f) => {
+                let _ = layer;
+                // Inside the fill?
+                for p in prims {
+                    let probe = match p {
+                        Prim::Cap { a, .. } => *a,
+                        Prim::Poly { pts } => pts[0],
+                    };
+                    if f.contains(probe) {
+                        return 0.0;
+                    }
+                }
+                // Nearest fill edges, found via the grid.
+                let mut best = f64::INFINITY;
+                let mut near = Vec::new();
+                for p in prims {
+                    let r = p.bbox().inflate(maxd.ceil() as i64 + 1);
+                    near.clear();
+                    for l in it.layers.iter() {
+                        self.query(l, &r, &mut near);
+                    }
+                    for &(id, e) in &near {
+                        if id != j {
+                            continue;
+                        }
+                        let (a, b) = f.edge(e);
+                        best = best.min(gap(p, &Prim::Cap { a, b, r: 0.0 }));
+                    }
+                }
+                best
+            }
+        }
+    }
+
+    /// Gap between two indexed items (fill-vs-fill compares edges near each other).
+    pub fn gap_items(&self, i: u32, j: u32, layer: LayerId, maxd: f64) -> f64 {
+        let (a, b) = (&self.items[i as usize], &self.items[j as usize]);
+        match (&a.fill, &b.fill) {
+            (None, _) => self.gap_prims_item(&a.prims, layer, j, maxd),
+            (Some(_), None) => self.gap_prims_item(&b.prims, layer, i, maxd),
+            (Some(fa), Some(fb)) => {
+                if fb.contains(fa.pts[0]) || fa.contains(fb.pts[0]) {
+                    return 0.0;
+                }
+                let mut best = f64::INFINITY;
+                let mut near = Vec::new();
+                for e in 0..fa.pts.len() as u32 {
+                    let (p, q) = fa.edge(e);
+                    let pe = Prim::Cap { a: p, b: q, r: 0.0 };
+                    near.clear();
+                    self.query(layer, &pe.bbox().inflate(maxd.ceil() as i64 + 1), &mut near);
+                    for &(id, k) in &near {
+                        if id == j {
+                            let (c, d) = fb.edge(k);
+                            best = best.min(seg_seg(p, q, c, d));
+                        }
+                    }
+                }
+                best
+            }
+        }
+    }
+
+    pub fn item_probe_points(&self, i: u32) -> Vec<P> {
+        self.items[i as usize].probe_points()
+    }
+}
+
+pub fn via_layers(stack: &[LayerId], v: &Via) -> LayerSet {
+    let ti = stack.iter().position(|l| *l == v.layers.0).unwrap_or(0);
+    let bi = stack.iter().position(|l| *l == v.layers.1).unwrap_or(stack.len().saturating_sub(1));
+    let mut s = LayerSet::EMPTY;
+    for l in &stack[ti.min(bi)..=ti.max(bi)] {
+        s.insert(*l);
+    }
+    s
+}
+
+pub fn track_prims(t: &Track) -> Vec<Prim> {
+    match t.geom {
+        TrackGeom::Segment { a, b } => vec![Prim::cap(a, b, t.width / 2)],
+        TrackGeom::Arc { start, mid, end } => {
+            arc_points(start, mid, end, ARC_ERR).windows(2).map(|w| Prim::cap(w[0], w[1], t.width / 2)).collect()
+        }
+    }
+}
+
+pub fn pad_prims(p: &Pad) -> Vec<Prim> {
+    match &p.shape {
+        PadShape::Circle => vec![Prim::cap(p.pos, p.pos, p.size.0 / 2)],
+        PadShape::Oval => {
+            let (w, h) = p.size;
+            let r = w.min(h) / 2;
+            let half = Point::new(w / 2 - r, h / 2 - r).rotated(p.angle);
+            vec![Prim::cap(p.pos - half, p.pos + half, r)]
+        }
+        PadShape::Custom { prims, .. } => {
+            let mut v = vec![Prim::Poly { pts: pad_polygon(p, ARC_ERR).into_iter().map(P::from).collect() }];
+            for g in prims {
+                v.extend(graphic_prims(g));
+            }
+            v
+        }
+        _ => vec![Prim::Poly { pts: pad_polygon(p, ARC_ERR).into_iter().map(P::from).collect() }],
+    }
+}
+
+pub fn graphic_prims(g: &Graphic) -> Vec<Prim> {
+    let r = g.width / 2;
+    match &g.geom {
+        GraphicGeom::Simple(Shape::Segment { a, b }) => vec![Prim::cap(*a, *b, r)],
+        GraphicGeom::Simple(Shape::Arc { start, mid, end }) => {
+            arc_points(*start, *mid, *end, ARC_ERR).windows(2).map(|w| Prim::cap(w[0], w[1], r)).collect()
+        }
+        GraphicGeom::Simple(Shape::Circle { center, radius }) => {
+            if g.filled {
+                vec![Prim::cap(*center, *center, radius + r)]
+            } else {
+                let n = 64;
+                let pts: Vec<Point> = (0..=n)
+                    .map(|i| {
+                        let t = std::f64::consts::TAU * i as f64 / n as f64;
+                        Point::new(center.x + (*radius as f64 * t.cos()) as i64, center.y + (*radius as f64 * t.sin()) as i64)
+                    })
+                    .collect();
+                pts.windows(2).map(|w| Prim::cap(w[0], w[1], r)).collect()
+            }
+        }
+        GraphicGeom::Simple(Shape::Rect { a, b }) => {
+            let c = [*a, Point::new(b.x, a.y), *b, Point::new(a.x, b.y)];
+            let mut v: Vec<Prim> = (0..4).map(|i| Prim::cap(c[i], c[(i + 1) % 4], r)).collect();
+            if g.filled {
+                v.push(Prim::Poly { pts: c.iter().map(|p| P::from(*p)).collect() });
+            }
+            v
+        }
+        GraphicGeom::Poly(pts) => {
+            let mut v: Vec<Prim> = (0..pts.len()).map(|i| Prim::cap(pts[i], pts[(i + 1) % pts.len()], r)).collect();
+            if g.filled {
+                v.push(Prim::Poly { pts: pts.iter().map(|p| P::from(*p)).collect() });
+            }
+            v
+        }
+        GraphicGeom::Text { .. } => Vec::new(),
+    }
+}

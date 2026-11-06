@@ -1,1 +1,399 @@
-//! ticad-mcp — see the master plan; not yet implemented.
+//! ticad's native MCP server. Every tool is a thin wrapper over [`ticad_engine::Engine`].
+
+use base64::Engine as _;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler, ServiceExt};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use ticad_engine::{Engine, Reply};
+use ticad_model::{mm_f64, Point, Rect};
+use ticad_render::LayerFilter;
+
+pub const INSTRUCTIONS: &str = include_str!("instructions.md");
+
+#[derive(Clone)]
+pub struct TicadServer {
+    pub engine: Arc<Mutex<Engine>>,
+    tool_router: rmcp::handler::server::router::tool::ToolRouter<Self>,
+}
+
+fn to_result(r: Result<Reply, ticad_engine::EngineError>) -> Result<CallToolResult, ErrorData> {
+    Ok(match r {
+        Ok(rep) => {
+            let mut c = vec![ContentBlock::text(rep.text)];
+            if let Some(png) = rep.png {
+                c.push(ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(png), "image/png"));
+            }
+            if rep.is_error { CallToolResult::error(c) } else { CallToolResult::success(c) }
+        }
+        Err(e) => CallToolResult::error(vec![ContentBlock::text(e.0)]),
+    })
+}
+
+fn text(r: Result<String, ticad_engine::EngineError>) -> Result<CallToolResult, ErrorData> {
+    to_result(r.map(Reply::text))
+}
+
+// ---------------------------------------------------------------- params
+#[derive(Deserialize, JsonSchema)]
+pub struct PathArg {
+    /// Path to a .kicad_pcb file.
+    pub path: String,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct SaveArg {
+    /// Output path; omit to overwrite the opened file.
+    pub path: Option<String>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct FootprintsArg {
+    /// Substring filter on reference, value or library id.
+    pub filter: Option<String>,
+    pub limit: Option<usize>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct RefArg {
+    /// Reference designator, e.g. "U3".
+    pub reference: String,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct NetArg {
+    /// Net name exactly as on the board, e.g. "GND" or "/CH1/OUT".
+    pub net: String,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct LimitArg {
+    pub limit: Option<usize>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct ProbeArg {
+    /// X in mm.
+    pub x: f64,
+    /// Y in mm (down is positive).
+    pub y: f64,
+    /// Layer ("F.Cu", "B.Cu", "In1.Cu", or "L1".."Ln"); omit for all copper.
+    pub layer: Option<String>,
+    /// Search radius in mm (default 0).
+    pub radius: Option<f64>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct PlaceArg {
+    pub reference: String,
+    /// New X in mm (omit to keep).
+    pub x: Option<f64>,
+    /// New Y in mm (omit to keep).
+    pub y: Option<f64>,
+    /// Absolute rotation in degrees (omit to keep).
+    pub rotation: Option<f64>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct AtArg {
+    pub x: f64,
+    pub y: f64,
+    pub layer: Option<String>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct NameArg {
+    pub name: String,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct DrcArg {
+    /// Optional region [x0, y0, x1, y1] in mm.
+    pub region: Option<[f64; 4]>,
+    /// Max violations listed (default 30).
+    pub limit: Option<usize>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct ViewArg {
+    /// Centre X in mm (omit with y/width/height to fit the whole board).
+    pub x: Option<f64>,
+    /// Centre Y in mm.
+    pub y: Option<f64>,
+    /// Region width in mm.
+    pub width: Option<f64>,
+    /// Region height in mm (defaults to width).
+    pub height: Option<f64>,
+    /// Vision-token budget for the image (1 token ~ 27x27 px). Default 1024. Use 16-64 for quick
+    /// local looks, 1500+ for whole-board overviews.
+    pub tokens: Option<u32>,
+    /// "default" (copper+silk+courtyard+edges), "copper", "all", or a comma list like "F.Cu,Edge.Cuts".
+    pub layers: Option<String>,
+    /// Layer drawn on top at full brightness ("F.Cu", "B.Cu", "L2", ...).
+    pub active: Option<String>,
+    /// Highlight one net (others dimmed).
+    pub highlight_net: Option<String>,
+    /// Fit target: "board", "ref:U3", "net:GND", or "pad:U3.7" (overrides x/y/width/height).
+    pub fit: Option<String>,
+    /// Draw the labelled mm grid (default true).
+    pub grid: Option<bool>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct RouteBeginArg {
+    /// Start: a pad "U3.7" or a point "x,y" in mm (inherits the net of copper there).
+    pub from: String,
+    /// Starting copper layer (default: pad's first copper layer / F.Cu).
+    pub layer: Option<String>,
+    /// Track width in mm (default: netclass width).
+    pub width: Option<f64>,
+    /// Net name when starting from a bare point with no copper.
+    pub net: Option<String>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct RouteToArg {
+    /// Target X in mm.
+    pub x: Option<f64>,
+    /// Target Y in mm.
+    pub y: Option<f64>,
+    /// Or: a target pad "R12.1" (straight segment to its centre).
+    pub pad: Option<String>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct ViaArg {
+    /// Layer to continue on after the via ("B.Cu", "In1.Cu", "L2", ...).
+    pub layer: String,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct UndoArg {
+    pub steps: Option<usize>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct RouteOptsArg {
+    /// Attach an image to each route step (default true).
+    pub images: Option<bool>,
+    /// Tokens per route-step image (default 192).
+    pub image_tokens: Option<u32>,
+    /// Route-step image region size in mm (default 6).
+    pub image_size: Option<f64>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct ExecArg {
+    /// Script in the ticad layout language (see server instructions). One command per line.
+    pub script: String,
+}
+
+fn layer_filter(e: &Engine, s: Option<&str>) -> Result<LayerFilter, ticad_engine::EngineError> {
+    Ok(match s.unwrap_or("default") {
+        "default" => LayerFilter::Default,
+        "copper" | "cu" => LayerFilter::Copper,
+        "all" => LayerFilter::All,
+        list => LayerFilter::Only(list.split(',').map(|l| e.layer(l.trim())).collect::<Result<_, _>>()?),
+    })
+}
+
+impl TicadServer {
+    pub fn new(engine: Engine) -> Self {
+        TicadServer { engine: Arc::new(Mutex::new(engine)), tool_router: Self::tool_router() }
+    }
+    fn e(&self) -> std::sync::MutexGuard<'_, Engine> {
+        self.engine.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+#[tool_router]
+impl TicadServer {
+    #[tool(description = "Open a KiCad .kicad_pcb board. Returns a summary (outline, layers, rules, unrouted count).")]
+    async fn board_open(&self, Parameters(a): Parameters<PathArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().open(&PathBuf::from(a.path)))
+    }
+    #[tool(description = "Save the board (KiCad format, lossless for untouched items).")]
+    async fn board_save(&self, Parameters(a): Parameters<SaveArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().save(a.path.as_deref().map(std::path::Path::new)))
+    }
+    #[tool(description = "Board summary: outline, copper stack, counts, design rules, netclasses, unrouted count.")]
+    async fn board_info(&self) -> Result<CallToolResult, ErrorData> {
+        text(self.e().info())
+    }
+    #[tool(description = "List footprints (ref, value, position, rotation, side).")]
+    async fn footprints(&self, Parameters(a): Parameters<FootprintsArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().footprints(a.filter.as_deref(), a.limit.unwrap_or(100)))
+    }
+    #[tool(description = "Details of one footprint including every pad's absolute position, layers and net.")]
+    async fn footprint(&self, Parameters(a): Parameters<RefArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().footprint(&a.reference))
+    }
+    #[tool(description = "Net details: netclass, pads, track/via counts and its unrouted connections.")]
+    async fn net(&self, Parameters(a): Parameters<NetArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().net(&a.net))
+    }
+    #[tool(description = "List unrouted connections (ratsnest), shortest first per net.")]
+    async fn unrouted(&self, Parameters(a): Parameters<LimitArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().unrouted(a.limit.unwrap_or(50)))
+    }
+    #[tool(description = "What copper/courtyards are at a point (text, no image).")]
+    async fn probe(&self, Parameters(a): Parameters<ProbeArg>) -> Result<CallToolResult, ErrorData> {
+        let mut e = self.e();
+        let l = match a.layer.as_deref() {
+            Some(l) => match e.layer(l) {
+                Ok(l) => Some(l),
+                Err(err) => return text(Err(err)),
+            },
+            None => None,
+        };
+        text(e.probe(Point::mm(a.x, a.y), l, mm_f64(a.radius.unwrap_or(0.0))))
+    }
+    #[tool(description = "Move and/or rotate a footprint (absolute position in mm, absolute rotation in degrees).")]
+    async fn place(&self, Parameters(a): Parameters<PlaceArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().place(&a.reference, a.x, a.y, a.rotation))
+    }
+    #[tool(description = "Delete tracks/vias under a point.")]
+    async fn delete_at(&self, Parameters(a): Parameters<AtArg>) -> Result<CallToolResult, ErrorData> {
+        let mut e = self.e();
+        let l = match a.layer.as_deref().map(|l| e.layer(l)).transpose() {
+            Ok(l) => l,
+            Err(err) => return text(Err(err)),
+        };
+        text(e.delete_track_at(Point::mm(a.x, a.y), l))
+    }
+    #[tool(description = "Rip up (delete) all tracks and vias of a net.")]
+    async fn rip_net(&self, Parameters(a): Parameters<NetArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().rip_net(&a.net))
+    }
+    #[tool(description = "Undo the last board edit.")]
+    async fn undo(&self) -> Result<CallToolResult, ErrorData> {
+        text(self.e().undo())
+    }
+    #[tool(description = "Redo the last undone edit.")]
+    async fn redo(&self) -> Result<CallToolResult, ErrorData> {
+        text(self.e().redo())
+    }
+    #[tool(description = "Save a named checkpoint of the board (cheap; use to try alternatives).")]
+    async fn checkpoint(&self, Parameters(a): Parameters<NameArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().checkpoint(&a.name))
+    }
+    #[tool(description = "Restore a named checkpoint.")]
+    async fn restore(&self, Parameters(a): Parameters<NameArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().restore(&a.name))
+    }
+    #[tool(description = "Compare the current board against a checkpoint.")]
+    async fn diff(&self, Parameters(a): Parameters<NameArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().diff(&a.name))
+    }
+    #[tool(description = "Run DRC (clearance, shorts, edge clearance, sizes, hole-to-hole, unconnected). Optional region.")]
+    async fn drc(&self, Parameters(a): Parameters<DrcArg>) -> Result<CallToolResult, ErrorData> {
+        let region = a.region.map(|r| Rect::from_points(Point::mm(r[0], r[1]), Point::mm(r[2], r[3])));
+        text(self.e().drc(region, a.limit.unwrap_or(30)))
+    }
+    #[tool(description = "Render a view of the board as an image. You choose the region (centre+size, or fit) and the vision-token budget (1 token ~ 27x27 px; 16 tokens = a tiny probe, 1500 = full detail). The image has an absolute-mm grid; the text gives the exact mm<->px transform.")]
+    async fn view(&self, Parameters(a): Parameters<ViewArg>) -> Result<CallToolResult, ErrorData> {
+        let mut e = self.e();
+        let r = (|| {
+            let layers = layer_filter(&e, a.layers.as_deref())?;
+            let active = a.active.as_deref().map(|l| e.layer(l)).transpose()?;
+            let hl = match a.highlight_net.as_deref() {
+                Some(n) => Some(e.board()?.net(n).ok_or_else(|| ticad_engine::EngineError(format!("no net '{n}'")))?.0),
+                None => None,
+            };
+            let (mut center, mut size) = (a.x.zip(a.y), a.width.map(|w| (w, a.height.unwrap_or(w))));
+            if let Some(f) = a.fit.as_deref() {
+                let r = fit_rect(&e, f)?;
+                center = Some((ticad_model::to_mm(r.center().x), ticad_model::to_mm(r.center().y)));
+                size = Some((ticad_model::to_mm(r.width()) + 1.0, ticad_model::to_mm(r.height()) + 1.0));
+            }
+            let req = ticad_render::ViewRequest { center_mm: center, size_mm: size, tokens: a.tokens, px: None, layers, active, highlight_net: hl, grid: a.grid.unwrap_or(true) };
+            e.view(&req, &[])
+        })();
+        to_result(r)
+    }
+    #[tool(description = "Start an interactive route at a pad (\"U3.7\") or point (\"x,y\"). Each following route_to is checked against the design rules and accepted or rejected.")]
+    async fn route_begin(&self, Parameters(a): Parameters<RouteBeginArg>) -> Result<CallToolResult, ErrorData> {
+        to_result(self.e().route_begin(&a.from, a.layer.as_deref(), a.width, a.net.as_deref()))
+    }
+    #[tool(description = "Extend the active route with a straight segment to (x,y) mm or to a pad. Returns ACCEPT + local image, or REJECT with the blocking item, required/actual clearance and the furthest legal point.")]
+    async fn route_to(&self, Parameters(a): Parameters<RouteToArg>) -> Result<CallToolResult, ErrorData> {
+        let mut e = self.e();
+        to_result(match (a.pad, a.x, a.y) {
+            (Some(p), _, _) => e.route_to_pad(&p),
+            (None, Some(x), Some(y)) => e.route_to(x, y),
+            _ => Err(ticad_engine::EngineError("give x and y, or pad".into())),
+        })
+    }
+    #[tool(description = "Drop a via at the route head and continue on another copper layer.")]
+    async fn route_via(&self, Parameters(a): Parameters<ViaArg>) -> Result<CallToolResult, ErrorData> {
+        to_result(self.e().route_via(&a.layer))
+    }
+    #[tool(description = "Remove the last N route steps (default 1).")]
+    async fn route_undo(&self, Parameters(a): Parameters<UndoArg>) -> Result<CallToolResult, ErrorData> {
+        to_result(self.e().route_undo(a.steps.unwrap_or(1)))
+    }
+    #[tool(description = "Commit the active route to the board (one undo step).")]
+    async fn route_commit(&self) -> Result<CallToolResult, ErrorData> {
+        text(self.e().route_commit())
+    }
+    #[tool(description = "Discard the active route.")]
+    async fn route_abort(&self) -> Result<CallToolResult, ErrorData> {
+        text(self.e().route_abort())
+    }
+    #[tool(description = "Configure route-step images (on/off, token budget, region size).")]
+    async fn route_options(&self, Parameters(a): Parameters<RouteOptsArg>) -> Result<CallToolResult, ErrorData> {
+        let mut e = self.e();
+        if let Some(i) = a.images {
+            e.route_image.enabled = i;
+        }
+        if let Some(t) = a.image_tokens {
+            e.route_image.tokens = t;
+        }
+        if let Some(s) = a.image_size {
+            e.route_image.size_mm = s;
+        }
+        let ri = e.route_image;
+        text(Ok(format!("route images {} @ {} tokens, {} mm", if ri.enabled { "on" } else { "off" }, ri.tokens, ri.size_mm)))
+    }
+}
+
+fn fit_rect(e: &Engine, f: &str) -> Result<Rect, ticad_engine::EngineError> {
+    let b = e.board()?;
+    let bad = || ticad_engine::EngineError(format!("bad fit '{f}' (board | ref:U3 | net:GND | pad:U3.7)"));
+    if f == "board" {
+        return Ok(b.bbox());
+    }
+    let (k, v) = f.split_once(':').ok_or_else(bad)?;
+    let mut r = Rect::EMPTY;
+    match k {
+        "ref" => {
+            let fp = b.footprint(v).ok_or_else(bad)?;
+            for p in &fp.pads {
+                r = r.union(&ticad_model::geom::pad_bbox(p));
+            }
+            for g in &fp.graphics {
+                r = r.union(&ticad_model::geom::graphic_bbox(g));
+            }
+        }
+        "pad" => {
+            let (fi, pi) = b.find_pad(v).ok_or_else(bad)?;
+            r = ticad_model::geom::pad_bbox(&b.footprints[fi].pads[pi]).inflate(1_000_000);
+        }
+        "net" => {
+            let id = b.net(v).ok_or_else(bad)?;
+            for fp in &b.footprints {
+                for p in fp.pads.iter().filter(|p| p.net == id) {
+                    r = r.union(&ticad_model::geom::pad_bbox(p));
+                }
+            }
+            for t in b.tracks.iter().filter(|t| t.net == id) {
+                r = r.union(&ticad_model::geom::track_bbox(t));
+            }
+        }
+        _ => return Err(bad()),
+    }
+    if r.is_empty() { Err(bad()) } else { Ok(r) }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for TicadServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("ticad", env!("CARGO_PKG_VERSION")))
+            .with_instructions(INSTRUCTIONS)
+    }
+}
+
+/// Serve MCP over stdio until the client disconnects.
+pub async fn serve_stdio(engine: Engine) -> Result<(), Box<dyn std::error::Error>> {
+    let server = TicadServer::new(engine);
+    let running = server.serve(rmcp::transport::stdio()).await?;
+    running.waiting().await?;
+    Ok(())
+}

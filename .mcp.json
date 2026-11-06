@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ticad": {
+      "command": "./target/release/ticad",
+      "args": ["mcp"]
+    }
+  }
+}

@@ -1,0 +1,14 @@
+[package]
+name = "ticad-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ticad-model = { path = "../ticad-model" }
+ticad-geom = { path = "../ticad-geom" }
+ticad-conn = { path = "../ticad-conn" }
+ticad-drc = { path = "../ticad-drc" }
+ticad-core = { path = "../ticad-core" }
+ticad-route = { path = "../ticad-route" }
+ticad-render = { path = "../ticad-render" }

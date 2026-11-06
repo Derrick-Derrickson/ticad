@@ -184,12 +184,16 @@ impl ViewRequest {
         let mut cu: Vec<(usize, LayerId)> = stack.iter().copied().enumerate().filter(|(_, l)| wanted(*l)).collect();
         cu.reverse();
         cu.sort_by_key(|(_, l)| *l == active);
+        // Zone fills of every layer go underneath all copper, subdued, so pours never hide
+        // tracks and pads on other layers.
+        for &(i, l) in &cu {
+            let base = copper_color(i, n);
+            let k = if l == active { 0.30 } else { 0.18 };
+            layers.push((SceneLayer::ZoneFill(l), rgba(mix(base, bg, k), 1.0)));
+        }
         for (i, l) in cu {
             let base = copper_color(i, n);
-            let is_active = l == active;
-            let c = if is_active { base } else { mix(base, bg, 0.55) };
-            let zc = mix(c, bg, 0.45);
-            layers.push((SceneLayer::ZoneFill(l), rgba(zc, 1.0)));
+            let c = if l == active { base } else { mix(base, bg, 0.55) };
             layers.push((SceneLayer::Board(l), rgba(c, 1.0)));
         }
         if b.copper_layers().iter().any(wanted) {

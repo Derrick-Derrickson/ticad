@@ -5,3 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ticad-engine = { path = "../../crates/ticad-engine" }
+ticad-mcp = { path = "../../crates/ticad-mcp" }
+ticad-render = { path = "../../crates/ticad-render" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

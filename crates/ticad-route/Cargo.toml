@@ -5,3 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ticad-model = { path = "../ticad-model" }
+ticad-geom = { path = "../ticad-geom" }
+ticad-drc = { path = "../ticad-drc" }
+ticad-core = { path = "../ticad-core" }
+
+[dev-dependencies]
+ticad-conn = { path = "../ticad-conn" }
+ticad-geom = { path = "../ticad-geom" }

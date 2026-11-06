@@ -1,1 +1,203 @@
-//! ticad-conn — see the master plan; not yet implemented.
+//! Connectivity and ratsnest: which copper items are electrically joined, and the minimum set of
+//! connections still missing for each net.
+
+use std::collections::HashMap;
+use ticad_geom::{CopperIndex, ItemRef, P};
+use ticad_model::{Board, NetId, Point, TrackGeom};
+
+pub struct UnionFind {
+    parent: Vec<u32>,
+    rank: Vec<u8>,
+}
+
+impl UnionFind {
+    pub fn new(n: usize) -> Self {
+        UnionFind { parent: (0..n as u32).collect(), rank: vec![0; n] }
+    }
+    pub fn find(&mut self, mut x: u32) -> u32 {
+        while self.parent[x as usize] != x {
+            let p = self.parent[x as usize];
+            self.parent[x as usize] = self.parent[p as usize];
+            x = p;
+        }
+        x
+    }
+    pub fn union(&mut self, a: u32, b: u32) -> bool {
+        let (a, b) = (self.find(a), self.find(b));
+        if a == b {
+            return false;
+        }
+        let (ra, rb) = (self.rank[a as usize], self.rank[b as usize]);
+        if ra < rb {
+            self.parent[a as usize] = b;
+        } else {
+            self.parent[b as usize] = a;
+            if ra == rb {
+                self.rank[a as usize] += 1;
+            }
+        }
+        true
+    }
+}
+
+/// A missing connection between two clusters of the same net.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RatsnestEdge {
+    pub net: NetId,
+    pub a: Point,
+    pub b: Point,
+    pub a_item: ItemRef,
+    pub b_item: ItemRef,
+    pub length: f64,
+}
+
+pub struct Connectivity {
+    /// cluster id (union-find root) per index item.
+    pub cluster: Vec<u32>,
+    pub ratsnest: Vec<RatsnestEdge>,
+    /// Items (index ids) that are isolated copper not connected to any pad (dangling).
+    pub dangling: Vec<u32>,
+}
+
+/// Anchor points of an item (where a ratsnest line may attach).
+fn anchors(b: &Board, it: ItemRef) -> Vec<Point> {
+    match it {
+        ItemRef::Track(i) => {
+            let t = &b.tracks[i as usize];
+            match t.geom {
+                TrackGeom::Segment { a, b } => vec![a, b],
+                TrackGeom::Arc { start, end, .. } => vec![start, end],
+            }
+        }
+        ItemRef::Via(i) => vec![b.vias[i as usize].pos],
+        ItemRef::Pad { fp, pad } => vec![b.footprints[fp as usize].pads[pad as usize].pos],
+        _ => vec![],
+    }
+}
+
+pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
+    let n = idx.items.len();
+    let mut uf = UnionFind::new(n);
+    let mut cand = Vec::new();
+    for (i, it) in idx.items.iter().enumerate() {
+        if it.net.is_none() {
+            continue;
+        }
+        for l in it.layers.iter() {
+            cand.clear();
+            idx.query(l, &it.bbox.inflate(1), &mut cand);
+            cand.sort_unstable();
+            cand.dedup_by_key(|e| e.0);
+            for &(j, _) in &cand {
+                if j as usize <= i {
+                    continue;
+                }
+                let jt = &idx.items[j as usize];
+                if jt.net != it.net || !jt.bbox.intersects(&it.bbox.inflate(1)) {
+                    continue;
+                }
+                if uf.find(i as u32) == uf.find(j) {
+                    continue;
+                }
+                if idx.gap_items(i as u32, j, l, 1.0) <= 0.5 {
+                    uf.union(i as u32, j);
+                }
+            }
+            // Fills fully containing this item (no edge in its cells).
+            if it.fill.is_none() {
+                if let Some(p) = it.prims.first() {
+                    let probe = match p {
+                        ticad_geom::Prim::Cap { a, .. } => *a,
+                        ticad_geom::Prim::Poly { pts } => pts[0],
+                    };
+                    for f in idx.fills_containing(l, probe) {
+                        if idx.items[f as usize].net == it.net {
+                            uf.union(i as u32, f);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let cluster: Vec<u32> = (0..n as u32).map(|i| uf.find(i)).collect();
+
+    // Group anchor points per (net, cluster).
+    let mut per_net: HashMap<NetId, HashMap<u32, Vec<(Point, ItemRef)>>> = HashMap::new();
+    let mut has_pad: HashMap<u32, bool> = HashMap::new();
+    for (i, it) in idx.items.iter().enumerate() {
+        if it.net.is_none() {
+            continue;
+        }
+        let c = cluster[i];
+        if matches!(it.item, ItemRef::Pad { .. }) {
+            has_pad.insert(c, true);
+        }
+        let entry = per_net.entry(it.net).or_default().entry(c).or_default();
+        for a in anchors(b, it.item) {
+            entry.push((a, it.item));
+        }
+    }
+    let mut ratsnest = Vec::new();
+    for (net, clusters) in per_net {
+        // Every cluster with an anchor participates (KiCad also links stray track/via clusters).
+        let cl: Vec<&Vec<(Point, ItemRef)>> = clusters.values().filter(|v| !v.is_empty()).collect();
+        if cl.len() < 2 {
+            continue;
+        }
+        // Prim's MST over clusters with nearest-anchor distances.
+        let k = cl.len();
+        let closest = |x: &Vec<(Point, ItemRef)>, y: &Vec<(Point, ItemRef)>| {
+            let mut best = (f64::INFINITY, x[0], y[0]);
+            for &p in x {
+                for &q in y {
+                    let d = p.0.dist(q.0);
+                    if d < best.0 {
+                        best = (d, p, q);
+                    }
+                }
+            }
+            best
+        };
+        let mut in_tree = vec![false; k];
+        let mut best: Vec<(f64, usize)> = vec![(f64::INFINITY, 0); k];
+        in_tree[0] = true;
+        for j in 1..k {
+            best[j] = (closest(cl[0], cl[j]).0, 0);
+        }
+        for _ in 1..k {
+            let (j, _) = (0..k).filter(|&j| !in_tree[j]).map(|j| (j, best[j].0)).fold((usize::MAX, f64::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
+            if j == usize::MAX {
+                break;
+            }
+            in_tree[j] = true;
+            let (d, p, q) = closest(cl[best[j].1], cl[j]);
+            ratsnest.push(RatsnestEdge { net, a: p.0, b: q.0, a_item: p.1, b_item: q.1, length: d });
+            for m in 0..k {
+                if !in_tree[m] {
+                    let dm = closest(cl[j], cl[m]).0;
+                    if dm < best[m].0 {
+                        best[m] = (dm, j);
+                    }
+                }
+            }
+        }
+    }
+    ratsnest.sort_by(|a, b| a.net.cmp(&b.net).then(a.length.total_cmp(&b.length)));
+    let dangling = (0..n as u32)
+        .filter(|&i| {
+            let it = &idx.items[i as usize];
+            matches!(it.item, ItemRef::Track(_) | ItemRef::Via(_)) && !has_pad.get(&cluster[i as usize]).copied().unwrap_or(false)
+        })
+        .collect();
+    Connectivity { cluster, ratsnest, dangling }
+}
+
+/// Convenience: ratsnest for a board.
+pub fn ratsnest(b: &Board) -> Vec<RatsnestEdge> {
+    let idx = CopperIndex::build(b);
+    compute(b, &idx).ratsnest
+}
+
+pub fn p(pt: Point) -> P {
+    P::from(pt)
+}

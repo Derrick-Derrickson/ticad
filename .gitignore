@@ -5,3 +5,4 @@ target/
 /third_party/kicad-install/
 /third_party/*.log
 /corpus/boards/
+/corpus/golden/
