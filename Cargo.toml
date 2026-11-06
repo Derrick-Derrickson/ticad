@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/ticad-model",
+    "crates/ticad-sexpr",
+    "crates/ticad-geom",
+    "crates/ticad-gpu",
+    "crates/ticad-render",
+    "crates/ticad-drc",
+    "crates/ticad-conn",
+    "crates/ticad-zone",
+    "crates/ticad-route",
+    "crates/ticad-bridge",
+    "crates/ticad-core",
+    "crates/ticad-mcp",
+    "crates/ticad-dsl",
+    "crates/ticad-agent",
+    "crates/ticad-ui",
+    "apps/ticad",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
