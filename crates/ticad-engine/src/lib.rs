@@ -691,3 +691,38 @@ pub fn parse_xy(s: &str) -> Option<(f64, f64)> {
     let y = it.next()?.parse().ok()?;
     Some((x, y))
 }
+
+/// Number of unrouted connections.
+pub fn unrouted_count(b: &Board) -> usize {
+    ticad_conn::ratsnest(b).len()
+}
+
+/// Nets of every unrouted connection (one entry per connection).
+pub fn ratsnest_nets(b: &Board) -> Vec<NetId> {
+    ticad_conn::ratsnest(b).into_iter().map(|e| e.net).collect()
+}
+
+/// A copper index with a convenience DRC query (keeps dependents off the geometry crates).
+pub struct CopperIndexHandle(pub ticad_geom::CopperIndex);
+
+impl CopperIndexHandle {
+    pub fn build(b: &Board) -> Self {
+        CopperIndexHandle(ticad_geom::CopperIndex::build(b))
+    }
+    /// Clearance/short violations that involve tracks or vias of the given nets
+    /// (zone fills excluded: they would be refilled).
+    pub fn clearance_errors_on(&self, b: &Board, nets: &[String]) -> usize {
+        let ids: Vec<NetId> = nets.iter().filter_map(|n| b.net(n)).collect();
+        ticad_drc::copper_clearance(b, &self.0, &Default::default())
+            .into_iter()
+            .filter(|v| !v.items.iter().any(|i| matches!(i, ItemRef::ZoneFill { .. })))
+            .filter(|v| {
+                v.items.iter().any(|i| match i {
+                    ItemRef::Track(t) => ids.contains(&b.tracks[*t as usize].net),
+                    ItemRef::Via(t) => ids.contains(&b.vias[*t as usize].net),
+                    _ => false,
+                })
+            })
+            .count()
+    }
+}

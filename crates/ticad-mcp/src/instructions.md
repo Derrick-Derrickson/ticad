@@ -12,3 +12,10 @@ Workflow:
    required vs actual clearance and the furthest legal point, so you can correct in one step. Use
    route_via to change layer. 45-degree and orthogonal segments route most cleanly.
 4. checkpoint before risky changes; restore if they go badly. Run drc to verify. board_save to write.
+
+For bulk work, use `exec` with a tl script, which costs far fewer tokens than individual calls:
+  @U3.7            start a route at a pad        > X,Y / > +DX,+DY / > @R12.1   segments
+  v B.Cu           via + switch layer            u [N] undo   .  commit   x  abort
+  mv REF X,Y [rDEG]   rot REF DEG   del X,Y   rip NET
+  ?v X,Y WxH [tN] [cu] [hl NET] | ?v fit:ref:U3 [tN]   ?p X,Y   ?n NET   ?u   ?fp REF   drc
+  ck NAME / rs NAME / diff NAME / undo / redo / save

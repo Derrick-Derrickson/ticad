@@ -1,0 +1,163 @@
+//! `ticad bench`: rip up routed connections on corpus boards and measure how well (and how
+//! cheaply) a model re-routes them, per harness mode.
+
+use crate::model::Model;
+use crate::{Agent, AgentConfig, RunStats};
+use std::path::{Path, PathBuf};
+use ticad_engine::Engine;
+use ticad_model::{Board, NetId, PadKind};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Streaming tl harness.
+    Native,
+    /// One JSON tool call per action.
+    Tools,
+}
+
+#[derive(Clone, Debug)]
+pub struct Task {
+    pub board: PathBuf,
+    pub nets: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Score {
+    pub task: String,
+    pub mode: String,
+    pub target: usize,
+    pub routed: usize,
+    pub clearance_errors: usize,
+    pub stats: RunStats,
+}
+
+impl Score {
+    pub fn row(&self) -> String {
+        let u = &self.stats.usage;
+        format!(
+            "{:<38} {:<6} routed {:>2}/{:<2} drc {:>2} | turns {:>3} lines {:>4} rej {:>3} img {:>3} | in {:>8} out {:>7} cache_r {:>8} | out/conn {:>6.0} | {}",
+            self.task,
+            self.mode,
+            self.routed,
+            self.target,
+            self.clearance_errors,
+            self.stats.turns,
+            self.stats.lines,
+            self.stats.rejects,
+            self.stats.images,
+            u.input,
+            u.output,
+            u.cache_read,
+            if self.routed > 0 { u.output as f64 / self.routed as f64 } else { f64::NAN },
+            self.stats.stop
+        )
+    }
+}
+
+/// Pick up to `n` short two-pad SMD/THT nets that are fully routed in the original board.
+pub fn pick_nets(b: &Board, n: usize) -> Vec<String> {
+    let mut cands: Vec<(i64, String)> = Vec::new();
+    for (id, name) in b.nets.iter().enumerate().skip(1) {
+        let id = NetId(id as u32);
+        let pads: Vec<_> = b.footprints.iter().flat_map(|f| f.pads.iter()).filter(|p| p.net == id && p.kind != PadKind::NpThruHole).collect();
+        if pads.len() != 2 || b.zones.iter().any(|z| z.net == id) {
+            continue;
+        }
+        if !b.tracks.iter().any(|t| t.net == id) {
+            continue;
+        }
+        let d = (pads[0].pos.dist(pads[1].pos)) as i64;
+        cands.push((d, name.clone()));
+    }
+    cands.sort();
+    // Spread across lengths: take every k-th.
+    let k = (cands.len() / n.max(1)).max(1);
+    cands.into_iter().step_by(k).take(n).map(|c| c.1).collect()
+}
+
+pub fn run_task<M: Model>(model: M, mode: Mode, task: &Task, cfg: &AgentConfig, log: &mut dyn FnMut(&str)) -> Score {
+    let mut e = Engine::new();
+    e.open(&task.board).expect("open");
+    for n in &task.nets {
+        let _ = e.rip_net(n);
+    }
+    let before = ticad_engine::unrouted_count(e.board().unwrap());
+    let target = task.nets.iter().map(|n| net_unrouted(e.board().unwrap(), n)).sum::<usize>();
+    let goal = format!(
+        "Route these nets so they have no unrouted connections, without design-rule violations: {}. Leave everything else as it is.",
+        task.nets.join(", ")
+    );
+    let mut model = model;
+    let stats = match mode {
+        Mode::Native => {
+            let mut a = Agent::new(model, cfg.clone(), &e, &goal);
+            a.run(&mut e, log)
+        }
+        Mode::Tools => crate::toolagent::run(&mut model, cfg, &mut e, &goal, log),
+    };
+    let b = e.board().unwrap();
+    let after: usize = task.nets.iter().map(|n| net_unrouted(b, n)).sum();
+    let _ = before;
+    let idx = ticad_geom_index(b);
+    let errs = ticad_drc_count(b, &idx, &task.nets);
+    Score {
+        task: format!("{}:{}", task.board.file_stem().unwrap().to_string_lossy(), task.nets.len()),
+        mode: format!("{mode:?}"),
+        target,
+        routed: target.saturating_sub(after),
+        clearance_errors: errs,
+        stats,
+    }
+}
+
+fn net_unrouted(b: &Board, n: &str) -> usize {
+    let Some(id) = b.net(n) else { return 0 };
+    ticad_conn_ratsnest(b).into_iter().filter(|e| e == &id).count()
+}
+
+// Small indirections keep the dependency list in one place.
+fn ticad_conn_ratsnest(b: &Board) -> Vec<NetId> {
+    ticad_engine_ratsnest_nets(b)
+}
+fn ticad_engine_ratsnest_nets(b: &Board) -> Vec<NetId> {
+    ticad_engine::ratsnest_nets(b)
+}
+fn ticad_geom_index(b: &Board) -> std::sync::Arc<ticad_engine::CopperIndexHandle> {
+    std::sync::Arc::new(ticad_engine::CopperIndexHandle::build(b))
+}
+fn ticad_drc_count(b: &Board, idx: &ticad_engine::CopperIndexHandle, nets: &[String]) -> usize {
+    idx.clearance_errors_on(b, nets)
+}
+
+pub fn default_tasks(root: &Path, nets_per_board: usize) -> Vec<Task> {
+    ["pic_programmer/pic_programmer", "ecc83/ecc83-pp", "interf_u/interf_u", "multichannel/multichannel_mixer"]
+        .iter()
+        .filter_map(|n| {
+            let p = root.join(format!("{n}.kicad_pcb"));
+            let (b, _) = ticad_model::load(&p).ok()?;
+            Some(Task { nets: pick_nets(&b, nets_per_board), board: p })
+        })
+        .collect()
+}
+
+/// Oracle "model" for offline benchmarking: replays the original routing of the ripped nets as
+/// tl. Any REJECT here is a false positive in route mode (the original board is DRC-clean).
+pub fn oracle_script(original: &Board, nets: &[String]) -> String {
+    use ticad_model::TrackGeom;
+    let mut s = String::new();
+    for n in nets {
+        let Some(id) = original.net(n) else { continue };
+        for t in original.tracks.iter().filter(|t| t.net == id) {
+            let (a, b) = match t.geom {
+                TrackGeom::Segment { a, b } => (a, b),
+                TrackGeom::Arc { start, end, .. } => (start, end),
+            };
+            s.push_str(&format!("@{a} {} net {n} w{}\n> {b}\n.\n", t.layer, ticad_model::fmt_mm(t.width)));
+        }
+        for v in original.vias.iter().filter(|v| v.net == id) {
+            s.push_str(&format!("@{} {} net {n}\nv {}\n.\n", v.pos, v.layers.0, v.layers.1));
+        }
+    }
+    s.push_str("done\n");
+    s
+}

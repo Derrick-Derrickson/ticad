@@ -326,6 +326,15 @@ impl TicadServer {
     async fn route_abort(&self) -> Result<CallToolResult, ErrorData> {
         text(self.e().route_abort())
     }
+    #[tool(description = "Run a script in tl, ticad's compact layout language (one command per line; see the server instructions). Stops at the first error/rejection. Far fewer tokens than individual tool calls.")]
+    async fn exec(&self, Parameters(a): Parameters<ExecArg>) -> Result<CallToolResult, ErrorData> {
+        let mut e = self.e();
+        let res = ticad_dsl::exec_script(&mut e, &a.script, false);
+        let text = ticad_dsl::summarize(&res);
+        let png = res.iter().rev().find_map(|r| r.reply.png.clone());
+        let is_error = res.last().is_some_and(|r| r.reply.is_error);
+        to_result(Ok(Reply { text, png, is_error }))
+    }
     #[tool(description = "Configure route-step images (on/off, token budget, region size).")]
     async fn route_options(&self, Parameters(a): Parameters<RouteOptsArg>) -> Result<CallToolResult, ErrorData> {
         let mut e = self.e();

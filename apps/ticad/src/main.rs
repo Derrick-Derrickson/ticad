@@ -62,6 +62,87 @@ fn main() {
                 }
             }
         }
+        Some("exec") if args.len() >= 3 => {
+            let mut e = open(&args[1]);
+            let script = if args[2] == "-" {
+                let mut s = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).unwrap();
+                s
+            } else {
+                std::fs::read_to_string(&args[2]).expect("script")
+            };
+            let res = ticad_dsl::exec_script(&mut e, &script, true);
+            print!("{}", ticad_dsl::summarize(&res));
+            if let Some(out) = args.get(3) {
+                println!("{}", e.save(Some(std::path::Path::new(out))).unwrap());
+            }
+        }
+        Some("agent") if args.len() >= 2 => {
+            let mut e = open(&args[1]);
+            let goal = flag(&args, "--goal").unwrap_or_else(|| "Route all unrouted connections without design-rule violations.".into());
+            let mut cfg = ticad_agent::AgentConfig::default();
+            if let Some(m) = flag(&args, "--model") {
+                cfg.model = m;
+            }
+            if let Some(ef) = flag(&args, "--effort") {
+                cfg.effort = ef;
+            }
+            let model = match ticad_agent::model::Anthropic::from_env() {
+                Ok(m) => m,
+                Err(err) => {
+                    eprintln!("ticad agent: {err}");
+                    std::process::exit(1);
+                }
+            };
+            let mut a = ticad_agent::Agent::new(model, cfg, &e, &goal);
+            let st = a.run(&mut e, &mut |s| eprintln!("{s}"));
+            eprintln!("{st:?}");
+            if let Some(out) = flag(&args, "--out") {
+                println!("{}", e.save(Some(std::path::Path::new(&out))).unwrap());
+            }
+        }
+        Some("bench") => bench(&args),
         _ => print!("{USAGE}"),
+    }
+}
+
+fn flag(args: &[String], name: &str) -> Option<String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
+}
+
+/// ticad bench [--corpus DIR] [--nets N] [--modes native,tools] [--oracle] [--model M]
+fn bench(args: &[String]) {
+    use ticad_agent::bench::*;
+    let root = PathBuf::from(flag(args, "--corpus").unwrap_or_else(|| "corpus/boards".into()));
+    let n: usize = flag(args, "--nets").and_then(|s| s.parse().ok()).unwrap_or(4);
+    let oracle = args.iter().any(|a| a == "--oracle");
+    let modes: Vec<Mode> = flag(args, "--modes")
+        .unwrap_or_else(|| if oracle { "native".into() } else { "native,tools".into() })
+        .split(',')
+        .map(|m| if m == "tools" { Mode::Tools } else { Mode::Native })
+        .collect();
+    let mut cfg = ticad_agent::AgentConfig { verbose: args.iter().any(|a| a == "-v"), ..Default::default() };
+    if let Some(m) = flag(args, "--model") {
+        cfg.model = m;
+    }
+    let tasks = default_tasks(&root, n);
+    let mut rows = Vec::new();
+    for t in &tasks {
+        for &mode in &modes {
+            let mut log = |s: &str| eprintln!("{s}");
+            let score = if oracle {
+                let (orig, _) = ticad_model::load(&t.board).unwrap();
+                let model = ticad_agent::model::Scripted { turns: vec![oracle_script(&orig, &t.nets)], requests: vec![] };
+                run_task(model, mode, t, &cfg, &mut log)
+            } else {
+                let model = ticad_agent::model::Anthropic::from_env().unwrap_or_else(|e| {
+                    eprintln!("ticad bench: {e} (or use --oracle for an offline run)");
+                    std::process::exit(1)
+                });
+                run_task(model, mode, t, &cfg, &mut log)
+            };
+            println!("{}", score.row());
+            rows.push(score);
+        }
     }
 }

@@ -1,1 +1,321 @@
-//! ticad-dsl — see the master plan; not yet implemented.
+//! **tl** — the ticad layout language. Terse, line-oriented, written by a model as plain text and
+//! executed line by line *while it streams*.
+//!
+//! ```text
+//! @U3.7 [LAYER] [wW]        begin a route at a pad          (LAYER: F.Cu B.Cu In1.Cu L1..Ln)
+//! @X,Y LAYER [net NAME]     begin a route at a point
+//! > X,Y                     segment to absolute mm
+//! > +DX,+DY                 segment relative to the head
+//! > @R12.1                  segment to a pad centre
+//! v LAYER                   via, continue on LAYER
+//! u [N]                     undo N route steps
+//! .                         commit the route
+//! x                         abort the route
+//! mv REF X,Y [rDEG]         place a footprint (absolute)
+//! rot REF DEG               set rotation
+//! del X,Y [LAYER]           delete tracks/vias under a point
+//! rip NET                   rip up a net
+//! ?v [X,Y WxH | fit:board | fit:ref:U3 | fit:net:GND | fit:pad:U3.7] [tN] [cu|all|LAYER,..] [hl NET] [on LAYER]
+//! ?p X,Y [LAYER]            probe
+//! ?n NET    ?u [N]    ?f [FILTER]    ?fp REF    ?i
+//! drc [X0,Y0,X1,Y1]
+//! ck NAME   rs NAME   diff NAME   undo   redo   save [PATH]
+//! # comment
+//! ```
+
+use ticad_engine::{parse_xy, Engine, EngineError, Reply};
+use ticad_model::{mm_f64, Point, Rect};
+use ticad_render::{LayerFilter, ViewRequest};
+
+/// Result of executing one line.
+#[derive(Clone, Default)]
+pub struct LineResult {
+    pub line: String,
+    pub reply: Reply,
+    /// The model should see this before continuing (rejection, error, view, query).
+    pub needs_attention: bool,
+}
+
+fn need(reply: Reply) -> LineResult {
+    LineResult { line: String::new(), reply, needs_attention: true }
+}
+fn quiet(reply: Reply) -> LineResult {
+    let attention = reply.is_error;
+    LineResult { line: String::new(), reply, needs_attention: attention }
+}
+
+fn t(r: Result<String, EngineError>) -> Reply {
+    match r {
+        Ok(s) => Reply::text(s),
+        Err(e) => Reply::error(e.0),
+    }
+}
+fn rp(r: Result<Reply, EngineError>) -> Reply {
+    r.unwrap_or_else(|e| Reply::error(e.0))
+}
+
+/// Execute one line of tl.
+pub fn exec_line(e: &mut Engine, line: &str) -> Option<LineResult> {
+    let l = line.split_once('#').map_or(line, |(a, _)| a).trim();
+    if l.is_empty() {
+        return None;
+    }
+    let toks: Vec<&str> = l.split_whitespace().collect();
+    let mut r = run(e, &toks, l);
+    r.line = l.to_owned();
+    Some(r)
+}
+
+fn arg_xy(s: Option<&&str>) -> Result<(f64, f64), EngineError> {
+    s.and_then(|s| parse_xy(s)).ok_or_else(|| EngineError("expected X,Y in mm".into()))
+}
+
+fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
+    let cmd = toks[0];
+    let rest = &toks[1..];
+    // Route-step images are suppressed in the language: the model asks with ?v when it wants to look.
+    let saved = e.route_image.enabled;
+    e.route_image.enabled = false;
+    let out = match cmd {
+        _ if cmd.starts_with('@') => {
+            let from = &cmd[1..];
+            let mut layer = None;
+            let mut width = None;
+            let mut net = None;
+            let mut i = 0;
+            while i < rest.len() {
+                let a = rest[i];
+                if a == "net" {
+                    net = rest.get(i + 1).copied();
+                    i += 1;
+                } else if let Some(w) = a.strip_prefix('w').and_then(|w| w.parse::<f64>().ok()) {
+                    width = Some(w);
+                } else {
+                    layer = Some(a);
+                }
+                i += 1;
+            }
+            let r = rp(e.route_begin(from, layer, width, net));
+            quiet(r)
+        }
+        ">" => {
+            let Some(target) = rest.first() else { return need(Reply::error("> needs a target")) };
+            let r = if let Some(pad) = target.strip_prefix('@') {
+                rp(e.route_to_pad(pad))
+            } else if let Some((dx, dy)) = parse_rel(target) {
+                match e.route.as_ref() {
+                    Some(r) => {
+                        let h = r.head;
+                        rp(e.route_to_pt(Point::new(h.x + mm_f64(dx), h.y + mm_f64(dy))))
+                    }
+                    None => Reply::error("no active route"),
+                }
+            } else {
+                match parse_xy(target) {
+                    Some((x, y)) => rp(e.route_to(x, y)),
+                    None => Reply::error(format!("bad target '{target}'")),
+                }
+            };
+            quiet(r)
+        }
+        "v" => quiet(rp(e.route_via(rest.first().copied().unwrap_or("B.Cu")))),
+        "u" => quiet(rp(e.route_undo(rest.first().and_then(|n| n.parse().ok()).unwrap_or(1)))),
+        "." | "c" => quiet(t(e.route_commit())),
+        "x" => quiet(t(e.route_abort())),
+        "mv" => {
+            let (Some(r), Ok((x, y))) = (rest.first(), arg_xy(rest.get(1))) else { return need(Reply::error("mv REF X,Y [rDEG]")) };
+            let rot = rest.get(2).and_then(|s| s.strip_prefix('r')).and_then(|s| s.parse().ok());
+            quiet(t(e.place(r, Some(x), Some(y), rot)))
+        }
+        "rot" => {
+            let (Some(r), Some(d)) = (rest.first(), rest.get(1).and_then(|s| s.parse().ok())) else { return need(Reply::error("rot REF DEG")) };
+            quiet(t(e.place(r, None, None, Some(d))))
+        }
+        "del" => match arg_xy(rest.first()) {
+            Ok((x, y)) => {
+                let layer = match rest.get(1).map(|l| e.layer(l)).transpose() {
+                    Ok(l) => l,
+                    Err(err) => return need(Reply::error(err.0)),
+                };
+                quiet(t(e.delete_track_at(Point::mm(x, y), layer)))
+            }
+            Err(err) => need(Reply::error(err.0)),
+        },
+        "rip" => quiet(t(rest.first().map_or(Err(EngineError("rip NET".into())), |n| e.rip_net(n)))),
+        "?v" => need(rp(view(e, rest))),
+        "?p" => match arg_xy(rest.first()) {
+            Ok((x, y)) => {
+                let layer = match rest.get(1).map(|l| e.layer(l)).transpose() {
+                    Ok(l) => l,
+                    Err(err) => return need(Reply::error(err.0)),
+                };
+                need(t(e.probe(Point::mm(x, y), layer, 0)))
+            }
+            Err(err) => need(Reply::error(err.0)),
+        },
+        "?n" => need(t(rest.first().map_or(Err(EngineError("?n NET".into())), |n| e.net(n)))),
+        "?u" => need(t(e.unrouted(rest.first().and_then(|n| n.parse().ok()).unwrap_or(30)))),
+        "?f" => need(t(e.footprints(rest.first().copied(), 200))),
+        "?fp" => need(t(rest.first().map_or(Err(EngineError("?fp REF".into())), |r| e.footprint(r)))),
+        "?i" => need(t(e.info())),
+        "drc" => {
+            let region = rest.first().and_then(|s| {
+                let v: Vec<f64> = s.split(',').filter_map(|x| x.parse().ok()).collect();
+                (v.len() == 4).then(|| Rect::from_points(Point::mm(v[0], v[1]), Point::mm(v[2], v[3])))
+            });
+            need(t(e.drc(region, 20)))
+        }
+        "ck" => quiet(t(rest.first().map_or(Err(EngineError("ck NAME".into())), |n| e.checkpoint(n)))),
+        "rs" => quiet(t(rest.first().map_or(Err(EngineError("rs NAME".into())), |n| e.restore(n)))),
+        "diff" => need(t(rest.first().map_or(Err(EngineError("diff NAME".into())), |n| e.diff(n)))),
+        "done" => quiet(Reply::text("done")),
+        "undo" => quiet(t(e.undo())),
+        "redo" => quiet(t(e.redo())),
+        "save" => quiet(t(e.save(rest.first().map(std::path::Path::new)))),
+        _ => need(Reply::error(format!("unknown command '{raw}'"))),
+    };
+    e.route_image.enabled = saved;
+    out
+}
+
+fn parse_rel(s: &str) -> Option<(f64, f64)> {
+    let (a, b) = s.split_once(',')?;
+    if !(a.starts_with('+') || a.starts_with('-')) || !(b.starts_with('+') || b.starts_with('-')) {
+        return None;
+    }
+    Some((a.parse().ok()?, b.parse().ok()?))
+}
+
+fn view(e: &mut Engine, args: &[&str]) -> Result<Reply, EngineError> {
+    let mut req = ViewRequest::default();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i];
+        if let Some(f) = a.strip_prefix("fit:") {
+            let r = fit(e, f)?;
+            req.center_mm = Some((ticad_model::to_mm(r.center().x), ticad_model::to_mm(r.center().y)));
+            req.size_mm = Some((ticad_model::to_mm(r.width()) + 1.0, ticad_model::to_mm(r.height()) + 1.0));
+        } else if let Some(n) = a.strip_prefix('t').and_then(|n| n.parse().ok()) {
+            req.tokens = Some(n);
+        } else if a == "cu" {
+            req.layers = LayerFilter::Copper;
+        } else if a == "all" {
+            req.layers = LayerFilter::All;
+        } else if a == "hl" {
+            let n = args.get(i + 1).ok_or_else(|| EngineError("hl NET".into()))?;
+            req.highlight_net = Some(e.board()?.net(n).ok_or_else(|| EngineError(format!("no net '{n}'")))?.0);
+            i += 1;
+        } else if a == "on" {
+            req.active = Some(e.layer(args.get(i + 1).ok_or_else(|| EngineError("on LAYER".into()))?)?);
+            i += 1;
+        } else if let Some((w, h)) = a.split_once('x').and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?))) {
+            req.size_mm = Some((w, h));
+        } else if let Some(c) = parse_xy(a) {
+            req.center_mm = Some(c);
+        } else if a.contains('.') && a.contains(',') || a.contains(".Cu") || a.contains(".User") || a.contains("Edge") {
+            req.layers = LayerFilter::Only(a.split(',').map(|l| e.layer(l)).collect::<Result<_, _>>()?);
+        } else {
+            return Err(EngineError(format!("?v: don't understand '{a}'")));
+        }
+        i += 1;
+    }
+    e.view(&req, &[])
+}
+
+fn fit(e: &Engine, f: &str) -> Result<Rect, EngineError> {
+    let b = e.board()?;
+    let bad = || EngineError(format!("bad fit '{f}'"));
+    if f == "board" {
+        return Ok(b.bbox());
+    }
+    let (k, v) = f.split_once(':').ok_or_else(bad)?;
+    let mut r = Rect::EMPTY;
+    match k {
+        "ref" => {
+            let fp = b.footprint(v).ok_or_else(bad)?;
+            for p in &fp.pads {
+                r = r.union(&ticad_model::geom::pad_bbox(p));
+            }
+            for g in &fp.graphics {
+                r = r.union(&ticad_model::geom::graphic_bbox(g));
+            }
+        }
+        "pad" => {
+            let (fi, pi) = b.find_pad(v).ok_or_else(bad)?;
+            r = ticad_model::geom::pad_bbox(&b.footprints[fi].pads[pi]).inflate(1_000_000);
+        }
+        "net" => {
+            let id = b.net(v).ok_or_else(bad)?;
+            for fp in &b.footprints {
+                for p in fp.pads.iter().filter(|p| p.net == id) {
+                    r = r.union(&ticad_model::geom::pad_bbox(p));
+                }
+            }
+        }
+        _ => return Err(bad()),
+    }
+    if r.is_empty() { Err(bad()) } else { Ok(r) }
+}
+
+/// Feeds streamed text, executing each completed line.
+#[derive(Default)]
+pub struct StreamExec {
+    buf: String,
+    /// Text consumed so far (exactly what was executed, line by line).
+    pub consumed: String,
+}
+
+impl StreamExec {
+    /// Push a chunk; returns results for every line completed by it. Stops at the first result
+    /// needing attention (remaining buffered text is discarded: the model must react first).
+    pub fn push(&mut self, e: &mut Engine, chunk: &str) -> (Vec<LineResult>, bool) {
+        self.buf.push_str(chunk);
+        let mut out = Vec::new();
+        while let Some(nl) = self.buf.find('\n') {
+            let line: String = self.buf.drain(..=nl).collect();
+            self.consumed.push_str(&line);
+            if let Some(r) = exec_line(e, line.trim_end()) {
+                let stop = r.needs_attention;
+                out.push(r);
+                if stop {
+                    self.buf.clear();
+                    return (out, true);
+                }
+            }
+        }
+        (out, false)
+    }
+
+    /// End of stream: execute any final unterminated line.
+    pub fn finish(&mut self, e: &mut Engine) -> Vec<LineResult> {
+        let rest = std::mem::take(&mut self.buf);
+        self.consumed.push_str(&rest);
+        exec_line(e, rest.trim_end()).into_iter().collect()
+    }
+}
+
+/// Run a whole script; stops at the first line that needs attention unless `keep_going`.
+pub fn exec_script(e: &mut Engine, script: &str, keep_going: bool) -> Vec<LineResult> {
+    let mut out = Vec::new();
+    for line in script.lines() {
+        if let Some(r) = exec_line(e, line) {
+            let stop = r.reply.is_error && !keep_going;
+            out.push(r);
+            if stop {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Compact transcript of results for feeding back to a model.
+pub fn summarize(results: &[LineResult]) -> String {
+    let mut s = String::new();
+    for r in results {
+        let first = r.reply.text.lines().next().unwrap_or("");
+        let body = if r.needs_attention || r.reply.is_error { r.reply.text.trim_end().to_owned() } else { first.to_owned() };
+        s.push_str(&format!("{} => {}\n", r.line, body));
+    }
+    s
+}

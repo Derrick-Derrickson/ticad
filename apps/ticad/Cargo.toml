@@ -8,4 +8,7 @@ license.workspace = true
 ticad-engine = { path = "../../crates/ticad-engine" }
 ticad-mcp = { path = "../../crates/ticad-mcp" }
 ticad-render = { path = "../../crates/ticad-render" }
+ticad-dsl = { path = "../../crates/ticad-dsl" }
+ticad-agent = { path = "../../crates/ticad-agent" }
+ticad-model = { path = "../../crates/ticad-model" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

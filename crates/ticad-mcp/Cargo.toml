@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 ticad-engine = { path = "../ticad-engine" }
+ticad-dsl = { path = "../ticad-dsl" }
 ticad-model = { path = "../ticad-model" }
 ticad-render = { path = "../ticad-render" }
 rmcp = { version = "3.9", features = ["server", "macros", "transport-io", "schemars"] }
