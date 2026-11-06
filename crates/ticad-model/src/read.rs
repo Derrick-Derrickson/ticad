@@ -383,6 +383,25 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         }
         _ => PadShape::Rect,
     };
+    // Chamfers turn a rect/roundrect into a chamfered rect (KiCad does the same on load).
+    let corners = e.child("chamfer").map_or(0u8, |c| {
+        c.args().iter().filter_map(|a| a.as_str()).fold(0, |m, t| {
+            m | match t {
+                "top_left" => 1,
+                "top_right" => 2,
+                "bottom_left" => 4,
+                "bottom_right" => 8,
+                _ => 0,
+            }
+        })
+    });
+    let shape = match shape {
+        PadShape::RoundRect { rratio } | PadShape::ChamferedRect { rratio, .. } if corners != 0 => {
+            PadShape::ChamferedRect { rratio, chamfer_ratio: e.child_f64("chamfer_ratio").unwrap_or(0.2), corners }
+        }
+        PadShape::Rect if corners != 0 => PadShape::ChamferedRect { rratio: 0.0, chamfer_ratio: e.child_f64("chamfer_ratio").unwrap_or(0.2), corners },
+        s => s,
+    };
     let size = e.child("size").map_or((0, 0), |s| (mm(s.arg(0)), mm(s.arg(1))));
     let drill = e.child("drill").and_then(|d| {
         let oval = d.has_flag("oval");

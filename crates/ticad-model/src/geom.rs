@@ -99,7 +99,8 @@ pub fn pad_polygon(p: &Pad, err: f64) -> Vec<Point> {
         PadShape::Circle => circle_pts(0.0, 0.0, w / 2.0, err),
         PadShape::Rect => rect_pts(w, h, 0.0),
         PadShape::Oval => rect_pts(w, h, w.min(h) / 2.0).into_iter().collect(),
-        PadShape::RoundRect { rratio } | PadShape::ChamferedRect { rratio, .. } => rect_pts(w, h, w.min(h) * rratio),
+        PadShape::RoundRect { rratio } => rect_pts(w, h, w.min(h) * rratio),
+        PadShape::ChamferedRect { rratio, chamfer_ratio, corners } => chamfer_pts(w, h, w.min(h) * rratio, w.min(h) * chamfer_ratio, *corners),
         PadShape::Trapezoid { delta } => {
             let (dx, dy) = (delta.x as f64 / 2.0, delta.y as f64 / 2.0);
             vec![
@@ -150,6 +151,35 @@ fn rect_pts(w: f64, h: f64, r: f64) -> Vec<(f64, f64)> {
     v
 }
 
+/// Rectangle with per-corner chamfers (bit 1=top-left, 2=top-right, 4=bottom-left,
+/// 8=bottom-right; top = -y) and rounding radius `r` on the other corners.
+fn chamfer_pts(w: f64, h: f64, r: f64, c: f64, corners: u8) -> Vec<(f64, f64)> {
+    let (hw, hh) = (w / 2.0, h / 2.0);
+    let mut v = Vec::new();
+    // Clockwise in screen space starting at top-left: TL, TR, BR, BL.
+    let spec = [(1u8, -hw, -hh, 180.0f64), (2, hw, -hh, 270.0), (8, hw, hh, 0.0), (4, -hw, hh, 90.0)];
+    for (bit, x, y, a0) in spec {
+        let sx = if x < 0.0 { 1.0 } else { -1.0 };
+        let sy = if y < 0.0 { 1.0 } else { -1.0 };
+        if corners & bit != 0 && c > 0.0 {
+            // Two points of the 45-degree cut, in traversal order.
+            let p1 = (x, y + sy * c);
+            let p2 = (x + sx * c, y);
+            let pts = if bit == 1 || bit == 8 { [p1, p2] } else { [p2, p1] };
+            v.extend(pts);
+        } else if r > 0.0 {
+            let (cx, cy) = (x + sx * r, y + sy * r);
+            for k in 0..=6 {
+                let t = (a0 + 90.0 * k as f64 / 6.0).to_radians();
+                v.push((cx + r * t.cos(), cy + r * t.sin()));
+            }
+        } else {
+            v.push((x, y));
+        }
+    }
+    v
+}
+
 pub fn pad_bbox(p: &Pad) -> Rect {
     let mut r = Rect::EMPTY;
     for q in pad_polygon(p, 5000.0) {
@@ -161,4 +191,20 @@ pub fn pad_bbox(p: &Pad) -> Rect {
         }
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chamfered_square() {
+        let v = chamfer_pts(2.0, 2.0, 0.0, 0.5, 15);
+        assert_eq!(v.len(), 8);
+        // Corner points are cut away.
+        assert!(!v.iter().any(|&(x, y)| x.abs() == 1.0 && y.abs() == 1.0));
+        // Area of a 2x2 square minus four 0.5x0.5/2 triangles = 3.5
+        let n = v.len();
+        let a: f64 = (0..n).map(|i| v[i].0 * v[(i + 1) % n].1 - v[(i + 1) % n].0 * v[i].1).sum::<f64>() / 2.0;
+        assert!((a.abs() - 3.5).abs() < 1e-9, "{a}");
+    }
 }

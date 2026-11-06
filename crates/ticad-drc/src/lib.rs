@@ -88,17 +88,24 @@ impl Resolver {
                 }
             }
             if let Some(v) = hit {
-                return v.max(min);
+                // Custom rules override the board minimum (only local overrides are clamped).
+                return v;
             }
         }
+        let mut implicit = None;
         if b.is_coupled_pair(a.net, c.net) {
             let gap = |n: NetId| b.netclass_for(n).filter(|k| k.diff_pair_gap > 0 && k.diff_pair_gap < k.clearance).map(|k| k.diff_pair_gap);
-            if let Some(g) = gap(a.net).or(gap(c.net)) {
-                return g.max(min);
-            }
+            implicit = gap(a.net).or(gap(c.net));
         }
         let nc = |n: NetId| b.netclass_for(n).map_or(b.rules.clearance, |k| k.clearance);
-        nc(a.net).max(nc(c.net)).max(min)
+        let mut v = implicit.unwrap_or_else(|| nc(a.net).max(nc(c.net)));
+        // Implicit results are max'ed with "classic" local clearances (zones) and the board min.
+        for it in [a.item, c.item] {
+            if let ItemRef::ZoneFill { zone, .. } = it {
+                v = v.max(b.zones[zone as usize].clearance);
+            }
+        }
+        v.max(min)
     }
 
     /// Required clearance between a drilled hole and copper.

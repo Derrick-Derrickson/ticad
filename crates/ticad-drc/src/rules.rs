@@ -332,7 +332,19 @@ impl Ctx<'_> {
             "NetClass" => Val::S(b.netclass_for(s.net).map_or("Default".into(), |c| c.name.clone())),
             "NetName" => Val::S(b.net_name(s.net).to_owned()),
             "Type" => Val::S(type_name(s.item).into()),
-            "Layer" => Val::S(self.layer.map_or(String::new(), |l| l.name())),
+            // KiCad's `Layer` is the item's own (primary) layer, not the layer being tested.
+            "Layer" => Val::S(match s.item {
+                ItemRef::Track(i) => b.tracks[i as usize].layer.name(),
+                ItemRef::Via(i) => b.vias[i as usize].layers.0.name(),
+                ItemRef::Pad { fp, .. } => b.footprints[fp as usize].layer.name(),
+                ItemRef::ZoneFill { zone, .. } => {
+                    let z = &b.zones[zone as usize];
+                    // ZONE::GetLayer(): first layer of its set in layer-id order (F.Cu, B.Cu, In1..).
+                    z.layers.iter().next().map_or(String::new(), |l| l.name())
+                }
+                ItemRef::Graphic(i) => b.graphics[i as usize].layer.name(),
+                ItemRef::FpGraphic { fp, idx } => b.footprints[fp as usize].graphics[idx as usize].layer.name(),
+            }),
             "Reference" => match s.item {
                 ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => Val::S(b.footprints[fp as usize].reference.clone()),
                 _ => Val::Null,
