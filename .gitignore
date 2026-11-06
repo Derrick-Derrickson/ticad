@@ -1,2 +1,7 @@
 target/
 /corpus/**/out/
+/third_party/kicad/
+/third_party/kicad-build/
+/third_party/kicad-install/
+/third_party/*.log
+/corpus/boards/

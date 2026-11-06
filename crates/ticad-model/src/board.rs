@@ -1,0 +1,369 @@
+//! Typed board model.
+
+use crate::layer::{LayerId, LayerSet};
+use crate::units::{Nm, Point, Rect};
+use std::collections::HashMap;
+
+/// Index into `Board::nets`. `NetId(0)` is always the unconnected net "".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NetId(pub u32);
+
+impl NetId {
+    pub const NONE: NetId = NetId(0);
+    pub fn is_none(self) -> bool {
+        self.0 == 0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayerDef {
+    pub id: LayerId,
+    /// "signal", "power", "mixed", "jumper", "user"
+    pub kind: String,
+    pub user_name: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Segment { a: Point, b: Point },
+    /// Arc through three points.
+    Arc { start: Point, mid: Point, end: Point },
+    Circle { center: Point, radius: Nm },
+    Rect { a: Point, b: Point },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum GraphicGeom {
+    Simple(Shape),
+    Poly(Vec<Point>),
+    /// Text: anchor, string, height, stroke thickness, angle (deg), mirrored. Rendered with the
+    /// stroke font by the renderer; we keep just enough to place it.
+    Text { at: Point, text: String, size: (Nm, Nm), thickness: Nm, angle: f64, mirror: bool, justify: String },
+}
+
+/// Board or footprint graphic, in *absolute* board coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Graphic {
+    pub geom: GraphicGeom,
+    pub layer: LayerId,
+    /// Stroke width; 0 for filled polys with no outline.
+    pub width: Nm,
+    pub filled: bool,
+    pub net: NetId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PadKind {
+    ThruHole,
+    Smd,
+    Connect,
+    NpThruHole,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PadShape {
+    Circle,
+    Rect,
+    Oval,
+    RoundRect { rratio: f64 },
+    Trapezoid { delta: Point },
+    ChamferedRect { rratio: f64, chamfer_ratio: f64, corners: u8 },
+    /// Custom: anchor shape + primitives (absolute board coords).
+    Custom { anchor_circle: bool, prims: Vec<Graphic> },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drill {
+    /// (x, y) diameter; equal for round holes.
+    pub size: (Nm, Nm),
+    pub offset: Point,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pad {
+    pub number: String,
+    pub kind: PadKind,
+    pub shape: PadShape,
+    /// Absolute centre.
+    pub pos: Point,
+    /// Absolute orientation in degrees.
+    pub angle: f64,
+    pub size: (Nm, Nm),
+    pub drill: Option<Drill>,
+    pub layers: LayerSet,
+    pub net: NetId,
+    pub clearance: Option<Nm>,
+    pub uuid: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Footprint {
+    pub lib_id: String,
+    pub reference: String,
+    pub value: String,
+    pub pos: Point,
+    pub angle: f64,
+    /// F.Cu or B.Cu.
+    pub layer: LayerId,
+    pub locked: bool,
+    pub pads: Vec<Pad>,
+    pub graphics: Vec<Graphic>,
+    pub uuid: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TrackGeom {
+    Segment { a: Point, b: Point },
+    Arc { start: Point, mid: Point, end: Point },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Track {
+    pub geom: TrackGeom,
+    pub width: Nm,
+    pub layer: LayerId,
+    pub net: NetId,
+    pub locked: bool,
+    pub uuid: String,
+}
+
+impl Track {
+    pub fn endpoints(&self) -> (Point, Point) {
+        match self.geom {
+            TrackGeom::Segment { a, b } => (a, b),
+            TrackGeom::Arc { start, end, .. } => (start, end),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Via {
+    pub pos: Point,
+    pub size: Nm,
+    pub drill: Nm,
+    /// Copper span (top, bottom); through vias are (F.Cu, B.Cu).
+    pub layers: (LayerId, LayerId),
+    pub net: NetId,
+    pub locked: bool,
+    pub uuid: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Zone {
+    pub net: NetId,
+    pub layers: LayerSet,
+    pub name: String,
+    pub priority: u32,
+    /// Outline (main polygon, first outline only; holes as additional rings).
+    pub outline: Vec<Vec<Point>>,
+    /// Filled polygons per layer, as stored in the file.
+    pub fills: Vec<(LayerId, Vec<Point>)>,
+    pub clearance: Nm,
+    pub min_thickness: Nm,
+    pub thermal_gap: Nm,
+    pub thermal_bridge_width: Nm,
+    pub keepout: Option<Keepout>,
+    pub uuid: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Keepout {
+    pub tracks: bool,
+    pub vias: bool,
+    pub pads: bool,
+    pub copperpour: bool,
+    pub footprints: bool,
+}
+
+/// Board-level design rule defaults (from setup + project file netclass "Default").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rules {
+    pub clearance: Nm,
+    pub track_width: Nm,
+    pub via_size: Nm,
+    pub via_drill: Nm,
+    pub min_track_width: Nm,
+    pub min_clearance: Nm,
+    pub min_via_diameter: Nm,
+    pub min_through_hole: Nm,
+    pub min_hole_clearance: Nm,
+    pub min_copper_edge_clearance: Nm,
+    pub min_hole_to_hole: Nm,
+    pub min_annular_ring: Nm,
+    pub netclasses: Vec<NetClass>,
+    /// net name -> netclass index
+    pub net_to_class: HashMap<String, usize>,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        // KiCad defaults.
+        Rules {
+            clearance: 200_000,
+            track_width: 250_000,
+            via_size: 600_000,
+            via_drill: 300_000,
+            min_track_width: 0,
+            min_clearance: 0,
+            min_via_diameter: 500_000,
+            min_through_hole: 300_000,
+            min_hole_clearance: 250_000,
+            min_copper_edge_clearance: 500_000,
+            min_hole_to_hole: 250_000,
+            min_annular_ring: 100_000,
+            netclasses: Vec::new(),
+            net_to_class: HashMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NetClass {
+    pub name: String,
+    pub clearance: Nm,
+    pub track_width: Nm,
+    pub via_diameter: Nm,
+    pub via_drill: Nm,
+    pub patterns: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Board {
+    pub version: u32,
+    pub layers: Vec<LayerDef>,
+    /// Net names; index = NetId. `nets[0] == ""`.
+    pub nets: Vec<String>,
+    pub net_index: HashMap<String, NetId>,
+    pub footprints: Vec<Footprint>,
+    pub tracks: Vec<Track>,
+    pub vias: Vec<Via>,
+    pub zones: Vec<Zone>,
+    pub graphics: Vec<Graphic>,
+    pub thickness: Nm,
+    pub rules: Rules,
+}
+
+impl Board {
+    pub fn new() -> Board {
+        let mut b = Board::default();
+        b.nets.push(String::new());
+        b.net_index.insert(String::new(), NetId::NONE);
+        b
+    }
+
+    pub fn intern_net(&mut self, name: &str) -> NetId {
+        if let Some(&id) = self.net_index.get(name) {
+            return id;
+        }
+        let id = NetId(self.nets.len() as u32);
+        self.nets.push(name.to_owned());
+        self.net_index.insert(name.to_owned(), id);
+        id
+    }
+
+    pub fn net_name(&self, n: NetId) -> &str {
+        self.nets.get(n.0 as usize).map_or("", |s| s.as_str())
+    }
+
+    pub fn net(&self, name: &str) -> Option<NetId> {
+        self.net_index.get(name).copied()
+    }
+
+    pub fn copper_layers(&self) -> LayerSet {
+        let mut s = LayerSet::EMPTY;
+        for l in &self.layers {
+            if l.id.is_copper() {
+                s.insert(l.id);
+            }
+        }
+        s
+    }
+
+    /// Copper layers in physical stack order (F.Cu, In1.., B.Cu).
+    pub fn copper_stack(&self) -> Vec<LayerId> {
+        let mut v: Vec<LayerId> = self.copper_layers().iter().filter(|l| *l != LayerId::B_CU).collect();
+        v.sort_by_key(|l| if *l == LayerId::F_CU { 0 } else { l.0 });
+        if self.copper_layers().contains(LayerId::B_CU) {
+            v.push(LayerId::B_CU);
+        }
+        v
+    }
+
+    pub fn footprint(&self, reference: &str) -> Option<&Footprint> {
+        self.footprints.iter().find(|f| f.reference == reference)
+    }
+
+    /// Look up "U3.7" -> (footprint index, pad index).
+    pub fn find_pad(&self, spec: &str) -> Option<(usize, usize)> {
+        let (r, n) = spec.rsplit_once('.')?;
+        let fi = self.footprints.iter().position(|f| f.reference == r)?;
+        let pi = self.footprints[fi].pads.iter().position(|p| p.number == n)?;
+        Some((fi, pi))
+    }
+
+    /// Board outline bounding box (Edge.Cuts), or the bbox of everything if there is no outline.
+    pub fn bbox(&self) -> Rect {
+        let mut r = Rect::EMPTY;
+        for g in self.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS) {
+            r = r.union(&crate::geom::graphic_bbox(g));
+        }
+        if r.is_empty() {
+            r = self.items_bbox();
+        }
+        r
+    }
+
+    pub fn items_bbox(&self) -> Rect {
+        let mut r = Rect::EMPTY;
+        for t in &self.tracks {
+            r = r.union(&crate::geom::track_bbox(t));
+        }
+        for v in &self.vias {
+            r = r.union(&Rect::from_points(v.pos, v.pos).inflate(v.size / 2));
+        }
+        for f in &self.footprints {
+            for p in &f.pads {
+                r = r.union(&crate::geom::pad_bbox(p));
+            }
+        }
+        for g in &self.graphics {
+            r = r.union(&crate::geom::graphic_bbox(g));
+        }
+        r
+    }
+
+    /// Netclass applying to a net (falls back to the Default class / board rules).
+    pub fn netclass_for(&self, net: NetId) -> Option<&NetClass> {
+        let name = self.net_name(net);
+        if let Some(&i) = self.rules.net_to_class.get(name) {
+            return self.rules.netclasses.get(i);
+        }
+        for c in &self.rules.netclasses {
+            if c.patterns.iter().any(|p| glob_match(p, name)) {
+                return Some(c);
+            }
+        }
+        self.rules.netclasses.iter().find(|c| c.name == "Default")
+    }
+
+    pub fn net_clearance(&self, net: NetId) -> Nm {
+        self.netclass_for(net).map_or(self.rules.clearance, |c| c.clearance)
+    }
+    pub fn net_track_width(&self, net: NetId) -> Nm {
+        self.netclass_for(net).map_or(self.rules.track_width, |c| c.track_width)
+    }
+}
+
+/// Minimal glob: `*` and `?`.
+pub fn glob_match(pat: &str, s: &str) -> bool {
+    fn rec(p: &[u8], s: &[u8]) -> bool {
+        match (p.first(), s.first()) {
+            (None, None) => true,
+            (Some(b'*'), _) => rec(&p[1..], s) || (!s.is_empty() && rec(p, &s[1..])),
+            (Some(b'?'), Some(_)) => rec(&p[1..], &s[1..]),
+            (Some(a), Some(b)) if a == b => rec(&p[1..], &s[1..]),
+            _ => false,
+        }
+    }
+    rec(pat.as_bytes(), s.as_bytes())
+}

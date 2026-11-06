@@ -1,0 +1,505 @@
+//! Build a [`Board`] from a parsed `.kicad_pcb` tree (+ optional `.kicad_pro`).
+
+use crate::board::*;
+use crate::layer::{LayerId, LayerSet};
+use crate::units::{parse_mm, Nm, Point};
+use std::path::Path;
+use ticad_sexpr::Sexpr;
+
+#[derive(Debug)]
+pub enum ReadError {
+    Io(std::io::Error),
+    Parse(ticad_sexpr::ParseError),
+    Format(String),
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ReadError::Io(e) => write!(f, "io: {e}"),
+            ReadError::Parse(e) => write!(f, "{e}"),
+            ReadError::Format(s) => write!(f, "format: {s}"),
+        }
+    }
+}
+impl std::error::Error for ReadError {}
+
+/// Load a board file and, if present, its sibling `.kicad_pro` for netclasses/rules.
+pub fn load(path: impl AsRef<Path>) -> Result<(Board, Sexpr), ReadError> {
+    let path = path.as_ref();
+    let src = std::fs::read_to_string(path).map_err(ReadError::Io)?;
+    let tree = ticad_sexpr::parse(&src).map_err(ReadError::Parse)?;
+    let mut b = from_sexpr(&tree)?;
+    let pro = path.with_extension("kicad_pro");
+    if let Ok(s) = std::fs::read_to_string(&pro) {
+        apply_project(&mut b, &s);
+    }
+    Ok((b, tree))
+}
+
+fn mm(e: Option<&Sexpr>) -> Nm {
+    e.and_then(|e| e.as_str()).and_then(parse_mm).unwrap_or(0)
+}
+
+fn pt(e: &Sexpr) -> Point {
+    Point::new(mm(e.arg(0)), mm(e.arg(1)))
+}
+
+fn child_pt(e: &Sexpr, head: &str) -> Option<Point> {
+    e.child(head).map(pt)
+}
+
+fn yes(e: &Sexpr, head: &str) -> bool {
+    match e.child(head) {
+        Some(c) => c.arg(0).and_then(|a| a.as_str()).map_or(true, |s| s == "yes"),
+        None => e.has_flag(head),
+    }
+}
+
+struct Ctx<'a> {
+    b: &'a mut Board,
+    copper: LayerSet,
+    /// Legacy numbered nets: number -> NetId.
+    legacy: std::collections::HashMap<String, NetId>,
+}
+
+impl Ctx<'_> {
+    fn net(&mut self, e: &Sexpr) -> NetId {
+        let Some(n) = e.child("net") else { return NetId::NONE };
+        match (n.arg(0), n.arg(1)) {
+            // (net "name")  -- KiCad 10
+            (Some(Sexpr::Str(name)), None) => self.b.intern_net(name),
+            // (net 3 "name") -- legacy, name inline
+            (Some(_), Some(name)) => self.b.intern_net(name.as_str().unwrap_or("")),
+            // (net 3) -- legacy, number only
+            (Some(Sexpr::Atom(num)), None) => self.legacy.get(num).copied().unwrap_or(NetId::NONE),
+            _ => NetId::NONE,
+        }
+    }
+    fn layer(&self, e: &Sexpr) -> LayerId {
+        e.child_str("layer").and_then(LayerId::from_name).unwrap_or(LayerId::DWGS_USER)
+    }
+    fn layers(&self, e: &Sexpr) -> LayerSet {
+        let mut s = LayerSet::EMPTY;
+        if let Some(l) = e.child("layers") {
+            for a in l.args() {
+                if let Some(t) = a.as_str() {
+                    s.add_spec(t, self.copper);
+                }
+            }
+        } else if let Some(l) = e.child_str("layer") {
+            s.add_spec(l, self.copper);
+        }
+        s
+    }
+}
+
+pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
+    if !root.is("kicad_pcb") {
+        return Err(ReadError::Format("not a kicad_pcb file".into()));
+    }
+    let mut b = Board::new();
+    b.version = root.child_str("version").and_then(|v| v.parse().ok()).unwrap_or(0);
+    b.thickness = root.child("general").map_or(1_600_000, |g| mm(g.child("thickness").and_then(|t| t.arg(0))));
+
+    if let Some(ls) = root.child("layers") {
+        for l in ls.args() {
+            let (Some(name), Some(kind)) = (l.arg(0).and_then(|x| x.as_str()), l.arg(1).and_then(|x| x.as_str())) else {
+                continue;
+            };
+            if let Some(id) = LayerId::from_name(name) {
+                b.layers.push(LayerDef { id, kind: kind.to_owned(), user_name: l.arg(2).and_then(|x| x.as_str()).map(str::to_owned) });
+            }
+        }
+    }
+    let copper = b.copper_layers();
+
+    if let Some(setup) = root.child("setup") {
+        if let Some(v) = setup.child("pad_to_mask_clearance") {
+            let _ = v; // not needed yet
+        }
+    }
+
+    let mut ctx = Ctx { b: &mut b, copper, legacy: Default::default() };
+
+    // Legacy top-level net table.
+    for n in root.children("net") {
+        if let (Some(Sexpr::Atom(num)), Some(name)) = (n.arg(0), n.arg(1)) {
+            let id = ctx.b.intern_net(name.as_str().unwrap_or(""));
+            ctx.legacy.insert(num.clone(), id);
+        }
+    }
+
+    for item in root.args() {
+        match item.head() {
+            Some("segment") => {
+                let t = Track {
+                    geom: TrackGeom::Segment { a: child_pt(item, "start").unwrap_or_default(), b: child_pt(item, "end").unwrap_or_default() },
+                    width: mm(item.child("width").and_then(|w| w.arg(0))),
+                    layer: ctx.layer(item),
+                    net: ctx.net(item),
+                    locked: yes(item, "locked"),
+                    uuid: item.child_str("uuid").unwrap_or("").to_owned(),
+                };
+                ctx.b.tracks.push(t);
+            }
+            Some("arc") => {
+                let t = Track {
+                    geom: TrackGeom::Arc {
+                        start: child_pt(item, "start").unwrap_or_default(),
+                        mid: child_pt(item, "mid").unwrap_or_default(),
+                        end: child_pt(item, "end").unwrap_or_default(),
+                    },
+                    width: mm(item.child("width").and_then(|w| w.arg(0))),
+                    layer: ctx.layer(item),
+                    net: ctx.net(item),
+                    locked: yes(item, "locked"),
+                    uuid: item.child_str("uuid").unwrap_or("").to_owned(),
+                };
+                ctx.b.tracks.push(t);
+            }
+            Some("via") => {
+                let ls: Vec<LayerId> = item
+                    .child("layers")
+                    .map(|l| l.args().iter().filter_map(|a| a.as_str().and_then(LayerId::from_name)).collect())
+                    .unwrap_or_default();
+                let v = Via {
+                    pos: child_pt(item, "at").unwrap_or_default(),
+                    size: mm(item.child("size").and_then(|w| w.arg(0))),
+                    drill: mm(item.child("drill").and_then(|w| w.arg(0))),
+                    layers: (*ls.first().unwrap_or(&LayerId::F_CU), *ls.get(1).unwrap_or(&LayerId::B_CU)),
+                    net: ctx.net(item),
+                    locked: yes(item, "locked"),
+                    uuid: item.child_str("uuid").unwrap_or("").to_owned(),
+                };
+                ctx.b.vias.push(v);
+            }
+            Some("footprint") => {
+                let f = read_footprint(&mut ctx, item);
+                ctx.b.footprints.push(f);
+            }
+            Some("zone") => {
+                let z = read_zone(&mut ctx, item);
+                ctx.b.zones.push(z);
+            }
+            Some(h) if h.starts_with("gr_") => {
+                if let Some(g) = read_graphic(&mut ctx, item, None) {
+                    ctx.b.graphics.push(g);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(b)
+}
+
+/// Transform from footprint-local to board coordinates.
+#[derive(Clone, Copy)]
+struct Xf {
+    pos: Point,
+    angle: f64,
+}
+impl Xf {
+    fn apply(&self, p: Point) -> Point {
+        p.rotated(self.angle) + self.pos
+    }
+}
+
+fn read_graphic(ctx: &mut Ctx, e: &Sexpr, xf: Option<Xf>) -> Option<Graphic> {
+    let head = e.head()?;
+    let kind = head.split_once('_').map_or(head, |(_, k)| k);
+    let t = |p: Point| xf.map_or(p, |x| x.apply(p));
+    let width = e
+        .child("stroke")
+        .and_then(|s| s.child("width"))
+        .or_else(|| e.child("width"))
+        .map_or(0, |w| mm(w.arg(0)));
+    let filled = match e.child("fill") {
+        Some(f) => matches!(f.arg(0).and_then(|a| a.as_str()), Some("yes" | "solid")) || f.child_str("type") == Some("solid"),
+        None => false,
+    };
+    let geom = match kind {
+        "line" => GraphicGeom::Simple(Shape::Segment { a: t(child_pt(e, "start")?), b: t(child_pt(e, "end")?) }),
+        "rect" => {
+            let (a, b) = (child_pt(e, "start")?, child_pt(e, "end")?);
+            if xf.is_some_and(|x| x.angle.rem_euclid(90.0) != 0.0) {
+                let c = [a, Point::new(b.x, a.y), b, Point::new(a.x, b.y)];
+                GraphicGeom::Poly(c.into_iter().map(t).collect())
+            } else {
+                GraphicGeom::Simple(Shape::Rect { a: t(a), b: t(b) })
+            }
+        }
+        "circle" => {
+            let c = child_pt(e, "center")?;
+            let end = child_pt(e, "end")?;
+            GraphicGeom::Simple(Shape::Circle { center: t(c), radius: c.dist(end).round() as Nm })
+        }
+        "arc" => {
+            let start = child_pt(e, "start")?;
+            let end = child_pt(e, "end")?;
+            let mid = match child_pt(e, "mid") {
+                Some(m) => m,
+                None => {
+                    // Legacy: (start=center) (end=start point) (angle deg)
+                    let ang = e.child_f64("angle")?;
+                    let (c, s) = (start, end);
+                    let half = (s - c).rotated(-ang / 2.0) + c;
+                    let fin = (s - c).rotated(-ang) + c;
+                    return Some(Graphic {
+                        geom: GraphicGeom::Simple(Shape::Arc { start: t(s), mid: t(half), end: t(fin) }),
+                        layer: ctx.layer(e),
+                        width,
+                        filled: false,
+                        net: NetId::NONE,
+                    });
+                }
+            };
+            GraphicGeom::Simple(Shape::Arc { start: t(start), mid: t(mid), end: t(end) })
+        }
+        "poly" => {
+            let pts = e.child("pts")?;
+            GraphicGeom::Poly(pts.children("xy").map(|p| t(pt(p))).collect())
+        }
+        "text" => {
+            let at = e.child("at")?;
+            let eff = e.child("effects");
+            let font = eff.and_then(|f| f.child("font"));
+            let size = font.and_then(|f| f.child("size")).map_or((1_000_000, 1_000_000), |s| (mm(s.arg(0)), mm(s.arg(1))));
+            let thickness = font.and_then(|f| f.child("thickness")).map_or(150_000, |s| mm(s.arg(0)));
+            let justify = eff.and_then(|f| f.child("justify"));
+            if eff.is_some_and(|f| f.has_flag("hide")) || e.child_str("hide") == Some("yes") {
+                return None;
+            }
+            GraphicGeom::Text {
+                at: t(pt(at)),
+                text: e.arg(0)?.as_str()?.to_owned(),
+                size,
+                thickness,
+                angle: at.arg(2).and_then(|a| a.as_f64()).unwrap_or(0.0),
+                mirror: justify.is_some_and(|j| j.has_flag("mirror")),
+                justify: justify
+                    .map(|j| j.args().iter().filter_map(|a| a.as_str()).filter(|s| *s != "mirror").collect::<Vec<_>>().join(" "))
+                    .unwrap_or_default(),
+            }
+        }
+        _ => return None,
+    };
+    Some(Graphic { geom, layer: ctx.layer(e), width, filled, net: ctx.net(e) })
+}
+
+fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
+    let at = e.child("at");
+    let pos = at.map(pt).unwrap_or_default();
+    let angle = at.and_then(|a| a.arg(2)).and_then(|a| a.as_f64()).unwrap_or(0.0);
+    let xf = Xf { pos, angle };
+    let mut reference = String::new();
+    let mut value = String::new();
+    for p in e.children("property") {
+        match p.arg(0).and_then(|a| a.as_str()) {
+            Some("Reference") => reference = p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
+            Some("Value") => value = p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
+            _ => {}
+        }
+    }
+    // Legacy fp_text reference/value.
+    for t in e.children("fp_text") {
+        let txt = t.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned();
+        match t.arg(0).and_then(|a| a.as_str()) {
+            Some("reference") if reference.is_empty() => reference = txt,
+            Some("value") if value.is_empty() => value = txt,
+            _ => {}
+        }
+    }
+    let mut graphics = Vec::new();
+    let mut pads = Vec::new();
+    for c in e.args() {
+        match c.head() {
+            Some("pad") => pads.push(read_pad(ctx, c, xf)),
+            Some(h) if h.starts_with("fp_") && h != "fp_text" => {
+                if let Some(g) = read_graphic(ctx, c, Some(xf)) {
+                    graphics.push(g);
+                }
+            }
+            _ => {}
+        }
+    }
+    Footprint {
+        lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
+        reference,
+        value,
+        pos,
+        angle,
+        layer: ctx.layer(e),
+        locked: yes(e, "locked"),
+        pads,
+        graphics,
+        uuid: e.child_str("uuid").unwrap_or("").to_owned(),
+    }
+}
+
+fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
+    let at = e.child("at");
+    let local = at.map(pt).unwrap_or_default();
+    let angle = at.and_then(|a| a.arg(2)).and_then(|a| a.as_f64()).unwrap_or(0.0);
+    let pos = fp.apply(local);
+    let kind = match e.arg(1).and_then(|a| a.as_str()) {
+        Some("thru_hole") => PadKind::ThruHole,
+        Some("np_thru_hole") => PadKind::NpThruHole,
+        Some("connect") => PadKind::Connect,
+        _ => PadKind::Smd,
+    };
+    let rratio = e.child_f64("roundrect_rratio").unwrap_or(0.25);
+    let shape = match e.arg(2).and_then(|a| a.as_str()) {
+        Some("circle") => PadShape::Circle,
+        Some("rect") => PadShape::Rect,
+        Some("oval") => PadShape::Oval,
+        Some("roundrect") => PadShape::RoundRect { rratio },
+        Some("trapezoid") => PadShape::Trapezoid { delta: child_pt(e, "rect_delta").unwrap_or_default() },
+        Some("chamfered_rect") | Some("chamfered") => PadShape::ChamferedRect {
+            rratio: e.child_f64("roundrect_rratio").unwrap_or(0.0),
+            chamfer_ratio: e.child_f64("chamfer_ratio").unwrap_or(0.0),
+            corners: 0,
+        },
+        Some("custom") => {
+            let pxf = Xf { pos, angle };
+            let prims = e
+                .child("primitives")
+                .map(|p| p.args().iter().filter_map(|g| read_graphic(ctx, g, Some(pxf))).collect())
+                .unwrap_or_default();
+            let anchor_circle = e.child("options").and_then(|o| o.child_str("anchor")) == Some("circle");
+            PadShape::Custom { anchor_circle, prims }
+        }
+        _ => PadShape::Rect,
+    };
+    let size = e.child("size").map_or((0, 0), |s| (mm(s.arg(0)), mm(s.arg(1))));
+    let drill = e.child("drill").and_then(|d| {
+        let oval = d.has_flag("oval");
+        let nums: Vec<Nm> = d.args().iter().filter_map(|a| match a {
+            Sexpr::Atom(s) if s != "oval" => parse_mm(s),
+            _ => None,
+        }).collect();
+        let x = *nums.first()?;
+        let y = if oval { *nums.get(1).unwrap_or(&x) } else { x };
+        Some(Drill { size: (x, y), offset: child_pt(d, "offset").unwrap_or_default() })
+    });
+    Pad {
+        number: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
+        kind,
+        shape,
+        pos,
+        angle,
+        size,
+        drill,
+        layers: ctx.layers(e),
+        net: ctx.net(e),
+        clearance: e.child("clearance").map(|c| mm(c.arg(0))),
+        uuid: e.child_str("uuid").unwrap_or("").to_owned(),
+    }
+}
+
+fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
+    let mut layers = ctx.layers(e);
+    if layers.is_empty() {
+        if let Some(l) = e.child_str("layer") {
+            layers.add_spec(l, ctx.copper);
+        }
+    }
+    let outline = e
+        .children("polygon")
+        .filter_map(|p| p.child("pts"))
+        .map(|pts| pts.children("xy").map(pt).collect())
+        .collect();
+    let fills = e
+        .children("filled_polygon")
+        .filter_map(|fp| {
+            let l = fp.child_str("layer").and_then(LayerId::from_name)?;
+            Some((l, fp.child("pts")?.children("xy").map(pt).collect()))
+        })
+        .collect();
+    let fill = e.child("fill");
+    let keepout = e.child("keepout").map(|k| {
+        let allowed = |h: &str| k.child_str(h) == Some("allowed");
+        Keepout {
+            tracks: !allowed("tracks"),
+            vias: !allowed("vias"),
+            pads: !allowed("pads"),
+            copperpour: !allowed("copperpour"),
+            footprints: !allowed("footprints"),
+        }
+    });
+    Zone {
+        net: ctx.net(e),
+        layers,
+        name: e.child_str("name").unwrap_or("").to_owned(),
+        priority: e.child_str("priority").and_then(|p| p.parse().ok()).unwrap_or(0),
+        outline,
+        fills,
+        clearance: e.child("connect_pads").and_then(|c| c.child("clearance")).map_or(0, |c| mm(c.arg(0))),
+        min_thickness: e.child("min_thickness").map_or(0, |c| mm(c.arg(0))),
+        thermal_gap: fill.and_then(|f| f.child("thermal_gap")).map_or(0, |c| mm(c.arg(0))),
+        thermal_bridge_width: fill.and_then(|f| f.child("thermal_bridge_width")).map_or(0, |c| mm(c.arg(0))),
+        keepout,
+        uuid: e.child_str("uuid").unwrap_or("").to_owned(),
+    }
+}
+
+/// Apply netclasses and design-rule minimums from a `.kicad_pro` JSON string.
+pub fn apply_project(b: &mut Board, json: &str) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return };
+    let mmv = |x: &serde_json::Value| x.as_f64().map(crate::units::mm_f64);
+    if let Some(r) = v.pointer("/board/design_settings/rules") {
+        let set = |dst: &mut Nm, k: &str| {
+            if let Some(n) = r.get(k).and_then(mmv) {
+                *dst = n;
+            }
+        };
+        set(&mut b.rules.min_clearance, "min_clearance");
+        set(&mut b.rules.min_track_width, "min_track_width");
+        set(&mut b.rules.min_via_diameter, "min_via_diameter");
+        set(&mut b.rules.min_through_hole, "min_through_hole_diameter");
+        set(&mut b.rules.min_hole_clearance, "min_hole_clearance");
+        set(&mut b.rules.min_copper_edge_clearance, "min_copper_edge_clearance");
+        set(&mut b.rules.min_hole_to_hole, "min_hole_to_hole");
+        set(&mut b.rules.min_annular_ring, "min_via_annular_width");
+    }
+    if let Some(ns) = v.get("net_settings") {
+        if let Some(classes) = ns.get("classes").and_then(|c| c.as_array()) {
+            for c in classes {
+                let g = |k: &str| c.get(k).and_then(mmv).unwrap_or(0);
+                b.rules.netclasses.push(NetClass {
+                    name: c.get("name").and_then(|n| n.as_str()).unwrap_or("").to_owned(),
+                    clearance: g("clearance"),
+                    track_width: g("track_width"),
+                    via_diameter: g("via_diameter"),
+                    via_drill: g("via_drill"),
+                    patterns: Vec::new(),
+                });
+            }
+        }
+        let idx = |b: &Board, name: &str| b.rules.netclasses.iter().position(|c| c.name == name);
+        if let Some(pats) = ns.get("netclass_patterns").and_then(|p| p.as_array()) {
+            for p in pats {
+                let (Some(cls), Some(pat)) = (p.get("netclass").and_then(|x| x.as_str()), p.get("pattern").and_then(|x| x.as_str())) else {
+                    continue;
+                };
+                if let Some(i) = idx(b, cls) {
+                    b.rules.netclasses[i].patterns.push(pat.to_owned());
+                }
+            }
+        }
+        if let Some(a) = ns.get("netclass_assignments").and_then(|p| p.as_object()) {
+            for (net, cls) in a {
+                let cls = cls.as_str().or_else(|| cls.as_array().and_then(|v| v.first()).and_then(|x| x.as_str()));
+                if let Some(i) = cls.and_then(|c| idx(b, c)) {
+                    b.rules.net_to_class.insert(net.clone(), i);
+                }
+            }
+        }
+        if let Some(d) = b.rules.netclasses.iter().find(|c| c.name == "Default") {
+            b.rules.clearance = d.clearance;
+            b.rules.track_width = d.track_width;
+            b.rules.via_size = d.via_diameter;
+            b.rules.via_drill = d.via_drill;
+        }
+    }
+}

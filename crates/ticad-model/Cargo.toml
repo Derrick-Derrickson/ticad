@@ -5,3 +5,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ticad-sexpr = { path = "../ticad-sexpr" }
+serde_json = "1"
