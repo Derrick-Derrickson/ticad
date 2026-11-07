@@ -67,6 +67,11 @@ pub fn exec_line(e: &mut Engine, line: &str) -> Option<LineResult> {
     Some(r)
 }
 
+/// Four or more words starting with a plain word that is not a command: prose, not tl.
+fn is_prose(toks: &[&str]) -> bool {
+    toks.len() >= 4 && toks[0].chars().next().is_some_and(|c| c.is_alphabetic()) && toks[0].chars().all(|c| c.is_alphanumeric() || c == '\'' || c == ',')
+}
+
 fn arg_xy(s: Option<&&str>) -> Result<(f64, f64), EngineError> {
     s.and_then(|s| parse_xy(s)).ok_or_else(|| EngineError("expected X,Y in mm".into()))
 }
@@ -187,6 +192,8 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
         "undo" => quiet(t(e.undo())),
         "redo" => quiet(t(e.redo())),
         "save" => quiet(t(e.save(rest.first().map(std::path::Path::new)))),
+        // A sentence the model wrote among its commands: ignore it rather than cut the turn short.
+        _ if is_prose(toks) => quiet(Reply::text("(note ignored)")),
         _ => need(Reply::error(format!("unknown command '{raw}'"))),
     };
     e.route_image.enabled = saved;

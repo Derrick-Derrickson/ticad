@@ -7,7 +7,7 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 use ticad_engine::{Engine, Reply};
 
-pub const SYSTEM: &str = "You are laying out a printed circuit board in ticad using tools. Coordinates are mm, +x right, +y DOWN. Layers F.Cu/B.Cu/In1.Cu or L1..Ln. Route one connection at a time: route_begin at a pad, route_to points (each checked against clearance rules; a rejection names the blocker and the furthest legal point), route_via to change layers, route_to with a pad to finish, then route_commit. Use net/footprint for exact pad positions and view (choose a vision-token budget) to look. Call done when the goal is met.";
+pub const SYSTEM: &str = "You are laying out a printed circuit board in ticad using tools. Coordinates are mm, +x right, +y DOWN. Layers F.Cu/B.Cu/In1.Cu or L1..Ln. Route one connection at a time: route_begin at a pad, route_to points (each checked against clearance rules; a rejection names the blocker and the furthest legal point), route_via to change layers, route_to with a pad to finish, then route_commit. Use net/footprint for exact pad positions and view (choose a vision-token budget) to look. drc checks the design rules, zones_fill refills copper zones (do this after routing, before drc), rip_net rips up a net. Call done when the goal is met.";
 
 fn tool(name: &str, desc: &str, props: Value, req: &[&str]) -> Value {
     json!({"name": name, "description": desc, "eager_input_streaming": true,
@@ -17,7 +17,7 @@ fn tool(name: &str, desc: &str, props: Value, req: &[&str]) -> Value {
 pub fn tools() -> Vec<Value> {
     let xy = json!({"x": {"type": "number"}, "y": {"type": "number"}});
     vec![
-        tool("route_begin", "Start a route at a pad like U3.7.", json!({"pad": {"type": "string"}, "layer": {"type": "string"}}), &["pad"]),
+        tool("route_begin", "Start a route at a pad like U3.7, optionally with a track width in mm.", json!({"pad": {"type": "string"}, "layer": {"type": "string"}, "width": {"type": "number"}}), &["pad"]),
         tool("route_to", "Straight segment to x,y (mm) or to a pad.", json!({"x": {"type": "number"}, "y": {"type": "number"}, "pad": {"type": "string"}}), &[]),
         tool("route_via", "Via at the head; continue on layer.", json!({"layer": {"type": "string"}}), &["layer"]),
         tool("route_undo", "Undo route steps.", json!({"steps": {"type": "integer"}}), &[]),
@@ -28,6 +28,9 @@ pub fn tools() -> Vec<Value> {
         tool("net", "Net details incl. pads and unrouted connections.", json!({"net": {"type": "string"}}), &["net"]),
         tool("footprint", "Footprint pads with absolute positions.", json!({"reference": {"type": "string"}}), &["reference"]),
         tool("unrouted", "List unrouted connections.", json!({"limit": {"type": "integer"}}), &[]),
+        tool("drc", "Design rule check, optionally limited to a region x0,y0,x1,y1 (mm).", json!({"x0": {"type": "number"}, "y0": {"type": "number"}, "x1": {"type": "number"}, "y1": {"type": "number"}}), &[]),
+        tool("zones_fill", "Refill copper zones.", json!({}), &[]),
+        tool("rip_net", "Rip up all tracks and vias of a net.", json!({"net": {"type": "string"}}), &["net"]),
         tool("done", "Finish.", json!({}), &[]),
     ]
 }
@@ -38,7 +41,16 @@ pub fn to_tl(name: &str, a: &Value) -> String {
     let s = |k: &str| a.get(k).and_then(|v| v.as_str()).unwrap_or("");
     let xy = || format!("{},{}", f("x").unwrap_or(0.0), f("y").unwrap_or(0.0));
     match name {
-        "route_begin" => format!("@{} {}", s("pad"), s("layer")).trim_end().to_owned(),
+        "route_begin" => {
+            let w = f("width").map(|w| format!(" w{w}")).unwrap_or_default();
+            format!("@{} {}{w}", s("pad"), s("layer")).trim_end().replace("  ", " ")
+        }
+        "drc" => match (f("x0"), f("y0"), f("x1"), f("y1")) {
+            (Some(a), Some(b), Some(c), Some(d)) => format!("drc {a},{b},{c},{d}"),
+            _ => "drc".into(),
+        },
+        "zones_fill" => "fill".into(),
+        "rip_net" => format!("rip {}", s("net")),
         "route_to" if !s("pad").is_empty() => format!("> @{}", s("pad")),
         "route_to" => format!("> {}", xy()),
         "route_via" => format!("v {}", s("layer")),
@@ -74,7 +86,16 @@ fn call(e: &mut Engine, name: &str, a: &Value) -> Reply {
     let rp = |r: Result<Reply, ticad_engine::EngineError>| r.unwrap_or_else(|e| Reply::error(e.0));
     e.route_image.enabled = false;
     match name {
-        "route_begin" => rp(e.route_begin(s("pad").unwrap_or(""), s("layer"), None, None)),
+        "route_begin" => rp(e.route_begin(s("pad").unwrap_or(""), s("layer"), f("width"), None)),
+        "drc" => {
+            let region = match (f("x0"), f("y0"), f("x1"), f("y1")) {
+                (Some(a), Some(b), Some(c), Some(d)) => Some(ticad_model::Rect::from_points(ticad_model::Point::mm(a, b), ticad_model::Point::mm(c, d))),
+                _ => None,
+            };
+            t(e.drc(region, 20))
+        }
+        "zones_fill" => t(e.fill_zones()),
+        "rip_net" => t(e.rip_net(s("net").unwrap_or(""))),
         "route_to" => match (s("pad"), f("x"), f("y")) {
             (Some(p), _, _) => rp(e.route_to_pad(p)),
             (None, Some(x), Some(y)) => rp(e.route_to(x, y)),
