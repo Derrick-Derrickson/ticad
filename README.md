@@ -118,7 +118,7 @@ adapters, so rendering and compute can run on different GPUs.
 | live A/B with a real Claude model (sub-agents, pic_programmer, 6 ripped nets, auto-routing disallowed) | both routed 6/6 with 0 violations (KiCad-verified). tl scripts: 14 calls, 33.1k tokens, 60 s; one action per call: 50 calls, 38.0k tokens, 99 s → 3.6× fewer calls, 1.7× faster, 1.15× fewer tokens |
 | live `ticad bench` (claude-opus-5-5, 4 boards × 2 runs, 28 connections per mode, manual routing, same commands in both modes) | both 28/28 routed, 0 violations. tl streaming (queries batched) used fewer total tokens than one-tool-per-action on 7 of 8 runs, often ~2-3×; overall 1.21× fewer total tokens and 1.70× fewer turns, with one outlier where the model spent 64 k thinking tokens in a single turn (`bench/live-parity-2026-11-07.txt`). Quality comparable: length +2.0% (tl) vs −2.0% (tools) against the original routing; tl stays on the 45° grid more |
 | Phase 2 exit test (`ticad exittest views`): find named pads from views only, coordinate queries and fit-to-item disabled | 8/8 pads, max error 0.027 mm (pic_programmer) and 0.036 mm (multichannel_mixer); target < 0.1 mm |
-| Phase 3 exit test (`ticad exittest route`): rip every track on ecc83-pp (8 nets, 14 connections), model re-routes | 0 unrouted, 0 new violations in 5 turns; kicad-cli (zones refilled) reports the same 17 library/silkscreen warnings as the original board and 0 unconnected |
+| Phase 3 exit test (`ticad exittest route`): rip every track, model re-routes (fresh-context episodes of 30 turns) | ecc83-pp (8 nets, 14 connections): all routed in 5 turns, kicad-cli reports only the original 17 library/silkscreen warnings. interf_u (dense 2-layer, 110 nets, 169 connections): 155 routed (92%) in 240 turns (~7.6 M tokens, mostly cache reads), no clearance violations; kicad-cli: 15 unconnected and 2 more starved-thermal warnings than the original (`bench/exittest-route-interf_u.txt`) |
 | windowed UI | `scripts/ui-smoke.sh`: real window on Xvfb, xdotool inspects, routes RV3.2→C10.1, commits, zooms; `scripts/ui-smoke-edit.sh`: inspect (net highlighted), drag RV3 with the move tool, checkpoint, undo |
 | canvas frame rate (largest board: jetson, 1.13 M capsules, 632 k triangles; RTX 4070 Ti, panning + zooming, GPU-synchronised) | 1600×1000: mean 264 fps, p99 7.0 ms; 3840×2160: mean 114 fps, p99 12.0 ms (`framerate` example) |
 
@@ -127,8 +127,9 @@ adapters, so rendering and compute can run on different GPUs.
 - The Phase 4 target of ≥3× fewer tokens per routed net was dropped. Batching queries made the
   streaming harness cheaper than tool calls on most runs, but the cost is dominated by re-reading
   cached context each turn, not by per-call JSON overhead.
-- Phase 3 was run on one small 2-layer board; larger boards have not been re-routed end to end
-  by a model.
+- Phase 3 on a dense board is not complete: on interf_u the model routed 92% of connections and
+  stalled on the last ~11 in the turn budget. ticad's DRC has no starved-thermal check (KiCad found
+  2 more than on the original).
 - Incremental DRC re-checks only edited areas, but the copper index and connectivity are still
   rebuilt for the whole board after each edit (~100 ms on the largest board).
 - Push-and-shove reshapes tracks only (vias are not pushed) and refuses when a pad or via holds a

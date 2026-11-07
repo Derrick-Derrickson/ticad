@@ -1,0 +1,15 @@
+EXIT=0
+board corpus/boards/interf_u/interf_u.kicad_pcb | ripped 110 nets, 169 connections | after: 14 unrouted, 14 new violations
+DRC 15 violations in 44ms: {"copper_edge_clearance": 1, "unconnected_items": 14} | 14 new since the board was opened, 1 pre-existing (leave those alone)
+#0 [pre-existing] copper_edge_clearance @83.274788,35.560799 B.Cu need 0 have 0 :: zone [GND] 
+phase 3 re-route test: 14 unrouted, 14 new violations | turns 240 lines 1143 rejects 48 images 100 | tokens in 960 cache_w 592477 cache_r 6754195 out 254047 | saved to bench/exittest-route-interf_u => FAIL
+[episode 1: 169 -> 97 unrouted, 30 turns so far]
+[episode 2: 97 -> 48 unrouted, 60 turns so far]
+[episode 3: 48 -> 36 unrouted, 90 turns so far]
+[episode 4: 36 -> 22 unrouted, 120 turns so far]
+[episode 5: 22 -> 15 unrouted, 150 turns so far]
+[episode 6: 15 -> 13 unrouted, 180 turns so far]
+[episode 7: 13 -> 11 unrouted, 210 turns so far]
+[episode 8: 11 -> 11 unrouted, 240 turns so far]
+
+[exited with code 0]
