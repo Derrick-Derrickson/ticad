@@ -18,6 +18,8 @@ fn vision_only() -> Vec<String> {
     [
         "@*", ">*", "v", "u", ".", "c", "x", "mv", "rot", "del", "rip", "fill", "ck", "rs", "diff", "undo", "redo", "save", "?fp", "?n", "?p", "?u", "?f",
         "?i", "?s", "drc", "?alt", "pick",
+        // fit:pad / fit:ref / fit:net centre the view on the item, and the reply states the centre.
+        "~fit:pad", "~fit:ref", "~fit:net",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -33,7 +35,7 @@ pub struct ViewsResult {
 }
 
 /// Phase 2: locate `n` pads spread over the board from views alone.
-pub fn views<M: Model>(model: M, board: &Path, n: usize, cfg: &AgentConfig, log: &mut dyn FnMut(&str)) -> ViewsResult {
+pub fn views<M: Model>(model: M, board: &Path, n: usize, cfg: &AgentConfig, transcript: Option<&Path>, log: &mut dyn FnMut(&str)) -> ViewsResult {
     let mut e = Engine::new();
     e.open(board).expect("open");
     let b = e.board().unwrap().clone();
@@ -57,6 +59,15 @@ pub fn views<M: Model>(model: M, board: &Path, n: usize, cfg: &AgentConfig, log:
     let mut agent = Agent::new(model, cfg, &e, &goal);
     let stats = agent.run(&mut e, log);
     let said = stats.transcript.join("\n");
+    if let Some(p) = transcript {
+        let mut tl = format!("#@@MODE batch\n#@@BOARD {}\n", board.display());
+        for c in &stats.transcript {
+            tl.push_str("#@@CALL\n");
+            tl.push_str(c.trim_end_matches('\n'));
+            tl.push('\n');
+        }
+        let _ = std::fs::write(p, tl);
+    }
     let mut report = String::new();
     let (mut max_err, mut found) = (0.0f64, 0);
     for (name, x, y) in &targets {

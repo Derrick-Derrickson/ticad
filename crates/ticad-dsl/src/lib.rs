@@ -312,6 +312,8 @@ pub fn exec_line_filtered(e: &mut Engine, line: &str, manual: bool, deny: &[Stri
             Some("auto-routing is disabled in this session: route manually with > segments and v vias".to_string())
         } else if deny.iter().any(|d| d == c || d.strip_suffix('*').is_some_and(|p| c.starts_with(p))) {
             Some(format!("'{c}' is not available in this session"))
+        } else if let Some(d) = deny.iter().filter_map(|d| d.strip_prefix('~')).find(|d| l.contains(d)) {
+            Some(format!("'{d}' is not available in this session"))
         } else {
             None
         };

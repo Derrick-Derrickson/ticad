@@ -702,6 +702,9 @@ impl Engine {
             overlay::draw_marker(&mut img, &v, (to_mm(r.head.x), to_mm(r.head.y)), [0, 255, 255], Some("head"));
         }
         let heat_note = if req.heat { Some(draw_heat(&mut img, &v, b)) } else { None };
+        if req.labels {
+            draw_labels(&mut img, &v, b);
+        }
         let toks = self.tokens.tokens_for_px(img.width, img.height);
         let mut t = format!(
             "view center {:.3},{:.3} size {:.3}x{:.3} mm | {}x{} px ~{} tokens | 1px={:.4} mm",
@@ -1241,6 +1244,45 @@ impl HeatGrid {
             let (x, y) = (self.x0 + i as f64 * self.cell, self.y0 + j as f64 * self.cell);
             (v > 0.02).then_some((x, y, x + self.cell, y + self.cell, v))
         })
+    }
+}
+
+/// Pad numbers (once a pad is big enough on screen to hold its label) and reference
+/// designators for both board sides (once the footprint is big enough), so a model can tell
+/// pads apart from the image alone.
+fn draw_labels(img: &mut ticad_render::Image, v: &ticad_render::View, b: &Board) {
+    let mmpp = v.mm_per_px();
+    let (iw, ih) = (img.width as f64, img.height as f64);
+    let on = |x: f64, y: f64| {
+        let (px, py) = v.mm_to_px(x, y);
+        (px >= 0.0 && py >= 0.0 && px < iw && py < ih).then_some((px, py))
+    };
+    for f in &b.footprints {
+        let fb = f.pads.iter().fold(Rect::EMPTY, |r, p| r.union(&ticad_model::geom::pad_bbox(p)));
+        let fb = if fb.is_empty() { courtyard(f) } else { fb };
+        let span_px = to_mm(fb.width().max(fb.height())) / mmpp;
+        for p in &f.pads {
+            let bb = ticad_model::geom::pad_bbox(p);
+            let size_px = to_mm(bb.width().min(bb.height())) / mmpp;
+            let label = p.number.as_str();
+            if label.is_empty() || size_px < (8 * label.len().max(2)) as f64 * 0.75 {
+                continue;
+            }
+            if let Some((px, py)) = on(to_mm(p.pos.x), to_mm(p.pos.y)) {
+                let w = 8 * label.len() as i64;
+                overlay::draw_label(img, px.round() as i64 - w / 2, py.round() as i64 - 4, label, [255, 255, 255], 1);
+            }
+        }
+        if span_px >= 40.0 {
+            let c = fb.center();
+            if let Some((px, py)) = on(to_mm(c.x), to_mm(fb.min.y)) {
+                let bottom = f.layer == LayerId::B_CU;
+                let text = if bottom { format!("{} (B)", f.reference) } else { f.reference.clone() };
+                let colour = if bottom { [120, 200, 255] } else { [255, 230, 120] };
+                let w = 8 * text.len() as i64;
+                overlay::draw_label(img, px.round() as i64 - w / 2, py.round() as i64 - 12, &text, colour, 1);
+            }
+        }
     }
 }
 

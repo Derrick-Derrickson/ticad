@@ -222,7 +222,8 @@ fn exittest(args: &[String]) {
         Some("views") => {
             let board = PathBuf::from(flag(args, "--board").unwrap_or_else(|| "corpus/boards/pic_programmer/pic_programmer.kicad_pcb".into()));
             let n = flag(args, "--pads").and_then(|s| s.parse().ok()).unwrap_or(8);
-            let r = exittest::views(model, &board, n, &cfg, &mut log);
+            let tl = flag(args, "--transcript").map(PathBuf::from);
+            let r = exittest::views(model, &board, n, &cfg, tl.as_deref(), &mut log);
             print!("{}", r.report);
             let u = &r.stats.usage;
             println!(

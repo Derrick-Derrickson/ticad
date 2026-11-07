@@ -332,7 +332,7 @@ impl TicadServer {
                 center = Some((ticad_model::to_mm(r.center().x), ticad_model::to_mm(r.center().y)));
                 size = Some((ticad_model::to_mm(r.width()) + 1.0, ticad_model::to_mm(r.height()) + 1.0));
             }
-            let req = ticad_render::ViewRequest { center_mm: center, size_mm: size, tokens: a.tokens, px: None, layers, active, highlight_net: hl, grid: a.grid.unwrap_or(true), heat: a.heat.unwrap_or(false) };
+            let req = ticad_render::ViewRequest { center_mm: center, size_mm: size, tokens: a.tokens, px: None, layers, active, highlight_net: hl, grid: a.grid.unwrap_or(true), heat: a.heat.unwrap_or(false), labels: true };
             e.view(&req, &[])
         })();
         to_result(r)

@@ -1,0 +1,9 @@
+C1.1       true 110.490,78.867  said 110.490,78.850  error 0.017 mm
+D4.2       true 100.330,111.887  said 100.320,111.870  error 0.020 mm
+P2.10      true 207.645,73.660  said 207.640,73.660  error 0.005 mm
+P3.11      true 175.260,76.200  said 175.260,76.210  error 0.010 mm
+P3.38      true 190.500,55.880  said 190.490,55.880  error 0.010 mm
+R14.2      true 149.225,87.630  said 149.200,87.620  error 0.027 mm
+R9.1       true 139.065,77.470  said 139.050,77.450  error 0.025 mm
+U3.3       true 101.600,71.120  said 101.590,71.100  error 0.022 mm
+phase 2 vision test: 8/8 pads reported, max error 0.027 mm (target < 0.1) | turns 7 images 10 | tokens in 28 cache_w 5774 cache_r 22327 out 1808 => PASS

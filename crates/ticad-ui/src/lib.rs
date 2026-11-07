@@ -547,6 +547,7 @@ impl Ui {
             highlight_net: hl,
             grid: false,
             heat: false,
+            labels: false,
         };
         Some(req.resolve(&b, &self.engine.tokens))
     }

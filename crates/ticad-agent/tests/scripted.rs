@@ -75,10 +75,13 @@ fn bench_tasks_never_write_to_the_source_board() {
 #[test]
 fn vision_test_refuses_coordinate_queries_and_route_commands() {
     let board = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/ecc83/ecc83-pp.kicad_pcb");
-    let model = Scripted { turns: vec!["?v fit:board t64\nfound R1.1 at 1,2\n".into(), "?fp R1\n".into(), "@R1.1\n".into(), "done\n".into()], requests: vec![] };
+    let model = Scripted {
+        turns: vec!["?v fit:board t64\nfound R1.1 at 1,2\n".into(), "?fp R1\n".into(), "@R1.1\n".into(), "?v fit:pad:R1.1 t64\n".into(), "done\n".into()],
+        requests: vec![],
+    };
     let cfg = AgentConfig { verbose: false, ..Default::default() };
-    let r = ticad_agent::exittest::views(model, &board, 2, &cfg, &mut |_| {});
-    assert_eq!(r.stats.rejects, 2, "?fp and @pad must be refused");
+    let r = ticad_agent::exittest::views(model, &board, 2, &cfg, None, &mut |_| {});
+    assert_eq!(r.stats.rejects, 3, "?fp, @pad and fit:pad must be refused");
     assert_eq!(r.stats.images, 1);
     assert!(r.report.contains("not reported") || r.report.contains("said"));
 }

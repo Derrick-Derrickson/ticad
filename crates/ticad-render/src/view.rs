@@ -96,11 +96,13 @@ pub struct ViewRequest {
     pub grid: bool,
     /// Placement density heatmap overlay (drawn by the engine).
     pub heat: bool,
+    /// Pad-number and reference labels where they fit on screen (drawn by the engine).
+    pub labels: bool,
 }
 
 impl Default for ViewRequest {
     fn default() -> Self {
-        ViewRequest { center_mm: None, size_mm: None, tokens: None, px: None, layers: LayerFilter::Default, active: None, highlight_net: None, grid: true, heat: false }
+        ViewRequest { center_mm: None, size_mm: None, tokens: None, px: None, layers: LayerFilter::Default, active: None, highlight_net: None, grid: true, heat: false, labels: true }
     }
 }
 
