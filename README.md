@@ -37,7 +37,7 @@ printf '@RV3.2\n> @C10.1\n.\nfill\ndrc\n' | ./target/release/ticad exec $B - /tm
 
 ### Use from Claude Code (MCP)
 
-`.mcp.json` registers `ticad mcp` (stdio). There are 34 tools: `board_*`, `view`, `probe`, `net`,
+`.mcp.json` registers `ticad mcp` (stdio). There are 33 tools: `board_*`, `view`, `probe`, `net`,
 `unrouted`, `footprint(s)`, `place`, `route_begin/to/via/auto/shove/variants/pick/undo/commit/abort`,
 `drc`, `zones_fill`, `netlist_import`, `fab_export`, `checkpoint/restore/diff`, `undo/redo`, and
 `exec` (a tl script in a single call).
