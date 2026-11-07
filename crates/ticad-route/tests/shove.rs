@@ -2,15 +2,11 @@
 //! straight track must push that track aside, with no new violations and no lost connections.
 use std::path::Path;
 use ticad_engine::Engine;
-use ticad_model::{to_mm, LayerId, TrackGeom};
+use ticad_model::{to_mm, LayerId};
 
 fn new_violations(e: &mut Engine) -> usize {
     let d = e.drc(None, 0).unwrap();
     d.split(" new since the board was opened").next().unwrap().rsplit(' ').next().unwrap().parse().unwrap()
-}
-
-fn net_unrouted(e: &Engine, net: ticad_model::NetId) -> usize {
-    ticad_engine::ratsnest_nets(e.board().unwrap()).iter().filter(|n| **n == net).count()
 }
 
 #[test]
@@ -90,4 +86,71 @@ fn run_board(name: &str) -> usize {
     }
     eprintln!("{name}: {tried} attempts, {pushed} with a push, {checked} changed the board and were checked");
     pushed
+}
+
+/// A segment drawn past another net's via at half the legal spacing moves the via (and the ends
+/// of its tracks) out of the way, with no lost connections and no new violations.
+#[test]
+fn segment_pushes_vias_aside() {
+    let mut total = 0;
+    for name in ["interf_u/interf_u", "pic_programmer/pic_programmer", "multichannel/multichannel_mixer", "video/video"] {
+        total += run_vias(name);
+    }
+    assert!(total >= 4, "only {total} attempts moved a via across the boards");
+}
+
+fn run_vias(name: &str) -> usize {
+    let board = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../corpus/boards/{name}.kicad_pcb"));
+    let mut e = Engine::new();
+    e.open(&board).unwrap();
+    let b = e.board().unwrap().clone();
+    let base_new = new_violations(&mut e);
+    let other = b.nets.iter().position(|n| n.contains("GND")).unwrap_or(1);
+    let other_name = b.nets[other].clone();
+    let vias: Vec<usize> = (0..b.vias.len())
+        .filter(|&i| {
+            let v = &b.vias[i];
+            let n = b.net_name(v.net);
+            !v.locked && !n.is_empty() && !n.contains("GND") && !n.contains("VCC") && !n.contains("+")
+        })
+        .take(12)
+        .collect();
+    let (mut moved, mut tried) = (0, 0);
+    for i in vias {
+        let v = &b.vias[i];
+        let clr = to_mm(b.rules.clearance.max(b.net_clearance(v.net)));
+        let w_new = to_mm(b.rules.min_track_width.max(150_000));
+        let (vx, vy) = (to_mm(v.pos.x), to_mm(v.pos.y));
+        for (layer, dir) in [(LayerId::F_CU, 1.0), (LayerId::B_CU, -1.0)] {
+            let off = dir * 0.5 * (clr + to_mm(v.size) / 2.0 + w_new / 2.0);
+            if e.route_begin(&format!("{:.4},{:.4}", vx - 2.5, vy + off), Some(&layer.name()), Some(w_new), Some(&other_name)).is_err() {
+                continue;
+            }
+            tried += 1;
+            let before = ticad_engine::unrouted_count(e.board().unwrap());
+            let r = e.route_to_shove(vx + 2.5, vy + off).unwrap().text;
+            eprintln!("via {i} [{}] on {}: {}", b.net_name(v.net), layer.name(), r.lines().next().unwrap_or(""));
+            let _ = e.route_abort();
+            if r.contains("via(s)") {
+                moved += 1;
+            }
+            if !e.session.as_ref().unwrap().history().is_empty() {
+                assert_eq!(ticad_engine::unrouted_count(e.board().unwrap()), before, "connections lost after: {r}");
+                e.fill_zones().unwrap();
+                let nv = new_violations(&mut e);
+                assert!(nv <= base_new, "{nv} new violations (baseline {base_new}) after: {r}\n{}", e.drc(None, 8).unwrap());
+                while !e.session.as_ref().unwrap().history().is_empty() {
+                    e.undo().unwrap();
+                }
+                let key = |b: &ticad_model::Board| {
+                    let mut v: Vec<String> = b.tracks.iter().map(|t| format!("{t:?}")).chain(b.vias.iter().map(|v| format!("{v:?}"))).collect();
+                    v.sort();
+                    v
+                };
+                assert!(key(e.board().unwrap()) == key(&b), "undo did not restore the board");
+            }
+        }
+    }
+    eprintln!("{name}: {tried} attempts, {moved} moved a via");
+    moved
 }

@@ -6,7 +6,11 @@
 //! required clearance plus half of both widths, on the side the line already lies. Its ends
 //! never move, so connectivity is unchanged. Whatever the moved line now hits is found with a
 //! region DRC (exact rules, custom rules included): another net's track is pushed in turn;
-//! anything fixed (pad, via, the route being drawn) makes the push fail.
+//! anything fixed (pad, locked item, the route being drawn) makes the push fail.
+//!
+//! A via in the way (or one holding the end of a line that must move) is moved straight away
+//! from the pusher until it clears, taking the ends of its attached tracks with it; a moved via
+//! pushes whatever it then hits, like a moved line.
 
 use std::collections::{HashMap, HashSet};
 use ticad_core::new_uuid;
@@ -24,6 +28,10 @@ pub struct Pushed {
     pub nets: Vec<NetId>,
     /// Lines reshaped.
     pub lines: usize,
+    /// Uuids of the original vias that moved.
+    pub removed_vias: Vec<String>,
+    /// The vias at their new positions.
+    pub added_vias: Vec<Via>,
 }
 
 /// Push other nets' tracks out of the way of `seg`. `pending` are the route's uncommitted
@@ -56,9 +64,11 @@ pub fn push(b: &Board, pending: &[Track], pending_vias: &[Via], seg: &Track, max
     work.tracks.push(s);
 
     let original: HashSet<String> = b.tracks.iter().map(|t| t.uuid.clone()).collect();
+    let original_vias: HashSet<String> = b.vias.iter().map(|v| v.uuid.clone()).collect();
     let mut removed: Vec<String> = Vec::new();
+    let mut removed_vias: Vec<String> = Vec::new();
     let mut nets: Vec<NetId> = Vec::new();
-    let mut lines = 0;
+    let (mut lines, mut vias_moved) = (0, 0);
     let mut area = ticad_model::geom::track_bbox(seg);
     for _ in 0..max_lines * 3 + 3 {
         let idx = CopperIndex::build(&work);
@@ -76,13 +86,15 @@ pub fn push(b: &Board, pending: &[Track], pending_vias: &[Via], seg: &Track, max
             let am = uuid_of(a).is_some_and(|u| movers.contains(u));
             let cm = uuid_of(c).is_some_and(|u| movers.contains(u));
             match (am, cm) {
-                (true, false) => Some((a, c, v.required.unwrap_or(0))),
-                (false, true) => Some((c, a, v.required.unwrap_or(0))),
-                (true, true) => Some((a, c, v.required.unwrap_or(0))),
+                (true, false) => Some((a, c, v.required.unwrap_or(0), v.kind)),
+                (false, true) => Some((c, a, v.required.unwrap_or(0), v.kind)),
+                // Two moved items: the new segment always pushes; otherwise the first one does.
+                (true, true) if uuid_of(c) == Some(seg_uuid.as_str()) => Some((c, a, v.required.unwrap_or(0), v.kind)),
+                (true, true) => Some((a, c, v.required.unwrap_or(0), v.kind)),
                 _ => None,
             }
         });
-        let Some((mover, other, req)) = hit else {
+        let Some((mover, other, req, kind)) = hit else {
             // Clean: everything that moved clears everything else. A pushed net must still be
             // connected exactly as before (a track attached mid-segment would come loose).
             let mut check = work.clone();
@@ -95,9 +107,34 @@ pub fn push(b: &Board, pending: &[Track], pending_vias: &[Via], seg: &Track, max
                 }
             }
             let added: Vec<Track> = work.tracks.iter().filter(|t| movers.contains(&t.uuid) && t.uuid != seg_uuid).cloned().collect();
-            return Ok(Pushed { removed, added, nets, lines });
+            let added_vias: Vec<Via> = work.vias.iter().filter(|v| movers.contains(&v.uuid)).cloned().collect();
+            return Ok(Pushed { removed, added, nets, lines, removed_vias, added_vias });
         };
-        let ItemRef::Track(mi) = mover else { return Err("a moved item is not a track".into()) };
+        // The pushing item as a track (a via pushes as a dot as wide as its pad).
+        let pusher = match mover {
+            ItemRef::Track(mi) => work.tracks[mi as usize].clone(),
+            ItemRef::Via(vi) => {
+                let v = &work.vias[vi as usize];
+                Track { geom: TrackGeom::Segment { a: v.pos, b: v.pos }, width: v.size, layer: v.layers.0, net: v.net, locked: false, uuid: v.uuid.clone() }
+            }
+            _ => return Err("a moved item is neither a track nor a via".into()),
+        };
+        let mut st = State { fixed: &fixed, seg_uuid: &seg_uuid, original: &original, original_vias: &original_vias, movers: &mut movers, removed: &mut removed, removed_vias: &mut removed_vias, area: &mut area };
+        if let ItemRef::Via(vi) = other {
+            if lines + vias_moved >= max_lines {
+                return Err(format!("would need to push more than {max_lines} lines"));
+            }
+            // A hole clearance is measured to the via's drill, anything else to its pad.
+            let v = &work.vias[vi as usize];
+            let r = if kind == "hole_clearance" { v.drill / 2 } else { v.size / 2 };
+            let net = v.net;
+            push_via(&mut work, vi as usize, &pusher, req as f64 + (pusher.width / 2 + r) as f64 + 20_000.0, &mut st)?;
+            if !nets.contains(&net) {
+                nets.push(net);
+            }
+            vias_moved += 1;
+            continue;
+        }
         let ItemRef::Track(oi) = other else { return Err(format!("blocked by {}", ticad_drc::describe(&work, other))) };
         let o = &work.tracks[oi as usize];
         // Fixed geometry (the route, locked tracks, the new segment) cannot move; a line that was
@@ -106,12 +143,31 @@ pub fn push(b: &Board, pending: &[Track], pending_vias: &[Via], seg: &Track, max
             let why = if o.locked { "locked " } else if o.uuid == seg_uuid { "the new segment itself: " } else { "the route's own " };
             return Err(format!("blocked by {why}{}", ticad_drc::describe(&work, other)));
         }
-        if lines >= max_lines {
+        if lines + vias_moved >= max_lines {
             return Err(format!("would need to push more than {max_lines} lines"));
         }
-        let pusher = work.tracks[mi as usize].clone();
         let line = line_of(&work, oi as usize);
-        let new_pts = reshape(&work, &line, &pusher, req)?;
+        let new_pts = match reshape(&work, &line, &pusher, req) {
+            Ok(p) => p,
+            Err(Reshape::EndHeld(end)) => {
+                // The line's end sits too close to the pusher. If a via of its own net holds it
+                // there, move the via (and the line's end with it) and look again.
+                let (net, w) = (o.net, o.width);
+                let Some(vi) = work.vias.iter().position(|v| v.net == net && v.pos.dist(end) <= (v.size / 2) as f64) else {
+                    return Err("the pushed track ends too close to the new segment (a pad holds it)".into());
+                };
+                let r = work.vias[vi].size / 2;
+                // Far enough for both the via and the track leaving it.
+                let d = req as f64 + (pusher.width / 2 + r.max(w / 2)) as f64 + 20_000.0;
+                push_via(&mut work, vi, &pusher, d, &mut st)?;
+                if !nets.contains(&net) {
+                    nets.push(net);
+                }
+                vias_moved += 1;
+                continue;
+            }
+            Err(Reshape::Failed(why)) => return Err(why),
+        };
         // Replace the line's tracks with the reshaped polyline.
         let proto = work.tracks[oi as usize].clone();
         let gone: HashSet<String> = line.tracks.iter().map(|&i| work.tracks[i].uuid.clone()).collect();
@@ -133,6 +189,101 @@ pub fn push(b: &Board, pending: &[Track], pending_vias: &[Via], seg: &Track, max
         lines += 1;
     }
     Err("push did not converge".into())
+}
+
+/// Bookkeeping shared by the push steps.
+struct State<'a> {
+    fixed: &'a HashSet<String>,
+    seg_uuid: &'a str,
+    original: &'a HashSet<String>,
+    original_vias: &'a HashSet<String>,
+    movers: &'a mut HashSet<String>,
+    removed: &'a mut Vec<String>,
+    removed_vias: &'a mut Vec<String>,
+    area: &'a mut Rect,
+}
+
+/// Move via `vi` straight away from `pusher` until its centre is `d` from the pusher's axis,
+/// dragging the ends of the tracks attached to it.
+fn push_via(work: &mut Board, vi: usize, pusher: &Track, d: f64, st: &mut State) -> Result<(), String> {
+    let v = work.vias[vi].clone();
+    if st.fixed.contains(&v.uuid) || v.locked {
+        let why = if v.locked { "locked " } else { "the route's own " };
+        return Err(format!("blocked by {why}{}", ticad_drc::describe(work, ItemRef::Via(vi as u32))));
+    }
+    let (pa, pb) = pusher.endpoints();
+    let (a, b, c) = (f(pa), f(pb), f(v.pos));
+    // Closest point of the pusher's axis to the via.
+    let ab = (b.0 - a.0, b.1 - a.1);
+    let l2 = ab.0 * ab.0 + ab.1 * ab.1;
+    let t = if l2 > 0.0 { (((c.0 - a.0) * ab.0 + (c.1 - a.1) * ab.1) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    let q = (a.0 + t * ab.0, a.1 + t * ab.1);
+    let mut n = (c.0 - q.0, c.1 - q.1);
+    let len = (n.0 * n.0 + n.1 * n.1).sqrt();
+    if len < 1.0 {
+        // Dead centre: go sideways from the pusher's direction.
+        let al = l2.sqrt();
+        if al < 1.0 {
+            return Err("the via sits exactly on the pushing via".into());
+        }
+        n = (-ab.1 / al, ab.0 / al);
+    } else {
+        n = (n.0 / len, n.1 / len);
+    }
+    let new_pos = pt((q.0 + n.0 * d, q.1 + n.1 * d));
+    let delta = new_pos - v.pos;
+    // Tracks of the via's net ending on it follow it.
+    let stack = work.copper_stack();
+    let span = ticad_geom::index::via_layers(&stack, &v);
+    let mut moved: Vec<Track> = Vec::new();
+    let mut gone: HashSet<String> = HashSet::new();
+    for t in work.tracks.iter().filter(|t| t.net == v.net && span.contains(t.layer)) {
+        let (ta, tb) = t.endpoints();
+        let r = (v.size / 2) as f64;
+        let (ma, mb) = (ta.dist(v.pos) <= r, tb.dist(v.pos) <= r);
+        if !ma && !mb {
+            continue;
+        }
+        if st.fixed.contains(&t.uuid) || t.uuid == st.seg_uuid || t.locked {
+            return Err(format!("blocked by {}: a fixed track ends on the via that would have to move", ticad_drc::describe(work, ItemRef::Via(vi as u32))));
+        }
+        let TrackGeom::Segment { .. } = t.geom else {
+            return Err("an arc ends on the via that would have to move".into());
+        };
+        let na = if ma { ta + delta } else { ta };
+        let nb = if mb { tb + delta } else { tb };
+        gone.insert(t.uuid.clone());
+        if na != nb {
+            moved.push(Track { geom: TrackGeom::Segment { a: na, b: nb }, uuid: new_uuid(), locked: false, ..t.clone() });
+        }
+    }
+    for u in &gone {
+        if st.original.contains(u) {
+            st.removed.push(u.clone());
+        }
+    }
+    work.tracks.retain(|t| !gone.contains(&t.uuid));
+    for t in moved {
+        *st.area = st.area.union(&ticad_model::geom::track_bbox(&t));
+        st.movers.insert(t.uuid.clone());
+        work.tracks.push(t);
+    }
+    if st.original_vias.contains(&v.uuid) {
+        st.removed_vias.push(v.uuid.clone());
+    }
+    st.movers.remove(&v.uuid);
+    let nv = Via { pos: new_pos, uuid: new_uuid(), locked: false, ..v };
+    *st.area = st.area.union(&Rect::from_points(nv.pos, nv.pos).inflate(nv.size));
+    st.movers.insert(nv.uuid.clone());
+    work.vias[vi] = nv;
+    Ok(())
+}
+
+/// Why a line could not be reshaped.
+enum Reshape {
+    /// This end of the line lies inside the push hull.
+    EndHeld(Point),
+    Failed(String),
 }
 
 /// A chain of same-net, same-layer tracks between joints, in order.
@@ -262,15 +413,18 @@ fn seg_x(p0: F, p1: F, q0: F, q1: F) -> Option<(f64, f64)> {
 }
 
 /// Reshape `line` around the hull of `pusher`. Returns the new polyline (same end points).
-fn reshape(b: &Board, line: &Line, pusher: &Track, req: Nm) -> Result<Vec<Point>, String> {
+fn reshape(b: &Board, line: &Line, pusher: &Track, req: Nm) -> Result<Vec<Point>, Reshape> {
     let w = b.tracks[line.tracks[0]].width;
     let (pa, pb) = pusher.endpoints();
     // 20 um margin: hull corners are rounded to nm and near-collinear points are dropped.
     let d = req as f64 + (w as f64 + pusher.width as f64) / 2.0 + 20_000.0;
     let h = hull(f(pa), f(pb), d);
     let pts: Vec<F> = line.pts.iter().map(|&p| f(p)).collect();
-    if inside(&h, pts[0]) || inside(&h, *pts.last().unwrap()) {
-        return Err("the pushed track ends too close to the new segment (a pad or via holds it)".into());
+    if inside(&h, pts[0]) {
+        return Err(Reshape::EndHeld(line.pts[0]));
+    }
+    if inside(&h, *pts.last().unwrap()) {
+        return Err(Reshape::EndHeld(*line.pts.last().unwrap()));
     }
     // Crossings of the polyline with the hull boundary, in polyline order: (seg index, t, hull edge, point).
     let mut xs: Vec<(usize, f64, usize, F)> = Vec::new();
@@ -284,7 +438,7 @@ fn reshape(b: &Board, line: &Line, pusher: &Track, req: Nm) -> Result<Vec<Point>
     }
     xs.sort_by(|a, c| (a.0, a.1).partial_cmp(&(c.0, c.1)).unwrap());
     if xs.len() < 2 {
-        return Err("could not find where the track meets the push hull".into());
+        return Err(Reshape::Failed("could not find where the track meets the push hull".into()));
     }
     let (ein, eout) = (xs[0], *xs.last().unwrap());
     // Two ways round the hull from the entry edge to the exit edge.

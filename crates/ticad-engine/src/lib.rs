@@ -1030,9 +1030,11 @@ impl Engine {
         let mut push_note = String::new();
         match ticad_route::shove::push(&b, &r.tracks, &r.vias, &seg, 6) {
             Err(why) => push_note = format!("push not possible ({why}); "),
-            Ok(p) if !p.removed.is_empty() => {
+            Ok(p) if !p.removed.is_empty() || !p.removed_vias.is_empty() => {
                 let mut ops: Vec<Op> = p.removed.iter().map(|u| Op::RemoveTrack { uuid: u.clone() }).collect();
+                ops.extend(p.removed_vias.iter().map(|u| Op::RemoveVia { uuid: u.clone() }));
                 ops.extend(p.added.iter().cloned().map(Op::AddTrack));
+                ops.extend(p.added_vias.iter().cloned().map(Op::AddVia));
                 self.apply(ops)?;
                 let idx2 = self.s_mut()?.index();
                 let b2 = self.session.as_ref().unwrap().board.clone();
@@ -1042,7 +1044,16 @@ impl Engine {
                     let names: Vec<String> = p.nets.iter().map(|n| b2.net_name(*n).to_owned()).collect();
                     let (head, lyr) = (r.head, r.layer);
                     return self.route_reply(
-                        format!("PUSHED {} line(s) of [{}] aside ({} track(s) replaced by {}); head {} on {}", p.lines, names.join(", "), p.removed.len(), p.added.len(), head, lyr),
+                        format!(
+                            "PUSHED {} line(s){} of [{}] aside ({} track(s) replaced by {}); head {} on {}",
+                            p.lines,
+                            if p.added_vias.is_empty() { String::new() } else { format!(" and {} via(s)", p.added_vias.len()) },
+                            names.join(", "),
+                            p.removed.len(),
+                            p.added.len(),
+                            head,
+                            lyr
+                        ),
                         false,
                     );
                 }
