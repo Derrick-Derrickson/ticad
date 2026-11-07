@@ -343,6 +343,30 @@ impl Engine {
         Ok(s)
     }
 
+    /// Placement quality: airwire length (pad-to-pad minimum spanning tree per net, ignoring
+    /// tracks), remaining unrouted ratsnest, courtyard overlaps and the footprints that carry
+    /// the most airwire. Nets joined by a zone (planes) are left out of the airwire total.
+    pub fn placement_score(&self, top: usize) -> R<String> {
+        let b = self.board()?;
+        let (total, per_fp, nets, planes) = airwires(b);
+        let unrouted: f64 = ratsnest_lines(b).iter().map(|(a, c)| a.dist(*c) / 1e6).sum::<f64>().abs();
+        let overlaps = courtyard_overlaps(b);
+        let mut o = format!(
+            "placement: airwire {total:.1} mm over {nets} nets ({planes} plane nets excluded) | unrouted ratsnest {unrouted:.1} mm | courtyard overlaps {}",
+            overlaps.len()
+        );
+        if !overlaps.is_empty() {
+            let list: Vec<String> = overlaps.iter().take(12).map(|(a, c)| format!("{a}/{c}")).collect();
+            let _ = write!(o, " ({})", list.join(", "));
+        }
+        o.push('\n');
+        let mut v: Vec<(&String, &f64)> = per_fp.iter().collect();
+        v.sort_by(|a, c| c.1.total_cmp(a.1));
+        let heavy: Vec<String> = v.iter().take(top).map(|(r, l)| format!("{r} {l:.1}")).collect();
+        let _ = writeln!(o, "most airwire (mm): {}", heavy.join(", "));
+        Ok(o)
+    }
+
     pub fn delete_track_at(&mut self, at: Point, layer: Option<LayerId>) -> R<String> {
         let b = self.board()?;
         let pp = P::from(at);
@@ -625,6 +649,7 @@ impl Engine {
         if let Some(r) = &self.route {
             overlay::draw_marker(&mut img, &v, (to_mm(r.head.x), to_mm(r.head.y)), [0, 255, 255], Some("head"));
         }
+        let heat_note = if req.heat { Some(draw_heat(&mut img, &v, b)) } else { None };
         let toks = self.tokens.tokens_for_px(img.width, img.height);
         let mut t = format!(
             "view center {:.3},{:.3} size {:.3}x{:.3} mm | {}x{} px ~{} tokens | 1px={:.4} mm",
@@ -636,6 +661,9 @@ impl Engine {
         let _ = write!(t, " | top-left {:.3},{:.3}", v.center_mm.0 - v.size_mm.0 / 2.0, v.center_mm.1 - v.size_mm.1 / 2.0);
         if let Some(a) = req.active {
             let _ = write!(t, " | active {a}");
+        }
+        if let Some(h) = heat_note {
+            let _ = write!(t, " | {h}");
         }
         let png = img.to_png();
         self.last_view = Some(v);
@@ -1100,6 +1128,167 @@ impl CopperIndexHandle {
             })
             .count()
     }
+}
+
+/// Placement density over a region: pads plus airwire length per cell, normalised to 0..1.
+pub struct HeatGrid {
+    pub x0: f64,
+    pub y0: f64,
+    pub cell: f64,
+    pub nx: usize,
+    pub ny: usize,
+    pub values: Vec<f64>,
+}
+
+impl HeatGrid {
+    pub fn build(b: &Board, x0: f64, y0: f64, w: f64, h: f64) -> HeatGrid {
+        let cell = (w.max(h) / 24.0).max(0.5);
+        let (nx, ny) = ((w / cell).ceil().max(1.0) as usize, (h / cell).ceil().max(1.0) as usize);
+        let mut values = vec![0.0f64; nx * ny];
+        let mut add = |x: f64, y: f64, val: f64| {
+            let (i, j) = (((x - x0) / cell).floor(), ((y - y0) / cell).floor());
+            if i >= 0.0 && j >= 0.0 && (i as usize) < nx && (j as usize) < ny {
+                values[j as usize * nx + i as usize] += val;
+            }
+        };
+        for f in &b.footprints {
+            for p in &f.pads {
+                add(to_mm(p.pos.x), to_mm(p.pos.y), 1.0);
+            }
+        }
+        for (a, c, _, _) in airwire_edges(b).0 {
+            let (ax, ay, cx, cy) = (to_mm(a.x), to_mm(a.y), to_mm(c.x), to_mm(c.y));
+            let len = ((cx - ax).powi(2) + (cy - ay).powi(2)).sqrt();
+            let steps = (len / (cell / 2.0)).ceil().max(1.0) as usize;
+            for k in 0..=steps {
+                let t = k as f64 / steps as f64;
+                add(ax + (cx - ax) * t, ay + (cy - ay) * t, 0.5 * len / cell / (steps as f64 + 1.0));
+            }
+        }
+        let max = values.iter().cloned().fold(0.0, f64::max);
+        if max > 0.0 {
+            values.iter_mut().for_each(|v| *v /= max);
+        }
+        HeatGrid { x0, y0, cell, nx, ny, values }
+    }
+
+    /// Colour ramp blue (sparse) -> yellow -> red (crowded).
+    pub fn colour(v: f64) -> [u8; 3] {
+        if v < 0.5 {
+            let t = v * 2.0;
+            [(40.0 + 215.0 * t) as u8, (90.0 + 165.0 * t) as u8, (255.0 * (1.0 - t)) as u8]
+        } else {
+            [255, (255.0 * (1.0 - (v - 0.5) * 2.0)) as u8, 0]
+        }
+    }
+
+    /// Cells worth drawing: (x0, y0, x1, y1 in mm, value).
+    pub fn cells(&self) -> impl Iterator<Item = (f64, f64, f64, f64, f64)> + '_ {
+        (0..self.ny).flat_map(move |j| (0..self.nx).map(move |i| (i, j))).filter_map(move |(i, j)| {
+            let v = self.values[j * self.nx + i];
+            let (x, y) = (self.x0 + i as f64 * self.cell, self.y0 + j as f64 * self.cell);
+            (v > 0.02).then_some((x, y, x + self.cell, y + self.cell, v))
+        })
+    }
+}
+
+/// Heatmap over a rendered view image. Returns a legend for the reply text.
+fn draw_heat(img: &mut ticad_render::Image, v: &ticad_render::View, b: &Board) -> String {
+    let (w, h) = v.size_mm;
+    let g = HeatGrid::build(b, v.center_mm.0 - w / 2.0, v.center_mm.1 - h / 2.0, w, h);
+    for (x0, y0, x1, y1, val) in g.cells() {
+        let (px0, py0) = v.mm_to_px(x0, y0);
+        let (px1, py1) = v.mm_to_px(x1, y1);
+        for y in py0.round() as i64..py1.round() as i64 {
+            for x in px0.round() as i64..px1.round() as i64 {
+                img.put(x, y, HeatGrid::colour(val), 0.25 + 0.3 * val as f32);
+            }
+        }
+    }
+    format!("heat: {:.2} mm cells, colour = pads + airwire density (blue sparse, red crowded)", g.cell)
+}
+
+/// Courtyard bounding box of a footprint (empty if it has none).
+pub fn courtyard(f: &Footprint) -> Rect {
+    let mut r = Rect::EMPTY;
+    for g in f.graphics.iter().filter(|g| g.layer == LayerId::F_CRTYD || g.layer == LayerId::B_CRTYD) {
+        r = r.union(&ticad_model::geom::graphic_bbox(g));
+    }
+    r
+}
+
+/// Pairs of same-side footprints whose courtyards overlap.
+pub fn courtyard_overlaps(b: &Board) -> Vec<(String, String)> {
+    let cy: Vec<Rect> = b.footprints.iter().map(courtyard).collect();
+    let mut out = Vec::new();
+    for i in 0..b.footprints.len() {
+        for j in i + 1..b.footprints.len() {
+            let (f, g) = (&b.footprints[i], &b.footprints[j]);
+            if f.layer == g.layer && !cy[i].is_empty() && !cy[j].is_empty() && cy[i].intersects(&cy[j]) {
+                out.push((f.reference.clone(), g.reference.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// Airwires: per non-plane net, the minimum spanning tree over its pad centres.
+/// Returns (total mm, mm per footprint, nets counted, plane nets skipped) and is the basis
+/// of the placement score and heatmap.
+pub fn airwire_edges(b: &Board) -> (Vec<(Point, Point, usize, usize)>, usize, usize) {
+    let mut by_net: std::collections::HashMap<NetId, Vec<(Point, usize)>> = Default::default();
+    for (fi, f) in b.footprints.iter().enumerate() {
+        for p in f.pads.iter().filter(|p| p.net.0 != 0 && p.kind != PadKind::NpThruHole) {
+            by_net.entry(p.net).or_default().push((p.pos, fi));
+        }
+    }
+    let plane: std::collections::HashSet<NetId> = b.zones.iter().map(|z| z.net).collect();
+    let (mut edges, mut nets, mut planes) = (Vec::new(), 0, 0);
+    for (net, pads) in by_net {
+        if pads.len() < 2 {
+            continue;
+        }
+        if plane.contains(&net) {
+            planes += 1;
+            continue;
+        }
+        nets += 1;
+        // Prim's algorithm, O(n^2): nets are small.
+        let n = pads.len();
+        let mut done = vec![false; n];
+        let mut best = vec![(f64::INFINITY, 0usize); n];
+        done[0] = true;
+        for k in 1..n {
+            best[k] = (pads[0].0.dist(pads[k].0), 0);
+        }
+        for _ in 1..n {
+            let (k, _) = (0..n).filter(|&k| !done[k]).map(|k| (k, best[k].0)).min_by(|a, c| a.1.total_cmp(&c.1)).unwrap();
+            done[k] = true;
+            edges.push((pads[best[k].1].0, pads[k].0, pads[best[k].1].1, pads[k].1));
+            for m in 0..n {
+                if !done[m] {
+                    let d = pads[k].0.dist(pads[m].0);
+                    if d < best[m].0 {
+                        best[m] = (d, k);
+                    }
+                }
+            }
+        }
+    }
+    (edges, nets, planes)
+}
+
+fn airwires(b: &Board) -> (f64, std::collections::HashMap<String, f64>, usize, usize) {
+    let (edges, nets, planes) = airwire_edges(b);
+    let mut per: std::collections::HashMap<String, f64> = Default::default();
+    let mut total = 0.0;
+    for (a, c, fa, fc) in edges {
+        let l = a.dist(c) / 1e6;
+        total += l;
+        *per.entry(b.footprints[fa].reference.clone()).or_default() += l / 2.0;
+        *per.entry(b.footprints[fc].reference.clone()).or_default() += l / 2.0;
+    }
+    (total, per, nets, planes)
 }
 
 /// Ratsnest as line segments (for overlays).

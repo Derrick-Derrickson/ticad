@@ -94,11 +94,13 @@ pub struct ViewRequest {
     pub active: Option<LayerId>,
     pub highlight_net: Option<u32>,
     pub grid: bool,
+    /// Placement density heatmap overlay (drawn by the engine).
+    pub heat: bool,
 }
 
 impl Default for ViewRequest {
     fn default() -> Self {
-        ViewRequest { center_mm: None, size_mm: None, tokens: None, px: None, layers: LayerFilter::Default, active: None, highlight_net: None, grid: true }
+        ViewRequest { center_mm: None, size_mm: None, tokens: None, px: None, layers: LayerFilter::Default, active: None, highlight_net: None, grid: true, heat: false }
     }
 }
 

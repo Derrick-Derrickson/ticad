@@ -177,6 +177,7 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
         "?f" => need(t(e.footprints(rest.first().copied(), 200))),
         "?fp" => need(t(rest.first().map_or(Err(EngineError("?fp REF".into())), |r| e.footprint(r)))),
         "?i" => need(t(e.info())),
+        "?s" => need(t(e.placement_score(rest.first().and_then(|n| n.parse().ok()).unwrap_or(10)))),
         "drc" => {
             let region = rest.first().and_then(|s| {
                 let v: Vec<f64> = s.split(',').filter_map(|x| x.parse().ok()).collect();
@@ -223,6 +224,8 @@ fn view(e: &mut Engine, args: &[&str]) -> Result<Reply, EngineError> {
             req.layers = LayerFilter::Copper;
         } else if a == "all" {
             req.layers = LayerFilter::All;
+        } else if a == "heat" {
+            req.heat = true;
         } else if a == "hl" {
             let n = args.get(i + 1).ok_or_else(|| EngineError("hl NET".into()))?;
             req.highlight_net = Some(e.board()?.net(n).ok_or_else(|| EngineError(format!("no net '{n}'")))?.0);

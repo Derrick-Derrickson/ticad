@@ -129,6 +129,8 @@ pub struct ViewArg {
     pub fit: Option<String>,
     /// Draw the labelled mm grid (default true).
     pub grid: Option<bool>,
+    /// Overlay a placement density heatmap (pads + airwires per cell).
+    pub heat: Option<bool>,
 }
 #[derive(Deserialize, JsonSchema)]
 pub struct RouteBeginArg {
@@ -236,6 +238,10 @@ impl TicadServer {
     async fn net(&self, Parameters(a): Parameters<NetArg>) -> Result<CallToolResult, ErrorData> {
         text(self.e().net(&a.net))
     }
+    #[tool(description = "Placement score: airwire length (pad-to-pad spanning tree per net, ignoring tracks; plane nets excluded), unrouted ratsnest length, courtyard overlaps, and the footprints carrying the most airwire. Lower airwire is a tighter placement.")]
+    async fn placement_score(&self, Parameters(a): Parameters<LimitArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().placement_score(a.limit.unwrap_or(10)))
+    }
     #[tool(description = "List unrouted connections (ratsnest), shortest first per net.")]
     async fn unrouted(&self, Parameters(a): Parameters<LimitArg>) -> Result<CallToolResult, ErrorData> {
         text(self.e().unrouted(a.limit.unwrap_or(50)))
@@ -322,7 +328,7 @@ impl TicadServer {
                 center = Some((ticad_model::to_mm(r.center().x), ticad_model::to_mm(r.center().y)));
                 size = Some((ticad_model::to_mm(r.width()) + 1.0, ticad_model::to_mm(r.height()) + 1.0));
             }
-            let req = ticad_render::ViewRequest { center_mm: center, size_mm: size, tokens: a.tokens, px: None, layers, active, highlight_net: hl, grid: a.grid.unwrap_or(true) };
+            let req = ticad_render::ViewRequest { center_mm: center, size_mm: size, tokens: a.tokens, px: None, layers, active, highlight_net: hl, grid: a.grid.unwrap_or(true), heat: a.heat.unwrap_or(false) };
             e.view(&req, &[])
         })();
         to_result(r)

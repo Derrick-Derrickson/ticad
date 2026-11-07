@@ -65,6 +65,9 @@ struct Ui {
     agent_rx: Option<Receiver<AgentMsg>>,
     agent_result: Option<Board>,
     frame_ms: f32,
+    /// Placement density heatmap overlay, cached per (board revision, visible region).
+    heat: bool,
+    heat_cache: Option<((u64, i64, i64, i64), ticad_engine::HeatGrid)>,
 }
 
 pub struct App {
@@ -105,6 +108,8 @@ impl App {
                 agent_rx: None,
                 agent_result: None,
                 frame_ms: 0.0,
+                heat: false,
+                heat_cache: None,
             },
         }
     }
@@ -459,6 +464,7 @@ impl Ui {
             active: self.active.or(self.engine.route.as_ref().map(|r| r.layer)),
             highlight_net: hl,
             grid: false,
+            heat: false,
         };
         Some(req.resolve(&b, &self.engine.tokens))
     }
@@ -471,6 +477,23 @@ impl Ui {
                 self.ratsnest = ticad_engine::ratsnest_lines(b);
             }
             self.ratsnest_rev = if self.preview.is_some() { u64::MAX } else { rev };
+        }
+        if self.heat {
+            let (tl, br) = (self.screen_to_mm(rect, ppp, rect.left_top()), self.screen_to_mm(rect, ppp, rect.right_bottom()));
+            let key = (rev, (tl.0 * 10.0) as i64, (tl.1 * 10.0) as i64, ((br.0 - tl.0) * 10.0) as i64);
+            if self.heat_cache.as_ref().is_none_or(|(k, _)| *k != key) {
+                if let Some(b) = self.board() {
+                    let g = ticad_engine::HeatGrid::build(b, tl.0, tl.1, br.0 - tl.0, br.1 - tl.1);
+                    self.heat_cache = Some((key, g));
+                }
+            }
+            if let Some((_, g)) = &self.heat_cache {
+                for (x0, y0, x1, y1, v) in g.cells() {
+                    let c = ticad_engine::HeatGrid::colour(v);
+                    let r = egui::Rect::from_two_pos(self.mm_to_screen(rect, ppp, x0, y0), self.mm_to_screen(rect, ppp, x1, y1));
+                    painter.rect_filled(r, 0.0, egui::Color32::from_rgba_unmultiplied(c[0], c[1], c[2], (60.0 + 80.0 * v) as u8));
+                }
+            }
         }
         let stroke = egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(255, 230, 80, 170));
         for (a, b) in &self.ratsnest {
@@ -620,6 +643,11 @@ fn panels(root: &mut egui::Ui, ui: &mut Ui) {
         p.text_edit_singleline(&mut ui.net_query);
         if p.button("highlight").clicked() {
             ui.highlight = (!ui.net_query.is_empty()).then(|| ui.net_query.clone());
+        }
+        p.checkbox(&mut ui.heat, "Placement heatmap");
+        if p.button("Placement score").clicked() {
+            let r = ui.engine.placement_score(8);
+            ui.say(r);
         }
         p.separator();
         p.horizontal(|h| {

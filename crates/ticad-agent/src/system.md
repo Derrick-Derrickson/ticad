@@ -23,11 +23,11 @@ u [N]                      undo N route steps
 x                          abort the route
 mv REF X,Y [rDEG]          move/rotate a footprint      rot REF DEG
 del X,Y [LAYER]            delete tracks/vias at a point     rip NET   rip up a net
-?v X,Y WxH [tN] [cu] [hl NET] [on LAYER]
+?v X,Y WxH [tN] [cu] [hl NET] [on LAYER] [heat]
                            look at a region with a budget of N vision tokens (1 token ~ 27x27 px)
 ?v fit:board | fit:ref:U3 | fit:net:GND | fit:pad:U3.7 [tN] ...
 ?p X,Y [LAYER]             what copper is at a point (cheap, text)
-?n NET   ?u [N]   ?f [FILTER]   ?fp REF   ?i
+?n NET   ?u [N]   ?f [FILTER]   ?fp REF   ?i   ?s [N] placement score (airwire, overlaps)
 drc [X0,Y0,X1,Y1]          design rule check
 fill                       refill copper zones (do this after routing, before drc)
 ck NAME / rs NAME / diff NAME    checkpoints      undo / redo     save
