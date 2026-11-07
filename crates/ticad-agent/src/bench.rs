@@ -32,10 +32,16 @@ pub struct Score {
 }
 
 impl Score {
+    /// Every token the model processed or produced (uncached + cache writes + cache reads + output).
+    pub fn total_tokens(&self) -> u64 {
+        let u = &self.stats.usage;
+        u.input + u.cache_write + u.cache_read + u.output
+    }
+
     pub fn row(&self) -> String {
         let u = &self.stats.usage;
         format!(
-            "{:<38} {:<6} routed {:>2}/{:<2} drc {:>2} | turns {:>3} lines {:>4} rej {:>3} img {:>3} | in {:>8} out {:>7} cache_r {:>8} | out/conn {:>6.0} | {}",
+            "{:<38} {:<6} routed {:>2}/{:<2} drc {:>2} | turns {:>3} lines {:>4} rej {:>3} img {:>3} | in {:>7} cache_w {:>7} cache_r {:>8} out {:>6} | total/conn {:>7.0} out/conn {:>6.0} | {}",
             self.task,
             self.mode,
             self.routed,
@@ -46,8 +52,10 @@ impl Score {
             self.stats.rejects,
             self.stats.images,
             u.input,
-            u.output,
+            u.cache_write,
             u.cache_read,
+            u.output,
+            if self.routed > 0 { self.total_tokens() as f64 / self.routed as f64 } else { f64::NAN },
             if self.routed > 0 { u.output as f64 / self.routed as f64 } else { f64::NAN },
             self.stats.stop
         )
@@ -159,5 +167,41 @@ pub fn oracle_script(original: &Board, nets: &[String]) -> String {
         }
     }
     s.push_str("done\n");
+    s
+}
+
+/// Per-mode totals and the native/tools ratios.
+pub fn summary(rows: &[Score]) -> String {
+    let agg = |m: &str| {
+        let r: Vec<&Score> = rows.iter().filter(|s| s.mode == m).collect();
+        let routed: usize = r.iter().map(|s| s.routed).sum();
+        let target: usize = r.iter().map(|s| s.target).sum();
+        let drc: usize = r.iter().map(|s| s.clearance_errors).sum();
+        let total: u64 = r.iter().map(|s| s.total_tokens()).sum();
+        let out: u64 = r.iter().map(|s| s.stats.usage.output).sum();
+        let turns: usize = r.iter().map(|s| s.stats.turns).sum();
+        (routed, target, drc, total, out, turns)
+    };
+    let mut s = String::new();
+    let (n, t) = (agg("Native"), agg("Tools"));
+    for (name, a) in [("Native", n), ("Tools", t)] {
+        if a.1 == 0 {
+            continue;
+        }
+        let per = |x: u64| if a.0 > 0 { x as f64 / a.0 as f64 } else { f64::NAN };
+        s.push_str(&format!(
+            "{name:<6} routed {}/{} drc {} | turns {} | total {} ({:.0}/routed conn) | out {} ({:.0}/routed conn)\n",
+            a.0, a.1, a.2, a.5, a.3, per(a.3), a.4, per(a.4)
+        ));
+    }
+    if n.0 > 0 && t.0 > 0 {
+        let pn = |x: u64, r: usize| x as f64 / r as f64;
+        s.push_str(&format!(
+            "tools/native per routed connection: total tokens {:.2}x, output tokens {:.2}x, turns {:.2}x\n",
+            pn(t.3, t.0) / pn(n.3, n.0),
+            pn(t.4, t.0) / pn(n.4, n.0),
+            (t.5 as f64 / t.0 as f64) / (n.5 as f64 / n.0 as f64)
+        ));
+    }
     s
 }

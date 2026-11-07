@@ -1,0 +1,12 @@
+pic_programmer:4                       Native routed  4/4  drc  0 | turns  18 lines   34 rej   2 img   6 | in      72 cache_w    6046 cache_r    55254 out    753 | total/conn   15531 out/conn    188 | model done; 0 unrouted
+pic_programmer:4                       Tools  routed  4/4  drc  0 | turns  11 lines   27 rej   0 img   4 | in      24 cache_w    9622 cache_r    53082 out   2502 | total/conn   16308 out/conn    626 | done
+ecc83-pp:2                             Native routed  2/2  drc  0 | turns   5 lines   14 rej   0 img   1 | in      20 cache_w    3516 cache_r     7259 out    497 | total/conn    5646 out/conn    248 | model done; 0 unrouted
+ecc83-pp:2                             Tools  routed  2/2  drc  0 | turns   6 lines   11 rej   0 img   1 | in      14 cache_w    5911 cache_r    19961 out    959 | total/conn   13422 out/conn    480 | done
+interf_u:4                             Native routed  4/4  drc  0 | turns  11 lines   31 rej   1 img   4 | in      44 cache_w    7686 cache_r    36391 out   2328 | total/conn   11612 out/conn    582 | model done; 0 unrouted
+interf_u:4                             Tools  routed  4/4  drc  0 | turns  11 lines   22 rej   0 img   3 | in      24 cache_w   12316 cache_r    63923 out   3498 | total/conn   19940 out/conn    874 | done
+multichannel_mixer:4                   Native routed  4/4  drc  0 | turns  25 lines   61 rej   4 img   5 | in     100 cache_w   13115 cache_r   125997 out   2608 | total/conn   35455 out/conn    652 | model done; 0 unrouted
+multichannel_mixer:4                   Tools  routed  4/4  drc  0 | turns  10 lines   20 rej   0 img   2 | in      22 cache_w    7471 cache_r    41318 out   1827 | total/conn   12660 out/conn    457 | done
+
+Native routed 14/14 drc 0 | turns 59 | total 261686 (18692/routed conn) | out 6186 (442/routed conn)
+Tools  routed 14/14 drc 0 | turns 38 | total 222474 (15891/routed conn) | out 8786 (628/routed conn)
+tools/native per routed connection: total tokens 0.85x, output tokens 1.42x, turns 0.64x

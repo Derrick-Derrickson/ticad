@@ -6,3 +6,4 @@ target/
 /third_party/*.log
 /corpus/boards/
 /corpus/golden/
+api_key.txt

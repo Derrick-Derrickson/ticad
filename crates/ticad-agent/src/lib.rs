@@ -29,11 +29,13 @@ pub struct AgentConfig {
     pub images_per_turn: usize,
     pub fallbacks: bool,
     pub verbose: bool,
+    /// Manual routing only (no `>>`, `>!`, `?alt`, `pick`): matches the tool-call baseline.
+    pub manual: bool,
 }
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        AgentConfig { model: "claude-opus-5-5".into(), effort: "medium".into(), max_turns: 60, max_tokens: 64000, images_per_turn: 2, fallbacks: true, verbose: true }
+        AgentConfig { model: "claude-opus-5-5".into(), effort: "medium".into(), max_turns: 60, max_tokens: 64000, images_per_turn: 2, fallbacks: true, verbose: true, manual: false }
     }
 }
 
@@ -65,7 +67,16 @@ pub struct Agent<M: Model> {
 impl<M: Model> Agent<M> {
     pub fn new(model: M, cfg: AgentConfig, engine: &Engine, goal: &str) -> Agent<M> {
         let info = engine.info().unwrap_or_default();
-        let system = format!("{SYSTEM}\n\n# Board\n{info}");
+        let base: String = if cfg.manual {
+            SYSTEM
+                .lines()
+                .filter(|l| !ticad_dsl::AUTO_COMMANDS.iter().any(|c| l.trim_start().starts_with(&format!("{c} "))))
+                .map(|l| format!("{l}\n"))
+                .collect()
+        } else {
+            SYSTEM.to_string()
+        };
+        let system = format!("{base}\n\n# Board\n{info}");
         let first = format!("Goal: {goal}\n\nWrite tl commands, one per line. Start by looking at what you need.");
         Agent { model, cfg, messages: vec![json!({"role": "user", "content": first})], system, stats: RunStats::default() }
     }
@@ -100,6 +111,7 @@ impl<M: Model> Agent<M> {
             let body = self.body();
             let mut blocks: Vec<Block> = Vec::new();
             let mut sx = StreamExec::default();
+            sx.manual = self.cfg.manual;
             let mut results: Vec<LineResult> = Vec::new();
             let mut cancelled = false;
             let mut done = false;

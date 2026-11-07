@@ -140,7 +140,7 @@ fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
 }
 
-/// ticad bench [--corpus DIR] [--nets N] [--modes native,tools] [--oracle] [--model M]
+/// ticad bench [--corpus DIR] [--nets N] [--modes native,tools] [--oracle] [--model M] [--auto]
 fn bench(args: &[String]) {
     use ticad_agent::bench::*;
     let root = PathBuf::from(flag(args, "--corpus").unwrap_or_else(|| "corpus/boards".into()));
@@ -151,7 +151,8 @@ fn bench(args: &[String]) {
         .split(',')
         .map(|m| if m == "tools" { Mode::Tools } else { Mode::Native })
         .collect();
-    let mut cfg = ticad_agent::AgentConfig { verbose: args.iter().any(|a| a == "-v"), ..Default::default() };
+    // Manual routing by default so both modes have the same capabilities (tools mode has no auto-router).
+    let mut cfg = ticad_agent::AgentConfig { verbose: args.iter().any(|a| a == "-v"), manual: !args.iter().any(|a| a == "--auto"), ..Default::default() };
     if let Some(m) = flag(args, "--model") {
         cfg.model = m;
     }
@@ -175,6 +176,7 @@ fn bench(args: &[String]) {
             rows.push(score);
         }
     }
+    print!("\n{}", summary(&rows));
 }
 
 /// Persistent engine: each connection sends tl text (until EOF); lines run in order and stop at

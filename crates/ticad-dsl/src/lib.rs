@@ -278,6 +278,24 @@ pub struct StreamExec {
     buf: String,
     /// Text consumed so far (exactly what was executed, line by line).
     pub consumed: String,
+    /// Manual routing only: reject auto-routing commands (`>>`, `>!`, `?alt`, `pick`).
+    pub manual: bool,
+}
+
+/// Commands that hand routing to the engine rather than the model.
+pub const AUTO_COMMANDS: [&str; 4] = [">>", ">!", "?alt", "pick"];
+
+/// `exec_line`, optionally refusing the auto-routing commands.
+pub fn exec_line_mode(e: &mut Engine, line: &str, manual: bool) -> Option<LineResult> {
+    if manual {
+        let l = line.split_once('#').map_or(line, |(a, _)| a).trim();
+        if l.split_whitespace().next().is_some_and(|c| AUTO_COMMANDS.contains(&c)) {
+            let mut r = need(Reply::error("auto-routing is disabled in this session: route manually with > segments and v vias"));
+            r.line = l.to_owned();
+            return Some(r);
+        }
+    }
+    exec_line(e, line)
 }
 
 impl StreamExec {
@@ -289,7 +307,7 @@ impl StreamExec {
         while let Some(nl) = self.buf.find('\n') {
             let line: String = self.buf.drain(..=nl).collect();
             self.consumed.push_str(&line);
-            if let Some(r) = exec_line(e, line.trim_end()) {
+            if let Some(r) = exec_line_mode(e, line.trim_end(), self.manual) {
                 let stop = r.needs_attention;
                 out.push(r);
                 if stop {
@@ -305,7 +323,7 @@ impl StreamExec {
     pub fn finish(&mut self, e: &mut Engine) -> Vec<LineResult> {
         let rest = std::mem::take(&mut self.buf);
         self.consumed.push_str(&rest);
-        exec_line(e, rest.trim_end()).into_iter().collect()
+        exec_line_mode(e, rest.trim_end(), self.manual).into_iter().collect()
     }
 }
 
