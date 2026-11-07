@@ -274,6 +274,8 @@ enum Val {
     N(f64),
     B(bool),
     Null,
+    /// Depends on the unknown other item (three-valued evaluation).
+    Unknown,
 }
 
 impl Val {
@@ -283,6 +285,7 @@ impl Val {
             Val::N(n) => *n != 0.0,
             Val::S(s) => !s.is_empty(),
             Val::Null => false,
+            Val::Unknown => true,
         }
     }
 }
@@ -300,6 +303,9 @@ pub struct Ctx<'a> {
     pub a: Subject<'a>,
     pub bb: Option<Subject<'a>>,
     pub layer: Option<LayerId>,
+    /// When set, the missing item(s) are *unknown* rather than absent: the evaluation
+    /// answers "could this match?" (used to bound clearances for GPU filtering).
+    pub maybe: Option<char>,
     /// Per-run memo of (item, area pattern) -> intersects (owned by the caller, e.g. a
     /// `Resolver` for one DRC pass, so edits between runs can never see stale entries).
     pub cache: Option<&'a AreaCache>,
@@ -331,6 +337,9 @@ impl Ctx<'_> {
     }
 
     fn prop(&self, t: char, name: &str) -> Val {
+        if self.maybe == Some(t) {
+            return Val::Unknown;
+        }
         let Some(s) = self.subject(t) else { return Val::Null };
         let b = self.b;
         match name {
@@ -376,6 +385,9 @@ impl Ctx<'_> {
     }
 
     fn call(&self, t: char, name: &str, args: &[Val]) -> Val {
+        if self.maybe.is_some() && (self.maybe == Some(t) || t == 'X') {
+            return Val::Unknown;
+        }
         let arg = |i: usize| match args.get(i) {
             Some(Val::S(s)) => s.clone(),
             _ => String::new(),
@@ -448,15 +460,26 @@ impl Ctx<'_> {
                 let a: Vec<Val> = args.iter().map(|x| self.eval(x)).collect();
                 self.call(*t, n, &a)
             }
-            Expr::Not(x) => Val::B(!self.eval(x).truthy()),
+            Expr::Not(x) => match self.eval(x) {
+                Val::Unknown => Val::Unknown,
+                v => Val::B(!v.truthy()),
+            },
             Expr::Bin(l, op, r) => {
-                if op == "&&" {
-                    return Val::B(self.eval(l).truthy() && self.eval(r).truthy());
-                }
-                if op == "||" {
-                    return Val::B(self.eval(l).truthy() || self.eval(r).truthy());
+                if op == "&&" || op == "||" {
+                    let (a, c) = (self.eval(l), self.eval(r));
+                    let tri = |v: &Val| if *v == Val::Unknown { None } else { Some(v.truthy()) };
+                    return match (op.as_str(), tri(&a), tri(&c)) {
+                        ("&&", Some(false), _) | ("&&", _, Some(false)) => Val::B(false),
+                        ("&&", Some(true), Some(true)) => Val::B(true),
+                        ("||", Some(true), _) | ("||", _, Some(true)) => Val::B(true),
+                        ("||", Some(false), Some(false)) => Val::B(false),
+                        _ => Val::Unknown,
+                    };
                 }
                 let (a, c) = (self.eval(l), self.eval(r));
+                if a == Val::Unknown || c == Val::Unknown {
+                    return Val::Unknown;
+                }
                 let eq = match (&a, &c) {
                     (Val::S(x), Val::S(y)) => wild_eq(y, x) || wild_eq(x, y),
                     (Val::N(x), Val::N(y)) => (x - y).abs() < 1e-9,
@@ -480,13 +503,47 @@ impl Ctx<'_> {
         }
     }
 
+    /// Could the rule's condition be true with item `a` in role A (other side unknown)?
+    pub fn could_be_a(&self, e: &Expr) -> bool {
+        Ctx { b: self.b, a: self.a, bb: Some(self.a), layer: self.layer, cache: self.cache, maybe: Some('B') }.eval(e).truthy()
+    }
+    /// Could the rule's condition be true with item `a` in role B (other side unknown)?
+    pub fn could_be_b(&self, e: &Expr) -> bool {
+        self.eval_swapped(e).truthy()
+    }
+
+    /// Could the rule match item `a` paired with *some* other item (either role)?
+    pub fn could_match(&self, e: &Expr) -> bool {
+        let as_a = Ctx { b: self.b, a: self.a, bb: Some(self.a), layer: self.layer, cache: self.cache, maybe: Some('B') };
+        let as_b = Ctx { b: self.b, a: self.a, bb: Some(self.a), layer: self.layer, cache: self.cache, maybe: Some('A') };
+        // In the second evaluation `B` is our item: swap roles by evaluating with A unknown.
+        let sw = Ctx { b: self.b, a: self.a, bb: Some(self.a), layer: self.layer, cache: self.cache, maybe: Some('A') };
+        let _ = as_b;
+        as_a.eval(e).truthy() || sw.eval_swapped(e).truthy()
+    }
+
+    fn eval_swapped(&self, e: &Expr) -> Val {
+        // Treat references to B as our item and A as unknown.
+        fn swap(e: &Expr) -> Expr {
+            match e {
+                Expr::Prop(t, n) => Expr::Prop(if *t == 'A' { 'B' } else if *t == 'B' { 'A' } else { *t }, n.clone()),
+                Expr::Call(t, n, a) => Expr::Call(if *t == 'A' { 'B' } else if *t == 'B' { 'A' } else { *t }, n.clone(), a.iter().map(swap).collect()),
+                Expr::Not(x) => Expr::Not(Box::new(swap(x))),
+                Expr::Bin(l, o, r) => Expr::Bin(Box::new(swap(l)), o.clone(), Box::new(swap(r))),
+                x => x.clone(),
+            }
+        }
+        let c = Ctx { b: self.b, a: self.a, bb: Some(self.a), layer: self.layer, cache: self.cache, maybe: Some('B') };
+        c.eval(&swap(e))
+    }
+
     /// KiCad evaluates two-item conditions for (A,B) and then (B,A).
     pub fn matches(&self, e: &Expr) -> bool {
         if self.eval(e).truthy() {
             return true;
         }
         if let Some(bb) = self.bb {
-            let sw = Ctx { b: self.b, a: bb, bb: Some(self.a), layer: self.layer, cache: self.cache };
+            let sw = Ctx { b: self.b, a: bb, bb: Some(self.a), layer: self.layer, cache: self.cache, maybe: None };
             return sw.eval(e).truthy();
         }
         false

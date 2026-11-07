@@ -17,11 +17,17 @@ fn main() {
     let t = std::time::Instant::now();
     let gpu = ticad_drc::copper_clearance_gpu(&b, &idx, &bp, &Default::default());
     let tg = t.elapsed();
+    let t = std::time::Instant::now();
+    let caps = ticad_drc::copper_clearance_gpu_caps(&b, &idx, &bp, &Default::default());
+    let th = t.elapsed();
+    let mut hc: Vec<_> = caps.iter().map(key).collect();
+    hc.sort();
+    hc.dedup();
     let mut a: Vec<_> = cpu.iter().map(key).collect();
     let mut g: Vec<_> = gpu.iter().map(key).collect();
     a.sort();
     a.dedup();
     g.sort();
     g.dedup();
-    println!("{name}: cpu {tc:?} ({}), gpu-hybrid {tg:?} ({}), identical: {}", a.len(), g.len(), a == g);
+    println!("{name}: cpu {tc:?} ({}), gpu-all {tg:?} ({}) identical: {} | gpu-caps {th:?} identical: {}", a.len(), g.len(), a == g, a == hc);
 }

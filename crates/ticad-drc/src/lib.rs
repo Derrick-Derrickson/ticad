@@ -42,6 +42,20 @@ pub struct Resolver {
     pub custom: std::sync::Arc<Vec<rules::Rule>>,
     has_custom_clearance: bool,
     areas: rules::AreaCache,
+    /// Clearance memo for boards whose rule conditions don't depend on geometry.
+    memo: Option<std::sync::RwLock<std::collections::HashMap<ClearKey, Nm>>>,
+}
+
+/// Everything a geometry-free clearance resolution can depend on.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ClearKey {
+    nets: (NetId, NetId),
+    kinds: (u8, u8),
+    own_layers: (u8, u8),
+    locals: (Option<Nm>, Option<Nm>),
+    zones: (Nm, Nm),
+    fps: (u32, u32),
+    layer: u8,
 }
 
 fn custom_rules(b: &Board) -> std::sync::Arc<Vec<rules::Rule>> {
@@ -60,7 +74,12 @@ impl Resolver {
     pub fn new(b: &Board) -> Resolver {
         let custom = custom_rules(b);
         let has_custom_clearance = custom.iter().any(|r| r.constraint("clearance").is_some());
-        Resolver { custom, has_custom_clearance, areas: Default::default() }
+        // Conditions that look at geometry (areas, membership) defeat memoisation.
+        let geometric = custom.iter().filter_map(|r| r.condition.as_ref()).any(|c| {
+            let t = format!("{c:?}");
+            ["intersectsArea", "enclosedByArea", "insideArea", "memberOf", "Reference", "existsOnLayer"].iter().any(|k| t.contains(k))
+        });
+        Resolver { custom, has_custom_clearance, areas: Default::default(), memo: (!geometric).then(Default::default) }
     }
 
     fn local(b: &Board, it: ItemRef) -> Option<Nm> {
@@ -74,13 +93,53 @@ impl Resolver {
 
     /// Required copper clearance between two items on `layer`.
     pub fn clearance(&self, b: &Board, a: rules::Subject, c: rules::Subject, layer: Option<LayerId>) -> Nm {
+        let Some(memo) = &self.memo else { return self.clearance_uncached(b, a, c, layer) };
+        let kind = |i: ItemRef| match i {
+            ItemRef::Track(_) => 0u8,
+            ItemRef::Via(_) => 1,
+            ItemRef::Pad { .. } => 2,
+            ItemRef::ZoneFill { .. } => 3,
+            _ => 4,
+        };
+        let own = |i: ItemRef| match i {
+            ItemRef::Track(t) if (t as usize) < b.tracks.len() => b.tracks[t as usize].layer.0,
+            ItemRef::Pad { fp, .. } => b.footprints[fp as usize].layer.0,
+            ItemRef::ZoneFill { zone, .. } => b.zones[zone as usize].layers.iter().next().map_or(255, |l| l.0),
+            _ => 255,
+        };
+        let zc = |i: ItemRef| match i {
+            ItemRef::ZoneFill { zone, .. } => b.zones[zone as usize].clearance,
+            _ => 0,
+        };
+        let fpi = |i: ItemRef| match i {
+            ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => fp,
+            _ => u32::MAX,
+        };
+        let key = ClearKey {
+            nets: (a.net, c.net),
+            kinds: (kind(a.item), kind(c.item)),
+            own_layers: (own(a.item), own(c.item)),
+            locals: (Self::local(b, a.item), Self::local(b, c.item)),
+            zones: (zc(a.item), zc(c.item)),
+            fps: (fpi(a.item), fpi(c.item)),
+            layer: layer.map_or(255, |l| l.0),
+        };
+        if let Some(v) = memo.read().unwrap().get(&key) {
+            return *v;
+        }
+        let v = self.clearance_uncached(b, a, c, layer);
+        memo.write().unwrap().insert(key, v);
+        v
+    }
+
+    fn clearance_uncached(&self, b: &Board, a: rules::Subject, c: rules::Subject, layer: Option<LayerId>) -> Nm {
         let min = b.rules.min_clearance;
         let (la, lc) = (Self::local(b, a.item), Self::local(b, c.item));
         if la.is_some() || lc.is_some() {
             return la.unwrap_or(0).max(lc.unwrap_or(0)).max(min);
         }
         if self.has_custom_clearance {
-            let ctx = rules::Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas) };
+            let ctx = rules::Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas), maybe: None };
             let mut hit = None;
             for r in self.custom.iter() {
                 let Some(v) = r.constraint("clearance").and_then(|v| v.min) else { continue };
@@ -109,10 +168,81 @@ impl Resolver {
         v.max(min)
     }
 
+    /// Upper bound on the clearance item `a` can require against *any* other item (sound:
+    /// every custom rule that could match is included). Used to filter GPU candidates.
+    pub fn clearance_bound(&self, b: &Board, a: rules::Subject) -> Nm {
+        let nc = |n: NetId| b.netclass_for(n).map_or(b.rules.clearance, |k| k.clearance);
+        let max_nc = b.rules.netclasses.iter().map(|k| k.clearance).chain([b.rules.clearance]).max().unwrap_or(0);
+        let mut v = nc(a.net).max(b.rules.min_clearance).max(b.rules.min_hole_clearance);
+        if let Some(l) = Self::local(b, a.item) {
+            v = v.max(l);
+        }
+        if let ItemRef::ZoneFill { zone, .. } = a.item {
+            v = v.max(b.zones[zone as usize].clearance);
+        }
+        let ctx = rules::Ctx { b, a, bb: None, layer: None, cache: Some(&self.areas), maybe: None };
+        for r in self.custom.iter() {
+            if let Some(m) = r.constraint("clearance").and_then(|c| c.min).or_else(|| r.constraint("hole_clearance").and_then(|c| c.min)) {
+                if r.condition.as_ref().is_none_or(|e| ctx.could_match(e)) {
+                    v = v.max(m);
+                }
+            }
+        }
+        // The *other* item's netclass may be larger; the pair threshold is max(bound_a, bound_b),
+        // and bound_b covers it. Pad local overrides are included above.
+        let _ = max_nc;
+        v
+    }
+
+    /// Clearance-type custom rules usable by the GPU filter (at most 32), with their minimum.
+    pub fn gpu_rule_mins(&self) -> Vec<f32> {
+        self.custom
+            .iter()
+            .filter_map(|r| r.constraint("clearance").and_then(|c| c.min).or_else(|| r.constraint("hole_clearance").and_then(|c| c.min)))
+            .take(32)
+            .map(|m| (m as f64 / 1e6) as f32)
+            .collect()
+    }
+
+    /// Per-item GPU filter data: implicit bound (mm), and for each clearance rule whether the
+    /// item could be its A side / B side. Rules beyond 32 are folded into the base (sound).
+    pub fn gpu_masks(&self, b: &Board, a: rules::Subject) -> (f32, u32, u32) {
+        let nc = |n: NetId| b.netclass_for(n).map_or(b.rules.clearance, |k| k.clearance);
+        let mut base = nc(a.net).max(b.rules.min_clearance).max(b.rules.min_hole_clearance);
+        if let Some(l) = Self::local(b, a.item) {
+            base = base.max(l);
+        }
+        if let ItemRef::ZoneFill { zone, .. } = a.item {
+            base = base.max(b.zones[zone as usize].clearance);
+        }
+        let ctx = rules::Ctx { b, a, bb: None, layer: None, cache: Some(&self.areas), maybe: None };
+        let (mut ma, mut mb) = (0u32, 0u32);
+        let mut k = 0usize;
+        for r in self.custom.iter() {
+            let Some(m) = r.constraint("clearance").and_then(|c| c.min).or_else(|| r.constraint("hole_clearance").and_then(|c| c.min)) else { continue };
+            let (ca, cb) = match &r.condition {
+                None => (true, true),
+                Some(e) => (ctx.could_be_a(e), ctx.could_be_b(e)),
+            };
+            if k < 32 {
+                if ca {
+                    ma |= 1 << k;
+                }
+                if cb {
+                    mb |= 1 << k;
+                }
+            } else if ca || cb {
+                base = base.max(m);
+            }
+            k += 1;
+        }
+        ((base as f64 / 1e6) as f32, ma, mb)
+    }
+
     /// Required clearance between a drilled hole and copper.
     pub fn hole_clearance(&self, b: &Board, a: rules::Subject, c: rules::Subject, layer: Option<LayerId>) -> Nm {
         let mut v = b.rules.min_hole_clearance;
-        let ctx = rules::Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas) };
+        let ctx = rules::Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas), maybe: None };
         for r in self.custom.iter() {
             if let Some(m) = r.constraint("hole_clearance").and_then(|v| v.min) {
                 if r.layer_ok(layer, b) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
@@ -177,7 +307,15 @@ fn anchor(prims: &[Prim]) -> Point {
 }
 
 pub fn run(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
-    let mut out = copper_clearance(b, idx, opt);
+    run_with(b, idx, opt, None)
+}
+
+/// Full DRC; the copper-clearance search runs on the GPU when `gpu` is given.
+pub fn run_with(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_gpu::CapsuleBroadphase>) -> Vec<Violation> {
+    let mut out = match gpu {
+        Some(bp) => copper_clearance_gpu(b, idx, bp, opt),
+        None => copper_clearance(b, idx, opt),
+    };
     // KiCad reports an item pair once, not once per shared layer.
     let mut seen = std::collections::HashSet::new();
     out.retain(|v| {
@@ -273,6 +411,7 @@ fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out:
 /// pairs; the CPU confirms each candidate exactly (f64, full rule resolution). A cheap CPU
 /// containment pass catches items lying wholly inside another net's polygon or fill.
 pub fn copper_clearance_gpu(b: &Board, idx: &CopperIndex, bp: &ticad_gpu::CapsuleBroadphase, opt: &DrcOptions) -> Vec<Violation> {
+    let tstart = std::time::Instant::now();
     let res = Resolver::new(b);
     let max_clear = max_clearance(b, &res);
     let bb = b.bbox().union(&idx.items.iter().fold(Rect::EMPTY, |r, it| r.union(&it.bbox)));
@@ -287,13 +426,15 @@ pub fn copper_clearance_gpu(b: &Board, idx: &CopperIndex, bp: &ticad_gpu::Capsul
     let mut caps = Vec::new();
     let mut owner = Vec::new();
     let mut exact = Vec::new();
+    let masks: Vec<(f32, u32, u32)> = idx.items.par_iter().map(|it| res.gpu_masks(b, subj(it))).collect();
     for (i, it) in idx.items.iter().enumerate() {
         if opt.region.is_some_and(|r| !r.intersects(&it.bbox)) {
             continue;
         }
         let lm = it.layers.0;
+        let (base, ma, mb) = masks[i];
         let mut push = |a: P, e: P, r: f64, ex: Exact| {
-            caps.push(ticad_gpu::GpuCap { a: to(a), b: to(e), r: (r / 1e6) as f32, net: it.net.0, layers_lo: lm as u32, layers_hi: (lm >> 32) as u32 });
+            caps.push(ticad_gpu::GpuCap { a: to(a), b: to(e), r: (r / 1e6) as f32, net: it.net.0, layers_lo: lm as u32, layers_hi: (lm >> 32) as u32, reach: base, mask_a: ma, mask_b: mb, _pad: 0 });
             owner.push(i as u32);
             exact.push(ex);
         };
@@ -332,8 +473,12 @@ pub fn copper_clearance_gpu(b: &Board, idx: &CopperIndex, bp: &ticad_gpu::Capsul
         }
     };
     let prof = std::env::var("TICAD_PROF").is_ok();
+    if prof {
+        eprintln!("  build caps: {:?}", tstart.elapsed());
+    }
     let t0 = std::time::Instant::now();
     let margin = 0.002; // mm; covers f32 error, confirmed exactly on the CPU
+    bp.set_rules(&res.gpu_rule_mins());
     let pairs = bp.pairs(&caps, (max_clear as f64 / 1e6) as f32 + margin);
     if prof {
         eprintln!("  gpu pairs: {} caps -> {} cap pairs in {:?}", caps.len(), pairs.len(), t0.elapsed());
@@ -386,15 +531,24 @@ pub fn copper_clearance_gpu(b: &Board, idx: &CopperIndex, bp: &ticad_gpu::Capsul
     if prof {
         eprintln!("  exact pair gaps + containment: {} item pairs in {:?}", map.len(), t1.elapsed());
     }
-    let pairs: Vec<((u32, u32), f64)> = map.into_iter().collect();
-    pairs
+    // A gap at or beyond the largest clearance anywhere can never violate: skip rule work.
+    let pairs: Vec<((u32, u32), f64)> = map.into_iter().filter(|(_, g)| *g < max_clear as f64).collect();
+    if prof {
+        eprintln!("  {} pairs need rule resolution, {:?}", pairs.len(), t1.elapsed());
+    }
+    let t2 = std::time::Instant::now();
+    let out: Vec<Violation> = pairs
         .par_iter()
         .flat_map_iter(|&((i, j), g)| {
             let mut v = Vec::new();
             judge_pair(b, idx, &res, i, j, g, &mut v);
             v.into_iter()
         })
-        .collect()
+        .collect();
+    if prof {
+        eprintln!("  judge: {:?}; total {:?}", t2.elapsed(), tstart.elapsed());
+    }
+    out
 }
 
 /// Rule check for an item pair whose exact gap is already known.
@@ -447,6 +601,54 @@ fn judge_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, g: f
             });
         }
     }
+}
+
+/// Hybrid: capsule-vs-capsule candidates from the GPU, everything involving polygons, arcs,
+/// fills or holes on the CPU (fills stay in their slab index, which the CPU handles well).
+pub fn copper_clearance_gpu_caps(b: &Board, idx: &CopperIndex, bp: &ticad_gpu::CapsuleBroadphase, opt: &DrcOptions) -> Vec<Violation> {
+    let res = Resolver::new(b);
+    let max_clear = max_clearance(b, &res);
+    let bb = b.bbox().union(&idx.items.iter().fold(Rect::EMPTY, |r, it| r.union(&it.bbox)));
+    let (ox, oy) = (bb.min.x as f64, bb.min.y as f64);
+    let mut caps = Vec::new();
+    let mut owner = Vec::new();
+    for (i, it) in idx.items.iter().enumerate() {
+        if !is_capsule_item(it) || opt.region.is_some_and(|r| !r.intersects(&it.bbox)) {
+            continue;
+        }
+        let lm = it.layers.0;
+        for p in &it.prims {
+            if let Prim::Cap { a, b: e, r } = p {
+                caps.push(ticad_gpu::GpuCap {
+                    a: [((a.x - ox) / 1e6) as f32, ((a.y - oy) / 1e6) as f32],
+                    b: [((e.x - ox) / 1e6) as f32, ((e.y - oy) / 1e6) as f32],
+                    r: (*r / 1e6) as f32,
+                    net: it.net.0,
+                    layers_lo: lm as u32,
+                    layers_hi: (lm >> 32) as u32,
+                    reach: (max_clear as f64 / 1e6) as f32,
+                    mask_a: 0,
+                    mask_b: 0,
+                    _pad: 0,
+                });
+                owner.push(i as u32);
+            }
+        }
+    }
+    let pairs = bp.pairs(&caps, (max_clear as f64 / 1e6) as f32 + 0.002);
+    let mut ip: Vec<(u32, u32)> = pairs.into_iter().map(|(a, c)| (owner[a as usize], owner[c as usize])).filter(|(a, c)| a != c).map(|(a, c)| (a.min(c), a.max(c))).collect();
+    ip.sort_unstable();
+    ip.dedup();
+    let mut out: Vec<Violation> = ip
+        .par_iter()
+        .flat_map_iter(|&(i, j)| {
+            let mut v = Vec::new();
+            check_pair(b, idx, &res, i, j, &mut v);
+            v.into_iter()
+        })
+        .collect();
+    out.extend(cpu_pairs(b, idx, &res, max_clear, opt, true));
+    out
 }
 
 fn max_clearance(b: &Board, res: &Resolver) -> Nm {
@@ -658,7 +860,7 @@ pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Vio
 impl Resolver {
     /// Last matching custom rule's (min, max) for a single-item constraint, else `default`.
     pub fn item_limits(&self, b: &Board, kind: &str, it: rules::Subject, layer: Option<LayerId>, default: (Option<Nm>, Option<Nm>)) -> (Option<Nm>, Option<Nm>) {
-        let ctx = rules::Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas) };
+        let ctx = rules::Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
         let mut out = default;
         for r in self.custom.iter() {
             if let Some(v) = r.constraint(kind) {

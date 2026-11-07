@@ -485,18 +485,22 @@ impl Engine {
     // ------------------------------------------------------------------ DRC
     pub fn drc(&mut self, region: Option<Rect>, limit: usize) -> R<String> {
         let idx = self.s_mut()?.index();
-        let b = self.board()?;
-        let mode = std::env::var("TICAD_DRC").unwrap_or_default();
+        // TICAD_DRC = cpu | gpu | both | auto (default: GPU for large boards).
+        let mode = std::env::var("TICAD_DRC").unwrap_or_else(|_| "auto".into());
         let opts = ticad_drc::DrcOptions { region, skip_unconnected: false };
-        let t = std::time::Instant::now();
-        let mut v = ticad_drc::run(b, &idx, &opts);
-        let mut note = String::new();
-        if mode == "gpu" || mode == "both" {
-            if self.broadphase.is_none() {
-                if let Some((d, q, _)) = ticad_gpu::compute_device() {
-                    self.broadphase = Some(Arc::new(ticad_gpu::CapsuleBroadphase::new(d, q)));
-                }
+        let large = idx.items.len() > 20_000 && region.is_none();
+        let want_gpu = mode == "gpu" || mode == "both" || (mode == "auto" && large);
+        if want_gpu && self.broadphase.is_none() {
+            if let Some((d, q, _)) = ticad_gpu::compute_device() {
+                self.broadphase = Some(Arc::new(ticad_gpu::CapsuleBroadphase::new(d, q)));
             }
+        }
+        let b = &self.session.as_ref().unwrap().board;
+        let t = std::time::Instant::now();
+        let use_gpu = (mode == "gpu" || (mode == "auto" && large)) && self.broadphase.is_some();
+        let mut v = ticad_drc::run_with(b, &idx, &opts, if use_gpu { self.broadphase.as_deref() } else { None });
+        let mut note = if use_gpu { " | copper search on GPU".to_string() } else { String::new() };
+        if mode == "both" {
             if let Some(bp) = &self.broadphase {
                 let b = &self.session.as_ref().unwrap().board;
                 let g = ticad_drc::copper_clearance_gpu(b, &idx, bp, &opts);

@@ -8,6 +8,10 @@ struct Cap {
     net: u32,
     layers_lo: u32,
     layers_hi: u32,
+    reach: f32,   // implicit clearance bound (mm)
+    mask_a: u32,  // custom rules this item could be side A of
+    mask_b: u32,  // ... side B of
+    _pad: u32,
 };
 
 struct Params {
@@ -17,6 +21,10 @@ struct Params {
     dims: vec2<u32>,
     count: u32,
     capacity: u32,
+    margin: f32,
+    _p0: u32,
+    _p1: vec2<u32>,
+    rule_min: array<vec4<f32>, 8>,
 };
 
 @group(0) @binding(0) var<storage, read> caps: array<Cap>;
@@ -74,7 +82,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (ci.net == cj.net && ci.net != 0u) { continue; }
                 if ((ci.layers_lo & cj.layers_lo) == 0u && (ci.layers_hi & cj.layers_hi) == 0u) { continue; }
                 let g = seg_seg(ci.a, ci.b, cj.a, cj.b) - ci.r - cj.r;
-                if (g < P.max_gap) {
+                // Per-pair threshold: implicit bounds, plus every custom rule this pair could
+                // trigger (one item as side A, the other as side B).
+                var thr = max(ci.reach, cj.reach);
+                var m = (ci.mask_a & cj.mask_b) | (cj.mask_a & ci.mask_b);
+                loop {
+                    if (m == 0u) { break; }
+                    let k = firstTrailingBit(m);
+                    thr = max(thr, P.rule_min[k / 4u][k % 4u]);
+                    m = m & (m - 1u);
+                }
+                if (g < thr + P.margin) {
                     let slot = atomicAdd(&out_count, 1u);
                     if (slot < P.capacity) { out[slot] = vec2<u32>(i, j); }
                 }

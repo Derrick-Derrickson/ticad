@@ -15,6 +15,12 @@ pub struct GpuCap {
     pub net: u32,
     pub layers_lo: u32,
     pub layers_hi: u32,
+    /// Implicit clearance bound (mm): netclass, local and zone clearances.
+    pub reach: f32,
+    /// Custom clearance rules this item could be side A / side B of (bit k = rule k).
+    pub mask_a: u32,
+    pub mask_b: u32,
+    pub _pad: u32,
 }
 
 #[repr(C)]
@@ -26,9 +32,19 @@ struct Params {
     dims: [u32; 2],
     count: u32,
     capacity: u32,
+    margin: f32,
+    _p0: u32,
+    _p1: [u32; 2], // WGSL aligns the vec4 array to 16 bytes
+    rule_min: [f32; 32],
 }
 
 pub struct CapsuleBroadphase {
+    /// Added to the per-pair reach threshold (mm).
+    pub margin: f32,
+    /// Minimum clearance of custom rule k (mm), for the per-pair mask test.
+    rule_mins: std::sync::Mutex<[f32; 32]>,
+    /// Last needed output capacity (pairs per capsule), so steady-state runs dispatch once.
+    last_ratio: std::sync::atomic::AtomicU32,
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
@@ -62,7 +78,16 @@ impl CapsuleBroadphase {
             compilation_options: Default::default(),
             cache: None,
         });
-        CapsuleBroadphase { device, queue, pipeline, bgl }
+        CapsuleBroadphase { margin: 0.002, rule_mins: std::sync::Mutex::new([0.0; 32]), last_ratio: std::sync::atomic::AtomicU32::new(8), device, queue, pipeline, bgl }
+    }
+
+    /// Set custom-rule minimum clearances (mm) used with the per-capsule rule masks.
+    pub fn set_rules(&self, mins: &[f32]) {
+        let mut r = self.rule_mins.lock().unwrap();
+        *r = [0.0; 32];
+        for (k, m) in mins.iter().take(32).enumerate() {
+            r[k] = *m;
+        }
     }
 
     /// Candidate pairs (i < j) with approximate gap below `max_gap` (mm).
@@ -91,37 +116,33 @@ impl CapsuleBroadphase {
             let cy = (((y - lo[1]) / cell).floor() as i64).clamp(0, dims[1] as i64 - 1) as u32;
             (cx, cy)
         };
-        // Insert each capsule into every cell its (un-inflated) bbox touches.
-        let mut counts = vec![0u32; ncell + 1];
+        // Insert each capsule into every cell its bbox touches: parallel (cell, cap) list,
+        // parallel sort, then cell start offsets.
+        use rayon::prelude::*;
         let span = |c: &GpuCap| {
             let (x0, y0) = cell_of(c.a[0].min(c.b[0]) - c.r, c.a[1].min(c.b[1]) - c.r);
             let (x1, y1) = cell_of(c.a[0].max(c.b[0]) + c.r, c.a[1].max(c.b[1]) + c.r);
             (x0, y0, x1, y1)
         };
-        for c in caps {
-            let (x0, y0, x1, y1) = span(c);
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    counts[(y * dims[0] + x) as usize + 1] += 1;
-                }
-            }
+        let mut refs: Vec<(u32, u32)> = caps
+            .par_iter()
+            .enumerate()
+            .flat_map_iter(|(i, c)| {
+                let (x0, y0, x1, y1) = span(c);
+                (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| (y * dims[0] + x, i as u32)))
+            })
+            .collect();
+        refs.par_sort_unstable();
+        let mut counts = vec![0u32; ncell + 1];
+        for &(c, _) in &refs {
+            counts[c as usize + 1] += 1;
         }
         for k in 1..=ncell {
             counts[k] += counts[k - 1];
         }
-        let mut fill = counts.clone();
-        let mut items = vec![0u32; counts[ncell] as usize];
-        for (i, c) in caps.iter().enumerate() {
-            let (x0, y0, x1, y1) = span(c);
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    let cid = (y * dims[0] + x) as usize;
-                    items[fill[cid] as usize] = i as u32;
-                    fill[cid] += 1;
-                }
-            }
-        }
-        let mut capacity = (caps.len() * 4).max(1024) as u32;
+        let items: Vec<u32> = refs.into_par_iter().map(|r| r.1).collect();
+        let ratio = self.last_ratio.load(std::sync::atomic::Ordering::Relaxed);
+        let mut capacity = (caps.len() as u64 * ratio as u64).clamp(1024, u32::MAX as u64 / 2) as u32;
         if std::env::var("TICAD_PROF").is_ok() {
             eprintln!("    grid {}x{} cell {cell:.3}mm, {} refs", dims[0], dims[1], items.len());
         }
@@ -133,11 +154,12 @@ impl CapsuleBroadphase {
             }
             if total <= capacity {
                 let mut p = pairs;
-                p.sort_unstable();
+                p.par_sort_unstable();
                 p.dedup();
                 return p;
             }
             capacity = total.next_power_of_two();
+            self.last_ratio.store(((capacity as u64 / caps.len().max(1) as u64) + 1) as u32, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -148,7 +170,7 @@ impl CapsuleBroadphase {
         let caps_b = buf("caps", bytemuck::cast_slice(caps), wgpu::BufferUsages::STORAGE);
         let starts_b = buf("starts", bytemuck::cast_slice(starts), wgpu::BufferUsages::STORAGE);
         let items_b = buf("items", if items.is_empty() { &[0u8; 4] } else { bytemuck::cast_slice(items) }, wgpu::BufferUsages::STORAGE);
-        let params = Params { origin: lo, cell, max_gap, dims, count: caps.len() as u32, capacity };
+        let params = Params { origin: lo, cell, max_gap, dims, count: caps.len() as u32, capacity, margin: self.margin, _p0: 0, _p1: [0; 2], rule_min: *self.rule_mins.lock().unwrap() };
         let params_b = buf("params", bytemuck::bytes_of(&params), wgpu::BufferUsages::UNIFORM);
         let out_size = capacity as u64 * 8;
         let out_b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("out"), size: out_size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
@@ -227,7 +249,7 @@ mod tests {
     fn finds_close_pairs() {
         let Some((d, q, _)) = compute_device() else { return };
         let bp = CapsuleBroadphase::new(d, q);
-        let cap = |x: f32, net: u32| GpuCap { a: [x, 0.0], b: [x, 10.0], r: 0.1, net, layers_lo: 1, layers_hi: 0 };
+        let cap = |x: f32, net: u32| GpuCap { a: [x, 0.0], b: [x, 10.0], r: 0.1, net, layers_lo: 1, layers_hi: 0, reach: 0.2, mask_a: 0, mask_b: 0, _pad: 0 };
         let caps = vec![cap(0.0, 1), cap(0.35, 2), cap(5.0, 3), cap(0.3, 1)];
         let p = bp.pairs(&caps, 0.2);
         // 0-1 gap 0.15, 1-3 gap -0.15 (overlap), 0-3 same net.
