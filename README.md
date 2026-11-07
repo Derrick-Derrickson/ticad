@@ -106,14 +106,17 @@ adapters, so rendering and compute can run on different GPUs.
 | Gerbers vs KiCad | 99.87–100% IoU on every layer of 3 boards (`fab_cmp` example) |
 | auto-router | unrouted mixer: 148 → 55 connections in 9.4 s, 0 DRC violations after refill |
 | tl vs JSON tools (offline proxy) | same 1,102 routing actions: 6.0× fewer output tokens, 4.8× fewer total transcript tokens, 1 round trip per rejection/query instead of per action (`size_proxy` example) |
+| live A/B with a real Claude model (sub-agents, pic_programmer, 6 ripped nets, auto-routing disallowed) | both routed 6/6 with 0 violations (KiCad-verified). tl scripts: 14 calls, 33.1k tokens, 60 s; one action per call: 50 calls, 38.0k tokens, 99 s → 3.6× fewer calls, 1.7× faster, 1.15× fewer tokens |
 | windowed UI | `scripts/ui-smoke.sh`: real window on Xvfb, xdotool inspects, routes RV3.2→C10.1, commits, zooms |
 
 ## Known gaps
 
-- `ticad bench` against the live API needs an `ANTHROPIC_API_KEY` and hasn't been run on this
-  machine. The offline proxy above measures transcript size for identical actions; only a live run
-  can measure the model's own tokens (including thinking) and routing success. The agent pane in
-  the UI needs the same key.
+- The native *streaming* harness (`ticad agent` / `ticad bench`) needs an `ANTHROPIC_API_KEY`
+  and hasn't been run on this machine. The live A/B above used Claude sub-agents through
+  `ticad serve`/`send`, where each batch is still a full tool call. Its token saving (1.15×) is far
+  below the offline proxy (4.8×), because per-call overhead and the agent's reasoning dominate at
+  this task size. The plan's ≥3× token target is therefore unproven; it needs the streaming
+  harness run live.
 - On small boards the CPU DRC beats the GPU (fixed GPU overhead), so `TICAD_DRC=auto` picks the
   GPU only above 20k copper items.
 

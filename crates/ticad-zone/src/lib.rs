@@ -38,7 +38,11 @@ fn inflate_open(pts: &[P], r: f64) -> Pts {
 }
 
 fn inflate_poly(pts: &[P], r: f64) -> Pts {
-    clipper2::inflate::<One>(paths(vec![path(pts)]), r, JoinType::Round, EndType::Polygon, 2.0)
+    // Clipper grows positively-oriented rings and shrinks negative ones: normalise first.
+    let n = pts.len();
+    let a: f64 = (0..n).map(|i| pts[i].cross(pts[(i + 1) % n])).sum();
+    let ring: Vec<P> = if a < 0.0 { pts.iter().rev().copied().collect() } else { pts.to_vec() };
+    clipper2::inflate::<One>(paths(vec![path(&ring)]), r, JoinType::Round, EndType::Polygon, 2.0)
 }
 
 /// A primitive as a polygon set, inflated by `extra` nm.
