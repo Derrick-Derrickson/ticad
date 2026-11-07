@@ -2,6 +2,7 @@
 
 use crate::prim::*;
 use std::collections::HashMap;
+use std::sync::Arc;
 use ticad_model::geom::pad_polygon;
 use ticad_model::*;
 
@@ -73,7 +74,7 @@ pub struct CopperItem {
     pub net: NetId,
     pub layers: LayerSet,
     pub prims: Vec<Prim>,
-    pub fill: Option<FillPoly>,
+    pub fill: Option<Arc<FillPoly>>,
     pub bbox: Rect,
     /// Only a drilled hole on these layers (via/pad not flashed there): no copper, never
     /// connects, checked with hole clearance.
@@ -140,11 +141,110 @@ impl std::hash::Hasher for FxHasher {
 pub type FastHash = std::hash::BuildHasherDefault<FxHasher>;
 
 pub struct CopperIndex {
+    /// Every item: tracks, vias, pads, graphics, then zone fills (from `fills`, at `fill_base`).
     pub items: Vec<CopperItem>,
     cell: i64,
+    /// Grid of the non-fill items.
     grid: HashMap<(u8, i32, i32), Vec<Entry>, FastHash>,
-    /// Zone-fill item ids per layer (for containment queries).
-    fills_by_layer: HashMap<u8, Vec<u32>>,
+    /// Zone fills with their own grid (ids relative to `fill_base`). Fills change only when
+    /// zones are refilled, so this part is shared between rebuilds after ordinary edits.
+    fills: Arc<FillPart>,
+    fill_base: u32,
+}
+
+/// The zone-fill part of an index.
+struct FillPart {
+    /// Fingerprint of the zone fills this was built from.
+    key: u64,
+    items: Vec<CopperItem>,
+    grid: HashMap<(u8, i32, i32), Vec<Entry>, FastHash>,
+    /// Fill ids (relative) per layer, for containment queries.
+    by_layer: HashMap<u8, Vec<u32>>,
+}
+
+/// Fingerprint of everything the fill part depends on.
+fn fills_key(b: &Board) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = FxHasher::default();
+    for (zi, z) in b.zones.iter().enumerate() {
+        if z.keepout.is_some() {
+            continue;
+        }
+        (zi, z.net.0, z.fills.len()).hash(&mut h);
+        for (l, pts) in &z.fills {
+            (l.0, pts.len()).hash(&mut h);
+            for p in pts {
+                h.write_i64(p.x);
+                h.write_i64(p.y);
+            }
+        }
+    }
+    h.finish()
+}
+
+impl FillPart {
+    fn build(b: &Board, cell: i64) -> FillPart {
+        use rayon::prelude::*;
+        let fills: Vec<(usize, usize, &Zone, LayerId, &Vec<Point>)> = b
+            .zones
+            .iter()
+            .enumerate()
+            .filter(|(_, z)| z.keepout.is_none())
+            .flat_map(|(zi, z)| z.fills.iter().enumerate().filter(|(_, (_, pts))| pts.len() >= 3).map(move |(k, (l, pts))| (zi, k, z, *l, pts)))
+            .collect();
+        let items: Vec<CopperItem> = fills
+            .par_iter()
+            .map(|&(zi, k, z, l, pts)| CopperItem {
+                item: ItemRef::ZoneFill { zone: zi as u32, fill: k as u32 },
+                net: z.net,
+                layers: LayerSet::single(l),
+                prims: Vec::new(),
+                fill: Some(Arc::new(FillPoly::new(pts.iter().map(|p| P::from(*p)).collect()))),
+                bbox: Rect::EMPTY,
+                hole_only: false,
+                alt_nets: Vec::new(),
+            })
+            .collect();
+        let mut part = FillPart { key: fills_key(b), items: Vec::with_capacity(items.len()), grid: HashMap::default(), by_layer: HashMap::new() };
+        for it in items {
+            let id = part.items.len() as u32;
+            for l in it.layers.iter() {
+                part.by_layer.entry(l.0).or_default().push(id);
+            }
+            let it = insert_item(&mut part.grid, cell, id, it);
+            part.items.push(it);
+        }
+        part
+    }
+}
+
+/// Compute an item's bounding box and add its primitives (or fill edges) to `grid` under `id`.
+fn insert_item(grid: &mut HashMap<(u8, i32, i32), Vec<Entry>, FastHash>, cell: i64, id: u32, mut it: CopperItem) -> CopperItem {
+    let mut bb = Rect::EMPTY;
+    let mut boxes: Vec<(u32, Rect)> = Vec::new();
+    if let Some(f) = &it.fill {
+        for e in 0..f.pts.len() as u32 {
+            let (a, b) = f.edge(e);
+            let r = Prim::Cap { a, b, r: 0.0 }.bbox();
+            bb = bb.union(&r);
+            boxes.push((e, r));
+        }
+    } else {
+        for (k, p) in it.prims.iter().enumerate() {
+            let r = p.bbox();
+            bb = bb.union(&r);
+            boxes.push((k as u32, r));
+        }
+    }
+    it.bbox = bb;
+    for l in it.layers.iter() {
+        for (k, r) in &boxes {
+            cells(cell, r, |cx, cy| {
+                grid.entry((l.0, cx, cy)).or_default().push((id, *k));
+            });
+        }
+    }
+    it
 }
 
 /// Chord tolerance for arcs, nm.
@@ -152,6 +252,22 @@ pub const ARC_ERR: f64 = 1_000.0;
 
 impl CopperIndex {
     pub fn build(b: &Board) -> CopperIndex {
+        Self::build_reusing(b, None)
+    }
+
+    /// Build the index for `b`, reusing the zone-fill part of `prev` when the fills are
+    /// unchanged (the common case after an edit: only tracks, vias or footprints moved).
+    pub fn rebuild(&self, b: &Board) -> CopperIndex {
+        Self::build_reusing(b, Some(self))
+    }
+
+    /// Did the last build reuse `prev`'s fills? (For tests.)
+    pub fn shares_fills_with(&self, other: &CopperIndex) -> bool {
+        Arc::ptr_eq(&self.fills, &other.fills)
+    }
+
+    fn build_reusing(b: &Board, prev: Option<&CopperIndex>) -> CopperIndex {
+        const CELL: i64 = 1_000_000;
         let mut items = Vec::new();
         let copper = b.copper_layers();
         let stack = b.copper_stack();
@@ -286,70 +402,23 @@ impl CopperIndex {
                 });
             }
         }
-        // Zone fill polygons (with their edge indexes) prepared in parallel.
-        {
-            use rayon::prelude::*;
-            let fills: Vec<(usize, usize, &Zone, LayerId, &Vec<Point>)> = b
-                .zones
-                .iter()
-                .enumerate()
-                .filter(|(_, z)| z.keepout.is_none())
-                .flat_map(|(zi, z)| z.fills.iter().enumerate().filter(|(_, (_, pts))| pts.len() >= 3).map(move |(k, (l, pts))| (zi, k, z, *l, pts)))
-                .collect();
-            let built: Vec<CopperItem> = fills
-                .par_iter()
-                .map(|&(zi, k, z, l, pts)| CopperItem {
-                    item: ItemRef::ZoneFill { zone: zi as u32, fill: k as u32 },
-                    net: z.net,
-                    layers: LayerSet::single(l),
-                    prims: Vec::new(),
-                    fill: Some(FillPoly::new(pts.iter().map(|p| P::from(*p)).collect())),
-                    bbox: Rect::EMPTY,
-                    hole_only: false,
-                    alt_nets: Vec::new(),
-                })
-                .collect();
-            items.extend(built);
-        }
-        let mut idx = CopperIndex { items: Vec::new(), cell: 1_000_000, grid: HashMap::with_capacity_and_hasher(1 << 16, FastHash::default()), fills_by_layer: HashMap::new() };
+        let fills = match prev {
+            Some(p) if p.cell == CELL && p.fills.key == fills_key(b) => p.fills.clone(),
+            _ => Arc::new(FillPart::build(b, CELL)),
+        };
+        let mut idx = CopperIndex { items: Vec::with_capacity(items.len() + fills.items.len()), cell: CELL, grid: HashMap::with_capacity_and_hasher(1 << 16, FastHash::default()), fills: fills.clone(), fill_base: 0 };
         for it in items {
             idx.insert(it);
         }
+        idx.fill_base = idx.items.len() as u32;
+        idx.items.extend(fills.items.iter().cloned());
         idx
     }
 
-    pub fn insert(&mut self, mut it: CopperItem) -> u32 {
+    fn insert(&mut self, it: CopperItem) -> u32 {
+        debug_assert!(it.fill.is_none());
         let id = self.items.len() as u32;
-        let mut bb = Rect::EMPTY;
-        let mut boxes: Vec<(u32, Rect)> = Vec::new();
-        if let Some(f) = &it.fill {
-            for e in 0..f.pts.len() as u32 {
-                let (a, b) = f.edge(e);
-                let r = Prim::Cap { a, b, r: 0.0 }.bbox();
-                bb = bb.union(&r);
-                boxes.push((e, r));
-            }
-        } else {
-            for (k, p) in it.prims.iter().enumerate() {
-                let r = p.bbox();
-                bb = bb.union(&r);
-                boxes.push((k as u32, r));
-            }
-        }
-        it.bbox = bb;
-        if it.fill.is_some() {
-            for l in it.layers.iter() {
-                self.fills_by_layer.entry(l.0).or_default().push(id);
-            }
-        }
-        for l in it.layers.iter() {
-            for (k, r) in &boxes {
-                let grid = &mut self.grid;
-                cells(self.cell, r, |cx, cy| {
-                    grid.entry((l.0, cx, cy)).or_default().push((id, *k));
-                });
-            }
-        }
+        let it = insert_item(&mut self.grid, self.cell, id, it);
         self.items.push(it);
         id
     }
@@ -374,9 +443,36 @@ fn cells(c: i64, r: &Rect, mut f: impl FnMut(i32, i32)) {
 impl CopperIndex {
     /// All (item, prim) entries on `layer` whose cells overlap `r`. May contain duplicates.
     pub fn query(&self, layer: LayerId, r: &Rect, out: &mut Vec<Entry>) {
+        let fg = &self.fills.grid;
+        let base = self.fill_base;
         self.for_cells(r, |cx, cy| {
             if let Some(v) = self.grid.get(&(layer.0, cx, cy)) {
                 out.extend_from_slice(v);
+            }
+            if let Some(v) = fg.get(&(layer.0, cx, cy)) {
+                out.extend(v.iter().map(|&(i, k)| (i + base, k)));
+            }
+        });
+    }
+
+    /// Like `query`, but only non-fill items.
+    pub fn query_nonfill(&self, layer: LayerId, r: &Rect, out: &mut Vec<Entry>) {
+        self.for_cells(r, |cx, cy| {
+            if let Some(v) = self.grid.get(&(layer.0, cx, cy)) {
+                out.extend_from_slice(v);
+            }
+        });
+    }
+
+    /// Like `query`, but only zone-fill edges.
+    pub fn query_fills(&self, layer: LayerId, r: &Rect, out: &mut Vec<Entry>) {
+        let (fg, base) = (&self.fills.grid, self.fill_base);
+        if fg.is_empty() {
+            return;
+        }
+        self.for_cells(r, |cx, cy| {
+            if let Some(v) = fg.get(&(layer.0, cx, cy)) {
+                out.extend(v.iter().map(|&(i, k)| (i + base, k)));
             }
         });
     }
@@ -393,14 +489,31 @@ impl CopperIndex {
         ids
     }
 
+    /// Fill items of net `net` on `layer` that contain point p.
+    pub fn net_fills_containing(&self, layer: LayerId, net: NetId, p: P) -> impl Iterator<Item = u32> + '_ {
+        let pt = Point::new(p.x as i64, p.y as i64);
+        self.fills_on(layer).filter(move |&i| {
+            let it = &self.items[i as usize];
+            it.net == net && it.bbox.contains(pt) && it.fill.as_ref().unwrap().contains(p)
+        })
+    }
+
+    /// Every zone-fill item on `layer`.
+    pub fn fills_on(&self, layer: LayerId) -> impl Iterator<Item = u32> + '_ {
+        let base = self.fill_base;
+        self.fills.by_layer.get(&layer.0).into_iter().flat_map(move |v| v.iter().map(move |&i| i + base))
+    }
+
     /// Fill items on `layer` that contain point p.
     pub fn fills_containing(&self, layer: LayerId, p: P) -> Vec<u32> {
         let pt = Point::new(p.x as i64, p.y as i64);
-        self.fills_by_layer
+        let base = self.fill_base;
+        self.fills
+            .by_layer
             .get(&layer.0)
             .map(|v| {
                 v.iter()
-                    .copied()
+                    .map(|&i| i + base)
                     .filter(|&i| {
                         let it = &self.items[i as usize];
                         it.bbox.contains(pt) && it.fill.as_ref().unwrap().contains(p)
@@ -440,7 +553,7 @@ impl CopperIndex {
                     let r = p.bbox().inflate(maxd.ceil() as i64 + 1);
                     near.clear();
                     for l in it.layers.iter() {
-                        self.query(l, &r, &mut near);
+                        self.query_fills(l, &r, &mut near);
                     }
                     for &(id, e) in &near {
                         if id != j {
@@ -471,7 +584,7 @@ impl CopperIndex {
                     let (p, q) = fa.edge(e);
                     let pe = Prim::Cap { a: p, b: q, r: 0.0 };
                     near.clear();
-                    self.query(layer, &pe.bbox().inflate(maxd.ceil() as i64 + 1), &mut near);
+                    self.query_fills(layer, &pe.bbox().inflate(maxd.ceil() as i64 + 1), &mut near);
                     for &(id, k) in &near {
                         if id == j {
                             let (c, d) = fb.edge(k);

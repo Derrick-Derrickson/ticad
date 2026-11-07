@@ -77,6 +77,8 @@ fn anchors(b: &Board, it: ItemRef) -> Vec<Point> {
 
 pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
     use rayon::prelude::*;
+    let prof = std::env::var_os("TICAD_PROF_CONN").is_some();
+    let t0 = std::time::Instant::now();
     let n = idx.items.len();
     // Contacts between same-net items, found in parallel; joined afterwards.
     let contacts: Vec<(u32, u32)> = (0..n)
@@ -90,7 +92,17 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
             let mut cand = Vec::new();
             for l in it.layers.iter() {
                 cand.clear();
-                idx.query(l, &it.bbox.inflate(1), &mut cand);
+                if it.fill.is_some() {
+                    // Items before the fills find their own contacts with fills; a fill only
+                    // needs the other fills (all of which come after the non-fill items).
+                    cand.extend(idx.fills_on(l).map(|j| (j, 0)));
+                } else {
+                    // Other items through the grid; fills of the same net by bounding box (the
+                    // fill grid holds every fill edge, far too many candidates to sort).
+                    let r = it.bbox.inflate(1);
+                    idx.query_nonfill(l, &r, &mut cand);
+                    cand.extend(idx.fills_on(l).filter(|&j| it.has_net(idx.items[j as usize].net) && idx.items[j as usize].bbox.intersects(&r)).map(|j| (j, 0)));
+                }
                 cand.sort_unstable();
                 cand.dedup_by_key(|e| e.0);
                 for &(j, _) in &cand {
@@ -108,10 +120,8 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
                 // Fills fully containing this item (no edge in its cells).
                 if it.fill.is_none() {
                     if let Some(p) = it.prims.first() {
-                        for f in idx.fills_containing(l, p.anchor()) {
-                            if idx.items[f as usize].net == it.net {
-                                out.push((i as u32, f));
-                            }
+                        for f in idx.net_fills_containing(l, it.net, p.anchor()) {
+                            out.push((i as u32, f));
                         }
                     }
                 }
@@ -119,6 +129,7 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
             out.into_iter()
         })
         .collect();
+    if prof { eprintln!("conn contacts {:?} ({} pairs)", t0.elapsed(), contacts.len()); }
     let mut uf = UnionFind::new(n);
     for (a, c) in contacts {
         uf.union(a, c);
@@ -141,6 +152,7 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
             entry.push((a, it.item));
         }
     }
+    if prof { eprintln!("conn grouped {:?}", t0.elapsed()); }
     let mut ratsnest = Vec::new();
     let mut per_net: Vec<(NetId, HashMap<u32, Vec<(Point, ItemRef)>>)> = per_net.into_iter().collect();
     per_net.sort_by_key(|(n, _)| *n);
@@ -191,6 +203,7 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
             }
         }
     }
+    if prof { eprintln!("conn mst {:?}", t0.elapsed()); }
     ratsnest.sort_by(|a, b| a.net.cmp(&b.net).then(a.length.total_cmp(&b.length)));
     let dangling = (0..n as u32)
         .filter(|&i| {

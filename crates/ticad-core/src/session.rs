@@ -224,7 +224,11 @@ impl Session {
                 return i.clone();
             }
         }
-        let i = Arc::new(CopperIndex::build(&self.board));
+        // Reuse what the previous index can share (zone fills, unless they changed).
+        let i = Arc::new(match &self.index {
+            Some((_, prev)) => prev.rebuild(&self.board),
+            None => CopperIndex::build(&self.board),
+        });
         self.index = Some((self.rev, i.clone()));
         i
     }

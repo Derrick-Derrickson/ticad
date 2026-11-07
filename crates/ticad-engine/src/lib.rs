@@ -667,7 +667,12 @@ impl Engine {
 
     // ------------------------------------------------------------------ DRC
     pub fn drc(&mut self, region: Option<Rect>, limit: usize) -> R<String> {
+        let prof = std::env::var_os("TICAD_PROF_DRC").is_some();
+        let t_all = std::time::Instant::now();
         let idx = self.s_mut()?.index();
+        if prof {
+            eprintln!("drc: index {:?}", t_all.elapsed());
+        }
         let rev = self.s()?.rev();
         // TICAD_DRC = cpu | gpu | both | auto (default: GPU for large boards).
         let mode = std::env::var("TICAD_DRC").unwrap_or_else(|_| "auto".into());
@@ -690,6 +695,9 @@ impl Engine {
             m.entry(k).and_modify(|x: &mut Rect| *x = x.union(&r)).or_insert(r);
             m
         });
+        if prof {
+            eprintln!("drc: bbox map {:?}", t_all.elapsed());
+        }
         let found = |v: ticad_drc::Violation| Found::new(b, &bbox_of, v);
         let mut note = String::new();
         let local: Vec<Found> = match &dirty {
@@ -727,9 +735,15 @@ impl Engine {
                 note = format!(" | gpu differential: {} cpu-only, {} gpu-only", cpu.difference(&gpu).count(), gpu.difference(&cpu).count());
             }
         }
+        if prof {
+            eprintln!("drc: local {:?}", t_all.elapsed());
+        }
         // Per-item and connectivity checks are global and cheap: always run in full.
         let mut v: Vec<Found> = local.clone();
         v.extend(global_checks(b, &idx).into_iter().map(found));
+        if prof {
+            eprintln!("drc: global {:?}", t_all.elapsed());
+        }
         let dt = t.elapsed();
         if region.is_none() {
             self.drc_cache = Some((rev, local));

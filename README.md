@@ -106,7 +106,7 @@ adapters, so rendering and compute can run on different GPUs.
 | s-expression round trip | 18/18 boards byte-identical to KiCad's formatter |
 | DRC vs KiCad (item-level) | **19/19 boards: 0 missed, 0 false positives** over 834 KiCad violations, including starved thermals (`scripts/compare-drc.py`) |
 | connectivity | matches KiCad's unconnected count (e.g. 148/148) |
-| incremental DRC vs full DRC (randomised edits: tracks across nets, removals, vias, footprint moves, undo/redo) | identical violation sets over 600 steps on 4 boards and 15 steps each on jetson, video, sonde xilinx, cm5_minima; jetson `drc` after one edit 664 ms → 139 ms |
+| incremental DRC vs full DRC (randomised edits: tracks across nets, removals, vias, footprint moves, undo/redo) | identical violation sets over 600 steps on 4 boards and 15 steps each on jetson, video, sonde xilinx, cm5_minima; jetson `drc` after one edit 664 ms → 139 ms; sharing zone fills between index rebuilds and a fill-aware connectivity search then cut index build ~2× and connectivity ~1.7× (CPU time), `drc` after an edit 309 → 197 ms on a loaded machine (`edit_drc_time` example); index rebuild = fresh build on 3 boards (`ticad-geom/tests/rebuild.rs`) |
 | push and shove (`>!`, `route_shove`, UI Shift+click) | 76 parallel-segment attempts on interf_u, pic_programmer, multichannel_mixer: 36 pushed tracks aside (up to 5 lines at once); every change kept all connections, added no violations after refill, and undid exactly |
 | route-mode false rejections | 0 of ~1,100 replayed original segments (`ticad bench --oracle`) |
 | GPU vs CPU DRC | identical violation sets on every board; GPU faster on large boards (jetson 519→352 ms) |
@@ -129,8 +129,8 @@ adapters, so rendering and compute can run on different GPUs.
   cached context each turn, not by per-call JSON overhead.
 - Phase 3 on a dense board is not complete: on interf_u the model routed 92% of connections and
   stalled on the last ~11 in the turn budget.
-- Incremental DRC re-checks only edited areas, but the copper index and connectivity are still
-  rebuilt for the whole board after each edit (~100 ms on the largest board).
+- After an edit the copper index reuses the zone fills (the bulk of it) but rebuilds tracks, vias
+  and pads, and connectivity is recomputed for the whole board; together still ~100 ms on jetson.
 - Push-and-shove reshapes tracks only (vias are not pushed) and refuses when a pad or via holds a
   track next to the new segment; it then falls back to rip-up and re-route.
 - On small boards the CPU DRC beats the GPU (fixed GPU overhead), so `TICAD_DRC=auto` picks the
