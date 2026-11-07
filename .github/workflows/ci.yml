@@ -1,0 +1,57 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    # Build, unit/integration tests (GPU tests run on Mesa's software Vulkan, lavapipe),
+    # the offline routing replay, and item-level DRC parity against kicad-cli.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: System packages (lavapipe, KiCad 10 for demo boards + kicad-cli oracle)
+        run: |
+          sudo add-apt-repository -y ppa:kicad/kicad-10.0-releases
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 kicad kicad-demos
+          kicad-cli version
+      - name: Corpus
+        run: scripts/make-corpus.sh
+      - name: Build
+        run: cargo build --release --workspace --all-targets
+      - name: Tests
+        run: cargo test --release --workspace
+      - name: Route-mode replay of original routing (no false rejections)
+        run: ./target/release/ticad bench --oracle --nets 8 | tee oracle.txt && grep -q " drc 0 " oracle.txt
+      - name: DRC parity with KiCad (item level)
+        run: |
+          scripts/make-goldens.sh
+          python3 scripts/compare-drc.py
+      - name: Pick-and-place parity with KiCad
+        run: |
+          for b in pic_programmer/pic_programmer ecc83/ecc83-pp interf_u/interf_u; do
+            n=$(basename $b)
+            kicad-cli pcb export pos --format csv --units mm --side both -o /tmp/$n-k.csv corpus/boards/$b.kicad_pcb
+            ./target/release/ticad fab corpus/boards/$b.kicad_pcb /tmp/fab-$n >/dev/null
+            cmp /tmp/$n-k.csv /tmp/fab-$n/$n-pos.csv
+          done
+
+  clippy:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets

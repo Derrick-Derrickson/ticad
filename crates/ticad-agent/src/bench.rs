@@ -125,8 +125,16 @@ pub fn pick_nets(b: &Board, n: usize) -> Vec<String> {
 }
 
 pub fn run_task<M: Model>(model: M, mode: Mode, task: &Task, cfg: &AgentConfig, out: Option<&Path>, log: &mut dyn FnMut(&str)) -> Score {
+    // Work on a private copy: the model may write `save`, which must never touch the corpus.
+    let work = std::env::temp_dir().join(format!("ticad-bench-{}-{}", std::process::id(), rand_suffix()));
+    std::fs::create_dir_all(&work).expect("temp dir");
+    let board = work.join(task.board.file_name().unwrap());
+    std::fs::copy(&task.board, &board).expect("copy board");
+    for ext in ["kicad_pro", "kicad_dru"] {
+        let _ = std::fs::copy(task.board.with_extension(ext), board.with_extension(ext));
+    }
     let mut e = Engine::new();
-    e.open(&task.board).expect("open");
+    e.open(&board).expect("open");
     let original = Quality::of(e.board().unwrap(), &task.nets);
     for n in &task.nets {
         let _ = e.rip_net(n);
@@ -171,6 +179,10 @@ pub fn run_task<M: Model>(model: M, mode: Mode, task: &Task, cfg: &AgentConfig, 
         let _ = std::fs::write(dir.join(format!("{stem}.tl")), tl);
     }
     Score { task: name, mode: format!("{mode:?}"), target, routed: target.saturating_sub(after), clearance_errors: errs, stats, quality, original }
+}
+
+fn rand_suffix() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
 }
 
 fn net_unrouted(b: &Board, n: &str) -> usize {

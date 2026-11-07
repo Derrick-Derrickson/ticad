@@ -33,3 +33,5 @@ for g in sorted(glob.glob(os.path.join(root, "corpus/golden/*.drc.json"))):
     ku = len(k["unconnected_items"]); tu = sum(1 for v in t["violations"] if v["type"] == "unconnected_items")
     print(f"{name[:30]:<30}" + "".join(f"{c:>13}" for c in cells) + f"  {ku:>3}/{tu:<3}{' ' if ku == tu else '*'} {t['ms']:>5}")
 print(f"cells: kicad/ticad counts, then 'ok' or <misses>m<false-positives>. totals: {tot_k} kicad, {tot_t} ticad, {tot_miss} missed, {tot_fp} false positives")
+import sys
+sys.exit(1 if tot_miss or tot_fp else 0)

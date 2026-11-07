@@ -58,3 +58,16 @@ fn batched_queries_do_not_cut_the_turn_and_old_images_are_stubbed() {
     let stubs = serde_json::to_string(&agent.messages).unwrap().matches("older image removed").count();
     assert!(stubs > 0);
 }
+
+#[test]
+fn bench_tasks_never_write_to_the_source_board() {
+    let board = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/ecc83/ecc83-pp.kicad_pcb");
+    let before = std::fs::read(&board).unwrap();
+    let (b, _) = ticad_model::load(&board).unwrap();
+    let task = ticad_agent::bench::Task { nets: ticad_agent::bench::pick_nets(&b, 1), board: board.clone() };
+    // A model that rips more copper and saves without a path.
+    let model = Scripted { turns: vec!["rip GND\nsave\ndone\n".into()], requests: vec![] };
+    let cfg = AgentConfig { verbose: false, ..Default::default() };
+    let _ = ticad_agent::bench::run_task(model, ticad_agent::bench::Mode::Native, &task, &cfg, None, &mut |_| {});
+    assert!(std::fs::read(&board).unwrap() == before, "source board was modified");
+}
