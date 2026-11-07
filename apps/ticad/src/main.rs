@@ -15,6 +15,8 @@ USAGE:
   ticad exec BOARD SCRIPT [OUT]     run a ticad-language script (- = stdin), optionally save
   ticad agent BOARD [--goal TEXT]   run the native Claude harness on BOARD
   ticad bench [ARGS]                AI layout benchmark
+  ticad serve PORT BOARD            persistent engine on 127.0.0.1:PORT (tl over TCP)
+  ticad send PORT < script.tl       run tl on a serve'd engine; views saved as PNG files
   ticad gui [BOARD]                 GPU user interface
   ticad fab BOARD DIR               Gerber X2 + Excellon fabrication outputs
   ticad netlist BOARD NET [OUT]     update pad nets from a KiCad .net netlist
@@ -105,6 +107,8 @@ fn main() {
             }
         }
         Some("bench") => bench(&args),
+        Some("serve") if args.len() >= 3 => serve(&args[1], &args[2]),
+        Some("send") if args.len() >= 2 => send(&args[1]),
         Some("netlist") if args.len() >= 3 => {
             let mut e = open(&args[1]);
             println!("{}", e.import_netlist(std::path::Path::new(&args[2])).unwrap_or_else(|x| x.0));
@@ -171,4 +175,59 @@ fn bench(args: &[String]) {
             rows.push(score);
         }
     }
+}
+
+/// Persistent engine: each connection sends tl text (until EOF); lines run in order and stop at
+/// the first line needing attention, like the streaming harness. Views are written to PNG files.
+fn serve(port: &str, board: &str) {
+    use std::io::{Read, Write};
+    let mut e = open(board);
+    let listener = std::net::TcpListener::bind(format!("127.0.0.1:{port}")).expect("bind");
+    eprintln!("ticad serve: {board} on 127.0.0.1:{port}");
+    let mut n = 0;
+    for stream in listener.incoming() {
+        let Ok(mut s) = stream else { continue };
+        let mut text = String::new();
+        if s.read_to_string(&mut text).is_err() {
+            continue;
+        }
+        let mut out = String::new();
+        let mut results = Vec::new();
+        for line in text.lines() {
+            if let Some(r) = ticad_dsl::exec_line(&mut e, line) {
+                let stop = r.needs_attention;
+                results.push(r);
+                if stop {
+                    break;
+                }
+            }
+        }
+        out.push_str(&ticad_dsl::summarize(&results));
+        for r in &results {
+            if let Some(png) = &r.reply.png {
+                n += 1;
+                let p = format!("/tmp/ticad-view-{port}-{n}.png");
+                std::fs::write(&p, png).ok();
+                out.push_str(&format!("[image saved: {p}]\n"));
+            }
+        }
+        let executed = results.len();
+        let total = text.lines().filter(|l| !l.trim().is_empty() && !l.trim().starts_with('#')).count();
+        if executed < total {
+            out.push_str(&format!("[stopped after {executed} of {total} lines; the rest were not run]\n"));
+        }
+        let _ = s.write_all(out.as_bytes());
+    }
+}
+
+fn send(port: &str) {
+    use std::io::{Read, Write};
+    let mut text = String::new();
+    std::io::stdin().read_to_string(&mut text).unwrap();
+    let mut s = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).expect("connect (is ticad serve running?)");
+    s.write_all(text.as_bytes()).unwrap();
+    s.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    print!("{out}");
 }
