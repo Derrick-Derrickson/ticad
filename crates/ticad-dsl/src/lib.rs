@@ -324,12 +324,37 @@ pub fn exec_script(e: &mut Engine, script: &str, keep_going: bool) -> Vec<LineRe
     out
 }
 
-/// Compact transcript of results for feeding back to a model.
+/// Terse acknowledgement for a result the model does not need to react to.
+fn ack(text: &str) -> String {
+    let first = text.lines().next().unwrap_or("");
+    if let Some(rest) = first.strip_prefix("ACCEPT head ") {
+        // "ACCEPT head X,Y on L | reached pad P ..." -> "ok X,Y [P]"
+        let head = rest.split(" on ").next().unwrap_or("");
+        let pad = first.split("reached pad ").nth(1).and_then(|p| p.split_whitespace().next());
+        return match pad {
+            Some(p) => format!("ok {head} reached {p}"),
+            None => "ok".into(),
+        };
+    }
+    if first.starts_with("route started") {
+        let layer = first.split(" on ").nth(1).and_then(|x| x.split_whitespace().next()).unwrap_or("");
+        let target = first.split("targets: ").nth(1).and_then(|t| t.split(" (").next()).unwrap_or("");
+        return format!("ok {layer}{}", if target.is_empty() { String::new() } else { format!(" -> {target}") });
+    }
+    if let Some(rest) = first.strip_prefix("committed ") {
+        let net = rest.split("net unrouted: ").nth(1).and_then(|x| x.split(';').next()).unwrap_or("");
+        let board = rest.split("board unrouted: ").nth(1).unwrap_or("");
+        return format!("ok (net left {net}, board left {board})");
+    }
+    first.to_owned()
+}
+
+/// Compact transcript of results for feeding back to a model: full text where the model must
+/// react (rejections, errors, queries), terse acks elsewhere.
 pub fn summarize(results: &[LineResult]) -> String {
     let mut s = String::new();
     for r in results {
-        let first = r.reply.text.lines().next().unwrap_or("");
-        let body = if r.needs_attention || r.reply.is_error { r.reply.text.trim_end().to_owned() } else { first.to_owned() };
+        let body = if r.needs_attention || r.reply.is_error { r.reply.text.trim_end().to_owned() } else { ack(&r.reply.text) };
         s.push_str(&format!("{} => {}\n", r.line, body));
     }
     s
