@@ -12,7 +12,7 @@ A model can drive ticad as a first-class user. It can:
   rejection that names the blocker, the clearance needed and the furthest legal point;
 - **write layout as text** (*tl*): lines run while the response is still streaming, and the stream
   stops at the first rejection or query;
-- **auto-route** (walkaround A*), **shove** (rip up and re-route), and compare **parallel route
+- **auto-route** (walkaround A*), **push and shove** (blocking tracks are pushed aside, falling back to rip-up and re-route), and compare **parallel route
   variants** in one image;
 - **check** with a native DRC (CPU, or GPU compute with a differential mode), **refill zones**,
   **import netlists** and **export Gerber X2 / Excellon / pick-and-place**.
@@ -65,7 +65,7 @@ runs each line as soon as it arrives.
 
 ```
 @U3.7 [LAYER] [w0.25]   start a route at a pad          > X,Y | > +DX,+DY | > @R12.1   segments
->> @R12.1               auto-route (A*, vias)           >! X,Y   segment that shoves blockers
+>> @R12.1               auto-route (A*, vias)           >! X,Y   segment that pushes blockers aside
 v LAYER                 via                             u [N]  undo   .  commit   x  abort
 ?alt @A.1 @B.2 [N]      N route variants (one image)    pick K
 mv REF X,Y [rDEG]       place      rot REF DEG          del X,Y      rip NET

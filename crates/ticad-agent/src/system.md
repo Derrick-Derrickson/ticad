@@ -13,7 +13,7 @@ L1..Ln in stack order.
 @X,Y LAYER [net NAME]      start a route at a point
 > X,Y                      straight segment to absolute mm
 > +DX,+DY                  segment relative to the head (e.g. > +0,-2.5)
->! X,Y                     segment that shoves other nets' tracks out of the way (rip-up + re-route)
+>! X,Y                     segment that pushes other nets' tracks aside (falls back to rip-up + re-route)
 > @R12.1                   segment straight to a pad centre (finishes the connection)
 >> @R12.1                  auto-route around obstacles to a pad (or >> X,Y); check the result, then commit
 ?alt @U3.7 @R12.1 [N]      compare N auto-routed variants side by side (one image); then: pick K, then .

@@ -1008,12 +1008,47 @@ impl Engine {
         if matches!(first, Outcome::Accepted { .. }) {
             return self.outcome_reply(first);
         }
+        // First: push the blocking tracks aside (their ends stay put, so nothing disconnects).
+        let seg = Track { geom: TrackGeom::Segment { a: r.head, b: target }, width: r.width, layer: r.layer, net: r.net, locked: false, uuid: String::new() };
+        let mut push_note = String::new();
+        match ticad_route::shove::push(&b, &r.tracks, &r.vias, &seg, 6) {
+            Err(why) => push_note = format!("push not possible ({why}); "),
+            Ok(p) if !p.removed.is_empty() => {
+                let mut ops: Vec<Op> = p.removed.iter().map(|u| Op::RemoveTrack { uuid: u.clone() }).collect();
+                ops.extend(p.added.iter().cloned().map(Op::AddTrack));
+                self.apply(ops)?;
+                let idx2 = self.s_mut()?.index();
+                let b2 = self.session.as_ref().unwrap().board.clone();
+                let r = self.route.as_mut().unwrap();
+                let o = r.to(&b2, &idx2, target);
+                if matches!(o, Outcome::Accepted { .. }) {
+                    let names: Vec<String> = p.nets.iter().map(|n| b2.net_name(*n).to_owned()).collect();
+                    let (head, lyr) = (r.head, r.layer);
+                    return self.route_reply(
+                        format!("PUSHED {} line(s) of [{}] aside ({} track(s) replaced by {}); head {} on {}", p.lines, names.join(", "), p.removed.len(), p.added.len(), head, lyr),
+                        false,
+                    );
+                }
+                // The segment still does not fit: take the push back and try rip-and-reroute.
+                let _ = self.undo();
+                push_note = "push did not make room; ".into();
+            }
+            _ => {}
+        }
+        let r = self.route.as_mut().unwrap();
         let prim = Prim::cap(r.head, target, r.width / 2);
+        let reject = |this: &mut Self, note: &str| -> R<Reply> {
+            let mut rep = this.outcome_reply(first.clone())?;
+            if !note.is_empty() {
+                rep.text = format!("{}\n{}", note.trim_end_matches("; "), rep.text);
+            }
+            Ok(rep)
+        };
         let Some(blockers) = r.movable_blockers(&b, &idx, &prim) else {
-            return self.outcome_reply(first);
+            return reject(self, &push_note);
         };
         if blockers.is_empty() {
-            return self.outcome_reply(first);
+            return reject(self, &push_note);
         }
         // Board with the blockers removed.
         let mut b2 = b.clone();
@@ -1024,7 +1059,7 @@ impl Engine {
         let mut r2 = r.clone();
         let o2 = r2.to(&b2, &idx2, target);
         if !matches!(o2, Outcome::Accepted { .. }) {
-            return self.outcome_reply(first);
+            return reject(self, &push_note);
         }
         // Repair the connections the rip-up broke, with our route as an obstacle.
         let nets: std::collections::BTreeSet<NetId> = removed.iter().map(|t| t.net).collect();
@@ -1073,7 +1108,7 @@ impl Engine {
             let r = self.route.as_ref().unwrap();
             let _ = r;
             let mut rep = self.outcome_reply(first)?;
-            rep.text = format!("SHOVE FAILED (could not re-route {} connection(s) of the pushed nets)\n{}", after - before, rep.text);
+            rep.text = format!("SHOVE FAILED ({push_note}could not re-route {} connection(s) of the pushed nets)\n{}", after - before, rep.text);
             return Ok(rep);
         }
         let mut ops: Vec<Op> = removed.iter().map(|t| Op::RemoveTrack { uuid: t.uuid.clone() }).collect();
@@ -1084,7 +1119,7 @@ impl Engine {
         let names: Vec<String> = nets.iter().map(|n| b.net_name(*n).to_owned()).collect();
         let head = self.route.as_ref().unwrap().head;
         let lyr = self.route.as_ref().unwrap().layer;
-        self.route_reply(format!("SHOVED: ripped {} track(s) of [{}], re-routed with {} item(s); head {} on {}", removed.len(), names.join(", "), n_rep, head, lyr), false)
+        self.route_reply(format!("SHOVED ({push_note}ripped and re-routed instead): ripped {} track(s) of [{}], re-routed with {} item(s); head {} on {}", removed.len(), names.join(", "), n_rep, head, lyr), false)
     }
 
     pub fn route_via(&mut self, layer: &str) -> R<Reply> {

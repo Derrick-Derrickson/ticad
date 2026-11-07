@@ -6,6 +6,7 @@
 //! correct in one step.
 
 pub mod auto;
+pub mod shove;
 
 use ticad_core::{new_uuid, Op};
 use ticad_geom::prim::{gap, pt_in_poly, P};

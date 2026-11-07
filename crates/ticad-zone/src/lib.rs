@@ -364,7 +364,10 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
     for (oz, ol, polys) in done {
         let o = &b.zones[*oz];
         if *ol == l && o.net != z.net {
-            let c = z.clearance.max(o.clearance) as f64;
+            // The clearance the rules require between the two zones (netclasses, custom rules,
+            // board minimum), not just their local clearances.
+            // +1 um: the inflated polygon's arcs are approximated inside the true curve.
+            let c = res.clearance(b, zs, zone_subject(*oz, o), Some(l)).max(z.clearance).max(o.clearance) as f64 + 1_000.0;
             knock.extend(clipper2::inflate::<One>(polys.clone(), c, JoinType::Round, EndType::Polygon, 2.0).into_iter());
         }
     }

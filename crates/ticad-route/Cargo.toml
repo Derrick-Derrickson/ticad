@@ -10,6 +10,7 @@ ticad-model = { path = "../ticad-model" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-drc = { path = "../ticad-drc" }
 ticad-core = { path = "../ticad-core" }
+ticad-conn = { path = "../ticad-conn" }
 
 [dev-dependencies]
 ticad-engine = { path = "../ticad-engine" }

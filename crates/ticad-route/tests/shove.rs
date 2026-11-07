@@ -1,0 +1,93 @@
+//! Push-and-shove on real boards: a parallel segment of another net drawn too close to a
+//! straight track must push that track aside, with no new violations and no lost connections.
+use std::path::Path;
+use ticad_engine::Engine;
+use ticad_model::{to_mm, LayerId, TrackGeom};
+
+fn new_violations(e: &mut Engine) -> usize {
+    let d = e.drc(None, 0).unwrap();
+    d.split(" new since the board was opened").next().unwrap().rsplit(' ').next().unwrap().parse().unwrap()
+}
+
+fn net_unrouted(e: &Engine, net: ticad_model::NetId) -> usize {
+    ticad_engine::ratsnest_nets(e.board().unwrap()).iter().filter(|n| **n == net).count()
+}
+
+#[test]
+fn parallel_segment_pushes_tracks_aside() {
+    let mut total = 0;
+    for name in ["interf_u/interf_u", "pic_programmer/pic_programmer", "multichannel/multichannel_mixer"] {
+        total += run_board(name);
+    }
+    assert!(total >= 8, "only {total} attempts pushed across the boards");
+}
+
+fn run_board(name: &str) -> usize {
+    let board = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../corpus/boards/{name}.kicad_pcb"));
+    let mut e = Engine::new();
+    e.open(&board).unwrap();
+    let b = e.board().unwrap().clone();
+    let base_new = new_violations(&mut e);
+    // Long horizontal tracks on B.Cu, not on a power net.
+    let mut cands: Vec<usize> = (0..b.tracks.len())
+        .filter(|&i| {
+            let t = &b.tracks[i];
+            let (a, c) = t.endpoints();
+            (t.layer == LayerId::B_CU || t.layer == LayerId::F_CU) && a.y == c.y && (a.x - c.x).abs() > 8_000_000 && !b.net_name(t.net).contains("GND") && !b.net_name(t.net).contains("VCC")
+        })
+        .collect();
+    cands.truncate(16);
+    let other = b.nets.iter().position(|n| n.contains("GND")).unwrap_or(1);
+    let other_name = b.nets[other].clone();
+    let (mut pushed, mut tried, mut checked) = (0, 0, 0);
+    for i in cands {
+        let t = &b.tracks[i];
+        let (a, c) = t.endpoints();
+        let (x0, x1) = (to_mm(a.x.min(c.x)) + 2.0, to_mm(a.x.max(c.x)) - 2.0);
+        let y = to_mm(a.y);
+        for dir in [-1.0, 1.0] {
+            // Start 3 mm off the track, then run parallel to it at half the legal spacing.
+            let clr = to_mm(b.rules.clearance.max(b.net_clearance(t.net)));
+            let w_new = to_mm(b.rules.min_track_width.max(150_000));
+            let off = 0.5 * (clr + to_mm(t.width) / 2.0 + w_new / 2.0);
+            let start = format!("{x0:.4},{:.4}", y + dir * 3.0);
+            let lname = t.layer.name();
+            let r = e.route_begin(&start, Some(&lname), Some(w_new), Some(&other_name));
+            if r.is_err() || e.route_to(x0, y + dir * off).map(|r| r.text.starts_with("ok")).unwrap_or(false) {
+                let _ = e.route_abort();
+                continue;
+            }
+            tried += 1;
+            let total_before = ticad_engine::unrouted_count(e.board().unwrap());
+            let r1 = e.route_to_shove(x0, y + dir * off).unwrap().text;
+            let ok1 = r1.contains("PUSHED") || r1.contains("SHOVED") || r1.starts_with("ok");
+            let r2 = if ok1 { e.route_to_shove(x1, y + dir * off).unwrap().text } else { String::new() };
+            eprintln!("track {} [{}] dir {dir}: {} | {}", i, b.net_name(t.net), r1.lines().next().unwrap_or(""), r2.lines().next().unwrap_or(""));
+            let _ = e.route_abort();
+            if r1.contains("PUSHED") || r2.contains("PUSHED") {
+                pushed += 1;
+            }
+            if !e.session.as_ref().unwrap().history().is_empty() {
+                // Whatever moved (pushes or rip-and-reroute), every connection on the board is kept
+                // and, once zones are refilled, nothing new is wrong.
+                assert_eq!(ticad_engine::unrouted_count(e.board().unwrap()), total_before, "connections lost after: {r1} | {r2}");
+                e.fill_zones().unwrap();
+                let nv = new_violations(&mut e);
+                assert!(nv <= base_new, "{} new violations (baseline {base_new}) after: {r1} | {r2}\n{}", nv, e.drc(None, 8).unwrap());
+                checked += 1;
+                while !e.session.as_ref().unwrap().history().is_empty() {
+                    e.undo().unwrap();
+                }
+                // Same tracks (undo re-adds removed ones at the end, so compare as sets).
+                let key = |ts: &[ticad_model::Track]| {
+                    let mut v: Vec<String> = ts.iter().map(|t| format!("{t:?}")).collect();
+                    v.sort();
+                    v
+                };
+                assert!(key(&e.board().unwrap().tracks) == key(&b.tracks), "undo did not restore the board");
+            }
+        }
+    }
+    eprintln!("{name}: {tried} attempts, {pushed} with a push, {checked} changed the board and were checked");
+    pushed
+}

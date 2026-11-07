@@ -350,7 +350,7 @@ impl TicadServer {
             _ => Err(ticad_engine::EngineError("give x and y, or pad".into())),
         })
     }
-    #[tool(description = "Like route_to (x,y) but shoves: if only other nets' unlocked tracks block the segment, they are ripped up and re-routed around the new segment (all-or-nothing, one undo step).")]
+    #[tool(description = "Like route_to (x,y) but push-and-shove: other nets' unlocked tracks in the way are pushed aside around the new segment, keeping their end points (and pushing further tracks if needed, up to 6 lines). If that cannot make room they are ripped up and re-routed instead. All-or-nothing, one undo step; the reply says what moved.")]
     async fn route_shove(&self, Parameters(a): Parameters<AtArg>) -> Result<CallToolResult, ErrorData> {
         to_result(self.e().route_to_shove(a.x, a.y))
     }

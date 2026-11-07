@@ -528,6 +528,10 @@ impl Ui {
                             let layer = self.active.map(|l| l.name());
                             let r = self.engine.route_begin(&from, layer.as_deref(), None, None).map(|r| r.text);
                             self.say(r);
+                        } else if ctx.input(|i| i.modifiers.shift) {
+                            // Shift+click: push other nets' tracks aside to make room.
+                            let r = self.engine.route_to_shove(x, y).map(|r| r.text);
+                            self.say(r);
                         } else {
                             let r = self.engine.route_to(x, y).map(|r| r.text);
                             self.say(r);
@@ -615,7 +619,7 @@ impl Ui {
         }
         let mode = match self.tool {
             Tool::Select => "SELECT (click: inspect)",
-            Tool::Route => "ROUTE (click: begin/extend, V: via, Enter: commit, Esc: abort)",
+            Tool::Route => "ROUTE (click: begin/extend, Shift+click: push tracks aside, V: via, Enter: commit, Esc: abort)",
             Tool::Move => "MOVE (drag a footprint, R: rotate selected)",
         };
         painter.text(rect.left_top() + egui::vec2(8.0, 6.0), egui::Align2::LEFT_TOP, format!("{mode}   {}   {:.1} ms/frame", self.hover, self.frame_ms / 10.0), egui::FontId::monospace(13.0), egui::Color32::LIGHT_GRAY);
