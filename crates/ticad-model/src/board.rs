@@ -130,7 +130,15 @@ pub struct Footprint {
     pub graphics: Vec<Graphic>,
     /// Net-tie pad groups (`net_tie_pad_groups`): copper graphics may join these pads' nets.
     pub net_tie_groups: Vec<Vec<String>>,
+    /// Footprint attributes (`(attr smd exclude_from_pos_files dnp ...)`).
+    pub attrs: Vec<String>,
     pub uuid: String,
+}
+
+impl Footprint {
+    pub fn has_attr(&self, a: &str) -> bool {
+        self.attrs.iter().any(|x| x == a)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

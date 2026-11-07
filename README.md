@@ -15,7 +15,7 @@ A model can drive ticad as a first-class user. It can:
 - **auto-route** (walkaround A*), **shove** (rip up and re-route), and compare **parallel route
   variants** in one image;
 - **check** with a native DRC (CPU, or GPU compute with a differential mode), **refill zones**,
-  **import netlists** and **export Gerber X2 / Excellon**.
+  **import netlists** and **export Gerber X2 / Excellon / pick-and-place**.
 
 Humans get the same engine in a GPU UI (winit + wgpu + egui) whose canvas is the renderer the AI uses.
 
@@ -103,6 +103,7 @@ adapters, so rendering and compute can run on different GPUs.
 | route-mode false rejections | 0 of ~1,100 replayed original segments (`ticad bench --oracle`) |
 | GPU vs CPU DRC | identical violation sets on every board; GPU faster on large boards (jetson 519→352 ms) |
 | zone fill vs KiCad | 0.0–1.4% XOR area on all 18 boards, faster than KiCad's filler (`zone_cmp` example) |
+| pick-and-place (`*-pos.csv`) vs KiCad | byte-identical to `kicad-cli pcb export pos --format csv --units mm` on 9 boards (up to 1,003 parts) |
 | Gerbers vs KiCad | 99.87–100% IoU on every layer of 3 boards (`fab_cmp` example) |
 | auto-router | unrouted mixer: 148 → 55 connections in 9.4 s, 0 DRC violations after refill |
 | tl vs JSON tools (offline proxy) | same 1,102 routing actions: 6.0× fewer output tokens, 4.8× fewer total transcript tokens, 1 round trip per rejection/query instead of per action (`size_proxy` example) |

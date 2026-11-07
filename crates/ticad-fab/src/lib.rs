@@ -289,6 +289,56 @@ pub fn excellon(b: &Board, plated: bool) -> String {
 }
 
 /// Write a full fabrication set; returns the files written.
+/// Natural order for references: R2 before R10.
+fn natural_key(s: &str) -> Vec<(String, u64)> {
+    let mut out = Vec::new();
+    let mut text = String::new();
+    let mut num = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            num.push(c);
+        } else {
+            if !num.is_empty() {
+                out.push((std::mem::take(&mut text), num.parse().unwrap_or(0)));
+                num.clear();
+            }
+            text.push(c);
+        }
+    }
+    out.push((text, num.parse().unwrap_or(0)));
+    out
+}
+
+/// Component placement (pick-and-place) file in KiCad's CSV format: millimetres, Y up,
+/// bottom-side parts first, references in natural order. Footprints marked
+/// `exclude_from_pos_files` are left out (KiCad keeps `board_only` ones).
+pub fn position_csv(b: &Board) -> String {
+    let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let mut fps: Vec<&ticad_model::Footprint> = b.footprints.iter().filter(|f| !f.has_attr("exclude_from_pos_files")).collect();
+    fps.sort_by_key(|f| (f.layer != LayerId::B_CU, natural_key(&f.reference)));
+    let mut s = String::from("Ref,Val,Package,PosX,PosY,Rot,Side\n");
+    for f in fps {
+        let package = f.lib_id.rsplit(':').next().unwrap_or("");
+        let mut rot = f.angle % 360.0;
+        if rot > 180.0 {
+            rot -= 360.0;
+        } else if rot <= -180.0 {
+            rot += 360.0;
+        }
+        let side = if f.layer == LayerId::B_CU { "bottom" } else { "top" };
+        s.push_str(&format!(
+            "{},{},{},{:.6},{:.6},{:.6},{side}\n",
+            q(&f.reference),
+            q(&f.value),
+            q(package),
+            ticad_model::to_mm(f.pos.x),
+            -ticad_model::to_mm(f.pos.y),
+            rot
+        ));
+    }
+    s
+}
+
 pub fn write_fab(b: &Board, dir: &Path, name: &str) -> std::io::Result<Vec<PathBuf>> {
     std::fs::create_dir_all(dir)?;
     let mut out = Vec::new();
@@ -314,5 +364,8 @@ pub fn write_fab(b: &Board, dir: &Path, name: &str) -> std::io::Result<Vec<PathB
         std::fs::write(&p, excellon(b, plated))?;
         out.push(p);
     }
+    let p = dir.join(format!("{name}-pos.csv"));
+    std::fs::write(&p, position_csv(b))?;
+    out.push(p);
     Ok(out)
 }

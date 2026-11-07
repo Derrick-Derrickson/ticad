@@ -396,6 +396,7 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             .child("net_tie_pad_groups")
             .map(|g| g.args().iter().filter_map(|a| a.as_str()).map(|s| s.split(',').map(|x| x.trim().to_owned()).collect()).collect())
             .unwrap_or_default(),
+        attrs: e.child("attr").map(|a| a.args().iter().filter_map(|x| x.as_str()).map(str::to_owned).collect()).unwrap_or_default(),
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
 }
