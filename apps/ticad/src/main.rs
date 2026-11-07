@@ -7,7 +7,7 @@ const USAGE: &str = "\
 ticad — AI-native PCB layout
 
 USAGE:
-  ticad mcp [BOARD]                 serve MCP over stdio (optionally pre-open BOARD)
+  ticad mcp [BOARD] [--http ADDR]   serve MCP over stdio, or streamable HTTP at ADDR/mcp
   ticad info BOARD                  board summary
   ticad drc BOARD                   run native DRC
   ticad view BOARD OUT.png [TOKENS] [X Y W H]
@@ -36,6 +36,14 @@ fn main() {
     let cmd = args.first().map(String::as_str);
     match cmd {
         Some("mcp") => {
+            let http = flag(&args, "--http");
+            let args: Vec<String> = {
+                let mut v = args.clone();
+                if let Some(i) = v.iter().position(|a| a == "--http") {
+                    v.drain(i..(i + 2).min(v.len()));
+                }
+                v
+            };
             let mut e = Engine::new();
             if let Some(p) = args.get(1) {
                 if let Err(err) = e.open(&PathBuf::from(p)) {
@@ -44,7 +52,11 @@ fn main() {
                 }
             }
             let rt = tokio::runtime::Runtime::new().expect("tokio");
-            if let Err(err) = rt.block_on(ticad_mcp::serve_stdio(e)) {
+            let served = match http {
+                Some(addr) => rt.block_on(ticad_mcp::serve_http(e, &addr)),
+                None => rt.block_on(ticad_mcp::serve_stdio(e)),
+            };
+            if let Err(err) = served {
                 eprintln!("ticad mcp: {err}");
                 std::process::exit(1);
             }

@@ -205,7 +205,11 @@ fn layer_filter(e: &Engine, s: Option<&str>) -> Result<LayerFilter, ticad_engine
 
 impl TicadServer {
     pub fn new(engine: Engine) -> Self {
-        TicadServer { engine: Arc::new(Mutex::new(engine)), tool_router: Self::tool_router() }
+        Self::shared(Arc::new(Mutex::new(engine)))
+    }
+    /// A server over an engine shared with other connections (HTTP: one server per session).
+    pub fn shared(engine: Arc<Mutex<Engine>>) -> Self {
+        TicadServer { engine, tool_router: Self::tool_router() }
     }
     fn e(&self) -> std::sync::MutexGuard<'_, Engine> {
         self.engine.lock().unwrap_or_else(|p| p.into_inner())
@@ -445,9 +449,38 @@ fn fit_rect(e: &Engine, f: &str) -> Result<Rect, ticad_engine::EngineError> {
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for TicadServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().build())
             .with_server_info(Implementation::new("ticad", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListResourcesResult, ErrorData> {
+        let r = |uri: &str, name: &str, d: &str| rmcp::model::Resource::new(uri, name).with_description(d).with_mime_type("text/plain");
+        Ok(rmcp::model::ListResourcesResult::with_all_items(vec![
+            r("ticad://board/summary", "Board summary", "Outline, copper stack, counts, rules and unrouted count of the open board."),
+            r("ticad://board/rules", "Design rules", "Board minimums, netclasses, net-to-class map and custom .kicad_dru rules."),
+            r("ticad://board/netlist", "Netlist", "Every net with its pads (REF.PAD)."),
+        ]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: rmcp::model::ReadResourceRequestParams,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ReadResourceResponse, ErrorData> {
+        let e = self.e();
+        let r = match request.uri.as_str() {
+            "ticad://board/summary" => e.info(),
+            "ticad://board/rules" => e.rules_text(),
+            "ticad://board/netlist" => e.netlist_text(),
+            other => return Err(ErrorData::resource_not_found(format!("no resource {other}"), None)),
+        };
+        let text = r.map_err(|err| ErrorData::invalid_params(err.0, None))?;
+        Ok(rmcp::model::ReadResourceResult::new(vec![rmcp::model::ResourceContents::text(text, request.uri.clone())]).into())
     }
 }
 
@@ -456,5 +489,18 @@ pub async fn serve_stdio(engine: Engine) -> Result<(), Box<dyn std::error::Error
     let server = TicadServer::new(engine);
     let running = server.serve(rmcp::transport::stdio()).await?;
     running.waiting().await?;
+    Ok(())
+}
+
+/// Serve MCP over streamable HTTP at `http://ADDR/mcp` until Ctrl-C. Every client session
+/// drives the same board. Only loopback hosts are accepted by default.
+pub async fn serve_http(engine: Engine, addr: &str) -> Result<(), Box<dyn std::error::Error>> {
+    use rmcp::transport::streamable_http_server::{session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService};
+    let shared = Arc::new(Mutex::new(engine));
+    let service = StreamableHttpService::new(move || Ok(TicadServer::shared(shared.clone())), LocalSessionManager::default().into(), StreamableHttpServerConfig::default());
+    let router = axum::Router::new().nest_service("/mcp", service);
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    eprintln!("ticad mcp: http://{}/mcp", listener.local_addr()?);
+    axum::serve(listener, router).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
     Ok(())
 }

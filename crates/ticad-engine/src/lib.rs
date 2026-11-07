@@ -188,6 +188,58 @@ impl Engine {
         Ok(o)
     }
 
+    /// Full design rules: board minimums, netclasses and any custom `.kicad_dru` rules.
+    pub fn rules_text(&self) -> R<String> {
+        let b = self.board()?;
+        let r = &b.rules;
+        let mut o = String::new();
+        let _ = writeln!(o, "defaults: clearance {} track {} via {}/{}", mm(r.clearance), mm(r.track_width), mm(r.via_size), mm(r.via_drill));
+        let _ = writeln!(
+            o,
+            "minimums: clearance {} track {} via {} through-hole {} annular ring {} hole clearance {} hole-to-hole {} copper-to-edge {}",
+            mm(r.min_clearance),
+            mm(r.min_track_width),
+            mm(r.min_via_diameter),
+            mm(r.min_through_hole),
+            mm(r.min_annular_ring),
+            mm(r.min_hole_clearance),
+            mm(r.min_hole_to_hole),
+            mm(r.min_copper_edge_clearance)
+        );
+        for c in &r.netclasses {
+            let _ = writeln!(o, "netclass {}: clearance {} track {} via {}/{} patterns {:?}", c.name, mm(c.clearance), mm(c.track_width), mm(c.via_diameter), mm(c.via_drill), c.patterns);
+        }
+        let mut classes: Vec<(&String, &usize)> = r.net_to_class.iter().collect();
+        classes.sort();
+        for (net, ci) in classes {
+            if let Some(c) = r.netclasses.get(*ci) {
+                let _ = writeln!(o, "net {net} -> {}", c.name);
+            }
+        }
+        if let Some(dru) = self.s()?.path.as_ref().map(|p| p.with_extension("kicad_dru")).filter(|p| p.exists()) {
+            let _ = writeln!(o, "\ncustom rules ({}):\n{}", dru.display(), std::fs::read_to_string(&dru).unwrap_or_default());
+        }
+        Ok(o)
+    }
+
+    /// Netlist: every net with its pads (REF.PAD), one net per line.
+    pub fn netlist_text(&self) -> R<String> {
+        let b = self.board()?;
+        let mut pads: Vec<Vec<String>> = vec![Vec::new(); b.nets.len()];
+        for f in &b.footprints {
+            for p in &f.pads {
+                if p.net.0 != 0 && (p.net.0 as usize) < pads.len() {
+                    pads[p.net.0 as usize].push(format!("{}.{}", f.reference, p.number));
+                }
+            }
+        }
+        let mut o = String::new();
+        for (i, name) in b.nets.iter().enumerate().skip(1) {
+            let _ = writeln!(o, "{name}: {}", pads[i].join(" "));
+        }
+        Ok(o)
+    }
+
     // ------------------------------------------------------------------ queries
     pub fn footprints(&self, filter: Option<&str>, limit: usize) -> R<String> {
         let b = self.board()?;
