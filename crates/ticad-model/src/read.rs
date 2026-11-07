@@ -48,6 +48,28 @@ fn pt(e: &Sexpr) -> Point {
     Point::new(mm(e.arg(0)), mm(e.arg(1)))
 }
 
+/// A `(pts ...)` list: `(xy x y)` points and `(arc (start) (mid) (end))` segments, the latter
+/// tessellated (1 µm chord error).
+fn read_pts(pts: &Sexpr) -> Vec<Point> {
+    let mut v: Vec<Point> = Vec::new();
+    for c in pts.args() {
+        match c.head() {
+            Some("xy") => v.push(pt(c)),
+            Some("arc") => {
+                let (Some(s), Some(m), Some(e)) = (child_pt(c, "start"), child_pt(c, "mid"), child_pt(c, "end")) else { continue };
+                let arc = crate::geom::arc_points(s, m, e, 1000.0);
+                for p in arc {
+                    if v.last() != Some(&p) {
+                        v.push(p);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    v
+}
+
 fn child_pt(e: &Sexpr, head: &str) -> Option<Point> {
     e.child(head).map(pt)
 }
@@ -263,7 +285,7 @@ fn read_graphic(ctx: &mut Ctx, e: &Sexpr, xf: Option<Xf>) -> Option<Graphic> {
         }
         "poly" => {
             let pts = e.child("pts")?;
-            GraphicGeom::Poly(pts.children("xy").map(|p| t(pt(p))).collect())
+            GraphicGeom::Poly(read_pts(pts).into_iter().map(t).collect())
         }
         "text" | "property" => {
             let at = e.child("at")?;
@@ -520,13 +542,13 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
     let outline = e
         .children("polygon")
         .filter_map(|p| p.child("pts"))
-        .map(|pts| pts.children("xy").map(pt).collect())
+        .map(read_pts)
         .collect();
     let fills = e
         .children("filled_polygon")
         .filter_map(|fp| {
             let l = fp.child_str("layer").and_then(LayerId::from_name)?;
-            Some((l, fp.child("pts")?.children("xy").map(pt).collect()))
+            Some((l, read_pts(fp.child("pts")?)))
         })
         .collect();
     let fill = e.child("fill");
@@ -550,7 +572,15 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
     let island_removal = fill.and_then(|f| f.child_str("island_removal_mode")).and_then(|v| v.parse().ok()).unwrap_or(0);
     let min_island_area = fill.and_then(|f| f.child_f64("island_area_min")).unwrap_or(10.0);
     let filled = fill.is_some_and(|f| f.arg(0).and_then(|a| a.as_str()) == Some("yes"));
+    let teardrop = e.child("attr").is_some_and(|a| a.child("teardrop").is_some());
+    let smoothing = fill.and_then(|f| {
+        let k = f.child_str("smoothing")?;
+        let r = f.child("radius").map_or(0, |c| mm(c.arg(0)));
+        (k != "none" && r > 0).then(|| (k.to_owned(), r))
+    });
     Zone {
+        smoothing,
+        teardrop,
         pad_connection,
         island_removal,
         min_island_area,

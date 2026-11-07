@@ -193,6 +193,10 @@ pub struct Zone {
     pub min_island_area: f64,
     /// `(fill yes ...)`: the zone is meant to be filled.
     pub filled: bool,
+    /// KiCad teardrop (`(attr (teardrop ...))`).
+    pub teardrop: bool,
+    /// Outline corner smoothing: (kind "fillet"|"chamfer", radius/distance).
+    pub smoothing: Option<(String, Nm)>,
     pub uuid: String,
 }
 

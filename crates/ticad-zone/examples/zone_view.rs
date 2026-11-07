@@ -9,7 +9,7 @@ fn main() {
     kb.save(&tmp).unwrap();
     let (kbd, _) = ticad_model::load(&tmp).unwrap();
     let gpu = ticad_render::Gpu::new(None).unwrap();
-    let req = ticad_render::ViewRequest { center_mm: Some((x, y)), size_mm: Some((w, w)), tokens: Some(700), layers: ticad_render::LayerFilter::Copper, active: Some(ticad_model::LayerId::B_CU), ..Default::default() };
+    let req = ticad_render::ViewRequest { center_mm: Some((x, y)), size_mm: Some((w, w)), tokens: Some(700), layers: ticad_render::LayerFilter::Copper, active: std::env::var("LAYER").ok().and_then(|l| ticad_model::LayerId::from_name(&l)).or(Some(ticad_model::LayerId::B_CU)), ..Default::default() };
     let v = req.resolve(&kbd, &Default::default());
     let img = gpu.render(&gpu.upload(&ticad_render::Scene::build(&kbd)), &v);
     std::fs::write(format!("{}_kicad.png", a[5]), img.to_png()).unwrap();
