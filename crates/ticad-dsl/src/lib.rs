@@ -18,7 +18,7 @@
 //! ?v [X,Y WxH | fit:board | fit:ref:U3 | fit:net:GND | fit:pad:U3.7] [tN] [cu|all|LAYER,..] [hl NET] [on LAYER]
 //! ?p X,Y [LAYER]            probe
 //! ?n NET    ?u [N]    ?f [FILTER]    ?fp REF    ?i
-//! drc [X0,Y0,X1,Y1]
+//! drc [X0,Y0,X1,Y1]          fill   (refill zones)
 //! ck NAME   rs NAME   diff NAME   undo   redo   save [PATH]
 //! # comment
 //! ```
@@ -169,6 +169,7 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
         "rs" => quiet(t(rest.first().map_or(Err(EngineError("rs NAME".into())), |n| e.restore(n)))),
         "diff" => need(t(rest.first().map_or(Err(EngineError("diff NAME".into())), |n| e.diff(n)))),
         "done" => quiet(Reply::text("done")),
+        "fill" => quiet(t(e.fill_zones())),
         "undo" => quiet(t(e.undo())),
         "redo" => quiet(t(e.redo())),
         "save" => quiet(t(e.save(rest.first().map(std::path::Path::new)))),

@@ -538,6 +538,19 @@ pub fn graphic_prims(g: &Graphic) -> Vec<Prim> {
             }
             v
         }
-        GraphicGeom::Text { .. } => Vec::new(),
+        GraphicGeom::Text { at, text, size, thickness, angle, mirror, justify } => {
+            let (strokes, _) = ticad_model::text::stroke(*at, text, *size, *thickness, *angle, *mirror, justify);
+            let r = thickness / 2;
+            let mut v = Vec::new();
+            for pts in strokes {
+                if pts.len() == 1 {
+                    v.push(Prim::cap(pts[0], pts[0], r));
+                }
+                for w in pts.windows(2) {
+                    v.push(Prim::cap(w[0], w[1], r));
+                }
+            }
+            v
+        }
     }
 }

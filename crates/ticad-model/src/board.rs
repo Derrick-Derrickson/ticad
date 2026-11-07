@@ -97,6 +97,12 @@ pub struct Pad {
     pub clearance: Option<Nm>,
     /// Unflashed-layer removal (KiCad "remove unused layers").
     pub unused: UnusedLayers,
+    /// Pad (or footprint) override of how zones connect.
+    pub zone_connect: Option<ZoneConnection>,
+    pub thermal_gap: Option<Nm>,
+    pub thermal_bridge_width: Option<Nm>,
+    /// Spoke angle in degrees (KiCad defaults: 45 for round pads, 90 otherwise).
+    pub thermal_bridge_angle: Option<f64>,
     pub uuid: String,
 }
 
@@ -177,7 +183,36 @@ pub struct Zone {
     pub thermal_gap: Nm,
     pub thermal_bridge_width: Nm,
     pub keepout: Option<Keepout>,
+    /// How pads of the zone's net connect.
+    pub pad_connection: ZoneConnection,
+    /// 0 = remove all islands, 1 = keep, 2 = remove below `min_island_area`.
+    pub island_removal: u8,
+    pub min_island_area: f64,
+    /// `(fill yes ...)`: the zone is meant to be filled.
+    pub filled: bool,
     pub uuid: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ZoneConnection {
+    #[default]
+    Thermal,
+    Full,
+    None,
+    /// Thermal for through-hole pads, solid for SMD.
+    ThtThermal,
+}
+
+impl ZoneConnection {
+    /// KiCad pad `(zone_connect N)` values.
+    pub fn from_pad_code(n: i64) -> ZoneConnection {
+        match n {
+            0 => ZoneConnection::None,
+            2 => ZoneConnection::Full,
+            3 => ZoneConnection::ThtThermal,
+            _ => ZoneConnection::Thermal,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]

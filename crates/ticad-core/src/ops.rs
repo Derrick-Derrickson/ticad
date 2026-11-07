@@ -12,6 +12,8 @@ pub enum Op {
     PlaceFootprint { reference: String, pos: Point, angle: f64 },
     /// Change a track's or via's net (by uuid).
     SetNet { uuid: String, net: String },
+    /// Replace a zone's filled polygons (by zone uuid).
+    SetZoneFills { uuid: String, fills: Vec<(LayerId, Vec<Point>)> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +80,11 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             f.pos = pos;
             f.angle = norm_angle(angle);
             Ok(inv)
+        }
+        Op::SetZoneFills { uuid, fills } => {
+            let z = b.zones.iter_mut().find(|z| z.uuid == uuid).ok_or_else(|| OpError(format!("no zone {uuid}")))?;
+            let old = std::mem::replace(&mut z.fills, fills);
+            Ok(Op::SetZoneFills { uuid, fills: old })
         }
         Op::SetNet { uuid, net } => {
             let id = b.intern_net(&net);

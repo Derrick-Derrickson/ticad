@@ -13,3 +13,4 @@ ticad-core = { path = "../ticad-core" }
 ticad-route = { path = "../ticad-route" }
 ticad-render = { path = "../ticad-render" }
 ticad-gpu = { path = "../ticad-gpu" }
+ticad-zone = { path = "../ticad-zone" }

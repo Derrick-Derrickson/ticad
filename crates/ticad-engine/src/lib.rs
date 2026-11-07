@@ -365,6 +365,23 @@ impl Engine {
         Ok(format!("ripped up {n} items of {net}"))
     }
 
+    /// Refill all zones with the native filler (one undo step).
+    pub fn fill_zones(&mut self) -> R<String> {
+        let b = self.board()?;
+        let t = std::time::Instant::now();
+        let (fills, st) = ticad_zone::fill_all(b);
+        let ops: Vec<Op> = b
+            .zones
+            .iter()
+            .zip(fills)
+            .filter(|(z, f)| z.keepout.is_none() && z.fills != *f)
+            .map(|(z, f)| Op::SetZoneFills { uuid: z.uuid.clone(), fills: f })
+            .collect();
+        let n = ops.len();
+        self.apply(ops)?;
+        Ok(format!("filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}", st.zones, st.polygons, n, t.elapsed()))
+    }
+
     pub fn undo(&mut self) -> R<String> {
         Ok(if self.s_mut()?.undo() { "undone".into() } else { "nothing to undo".into() })
     }

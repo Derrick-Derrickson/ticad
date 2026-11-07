@@ -251,6 +251,10 @@ impl TicadServer {
     async fn rip_net(&self, Parameters(a): Parameters<NetArg>) -> Result<CallToolResult, ErrorData> {
         text(self.e().rip_net(&a.net))
     }
+    #[tool(description = "Refill all copper zones (native filler). Do this after routing; stale fills cause false shorts.")]
+    async fn zones_fill(&self) -> Result<CallToolResult, ErrorData> {
+        text(self.e().fill_zones())
+    }
     #[tool(description = "Undo the last board edit.")]
     async fn undo(&self) -> Result<CallToolResult, ErrorData> {
         text(self.e().undo())

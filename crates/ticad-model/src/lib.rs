@@ -5,6 +5,7 @@ pub mod board;
 pub mod geom;
 pub mod layer;
 pub mod read;
+pub mod text;
 pub mod units;
 
 pub use board::*;

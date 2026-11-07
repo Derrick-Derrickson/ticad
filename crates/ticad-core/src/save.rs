@@ -98,6 +98,8 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let cur_tracks: HashMap<&str, &Track> = b.tracks.iter().map(|t| (t.uuid.as_str(), t)).collect();
     let cur_vias: HashMap<&str, &Via> = b.vias.iter().map(|v| (v.uuid.as_str(), v)).collect();
     let cur_fps: HashMap<&str, &Footprint> = b.footprints.iter().map(|f| (f.uuid.as_str(), f)).collect();
+    let cur_zones: HashMap<&str, &Zone> = b.zones.iter().map(|z| (z.uuid.as_str(), z)).collect();
+    let orig_zones: HashMap<&str, &Zone> = orig_board.zones.iter().map(|z| (z.uuid.as_str(), z)).collect();
     let orig_fps: HashMap<&str, &Footprint> = orig_board.footprints.iter().map(|f| (f.uuid.as_str(), f)).collect();
 
     let mut out = Vec::with_capacity(items.len() + 16);
@@ -132,6 +134,10 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 }
                 None => {}
             },
+            Some("zone") => match (cur_zones.get(uuid), orig_zones.get(uuid)) {
+                (Some(z), Some(o)) if z.fills != o.fills => out.push(patch_zone_fills(it, z)),
+                _ => out.push(it.clone()),
+            },
             Some("footprint") => match (cur_fps.get(uuid), orig_fps.get(uuid)) {
                 (Some(f), Some(o)) if f.pos != o.pos || f.angle != o.angle => out.push(patch_footprint(it, f, f.angle - o.angle)),
                 _ => out.push(it.clone()),
@@ -158,6 +164,20 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
         }
     }
     Sexpr::List(out)
+}
+
+fn patch_zone_fills(node: &Sexpr, z: &Zone) -> Sexpr {
+    let mut v: Vec<Sexpr> = node.as_list().unwrap().iter().filter(|c| !c.is("filled_polygon")).cloned().collect();
+    for (l, pts) in &z.fills {
+        let mut p = vec![a("pts")];
+        p.extend(pts.iter().map(|q| xy("xy", *q)));
+        v.push(l_(vec![a("filled_polygon"), l_(vec![a("layer"), st(l.name())]), l_(p)]));
+    }
+    Sexpr::List(v)
+}
+
+fn l_(v: Vec<Sexpr>) -> Sexpr {
+    Sexpr::List(v)
 }
 
 fn patch_footprint(node: &Sexpr, f: &Footprint, delta: f64) -> Sexpr {

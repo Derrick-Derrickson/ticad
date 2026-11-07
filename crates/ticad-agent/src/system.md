@@ -26,6 +26,7 @@ del X,Y [LAYER]            delete tracks/vias at a point     rip NET   rip up a 
 ?p X,Y [LAYER]             what copper is at a point (cheap, text)
 ?n NET   ?u [N]   ?f [FILTER]   ?fp REF   ?i
 drc [X0,Y0,X1,Y1]          design rule check
+fill                       refill copper zones (do this after routing, before drc)
 ck NAME / rs NAME / diff NAME    checkpoints      undo / redo     save
 done                       finish
 ```

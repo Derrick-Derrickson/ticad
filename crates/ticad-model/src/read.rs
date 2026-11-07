@@ -318,12 +318,16 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     let mut pads = Vec::new();
     // Footprint-level clearance override applies to its pads (PAD::GetClearanceOverrides).
     let fp_clearance = e.child("clearance").map(|c| mm(c.arg(0)));
+    let fp_zone_connect = e.child("zone_connect").and_then(|z| z.arg(0)).and_then(|a| a.as_str()).and_then(|t| t.parse().ok()).map(ZoneConnection::from_pad_code);
     for c in e.args() {
         match c.head() {
             Some("pad") => {
                 let mut p = read_pad(ctx, c, xf);
                 if p.clearance.is_none() {
                     p.clearance = fp_clearance;
+                }
+                if p.zone_connect.is_none() {
+                    p.zone_connect = fp_zone_connect;
                 }
                 pads.push(p)
             }
@@ -444,6 +448,10 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         net: ctx.net(e),
         clearance: e.child("clearance").map(|c| mm(c.arg(0))),
         unused: unused_layers(e),
+        zone_connect: e.child("zone_connect").and_then(|z| z.arg(0)).and_then(|a| a.as_str()).and_then(|t| t.parse().ok()).map(ZoneConnection::from_pad_code),
+        thermal_gap: e.child("thermal_gap").map(|c| mm(c.arg(0))),
+        thermal_bridge_width: e.child("thermal_bridge_width").or_else(|| e.child("thermal_width")).map(|c| mm(c.arg(0))),
+        thermal_bridge_angle: e.child_f64("thermal_bridge_angle"),
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
 }
@@ -507,7 +515,21 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
             footprints: !allowed("footprints"),
         }
     });
+    let cp = e.child("connect_pads");
+    let pad_connection = match cp.and_then(|c| c.arg(0)).and_then(|a| a.as_str()) {
+        Some("yes") => ZoneConnection::Full,
+        Some("no") => ZoneConnection::None,
+        Some("thru_hole_only") => ZoneConnection::ThtThermal,
+        _ => ZoneConnection::Thermal,
+    };
+    let island_removal = fill.and_then(|f| f.child_str("island_removal_mode")).and_then(|v| v.parse().ok()).unwrap_or(0);
+    let min_island_area = fill.and_then(|f| f.child_f64("island_area_min")).unwrap_or(10.0);
+    let filled = fill.is_some_and(|f| f.arg(0).and_then(|a| a.as_str()) == Some("yes"));
     Zone {
+        pad_connection,
+        island_removal,
+        min_island_area,
+        filled,
         net: ctx.net(e),
         layers,
         name: e.child_str("name").unwrap_or("").to_owned(),
