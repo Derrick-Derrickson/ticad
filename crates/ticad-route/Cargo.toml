@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+rayon = "1"
 ticad-model = { path = "../ticad-model" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-drc = { path = "../ticad-drc" }

@@ -26,7 +26,13 @@ fn main() {
                 fail += 1;
                 continue;
             }
-            match e.route_auto(&to) {
+            let t1 = std::time::Instant::now();
+            let res = e.route_auto(&to);
+            if std::env::var("TICAD_PROF").is_ok() {
+                let msg = res.as_ref().map(|r| r.text.lines().next().unwrap_or("").to_string()).unwrap_or_else(|e| e.0.clone());
+                eprintln!("JOB {from}->{to} {:?} {}", t1.elapsed(), &msg[..msg.len().min(90)]);
+            }
+            match res {
                 Ok(r) if !r.is_error => {
                     e.route_commit().unwrap();
                     ok += 1;

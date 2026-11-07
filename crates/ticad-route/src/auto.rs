@@ -62,46 +62,55 @@ impl Grid {
 fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm, layers: &[LayerId], r: Nm, opts_zones: bool) -> Vec<Vec<bool>> {
     let w = (rect.width() / pitch + 1) as usize;
     let h = (rect.height() / pitch + 1) as usize;
+    use rayon::prelude::*;
     let res = ticad_drc::Resolver::new(b);
     let mut out = Vec::new();
     for &l in layers {
-        let mut g = vec![false; w * h];
-        for j in idx.query_items(l, &rect) {
-            let it = &idx.items[j as usize];
-            if it.has_net(route.net) && !it.hole_only {
-                continue;
-            }
-            if it.fill.is_some() && !opts_zones {
-                continue;
-            }
-            let me = ticad_drc::rules::Subject { item: ticad_geom::ItemRef::Track(u32::MAX), net: route.net, prims: &[] };
-            let them = ticad_drc::rules::Subject { item: it.item, net: it.net, prims: &it.prims };
-            let req = if it.hole_only { res.hole_clearance(b, me, them, Some(l)) } else { res.clearance(b, me, them, Some(l)) };
-            let reach = req + r + pitch;
-            let bb = it.bbox.inflate(reach);
-            let (cx0, cy0) = (((bb.min.x - rect.min.x).max(0) / pitch) as usize, ((bb.min.y - rect.min.y).max(0) / pitch) as usize);
-            let (cx1, cy1) = ((((bb.max.x - rect.min.x) / pitch).max(0) as usize).min(w.saturating_sub(1)), (((bb.max.y - rect.min.y) / pitch).max(0) as usize).min(h.saturating_sub(1)));
-            if bb.max.x < rect.min.x || bb.max.y < rect.min.y || bb.min.x > rect.max.x || bb.min.y > rect.max.y {
-                continue;
-            }
-            for cy in cy0..=cy1 {
-                for cx in cx0..=cx1 {
-                    let k = cy * w + cx;
-                    if g[k] {
-                        continue;
-                    }
-                    let p = P::new((rect.min.x + cx as Nm * pitch) as f64, (rect.min.y + cy as Nm * pitch) as f64);
-                    let disc = Prim::Cap { a: p, b: p, r: r as f64 };
-                    let d = if let Some(f) = &it.fill {
-                        if f.contains(p) { 0.0 } else { idx.gap_prims_item(std::slice::from_ref(&disc), l, j, req as f64) }
-                    } else {
-                        it.prims.iter().map(|q| gap(&disc, q)).fold(f64::INFINITY, f64::min)
-                    };
-                    // Margin of half a pitch keeps straight runs between cell centres legal too.
-                    if d < req as f64 + pitch as f64 * 0.5 {
-                        g[k] = true;
+        let items = idx.query_items(l, &rect);
+        // Each obstacle marks its cells independently (parallel); results are merged.
+        let marked: Vec<Vec<u32>> = items
+            .par_iter()
+            .filter_map(|&j| {
+                let it = &idx.items[j as usize];
+                if it.has_net(route.net) && !it.hole_only {
+                    return None;
+                }
+                if it.fill.is_some() && !opts_zones {
+                    return None;
+                }
+                let me = ticad_drc::rules::Subject { item: ticad_geom::ItemRef::Track(u32::MAX), net: route.net, prims: &[] };
+                let them = ticad_drc::rules::Subject { item: it.item, net: it.net, prims: &it.prims };
+                let req = if it.hole_only { res.hole_clearance(b, me, them, Some(l)) } else { res.clearance(b, me, them, Some(l)) };
+                let reach = req + r + pitch;
+                let bb = it.bbox.inflate(reach);
+                if bb.max.x < rect.min.x || bb.max.y < rect.min.y || bb.min.x > rect.max.x || bb.min.y > rect.max.y {
+                    return None;
+                }
+                let (cx0, cy0) = (((bb.min.x - rect.min.x).max(0) / pitch) as usize, ((bb.min.y - rect.min.y).max(0) / pitch) as usize);
+                let (cx1, cy1) = ((((bb.max.x - rect.min.x) / pitch).max(0) as usize).min(w.saturating_sub(1)), (((bb.max.y - rect.min.y) / pitch).max(0) as usize).min(h.saturating_sub(1)));
+                let mut v = Vec::new();
+                for cy in cy0..=cy1 {
+                    for cx in cx0..=cx1 {
+                        let p = P::new((rect.min.x + cx as Nm * pitch) as f64, (rect.min.y + cy as Nm * pitch) as f64);
+                        let disc = Prim::Cap { a: p, b: p, r: r as f64 };
+                        let d = if let Some(f) = &it.fill {
+                            if f.contains(p) { 0.0 } else { idx.gap_prims_item(std::slice::from_ref(&disc), l, j, req as f64) }
+                        } else {
+                            it.prims.iter().map(|q| gap(&disc, q)).fold(f64::INFINITY, f64::min)
+                        };
+                        // Margin of half a pitch keeps straight runs between cell centres legal too.
+                        if d < req as f64 + pitch as f64 * 0.5 {
+                            v.push((cy * w + cx) as u32);
+                        }
                     }
                 }
+                Some(v)
+            })
+            .collect();
+        let mut g = vec![false; w * h];
+        for v in marked {
+            for k in v {
+                g[k as usize] = true;
             }
         }
         out.push(g);
@@ -110,17 +119,55 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
     let outline = crate::board_outline(b);
     let edges = ticad_drc::edge_prims(b);
     let ec = b.rules.min_copper_edge_clearance as f64;
-    for cy in 0..h {
-        for cx in 0..w {
-            let p = P::new((rect.min.x + cx as Nm * pitch) as f64, (rect.min.y + cy as Nm * pitch) as f64);
-            let disc = Prim::Cap { a: p, b: p, r: r as f64 };
-            let bad = outline.as_ref().is_some_and(|o| !ticad_geom::prim::pt_in_poly(p, o))
-                || edges.iter().any(|e| gap(&disc, e) < ec + pitch as f64 * 0.5);
-            if bad {
-                for g in &mut out {
-                    g[cy * w + cx] = true;
+    // Edges: only cells near an edge primitive need the distance test.
+    let near_edge: Vec<Vec<usize>> = edges
+        .par_iter()
+        .map(|e| {
+            let bb = e.bbox().inflate(ec as Nm + r + pitch);
+            let mut v = Vec::new();
+            if bb.max.x < rect.min.x || bb.max.y < rect.min.y || bb.min.x > rect.max.x || bb.min.y > rect.max.y {
+                return v;
+            }
+            let (cx0, cy0) = (((bb.min.x - rect.min.x).max(0) / pitch) as usize, ((bb.min.y - rect.min.y).max(0) / pitch) as usize);
+            let (cx1, cy1) = ((((bb.max.x - rect.min.x) / pitch).max(0) as usize).min(w - 1), (((bb.max.y - rect.min.y) / pitch).max(0) as usize).min(h - 1));
+            for cy in cy0..=cy1 {
+                for cx in cx0..=cx1 {
+                    let p = P::new((rect.min.x + cx as Nm * pitch) as f64, (rect.min.y + cy as Nm * pitch) as f64);
+                    if gap(&Prim::Cap { a: p, b: p, r: r as f64 }, e) < ec + pitch as f64 * 0.5 {
+                        v.push(cy * w + cx);
+                    }
                 }
             }
+            v
+        })
+        .collect();
+    // Outside-the-outline: one scanline per row (even-odd crossings).
+    let outside: Vec<Vec<usize>> = (0..h)
+        .into_par_iter()
+        .map(|cy| {
+            let Some(o) = outline.as_ref() else { return Vec::new() };
+            let y = (rect.min.y + cy as Nm * pitch) as f64;
+            let mut xs: Vec<f64> = Vec::new();
+            let n = o.len();
+            for i in 0..n {
+                let (a, c) = (o[i], o[(i + 1) % n]);
+                if (a.y > y) != (c.y > y) {
+                    xs.push(a.x + (y - a.y) * (c.x - a.x) / (c.y - a.y));
+                }
+            }
+            xs.sort_by(|a, b| a.total_cmp(b));
+            (0..w)
+                .filter(|&cx| {
+                    let x = (rect.min.x + cx as Nm * pitch) as f64;
+                    xs.iter().filter(|&&v| v > x).count() % 2 == 0
+                })
+                .map(|cx| cy * w + cx)
+                .collect()
+        })
+        .collect();
+    for k in near_edge.into_iter().flatten().chain(outside.into_iter().flatten()) {
+        for g in &mut out {
+            g[k] = true;
         }
     }
     out
@@ -131,6 +178,14 @@ const DIRS: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1
 /// Find a legal path from the route head to `target` (reachable on any of `target_layers`).
 pub fn plan(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_layers: LayerSet, o: &AutoOptions) -> Result<Vec<Step>, String> {
     let start = route.head;
+    // Endpoints outside the board can never be reached legally: fail fast.
+    if let Some(outline) = crate::board_outline(b) {
+        for (what, p) in [("start", start), ("target", target)] {
+            if !ticad_geom::prim::pt_in_poly(P::from(p), &outline) {
+                return Err(format!("{what} {p} is outside the board outline"));
+            }
+        }
+    }
     let mut rect = Rect::from_points(start, target).inflate(o.margin);
     let mut pitch = o.pitch;
     while ((rect.width() / pitch + 1) * (rect.height() / pitch + 1)) as usize > o.max_cells / 2 {
@@ -139,10 +194,15 @@ pub fn plan(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_l
     // Snap the window to the grid so start/target fall on cell centres where possible.
     rect.min = Point::new(start.x - ((start.x - rect.min.x) / pitch) * pitch, start.y - ((start.y - rect.min.y) / pitch) * pitch);
     let layers: Vec<LayerId> = if o.allow_vias { b.copper_stack() } else { vec![route.layer] };
+    let prof = std::env::var("TICAD_PROF").is_ok();
+    let t0 = std::time::Instant::now();
     let blocked = rasterise(b, idx, route, rect, pitch, &layers, route.width / 2, route.opts.zones_are_obstacles);
     let via_block = if o.allow_vias { rasterise(b, idx, route, rect, pitch, &layers, route.via_size / 2, route.opts.zones_are_obstacles) } else { vec![] };
     let w = (rect.width() / pitch + 1) as usize;
     let h = (rect.height() / pitch + 1) as usize;
+    if prof {
+        eprintln!("  raster {}x{} x{} layers: {:?}", w, h, layers.len(), t0.elapsed());
+    }
     let via_ok: Vec<bool> = (0..w * h).map(|k| o.allow_vias && via_block.iter().all(|g| !g[k])).collect();
     let grid = Grid { x0: rect.min.x, y0: rect.min.y, pitch, w, h, layers, blocked, via_ok };
     let (sx, sy) = grid.cell(start).ok_or("start outside window")?;
@@ -170,31 +230,38 @@ pub fn plan(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_l
             }
         }
     }
-    // A* over (x, y, layer, dir). Costs in nm.
-    let idx_of = |x: usize, y: usize, l: usize, d: usize| ((y * w + x) * nl + l) * 9 + d;
-    let n = w * h * nl * 9;
-    let mut best = vec![f64::INFINITY; n];
+    // A* over (cell, layer); the arrival direction is kept per state for bend costs.
+    let n = w * h * nl;
+    let idx_of = |x: usize, y: usize, l: usize| (y * w + x) * nl + l;
+    let mut best = vec![f32::INFINITY; n];
     let mut prev = vec![u32::MAX; n];
+    let mut dir = vec![8u8; n];
+    let mut closed = vec![false; n];
+    const WEIGHT: f64 = 1.5;
     let heur = |x: usize, y: usize| {
         let (dx, dy) = ((x as f64 - tx as f64).abs(), (y as f64 - ty as f64).abs());
         (dx.max(dy) + (std::f64::consts::SQRT_2 - 1.0) * dx.min(dy)) * pitch as f64
     };
     let mut heap = BinaryHeap::new();
-    let s = idx_of(sx, sy, li0, 8);
-    best[s] = 0.0;
-    heap.push((Reverse((heur(sx, sy) * 16.0) as u64), s as u32));
+    let s0 = idx_of(sx, sy, li0);
+    best[s0] = 0.0;
+    heap.push((Reverse((heur(sx, sy) * WEIGHT) as u64), s0 as u32));
     let mut goal = None;
     while let Some((_, cur)) = heap.pop() {
         let cur = cur as usize;
-        let d = cur % 9;
-        let l = (cur / 9) % nl;
-        let cell = cur / 9 / nl;
+        if closed[cur] {
+            continue;
+        }
+        closed[cur] = true;
+        let l = cur % nl;
+        let cell = cur / nl;
         let (x, y) = (cell % w, cell / w);
-        let g = best[cur];
+        let g = best[cur] as f64;
         if x == tx && y == ty && tls.contains(&l) {
             goal = Some(cur);
             break;
         }
+        let d = dir[cur] as usize;
         for (k, (dx, dy)) in DIRS.iter().enumerate() {
             let (nx, ny) = (x as i64 + *dx as i64, y as i64 + *dy as i64);
             if nx < 0 || ny < 0 || nx as usize >= w || ny as usize >= h {
@@ -204,18 +271,18 @@ pub fn plan(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_l
             if blocked[l][ny * w + nx] {
                 continue;
             }
-            // Diagonal moves must not cut blocked corners.
             if *dx != 0 && *dy != 0 && (blocked[l][y * w + nx] || blocked[l][ny * w + x]) {
                 continue;
             }
             let step = if *dx != 0 && *dy != 0 { std::f64::consts::SQRT_2 } else { 1.0 } * pitch as f64;
             let turn = if d == 8 || d == k { 0.0 } else { o.bend_cost };
-            let ni = idx_of(nx, ny, l, k);
+            let ni = idx_of(nx, ny, l);
             let ng = g + step + turn;
-            if ng < best[ni] {
-                best[ni] = ng;
+            if !closed[ni] && ng < best[ni] as f64 {
+                best[ni] = ng as f32;
                 prev[ni] = cur as u32;
-                heap.push((Reverse(((ng + heur(nx, ny)) * 16.0) as u64), ni as u32));
+                dir[ni] = k as u8;
+                heap.push((Reverse((ng + heur(nx, ny) * WEIGHT) as u64), ni as u32));
             }
         }
         if grid.via_ok[cell] || (x == sx && y == sy) {
@@ -223,18 +290,21 @@ pub fn plan(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_l
                 if nl2 == l || blocked[nl2][cell] {
                     continue;
                 }
-                let ni = idx_of(x, y, nl2, 8);
+                let ni = idx_of(x, y, nl2);
                 let ng = g + o.via_cost;
-                if ng < best[ni] {
-                    best[ni] = ng;
+                if !closed[ni] && ng < best[ni] as f64 {
+                    best[ni] = ng as f32;
                     prev[ni] = cur as u32;
-                    heap.push((Reverse(((ng + heur(x, y)) * 16.0) as u64), ni as u32));
+                    dir[ni] = 8;
+                    heap.push((Reverse((ng + heur(x, y) * WEIGHT) as u64), ni as u32));
                 }
             }
         }
     }
+    if prof {
+        eprintln!("  A* done: {:?}", t0.elapsed());
+    }
     let goal = goal.ok_or("no path found within the search window")?;
-    // Reconstruct.
     let mut states = vec![goal];
     let mut c = goal;
     while prev[c] != u32::MAX {
@@ -246,10 +316,11 @@ pub fn plan(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_l
     let mut last_dir = 9usize;
     let mut last_layer = li0;
     let mut last_pt = start;
+    let sdir = |st: usize| dir[st] as usize;
     for (i, &st) in states.iter().enumerate().skip(1) {
-        let d = st % 9;
-        let l = (st / 9) % nl;
-        let cell = st / 9 / nl;
+        let d = sdir(st);
+        let l = st % nl;
+        let cell = st / nl;
         let p = grid.pt(cell % w, cell / w);
         if l != last_layer {
             if last_pt != p {
@@ -260,7 +331,7 @@ pub fn plan(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_l
             last_dir = 9;
             continue;
         }
-        let next_dir = states.get(i + 1).map(|&n| n % 9);
+        let next_dir = states.get(i + 1).map(|&n| sdir(n));
         // Emit a point at each change of direction (and at the end).
         if next_dir != Some(d) || i + 1 == states.len() {
             steps.push(Step::To(p));
