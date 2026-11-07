@@ -16,6 +16,7 @@ USAGE:
   ticad agent BOARD [--goal TEXT]   run the native Claude harness on BOARD
   ticad bench [ARGS]                AI layout benchmark
   ticad gui [BOARD]                 GPU user interface
+  ticad fab BOARD DIR               Gerber X2 + Excellon fabrication outputs
 ";
 
 fn open(path: &str) -> Engine {
@@ -103,6 +104,7 @@ fn main() {
             }
         }
         Some("bench") => bench(&args),
+        Some("fab") if args.len() >= 3 => print!("{}\n", open(&args[1]).fab_export(std::path::Path::new(&args[2])).unwrap()),
         Some("gui") if args.iter().any(|a| a == "--snapshot") => {
             // ticad gui BOARD --snapshot OUT.png [--tl "cmd;cmd"]
             let out = flag(&args, "--snapshot").unwrap();

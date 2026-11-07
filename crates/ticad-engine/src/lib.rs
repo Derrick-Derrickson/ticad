@@ -365,6 +365,14 @@ impl Engine {
         Ok(format!("ripped up {n} items of {net}"))
     }
 
+    /// Write Gerber X2 + Excellon fabrication files into `dir`.
+    pub fn fab_export(&self, dir: &Path) -> R<String> {
+        let s = self.s()?;
+        let name = s.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "board".into());
+        let files = ticad_fab::write_fab(&s.board, dir, &name).map_err(|e| EngineError(e.to_string()))?;
+        Ok(format!("wrote {} files to {}", files.len(), dir.display()))
+    }
+
     /// Refill all zones with the native filler (one undo step).
     pub fn fill_zones(&mut self) -> R<String> {
         let b = self.board()?;

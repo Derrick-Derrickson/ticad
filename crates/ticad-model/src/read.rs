@@ -264,8 +264,20 @@ fn read_graphic(ctx: &mut Ctx, e: &Sexpr, xf: Option<Xf>) -> Option<Graphic> {
             let pts = e.child("pts")?;
             GraphicGeom::Poly(pts.children("xy").map(|p| t(pt(p))).collect())
         }
-        "text" => {
+        "text" | "property" => {
             let at = e.child("at")?;
+            // fp_text: (fp_text reference "R1" ...); property: (property "Reference" "R1" ...)
+            let is_two_arg = head == "fp_text" || head == "property";
+            if head == "property" && (e.child_str("hide") == Some("yes") || e.has_flag("hide")) {
+                return None;
+            }
+            if e.child("layer").is_none() {
+                return None;
+            }
+            let txt = if is_two_arg { e.arg(1)?.as_str()?.to_owned() } else { e.arg(0)?.as_str()?.to_owned() };
+            if txt.is_empty() {
+                return None;
+            }
             let eff = e.child("effects");
             let font = eff.and_then(|f| f.child("font"));
             let size = font.and_then(|f| f.child("size")).map_or((1_000_000, 1_000_000), |s| (mm(s.arg(0)), mm(s.arg(1))));
@@ -274,12 +286,20 @@ fn read_graphic(ctx: &mut Ctx, e: &Sexpr, xf: Option<Xf>) -> Option<Graphic> {
             if eff.is_some_and(|f| f.has_flag("hide")) || e.child_str("hide") == Some("yes") {
                 return None;
             }
+            let mut angle = at.arg(2).and_then(|a| a.as_f64()).unwrap_or(0.0);
+            // Footprint texts are kept upright unless (unlocked yes) (EDA_TEXT::GetDrawRotation).
+            if xf.is_some() && !(e.child_str("unlocked") == Some("yes")) {
+                let a = angle.rem_euclid(360.0);
+                if a > 90.0 && a <= 270.0 {
+                    angle = a - 180.0;
+                }
+            }
             GraphicGeom::Text {
                 at: t(pt(at)),
-                text: e.arg(0)?.as_str()?.to_owned(),
+                text: txt,
                 size,
                 thickness,
-                angle: at.arg(2).and_then(|a| a.as_f64()).unwrap_or(0.0),
+                angle,
                 mirror: justify.is_some_and(|j| j.has_flag("mirror")),
                 justify: justify
                     .map(|j| j.args().iter().filter_map(|a| a.as_str()).filter(|s| *s != "mirror").collect::<Vec<_>>().join(" "))
@@ -331,7 +351,7 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
                 }
                 pads.push(p)
             }
-            Some(h) if h.starts_with("fp_") && h != "fp_text" => {
+            Some(h) if h.starts_with("fp_") || h == "property" => {
                 if let Some(g) = read_graphic(ctx, c, Some(xf)) {
                     graphics.push(g);
                 }

@@ -60,17 +60,22 @@ pub fn line_width(s: &str) -> f64 {
 /// plus the text's bounding box corners (4 points, rotated) including the stroke thickness.
 #[allow(clippy::too_many_arguments)]
 pub fn stroke(at: Point, text: &str, size: (Nm, Nm), thickness: Nm, angle: f64, mirror: bool, justify: &str) -> (Vec<Vec<Point>>, [Point; 4]) {
-    let (sx, sy) = (size.0 as f64, size.1 as f64);
+    // KiCad writes (size HEIGHT WIDTH).
+    let (sy, sx) = (size.0 as f64, size.1 as f64);
     let lines: Vec<&str> = text.split('\n').collect();
-    let interline = sy * 1.62;
-    let total_h = sy + interline * (lines.len() as f64 - 1.0);
-    let y0 = if justify.contains("top") {
-        sy
-    } else if justify.contains("bottom") {
-        -(total_h - sy)
-    } else {
-        sy / 2.0 - (total_h - sy) / 2.0
-    };
+    // KiCad FONT::getLinePositions (stroke font): interline = 1.68 * 0.9583 * h; first line
+    // counts 1.17 * h; baseline offset = h - 0.052 * stroke; left text shifts by stroke / 1.52.
+    let t_w = thickness as f64;
+    let interline = sy * 1.68 * 0.9583;
+    let height = sy * 1.17 + interline * (lines.len() as f64 - 1.0);
+    let y0 = sy - t_w * 0.052
+        - if justify.contains("top") {
+            0.0
+        } else if justify.contains("bottom") {
+            height
+        } else {
+            height / 2.0
+        };
     let mut out = Vec::new();
     let (mut lx, mut ly, mut hx, mut hy) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     let xf = |x: f64, y: f64| {
@@ -80,7 +85,7 @@ pub fn stroke(at: Point, text: &str, size: (Nm, Nm), thickness: Nm, angle: f64, 
     for (li, line) in lines.iter().enumerate() {
         let w = line_width(line) * sx;
         let mut x = if justify.contains("left") {
-            0.0
+            t_w / 1.52
         } else if justify.contains("right") {
             -w
         } else {

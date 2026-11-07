@@ -260,6 +260,10 @@ impl TicadServer {
     async fn zones_fill(&self) -> Result<CallToolResult, ErrorData> {
         text(self.e().fill_zones())
     }
+    #[tool(description = "Export fabrication outputs (Gerber X2 per layer + Excellon PTH/NPTH drill files) into a directory.")]
+    async fn fab_export(&self, Parameters(a): Parameters<PathArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().fab_export(std::path::Path::new(&a.path)))
+    }
     #[tool(description = "Undo the last board edit.")]
     async fn undo(&self) -> Result<CallToolResult, ErrorData> {
         text(self.e().undo())
