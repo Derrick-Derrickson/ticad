@@ -1,0 +1,3 @@
+board corpus/boards/ecc83/ecc83-pp.kicad_pcb | ripped 8 nets, 14 connections | after: 0 unrouted, 0 new violations
+DRC 0 violations in 2ms: {} | 0 new since the board was opened, 0 pre-existing (leave those alone)
+phase 3 re-route test: 0 unrouted, 0 new violations | turns 5 lines 74 rejects 0 images 1 | tokens in 20 cache_w 10291 cache_r 21726 out 3299 | saved to bench/exittest-route => PASS (confirm with kicad-cli)
