@@ -17,6 +17,7 @@ USAGE:
   ticad bench [ARGS]                AI layout benchmark
   ticad gui [BOARD]                 GPU user interface
   ticad fab BOARD DIR               Gerber X2 + Excellon fabrication outputs
+  ticad netlist BOARD NET [OUT]     update pad nets from a KiCad .net netlist
 ";
 
 fn open(path: &str) -> Engine {
@@ -104,6 +105,13 @@ fn main() {
             }
         }
         Some("bench") => bench(&args),
+        Some("netlist") if args.len() >= 3 => {
+            let mut e = open(&args[1]);
+            println!("{}", e.import_netlist(std::path::Path::new(&args[2])).unwrap_or_else(|x| x.0));
+            if let Some(out) = args.get(3) {
+                println!("{}", e.save(Some(std::path::Path::new(out))).unwrap());
+            }
+        }
         Some("fab") if args.len() >= 3 => print!("{}\n", open(&args[1]).fab_export(std::path::Path::new(&args[2])).unwrap()),
         Some("gui") if args.iter().any(|a| a == "--snapshot") => {
             // ticad gui BOARD --snapshot OUT.png [--tl "cmd;cmd"]

@@ -3077,6 +3077,7 @@ dependencies = [
  "ticad-model",
  "ticad-render",
  "ticad-route",
+ "ticad-sexpr",
  "ticad-zone",
 ]
 

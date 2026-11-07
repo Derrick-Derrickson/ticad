@@ -12,6 +12,8 @@ pub enum Op {
     PlaceFootprint { reference: String, pos: Point, angle: f64 },
     /// Change a track's or via's net (by uuid).
     SetNet { uuid: String, net: String },
+    /// Assign a pad's net ("U3", "7", net name).
+    SetPadNet { reference: String, pad: String, net: String },
     /// Replace a zone's filled polygons (by zone uuid).
     SetZoneFills { uuid: String, fills: Vec<(LayerId, Vec<Point>)> },
 }
@@ -80,6 +82,17 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             f.pos = pos;
             f.angle = norm_angle(angle);
             Ok(inv)
+        }
+        Op::SetPadNet { reference, pad, net } => {
+            let id = b.intern_net(&net);
+            let f = b.footprints.iter_mut().find(|f| f.reference == reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
+            let mut old = None;
+            for p in f.pads.iter_mut().filter(|p| p.number == pad) {
+                old = Some(p.net);
+                p.net = id;
+            }
+            let old = old.ok_or_else(|| OpError(format!("no pad {reference}.{pad}")))?;
+            Ok(Op::SetPadNet { reference, pad, net: b.net_name(old).to_owned() })
         }
         Op::SetZoneFills { uuid, fills } => {
             let z = b.zones.iter_mut().find(|z| z.uuid == uuid).ok_or_else(|| OpError(format!("no zone {uuid}")))?;

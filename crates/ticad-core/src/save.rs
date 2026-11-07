@@ -139,7 +139,13 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 _ => out.push(it.clone()),
             },
             Some("footprint") => match (cur_fps.get(uuid), orig_fps.get(uuid)) {
-                (Some(f), Some(o)) if f.pos != o.pos || f.angle != o.angle => out.push(patch_footprint(it, f, f.angle - o.angle)),
+                (Some(f), Some(o)) => {
+                    let mut n = if f.pos != o.pos || f.angle != o.angle { patch_footprint(it, f, f.angle - o.angle) } else { it.clone() };
+                    if f.pads.iter().zip(&o.pads).any(|(a, c)| a.net != c.net) {
+                        n = patch_pad_nets(&n, b, f, &nf);
+                    }
+                    out.push(n)
+                }
                 _ => out.push(it.clone()),
             },
             _ => {
@@ -164,6 +170,25 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
         }
     }
     Sexpr::List(out)
+}
+
+fn patch_pad_nets(node: &Sexpr, b: &Board, f: &Footprint, nf: &NetFmtHandle) -> Sexpr {
+    let mut n = node.clone();
+    let mut pads = f.pads.iter();
+    for c in n.as_list_mut().unwrap().iter_mut().skip(1) {
+        if !c.is("pad") {
+            continue;
+        }
+        let Some(p) = pads.next() else { break };
+        let list = c.as_list_mut().unwrap();
+        list.retain(|x| !x.is("net"));
+        if !p.net.is_none() {
+            // Insert before (pinfunction|pintype|uuid) to keep KiCad's field order.
+            let pos = list.iter().position(|x| x.is("pinfunction") || x.is("pintype") || x.is("uuid")).unwrap_or(list.len());
+            list.insert(pos, nf.0.node(b.net_name(p.net)));
+        }
+    }
+    n
 }
 
 fn patch_zone_fills(node: &Sexpr, z: &Zone) -> Sexpr {

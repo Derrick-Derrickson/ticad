@@ -260,6 +260,10 @@ impl TicadServer {
     async fn zones_fill(&self) -> Result<CallToolResult, ErrorData> {
         text(self.e().fill_zones())
     }
+    #[tool(description = "Update pad nets from a KiCad-format netlist (.net, e.g. from manta or Eeschema). Reports components missing from / extra on the board.")]
+    async fn netlist_import(&self, Parameters(a): Parameters<PathArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().import_netlist(std::path::Path::new(&a.path)))
+    }
     #[tool(description = "Export fabrication outputs (Gerber X2 per layer + Excellon PTH/NPTH drill files) into a directory.")]
     async fn fab_export(&self, Parameters(a): Parameters<PathArg>) -> Result<CallToolResult, ErrorData> {
         text(self.e().fab_export(std::path::Path::new(&a.path)))
