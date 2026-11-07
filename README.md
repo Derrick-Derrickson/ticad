@@ -1,7 +1,119 @@
 # ticad
 
-An AI-native, Rust, GPU-first PCB layout tool, starting as a fork of KiCad.
-Roadmap: headless KiCad + native MCP → token-budgeted `view` → interactive route mode →
-streaming-DSL harness → replace KiCad subsystem by subsystem with wgpu Rust → GPU UI.
+An AI-native PCB layout tool written in Rust and built for the GPU. It started from KiCad and now
+runs without it. KiCad is still used as a correctness oracle: an optional headless bridge, plus
+`kicad-cli`.
 
-Licensed GPL-3.0-or-later while linked against KiCad.
+A model can drive ticad as a first-class user. It can:
+
+- **look** at any region with any vision-token budget, from a 1-token (27×27 px) probe up to a full
+  board, with an absolute-mm grid and the exact pixel↔mm transform;
+- **draw** routes one segment at a time, each accepted or rejected against the design rules, with a
+  rejection that names the blocker, the clearance needed and the furthest legal point;
+- **write layout as text** (*tl*): lines run while the response is still streaming, and the stream
+  stops at the first rejection or query;
+- **auto-route** (walkaround A*), **shove** (rip up and re-route), and compare **parallel route
+  variants** in one image;
+- **check** with a native DRC (CPU, or GPU compute with a differential mode), **refill zones**,
+  **import netlists** and **export Gerber X2 / Excellon**.
+
+Humans get the same engine in a GPU UI (winit + wgpu + egui) whose canvas is the renderer the AI uses.
+
+## Quick start
+
+```bash
+cargo build --release
+scripts/make-corpus.sh                         # demo boards -> corpus/boards
+B=corpus/boards/multichannel/multichannel_mixer-unrouted.kicad_pcb
+
+./target/release/ticad info $B
+./target/release/ticad view $B /tmp/v.png 1500             # token-budgeted render
+./target/release/ticad drc  $B
+printf '@RV3.2\n> @C10.1\n.\nfill\ndrc\n' | ./target/release/ticad exec $B - /tmp/out.kicad_pcb
+./target/release/ticad fab  /tmp/out.kicad_pcb /tmp/fab    # Gerbers + drill files
+./target/release/ticad gui  $B                             # GPU UI (needs a display)
+./target/release/ticad gui  $B --snapshot /tmp/ui.png      # headless UI render
+```
+
+### Use from Claude Code (MCP)
+
+`.mcp.json` registers `ticad mcp` (stdio). There are 34 tools: `board_*`, `view`, `probe`, `net`,
+`unrouted`, `footprint(s)`, `place`, `route_begin/to/via/auto/shove/variants/pick/undo/commit/abort`,
+`drc`, `zones_fill`, `netlist_import`, `fab_export`, `checkpoint/restore/diff`, `undo/redo`, and
+`exec` (a tl script in a single call).
+
+### Native harness (Claude API)
+
+```bash
+export ANTHROPIC_API_KEY=...
+./target/release/ticad agent $B --goal "Route all unrouted connections" --out /tmp/routed.kicad_pcb
+./target/release/ticad bench                 # tl streaming harness vs JSON tool calls
+./target/release/ticad bench --oracle        # offline: replays original routing (no API)
+```
+
+The harness uses `claude-opus-5-5` by default (adaptive thinking, explicit effort, prompt caching,
+server-side refusal fallbacks), and the transcript is append-only. The model writes tl, and ticad
+runs each line as soon as it arrives.
+
+## tl — the ticad layout language
+
+```
+@U3.7 [LAYER] [w0.25]   start a route at a pad          > X,Y | > +DX,+DY | > @R12.1   segments
+>> @R12.1               auto-route (A*, vias)           >! X,Y   segment that shoves blockers
+v LAYER                 via                             u [N]  undo   .  commit   x  abort
+?alt @A.1 @B.2 [N]      N route variants (one image)    pick K
+mv REF X,Y [rDEG]       place      rot REF DEG          del X,Y      rip NET
+?v X,Y WxH [tN] [cu] [hl NET] [on LAYER] | ?v fit:ref:U3 [tN]          view
+?p X,Y   ?n NET   ?u [N]   ?f [FILTER]   ?fp REF   ?i                  queries
+drc [X0,Y0,X1,Y1]   fill   ck/rs/diff NAME   undo   redo   save   done
+```
+
+## Architecture
+
+| crate | role |
+|---|---|
+| `ticad-sexpr` | Lossless s-expression reader. The writer is a faithful port of KiCad's `Prettify`, and every corpus board round-trips to KiCad's canonical output. |
+| `ticad-model` | Board model in integer nanometres; KiCad layers, rules, netclasses, `.kicad_dru`, and stroke-font text. |
+| `ticad-geom` | Exact primitives (capsules, polygons, arcs), distance kernels, per-layer spatial index, slab-indexed zone fills. |
+| `ticad-conn` | Connectivity (union-find) and ratsnest (MST). |
+| `ticad-drc` | DRC with KiCad's rule-resolution semantics, plus a `.kicad_dru` parser and condition evaluator. |
+| `ticad-gpu` | WGSL compute: capsule broad phase + approximate narrow phase (CPU confirms exactly). |
+| `ticad-zone` | Zone filler (Clipper2): knockouts, thermals and spokes, islands, min width, fracturing. |
+| `ticad-route` | Strict route mode, walkaround A* auto-router, shove blockers. |
+| `ticad-core` | Session: reversible ops, undo/redo, checkpoints, lossless save. |
+| `ticad-render` | wgpu renderer (instanced SDF capsules + triangles, MSAA), token math, overlays. |
+| `ticad-engine` | Every capability as text-plus-image replies (shared by MCP, tl, the harness and the UI). |
+| `ticad-mcp` / `ticad-dsl` / `ticad-agent` | MCP server, tl language, Claude harness + benchmark. |
+| `ticad-ui` | GPU UI, human route tool, agent branch preview (accept/discard). |
+| `ticad-fab` | Gerber X2 + Excellon, and a Gerber rasteriser for verification. |
+| `ticad-bridge` + `cpp/ticad_bridge` | Optional headless-KiCad C ABI (load, DRC, per-pair clearance oracle, fill, save). |
+
+KiCad as an oracle: `scripts/fetch-kicad.sh && scripts/build-kicad.sh ticad_bridge`. The
+patches live in `third_party/kicad-patches/` and the bridge source in `cpp/ticad_bridge/`.
+`TICAD_DRC=gpu|both` uses or cross-checks the GPU DRC. `TICAD_GPU` / `TICAD_COMPUTE_GPU` pick
+adapters, so rendering and compute can run on different GPUs.
+
+## Verification (corpus = KiCad 10 demo boards)
+
+| check | result |
+|---|---|
+| s-expression round trip | 18/18 boards byte-identical to KiCad's formatter |
+| DRC vs KiCad (item-level) | 14/18 boards exact; remaining differences listed by `scripts/compare-drc.py` |
+| connectivity | matches KiCad's unconnected count (e.g. 148/148) |
+| route-mode false rejections | 0 of ~1,100 replayed original segments (`ticad bench --oracle`) |
+| GPU vs CPU DRC | identical violation sets on 7 boards |
+| zone fill vs KiCad | ~0.3–1.5% XOR area on most boards (`ticad-zone` example `zone_cmp`) |
+| Gerbers vs KiCad | 99.87–100% IoU on every layer of 3 boards (`ticad-fab` example `fab_cmp`) |
+| auto-router | unrouted mixer: 148 → 54 connections, 0 DRC violations after refill |
+
+## Known gaps
+
+- `ticad bench` against the live API needs an API key and hasn't been run yet. It's the tool for
+  measuring tokens per routed net (tl vs JSON tools).
+- DRC parity long tail (jetson, vme-wren, microwave, One-Air-Max); zone-fill outliers
+  (complex_hierarchy).
+- Auto-router rasterisation runs on the CPU (slow on large windows); GPU rasterisation is the
+  next step.
+- UI mouse interaction has only been exercised headlessly (no display on the build machine).
+
+Licensed GPL-3.0-or-later.
