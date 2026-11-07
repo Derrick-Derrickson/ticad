@@ -5,6 +5,8 @@
 //! clearance and the furthest legal point along the attempted segment, so the caller can
 //! correct in one step.
 
+pub mod auto;
+
 use ticad_core::{new_uuid, Op};
 use ticad_geom::prim::{gap, pt_in_poly, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};

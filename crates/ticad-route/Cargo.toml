@@ -11,5 +11,6 @@ ticad-drc = { path = "../ticad-drc" }
 ticad-core = { path = "../ticad-core" }
 
 [dev-dependencies]
+ticad-engine = { path = "../ticad-engine" }
 ticad-conn = { path = "../ticad-conn" }
 ticad-geom = { path = "../ticad-geom" }

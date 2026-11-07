@@ -709,6 +709,43 @@ impl Engine {
         }
     }
 
+    /// Auto-route (walkaround A*) from the head to a pad ("R12.1") or point ("x,y").
+    pub fn route_auto(&mut self, target: &str) -> R<Reply> {
+        let idx = self.s_mut()?.index();
+        let b = &self.session.as_ref().unwrap().board;
+        let (pt, layers) = match parse_xy(target) {
+            Some((x, y)) => {
+                let l = self.route.as_ref().map(|r| r.layer).unwrap_or(LayerId::F_CU);
+                (Point::mm(x, y), LayerSet::single(l))
+            }
+            None => {
+                let spec = target.trim_start_matches('@');
+                let (fi, pi) = b.find_pad(spec).ok_or_else(|| EngineError(format!("no pad '{spec}'")))?;
+                let p = &b.footprints[fi].pads[pi];
+                (p.pos, p.layers.copper())
+            }
+        };
+        let r = self.route.as_mut().ok_or_else(|| EngineError("no active route (route_begin first)".into()))?;
+        let t = std::time::Instant::now();
+        match ticad_route::auto::autoroute(b, &idx, r, pt, layers, &Default::default()) {
+            Ok(steps) => {
+                let vias = steps.iter().filter(|s| matches!(s, ticad_route::auto::Step::Via(_))).count();
+                let reached = r.pad_at(b, r.head);
+                let m = format!(
+                    "AUTO: {} steps ({} vias) in {:.0?}; head {} on {}{}",
+                    steps.len(),
+                    vias,
+                    t.elapsed(),
+                    r.head,
+                    r.layer,
+                    reached.map(|p| format!(" | reached pad {p} (commit with .)")).unwrap_or_default()
+                );
+                self.route_reply(m, false)
+            }
+            Err(e) => self.route_reply(format!("AUTO FAILED: {e}"), true),
+        }
+    }
+
     pub fn route_undo(&mut self, n: usize) -> R<Reply> {
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
         let k = r.undo(n);

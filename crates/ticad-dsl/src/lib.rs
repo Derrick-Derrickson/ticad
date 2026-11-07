@@ -118,6 +118,10 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
             };
             quiet(r)
         }
+        ">>" => match rest.first() {
+            Some(t) => quiet(rp(e.route_auto(t))),
+            None => need(Reply::error(">> needs a target (@PAD or X,Y)")),
+        },
         "v" => quiet(rp(e.route_via(rest.first().copied().unwrap_or("B.Cu")))),
         "u" => quiet(rp(e.route_undo(rest.first().and_then(|n| n.parse().ok()).unwrap_or(1)))),
         "." | "c" => quiet(t(e.route_commit())),

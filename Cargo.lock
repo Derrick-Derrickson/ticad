@@ -3125,6 +3125,7 @@ dependencies = [
  "ticad-conn",
  "ticad-core",
  "ticad-drc",
+ "ticad-engine",
  "ticad-geom",
  "ticad-model",
 ]

@@ -151,6 +151,11 @@ pub struct RouteToArg {
     pub pad: Option<String>,
 }
 #[derive(Deserialize, JsonSchema)]
+pub struct AutoArg {
+    /// Target pad "R12.1" or point "x,y" (mm).
+    pub target: String,
+}
+#[derive(Deserialize, JsonSchema)]
 pub struct ViaArg {
     /// Layer to continue on after the via ("B.Cu", "In1.Cu", "L2", ...).
     pub layer: String,
@@ -313,6 +318,10 @@ impl TicadServer {
             (None, Some(x), Some(y)) => e.route_to(x, y),
             _ => Err(ticad_engine::EngineError("give x and y, or pad".into())),
         })
+    }
+    #[tool(description = "Auto-route the active route from its head to a pad (\"R12.1\") or point (\"x,y\") with a walkaround router (A*, vias allowed). Every segment is verified by the exact rule checker.")]
+    async fn route_auto(&self, Parameters(a): Parameters<AutoArg>) -> Result<CallToolResult, ErrorData> {
+        to_result(self.e().route_auto(&a.target))
     }
     #[tool(description = "Drop a via at the route head and continue on another copper layer.")]
     async fn route_via(&self, Parameters(a): Parameters<ViaArg>) -> Result<CallToolResult, ErrorData> {

@@ -14,6 +14,7 @@ L1..Ln in stack order.
 > X,Y                      straight segment to absolute mm
 > +DX,+DY                  segment relative to the head (e.g. > +0,-2.5)
 > @R12.1                   segment straight to a pad centre (finishes the connection)
+>> @R12.1                  auto-route around obstacles to a pad (or >> X,Y); check the result, then commit
 v LAYER                    via at the head; continue on LAYER
 u [N]                      undo N route steps
 .                          commit the route
