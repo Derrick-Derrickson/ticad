@@ -17,7 +17,11 @@ A model can drive ticad as a first-class user. It can:
 - **check** with a native DRC (CPU, or GPU compute with a differential mode), **refill zones**,
   **import netlists** and **export Gerber X2 / Excellon / pick-and-place**.
 
-Humans get the same engine in a GPU UI (winit + wgpu + egui) whose canvas is the renderer the AI uses.
+Humans get the same engine in a GPU UI (winit + wgpu + egui) whose canvas is the renderer the AI uses:
+layers, net highlight, inspector, route tool, move tool (drag, R to rotate, courtyard-overlap
+ghost), DRC panel, checkpoints with restore/diff, undo history, placement heatmap and score,
+and an agent pane that runs on a branch (pause/step/stop, accept or discard) and draws the
+region the agent is looking at with its token budget.
 
 ## Quick start
 
@@ -111,7 +115,8 @@ adapters, so rendering and compute can run on different GPUs.
 | tl vs JSON tools (offline proxy) | same 1,102 routing actions: 6.0× fewer output tokens, 4.8× fewer total transcript tokens, 1 round trip per rejection/query instead of per action (`size_proxy` example) |
 | live A/B with a real Claude model (sub-agents, pic_programmer, 6 ripped nets, auto-routing disallowed) | both routed 6/6 with 0 violations (KiCad-verified). tl scripts: 14 calls, 33.1k tokens, 60 s; one action per call: 50 calls, 38.0k tokens, 99 s → 3.6× fewer calls, 1.7× faster, 1.15× fewer tokens |
 | live `ticad bench` (claude-opus-5-5, 4 boards, 14 ripped connections, manual routing in both modes) | both modes routed 14/14 with 0 violations. Per routed connection, tl streaming used 1.42x fewer output tokens but 1.18x **more** total tokens (18.7k vs 15.9k) and 1.55x more turns than one-tool-per-action (`bench/live-2026-11-07.txt`) |
-| windowed UI | `scripts/ui-smoke.sh`: real window on Xvfb, xdotool inspects, routes RV3.2→C10.1, commits, zooms |
+| windowed UI | `scripts/ui-smoke.sh`: real window on Xvfb, xdotool inspects, routes RV3.2→C10.1, commits, zooms; `scripts/ui-smoke-edit.sh`: inspect (net highlighted), drag RV3 with the move tool, checkpoint, undo |
+| canvas frame rate (largest board: jetson, 1.13 M capsules, 632 k triangles; RTX 4070 Ti, panning + zooming, GPU-synchronised) | 1600×1000: mean 264 fps, p99 7.0 ms; 3840×2160: mean 114 fps, p99 12.0 ms (`framerate` example) |
 
 ## Known gaps
 

@@ -122,6 +122,15 @@ impl Session {
         Ok(())
     }
 
+    /// Undo history, oldest first, as short labels ("+3 tracks +1 via", "move U3", ...).
+    pub fn history(&self) -> Vec<String> {
+        self.undo.iter().map(|inv| label(inv)).collect()
+    }
+
+    pub fn redo_len(&self) -> usize {
+        self.redo.len()
+    }
+
     pub fn checkpoints(&self) -> impl Iterator<Item = &str> {
         self.checkpoints.keys().map(|s| s.as_str())
     }
@@ -159,5 +168,43 @@ impl Session {
             }
         }
         Ok(p)
+    }
+}
+
+/// Describe an undo group by what the forward edit did (the group holds its inverse).
+fn label(inv: &[Op]) -> String {
+    let (mut at, mut rt, mut av, mut rv, mut fills) = (0, 0, 0, 0, 0);
+    let mut moved: Vec<&str> = Vec::new();
+    let mut nets = 0;
+    for op in inv {
+        match op {
+            Op::RemoveTrack { .. } => at += 1,
+            Op::AddTrack(_) => rt += 1,
+            Op::RemoveVia { .. } => av += 1,
+            Op::AddVia(_) => rv += 1,
+            Op::PlaceFootprint { reference, .. } => moved.push(reference),
+            Op::SetZoneFills { .. } => fills += 1,
+            Op::SetNet { .. } | Op::SetPadNet { .. } => nets += 1,
+        }
+    }
+    let mut parts = Vec::new();
+    for (n, what) in [(at, "+{} tracks"), (rt, "-{} tracks"), (av, "+{} vias"), (rv, "-{} vias")] {
+        if n > 0 {
+            parts.push(what.replace("{}", &n.to_string()));
+        }
+    }
+    if !moved.is_empty() {
+        parts.push(format!("move {}", moved.join(" ")));
+    }
+    if fills > 0 {
+        parts.push(format!("refill {fills} zones"));
+    }
+    if nets > 0 {
+        parts.push(format!("{nets} net changes"));
+    }
+    if parts.is_empty() {
+        "(no change)".into()
+    } else {
+        parts.join(" ")
     }
 }

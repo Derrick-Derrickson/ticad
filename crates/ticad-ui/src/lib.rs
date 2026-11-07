@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use ticad_engine::Engine;
@@ -35,11 +36,20 @@ struct Gfx {
 enum Tool {
     Select,
     Route,
+    Move,
 }
+
+/// Agent run control, shared with the agent thread.
+const AGENT_RUN: u8 = 0;
+const AGENT_PAUSE: u8 = 1;
+const AGENT_STEP: u8 = 2;
+const AGENT_STOP: u8 = 3;
 
 enum AgentMsg {
     Log(String),
     Snapshot(Board),
+    /// The region the agent last looked at (centre mm, size mm, vision tokens).
+    View((f64, f64), (f64, f64), u32),
     Done(Board, String),
 }
 
@@ -68,6 +78,16 @@ struct Ui {
     /// Placement density heatmap overlay, cached per (board revision, visible region).
     heat: bool,
     heat_cache: Option<((u64, i64, i64, i64), ticad_engine::HeatGrid)>,
+    /// Inspector text for the item last clicked in Select mode.
+    inspect: String,
+    /// Footprint being dragged: (reference, pointer start mm, original position).
+    moving: Option<(String, (f64, f64), Point)>,
+    /// Pointer position while dragging (mm).
+    drag_now: (f64, f64),
+    selected_fp: Option<String>,
+    ck_name: String,
+    agent_ctl: Option<Arc<AtomicU8>>,
+    agent_view: Option<((f64, f64), (f64, f64), u32)>,
 }
 
 pub struct App {
@@ -110,6 +130,13 @@ impl App {
                 frame_ms: 0.0,
                 heat: false,
                 heat_cache: None,
+                inspect: String::new(),
+                moving: None,
+                drag_now: (0.0, 0.0),
+                selected_fp: None,
+                ck_name: "ck1".into(),
+                agent_ctl: None,
+                agent_view: None,
             },
         }
     }
@@ -403,8 +430,53 @@ impl Ui {
             }
             self.hover = h;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::R)) && !ctx.egui_wants_keyboard_input() {
-            self.tool = Tool::Route;
+        if !ctx.egui_wants_keyboard_input() {
+            if ctx.input(|i| i.key_pressed(egui::Key::R)) {
+                // R rotates the selected footprint in Move mode, else switches to routing.
+                if self.tool == Tool::Move {
+                    if let Some(r) = self.selected_fp.clone() {
+                        let a = b.footprint(&r).map_or(0.0, |f| f.angle);
+                        let res = self.engine.place(&r, None, None, Some((a + 90.0) % 360.0));
+                        self.say(res);
+                    }
+                } else {
+                    self.tool = Tool::Route;
+                }
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::M)) {
+                self.tool = Tool::Move;
+            }
+        }
+        // Move tool: drag a footprint (picked by pad or courtyard under the pointer).
+        if self.tool == Tool::Move {
+            if resp.drag_started_by(egui::PointerButton::Primary) {
+                if let Some(cp) = resp.interact_pointer_pos() {
+                    let (x, y) = self.screen_to_mm(rect, ppp, cp);
+                    let at = Point::mm(x, y);
+                    let hit = b
+                        .footprints
+                        .iter()
+                        .find(|f| f.pads.iter().any(|p| ticad_model::geom::pad_bbox(p).contains(at)))
+                        .or_else(|| b.footprints.iter().filter(|f| ticad_engine::courtyard(f).contains(at)).min_by_key(|f| ticad_engine::courtyard(f).width()));
+                    if let Some(f) = hit {
+                        self.moving = Some((f.reference.clone(), (x, y), f.pos));
+                        self.selected_fp = Some(f.reference.clone());
+                        self.drag_now = (x, y);
+                    }
+                }
+            }
+            if self.moving.is_some() {
+                if let Some(cp) = resp.interact_pointer_pos().or(resp.hover_pos()) {
+                    self.drag_now = self.screen_to_mm(rect, ppp, cp);
+                }
+            }
+            if resp.drag_stopped() {
+                if let Some((r, start, orig)) = self.moving.take() {
+                    let (dx, dy) = (self.drag_now.0 - start.0, self.drag_now.1 - start.1);
+                    let res = self.engine.place(&r, Some(to_mm(orig.x) + dx), Some(to_mm(orig.y) + dy), None);
+                    self.say(res);
+                }
+            }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.engine.route.is_some() {
@@ -432,8 +504,18 @@ impl Ui {
                     eprintln!("CLICK px {:.1},{:.1} mm {x:.4},{y:.4}", cp.x, cp.y);
                 }
                 match self.tool {
-                    Tool::Select => {
+                    Tool::Select | Tool::Move => {
                         let r = self.engine.probe(Point::mm(x, y), self.active, 0);
+                        if let Ok(t) = &r {
+                            self.inspect = t.clone();
+                            // Highlight the net of the first item found ("... [NET] ...").
+                            if let Some(n) = t.split('[').nth(1).and_then(|s| s.split(']').next()) {
+                                if b.net(n).is_some() {
+                                    self.highlight = Some(n.to_owned());
+                                    self.net_query = n.to_owned();
+                                }
+                            }
+                        }
                         self.say(r);
                     }
                     Tool::Route => {
@@ -507,9 +589,33 @@ impl Ui {
             let h = self.mm_to_screen(rect, ppp, to_mm(r.head.x), to_mm(r.head.y));
             painter.circle_stroke(h, 6.0, egui::Stroke::new(2.0, egui::Color32::from_rgb(0, 255, 255)));
         }
+        // Footprint being moved: its courtyard at the new position, red if it would overlap.
+        if let (Some((r, start, _)), Some(b)) = (&self.moving, self.board()) {
+            if let Some(f) = b.footprint(r) {
+                let cy = ticad_engine::courtyard(f);
+                if !cy.is_empty() {
+                    let (dx, dy) = (self.drag_now.0 - start.0, self.drag_now.1 - start.1);
+                    let (x0, y0, x1, y1) = (to_mm(cy.min.x) + dx, to_mm(cy.min.y) + dy, to_mm(cy.max.x) + dx, to_mm(cy.max.y) + dy);
+                    let moved = ticad_model::Rect::from_points(Point::mm(x0, y0), Point::mm(x1, y1));
+                    let hit = b.footprints.iter().any(|o| o.reference != *r && o.layer == f.layer && ticad_engine::courtyard(o).intersects(&moved));
+                    let c = if hit { egui::Color32::from_rgb(255, 80, 80) } else { egui::Color32::from_rgb(120, 255, 140) };
+                    let sr = egui::Rect::from_two_pos(self.mm_to_screen(rect, ppp, x0, y0), self.mm_to_screen(rect, ppp, x1, y1));
+                    painter.rect_stroke(sr, 0.0, egui::Stroke::new(2.0, c), egui::StrokeKind::Middle);
+                    painter.text(sr.left_top() - egui::vec2(0.0, 14.0), egui::Align2::LEFT_TOP, format!("{r} {:+.2},{:+.2} mm", dx, dy), egui::FontId::monospace(12.0), c);
+                }
+            }
+        }
+        // What the agent is looking at, with its vision-token budget.
+        if let Some(((cx, cy), (w, h), tok)) = self.agent_view {
+            let sr = egui::Rect::from_two_pos(self.mm_to_screen(rect, ppp, cx - w / 2.0, cy - h / 2.0), self.mm_to_screen(rect, ppp, cx + w / 2.0, cy + h / 2.0));
+            let c = egui::Color32::from_rgb(255, 160, 60);
+            painter.rect_stroke(sr, 0.0, egui::Stroke::new(2.0, c), egui::StrokeKind::Middle);
+            painter.text(sr.left_top() + egui::vec2(4.0, 2.0), egui::Align2::LEFT_TOP, format!("agent view ~{tok} tokens"), egui::FontId::monospace(12.0), c);
+        }
         let mode = match self.tool {
-            Tool::Select => "SELECT",
+            Tool::Select => "SELECT (click: inspect)",
             Tool::Route => "ROUTE (click: begin/extend, V: via, Enter: commit, Esc: abort)",
+            Tool::Move => "MOVE (drag a footprint, R: rotate selected)",
         };
         painter.text(rect.left_top() + egui::vec2(8.0, 6.0), egui::Align2::LEFT_TOP, format!("{mode}   {}   {:.1} ms/frame", self.hover, self.frame_ms / 10.0), egui::FontId::monospace(13.0), egui::Color32::LIGHT_GRAY);
         if self.preview.is_some() {
@@ -554,6 +660,9 @@ impl Ui {
         let goal = self.agent_goal.clone();
         let (tx, rx) = channel();
         self.agent_rx = Some(rx);
+        let ctl = Arc::new(AtomicU8::new(AGENT_RUN));
+        self.agent_ctl = Some(ctl.clone());
+        self.agent_view = None;
         std::thread::spawn(move || {
             let mut e = Engine::new();
             if let Err(err) = e.open(&tmp) {
@@ -566,10 +675,33 @@ impl Ui {
             // Run turn by turn so snapshots stream to the UI.
             let max = agent.cfg.max_turns;
             agent.cfg.max_turns = 1;
+            let mut seen_view = None;
             for _ in 0..max {
+                // Pause / step / stop between turns.
+                loop {
+                    match ctl.load(Ordering::Relaxed) {
+                        AGENT_PAUSE => std::thread::sleep(std::time::Duration::from_millis(50)),
+                        _ => break,
+                    }
+                }
+                if ctl.load(Ordering::Relaxed) == AGENT_STOP {
+                    let _ = tx.send(AgentMsg::Log("agent stopped by user".into()));
+                    break;
+                }
+                let stepping = ctl.load(Ordering::Relaxed) == AGENT_STEP;
                 let st = agent.run(&mut e, &mut |s| {
                     let _ = tx2.send(AgentMsg::Log(s.to_owned()));
                 });
+                if stepping {
+                    ctl.store(AGENT_PAUSE, Ordering::Relaxed);
+                }
+                if let Some(v) = &e.last_view {
+                    let key = (v.center_mm, v.size_mm, v.px);
+                    if seen_view != Some(key) {
+                        seen_view = Some(key);
+                        let _ = tx.send(AgentMsg::View(v.center_mm, v.size_mm, e.tokens.tokens_for_px(v.px.0, v.px.1)));
+                    }
+                }
                 if last.elapsed().as_millis() > 300 {
                     let _ = tx.send(AgentMsg::Snapshot(e.board().unwrap().clone()));
                     last = Instant::now();
@@ -594,11 +726,13 @@ impl Ui {
             match m {
                 AgentMsg::Log(s) => self.log.push(s),
                 AgentMsg::Snapshot(b) => self.show_preview(b),
+                AgentMsg::View(c, sz, t) => self.agent_view = Some((c, sz, t)),
                 AgentMsg::Done(b, st) => {
                     self.log.push(format!("agent finished: {st}"));
                     self.agent_result = Some(b.clone());
                     self.show_preview(b);
                     self.agent_rx = None;
+                    self.agent_ctl = None;
                     break;
                 }
             }
@@ -657,6 +791,9 @@ fn panels(root: &mut egui::Ui, ui: &mut Ui) {
             if h.selectable_label(ui.tool == Tool::Route, "Route (R)").clicked() {
                 ui.tool = Tool::Route;
             }
+            if h.selectable_label(ui.tool == Tool::Move, "Move (M)").clicked() {
+                ui.tool = Tool::Move;
+            }
         });
         p.horizontal(|h| {
             if h.button("Undo").clicked() {
@@ -678,11 +815,63 @@ fn panels(root: &mut egui::Ui, ui: &mut Ui) {
                 Err(e) => ui.drc = vec![e.0],
             }
         }
-        egui::ScrollArea::vertical().id_salt("drc").max_height(260.0).show(p, |s| {
+        egui::ScrollArea::vertical().id_salt("drc").max_height(200.0).show(p, |s| {
             for l in &ui.drc {
                 s.label(egui::RichText::new(l).monospace().size(11.0));
             }
         });
+        p.separator();
+        p.label("Inspector");
+        egui::ScrollArea::vertical().id_salt("inspect").max_height(140.0).show(p, |s| {
+            s.label(egui::RichText::new(if ui.inspect.is_empty() { "click an item in Select mode" } else { &ui.inspect }).monospace().size(11.0));
+        });
+        p.separator();
+        p.label("Checkpoints");
+        let mut action: Option<(char, String)> = None;
+        p.horizontal(|h| {
+            h.add(egui::TextEdit::singleline(&mut ui.ck_name).desired_width(90.0));
+            if h.button("Create").clicked() {
+                action = Some(('c', ui.ck_name.clone()));
+            }
+        });
+        if let Some(s) = ui.engine.session.as_ref() {
+            let names: Vec<String> = s.checkpoints().map(str::to_owned).collect();
+            for n in names {
+                p.horizontal(|h| {
+                    h.label(&n);
+                    if h.small_button("restore").clicked() {
+                        action = Some(('r', n.clone()));
+                    }
+                    if h.small_button("diff").clicked() {
+                        action = Some(('d', n.clone()));
+                    }
+                });
+            }
+        }
+        match action {
+            Some(('c', n)) => {
+                let r = ui.engine.checkpoint(&n);
+                ui.say(r);
+            }
+            Some(('r', n)) => {
+                let r = ui.engine.restore(&n);
+                ui.say(r);
+            }
+            Some(('d', n)) => {
+                let r = ui.engine.diff(&n);
+                ui.say(r);
+            }
+            _ => {}
+        }
+        if let Some(s) = ui.engine.session.as_ref() {
+            let hist = s.history();
+            p.label(format!("History ({} undo, {} redo)", hist.len(), s.redo_len()));
+            egui::ScrollArea::vertical().id_salt("hist").max_height(120.0).stick_to_bottom(true).show(p, |sc| {
+                for (i, l) in hist.iter().enumerate() {
+                    sc.label(egui::RichText::new(format!("{:>3} {l}", i + 1)).monospace().size(11.0));
+                }
+            });
+        }
     });
     egui::Panel::bottom("console").resizable(true).default_size(230.0).show(root, |p| {
         p.horizontal(|h| {
@@ -703,6 +892,18 @@ fn panels(root: &mut egui::Ui, ui: &mut Ui) {
             let running = ui.agent_rx.is_some();
             if h.add_enabled(!running, egui::Button::new("Run agent")).clicked() {
                 ui.start_agent();
+            }
+            if let Some(ctl) = ui.agent_ctl.clone() {
+                let paused = ctl.load(Ordering::Relaxed) == AGENT_PAUSE;
+                if h.button(if paused { "Resume" } else { "Pause" }).clicked() {
+                    ctl.store(if paused { AGENT_RUN } else { AGENT_PAUSE }, Ordering::Relaxed);
+                }
+                if h.add_enabled(paused, egui::Button::new("Step")).clicked() {
+                    ctl.store(AGENT_STEP, Ordering::Relaxed);
+                }
+                if h.button("Stop").clicked() {
+                    ctl.store(AGENT_STOP, Ordering::Relaxed);
+                }
             }
             if ui.preview.is_some() && !running {
                 if h.button("Accept branch").clicked() {
