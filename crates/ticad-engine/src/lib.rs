@@ -69,6 +69,8 @@ pub struct Engine {
     pub last_view: Option<View>,
     /// GPU compute for DRC (`TICAD_DRC=gpu|both`), created on first use.
     broadphase: Option<Arc<ticad_gpu::CapsuleBroadphase>>,
+    /// Candidate routes from the last `route_variants` call.
+    pub variants: Vec<Route>,
 }
 
 impl Default for Engine {
@@ -92,7 +94,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), last_view: None, broadphase: None }
+        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), last_view: None, broadphase: None, variants: Vec::new() }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -807,6 +809,100 @@ impl Engine {
             }
             Err(e) => self.route_reply(format!("AUTO FAILED: {e}"), true),
         }
+    }
+
+    /// Auto-route one connection several ways in parallel; rank and show them overlaid.
+    pub fn route_variants(&mut self, from: &str, to: &str, count: usize) -> R<Reply> {
+        use rayon::prelude::*;
+        use ticad_route::auto::AutoOptions;
+        let idx = self.s_mut()?.index();
+        let b = &self.session.as_ref().unwrap().board;
+        let (tf, tp) = b.find_pad(to.trim_start_matches('@')).ok_or_else(|| EngineError(format!("no pad '{to}'")))?;
+        let target = &b.footprints[tf].pads[tp];
+        let (sf, sp) = b.find_pad(from.trim_start_matches('@')).ok_or_else(|| EngineError(format!("no pad '{from}'")))?;
+        let start_layers: Vec<LayerId> = b.footprints[sf].pads[sp].layers.copper().iter().collect();
+        let mut params = Vec::new();
+        for &l in &start_layers {
+            for (via, bend, pitch) in [(3e6, 3e5, 50_000), (1e6, 1e5, 50_000), (1e7, 6e5, 50_000), (3e6, 0.0, 100_000), (6e5, 3e5, 25_000)] {
+                params.push((l, AutoOptions { via_cost: via, bend_cost: bend, pitch, ..Default::default() }));
+            }
+        }
+        params.truncate(count.max(1) * 2);
+        let from_spec = from.trim_start_matches('@').to_owned();
+        let mut found: Vec<(f64, usize, usize, Route)> = params
+            .par_iter()
+            .filter_map(|(l, o)| {
+                let mut r = Route::begin(b, &idx, Start::Pad(&from_spec), Some(*l), None).ok()?;
+                let steps = ticad_route::auto::autoroute(b, &idx, &mut r, target.pos, target.layers.copper(), o).ok()?;
+                let len: f64 = r.tracks.iter().map(|t| {
+                    let (a, e) = t.endpoints();
+                    a.dist(e)
+                }).sum();
+                let vias = r.vias.len();
+                let _ = steps;
+                Some((len, vias, r.tracks.len(), r))
+            })
+            .collect();
+        // Rank: length + via penalty; drop duplicates.
+        found.sort_by(|a, c| (a.0 + a.1 as f64 * 2e6).total_cmp(&(c.0 + c.1 as f64 * 2e6)));
+        found.dedup_by(|a, c| a.3.tracks.iter().map(|t| t.endpoints()).collect::<Vec<_>>() == c.3.tracks.iter().map(|t| t.endpoints()).collect::<Vec<_>>());
+        found.truncate(count.max(1));
+        if found.is_empty() {
+            return Ok(Reply::error(format!("no route found from {from} to {to}")));
+        }
+        let mut txt = format!("{} variants {from} -> {to} (pick with route_pick N / 'pick N'):\n", found.len());
+        for (i, (len, vias, segs, r)) in found.iter().enumerate() {
+            txt.push_str(&format!("  {i}: {:.2} mm, {vias} vias, {segs} segments, ends on {}\n", len / 1e6, r.layer));
+        }
+        // One image: board + every variant drawn in its own colour, labelled.
+        let mut bb = Rect::from_points(b.footprints[sf].pads[sp].pos, target.pos);
+        for (_, _, _, r) in &found {
+            for t in &r.tracks {
+                bb = bb.union(&ticad_model::geom::track_bbox(t));
+            }
+        }
+        let bb = bb.inflate(1_500_000);
+        let req = ViewRequest { center_mm: Some((to_mm(bb.center().x), to_mm(bb.center().y))), size_mm: Some((to_mm(bb.width()), to_mm(bb.height()))), tokens: Some(900), layers: LayerFilter::Copper, ..Default::default() };
+        self.variants = found.into_iter().map(|f| f.3).collect();
+        let scene = self.scene()?;
+        let gpu = self.gpu()?;
+        let v = req.resolve(&self.session.as_ref().unwrap().board, &self.tokens);
+        let mut img = gpu.render(&scene, &v);
+        overlay::draw_grid(&mut img, &v);
+        const COLS: [[u8; 3]; 6] = [[255, 255, 0], [0, 255, 255], [255, 0, 255], [120, 255, 120], [255, 160, 60], [200, 200, 255]];
+        for (i, r) in self.variants.iter().enumerate() {
+            let c = COLS[i % COLS.len()];
+            for t in &r.tracks {
+                let (a, e) = t.endpoints();
+                let (pa, pe) = (v.mm_to_px(to_mm(a.x), to_mm(a.y)), v.mm_to_px(to_mm(e.x), to_mm(e.y)));
+                let n = ((pe.0 - pa.0).abs().max((pe.1 - pa.1).abs()) as usize).max(1);
+                for k in 0..=n {
+                    let f = k as f64 / n as f64;
+                    let (x, y) = (pa.0 + (pe.0 - pa.0) * f, pa.1 + (pe.1 - pa.1) * f);
+                    for d in -1..=1i64 {
+                        img.put(x as i64 + d, y as i64, c, 0.9);
+                        img.put(x as i64, y as i64 + d, c, 0.9);
+                    }
+                }
+            }
+            if let Some(t) = r.tracks.get(r.tracks.len() / 2) {
+                let (a, _) = t.endpoints();
+                let p = v.mm_to_px(to_mm(a.x), to_mm(a.y));
+                overlay::draw_label(&mut img, p.0 as i64 + 4, p.1 as i64 - 10, &i.to_string(), c, 2);
+            }
+        }
+        Ok(Reply { text: txt, png: Some(img.to_png()), is_error: false })
+    }
+
+    /// Make variant `i` the active route (review, then commit).
+    pub fn route_pick(&mut self, i: usize) -> R<Reply> {
+        if i >= self.variants.len() {
+            return Err(EngineError(format!("no variant {i} ({} available)", self.variants.len())));
+        }
+        let r = self.variants.swap_remove(i);
+        self.variants.clear();
+        self.route = Some(r);
+        self.route_reply(format!("variant {i} is now the active route; commit with route_commit / '.'"), false)
     }
 
     pub fn route_undo(&mut self, n: usize) -> R<Reply> {

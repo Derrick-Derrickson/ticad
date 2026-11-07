@@ -8,6 +8,7 @@
 //! > +DX,+DY                 segment relative to the head
 //! > @R12.1                  segment to a pad centre
 //! v LAYER                   via, continue on LAYER
+//! ?alt @A.1 @B.2 [N]        N auto-routed variants in parallel (image), then: pick K
 //! u [N]                     undo N route steps
 //! .                         commit the route
 //! x                         abort the route
@@ -122,6 +123,11 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
             Some(t) => quiet(rp(e.route_auto(t))),
             None => need(Reply::error(">> needs a target (@PAD or X,Y)")),
         },
+        "?alt" => match (rest.first(), rest.get(1)) {
+            (Some(a), Some(b)) => need(rp(e.route_variants(a, b, rest.get(2).and_then(|n| n.parse().ok()).unwrap_or(4)))),
+            _ => need(Reply::error("?alt @FROM @TO [N]")),
+        },
+        "pick" => quiet(rp(e.route_pick(rest.first().and_then(|n| n.parse().ok()).unwrap_or(0)))),
         "v" => quiet(rp(e.route_via(rest.first().copied().unwrap_or("B.Cu")))),
         "u" => quiet(rp(e.route_undo(rest.first().and_then(|n| n.parse().ok()).unwrap_or(1)))),
         "." | "c" => quiet(t(e.route_commit())),

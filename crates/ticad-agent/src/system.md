@@ -15,6 +15,7 @@ L1..Ln in stack order.
 > +DX,+DY                  segment relative to the head (e.g. > +0,-2.5)
 > @R12.1                   segment straight to a pad centre (finishes the connection)
 >> @R12.1                  auto-route around obstacles to a pad (or >> X,Y); check the result, then commit
+?alt @U3.7 @R12.1 [N]      compare N auto-routed variants side by side (one image); then: pick K, then .
 v LAYER                    via at the head; continue on LAYER
 u [N]                      undo N route steps
 .                          commit the route

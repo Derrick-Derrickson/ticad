@@ -156,6 +156,19 @@ pub struct AutoArg {
     pub target: String,
 }
 #[derive(Deserialize, JsonSchema)]
+pub struct VariantsArg {
+    /// Start pad, e.g. "U3.7".
+    pub from: String,
+    /// Target pad, e.g. "R12.1".
+    pub to: String,
+    /// Number of variants (default 4).
+    pub count: Option<usize>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct PickArg {
+    pub index: usize,
+}
+#[derive(Deserialize, JsonSchema)]
 pub struct ViaArg {
     /// Layer to continue on after the via ("B.Cu", "In1.Cu", "L2", ...).
     pub layer: String,
@@ -330,6 +343,14 @@ impl TicadServer {
     #[tool(description = "Auto-route the active route from its head to a pad (\"R12.1\") or point (\"x,y\") with a walkaround router (A*, vias allowed). Every segment is verified by the exact rule checker.")]
     async fn route_auto(&self, Parameters(a): Parameters<AutoArg>) -> Result<CallToolResult, ErrorData> {
         to_result(self.e().route_auto(&a.target))
+    }
+    #[tool(description = "Auto-route one connection several different ways in parallel (layers, via/bend costs, grid pitch). Returns a ranked table and one image with all variants overlaid and numbered. Follow with route_pick.")]
+    async fn route_variants(&self, Parameters(a): Parameters<VariantsArg>) -> Result<CallToolResult, ErrorData> {
+        to_result(self.e().route_variants(&a.from, &a.to, a.count.unwrap_or(4)))
+    }
+    #[tool(description = "Make one of the route_variants the active route (then route_commit).")]
+    async fn route_pick(&self, Parameters(a): Parameters<PickArg>) -> Result<CallToolResult, ErrorData> {
+        to_result(self.e().route_pick(a.index))
     }
     #[tool(description = "Drop a via at the route head and continue on another copper layer.")]
     async fn route_via(&self, Parameters(a): Parameters<ViaArg>) -> Result<CallToolResult, ErrorData> {

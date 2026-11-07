@@ -3068,6 +3068,7 @@ dependencies = [
 name = "ticad-engine"
 version = "0.0.1"
 dependencies = [
+ "rayon",
  "ticad-conn",
  "ticad-core",
  "ticad-drc",

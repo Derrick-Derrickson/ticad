@@ -16,3 +16,4 @@ ticad-gpu = { path = "../ticad-gpu" }
 ticad-zone = { path = "../ticad-zone" }
 ticad-fab = { path = "../ticad-fab" }
 ticad-sexpr = { path = "../ticad-sexpr" }
+rayon = "1"
