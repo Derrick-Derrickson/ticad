@@ -7,3 +7,4 @@ target/
 /corpus/boards/
 /corpus/golden/
 api_key.txt
+bench/replay/*.mp4
