@@ -50,6 +50,7 @@ pub struct Graphic {
     pub width: Nm,
     pub filled: bool,
     pub net: NetId,
+    pub uuid: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +128,8 @@ pub struct Footprint {
     pub locked: bool,
     pub pads: Vec<Pad>,
     pub graphics: Vec<Graphic>,
+    /// Net-tie pad groups (`net_tie_pad_groups`): copper graphics may join these pads' nets.
+    pub net_tie_groups: Vec<Vec<String>>,
     pub uuid: String,
 }
 

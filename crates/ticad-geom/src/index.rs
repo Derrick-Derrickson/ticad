@@ -215,9 +215,10 @@ impl CopperIndex {
             for (gi, g) in f.graphics.iter().enumerate() {
                 if g.layer.is_copper() {
                     let prims = graphic_prims(g);
-                    // KiCad: a footprint's copper graphic takes the net(s) of the pads it touches.
+                    // Net-tie footprints: a copper graphic joins the nets of the pads it touches.
                     let mut nets: Vec<NetId> = Vec::new();
-                    for p in f.pads.iter().filter(|p| p.layers.contains(g.layer) && !p.net.is_none()) {
+                    let tie = !f.net_tie_groups.is_empty();
+                    for p in f.pads.iter().filter(|p| tie && p.layers.contains(g.layer) && !p.net.is_none()) {
                         let pp = pad_prims(p);
                         if prims.iter().any(|a| pp.iter().any(|b| crate::prim::gap(a, b) <= 1.0)) && !nets.contains(&p.net) {
                             nets.push(p.net);

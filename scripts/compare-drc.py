@@ -26,7 +26,8 @@ for g in sorted(glob.glob(os.path.join(root, "corpus/golden/*.drc.json"))):
         kitems = set().union(*kv) if kv else set()
         titems = set().union(*tv) if tv else set()
         miss = sum(1 for s in kv if not (s & titems))
-        fp = sum(1 for s in tv if not (s & kitems))
+        # KiCad stops reporting a type at ERROR_LIMIT (199): then only misses are meaningful.
+        fp = 0 if len(kv) >= 199 else sum(1 for s in tv if not (s & kitems))
         tot_miss += miss; tot_fp += fp; tot_k += len(kv); tot_t += len(tv)
         cells.append(f"{len(kv):>4}/{len(tv):<4}" + (" ok " if miss == 0 and fp == 0 else f"{miss:>1}m{fp:<2}"[:4]))
     ku = len(k["unconnected_items"]); tu = sum(1 for v in t["violations"] if v["type"] == "unconnected_items")

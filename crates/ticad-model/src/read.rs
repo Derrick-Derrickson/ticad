@@ -255,6 +255,7 @@ fn read_graphic(ctx: &mut Ctx, e: &Sexpr, xf: Option<Xf>) -> Option<Graphic> {
                         width,
                         filled: false,
                         net: NetId::NONE,
+                        uuid: e.child_str("uuid").unwrap_or("").to_owned(),
                     });
                 }
             };
@@ -308,7 +309,7 @@ fn read_graphic(ctx: &mut Ctx, e: &Sexpr, xf: Option<Xf>) -> Option<Graphic> {
         }
         _ => return None,
     };
-    Some(Graphic { geom, layer: ctx.layer(e), width, filled, net: ctx.net(e) })
+    Some(Graphic { geom, layer: ctx.layer(e), width, filled, net: ctx.net(e), uuid: e.child_str("uuid").unwrap_or("").to_owned() })
 }
 
 fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
@@ -369,6 +370,10 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
         locked: yes(e, "locked"),
         pads,
         graphics,
+        net_tie_groups: e
+            .child("net_tie_pad_groups")
+            .map(|g| g.args().iter().filter_map(|a| a.as_str()).map(|s| s.split(',').map(|x| x.trim().to_owned()).collect()).collect())
+            .unwrap_or_default(),
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
 }

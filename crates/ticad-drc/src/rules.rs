@@ -340,7 +340,8 @@ impl Ctx<'_> {
             // KiCad's `Layer` is the item's own (primary) layer, not the layer being tested.
             "Layer" => Val::S(match s.item {
                 ItemRef::Track(i) => b.tracks[i as usize].layer.name(),
-                ItemRef::Via(i) => b.vias[i as usize].layers.0.name(),
+                // Multi-layer items have no single layer in KiCad's expression system.
+                ItemRef::Via(_) => return Val::Null,
                 ItemRef::Pad { fp, .. } => b.footprints[fp as usize].layer.name(),
                 ItemRef::ZoneFill { zone, .. } => {
                     let z = &b.zones[zone as usize];

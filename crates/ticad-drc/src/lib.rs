@@ -124,6 +124,39 @@ impl Resolver {
     }
 }
 
+/// KiCad's short-vs-clearance classification for an overlapping pair, which depends on the
+/// DRC code path: pad/zone paths need real nets on both sides; track/graphic paths order the
+/// pair by UUID and call it a short when the higher-UUID item is a connected item.
+fn is_short(b: &Board, it: &ticad_geom::CopperItem, jt: &ticad_geom::CopperItem) -> bool {
+    let graphic = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. });
+    let track = |i: ItemRef| matches!(i, ItemRef::Track(_) | ItemRef::Via(_));
+    let zone = |i: ItemRef| matches!(i, ItemRef::ZoneFill { .. });
+    let (a, c) = (it.item, jt.item);
+    // testItemAgainstZone only ever reports DRCE_CLEARANCE.
+    if zone(a) || zone(c) {
+        return false;
+    }
+    if !graphic(a) && !graphic(c) && !track(a) && !track(c) {
+        return !it.net.is_none() && !jt.net.is_none();
+    }
+    let (ua, uc) = (item_uuid_any(b, a), item_uuid_any(b, c));
+    let other = if ua > uc { a } else { c };
+    connectable(other)
+}
+
+fn item_uuid_any(b: &Board, i: ItemRef) -> String {
+    match i {
+        ItemRef::Graphic(g) => b.graphics[g as usize].uuid.clone(),
+        ItemRef::FpGraphic { fp, idx } => b.footprints[fp as usize].graphics[idx as usize].uuid.clone(),
+        _ => item_uuid(b, i).unwrap_or_default(),
+    }
+}
+
+/// Items KiCad treats as connected (BOARD_CONNECTED_ITEM with a real shape).
+fn connectable(i: ItemRef) -> bool {
+    matches!(i, ItemRef::Track(_) | ItemRef::Via(_) | ItemRef::Pad { .. } | ItemRef::ZoneFill { .. })
+}
+
 fn subj(it: &ticad_geom::CopperItem) -> rules::Subject<'_> {
     rules::Subject { item: it.item, net: it.net, prims: &it.prims }
 }
@@ -190,6 +223,28 @@ fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out:
             }
         }
     }
+    // KiCad SameLogicalPadAs: pads with the same number in one footprint must share a net;
+    // no-net or both "unconnected-(" nets are fine.
+    if let (ItemRef::Pad { fp: f1, pad: p1 }, ItemRef::Pad { fp: f2, pad: p2 }) = (it.item, jt.item) {
+        let fp = &b.footprints[f1 as usize];
+        if f1 == f2 && fp.pads[p1 as usize].number == fp.pads[p2 as usize].number && !fp.pads[p1 as usize].number.is_empty() {
+            let (n1, n2) = (b.net_name(it.net), b.net_name(jt.net));
+            if it.net.is_none() || jt.net.is_none() || it.net == jt.net || (n1.starts_with("unconnected-(") && n2.starts_with("unconnected-(")) {
+                return;
+            }
+        }
+    }
+    // Two copper graphics of the same (or no) net are never tested (itemNet == otherNet).
+    let gfx = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. });
+    if gfx(it.item) && gfx(jt.item) && it.net == jt.net {
+        return;
+    }
+    // KiCad: graphics of one footprint are compound shapes; never checked against each other.
+    if let (ItemRef::FpGraphic { fp: f1, .. }, ItemRef::FpGraphic { fp: f2, .. }) = (it.item, jt.item) {
+        if f1 == f2 {
+            return;
+        }
+    }
     let hole = it.hole_only || jt.hole_only;
     for l in it.layers.intersect(jt.layers).iter() {
         let req = if hole { res.hole_clearance(b, subj(it), subj(jt), Some(l)) } else { res.clearance(b, subj(it), subj(jt), Some(l)) };
@@ -198,7 +253,7 @@ fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out:
         }
         let g = idx.gap_items(i, j, l, req as f64);
         if g < req as f64 - DRC_EPSILON {
-            let short = !hole && g <= 0.0 && !it.net.is_none() && !jt.net.is_none();
+            let short = !hole && g <= 0.0 && is_short(b, it, jt);
             out.push(Violation {
                 kind: if hole { "hole_clearance" } else if short { "shorting_items" } else { "clearance" },
                 items: vec![it.item, jt.item],
@@ -355,11 +410,33 @@ fn judge_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, g: f
             }
         }
     }
+    // KiCad SameLogicalPadAs: pads with the same number in one footprint must share a net;
+    // no-net or both "unconnected-(" nets are fine.
+    if let (ItemRef::Pad { fp: f1, pad: p1 }, ItemRef::Pad { fp: f2, pad: p2 }) = (it.item, jt.item) {
+        let fp = &b.footprints[f1 as usize];
+        if f1 == f2 && fp.pads[p1 as usize].number == fp.pads[p2 as usize].number && !fp.pads[p1 as usize].number.is_empty() {
+            let (n1, n2) = (b.net_name(it.net), b.net_name(jt.net));
+            if it.net.is_none() || jt.net.is_none() || it.net == jt.net || (n1.starts_with("unconnected-(") && n2.starts_with("unconnected-(")) {
+                return;
+            }
+        }
+    }
+    // Two copper graphics of the same (or no) net are never tested (itemNet == otherNet).
+    let gfx = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. });
+    if gfx(it.item) && gfx(jt.item) && it.net == jt.net {
+        return;
+    }
+    // KiCad: graphics of one footprint are compound shapes; never checked against each other.
+    if let (ItemRef::FpGraphic { fp: f1, .. }, ItemRef::FpGraphic { fp: f2, .. }) = (it.item, jt.item) {
+        if f1 == f2 {
+            return;
+        }
+    }
     let hole = it.hole_only || jt.hole_only;
     for l in it.layers.intersect(jt.layers).iter() {
         let req = if hole { res.hole_clearance(b, subj(it), subj(jt), Some(l)) } else { res.clearance(b, subj(it), subj(jt), Some(l)) };
         if g < req as f64 - DRC_EPSILON {
-            let short = !hole && g <= 0.0 && !it.net.is_none() && !jt.net.is_none();
+            let short = !hole && g <= 0.0 && is_short(b, it, jt);
             out.push(Violation {
                 kind: if hole { "hole_clearance" } else if short { "shorting_items" } else { "clearance" },
                 items: vec![it.item, jt.item],
@@ -479,7 +556,7 @@ fn copper_clearance_old(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<V
                     }
                     let g = idx.gap_items(i, j, l, req as f64);
                     if g < req as f64 - DRC_EPSILON {
-                        let short = !hole && g <= 0.0 && !it.net.is_none() && !jt.net.is_none();
+                        let short = !hole && g <= 0.0 && is_short(b, it, jt);
                         v.push(Violation {
                             kind: if hole { "hole_clearance" } else if short { "shorting_items" } else { "clearance" },
                             items: vec![it.item, jt.item],
@@ -518,11 +595,40 @@ pub fn edge_prims(b: &Board) -> Vec<Prim> {
 pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
     let edges = edge_prims(b);
     let req = b.rules.min_copper_edge_clearance;
-    if edges.is_empty() || req <= 0 {
+    if edges.is_empty() {
         return Vec::new();
     }
+    // With a zero edge clearance KiCad still flags copper touching/crossing the edge.
+    let violates = |g: f64| if req > 0 { g < req as f64 - DRC_EPSILON } else { g <= 0.0 };
     let ebox: Vec<Rect> = edges.iter().map(|e| e.bbox()).collect();
-    idx.items
+    // Zone fills against the edge: KiCad checks them too (fills are normally inset already).
+    let mut fill_v: Vec<Violation> = idx
+        .items
+        .par_iter()
+        .filter(|it| it.fill.is_some() && opt.region.is_none_or(|r| r.intersects(&it.bbox)))
+        .filter_map(|it| {
+            let f = it.fill.as_ref().unwrap();
+            let mut best = f64::INFINITY;
+            for (e, eb) in edges.iter().zip(&ebox) {
+                if !eb.inflate(req).intersects(&it.bbox) {
+                    continue;
+                }
+                for k in 0..f.pts.len() as u32 {
+                    let (a, c) = f.edge(k);
+                    best = best.min(ticad_geom::gap(&Prim::Cap { a, b: c, r: 0.0 }, e));
+                }
+            }
+            violates(best).then(|| Violation {
+                kind: "copper_edge_clearance",
+                items: vec![it.item],
+                pos: Point::new(f.pts[0].x as i64, f.pts[0].y as i64),
+                layer: it.layers.iter().next(),
+                required: Some(req),
+                actual: Some(best.max(0.0) as Nm),
+            })
+        })
+        .collect();
+    let mut v: Vec<Violation> = idx.items
         .par_iter()
         .filter(|it| it.fill.is_none() && opt.region.is_none_or(|r| r.intersects(&it.bbox)))
         .filter_map(|it| {
@@ -535,7 +641,7 @@ pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Vio
                     best = best.min(ticad_geom::gap(p, e));
                 }
             }
-            (best < req as f64 - DRC_EPSILON).then(|| Violation {
+            violates(best).then(|| Violation {
                 kind: "copper_edge_clearance",
                 items: vec![it.item],
                 pos: anchor(&it.prims),
@@ -544,7 +650,9 @@ pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Vio
                 actual: Some(best.max(0.0) as Nm),
             })
         })
-        .collect()
+        .collect();
+    v.append(&mut fill_v);
+    v
 }
 
 impl Resolver {
@@ -602,8 +710,22 @@ pub fn sizes(b: &Board) -> Vec<Violation> {
             let prims = ticad_geom::index::pad_prims(p);
             if p.kind == PadKind::ThruHole {
                 check("drill_out_of_range", it, &prims, p.net, p.pos, None, m, r.min_through_hole);
-                let ring = (p.size.0.min(p.size.1) - m) / 2;
-                if matches!(p.shape, PadShape::Circle | PadShape::Oval | PadShape::Rect | PadShape::RoundRect { .. }) && d.offset == Point::ZERO {
+                let mut ring = (p.size.0.min(p.size.1) - m) / 2;
+                // KiCad aggregates same-number pads and subtracts *their* holes: if another
+                // same-number pad's hole covers this pad's centre, the ring is 0.
+                let centre = P::from(p.pos + d.offset.rotated(p.angle));
+                for (qi, q) in f.pads.iter().enumerate() {
+                    if qi == pi || q.number != p.number {
+                        continue;
+                    }
+                    if let Some(qd) = &q.drill {
+                        let qc = P::from(q.pos + qd.offset.rotated(q.angle));
+                        if ticad_geom::prim::pt_seg(centre, qc, qc) <= qd.size.0.min(qd.size.1) as f64 / 2.0 {
+                            ring = 0;
+                        }
+                    }
+                }
+                if matches!(p.shape, PadShape::Circle | PadShape::Oval | PadShape::Rect | PadShape::RoundRect { .. } | PadShape::ChamferedRect { .. }) && d.offset == Point::ZERO {
                     check("annular_width", it, &prims, p.net, p.pos, None, ring, r.min_annular_ring);
                 }
             }
