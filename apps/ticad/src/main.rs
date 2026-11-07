@@ -15,6 +15,7 @@ USAGE:
   ticad exec BOARD SCRIPT [OUT]     run a ticad-language script (- = stdin), optionally save
   ticad agent BOARD [--goal TEXT]   run the native Claude harness on BOARD
   ticad bench [ARGS]                AI layout benchmark
+  ticad exittest views|route [ARGS] live plan exit tests (Phase 2 vision, Phase 3 full re-route)
   ticad serve PORT BOARD            persistent engine on 127.0.0.1:PORT (tl over TCP)
   ticad send PORT < script.tl       run tl on a serve'd engine; views saved as PNG files
   ticad gui [BOARD]                 GPU user interface
@@ -119,6 +120,7 @@ fn main() {
             }
         }
         Some("bench") => bench(&args),
+        Some("exittest") => exittest(&args),
         Some("serve") if args.len() >= 3 => serve(&args[1], &args[2]),
         Some("send") if args.len() >= 2 => send(&args[1]),
         Some("netlist") if args.len() >= 3 => {
@@ -199,6 +201,51 @@ fn bench(args: &[String]) {
     }
     }
     print!("\n{}", summary(&rows));
+}
+
+/// ticad exittest views [--board B] [--pads N] | route [--board B] [--out DIR] [--turns N]
+fn exittest(args: &[String]) {
+    use ticad_agent::exittest;
+    let model = ticad_agent::model::Anthropic::from_env().unwrap_or_else(|e| {
+        eprintln!("ticad exittest: {e}");
+        std::process::exit(1)
+    });
+    let mut cfg = ticad_agent::AgentConfig { verbose: args.iter().any(|a| a == "-v"), ..Default::default() };
+    if let Some(m) = flag(args, "--model") {
+        cfg.model = m;
+    }
+    if let Some(t) = flag(args, "--turns").and_then(|s| s.parse().ok()) {
+        cfg.max_turns = t;
+    }
+    let mut log = |s: &str| eprintln!("{s}");
+    match args.get(1).map(String::as_str) {
+        Some("views") => {
+            let board = PathBuf::from(flag(args, "--board").unwrap_or_else(|| "corpus/boards/pic_programmer/pic_programmer.kicad_pcb".into()));
+            let n = flag(args, "--pads").and_then(|s| s.parse().ok()).unwrap_or(8);
+            let r = exittest::views(model, &board, n, &cfg, &mut log);
+            print!("{}", r.report);
+            let u = &r.stats.usage;
+            println!(
+                "phase 2 vision test: {}/{} pads reported, max error {:.3} mm (target < 0.1) | turns {} images {} | tokens in {} cache_w {} cache_r {} out {} => {}",
+                r.found, r.asked, r.max_err_mm, r.stats.turns, r.stats.images, u.input, u.cache_write, u.cache_read, u.output,
+                if r.found == r.asked && r.max_err_mm < 0.1 { "PASS" } else { "FAIL" }
+            );
+        }
+        Some("route") => {
+            let board = PathBuf::from(flag(args, "--board").unwrap_or_else(|| "corpus/boards/ecc83/ecc83-pp.kicad_pcb".into()));
+            let out = PathBuf::from(flag(args, "--out").unwrap_or_else(|| "bench/exittest-route".into()));
+            let r = exittest::route(model, &board, &out, &cfg, &mut log);
+            println!("{}", r.report);
+            let u = &r.stats.usage;
+            println!(
+                "phase 3 re-route test: {} unrouted, {} new violations | turns {} lines {} rejects {} images {} | tokens in {} cache_w {} cache_r {} out {} | saved to {} => {}",
+                r.unrouted, r.new_violations, r.stats.turns, r.stats.lines, r.stats.rejects, r.stats.images, u.input, u.cache_write, u.cache_read, u.output,
+                out.display(),
+                if r.unrouted == 0 && r.new_violations == 0 { "PASS (confirm with kicad-cli)" } else { "FAIL" }
+            );
+        }
+        _ => eprintln!("usage: ticad exittest views [--board B] [--pads N] | route [--board B] [--out DIR] [--turns N]"),
+    }
 }
 
 /// Persistent engine: each connection sends tl text (until EOF); lines run in order and stop at

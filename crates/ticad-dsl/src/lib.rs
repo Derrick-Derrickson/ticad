@@ -290,6 +290,8 @@ pub struct StreamExec {
     pub consumed: String,
     /// Manual routing only: reject auto-routing commands (`>>`, `>!`, `?alt`, `pick`).
     pub manual: bool,
+    /// Further commands refused in this session (e.g. coordinate queries in a vision test).
+    pub deny: Vec<String>,
     /// Batch queries: only rejected or failed lines stop the stream; query and view results
     /// are still returned in full, at the end of the turn.
     pub batch_queries: bool,
@@ -298,12 +300,23 @@ pub struct StreamExec {
 /// Commands that hand routing to the engine rather than the model.
 pub const AUTO_COMMANDS: [&str; 4] = [">>", ">!", "?alt", "pick"];
 
-/// `exec_line`, optionally refusing the auto-routing commands.
+/// `exec_line`, optionally refusing the auto-routing commands and any denied commands.
 pub fn exec_line_mode(e: &mut Engine, line: &str, manual: bool) -> Option<LineResult> {
-    if manual {
-        let l = line.split_once('#').map_or(line, |(a, _)| a).trim();
-        if l.split_whitespace().next().is_some_and(|c| AUTO_COMMANDS.contains(&c)) {
-            let mut r = need(Reply::error("auto-routing is disabled in this session: route manually with > segments and v vias"));
+    exec_line_filtered(e, line, manual, &[])
+}
+
+pub fn exec_line_filtered(e: &mut Engine, line: &str, manual: bool, deny: &[String]) -> Option<LineResult> {
+    let l = line.split_once('#').map_or(line, |(a, _)| a).trim();
+    if let Some(c) = l.split_whitespace().next() {
+        let msg = if manual && AUTO_COMMANDS.contains(&c) {
+            Some("auto-routing is disabled in this session: route manually with > segments and v vias".to_string())
+        } else if deny.iter().any(|d| d == c || d.strip_suffix('*').is_some_and(|p| c.starts_with(p))) {
+            Some(format!("'{c}' is not available in this session"))
+        } else {
+            None
+        };
+        if let Some(m) = msg {
+            let mut r = need(Reply::error(m));
             r.line = l.to_owned();
             return Some(r);
         }
@@ -320,7 +333,7 @@ impl StreamExec {
         while let Some(nl) = self.buf.find('\n') {
             let line: String = self.buf.drain(..=nl).collect();
             self.consumed.push_str(&line);
-            if let Some(r) = exec_line_mode(e, line.trim_end(), self.manual) {
+            if let Some(r) = exec_line_filtered(e, line.trim_end(), self.manual, &self.deny) {
                 let stop = if self.batch_queries { r.reply.is_error } else { r.needs_attention };
                 out.push(r);
                 if stop {
@@ -336,7 +349,7 @@ impl StreamExec {
     pub fn finish(&mut self, e: &mut Engine) -> Vec<LineResult> {
         let rest = std::mem::take(&mut self.buf);
         self.consumed.push_str(&rest);
-        exec_line_mode(e, rest.trim_end(), self.manual).into_iter().collect()
+        exec_line_filtered(e, rest.trim_end(), self.manual, &self.deny).into_iter().collect()
     }
 }
 

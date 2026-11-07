@@ -24,6 +24,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 kicad kicad-demos
           kicad-cli version
+          dpkg -L kicad-demos | grep -m3 kicad_pcb || true
       - name: Corpus
         run: scripts/make-corpus.sh
       - name: Build

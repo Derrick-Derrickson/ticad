@@ -8,6 +8,7 @@
 //! cancel we echo only complete (signed) thinking blocks plus the text that was executed.
 
 pub mod bench;
+pub mod exittest;
 pub mod model;
 pub mod toolagent;
 
@@ -45,6 +46,8 @@ pub struct AgentConfig {
     pub manual: bool,
     /// Old behaviour: cut the stream at every query or view, not only at rejections.
     pub stop_on_query: bool,
+    /// Commands refused in this session (and removed from the prompt's command list).
+    pub deny: Vec<String>,
     /// Images kept in the conversation. Past this, the oldest are swapped for text stubs in
     /// one batch (down to half the limit), so the cache prefix breaks rarely. 0 = keep all.
     pub max_images: usize,
@@ -52,7 +55,7 @@ pub struct AgentConfig {
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        AgentConfig { model: "claude-opus-5-5".into(), effort: "medium".into(), max_turns: 60, max_tokens: 64000, images_per_turn: 4, fallbacks: true, verbose: true, manual: false, stop_on_query: false, max_images: 12 }
+        AgentConfig { model: "claude-opus-5-5".into(), effort: "medium".into(), max_turns: 60, max_tokens: 64000, images_per_turn: 4, fallbacks: true, verbose: true, manual: false, stop_on_query: false, max_images: 12, deny: Vec::new() }
     }
 }
 
@@ -159,6 +162,7 @@ impl<M: Model> Agent<M> {
             let mut sx = StreamExec::default();
             sx.manual = self.cfg.manual;
             sx.batch_queries = !self.cfg.stop_on_query;
+            sx.deny = self.cfg.deny.clone();
             let mut results: Vec<LineResult> = Vec::new();
             let mut cancelled = false;
             let mut done = false;
