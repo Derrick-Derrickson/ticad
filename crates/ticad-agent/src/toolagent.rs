@@ -32,6 +32,41 @@ pub fn tools() -> Vec<Value> {
     ]
 }
 
+/// The tl line equivalent to a tool call (for replay).
+pub fn to_tl(name: &str, a: &Value) -> String {
+    let f = |k: &str| a.get(k).and_then(|v| v.as_f64());
+    let s = |k: &str| a.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    let xy = || format!("{},{}", f("x").unwrap_or(0.0), f("y").unwrap_or(0.0));
+    match name {
+        "route_begin" => format!("@{} {}", s("pad"), s("layer")).trim_end().to_owned(),
+        "route_to" if !s("pad").is_empty() => format!("> @{}", s("pad")),
+        "route_to" => format!("> {}", xy()),
+        "route_via" => format!("v {}", s("layer")),
+        "route_undo" => format!("u {}", a.get("steps").and_then(|v| v.as_u64()).unwrap_or(1)),
+        "route_commit" => ".".into(),
+        "route_abort" => "x".into(),
+        "view" => {
+            let mut l = "?v".to_string();
+            if let (Some(x), Some(y)) = (f("x"), f("y")) {
+                l += &format!(" {x},{y}");
+                if let Some(w) = f("w") {
+                    l += &format!(" {w}x{}", f("h").unwrap_or(w));
+                }
+            }
+            if let Some(t) = a.get("tokens").and_then(|v| v.as_u64()) {
+                l += &format!(" t{t}");
+            }
+            l
+        }
+        "probe" => format!("?p {}", xy()),
+        "net" => format!("?n {}", s("net")),
+        "footprint" => format!("?fp {}", s("reference")),
+        "unrouted" => "?u".into(),
+        "done" => "done".into(),
+        other => format!("# unknown tool {other}"),
+    }
+}
+
 fn call(e: &mut Engine, name: &str, a: &Value) -> Reply {
     let f = |k: &str| a.get(k).and_then(|v| v.as_f64());
     let s = |k: &str| a.get(k).and_then(|v| v.as_str());
@@ -125,6 +160,7 @@ pub fn run<M: Model>(model: &mut M, cfg: &AgentConfig, e: &mut Engine, goal: &st
         // Finalise tool inputs (validate: eager streaming means the server did not).
         let mut results = Vec::new();
         let mut finished = false;
+        let mut tl = String::new();
         for (i, b) in blocks.iter_mut().enumerate() {
             if b["type"] == "tool_use" {
                 let raw = if json_buf[i].is_empty() { "{}" } else { &json_buf[i] };
@@ -133,6 +169,8 @@ pub fn run<M: Model>(model: &mut M, cfg: &AgentConfig, e: &mut Engine, goal: &st
                     Ok(input) => {
                         b["input"] = input.clone();
                         let name = b["name"].as_str().unwrap_or("").to_owned();
+                        tl.push_str(&to_tl(&name, &input));
+                        tl.push('\n');
                         let rep = call(e, &name, &input);
                         st.lines += 1;
                         if rep.is_error {
@@ -159,6 +197,7 @@ pub fn run<M: Model>(model: &mut M, cfg: &AgentConfig, e: &mut Engine, goal: &st
                 }
             }
         }
+        st.transcript.push(tl);
         blocks.retain(|b| !b.is_null());
         messages.push(json!({"role": "assistant", "content": blocks}));
         if finished {

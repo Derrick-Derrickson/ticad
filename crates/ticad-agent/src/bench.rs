@@ -21,6 +21,38 @@ pub struct Task {
     pub nets: Vec<String>,
 }
 
+/// Shape of the routing on a set of nets.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Quality {
+    pub length_mm: f64,
+    pub segments: usize,
+    pub vias: usize,
+    /// Segments not on the 45/90-degree grid.
+    pub off_angle: usize,
+}
+
+impl Quality {
+    pub fn of(b: &Board, nets: &[String]) -> Quality {
+        use ticad_model::TrackGeom;
+        let ids: Vec<NetId> = nets.iter().filter_map(|n| b.net(n)).collect();
+        let mut q = Quality::default();
+        for t in b.tracks.iter().filter(|t| ids.contains(&t.net)) {
+            q.segments += 1;
+            let (a, c) = match t.geom {
+                TrackGeom::Segment { a, b } => (a, b),
+                TrackGeom::Arc { start, end, .. } => (start, end),
+            };
+            q.length_mm += a.dist(c) / 1e6;
+            let ang = ((c.y - a.y) as f64).atan2((c.x - a.x) as f64).to_degrees().rem_euclid(45.0);
+            if ang.min(45.0 - ang) > 0.5 {
+                q.off_angle += 1;
+            }
+        }
+        q.vias = b.vias.iter().filter(|v| ids.contains(&v.net)).count();
+        q
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Score {
     pub task: String,
@@ -29,6 +61,9 @@ pub struct Score {
     pub routed: usize,
     pub clearance_errors: usize,
     pub stats: RunStats,
+    /// Routing of the ripped nets after the run, and in the original board.
+    pub quality: Quality,
+    pub original: Quality,
 }
 
 impl Score {
@@ -41,7 +76,7 @@ impl Score {
     pub fn row(&self) -> String {
         let u = &self.stats.usage;
         format!(
-            "{:<38} {:<6} routed {:>2}/{:<2} drc {:>2} | turns {:>3} lines {:>4} rej {:>3} img {:>3} | in {:>7} cache_w {:>7} cache_r {:>8} out {:>6} | total/conn {:>7.0} out/conn {:>6.0} | {}",
+            "{:<24} {:<6} routed {:>2}/{:<2} drc {:>2} | turns {:>3} lines {:>4} rej {:>3} img {:>3} | in {:>6} cache_w {:>7} cache_r {:>8} out {:>6} | total/conn {:>7.0} out/conn {:>5.0} | len {:>6.1}mm (orig {:>6.1}) seg {:>3} (orig {:>3}) via {} off45 {} | {}",
             self.task,
             self.mode,
             self.routed,
@@ -57,6 +92,12 @@ impl Score {
             u.output,
             if self.routed > 0 { self.total_tokens() as f64 / self.routed as f64 } else { f64::NAN },
             if self.routed > 0 { u.output as f64 / self.routed as f64 } else { f64::NAN },
+            self.quality.length_mm,
+            self.original.length_mm,
+            self.quality.segments,
+            self.original.segments,
+            self.quality.vias,
+            self.quality.off_angle,
             self.stats.stop
         )
     }
@@ -83,9 +124,10 @@ pub fn pick_nets(b: &Board, n: usize) -> Vec<String> {
     cands.into_iter().step_by(k).take(n).map(|c| c.1).collect()
 }
 
-pub fn run_task<M: Model>(model: M, mode: Mode, task: &Task, cfg: &AgentConfig, log: &mut dyn FnMut(&str)) -> Score {
+pub fn run_task<M: Model>(model: M, mode: Mode, task: &Task, cfg: &AgentConfig, out: Option<&Path>, log: &mut dyn FnMut(&str)) -> Score {
     let mut e = Engine::new();
     e.open(&task.board).expect("open");
+    let original = Quality::of(e.board().unwrap(), &task.nets);
     for n in &task.nets {
         let _ = e.rip_net(n);
     }
@@ -108,14 +150,27 @@ pub fn run_task<M: Model>(model: M, mode: Mode, task: &Task, cfg: &AgentConfig, 
     let _ = before;
     let idx = ticad_geom_index(b);
     let errs = ticad_drc_count(b, &idx, &task.nets);
-    Score {
-        task: format!("{}:{}", task.board.file_stem().unwrap().to_string_lossy(), task.nets.len()),
-        mode: format!("{mode:?}"),
-        target,
-        routed: target.saturating_sub(after),
-        clearance_errors: errs,
-        stats,
+    let quality = Quality::of(b, &task.nets);
+    let name = format!("{}:{}", task.board.file_stem().unwrap().to_string_lossy(), task.nets.len());
+    if let Some(dir) = out {
+        // The routed board, plus the session as replayable tl (see the replay example).
+        let stem = format!("{}-{mode:?}", name.replace(':', "-"));
+        let _ = std::fs::create_dir_all(dir);
+        let _ = e.save(Some(&dir.join(format!("{stem}.kicad_pcb"))));
+        let replay_mode = match mode {
+            Mode::Tools => "all",
+            Mode::Native if cfg.stop_on_query => "stop",
+            Mode::Native => "batch",
+        };
+        let mut tl = format!("#@@MODE {replay_mode}\n#@@BOARD {}\n#@@NETS {}\n", task.board.display(), task.nets.join(" "));
+        for c in &stats.transcript {
+            tl.push_str("#@@CALL\n");
+            tl.push_str(c.trim_end_matches('\n'));
+            tl.push('\n');
+        }
+        let _ = std::fs::write(dir.join(format!("{stem}.tl")), tl);
     }
+    Score { task: name, mode: format!("{mode:?}"), target, routed: target.saturating_sub(after), clearance_errors: errs, stats, quality, original }
 }
 
 fn net_unrouted(b: &Board, n: &str) -> usize {
@@ -180,7 +235,12 @@ pub fn summary(rows: &[Score]) -> String {
         let total: u64 = r.iter().map(|s| s.total_tokens()).sum();
         let out: u64 = r.iter().map(|s| s.stats.usage.output).sum();
         let turns: usize = r.iter().map(|s| s.stats.turns).sum();
-        (routed, target, drc, total, out, turns)
+        let len: f64 = r.iter().map(|s| s.quality.length_mm).sum();
+        let olen: f64 = r.iter().map(|s| s.original.length_mm).sum();
+        let segs: usize = r.iter().map(|s| s.quality.segments).sum();
+        let vias: usize = r.iter().map(|s| s.quality.vias).sum();
+        let off: usize = r.iter().map(|s| s.quality.off_angle).sum();
+        (routed, target, drc, total, out, turns, len, olen, segs, vias, off)
     };
     let mut s = String::new();
     let (n, t) = (agg("Native"), agg("Tools"));
@@ -190,8 +250,8 @@ pub fn summary(rows: &[Score]) -> String {
         }
         let per = |x: u64| if a.0 > 0 { x as f64 / a.0 as f64 } else { f64::NAN };
         s.push_str(&format!(
-            "{name:<6} routed {}/{} drc {} | turns {} | total {} ({:.0}/routed conn) | out {} ({:.0}/routed conn)\n",
-            a.0, a.1, a.2, a.5, a.3, per(a.3), a.4, per(a.4)
+            "{name:<6} routed {}/{} drc {} | turns {} | total {} ({:.0}/routed conn) | out {} ({:.0}/routed conn) | length {:.1}mm vs original {:.1}mm ({:+.1}%) | segments {} vias {} off-45 {}\n",
+            a.0, a.1, a.2, a.5, a.3, per(a.3), a.4, per(a.4), a.6, a.7, 100.0 * (a.6 / a.7 - 1.0), a.8, a.9, a.10
         ));
     }
     if n.0 > 0 && t.0 > 0 {

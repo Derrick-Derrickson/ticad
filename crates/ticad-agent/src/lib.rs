@@ -19,6 +19,18 @@ use ticad_engine::Engine;
 
 pub const SYSTEM: &str = include_str!("system.md");
 
+const STOP_ON_QUERY_INTRO: &str = "Each
+line runs the moment you finish it. If a line is rejected, fails, or returns information (views,
+probes, queries), your output is cut off there and you receive the results. So write the next
+steps, then stop and look when you need to.";
+
+const BATCH_INTRO: &str = "Each
+line runs the moment you finish it. If a line is rejected or fails, your output is cut off there
+and you receive the results. Queries and views (`?v`, `?p`, `?n`, `?u`, `?fp`, `drc`...) do not
+interrupt you: their results all arrive together when your turn ends. So when you need
+information, write every query you need in one go, then end your turn (stop writing) and wait.
+Do not write commands that depend on answers you have not seen yet.";
+
 #[derive(Clone, Debug)]
 pub struct AgentConfig {
     pub model: String,
@@ -31,11 +43,13 @@ pub struct AgentConfig {
     pub verbose: bool,
     /// Manual routing only (no `>>`, `>!`, `?alt`, `pick`): matches the tool-call baseline.
     pub manual: bool,
+    /// Old behaviour: cut the stream at every query or view, not only at rejections.
+    pub stop_on_query: bool,
 }
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        AgentConfig { model: "claude-opus-5-5".into(), effort: "medium".into(), max_turns: 60, max_tokens: 64000, images_per_turn: 2, fallbacks: true, verbose: true, manual: false }
+        AgentConfig { model: "claude-opus-5-5".into(), effort: "medium".into(), max_turns: 60, max_tokens: 64000, images_per_turn: 4, fallbacks: true, verbose: true, manual: false, stop_on_query: false }
     }
 }
 
@@ -48,6 +62,8 @@ pub struct RunStats {
     pub usage: Usage,
     pub finished: bool,
     pub stop: String,
+    /// What each model request actually did, as tl text (one entry per request), for replay.
+    pub transcript: Vec<String>,
 }
 
 /// One content block being assembled from the stream.
@@ -76,6 +92,7 @@ impl<M: Model> Agent<M> {
         } else {
             SYSTEM.to_string()
         };
+        let base = if cfg.stop_on_query { base } else { base.replace(STOP_ON_QUERY_INTRO, BATCH_INTRO) };
         let system = format!("{base}\n\n# Board\n{info}");
         let first = format!("Goal: {goal}\n\nWrite tl commands, one per line. Start by looking at what you need.");
         Agent { model, cfg, messages: vec![json!({"role": "user", "content": first})], system, stats: RunStats::default() }
@@ -112,6 +129,7 @@ impl<M: Model> Agent<M> {
             let mut blocks: Vec<Block> = Vec::new();
             let mut sx = StreamExec::default();
             sx.manual = self.cfg.manual;
+            sx.batch_queries = !self.cfg.stop_on_query;
             let mut results: Vec<LineResult> = Vec::new();
             let mut cancelled = false;
             let mut done = false;
@@ -188,6 +206,7 @@ impl<M: Model> Agent<M> {
             if !assistant.is_empty() {
                 self.messages.push(json!({"role": "assistant", "content": assistant}));
             }
+            self.stats.transcript.push(sx.consumed.clone());
             self.stats.lines += results.len();
             self.stats.rejects += results.iter().filter(|r| r.reply.is_error).count();
             let summary = ticad_dsl::summarize(&results);

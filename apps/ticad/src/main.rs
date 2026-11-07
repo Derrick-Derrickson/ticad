@@ -140,7 +140,7 @@ fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
 }
 
-/// ticad bench [--corpus DIR] [--nets N] [--modes native,tools] [--oracle] [--model M] [--auto]
+/// ticad bench [--corpus DIR] [--nets N] [--modes native,tools] [--oracle] [--model M] [--auto] [--stop-on-query] [--out DIR] [--repeat N]
 fn bench(args: &[String]) {
     use ticad_agent::bench::*;
     let root = PathBuf::from(flag(args, "--corpus").unwrap_or_else(|| "corpus/boards".into()));
@@ -152,29 +152,39 @@ fn bench(args: &[String]) {
         .map(|m| if m == "tools" { Mode::Tools } else { Mode::Native })
         .collect();
     // Manual routing by default so both modes have the same capabilities (tools mode has no auto-router).
-    let mut cfg = ticad_agent::AgentConfig { verbose: args.iter().any(|a| a == "-v"), manual: !args.iter().any(|a| a == "--auto"), ..Default::default() };
+    let mut cfg = ticad_agent::AgentConfig {
+        verbose: args.iter().any(|a| a == "-v"),
+        manual: !args.iter().any(|a| a == "--auto"),
+        stop_on_query: args.iter().any(|a| a == "--stop-on-query"),
+        ..Default::default()
+    };
+    let out = flag(args, "--out").map(PathBuf::from);
+    let repeat: usize = flag(args, "--repeat").and_then(|s| s.parse().ok()).unwrap_or(1);
     if let Some(m) = flag(args, "--model") {
         cfg.model = m;
     }
     let tasks = default_tasks(&root, n);
     let mut rows = Vec::new();
+    for rep in 0..repeat {
+    let out = out.as_ref().map(|d| if repeat > 1 { d.join(format!("run{}", rep + 1)) } else { d.clone() });
     for t in &tasks {
         for &mode in &modes {
             let mut log = |s: &str| eprintln!("{s}");
             let score = if oracle {
                 let (orig, _) = ticad_model::load(&t.board).unwrap();
                 let model = ticad_agent::model::Scripted { turns: vec![oracle_script(&orig, &t.nets)], requests: vec![] };
-                run_task(model, mode, t, &cfg, &mut log)
+                run_task(model, mode, t, &cfg, out.as_deref(), &mut log)
             } else {
                 let model = ticad_agent::model::Anthropic::from_env().unwrap_or_else(|e| {
                     eprintln!("ticad bench: {e} (or use --oracle for an offline run)");
                     std::process::exit(1)
                 });
-                run_task(model, mode, t, &cfg, &mut log)
+                run_task(model, mode, t, &cfg, out.as_deref(), &mut log)
             };
             println!("{}", score.row());
             rows.push(score);
         }
+    }
     }
     print!("\n{}", summary(&rows));
 }

@@ -280,6 +280,9 @@ pub struct StreamExec {
     pub consumed: String,
     /// Manual routing only: reject auto-routing commands (`>>`, `>!`, `?alt`, `pick`).
     pub manual: bool,
+    /// Batch queries: only rejected or failed lines stop the stream; query and view results
+    /// are still returned in full, at the end of the turn.
+    pub batch_queries: bool,
 }
 
 /// Commands that hand routing to the engine rather than the model.
@@ -308,7 +311,7 @@ impl StreamExec {
             let line: String = self.buf.drain(..=nl).collect();
             self.consumed.push_str(&line);
             if let Some(r) = exec_line_mode(e, line.trim_end(), self.manual) {
-                let stop = r.needs_attention;
+                let stop = if self.batch_queries { r.reply.is_error } else { r.needs_attention };
                 out.push(r);
                 if stop {
                     self.buf.clear();
