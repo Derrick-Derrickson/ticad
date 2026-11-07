@@ -108,10 +108,41 @@ impl CopperItem {
 /// Grid entry: item index + primitive (or fill edge) index.
 type Entry = (u32, u32);
 
+/// Multiply-rotate hasher (Fx-style) for small integer keys: the spatial grid is hashed
+/// millions of times and the default SipHash dominated index build time.
+#[derive(Default, Clone, Copy)]
+pub struct FxHasher(u64);
+impl std::hash::Hasher for FxHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(b as u64);
+        }
+    }
+    fn write_u8(&mut self, n: u8) {
+        self.write_u64(n as u64);
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(n as u64);
+    }
+    fn write_i32(&mut self, n: i32) {
+        self.write_u64(n as u32 as u64);
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+}
+pub type FastHash = std::hash::BuildHasherDefault<FxHasher>;
+
 pub struct CopperIndex {
     pub items: Vec<CopperItem>,
     cell: i64,
-    grid: HashMap<(u8, i32, i32), Vec<Entry>>,
+    grid: HashMap<(u8, i32, i32), Vec<Entry>, FastHash>,
     /// Zone-fill item ids per layer (for containment queries).
     fills_by_layer: HashMap<u8, Vec<u32>>,
 }
@@ -137,15 +168,18 @@ impl CopperIndex {
             });
         }
         // Track endpoints per (net, layer) for "remove unused layers" flashing decisions.
-        let mut ends: HashMap<(NetId, u8), Vec<Point>> = HashMap::new();
+        // Bucketed by 2 mm cell so a lookup checks only nearby endpoints (big nets have thousands).
+        const EC: i64 = 2_000_000;
+        let mut ends: HashMap<(NetId, u8, i64, i64), Vec<Point>> = HashMap::new();
         for t in &b.tracks {
             let (a, e) = t.endpoints();
-            let v = ends.entry((t.net, t.layer.0)).or_default();
-            v.push(a);
-            v.push(e);
+            for q in [a, e] {
+                ends.entry((t.net, t.layer.0, q.x.div_euclid(EC), q.y.div_euclid(EC))).or_default().push(q);
+            }
         }
         let touches = |net: NetId, l: LayerId, p: Point, r: i64| {
-            ends.get(&(net, l.0)).is_some_and(|v| v.iter().any(|q| q.dist(p) <= r as f64))
+            let (x0, x1, y0, y1) = ((p.x - r).div_euclid(EC), (p.x + r).div_euclid(EC), (p.y - r).div_euclid(EC), (p.y + r).div_euclid(EC));
+            (x0..=x1).any(|cx| (y0..=y1).any(|cy| ends.get(&(net, l.0, cx, cy)).is_some_and(|v| v.iter().any(|q| q.dist(p) <= r as f64))))
         };
         for (i, v) in b.vias.iter().enumerate() {
             let span = via_layers(&stack, v);
@@ -252,27 +286,32 @@ impl CopperIndex {
                 });
             }
         }
-        for (zi, z) in b.zones.iter().enumerate() {
-            if z.keepout.is_some() {
-                continue;
-            }
-            for (k, (l, pts)) in z.fills.iter().enumerate() {
-                if pts.len() < 3 {
-                    continue;
-                }
-                items.push(CopperItem {
+        // Zone fill polygons (with their edge indexes) prepared in parallel.
+        {
+            use rayon::prelude::*;
+            let fills: Vec<(usize, usize, &Zone, LayerId, &Vec<Point>)> = b
+                .zones
+                .iter()
+                .enumerate()
+                .filter(|(_, z)| z.keepout.is_none())
+                .flat_map(|(zi, z)| z.fills.iter().enumerate().filter(|(_, (_, pts))| pts.len() >= 3).map(move |(k, (l, pts))| (zi, k, z, *l, pts)))
+                .collect();
+            let built: Vec<CopperItem> = fills
+                .par_iter()
+                .map(|&(zi, k, z, l, pts)| CopperItem {
                     item: ItemRef::ZoneFill { zone: zi as u32, fill: k as u32 },
                     net: z.net,
-                    layers: LayerSet::single(*l),
+                    layers: LayerSet::single(l),
                     prims: Vec::new(),
                     fill: Some(FillPoly::new(pts.iter().map(|p| P::from(*p)).collect())),
                     bbox: Rect::EMPTY,
                     hole_only: false,
-                alt_nets: Vec::new(),
-                });
-            }
+                    alt_nets: Vec::new(),
+                })
+                .collect();
+            items.extend(built);
         }
-        let mut idx = CopperIndex { items: Vec::new(), cell: 1_000_000, grid: HashMap::new(), fills_by_layer: HashMap::new() };
+        let mut idx = CopperIndex { items: Vec::new(), cell: 1_000_000, grid: HashMap::with_capacity_and_hasher(1 << 16, FastHash::default()), fills_by_layer: HashMap::new() };
         for it in items {
             idx.insert(it);
         }

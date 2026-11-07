@@ -124,14 +124,55 @@ pub fn route<M: Model>(model: M, board: &Path, out: &Path, cfg: &AgentConfig, lo
         let _ = e.rip_net(n);
     }
     let start = ticad_engine::unrouted_count(e.board().unwrap());
-    let goal = format!(
-        "All tracks on this board have been removed ({start} unrouted connections over {} nets). Route the whole board so it has no unrouted \
-         connections and no new design-rule violations. Use ?u to see what is left. Refill zones (fill) and check with drc before you finish; \
-         violations marked [pre-existing] were there before and are not your concern. Write done when finished.",
-        nets.len()
-    );
-    let mut agent = Agent::new(model, cfg.clone(), &e, &goal);
-    let stats = agent.run(&mut e, log);
+    // Long jobs run in episodes: each starts a fresh conversation on the same board (the board
+    // carries the progress), so context never outgrows the model. Stops when routed, when the
+    // model says done with nothing left, after two episodes without progress, or at max_turns.
+    let episode_turns = cfg.max_turns.min(30);
+    let mut stats = RunStats::default();
+    let mut model = model;
+    let mut stalled = 0;
+    let mut episode = 0;
+    while stats.turns < cfg.max_turns {
+        episode += 1;
+        let left = ticad_engine::unrouted_count(e.board().unwrap());
+        let goal = if episode == 1 {
+            format!(
+                "All tracks on this board have been removed ({start} unrouted connections over {} nets). Route the whole board so it has no unrouted \
+                 connections and no new design-rule violations. Use ?u to see what is left. Refill zones (fill) and check with drc before you finish; \
+                 violations marked [pre-existing] were there before and are not your concern. Write done when finished.",
+                nets.len()
+            )
+        } else {
+            format!(
+                "You are continuing a board that is being re-routed from scratch (episode {episode}). Earlier work is already on the board: \
+                 {left} of the original {start} connections are still unrouted. Route the rest without new design-rule violations (use ?u to see \
+                 them; tracks already there may be moved or ripped if they block). Refill zones (fill) and check with drc before you finish; \
+                 violations marked [pre-existing] were there before the job started. Write done when finished."
+            )
+        };
+        let mut ecfg = cfg.clone();
+        ecfg.max_turns = episode_turns.min(cfg.max_turns - stats.turns);
+        let mut agent = Agent::new(model, ecfg, &e, &goal);
+        let st = agent.run(&mut e, log);
+        model = agent.model;
+        stats.turns += st.turns;
+        stats.lines += st.lines;
+        stats.rejects += st.rejects;
+        stats.images += st.images;
+        stats.usage.add(st.usage);
+        stats.transcript.extend(st.transcript.iter().cloned());
+        stats.stop = format!("episode {episode}: {}", st.stop);
+        let now = ticad_engine::unrouted_count(e.board().unwrap());
+        log(&format!("[episode {episode}: {left} -> {now} unrouted, {} turns so far]", stats.turns));
+        if now == 0 && st.finished {
+            stats.finished = true;
+            break;
+        }
+        stalled = if now < left { 0 } else { stalled + 1 };
+        if stalled >= 2 || st.stop.starts_with("model error") || st.stop == "refusal" {
+            break;
+        }
+    }
     let _ = e.fill_zones();
     let unrouted = ticad_engine::unrouted_count(e.board().unwrap());
     let drc = e.drc(None, 50).unwrap_or_default();

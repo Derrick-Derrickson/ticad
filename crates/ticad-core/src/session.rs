@@ -19,6 +19,42 @@ pub struct Session {
     checkpoints: BTreeMap<String, Board>,
     rev: u64,
     index: Option<(u64, Arc<CopperIndex>)>,
+    /// Areas touched by each revision (None = the whole board), for incremental checks.
+    dirty: Vec<(u64, Option<ticad_model::Rect>)>,
+    /// Revisions at or below this have been dropped from `dirty`.
+    dirty_floor: u64,
+}
+
+/// Bounding box of the geometry an op refers to on board `b` (None = unknown or everywhere).
+fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
+    use ticad_model::geom::{pad_bbox, track_bbox};
+    use ticad_model::Rect;
+    let via = |v: &ticad_model::Via| Rect::from_points(v.pos, v.pos).inflate(v.size / 2);
+    let fp = |f: &ticad_model::Footprint| {
+        let mut r = f.pads.iter().fold(Rect::EMPTY, |r, p| r.union(&pad_bbox(p)));
+        for g in &f.graphics {
+            r = r.union(&ticad_model::geom::graphic_bbox(g));
+        }
+        r
+    };
+    Some(match op {
+        Op::AddTrack(t) => track_bbox(t),
+        Op::AddVia(v) => via(v),
+        Op::RemoveTrack { uuid } | Op::SetNet { uuid, .. } => match (b.tracks.iter().find(|t| t.uuid == *uuid), b.vias.iter().find(|v| v.uuid == *uuid)) {
+            (Some(t), _) => track_bbox(t),
+            (_, Some(v)) => via(v),
+            _ => Rect::EMPTY,
+        },
+        Op::RemoveVia { uuid } => b.vias.iter().find(|v| v.uuid == *uuid).map_or(Rect::EMPTY, via),
+        Op::PlaceFootprint { reference, .. } => b.footprints.iter().find(|f| f.reference == *reference).map_or(Rect::EMPTY, fp),
+        Op::SetPadNet { reference, pad, .. } => b
+            .footprints
+            .iter()
+            .find(|f| f.reference == *reference)
+            .and_then(|f| f.pads.iter().find(|p| p.number == *pad))
+            .map_or(Rect::EMPTY, pad_bbox),
+        Op::SetZoneFills { .. } => return None,
+    })
 }
 
 #[derive(Debug)]
@@ -49,6 +85,8 @@ impl Session {
             checkpoints: BTreeMap::new(),
             rev: 0,
             index: None,
+            dirty: Vec::new(),
+            dirty_floor: 0,
         })
     }
 
@@ -59,9 +97,15 @@ impl Session {
     /// Apply a group of ops atomically (all or nothing); one undo step.
     pub fn apply(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
         let mut inv = Vec::with_capacity(group.len());
+        let mut area = Some(ticad_model::Rect::EMPTY);
         for op in group {
+            let before = op_bounds(&self.board, &op);
             match ops::apply(&mut self.board, op) {
-                Ok(i) => inv.push(i),
+                Ok(i) => {
+                    let after = op_bounds(&self.board, &i);
+                    area = grow(area, before, after);
+                    inv.push(i);
+                }
                 Err(e) => {
                     for i in inv.into_iter().rev() {
                         let _ = ops::apply(&mut self.board, i);
@@ -73,40 +117,74 @@ impl Session {
         inv.reverse();
         self.undo.push(inv);
         self.redo.clear();
-        self.touch();
+        self.touch_area(area);
         Ok(())
     }
 
-    pub fn undo(&mut self) -> bool {
-        let Some(g) = self.undo.pop() else { return false };
+    /// Replace the whole board (e.g. accepting an agent's branch) as one revision.
+    pub fn replace_board(&mut self, b: Board) {
+        self.board = b;
+        self.undo.clear();
+        self.redo.clear();
+        self.touch_area(None);
+    }
+
+    /// Areas changed after revision `rev`, or None if unknown (whole board, or log dropped).
+    pub fn dirty_since(&self, rev: u64) -> Option<Vec<ticad_model::Rect>> {
+        if rev < self.dirty_floor {
+            return None;
+        }
+        let mut out = Vec::new();
+        for (r, a) in self.dirty.iter().filter(|(r, _)| *r > rev) {
+            let _ = r;
+            match a {
+                Some(a) if !a.is_empty() => out.push(*a),
+                Some(_) => {}
+                None => return None,
+            }
+        }
+        Some(out)
+    }
+
+    /// Apply a stored group (undo/redo), returning its inverse and the area it touched.
+    fn replay(&mut self, g: Vec<Op>) -> (Vec<Op>, Option<ticad_model::Rect>) {
         let mut inv = Vec::new();
+        let mut area = Some(ticad_model::Rect::EMPTY);
         for op in g {
+            let before = op_bounds(&self.board, &op);
             if let Ok(i) = ops::apply(&mut self.board, op) {
+                area = grow(area, before, op_bounds(&self.board, &i));
                 inv.push(i);
             }
         }
         inv.reverse();
+        (inv, area)
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(g) = self.undo.pop() else { return false };
+        let (inv, area) = self.replay(g);
         self.redo.push(inv);
-        self.touch();
+        self.touch_area(area);
         true
     }
 
     pub fn redo(&mut self) -> bool {
         let Some(g) = self.redo.pop() else { return false };
-        let mut inv = Vec::new();
-        for op in g {
-            if let Ok(i) = ops::apply(&mut self.board, op) {
-                inv.push(i);
-            }
-        }
-        inv.reverse();
+        let (inv, area) = self.replay(g);
         self.undo.push(inv);
-        self.touch();
+        self.touch_area(area);
         true
     }
 
-    fn touch(&mut self) {
+    fn touch_area(&mut self, area: Option<ticad_model::Rect>) {
         self.rev += 1;
+        self.dirty.push((self.rev, area));
+        if self.dirty.len() > 4096 {
+            let cut = self.dirty.len() - 2048;
+            self.dirty_floor = self.dirty[cut - 1].0;
+            self.dirty.drain(..cut);
+        }
     }
 
     pub fn checkpoint(&mut self, name: &str) {
@@ -118,7 +196,7 @@ impl Session {
         self.board = b;
         self.undo.clear();
         self.redo.clear();
-        self.touch();
+        self.touch_area(None);
         Ok(())
     }
 
@@ -206,5 +284,12 @@ fn label(inv: &[Op]) -> String {
         "(no change)".into()
     } else {
         parts.join(" ")
+    }
+}
+
+fn grow(area: Option<ticad_model::Rect>, a: Option<ticad_model::Rect>, b: Option<ticad_model::Rect>) -> Option<ticad_model::Rect> {
+    match (area, a, b) {
+        (Some(r), Some(a), Some(b)) => Some(r.union(&a).union(&b)),
+        _ => None,
     }
 }

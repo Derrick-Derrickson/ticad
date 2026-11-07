@@ -348,7 +348,14 @@ impl Ctx<'_> {
             "Type" => Val::S(type_name(s.item).into()),
             // KiCad's `Layer` is the item's own (primary) layer, not the layer being tested.
             "Layer" => Val::S(match s.item {
-                ItemRef::Track(i) => b.tracks[i as usize].layer.name(),
+                // A track being drawn is not on the board yet: its own layer is the one tested.
+                ItemRef::Track(i) => match b.tracks.get(i as usize) {
+                    Some(t) => t.layer.name(),
+                    None => match self.layer {
+                        Some(l) => l.name(),
+                        None => return Val::Null,
+                    },
+                },
                 // Multi-layer items have no single layer in KiCad's expression system.
                 ItemRef::Via(_) => return Val::Null,
                 ItemRef::Pad { fp, .. } => b.footprints[fp as usize].layer.name(),

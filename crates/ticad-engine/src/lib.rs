@@ -74,12 +74,100 @@ pub struct Engine {
     pub variants: Vec<Route>,
     /// Violations present when the board was opened, so `drc` can tell new ones from old.
     drc_baseline: Option<std::collections::HashSet<String>>,
+    /// Copper and edge violations of the last full-board check, at that session revision.
+    drc_cache: Option<(u64, Vec<Found>)>,
 }
 
 impl Default for Engine {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// A violation with its items already described, so it stays valid after edits elsewhere
+/// (item indices shift; descriptions and positions do not).
+#[derive(Clone, Debug)]
+struct Found {
+    kind: &'static str,
+    pos: Point,
+    layer: Option<LayerId>,
+    required: Option<Nm>,
+    actual: Option<Nm>,
+    items: Vec<String>,
+    /// Bounding box of each item except zone fills: a cached violation is re-checked when an
+    /// edit touches one of these (then that item is inside the re-checked area).
+    boxes: Vec<Rect>,
+}
+
+impl Found {
+    fn new(b: &Board, bbox_of: &std::collections::HashMap<ItemRef, Rect>, v: ticad_drc::Violation) -> Found {
+        // Zone fills only change through a refill (which invalidates everything), and copper
+        // checks reach a fill from the other item, so a fill does not widen the box.
+        // Violations among fills only (fill-to-fill, fill-to-edge) change only on a refill,
+        // which invalidates the whole cache: they get no boxes and are never re-checked locally.
+        let only_fills = v.items.iter().all(|i| matches!(i, ItemRef::ZoneFill { .. }));
+        let mut boxes: Vec<Rect> = v.items.iter().filter(|i| !matches!(i, ItemRef::ZoneFill { .. })).filter_map(|i| bbox_of.get(i).copied()).collect();
+        if boxes.is_empty() && !only_fills {
+            boxes.push(Rect::from_points(v.pos, v.pos));
+        }
+        Found { kind: v.kind, pos: v.pos, layer: v.layer, required: v.required, actual: v.actual, items: v.items.iter().map(|i| ticad_drc::describe(b, *i)).collect(), boxes }
+    }
+    fn key(&self) -> String {
+        let mut items = self.items.clone();
+        items.sort();
+        format!("{}|{}", self.kind, items.join("|"))
+    }
+}
+
+/// Copper clearance (each item pair once, as KiCad reports it) and copper-to-edge checks:
+/// the region-restricted part of DRC.
+fn local_checks(b: &Board, idx: &ticad_geom::CopperIndex, opt: &ticad_drc::DrcOptions, gpu: Option<&ticad_gpu::CapsuleBroadphase>) -> Vec<ticad_drc::Violation> {
+    let mut out = match gpu {
+        Some(bp) => ticad_drc::copper_clearance_gpu(b, idx, bp, opt),
+        None => ticad_drc::copper_clearance(b, idx, opt),
+    };
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|v| {
+        let mut k = v.items.clone();
+        k.sort();
+        seen.insert((v.kind, k))
+    });
+    out.extend(ticad_drc::edge_clearance(b, idx, opt));
+    out
+}
+
+/// Per-item sizes, hole-to-hole and unconnected items: whole-board, cheap.
+fn global_checks(b: &Board, idx: &ticad_geom::CopperIndex) -> Vec<ticad_drc::Violation> {
+    let mut out = ticad_drc::sizes(b);
+    out.extend(ticad_drc::hole_to_hole(b));
+    for e in ticad_conn::compute(b, idx).ratsnest {
+        out.push(ticad_drc::Violation { kind: "unconnected_items", items: vec![e.a_item, e.b_item], pos: e.a, layer: None, required: None, actual: Some(e.length as Nm) });
+    }
+    out
+}
+
+/// Merge overlapping rectangles; past `max` of them, collapse to their overall bounding box.
+fn merge_rects(mut rs: Vec<Rect>, max: usize) -> Vec<Rect> {
+    let mut changed = true;
+    while changed {
+        changed = false;
+        'outer: for i in 0..rs.len() {
+            for j in i + 1..rs.len() {
+                if rs[i].intersects(&rs[j]) {
+                    let u = rs[i].union(&rs[j]);
+                    rs.swap_remove(j);
+                    rs[i] = u;
+                    changed = true;
+                    break 'outer;
+                }
+            }
+        }
+    }
+    if rs.len() > max {
+        let u = rs.iter().fold(Rect::EMPTY, |a, r| a.union(r));
+        rs = vec![u];
+    }
+    rs
 }
 
 /// Identity of a violation that survives edits elsewhere (item indices shift; descriptions do not).
@@ -104,7 +192,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), last_view: None, broadphase: None, variants: Vec::new(), drc_baseline: None }
+        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), last_view: None, broadphase: None, variants: Vec::new(), drc_baseline: None, drc_cache: None }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -133,6 +221,7 @@ impl Engine {
         self.scene = None;
         self.route = None;
         self.drc_baseline = None;
+        self.drc_cache = None;
         // Snapshot existing violations (skipped on very large boards, where it is slow).
         let idx = self.s_mut()?.index();
         if idx.items.len() <= 20_000 {
@@ -578,11 +667,17 @@ impl Engine {
     // ------------------------------------------------------------------ DRC
     pub fn drc(&mut self, region: Option<Rect>, limit: usize) -> R<String> {
         let idx = self.s_mut()?.index();
+        let rev = self.s()?.rev();
         // TICAD_DRC = cpu | gpu | both | auto (default: GPU for large boards).
         let mode = std::env::var("TICAD_DRC").unwrap_or_else(|_| "auto".into());
         let opts = ticad_drc::DrcOptions { region, skip_unconnected: false };
         let large = idx.items.len() > 20_000 && region.is_none();
-        let want_gpu = mode == "gpu" || mode == "both" || (mode == "auto" && large);
+        // Incremental: re-check only the areas edited since the last full-board check.
+        let dirty = match (&self.drc_cache, region.is_none() && mode != "both" && mode != "gpu") {
+            (Some((crev, _)), true) => self.s()?.dirty_since(*crev),
+            _ => None,
+        };
+        let want_gpu = dirty.is_none() && (mode == "gpu" || mode == "both" || (mode == "auto" && large));
         if want_gpu && self.broadphase.is_none() {
             if let Some((d, q, _)) = ticad_gpu::compute_device() {
                 self.broadphase = Some(Arc::new(ticad_gpu::CapsuleBroadphase::new(d, q)));
@@ -590,31 +685,60 @@ impl Engine {
         }
         let b = &self.session.as_ref().unwrap().board;
         let t = std::time::Instant::now();
-        let use_gpu = (mode == "gpu" || (mode == "auto" && large)) && self.broadphase.is_some();
-        let mut v = ticad_drc::run_with(b, &idx, &opts, if use_gpu { self.broadphase.as_deref() } else { None });
-        let mut note = if use_gpu { " | copper search on GPU".to_string() } else { String::new() };
+        let bbox_of: std::collections::HashMap<ItemRef, Rect> = idx.items.iter().map(|it| (it.item, it.bbox)).fold(Default::default(), |mut m, (k, r)| {
+            m.entry(k).and_modify(|x: &mut Rect| *x = x.union(&r)).or_insert(r);
+            m
+        });
+        let found = |v: ticad_drc::Violation| Found::new(b, &bbox_of, v);
+        let mut note = String::new();
+        let local: Vec<Found> = match &dirty {
+            Some(rects) => {
+                let rects = merge_rects(rects.clone(), 24);
+                let (_, cached) = self.drc_cache.as_ref().unwrap();
+                let mut out: Vec<Found> = cached.iter().filter(|f| !rects.iter().any(|r| f.boxes.iter().any(|b| r.intersects(b)))).cloned().collect();
+                let kept = out.len();
+                let mut seen: std::collections::HashSet<String> = out.iter().map(|f| f.key()).collect();
+                for r in &rects {
+                    let o = ticad_drc::DrcOptions { region: Some(*r), skip_unconnected: true };
+                    for v in local_checks(b, &idx, &o, None) {
+                        let f = found(v);
+                        if seen.insert(f.key()) {
+                            out.push(f);
+                        }
+                    }
+                }
+                note = format!(" | incremental: {} areas re-checked, {kept} cached", rects.len());
+                out
+            }
+            None => {
+                let use_gpu = (mode == "gpu" || (mode == "auto" && large)) && self.broadphase.is_some();
+                if use_gpu {
+                    note = " | copper search on GPU".into();
+                }
+                local_checks(b, &idx, &opts, if use_gpu { self.broadphase.as_deref() } else { None }).into_iter().map(found).collect()
+            }
+        };
         if mode == "both" {
             if let Some(bp) = &self.broadphase {
-                let b = &self.session.as_ref().unwrap().board;
                 let g = ticad_drc::copper_clearance_gpu(b, &idx, bp, &opts);
-                let key = |x: &ticad_drc::Violation| {
-                    let mut i = x.items.clone();
-                    i.sort();
-                    (x.kind, i)
-                };
-                let cpu: std::collections::BTreeSet<_> = v.iter().filter(|x| matches!(x.kind, "clearance" | "shorting_items" | "hole_clearance")).map(key).collect();
-                let gpu: std::collections::BTreeSet<_> = g.iter().map(key).collect();
+                let cpu: std::collections::BTreeSet<String> = local.iter().filter(|x| matches!(x.kind, "clearance" | "shorting_items" | "hole_clearance")).map(|f| f.key()).collect();
+                let gpu: std::collections::BTreeSet<String> = g.into_iter().map(|v| found(v).key()).collect();
                 note = format!(" | gpu differential: {} cpu-only, {} gpu-only", cpu.difference(&gpu).count(), gpu.difference(&cpu).count());
             }
         }
-        let b = &self.session.as_ref().unwrap().board;
+        // Per-item and connectivity checks are global and cheap: always run in full.
+        let mut v: Vec<Found> = local.clone();
+        v.extend(global_checks(b, &idx).into_iter().map(found));
         let dt = t.elapsed();
+        if region.is_none() {
+            self.drc_cache = Some((rev, local));
+        }
         let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
         for x in &v {
             *counts.entry(x.kind).or_default() += 1;
         }
         // New violations first; ones already present when the board was opened are marked.
-        let old = |x: &ticad_drc::Violation| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&violation_key(b, x)));
+        let old = |x: &Found| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&x.key()));
         v.sort_by_key(|x| old(x));
         let n_old = v.iter().filter(|x| old(x)).count();
         let split = if self.drc_baseline.is_some() {
@@ -635,10 +759,26 @@ impl Engine {
                     (Some(r), Some(a)) => format!(" need {} have {}", mm(r), mm(a)),
                     _ => String::new(),
                 },
-                x.items.iter().map(|i| ticad_drc::describe(b, *i)).collect::<Vec<_>>().join(" | ")
+                x.items.join(" | ")
             );
         }
         Ok(o)
+    }
+
+    /// Keys of every violation a full-board check reports now (for tests and differential runs).
+    pub fn drc_keys(&mut self, incremental: bool) -> R<std::collections::BTreeSet<String>> {
+        // A full check leaves the incremental cache as it was.
+        let saved = if incremental { None } else { Some(self.drc_cache.take()) };
+        let idx = self.s_mut()?.index();
+        let _ = self.drc(None, 0)?;
+        let b = &self.session.as_ref().unwrap().board;
+        let mut keys: std::collections::BTreeSet<String> = self.drc_cache.as_ref().unwrap().1.iter().map(|f| f.key()).collect();
+        let bbox_of = std::collections::HashMap::new();
+        keys.extend(global_checks(b, &idx).into_iter().map(|v| Found::new(b, &bbox_of, v).key()));
+        if let Some(c) = saved {
+            self.drc_cache = c;
+        }
+        Ok(keys)
     }
 
     // ------------------------------------------------------------------ view

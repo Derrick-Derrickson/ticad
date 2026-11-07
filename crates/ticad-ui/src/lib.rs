@@ -910,8 +910,7 @@ fn panels(root: &mut egui::Ui, ui: &mut Ui) {
                 if h.button("Accept branch").clicked() {
                     if let (Some(b), Some(s)) = (ui.agent_result.take(), ui.engine.session.as_mut()) {
                         s.checkpoint("before-agent");
-                        s.board = b;
-                        s.apply(vec![]).ok();
+                        s.replace_board(b);
                         ui.log.push("accepted agent branch (checkpoint 'before-agent' kept)".into());
                     }
                     ui.preview = None;

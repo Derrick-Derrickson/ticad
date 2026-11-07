@@ -76,45 +76,52 @@ fn anchors(b: &Board, it: ItemRef) -> Vec<Point> {
 }
 
 pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
+    use rayon::prelude::*;
     let n = idx.items.len();
-    let mut uf = UnionFind::new(n);
-    let mut cand = Vec::new();
-    for (i, it) in idx.items.iter().enumerate() {
-        if it.net.is_none() || it.hole_only {
-            continue;
-        }
-        for l in it.layers.iter() {
-            cand.clear();
-            idx.query(l, &it.bbox.inflate(1), &mut cand);
-            cand.sort_unstable();
-            cand.dedup_by_key(|e| e.0);
-            for &(j, _) in &cand {
-                if j as usize <= i {
-                    continue;
-                }
-                let jt = &idx.items[j as usize];
-                if jt.hole_only || !(jt.net == it.net || jt.has_net(it.net) || it.has_net(jt.net)) || !jt.bbox.intersects(&it.bbox.inflate(1)) {
-                    continue;
-                }
-                if uf.find(i as u32) == uf.find(j) {
-                    continue;
-                }
-                if idx.gap_items(i as u32, j, l, 1.0) <= 0.5 {
-                    uf.union(i as u32, j);
-                }
+    // Contacts between same-net items, found in parallel; joined afterwards.
+    let contacts: Vec<(u32, u32)> = (0..n)
+        .into_par_iter()
+        .flat_map_iter(|i| {
+            let it = &idx.items[i];
+            let mut out = Vec::new();
+            if it.net.is_none() || it.hole_only {
+                return out.into_iter();
             }
-            // Fills fully containing this item (no edge in its cells).
-            if it.fill.is_none() {
-                if let Some(p) = it.prims.first() {
-                    let probe = p.anchor();
-                    for f in idx.fills_containing(l, probe) {
-                        if idx.items[f as usize].net == it.net {
-                            uf.union(i as u32, f);
+            let mut cand = Vec::new();
+            for l in it.layers.iter() {
+                cand.clear();
+                idx.query(l, &it.bbox.inflate(1), &mut cand);
+                cand.sort_unstable();
+                cand.dedup_by_key(|e| e.0);
+                for &(j, _) in &cand {
+                    if j as usize <= i {
+                        continue;
+                    }
+                    let jt = &idx.items[j as usize];
+                    if jt.hole_only || !(jt.net == it.net || jt.has_net(it.net) || it.has_net(jt.net)) || !jt.bbox.intersects(&it.bbox.inflate(1)) {
+                        continue;
+                    }
+                    if idx.gap_items(i as u32, j, l, 1.0) <= 0.5 {
+                        out.push((i as u32, j));
+                    }
+                }
+                // Fills fully containing this item (no edge in its cells).
+                if it.fill.is_none() {
+                    if let Some(p) = it.prims.first() {
+                        for f in idx.fills_containing(l, p.anchor()) {
+                            if idx.items[f as usize].net == it.net {
+                                out.push((i as u32, f));
+                            }
                         }
                     }
                 }
             }
-        }
+            out.into_iter()
+        })
+        .collect();
+    let mut uf = UnionFind::new(n);
+    for (a, c) in contacts {
+        uf.union(a, c);
     }
     let cluster: Vec<u32> = (0..n as u32).map(|i| uf.find(i)).collect();
 
@@ -135,9 +142,14 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
         }
     }
     let mut ratsnest = Vec::new();
+    let mut per_net: Vec<(NetId, HashMap<u32, Vec<(Point, ItemRef)>>)> = per_net.into_iter().collect();
+    per_net.sort_by_key(|(n, _)| *n);
     for (net, clusters) in per_net {
         // Every cluster with an anchor participates (KiCad also links stray track/via clusters).
-        let cl: Vec<&Vec<(Point, ItemRef)>> = clusters.values().filter(|v| !v.is_empty()).collect();
+        // Clusters in id order, so equal-length choices come out the same every time.
+        let mut cl: Vec<(u32, &Vec<(Point, ItemRef)>)> = clusters.iter().filter(|(_, v)| !v.is_empty()).map(|(c, v)| (*c, v)).collect();
+        cl.sort_by_key(|(c, _)| *c);
+        let cl: Vec<&Vec<(Point, ItemRef)>> = cl.into_iter().map(|(_, v)| v).collect();
         if cl.len() < 2 {
             continue;
         }

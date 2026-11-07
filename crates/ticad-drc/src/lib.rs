@@ -672,7 +672,9 @@ fn cpu_pairs(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &
         .flat_map_iter(|i| {
             let it = &idx.items[i as usize];
             let mut v = Vec::new();
-            if opt.region.is_some_and(|r| !r.intersects(&it.bbox)) {
+            // In a region check, fills (whose boxes span the board) are reached from the other
+            // item: via their nearby edges or because they contain it.
+            if opt.region.is_some_and(|r| !r.intersects(&it.bbox) || it.fill.is_some()) {
                 return v.into_iter();
             }
             let cap_i = is_capsule_item(it);
@@ -681,8 +683,21 @@ fn cpu_pairs(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &
             for l in it.layers.iter() {
                 cand.clear();
                 idx.query(l, &it.bbox.inflate(max_clear + 1), &mut cand);
+                // Fills are indexed by their edges: an item lying wholly inside another net's
+                // fill has no nearby fill edge, so add the fills containing it explicitly.
+                if it.fill.is_none() && !it.prims.is_empty() {
+                    for f in idx.fills_containing(l, it.prims[0].anchor()) {
+                        cand.push((f, 0));
+                    }
+                }
                 for &(j, _) in &cand {
-                    if j <= i || !seen.insert(j) {
+                    // Each pair once, from its lower index. In a region check a pair whose
+                    // lower item lies outside the region is checked from the higher one.
+                    let lower_checked = opt.region.is_none_or(|r| {
+                        let jt = &idx.items[j as usize];
+                        jt.fill.is_none() && r.intersects(&jt.bbox)
+                    });
+                    if j == i || (j < i && lower_checked) || !seen.insert(j) {
                         continue;
                     }
                     if skip_capsule_pairs && cap_i && is_capsule_item(&idx.items[j as usize]) {
@@ -807,7 +822,9 @@ pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Vio
     let mut fill_v: Vec<Violation> = idx
         .items
         .par_iter()
-        .filter(|it| it.fill.is_some() && opt.region.is_none_or(|r| r.intersects(&it.bbox)))
+        // Fills only change on a refill, which is always a whole-board check: a region check
+        // (incremental DRC) leaves them out.
+        .filter(|it| it.fill.is_some() && opt.region.is_none())
         .filter_map(|it| {
             let f = it.fill.as_ref().unwrap();
             let mut best = f64::INFINITY;
