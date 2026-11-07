@@ -619,6 +619,9 @@ pub fn apply_project(b: &mut Board, json: &str) {
         set(&mut b.rules.min_copper_edge_clearance, "min_copper_edge_clearance");
         set(&mut b.rules.min_hole_to_hole, "min_hole_to_hole");
         set(&mut b.rules.min_annular_ring, "min_via_annular_width");
+        if let Some(n) = r.get("min_resolved_spokes").and_then(|x| x.as_u64()) {
+            b.rules.min_resolved_spokes = n as u32;
+        }
     }
     if let Some(ns) = v.get("net_settings") {
         if let Some(classes) = ns.get("classes").and_then(|c| c.as_array()) {

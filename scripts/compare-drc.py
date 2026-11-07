@@ -10,7 +10,7 @@ import json, subprocess, glob, os
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 exe = os.path.join(root, "target/release/examples/drc_json")
 KINDS = ["clearance", "shorting_items", "hole_clearance", "copper_edge_clearance", "track_width", "via_diameter",
-         "annular_width", "drill_out_of_range", "hole_to_hole"]
+         "annular_width", "drill_out_of_range", "hole_to_hole", "starved_thermal"]
 print(f"{'board':<30}" + "".join(f"{k[:11]:>13}" for k in KINDS) + "   unconn     ms")
 tot_miss = tot_fp = tot_k = tot_t = 0
 for g in sorted(glob.glob(os.path.join(root, "corpus/golden/*.drc.json"))):

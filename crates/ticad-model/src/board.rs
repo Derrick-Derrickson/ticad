@@ -254,6 +254,8 @@ pub struct Rules {
     pub min_copper_edge_clearance: Nm,
     pub min_hole_to_hole: Nm,
     pub min_annular_ring: Nm,
+    /// Thermal spokes a zone-connected pad needs ("min_resolved_spokes", KiCad default 2).
+    pub min_resolved_spokes: u32,
     pub netclasses: Vec<NetClass>,
     /// net name -> netclass index
     pub net_to_class: HashMap<String, usize>,
@@ -275,6 +277,7 @@ impl Default for Rules {
             min_copper_edge_clearance: 500_000,
             min_hole_to_hole: 250_000,
             min_annular_ring: 100_000,
+            min_resolved_spokes: 2,
             netclasses: Vec::new(),
             net_to_class: HashMap::new(),
         }

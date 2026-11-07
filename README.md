@@ -104,7 +104,7 @@ adapters, so rendering and compute can run on different GPUs.
 | check | result |
 |---|---|
 | s-expression round trip | 18/18 boards byte-identical to KiCad's formatter |
-| DRC vs KiCad (item-level) | **18/18 boards: 0 missed, 0 false positives** over 830 KiCad violations (`scripts/compare-drc.py`) |
+| DRC vs KiCad (item-level) | **19/19 boards: 0 missed, 0 false positives** over 834 KiCad violations, including starved thermals (`scripts/compare-drc.py`) |
 | connectivity | matches KiCad's unconnected count (e.g. 148/148) |
 | incremental DRC vs full DRC (randomised edits: tracks across nets, removals, vias, footprint moves, undo/redo) | identical violation sets over 600 steps on 4 boards and 15 steps each on jetson, video, sonde xilinx, cm5_minima; jetson `drc` after one edit 664 ms → 139 ms |
 | push and shove (`>!`, `route_shove`, UI Shift+click) | 76 parallel-segment attempts on interf_u, pic_programmer, multichannel_mixer: 36 pushed tracks aside (up to 5 lines at once); every change kept all connections, added no violations after refill, and undid exactly |
@@ -128,8 +128,7 @@ adapters, so rendering and compute can run on different GPUs.
   streaming harness cheaper than tool calls on most runs, but the cost is dominated by re-reading
   cached context each turn, not by per-call JSON overhead.
 - Phase 3 on a dense board is not complete: on interf_u the model routed 92% of connections and
-  stalled on the last ~11 in the turn budget. ticad's DRC has no starved-thermal check (KiCad found
-  2 more than on the original).
+  stalled on the last ~11 in the turn budget.
 - Incremental DRC re-checks only edited areas, but the copper index and connectivity are still
   rebuilt for the whole board after each edit (~100 ms on the largest board).
 - Push-and-shove reshapes tracks only (vias are not pushed) and refuses when a pad or via holds a

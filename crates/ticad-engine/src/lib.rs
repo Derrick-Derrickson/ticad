@@ -140,6 +140,7 @@ fn local_checks(b: &Board, idx: &ticad_geom::CopperIndex, opt: &ticad_drc::DrcOp
 fn global_checks(b: &Board, idx: &ticad_geom::CopperIndex) -> Vec<ticad_drc::Violation> {
     let mut out = ticad_drc::sizes(b);
     out.extend(ticad_drc::hole_to_hole(b));
+    out.extend(ticad_drc::starved_thermals(b));
     for e in ticad_conn::compute(b, idx).ratsnest {
         out.push(ticad_drc::Violation { kind: "unconnected_items", items: vec![e.a_item, e.b_item], pos: e.a, layer: None, required: None, actual: Some(e.length as Nm) });
     }
@@ -756,6 +757,8 @@ impl Engine {
                 x.pos,
                 x.layer.map(|l| format!(" {l}")).unwrap_or_default(),
                 match (x.required, x.actual) {
+                    // Spoke counts are counts, not lengths.
+                    (Some(r), Some(a)) if x.kind == "starved_thermal" => format!(" needs {r} spokes, has {a}"),
                     (Some(r), Some(a)) => format!(" need {} have {}", mm(r), mm(a)),
                     _ => String::new(),
                 },
