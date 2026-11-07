@@ -37,3 +37,24 @@ fn scripted_agent_routes_and_recovers_from_reject() {
     assert_eq!(body["model"], "claude-opus-5-5");
     assert_eq!(body["cache_control"]["type"], "ephemeral");
 }
+
+#[test]
+fn batched_queries_do_not_cut_the_turn_and_old_images_are_stubbed() {
+    let mut e = Engine::new();
+    e.open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/multichannel/multichannel_mixer-unrouted.kicad_pcb")).unwrap();
+    // Each turn asks for three views; with batching all three run in the same turn.
+    let look = "?v fit:ref:IC1 t64\n?v fit:ref:RV3 t64\n?v fit:ref:C10 t64\n".to_string();
+    let turns = vec![look.clone(), "Let me check the area again.\n".to_string() + &look, look, "done\n".into()];
+    let model = Scripted { turns, requests: vec![] };
+    let cfg = AgentConfig { verbose: false, max_images: 4, ..Default::default() };
+    let mut agent = Agent::new(model, cfg, &e, "look around");
+    let st = agent.run(&mut e, &mut |_| {});
+    assert!(st.finished, "{st:?}");
+    assert_eq!(st.turns, 4, "views and prose must not end a turn early");
+    assert_eq!(st.lines, 11, "9 views + 1 ignored note + done");
+    assert_eq!(st.rejects, 0);
+    let imgs: usize = agent.messages.iter().filter_map(|m| m["content"].as_array()).map(|c| c.iter().filter(|b| b["type"] == "image").count()).sum();
+    assert!(imgs <= 4, "kept {imgs} images");
+    let stubs = serde_json::to_string(&agent.messages).unwrap().matches("older image removed").count();
+    assert!(stubs > 0);
+}

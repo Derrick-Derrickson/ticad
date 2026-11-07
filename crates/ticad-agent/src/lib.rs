@@ -45,11 +45,14 @@ pub struct AgentConfig {
     pub manual: bool,
     /// Old behaviour: cut the stream at every query or view, not only at rejections.
     pub stop_on_query: bool,
+    /// Images kept in the conversation. Past this, the oldest are swapped for text stubs in
+    /// one batch (down to half the limit), so the cache prefix breaks rarely. 0 = keep all.
+    pub max_images: usize,
 }
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        AgentConfig { model: "claude-opus-5-5".into(), effort: "medium".into(), max_turns: 60, max_tokens: 64000, images_per_turn: 4, fallbacks: true, verbose: true, manual: false, stop_on_query: false }
+        AgentConfig { model: "claude-opus-5-5".into(), effort: "medium".into(), max_turns: 60, max_tokens: 64000, images_per_turn: 4, fallbacks: true, verbose: true, manual: false, stop_on_query: false, max_images: 12 }
     }
 }
 
@@ -121,10 +124,36 @@ impl<M: Model> Agent<M> {
         b
     }
 
+    /// Swap the oldest images for text stubs once there are more than `max_images`.
+    fn trim_images(&mut self) -> usize {
+        let max = self.cfg.max_images;
+        let is_img = |b: &Value| b["type"] == "image";
+        let total: usize = self.messages.iter().filter_map(|m| m["content"].as_array()).map(|c| c.iter().filter(|b| is_img(b)).count()).sum();
+        if max == 0 || total <= max {
+            return 0;
+        }
+        let mut drop = total - max / 2;
+        let dropped = drop;
+        for m in self.messages.iter_mut() {
+            let Some(c) = m["content"].as_array_mut() else { continue };
+            for b in c.iter_mut() {
+                if drop > 0 && is_img(b) {
+                    *b = json!({"type": "text", "text": "[older image removed to save context; look again with ?v if needed]"});
+                    drop -= 1;
+                }
+            }
+        }
+        dropped
+    }
+
     /// Run until the model writes `done`, the board is fully routed, or max_turns.
     pub fn run(&mut self, engine: &mut Engine, log: &mut dyn FnMut(&str)) -> RunStats {
         for _ in 0..self.cfg.max_turns {
             self.stats.turns += 1;
+            let dropped = self.trim_images();
+            if dropped > 0 && self.cfg.verbose {
+                log(&format!("[context: replaced {dropped} older images with stubs]"));
+            }
             let body = self.body();
             let mut blocks: Vec<Block> = Vec::new();
             let mut sx = StreamExec::default();

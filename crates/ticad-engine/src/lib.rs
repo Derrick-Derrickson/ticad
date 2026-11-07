@@ -72,12 +72,21 @@ pub struct Engine {
     broadphase: Option<Arc<ticad_gpu::CapsuleBroadphase>>,
     /// Candidate routes from the last `route_variants` call.
     pub variants: Vec<Route>,
+    /// Violations present when the board was opened, so `drc` can tell new ones from old.
+    drc_baseline: Option<std::collections::HashSet<String>>,
 }
 
 impl Default for Engine {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Identity of a violation that survives edits elsewhere (item indices shift; descriptions do not).
+fn violation_key(b: &Board, x: &ticad_drc::Violation) -> String {
+    let mut items: Vec<String> = x.items.iter().map(|i| ticad_drc::describe(b, *i)).collect();
+    items.sort();
+    format!("{}|{}", x.kind, items.join("|"))
 }
 
 pub fn mm(nm: Nm) -> String {
@@ -95,7 +104,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), last_view: None, broadphase: None, variants: Vec::new() }
+        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), last_view: None, broadphase: None, variants: Vec::new(), drc_baseline: None }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -123,6 +132,14 @@ impl Engine {
         self.session = Some(s);
         self.scene = None;
         self.route = None;
+        self.drc_baseline = None;
+        // Snapshot existing violations (skipped on very large boards, where it is slow).
+        let idx = self.s_mut()?.index();
+        if idx.items.len() <= 20_000 {
+            let b = &self.session.as_ref().unwrap().board;
+            let v = ticad_drc::run_with(b, &idx, &ticad_drc::DrcOptions::default(), None);
+            self.drc_baseline = Some(v.iter().map(|x| violation_key(b, x)).collect());
+        }
         self.info()
     }
 
@@ -515,17 +532,26 @@ impl Engine {
             }
         }
         let b = &self.session.as_ref().unwrap().board;
-        v.retain(|_| true);
         let dt = t.elapsed();
         let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
         for x in &v {
             *counts.entry(x.kind).or_default() += 1;
         }
-        let mut o = format!("DRC {} violations in {:.0?}: {:?}{note}\n", v.len(), dt, counts);
+        // New violations first; ones already present when the board was opened are marked.
+        let old = |x: &ticad_drc::Violation| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&violation_key(b, x)));
+        v.sort_by_key(|x| old(x));
+        let n_old = v.iter().filter(|x| old(x)).count();
+        let split = if self.drc_baseline.is_some() {
+            format!(" | {} new since the board was opened, {} pre-existing (leave those alone)", v.len() - n_old, n_old)
+        } else {
+            String::new()
+        };
+        let mut o = format!("DRC {} violations in {:.0?}: {:?}{split}{note}\n", v.len(), dt, counts);
         for (i, x) in v.iter().filter(|x| x.kind != "unconnected_items").take(limit).enumerate() {
             let _ = writeln!(
                 o,
-                "#{i} {} @{}{}{} :: {}",
+                "#{i}{} {} @{}{}{} :: {}",
+                if old(x) { " [pre-existing]" } else { "" },
                 x.kind,
                 x.pos,
                 x.layer.map(|l| format!(" {l}")).unwrap_or_default(),
