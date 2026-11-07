@@ -551,6 +551,45 @@ impl Engine {
         Ok(format!("ripped up {n} items of {net}"))
     }
 
+    /// Route the remaining connections automatically, ripping up and re-routing other nets'
+    /// tracks where a connection has no free path (`rip`). One undoable change.
+    pub fn finish(&mut self, secs: f64, rip: bool) -> R<String> {
+        if self.route.is_some() {
+            return Err(EngineError("a route is active: commit (.) or abort (x) it first".into()));
+        }
+        let b = self.board()?.clone();
+        let o = ticad_route::finish::FinishOptions { budget: std::time::Duration::from_secs_f64(secs.max(1.0)), rip, ..Default::default() };
+        let t = std::time::Instant::now();
+        let f = ticad_route::finish::finish(&b, &o);
+        let mut ops: Vec<Op> = f.removed_tracks.iter().map(|u| Op::RemoveTrack { uuid: u.clone() }).collect();
+        ops.extend(f.removed_vias.iter().map(|u| Op::RemoveVia { uuid: u.clone() }));
+        ops.extend(f.added_tracks.iter().cloned().map(Op::AddTrack));
+        ops.extend(f.added_vias.iter().cloned().map(Op::AddVia));
+        ops.extend(f.zone_fills.iter().cloned().map(|(uuid, fills)| Op::SetZoneFills { uuid, fills }));
+        if !ops.is_empty() {
+            self.apply(ops)?;
+        }
+        let mut o = format!(
+            "FINISH in {:.1?}: unrouted {} -> {} ({} routed directly, {} by ripping up and re-routing others; {} tracks and {} vias removed, {} and {} added; zones refilled). Run drc to check.\n",
+            t.elapsed(),
+            f.before,
+            f.after,
+            f.routed,
+            f.routed_by_rip,
+            f.removed_tracks.len(),
+            f.removed_vias.len(),
+            f.added_tracks.len(),
+            f.added_vias.len()
+        );
+        for l in f.log.iter().take(40) {
+            let _ = writeln!(o, "  {l}");
+        }
+        if f.log.len() > 40 {
+            let _ = writeln!(o, "  ... {} more", f.log.len() - 40);
+        }
+        Ok(o)
+    }
+
     /// Update pad nets from a KiCad netlist (`.net`, e.g. exported by manta or Eeschema).
     pub fn import_netlist(&mut self, path: &Path) -> R<String> {
         let src = std::fs::read_to_string(path).map_err(|e| EngineError(format!("{}: {e}", path.display())))?;

@@ -1,0 +1,30 @@
+# fin on bench/exittest-route-interf_u/interf_u.kicad_pcb (the board the model left after the Phase 3 run), 2026-11-07
+# command: target/release/examples/finish_board IN OUT 400   (machine heavily loaded by other jobs: load ~18 on 12 cores)
+before: DRC 15 violations in 40ms: {"copper_edge_clearance": 1, "unconnected_items": 14} | 0 new since the board was opened, 15 pre-existing (leave those alone)
+FINISH in 253.6s: unrouted 14 -> 9 (2 routed directly, 2 by ripping up and re-routing others; 47 tracks and 2 vias removed, 148 and 19 added; zones refilled). Run drc to check.
+  [GND] 166.4,90.17 -> 158.115,92.71: ripping 2 items left 14 unrouted (was 14); undone
+  [GND] 116.205,105.41 -> 123.825,112.903: routed by ripping up 1 track(s) and 0 via(s), 1 re-routed, 0 not; unrouted 14 -> 13
+  [GND] 166.4,90.17 -> 158.115,92.71: ripping 2 items left 13 unrouted (was 13); undone
+  [GND] 151.765,112.903 -> 146.685,124.46: routed
+  [GND] 158.115,92.71 -> 150.765,111.803: ripped 11 items but still could not route: target is on no reachable layer
+  [/MATCHL] 98.425,116.84 -> 126.365,112.903: ripping 8 items left 13 unrouted (was 12); undone
+  [/PROG-] 136.525,105.283 -> 170.815,95.25: routed by ripping up 6 track(s) and 0 via(s), 4 re-routed, 1 not; unrouted 12 -> 10
+  [GND] 158.115,92.71 -> 150.765,111.803: ripping 8 items left 10 unrouted (was 10); undone
+  [/MATCHL] 98.425,116.84 -> 126.365,112.903: ripping 8 items left 11 unrouted (was 10); undone
+  [/PC-A1] 126.365,124.46 -> 150.495,97.79: ripping 8 items left 10 unrouted (was 10); undone
+  [/PC-A3] 133.985,124.46 -> 145.415,90.17: no path even through other nets
+  [/PC-AEN] 142.875,126 -> 165.735,97.79: ripping 7 items left 11 unrouted (was 10); undone
+  [/PC-A2] 131.445,124.46 -> 153.035,95.25: ripping 9 items left 12 unrouted (was 10); undone
+  [/PC-A0] 128.905,124.46 -> 155.575,95.25: ripping 7 items left 11 unrouted (was 10); undone
+  [/LED1] 144.145,41.91 -> 147.955,95.25: ripping 2 items left 10 unrouted (was 10); undone
+  [/PC-A8] 103.505,124.46 -> 142.875,85.09: would rip up 13 items
+  [/PC-A5] 98.425,124.46 -> 145.415,87.63: routed
+
+filled 1 zone-layers (11 polygons, 0 zones changed) in 305ms
+after: DRC 10 violations in 93ms: {"copper_edge_clearance": 1, "unconnected_items": 9} | 1 new since the board was opened, 9 pre-existing (leave those alone)
+#0 [pre-existing] copper_edge_clearance @83.274788,35.560799 B.Cu need 0 have 0 :: zone [GND] 
+
+
+# kicad-cli pcb drc --severity-all
+in: {'starved_thermal': 1, 'copper_edge_clearance': 1, 'lib_footprint_issues': 25} unconnected 14
+out: {'starved_thermal': 1, 'copper_edge_clearance': 1, 'lib_footprint_issues': 25} unconnected 9

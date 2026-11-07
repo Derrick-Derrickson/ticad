@@ -1,0 +1,506 @@
+//! Finishing: route the connections that are still missing.
+//!
+//! Each unrouted connection (shortest first) is tried with the walkaround router. If there is no
+//! free path, a rip-up search lets the path cross other nets' unlocked tracks and vias at a
+//! cost; whatever it crosses is ripped up (with the stubs that are left dangling), the
+//! connection is routed through the exact checker, and the ripped connections are re-routed.
+//! The attempt is kept only if the board ends up with fewer unrouted connections, counted with
+//! the zones refilled (a new track can cut a pour in two).
+
+use crate::auto::{self, AutoOptions, RipUp, Step};
+use crate::{Route, Start};
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+use ticad_conn::RatsnestEdge;
+use ticad_geom::prim::gap;
+use ticad_geom::{CopperIndex, CopperItem, ItemRef, Prim};
+use ticad_model::*;
+
+#[derive(Clone, Debug)]
+pub struct FinishOptions {
+    /// Stop after this long.
+    pub budget: Duration,
+    /// Allow ripping up other nets.
+    pub rip: bool,
+    /// Path-length penalty (nm) per grid step through a rippable item's clearance area.
+    pub rip_cost: f64,
+    /// At most this many items ripped for one connection.
+    pub max_ripped: usize,
+}
+
+impl Default for FinishOptions {
+    fn default() -> Self {
+        FinishOptions { budget: Duration::from_secs(120), rip: true, rip_cost: 400_000.0, max_ripped: 12 }
+    }
+}
+
+/// A zone's filled polygons, per layer.
+pub type ZoneFill = Vec<(LayerId, Vec<Point>)>;
+
+/// The edit finishing makes, and what happened.
+#[derive(Debug, Default)]
+pub struct Finished {
+    pub removed_tracks: Vec<String>,
+    pub removed_vias: Vec<String>,
+    pub added_tracks: Vec<Track>,
+    pub added_vias: Vec<Via>,
+    /// Zones whose fill changed (uuid, new fills): finishing leaves the zones refilled.
+    pub zone_fills: Vec<(String, ZoneFill)>,
+    pub before: usize,
+    pub after: usize,
+    /// Connections routed directly / by ripping something up.
+    pub routed: usize,
+    pub routed_by_rip: usize,
+    /// One line per connection attempted.
+    pub log: Vec<String>,
+}
+
+pub fn finish(b: &Board, o: &FinishOptions) -> Finished {
+    let t0 = Instant::now();
+    let mut work = b.clone();
+    refill(&mut work);
+    let before = unrouted(&work);
+    let mut done = Finished { before, ..Default::default() };
+    // Connections already given up on (net + end points), so each is tried once per state.
+    let mut tried: HashSet<(NetId, Point, Point)> = HashSet::new();
+    loop {
+        if t0.elapsed() > o.budget {
+            done.log.push("time budget used up".into());
+            break;
+        }
+        let mut edges = ticad_conn::ratsnest(&work);
+        edges.sort_by(|a, c| a.length.total_cmp(&c.length));
+        let Some(e) = edges.into_iter().find(|e| !tried.contains(&key(e))) else { break };
+        tried.insert(key(&e));
+        let name = work.net_name(e.net).to_owned();
+        let idx = CopperIndex::build(&work);
+        match route_edge(&work, &idx, &e) {
+            Ok(r) => {
+                let was = unrouted(&work);
+                let mut nb = work.clone();
+                add_route(&mut nb, &r);
+                refill(&mut nb);
+                let now = unrouted(&nb);
+                if now < was {
+                    work = nb;
+                    done.routed += 1;
+                    done.log.push(format!("[{name}] {} -> {}: routed", e.a, e.b));
+                } else {
+                    done.log.push(format!("[{name}] {} -> {}: routed, but it cut a zone ({was} -> {now} unrouted); undone", e.a, e.b));
+                }
+                continue;
+            }
+            Err(why) if !o.rip => {
+                done.log.push(format!("[{name}] {} -> {}: {why}", e.a, e.b));
+                continue;
+            }
+            Err(_) => {}
+        }
+        let deadline = t0 + o.budget;
+        match rip_and_route(&work, &idx, &e, o, 2, &HashSet::new(), deadline) {
+            Ok((nb, note)) => {
+                work = nb;
+                done.routed_by_rip += 1;
+                done.log.push(format!("[{name}] {} -> {}: {note}", e.a, e.b));
+                // The board changed shape: earlier failures may succeed now.
+                tried.clear();
+                tried.insert(key(&e));
+            }
+            Err(why) => done.log.push(format!("[{name}] {} -> {}: {why}", e.a, e.b)),
+        }
+    }
+    cleanup_vias(b, &mut work);
+    done.after = unrouted(&work);
+    let (ot, ov): (HashSet<&str>, HashSet<&str>) = (b.tracks.iter().map(|t| t.uuid.as_str()).collect(), b.vias.iter().map(|v| v.uuid.as_str()).collect());
+    let (nt, nv): (HashSet<&str>, HashSet<&str>) = (work.tracks.iter().map(|t| t.uuid.as_str()).collect(), work.vias.iter().map(|v| v.uuid.as_str()).collect());
+    done.removed_tracks = b.tracks.iter().filter(|t| !nt.contains(t.uuid.as_str())).map(|t| t.uuid.clone()).collect();
+    done.removed_vias = b.vias.iter().filter(|v| !nv.contains(v.uuid.as_str())).map(|v| v.uuid.clone()).collect();
+    done.added_tracks = work.tracks.iter().filter(|t| !ot.contains(t.uuid.as_str())).cloned().collect();
+    done.added_vias = work.vias.iter().filter(|v| !ov.contains(v.uuid.as_str())).cloned().collect();
+    if done.routed + done.routed_by_rip > 0 {
+        done.zone_fills = b.zones.iter().zip(&work.zones).filter(|(o, n)| n.keepout.is_none() && o.fills != n.fills).map(|(_, n)| (n.uuid.clone(), n.fills.clone())).collect();
+    }
+    done
+}
+
+/// Refill the zones (if there are any) so connectivity through pours is current.
+fn refill(b: &mut Board) {
+    if b.zones.iter().all(|z| z.keepout.is_some()) {
+        return;
+    }
+    let (fills, _) = ticad_zone::fill_all(b);
+    for (z, f) in b.zones.iter_mut().zip(fills) {
+        if z.keepout.is_none() {
+            z.fills = f;
+        }
+    }
+}
+
+fn unrouted(b: &Board) -> usize {
+    ticad_conn::ratsnest(b).len()
+}
+
+fn key(e: &RatsnestEdge) -> (NetId, Point, Point) {
+    (e.net, e.a, e.b)
+}
+
+fn add_route(b: &mut Board, r: &Route) {
+    b.tracks.extend(r.tracks.iter().cloned());
+    b.vias.extend(r.vias.iter().cloned());
+}
+
+/// Ways to start a route at one end of a connection: (start, layer).
+fn starts(b: &Board, idx: &CopperIndex, it: ItemRef, at: Point) -> Vec<(Option<String>, Point, LayerId)> {
+    let layers: Vec<LayerId> = idx.items.iter().filter(|x| x.item == it && !x.hole_only).flat_map(|x| x.layers.copper().iter().collect::<Vec<_>>()).collect();
+    let pad = match it {
+        ItemRef::Pad { fp, pad } => {
+            let f = &b.footprints[fp as usize];
+            Some(format!("{}.{}", f.reference, f.pads[pad as usize].number))
+        }
+        _ => None,
+    };
+    let mut v: Vec<(Option<String>, Point, LayerId)> = Vec::new();
+    for l in layers {
+        if !v.iter().any(|x| x.2 == l) {
+            v.push((pad.clone(), at, l));
+        }
+    }
+    v
+}
+
+fn target_layers(idx: &CopperIndex, it: ItemRef) -> LayerSet {
+    let mut s = LayerSet::EMPTY;
+    for x in idx.items.iter().filter(|x| x.item == it && !x.hole_only) {
+        s = s.union(x.layers.copper());
+    }
+    s
+}
+
+fn begin(b: &Board, idx: &CopperIndex, net: NetId, start: &(Option<String>, Point, LayerId)) -> Option<Route> {
+    let name = b.net_name(net).to_owned();
+    let r = match &start.0 {
+        // A pad spec can be ambiguous (duplicate references); fall back to the point.
+        Some(spec) => Route::begin(b, idx, Start::Pad(spec), Some(start.2), None).ok().filter(|r| r.net == net),
+        None => None,
+    };
+    r.or_else(|| Route::begin(b, idx, Start::Point { at: start.1, layer: start.2, net: Some(&name) }, Some(start.2), None).ok())
+}
+
+/// Route connection `e` with the walkaround router (either direction, any start layer).
+fn route_edge(b: &Board, idx: &CopperIndex, e: &RatsnestEdge) -> Result<Route, String> {
+    let mut last = "no start layer".to_owned();
+    // Both directions: the search window and the cleared end areas make it asymmetric.
+    for (from, at, to, tat) in [(e.a_item, e.a, e.b_item, e.b), (e.b_item, e.b, e.a_item, e.a)] {
+        let tl = target_layers(idx, to);
+        for s in starts(b, idx, from, at) {
+            let Some(mut r) = begin(b, idx, e.net, &s) else { continue };
+            match auto::autoroute(b, idx, &mut r, tat, tl, &AutoOptions::default()) {
+                Ok(_) => return Ok(r),
+                Err(why) => last = why,
+            }
+        }
+    }
+    Err(last)
+}
+
+/// Geometry of a planned path from `r`'s head (tracks and vias of the route's net).
+fn path_geometry(r: &Route, steps: &[Step]) -> (Vec<Track>, Vec<Via>) {
+    let (mut head, mut layer) = (r.head, r.layer);
+    let (mut ts, mut vs) = (Vec::new(), Vec::new());
+    for s in steps {
+        match s {
+            Step::To(p) => {
+                if *p != head {
+                    ts.push(Track { geom: TrackGeom::Segment { a: head, b: *p }, width: r.width, layer, net: r.net, locked: false, uuid: String::new() });
+                }
+                head = *p;
+            }
+            Step::Via(l) => {
+                vs.push(Via { pos: head, size: r.via_size, drill: r.via_drill, layers: (LayerId::F_CU, LayerId::B_CU), net: r.net, locked: false, unused: Default::default(), uuid: String::new() });
+                layer = *l;
+            }
+        }
+    }
+    (ts, vs)
+}
+
+/// Items (index ids) the planned path would collide with.
+fn collisions(b: &Board, idx: &CopperIndex, net: NetId, ts: &[Track], vs: &[Via]) -> Vec<u32> {
+    let res = ticad_drc::Resolver::new(b);
+    let stack = b.copper_stack();
+    let mut prims: Vec<(Prim, Vec<LayerId>)> = ts.iter().flat_map(|t| ticad_geom::index::track_prims(t).into_iter().map(move |p| (p, vec![t.layer]))).collect();
+    for v in vs {
+        prims.push((Prim::cap(v.pos, v.pos, v.size / 2), stack.clone()));
+    }
+    let mut hit: Vec<u32> = Vec::new();
+    for (p, layers) in &prims {
+        for &l in layers {
+            for j in idx.query_items(l, &p.bbox().inflate(2_000_000)) {
+                let it = &idx.items[j as usize];
+                if it.fill.is_some() || it.has_net(net) && !it.hole_only {
+                    continue;
+                }
+                let me = ticad_drc::rules::Subject { item: ItemRef::Track(u32::MAX), net, prims: &[] };
+                let them = ticad_drc::rules::Subject { item: it.item, net: it.net, prims: &it.prims };
+                let req = if it.hole_only { res.hole_clearance(b, me, them, Some(l)) } else { res.clearance(b, me, them, Some(l)) };
+                let d = it.prims.iter().map(|q| gap(p, q)).fold(f64::INFINITY, f64::min);
+                if d < req as f64 + 30_000.0 && !hit.contains(&j) {
+                    hit.push(j);
+                }
+            }
+        }
+    }
+    hit
+}
+
+fn rippable(it: &CopperItem, b: &Board, net: NetId, protected: &HashSet<String>) -> bool {
+    match it.item {
+        ItemRef::Track(i) => {
+            let t = &b.tracks[i as usize];
+            !t.locked && t.net != net && !t.net.is_none() && !protected.contains(&t.uuid)
+        }
+        ItemRef::Via(i) => {
+            let v = &b.vias[i as usize];
+            !v.locked && v.net != net && !v.net.is_none() && !protected.contains(&v.uuid)
+        }
+        _ => false,
+    }
+}
+
+/// Remove tracks and vias by uuid, then the stubs of their nets left hanging where they were.
+fn rip(b: &mut Board, tracks: &HashSet<String>, vias: &HashSet<String>) {
+    let mut frontier: Vec<(NetId, Point)> = Vec::new();
+    for t in b.tracks.iter().filter(|t| tracks.contains(&t.uuid)) {
+        let (a, e) = t.endpoints();
+        frontier.push((t.net, a));
+        frontier.push((t.net, e));
+        // Tracks that joined this one part-way along (T-junctions) lose their connection too.
+        for o in b.tracks.iter().filter(|o| o.net == t.net && o.layer == t.layer && !tracks.contains(&o.uuid)) {
+            let (oa, oe) = o.endpoints();
+            for q in [oa, oe] {
+                if touches_inside(t, q) {
+                    frontier.push((t.net, q));
+                }
+            }
+        }
+    }
+    for v in b.vias.iter().filter(|v| vias.contains(&v.uuid)) {
+        frontier.push((v.net, v.pos));
+    }
+    b.tracks.retain(|t| !tracks.contains(&t.uuid));
+    b.vias.retain(|v| !vias.contains(&v.uuid));
+    let mut touched = frontier.clone();
+    // A remaining track of the net ending at a frontier point with nothing else there is a stub.
+    while let Some((net, p)) = frontier.pop() {
+        let at: Vec<usize> = b
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.net == net && matches!(t.geom, TrackGeom::Segment { .. }))
+            .filter(|(_, t)| {
+                let (a, e) = t.endpoints();
+                a == p || e == p
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if at.len() != 1 {
+            continue;
+        }
+        let t = &b.tracks[at[0]];
+        // A via holds the track only if something else still connects to it.
+        let held = b.vias.iter().any(|v| v.net == net && v.pos.dist(p) <= (v.size / 2) as f64 && via_connected(b, v, Some(&t.uuid)))
+            || b.footprints.iter().flat_map(|f| f.pads.iter()).any(|pd| pd.net == net && pd.layers.contains(t.layer) && ticad_model::geom::pad_bbox(pd).contains(p))
+            || b.tracks.iter().any(|o| o.net == net && o.layer == t.layer && o.uuid != t.uuid && touches_inside(o, p));
+        if held {
+            continue;
+        }
+        let (a, e) = t.endpoints();
+        let other = if a == p { e } else { a };
+        b.tracks.remove(at[0]);
+        frontier.push((net, other));
+        touched.push((net, other));
+    }
+    // Vias at a frontier point left with nothing on them.
+    let stranded: HashSet<String> = b
+        .vias
+        .iter()
+        .filter(|v| touched.iter().any(|(n, p)| *n == v.net && v.pos.dist(*p) <= (v.size / 2) as f64))
+        .filter(|v| !via_connected(b, v, None))
+        .map(|v| v.uuid.clone())
+        .collect();
+    b.vias.retain(|v| !stranded.contains(&v.uuid));
+}
+
+/// Remove vias left joining tracks on a single layer (their other side was ripped and the
+/// re-route came back on the same layer), with any stub that leaves, near what changed.
+fn cleanup_vias(orig: &Board, work: &mut Board) {
+    let old: HashSet<&str> = orig.tracks.iter().map(|t| t.uuid.as_str()).collect();
+    let new: HashSet<&str> = work.tracks.iter().map(|t| t.uuid.as_str()).collect();
+    let mut changed: Vec<Point> = Vec::new();
+    for t in orig.tracks.iter().filter(|t| !new.contains(t.uuid.as_str())).chain(work.tracks.iter().filter(|t| !old.contains(t.uuid.as_str()))) {
+        let (a, e) = t.endpoints();
+        changed.push(a);
+        changed.push(e);
+    }
+    let useless: HashSet<String> = work
+        .vias
+        .iter()
+        .filter(|v| changed.iter().any(|p| p.dist(v.pos) <= (v.size / 2) as f64))
+        .filter(|v| {
+            let r = (v.size / 2) as f64;
+            let mut layers: Vec<LayerId> = work
+                .tracks
+                .iter()
+                .filter(|t| t.net == v.net)
+                .filter(|t| {
+                    let (a, e) = t.endpoints();
+                    a.dist(v.pos) <= r || e.dist(v.pos) <= r
+                })
+                .map(|t| t.layer)
+                .collect();
+            layers.sort();
+            layers.dedup();
+            let on_pad = work.footprints.iter().flat_map(|f| f.pads.iter()).any(|p| p.net == v.net && ticad_model::geom::pad_bbox(p).inflate(v.size / 2).contains(v.pos));
+            let in_zone = work.zones.iter().any(|z| z.net == v.net && z.keepout.is_none() && !z.fills.is_empty());
+            layers.len() < 2 && !on_pad && !in_zone
+        })
+        .map(|v| v.uuid.clone())
+        .collect();
+    if useless.is_empty() {
+        return;
+    }
+    let before = unrouted(work);
+    let mut nb = work.clone();
+    rip(&mut nb, &HashSet::new(), &useless);
+    if unrouted(&nb) <= before {
+        *work = nb;
+    }
+}
+
+/// Is via `v` connected to a track (other than `except`) or a zone of its net?
+fn via_connected(b: &Board, v: &Via, except: Option<&str>) -> bool {
+    let r = (v.size / 2) as f64;
+    b.tracks.iter().any(|t| {
+        let (a, e) = t.endpoints();
+        t.net == v.net && Some(t.uuid.as_str()) != except && (a.dist(v.pos) <= r || e.dist(v.pos) <= r)
+    }) || b.zones.iter().any(|z| z.net == v.net && z.keepout.is_none() && z.fills.iter().any(|(_, pts)| ticad_geom::prim::pt_in_poly(ticad_geom::P::from(v.pos), &pts.iter().map(|p| ticad_geom::P::from(*p)).collect::<Vec<_>>())))
+}
+
+/// Does point p lie on track o (not at its ends: a T-junction)?
+fn touches_inside(o: &Track, p: Point) -> bool {
+    let (a, e) = o.endpoints();
+    if a == p || e == p {
+        return false;
+    }
+    let (pa, pe, pp) = (ticad_geom::P::from(a), ticad_geom::P::from(e), ticad_geom::P::from(p));
+    gap(&Prim::Cap { a: pa, b: pe, r: 0.0 }, &Prim::Cap { a: pp, b: pp, r: 0.0 }) <= (o.width / 2) as f64
+}
+
+/// Rip up whatever a costed path for `e` crosses, route `e`, and re-route the ripped connections
+/// (ripping up again, `depth` levels deep, without touching `protected` items or the new route).
+/// Returns the new board if fewer connections are unrouted than before.
+#[allow(clippy::too_many_arguments)]
+fn rip_and_route(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions, depth: usize, protected: &HashSet<String>, deadline: Instant) -> Result<(Board, String), String> {
+    let mut why = String::from("no path even through other nets");
+    // A cheap rip cost finds short paths that rip more; a dear one rips less.
+    for cost in [o.rip_cost, o.rip_cost * 4.0] {
+        if Instant::now() > deadline {
+            return Err("time budget used up".into());
+        }
+        match rip_and_route_at(b, idx, e, o, cost, depth, protected, deadline) {
+            Ok(x) => return Ok(x),
+            Err(w) => why = w,
+        }
+    }
+    Err(why)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions, cost: f64, depth: usize, protected: &HashSet<String>, deadline: Instant) -> Result<(Board, String), String> {
+    let before = unrouted(b);
+    let filter = |it: &CopperItem| rippable(it, b, e.net, protected);
+    let ripup = RipUp { rippable: &filter, cost };
+    // Plan through rippable items.
+    let mut planned = None;
+    'outer: for (from, at, to, tat) in [(e.a_item, e.a, e.b_item, e.b), (e.b_item, e.b, e.a_item, e.a)] {
+        let tl = target_layers(idx, to);
+        for s in starts(b, idx, from, at) {
+            let Some(r) = begin(b, idx, e.net, &s) else { continue };
+            if let Ok(steps) = auto::plan_with(b, idx, &r, tat, tl, &AutoOptions::default(), Some(&ripup)) {
+                planned = Some((r, steps));
+                break 'outer;
+            }
+        }
+    }
+    let (r, steps) = planned.ok_or("no path even through other nets")?;
+    let (ts, vs) = path_geometry(&r, &steps);
+    let hit = collisions(b, idx, e.net, &ts, &vs);
+    let (mut rt, mut rv): (HashSet<String>, HashSet<String>) = (HashSet::new(), HashSet::new());
+    for &j in &hit {
+        let it = &idx.items[j as usize];
+        // Fixed items near the path (the planner frees the cells around the ends) are left to
+        // the exact checker when the connection is routed for real.
+        if !rippable(it, b, e.net, protected) {
+            continue;
+        }
+        match it.item {
+            ItemRef::Track(i) => rt.insert(b.tracks[i as usize].uuid.clone()),
+            ItemRef::Via(i) => rv.insert(b.vias[i as usize].uuid.clone()),
+            _ => false,
+        };
+    }
+    if rt.is_empty() && rv.is_empty() {
+        return Err("no free path, and the rip-up search found nothing to rip".into());
+    }
+    if rt.len() + rv.len() > o.max_ripped {
+        return Err(format!("would rip up {} items", rt.len() + rv.len()));
+    }
+    let ripped_nets: Vec<NetId> = b.tracks.iter().filter(|t| rt.contains(&t.uuid)).map(|t| t.net).chain(b.vias.iter().filter(|v| rv.contains(&v.uuid)).map(|v| v.net)).collect();
+    let mut work = b.clone();
+    rip(&mut work, &rt, &rv);
+    let idx2 = CopperIndex::build(&work);
+    let r = route_edge(&work, &idx2, e).map_err(|why| format!("ripped {} items but still could not route: {why}", rt.len() + rv.len()))?;
+    add_route(&mut work, &r);
+    // The new route may not be ripped by the repairs below.
+    let mut keep = protected.clone();
+    keep.extend(r.tracks.iter().map(|t| t.uuid.clone()));
+    keep.extend(r.vias.iter().map(|v| v.uuid.clone()));
+    // Re-route the connections the rip-up broke, shortest first, without ripping further.
+    let mut rerouted = 0;
+    let mut failed = 0;
+    let mut given_up: HashSet<(NetId, Point, Point)> = HashSet::new();
+    loop {
+        let mut edges: Vec<RatsnestEdge> = ticad_conn::ratsnest(&work).into_iter().filter(|x| ripped_nets.contains(&x.net) && !given_up.contains(&key(x))).collect();
+        edges.sort_by(|a, c| a.length.total_cmp(&c.length));
+        let Some(x) = edges.into_iter().next() else { break };
+        let idx3 = CopperIndex::build(&work);
+        match route_edge(&work, &idx3, &x) {
+            Ok(r) => {
+                add_route(&mut work, &r);
+                keep.extend(r.tracks.iter().map(|t| t.uuid.clone()));
+                keep.extend(r.vias.iter().map(|v| v.uuid.clone()));
+                rerouted += 1;
+            }
+            Err(_) if depth > 0 && Instant::now() < deadline => match rip_and_route(&work, &idx3, &x, o, depth - 1, &keep, deadline) {
+                Ok((nb, _)) => {
+                    work = nb;
+                    rerouted += 1;
+                }
+                Err(_) => {
+                    given_up.insert(key(&x));
+                    failed += 1;
+                }
+            },
+            Err(_) => {
+                given_up.insert(key(&x));
+                failed += 1;
+            }
+        }
+    }
+    refill(&mut work);
+    let after = unrouted(&work);
+    if after >= before {
+        return Err(format!("ripping {} items left {after} unrouted (was {before}); undone", rt.len() + rv.len()));
+    }
+    Ok((work, format!("routed by ripping up {} track(s) and {} via(s), {rerouted} re-routed, {failed} not; unrouted {before} -> {after}", rt.len(), rv.len())))
+}

@@ -65,6 +65,13 @@ pub struct NetArg {
     pub net: String,
 }
 #[derive(Deserialize, JsonSchema)]
+pub struct FinishArg {
+    /// Time budget in seconds (default 120).
+    pub seconds: Option<f64>,
+    /// Allow ripping up other nets (default true).
+    pub rip: Option<bool>,
+}
+#[derive(Deserialize, JsonSchema)]
 pub struct LimitArg {
     pub limit: Option<usize>,
 }
@@ -278,6 +285,10 @@ impl TicadServer {
     #[tool(description = "Rip up (delete) all tracks and vias of a net.")]
     async fn rip_net(&self, Parameters(a): Parameters<NetArg>) -> Result<CallToolResult, ErrorData> {
         text(self.e().rip_net(&a.net))
+    }
+    #[tool(description = "Auto-route every remaining connection: walkaround routing first; where a connection has no free path, rip up the other nets' tracks/vias in the way, route it, and re-route what was ripped (kept only if fewer connections stay unrouted). One undoable change. Refill zones and run drc afterwards.")]
+    async fn route_finish(&self, Parameters(a): Parameters<FinishArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().finish(a.seconds.unwrap_or(120.0), a.rip.unwrap_or(true)))
     }
     #[tool(description = "Refill all copper zones (native filler). Do this after routing; stale fills cause false shorts.")]
     async fn zones_fill(&self) -> Result<CallToolResult, ErrorData> {

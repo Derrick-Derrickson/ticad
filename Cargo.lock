@@ -3358,6 +3358,7 @@ dependencies = [
  "ticad-engine",
  "ticad-geom",
  "ticad-model",
+ "ticad-zone",
 ]
 
 [[package]]

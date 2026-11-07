@@ -59,7 +59,9 @@ impl Grid {
 
 /// Rasterise obstacles: a cell is blocked on a layer if a disc of radius `r` centred on it
 /// would violate clearance with any foreign copper.
-fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm, layers: &[LayerId], r: Nm, opts_zones: bool) -> Vec<Vec<bool>> {
+/// Items for which `skip` is true are left out (soft obstacles when ripping up).
+#[allow(clippy::too_many_arguments)]
+fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm, layers: &[LayerId], r: Nm, opts_zones: bool, skip: Option<&Rippable<'_>>) -> Vec<Vec<bool>> {
     let w = (rect.width() / pitch + 1) as usize;
     let h = (rect.height() / pitch + 1) as usize;
     use rayon::prelude::*;
@@ -76,6 +78,9 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
                     return None;
                 }
                 if it.fill.is_some() && !opts_zones {
+                    return None;
+                }
+                if skip.is_some_and(|f| f(it)) {
                     return None;
                 }
                 let me = ticad_drc::rules::Subject { item: ticad_geom::ItemRef::Track(u32::MAX), net: route.net, prims: &[] };
@@ -175,8 +180,24 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
 
 const DIRS: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
 
+/// Which items a rip-up search may pass through.
+pub type Rippable<'a> = dyn Fn(&ticad_geom::CopperItem) -> bool + Sync + 'a;
+
+/// Rip-up search: `rippable` items are passable, at `cost` (nm of path length) per grid step
+/// that crosses their clearance area.
+pub struct RipUp<'a> {
+    pub rippable: &'a Rippable<'a>,
+    pub cost: f64,
+}
+
 /// Find a legal path from the route head to `target` (reachable on any of `target_layers`).
 pub fn plan(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_layers: LayerSet, o: &AutoOptions) -> Result<Vec<Step>, String> {
+    plan_with(b, idx, route, target, target_layers, o, None)
+}
+
+/// [`plan`], optionally passing through rippable items (the path is then not legal until they
+/// are removed).
+pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_layers: LayerSet, o: &AutoOptions, rip: Option<&RipUp>) -> Result<Vec<Step>, String> {
     let start = route.head;
     // Endpoints outside the board can never be reached legally: fail fast.
     if let Some(outline) = crate::board_outline(b) {
@@ -196,14 +217,60 @@ pub fn plan(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_l
     let layers: Vec<LayerId> = if o.allow_vias { b.copper_stack() } else { vec![route.layer] };
     let prof = std::env::var("TICAD_PROF").is_ok();
     let t0 = std::time::Instant::now();
-    let blocked = rasterise(b, idx, route, rect, pitch, &layers, route.width / 2, route.opts.zones_are_obstacles);
-    let via_block = if o.allow_vias { rasterise(b, idx, route, rect, pitch, &layers, route.via_size / 2, route.opts.zones_are_obstacles) } else { vec![] };
+    let zo = route.opts.zones_are_obstacles;
+    let skip = rip.map(|r| r.rippable);
+    let blocked = rasterise(b, idx, route, rect, pitch, &layers, route.width / 2, zo, skip);
+    let via_block = if o.allow_vias { rasterise(b, idx, route, rect, pitch, &layers, route.via_size / 2, zo, skip) } else { vec![] };
+    // Rip-up: cells blocked only by rippable items cost extra instead of being walls.
+    let (soft, via_soft): (Vec<Vec<bool>>, Vec<bool>) = match rip {
+        Some(_) => {
+            let all = rasterise(b, idx, route, rect, pitch, &layers, route.width / 2, zo, None);
+            let soft = all.iter().zip(&blocked).map(|(a, h)| a.iter().zip(h).map(|(a, h)| *a && !*h).collect()).collect();
+            let vs = if o.allow_vias {
+                let va = rasterise(b, idx, route, rect, pitch, &layers, route.via_size / 2, zo, None);
+                (0..va.first().map_or(0, |g| g.len())).map(|k| va.iter().any(|g| g[k])).collect()
+            } else {
+                vec![]
+            };
+            (soft, vs)
+        }
+        None => (vec![], vec![]),
+    };
+    let rip_cost = rip.map_or(0.0, |r| r.cost);
     let w = (rect.width() / pitch + 1) as usize;
     let h = (rect.height() / pitch + 1) as usize;
     if prof {
         eprintln!("  raster {}x{} x{} layers: {:?}", w, h, layers.len(), t0.elapsed());
     }
-    let via_ok: Vec<bool> = (0..w * h).map(|k| o.allow_vias && via_block.iter().all(|g| !g[k])).collect();
+    let mut via_ok: Vec<bool> = (0..w * h).map(|k| o.allow_vias && via_block.iter().all(|g| !g[k])).collect();
+    // The rasteriser ignores our own net, but a via still may not sit on or next to one of its
+    // drilled holes (own pads and vias).
+    if o.allow_vias {
+        let keep = route.via_size / 2 + b.rules.min_hole_clearance.max(b.rules.min_hole_to_hole) + pitch / 2;
+        let own_holes = b
+            .footprints
+            .iter()
+            .flat_map(|f| f.pads.iter())
+            .filter(|p| p.net == route.net)
+            .filter_map(|p| p.drill.as_ref().map(|d| (p.pos + d.offset.rotated(p.angle), d.size.0.max(d.size.1) / 2)))
+            .chain(b.vias.iter().filter(|v| v.net == route.net).map(|v| (v.pos, v.drill / 2)));
+        for (c, hr) in own_holes {
+            let reach = hr + keep;
+            let (cx0, cy0) = (((c.x - reach - rect.min.x).max(0) / pitch) as usize, ((c.y - reach - rect.min.y).max(0) / pitch) as usize);
+            if c.x + reach < rect.min.x || c.y + reach < rect.min.y || c.x - reach > rect.max.x || c.y - reach > rect.max.y {
+                continue;
+            }
+            let (cx1, cy1) = ((((c.x + reach - rect.min.x) / pitch) as usize).min(w - 1), (((c.y + reach - rect.min.y) / pitch) as usize).min(h - 1));
+            for cy in cy0..=cy1 {
+                for cx in cx0..=cx1 {
+                    let p = Point::new(rect.min.x + cx as Nm * pitch, rect.min.y + cy as Nm * pitch);
+                    if p.dist(c) < reach as f64 {
+                        via_ok[cy * w + cx] = false;
+                    }
+                }
+            }
+        }
+    }
     let grid = Grid { x0: rect.min.x, y0: rect.min.y, pitch, w, h, layers, blocked, via_ok };
     let (sx, sy) = grid.cell(start).ok_or("start outside window")?;
     let (tx, ty) = grid.cell(target).ok_or("target outside window")?;
@@ -230,6 +297,8 @@ pub fn plan(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_l
             }
         }
     }
+    // A through-hole start pad is on every layer already: a via in it only hits its hole.
+    let start_tht = route.start_pad.as_deref().and_then(|p| b.find_pad(p)).is_some_and(|(f, p)| b.footprints[f].pads[p].kind == PadKind::ThruHole);
     // A* over (cell, layer); the arrival direction is kept per state for bend costs.
     let n = w * h * nl;
     let idx_of = |x: usize, y: usize, l: usize| (y * w + x) * nl + l;
@@ -277,7 +346,8 @@ pub fn plan(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_l
             let step = if *dx != 0 && *dy != 0 { std::f64::consts::SQRT_2 } else { 1.0 } * pitch as f64;
             let turn = if d == 8 || d == k { 0.0 } else { o.bend_cost };
             let ni = idx_of(nx, ny, l);
-            let ng = g + step + turn;
+            let ripped = if !soft.is_empty() && soft[l][ny * w + nx] { rip_cost } else { 0.0 };
+            let ng = g + step + turn + ripped;
             if !closed[ni] && ng < best[ni] as f64 {
                 best[ni] = ng as f32;
                 prev[ni] = cur as u32;
@@ -285,13 +355,14 @@ pub fn plan(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_l
                 heap.push((Reverse((ng + heur(nx, ny) * WEIGHT) as u64), ni as u32));
             }
         }
-        if grid.via_ok[cell] || (x == sx && y == sy) {
+        if grid.via_ok[cell] || (x == sx && y == sy && !start_tht) {
             for nl2 in 0..nl {
                 if nl2 == l || blocked[nl2][cell] {
                     continue;
                 }
                 let ni = idx_of(x, y, nl2);
-                let ng = g + o.via_cost;
+                let ripped = if !via_soft.is_empty() && via_soft[cell] { rip_cost * 4.0 } else { 0.0 };
+                let ng = g + o.via_cost + ripped;
                 if !closed[ni] && ng < best[ni] as f64 {
                     best[ni] = ng as f32;
                     prev[ni] = cur as u32;

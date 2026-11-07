@@ -16,6 +16,8 @@
 //! rot REF DEG               set rotation
 //! del X,Y [LAYER]           delete tracks/vias under a point
 //! rip NET                   rip up a net
+//! fin [SECS] [norip]        auto-route every remaining connection, ripping up and re-routing
+//!                           other nets where needed (default 120 s)
 //! ?v [X,Y WxH | fit:board | fit:ref:U3 | fit:net:GND | fit:pad:U3.7] [tN] [cu|all|LAYER,..] [hl NET] [on LAYER]
 //! ?p X,Y [LAYER]            probe
 //! ?n NET    ?u [N]    ?f [FILTER]    ?fp REF    ?i
@@ -161,6 +163,10 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
             Err(err) => need(Reply::error(err.0)),
         },
         "rip" => quiet(t(rest.first().map_or(Err(EngineError("rip NET".into())), |n| e.rip_net(n)))),
+        "fin" => {
+            let secs = rest.iter().find_map(|a| a.parse::<f64>().ok()).unwrap_or(120.0);
+            need(t(e.finish(secs, !rest.contains(&"norip"))))
+        }
         "?v" => need(rp(view(e, rest))),
         "?p" => match arg_xy(rest.first()) {
             Ok((x, y)) => {
@@ -298,7 +304,7 @@ pub struct StreamExec {
 }
 
 /// Commands that hand routing to the engine rather than the model.
-pub const AUTO_COMMANDS: [&str; 4] = [">>", ">!", "?alt", "pick"];
+pub const AUTO_COMMANDS: [&str; 5] = [">>", ">!", "?alt", "pick", "fin"];
 
 /// `exec_line`, optionally refusing the auto-routing commands and any denied commands.
 pub fn exec_line_mode(e: &mut Engine, line: &str, manual: bool) -> Option<LineResult> {

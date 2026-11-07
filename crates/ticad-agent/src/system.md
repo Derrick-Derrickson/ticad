@@ -23,6 +23,7 @@ u [N]                      undo N route steps
 x                          abort the route
 mv REF X,Y [rDEG]          move/rotate a footprint      rot REF DEG
 del X,Y [LAYER]            delete tracks/vias at a point     rip NET   rip up a net
+fin [SECS]                 auto-route all remaining connections, ripping up others where needed
 ?v X,Y WxH [tN] [cu] [hl NET] [on LAYER] [heat]
                            look at a region with a budget of N vision tokens (1 token ~ 27x27 px)
 ?v fit:board | fit:ref:U3 | fit:net:GND | fit:pad:U3.7 [tN] ...
