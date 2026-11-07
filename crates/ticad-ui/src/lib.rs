@@ -1,1 +1,688 @@
-//! ticad-ui — see the master plan; not yet implemented.
+//! ticad's GPU UI: winit + wgpu, egui panels, and the board canvas drawn by the very same
+//! renderer the AI `view` tool uses. Humans route through the same route-mode API as models,
+//! and an agent pane runs the native harness on a branch you can accept or discard.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
+use std::time::Instant;
+use ticad_engine::Engine;
+use ticad_model::{to_mm, Board, LayerId, Point};
+use ticad_render::{Gpu, GpuScene, LayerFilter, Scene, Target, View, ViewRequest};
+use winit::application::ApplicationHandler;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::window::{Window, WindowId};
+
+/// Window-independent rendering core (shared by the windowed app and headless snapshots).
+struct Core {
+    gpu: Gpu,
+    egui_ctx: egui::Context,
+    egui_renderer: egui_wgpu::Renderer,
+    canvas: Option<(Target, egui::TextureId)>,
+    canvas_dirty: bool,
+}
+
+struct Gfx {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    egui_state: egui_winit::State,
+    core: Core,
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum Tool {
+    Select,
+    Route,
+}
+
+enum AgentMsg {
+    Log(String),
+    Snapshot(Board),
+    Done(Board, String),
+}
+
+struct Ui {
+    engine: Engine,
+    center: (f64, f64),
+    mm_per_px: f64,
+    fitted: bool,
+    active: Option<LayerId>,
+    filter: LayerFilter,
+    highlight: Option<String>,
+    tool: Tool,
+    console: String,
+    log: Vec<String>,
+    hover: String,
+    drc: Vec<String>,
+    net_query: String,
+    ratsnest: Vec<(Point, Point)>,
+    ratsnest_rev: u64,
+    /// Board being displayed instead of the session's (agent branch preview).
+    preview: Option<(Board, Arc<GpuScene>)>,
+    agent_goal: String,
+    agent_rx: Option<Receiver<AgentMsg>>,
+    agent_result: Option<Board>,
+    frame_ms: f32,
+}
+
+pub struct App {
+    gfx: Option<Gfx>,
+    ui: Ui,
+}
+
+impl App {
+    pub fn new(board: Option<PathBuf>) -> App {
+        let mut engine = Engine::new();
+        let mut log = vec!["ticad — wheel: zoom, drag: pan, click: inspect. R: route tool, Esc: select.".to_string()];
+        if let Some(p) = board {
+            match engine.open(&p) {
+                Ok(info) => log.push(info),
+                Err(e) => log.push(format!("open failed: {e}")),
+            }
+        }
+        App {
+            gfx: None,
+            ui: Ui {
+                engine,
+                center: (0.0, 0.0),
+                mm_per_px: 0.1,
+                fitted: false,
+                active: None,
+                filter: LayerFilter::Default,
+                highlight: None,
+                tool: Tool::Select,
+                console: String::new(),
+                log,
+                hover: String::new(),
+                drc: Vec::new(),
+                net_query: String::new(),
+                ratsnest: Vec::new(),
+                ratsnest_rev: u64::MAX,
+                preview: None,
+                agent_goal: "Route all unrouted connections without design-rule violations.".into(),
+                agent_rx: None,
+                agent_result: None,
+                frame_ms: 0.0,
+            },
+        }
+    }
+}
+
+pub fn run(board: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
+    let el = EventLoop::new()?;
+    let mut app = App::new(board);
+    el.run_app(&mut app)?;
+    Ok(())
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.gfx.is_some() {
+            return;
+        }
+        let window = Arc::new(el.create_window(Window::default_attributes().with_title("ticad").with_inner_size(winit::dpi::LogicalSize::new(1500.0, 950.0))).expect("window"));
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::PRIMARY, ..wgpu::InstanceDescriptor::new_without_display_handle() });
+        let surface = instance.create_surface(window.clone()).expect("surface");
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .expect("adapter");
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("ticad-ui"),
+            required_limits: wgpu::Limits { max_buffer_size: adapter.limits().max_buffer_size, ..wgpu::Limits::default() },
+            ..Default::default()
+        }))
+        .expect("device");
+        let size = window.inner_size();
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(caps.formats[0]);
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: wgpu::PresentMode::AutoVsync,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+            color_space: Default::default(),
+        };
+        surface.configure(&device, &config);
+        let gpu = Gpu::from_device(device.clone(), queue.clone(), adapter.get_info().name);
+        self.ui.engine.set_gpu(gpu.clone());
+        let _ = &queue;
+        self.ui.log.push(format!("GPU: {}", gpu.adapter_name));
+        let egui_ctx = egui::Context::default();
+        egui_ctx.set_visuals(egui::Visuals::dark());
+        let egui_state = egui_winit::State::new(egui_ctx.clone(), egui::ViewportId::ROOT, &window, Some(window.scale_factor() as f32), None, None);
+        let egui_renderer = egui_wgpu::Renderer::new(&device, format, egui_wgpu::RendererOptions::default());
+        self.gfx = Some(Gfx { window, surface, config, egui_state, core: Core { gpu, egui_ctx, egui_renderer, canvas: None, canvas_dirty: false } });
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let Some(g) = self.gfx.as_mut() else { return };
+        let resp = g.egui_state.on_window_event(&g.window, &event);
+        match event {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(s) => {
+                g.config.width = s.width.max(1);
+                g.config.height = s.height.max(1);
+                g.surface.configure(&g.core.gpu.device, &g.config);
+                g.window.request_redraw();
+            }
+            WindowEvent::RedrawRequested => {
+                self.frame();
+                if let Some(g) = &self.gfx {
+                    g.window.request_redraw();
+                }
+            }
+            _ => {
+                if resp.repaint {
+                    g.window.request_redraw();
+                }
+            }
+        }
+    }
+}
+
+impl App {
+    fn frame(&mut self) {
+        let g = self.gfx.as_mut().unwrap();
+        let raw = g.egui_state.take_egui_input(&g.window);
+        let frame = match g.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+            _ => {
+                g.surface.configure(&g.core.gpu.device, &g.config);
+                return;
+            }
+        };
+        let view = frame.texture.create_view(&Default::default());
+        let out = g.core.run(&mut self.ui, raw, &view, [g.config.width, g.config.height]);
+        g.egui_state.handle_platform_output(&g.window, out);
+        g.core.gpu.queue.present(frame);
+        if g.core.canvas_dirty {
+            g.window.request_redraw();
+        }
+    }
+}
+
+impl Core {
+    /// One UI frame: egui layout, board canvas draw, egui paint into `target_view`.
+    fn run(&mut self, ui: &mut Ui, raw: egui::RawInput, target_view: &wgpu::TextureView, size: [u32; 2]) -> egui::PlatformOutput {
+        let t0 = Instant::now();
+        let canvas_tex = self.canvas.as_ref().map(|c| (c.1, c.0.size));
+        let mut want_canvas: Option<(u32, u32)> = None;
+        let mut view_for_draw: Option<View> = None;
+        let out = self.egui_ctx.clone().run_ui(raw, |root| {
+            let ctx = &root.ctx().clone();
+            ui.pump_agent();
+            panels(root, ui);
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |p| {
+                let rect = p.available_rect_before_wrap();
+                let ppp = ctx.pixels_per_point();
+                let px = ((rect.width() * ppp) as u32, (rect.height() * ppp) as u32);
+                want_canvas = Some(px);
+                let resp = p.allocate_rect(rect, egui::Sense::click_and_drag());
+                if let Some(v) = ui.canvas(ctx, &resp, rect, ppp, px) {
+                    view_for_draw = Some(v);
+                }
+                if let Some((id, size)) = canvas_tex {
+                    if size == px {
+                        p.painter().image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                    }
+                }
+                ui.overlays(p.painter(), rect, ppp);
+            });
+        });
+        self.canvas_dirty = false;
+        if let Some(px) = want_canvas {
+            if px.0 > 0 && px.1 > 0 {
+                let realloc = self.canvas.as_ref().is_none_or(|c| c.0.size != px);
+                if realloc {
+                    let t = self.gpu.target(px.0, px.1);
+                    let id = match self.canvas.take() {
+                        Some((_, id)) => {
+                            self.egui_renderer.update_egui_texture_from_wgpu_texture(&self.gpu.device, &t.view, wgpu::FilterMode::Nearest, id);
+                            id
+                        }
+                        None => self.egui_renderer.register_native_texture(&self.gpu.device, &t.view, wgpu::FilterMode::Nearest),
+                    };
+                    self.canvas = Some((t, id));
+                    self.canvas_dirty = true;
+                }
+                if let (Some(v), Some((t, _))) = (&view_for_draw, &self.canvas) {
+                    if let Some(scene) = ui.scene_for_draw() {
+                        let mut v = v.clone();
+                        v.px = t.size;
+                        self.gpu.draw(&scene, &v, t);
+                    }
+                }
+            }
+        }
+        let jobs = self.egui_ctx.tessellate(out.shapes, out.pixels_per_point);
+        for (id, deltas) in &out.textures_delta.set {
+            for delta in deltas {
+                self.egui_renderer.update_texture(&self.gpu.device, &self.gpu.queue, *id, delta);
+            }
+        }
+        let sd = egui_wgpu::ScreenDescriptor { size_in_pixels: size, pixels_per_point: out.pixels_per_point };
+        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        let extra = self.egui_renderer.update_buffers(&self.gpu.device, &self.gpu.queue, &mut enc, &jobs, &sd);
+        {
+            let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("egui"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.02, g: 0.02, b: 0.03, a: 1.0 }), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            let mut pass = pass.forget_lifetime();
+            self.egui_renderer.render(&mut pass, &jobs, &sd);
+        }
+        self.gpu.queue.submit(extra.into_iter().chain([enc.finish()]));
+        for id in &out.textures_delta.free {
+            self.egui_renderer.free_texture(id);
+        }
+        ui.frame_ms = ui.frame_ms * 0.9 + t0.elapsed().as_secs_f32() * 100.0;
+        out.platform_output
+    }
+}
+
+/// Render the UI headlessly (no window) for `frames` frames and save a PNG — used to verify
+/// the UI on machines without a display, and for docs.
+pub fn snapshot(board: Option<PathBuf>, out: &std::path::Path, size: [u32; 2], tl: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let gpu = Gpu::new(None)?;
+    let mut app = App::new(board);
+    app.ui.engine.set_gpu(gpu.clone());
+    for line in tl {
+        if let Some(r) = ticad_dsl::exec_line(&mut app.ui.engine, line) {
+            app.ui.log.push(ticad_dsl::summarize(&[r]).trim_end().to_owned());
+        }
+    }
+    let egui_ctx = egui::Context::default();
+    egui_ctx.set_visuals(egui::Visuals::dark());
+    let fmt = wgpu::TextureFormat::Rgba8Unorm;
+    let egui_renderer = egui_wgpu::Renderer::new(&gpu.device, fmt, egui_wgpu::RendererOptions::default());
+    let mut core = Core { gpu: gpu.clone(), egui_ctx, egui_renderer, canvas: None, canvas_dirty: false };
+    let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("snapshot"),
+        size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: fmt,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = tex.create_view(&Default::default());
+    for i in 0..4 {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32))),
+            time: Some(i as f64 * 0.016),
+            ..Default::default()
+        };
+        core.run(&mut app.ui, raw, &view, size);
+    }
+    let img = ticad_render::gpu::read_texture(&gpu, &tex, size[0], size[1]);
+    std::fs::write(out, img.to_png())?;
+    Ok(())
+}
+
+impl Ui {
+    fn board(&self) -> Option<&Board> {
+        if let Some((b, _)) = &self.preview {
+            return Some(b);
+        }
+        self.engine.board().ok()
+    }
+
+    fn scene_for_draw(&mut self) -> Option<Arc<GpuScene>> {
+        if let Some((_, s)) = &self.preview {
+            return Some(s.clone());
+        }
+        self.engine.gpu_scene().ok()
+    }
+
+    fn screen_to_mm(&self, rect: egui::Rect, ppp: f32, p: egui::Pos2) -> (f64, f64) {
+        let dx = (p.x - rect.center().x) as f64 * ppp as f64 * self.mm_per_px;
+        let dy = (p.y - rect.center().y) as f64 * ppp as f64 * self.mm_per_px;
+        (self.center.0 + dx, self.center.1 + dy)
+    }
+
+    fn mm_to_screen(&self, rect: egui::Rect, ppp: f32, x: f64, y: f64) -> egui::Pos2 {
+        egui::pos2(
+            rect.center().x + ((x - self.center.0) / self.mm_per_px / ppp as f64) as f32,
+            rect.center().y + ((y - self.center.1) / self.mm_per_px / ppp as f64) as f32,
+        )
+    }
+
+    /// Handle canvas input and produce the view to draw.
+    fn canvas(&mut self, ctx: &egui::Context, resp: &egui::Response, rect: egui::Rect, ppp: f32, px: (u32, u32)) -> Option<View> {
+        let b = self.board()?.clone();
+        if !self.fitted && px.0 > 0 {
+            let bb = b.bbox();
+            self.center = (to_mm(bb.center().x), to_mm(bb.center().y));
+            self.mm_per_px = (to_mm(bb.width()) / px.0 as f64).max(to_mm(bb.height()) / px.1 as f64) * 1.08;
+            self.fitted = true;
+        }
+        if resp.dragged_by(egui::PointerButton::Middle) || (resp.dragged_by(egui::PointerButton::Primary) && self.tool == Tool::Select) {
+            let d = resp.drag_delta();
+            self.center.0 -= d.x as f64 * ppp as f64 * self.mm_per_px;
+            self.center.1 -= d.y as f64 * ppp as f64 * self.mm_per_px;
+        }
+        if let Some(hp) = resp.hover_pos() {
+            let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0 {
+                let before = self.screen_to_mm(rect, ppp, hp);
+                self.mm_per_px *= (-(scroll as f64) * 0.0025).exp();
+                self.mm_per_px = self.mm_per_px.clamp(1e-5, 10.0);
+                let after = self.screen_to_mm(rect, ppp, hp);
+                self.center.0 += before.0 - after.0;
+                self.center.1 += before.1 - after.1;
+            }
+            let (x, y) = self.screen_to_mm(rect, ppp, hp);
+            self.hover = format!("{x:.3}, {y:.3} mm");
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::R)) && !ctx.egui_wants_keyboard_input() {
+            self.tool = Tool::Route;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if self.engine.route.is_some() {
+                let r = self.engine.route_abort();
+                self.say(r);
+            }
+            self.tool = Tool::Select;
+        }
+        if self.tool == Tool::Route && !ctx.egui_wants_keyboard_input() {
+            if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && self.engine.route.is_some() {
+                let r = self.engine.route_commit();
+                self.say(r);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::V)) && self.engine.route.is_some() {
+                let cur = self.engine.route.as_ref().unwrap().layer;
+                let other = if cur == LayerId::F_CU { "B.Cu" } else { "F.Cu" };
+                let r = self.engine.route_via(other).map(|r| r.text);
+                self.say(r);
+            }
+        }
+        if resp.clicked() {
+            if let Some(cp) = resp.interact_pointer_pos() {
+                let (x, y) = self.screen_to_mm(rect, ppp, cp);
+                match self.tool {
+                    Tool::Select => {
+                        let r = self.engine.probe(Point::mm(x, y), self.active, 0);
+                        self.say(r);
+                    }
+                    Tool::Route => {
+                        if self.engine.route.is_none() {
+                            // Start at the pad under the cursor, else at the point.
+                            let pad = b.footprints.iter().find_map(|f| {
+                                f.pads.iter().find(|p| ticad_model::geom::pad_bbox(p).contains(Point::mm(x, y))).map(|p| format!("{}.{}", f.reference, p.number))
+                            });
+                            let from = pad.unwrap_or(format!("{x:.4},{y:.4}"));
+                            let layer = self.active.map(|l| l.name());
+                            let r = self.engine.route_begin(&from, layer.as_deref(), None, None).map(|r| r.text);
+                            self.say(r);
+                        } else {
+                            let r = self.engine.route_to(x, y).map(|r| r.text);
+                            self.say(r);
+                        }
+                    }
+                }
+            }
+        }
+        let hl = self.highlight.as_ref().and_then(|n| b.net(n)).map(|n| n.0);
+        let req = ViewRequest {
+            center_mm: Some(self.center),
+            size_mm: Some((px.0 as f64 * self.mm_per_px, px.1 as f64 * self.mm_per_px)),
+            tokens: None,
+            px: Some(px),
+            layers: self.filter.clone(),
+            active: self.active.or(self.engine.route.as_ref().map(|r| r.layer)),
+            highlight_net: hl,
+            grid: false,
+        };
+        Some(req.resolve(&b, &self.engine.tokens))
+    }
+
+    fn overlays(&mut self, painter: &egui::Painter, rect: egui::Rect, ppp: f32) {
+        // Ratsnest (refreshed when the board changes).
+        let rev = self.engine.session.as_ref().map(|s| s.rev()).unwrap_or(0);
+        if self.ratsnest_rev != rev || self.preview.is_some() {
+            if let Some(b) = self.board() {
+                self.ratsnest = ticad_engine::ratsnest_lines(b);
+            }
+            self.ratsnest_rev = if self.preview.is_some() { u64::MAX } else { rev };
+        }
+        let stroke = egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(255, 230, 80, 170));
+        for (a, b) in &self.ratsnest {
+            let pa = self.mm_to_screen(rect, ppp, to_mm(a.x), to_mm(a.y));
+            let pb = self.mm_to_screen(rect, ppp, to_mm(b.x), to_mm(b.y));
+            if rect.intersects(egui::Rect::from_two_pos(pa, pb)) {
+                painter.line_segment([pa, pb], stroke);
+            }
+        }
+        if let Some(r) = &self.engine.route {
+            let h = self.mm_to_screen(rect, ppp, to_mm(r.head.x), to_mm(r.head.y));
+            painter.circle_stroke(h, 6.0, egui::Stroke::new(2.0, egui::Color32::from_rgb(0, 255, 255)));
+        }
+        let mode = match self.tool {
+            Tool::Select => "SELECT",
+            Tool::Route => "ROUTE (click: begin/extend, V: via, Enter: commit, Esc: abort)",
+        };
+        painter.text(rect.left_top() + egui::vec2(8.0, 6.0), egui::Align2::LEFT_TOP, format!("{mode}   {}   {:.1} ms/frame", self.hover, self.frame_ms / 10.0), egui::FontId::monospace(13.0), egui::Color32::LIGHT_GRAY);
+        if self.preview.is_some() {
+            painter.text(rect.right_top() + egui::vec2(-8.0, 6.0), egui::Align2::RIGHT_TOP, "AGENT BRANCH PREVIEW", egui::FontId::proportional(16.0), egui::Color32::from_rgb(255, 160, 60));
+        }
+    }
+
+    fn say(&mut self, r: Result<String, ticad_engine::EngineError>) {
+        match r {
+            Ok(s) => self.log.push(s),
+            Err(e) => self.log.push(format!("error: {e}")),
+        }
+        if self.log.len() > 400 {
+            self.log.drain(..100);
+        }
+    }
+
+    fn start_agent(&mut self) {
+        let Some(s) = self.engine.session.as_ref() else { return };
+        let tmp = std::env::temp_dir().join(format!("ticad-agent-{}.kicad_pcb", std::process::id()));
+        if let Err(e) = std::fs::write(&tmp, s.to_kicad_string()) {
+            self.log.push(format!("agent: {e}"));
+            return;
+        }
+        if let Some(src) = &s.path {
+            let _ = std::fs::copy(src.with_extension("kicad_pro"), tmp.with_extension("kicad_pro"));
+            let _ = std::fs::copy(src.with_extension("kicad_dru"), tmp.with_extension("kicad_dru"));
+        }
+        let model = match ticad_agent::model::Anthropic::from_env() {
+            Ok(m) => m,
+            Err(e) => {
+                self.log.push(format!("agent: {e}"));
+                return;
+            }
+        };
+        let goal = self.agent_goal.clone();
+        let (tx, rx) = channel();
+        self.agent_rx = Some(rx);
+        std::thread::spawn(move || {
+            let mut e = Engine::new();
+            if let Err(err) = e.open(&tmp) {
+                let _ = tx.send(AgentMsg::Log(format!("agent open: {err}")));
+                return;
+            }
+            let mut agent = ticad_agent::Agent::new(model, ticad_agent::AgentConfig::default(), &e, &goal);
+            let tx2 = tx.clone();
+            let mut last = Instant::now();
+            // Run turn by turn so snapshots stream to the UI.
+            let max = agent.cfg.max_turns;
+            agent.cfg.max_turns = 1;
+            for _ in 0..max {
+                let st = agent.run(&mut e, &mut |s| {
+                    let _ = tx2.send(AgentMsg::Log(s.to_owned()));
+                });
+                if last.elapsed().as_millis() > 300 {
+                    let _ = tx.send(AgentMsg::Snapshot(e.board().unwrap().clone()));
+                    last = Instant::now();
+                }
+                if st.finished || st.stop != "max turns" {
+                    break;
+                }
+            }
+            let st = format!("{:?}", agent.stats);
+            let _ = tx.send(AgentMsg::Done(e.board().unwrap().clone(), st));
+        });
+        self.log.push("agent started on a branch; its edits stream into the preview".into());
+    }
+
+    fn pump_agent(&mut self) {
+        let Some(rx) = &self.agent_rx else { return };
+        let mut msgs = Vec::new();
+        while let Ok(m) = rx.try_recv() {
+            msgs.push(m);
+        }
+        for m in msgs {
+            match m {
+                AgentMsg::Log(s) => self.log.push(s),
+                AgentMsg::Snapshot(b) => self.show_preview(b),
+                AgentMsg::Done(b, st) => {
+                    self.log.push(format!("agent finished: {st}"));
+                    self.agent_result = Some(b.clone());
+                    self.show_preview(b);
+                    self.agent_rx = None;
+                    break;
+                }
+            }
+        }
+    }
+
+    fn show_preview(&mut self, b: Board) {
+        if let Ok(gpu) = self.engine.gpu() {
+            let s = Arc::new(gpu.upload(&Scene::build(&b)));
+            self.preview = Some((b, s));
+        }
+    }
+}
+
+fn panels(root: &mut egui::Ui, ui: &mut Ui) {
+    egui::Panel::left("left").default_size(230.0).show(root, |p| {
+        p.heading("ticad");
+        if let Some(s) = ui.engine.session.as_ref() {
+            p.label(s.path.as_ref().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).unwrap_or_default());
+        }
+        p.separator();
+        p.label("Layers");
+        p.horizontal(|h| {
+            for (name, f) in [("default", LayerFilter::Default), ("copper", LayerFilter::Copper), ("all", LayerFilter::All)] {
+                if h.selectable_label(ui.filter == f, name).clicked() {
+                    ui.filter = f;
+                }
+            }
+        });
+        if let Ok(b) = ui.engine.board() {
+            let stack = b.copper_stack();
+            p.label("Active copper layer");
+            for l in stack {
+                let sel = ui.active == Some(l);
+                if p.selectable_label(sel, l.name()).clicked() {
+                    ui.active = Some(l);
+                }
+            }
+        }
+        p.separator();
+        p.label("Highlight net");
+        p.text_edit_singleline(&mut ui.net_query);
+        if p.button("highlight").clicked() {
+            ui.highlight = (!ui.net_query.is_empty()).then(|| ui.net_query.clone());
+        }
+        p.separator();
+        p.horizontal(|h| {
+            if h.selectable_label(ui.tool == Tool::Select, "Select").clicked() {
+                ui.tool = Tool::Select;
+            }
+            if h.selectable_label(ui.tool == Tool::Route, "Route (R)").clicked() {
+                ui.tool = Tool::Route;
+            }
+        });
+        p.horizontal(|h| {
+            if h.button("Undo").clicked() {
+                let r = ui.engine.undo();
+                ui.say(r);
+            }
+            if h.button("Redo").clicked() {
+                let r = ui.engine.redo();
+                ui.say(r);
+            }
+            if h.button("Save").clicked() {
+                let r = ui.engine.save(None);
+                ui.say(r);
+            }
+        });
+        if p.button("Run DRC").clicked() {
+            match ui.engine.drc(None, 200) {
+                Ok(s) => ui.drc = s.lines().map(str::to_owned).collect(),
+                Err(e) => ui.drc = vec![e.0],
+            }
+        }
+        egui::ScrollArea::vertical().id_salt("drc").max_height(260.0).show(p, |s| {
+            for l in &ui.drc {
+                s.label(egui::RichText::new(l).monospace().size(11.0));
+            }
+        });
+    });
+    egui::Panel::bottom("console").resizable(true).default_size(230.0).show(root, |p| {
+        p.horizontal(|h| {
+            h.label("tl>");
+            let r = h.add(egui::TextEdit::singleline(&mut ui.console).desired_width(500.0).font(egui::TextStyle::Monospace));
+            if r.lost_focus() && h.input(|i| i.key_pressed(egui::Key::Enter)) {
+                let line = std::mem::take(&mut ui.console);
+                for l in line.split(';') {
+                    if let Some(res) = ticad_dsl::exec_line(&mut ui.engine, l) {
+                        ui.log.push(ticad_dsl::summarize(&[res]).trim_end().to_owned());
+                    }
+                }
+                r.request_focus();
+            }
+            h.separator();
+            h.label("Agent goal:");
+            h.add(egui::TextEdit::singleline(&mut ui.agent_goal).desired_width(380.0));
+            let running = ui.agent_rx.is_some();
+            if h.add_enabled(!running, egui::Button::new("Run agent")).clicked() {
+                ui.start_agent();
+            }
+            if ui.preview.is_some() && !running {
+                if h.button("Accept branch").clicked() {
+                    if let (Some(b), Some(s)) = (ui.agent_result.take(), ui.engine.session.as_mut()) {
+                        s.checkpoint("before-agent");
+                        s.board = b;
+                        s.apply(vec![]).ok();
+                        ui.log.push("accepted agent branch (checkpoint 'before-agent' kept)".into());
+                    }
+                    ui.preview = None;
+                }
+                if h.button("Discard").clicked() {
+                    ui.preview = None;
+                    ui.agent_result = None;
+                }
+            }
+        });
+        egui::ScrollArea::vertical().stick_to_bottom(true).show(p, |s| {
+            for l in &ui.log {
+                s.label(egui::RichText::new(l).monospace().size(12.0));
+            }
+        });
+    });
+}

@@ -5,3 +5,14 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ticad-engine = { path = "../ticad-engine" }
+ticad-render = { path = "../ticad-render" }
+ticad-model = { path = "../ticad-model" }
+ticad-dsl = { path = "../ticad-dsl" }
+ticad-agent = { path = "../ticad-agent" }
+wgpu = "30"
+winit = "0.30"
+egui = { version = "0.37", features = ["default_fonts"] }
+egui-wgpu = "0.37"
+egui-winit = "0.37"
+pollster = "1"

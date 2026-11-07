@@ -427,7 +427,18 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ view
-    fn gpu(&mut self) -> R<Gpu> {
+    /// Use an existing GPU device (the UI shares its device with the engine).
+    pub fn set_gpu(&mut self, gpu: Gpu) {
+        self.gpu = Some(gpu);
+        self.scene = None;
+    }
+
+    /// Board scene on the GPU for the current revision (+ pending route).
+    pub fn gpu_scene(&mut self) -> R<Arc<GpuScene>> {
+        self.scene()
+    }
+
+    pub fn gpu(&mut self) -> R<Gpu> {
         if self.gpu.is_none() {
             let prefer = std::env::var("TICAD_GPU").ok();
             self.gpu = Some(Gpu::new(prefer.as_deref()).map_err(|e| EngineError(e.to_string()))?);
@@ -725,4 +736,9 @@ impl CopperIndexHandle {
             })
             .count()
     }
+}
+
+/// Ratsnest as line segments (for overlays).
+pub fn ratsnest_lines(b: &Board) -> Vec<(Point, Point)> {
+    ticad_conn::ratsnest(b).into_iter().map(|e| (e.a, e.b)).collect()
 }

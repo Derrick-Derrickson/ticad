@@ -7,6 +7,6 @@ pub mod scene;
 pub mod text;
 pub mod view;
 
-pub use gpu::{Gpu, GpuError, GpuScene};
+pub use gpu::{Gpu, GpuError, GpuScene, Target};
 pub use scene::{Scene, SceneLayer};
 pub use view::{Image, LayerFilter, TokenModel, View, ViewRequest};

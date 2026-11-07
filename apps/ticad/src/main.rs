@@ -15,6 +15,7 @@ USAGE:
   ticad exec BOARD SCRIPT [OUT]     run a ticad-language script (- = stdin), optionally save
   ticad agent BOARD [--goal TEXT]   run the native Claude harness on BOARD
   ticad bench [ARGS]                AI layout benchmark
+  ticad gui [BOARD]                 GPU user interface
 ";
 
 fn open(path: &str) -> Engine {
@@ -102,6 +103,21 @@ fn main() {
             }
         }
         Some("bench") => bench(&args),
+        Some("gui") if args.iter().any(|a| a == "--snapshot") => {
+            // ticad gui BOARD --snapshot OUT.png [--tl "cmd;cmd"]
+            let out = flag(&args, "--snapshot").unwrap();
+            let tl: Vec<String> = flag(&args, "--tl").map(|s| s.split(';').map(str::to_owned).collect()).unwrap_or_default();
+            if let Err(err) = ticad_ui::snapshot(args.get(1).filter(|a| !a.starts_with("--")).map(PathBuf::from), std::path::Path::new(&out), [1600, 1000], &tl) {
+                eprintln!("ticad gui: {err}");
+                std::process::exit(1);
+            }
+        }
+        Some("gui") => {
+            if let Err(err) = ticad_ui::run(args.get(1).map(PathBuf::from)) {
+                eprintln!("ticad gui: {err}");
+                std::process::exit(1);
+            }
+        }
         _ => print!("{USAGE}"),
     }
 }

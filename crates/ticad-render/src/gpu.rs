@@ -107,6 +107,40 @@ impl Gpu {
         Ok(Gpu { device, queue, adapter_name, inner })
     }
 
+    /// Wrap an existing device (e.g. the UI's, which owns a window surface).
+    pub fn from_device(device: wgpu::Device, queue: wgpu::Queue, adapter_name: String) -> Gpu {
+        let inner = Arc::new(Pipelines::new(&device));
+        Gpu { device, queue, adapter_name, inner }
+    }
+
+    /// A render target that can be drawn into repeatedly and sampled (UI) or read back.
+    pub fn target(&self, w: u32, h: u32) -> Target {
+        let size = wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 };
+        let msaa = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("msaa"),
+            size,
+            mip_level_count: 1,
+            sample_count: MSAA,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let resolve = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("resolve"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let msaa_view = msaa.create_view(&Default::default());
+        let view = resolve.create_view(&Default::default());
+        Target { size: (size.width, size.height), _msaa: msaa, msaa_view, resolve, view }
+    }
+
     pub fn upload(&self, scene: &Scene) -> GpuScene {
         let d = &self.device;
         let layers = scene
@@ -138,39 +172,21 @@ impl Gpu {
 
     /// Render a view offscreen and read back RGBA8 pixels.
     pub fn render(&self, scene: &GpuScene, view: &View) -> Image {
-        let (w, h) = (view.px.0.max(1), view.px.1.max(1));
-        let d = &self.device;
-        let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
-        let msaa = d.create_texture(&wgpu::TextureDescriptor {
-            label: Some("msaa"),
-            size,
-            mip_level_count: 1,
-            sample_count: MSAA,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let resolve = d.create_texture(&wgpu::TextureDescriptor {
-            label: Some("resolve"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let msaa_view = msaa.create_view(&Default::default());
-        let resolve_view = resolve.create_view(&Default::default());
+        let t = self.target(view.px.0, view.px.1);
+        self.draw(scene, view, &t);
+        self.read(&t)
+    }
 
+    /// Encode and submit a draw of `view` into `target` (no readback).
+    pub fn draw(&self, scene: &GpuScene, view: &View, target: &Target) {
+        let d = &self.device;
         // Draw order: as given by the view (bottom first). Only layers present in both.
         let order: Vec<(usize, [f32; 4])> = view
             .layers
             .iter()
             .filter_map(|(k, c)| scene.layers.iter().position(|l| l.key == *k).map(|i| (i, *c)))
             .collect();
-
+        let w = target.size.0;
         let px_mm = (view.size_mm.0 / w as f64) as f32;
         let origin = [(view.center_mm.0 - view.size_mm.0 / 2.0) as f32, (view.center_mm.1 - view.size_mm.1 / 2.0) as f32];
         let scale = [(2.0 / view.size_mm.0) as f32, (-2.0 / view.size_mm.1) as f32];
@@ -206,16 +222,15 @@ impl Gpu {
                 }),
             }],
         });
-
         let mut enc = d.create_command_encoder(&Default::default());
         {
             let bgc = view.background;
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("board"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &msaa_view,
+                    view: &target.msaa_view,
                     depth_slice: None,
-                    resolve_target: Some(&resolve_view),
+                    resolve_target: Some(&target.view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color { r: bgc[0] as f64, g: bgc[1] as f64, b: bgc[2] as f64, a: 1.0 }),
                         store: wgpu::StoreOp::Discard,
@@ -241,6 +256,19 @@ impl Gpu {
                 }
             }
         }
+        self.queue.submit([enc.finish()]);
+    }
+
+    /// Read a target back to the CPU.
+    pub fn read(&self, t: &Target) -> Image {
+        read_texture(self, &t.resolve, t.size.0, t.size.1)
+    }
+}
+
+/// Read back any RGBA8 texture with COPY_SRC usage.
+pub fn read_texture(gpu: &Gpu, tex: &wgpu::Texture, w: u32, h: u32) -> Image {
+    {
+        let d = &gpu.device;
         let row = (w * 4).div_ceil(256) * 256;
         let out = d.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback"),
@@ -248,15 +276,16 @@ impl Gpu {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
+        let mut enc = d.create_command_encoder(&Default::default());
         enc.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: &resolve, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             wgpu::TexelCopyBufferInfo {
                 buffer: &out,
                 layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
             },
-            size,
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
-        self.queue.submit([enc.finish()]);
+        gpu.queue.submit([enc.finish()]);
         let slice = out.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
         let _ = d.poll(wgpu::PollType::wait_indefinitely());
@@ -270,6 +299,16 @@ impl Gpu {
         out.unmap();
         Image { width: w, height: h, rgba: px }
     }
+}
+
+/// A persistent render target (MSAA + resolved, sampleable texture).
+pub struct Target {
+    pub size: (u32, u32),
+    _msaa: wgpu::Texture,
+    msaa_view: wgpu::TextureView,
+    pub resolve: wgpu::Texture,
+    /// Resolved colour view (RGBA8 unorm), sampleable.
+    pub view: wgpu::TextureView,
 }
 
 impl Pipelines {

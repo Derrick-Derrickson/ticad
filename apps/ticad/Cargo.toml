@@ -11,4 +11,5 @@ ticad-render = { path = "../../crates/ticad-render" }
 ticad-dsl = { path = "../../crates/ticad-dsl" }
 ticad-agent = { path = "../../crates/ticad-agent" }
 ticad-model = { path = "../../crates/ticad-model" }
+ticad-ui = { path = "../../crates/ticad-ui" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
