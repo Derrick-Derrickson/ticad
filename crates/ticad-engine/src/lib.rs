@@ -67,6 +67,8 @@ pub struct Engine {
     pub route_image: RouteImage,
     /// Last resolved view (for coordinate conversion of follow-ups).
     pub last_view: Option<View>,
+    /// GPU compute for DRC (`TICAD_DRC=gpu|both`), created on first use.
+    broadphase: Option<Arc<ticad_gpu::CapsuleBroadphase>>,
 }
 
 impl Default for Engine {
@@ -90,7 +92,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), last_view: None }
+        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), last_view: None, broadphase: None }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -401,14 +403,38 @@ impl Engine {
     pub fn drc(&mut self, region: Option<Rect>, limit: usize) -> R<String> {
         let idx = self.s_mut()?.index();
         let b = self.board()?;
+        let mode = std::env::var("TICAD_DRC").unwrap_or_default();
+        let opts = ticad_drc::DrcOptions { region, skip_unconnected: false };
         let t = std::time::Instant::now();
-        let v = ticad_drc::run(b, &idx, &ticad_drc::DrcOptions { region, skip_unconnected: false });
+        let mut v = ticad_drc::run(b, &idx, &opts);
+        let mut note = String::new();
+        if mode == "gpu" || mode == "both" {
+            if self.broadphase.is_none() {
+                if let Some((d, q, _)) = ticad_gpu::compute_device() {
+                    self.broadphase = Some(Arc::new(ticad_gpu::CapsuleBroadphase::new(d, q)));
+                }
+            }
+            if let Some(bp) = &self.broadphase {
+                let b = &self.session.as_ref().unwrap().board;
+                let g = ticad_drc::copper_clearance_gpu(b, &idx, bp, &opts);
+                let key = |x: &ticad_drc::Violation| {
+                    let mut i = x.items.clone();
+                    i.sort();
+                    (x.kind, i)
+                };
+                let cpu: std::collections::BTreeSet<_> = v.iter().filter(|x| matches!(x.kind, "clearance" | "shorting_items" | "hole_clearance")).map(key).collect();
+                let gpu: std::collections::BTreeSet<_> = g.iter().map(key).collect();
+                note = format!(" | gpu differential: {} cpu-only, {} gpu-only", cpu.difference(&gpu).count(), gpu.difference(&cpu).count());
+            }
+        }
+        let b = &self.session.as_ref().unwrap().board;
+        v.retain(|_| true);
         let dt = t.elapsed();
         let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
         for x in &v {
             *counts.entry(x.kind).or_default() += 1;
         }
-        let mut o = format!("DRC {} violations in {:.0?}: {:?}\n", v.len(), dt, counts);
+        let mut o = format!("DRC {} violations in {:.0?}: {:?}{note}\n", v.len(), dt, counts);
         for (i, x) in v.iter().filter(|x| x.kind != "unconnected_items").take(limit).enumerate() {
             let _ = writeln!(
                 o,

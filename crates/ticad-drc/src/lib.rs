@@ -9,7 +9,7 @@
 pub mod rules;
 
 use rayon::prelude::*;
-use ticad_geom::prim::{seg_seg, P};
+use ticad_geom::prim::{gap, seg_seg, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
@@ -41,6 +41,7 @@ pub struct DrcOptions {
 pub struct Resolver {
     pub custom: std::sync::Arc<Vec<rules::Rule>>,
     has_custom_clearance: bool,
+    areas: rules::AreaCache,
 }
 
 fn custom_rules(b: &Board) -> std::sync::Arc<Vec<rules::Rule>> {
@@ -59,7 +60,7 @@ impl Resolver {
     pub fn new(b: &Board) -> Resolver {
         let custom = custom_rules(b);
         let has_custom_clearance = custom.iter().any(|r| r.constraint("clearance").is_some());
-        Resolver { custom, has_custom_clearance }
+        Resolver { custom, has_custom_clearance, areas: Default::default() }
     }
 
     fn local(b: &Board, it: ItemRef) -> Option<Nm> {
@@ -79,7 +80,7 @@ impl Resolver {
             return la.unwrap_or(0).max(lc.unwrap_or(0)).max(min);
         }
         if self.has_custom_clearance {
-            let ctx = rules::Ctx { b, a, bb: Some(c), layer };
+            let ctx = rules::Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas) };
             let mut hit = None;
             for r in self.custom.iter() {
                 let Some(v) = r.constraint("clearance").and_then(|v| v.min) else { continue };
@@ -111,7 +112,7 @@ impl Resolver {
     /// Required clearance between a drilled hole and copper.
     pub fn hole_clearance(&self, b: &Board, a: rules::Subject, c: rules::Subject, layer: Option<LayerId>) -> Nm {
         let mut v = b.rules.min_hole_clearance;
-        let ctx = rules::Ctx { b, a, bb: Some(c), layer };
+        let ctx = rules::Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas) };
         for r in self.custom.iter() {
             if let Some(m) = r.constraint("hole_clearance").and_then(|v| v.min) {
                 if r.layer_ok(layer, b) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
@@ -169,7 +170,261 @@ pub fn run(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
     out
 }
 
+fn is_capsule_item(it: &ticad_geom::CopperItem) -> bool {
+    it.fill.is_none() && !it.hole_only && !it.prims.is_empty() && it.prims.iter().all(|p| matches!(p, Prim::Cap { .. }))
+}
+
+/// Exact check of one item pair on shared layers (CPU, f64, full rule resolution).
+fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out: &mut Vec<Violation>) {
+    let (it, jt) = (&idx.items[i as usize], &idx.items[j as usize]);
+    if (jt.net == it.net && !it.net.is_none()) || it.has_net(jt.net) || jt.has_net(it.net) {
+        return;
+    }
+    if it.hole_only && jt.hole_only {
+        return;
+    }
+    if it.net.is_none() && jt.net.is_none() {
+        if let (ItemRef::Pad { fp: f1, .. }, ItemRef::Pad { fp: f2, .. }) = (it.item, jt.item) {
+            if f1 == f2 {
+                return;
+            }
+        }
+    }
+    let hole = it.hole_only || jt.hole_only;
+    for l in it.layers.intersect(jt.layers).iter() {
+        let req = if hole { res.hole_clearance(b, subj(it), subj(jt), Some(l)) } else { res.clearance(b, subj(it), subj(jt), Some(l)) };
+        if !it.bbox.inflate(req).intersects(&jt.bbox) {
+            continue;
+        }
+        let g = idx.gap_items(i, j, l, req as f64);
+        if g < req as f64 - DRC_EPSILON {
+            let short = !hole && g <= 0.0 && !it.net.is_none() && !jt.net.is_none();
+            out.push(Violation {
+                kind: if hole { "hole_clearance" } else if short { "shorting_items" } else { "clearance" },
+                items: vec![it.item, jt.item],
+                pos: anchor(if it.fill.is_none() { &it.prims } else { &jt.prims }),
+                layer: Some(l),
+                required: Some(req),
+                actual: Some(g.max(0.0) as Nm),
+            });
+        }
+    }
+}
+
+/// Copper clearance with the pair search on the GPU.
+///
+/// Every primitive becomes capsules for the GPU (polygon and zone-fill edges as radius-0
+/// capsules, arcs as chords padded by their sagitta), so the GPU finds *all* candidate item
+/// pairs; the CPU confirms each candidate exactly (f64, full rule resolution). A cheap CPU
+/// containment pass catches items lying wholly inside another net's polygon or fill.
+pub fn copper_clearance_gpu(b: &Board, idx: &CopperIndex, bp: &ticad_gpu::CapsuleBroadphase, opt: &DrcOptions) -> Vec<Violation> {
+    let res = Resolver::new(b);
+    let max_clear = max_clearance(b, &res);
+    let bb = b.bbox().union(&idx.items.iter().fold(Rect::EMPTY, |r, it| r.union(&it.bbox)));
+    let (ox, oy) = (bb.min.x as f64, bb.min.y as f64);
+    let to = |p: P| [((p.x - ox) / 1e6) as f32, ((p.y - oy) / 1e6) as f32];
+    // Exact geometry behind each GPU capsule: a segment (a, b, r) or a reference to an arc prim.
+    #[derive(Clone, Copy)]
+    enum Exact {
+        Seg(P, P, f64),
+        Arc(u32, u32),
+    }
+    let mut caps = Vec::new();
+    let mut owner = Vec::new();
+    let mut exact = Vec::new();
+    for (i, it) in idx.items.iter().enumerate() {
+        if opt.region.is_some_and(|r| !r.intersects(&it.bbox)) {
+            continue;
+        }
+        let lm = it.layers.0;
+        let mut push = |a: P, e: P, r: f64, ex: Exact| {
+            caps.push(ticad_gpu::GpuCap { a: to(a), b: to(e), r: (r / 1e6) as f32, net: it.net.0, layers_lo: lm as u32, layers_hi: (lm >> 32) as u32 });
+            owner.push(i as u32);
+            exact.push(ex);
+        };
+        if let Some(f) = &it.fill {
+            for k in 0..f.pts.len() as u32 {
+                let (a, e) = f.edge(k);
+                push(a, e, 0.0, Exact::Seg(a, e, 0.0));
+            }
+            continue;
+        }
+        for (pi, p) in it.prims.iter().enumerate() {
+            match p {
+                Prim::Cap { a, b: e, r } => push(*a, *e, *r, Exact::Seg(*a, *e, *r)),
+                Prim::Poly { pts } => {
+                    for k in 0..pts.len() {
+                        let (a, e) = (pts[k], pts[(k + 1) % pts.len()]);
+                        push(a, e, 0.0, Exact::Seg(a, e, 0.0));
+                    }
+                }
+                Prim::Arc { w, .. } => {
+                    let a = p.arc_c().unwrap();
+                    // Chords with the sagitta added to the radius: a conservative cover.
+                    let n = ((a.sweep.abs() * a.r / 50_000.0).ceil() as usize).clamp(2, 256);
+                    let sag = a.r * (1.0 - (a.sweep.abs() / n as f64 / 2.0).cos());
+                    for k in 0..n {
+                        push(a.point(k as f64 / n as f64), a.point((k + 1) as f64 / n as f64), *w + sag, Exact::Arc(i as u32, pi as u32));
+                    }
+                }
+            }
+        }
+    }
+    let exact_prim = |e: Exact| -> Prim {
+        match e {
+            Exact::Seg(a, b, r) => Prim::Cap { a, b, r },
+            Exact::Arc(i, p) => idx.items[i as usize].prims[p as usize].clone(),
+        }
+    };
+    let prof = std::env::var("TICAD_PROF").is_ok();
+    let t0 = std::time::Instant::now();
+    let margin = 0.002; // mm; covers f32 error, confirmed exactly on the CPU
+    let pairs = bp.pairs(&caps, (max_clear as f64 / 1e6) as f32 + margin);
+    if prof {
+        eprintln!("  gpu pairs: {} caps -> {} cap pairs in {:?}", caps.len(), pairs.len(), t0.elapsed());
+    }
+    let t1 = std::time::Instant::now();
+    // Exact f64 distance for each candidate primitive pair; min per item pair.
+    let mut gaps: Vec<((u32, u32), f64)> = pairs
+        .par_iter()
+        .filter_map(|&(a, c)| {
+            let (ia, ic) = (owner[a as usize], owner[c as usize]);
+            if ia == ic {
+                return None;
+            }
+            let g = gap(&exact_prim(exact[a as usize]), &exact_prim(exact[c as usize]));
+            Some(((ia.min(ic), ia.max(ic)), g))
+        })
+        .collect();
+    gaps.par_sort_unstable_by(|x, y| x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)));
+    gaps.dedup_by_key(|x| x.0);
+    // Containment: an item entirely inside another net's fill or polygon has no nearby edges.
+    let contained: Vec<(u32, u32)> = (0..idx.items.len() as u32)
+        .into_par_iter()
+        .flat_map_iter(|i| {
+            let it = &idx.items[i as usize];
+            let mut v = Vec::new();
+            if it.fill.is_some() || it.prims.is_empty() || opt.region.is_some_and(|r| !r.intersects(&it.bbox)) {
+                return v.into_iter();
+            }
+            let probe = it.prims[0].anchor();
+            let pt = Point::new(probe.x as i64, probe.y as i64);
+            for l in it.layers.iter() {
+                for f in idx.fills_containing(l, probe) {
+                    v.push((i.min(f), i.max(f)));
+                }
+                for j in idx.query_items(l, &Rect::from_points(pt, pt)) {
+                    let jt = &idx.items[j as usize];
+                    if j != i && jt.prims.iter().any(|q| matches!(q, Prim::Poly { pts } if ticad_geom::prim::pt_in_poly(probe, pts))) {
+                        v.push((i.min(j), i.max(j)));
+                    }
+                }
+            }
+            v.into_iter()
+        })
+        .collect();
+    // Containment means overlap (gap 0).
+    let mut map: std::collections::HashMap<(u32, u32), f64> = gaps.into_iter().collect();
+    for p in contained {
+        map.insert(p, 0.0);
+    }
+    if prof {
+        eprintln!("  exact pair gaps + containment: {} item pairs in {:?}", map.len(), t1.elapsed());
+    }
+    let pairs: Vec<((u32, u32), f64)> = map.into_iter().collect();
+    pairs
+        .par_iter()
+        .flat_map_iter(|&((i, j), g)| {
+            let mut v = Vec::new();
+            judge_pair(b, idx, &res, i, j, g, &mut v);
+            v.into_iter()
+        })
+        .collect()
+}
+
+/// Rule check for an item pair whose exact gap is already known.
+fn judge_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, g: f64, out: &mut Vec<Violation>) {
+    let (it, jt) = (&idx.items[i as usize], &idx.items[j as usize]);
+    if (jt.net == it.net && !it.net.is_none()) || it.has_net(jt.net) || jt.has_net(it.net) || (it.hole_only && jt.hole_only) {
+        return;
+    }
+    if it.net.is_none() && jt.net.is_none() {
+        if let (ItemRef::Pad { fp: f1, .. }, ItemRef::Pad { fp: f2, .. }) = (it.item, jt.item) {
+            if f1 == f2 {
+                return;
+            }
+        }
+    }
+    let hole = it.hole_only || jt.hole_only;
+    for l in it.layers.intersect(jt.layers).iter() {
+        let req = if hole { res.hole_clearance(b, subj(it), subj(jt), Some(l)) } else { res.clearance(b, subj(it), subj(jt), Some(l)) };
+        if g < req as f64 - DRC_EPSILON {
+            let short = !hole && g <= 0.0 && !it.net.is_none() && !jt.net.is_none();
+            out.push(Violation {
+                kind: if hole { "hole_clearance" } else if short { "shorting_items" } else { "clearance" },
+                items: vec![it.item, jt.item],
+                pos: anchor(if it.fill.is_none() { &it.prims } else { &jt.prims }),
+                layer: Some(l),
+                required: Some(req),
+                actual: Some(g.max(0.0) as Nm),
+            });
+        }
+    }
+}
+
+fn max_clearance(b: &Board, res: &Resolver) -> Nm {
+    let max_custom = res.custom.iter().filter_map(|r| r.constraint("clearance").and_then(|c| c.min)).max().unwrap_or(0);
+    b.rules
+        .netclasses
+        .iter()
+        .map(|c| c.clearance)
+        .chain([b.rules.clearance, b.rules.min_clearance])
+        .chain(b.zones.iter().map(|z| z.clearance))
+        .chain(b.footprints.iter().flat_map(|f| f.pads.iter().filter_map(|p| p.clearance)))
+        .max()
+        .unwrap_or(0)
+        .max(max_custom)
+        .max(b.rules.min_hole_clearance)
+}
+
+fn cpu_pairs(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &DrcOptions, skip_capsule_pairs: bool) -> Vec<Violation> {
+    (0..idx.items.len() as u32)
+        .into_par_iter()
+        .flat_map_iter(|i| {
+            let it = &idx.items[i as usize];
+            let mut v = Vec::new();
+            if opt.region.is_some_and(|r| !r.intersects(&it.bbox)) {
+                return v.into_iter();
+            }
+            let cap_i = is_capsule_item(it);
+            let mut cand = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for l in it.layers.iter() {
+                cand.clear();
+                idx.query(l, &it.bbox.inflate(max_clear + 1), &mut cand);
+                for &(j, _) in &cand {
+                    if j <= i || !seen.insert(j) {
+                        continue;
+                    }
+                    if skip_capsule_pairs && cap_i && is_capsule_item(&idx.items[j as usize]) {
+                        continue;
+                    }
+                    check_pair(b, idx, res, i, j, &mut v);
+                }
+            }
+            v.into_iter()
+        })
+        .collect()
+}
+
 pub fn copper_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
+    let res = Resolver::new(b);
+    let max_clear = max_clearance(b, &res);
+    cpu_pairs(b, idx, &res, max_clear, opt, false)
+}
+
+#[allow(dead_code)]
+fn copper_clearance_old(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
     let res = Resolver::new(b);
     let max_custom = res.custom.iter().filter_map(|r| r.constraint("clearance").and_then(|c| c.min)).max().unwrap_or(0);
     let max_clear = b
@@ -295,7 +550,7 @@ pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Vio
 impl Resolver {
     /// Last matching custom rule's (min, max) for a single-item constraint, else `default`.
     pub fn item_limits(&self, b: &Board, kind: &str, it: rules::Subject, layer: Option<LayerId>, default: (Option<Nm>, Option<Nm>)) -> (Option<Nm>, Option<Nm>) {
-        let ctx = rules::Ctx { b, a: it, bb: None, layer };
+        let ctx = rules::Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas) };
         let mut out = default;
         for r in self.custom.iter() {
             if let Some(v) = r.constraint(kind) {

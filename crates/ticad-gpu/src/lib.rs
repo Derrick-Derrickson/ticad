@@ -1,1 +1,236 @@
-//! ticad-gpu — see the master plan; not yet implemented.
+//! ticad GPU compute: device management and parallel geometry kernels.
+//!
+//! [`CapsuleBroadphase`] finds all pairs of capsules (segment + radius) on shared layers and
+//! different nets whose gap is below a threshold. Coordinates are f32 millimetres relative to
+//! a local origin; callers confirm candidates exactly on the CPU.
+
+use wgpu::util::DeviceExt;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuCap {
+    pub a: [f32; 2],
+    pub b: [f32; 2],
+    pub r: f32,
+    pub net: u32,
+    pub layers_lo: u32,
+    pub layers_hi: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Params {
+    origin: [f32; 2],
+    cell: f32,
+    max_gap: f32,
+    dims: [u32; 2],
+    count: u32,
+    capacity: u32,
+}
+
+pub struct CapsuleBroadphase {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipeline: wgpu::ComputePipeline,
+    bgl: wgpu::BindGroupLayout,
+}
+
+impl CapsuleBroadphase {
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("broadphase"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("broadphase.wgsl").into()),
+        });
+        let entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
+        let ro = wgpu::BufferBindingType::Storage { read_only: true };
+        let rw = wgpu::BufferBindingType::Storage { read_only: false };
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("broadphase"),
+            entries: &[entry(0, ro), entry(1, ro), entry(2, ro), entry(3, wgpu::BufferBindingType::Uniform), entry(4, rw), entry(5, rw)],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("broadphase"),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        CapsuleBroadphase { device, queue, pipeline, bgl }
+    }
+
+    /// Candidate pairs (i < j) with approximate gap below `max_gap` (mm).
+    pub fn pairs(&self, caps: &[GpuCap], max_gap: f32) -> Vec<(u32, u32)> {
+        if caps.len() < 2 {
+            return Vec::new();
+        }
+        // Uniform grid (CPU-built counting sort; tiny compared with the pair search).
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        let mut sizes: Vec<f32> = Vec::with_capacity(caps.len());
+        for c in caps {
+            for k in 0..2 {
+                lo[k] = lo[k].min(c.a[k].min(c.b[k]));
+                hi[k] = hi[k].max(c.a[k].max(c.b[k]));
+            }
+            sizes.push(2.0 * c.r + (c.a[0] - c.b[0]).abs().max((c.a[1] - c.b[1]).abs()));
+        }
+        // Cell ~ typical feature size (large items simply span several cells).
+        let mid = sizes.len() / 2;
+        let typical = *sizes.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1;
+        let cell = (typical + max_gap).clamp(0.25, 2.0);
+        let dims = [(((hi[0] - lo[0]) / cell).floor() as u32 + 1).min(4096), (((hi[1] - lo[1]) / cell).floor() as u32 + 1).min(4096)];
+        let ncell = (dims[0] * dims[1]) as usize;
+        let cell_of = |x: f32, y: f32| {
+            let cx = (((x - lo[0]) / cell).floor() as i64).clamp(0, dims[0] as i64 - 1) as u32;
+            let cy = (((y - lo[1]) / cell).floor() as i64).clamp(0, dims[1] as i64 - 1) as u32;
+            (cx, cy)
+        };
+        // Insert each capsule into every cell its (un-inflated) bbox touches.
+        let mut counts = vec![0u32; ncell + 1];
+        let span = |c: &GpuCap| {
+            let (x0, y0) = cell_of(c.a[0].min(c.b[0]) - c.r, c.a[1].min(c.b[1]) - c.r);
+            let (x1, y1) = cell_of(c.a[0].max(c.b[0]) + c.r, c.a[1].max(c.b[1]) + c.r);
+            (x0, y0, x1, y1)
+        };
+        for c in caps {
+            let (x0, y0, x1, y1) = span(c);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    counts[(y * dims[0] + x) as usize + 1] += 1;
+                }
+            }
+        }
+        for k in 1..=ncell {
+            counts[k] += counts[k - 1];
+        }
+        let mut fill = counts.clone();
+        let mut items = vec![0u32; counts[ncell] as usize];
+        for (i, c) in caps.iter().enumerate() {
+            let (x0, y0, x1, y1) = span(c);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let cid = (y * dims[0] + x) as usize;
+                    items[fill[cid] as usize] = i as u32;
+                    fill[cid] += 1;
+                }
+            }
+        }
+        let mut capacity = (caps.len() * 4).max(1024) as u32;
+        if std::env::var("TICAD_PROF").is_ok() {
+            eprintln!("    grid {}x{} cell {cell:.3}mm, {} refs", dims[0], dims[1], items.len());
+        }
+        loop {
+            let t = std::time::Instant::now();
+            let (pairs, total) = self.run(caps, &counts, &items, lo, cell, max_gap, dims, capacity);
+            if std::env::var("TICAD_PROF").is_ok() {
+                eprintln!("    gpu dispatch+readback {:?} ({total} raw)", t.elapsed());
+            }
+            if total <= capacity {
+                let mut p = pairs;
+                p.sort_unstable();
+                p.dedup();
+                return p;
+            }
+            capacity = total.next_power_of_two();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run(&self, caps: &[GpuCap], starts: &[u32], items: &[u32], lo: [f32; 2], cell: f32, max_gap: f32, dims: [u32; 2], capacity: u32) -> (Vec<(u32, u32)>, u32) {
+        let d = &self.device;
+        let buf = |label, data: &[u8], usage| d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: data, usage });
+        let caps_b = buf("caps", bytemuck::cast_slice(caps), wgpu::BufferUsages::STORAGE);
+        let starts_b = buf("starts", bytemuck::cast_slice(starts), wgpu::BufferUsages::STORAGE);
+        let items_b = buf("items", if items.is_empty() { &[0u8; 4] } else { bytemuck::cast_slice(items) }, wgpu::BufferUsages::STORAGE);
+        let params = Params { origin: lo, cell, max_gap, dims, count: caps.len() as u32, capacity };
+        let params_b = buf("params", bytemuck::bytes_of(&params), wgpu::BufferUsages::UNIFORM);
+        let out_size = capacity as u64 * 8;
+        let out_b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("out"), size: out_size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
+        let cnt_b = buf("count", &[0u8; 4], wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+        let bg = d.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: caps_b.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: starts_b.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: items_b.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: params_b.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: out_b.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: cnt_b.as_entire_binding() },
+            ],
+        });
+        let read_cnt = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let read_out = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: out_size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = d.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups((caps.len() as u32).div_ceil(64), 1, 1);
+        }
+        enc.copy_buffer_to_buffer(&cnt_b, 0, &read_cnt, 0, 4);
+        enc.copy_buffer_to_buffer(&out_b, 0, &read_out, 0, out_size);
+        self.queue.submit([enc.finish()]);
+        let (s1, s2) = (read_cnt.slice(..), read_out.slice(..));
+        s1.map_async(wgpu::MapMode::Read, |_| {});
+        s2.map_async(wgpu::MapMode::Read, |_| {});
+        let _ = d.poll(wgpu::PollType::wait_indefinitely());
+        let total = u32::from_le_bytes(s1.get_mapped_range().expect("count")[..4].try_into().unwrap());
+        let n = total.min(capacity) as usize;
+        let data = s2.get_mapped_range().expect("pairs");
+        let raw: &[[u32; 2]] = bytemuck::cast_slice(&data[..n * 8]);
+        let pairs = raw.iter().map(|p| (p[0], p[1])).collect();
+        (pairs, total)
+    }
+}
+
+/// Create a compute-capable device (prefers a discrete GPU; `TICAD_COMPUTE_GPU` substring picks).
+pub fn compute_device() -> Option<(wgpu::Device, wgpu::Queue, String)> {
+    pollster::block_on(async {
+        let inst = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::PRIMARY, ..wgpu::InstanceDescriptor::new_without_display_handle() });
+        let want = std::env::var("TICAD_COMPUTE_GPU").ok().map(|s| s.to_lowercase());
+        let mut adapter = None;
+        if let Some(w) = &want {
+            adapter = inst.enumerate_adapters(wgpu::Backends::all()).await.into_iter().find(|a| a.get_info().name.to_lowercase().contains(w));
+        }
+        let adapter = match adapter {
+            Some(a) => a,
+            None => inst
+                .request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })
+                .await
+                .ok()?,
+        };
+        let name = adapter.get_info().name;
+        let lim = adapter.limits();
+        let (d, q) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("ticad-compute"),
+                required_limits: wgpu::Limits { max_buffer_size: lim.max_buffer_size, max_storage_buffer_binding_size: lim.max_storage_buffer_binding_size, ..wgpu::Limits::default() },
+                ..Default::default()
+            })
+            .await
+            .ok()?;
+        Some((d, q, name))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn finds_close_pairs() {
+        let Some((d, q, _)) = compute_device() else { return };
+        let bp = CapsuleBroadphase::new(d, q);
+        let cap = |x: f32, net: u32| GpuCap { a: [x, 0.0], b: [x, 10.0], r: 0.1, net, layers_lo: 1, layers_hi: 0 };
+        let caps = vec![cap(0.0, 1), cap(0.35, 2), cap(5.0, 3), cap(0.3, 1)];
+        let p = bp.pairs(&caps, 0.2);
+        // 0-1 gap 0.15, 1-3 gap -0.15 (overlap), 0-3 same net.
+        assert_eq!(p, vec![(0, 1), (1, 3)]);
+    }
+}

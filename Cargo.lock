@@ -3016,6 +3016,7 @@ dependencies = [
  "rayon",
  "ticad-conn",
  "ticad-geom",
+ "ticad-gpu",
  "ticad-model",
  "ticad-sexpr",
 ]
@@ -3037,6 +3038,7 @@ dependencies = [
  "ticad-core",
  "ticad-drc",
  "ticad-geom",
+ "ticad-gpu",
  "ticad-model",
  "ticad-render",
  "ticad-route",
@@ -3052,6 +3054,11 @@ dependencies = [
 [[package]]
 name = "ticad-gpu"
 version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "pollster",
+ "wgpu",
+]
 
 [[package]]
 name = "ticad-mcp"

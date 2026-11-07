@@ -300,7 +300,12 @@ pub struct Ctx<'a> {
     pub a: Subject<'a>,
     pub bb: Option<Subject<'a>>,
     pub layer: Option<LayerId>,
+    /// Per-run memo of (item, area pattern) -> intersects (owned by the caller, e.g. a
+    /// `Resolver` for one DRC pass, so edits between runs can never see stale entries).
+    pub cache: Option<&'a AreaCache>,
 }
+
+pub type AreaCache = std::sync::RwLock<std::collections::HashMap<(ItemRef, String), bool>>;
 
 fn wild_eq(pat: &str, s: &str) -> bool {
     glob_match(&pat.to_lowercase(), &s.to_lowercase())
@@ -383,12 +388,23 @@ impl Ctx<'_> {
         match name {
             "intersectsArea" | "enclosedByArea" | "insideArea" => {
                 let area = arg(0);
-                Val::B(b.zones.iter().filter(|z| wild_eq(&area, &z.name)).any(|z| {
+                let key = (s.item, area.clone());
+                let cacheable = !s.prims.is_empty() && !matches!(s.item, ItemRef::Track(u32::MAX));
+                if let (true, Some(c)) = (cacheable, self.cache) {
+                    if let Some(v) = c.read().unwrap().get(&key) {
+                        return Val::B(*v);
+                    }
+                }
+                let v = b.zones.iter().filter(|z| wild_eq(&area, &z.name)).any(|z| {
                     z.outline.iter().any(|ring| {
                         let poly = Prim::Poly { pts: ring.iter().map(|p| P::from(*p)).collect() };
                         s.prims.iter().any(|p| gap(p, &poly) <= 0.0)
                     })
-                }))
+                });
+                if let (true, Some(c)) = (cacheable, self.cache) {
+                    c.write().unwrap().insert(key, v);
+                }
+                Val::B(v)
             }
             "inDiffPair" => {
                 let pat = arg(0);
@@ -469,7 +485,7 @@ impl Ctx<'_> {
             return true;
         }
         if let Some(bb) = self.bb {
-            let sw = Ctx { b: self.b, a: bb, bb: Some(self.a), layer: self.layer };
+            let sw = Ctx { b: self.b, a: bb, bb: Some(self.a), layer: self.layer, cache: self.cache };
             return sw.eval(e).truthy();
         }
         false

@@ -112,6 +112,8 @@ pub struct CopperIndex {
     pub items: Vec<CopperItem>,
     cell: i64,
     grid: HashMap<(u8, i32, i32), Vec<Entry>>,
+    /// Zone-fill item ids per layer (for containment queries).
+    fills_by_layer: HashMap<u8, Vec<u32>>,
 }
 
 /// Chord tolerance for arcs, nm.
@@ -269,7 +271,7 @@ impl CopperIndex {
                 });
             }
         }
-        let mut idx = CopperIndex { items: Vec::new(), cell: 1_000_000, grid: HashMap::new() };
+        let mut idx = CopperIndex { items: Vec::new(), cell: 1_000_000, grid: HashMap::new(), fills_by_layer: HashMap::new() };
         for it in items {
             idx.insert(it);
         }
@@ -295,6 +297,11 @@ impl CopperIndex {
             }
         }
         it.bbox = bb;
+        if it.fill.is_some() {
+            for l in it.layers.iter() {
+                self.fills_by_layer.entry(l.0).or_default().push(id);
+            }
+        }
         for l in it.layers.iter() {
             for (k, r) in &boxes {
                 let grid = &mut self.grid;
@@ -349,13 +356,18 @@ impl CopperIndex {
     /// Fill items on `layer` that contain point p.
     pub fn fills_containing(&self, layer: LayerId, p: P) -> Vec<u32> {
         let pt = Point::new(p.x as i64, p.y as i64);
-        self.items
-            .iter()
-            .enumerate()
-            .filter(|(_, it)| it.fill.is_some() && it.layers.contains(layer) && it.bbox.contains(pt))
-            .filter(|(_, it)| it.fill.as_ref().unwrap().contains(p))
-            .map(|(i, _)| i as u32)
-            .collect()
+        self.fills_by_layer
+            .get(&layer.0)
+            .map(|v| {
+                v.iter()
+                    .copied()
+                    .filter(|&i| {
+                        let it = &self.items[i as usize];
+                        it.bbox.contains(pt) && it.fill.as_ref().unwrap().contains(p)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Gap between a (non-fill) primitive set and an item, considering only geometry within

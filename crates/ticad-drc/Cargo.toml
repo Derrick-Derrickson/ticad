@@ -10,3 +10,7 @@ ticad-geom = { path = "../ticad-geom" }
 ticad-conn = { path = "../ticad-conn" }
 rayon = "1"
 ticad-sexpr = { path = "../ticad-sexpr" }
+ticad-gpu = { path = "../ticad-gpu" }
+
+[dev-dependencies]
+ticad-conn = { path = "../ticad-conn" }
