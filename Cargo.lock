@@ -3226,6 +3226,7 @@ dependencies = [
 name = "ticad-conn"
 version = "0.0.1"
 dependencies = [
+ "rayon",
  "ticad-geom",
  "ticad-model",
 ]
@@ -3295,6 +3296,7 @@ dependencies = [
 name = "ticad-geom"
 version = "0.0.1"
 dependencies = [
+ "rayon",
  "ticad-model",
 ]
 
