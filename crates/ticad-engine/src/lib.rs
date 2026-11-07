@@ -1009,6 +1009,9 @@ impl Engine {
     }
 
     pub fn route_commit(&mut self) -> R<String> {
+        if self.route.as_ref().is_some_and(|r| r.pending_len() == 0) {
+            return Err(EngineError("nothing to commit: the route has no segments yet (add with route_to, or route_abort)".into()));
+        }
         let r = self.route.take().ok_or_else(|| EngineError("no active route".into()))?;
         let n = r.pending_len();
         let net = r.net;

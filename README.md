@@ -98,22 +98,21 @@ adapters, so rendering and compute can run on different GPUs.
 | check | result |
 |---|---|
 | s-expression round trip | 18/18 boards byte-identical to KiCad's formatter |
-| DRC vs KiCad (item-level) | 14/18 boards exact; remaining differences listed by `scripts/compare-drc.py` |
+| DRC vs KiCad (item-level) | **18/18 boards: 0 missed, 0 false positives** over 830 KiCad violations (`scripts/compare-drc.py`) |
 | connectivity | matches KiCad's unconnected count (e.g. 148/148) |
 | route-mode false rejections | 0 of ~1,100 replayed original segments (`ticad bench --oracle`) |
-| GPU vs CPU DRC | identical violation sets on 7 boards |
-| zone fill vs KiCad | ~0.3–1.5% XOR area on most boards (`ticad-zone` example `zone_cmp`) |
-| Gerbers vs KiCad | 99.87–100% IoU on every layer of 3 boards (`ticad-fab` example `fab_cmp`) |
-| auto-router | unrouted mixer: 148 → 54 connections, 0 DRC violations after refill |
+| GPU vs CPU DRC | identical violation sets on every board; GPU faster on large boards (jetson 519→352 ms) |
+| zone fill vs KiCad | 0.0–1.4% XOR area on all 18 boards, faster than KiCad's filler (`zone_cmp` example) |
+| Gerbers vs KiCad | 99.87–100% IoU on every layer of 3 boards (`fab_cmp` example) |
+| auto-router | unrouted mixer: 148 → 55 connections in 9.4 s, 0 DRC violations after refill |
+| windowed UI | `scripts/ui-smoke.sh`: real window on Xvfb, xdotool inspects, routes RV3.2→C10.1, commits, zooms |
 
 ## Known gaps
 
-- `ticad bench` against the live API needs an API key and hasn't been run yet. It's the tool for
-  measuring tokens per routed net (tl vs JSON tools).
-- DRC parity long tail (jetson, vme-wren, microwave, One-Air-Max); zone-fill outliers
-  (complex_hierarchy).
-- Auto-router rasterisation runs on the CPU (slow on large windows); GPU rasterisation is the
-  next step.
-- UI mouse interaction has only been exercised headlessly (no display on the build machine).
+- `ticad bench` against the live API needs an `ANTHROPIC_API_KEY` and hasn't been run on this
+  machine. It's the tool for measuring tokens per routed net (tl vs JSON tool calls), the plan's
+  Phase 4 exit test. The agent pane in the UI needs the same key.
+- On small boards the CPU DRC beats the GPU (fixed GPU overhead), so `TICAD_DRC=auto` picks the
+  GPU only above 20k copper items.
 
 Licensed GPL-3.0-or-later.

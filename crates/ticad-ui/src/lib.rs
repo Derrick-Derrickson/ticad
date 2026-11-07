@@ -392,7 +392,11 @@ impl Ui {
                 self.center.1 += before.1 - after.1;
             }
             let (x, y) = self.screen_to_mm(rect, ppp, hp);
-            self.hover = format!("{x:.3}, {y:.3} mm");
+            let h = format!("{x:.3}, {y:.3} mm");
+            if h != self.hover && std::env::var("TICAD_UI_TRACE").is_ok() {
+                eprintln!("HOVER px {:.1},{:.1} mm {x:.4},{y:.4}", hp.x, hp.y);
+            }
+            self.hover = h;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::R)) && !ctx.egui_wants_keyboard_input() {
             self.tool = Tool::Route;
@@ -419,6 +423,9 @@ impl Ui {
         if resp.clicked() {
             if let Some(cp) = resp.interact_pointer_pos() {
                 let (x, y) = self.screen_to_mm(rect, ppp, cp);
+                if std::env::var("TICAD_UI_TRACE").is_ok() {
+                    eprintln!("CLICK px {:.1},{:.1} mm {x:.4},{y:.4}", cp.x, cp.y);
+                }
                 match self.tool {
                     Tool::Select => {
                         let r = self.engine.probe(Point::mm(x, y), self.active, 0);
@@ -488,6 +495,12 @@ impl Ui {
     }
 
     fn say(&mut self, r: Result<String, ticad_engine::EngineError>) {
+        if std::env::var("TICAD_UI_TRACE").is_ok() {
+            match &r {
+                Ok(s) => eprintln!("SAY {}", s.lines().next().unwrap_or("")),
+                Err(e) => eprintln!("SAY error: {e}"),
+            }
+        }
         match r {
             Ok(s) => self.log.push(s),
             Err(e) => self.log.push(format!("error: {e}")),
