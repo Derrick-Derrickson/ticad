@@ -119,6 +119,10 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
             };
             quiet(r)
         }
+        ">!" => match rest.first().and_then(|t| parse_xy(t)) {
+            Some((x, y)) => quiet(rp(e.route_to_shove(x, y))),
+            None => need(Reply::error(">! X,Y (segment that shoves other nets' tracks)")),
+        },
         ">>" => match rest.first() {
             Some(t) => quiet(rp(e.route_auto(t))),
             None => need(Reply::error(">> needs a target (@PAD or X,Y)")),

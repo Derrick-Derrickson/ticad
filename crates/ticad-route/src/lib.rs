@@ -227,6 +227,32 @@ impl Route {
         worst.map(|w| w.1)
     }
 
+    /// Every foreign item that blocks `prim` on the current layer (for shove decisions).
+    /// Returns None if something unmovable (pad, via, zone, edge, keepout) blocks.
+    pub fn movable_blockers(&self, b: &Board, idx: &CopperIndex, prim: &Prim) -> Option<Vec<u32>> {
+        let res = ticad_drc::Resolver::new(b);
+        let l = self.layer;
+        let mut out = Vec::new();
+        for j in idx.query_items(l, &prim.bbox().inflate(5_000_000)) {
+            let it = &idx.items[j as usize];
+            if it.has_net(self.net) && !it.hole_only {
+                continue;
+            }
+            if it.fill.is_some() && !self.opts.zones_are_obstacles {
+                continue;
+            }
+            let req = self.clearance_for(b, &res, prim, it, l);
+            let g = idx.gap_prims_item(std::slice::from_ref(prim), l, j, req as f64);
+            if g < req as f64 - ticad_drc::DRC_EPSILON {
+                match it.item {
+                    ItemRef::Track(t) if !b.tracks[t as usize].locked => out.push(t),
+                    _ => return None,
+                }
+            }
+        }
+        Some(out)
+    }
+
     /// Try to extend the route with a straight segment to `to`.
     pub fn to(&mut self, b: &Board, idx: &CopperIndex, to: Point) -> Outcome {
         if to == self.head {

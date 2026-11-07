@@ -12,6 +12,7 @@ use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
 use ticad_route::{Outcome, Route, Start};
 
+
 #[derive(Debug, Clone)]
 pub struct EngineError(pub String);
 impl std::fmt::Display for EngineError {
@@ -740,6 +741,97 @@ impl Engine {
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route (route_begin first)".into()))?;
         let out = r.to(&s.board, &idx, p);
         self.outcome_reply(out)
+    }
+
+    /// Like `route_to`, but if only other nets' unlocked tracks block the segment, shove them:
+    /// rip them up, place the segment, re-route the broken connections around it, and apply
+    /// everything as one undo step (or reject if any repair fails).
+    pub fn route_to_shove(&mut self, x: f64, y: f64) -> R<Reply> {
+        let target = Point::mm(x, y);
+        let idx = self.s_mut()?.index();
+        let b = self.session.as_ref().unwrap().board.clone();
+        let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
+        let first = r.to(&b, &idx, target);
+        if matches!(first, Outcome::Accepted { .. }) {
+            return self.outcome_reply(first);
+        }
+        let prim = Prim::cap(r.head, target, r.width / 2);
+        let Some(blockers) = r.movable_blockers(&b, &idx, &prim) else {
+            return self.outcome_reply(first);
+        };
+        if blockers.is_empty() {
+            return self.outcome_reply(first);
+        }
+        // Board with the blockers removed.
+        let mut b2 = b.clone();
+        let removed: Vec<Track> = blockers.iter().map(|&t| b.tracks[t as usize].clone()).collect();
+        let uuids: std::collections::HashSet<&str> = removed.iter().map(|t| t.uuid.as_str()).collect();
+        b2.tracks.retain(|t| !uuids.contains(t.uuid.as_str()));
+        let idx2 = ticad_geom::CopperIndex::build(&b2);
+        let mut r2 = r.clone();
+        let o2 = r2.to(&b2, &idx2, target);
+        if !matches!(o2, Outcome::Accepted { .. }) {
+            return self.outcome_reply(first);
+        }
+        // Repair the connections the rip-up broke, with our route as an obstacle.
+        let nets: std::collections::BTreeSet<NetId> = removed.iter().map(|t| t.net).collect();
+        let before: usize = ticad_conn::ratsnest(&b).iter().filter(|e| nets.contains(&e.net)).count();
+        let mut b3 = b2.clone();
+        b3.tracks.extend(r2.tracks.iter().cloned());
+        b3.vias.extend(r2.vias.iter().cloned());
+        let mut repairs: Vec<Op> = Vec::new();
+        for _ in 0..2 {
+            let edges: Vec<_> = ticad_conn::ratsnest(&b3).into_iter().filter(|e| nets.contains(&e.net)).collect();
+            if edges.len() <= before {
+                break;
+            }
+            for e in edges {
+                let idx3 = ticad_geom::CopperIndex::build(&b3);
+                let layer = removed.iter().find(|t| t.net == e.net).map(|t| t.layer).unwrap_or(LayerId::F_CU);
+                let net_name = b3.net_name(e.net).to_owned();
+                let start = match e.a_item {
+                    ItemRef::Pad { fp, pad } => format!("{}.{}", b3.footprints[fp as usize].reference, b3.footprints[fp as usize].pads[pad as usize].number),
+                    _ => String::new(),
+                };
+                let begin = if start.is_empty() {
+                    Route::begin(&b3, &idx3, Start::Point { at: e.a, layer, net: Some(&net_name) }, Some(layer), None)
+                } else {
+                    Route::begin(&b3, &idx3, Start::Pad(&start), None, None)
+                };
+                let Ok(mut rr) = begin else { continue };
+                let tl = idx3.items.iter().find(|it| it.item == e.b_item).map(|it| it.layers.copper()).unwrap_or(LayerSet::single(layer));
+                if ticad_route::auto::autoroute(&b3, &idx3, &mut rr, e.b, tl, &Default::default()).is_ok() {
+                    for op in rr.commit_ops() {
+                        match &op {
+                            Op::AddTrack(t) => b3.tracks.push(t.clone()),
+                            Op::AddVia(v) => b3.vias.push(v.clone()),
+                            _ => {}
+                        }
+                        repairs.push(op);
+                    }
+                }
+            }
+        }
+        let mut b_check = b3.clone();
+        b_check.tracks.retain(|t| !r2.tracks.iter().any(|x| x.uuid == t.uuid));
+        b_check.vias.retain(|v| !r2.vias.iter().any(|x| x.uuid == v.uuid));
+        let after: usize = ticad_conn::ratsnest(&b_check).iter().filter(|e| nets.contains(&e.net)).count();
+        if after > before {
+            let r = self.route.as_ref().unwrap();
+            let _ = r;
+            let mut rep = self.outcome_reply(first)?;
+            rep.text = format!("SHOVE FAILED (could not re-route {} connection(s) of the pushed nets)\n{}", after - before, rep.text);
+            return Ok(rep);
+        }
+        let mut ops: Vec<Op> = removed.iter().map(|t| Op::RemoveTrack { uuid: t.uuid.clone() }).collect();
+        let n_rep = repairs.len();
+        ops.extend(repairs);
+        self.apply(ops)?;
+        *self.route.as_mut().unwrap() = r2;
+        let names: Vec<String> = nets.iter().map(|n| b.net_name(*n).to_owned()).collect();
+        let head = self.route.as_ref().unwrap().head;
+        let lyr = self.route.as_ref().unwrap().layer;
+        self.route_reply(format!("SHOVED: ripped {} track(s) of [{}], re-routed with {} item(s); head {} on {}", removed.len(), names.join(", "), n_rep, head, lyr), false)
     }
 
     pub fn route_via(&mut self, layer: &str) -> R<Reply> {

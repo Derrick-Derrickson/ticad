@@ -340,6 +340,10 @@ impl TicadServer {
             _ => Err(ticad_engine::EngineError("give x and y, or pad".into())),
         })
     }
+    #[tool(description = "Like route_to (x,y) but shoves: if only other nets' unlocked tracks block the segment, they are ripped up and re-routed around the new segment (all-or-nothing, one undo step).")]
+    async fn route_shove(&self, Parameters(a): Parameters<AtArg>) -> Result<CallToolResult, ErrorData> {
+        to_result(self.e().route_to_shove(a.x, a.y))
+    }
     #[tool(description = "Auto-route the active route from its head to a pad (\"R12.1\") or point (\"x,y\") with a walkaround router (A*, vias allowed). Every segment is verified by the exact rule checker.")]
     async fn route_auto(&self, Parameters(a): Parameters<AutoArg>) -> Result<CallToolResult, ErrorData> {
         to_result(self.e().route_auto(&a.target))
