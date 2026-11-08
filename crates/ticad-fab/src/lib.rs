@@ -367,5 +367,55 @@ pub fn write_fab(b: &Board, dir: &Path, name: &str) -> std::io::Result<Vec<PathB
     let p = dir.join(format!("{name}-pos.csv"));
     std::fs::write(&p, position_csv(b))?;
     out.push(p);
+    // JLCPCB assembly: BOM and CPL in their column layout.
+    let p = dir.join(format!("{name}-bom-jlc.csv"));
+    std::fs::write(&p, jlc_bom(b))?;
+    out.push(p);
+    let p = dir.join(format!("{name}-cpl-jlc.csv"));
+    std::fs::write(&p, jlc_cpl(b))?;
+    out.push(p);
     Ok(out)
+}
+
+fn assembled(f: &ticad_model::Footprint) -> bool {
+    !f.has_attr("exclude_from_bom") && !f.has_attr("dnp") && !f.reference.is_empty() && !f.reference.starts_with('#')
+}
+
+/// JLCPCB BOM: one row per (value, footprint, LCSC part), designators comma-joined.
+pub fn jlc_bom(b: &Board) -> String {
+    let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let mut groups: std::collections::BTreeMap<(String, String, String), Vec<String>> = Default::default();
+    for f in b.footprints.iter().filter(|f| assembled(f)) {
+        let package = f.lib_id.rsplit(':').next().unwrap_or("").to_owned();
+        groups.entry((f.value.clone(), package, f.lcsc().unwrap_or("").to_owned())).or_default().push(f.reference.clone());
+    }
+    let mut s = String::from("Comment,Designator,Footprint,LCSC Part #\n");
+    let mut rows: Vec<_> = groups.into_iter().collect();
+    for (_, refs) in rows.iter_mut() {
+        refs.sort_by_key(|r| natural_key(r));
+    }
+    rows.sort_by_key(|(_, refs)| natural_key(&refs[0]));
+    for ((value, package, lcsc), refs) in rows {
+        s.push_str(&format!("{},{},{},{}\n", q(&value), q(&refs.join(",")), q(&package), q(&lcsc)));
+    }
+    s
+}
+
+/// JLCPCB CPL (pick-and-place): designator, centre (mm, Y up as in KiCad's export), side,
+/// rotation 0..360.
+pub fn jlc_cpl(b: &Board) -> String {
+    let mut fps: Vec<&ticad_model::Footprint> = b.footprints.iter().filter(|f| assembled(f) && !f.has_attr("exclude_from_pos_files")).collect();
+    fps.sort_by_key(|f| natural_key(&f.reference));
+    let mut s = String::from("Designator,Mid X,Mid Y,Layer,Rotation\n");
+    for f in fps {
+        let rot = f.angle.rem_euclid(360.0);
+        let side = if f.layer == LayerId::B_CU { "Bottom" } else { "Top" };
+        s.push_str(&format!("{},{:.4}mm,{:.4}mm,{side},{}\n", f.reference, ticad_model::to_mm(f.pos.x), -ticad_model::to_mm(f.pos.y), fmt_rot(rot)));
+    }
+    s
+}
+
+fn fmt_rot(r: f64) -> String {
+    let s = format!("{r:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }

@@ -132,12 +132,22 @@ pub struct Footprint {
     pub net_tie_groups: Vec<Vec<String>>,
     /// Footprint attributes (`(attr smd exclude_from_pos_files dnp ...)`).
     pub attrs: Vec<String>,
+    /// Other properties (name, value), e.g. ("LCSC", "C25804"), ("mpn", "...").
+    pub props: Vec<(String, String)>,
     pub uuid: String,
 }
 
 impl Footprint {
     pub fn has_attr(&self, a: &str) -> bool {
         self.attrs.iter().any(|x| x == a)
+    }
+    /// A property by name (case-insensitive).
+    pub fn prop(&self, name: &str) -> Option<&str> {
+        self.props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+    /// The LCSC part number, under any of the usual field names.
+    pub fn lcsc(&self) -> Option<&str> {
+        ["LCSC", "LCSC Part", "LCSC Part #", "LCSC#", "JLCPCB Part #", "JLC"].iter().find_map(|n| self.prop(n)).filter(|v| !v.trim().is_empty())
     }
 }
 

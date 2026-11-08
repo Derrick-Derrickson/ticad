@@ -355,13 +355,6 @@ fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out:
     if it.hole_only && jt.hole_only {
         return;
     }
-    if it.net.is_none() && jt.net.is_none() {
-        if let (ItemRef::Pad { fp: f1, .. }, ItemRef::Pad { fp: f2, .. }) = (it.item, jt.item) {
-            if f1 == f2 {
-                return;
-            }
-        }
-    }
     // KiCad SameLogicalPadAs: pads with the same number in one footprint must share a net;
     // no-net or both "unconnected-(" nets are fine.
     if let (ItemRef::Pad { fp: f1, pad: p1 }, ItemRef::Pad { fp: f2, pad: p2 }) = (it.item, jt.item) {
@@ -558,13 +551,6 @@ fn judge_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, g: f
     if (jt.net == it.net && !it.net.is_none()) || it.has_net(jt.net) || jt.has_net(it.net) || (it.hole_only && jt.hole_only) {
         return;
     }
-    if it.net.is_none() && jt.net.is_none() {
-        if let (ItemRef::Pad { fp: f1, .. }, ItemRef::Pad { fp: f2, .. }) = (it.item, jt.item) {
-            if f1 == f2 {
-                return;
-            }
-        }
-    }
     // KiCad SameLogicalPadAs: pads with the same number in one footprint must share a net;
     // no-net or both "unconnected-(" nets are fine.
     if let (ItemRef::Pad { fp: f1, pad: p1 }, ItemRef::Pad { fp: f2, pad: p2 }) = (it.item, jt.item) {
@@ -760,14 +746,6 @@ fn copper_clearance_old(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<V
                         continue; // hole-to-hole is its own check
                     }
                     let hole = it.hole_only || jt.hole_only;
-                    // Items of the same footprint without nets (e.g. NPTH-less mechanical pads) are skipped.
-                    if it.net.is_none() && jt.net.is_none() {
-                        if let (ItemRef::Pad { fp: f1, .. }, ItemRef::Pad { fp: f2, .. }) = (it.item, jt.item) {
-                            if f1 == f2 {
-                                continue;
-                            }
-                        }
-                    }
                     let req = if hole { res.hole_clearance(b, subj(it), subj(jt), Some(l)) } else { res.clearance(b, subj(it), subj(jt), Some(l)) };
                     if !it.bbox.inflate(req).intersects(&jt.bbox) {
                         continue;

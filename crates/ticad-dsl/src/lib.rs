@@ -16,6 +16,9 @@
 //! rot REF DEG               set rotation
 //! del X,Y [LAYER]           delete tracks/vias under a point
 //! rip NET                   rip up a net
+//! netlist FILE [lib DIR]..  add missing footprints, set pad nets, check pins against pads
+//! place TABLE.csv           place footprints from a table (ref,x,y[,rot][,side])
+//! outline X0,Y0 X1,Y1 [rR] | outline poly X,Y X,Y ...   set the board outline
 //! fin [SECS] [norip]        auto-route every remaining connection, ripping up and re-routing
 //!                           other nets where needed (default 120 s)
 //! ?v [X,Y WxH | fit:board | fit:ref:U3 | fit:net:GND | fit:pad:U3.7] [tN] [cu|all|LAYER,..] [hl NET] [on LAYER]
@@ -26,9 +29,23 @@
 //! # comment
 //! ```
 
+pub mod serve;
+
 use ticad_engine::{parse_xy, Engine, EngineError, Reply};
 use ticad_model::{mm_f64, Point, Rect};
 use ticad_render::{LayerFilter, ViewRequest};
+
+/// `outline X0,Y0 X1,Y1 [rR]` or `outline poly X,Y X,Y X,Y ...`
+pub fn parse_outline(rest: &[&str]) -> Result<ticad_engine::Outline, String> {
+    let usage = "outline X0,Y0 X1,Y1 [rRADIUS]   or   outline poly X,Y X,Y X,Y ...".to_string();
+    if rest.first() == Some(&"poly") {
+        let pts: Option<Vec<(f64, f64)>> = rest[1..].iter().map(|p| parse_xy(p)).collect();
+        return pts.filter(|v| v.len() >= 3).map(ticad_engine::Outline::Poly).ok_or(usage);
+    }
+    let (Some(a), Some(b)) = (rest.first().and_then(|p| parse_xy(p)), rest.get(1).and_then(|p| parse_xy(p))) else { return Err(usage) };
+    let r = rest.get(2).and_then(|x| x.strip_prefix('r')).map(|x| x.parse::<f64>().map_err(|_| usage.clone())).transpose()?.unwrap_or(0.0);
+    Ok(ticad_engine::Outline::Rect { x0: a.0, y0: a.1, x1: b.0, y1: b.1, r })
+}
 
 /// Result of executing one line.
 #[derive(Clone, Default)]
@@ -196,6 +213,21 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
         "diff" => need(t(rest.first().map_or(Err(EngineError("diff NAME".into())), |n| e.diff(n)))),
         "done" => quiet(Reply::text("done")),
         "fill" => quiet(t(e.fill_zones())),
+        "netlist" => match rest.first() {
+            Some(f) => {
+                let libs: Vec<std::path::PathBuf> = rest.windows(2).filter(|w| w[0] == "lib").map(|w| std::path::PathBuf::from(w[1])).collect();
+                need(t(e.import_netlist_with(std::path::Path::new(f), &libs)))
+            }
+            None => need(Reply::error("netlist FILE.net [lib DIR]...")),
+        },
+        "place" => match rest.first() {
+            Some(f) => need(t(e.place_table(std::path::Path::new(f)))),
+            None => need(Reply::error("place TABLE.csv   (columns ref,x,y[,rot][,side])")),
+        },
+        "outline" => match parse_outline(rest) {
+            Ok(o) => need(t(e.set_outline(o))),
+            Err(m) => need(Reply::error(m)),
+        },
         "undo" => quiet(t(e.undo())),
         "redo" => quiet(t(e.redo())),
         "save" => quiet(t(e.save(rest.first().map(std::path::Path::new)))),

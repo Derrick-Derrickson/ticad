@@ -23,6 +23,8 @@ pub struct Session {
     dirty: Vec<(u64, Option<ticad_model::Rect>)>,
     /// Revisions at or below this have been dropped from `dirty`.
     dirty_floor: u64,
+    /// Repairs made while loading (shown when the board is opened).
+    pub notes: Vec<String>,
 }
 
 /// Bounding box of the geometry an op refers to on board `b` (None = unknown or everywhere).
@@ -74,7 +76,7 @@ impl From<OpError> for SessionError {
 impl Session {
     pub fn open(path: impl AsRef<Path>) -> Result<Session, SessionError> {
         let path = path.as_ref();
-        let (board, tree) = ticad_model::load(path).map_err(|e| SessionError(format!("{}: {e}", path.display())))?;
+        let (board, tree, notes) = ticad_model::read::load_with_notes(path).map_err(|e| SessionError(format!("{}: {e}", path.display())))?;
         Ok(Session {
             orig_board: board.clone(),
             board,
@@ -87,7 +89,28 @@ impl Session {
             index: None,
             dirty: Vec::new(),
             dirty_floor: 0,
+            notes,
         })
+    }
+
+    /// The board as a `.kicad_pcb` tree, with every edit so far applied.
+    pub fn current_tree(&self) -> Sexpr {
+        crate::save::update_tree(&self.tree, &self.orig_board, &self.board)
+    }
+
+    /// Replace the board with one built from `tree` (structural edits the op set cannot express:
+    /// new footprints, a new outline). Undo history and checkpoints are cleared.
+    pub fn restructure(&mut self, tree: Sexpr) -> Result<(), SessionError> {
+        let board = ticad_model::read::board_from_tree(&tree, self.path.as_deref()).map_err(|e| SessionError(e.to_string()))?;
+        self.orig_board = board.clone();
+        self.board = board;
+        self.tree = tree;
+        self.undo.clear();
+        self.redo.clear();
+        self.checkpoints.clear();
+        self.index = None;
+        self.touch_area(None);
+        Ok(())
     }
 
     pub fn rev(&self) -> u64 {

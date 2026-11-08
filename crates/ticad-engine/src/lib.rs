@@ -12,6 +12,9 @@ use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
 use ticad_route::{Outcome, Route, Start};
 
+pub mod structure;
+pub use structure::Outline;
+
 
 #[derive(Debug, Clone)]
 pub struct EngineError(pub String);
@@ -234,7 +237,9 @@ impl Engine {
             let v = ticad_drc::run_with(b, &idx, &ticad_drc::DrcOptions::default(), None);
             self.drc_baseline = Some(v.iter().map(|x| violation_key(b, x)).collect());
         }
-        self.info()
+        let notes = self.s()?.notes.clone();
+        let info = self.info()?;
+        Ok(if notes.is_empty() { info } else { format!("{}\n{info}", notes.join("\n")) })
     }
 
     pub fn save(&mut self, path: Option<&Path>) -> R<String> {
@@ -596,57 +601,7 @@ impl Engine {
 
     /// Update pad nets from a KiCad netlist (`.net`, e.g. exported by manta or Eeschema).
     pub fn import_netlist(&mut self, path: &Path) -> R<String> {
-        let src = std::fs::read_to_string(path).map_err(|e| EngineError(format!("{}: {e}", path.display())))?;
-        let tree = ticad_sexpr::parse(&src).map_err(|e| EngineError(e.to_string()))?;
-        let b = self.board()?;
-        let mut want: std::collections::BTreeMap<(String, String), String> = Default::default();
-        let mut comps: std::collections::BTreeSet<String> = Default::default();
-        if let Some(c) = tree.child("components") {
-            for comp in c.children("comp") {
-                if let Some(r) = comp.child_str("ref") {
-                    comps.insert(r.to_owned());
-                }
-            }
-        }
-        if let Some(nets) = tree.child("nets") {
-            for net in nets.children("net") {
-                let name = net.child_str("name").unwrap_or("").to_owned();
-                for node in net.children("node") {
-                    if let (Some(r), Some(p)) = (node.child_str("ref"), node.child_str("pin")) {
-                        want.insert((r.to_owned(), p.to_owned()), name.clone());
-                    }
-                }
-            }
-        }
-        let mut ops = Vec::new();
-        let mut missing_pads = 0;
-        for ((r, p), net) in &want {
-            match b.find_pad(&format!("{r}.{p}")) {
-                Some((fi, pi)) => {
-                    if b.net_name(b.footprints[fi].pads[pi].net) != net {
-                        ops.push(Op::SetPadNet { reference: r.clone(), pad: p.clone(), net: net.clone() });
-                    }
-                }
-                None => missing_pads += 1,
-            }
-        }
-        let on_board: std::collections::BTreeSet<String> = b.footprints.iter().map(|f| f.reference.clone()).collect();
-        let missing: Vec<&String> = comps.difference(&on_board).collect();
-        let extra: Vec<&String> = on_board.difference(&comps).filter(|r| !r.starts_with('#') && !r.is_empty()).collect();
-        let n = ops.len();
-        self.apply(ops)?;
-        let mut o = format!("netlist: {} components, {} pin assignments; {} pad nets changed", comps.len(), want.len(), n);
-        if !missing.is_empty() {
-            o.push_str(&format!("\n  not on board ({}): {}", missing.len(), missing.iter().take(20).map(|s| s.as_str()).collect::<Vec<_>>().join(" ")));
-        }
-        if !extra.is_empty() {
-            o.push_str(&format!("\n  not in netlist ({}): {}", extra.len(), extra.iter().take(20).map(|s| s.as_str()).collect::<Vec<_>>().join(" ")));
-        }
-        if missing_pads > 0 {
-            o.push_str(&format!("\n  {missing_pads} netlist pins have no matching pad"));
-        }
-        o.push_str(&format!("\n  unrouted now: {}", unrouted_count(self.board()?)));
-        Ok(o)
+        self.import_netlist_with(path, &[])
     }
 
     /// Write Gerber X2 + Excellon fabrication files into `dir`.
@@ -654,7 +609,12 @@ impl Engine {
         let s = self.s()?;
         let name = s.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "board".into());
         let files = ticad_fab::write_fab(&s.board, dir, &name).map_err(|e| EngineError(e.to_string()))?;
-        Ok(format!("wrote {} files to {}", files.len(), dir.display()))
+        let no_lcsc: Vec<&str> = s.board.footprints.iter().filter(|f| !f.has_attr("exclude_from_bom") && !f.has_attr("dnp") && !f.reference.is_empty() && f.lcsc().is_none()).map(|f| f.reference.as_str()).collect();
+        let mut o = format!("wrote {} files to {} (Gerbers, drills, pos, JLC BOM + CPL)", files.len(), dir.display());
+        if !no_lcsc.is_empty() {
+            o.push_str(&format!("\n  no LCSC part number on {} part(s) (JLC BOM column left empty): {}", no_lcsc.len(), no_lcsc.iter().take(30).copied().collect::<Vec<_>>().join(" ")));
+        }
+        Ok(o)
     }
 
     /// Refill all zones with the native filler (one undo step).

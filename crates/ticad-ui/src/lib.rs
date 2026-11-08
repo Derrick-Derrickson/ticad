@@ -53,8 +53,13 @@ enum AgentMsg {
     Done(Board, String),
 }
 
+mod live;
+pub use live::Live;
+
 struct Ui {
     engine: Engine,
+    /// Other sessions this GUI serves, follows or watches.
+    remote: Vec<live::Remote>,
     center: (f64, f64),
     mm_per_px: f64,
     fitted: bool,
@@ -97,18 +102,35 @@ pub struct App {
 
 impl App {
     pub fn new(board: Option<PathBuf>) -> App {
+        Self::with_live(board, Live::default())
+    }
+
+    pub fn with_live(board: Option<PathBuf>, live: Live) -> App {
         let mut engine = Engine::new();
         let mut log = vec!["ticad — wheel: zoom, drag: pan, click: inspect. R: route tool, Esc: select.".to_string()];
+        let has_board = board.is_some();
         if let Some(p) = board {
             match engine.open(&p) {
                 Ok(info) => log.push(info),
                 Err(e) => log.push(format!("open failed: {e}")),
             }
         }
+        let mut remote = Vec::new();
+        if let Some(port) = &live.serve {
+            remote.push(live::Remote::serve(port));
+            log.push(format!("serving this board on 127.0.0.1:{port}: `ticad send {port} < script.tl` edits what you see"));
+        }
+        if let Some(port) = &live.attach {
+            remote.push(live::Remote::attach(port));
+            log.push(format!("following `ticad serve {port}`: the board updates after every change there (edits here are not sent back)"));
+        } else if live.serve.is_none() && live.watch && has_board {
+            remote.push(live::Remote::watch());
+        }
         App {
             gfx: None,
             ui: Ui {
                 engine,
+                remote,
                 center: (0.0, 0.0),
                 mm_per_px: 0.1,
                 fitted: false,
@@ -143,8 +165,13 @@ impl App {
 }
 
 pub fn run(board: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
+    run_live(board, Live { watch: true, ..Default::default() })
+}
+
+/// The GUI, optionally serving tl, following a server, or watching its file (see [`Live`]).
+pub fn run_live(board: Option<PathBuf>, live: Live) -> Result<(), Box<dyn std::error::Error>> {
     let el = EventLoop::new()?;
-    let mut app = App::new(board);
+    let mut app = App::with_live(board, live);
     el.run_app(&mut app)?;
     Ok(())
 }
@@ -253,6 +280,7 @@ impl Core {
         let out = self.egui_ctx.clone().run_ui(raw, |root| {
             let ctx = &root.ctx().clone();
             ui.pump_agent();
+            ui.pump_remote();
             panels(root, ui);
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |p| {
                 let rect = p.available_rect_before_wrap();

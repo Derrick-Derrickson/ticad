@@ -34,6 +34,13 @@ impl NetFmt {
             None => l(vec![a("net"), st(name)]),
         }
     }
+    /// Pads carry the name as well in the numbered format: `(net 3 "GND")`.
+    fn pad_node(&self, name: &str) -> Sexpr {
+        match &self.legacy {
+            Some(m) => l(vec![a("net"), a(m.get(name).copied().unwrap_or(0).to_string()), st(name)]),
+            None => l(vec![a("net"), st(name)]),
+        }
+    }
 }
 
 pub fn track_node(b: &Board, t: &Track, nf: &NetFmtHandle) -> Sexpr {
@@ -185,7 +192,7 @@ fn patch_pad_nets(node: &Sexpr, b: &Board, f: &Footprint, nf: &NetFmtHandle) -> 
         if !p.net.is_none() {
             // Insert before (pinfunction|pintype|uuid) to keep KiCad's field order.
             let pos = list.iter().position(|x| x.is("pinfunction") || x.is("pintype") || x.is("uuid")).unwrap_or(list.len());
-            list.insert(pos, nf.0.node(b.net_name(p.net)));
+            list.insert(pos, nf.0.pad_node(b.net_name(p.net)));
         }
     }
     n

@@ -26,19 +26,125 @@ impl std::error::Error for ReadError {}
 
 /// Load a board file and, if present, its sibling `.kicad_pro` for netclasses/rules.
 pub fn load(path: impl AsRef<Path>) -> Result<(Board, Sexpr), ReadError> {
+    load_with_notes(path).map(|(b, t, _)| (b, t))
+}
+
+/// [`load`], also returning notes about repairs made while loading (duplicate uuids).
+pub fn load_with_notes(path: impl AsRef<Path>) -> Result<(Board, Sexpr, Vec<String>), ReadError> {
     let path = path.as_ref();
     let src = std::fs::read_to_string(path).map_err(ReadError::Io)?;
-    let tree = ticad_sexpr::parse(&src).map_err(ReadError::Parse)?;
-    let mut b = from_sexpr(&tree)?;
-    let pro = path.with_extension("kicad_pro");
-    if let Ok(s) = std::fs::read_to_string(&pro) {
-        apply_project(&mut b, &s);
+    let mut tree = ticad_sexpr::parse(&src).map_err(ReadError::Parse)?;
+    let mut notes = Vec::new();
+    let fixed = dedup_uuids(&mut tree);
+    if !fixed.is_empty() {
+        let mut ex: Vec<String> = fixed.iter().take(3).cloned().collect();
+        if fixed.len() > 3 {
+            ex.push("...".into());
+        }
+        notes.push(format!(
+            "WARNING: {} duplicate uuid(s) in the file ({}); each later copy got a fresh uuid, which is saved with the board. \
+             (Copied footprints must not share uuids: KiCad and ticad find items by uuid.)",
+            fixed.len(),
+            ex.join(", ")
+        ));
     }
-    if let Ok(s) = std::fs::read_to_string(path.with_extension("kicad_dru")) {
-        b.custom_rules = s;
-    }
-    Ok((b, tree))
+    let b = board_from_tree(&tree, Some(path))?;
+    Ok((b, tree, notes))
 }
+
+/// Build a board from a tree, with the project rules (`.kicad_pro`, `.kicad_dru`) next to `path`.
+pub fn board_from_tree(tree: &Sexpr, path: Option<&Path>) -> Result<Board, ReadError> {
+    let mut b = from_sexpr(tree)?;
+    if let Some(path) = path {
+        if let Ok(s) = std::fs::read_to_string(path.with_extension("kicad_pro")) {
+            apply_project(&mut b, &s);
+        }
+        if let Ok(s) = std::fs::read_to_string(path.with_extension("kicad_dru")) {
+            b.custom_rules = s;
+        }
+    }
+    Ok(b)
+}
+
+/// Give a fresh uuid to every top-level item (footprint, track, via, zone, drawing) whose
+/// uuid an earlier item already uses, and to ids inside a footprint that another footprint
+/// already uses (copies of one library footprint). Ids repeated within one footprint are left
+/// alone: KiCad writes stacked pads of the same number that way. Returns the duplicated ids.
+pub fn dedup_uuids(tree: &mut Sexpr) -> Vec<String> {
+    use std::collections::{HashMap, HashSet};
+    fn id_of(e: &Sexpr) -> Option<String> {
+        let l = e.as_list()?;
+        match (l.first(), l.get(1), l.len()) {
+            (Some(Sexpr::Atom(h)), Some(Sexpr::Str(s) | Sexpr::Atom(s)), 2) if h == "uuid" || h == "tstamp" => Some(s.clone()),
+            _ => None,
+        }
+    }
+    fn set_id(e: &mut Sexpr, v: &str) {
+        if let Some(l) = e.as_list_mut() {
+            l[1] = match &l[1] {
+                Sexpr::Atom(_) => Sexpr::Atom(v.to_owned()),
+                _ => Sexpr::Str(v.to_owned()),
+            };
+        }
+    }
+    /// Every id node below `e` (not `e`'s own direct id).
+    fn inner_ids(e: &Sexpr, out: &mut Vec<String>) {
+        if let Some(l) = e.as_list() {
+            for c in l {
+                if let Some(id) = id_of(c) {
+                    out.push(id);
+                } else {
+                    inner_ids(c, out);
+                }
+            }
+        }
+    }
+    fn rename(e: &mut Sexpr, map: &HashMap<String, String>) {
+        if let Some(id) = id_of(e) {
+            if let Some(n) = map.get(&id) {
+                set_id(e, n);
+            }
+            return;
+        }
+        if let Some(l) = e.as_list_mut() {
+            for c in l.iter_mut() {
+                rename(c, map);
+            }
+        }
+    }
+    let Some(items) = tree.as_list_mut() else { return Vec::new() };
+    let mut owner: HashMap<String, usize> = HashMap::new();
+    let mut dups: Vec<String> = Vec::new();
+    for (k, it) in items.iter_mut().enumerate().skip(1) {
+        let mut ids = Vec::new();
+        inner_ids(it, &mut ids);
+        let mut map: HashMap<String, String> = HashMap::new();
+        let mut mine: HashSet<String> = HashSet::new();
+        for id in ids {
+            match owner.get(&id) {
+                Some(&o) if o != k => {
+                    if !map.contains_key(&id) {
+                        map.insert(id.clone(), uuid::Uuid::new_v4().to_string());
+                        if !dups.contains(&id) {
+                            dups.push(id);
+                        }
+                    }
+                }
+                _ => {
+                    mine.insert(id);
+                }
+            }
+        }
+        if !map.is_empty() {
+            rename(it, &map);
+        }
+        for id in mine.into_iter().chain(map.into_values()) {
+            owner.insert(id, k);
+        }
+    }
+    dups
+}
+
 
 fn mm(e: Option<&Sexpr>) -> Nm {
     e.and_then(|e| e.as_str()).and_then(parse_mm).unwrap_or(0)
@@ -341,11 +447,13 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     let xf = Xf { pos, angle };
     let mut reference = String::new();
     let mut value = String::new();
+    let mut props = Vec::new();
     for p in e.children("property") {
         match p.arg(0).and_then(|a| a.as_str()) {
             Some("Reference") => reference = p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
             Some("Value") => value = p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
-            _ => {}
+            Some(k) => props.push((k.to_owned(), p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned())),
+            None => {}
         }
     }
     // Legacy fp_text reference/value.
@@ -397,6 +505,7 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             .map(|g| g.args().iter().filter_map(|a| a.as_str()).map(|s| s.split(',').map(|x| x.trim().to_owned()).collect()).collect())
             .unwrap_or_default(),
         attrs: e.child("attr").map(|a| a.args().iter().filter_map(|x| x.as_str()).map(str::to_owned).collect()).unwrap_or_default(),
+        props,
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
 }

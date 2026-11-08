@@ -66,6 +66,22 @@ pub struct NetArg {
     pub net: String,
 }
 #[derive(Deserialize, JsonSchema)]
+pub struct NetlistArg {
+    /// Path to the .net file.
+    pub path: String,
+    /// Extra footprint folders (.pretty libraries, or folders holding them or .kicad_mod files).
+    pub libs: Option<Vec<String>>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct OutlineArg {
+    /// Rectangle [x0, y0, x1, y1] in mm.
+    pub rect: Option<Vec<f64>>,
+    /// Corner radius in mm for the rectangle.
+    pub radius: Option<f64>,
+    /// Or a polygon: [[x, y], ...] in mm.
+    pub points: Option<Vec<[f64; 2]>>,
+}
+#[derive(Deserialize, JsonSchema)]
 pub struct FinishArg {
     /// Time budget in seconds (default 120).
     pub seconds: Option<f64>,
@@ -303,9 +319,23 @@ impl TicadServer {
     async fn zones_fill(&self) -> Result<CallToolResult, ErrorData> {
         text(self.e().fill_zones())
     }
-    #[tool(description = "Update pad nets from a KiCad-format netlist (.net, e.g. from manta or Eeschema). Reports components missing from / extra on the board.")]
-    async fn netlist_import(&self, Parameters(a): Parameters<PathArg>) -> Result<CallToolResult, ErrorData> {
-        text(self.e().import_netlist(std::path::Path::new(&a.path)))
+    #[tool(description = "Update the board from a KiCad-format netlist (.net, e.g. from manta or Eeschema): adds footprints the board lacks (from `libs`, the board's folder and KiCad's libraries, laid out beside the board), sets every pad net, and checks netlist pins against footprint pads.")]
+    async fn netlist_import(&self, Parameters(a): Parameters<NetlistArg>) -> Result<CallToolResult, ErrorData> {
+        let libs: Vec<std::path::PathBuf> = a.libs.unwrap_or_default().into_iter().map(Into::into).collect();
+        text(self.e().import_netlist_with(std::path::Path::new(&a.path), &libs))
+    }
+    #[tool(description = "Place footprints from a table file (CSV/TSV with a header naming ref, x, y and optionally rot and side; KiCad .pos CSV works). One undo step.")]
+    async fn place_table(&self, Parameters(a): Parameters<PathArg>) -> Result<CallToolResult, ErrorData> {
+        text(self.e().place_table(std::path::Path::new(&a.path)))
+    }
+    #[tool(description = "Set the board outline (Edge.Cuts): a rectangle x0,y0-x1,y1 mm with optional corner radius, or a polygon of points. Replaces the old outline; clears undo history.")]
+    async fn board_outline(&self, Parameters(a): Parameters<OutlineArg>) -> Result<CallToolResult, ErrorData> {
+        let o = match (a.points, a.rect) {
+            (Some(p), _) => ticad_engine::Outline::Poly(p.into_iter().map(|q| (q[0], q[1])).collect()),
+            (None, Some(r)) => ticad_engine::Outline::Rect { x0: r[0], y0: r[1], x1: r[2], y1: r[3], r: a.radius.unwrap_or(0.0) },
+            _ => return text(Err(ticad_engine::EngineError("give rect [x0,y0,x1,y1] (with optional radius) or points [[x,y],...]".into()))),
+        };
+        text(self.e().set_outline(o))
     }
     #[tool(description = "Export fabrication outputs (Gerber X2 per layer + Excellon PTH/NPTH drill files) into a directory.")]
     async fn fab_export(&self, Parameters(a): Parameters<PathArg>) -> Result<CallToolResult, ErrorData> {

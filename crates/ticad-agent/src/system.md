@@ -22,6 +22,8 @@ u [N]                      undo N route steps
 .                          commit the route
 x                          abort the route
 mv REF X,Y [rDEG]          move/rotate a footprint      rot REF DEG
+place TABLE.csv            place footprints from a table (ref,x,y[,rot])
+outline X0,Y0 X1,Y1 [rR]   set the board outline (or: outline poly X,Y X,Y ...)
 del X,Y [LAYER]            delete tracks/vias at a point     rip NET   rip up a net
 fin [SECS]                 auto-route all remaining connections, ripping up others where needed
 ?v X,Y WxH [tN] [cu] [hl NET] [on LAYER] [heat]

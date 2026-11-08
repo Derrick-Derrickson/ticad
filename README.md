@@ -39,13 +39,40 @@ printf '@RV3.2\n> @C10.1\n.\nfill\ndrc\n' | ./target/release/ticad exec $B - /tm
 ./target/release/ticad gui  $B --snapshot /tmp/ui.png      # headless UI render
 ```
 
+### From a netlist to a placed board
+
+```bash
+ticad outline board.kicad_pcb 0,0 60,45 r2            # Edge.Cuts rectangle, 2 mm corners (or: poly X,Y X,Y ...)
+ticad netlist board.kicad_pcb design.net --lib ./footprints
+    # adds the footprints the board lacks (from --lib dirs, the board's folder, fp-lib-table and
+    # KiCad's libraries; laid out beside the board), sets pad nets, copies LCSC/mpn fields,
+    # and reports netlist pins with no pad and pads the netlist never uses. Saves in place.
+ticad place board.kicad_pcb placement.csv              # ref,x,y[,rot][,side] (KiCad .pos CSV works too)
+ticad fab board.kicad_pcb fab/                         # Gerbers, drills, pos, JLC BOM + CPL
+```
+
+The same are tl commands (`outline`, `netlist FILE [lib DIR]`, `place FILE`) and MCP tools
+(`board_outline`, `netlist_import`, `place_table`). Boards whose copied footprints share uuids
+are repaired on load (with a warning) and saved with fresh ones.
+
+### Watch it live
+
+```bash
+ticad gui board.kicad_pcb --serve 7777    # the GUI is the engine: `ticad send 7777 < step.tl` edits what you see
+ticad serve 7777 board.kicad_pcb &        # or: a headless engine ...
+ticad gui --attach 7777                   # ... and a GUI that follows it after every change
+ticad gui board.kicad_pcb                 # reloads when the file changes on disk (unless you have edits)
+```
+
+`scripts/ui-live-smoke.sh` checks all three on a virtual display.
+
 ### Use from Claude Code (MCP)
 
 `.mcp.json` registers `ticad mcp` (stdio). Over MCP an accepted route step replies with only a 28×28 px image of the head (about 1 vision token) and no text; rejections keep the full reason (`route_options terse=false` for full replies); `ticad mcp BOARD --http 127.0.0.1:8080` serves the
 same tools over streamable HTTP at `/mcp` (loopback only by default). Read-only resources:
-`ticad://board/summary`, `ticad://board/rules`, `ticad://board/netlist`. There are 34 tools: `board_*`, `view`, `probe`, `net`,
+`ticad://board/summary`, `ticad://board/rules`, `ticad://board/netlist`. There are 37 tools: `board_*`, `view`, `probe`, `net`,
 `unrouted`, `footprint(s)`, `place`, `route_begin/to/via/auto/shove/variants/pick/undo/commit/abort`,
-`drc`, `zones_fill`, `placement_score`, `netlist_import`, `fab_export`, `checkpoint/restore/diff`, `undo/redo`, and
+`drc`, `zones_fill`, `placement_score`, `netlist_import`, `place_table`, `board_outline`, `route_finish`, `fab_export`, `checkpoint/restore/diff`, `undo/redo`, and
 `exec` (a tl script in a single call).
 
 ### Native harness (Claude API)

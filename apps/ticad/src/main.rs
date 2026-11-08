@@ -18,16 +18,56 @@ USAGE:
   ticad exittest views|route [ARGS] live plan exit tests (Phase 2 vision, Phase 3 full re-route)
   ticad serve PORT BOARD            persistent engine on 127.0.0.1:PORT (tl over TCP)
   ticad send PORT < script.tl       run tl on a serve'd engine; views saved as PNG files
-  ticad gui [BOARD]                 GPU user interface
+  ticad gui [BOARD]                 GPU user interface (reloads BOARD when it changes on disk)
+  ticad gui BOARD --serve PORT      GUI that is also the serve engine: watch `ticad send` edits live
+  ticad gui --attach PORT           GUI following a running `ticad serve PORT`
   ticad fab BOARD DIR               Gerber X2 + Excellon fabrication outputs
-  ticad netlist BOARD NET [OUT]     update pad nets from a KiCad .net netlist
+  ticad netlist BOARD NET [OUT] [--lib DIR]...
+                                    update the board from a KiCad .net netlist: add missing
+                                    footprints (from --lib dirs and KiCad's libraries), set pad
+                                    nets, check pins against pads; saves in place without OUT
+  ticad place BOARD TABLE.csv [OUT] place footprints from a table (ref,x,y[,rot][,side])
+  ticad outline BOARD X0,Y0 X1,Y1 [rR] [OUT]
+                                    set the board outline to a rectangle (corner radius R)
 ";
+
+/// Print to stdout, ignoring a closed pipe (`ticad ... | head` must not panic or skip a save).
+macro_rules! say {
+    ($($t:tt)*) => {{
+        use std::io::Write as _;
+        let _ = write!(std::io::stdout(), $($t)*);
+    }};
+}
+macro_rules! sayln {
+    ($($t:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($t)*);
+    }};
+}
+
+fn say(s: &str) {
+    say!("{s}");
+}
+
+/// Save the engine's board (to `out`, or back to the file it came from) or exit with the error.
+fn save_or_exit(e: &mut Engine, out: Option<&str>) -> String {
+    match e.save(out.map(std::path::Path::new)) {
+        Ok(m) => m,
+        Err(err) => {
+            eprintln!("ticad: save failed: {err}");
+            std::process::exit(1);
+        }
+    }
+}
 
 fn open(path: &str) -> Engine {
     let mut e = Engine::new();
     if let Err(err) = e.open(&PathBuf::from(path)) {
         eprintln!("ticad: {err}");
         std::process::exit(1);
+    }
+    for n in e.s().map(|s| s.notes.clone()).unwrap_or_default() {
+        eprintln!("ticad: {n}");
     }
     e
 }
@@ -62,8 +102,8 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        Some("info") if args.len() >= 2 => print!("{}", open(&args[1]).info().unwrap()),
-        Some("drc") if args.len() >= 2 => print!("{}", open(&args[1]).drc(None, 1000).unwrap()),
+        Some("info") if args.len() >= 2 => say!("{}", open(&args[1]).info().unwrap()),
+        Some("drc") if args.len() >= 2 => say!("{}", open(&args[1]).drc(None, 1000).unwrap()),
         Some("view") if args.len() >= 3 => {
             let mut e = open(&args[1]);
             let tokens = args.get(3).and_then(|t| t.parse().ok());
@@ -72,7 +112,7 @@ fn main() {
             match e.view_simple(c, s, tokens, ticad_render::LayerFilter::Default, None) {
                 Ok(r) => {
                     std::fs::write(&args[2], r.png.unwrap()).unwrap();
-                    println!("{}", r.text);
+                    sayln!("{}", r.text);
                 }
                 Err(err) => {
                     eprintln!("ticad: {err}");
@@ -90,9 +130,11 @@ fn main() {
                 std::fs::read_to_string(&args[2]).expect("script")
             };
             let res = ticad_dsl::exec_script(&mut e, &script, true);
-            print!("{}", ticad_dsl::summarize(&res));
-            if let Some(out) = args.get(3) {
-                println!("{}", e.save(Some(std::path::Path::new(out))).unwrap());
+            // Save before printing anything, so a closed stdout can never lose the work.
+            let saved = args.get(3).map(|out| save_or_exit(&mut e, Some(out)));
+            say!("{}", ticad_dsl::summarize(&res));
+            if let Some(m) = saved {
+                sayln!("{m}");
             }
         }
         Some("agent") if args.len() >= 2 => {
@@ -116,7 +158,7 @@ fn main() {
             let st = a.run(&mut e, &mut |s| eprintln!("{s}"));
             eprintln!("{st:?}");
             if let Some(out) = flag(&args, "--out") {
-                println!("{}", e.save(Some(std::path::Path::new(&out))).unwrap());
+                sayln!("{}", e.save(Some(std::path::Path::new(&out))).unwrap());
             }
         }
         Some("bench") => bench(&args),
@@ -124,13 +166,47 @@ fn main() {
         Some("serve") if args.len() >= 3 => serve(&args[1], &args[2]),
         Some("send") if args.len() >= 2 => send(&args[1]),
         Some("netlist") if args.len() >= 3 => {
+            // ticad netlist BOARD NET [OUT] [--lib DIR]...: without OUT the board is updated in place.
             let mut e = open(&args[1]);
-            println!("{}", e.import_netlist(std::path::Path::new(&args[2])).unwrap_or_else(|x| x.0));
-            if let Some(out) = args.get(3) {
-                println!("{}", e.save(Some(std::path::Path::new(out))).unwrap());
-            }
+            let libs: Vec<PathBuf> = args.windows(2).filter(|w| w[0] == "--lib").map(|w| PathBuf::from(&w[1])).collect();
+            let rest: Vec<&String> = args.iter().enumerate().filter(|(i, a)| !a.starts_with("--") && !(*i > 0 && args[i - 1] == "--lib")).map(|(_, a)| a).collect();
+            let report = match e.import_netlist_with(std::path::Path::new(&args[2]), &libs) {
+                Ok(r) => r,
+                Err(err) => {
+                    eprintln!("ticad netlist: {err}");
+                    std::process::exit(1);
+                }
+            };
+            let saved = save_or_exit(&mut e, rest.get(3).map(|s| s.as_str()));
+            sayln!("{report}");
+            sayln!("{saved}");
         }
-        Some("fab") if args.len() >= 3 => print!("{}\n", open(&args[1]).fab_export(std::path::Path::new(&args[2])).unwrap()),
+        Some("place") if args.len() >= 3 => {
+            let mut e = open(&args[1]);
+            let r = e.place_table(std::path::Path::new(&args[2])).unwrap_or_else(|x| {
+                eprintln!("ticad place: {x}");
+                std::process::exit(1);
+            });
+            let saved = save_or_exit(&mut e, args.get(3).map(String::as_str));
+            sayln!("{r}\n{saved}");
+        }
+        Some("outline") if args.len() >= 4 => {
+            // ticad outline BOARD X0,Y0 X1,Y1 [rR] [OUT]   |   ticad outline BOARD poly X,Y ... [--out OUT]
+            let mut e = open(&args[1]);
+            let out = flag(&args, "--out").or_else(|| args.last().filter(|a| a.ends_with(".kicad_pcb") && *a != &args[1]).cloned());
+            let spec: Vec<&str> = args[2..].iter().filter(|a| !a.ends_with(".kicad_pcb") && *a != "--out").map(String::as_str).collect();
+            let o = ticad_dsl::parse_outline(&spec).unwrap_or_else(|m| {
+                eprintln!("ticad outline: {m}");
+                std::process::exit(1);
+            });
+            let r = e.set_outline(o).unwrap_or_else(|x| {
+                eprintln!("ticad outline: {x}");
+                std::process::exit(1);
+            });
+            let saved = save_or_exit(&mut e, out.as_deref());
+            sayln!("{r}\n{saved}");
+        }
+        Some("fab") if args.len() >= 3 => say!("{}\n", open(&args[1]).fab_export(std::path::Path::new(&args[2])).unwrap()),
         Some("gui") if args.iter().any(|a| a == "--snapshot") => {
             // ticad gui BOARD --snapshot OUT.png [--tl "cmd;cmd"]
             let out = flag(&args, "--snapshot").unwrap();
@@ -141,12 +217,19 @@ fn main() {
             }
         }
         Some("gui") => {
-            if let Err(err) = ticad_ui::run(args.get(1).map(PathBuf::from)) {
+            // ticad gui [BOARD] [--serve PORT] [--attach PORT] [--no-watch]
+            let board = args.iter().enumerate().skip(1).find(|(i, a)| !a.starts_with("--") && !matches!(args[i - 1].as_str(), "--serve" | "--attach")).map(|(_, a)| PathBuf::from(a));
+            let live = ticad_ui::Live { serve: flag(&args, "--serve"), attach: flag(&args, "--attach"), watch: !args.iter().any(|a| a == "--no-watch") };
+            if live.attach.is_none() && board.is_none() && live.serve.is_some() {
+                eprintln!("ticad gui --serve needs a BOARD");
+                std::process::exit(1);
+            }
+            if let Err(err) = ticad_ui::run_live(board, live) {
                 eprintln!("ticad gui: {err}");
                 std::process::exit(1);
             }
         }
-        _ => print!("{USAGE}"),
+        _ => say!("{USAGE}"),
     }
 }
 
@@ -195,12 +278,12 @@ fn bench(args: &[String]) {
                 });
                 run_task(model, mode, t, &cfg, out.as_deref(), &mut log)
             };
-            println!("{}", score.row());
+            sayln!("{}", score.row());
             rows.push(score);
         }
     }
     }
-    print!("\n{}", summary(&rows));
+    say!("\n{}", summary(&rows));
 }
 
 /// ticad exittest views [--board B] [--pads N] | route [--board B] [--out DIR] [--turns N]
@@ -224,9 +307,9 @@ fn exittest(args: &[String]) {
             let n = flag(args, "--pads").and_then(|s| s.parse().ok()).unwrap_or(8);
             let tl = flag(args, "--transcript").map(PathBuf::from);
             let r = exittest::views(model, &board, n, &cfg, tl.as_deref(), &mut log);
-            print!("{}", r.report);
+            say!("{}", r.report);
             let u = &r.stats.usage;
-            println!(
+            sayln!(
                 "phase 2 vision test: {}/{} pads reported, max error {:.3} mm (target < 0.1) | turns {} images {} | tokens in {} cache_w {} cache_r {} out {} => {}",
                 r.found, r.asked, r.max_err_mm, r.stats.turns, r.stats.images, u.input, u.cache_write, u.cache_read, u.output,
                 if r.found == r.asked && r.max_err_mm < 0.1 { "PASS" } else { "FAIL" }
@@ -236,9 +319,9 @@ fn exittest(args: &[String]) {
             let board = PathBuf::from(flag(args, "--board").unwrap_or_else(|| "corpus/boards/ecc83/ecc83-pp.kicad_pcb".into()));
             let out = PathBuf::from(flag(args, "--out").unwrap_or_else(|| "bench/exittest-route".into()));
             let r = exittest::route(model, &board, &out, &cfg, &mut log);
-            println!("{}", r.report);
+            sayln!("{}", r.report);
             let u = &r.stats.usage;
-            println!(
+            sayln!(
                 "phase 3 re-route test: {} unrouted, {} new violations | turns {} lines {} rejects {} images {} | tokens in {} cache_w {} cache_r {} out {} | saved to {} => {}",
                 r.unrouted, r.new_violations, r.stats.turns, r.stats.lines, r.stats.rejects, r.stats.images, u.input, u.cache_write, u.cache_read, u.output,
                 out.display(),
@@ -252,54 +335,25 @@ fn exittest(args: &[String]) {
 /// Persistent engine: each connection sends tl text (until EOF); lines run in order and stop at
 /// the first line needing attention, like the streaming harness. Views are written to PNG files.
 fn serve(port: &str, board: &str) {
-    use std::io::{Read, Write};
     let mut e = open(board);
-    let listener = std::net::TcpListener::bind(format!("127.0.0.1:{port}")).expect("bind");
-    eprintln!("ticad serve: {board} on 127.0.0.1:{port}");
-    let mut n = 0;
-    for stream in listener.incoming() {
-        let Ok(mut s) = stream else { continue };
-        let mut text = String::new();
-        if s.read_to_string(&mut text).is_err() {
-            continue;
-        }
-        let mut out = String::new();
-        let mut results = Vec::new();
-        for line in text.lines() {
-            if let Some(r) = ticad_dsl::exec_line(&mut e, line) {
-                let stop = r.needs_attention;
-                results.push(r);
-                if stop {
-                    break;
-                }
-            }
-        }
-        out.push_str(&ticad_dsl::summarize(&results));
-        for r in &results {
-            if let Some(png) = &r.reply.png {
-                n += 1;
-                let p = format!("/tmp/ticad-view-{port}-{n}.png");
-                std::fs::write(&p, png).ok();
-                out.push_str(&format!("[image saved: {p}]\n"));
-            }
-        }
-        let executed = results.len();
-        let total = text.lines().filter(|l| !l.trim().is_empty() && !l.trim().starts_with('#')).count();
-        if executed < total {
-            out.push_str(&format!("[stopped after {executed} of {total} lines; the rest were not run]\n"));
-        }
-        let _ = s.write_all(out.as_bytes());
+    let mut st = ticad_dsl::serve::ServeState::new(port);
+    eprintln!("ticad serve: {board} on 127.0.0.1:{port}  (watch it live: ticad gui --attach {port})");
+    if let Err(err) = ticad_dsl::serve::listen(port, |text| ticad_dsl::serve::handle(&mut e, &mut st, &text)) {
+        eprintln!("ticad serve: 127.0.0.1:{port}: {err}");
+        std::process::exit(1);
     }
 }
 
 fn send(port: &str) {
-    use std::io::{Read, Write};
     let mut text = String::new();
-    std::io::stdin().read_to_string(&mut text).unwrap();
-    let mut s = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).expect("connect (is ticad serve running?)");
-    s.write_all(text.as_bytes()).unwrap();
-    s.shutdown(std::net::Shutdown::Write).unwrap();
-    let mut out = String::new();
-    s.read_to_string(&mut out).unwrap();
-    print!("{out}");
+    if std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).is_err() {
+        std::process::exit(1);
+    }
+    match ticad_dsl::serve::request(port, &text) {
+        Ok(out) => say(&out),
+        Err(err) => {
+            eprintln!("ticad send: 127.0.0.1:{port}: {err} (is ticad serve or ticad gui --serve running?)");
+            std::process::exit(1);
+        }
+    }
 }
