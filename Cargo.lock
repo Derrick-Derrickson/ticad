@@ -3186,7 +3186,7 @@ dependencies = [
 
 [[package]]
 name = "ticad"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "ticad-agent",
  "ticad-dsl",
@@ -3200,7 +3200,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-agent"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
@@ -3213,7 +3213,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-bridge"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "libloading",
  "serde_json",
@@ -3224,7 +3224,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-conn"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "rayon",
  "ticad-geom",
@@ -3233,7 +3233,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "ticad-conn",
  "ticad-drc",
@@ -3245,7 +3245,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-drc"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "rayon",
  "ticad-conn",
@@ -3257,7 +3257,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-dsl"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "ticad-engine",
  "ticad-model",
@@ -3266,7 +3266,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-engine"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "rayon",
  "ticad-conn",
@@ -3284,7 +3284,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-fab"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "png 0.18.1",
  "ticad-geom",
@@ -3294,7 +3294,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-geom"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "rayon",
  "ticad-model",
@@ -3302,7 +3302,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-gpu"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bytemuck",
  "pollster",
@@ -3312,7 +3312,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-mcp"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3328,7 +3328,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-model"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde_json",
  "ticad-sexpr",
@@ -3336,7 +3336,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-render"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bytemuck",
  "font8x8",
@@ -3349,7 +3349,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-route"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "rayon",
  "ticad-conn",
@@ -3363,11 +3363,11 @@ dependencies = [
 
 [[package]]
 name = "ticad-sexpr"
-version = "0.0.1"
+version = "0.1.0"
 
 [[package]]
 name = "ticad-ui"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "egui",
  "egui-wgpu",
@@ -3384,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "ticad-zone"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "clipper2",
  "rayon",
