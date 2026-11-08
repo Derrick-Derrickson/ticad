@@ -11,6 +11,9 @@ Workflow:
    Each segment is checked against the clearance rules. A REJECT names the blocking item, the
    required vs actual clearance and the furthest legal point, so you can correct in one step. Use
    route_via to change layer. 45-degree and orthogonal segments route most cleanly.
+   An accepted step (route_begin, route_to, route_via, route_undo) replies with only a 28x28 px image
+   centred on the head and no text: no text means it worked. Use view or probe when you need to look
+   properly. route_options terse=false gives full text replies and larger images.
 4. checkpoint before risky changes; restore if they go badly. Run drc to verify. board_save to write.
 
 For bulk work, use `exec` with a tl script, which costs far fewer tokens than individual calls:

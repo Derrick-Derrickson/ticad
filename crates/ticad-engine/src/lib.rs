@@ -51,11 +51,15 @@ pub struct RouteImage {
     pub tokens: u32,
     pub size_mm: f64,
     pub enabled: bool,
+    /// Accepted steps reply with only a tiny square image (`terse_px` a side, no grid, no
+    /// text); rejections keep their full text.
+    pub terse: bool,
+    pub terse_px: u32,
 }
 
 impl Default for RouteImage {
     fn default() -> Self {
-        RouteImage { tokens: 192, size_mm: 6.0, enabled: true }
+        RouteImage { tokens: 192, size_mm: 6.0, enabled: true, terse: false, terse_px: 28 }
     }
 }
 
@@ -895,7 +899,7 @@ impl Engine {
             overlay::draw_marker(&mut img, &v, (to_mm(p.x), to_mm(p.y)), [255, 255, 0], Some(label));
         }
         if let Some(r) = &self.route {
-            overlay::draw_marker(&mut img, &v, (to_mm(r.head.x), to_mm(r.head.y)), [0, 255, 255], Some("head"));
+            overlay::draw_marker(&mut img, &v, (to_mm(r.head.x), to_mm(r.head.y)), [0, 255, 255], if req.labels { Some("head") } else { None });
         }
         let heat_note = if req.heat { Some(draw_heat(&mut img, &v, b)) } else { None };
         if req.labels {
@@ -1005,6 +1009,24 @@ impl Engine {
     }
 
     fn route_reply(&mut self, msg: String, is_error: bool) -> R<Reply> {
+        if self.route_image.terse && !is_error {
+            let Some(h) = self.route.as_ref().map(|r| r.head) else { return Ok(Reply { text: String::new(), png: None, is_error }) };
+            if !self.route_image.enabled {
+                return Ok(Reply { text: String::new(), png: None, is_error });
+            }
+            let (sz, px) = (self.route_image.size_mm, self.route_image.terse_px.max(1));
+            let req = ViewRequest {
+                center_mm: Some((to_mm(h.x), to_mm(h.y))),
+                size_mm: Some((sz, sz)),
+                px: Some((px, px)),
+                layers: LayerFilter::Copper,
+                grid: false,
+                labels: false,
+                ..Default::default()
+            };
+            let png = self.view(&req, &[])?.png;
+            return Ok(Reply { text: String::new(), png, is_error });
+        }
         if !self.route_image.enabled {
             return Ok(Reply { text: msg, png: None, is_error });
         }

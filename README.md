@@ -41,7 +41,7 @@ printf '@RV3.2\n> @C10.1\n.\nfill\ndrc\n' | ./target/release/ticad exec $B - /tm
 
 ### Use from Claude Code (MCP)
 
-`.mcp.json` registers `ticad mcp` (stdio); `ticad mcp BOARD --http 127.0.0.1:8080` serves the
+`.mcp.json` registers `ticad mcp` (stdio). Over MCP an accepted route step replies with only a 28×28 px image of the head (about 1 vision token) and no text; rejections keep the full reason (`route_options terse=false` for full replies); `ticad mcp BOARD --http 127.0.0.1:8080` serves the
 same tools over streamable HTTP at `/mcp` (loopback only by default). Read-only resources:
 `ticad://board/summary`, `ticad://board/rules`, `ticad://board/netlist`. There are 34 tools: `board_*`, `view`, `probe`, `net`,
 `unrouted`, `footprint(s)`, `place`, `route_begin/to/via/auto/shove/variants/pick/undo/commit/abort`,

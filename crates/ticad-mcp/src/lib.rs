@@ -23,7 +23,8 @@ pub struct TicadServer {
 fn to_result(r: Result<Reply, ticad_engine::EngineError>) -> Result<CallToolResult, ErrorData> {
     Ok(match r {
         Ok(rep) => {
-            let mut c = vec![ContentBlock::text(rep.text)];
+            // Terse route steps carry only an image: no empty text block.
+            let mut c = if rep.text.is_empty() && rep.png.is_some() { Vec::new() } else { vec![ContentBlock::text(rep.text)] };
             if let Some(png) = rep.png {
                 c.push(ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(png), "image/png"));
             }
@@ -194,6 +195,11 @@ pub struct RouteOptsArg {
     pub image_tokens: Option<u32>,
     /// Route-step image region size in mm (default 6).
     pub image_size: Option<f64>,
+    /// Terse replies (default true over MCP): an accepted step returns only a small square image
+    /// of the head, no text; a rejected step returns the full text.
+    pub terse: Option<bool>,
+    /// Side of the terse image in pixels (default 28, about 1 vision token).
+    pub terse_px: Option<u32>,
 }
 #[derive(Deserialize, JsonSchema)]
 pub struct ExecArg {
@@ -216,6 +222,9 @@ impl TicadServer {
     }
     /// A server over an engine shared with other connections (HTTP: one server per session).
     pub fn shared(engine: Arc<Mutex<Engine>>) -> Self {
+        // Over MCP, accepted route steps answer with a tiny image only (route_options terse=false
+        // restores the full text and the larger image).
+        engine.lock().unwrap_or_else(|p| p.into_inner()).route_image.terse = true;
         TicadServer { engine, tool_router: Self::tool_router() }
     }
     fn e(&self) -> std::sync::MutexGuard<'_, Engine> {
@@ -352,7 +361,7 @@ impl TicadServer {
     async fn route_begin(&self, Parameters(a): Parameters<RouteBeginArg>) -> Result<CallToolResult, ErrorData> {
         to_result(self.e().route_begin(&a.from, a.layer.as_deref(), a.width, a.net.as_deref()))
     }
-    #[tool(description = "Extend the active route with a straight segment to (x,y) mm or to a pad. Returns ACCEPT + local image, or REJECT with the blocking item, required/actual clearance and the furthest legal point.")]
+    #[tool(description = "Extend the active route with a straight segment to (x,y) mm or to a pad. Accepted: only a tiny image of the head (terse mode, the default; no text). Rejected: REJECT text with the blocking item, required/actual clearance and the furthest legal point (head unchanged).")]
     async fn route_to(&self, Parameters(a): Parameters<RouteToArg>) -> Result<CallToolResult, ErrorData> {
         let mut e = self.e();
         to_result(match (a.pad, a.x, a.y) {
@@ -414,8 +423,20 @@ impl TicadServer {
         if let Some(s) = a.image_size {
             e.route_image.size_mm = s;
         }
+        if let Some(t) = a.terse {
+            e.route_image.terse = t;
+        }
+        if let Some(p) = a.terse_px {
+            e.route_image.terse_px = p.clamp(8, 512);
+        }
         let ri = e.route_image;
-        text(Ok(format!("route images {} @ {} tokens, {} mm", if ri.enabled { "on" } else { "off" }, ri.tokens, ri.size_mm)))
+        text(Ok(format!(
+            "route images {} @ {} tokens, {} mm; terse {}",
+            if ri.enabled { "on" } else { "off" },
+            ri.tokens,
+            ri.size_mm,
+            if ri.terse { format!("on ({} px image only on accept)", ri.terse_px) } else { "off".into() }
+        )))
     }
 }
 

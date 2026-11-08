@@ -84,8 +84,11 @@ pub fn draw_grid(img: &mut Image, v: &View) -> Option<f64> {
 pub fn draw_marker(img: &mut Image, v: &View, at_mm: (f64, f64), color: [u8; 3], label: Option<&str>) {
     let (px, py) = v.mm_to_px(at_mm.0, at_mm.1);
     let (px, py) = (px.round() as i64, py.round() as i64);
-    for d in -6..=6i64 {
-        for t in -1..=1 {
+    // Arms scale down on tiny images (a 28 px route step must still show the copper).
+    let arm = (img.width.min(img.height) as i64 / 16).clamp(1, 6);
+    let th = if arm >= 4 { 1 } else { 0 };
+    for d in -arm..=arm {
+        for t in -th..=th {
             img.put(px + d, py + d + t, color, 1.0);
             img.put(px + d, py - d + t, color, 1.0);
         }
