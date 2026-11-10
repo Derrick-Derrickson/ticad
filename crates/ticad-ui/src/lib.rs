@@ -123,7 +123,7 @@ impl App {
         if let Some(port) = &live.attach {
             remote.push(live::Remote::attach(port));
             log.push(format!("following `ticad serve {port}`: the board updates after every change there (edits here are not sent back)"));
-        } else if live.serve.is_none() && live.watch && has_board {
+        } else if live.watch && has_board {
             remote.push(live::Remote::watch());
         }
         App {

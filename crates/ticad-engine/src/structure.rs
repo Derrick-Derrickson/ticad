@@ -42,6 +42,8 @@ pub struct NetComp {
     pub footprint: String,
     /// Extra fields (mpn, manufacturer, LCSC, ...), in file order.
     pub props: Vec<(String, String)>,
+    /// Library part name (`libsource part`), the key into the netlist's `libparts`.
+    pub part: String,
 }
 
 /// A parsed KiCad netlist (`.net`).
@@ -49,6 +51,8 @@ pub struct Netlist {
     pub comps: Vec<NetComp>,
     /// (ref, pin) -> net name.
     pub pins: BTreeMap<(String, String), String>,
+    /// Pins each library part declares as deliberately unconnected (`libparts`, type no_connect).
+    pub no_connect: BTreeMap<String, BTreeSet<String>>,
 }
 
 pub fn read_netlist(path: &Path) -> R<Netlist> {
@@ -78,6 +82,7 @@ pub fn read_netlist(path: &Path) -> R<Netlist> {
                 value: comp.child_str("value").unwrap_or("").to_owned(),
                 footprint: comp.child_str("footprint").unwrap_or("").to_owned(),
                 props,
+                part: comp.child("libsource").and_then(|l| l.child_str("part")).unwrap_or("").to_owned(),
             });
         }
     }
@@ -92,7 +97,22 @@ pub fn read_netlist(path: &Path) -> R<Netlist> {
             }
         }
     }
-    Ok(Netlist { comps, pins })
+    let mut no_connect: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    if let Some(lp) = tree.child("libparts") {
+        for part in lp.children("libpart") {
+            let Some(name) = part.child_str("part") else { continue };
+            if let Some(ps) = part.child("pins") {
+                for pin in ps.children("pin") {
+                    if pin.child_str("type") == Some("no_connect") {
+                        if let Some(n) = pin.child_str("num") {
+                            no_connect.entry(name.to_owned()).or_default().insert(n.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(Netlist { comps, pins, no_connect })
 }
 
 /// Properties copied from the netlist onto footprints (so BOM/CPL exports can use them).
@@ -429,8 +449,26 @@ impl Engine {
                 if p.number.is_empty() || p.kind == PadKind::NpThruHole || !seen.insert(p.number.as_str()) {
                     continue;
                 }
-                if !nl.pins.contains_key(&(f.reference.clone(), p.number.clone())) {
+                let nc = nl.no_connect.get(&c.part).is_some_and(|s| s.contains(&p.number));
+                if !nl.pins.contains_key(&(f.reference.clone(), p.number.clone())) && !nc && !p.number.starts_with("MP") {
                     unused_pads.push(format!("{}.{}", f.reference, p.number));
+                }
+            }
+        }
+        // Pads the netlist no longer connects lose their old net (as KiCad's update does).
+        let mut cleared: Vec<String> = Vec::new();
+        for f in &b.footprints {
+            if !netlisted.contains_key(f.reference.as_str()) {
+                continue;
+            }
+            let mut done: BTreeSet<&str> = BTreeSet::new();
+            for p in &f.pads {
+                if p.number.is_empty() || p.net.is_none() || !done.insert(p.number.as_str()) {
+                    continue;
+                }
+                if !nl.pins.contains_key(&(f.reference.clone(), p.number.clone())) {
+                    ops.push(Op::SetPadNet { reference: f.reference.clone(), pad: p.number.clone(), net: String::new() });
+                    cleared.push(format!("{}.{} (was {})", f.reference, p.number, b.net_name(p.net)));
                 }
             }
         }
@@ -450,6 +488,9 @@ impl Engine {
         if !added.is_empty() {
             let _ = writeln_s(&mut o, format!("  added {} footprint(s) beside the board, ready to place: {}", added.len(), list(&added)));
         }
+        if !cleared.is_empty() {
+            let _ = writeln_s(&mut o, format!("  nets cleared from {} pad(s) the netlist no longer connects: {}", cleared.len(), list(&cleared)));
+        }
         if fields_updated > 0 {
             let _ = writeln_s(&mut o, format!("  sourcing fields (LCSC, mpn, manufacturer...) updated on {fields_updated} footprint(s)"));
         }
@@ -465,7 +506,7 @@ impl Engine {
             let _ = writeln_s(&mut o, format!("  PIN/PAD MISMATCH: netlist pins with no pad on the footprint ({}): {}", pins_without_pad.len(), list(&pins_without_pad)));
         }
         if !unused_pads.is_empty() {
-            let _ = writeln_s(&mut o, format!("  pads the netlist does not use ({}; fine for mounting tabs, check the rest): {}", unused_pads.len(), list(&unused_pads)));
+            let _ = writeln_s(&mut o, format!("  pads the netlist does not use and the part does not mark no-connect ({}): {}", unused_pads.len(), list(&unused_pads)));
         }
         if !fp_mismatch.is_empty() {
             let _ = writeln_s(&mut o, format!("  footprint differs from the netlist ({}): {}", fp_mismatch.len(), fp_mismatch.join("; ")));
@@ -642,6 +683,72 @@ impl Engine {
     }
 }
 
+/// An empty KiCad 10 board with `copper` copper layers (2, 4, 6, ...). Inner layers named in
+/// `planes` are typed `power` (kept free of auto-routed tracks).
+pub fn board_template(copper: usize, planes: &[String]) -> Result<String, String> {
+    if copper < 1 || copper > 32 || (copper > 1 && copper % 2 == 1) {
+        return Err(format!("{copper} copper layers: use 1, 2, 4, 6, ... 32"));
+    }
+    let mut cu: Vec<(u32, String)> = vec![(0, "F.Cu".into())];
+    for i in 1..copper.saturating_sub(1) {
+        cu.push((2 + 2 * i as u32, format!("In{i}.Cu")));
+    }
+    if copper > 1 {
+        cu.push((2, "B.Cu".into()));
+    }
+    for p in planes {
+        if !cu.iter().any(|(_, n)| n == p) || p == "F.Cu" || p == "B.Cu" {
+            return Err(format!("plane layer {p} is not an inner layer of a {copper}-layer board"));
+        }
+    }
+    let mut t = String::from("(kicad_pcb\n\t(version 20260206)\n\t(generator \"ticad\")\n\t(generator_version \"0.1\")\n\t(general\n\t\t(thickness 1.6)\n\t\t(legacy_teardrops no)\n\t)\n\t(paper \"A4\")\n\t(layers\n");
+    for (id, n) in &cu {
+        let kind = if planes.contains(n) { "power" } else { "signal" };
+        t.push_str(&format!("\t\t({id} \"{n}\" {kind})\n"));
+    }
+    for l in [
+        "(9 \"F.Adhes\" user \"F.Adhesive\")",
+        "(11 \"B.Adhes\" user \"B.Adhesive\")",
+        "(13 \"F.Paste\" user)",
+        "(15 \"B.Paste\" user)",
+        "(5 \"F.SilkS\" user \"F.Silkscreen\")",
+        "(7 \"B.SilkS\" user \"B.Silkscreen\")",
+        "(1 \"F.Mask\" user)",
+        "(3 \"B.Mask\" user)",
+        "(17 \"Dwgs.User\" user \"User.Drawings\")",
+        "(19 \"Cmts.User\" user \"User.Comments\")",
+        "(25 \"Edge.Cuts\" user)",
+        "(27 \"Margin\" user)",
+        "(31 \"F.CrtYd\" user \"F.Courtyard\")",
+        "(29 \"B.CrtYd\" user \"B.Courtyard\")",
+        "(35 \"F.Fab\" user)",
+        "(33 \"B.Fab\" user)",
+    ] {
+        t.push_str(&format!("\t\t{l}\n"));
+    }
+    t.push_str("\t)\n\t(setup\n\t\t(pad_to_mask_clearance 0)\n\t\t(allow_soldermask_bridges_in_footprints no)\n\t)\n)\n");
+    Ok(t)
+}
+
+impl Engine {
+    /// Create an empty board file (refuses to overwrite) and open it.
+    pub fn new_board(&mut self, path: &Path, copper: usize, planes: &[String], outline: Option<Outline>) -> R<String> {
+        if path.exists() {
+            return Err(EngineError(format!("{} already exists", path.display())));
+        }
+        let t = board_template(copper, planes).map_err(EngineError)?;
+        std::fs::write(path, t).map_err(|e| EngineError(format!("{}: {e}", path.display())))?;
+        self.open(path)?;
+        let mut o = format!("created {} ({copper} copper layers{})", path.display(), if planes.is_empty() { String::new() } else { format!("; planes: {}", planes.join(", ")) });
+        if let Some(ol) = outline {
+            let r = self.set_outline(ol)?;
+            o.push_str(&format!("\n{}", r.lines().next().unwrap_or("")));
+            self.save(None)?;
+        }
+        Ok(o)
+    }
+}
+
 /// A board outline.
 pub enum Outline {
     Rect { x0: f64, y0: f64, x1: f64, y1: f64, r: f64 },
@@ -652,4 +759,459 @@ fn writeln_s(o: &mut String, s: String) -> std::fmt::Result {
     o.push_str(&s);
     o.push('\n');
     Ok(())
+}
+
+/// Settings for a new zone or rule area, or changes to an existing one (`None` = leave as is).
+#[derive(Clone, Debug, Default)]
+pub struct ZoneSettings {
+    pub name: Option<String>,
+    pub priority: Option<u32>,
+    /// Clearance to other nets (mm).
+    pub clearance: Option<f64>,
+    /// Minimum copper width (mm).
+    pub min_width: Option<f64>,
+    pub thermal_gap: Option<f64>,
+    pub thermal_bridge: Option<f64>,
+    /// "thermal", "solid", "none" or "thru_hole_only" (solid for through-hole, thermal for SMD).
+    pub connect: Option<String>,
+    /// Island removal: "remove", "keep", or a minimum area in mm² (remove smaller ones).
+    pub islands: Option<String>,
+    /// Rule areas: what is allowed inside (true = allowed).
+    pub allow_tracks: Option<bool>,
+    pub allow_vias: Option<bool>,
+    pub allow_pads: Option<bool>,
+    pub allow_pour: Option<bool>,
+    pub allow_footprints: Option<bool>,
+}
+
+impl ZoneSettings {
+    /// Parse `key=value` words (clearance=0.2 min=0.25 priority=1 thermal=0.5,0.5
+    /// connect=solid islands=remove name=GND tracks=no vias=yes pads=yes pour=no footprints=yes).
+    pub fn parse(words: &[&str]) -> Result<ZoneSettings, String> {
+        let mut z = ZoneSettings::default();
+        let yn = |v: &str| match v {
+            "yes" | "y" | "allowed" | "1" | "true" => Ok(true),
+            "no" | "n" | "not_allowed" | "0" | "false" => Ok(false),
+            _ => Err(format!("'{v}': use yes or no")),
+        };
+        let num = |k: &str, v: &str| v.trim_end_matches("mm").parse::<f64>().map_err(|_| format!("{k}={v}: not a number"));
+        for w in words {
+            let Some((k, v)) = w.split_once('=') else { return Err(format!("'{w}': expected key=value")) };
+            match k {
+                "name" => z.name = Some(v.to_owned()),
+                "priority" | "prio" => z.priority = Some(v.parse().map_err(|_| format!("priority={v}: not a number"))?),
+                "clearance" | "clr" => z.clearance = Some(num(k, v)?),
+                "min" | "min_width" | "minwidth" => z.min_width = Some(num(k, v)?),
+                "thermal" => {
+                    let (g, b) = v.split_once(',').ok_or("thermal=GAP,BRIDGE")?;
+                    z.thermal_gap = Some(num(k, g)?);
+                    z.thermal_bridge = Some(num(k, b)?);
+                }
+                "thermal_gap" => z.thermal_gap = Some(num(k, v)?),
+                "thermal_bridge" | "spoke" => z.thermal_bridge = Some(num(k, v)?),
+                "connect" | "pads_connect" => {
+                    if !matches!(v, "thermal" | "solid" | "none" | "thru_hole_only") {
+                        return Err(format!("connect={v}: thermal, solid, none or thru_hole_only"));
+                    }
+                    z.connect = Some(v.to_owned());
+                }
+                "islands" => {
+                    if !(matches!(v, "remove" | "keep") || v.parse::<f64>().is_ok()) {
+                        return Err(format!("islands={v}: remove, keep, or a minimum area in mm²"));
+                    }
+                    z.islands = Some(v.to_owned());
+                }
+                "tracks" => z.allow_tracks = Some(yn(v)?),
+                "vias" => z.allow_vias = Some(yn(v)?),
+                "pads" => z.allow_pads = Some(yn(v)?),
+                "pour" | "copperpour" => z.allow_pour = Some(yn(v)?),
+                "footprints" => z.allow_footprints = Some(yn(v)?),
+                _ => return Err(format!("unknown zone setting '{k}'")),
+            }
+        }
+        Ok(z)
+    }
+}
+
+fn child_list<'a>(list: &'a mut Vec<Sexpr>, head: &str) -> Option<&'a mut Vec<Sexpr>> {
+    list.iter_mut().find(|x| x.is(head)).and_then(|x| x.as_list_mut())
+}
+
+/// Set `(head value)` among `list`'s children (replacing, or adding before `before` heads).
+fn set_child(list: &mut Vec<Sexpr>, head: &str, value: Sexpr) {
+    let node = l(vec![at(head), value]);
+    match list.iter_mut().find(|x| x.is(head)) {
+        Some(c) => *c = node,
+        None => {
+            let pos = list.iter().position(|x| x.is("polygon") || x.is("filled_polygon")).unwrap_or(list.len());
+            list.insert(pos, node);
+        }
+    }
+}
+
+/// Apply settings to a `(zone ...)` node.
+fn apply_zone_settings(node: &mut Sexpr, z: &ZoneSettings) {
+    let Some(list) = node.as_list_mut() else { return };
+    if let Some(n) = &z.name {
+        set_child(list, "name", st(n));
+    }
+    if let Some(p) = z.priority {
+        set_child(list, "priority", at(&p.to_string()));
+    }
+    if let Some(m) = z.min_width {
+        set_child(list, "min_thickness", at(&fmt_num(m)));
+    }
+    if z.clearance.is_some() || z.connect.is_some() {
+        if !list.iter().any(|x| x.is("connect_pads")) {
+            let pos = list.iter().position(|x| x.is("min_thickness") || x.is("polygon")).unwrap_or(list.len());
+            list.insert(pos, l(vec![at("connect_pads"), l(vec![at("clearance"), at("0.2")])]));
+        }
+        let cp = child_list(list, "connect_pads").unwrap();
+        if let Some(c) = z.clearance {
+            match cp.iter_mut().find(|x| x.is("clearance")) {
+                Some(x) => *x = l(vec![at("clearance"), at(&fmt_num(c))]),
+                None => cp.push(l(vec![at("clearance"), at(&fmt_num(c))])),
+            }
+        }
+        if let Some(mode) = &z.connect {
+            // `(connect_pads [yes|no|thru_hole_only] (clearance ..))`; no keyword = thermal reliefs.
+            cp.retain(|x| !matches!(x, Sexpr::Atom(a) if a == "yes" || a == "no" || a == "thru_hole_only"));
+            let kw = match mode.as_str() {
+                "solid" => Some("yes"),
+                "none" => Some("no"),
+                "thru_hole_only" => Some("thru_hole_only"),
+                _ => None,
+            };
+            if let Some(kw) = kw {
+                cp.insert(1, at(kw));
+            }
+        }
+    }
+    if z.thermal_gap.is_some() || z.thermal_bridge.is_some() || z.islands.is_some() {
+        if !list.iter().any(|x| x.is("fill")) {
+            let pos = list.iter().position(|x| x.is("polygon")).unwrap_or(list.len());
+            list.insert(pos, l(vec![at("fill"), at("yes")]));
+        }
+        let f = child_list(list, "fill").unwrap();
+        let mut put = |h: &str, v: String| match f.iter_mut().find(|x| x.is(h)) {
+            Some(x) => *x = l(vec![at(h), at(&v)]),
+            None => f.push(l(vec![at(h), at(&v)])),
+        };
+        if let Some(g) = z.thermal_gap {
+            put("thermal_gap", fmt_num(g));
+        }
+        if let Some(b) = z.thermal_bridge {
+            put("thermal_bridge_width", fmt_num(b));
+        }
+        if let Some(i) = &z.islands {
+            match i.as_str() {
+                "remove" => put("island_removal_mode", "0".into()),
+                "keep" => put("island_removal_mode", "1".into()),
+                area => {
+                    put("island_removal_mode", "2".into());
+                    put("island_area_min", area.to_owned());
+                }
+            }
+        }
+    }
+    let ko = [("tracks", z.allow_tracks), ("vias", z.allow_vias), ("pads", z.allow_pads), ("copperpour", z.allow_pour), ("footprints", z.allow_footprints)];
+    if ko.iter().any(|(_, v)| v.is_some()) {
+        if let Some(k) = child_list(list, "keepout") {
+            for (h, v) in ko {
+                if let Some(v) = v {
+                    let val = at(if v { "allowed" } else { "not_allowed" });
+                    match k.iter_mut().find(|x| x.is(h)) {
+                        Some(x) => *x = l(vec![at(h), val]),
+                        None => k.push(l(vec![at(h), val])),
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Which zone a selector names: "NAME", "NET@LAYER", "NET", or a uuid prefix.
+fn zone_matches(b: &Board, z: &Zone, sel: &str) -> bool {
+    if !z.name.is_empty() && z.name == sel {
+        return true;
+    }
+    if sel.len() >= 6 && z.uuid.starts_with(sel) {
+        return true;
+    }
+    let (net, layer) = sel.split_once('@').map_or((sel, None), |(n, l)| (n, Some(l)));
+    b.net_name(z.net) == net && !z.net.is_none() && layer.is_none_or(|l| z.layers.iter().any(|x| x.name() == l))
+}
+
+impl Engine {
+    /// Add a copper zone of `net` (or, with `net` None, a rule area) on `layers`, bounded by
+    /// `shape` (default: the board outline). Zones are filled straight away.
+    pub fn add_zone(&mut self, net: Option<&str>, layers: &[String], shape: Option<Outline>, z: &ZoneSettings) -> R<String> {
+        let b = self.board()?;
+        if layers.is_empty() {
+            return Err(EngineError("a zone needs at least one layer".into()));
+        }
+        let mut lids = Vec::new();
+        for n in layers {
+            let id = self.layer(n)?;
+            if net.is_some() && !b.copper_stack().contains(&id) {
+                return Err(EngineError(format!("{n} is not a copper layer")));
+            }
+            lids.push(id);
+        }
+        if let Some(n) = net {
+            if b.net(n).is_none() {
+                return Err(EngineError(format!("no net '{n}' on the board (import the netlist first)")));
+            }
+        }
+        let pts: Vec<(f64, f64)> = match shape {
+            Some(Outline::Poly(p)) => p,
+            Some(Outline::Rect { x0, y0, x1, y1, .. }) => vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
+            None => {
+                let o = ticad_route::board_outline(b).ok_or_else(|| EngineError("the board has no closed outline: give the zone's corners".into()))?;
+                o.iter().map(|p| (p.x / 1e6, p.y / 1e6)).collect()
+            }
+        };
+        let s = self.s_mut()?;
+        let mut tree = s.current_tree();
+        let list = tree.as_list_mut().ok_or_else(|| EngineError("bad board tree".into()))?;
+        // Numbered-net boards (net declarations at the top) need the number too.
+        let legacy: Option<String> = net.and_then(|n| {
+            list.iter().filter(|x| x.is("net")).find_map(|x| (x.arg(1).and_then(|a| a.as_str()) == Some(n)).then(|| x.arg(0).and_then(|a| a.as_str()).unwrap_or("0").to_owned()))
+        });
+        let has_decls = list.iter().any(|x| x.is("net"));
+        let mut node = vec![at("zone")];
+        match (net, has_decls) {
+            (Some(n), true) => {
+                node.push(l(vec![at("net"), at(legacy.as_deref().unwrap_or("0"))]));
+                node.push(l(vec![at("net_name"), st(n)]));
+            }
+            (Some(n), false) => node.push(l(vec![at("net"), st(n)])),
+            (None, true) => {
+                node.push(l(vec![at("net"), at("0")]));
+                node.push(l(vec![at("net_name"), st("")]));
+            }
+            (None, false) => {}
+        }
+        if lids.len() == 1 {
+            node.push(l(vec![at("layer"), st(&lids[0].name())]));
+        } else {
+            let mut v = vec![at("layers")];
+            v.extend(lids.iter().map(|l| st(&l.name())));
+            node.push(l(v));
+        }
+        node.push(uuid_node());
+        node.push(l(vec![at("hatch"), at("edge"), at("0.5")]));
+        node.push(l(vec![at("connect_pads"), l(vec![at("clearance"), at(if net.is_some() { "0.2" } else { "0" })])]));
+        node.push(l(vec![at("min_thickness"), at("0.25")]));
+        node.push(l(vec![at("filled_areas_thickness"), at("no")]));
+        if net.is_some() {
+            node.push(l(vec![at("fill"), at("yes"), l(vec![at("thermal_gap"), at("0.5")]), l(vec![at("thermal_bridge_width"), at("0.5")])]));
+        } else {
+            let a = |h: &str, v: Option<bool>, d: bool| l(vec![at(h), at(if v.unwrap_or(d) { "allowed" } else { "not_allowed" })]);
+            node.push(l(vec![
+                at("keepout"),
+                a("tracks", z.allow_tracks, false),
+                a("vias", z.allow_vias, false),
+                a("pads", z.allow_pads, true),
+                a("copperpour", z.allow_pour, false),
+                a("footprints", z.allow_footprints, true),
+            ]));
+        }
+        let mut ptsn = vec![at("pts")];
+        ptsn.extend(pts.iter().map(|p| xy("xy", p.0, p.1)));
+        node.push(l(vec![at("polygon"), l(ptsn)]));
+        let mut node = l(node);
+        apply_zone_settings(&mut node, z);
+        let pos = list.iter().rposition(|x| x.is("zone") || x.is("segment") || x.is("via") || x.is("arc") || x.is("footprint")).map(|i| i + 1).unwrap_or(list.len());
+        list.insert(pos, node);
+        s.restructure(tree).map_err(|e| EngineError(e.0))?;
+        self.scene = None;
+        self.route = None;
+        self.drc_cache = None;
+        let what = match net {
+            Some(n) => format!("zone [{n}]"),
+            None => "rule area".into(),
+        };
+        let mut fill = if net.is_some() { format!("; {}", self.fill_zones()?) } else { String::new() };
+        // The new zone is the last one in file order.
+        if let Some(zn) = self.board()?.zones.last() {
+            if net.is_some() && zn.fills.is_empty() {
+                fill.push_str(if zn.island_removal == 1 {
+                    "\n  the fill is empty: nothing of the zone's area is left after clearances"
+                } else {
+                    "\n  the fill is empty: copper not connected to a pad or via of the net is removed as an island (islands=remove); add vias to the net's pads, or set islands=keep"
+                });
+            }
+        }
+        Ok(format!("added {what} on {} ({} corners){fill}. Undo history was cleared.", layers.join(", "), pts.len()))
+    }
+
+    /// Change settings of the zones (or rule areas) a selector names, then refill.
+    pub fn set_zone(&mut self, sel: &str, z: &ZoneSettings) -> R<String> {
+        let b = self.board()?;
+        let uuids: Vec<String> = b.zones.iter().filter(|zz| zone_matches(b, zz, sel)).map(|zz| zz.uuid.clone()).collect();
+        if uuids.is_empty() {
+            return Err(EngineError(format!("no zone matches '{sel}' (use a zone name, NET, NET@LAYER or a uuid prefix; ?z lists them)")));
+        }
+        let s = self.s_mut()?;
+        let mut tree = s.current_tree();
+        if let Some(list) = tree.as_list_mut() {
+            for n in list.iter_mut().filter(|x| x.is("zone")) {
+                if n.child_str("uuid").is_some_and(|u| uuids.iter().any(|x| x == u)) {
+                    apply_zone_settings(n, z);
+                }
+            }
+        }
+        s.restructure(tree).map_err(|e| EngineError(e.0))?;
+        self.scene = None;
+        self.route = None;
+        self.drc_cache = None;
+        let fill = self.fill_zones()?;
+        Ok(format!("updated {} zone(s) matching '{sel}'; {fill}. Undo history was cleared.", uuids.len()))
+    }
+
+    /// One line per zone and rule area.
+    pub fn zones_text(&self) -> R<String> {
+        let b = self.board()?;
+        if b.zones.is_empty() {
+            return Ok("no zones".into());
+        }
+        let mut o = String::new();
+        for z in &b.zones {
+            let layers: Vec<String> = z.layers.iter().map(|l| l.name()).collect();
+            let what = match &z.keepout {
+                Some(k) => {
+                    let f = |a: bool| if a { "yes" } else { "no" };
+                    format!("rule area: tracks={} vias={} pads={} pour={} footprints={}", f(!k.tracks), f(!k.vias), f(!k.pads), f(!k.copperpour), f(!k.footprints))
+                }
+                None => format!(
+                    "zone [{}] priority={} clearance={} min={} thermal={},{} connect={:?} islands={} fill: {} polygon(s)",
+                    b.net_name(z.net),
+                    z.priority,
+                    to_mm(z.clearance),
+                    to_mm(z.min_thickness),
+                    to_mm(z.thermal_gap),
+                    to_mm(z.thermal_bridge_width),
+                    z.pad_connection,
+                    match z.island_removal {
+                        0 => "remove".to_string(),
+                        1 => "keep".to_string(),
+                        _ => format!("{}", z.min_island_area),
+                    },
+                    z.fills.len()
+                ),
+            };
+            o.push_str(&format!("{} {} on {} — {what}\n", if z.name.is_empty() { "-" } else { &z.name }, &z.uuid[..8.min(z.uuid.len())], layers.join(",")));
+        }
+        Ok(o)
+    }
+}
+
+/// Netclass values to set (mm); None = leave (or, for a new class, copy Default).
+#[derive(Clone, Debug, Default)]
+pub struct NetclassSettings {
+    pub clearance: Option<f64>,
+    pub track_width: Option<f64>,
+    pub via_diameter: Option<f64>,
+    pub via_drill: Option<f64>,
+    /// Net name patterns (`*` and `?` wildcards) assigned to the class.
+    pub patterns: Vec<String>,
+}
+
+impl NetclassSettings {
+    /// `clearance=0.15 width=0.25 via=0.6/0.3 nets=GND,+3V3,/USB*`
+    pub fn parse(words: &[&str]) -> Result<NetclassSettings, String> {
+        let mut n = NetclassSettings::default();
+        let num = |k: &str, v: &str| v.trim_end_matches("mm").parse::<f64>().map_err(|_| format!("{k}={v}: not a number"));
+        for w in words {
+            let Some((k, v)) = w.split_once('=') else { return Err(format!("'{w}': expected key=value")) };
+            match k {
+                "clearance" | "clr" => n.clearance = Some(num(k, v)?),
+                "width" | "track" | "track_width" => n.track_width = Some(num(k, v)?),
+                "via" => {
+                    let (d, h) = v.split_once('/').ok_or("via=DIAMETER/DRILL, e.g. via=0.6/0.3")?;
+                    n.via_diameter = Some(num(k, d)?);
+                    n.via_drill = Some(num(k, h)?);
+                }
+                "nets" | "net" | "pattern" => n.patterns.extend(v.split(',').filter(|p| !p.is_empty()).map(str::to_owned)),
+                _ => return Err(format!("unknown netclass setting '{k}' (clearance= width= via=D/d nets=)")),
+            }
+        }
+        Ok(n)
+    }
+}
+
+impl Engine {
+    /// Create or change a netclass in the board's `.kicad_pro` (and assign net patterns to it),
+    /// then re-read the rules. Board edits and undo history are kept.
+    pub fn set_netclass(&mut self, name: &str, n: &NetclassSettings) -> R<String> {
+        use serde_json::{json, Value};
+        let path = self.s()?.path.clone().ok_or_else(|| EngineError("the board has no file".into()))?;
+        let pro = path.with_extension("kicad_pro");
+        let mut v: Value = match std::fs::read_to_string(&pro) {
+            Ok(s) => serde_json::from_str(&s).map_err(|e| EngineError(format!("{}: {e}", pro.display())))?,
+            Err(_) => json!({ "meta": { "filename": pro.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), "version": 3 } }),
+        };
+        let b = self.board()?;
+        let root = v.as_object_mut().ok_or_else(|| EngineError(format!("{}: not a JSON object", pro.display())))?;
+        let ns = root.entry("net_settings").or_insert_with(|| json!({ "classes": [], "meta": { "version": 4 } }));
+        let ns = ns.as_object_mut().ok_or_else(|| EngineError("net_settings is not an object".into()))?;
+        let classes = ns.entry("classes").or_insert_with(|| json!([])).as_array_mut().ok_or_else(|| EngineError("net_settings.classes is not a list".into()))?;
+        let mm = |x: f64| json!((x * 1e6).round() / 1e6);
+        if !classes.iter().any(|c| c.get("name").and_then(|x| x.as_str()) == Some("Default")) {
+            let r = &b.rules;
+            classes.insert(
+                0,
+                json!({ "name": "Default", "clearance": mm(to_mm(r.clearance)), "track_width": mm(to_mm(r.track_width)),
+                        "via_diameter": mm(to_mm(r.via_size)), "via_drill": mm(to_mm(r.via_drill)), "priority": 2147483647 }),
+            );
+        }
+        let created = !classes.iter().any(|c| c.get("name").and_then(|x| x.as_str()) == Some(name));
+        if created {
+            let mut c = classes.iter().find(|c| c.get("name").and_then(|x| x.as_str()) == Some("Default")).cloned().unwrap_or_else(|| json!({}));
+            let prio = classes.iter().filter(|c| c.get("name").and_then(|x| x.as_str()) != Some("Default")).count();
+            c["name"] = json!(name);
+            c["priority"] = json!(prio);
+            classes.push(c);
+        }
+        let c = classes.iter_mut().find(|c| c.get("name").and_then(|x| x.as_str()) == Some(name)).unwrap();
+        for (k, val) in [("clearance", n.clearance), ("track_width", n.track_width), ("via_diameter", n.via_diameter), ("via_drill", n.via_drill)] {
+            if let Some(x) = val {
+                c[k] = mm(x);
+            }
+        }
+        if !n.patterns.is_empty() {
+            let pats = ns.entry("netclass_patterns").or_insert_with(|| json!([])).as_array_mut().ok_or_else(|| EngineError("netclass_patterns is not a list".into()))?;
+            for p in &n.patterns {
+                // A pattern belongs to one class: move it if another class had it.
+                pats.retain(|x| x.get("pattern").and_then(|y| y.as_str()) != Some(p.as_str()));
+                pats.push(json!({ "netclass": name, "pattern": p }));
+            }
+            // Explicit per-net assignments win over patterns: move those nets too.
+            if let Some(asg) = ns.get_mut("netclass_assignments").and_then(|a| a.as_object_mut()) {
+                for p in &n.patterns {
+                    for (net, cls) in asg.iter_mut() {
+                        if ticad_model::glob_match(p, net) {
+                            *cls = json!(name);
+                        }
+                    }
+                }
+            }
+        }
+        let text = serde_json::to_string_pretty(&v).map_err(|e| EngineError(e.to_string()))?;
+        std::fs::write(&pro, text + "\n").map_err(|e| EngineError(format!("{}: {e}", pro.display())))?;
+        self.reload_rules()?;
+        let b = self.board()?;
+        let cls = b.rules.netclasses.iter().find(|c| c.name == name);
+        let members = (1..b.nets.len()).filter(|&i| b.netclass_for(NetId(i as u32)).is_some_and(|c| c.name == name)).count();
+        Ok(format!(
+            "{} netclass {name} in {}: clearance {} width {} via {}/{} | {members} net(s) in it",
+            if created { "created" } else { "updated" },
+            pro.display(),
+            cls.map_or(0.0, |c| to_mm(c.clearance)),
+            cls.map_or(0.0, |c| to_mm(c.track_width)),
+            cls.map_or(0.0, |c| to_mm(c.via_diameter)),
+            cls.map_or(0.0, |c| to_mm(c.via_drill)),
+        ))
+    }
 }

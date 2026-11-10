@@ -26,11 +26,13 @@ pub struct FinishOptions {
     pub rip_cost: f64,
     /// At most this many items ripped for one connection.
     pub max_ripped: usize,
+    /// Copper layers tracks may use (None: the board's routing layers, i.e. not `power` planes).
+    pub layers: Option<Vec<LayerId>>,
 }
 
 impl Default for FinishOptions {
     fn default() -> Self {
-        FinishOptions { budget: Duration::from_secs(120), rip: true, rip_cost: 400_000.0, max_ripped: 12 }
+        FinishOptions { budget: Duration::from_secs(120), rip: true, rip_cost: 400_000.0, max_ripped: 12, layers: None }
     }
 }
 
@@ -74,7 +76,7 @@ pub fn finish(b: &Board, o: &FinishOptions) -> Finished {
         tried.insert(key(&e));
         let name = work.net_name(e.net).to_owned();
         let idx = CopperIndex::build(&work);
-        match route_edge(&work, &idx, &e) {
+        match route_edge(&work, &idx, &e, o) {
             Ok(r) => {
                 let was = unrouted(&work);
                 let mut nb = work.clone();
@@ -140,6 +142,10 @@ fn unrouted(b: &Board) -> usize {
     ticad_conn::ratsnest(b).len()
 }
 
+fn auto_opts(o: &FinishOptions) -> AutoOptions {
+    AutoOptions { layers: o.layers.clone(), ..Default::default() }
+}
+
 fn key(e: &RatsnestEdge) -> (NetId, Point, Point) {
     (e.net, e.a, e.b)
 }
@@ -187,14 +193,15 @@ fn begin(b: &Board, idx: &CopperIndex, net: NetId, start: &(Option<String>, Poin
 }
 
 /// Route connection `e` with the walkaround router (either direction, any start layer).
-fn route_edge(b: &Board, idx: &CopperIndex, e: &RatsnestEdge) -> Result<Route, String> {
+fn route_edge(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions) -> Result<Route, String> {
     let mut last = "no start layer".to_owned();
     // Both directions: the search window and the cleared end areas make it asymmetric.
     for (from, at, to, tat) in [(e.a_item, e.a, e.b_item, e.b), (e.b_item, e.b, e.a_item, e.a)] {
         let tl = target_layers(idx, to);
-        for s in starts(b, idx, from, at) {
+        let allowed = auto_opts(o).track_layers(b);
+        for s in starts(b, idx, from, at).into_iter().filter(|s| allowed.contains(&s.2)) {
             let Some(mut r) = begin(b, idx, e.net, &s) else { continue };
-            match auto::autoroute(b, idx, &mut r, tat, tl, &AutoOptions::default()) {
+            match auto::autoroute(b, idx, &mut r, tat, tl, &auto_opts(o)) {
                 Ok(_) => return Ok(r),
                 Err(why) => last = why,
             }
@@ -424,9 +431,10 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
     let mut planned = None;
     'outer: for (from, at, to, tat) in [(e.a_item, e.a, e.b_item, e.b), (e.b_item, e.b, e.a_item, e.a)] {
         let tl = target_layers(idx, to);
-        for s in starts(b, idx, from, at) {
+        let allowed = auto_opts(o).track_layers(b);
+        for s in starts(b, idx, from, at).into_iter().filter(|s| allowed.contains(&s.2)) {
             let Some(r) = begin(b, idx, e.net, &s) else { continue };
-            if let Ok(steps) = auto::plan_with(b, idx, &r, tat, tl, &AutoOptions::default(), Some(&ripup)) {
+            if let Ok(steps) = auto::plan_with(b, idx, &r, tat, tl, &auto_opts(o), Some(&ripup)) {
                 planned = Some((r, steps));
                 break 'outer;
             }
@@ -459,7 +467,7 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
     let mut work = b.clone();
     rip(&mut work, &rt, &rv);
     let idx2 = CopperIndex::build(&work);
-    let r = route_edge(&work, &idx2, e).map_err(|why| format!("ripped {} items but still could not route: {why}", rt.len() + rv.len()))?;
+    let r = route_edge(&work, &idx2, e, o).map_err(|why| format!("ripped {} items but still could not route: {why}", rt.len() + rv.len()))?;
     add_route(&mut work, &r);
     // The new route may not be ripped by the repairs below.
     let mut keep = protected.clone();
@@ -474,7 +482,7 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
         edges.sort_by(|a, c| a.length.total_cmp(&c.length));
         let Some(x) = edges.into_iter().next() else { break };
         let idx3 = CopperIndex::build(&work);
-        match route_edge(&work, &idx3, &x) {
+        match route_edge(&work, &idx3, &x, o) {
             Ok(r) => {
                 add_route(&mut work, &r);
                 keep.extend(r.tracks.iter().map(|t| t.uuid.clone()));

@@ -14,13 +14,20 @@
 //! x                         abort the route
 //! mv REF X,Y [rDEG]         place a footprint (absolute)
 //! rot REF DEG               set rotation
-//! del X,Y [LAYER]           delete tracks/vias under a point
+//! del X,Y [LAYER|all]       delete tracks/vias under a point (asks for a layer if several)
 //! rip NET                   rip up a net
 //! netlist FILE [lib DIR]..  add missing footprints, set pad nets, check pins against pads
 //! place TABLE.csv           place footprints from a table (ref,x,y[,rot][,side])
 //! outline X0,Y0 X1,Y1 [rR] | outline poly X,Y X,Y ...   set the board outline
-//! fin [SECS] [norip]        auto-route every remaining connection, ripping up and re-routing
-//!                           other nets where needed (default 120 s)
+//! zone NET LAYERS [rect|poly] [key=value..]   add a copper zone (default: the board outline)
+//! keepout LAYERS [rect|poly] [tracks=no vias=yes ..]  add a rule area
+//! zoneset NAME|NET[@LAYER] key=value..   change zone settings (then refilled)    ?z  list zones
+//! ?L [LAYER]                copper per layer (or per net on one layer)
+//! netclass NAME [clearance= width= via=D/d nets=P1,P2]   create/change a netclass (.kicad_pro)
+//! fin [SECS] [norip] [on L1,L2]  auto-route every remaining connection, ripping up and
+//!                           re-routing other nets where needed (default 120 s)
+//! autolayers [F.Cu,B.Cu | all | default]   layers >>, ?alt and fin may put tracks on
+//!                           (default: every layer not typed `power`)
 //! ?v [X,Y WxH | fit:board | fit:ref:U3 | fit:net:GND | fit:pad:U3.7] [tN] [cu|all|LAYER,..] [hl NET] [on LAYER]
 //! ?p X,Y [LAYER]            probe
 //! ?n NET    ?u [N]    ?f [FILTER]    ?fp REF    ?i
@@ -54,14 +61,22 @@ pub struct LineResult {
     pub reply: Reply,
     /// The model should see this before continuing (rejection, error, view, query).
     pub needs_attention: bool,
+    /// Show the whole reply in summaries even though the script carries on.
+    pub full: bool,
 }
 
 fn need(reply: Reply) -> LineResult {
-    LineResult { line: String::new(), reply, needs_attention: true }
+    LineResult { line: String::new(), reply, needs_attention: true, full: false }
 }
 fn quiet(reply: Reply) -> LineResult {
     let attention = reply.is_error;
-    LineResult { line: String::new(), reply, needs_attention: attention }
+    LineResult { line: String::new(), reply, needs_attention: attention, full: false }
+}
+/// A report the model should read, from a line that should not stop the script (outline,
+/// place, netlist): it keeps going unless it failed, and the summary shows the whole text.
+fn report(reply: Reply) -> LineResult {
+    let attention = reply.is_error;
+    LineResult { line: String::new(), reply, needs_attention: attention, full: true }
 }
 
 fn t(r: Result<String, EngineError>) -> Reply {
@@ -171,6 +186,9 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
         }
         "del" => match arg_xy(rest.first()) {
             Ok((x, y)) => {
+                if rest.get(1) == Some(&"all") {
+                    return quiet(t(e.delete_all_at(Point::mm(x, y))));
+                }
                 let layer = match rest.get(1).map(|l| e.layer(l)).transpose() {
                     Ok(l) => l,
                     Err(err) => return need(Reply::error(err.0)),
@@ -182,8 +200,62 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
         "rip" => quiet(t(rest.first().map_or(Err(EngineError("rip NET".into())), |n| e.rip_net(n)))),
         "fin" => {
             let secs = rest.iter().find_map(|a| a.parse::<f64>().ok()).unwrap_or(120.0);
-            need(t(e.finish(secs, !rest.contains(&"norip"))))
+            // `fin ... on F.Cu,B.Cu` limits this run's layers.
+            let on = rest.iter().position(|a| *a == "on").and_then(|i| rest.get(i + 1)).copied();
+            let saved = e.auto_layers.clone();
+            if let Some(l) = on {
+                if let Err(err) = e.set_auto_layers(Some(l)) {
+                    return need(Reply::error(err.0));
+                }
+            }
+            let r = e.finish(secs, !rest.contains(&"norip"));
+            e.auto_layers = saved;
+            report(t(r))
         }
+        "autolayers" => report(t(e.set_auto_layers(rest.first().copied()))),
+        "zone" | "keepout" => {
+            let is_zone = toks[0] == "zone";
+            let (net, rest) = if is_zone { (rest.first().copied(), rest.get(1..).unwrap_or(&[])) } else { (None, rest) };
+            let usage = if is_zone {
+                "zone NET LAYER[,LAYER] [X0,Y0 X1,Y1 | poly X,Y ...] [clearance=0.2 min=0.25 priority=1 thermal=0.5,0.5 connect=thermal|solid|none islands=remove|keep|AREA name=N]"
+            } else {
+                "keepout LAYER[,LAYER] [X0,Y0 X1,Y1 | poly X,Y ...] [tracks=no vias=yes pads=yes pour=no footprints=yes name=N]"
+            };
+            let Some(layers) = rest.first() else { return need(Reply::error(usage)) };
+            let layers: Vec<String> = layers.split(',').map(str::to_owned).collect();
+            let (kv, shape): (Vec<&str>, Vec<&str>) = rest[1..].iter().partition(|w| w.contains('='));
+            let shape = if shape.is_empty() {
+                None
+            } else {
+                match parse_outline(&shape) {
+                    Ok(o) => Some(o),
+                    Err(_) => return need(Reply::error(usage)),
+                }
+            };
+            match ticad_engine::structure::ZoneSettings::parse(&kv) {
+                Ok(z) => report(t(e.add_zone(net, &layers, shape, &z))),
+                Err(m) => need(Reply::error(format!("{m}\n{usage}"))),
+            }
+        }
+        "zoneset" => match rest.first() {
+            Some(sel) => match ticad_engine::structure::ZoneSettings::parse(&rest[1..]) {
+                Ok(z) => report(t(e.set_zone(sel, &z))),
+                Err(m) => need(Reply::error(m)),
+            },
+            None => need(Reply::error("zoneset NAME|NET|NET@LAYER key=value ... (?z lists zones)")),
+        },
+        "?z" => need(t(e.zones_text())),
+        "netclass" => match rest.first() {
+            Some(name) => match ticad_engine::structure::NetclassSettings::parse(&rest[1..]) {
+                Ok(n) => report(t(e.set_netclass(name, &n))),
+                Err(m) => need(Reply::error(m)),
+            },
+            None => need(Reply::error("netclass NAME [clearance=0.15] [width=0.25] [via=0.6/0.3] [nets=GND,+3V3,/USB*]")),
+        },
+        "?L" => match rest.first().map(|l| e.layer(l)).transpose() {
+            Ok(l) => need(t(e.layer_report(l))),
+            Err(err) => need(Reply::error(err.0)),
+        },
         "?v" => need(rp(view(e, rest))),
         "?p" => match arg_xy(rest.first()) {
             Ok((x, y)) => {
@@ -216,16 +288,16 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
         "netlist" => match rest.first() {
             Some(f) => {
                 let libs: Vec<std::path::PathBuf> = rest.windows(2).filter(|w| w[0] == "lib").map(|w| std::path::PathBuf::from(w[1])).collect();
-                need(t(e.import_netlist_with(std::path::Path::new(f), &libs)))
+                report(t(e.import_netlist_with(std::path::Path::new(f), &libs)))
             }
             None => need(Reply::error("netlist FILE.net [lib DIR]...")),
         },
         "place" => match rest.first() {
-            Some(f) => need(t(e.place_table(std::path::Path::new(f)))),
+            Some(f) => report(t(e.place_table(std::path::Path::new(f)))),
             None => need(Reply::error("place TABLE.csv   (columns ref,x,y[,rot][,side])")),
         },
         "outline" => match parse_outline(rest) {
-            Ok(o) => need(t(e.set_outline(o))),
+            Ok(o) => report(t(e.set_outline(o))),
             Err(m) => need(Reply::error(m)),
         },
         "undo" => quiet(t(e.undo())),
@@ -438,7 +510,7 @@ fn ack(text: &str) -> String {
 pub fn summarize(results: &[LineResult]) -> String {
     let mut s = String::new();
     for r in results {
-        let body = if r.needs_attention || r.reply.is_error { r.reply.text.trim_end().to_owned() } else { ack(&r.reply.text) };
+        let body = if r.needs_attention || r.reply.is_error || r.full { r.reply.text.trim_end().to_owned() } else { ack(&r.reply.text) };
         s.push_str(&format!("{} => {}\n", r.line, body));
     }
     s

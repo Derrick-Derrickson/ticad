@@ -25,6 +25,8 @@ pub struct Session {
     dirty_floor: u64,
     /// Repairs made while loading (shown when the board is opened).
     pub notes: Vec<String>,
+    /// Revision last loaded from or saved to `path` (no unsaved edits when equal to `rev`).
+    saved_rev: u64,
 }
 
 /// Bounding box of the geometry an op refers to on board `b` (None = unknown or everywhere).
@@ -90,6 +92,7 @@ impl Session {
             dirty: Vec::new(),
             dirty_floor: 0,
             notes,
+            saved_rev: 0,
         })
     }
 
@@ -115,6 +118,24 @@ impl Session {
 
     pub fn rev(&self) -> u64 {
         self.rev
+    }
+
+    /// Edits since the board was loaded or last saved to its own file?
+    pub fn unsaved(&self) -> bool {
+        self.rev != self.saved_rev
+    }
+
+    /// Re-read the project rules (`.kicad_pro` netclasses, `.kicad_dru`) next to the board.
+    pub fn reload_rules(&mut self) -> Result<(), SessionError> {
+        let Some(path) = self.path.clone() else { return Ok(()) };
+        let fresh = ticad_model::read::board_from_tree(&self.tree, Some(&path)).map_err(|e| SessionError(e.to_string()))?;
+        self.board.rules = fresh.rules.clone();
+        self.board.custom_rules = fresh.custom_rules.clone();
+        self.orig_board.rules = fresh.rules;
+        self.orig_board.custom_rules = fresh.custom_rules;
+        self.index = None;
+        self.touch_area(None);
+        Ok(())
     }
 
     /// Apply a group of ops atomically (all or nothing); one undo step.
@@ -265,6 +286,9 @@ impl Session {
         let p = path.map(Path::to_owned).or_else(|| self.path.clone()).ok_or_else(|| SessionError("no path".into()))?;
         let s = self.to_kicad_string();
         std::fs::write(&p, s).map_err(|e| SessionError(format!("write {}: {e}", p.display())))?;
+        if Some(&p) == self.path.as_ref() {
+            self.saved_rev = self.rev;
+        }
         // Copy the project file alongside if saving elsewhere (netclasses live there).
         if let Some(src) = &self.path {
             let (sp, dp) = (src.with_extension("kicad_pro"), p.with_extension("kicad_pro"));

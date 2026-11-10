@@ -20,7 +20,7 @@ pub struct Live {
 pub(crate) enum Remote {
     Serve { port: String, rx: Receiver<(String, Sender<String>)>, st: ServeState },
     Attach { port: String, rx: Receiver<Result<PathBuf, String>> },
-    Watch { mtime: Option<SystemTime>, next: Instant, warned: bool },
+    Watch { mtime: Option<SystemTime>, rules_mtime: Option<SystemTime>, next: Instant, warned: bool },
 }
 
 impl Remote {
@@ -50,7 +50,7 @@ impl Remote {
     }
 
     pub(crate) fn watch() -> Remote {
-        Remote::Watch { mtime: None, next: Instant::now(), warned: false }
+        Remote::Watch { mtime: None, rules_mtime: None, next: Instant::now(), warned: false }
     }
 }
 
@@ -143,12 +143,26 @@ impl crate::Ui {
                         }
                     }
                 }
-                Remote::Watch { mtime, next, warned } => {
+                Remote::Watch { mtime, rules_mtime, next, warned } => {
                     if Instant::now() < *next {
                         continue;
                     }
                     *next = Instant::now() + Duration::from_millis(500);
                     let Some(path) = self.engine.session.as_ref().and_then(|s| s.path.clone()) else { continue };
+                    // Project rules (netclasses) are re-read whenever they change, edits or not.
+                    let rm = std::fs::metadata(path.with_extension("kicad_pro")).and_then(|m| m.modified()).ok();
+                    let dm = std::fs::metadata(path.with_extension("kicad_dru")).and_then(|m| m.modified()).ok();
+                    let rmax = rm.max(dm);
+                    if rules_mtime.is_none() {
+                        *rules_mtime = rmax;
+                    } else if rmax != *rules_mtime {
+                        *rules_mtime = rmax;
+                        let r = self.engine.reload_rules();
+                        self.live_note(match r {
+                            Ok(m) => m,
+                            Err(e) => format!("could not re-read the project rules: {e}"),
+                        });
+                    }
                     let Ok(m) = std::fs::metadata(&path).and_then(|m| m.modified()) else { continue };
                     if mtime.is_none() {
                         *mtime = Some(m);
@@ -157,14 +171,14 @@ impl crate::Ui {
                     if *mtime == Some(m) {
                         continue;
                     }
-                    let edited = self.engine.session.as_ref().is_some_and(|s| !s.history().is_empty());
+                    let edited = self.engine.session.as_ref().is_some_and(|s| s.unsaved());
                     // Our own save: the file holds exactly what we have.
                     let ours = self.engine.session.as_ref().is_some_and(|s| std::fs::read_to_string(&path).is_ok_and(|t| t == s.to_kicad_string()));
                     if ours {
                         *mtime = Some(m);
                     } else if edited {
                         if !*warned {
-                            self.live_note(format!("{} changed on disk; not reloaded because you have edits here (undo them all to follow the file again)", path.display()));
+                            self.live_note(format!("{} changed on disk; not reloaded because you have unsaved edits here (save them, or reopen the board, to follow the file again)", path.display()));
                             *warned = true;
                         }
                     } else {

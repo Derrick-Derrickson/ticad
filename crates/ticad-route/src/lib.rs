@@ -171,6 +171,12 @@ impl Route {
 
     /// Check a primitive on given layers. Returns the worst blocker, if any.
     pub fn check(&self, b: &Board, idx: &CopperIndex, prim: &Prim, layers: &[LayerId]) -> Option<Blocker> {
+        self.check_item(b, idx, prim, layers, false)
+    }
+
+    /// [`Route::check`] for a track (`is_via` false) or a via: a rule area forbids each
+    /// separately ("no tracks" still lets a via through, as in KiCad).
+    pub fn check_item(&self, b: &Board, idx: &CopperIndex, prim: &Prim, layers: &[LayerId], is_via: bool) -> Option<Blocker> {
         let max_clear = b.rules.netclasses.iter().map(|c| c.clearance).chain([b.rules.clearance]).max().unwrap_or(0) + 1_000_000;
         let bb = prim.bbox();
         let res = ticad_drc::Resolver::new(b);
@@ -205,13 +211,14 @@ impl Route {
             // Keepouts.
             for z in &b.zones {
                 let Some(k) = &z.keepout else { continue };
-                if !z.layers.contains(l) || !(k.tracks || k.vias) {
+                if !z.layers.contains(l) || !(if is_via { k.vias } else { k.tracks }) {
                     continue;
                 }
                 for ring in &z.outline {
                     let poly = Prim::Poly { pts: ring.iter().map(|p| P::from(*p)).collect() };
                     if gap(prim, &poly) <= 0.0 {
-                        return Some(Blocker { item: None, what: format!("keepout zone '{}' on {}", z.name, l), required: 0, actual: 0, at: ring[0] });
+                        let what = if is_via { "vias" } else { "tracks" };
+                        return Some(Blocker { item: None, what: format!("rule area '{}' on {} (no {what} allowed)", z.name, l), required: 0, actual: 0, at: ring[0] });
                     }
                 }
             }
@@ -310,7 +317,7 @@ impl Route {
             };
         }
         let prim = Prim::cap(self.head, self.head, self.via_size / 2);
-        if let Some(blocker) = self.check(b, idx, &prim, &stack) {
+        if let Some(blocker) = self.check_item(b, idx, &prim, &stack, true) {
             return Outcome::Rejected { blocker, furthest: self.head };
         }
         // Hole-to-hole.

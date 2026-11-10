@@ -17,3 +17,4 @@ ticad-zone = { path = "../ticad-zone" }
 ticad-fab = { path = "../ticad-fab" }
 ticad-sexpr = { path = "../ticad-sexpr" }
 rayon = "1"
+serde_json = { version = "1", features = ["preserve_order"] }

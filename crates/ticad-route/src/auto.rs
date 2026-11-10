@@ -19,11 +19,25 @@ pub struct AutoOptions {
     pub via_cost: f64,
     pub bend_cost: f64,
     pub max_cells: usize,
+    /// Copper layers tracks may use (None: [`Board::routing_layers`], i.e. not `power` planes).
+    /// Vias still pass through every layer.
+    pub layers: Option<Vec<LayerId>>,
 }
 
 impl Default for AutoOptions {
     fn default() -> Self {
-        AutoOptions { pitch: 50_000, margin: 6_000_000, allow_vias: true, via_cost: 3_000_000.0, bend_cost: 300_000.0, max_cells: 4_000_000 }
+        AutoOptions { pitch: 50_000, margin: 6_000_000, allow_vias: true, via_cost: 3_000_000.0, bend_cost: 300_000.0, max_cells: 4_000_000, layers: None }
+    }
+}
+
+impl AutoOptions {
+    /// The layers tracks may use on board `b`.
+    pub fn track_layers(&self, b: &Board) -> Vec<LayerId> {
+        let stack = b.copper_stack();
+        match &self.layers {
+            Some(v) => stack.into_iter().filter(|l| v.contains(l)).collect(),
+            None => b.routing_layers(),
+        }
     }
 }
 
@@ -61,7 +75,7 @@ impl Grid {
 /// would violate clearance with any foreign copper.
 /// Items for which `skip` is true are left out (soft obstacles when ripping up).
 #[allow(clippy::too_many_arguments)]
-fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm, layers: &[LayerId], r: Nm, opts_zones: bool, skip: Option<&Rippable<'_>>) -> Vec<Vec<bool>> {
+fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm, layers: &[LayerId], r: Nm, opts_zones: bool, skip: Option<&Rippable<'_>>, for_via: bool) -> Vec<Vec<bool>> {
     let w = (rect.width() / pitch + 1) as usize;
     let h = (rect.height() / pitch + 1) as usize;
     use rayon::prelude::*;
@@ -175,6 +189,33 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
             g[k] = true;
         }
     }
+    // Rule areas (keepouts) that forbid tracks (or, for the via map, vias) on a layer.
+    for (li, &l) in layers.iter().enumerate() {
+        for z in &b.zones {
+            let Some(k) = &z.keepout else { continue };
+            if !z.layers.contains(l) || !(if for_via { k.vias } else { k.tracks }) {
+                continue;
+            }
+            for ring in &z.outline {
+                let poly: Vec<P> = ring.iter().map(|p| P::from(*p)).collect();
+                let bb = ring.iter().fold(Rect::EMPTY, |a, p| a.union(&Rect::from_points(*p, *p))).inflate(r + pitch);
+                if bb.max.x < rect.min.x || bb.max.y < rect.min.y || bb.min.x > rect.max.x || bb.min.y > rect.max.y {
+                    continue;
+                }
+                let (cx0, cy0) = (((bb.min.x - rect.min.x).max(0) / pitch) as usize, ((bb.min.y - rect.min.y).max(0) / pitch) as usize);
+                let (cx1, cy1) = ((((bb.max.x - rect.min.x) / pitch).max(0) as usize).min(w - 1), (((bb.max.y - rect.min.y) / pitch).max(0) as usize).min(h - 1));
+                let area = Prim::Poly { pts: poly.clone() };
+                for cy in cy0..=cy1 {
+                    for cx in cx0..=cx1 {
+                        let p = P::new((rect.min.x + cx as Nm * pitch) as f64, (rect.min.y + cy as Nm * pitch) as f64);
+                        if ticad_geom::prim::pt_in_poly(p, &poly) || gap(&Prim::Cap { a: p, b: p, r: r as f64 }, &area) < pitch as f64 * 0.5 {
+                            out[li][cy * w + cx] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
     out
 }
 
@@ -214,20 +255,25 @@ pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, tar
     }
     // Snap the window to the grid so start/target fall on cell centres where possible.
     rect.min = Point::new(start.x - ((start.x - rect.min.x) / pitch) * pitch, start.y - ((start.y - rect.min.y) / pitch) * pitch);
-    let layers: Vec<LayerId> = if o.allow_vias { b.copper_stack() } else { vec![route.layer] };
+    // Tracks only on the allowed layers; vias are checked against every layer they cross.
+    let layers: Vec<LayerId> = if o.allow_vias { o.track_layers(b) } else { vec![route.layer] };
+    if !layers.contains(&route.layer) {
+        return Err(format!("the route is on {}, which auto-routing may not use (allowed: {})", route.layer, layers.iter().map(|l| l.name()).collect::<Vec<_>>().join(", ")));
+    }
+    let all_layers = b.copper_stack();
     let prof = std::env::var("TICAD_PROF").is_ok();
     let t0 = std::time::Instant::now();
     let zo = route.opts.zones_are_obstacles;
     let skip = rip.map(|r| r.rippable);
-    let blocked = rasterise(b, idx, route, rect, pitch, &layers, route.width / 2, zo, skip);
-    let via_block = if o.allow_vias { rasterise(b, idx, route, rect, pitch, &layers, route.via_size / 2, zo, skip) } else { vec![] };
+    let blocked = rasterise(b, idx, route, rect, pitch, &layers, route.width / 2, zo, skip, false);
+    let via_block = if o.allow_vias { rasterise(b, idx, route, rect, pitch, &all_layers, route.via_size / 2, zo, skip, true) } else { vec![] };
     // Rip-up: cells blocked only by rippable items cost extra instead of being walls.
     let (soft, via_soft): (Vec<Vec<bool>>, Vec<bool>) = match rip {
         Some(_) => {
-            let all = rasterise(b, idx, route, rect, pitch, &layers, route.width / 2, zo, None);
+            let all = rasterise(b, idx, route, rect, pitch, &layers, route.width / 2, zo, None, false);
             let soft = all.iter().zip(&blocked).map(|(a, h)| a.iter().zip(h).map(|(a, h)| *a && !*h).collect()).collect();
             let vs = if o.allow_vias {
-                let va = rasterise(b, idx, route, rect, pitch, &layers, route.via_size / 2, zo, None);
+                let va = rasterise(b, idx, route, rect, pitch, &all_layers, route.via_size / 2, zo, None, true);
                 (0..va.first().map_or(0, |g| g.len())).map(|k| va.iter().any(|g| g[k])).collect()
             } else {
                 vec![]

@@ -26,6 +26,8 @@ USAGE:
                                     update the board from a KiCad .net netlist: add missing
                                     footprints (from --lib dirs and KiCad's libraries), set pad
                                     nets, check pins against pads; saves in place without OUT
+  ticad new BOARD [--layers N] [--planes In1.Cu,..] [--outline X0,Y0,X1,Y1[,rR]]
+                                    create an empty board (planes: inner layers typed power)
   ticad place BOARD TABLE.csv [OUT] place footprints from a table (ref,x,y[,rot][,side])
   ticad outline BOARD X0,Y0 X1,Y1 [rR] [OUT]
                                     set the board outline to a rectangle (corner radius R)
@@ -180,6 +182,35 @@ fn main() {
             let saved = save_or_exit(&mut e, rest.get(3).map(|s| s.as_str()));
             sayln!("{report}");
             sayln!("{saved}");
+        }
+        Some("new") if args.len() >= 2 => {
+            // ticad new BOARD [--layers N] [--planes In1.Cu,In2.Cu] [--outline X0,Y0,X1,Y1[,rR]]
+            let layers: usize = flag(&args, "--layers").and_then(|n| n.parse().ok()).unwrap_or(2);
+            let planes: Vec<String> = flag(&args, "--planes").map(|p| p.split(',').map(|x| x.trim().to_owned()).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+            let outline = flag(&args, "--outline").map(|o| {
+                let parts: Vec<&str> = o.split(',').collect();
+                let mut spec: Vec<String> = Vec::new();
+                if parts.len() >= 4 {
+                    spec.push(format!("{},{}", parts[0], parts[1]));
+                    spec.push(format!("{},{}", parts[2], parts[3]));
+                }
+                if let Some(r) = parts.get(4) {
+                    spec.push(r.to_string());
+                }
+                let refs: Vec<&str> = spec.iter().map(String::as_str).collect();
+                ticad_dsl::parse_outline(&refs).unwrap_or_else(|m| {
+                    eprintln!("ticad new: --outline X0,Y0,X1,Y1[,rR]: {m}");
+                    std::process::exit(2);
+                })
+            });
+            let mut e = Engine::new();
+            match e.new_board(std::path::Path::new(&args[1]), layers, &planes, outline) {
+                Ok(m) => sayln!("{m}"),
+                Err(err) => {
+                    eprintln!("ticad new: {err}");
+                    std::process::exit(1);
+                }
+            }
         }
         Some("place") if args.len() >= 3 => {
             let mut e = open(&args[1]);

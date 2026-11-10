@@ -66,6 +66,32 @@ pub struct NetArg {
     pub net: String,
 }
 #[derive(Deserialize, JsonSchema)]
+pub struct ZoneArg {
+    /// Net of the zone; omit for a rule area (keepout).
+    pub net: Option<String>,
+    /// Layers, e.g. ["In1.Cu"].
+    pub layers: Vec<String>,
+    /// Rectangle [x0, y0, x1, y1] in mm.
+    pub rect: Option<Vec<f64>>,
+    /// Or a polygon [[x, y], ...] in mm.
+    pub points: Option<Vec<[f64; 2]>>,
+    /// key=value settings, space-separated.
+    pub settings: Option<String>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct NetclassArg {
+    pub name: String,
+    /// key=value settings, space-separated.
+    pub settings: String,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct ZoneSetArg {
+    /// Zone name, NET, NET@LAYER, or uuid prefix.
+    pub select: String,
+    /// key=value settings, space-separated.
+    pub settings: String,
+}
+#[derive(Deserialize, JsonSchema)]
 pub struct NetlistArg {
     /// Path to the .net file.
     pub path: String,
@@ -216,6 +242,9 @@ pub struct RouteOptsArg {
     pub terse: Option<bool>,
     /// Side of the terse image in pixels (default 28, about 1 vision token).
     pub terse_px: Option<u32>,
+    /// Layers auto-routing (route_auto, route_variants, route_finish) may put tracks on:
+    /// "F.Cu,B.Cu", "all", or "default" (every layer not typed `power`).
+    pub auto_layers: Option<String>,
 }
 #[derive(Deserialize, JsonSchema)]
 pub struct ExecArg {
@@ -298,9 +327,12 @@ impl TicadServer {
     async fn place(&self, Parameters(a): Parameters<PlaceArg>) -> Result<CallToolResult, ErrorData> {
         text(self.e().place(&a.reference, a.x, a.y, a.rotation))
     }
-    #[tool(description = "Delete tracks/vias under a point.")]
+    #[tool(description = "Delete tracks/vias under a point. Give `layer` when copper of several layers or nets crosses there (it refuses otherwise), or layer \"all\".")]
     async fn delete_at(&self, Parameters(a): Parameters<AtArg>) -> Result<CallToolResult, ErrorData> {
         let mut e = self.e();
+        if a.layer.as_deref() == Some("all") {
+            return text(e.delete_all_at(Point::mm(a.x, a.y)));
+        }
         let l = match a.layer.as_deref().map(|l| e.layer(l)).transpose() {
             Ok(l) => l,
             Err(err) => return text(Err(err)),
@@ -323,6 +355,36 @@ impl TicadServer {
     async fn netlist_import(&self, Parameters(a): Parameters<NetlistArg>) -> Result<CallToolResult, ErrorData> {
         let libs: Vec<std::path::PathBuf> = a.libs.unwrap_or_default().into_iter().map(Into::into).collect();
         text(self.e().import_netlist_with(std::path::Path::new(&a.path), &libs))
+    }
+    #[tool(description = "Add a copper zone of `net` (or, without a net, a rule area/keepout) on `layers`, bounded by rect [x0,y0,x1,y1] or points [[x,y],...] (default: the board outline). `settings`: space-separated key=value: clearance=0.2 min=0.25 priority=1 thermal=0.5,0.5 connect=thermal|solid|none islands=remove|keep|AREA name=N; for rule areas tracks=no vias=yes pads=yes pour=no footprints=yes. Zones are filled at once; undo history is cleared.")]
+    async fn zone_add(&self, Parameters(a): Parameters<ZoneArg>) -> Result<CallToolResult, ErrorData> {
+        let words: Vec<&str> = a.settings.as_deref().unwrap_or("").split_whitespace().collect();
+        let z = match ticad_engine::structure::ZoneSettings::parse(&words) {
+            Ok(z) => z,
+            Err(m) => return text(Err(ticad_engine::EngineError(m))),
+        };
+        let shape = match (a.points, a.rect) {
+            (Some(p), _) => Some(ticad_engine::Outline::Poly(p.into_iter().map(|q| (q[0], q[1])).collect())),
+            (None, Some(r)) if r.len() == 4 => Some(ticad_engine::Outline::Rect { x0: r[0], y0: r[1], x1: r[2], y1: r[3], r: 0.0 }),
+            _ => None,
+        };
+        text(self.e().add_zone(a.net.as_deref(), &a.layers, shape, &z))
+    }
+    #[tool(description = "Create or change a netclass in the project file and re-read the rules. `settings`: clearance=0.15 width=0.25 via=0.6/0.3 nets=GND,+3V3,/USB* (net patterns, * and ? wildcards).")]
+    async fn netclass_set(&self, Parameters(a): Parameters<NetclassArg>) -> Result<CallToolResult, ErrorData> {
+        let words: Vec<&str> = a.settings.split_whitespace().collect();
+        match ticad_engine::structure::NetclassSettings::parse(&words) {
+            Ok(n) => text(self.e().set_netclass(&a.name, &n)),
+            Err(m) => text(Err(ticad_engine::EngineError(m))),
+        }
+    }
+    #[tool(description = "Change settings of zones/rule areas selected by name, NET, NET@LAYER or uuid prefix (see `exec ?z`), then refill. `settings` as for zone_add.")]
+    async fn zone_set(&self, Parameters(a): Parameters<ZoneSetArg>) -> Result<CallToolResult, ErrorData> {
+        let words: Vec<&str> = a.settings.split_whitespace().collect();
+        match ticad_engine::structure::ZoneSettings::parse(&words) {
+            Ok(z) => text(self.e().set_zone(&a.select, &z)),
+            Err(m) => text(Err(ticad_engine::EngineError(m))),
+        }
     }
     #[tool(description = "Place footprints from a table file (CSV/TSV with a header naming ref, x, y and optionally rot and side; KiCad .pos CSV works). One undo step.")]
     async fn place_table(&self, Parameters(a): Parameters<PathArg>) -> Result<CallToolResult, ErrorData> {
@@ -459,6 +521,13 @@ impl TicadServer {
         if let Some(p) = a.terse_px {
             e.route_image.terse_px = p.clamp(8, 512);
         }
+        let layers_note = match a.auto_layers.as_deref() {
+            Some(l) => match e.set_auto_layers(Some(l)) {
+                Ok(m) => format!("\n{m}"),
+                Err(err) => return text(Err(err)),
+            },
+            None => String::new(),
+        };
         let ri = e.route_image;
         text(Ok(format!(
             "route images {} @ {} tokens, {} mm; terse {}",
@@ -466,7 +535,7 @@ impl TicadServer {
             ri.tokens,
             ri.size_mm,
             if ri.terse { format!("on ({} px image only on accept)", ri.terse_px) } else { "off".into() }
-        )))
+        ) + &layers_note))
     }
 }
 

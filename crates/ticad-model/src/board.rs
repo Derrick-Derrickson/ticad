@@ -393,16 +393,38 @@ impl Board {
         v
     }
 
+    /// Copper layers the auto-router uses by default: every layer except those typed `power`
+    /// in the stackup (planes). If that leaves none, all of them.
+    pub fn routing_layers(&self) -> Vec<LayerId> {
+        let stack = self.copper_stack();
+        let v: Vec<LayerId> = stack.iter().copied().filter(|l| !self.layers.iter().any(|d| d.id == *l && d.kind == "power")).collect();
+        if v.is_empty() {
+            stack
+        } else {
+            v
+        }
+    }
+
     pub fn footprint(&self, reference: &str) -> Option<&Footprint> {
         self.footprints.iter().find(|f| f.reference == reference)
     }
 
     /// Look up "U3.7" -> (footprint index, pad index).
+    /// A pad by "REF.NUMBER", or "REF.NUMBER/K" for the K-th (1-based) of several pads that
+    /// share a number. Without /K, the first.
     pub fn find_pad(&self, spec: &str) -> Option<(usize, usize)> {
-        let (r, n) = spec.rsplit_once('.')?;
-        let fi = self.footprints.iter().position(|f| f.reference == r)?;
-        let pi = self.footprints[fi].pads.iter().position(|p| p.number == n)?;
-        Some((fi, pi))
+        let (base, k) = match spec.rsplit_once('/') {
+            Some((b, k)) if k.parse::<usize>().is_ok_and(|k| k >= 1) => (b, k.parse::<usize>().unwrap()),
+            _ => (spec, 1),
+        };
+        self.find_pads(base).into_iter().nth(k - 1)
+    }
+
+    /// Every pad numbered as in "REF.NUMBER" (several when a footprint repeats a number).
+    pub fn find_pads(&self, spec: &str) -> Vec<(usize, usize)> {
+        let Some((r, n)) = spec.rsplit_once('.') else { return Vec::new() };
+        let Some(fi) = self.footprints.iter().position(|f| f.reference == r) else { return Vec::new() };
+        self.footprints[fi].pads.iter().enumerate().filter(|(_, p)| p.number == n).map(|(pi, _)| (fi, pi)).collect()
     }
 
     /// Board outline bounding box (Edge.Cuts), or the bbox of everything if there is no outline.

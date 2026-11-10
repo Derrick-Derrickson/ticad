@@ -73,6 +73,9 @@ pub struct Engine {
     pub route: Option<Route>,
     pub tokens: TokenModel,
     pub route_image: RouteImage,
+    /// Copper layers the auto-routers (`>>`, `?alt`, `fin`) may put tracks on; None = the
+    /// board's routing layers (every layer not typed `power`).
+    pub auto_layers: Option<Vec<LayerId>>,
     /// Last resolved view (for coordinate conversion of follow-ups).
     pub last_view: Option<View>,
     /// GPU compute for DRC (`TICAD_DRC=gpu|both`), created on first use.
@@ -200,7 +203,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), last_view: None, broadphase: None, variants: Vec::new(), drc_baseline: None, drc_cache: None }
+        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, last_view: None, broadphase: None, variants: Vec::new(), drc_baseline: None, drc_cache: None }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -518,7 +521,39 @@ impl Engine {
         Ok(o)
     }
 
+    /// Delete the tracks and vias under a point. Without a layer, refuses when they belong to
+    /// different layers or nets (it would cut unrelated copper): name the layer, or use
+    /// [`Engine::delete_all_at`].
     pub fn delete_track_at(&mut self, at: Point, layer: Option<LayerId>) -> R<String> {
+        if layer.is_none() {
+            let b = self.board()?;
+            let pp = P::from(at);
+            let mut groups: Vec<String> = Vec::new();
+            for t in &b.tracks {
+                let (a, e) = t.endpoints();
+                if ticad_geom::prim::pt_seg(pp, a.into(), e.into()) <= t.width as f64 / 2.0 {
+                    let g = format!("{} [{}]", t.layer, b.net_name(t.net));
+                    if !groups.contains(&g) {
+                        groups.push(g);
+                    }
+                }
+            }
+            if groups.len() > 1 {
+                return err(format!(
+                    "tracks on more than one layer or net at {at}: {}. Say which: del X,Y LAYER (or del X,Y all)",
+                    groups.join(", ")
+                ));
+            }
+        }
+        self.delete_at_inner(at, layer)
+    }
+
+    /// Delete every track and via under a point, on all layers.
+    pub fn delete_all_at(&mut self, at: Point) -> R<String> {
+        self.delete_at_inner(at, None)
+    }
+
+    fn delete_at_inner(&mut self, at: Point, layer: Option<LayerId>) -> R<String> {
         let b = self.board()?;
         let pp = P::from(at);
         let mut ops = Vec::new();
@@ -536,12 +571,20 @@ impl Engine {
                 ops.push(Op::RemoveVia { uuid: v.uuid.clone() });
             }
         }
+        let what: Vec<String> = ops
+            .iter()
+            .filter_map(|o| match o {
+                Op::RemoveTrack { uuid } => b.tracks.iter().find(|t| &t.uuid == uuid).map(|t| format!("track {} [{}]", t.layer, b.net_name(t.net))),
+                Op::RemoveVia { uuid } => b.vias.iter().find(|v| &v.uuid == uuid).map(|v| format!("via [{}]", b.net_name(v.net))),
+                _ => None,
+            })
+            .collect();
         let n = ops.len();
         if n == 0 {
             return err(format!("no track/via at {at}"));
         }
         self.apply(ops)?;
-        Ok(format!("deleted {n} item(s) at {at}"))
+        Ok(format!("deleted {n} item(s) at {at}: {}", what.join(", ")))
     }
 
     /// Remove all tracks and vias of a net (rip-up).
@@ -560,6 +603,92 @@ impl Engine {
         Ok(format!("ripped up {n} items of {net}"))
     }
 
+    /// Copper use per layer (track length and count, zone fills), or per net on one layer.
+    pub fn layer_report(&self, layer: Option<LayerId>) -> R<String> {
+        let b = self.board()?;
+        let len = |t: &Track| {
+            let (a, e) = t.endpoints();
+            match t.geom {
+                TrackGeom::Segment { .. } => a.dist(e),
+                TrackGeom::Arc { mid, .. } => a.dist(mid) + mid.dist(e),
+            }
+        };
+        let mut o = String::new();
+        match layer {
+            None => {
+                let _ = writeln!(o, "copper use per layer (tracks; vias {} in total):", b.vias.len());
+                for l in b.copper_stack() {
+                    let ts: Vec<&Track> = b.tracks.iter().filter(|t| t.layer == l).collect();
+                    let total: f64 = ts.iter().map(|t| len(t)).sum();
+                    let mut nets: Vec<NetId> = ts.iter().map(|t| t.net).collect();
+                    nets.sort();
+                    nets.dedup();
+                    let kind = b.layers.iter().find(|d| d.id == l).map(|d| d.kind.as_str()).unwrap_or("signal");
+                    let zones: Vec<String> = b.zones.iter().filter(|z| z.keepout.is_none() && z.layers.contains(l)).map(|z| b.net_name(z.net).to_owned()).collect();
+                    let _ = writeln!(
+                        o,
+                        "  {:<7} {:<6} {:>9.1} mm in {:>4} tracks, {:>3} nets{}",
+                        l.name(),
+                        kind,
+                        total / 1e6,
+                        ts.len(),
+                        nets.len(),
+                        if zones.is_empty() { String::new() } else { format!(" | zones: {}", zones.join(", ")) }
+                    );
+                }
+            }
+            Some(l) => {
+                let mut per: std::collections::BTreeMap<String, (f64, usize)> = Default::default();
+                for t in b.tracks.iter().filter(|t| t.layer == l) {
+                    let e = per.entry(b.net_name(t.net).to_owned()).or_default();
+                    e.0 += len(t);
+                    e.1 += 1;
+                }
+                let mut v: Vec<_> = per.into_iter().collect();
+                v.sort_by(|a, c| c.1 .0.total_cmp(&a.1 .0));
+                let _ = writeln!(o, "{l}: {} net(s) with tracks", v.len());
+                for (n, (mm_, k)) in v {
+                    let _ = writeln!(o, "  {n:<28} {:>8.1} mm  {k} tracks", mm_ / 1e6);
+                }
+            }
+        }
+        Ok(o)
+    }
+
+    /// Re-read the project rules (netclasses in `.kicad_pro`, custom rules in `.kicad_dru`).
+    pub fn reload_rules(&mut self) -> R<String> {
+        self.s_mut()?.reload_rules().map_err(|e| EngineError(e.0))?;
+        self.drc_cache = None;
+        let n = self.board()?.rules.netclasses.len();
+        let t = self.rules_text()?;
+        Ok(format!("project rules re-read: {n} netclass(es); {}", t.lines().next().unwrap_or("")))
+    }
+
+    /// Set (or with `None`, reset) the copper layers auto-routing may put tracks on.
+    pub fn set_auto_layers(&mut self, spec: Option<&str>) -> R<String> {
+        match spec.map(str::trim) {
+            None | Some("") | Some("default") => self.auto_layers = None,
+            Some("all") => self.auto_layers = Some(self.board()?.copper_stack()),
+            Some(list) => {
+                let mut v = Vec::new();
+                for n in list.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+                    v.push(self.layer(n)?);
+                }
+                self.auto_layers = Some(v);
+            }
+        }
+        let b = self.board()?;
+        let o = ticad_route::auto::AutoOptions { layers: self.auto_layers.clone(), ..Default::default() };
+        let on = o.track_layers(b);
+        let off: Vec<String> = b.copper_stack().into_iter().filter(|l| !on.contains(l)).map(|l| l.name()).collect();
+        Ok(format!(
+            "auto-routing (>>, ?alt, fin) puts tracks on: {}{}{}",
+            on.iter().map(|l| l.name()).collect::<Vec<_>>().join(", "),
+            if off.is_empty() { String::new() } else { format!(" | kept off: {} (vias still pass through)", off.join(", ")) },
+            if self.auto_layers.is_none() { " | default: every layer not typed `power` in the stackup" } else { "" }
+        ))
+    }
+
     /// Route the remaining connections automatically, ripping up and re-routing other nets'
     /// tracks where a connection has no free path (`rip`). One undoable change.
     pub fn finish(&mut self, secs: f64, rip: bool) -> R<String> {
@@ -567,7 +696,7 @@ impl Engine {
             return Err(EngineError("a route is active: commit (.) or abort (x) it first".into()));
         }
         let b = self.board()?.clone();
-        let o = ticad_route::finish::FinishOptions { budget: std::time::Duration::from_secs_f64(secs.max(1.0)), rip, ..Default::default() };
+        let o = ticad_route::finish::FinishOptions { budget: std::time::Duration::from_secs_f64(secs.max(1.0)), rip, layers: self.auto_layers.clone(), ..Default::default() };
         let t = std::time::Instant::now();
         let f = ticad_route::finish::finish(&b, &o);
         let mut ops: Vec<Op> = f.removed_tracks.iter().map(|u| Op::RemoveTrack { uuid: u.clone() }).collect();
@@ -1010,7 +1139,12 @@ impl Engine {
 
     pub fn route_to_pad(&mut self, spec: &str) -> R<Reply> {
         let b = self.board()?;
-        let (fi, pi) = b.find_pad(spec).ok_or_else(|| EngineError(format!("no pad '{spec}'")))?;
+        // Several pads share the number (e.g. a switch's two "1" pads): without /K, the nearest.
+        let all = b.find_pads(spec);
+        let (fi, pi) = match (&self.route, all.len()) {
+            (Some(r), n) if n > 1 => *all.iter().min_by_key(|(f, p)| b.footprints[*f].pads[*p].pos.dist(r.head) as i64).unwrap(),
+            _ => b.find_pad(spec).ok_or_else(|| EngineError(format!("no pad '{spec}'")))?,
+        };
         let pad = &b.footprints[fi].pads[pi];
         let p = pad.pos;
         let cur = self.route.as_ref().map(|r| r.layer);
@@ -1221,7 +1355,8 @@ impl Engine {
         };
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route (route_begin first)".into()))?;
         let t = std::time::Instant::now();
-        match ticad_route::auto::autoroute(b, &idx, r, pt, layers, &Default::default()) {
+        let o = ticad_route::auto::AutoOptions { layers: self.auto_layers.clone(), ..Default::default() };
+        match ticad_route::auto::autoroute(b, &idx, r, pt, layers, &o) {
             Ok(steps) => {
                 let vias = steps.iter().filter(|s| matches!(s, ticad_route::auto::Step::Via(_))).count();
                 let reached = r.pad_at(b, r.head);
@@ -1253,7 +1388,7 @@ impl Engine {
         let mut params = Vec::new();
         for &l in &start_layers {
             for (via, bend, pitch) in [(3e6, 3e5, 50_000), (1e6, 1e5, 50_000), (1e7, 6e5, 50_000), (3e6, 0.0, 100_000), (6e5, 3e5, 25_000)] {
-                params.push((l, AutoOptions { via_cost: via, bend_cost: bend, pitch, ..Default::default() }));
+                params.push((l, AutoOptions { via_cost: via, bend_cost: bend, pitch, layers: self.auto_layers.clone(), ..Default::default() }));
             }
         }
         params.truncate(count.max(1) * 2);

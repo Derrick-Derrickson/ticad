@@ -152,3 +152,105 @@ fn copied_footprints_with_shared_uuids_are_repaired() {
     assert!(!info.contains("duplicate uuid"), "the repair was saved: {info}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+const BLANK4: &str = r#"(kicad_pcb
+	(version 20260206)
+	(generator "pcbnew")
+	(general (thickness 1.6))
+	(layers
+		(0 "F.Cu" signal)
+		(4 "In1.Cu" power)
+		(6 "In2.Cu" signal)
+		(2 "B.Cu" signal)
+		(25 "Edge.Cuts" user)
+		(31 "F.CrtYd" user "F.Courtyard")
+		(35 "F.Fab" user)
+		(5 "F.SilkS" user "F.Silkscreen")
+		(1 "F.Mask" user)
+		(13 "F.Paste" user)
+	)
+	(setup (pad_to_mask_clearance 0))
+)
+"#;
+
+/// Two resistors with walls of another net between them on F.Cu and B.Cu: the only way across
+/// is an inner layer. In1 is a `power` plane, so auto-routing must use In2 (and never In1); a
+/// rule area on In2 that bans tracks but allows vias must still let vias through.
+#[test]
+fn auto_routing_keeps_off_planes_and_honours_rule_areas() {
+    if !have_kicad_libs() {
+        return;
+    }
+    let d = scratch("planes");
+    let board = d.join("b.kicad_pcb");
+    std::fs::write(&board, BLANK4).unwrap();
+    std::fs::write(
+        d.join("b.net"),
+        r#"(export (version "E")
+  (components
+    (comp (ref "R1") (value "1k") (footprint "Resistor_SMD:R_0603_1608Metric"))
+    (comp (ref "R2") (value "1k") (footprint "Resistor_SMD:R_0603_1608Metric"))
+    (comp (ref "R3") (value "1k") (footprint "Resistor_SMD:R_0603_1608Metric")))
+  (nets (net (code "1") (name "SIG") (node (ref "R1") (pin "2")) (node (ref "R2") (pin "1")))
+        (net (code "2") (name "WALL") (node (ref "R3") (pin "1")))))
+"#,
+    )
+    .unwrap();
+    std::fs::write(d.join("p.csv"), "ref,x,y\nR1,5,10\nR2,25,10\nR3,40,40\n").unwrap();
+    let setup = |extra: &str| -> Engine {
+        let mut e = Engine::new();
+        e.open(&board).unwrap();
+        e.set_outline(Outline::Rect { x0: 0.0, y0: 0.0, x1: 30.0, y1: 20.0, r: 0.0 }).unwrap();
+        e.import_netlist_with(&d.join("b.net"), &[]).unwrap();
+        e.place_table(&d.join("p.csv")).unwrap();
+        // Walls across the board on both outer layers.
+        for l in ["F.Cu", "B.Cu"] {
+            e.route_begin("15,1", Some(l), Some(0.5), Some("WALL")).unwrap();
+            let w = e.route_to(15.0, 19.0).unwrap();
+            assert!(!w.is_error, "{}", w.text);
+            e.route_commit().unwrap();
+        }
+        if !extra.is_empty() {
+            e.save(None).unwrap();
+            let t = std::fs::read_to_string(&board).unwrap();
+            let i = t.rfind(')').unwrap();
+            std::fs::write(&board, format!("{}{extra}\n{}", &t[..i], &t[i..])).unwrap();
+            e.open(&board).unwrap();
+        }
+        e
+    };
+    let sig_unrouted = |e: &Engine| {
+        let b = e.board().unwrap();
+        ticad_engine::ratsnest_nets(b).iter().filter(|n| b.net_name(**n) == "SIG").count()
+    };
+    let tracks_on = |e: &Engine, l: &str| e.board().unwrap().tracks.iter().filter(|t| t.layer.name() == l && e.board().unwrap().net_name(t.net) == "SIG").count();
+
+    // 1. In1 is `power`: fin must cross on In2.
+    let mut e = setup("");
+    std::fs::copy(&board, d.join("base.kicad_pcb")).unwrap();
+    let r = e.finish(60.0, false).unwrap();
+    eprintln!("{r}");
+    assert_eq!(sig_unrouted(&e), 0, "{r}");
+    assert_eq!(tracks_on(&e, "In1.Cu"), 0, "routed on the power plane");
+    assert!(tracks_on(&e, "In2.Cu") > 0);
+
+    // 2. The same with In2 banned for tracks by a rule area that allows vias: nothing can
+    // cross, and nothing lands on In1 or In2. A via inside the area is still accepted.
+    std::fs::copy(d.join("base.kicad_pcb"), &board).unwrap();
+    let area = r#"	(zone (net 0) (net_name "") (layers "In2.Cu") (uuid "0a0a0a0a-0000-4000-8000-000000000001") (name "noTracks")
+		(hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)
+		(keepout (tracks not_allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+		(fill (thermal_gap 0.5) (thermal_bridge_width 0.5))
+		(polygon (pts (xy 0 0) (xy 30 0) (xy 30 20) (xy 0 20))))"#;
+    let mut e = setup(area);
+    let r = e.finish(30.0, false).unwrap();
+    eprintln!("{r}");
+    assert_eq!(tracks_on(&e, "In1.Cu") + tracks_on(&e, "In2.Cu"), 0, "{r}");
+    assert_eq!(sig_unrouted(&e), 1);
+    e.route_begin("R1.2", Some("F.Cu"), None, None).unwrap();
+    assert!(!e.route_to(8.0, 10.0).unwrap().is_error);
+    let v = e.route_via("B.Cu").unwrap();
+    assert!(!v.is_error, "a via in a rule area that allows vias: {}", v.text);
+    let _ = e.route_abort();
+    let _ = std::fs::remove_dir_all(&d);
+}
