@@ -3,6 +3,7 @@
 //!
 //! Units: mm, format 4.6 — so a coordinate's integer value is exactly the nanometre value.
 
+pub mod outputs;
 pub mod gerber_read;
 
 use std::collections::BTreeMap;
@@ -290,7 +291,7 @@ pub fn excellon(b: &Board, plated: bool) -> String {
 
 /// Write a full fabrication set; returns the files written.
 /// Natural order for references: R2 before R10.
-fn natural_key(s: &str) -> Vec<(String, u64)> {
+pub(crate) fn natural_key(s: &str) -> Vec<(String, u64)> {
     let mut out = Vec::new();
     let mut text = String::new();
     let mut num = String::new();
@@ -339,7 +340,25 @@ pub fn position_csv(b: &Board) -> String {
     s
 }
 
+/// Gerbers, drill files and the KiCad-format position file, then the user-defined outputs of
+/// `outputs` (BOMs, placement lists; see [`outputs`]).
 pub fn write_fab(b: &Board, dir: &Path, name: &str) -> std::io::Result<Vec<PathBuf>> {
+    write_fab_with(b, dir, name, &[]).map_err(std::io::Error::other)
+}
+
+pub fn write_fab_with(b: &Board, dir: &Path, name: &str, outputs: &[outputs::OutputSpec]) -> Result<Vec<PathBuf>, String> {
+    let io = |e: std::io::Error| e.to_string();
+    let mut out = write_fab_core(b, dir, name).map_err(io)?;
+    for spec in outputs {
+        let (file, text) = outputs::render_output(b, name, spec)?;
+        let p = dir.join(file);
+        std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
+        out.push(p);
+    }
+    Ok(out)
+}
+
+fn write_fab_core(b: &Board, dir: &Path, name: &str) -> std::io::Result<Vec<PathBuf>> {
     std::fs::create_dir_all(dir)?;
     let mut out = Vec::new();
     let mut layers: Vec<(LayerId, String)> = b.copper_stack().into_iter().map(|l| (l, l.name().replace('.', "_"))).collect();
@@ -367,55 +386,6 @@ pub fn write_fab(b: &Board, dir: &Path, name: &str) -> std::io::Result<Vec<PathB
     let p = dir.join(format!("{name}-pos.csv"));
     std::fs::write(&p, position_csv(b))?;
     out.push(p);
-    // JLCPCB assembly: BOM and CPL in their column layout.
-    let p = dir.join(format!("{name}-bom-jlc.csv"));
-    std::fs::write(&p, jlc_bom(b))?;
-    out.push(p);
-    let p = dir.join(format!("{name}-cpl-jlc.csv"));
-    std::fs::write(&p, jlc_cpl(b))?;
-    out.push(p);
     Ok(out)
 }
 
-fn assembled(f: &ticad_model::Footprint) -> bool {
-    !f.has_attr("exclude_from_bom") && !f.has_attr("dnp") && !f.reference.is_empty() && !f.reference.starts_with('#')
-}
-
-/// JLCPCB BOM: one row per (value, footprint, LCSC part), designators comma-joined.
-pub fn jlc_bom(b: &Board) -> String {
-    let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-    let mut groups: std::collections::BTreeMap<(String, String, String), Vec<String>> = Default::default();
-    for f in b.footprints.iter().filter(|f| assembled(f)) {
-        let package = f.lib_id.rsplit(':').next().unwrap_or("").to_owned();
-        groups.entry((f.value.clone(), package, f.lcsc().unwrap_or("").to_owned())).or_default().push(f.reference.clone());
-    }
-    let mut s = String::from("Comment,Designator,Footprint,LCSC Part #\n");
-    let mut rows: Vec<_> = groups.into_iter().collect();
-    for (_, refs) in rows.iter_mut() {
-        refs.sort_by_key(|r| natural_key(r));
-    }
-    rows.sort_by_key(|(_, refs)| natural_key(&refs[0]));
-    for ((value, package, lcsc), refs) in rows {
-        s.push_str(&format!("{},{},{},{}\n", q(&value), q(&refs.join(",")), q(&package), q(&lcsc)));
-    }
-    s
-}
-
-/// JLCPCB CPL (pick-and-place): designator, centre (mm, Y up as in KiCad's export), side,
-/// rotation 0..360.
-pub fn jlc_cpl(b: &Board) -> String {
-    let mut fps: Vec<&ticad_model::Footprint> = b.footprints.iter().filter(|f| assembled(f) && !f.has_attr("exclude_from_pos_files")).collect();
-    fps.sort_by_key(|f| natural_key(&f.reference));
-    let mut s = String::from("Designator,Mid X,Mid Y,Layer,Rotation\n");
-    for f in fps {
-        let rot = f.angle.rem_euclid(360.0);
-        let side = if f.layer == LayerId::B_CU { "Bottom" } else { "Top" };
-        s.push_str(&format!("{},{:.4}mm,{:.4}mm,{side},{}\n", f.reference, ticad_model::to_mm(f.pos.x), -ticad_model::to_mm(f.pos.y), fmt_rot(rot)));
-    }
-    s
-}
-
-fn fmt_rot(r: f64) -> String {
-    let s = format!("{r:.2}");
-    s.trim_end_matches('0').trim_end_matches('.').to_owned()
-}

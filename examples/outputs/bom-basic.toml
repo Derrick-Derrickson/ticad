@@ -1,0 +1,32 @@
+# A plain grouped BOM and a placement list. Copy to ticad.toml next to the board (or pass
+# --config FILE), then `ticad fab BOARD DIR` writes these files beside the Gerbers.
+# Placeholders and rules: see crates/ticad-fab/src/outputs.rs.
+
+[fields]
+carry = ["*"]                      # copy every netlist field onto the footprints
+ignore = ["description"]           # ... except design-level ones
+
+[[output]]
+file = "{board}-bom.csv"
+kind = "bom"
+group_by = ["{value}", "{footprint}", "{field:mpn}"]
+columns = [
+  ["Qty", "{qty}"],
+  ["References", "{refs}"],
+  ["Value", "{value}"],
+  ["Footprint", "{footprint_name}"],
+  ["Manufacturer", "{field:manufacturer}"],
+  ["MPN", "{field:mpn}"],
+]
+
+[[output]]
+file = "{board}-placement.csv"
+kind = "placement"
+skip = ["dnp", "exclude_from_pos_files"]
+columns = [
+  ["Ref", "{ref}"],
+  ["X (mm)", "{x:.4}"],
+  ["Y (mm)", "{y:.4}"],
+  ["Rotation", "{rot}"],
+  ["Side", "{side}"],
+]

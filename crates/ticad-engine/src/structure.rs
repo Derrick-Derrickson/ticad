@@ -40,7 +40,7 @@ pub struct NetComp {
     pub reference: String,
     pub value: String,
     pub footprint: String,
-    /// Extra fields (mpn, manufacturer, LCSC, ...), in file order.
+    /// Extra fields (mpn, manufacturer, ...), in file order.
     pub props: Vec<(String, String)>,
     /// Library part name (`libsource part`), the key into the netlist's `libparts`.
     pub part: String,
@@ -115,12 +115,6 @@ pub fn read_netlist(path: &Path) -> R<Netlist> {
     Ok(Netlist { comps, pins, no_connect })
 }
 
-/// Properties copied from the netlist onto footprints (so BOM/CPL exports can use them).
-/// Everything else (description, board-rev, ...) is design-level and left out.
-fn wanted_prop(name: &str) -> bool {
-    let n = name.to_ascii_lowercase();
-    matches!(n.as_str(), "mpn" | "manufacturer" | "lcsc" | "lcsc part" | "lcsc part #" | "jlcpcb part #" | "datasheet" | "supplier" | "supplier part")
-}
 
 /// Expand `${VAR}` in a library-table URI.
 fn expand(uri: &str, board_dir: Option<&Path>) -> String {
@@ -264,7 +258,7 @@ fn set_props(node: &mut Sexpr, props: &[(String, String)]) {
 }
 
 /// A board `(footprint ...)` node for a library footprint.
-fn footprint_node(m: &Sexpr, c: &NetComp, pos: (f64, f64)) -> Result<Sexpr, String> {
+fn footprint_node(m: &Sexpr, c: &NetComp, pos: (f64, f64), fields: &ticad_fab::outputs::Fields) -> Result<Sexpr, String> {
     let mut m = m.clone();
     refresh_uuids(&mut m);
     let list = m.as_list().ok_or("not a footprint file")?;
@@ -326,7 +320,7 @@ fn footprint_node(m: &Sexpr, c: &NetComp, pos: (f64, f64)) -> Result<Sexpr, Stri
     // Sourcing fields from the netlist, as hidden properties after the existing ones.
     let insert_at = out.iter().rposition(|x| x.is("property")).map(|i| i + 1).unwrap_or(5.min(out.len()));
     let mut extra = Vec::new();
-    for (k, v) in c.props.iter().filter(|(k, _)| wanted_prop(k) && !have.contains(&k.to_ascii_lowercase())) {
+    for (k, v) in c.props.iter().filter(|(k, _)| fields.carries(k) && !have.contains(&k.to_ascii_lowercase())) {
         extra.push(prop_node(k, v));
     }
     for (k, e) in extra.into_iter().enumerate() {
@@ -341,6 +335,12 @@ impl Engine {
     /// against footprint pads.
     pub fn import_netlist_with(&mut self, path: &Path, libs: &[PathBuf]) -> R<String> {
         let nl = read_netlist(path)?;
+        let (cfg, _) = self.project_config()?;
+        let mut seen_refs: BTreeMap<&str, usize> = BTreeMap::new();
+        for c in &nl.comps {
+            *seen_refs.entry(c.reference.as_str()).or_default() += 1;
+        }
+        let dup_refs: Vec<String> = seen_refs.iter().filter(|(_, n)| **n > 1).map(|(r, n)| format!("{r} ({n}x)")).collect();
         let board_path = self.s()?.path.clone();
         let b = self.board()?;
         let on_board: BTreeSet<String> = b.footprints.iter().map(|f| f.reference.clone()).collect();
@@ -364,7 +364,7 @@ impl Engine {
                     Err(tried) => Err(format!("not found (looked in {})", tried.iter().take(4).map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))),
                 });
                 match m {
-                    Ok(m) => match footprint_node(m, c, (0.0, 0.0)) {
+                    Ok(m) => match footprint_node(m, c, (0.0, 0.0), &cfg.fields) {
                         Ok(n) => {
                             nodes.push(n);
                             added.push(c.reference.clone());
@@ -394,12 +394,12 @@ impl Engine {
                 self.arrange_new(&added)?;
             }
         }
-        // Sourcing fields (LCSC, mpn, ...) onto footprints already on the board.
+        // Netlist fields onto footprints already on the board ([fields] chooses which).
         let b = self.board()?;
         let mut updates: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         for c in &nl.comps {
             let Some(f) = b.footprints.iter().find(|f| f.reference == c.reference) else { continue };
-            let ch: Vec<(String, String)> = c.props.iter().filter(|(k, v)| wanted_prop(k) && f.prop(k) != Some(v.as_str())).cloned().collect();
+            let ch: Vec<(String, String)> = c.props.iter().filter(|(k, v)| cfg.fields.carries(k) && f.prop(k) != Some(v.as_str())).cloned().collect();
             if !ch.is_empty() {
                 updates.insert(f.uuid.clone(), ch);
             }
@@ -478,6 +478,9 @@ impl Engine {
         let b = self.board()?;
         let extra: Vec<&str> = b.footprints.iter().map(|f| f.reference.as_str()).filter(|r| !comps.contains(r) && !r.starts_with('#') && !r.is_empty()).collect();
         let _ = writeln_s(&mut o, format!("netlist: {} components, {} pin assignments; {} pad nets changed", nl.comps.len(), nl.pins.len(), n));
+        if !dup_refs.is_empty() {
+            let _ = writeln_s(&mut o, format!("  WARNING: the netlist gives several components the same reference: {}. Only one footprint per reference is placed; fix the schematic.", dup_refs.join(", ")));
+        }
         let list = |v: &[String]| {
             let mut s = v.iter().take(30).cloned().collect::<Vec<_>>().join(" ");
             if v.len() > 30 {
@@ -492,7 +495,7 @@ impl Engine {
             let _ = writeln_s(&mut o, format!("  nets cleared from {} pad(s) the netlist no longer connects: {}", cleared.len(), list(&cleared)));
         }
         if fields_updated > 0 {
-            let _ = writeln_s(&mut o, format!("  sourcing fields (LCSC, mpn, manufacturer...) updated on {fields_updated} footprint(s)"));
+            let _ = writeln_s(&mut o, format!("  netlist fields updated on {fields_updated} footprint(s) ([fields] in ticad.toml chooses which)"));
         }
         if !not_found.is_empty() {
             let n: usize = nl.comps.len() - on_board.len().min(nl.comps.len()) - added.len();

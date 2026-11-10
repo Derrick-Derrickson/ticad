@@ -72,8 +72,8 @@ fn board_from_netlist_outline_and_table() {
     ids.dedup();
     assert_eq!(ids.len(), 3);
     let r1 = b.footprints.iter().find(|f| f.reference == "R1").unwrap();
-    assert_eq!(r1.lcsc(), Some("C25804"));
-    assert!(r1.prop("description").is_none(), "design-level fields stay off the footprint");
+    assert_eq!(r1.prop("lcsc"), Some("C25804"));
+    assert_eq!(r1.prop("description"), Some("x"), "netlist fields are carried by default");
     assert!(b.footprints.iter().all(|f| ticad_model::to_mm(f.pos.x) > 30.0), "new parts go beside the board");
     assert_eq!(b.net_name(r1.pads[0].net), "VCC");
     assert_eq!(ticad_engine::unrouted_count(b), 3);
@@ -95,7 +95,7 @@ fn board_from_netlist_outline_and_table() {
     e2.open(&board).unwrap();
     let b2 = e2.board().unwrap();
     assert_eq!(ticad_engine::unrouted_count(b2), 3);
-    assert_eq!(b2.footprints.iter().find(|f| f.reference == "R1").unwrap().lcsc(), Some("C25804"));
+    assert_eq!(b2.footprints.iter().find(|f| f.reference == "R1").unwrap().prop("lcsc"), Some("C25804"));
     assert!(ticad_route::board_outline(b2).is_some(), "closed outline");
     // Importing again changes nothing.
     let r = e2.import_netlist_with(&d.join("b.net"), &[]).unwrap();

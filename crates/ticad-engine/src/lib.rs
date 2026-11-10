@@ -77,6 +77,9 @@ pub struct Engine {
     /// Copper layers the auto-routers (`>>`, `?alt`, `fin`) may put tracks on; None = the
     /// board's routing layers (every layer not typed `power`).
     pub auto_layers: Option<Vec<LayerId>>,
+    /// Project config file (fields carried from netlists, output templates). None: the
+    /// board folder's `ticad.toml`, if any.
+    pub config_path: Option<std::path::PathBuf>,
     /// Last resolved view (for coordinate conversion of follow-ups).
     pub last_view: Option<View>,
     /// GPU compute for DRC (`TICAD_DRC=gpu|both`), created on first use.
@@ -208,7 +211,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, last_view: None, broadphase: None, variants: Vec::new(), drc_baseline: None, drc_cache: None }
+        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, variants: Vec::new(), drc_baseline: None, drc_cache: None }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -245,7 +248,21 @@ impl Engine {
             let v = ticad_drc::run_with(b, &idx, &ticad_drc::DrcOptions::default(), None);
             self.drc_baseline = Some(v.iter().map(|x| violation_key(b, x)).collect());
         }
-        let notes = self.s()?.notes.clone();
+        let mut notes = self.s()?.notes.clone();
+        {
+            let b = &self.s()?.board;
+            let mut count: std::collections::BTreeMap<&str, usize> = Default::default();
+            for f in b.footprints.iter().filter(|f| !f.reference.is_empty() && !f.reference.starts_with('#')) {
+                *count.entry(f.reference.as_str()).or_default() += 1;
+            }
+            let dups: Vec<String> = count.iter().filter(|(_, n)| **n > 1).map(|(r, n)| format!("{r} ({n}x)")).collect();
+            if !dups.is_empty() {
+                notes.push(format!("WARNING: several footprints share a reference: {}. Commands that name a reference (mv, @REF.PAD, netlist) reach only the first.", dups.join(", ")));
+            }
+        }
+        if let Some(s) = self.session.as_mut() {
+            s.notes = notes.clone();
+        }
         let info = self.info()?;
         Ok(if notes.is_empty() { info } else { format!("{}\n{info}", notes.join("\n")) })
     }
@@ -687,6 +704,18 @@ impl Engine {
         o
     }
 
+    /// The project config and where it came from (None = defaults).
+    pub fn project_config(&self) -> R<(ticad_fab::outputs::Config, Option<std::path::PathBuf>)> {
+        let path = match &self.config_path {
+            Some(p) => Some(p.clone()),
+            None => self.s().ok().and_then(|s| s.path.as_deref().and_then(ticad_fab::outputs::project_config_path)),
+        };
+        match path {
+            Some(p) => Ok((ticad_fab::outputs::load(&p).map_err(EngineError)?, Some(p))),
+            None => Ok((Default::default(), None)),
+        }
+    }
+
     /// Re-read the project rules (netclasses in `.kicad_pro`, custom rules in `.kicad_dru`).
     pub fn reload_rules(&mut self) -> R<String> {
         self.s_mut()?.reload_rules().map_err(|e| EngineError(e.0))?;
@@ -769,11 +798,12 @@ impl Engine {
     pub fn fab_export(&self, dir: &Path) -> R<String> {
         let s = self.s()?;
         let name = s.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "board".into());
-        let files = ticad_fab::write_fab(&s.board, dir, &name).map_err(|e| EngineError(e.to_string()))?;
-        let no_lcsc: Vec<&str> = s.board.footprints.iter().filter(|f| !f.has_attr("exclude_from_bom") && !f.has_attr("dnp") && !f.reference.is_empty() && f.lcsc().is_none()).map(|f| f.reference.as_str()).collect();
-        let mut o = format!("wrote {} files to {} (Gerbers, drills, pos, JLC BOM + CPL)", files.len(), dir.display());
-        if !no_lcsc.is_empty() {
-            o.push_str(&format!("\n  no LCSC part number on {} part(s) (JLC BOM column left empty): {}", no_lcsc.len(), no_lcsc.iter().take(30).copied().collect::<Vec<_>>().join(" ")));
+        let (cfg, from) = self.project_config()?;
+        let files = ticad_fab::write_fab_with(&s.board, dir, &name, &cfg.outputs).map_err(EngineError)?;
+        let mut o = format!("wrote {} files to {} (Gerbers, drills, position file", files.len(), dir.display());
+        match (&from, cfg.outputs.len()) {
+            (Some(p), n) if n > 0 => o.push_str(&format!(", and {n} output(s) from {}: {})", p.display(), files.iter().rev().take(n).rev().filter_map(|f| f.file_name()).map(|f| f.to_string_lossy().into_owned()).collect::<Vec<_>>().join(", "))),
+            _ => o.push_str("; BOMs and other outputs are defined by [[output]] templates in ticad.toml next to the board)"),
         }
         Ok(o)
     }

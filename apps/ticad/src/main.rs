@@ -21,7 +21,8 @@ USAGE:
   ticad gui [BOARD]                 GPU user interface (reloads BOARD when it changes on disk)
   ticad gui BOARD --serve PORT      GUI that is also the serve engine: watch `ticad send` edits live
   ticad gui --attach PORT           GUI following a running `ticad serve PORT`
-  ticad fab BOARD DIR               Gerber X2 + Excellon fabrication outputs
+  ticad fab BOARD DIR [--config F]  Gerbers, drills, position file, plus the BOMs/placement lists
+                                    defined in ticad.toml (examples/outputs/ has templates)
   ticad netlist BOARD NET [OUT] [--lib DIR]...
                                     update the board from a KiCad .net netlist: add missing
                                     footprints (from --lib dirs and KiCad's libraries), set pad
@@ -170,8 +171,9 @@ fn main() {
         Some("netlist") if args.len() >= 3 => {
             // ticad netlist BOARD NET [OUT] [--lib DIR]...: without OUT the board is updated in place.
             let mut e = open(&args[1]);
+            e.config_path = flag(&args, "--config").map(PathBuf::from);
             let libs: Vec<PathBuf> = args.windows(2).filter(|w| w[0] == "--lib").map(|w| PathBuf::from(&w[1])).collect();
-            let rest: Vec<&String> = args.iter().enumerate().filter(|(i, a)| !a.starts_with("--") && !(*i > 0 && args[i - 1] == "--lib")).map(|(_, a)| a).collect();
+            let rest: Vec<&String> = args.iter().enumerate().filter(|(i, a)| !a.starts_with("--") && !(*i > 0 && (args[i - 1] == "--lib" || args[i - 1] == "--config"))).map(|(_, a)| a).collect();
             let report = match e.import_netlist_with(std::path::Path::new(&args[2]), &libs) {
                 Ok(r) => r,
                 Err(err) => {
@@ -237,7 +239,18 @@ fn main() {
             let saved = save_or_exit(&mut e, out.as_deref());
             sayln!("{r}\n{saved}");
         }
-        Some("fab") if args.len() >= 3 => say!("{}\n", open(&args[1]).fab_export(std::path::Path::new(&args[2])).unwrap()),
+        Some("fab") if args.len() >= 3 => {
+            // ticad fab BOARD DIR [--config ticad.toml]
+            let mut e = open(&args[1]);
+            e.config_path = flag(&args, "--config").map(PathBuf::from);
+            match e.fab_export(std::path::Path::new(&args[2])) {
+                Ok(m) => sayln!("{m}"),
+                Err(err) => {
+                    eprintln!("ticad fab: {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Some("gui") if args.iter().any(|a| a == "--snapshot") => {
             // ticad gui BOARD --snapshot OUT.png [--tl "cmd;cmd"]
             let out = flag(&args, "--snapshot").unwrap();

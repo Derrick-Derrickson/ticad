@@ -399,7 +399,7 @@ impl TicadServer {
         };
         text(self.e().set_outline(o))
     }
-    #[tool(description = "Export fabrication outputs (Gerber X2 per layer + Excellon PTH/NPTH drill files) into a directory.")]
+    #[tool(description = "Export fabrication outputs into a directory: Gerber X2 per layer, Excellon drill files, the position file, and any BOM/placement outputs defined by [[output]] templates in ticad.toml next to the board.")]
     async fn fab_export(&self, Parameters(a): Parameters<PathArg>) -> Result<CallToolResult, ErrorData> {
         text(self.e().fab_export(std::path::Path::new(&a.path)))
     }

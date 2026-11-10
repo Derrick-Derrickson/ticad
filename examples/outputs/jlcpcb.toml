@@ -1,0 +1,29 @@
+# JLCPCB assembly files (BOM + CPL) as a user configuration. ticad has no built-in vendor
+# formats; this file is all it takes. Parts carry their LCSC number in a field named
+# "lcsc" (any case), e.g. `#lcsc = "C25804";` in a manta part.
+
+[[output]]
+file = "{board}-bom-jlc.csv"
+kind = "bom"
+group_by = ["{value}", "{footprint_name}", "{field:lcsc}"]
+skip = ["dnp", "exclude_from_bom"]
+quote = "always"
+columns = [
+  ["Comment", "{value}"],
+  ["Designator", "{refs}"],
+  ["Footprint", "{footprint_name}"],
+  ["LCSC Part #", "{field:lcsc}"],
+]
+
+[[output]]
+file = "{board}-cpl-jlc.csv"
+kind = "placement"
+skip = ["dnp", "exclude_from_bom", "exclude_from_pos_files"]
+quote = "never"
+columns = [
+  ["Designator", "{ref}"],
+  ["Mid X", "{x:.4}mm"],
+  ["Mid Y", "{y_up:.4}mm"],
+  ["Layer", "{side:Top|Bottom}"],
+  ["Rotation", "{rot}"],
+]

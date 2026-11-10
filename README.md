@@ -45,11 +45,16 @@ printf '@RV3.2\n> @C10.1\n.\nfill\ndrc\n' | ./target/release/ticad exec $B - /tm
 ticad outline board.kicad_pcb 0,0 60,45 r2            # Edge.Cuts rectangle, 2 mm corners (or: poly X,Y X,Y ...)
 ticad netlist board.kicad_pcb design.net --lib ./footprints
     # adds the footprints the board lacks (from --lib dirs, the board's folder, fp-lib-table and
-    # KiCad's libraries; laid out beside the board), sets pad nets, copies LCSC/mpn fields,
+    # KiCad's libraries; laid out beside the board), sets pad nets, copies netlist fields ([fields] in ticad.toml),
     # and reports netlist pins with no pad and pads the netlist never uses. Saves in place.
 ticad place board.kicad_pcb placement.csv              # ref,x,y[,rot][,side] (KiCad .pos CSV works too)
-ticad fab board.kicad_pcb fab/                         # Gerbers, drills, pos, JLC BOM + CPL
+ticad fab board.kicad_pcb fab/                         # Gerbers, drills, pos + outputs defined in ticad.toml
 ```
+
+BOMs, placement lists and other tabular outputs are templates in a `ticad.toml` next to the
+board (columns from placeholders such as `{refs}`, `{value}`, `{field:mpn}`, `{x:.4}`; grouping,
+skipped attributes, quoting). No vendor format is built in: `examples/outputs/` has a plain BOM
+and a JLCPCB BOM/CPL as configs, and manta's `link --bom-template` reads the same file.
 
 The same are tl commands (`outline`, `netlist FILE [lib DIR]`, `place FILE`) and MCP tools
 (`board_outline`, `netlist_import`, `place_table`). Boards whose copied footprints share uuids
