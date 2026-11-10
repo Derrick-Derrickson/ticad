@@ -351,7 +351,7 @@ impl TicadServer {
     async fn zones_fill(&self) -> Result<CallToolResult, ErrorData> {
         text(self.e().fill_zones())
     }
-    #[tool(description = "Update the board from a KiCad-format netlist (.net, e.g. from manta or Eeschema): adds footprints the board lacks (from `libs`, the board's folder and KiCad's libraries, laid out beside the board), sets every pad net, and checks netlist pins against footprint pads.")]
+    #[tool(description = "Update the board from a KiCad-format netlist (.net, e.g. from Eeschema or any tool that writes KiCad netlists): adds footprints the board lacks (from `libs`, the board's folder and KiCad's libraries, laid out beside the board), sets every pad net, and checks netlist pins against footprint pads.")]
     async fn netlist_import(&self, Parameters(a): Parameters<NetlistArg>) -> Result<CallToolResult, ErrorData> {
         let libs: Vec<std::path::PathBuf> = a.libs.unwrap_or_default().into_iter().map(Into::into).collect();
         text(self.e().import_netlist_with(std::path::Path::new(&a.path), &libs))

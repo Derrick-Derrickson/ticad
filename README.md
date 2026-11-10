@@ -54,7 +54,7 @@ ticad fab board.kicad_pcb fab/                         # Gerbers, drills, pos + 
 BOMs, placement lists and other tabular outputs are templates in a `ticad.toml` next to the
 board (columns from placeholders such as `{refs}`, `{value}`, `{field:mpn}`, `{x:.4}`; grouping,
 skipped attributes, quoting). No vendor format is built in: `examples/outputs/` has a plain BOM
-and a JLCPCB BOM/CPL as configs, and manta's `link --bom-template` reads the same file.
+and a JLCPCB BOM/CPL as configs.
 
 The same are tl commands (`outline`, `netlist FILE [lib DIR]`, `place FILE`) and MCP tools
 (`board_outline`, `netlist_import`, `place_table`). Boards whose copied footprints share uuids
@@ -173,10 +173,10 @@ adapters, so rendering and compute can run on different GPUs.
 - The Phase 4 target of ≥3× fewer tokens per routed net was dropped. Batching queries made the
   streaming harness cheaper than tool calls on most runs, but the cost is dominated by re-reading
   cached context each turn, not by per-call JSON overhead.
-- Dense boards are not finished automatically: on interf_u the model routed 92% of connections,
-  and `fin` (rip-up and re-route) then took the remaining 14 down to 9. The rest are in the
-  congested area round U9, where re-routing what was ripped up fails; a negotiated-congestion
-  router would be the next step.
+- The agent is the router; `>>`, `?alt` and `fin` are tools it can reach for. `fin` can't finish
+  the most congested areas on its own (on interf_u it took the agent's last 14 connections to 9);
+  those are left to the agent.
+- Moving a footprint to the other side of the board is not supported yet.
 - After an edit the copper index reuses the zone fills (the bulk of it) but rebuilds tracks, vias
   and pads, and connectivity is recomputed for the whole board; together still ~100 ms on jetson.
 - Push-and-shove refuses when a pad (or a locked or route item) is in the way, or when more than

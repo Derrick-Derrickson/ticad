@@ -789,7 +789,7 @@ impl Engine {
         Ok(o)
     }
 
-    /// Update pad nets from a KiCad netlist (`.net`, e.g. exported by manta or Eeschema).
+    /// Update pad nets from a KiCad netlist (`.net`, e.g. exported by Eeschema).
     pub fn import_netlist(&mut self, path: &Path) -> R<String> {
         self.import_netlist_with(path, &[])
     }
