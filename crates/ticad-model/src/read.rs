@@ -247,7 +247,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
 
     if let Some(setup) = root.child("setup") {
         if let Some(v) = setup.child("pad_to_mask_clearance") {
-            let _ = v; // not needed yet
+            b.rules.pad_to_mask = mm(v.arg(0));
         }
     }
 
@@ -430,6 +430,7 @@ fn read_graphic(ctx: &mut Ctx, e: &Sexpr, xf: Option<Xf>) -> Option<Graphic> {
                 thickness,
                 angle,
                 mirror: justify.is_some_and(|j| j.has_flag("mirror")),
+                face: font.and_then(|f| f.child_str("face")).map(str::to_owned),
                 justify: justify
                     .map(|j| j.args().iter().filter_map(|a| a.as_str()).filter(|s| *s != "mirror").collect::<Vec<_>>().join(" "))
                     .unwrap_or_default(),
@@ -604,6 +605,7 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         layers: ctx.layers(e),
         net: ctx.net(e),
         clearance: e.child("clearance").map(|c| mm(c.arg(0))),
+        mask_margin: e.child("solder_mask_margin").map(|c| mm(c.arg(0))),
         unused: unused_layers(e),
         zone_connect: e.child("zone_connect").and_then(|z| z.arg(0)).and_then(|a| a.as_str()).and_then(|t| t.parse().ok()).map(ZoneConnection::from_pad_code),
         thermal_gap: e.child("thermal_gap").map(|c| mm(c.arg(0))),
@@ -714,6 +716,9 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
 pub fn apply_project(b: &mut Board, json: &str) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return };
     let mmv = |x: &serde_json::Value| x.as_f64().map(crate::units::mm_f64);
+    if let Some(sev) = v.pointer("/board/design_settings/rule_severities").and_then(|x| x.as_object()) {
+        b.rules.ignored = sev.iter().filter(|(_, v)| v.as_str() == Some("ignore")).map(|(k, _)| k.clone()).collect();
+    }
     if let Some(r) = v.pointer("/board/design_settings/rules") {
         let set = |dst: &mut Nm, k: &str| {
             if let Some(n) = r.get(k).and_then(mmv) {
@@ -728,6 +733,7 @@ pub fn apply_project(b: &mut Board, json: &str) {
         set(&mut b.rules.min_copper_edge_clearance, "min_copper_edge_clearance");
         set(&mut b.rules.min_hole_to_hole, "min_hole_to_hole");
         set(&mut b.rules.min_annular_ring, "min_via_annular_width");
+        set(&mut b.rules.min_silk_clearance, "min_silk_clearance");
         if let Some(n) = r.get("min_resolved_spokes").and_then(|x| x.as_u64()) {
             b.rules.min_resolved_spokes = n as u32;
         }

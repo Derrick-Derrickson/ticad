@@ -51,9 +51,44 @@ fn glyph(c: char) -> &'static Glyph {
     g.get(i).unwrap_or(&g['?' as usize - 0x20])
 }
 
-/// Width of one line in units of the glyph-width scale.
+/// Width of one line in units of the glyph-width scale (markup applied).
 pub fn line_width(s: &str) -> f64 {
-    s.chars().map(|c| glyph(c).width).sum()
+    runs(s).iter().map(|(t, k, _, _)| t.chars().map(|c| glyph(c).width).sum::<f64>() * k).sum()
+}
+
+/// KiCad text markup: `_{sub}`, `^{super}` (0.7 size, baseline +0.15 / -0.35 of the small
+/// size) and `~{overbar}` (normal size, a bar above). Returns (text, size factor, baseline
+/// offset factor, overbar) runs.
+fn runs(line: &str) -> Vec<(String, f64, f64, bool)> {
+    const SUB: f64 = 0.7;
+    let mut out: Vec<(String, f64, f64, bool)> = Vec::new();
+    let mut cur = String::new();
+    let cs: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        if matches!(c, '_' | '^' | '~') && cs.get(i + 1) == Some(&'{') {
+            if let Some(end) = cs[i + 2..].iter().position(|&x| x == '}') {
+                if !cur.is_empty() {
+                    out.push((std::mem::take(&mut cur), 1.0, 0.0, false));
+                }
+                let inner: String = cs[i + 2..i + 2 + end].iter().collect();
+                out.push(match c {
+                    '_' => (inner, SUB, 0.15, false),
+                    '^' => (inner, SUB, -0.35, false),
+                    _ => (inner, 1.0, 0.0, true),
+                });
+                i += end + 3;
+                continue;
+            }
+        }
+        cur.push(c);
+        i += 1;
+    }
+    if !cur.is_empty() {
+        out.push((cur, 1.0, 0.0, false));
+    }
+    out
 }
 
 /// Stroked text: polylines in board coordinates (each inner Vec is one pen-down stroke),
@@ -87,28 +122,40 @@ pub fn stroke(at: Point, text: &str, size: (Nm, Nm), thickness: Nm, angle: f64, 
         let mut x = if justify.contains("left") {
             t_w / 1.52
         } else if justify.contains("right") {
-            -w
+            // Mirror of the left shift (checked against KiCad's stroked shapes).
+            -w - t_w / 1.52
         } else {
             -w / 2.0
         };
         let base = y0 + li as f64 * interline;
-        for c in line.chars() {
-            let gl = glyph(c);
-            for s in &gl.strokes {
-                let pts: Vec<Point> = s
-                    .iter()
-                    .map(|&(gx, gy)| {
-                        let (px, py) = (x + gx * sx, base + gy * sy);
-                        lx = lx.min(px);
-                        hx = hx.max(px);
-                        ly = ly.min(py);
-                        hy = hy.max(py);
-                        xf(px, py)
-                    })
-                    .collect();
-                out.push(pts);
+        for (run, k, off, bar) in runs(line) {
+            let (rsx, rsy) = (sx * k, sy * k);
+            let rbase = base + off * rsy;
+            let x_start = x;
+            for c in run.chars() {
+                let gl = glyph(c);
+                for s in &gl.strokes {
+                    let pts: Vec<Point> = s
+                        .iter()
+                        .map(|&(gx, gy)| {
+                            let (px, py) = (x + gx * rsx, rbase + gy * rsy);
+                            lx = lx.min(px);
+                            hx = hx.max(px);
+                            ly = ly.min(py);
+                            hy = hy.max(py);
+                            xf(px, py)
+                        })
+                        .collect();
+                    out.push(pts);
+                }
+                x += gl.width * rsx;
             }
-            x += gl.width * sx;
+            if bar && x > x_start {
+                // Overbar just above the cap height.
+                let y = rbase - rsy * 1.15;
+                ly = ly.min(y);
+                out.push(vec![xf(x_start, y), xf(x, y)]);
+            }
         }
     }
     if lx > hx {

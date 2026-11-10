@@ -55,6 +55,19 @@ The same are tl commands (`outline`, `netlist FILE [lib DIR]`, `place FILE`) and
 (`board_outline`, `netlist_import`, `place_table`). Boards whose copied footprints share uuids
 are repaired on load (with a warning) and saved with fresh ones.
 
+### Planes, zones, rules and silkscreen
+
+```bash
+ticad new board.kicad_pcb --layers 4 --planes In1.Cu,In2.Cu --outline 0,0,60,45,r2
+printf 'zone GND In1.Cu\nzone +5V In2.Cu priority=1\nnetclass GNDTIGHT clearance=0.15 nets=GND\nautolayers default\nfin 120\nrefs auto hide\nsave\n' \
+  | ticad exec board.kicad_pcb -
+```
+
+Layers typed `power` stay free of auto-routed tracks (`autolayers` / `fin ... on L1,L2` to
+choose); rule areas (`keepout`) are honoured per item kind; `zoneset` changes zone settings;
+`?L` reports copper per layer; `ref` / `refs auto` place reference designators; `drc` also
+checks silkscreen and lists footprints whose library is missing.
+
 ### Watch it live
 
 ```bash
@@ -131,7 +144,7 @@ adapters, so rendering and compute can run on different GPUs.
 | check | result |
 |---|---|
 | s-expression round trip | 18/18 boards byte-identical to KiCad's formatter |
-| DRC vs KiCad (item-level) | **19/19 boards: 0 missed, 0 false positives** over 834 KiCad violations, including starved thermals (`scripts/compare-drc.py`) |
+| DRC vs KiCad (item-level) | **19/19 boards: 0 missed, 0 false positives** over 1,144 KiCad violations, including starved thermals, silk over copper and silk past the board edge (4 silkscreen differences listed with reasons in `scripts/compare-drc.py`); rule severities set to ignore are honoured (`scripts/compare-drc.py`) |
 | connectivity | matches KiCad's unconnected count (e.g. 148/148) |
 | incremental DRC vs full DRC (randomised edits: tracks across nets, removals, vias, footprint moves, undo/redo) | identical violation sets over 600 steps on 4 boards and 15 steps each on jetson, video, sonde xilinx, cm5_minima; jetson `drc` after one edit 664 ms → 139 ms; sharing zone fills between index rebuilds and a fill-aware connectivity search then cut index build ~2× and connectivity ~1.7× (CPU time), `drc` after an edit 309 → 197 ms on a loaded machine (`edit_drc_time` example); index rebuild = fresh build on 3 boards (`ticad-geom/tests/rebuild.rs`) |
 | push and shove (`>!`, `route_shove`, UI Shift+click) | 76 parallel-segment attempts on interf_u, pic_programmer, multichannel_mixer: 36 pushed tracks aside (up to 5 lines at once); every change kept all connections, added no violations after refill, and undid exactly. Vias: segments drawn past 66 other-net vias (both layers) on 4 boards moved a via in 30+ attempts (up to 4 vias and 5 lines at once), same checks |

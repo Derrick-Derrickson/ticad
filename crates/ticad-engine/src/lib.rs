@@ -12,6 +12,7 @@ use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
 use ticad_route::{Outcome, Route, Start};
 
+pub mod silk;
 pub mod structure;
 pub use structure::Outline;
 
@@ -143,6 +144,7 @@ fn local_checks(b: &Board, idx: &ticad_geom::CopperIndex, opt: &ticad_drc::DrcOp
         seen.insert((v.kind, k))
     });
     out.extend(ticad_drc::edge_clearance(b, idx, opt));
+    out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
     out
 }
 
@@ -151,9 +153,12 @@ fn global_checks(b: &Board, idx: &ticad_geom::CopperIndex) -> Vec<ticad_drc::Vio
     let mut out = ticad_drc::sizes(b);
     out.extend(ticad_drc::hole_to_hole(b));
     out.extend(ticad_drc::starved_thermals(b));
+    out.extend(ticad_drc::silk::silk_edge_clearance(b));
+    out.extend(ticad_drc::silk::silk_over_copper(b));
     for e in ticad_conn::compute(b, idx).ratsnest {
         out.push(ticad_drc::Violation { kind: "unconnected_items", items: vec![e.a_item, e.b_item], pos: e.a, layer: None, required: None, actual: Some(e.length as Nm) });
     }
+    out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
     out
 }
 
@@ -655,6 +660,33 @@ impl Engine {
         Ok(o)
     }
 
+    /// Footprints whose library (or whose footprint in its library) cannot be found, as one
+    /// line per library; empty when all are found.
+    pub fn library_issues(&self) -> String {
+        let Ok(s) = self.s() else { return String::new() };
+        let libs = crate::structure::FootprintLibs::new(&[], s.path.as_deref());
+        let mut missing: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        let mut checked: std::collections::HashMap<&str, bool> = Default::default();
+        for f in &s.board.footprints {
+            if f.lib_id.is_empty() || !f.lib_id.contains(':') {
+                continue;
+            }
+            let ok = *checked.entry(f.lib_id.as_str()).or_insert_with(|| libs.find(&f.lib_id).is_ok());
+            if !ok {
+                missing.entry(f.lib_id.clone()).or_default().push(f.reference.clone());
+            }
+        }
+        if missing.is_empty() {
+            return String::new();
+        }
+        let n: usize = missing.values().map(Vec::len).sum();
+        let mut o = format!("lib_footprint_issues: {n} footprint(s) whose library footprint is not found (add a project fp-lib-table, or put the .pretty folders next to the board):\n");
+        for (lib, refs) in missing.iter().take(20) {
+            o.push_str(&format!("  {lib}: {}\n", refs.iter().take(12).cloned().collect::<Vec<_>>().join(" ")));
+        }
+        o
+    }
+
     /// Re-read the project rules (netclasses in `.kicad_pro`, custom rules in `.kicad_dru`).
     pub fn reload_rules(&mut self) -> R<String> {
         self.s_mut()?.reload_rules().map_err(|e| EngineError(e.0))?;
@@ -893,7 +925,10 @@ impl Engine {
         } else {
             String::new()
         };
-        let mut o = format!("DRC {} violations in {:.0?}: {:?}{split}{note}\n", v.len(), dt, counts);
+        // Footprints whose library cannot be found (KiCad's lib_footprint_issues), listed apart:
+        // the result depends on this machine's library tables.
+        let lib_note = if region.is_none() { self.library_issues() } else { String::new() };
+        let mut o = format!("DRC {} violations in {:.0?}: {:?}{split}{note}\n{lib_note}", v.len(), dt, counts);
         for (i, x) in v.iter().filter(|x| x.kind != "unconnected_items").take(limit).enumerate() {
             let _ = writeln!(
                 o,

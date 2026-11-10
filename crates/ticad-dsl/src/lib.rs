@@ -23,6 +23,8 @@
 //! keepout LAYERS [rect|poly] [tracks=no vias=yes ..]  add a rule area
 //! zoneset NAME|NET[@LAYER] key=value..   change zone settings (then refilled)    ?z  list zones
 //! ?L [LAYER]                copper per layer (or per net on one layer)
+//! ref REF X,Y [rDEG] | ref REF hide|show   move/hide a reference designator
+//! refs auto [hide]          place references beside their parts (hide those with no room)
 //! netclass NAME [clearance= width= via=D/d nets=P1,P2]   create/change a netclass (.kicad_pro)
 //! fin [SECS] [norip] [on L1,L2]  auto-route every remaining connection, ripping up and
 //!                           re-routing other nets where needed (default 120 s)
@@ -245,6 +247,27 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
             None => need(Reply::error("zoneset NAME|NET|NET@LAYER key=value ... (?z lists zones)")),
         },
         "?z" => need(t(e.zones_text())),
+        "ref" => {
+            let usage = "ref REF X,Y [rDEG] | ref REF hide | ref REF show";
+            let Some(r) = rest.first() else { return need(Reply::error(usage)) };
+            let mut ed = ticad_engine::silk::RefEdit::default();
+            for w in &rest[1..] {
+                match *w {
+                    "hide" => ed.hidden = Some(true),
+                    "show" => ed.hidden = Some(false),
+                    w if w.starts_with('r') && w[1..].parse::<f64>().is_ok() => ed.angle = w[1..].parse().ok(),
+                    w => match parse_xy(w) {
+                        Some(p) => ed.pos = Some(p),
+                        None => return need(Reply::error(usage)),
+                    },
+                }
+            }
+            report(t(e.set_ref(r, ed)))
+        }
+        "refs" => match rest.first() {
+            Some(&"auto") => report(t(e.refs_auto(rest.contains(&"hide")))),
+            _ => need(Reply::error("refs auto [hide]   (place every reference beside its part; hide the ones with no room)")),
+        },
         "netclass" => match rest.first() {
             Some(name) => match ticad_engine::structure::NetclassSettings::parse(&rest[1..]) {
                 Ok(n) => report(t(e.set_netclass(name, &n))),

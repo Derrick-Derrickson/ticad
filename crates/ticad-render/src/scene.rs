@@ -187,7 +187,7 @@ impl Scene {
                     }
                 }
             }
-            GraphicGeom::Text { at, text, size, thickness, angle, mirror, justify } => {
+            GraphicGeom::Text { at, text, size, thickness, angle, mirror, justify, .. } => {
                 crate::text::stroke_text(g, *at, text, *size, *thickness, *angle, *mirror, justify);
             }
         }

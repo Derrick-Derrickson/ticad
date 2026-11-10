@@ -36,6 +36,7 @@ autolayers L1,L2|default   layers auto-routing may use (default: all but `power`
 ?p X,Y [LAYER]             what copper is at a point (cheap, text)
 ?n NET   ?u [N]   ?f [FILTER]   ?fp REF   ?i   ?s [N] placement score (airwire, overlaps)
 ?L [LAYER]                 copper per layer (or per net on one layer)
+ref REF X,Y [rDEG]|hide|show   refs auto [hide]   move/hide/auto-place reference text
 netclass NAME [clearance= width= via=D/d nets=GND,/USB*]   create/change a netclass
 drc [X0,Y0,X1,Y1]          design rule check
 fill                       refill copper zones (do this after routing, before drc)

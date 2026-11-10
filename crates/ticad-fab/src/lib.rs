@@ -128,7 +128,7 @@ fn graphic(g: &mut Gerber, gr: &Graphic) {
                 g.polyline(&p, w);
             }
         }
-        GraphicGeom::Text { at, text, size, thickness, angle, mirror, justify } => {
+        GraphicGeom::Text { at, text, size, thickness, angle, mirror, justify, .. } => {
             let (strokes, _) = ticad_model::text::stroke(*at, text, *size, *thickness, *angle, *mirror, justify);
             for s in strokes {
                 if s.len() == 1 {

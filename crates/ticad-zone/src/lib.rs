@@ -394,7 +394,7 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
 }
 
 fn text_bbox(g: &Graphic) -> Option<Vec<P>> {
-    if let GraphicGeom::Text { at, text, size, thickness, angle, mirror, justify } = &g.geom {
+    if let GraphicGeom::Text { at, text, size, thickness, angle, mirror, justify, .. } = &g.geom {
         let (_, bx) = ticad_model::text::stroke(*at, text, *size, *thickness, *angle, *mirror, justify);
         return Some(bx.iter().map(|p| P::from(*p)).collect());
     }

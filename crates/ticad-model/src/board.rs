@@ -38,7 +38,8 @@ pub enum GraphicGeom {
     Poly(Vec<Point>),
     /// Text: anchor, string, height, stroke thickness, angle (deg), mirrored. Rendered with the
     /// stroke font by the renderer; we keep just enough to place it.
-    Text { at: Point, text: String, size: (Nm, Nm), thickness: Nm, angle: f64, mirror: bool, justify: String },
+    /// `face`: an outline font (e.g. "FreeMono"); None = KiCad's stroke font.
+    Text { at: Point, text: String, size: (Nm, Nm), thickness: Nm, angle: f64, mirror: bool, justify: String, face: Option<String> },
 }
 
 /// Board or footprint graphic, in *absolute* board coordinates.
@@ -96,6 +97,8 @@ pub struct Pad {
     pub layers: LayerSet,
     pub net: NetId,
     pub clearance: Option<Nm>,
+    /// Solder mask expansion of this pad (`solder_mask_margin`), overriding the board's.
+    pub mask_margin: Option<Nm>,
     /// Unflashed-layer removal (KiCad "remove unused layers").
     pub unused: UnusedLayers,
     /// Pad (or footprint) override of how zones connect.
@@ -264,6 +267,12 @@ pub struct Rules {
     pub min_copper_edge_clearance: Nm,
     pub min_hole_to_hole: Nm,
     pub min_annular_ring: Nm,
+    /// Board solder mask expansion (`setup pad_to_mask_clearance`).
+    pub pad_to_mask: Nm,
+    /// Minimum silkscreen clearance (`min_silk_clearance` in the project rules).
+    pub min_silk_clearance: Nm,
+    /// Violation kinds the project sets to "ignore" (`rule_severities`): never reported.
+    pub ignored: Vec<String>,
     /// Thermal spokes a zone-connected pad needs ("min_resolved_spokes", KiCad default 2).
     pub min_resolved_spokes: u32,
     pub netclasses: Vec<NetClass>,
@@ -287,6 +296,9 @@ impl Default for Rules {
             min_copper_edge_clearance: 500_000,
             min_hole_to_hole: 250_000,
             min_annular_ring: 100_000,
+            pad_to_mask: 0,
+            min_silk_clearance: 0,
+            ignored: Vec::new(),
             min_resolved_spokes: 2,
             netclasses: Vec::new(),
             net_to_class: HashMap::new(),

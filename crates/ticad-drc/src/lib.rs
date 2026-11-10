@@ -7,6 +7,7 @@
 //! [hole_to_hole], unconnected [unconnected_items].
 
 pub mod rules;
+pub mod silk;
 
 use rayon::prelude::*;
 use ticad_geom::prim::{gap, seg_seg, P};
@@ -327,6 +328,10 @@ pub fn run_with(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&tic
     out.extend(sizes(b));
     out.extend(hole_to_hole(b));
     out.extend(starved_thermals(b));
+    out.extend(silk::silk_edge_clearance(b));
+    out.extend(silk::silk_over_copper(b));
+    // Kinds the project sets to "ignore" are never reported (KiCad rule_severities).
+    out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
     if !opt.skip_unconnected {
         for e in ticad_conn::compute(b, idx).ratsnest {
             out.push(Violation {
@@ -770,6 +775,75 @@ fn copper_clearance_old(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<V
 }
 
 /// Edge.Cuts segments approximated as capsules of zero radius.
+/// Closed board outline polygon, if the Edge.Cuts form a single loop we can chain.
+pub fn board_outline_poly(b: &Board) -> Option<Vec<P>> {
+    let edges = edge_prims(b);
+    let segs: Vec<(P, P)> = edges
+        .iter()
+        .flat_map(|e| match e {
+            Prim::Cap { a, b, .. } => vec![(*a, *b)],
+            Prim::Arc { .. } => {
+                // Chain arcs by their end points (outline polygon approximates the arc chord).
+                let c = e.arc_c().unwrap();
+                (0..16).map(|i| (c.point(i as f64 / 16.0), c.point((i + 1) as f64 / 16.0))).collect()
+            }
+            _ => vec![],
+        })
+        .collect();
+    if segs.len() < 3 {
+        return None;
+    }
+    // Chain greedily from the first segment, matching endpoints within 10 µm.
+    let close = |p: P, q: P| (p.x - q.x).abs() < 10_000.0 && (p.y - q.y).abs() < 10_000.0;
+    // Try each starting segment; return the largest closed loop (the outer outline).
+    let mut best: Option<Vec<P>> = None;
+    for start in 0..segs.len() {
+        if let Some(l) = chain(&segs, start, &close) {
+            let area = poly_area(&l).abs();
+            if best.as_ref().is_none_or(|b| poly_area(b).abs() < area) {
+                best = Some(l);
+            }
+        }
+        if start > 64 {
+            break;
+        }
+    }
+    best
+}
+
+fn poly_area(p: &[P]) -> f64 {
+    let n = p.len();
+    (0..n).map(|i| p[i].cross(p[(i + 1) % n])).sum::<f64>() / 2.0
+}
+
+fn chain(segs: &[(P, P)], start: usize, close: &impl Fn(P, P) -> bool) -> Option<Vec<P>> {
+    let mut used = vec![false; segs.len()];
+    let mut pts = vec![segs[start].0, segs[start].1];
+    used[start] = true;
+    loop {
+        let last = *pts.last().unwrap();
+        if close(last, pts[0]) && pts.len() > 3 {
+            pts.pop();
+            return Some(pts);
+        }
+        let Some((i, rev)) = segs.iter().enumerate().find_map(|(i, s)| {
+            if used[i] {
+                None
+            } else if close(s.0, last) {
+                Some((i, false))
+            } else if close(s.1, last) {
+                Some((i, true))
+            } else {
+                None
+            }
+        }) else {
+            return None;
+        };
+        used[i] = true;
+        pts.push(if rev { segs[i].0 } else { segs[i].1 });
+    }
+}
+
 pub fn edge_prims(b: &Board) -> Vec<Prim> {
     let mut v = Vec::new();
     let mut add = |g: &Graphic| {
@@ -1144,8 +1218,23 @@ pub fn describe(b: &Board, it: ItemRef) -> String {
             let z = &b.zones[zone as usize];
             format!("zone [{}] {}", b.net_name(z.net), z.name)
         }
-        ItemRef::Graphic(i) => format!("copper graphic #{i} on {}", b.graphics[i as usize].layer),
-        ItemRef::FpGraphic { fp, idx } => format!("copper graphic of {} #{idx}", b.footprints[fp as usize].reference),
+        ItemRef::Graphic(i) => format!("{} on {}", graphic_kind(&b.graphics[i as usize]), b.graphics[i as usize].layer),
+        ItemRef::FpGraphic { fp, idx } => {
+            let f = &b.footprints[fp as usize];
+            let g = &f.graphics[idx as usize];
+            format!("{} of {} on {}", graphic_kind(g), f.reference, g.layer)
+        }
+    }
+}
+
+fn graphic_kind(g: &Graphic) -> String {
+    match &g.geom {
+        GraphicGeom::Text { text, .. } => format!("text \"{}\"", text.chars().take(24).collect::<String>()),
+        GraphicGeom::Simple(Shape::Segment { .. }) => "line".into(),
+        GraphicGeom::Simple(Shape::Arc { .. }) => "arc".into(),
+        GraphicGeom::Simple(Shape::Circle { .. }) => "circle".into(),
+        GraphicGeom::Simple(Shape::Rect { .. }) => "rectangle".into(),
+        GraphicGeom::Poly(_) => "polygon".into(),
     }
 }
 
@@ -1156,6 +1245,7 @@ pub fn item_uuid(b: &Board, it: ItemRef) -> Option<String> {
         ItemRef::Via(i) => b.vias.get(i as usize)?.uuid.clone(),
         ItemRef::Pad { fp, pad } => b.footprints.get(fp as usize)?.pads.get(pad as usize)?.uuid.clone(),
         ItemRef::ZoneFill { zone, .. } => b.zones.get(zone as usize)?.uuid.clone(),
-        _ => return None,
+        ItemRef::Graphic(i) => b.graphics.get(i as usize)?.uuid.clone(),
+        ItemRef::FpGraphic { fp, idx } => b.footprints.get(fp as usize)?.graphics.get(idx as usize)?.uuid.clone(),
     })
 }
