@@ -37,3 +37,27 @@ requirements that cite it (``Was: USR_<NNN>``); vague terms are made verifiable 
    * - USR_008
      - The software shall be compatible with any modern GPU, running in Linux.
      - :need:`REQ_UI_282` ("modern" made verifiable as a Vulkan 1.2 driver)
+
+Answers to the UI design guide's open questions (Tom, 2026-11-11):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 10, 55, 35
+
+   * - ID
+     - Request
+     - Requirements
+   * - USR_009
+     - 5 ms is there to make it feel snappy, reactive, fast: not taking forever to react and
+       then suddenly responding while you're mid-click.
+     - :need:`REQ_UI_281` (Detail: the limit is a maximum)
+   * - USR_010
+     - Layer colours should follow industry standard, but can be changed, and there should be a
+       colour-blind mode or preset.
+     - :need:`REQ_UI_283`, :need:`REQ_UI_265`
+   * - USR_011
+     - Yes to tl long names.
+     - :need:`REQ_UI_278` (Detail)
+   * - USR_012
+     - Yes, shortcut presets for all other packages.
+     - :need:`REQ_UI_284`

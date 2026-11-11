@@ -4374,6 +4374,28 @@ Workspace, commands and preferences
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/66211/easy-gui-for-shortcut-key-creation-in-allegro-x
    - request:USR_006
 
+.. req:: Shortcut presets of other ECAD tools
+   :id: REQ_UI_284
+   :status: proposed
+   :area: UI
+   :subarea: Workspace, commands and preferences
+   :kicad: partial
+   :altium: unknown
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall provide shortcut presets that reproduce the default board-editor shortcuts of KiCad, Altium Designer, OrCAD X and Allegro X.
+
+   A user moving from another tool keeps the keys they know. KiCad can import and export hotkey files but ships no other tool's scheme.
+
+   Surveyed as: USR_012.
+
+   Sources:
+
+   - kicad:common/dialogs/panel_hotkeys_editor.cpp
+   - request:USR_012
+
 .. req:: Hotkey editor search
    :id: REQ_UI_202
    :status: proposed
@@ -5236,13 +5258,14 @@ Scripting, automation and APIs
 
    ticad shall provide a tl command for every command a user can perform, with the same parameters, options and effects as the interactive command.
 
-   tl is ticad's text command language. Allegro records interactive commands as replayable script lines; KiCad and Altium reach part of their commands through scripting APIs.
+   tl is ticad's text command language; each command's ID is its tl long name and existing short forms stay as aliases. Allegro records interactive commands as replayable script lines; KiCad and Altium reach part of their commands through scripting APIs.
 
-   Surveyed as: USR_001.
+   Surveyed as: USR_001, USR_011.
 
    Sources:
 
    - request:USR_001
+   - request:USR_011
 
 Project, version control, collaboration and compare
 ---------------------------------------------------
@@ -5773,7 +5796,7 @@ Performance, platform and help
 
    - kicad:common/dialogs/panel_common_settings_base.cpp
 
-.. req:: Colour-blind-safe default themes
+.. req:: Colour-blind colour presets
    :id: REQ_UI_265
    :status: proposed
    :area: UI
@@ -5784,15 +5807,38 @@ Performance, platform and help
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall ship default colour themes in which every layer colour pair remains distinguishable under protanopia, deuteranopia and tritanopia.
+   ticad shall ship a dark and a light colour preset in which every pair of layer colours remains distinguishable under protanopia, deuteranopia and tritanopia.
 
-   Origin requirement: colour-blind-safe default themes.
+   The default colours follow the industry convention (REQ_UI_283) and are not colour-blind safe; these presets are the alternative. The UI design guide gives the measure (a minimum CIEDE2000 colour difference under each simulation).
 
-   Surveyed as: SRV_UI_151.
+   Surveyed as: SRV_UI_151, USR_010.
 
    Sources:
 
    - kicad:common/dialogs/panel_common_settings_base.cpp
+   - request:USR_010
+
+.. req:: Industry-standard default layer colours
+   :id: REQ_UI_283
+   :status: proposed
+   :area: UI
+   :subarea: Performance, platform and help
+   :kicad: yes
+   :altium: unknown
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall use the layer colours of the KiCad default colour theme as its default canvas colours.
+
+   Red top copper, blue bottom copper and pale yellow top silkscreen on a dark background are the colours most ECAD users know; the exact values are tabulated in the UI design guide. The user can change every colour (REQ_UI_089).
+
+   Surveyed as: USR_010.
+
+   Sources:
+
+   - kicad:common/settings/builtin_color_themes.h
+   - request:USR_010
 
 .. req:: Scalable UI fonts
    :id: REQ_UI_266
@@ -6046,13 +6092,14 @@ Performance, platform and help
 
    ticad shall show a visible response to every user input within 5 milliseconds on any board, including while a long operation runs.
 
-   A long operation shows its progress within the limit; it does not have to finish within it. This replaces the survey's 100 ms targets for selection feedback and for input during long operations.
+   The limit is a maximum, not an average, so ticad never stalls and then catches up in a burst mid-click; a long operation shows its progress within the limit but does not have to finish within it. This replaces the survey's 100 ms targets for selection feedback and for input during long operations.
 
-   Surveyed as: USR_003, SRV_UI_147, SRV_UI_148.
+   Surveyed as: USR_003, USR_009, SRV_UI_147, SRV_UI_148.
 
    Sources:
 
    - request:USR_003
+   - request:USR_009
    - https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor
    - kicad:common/widgets/wx_progress_reporters.cpp
 

@@ -72,8 +72,9 @@ The statement
 * **Vendor-neutral.** No product, vendor or proprietary feature names ("Draftsman",
   "OutJob", "Constraint Manager", "Symphony"): use the generic term ("drawing editor",
   "output job", "constraint editor", "concurrent multi-user editing"). The one exception is
-  interoperability: a requirement to read or write another tool's file format names it
-  ("ticad shall import Altium Designer PCB documents.").
+  interoperability: a requirement to read or write another tool's file format, or to reproduce
+  its shortcut scheme or colour theme, names it ("ticad shall import Altium Designer PCB
+  documents.").
 * **No vague words.** Not allowed in a statement: *easy, easily, user-friendly, intuitive,
   simple, fast, quick(ly), efficient(ly), flexible, robust, seamless(ly), appropriate,
   adequate, sufficient, etc., e.g., i.e., and/or, as needed, if possible, where possible,

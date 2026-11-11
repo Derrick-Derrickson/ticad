@@ -18,8 +18,9 @@ VAGUE = [
 # Product names; "PADS" (the Mentor tool) is matched case-sensitively below, as "pads" is a word.
 VENDOR = ["kicad", "altium", "orcad", "allegro", "cadence", "mentor", "siemens", "xpedition",
           "eagle", "easyeda", "draftsman", "outjob", "symphony", "presto", "zuken", "pcbnew"]
-# A statement may name another tool when the requirement is about its file format.
-INTEROP = re.compile(r"\b(import|export|read|write|open|save|convert|exchange|file|files|format|formats|document|documents|library|libraries)\b", re.I)
+# A statement may name another tool when the requirement is about interoperating with it:
+# its file formats, its shortcut scheme or its colour theme.
+INTEROP = re.compile(r"\b(import|export|read|write|open|save|convert|exchange|file|files|format|formats|document|documents|library|libraries|shortcut|shortcuts|colour theme|colour themes)\b", re.I)
 FOUND = re.compile(r"^KiCad (yes|partial|no|unknown); Altium (yes|partial|no|unknown); OrCAD X (yes|partial|no|unknown); Allegro X (yes|partial|no|unknown)$")
 REQ_ID = re.compile(r"^REQ_([A-Z]+)_([0-9]{3})$")
 

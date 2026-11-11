@@ -66,6 +66,7 @@ continue. Board terms follow the glossary in :doc:`guide`.
 .. _WCAG 2.2: https://www.w3.org/TR/WCAG22/
 .. _Machado 2009: https://doi.org/10.1109/TVCG.2009.113
 .. _CIEDE2000: https://doi.org/10.1002/col.1049
+.. _KiCad default theme: https://gitlab.com/kicad/code/kicad/-/raw/master/common/settings/builtin_color_themes.h
 .. _egui_tiles: https://crates.io/crates/egui_tiles
 .. _egui_dock: https://crates.io/crates/egui_dock
 
@@ -172,8 +173,8 @@ it.
    * - Colours
      - Use the platform scheme unchanged.
      - Breeze colours are used, but a few text and focus colours are darkened in the light
-       theme where Breeze falls short of WCAG 2.2 contrast; the canvas uses its own,
-       colour-blind-checked palette (`Visual style`_, `The canvas`_).
+       theme where Breeze falls short of WCAG 2.2 contrast; the canvas uses the industry-standard
+       layer colours, with colour-blind presets (`Visual style`_, `The canvas`_).
    * - Toolkit
      - Use Qt, Kirigami and the platform style; avoid custom styling.
      - ticad draws its UI with egui on wgpu, so Breeze is reproduced through theme tokens rather
@@ -727,15 +728,121 @@ selection, markers) and the active tool's feedback.
 Layer colours
 ~~~~~~~~~~~~~
 
-The default palettes below were found by a max-min search over sRGB and checked as follows: each
+ticad ships three canvas colour presets and the user can change any colour in any of them.
+
+*Standard* (the default)
+   The layer colours of KiCad's default theme (`KiCad default theme`_): red top copper, blue
+   bottom copper, a pale yellow top silkscreen on a dark navy background. These are what most
+   ECAD users already know, and a board looks the same in ticad as in the tool it came from.
+   The canvas stays dark in both the light and the dark UI theme, as in other ECAD tools.
+*Colour-blind dark* and *Colour-blind light*
+   Palettes in which every layer stays distinct under protanopia, deuteranopia and tritanopia.
+   The Standard palette does not: several of its inner copper layers are close in hue, In8.Cu
+   is the same colour as F.Silkscreen, and B.Fab is dim against the background.
+
+.. list-table:: Standard palette
+   :header-rows: 1
+   :widths: 25, 20, 55
+
+   * - Layer
+     - Colour
+     - Note
+   * - (background)
+     - #001023
+     - ``canvas.bg``.
+   * - F.Cu
+     - #C83434
+     - Top copper: red.
+   * - B.Cu
+     - #4D7FC4
+     - Bottom copper: blue.
+   * - In1.Cu
+     - #7FC87F
+     -
+   * - In2.Cu
+     - #CE7D2C
+     -
+   * - In3.Cu
+     - #4FCBCB
+     -
+   * - In4.Cu
+     - #DB628B
+     -
+   * - In5.Cu
+     - #A7A5C6
+     -
+   * - In6.Cu
+     - #28CCD9
+     -
+   * - In7.Cu
+     - #E8B2A7
+     -
+   * - In8.Cu
+     - #F2EDA1
+     -
+   * - In9.Cu
+     - #8DCB81
+     -
+   * - In10.Cu
+     - #ED7C33
+     -
+   * - In11.Cu
+     - #5BC3EB
+     -
+   * - In12.Cu
+     - #F76F8E
+     -
+   * - In13.Cu and up
+     - 
+     - Repeat In5.Cu to In12.Cu in order.
+   * - Edge.Cuts
+     - #D0D2CD
+     -
+   * - F.Silkscreen
+     - #F2EDA1
+     - Top silkscreen: pale yellow.
+   * - B.Silkscreen
+     - #E8B2A7
+     -
+   * - F.Mask
+     - #D864FF
+     - 40 % opacity.
+   * - B.Mask
+     - #02FFEE
+     - 40 % opacity.
+   * - F.Courtyard
+     - #FF26E2
+     -
+   * - B.Courtyard
+     - #26E9FF
+     -
+   * - F.Fab
+     - #AFAFAF
+     -
+   * - B.Fab
+     - #585D84
+     -
+   * - F.Paste
+     - #B4A09A
+     - 90 % opacity.
+   * - B.Paste
+     - #00C2C2
+     - 90 % opacity.
+   * - Plated holes
+     - #C2C200
+     -
+   * - Non-plated holes
+     - #1AC4D2
+     -
+
+The colour-blind presets were found by a max-min search over sRGB and checked as follows: each
 colour is simulated for protanopia, deuteranopia and tritanopia (`Machado 2009`_, severity 1.0)
 and the colour difference between every pair is computed with `CIEDE2000`_ (ΔE00), for normal
 vision and each simulation. Copper layers are listed in order of distinctness: a two-layer board
 uses the first two, a four-layer board the first four, so the layers that most boards have are
-the most distinct. The values are a starting point; they may be tuned for appearance as long as
-the check still passes.
+the most distinct. The values may be tuned for appearance as long as the check still passes.
 
-.. list-table:: Default layer colours
+.. list-table:: Colour-blind preset
    :header-rows: 1
    :widths: 25, 15, 15, 45
 
@@ -746,11 +853,11 @@ the check still passes.
    * - (background)
      - #141618
      - #FCFCFC
-     - ``canvas.bg``; Breeze View background in the dark theme.
+     - Breeze View background in the dark theme.
    * - F.Cu
      - #E8603C
      - #C8401A
-     - Top copper: warm, as in most ECAD tools.
+     - Top copper: warm.
    * - B.Cu
      - #4C8DE8
      - #1F5FBF
@@ -845,24 +952,34 @@ Measured results: copper pairs, minimum ΔE00 10.5 (dark) and 10.8 (light); all 
 comparison, ticad's current copper palette reaches a minimum of 2.7.
 
 UIG-042
-   In each default canvas theme, every pair of copper layer colours shall differ by at least
-   ΔE00 10 and every pair of layer colours by at least ΔE00 7, for normal vision and for each of
-   protanopia, deuteranopia and tritanopia simulated at full severity.
+   The default canvas colour preset shall be Standard, with the layer colours in the Standard
+   palette table above.
 
-   *Serves* :need:`REQ_UI_265`. *Basis* ticad (`Machado 2009`_, `CIEDE2000`_). *Check* measure
-   (an automated palette check run in CI).
+   *Serves* :need:`REQ_UI_283`. *Basis* `KiCad default theme`_. *Check* test (the shipped
+   preset compared with the table).
 
 UIG-043
-   Every default layer colour shall have a contrast of at least 3:1 against the canvas
-   background.
+   In each colour-blind preset, every pair of copper layer colours shall differ by at least
+   ΔE00 10 and every pair of layer colours by at least ΔE00 7, for normal vision and for each of
+   protanopia, deuteranopia and tritanopia simulated at full severity, and every layer colour
+   shall have a contrast of at least 3:1 against the canvas background.
 
-   *Serves* :need:`REQ_UI_265`. *Basis* `WCAG 2.2`_ 1.4.11 (non-text contrast). *Check* measure.
+   *Serves* :need:`REQ_UI_265`. *Basis* ticad (`Machado 2009`_, `CIEDE2000`_); `WCAG 2.2`_
+   1.4.11 (non-text contrast). *Check* measure (an automated palette check run in CI).
 
 UIG-044
    Boards with more than ten inner copper layers shall reuse the inner-layer colours in order;
    the active layer is then told apart by drawing order and layer emphasis, not by colour.
 
    *Serves* :need:`REQ_UI_013`, :need:`REQ_UI_008`. *Basis* ticad. *Check* review.
+
+UIG-135
+   The user shall be able to change the colour and opacity of every layer and overlay, save the
+   result as a named colour preset, and switch presets with a command (``view.color_preset``)
+   without restarting; a changed built-in preset is saved as a copy, never over the original.
+
+   *Serves* :need:`REQ_UI_283`, :need:`REQ_UI_265`. *Basis* `KDE Powerful when needed`_
+   (customisation without loss of defaults). *Check* test.
 
 Overlay tokens
 ~~~~~~~~~~~~~~
@@ -1070,8 +1187,10 @@ A command ID is ``<group>.<action>``, lowercase, words joined by ``_``: ``file.s
 ``edit.undo``, ``view.zoom_fit_board``, ``route.track``, ``route.via``, ``layer.next``,
 ``select.connected``, ``zone.fill_all``. Groups follow the menus where possible. The MCP tool
 name is the ID with ``.`` replaced by ``_`` (``route.via`` becomes ``route_via``), which matches
-ticad's existing MCP tools (``route_begin``, ``board_open``). In tl, the ID is the long form of
-the command and existing short forms (``v``, ``@``, ``ck``) stay as aliases.
+ticad's existing MCP tools (``route_begin``, ``board_open``). In tl, the ID is the long name of
+the command (``route.via B.Cu``) and the existing short forms (``v``, ``@``, ``ck``) stay as
+aliases, so agent scripts keep their token cost and people can write the name they found in the
+palette.
 
 UIG-063
    Every command shall have a registry entry with: a stable ID, a title, a one-sentence
@@ -1101,6 +1220,13 @@ UIG-066
 
    *Serves* :need:`REQ_UI_200`, :need:`REQ_UI_234`. *Basis* ticad (Allegro command window).
    *Check* test.
+
+UIG-139
+   tl shall accept every command ID as a command name; a command with a short form shall accept
+   both, and the Console echo (UIG-066) shall use the long name unless the user chooses short
+   forms in Configure ticad….
+
+   *Serves* :need:`REQ_UI_278`. *Basis* ticad. *Check* test (every registry ID parsed by tl).
 
 UIG-067
    A disabled command shall report why (for example "No board is open") in its tooltip and in the
@@ -1298,6 +1424,38 @@ UIG-072
    a text field has focus, keys shall type, and Escape shall return focus to the canvas.
 
    *Serves* :need:`REQ_UI_206`, :need:`REQ_UI_263`. *Basis* ticad. *Check* test.
+
+Shortcut presets
+~~~~~~~~~~~~~~~~
+
+The scheme above is the *ticad* preset. ticad also ships a preset for each of KiCad, Altium
+Designer, OrCAD X and Allegro X that reproduces that tool's default board-editor shortcuts,
+so a user can keep the keys they already know. A preset is a starting point: the user's own
+changes are stored as differences from it.
+
+UIG-136
+   ticad shall ship the shortcut presets ticad, KiCad, Altium Designer, OrCAD X and Allegro X;
+   each tool preset shall bind every ticad command that has an equivalent default shortcut in
+   that tool's board editor to that shortcut, and shall leave the rest at the ticad preset's
+   binding unless it collides.
+
+   *Serves* :need:`REQ_UI_284`, :need:`REQ_UI_201`. *Basis* ticad. *Check* test (each preset
+   compared with a table of the tool's documented defaults).
+
+UIG-137
+   Switching preset shall keep the user's own bindings, shall list any that now collide with the
+   preset, and shall let the user reset a single command or all commands to the preset.
+
+   *Serves* :need:`REQ_UI_284`, :need:`REQ_UI_203`. *Basis* `KDE Powerful when needed`_
+   (customisation without loss of defaults). *Check* test.
+
+UIG-138
+   Where a tool preset binds a key that the KDE standard shortcuts also use, the tool's binding
+   shall win within that preset, and Configure Keyboard Shortcuts… shall show the KDE binding it
+   displaced.
+
+   *Serves* :need:`REQ_UI_284`. *Basis* ticad (users choosing a tool preset expect that tool's
+   keys). *Check* review.
 
 UIG-073
    Bindings shall match the character the key produces in the active keyboard layout; every
@@ -1562,8 +1720,11 @@ Feedback and status
 The 5 ms rule
 ~~~~~~~~~~~~~
 
-:need:`REQ_UI_281` asks for a visible response to every input within 5 ms. The guide fixes what
-counts:
+:need:`REQ_UI_281` asks for a visible response to every input within 5 ms. The point is that
+ticad feels immediate: every press, click and move shows at once, and ticad never sits
+unresponsive and then catches up in a burst while the user is already in the middle of the next
+click. A short average with occasional stalls fails the rule; so does a response that is
+technically on time but applies queued inputs late. The guide fixes what counts:
 
 *Input*
    A key press or release, a pointer button press or release, pointer motion over a ticad
@@ -1605,6 +1766,14 @@ UIG-109
    frame latency of 1).
 
    *Serves* :need:`REQ_UI_281`, :need:`REQ_UI_282`. *Basis* ticad. *Check* test.
+
+UIG-140
+   ticad shall apply each input to the state it was aimed at: a click lands on what was under the
+   pointer when the button was pressed, inputs are applied in order and none is dropped, and no
+   input waits behind another's work to be shown.
+
+   *Serves* :need:`REQ_UI_281`. *Basis* ticad. *Check* test (scripted input bursts during a long
+   operation; each input's response frame and target recorded).
 
 Long operations
 ~~~~~~~~~~~~~~~
@@ -1912,8 +2081,9 @@ Checked against ``crates/ticad-ui/src/lib.rs`` as of this guide:
    preference, no tokens. Colour literals are scattered (``Color32::LIGHT_GRAY``, the yellow
    ratsnest, the cyan route head, the orange agent colour, the clear colour). Text sizes 11, 12,
    13 and 16 px are ad hoc. Fonts are egui's bundled defaults.
-#. **Layer palette.** ``ticad-render``'s copper palette is not colour-blind safe (minimum ΔE00
-   2.7, gold and lime under protanopia) and has no light-canvas variant.
+#. **Layer palette.** ``ticad-render``'s copper palette matches neither the Standard preset nor
+   a colour-blind preset (minimum ΔE00 2.7, gold and lime under protanopia), and colours cannot
+   be changed.
 #. **Window structure.** No menubar, main toolbar, tool options bar, toolbox or status bar. Mode,
    cursor position and frame time are painted on the canvas. One fixed left panel mixes layers,
    net highlight, heatmap, tools, undo/redo/save, DRC, inspector, checkpoints and history; the
@@ -1938,14 +2108,12 @@ Checked against ``crates/ticad-ui/src/lib.rs`` as of this guide:
 Open questions
 --------------
 
-* The 5 ms latency is defined up to the present call. If the owner means input to photon, it is
-  not reachable on a 60 Hz display, and the rule needs a different bound.
-* :need:`REQ_UI_265` asks that *every* layer colour pair be distinguishable. With more than ten
-  inner copper layers this guide reuses colours (UIG-044); the requirement may need a
-  bound on the number of layers.
-* Command IDs as tl long forms change tl's surface (``route.via B.Cu`` alongside ``v B.Cu``). This
-  needs agreement before the registry is built, since tl is the agent-facing API.
-* Whether the ECAD shortcut layer should follow KiCad (as here) or offer a second preset for
-  users of other tools.
-* The default canvas palettes come from an automated search and meet the checks, but have not
-  been reviewed for appearance; a designer may want to tune them within the checks.
+* The colour-blind presets come from an automated search and meet the checks, but have not been
+  reviewed for appearance; a designer may want to tune them within the checks.
+* The tool shortcut presets (UIG-136) need each tool's default bindings tabulated from its
+  documentation before they can be built.
+
+Resolved by the owner: the 5 ms bound is up to the present call and its purpose is
+responsiveness (UIG-106, UIG-140); default layer colours follow the industry standard with
+colour-blind presets (UIG-042, UIG-043, UIG-135); command IDs are tl long names (UIG-139); and
+ticad ships shortcut presets for the other tools (UIG-136).
