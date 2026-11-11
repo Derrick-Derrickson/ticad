@@ -8,3 +8,6 @@ target/
 /corpus/golden/
 api_key.txt
 bench/replay/*.mp4
+.venv-docs/
+docs/requirements/_build/
+__pycache__/
