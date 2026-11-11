@@ -57,6 +57,7 @@ surveyed tools do, its sources and the survey entries it came from. Fields:
    :caption: Writing requirements
 
    guide
+   ui_design_guide
    requests
 
 .. toctree::
