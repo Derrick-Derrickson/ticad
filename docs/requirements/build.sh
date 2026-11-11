@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Regenerate the area pages from the survey notes, then build the HTML.
+# Lint the requirement sources against the writing guide, generate the pages, build the HTML.
 set -euo pipefail
 cd "$(dirname "$0")"
-python3 ../../scripts/reqs_to_rst.py areas --merges merges.py \
-  UI:"Core UI and navigation":survey/01-core-ui.md \
-  BRD:"Board setup and placement":survey/02-board-placement.md \
-  RTE:"Routing and copper":survey/03-routing-copper.md \
-  RUL:"Rules, verification and analysis":survey/04-rules-verification.md \
-  LIB:"Libraries, 3D and data exchange":survey/05-libraries-data.md \
-  OUT:"Outputs, documentation and release":survey/06-outputs-docs.md
+python3 ../../scripts/reqs_lint.py source/*.md
+python3 ../../scripts/reqs_to_rst.py areas \
+  UI:"Core UI and navigation":source/ui.md \
+  BRD:"Board setup and placement":source/brd.md \
+  RTE:"Routing and copper":source/rte.md \
+  RUL:"Rules, verification and analysis":source/rul.md \
+  LIB:"Libraries, 3D and data exchange":source/lib.md \
+  OUT:"Outputs, documentation and release":source/out.md
 ../../.venv-docs/bin/sphinx-build -q -b html . _build/html
 echo "built: $(pwd)/_build/html/index.html"

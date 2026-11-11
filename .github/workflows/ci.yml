@@ -27,6 +27,8 @@ jobs:
           dpkg -L kicad-demos | grep -m3 kicad_pcb || true
       - name: Corpus
         run: scripts/make-corpus.sh
+      - name: Requirements follow the writing guide
+        run: python3 scripts/reqs_lint.py docs/requirements/source/*.md
       - name: Build
         run: cargo build --release --workspace --all-targets
       - name: Tests

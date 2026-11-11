@@ -51,7 +51,7 @@ def parse(md: str):
             continue
         if cur is None:
             continue
-        m = re.match(r"^\s*[-*]\s*\*{0,2}(Statement|Detail|Found in|Priority|Sources|Rationale|Notes?)\*{0,2}\s*:\s*(.*)$", line)
+        m = re.match(r"^\s*[-*]\s*\*{0,2}(ID|Statement|Detail|Found in|Priority|Sources|Was|Rationale|Notes?)\*{0,2}\s*:\s*(.*)$", line)
         if m:
             field = m.group(1).lower()
             cur["fields"][field] = m.group(2).strip()
@@ -107,7 +107,9 @@ def render(code: str, title: str, reqs, intro: str = "", drop=None, related=None
             pri = "should"
         fi = found(f.get("found in", ""))
         key = f"{code}_{i:03d}"
-        rid = f"REQ_{key}"
+        rid = one_line(f["id"]) if f.get("id") else f"REQ_{key}"
+        if f.get("id"):
+            key = rid[len("REQ_"):]
         if key in drop:
             continue  # merged into another area's requirement (see merges.py)
         out.append(f".. req:: {one_line(r['title']).replace(chr(10), ' ')}")
@@ -137,6 +139,9 @@ def render(code: str, title: str, reqs, intro: str = "", drop=None, related=None
             if f.get(extra):
                 out.append("   " + esc(one_line(f[extra])))
                 out.append("")
+        if f.get("was"):
+            out.append("   Surveyed as: " + one_line(f["was"]) + ".")
+            out.append("")
         if f.get("sources"):
             srcs = [s.strip() for s in re.split(r"[;,]\s+|\s+(?=https?://)", one_line(f["sources"])) if s.strip()]
             out.append("   Sources:")
@@ -169,7 +174,7 @@ def main():
         pri = lambda r: (one_line(r["fields"].get("priority", "should")).split() or ["should"])[0].lower().strip(".,")
         summary.append((code, title, len(kept_reqs), *(sum(1 for r in kept_reqs if pri(r) == p) for p in ("must", "should", "could"))))
         kept = len(reqs) - sum(1 for d in drop if d.startswith(code + "_"))
-        print(f"{code}: {kept} requirements ({len(reqs)} surveyed) -> {outdir / (code.lower() + '.rst')}")
+        print(f"{code}: {kept} requirements -> {outdir / (code.lower() + '.rst')}")
     # Counts table, regenerated with the pages so it never goes stale.
     rows = ["Area,Requirements,Must,Should,Could"]
     tot = [0, 0, 0, 0]

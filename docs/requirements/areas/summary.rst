@@ -3,10 +3,10 @@
    :widths: 40, 15, 15, 15, 15
 
    Area,Requirements,Must,Should,Could
-   "Core UI and navigation (UI)",153,77,51,25
-   "Board setup and placement (BRD)",136,52,62,22
-   "Routing and copper (RTE)",132,58,58,16
-   "Rules, verification and analysis (RUL)",167,83,53,31
-   "Libraries, 3D and data exchange (LIB)",133,56,56,21
-   "Outputs, documentation and release (OUT)",120,55,51,14
-   **Total**,**841**,**381**,**331**,**129**
+   "Core UI and navigation (UI)",275,148,90,37
+   "Board setup and placement (BRD)",214,96,90,28
+   "Routing and copper (RTE)",166,83,66,17
+   "Rules, verification and analysis (RUL)",215,113,65,37
+   "Libraries, 3D and data exchange (LIB)",182,82,75,25
+   "Outputs, documentation and release (OUT)",188,101,68,19
+   **Total**,**1240**,**623**,**454**,**163**

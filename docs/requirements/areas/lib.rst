@@ -1,19 +1,6 @@
 Libraries, 3D and data exchange
 ===============================
 
-Survey basis: KiCad 10 source at 'third_party/kicad' (paths relative to that directory); Altium Designer 24/25 documentation; Cadence OrCAD X (Presto) 24.1/25.1 and Allegro X 23.1/24.1/25.1 public pages. Most Cadence pages on cadence.com and community.cadence.com returned HTTP 403 when fetched. Cadence claims therefore rest on search-result text, Cadence resource pages and reseller (EMA) how-tos, and claims I could not confirm are marked "unknown". OrCAD X PCB Designer/Presto runs on the Allegro database and shares Allegro's Padstack Editor; where only the shared engine is documented, OrCAD X is marked "unknown" unless a source says the feature is there.
-
-Common source shorthands, used in the Sources lines:
-
-- KDOC = https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html
-- A-PAD = https://www.altium.com/documentation/altium-designer/pcb-pad-properties
-- A-LIB = https://www.altium.com/documentation/altium-designer/pcb-libraries
-- A-3D = https://www.altium.com/documentation/altium-designer/pcb/3d-view
-- A-MCAD = https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export
-- A-IF = https://www.altium.com/documentation/altium-designer/design-tools-interfacing
-- O-3D = https://ema-eda.com/how-to-page/how-to-use-3d-functionality-in-orcad-x
-- AX-231 = https://community.cadence.com/cadence_blogs_8/b/pcb/posts/whats-new-in-allegro-x-pcb-editor-in-release-231
-
 .. needtable::
    :filter: area == 'LIB'
    :columns: id, title, priority, kicad, altium, orcad, allegro
@@ -35,18 +22,20 @@ Footprint editor: pads
    :allegro: yes
    :ticad: unassessed
 
-   The footprint editor shall provide circular, rectangular, oval (obround), rounded-rectangle (corner radius as ratio or absolute), chamfered-rectangle (selectable corners), trapezoidal and octagonal pad shapes.
+   ticad shall provide circular, rectangular, oval, rounded-rectangle, chamfered-rectangle, trapezoidal and octagonal pad shapes, with a corner radius as a ratio or an absolute value on rounded rectangles and selectable corners on chamfered rectangles.
 
-   KiCad PAD_SHAPE: circle, rect, oval, trapezoid, roundrect, chamfered rect, custom. Altium: Round, Rectangular, Octagonal, Rounded Rectangle, Chamfered Rectangle, Donut, Custom. Allegro/OrCAD Padstack Editor: circle, square, oblong, rectangle, rounded/chamfered rectangle, octagon, donut, plus shape symbols.
+   KiCad offers circle, rect, oval, trapezoid, roundrect, chamfered rect and custom. Altium adds donut shapes. The Allegro and OrCAD X Padstack Editor offers circle, square, oblong, rectangle, rounded and chamfered rectangle, octagon and donut.
+
+   Surveyed as: SRV_LIB_001.
 
    Sources:
 
-   - pcbnew/padstack.h
-   - pcbnew/dialogs/dialog_pad_properties.cpp
-   - A-PAD
+   - kicad:pcbnew/padstack.h
+   - kicad:pcbnew/dialogs/dialog_pad_properties.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-pad-properties
    - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/why-move-up-to-allegro-17-2-2016-new-padstack-editor-more-than-just-a-new-gui-reason-3-of-10
 
-.. req:: Custom (primitive-based) pad shapes
+.. req:: Custom pad shapes
    :id: REQ_LIB_002
    :status: proposed
    :priority: must
@@ -58,19 +47,20 @@ Footprint editor: pads
    :allegro: yes
    :ticad: unassessed
 
-   The footprint editor shall support custom pad shapes built from polygons, lines, arcs, circles and rectangles on top of an anchor pad, and shall let the user convert drawn graphics into a pad and break a custom pad back into graphics.
+   ticad shall build a custom pad shape from polygons, lines, arcs, circles and rectangles around an anchor pad.
 
-   KiCad: custom pads with primitives and an anchor shape, plus Explode Pad / Recombine Pad ('explodePad', 'recombinePad'); the zone-clearance mode can follow the outline or the convex hull. Altium: Custom Shape pads edited by vertex, or created from a Region. Allegro: shape symbols (.ssm) used as pad geometry.
+   KiCad: custom pads with primitives and an anchor shape, plus Explode Pad and Recombine Pad; zone clearance can follow the outline or the convex hull. Altium: Custom Shape pads edited by vertex, or created from a Region. Allegro: shape symbols (.ssm) used as pad geometry.
+
+   Surveyed as: SRV_LIB_002.
 
    Sources:
 
-   - pcbnew/padstack.h (CUSTOM
-   - CUSTOM_SHAPE_ZONE_MODE)
-   - pcbnew/tools/pcb_actions.cpp
-   - A-PAD
+   - kicad:pcbnew/padstack.h
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-pad-properties
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/pcb-design/5491/allegro-padstacks-defined-geometry-vs-flash
 
-.. req:: Per-layer padstack definition
+.. req:: Pad creation from graphics
    :id: REQ_LIB_003
    :status: proposed
    :priority: must
@@ -82,18 +72,70 @@ Footprint editor: pads
    :allegro: yes
    :ticad: unassessed
 
-   The editor shall allow a pad's copper shape and size to differ per copper layer, in at least three modes: same on all layers, top/inner/bottom, and fully per-layer.
+   ticad shall convert selected drawn graphics into a custom pad.
 
-   KiCad PADSTACK modes: NORMAL, FRONT_INNER_BACK, CUSTOM. Altium: Simple, Top-Middle-Bottom, Full Stack. Allegro Padstack Editor: a Design Layers tab with a row per BEGIN/INTERNAL/END and per named layer.
+   KiCad: custom pads with primitives and an anchor shape, plus Explode Pad and Recombine Pad; zone clearance can follow the outline or the convex hull. Altium: Custom Shape pads edited by vertex, or created from a Region. Allegro: shape symbols (.ssm) used as pad geometry.
+
+   Surveyed as: SRV_LIB_002.
 
    Sources:
 
-   - pcbnew/padstack.h
-   - A-PAD
-   - AX-231
+   - kicad:pcbnew/padstack.h
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-pad-properties
+   - https://community.cadence.com/cadence_technology_forums/pcb-design/f/pcb-design/5491/allegro-padstacks-defined-geometry-vs-flash
 
-.. req:: Anti-pad, thermal-relief and keepout geometry per layer
+.. req:: Custom pad explosion
    :id: REQ_LIB_004
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall break a custom pad back into its graphic primitives.
+
+   KiCad: custom pads with primitives and an anchor shape, plus Explode Pad and Recombine Pad; zone clearance can follow the outline or the convex hull. Altium: Custom Shape pads edited by vertex, or created from a Region. Allegro: shape symbols (.ssm) used as pad geometry.
+
+   Surveyed as: SRV_LIB_002.
+
+   Sources:
+
+   - kicad:pcbnew/padstack.h
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-pad-properties
+   - https://community.cadence.com/cadence_technology_forums/pcb-design/f/pcb-design/5491/allegro-padstacks-defined-geometry-vs-flash
+
+.. req:: Per-layer pad shape modes
+   :id: REQ_LIB_005
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall let a padstack define the copper shape and size per copper layer in three modes: identical on all layers, top with inner and bottom, and fully per layer.
+
+   KiCad PADSTACK modes: NORMAL, FRONT_INNER_BACK, CUSTOM. Altium: Simple, Top-Middle-Bottom, Full Stack. Allegro Padstack Editor: a Design Layers tab with a row per begin, internal and end layer and per named layer.
+
+   Surveyed as: SRV_LIB_003.
+
+   Sources:
+
+   - kicad:pcbnew/padstack.h
+   - https://www.altium.com/documentation/altium-designer/pcb-pad-properties
+   - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/whats-new-in-allegro-x-pcb-editor-in-release-231
+
+.. req:: Per-layer anti-pad shape
+   :id: REQ_LIB_006
    :status: proposed
    :priority: should
    :area: LIB
@@ -104,80 +146,41 @@ Footprint editor: pads
    :allegro: yes
    :ticad: unassessed
 
-   The padstack shall carry, per copper layer, an optional anti-pad (plane clearance) shape and an optional thermal-relief shape, plus an optional per-layer route keepout, each of which overrides rule-derived defaults.
+   ticad shall let a padstack carry an optional anti-pad shape on each copper layer that overrides the rule-derived plane clearance.
 
-   Allegro: per-layer Regular Pad, Thermal Relief, Anti Pad and Keepout columns; thermal pads can be flash symbols (.fsm). KiCad derives anti-pads and thermals from clearance and zone rules, with per-pad overrides. Altium derives them from Power Plane rules plus pad/via templates.
+   Allegro: per-layer Regular Pad, Thermal Relief, Anti Pad and Keepout columns; thermal shapes can be flash symbols (.fsm). KiCad derives anti-pads and thermals from clearance and zone rules, with per-pad overrides. Altium derives them from power plane rules plus pad and via templates.
+
+   Surveyed as: SRV_LIB_004.
 
    Sources:
 
    - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/why-move-up-to-allegro-17-2-2016-new-padstack-editor-more-than-just-a-new-gui-reason-3-of-10
-   - pcbnew/pad.h
+   - kicad:pcbnew/pad.h
 
-.. req:: Per-pad thermal relief settings
-   :id: REQ_LIB_005
+.. req:: Per-layer thermal relief shape
+   :id: REQ_LIB_007
    :status: proposed
-   :priority: must
+   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
-   :kicad: yes
+   :kicad: partial
    :altium: partial
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   Each pad shall allow overrides of zone connection style (solid, thermal relief, none, inherited), thermal spoke width, thermal gap and spoke angle.
+   ticad shall let a padstack carry an optional thermal relief shape on each copper layer that overrides the rule-derived thermal relief.
 
-   KiCad pad properties Connection to Zones, Thermal relief spoke width/gap/angle. Altium sets these with Polygon Connect Style rules scoped to pads. Allegro uses thermal shapes per padstack, or dynamic thermals from shape parameters.
+   Allegro: per-layer Regular Pad, Thermal Relief, Anti Pad and Keepout columns; thermal shapes can be flash symbols (.fsm). KiCad derives anti-pads and thermals from clearance and zone rules, with per-pad overrides. Altium derives them from power plane rules plus pad and via templates.
 
-   Sources:
-
-   - pcbnew/dialogs/dialog_pad_properties_base.h
-   - https://www.altium.com/documentation/altium-designer/pcb-plane-rule-polygon-connect-style
-   - AX-231
-
-.. req:: Pad type: through-hole, SMD, edge connector, NPTH, aperture-only
-   :id: REQ_LIB_006
-   :status: proposed
-   :priority: must
-   :area: LIB
-   :subarea: Footprint editor: pads
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   The editor shall distinguish plated through-hole, SMD, edge-connector, non-plated hole and aperture-only (no copper, e.g. paste or mask opening only) pad types.
-
-   KiCad pad types PTH, SMD, Edge Connector, NPTH (mechanical), and SMD Aperture (no copper). Altium: Plated checkbox, single-layer pads on any layer. Allegro: Plated/Non-plated drill, plus SMD pads defined by having no drill.
+   Surveyed as: SRV_LIB_004.
 
    Sources:
 
-   - pcbnew/pad.h
-   - A-PAD
+   - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/why-move-up-to-allegro-17-2-2016-new-padstack-editor-more-than-just-a-new-gui-reason-3-of-10
+   - kicad:pcbnew/pad.h
 
-.. req:: Drill and slot definition
-   :id: REQ_LIB_007
-   :status: proposed
-   :priority: must
-   :area: LIB
-   :subarea: Footprint editor: pads
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   Pads shall support round drills and slotted holes with independent X/Y size, a hole offset from the pad centre, and plating state.
-
-   KiCad drill shape circle/oblong plus Offset X/Y. Altium: Round, Rectangular and Slot holes, and Copper Offset from the hole centre. Allegro: circle, square, oval slot, rectangle slot, with drill tolerances and drill symbol figure/characters.
-
-   Sources:
-
-   - pcbnew/padstack.h (DRILL_PROPS)
-   - A-PAD
-
-.. req:: Drill symbol and tolerance data
+.. req:: Per-layer pad route keepout
    :id: REQ_LIB_008
    :status: proposed
    :priority: should
@@ -189,59 +192,65 @@ Footprint editor: pads
    :allegro: yes
    :ticad: unassessed
 
-   Each drilled pad and via shall carry drill tolerance (+/-) and drill-chart symbol attributes that feed the drill table and fabrication drawing.
+   ticad shall let a padstack carry an optional route keepout on each copper layer.
 
-   Allegro Padstack Editor Drill tab: drill tolerance, figure, characters, non-standard drill type (laser, plasma, punch, wet/dry etching). KiCad generates drill map symbols automatically. Altium assigns drill symbols in the Drill Table settings.
+   Allegro: per-layer Regular Pad, Thermal Relief, Anti Pad and Keepout columns; thermal shapes can be flash symbols (.fsm). KiCad derives anti-pads and thermals from clearance and zone rules, with per-pad overrides. Altium derives them from power plane rules plus pad and via templates.
+
+   Surveyed as: SRV_LIB_004.
 
    Sources:
 
-   - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/57509/how-to-force-pcb-designer-to-update-existing-design-padstacks-with-newly-added-drill-tolerances
-   - pcbnew/exporters/gendrill_writer_base.cpp
+   - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/why-move-up-to-allegro-17-2-2016-new-padstack-editor-more-than-just-a-new-gui-reason-3-of-10
+   - kicad:pcbnew/pad.h
 
-.. req:: Back-drill, counterbore and countersink in the padstack
+.. req:: Per-pad thermal relief overrides
    :id: REQ_LIB_009
    :status: proposed
-   :priority: should
+   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
-   :altium: yes
-   :orcad: unknown
+   :altium: partial
+   :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The padstack shall be able to define back-drilling (top, bottom or both, with diameter and stub/depth) and counterbore/countersink post-machining (diameter, depth, angle) from either side.
+   ticad shall let the user override, for each pad, the zone connection style (solid, thermal relief, none or inherited), the thermal spoke width, the thermal gap and the spoke angle.
 
-   KiCad 10 PADSTACK: BACKDRILL_MODE (none, bottom, top, both) and POST_MACHINING_PROPS (mode, size, depth, angle). Allegro 23.1: counterbore/countersink defined from the primary or secondary side (Secondary Drill tab), with backdrill setup options. Altium: counterbore/countersink pad holes, which CoDesigner passes to MCAD.
+   KiCad pad properties: Connection to Zones and thermal relief spoke width, gap and angle. Altium sets these with Polygon Connect Style rules scoped to a pad. Allegro uses thermal shapes per padstack, or dynamic thermals from shape parameters.
+
+   Surveyed as: SRV_LIB_005.
 
    Sources:
 
-   - pcbnew/padstack.h
-   - AX-231
-   - https://www.altium.com/documentation/altium-codesigner/new
+   - kicad:pcbnew/dialogs/dialog_pad_properties_base.h
+   - https://www.altium.com/documentation/altium-designer/pcb-plane-rule-polygon-connect-style
+   - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/whats-new-in-allegro-x-pcb-editor-in-release-231
 
-.. req:: Via protection (IPC-4761) properties
+.. req:: Pad types
    :id: REQ_LIB_010
    :status: proposed
-   :priority: should
+   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
    :altium: yes
-   :orcad: unknown
-   :allegro: unknown
+   :orcad: yes
+   :allegro: yes
    :ticad: unassessed
 
-   Padstacks shall record, per side, tenting/covering, plugging, filling and capping so that via protection types (IPC-4761) can be specified and exported.
+   ticad shall distinguish plated through-hole, SMD, edge-connector, non-plated hole and aperture-only pad types, where an aperture-only pad has no copper.
 
-   KiCad 10 MASK_LAYER_PROPS has_covering/has_plugging, and DRILL_PROPS is_filled/is_capped. Altium: Tented, plus via types in Pad/Via templates (Fill/Cap). Allegro: via fill/plugging attributes. IPC-2581 can carry these to fabrication.
+   KiCad pad types: PTH, SMD, Edge Connector, NPTH (mechanical) and SMD Aperture. Altium: a Plated checkbox and single-layer pads on any layer. Allegro: plated or non-plated drill, with SMD pads defined by having no drill.
+
+   Surveyed as: SRV_LIB_006.
 
    Sources:
 
-   - pcbnew/padstack.h
-   - https://www.altium.com/documentation/altium-designer/components-libraries/pad-via-templates-libraries
+   - kicad:pcbnew/pad.h
+   - https://www.altium.com/documentation/altium-designer/pcb-pad-properties
 
-.. req:: Solder mask and paste per pad
+.. req:: Drill and slot definition
    :id: REQ_LIB_011
    :status: proposed
    :priority: must
@@ -253,18 +262,117 @@ Footprint editor: pads
    :allegro: yes
    :ticad: unassessed
 
-   Each pad shall allow solder-mask expansion, paste expansion (absolute and ratio) and mask/paste on-off overrides per outer side, defaulting to board rules when unset.
+   ticad shall define pad holes as round or slotted with independent X and Y sizes, an offset from the pad centre and a plating state.
 
-   KiCad MASK_LAYER_PROPS (solder_mask_margin, solder_paste_margin, ratio, has_solder_mask, has_solder_paste). Altium: Solder/Paste Mask Expansion (Rule, Manual or Custom Shape, with offset). Allegro: SOLDERMASK/PASTEMASK layers in the padstack; OrCAD X 25.1 allows in-canvas mask edits from the Property panel.
+   KiCad: drill shape circle or oblong, plus Offset X and Y. Altium: Round, Rectangular and Slot holes, and a Copper Offset from the hole centre. Allegro: circle, square, oval slot and rectangle slot, with drill tolerances and drill symbol figure and characters.
+
+   Surveyed as: SRV_LIB_007.
 
    Sources:
 
-   - pcbnew/padstack.h
-   - A-PAD
-   - https://www.ema-eda.com/ema-resources/videos/in-design-pad-editing-in-orcad-x-25-1/
+   - kicad:pcbnew/padstack.h
+   - https://www.altium.com/documentation/altium-designer/pcb-pad-properties
 
-.. req:: Custom paste aperture patterns
+.. req:: Drill tolerance and symbol
    :id: REQ_LIB_012
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: partial
+   :altium: partial
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall store a drill tolerance and a drill-chart symbol on each drilled pad and via for use in the drill table and the fabrication drawing.
+
+   Allegro Padstack Editor Drill tab: tolerance, figure, characters and non-standard drill type (laser, plasma, punch, wet or dry etching). KiCad generates drill map symbols automatically. Altium assigns drill symbols in the Drill Table settings.
+
+   Surveyed as: SRV_LIB_008.
+
+   Sources:
+
+   - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/57509/how-to-force-pcb-designer-to-update-existing-design-padstacks-with-newly-added-drill-tolerances
+   - kicad:pcbnew/exporters/gendrill_writer_base.cpp
+
+.. req:: Back-drill definition
+   :id: REQ_LIB_013
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: yes
+   :altium: yes
+   :orcad: partial
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall define back-drilling of a via or through-hole pad from the top side, the bottom side or both, to a drill-stop layer or a maximum stub length.
+
+   KiCad 10 PADSTACK: BACKDRILL_MODE (none, bottom, top, both) and POST_MACHINING_PROPS (mode, size, depth, angle). Allegro 23.1: counterbore and countersink from the primary or secondary side (Secondary Drill tab), with backdrill setup options. Altium: counterbore and countersink pad holes, which CoDesigner passes to MCAD.
+
+   Surveyed as: SRV_LIB_009, SRV_BRD_029, SRV_RTE_080.
+
+   Sources:
+
+   - kicad:pcbnew/padstack.h
+   - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/whats-new-in-allegro-x-pcb-editor-in-release-231
+   - https://www.altium.com/documentation/altium-codesigner/new
+   - kicad:pcbnew/dialogs/dialog_track_via_properties_base.h
+   - https://www.altium.com/documentation/altium-designer/pcb/defining-layer-stack
+   - https://altium.com/documentation/altium-designer/pcb-high-speed-rule-max-via-stub-length-back-drilling
+
+.. req:: Counterbore and countersink definition
+   :id: REQ_LIB_014
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: yes
+   :altium: yes
+   :orcad: unknown
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall define counterbore and countersink post-machining in a padstack from either side, with a diameter, a depth and an angle.
+
+   KiCad 10 PADSTACK: BACKDRILL_MODE (none, bottom, top, both) and POST_MACHINING_PROPS (mode, size, depth, angle). Allegro 23.1: counterbore and countersink from the primary or secondary side (Secondary Drill tab), with backdrill setup options. Altium: counterbore and countersink pad holes, which CoDesigner passes to MCAD.
+
+   Surveyed as: SRV_LIB_009.
+
+   Sources:
+
+   - kicad:pcbnew/padstack.h
+   - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/whats-new-in-allegro-x-pcb-editor-in-release-231
+   - https://www.altium.com/documentation/altium-codesigner/new
+
+.. req:: Via protection properties
+   :id: REQ_LIB_015
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: yes
+   :altium: yes
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall record tenting, plugging, filling and capping per side on a padstack so that the IPC-4761 via protection types can be specified and exported.
+
+   KiCad 10: MASK_LAYER_PROPS has_covering and has_plugging, and DRILL_PROPS is_filled and is_capped. Altium: Tented, plus fill and cap types in pad and via templates. Allegro: via fill and plugging attributes are not confirmed.
+
+   Surveyed as: SRV_LIB_010, SRV_RTE_081.
+
+   Sources:
+
+   - kicad:pcbnew/padstack.h
+   - https://www.altium.com/documentation/altium-designer/components-libraries/pad-via-templates-libraries
+   - kicad:pcbnew/pcb_track.h
+
+.. req:: Solder mask and paste per pad
+   :id: REQ_LIB_016
    :status: proposed
    :priority: must
    :area: LIB
@@ -275,18 +383,44 @@ Footprint editor: pads
    :allegro: yes
    :ticad: unassessed
 
-   The footprint editor shall allow paste apertures independent of copper pads (e.g. window-pane paste on exposed thermal pads) and shall exclude those apertures from copper connectivity.
+   ticad shall let the user set, for each pad, the solder-mask expansion, the paste expansion (absolute or ratio) and mask and paste on or off per outer side, defaulting to the board values when unset.
 
-   KiCad: aperture pads or graphics on the paste layer. Altium: Custom Shape mask expansions, or regions on the paste layer. Allegro: paste shapes drawn in the symbol, with null paste in the padstack.
+   KiCad MASK_LAYER_PROPS: solder_mask_margin, solder_paste_margin, ratio, has_solder_mask and has_solder_paste. Altium: Solder and Paste Mask Expansion by Rule, Manual or Custom Shape with an offset. Allegro: SOLDERMASK and PASTEMASK layers in the padstack; OrCAD X 25.1 edits mask in the canvas from the Property panel.
+
+   Surveyed as: SRV_LIB_011.
 
    Sources:
 
-   - pcbnew/pad.h
-   - A-PAD
+   - kicad:pcbnew/padstack.h
+   - https://www.altium.com/documentation/altium-designer/pcb-pad-properties
+   - https://www.ema-eda.com/ema-resources/videos/in-design-pad-editing-in-orcad-x-25-1/
+
+.. req:: Paste apertures independent of copper
+   :id: REQ_LIB_017
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall let the user define paste apertures independent of the copper pad, such as a window-pane pattern on an exposed thermal pad, that carry no connectivity.
+
+   KiCad: aperture pads or graphics on the paste layer. Altium: Custom Shape mask expansions, or regions on the paste layer. Allegro: paste shapes drawn in the symbol, with null paste in the padstack.
+
+   Surveyed as: SRV_LIB_012.
+
+   Sources:
+
+   - kicad:pcbnew/pad.h
+   - https://www.altium.com/documentation/altium-designer/pcb-pad-properties
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/43544/how-tomake-a-custom-pastemask-shape
 
 .. req:: Pad fabrication property
-   :id: REQ_LIB_013
+   :id: REQ_LIB_018
    :status: proposed
    :priority: must
    :area: LIB
@@ -297,17 +431,19 @@ Footprint editor: pads
    :allegro: partial
    :ticad: unassessed
 
-   Pads shall carry a fabrication property chosen from at least none, BGA, fiducial (local/global), test point, heatsink, castellated, mechanical and press-fit, and the property shall be honoured by checks and outputs.
+   ticad shall assign each pad one fabrication property from none, BGA, global fiducial, local fiducial, test point, heatsink, castellated, mechanical and press-fit.
 
-   KiCad PAD_PROP enum: NONE, BGA, FIDUCIAL_GLBL, FIDUCIAL_LOCAL, TESTPOINT, HEATSINK, CASTELLATED, MECHANICAL, PRESSFIT, mapped to Gerber X2 attributes. Altium: Testpoint (fabrication/assembly, top/bottom). A dedicated castellated or fiducial flag is not documented; fiducials are usually separate components. Allegro: testpoint property and fiducial symbols.
+   KiCad PAD_PROP enum maps to Gerber X2 attributes, and checks and outputs honour the value. Altium: a Testpoint property for fabrication or assembly; no dedicated castellated or fiducial flag is documented. Allegro: a testpoint property and fiducial symbols.
+
+   Surveyed as: SRV_LIB_013.
 
    Sources:
 
-   - pcbnew/padstack.h (PAD_PROP)
-   - A-PAD
+   - kicad:pcbnew/padstack.h
+   - https://www.altium.com/documentation/altium-designer/pcb-pad-properties
 
 .. req:: Test point designation
-   :id: REQ_LIB_014
+   :id: REQ_LIB_019
    :status: proposed
    :priority: should
    :area: LIB
@@ -318,163 +454,62 @@ Footprint editor: pads
    :allegro: yes
    :ticad: unassessed
 
-   The editor shall let pads and vias be marked as fabrication and/or assembly test points on a given side, for use in test-point reports and IPC-D-356 export.
+   ticad shall let the user mark a pad or via as a fabrication test point or an assembly test point on a chosen side.
 
-   Altium: Testpoint checkboxes per pad/via, plus the Testpoint Style and Usage rules. KiCad: the TESTPOINT pad property and IPC-D-356 export. Allegro: Testprep (Manufacture > Testprep).
+   Marked points feed test-point reports and IPC-D-356 export. Altium: Testpoint checkboxes per pad and via, plus the Testpoint Style and Usage rules. KiCad: the TESTPOINT pad property; Allegro: Testprep.
 
-   Sources:
-
-   - pcbnew/exporters/export_d356.cpp
-   - A-PAD
-
-.. req:: Pad number, pin function and pin type
-   :id: REQ_LIB_015
-   :status: proposed
-   :priority: must
-   :area: LIB
-   :subarea: Footprint editor: pads
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   Each pad shall have a pad number (alphanumeric, not necessarily unique), and shall be able to hold a pin function name and an electrical pin type taken from the netlist.
-
-   KiCad PAD number, pin function and pin type (shown on the pad when zoomed in). Altium: Designator plus net from the ECO. Allegro: pin number, with pin name and pin use from the device file.
+   Surveyed as: SRV_LIB_014.
 
    Sources:
 
-   - pcbnew/pad.h
+   - kicad:pcbnew/exporters/export_d356.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-pad-properties
 
-.. req:: Pad-to-die length and delay
-   :id: REQ_LIB_016
-   :status: proposed
-   :priority: should
-   :area: LIB
-   :subarea: Footprint editor: pads
-   :kicad: yes
-   :altium: yes
-   :orcad: unknown
-   :allegro: yes
-   :ticad: unassessed
-
-   Pads shall carry an optional pad-to-die (package) length and/or delay that length matching includes.
-
-   KiCad pad-to-die length and delay ('SetPadToDieLength', 'GetPadToDieDelay'). Altium: Pin Package Length in the footprint pad properties. Allegro: PIN_DELAY property on pins.
-
-   Sources:
-
-   - pcbnew/pad.h
-   - A-PAD
-
-.. req:: Net-tie and jumper pad groups
-   :id: REQ_LIB_017
-   :status: proposed
-   :priority: should
-   :area: LIB
-   :subarea: Footprint editor: pads
-   :kicad: yes
-   :altium: yes
-   :orcad: unknown
-   :allegro: partial
-   :ticad: unassessed
-
-   The footprint shall be able to declare groups of pads that are deliberately shorted (net ties) and groups of pads that are internally connected jumpers, so that DRC and netlisting treat them correctly.
-
-   KiCad: net-tie pad groups (CheckNetTiePadGroups), jumper pad groups, and "duplicate pad numbers are jumpers". Altium: Jumper ID (1-1000) on pads, and the Net Tie component type.
-
-   Sources:
-
-   - pcbnew/footprint.h (JumperPadGroups)
-   - pcbnew/footprint.cpp
-   - A-PAD
-
-.. req:: Pad numbering and renumbering tool
-   :id: REQ_LIB_018
-   :status: proposed
-   :priority: must
-   :area: LIB
-   :subarea: Footprint editor: pads
-   :kicad: yes
-   :altium: unknown
-   :orcad: unknown
-   :allegro: unknown
-   :ticad: unassessed
-
-   The footprint editor shall provide an interactive renumbering tool that assigns pad numbers in click order (or by geometric sweep) from a start value, increment and optional prefix.
-
-   KiCad: Renumber Pads ('enumeratePads', dialog_enum_pads: first number, increment, prefix). Altium: no dedicated "Renumber Pads" command was found in the docs (Positional Re-Annotate covers free pads). Allegro: pin renumbering in the symbol editor (command name unverified).
-
-   Sources:
-
-   - pcbnew/dialogs/dialog_enum_pads.cpp
-   - pcbnew/tools/pcb_actions.cpp
-
-.. req:: Pad arrays
-   :id: REQ_LIB_019
-   :status: proposed
-   :priority: must
-   :area: LIB
-   :subarea: Footprint editor: pads
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   The editor shall create linear (grid) and circular arrays of pads with automatic numbering schemes (numeric, alphabetic, BGA-style row/column, skipping I/O/Q/S/X/Z, etc.).
-
-   KiCad Create Array dialog: grid and circular arrays, with numbering options including the BGA style. Altium: Paste Special > Paste Array. Allegro: Add Pin with rows/columns and pin-number increment.
-
-   Sources:
-
-   - pcbnew/dialogs/dialog_create_array.cpp
-   - A-LIB
-
-.. req:: Tabular pad editing
+.. req:: Pad number
    :id: REQ_LIB_020
    :status: proposed
-   :priority: should
+   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
    :altium: yes
    :orcad: yes
-   :allegro: unknown
+   :allegro: yes
    :ticad: unassessed
 
-   The footprint editor shall offer a spreadsheet view of all pads (number, position, size, shape, drill, type) for bulk inspection and editing.
+   ticad shall give each pad an alphanumeric pad number that need not be unique within the footprint.
 
-   KiCad 10: Pad Table ('padTable', dialog_fp_edit_pad_table). OrCAD X HotFix 003: spreadsheet-like pin-location editing in the Presto footprint editor. Altium: PCB List panel.
+   KiCad: pad number, pin function and pin type shown on the pad when zoomed in. Altium: Designator plus net from the ECO. Allegro: pin number, with pin name and pin use from the device file.
+
+   Surveyed as: SRV_LIB_015.
 
    Sources:
 
-   - pcbnew/dialogs/dialog_fp_edit_pad_table.cpp
-   - https://resources.pcb.cadence.com/vidyard-all-players-12/orcad-x-feature-new-features-in-presto-footprint-editor
+   - kicad:pcbnew/pad.h
 
-.. req:: Default pad properties and push to similar pads
+.. req:: Pad pin function and type
    :id: REQ_LIB_021
    :status: proposed
-   :priority: should
+   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
    :altium: yes
-   :orcad: unknown
+   :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The editor shall let the user set default properties for new pads and copy one pad's properties to all similar pads in the footprint or board.
+   ticad shall store on each pad a pin function name and an electrical pin type taken from the netlist.
 
-   KiCad: Default Pad Properties, plus Push Pad Properties to other pads (same shape/type filters). Altium: Find Similar Objects followed by Properties edit. Allegro: padstack replace (Tools > Padstack > Replace).
+   KiCad: pad number, pin function and pin type shown on the pad when zoomed in. Altium: Designator plus net from the ECO. Allegro: pin number, with pin name and pin use from the device file.
+
+   Surveyed as: SRV_LIB_015.
 
    Sources:
 
-   - pcbnew/dialogs/dialog_push_pad_properties.cpp
-   - pcbnew/tools/pcb_actions.cpp
+   - kicad:pcbnew/pad.h
 
-.. req:: Unused-layer pad removal
+.. req:: Pad-to-die length and delay
    :id: REQ_LIB_022
    :status: proposed
    :priority: should
@@ -486,22 +521,208 @@ Footprint editor: pads
    :allegro: yes
    :ticad: unassessed
 
-   Also covers BRD_113 (the same feature as surveyed in another area).
+   ticad shall store an optional pad-to-die length or delay on each pad and add it to the net length used in length matching.
 
-   The editor shall be able to remove (or keep) the copper annulus of through-hole pads and vias on layers with no connection, per pad or globally.
+   KiCad: pad-to-die length and delay (SetPadToDieLength, GetPadToDieDelay). Altium: Pin Package Length in the footprint pad properties. Allegro: a PIN_DELAY property on pins.
 
-   KiCad: Remove Unused Pads (dialog_unused_pad_layers) and UNCONNECTED_LAYER_MODE. Altium: Remove unused pad shapes. Allegro: Unused pad suppression (dynamic).
+   Surveyed as: SRV_LIB_016.
 
    Sources:
 
-   - pcbnew/dialogs/dialog_unused_pad_layers.cpp
-   - pcbnew/padstack.h
+   - kicad:pcbnew/pad.h
+   - https://www.altium.com/documentation/altium-designer/pcb-pad-properties
+
+.. req:: Net-tie pad groups
+   :id: REQ_LIB_023
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: yes
+   :altium: yes
+   :orcad: unknown
+   :allegro: partial
+   :ticad: unassessed
+
+   ticad shall let a footprint declare net-tie pad groups whose members DRC accepts as deliberately shorted.
+
+   KiCad: net-tie pad groups (CheckNetTiePadGroups), jumper pad groups, and duplicate pad numbers treated as jumpers. Altium: Jumper ID (1-1000) on pads, and the Net Tie component type.
+
+   Surveyed as: SRV_LIB_017.
+
+   Sources:
+
+   - kicad:pcbnew/footprint.h
+   - kicad:pcbnew/footprint.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-pad-properties
+
+.. req:: Jumper pad groups
+   :id: REQ_LIB_024
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: yes
+   :altium: yes
+   :orcad: unknown
+   :allegro: partial
+   :ticad: unassessed
+
+   ticad shall let a footprint declare jumper pad groups whose members netlisting treats as internally connected.
+
+   KiCad: net-tie pad groups (CheckNetTiePadGroups), jumper pad groups, and duplicate pad numbers treated as jumpers. Altium: Jumper ID (1-1000) on pads, and the Net Tie component type.
+
+   Surveyed as: SRV_LIB_017.
+
+   Sources:
+
+   - kicad:pcbnew/footprint.h
+   - kicad:pcbnew/footprint.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-pad-properties
+
+.. req:: Interactive pad renumbering
+   :id: REQ_LIB_025
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: yes
+   :altium: unknown
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall provide an interactive renumbering tool that assigns pad numbers in click order or by geometric sweep from a start value, an increment and an optional prefix.
+
+   KiCad: Renumber Pads (enumeratePads; dialog_enum_pads with first number, increment and prefix). Altium: no dedicated renumber command was found in the documentation. Allegro: pin renumbering in the symbol editor, command name unverified.
+
+   Surveyed as: SRV_LIB_018.
+
+   Sources:
+
+   - kicad:pcbnew/dialogs/dialog_enum_pads.cpp
+   - kicad:pcbnew/tools/pcb_actions.cpp
+
+.. req:: Pad array creation
+   :id: REQ_LIB_026
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall create linear and circular pad arrays with automatic numbering schemes: numeric, alphabetic, and BGA-style row and column letters that skip the letters I, O, Q, S, X and Z.
+
+   KiCad Create Array dialog: grid and circular arrays with numbering options including BGA style. Altium: Paste Special > Paste Array. Allegro: Add Pin with rows, columns and a pin-number increment.
+
+   Surveyed as: SRV_LIB_019.
+
+   Sources:
+
+   - kicad:pcbnew/dialogs/dialog_create_array.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-libraries
+
+.. req:: Tabular pad editing
+   :id: REQ_LIB_027
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall offer a spreadsheet view of every pad in a footprint, with number, position, size, shape, drill and type columns, for bulk inspection and editing.
+
+   KiCad 10: Pad Table (padTable, dialog_fp_edit_pad_table). OrCAD X HotFix 003: spreadsheet-like pin-location editing in the Presto footprint editor. Altium: the PCB List panel.
+
+   Surveyed as: SRV_LIB_020.
+
+   Sources:
+
+   - kicad:pcbnew/dialogs/dialog_fp_edit_pad_table.cpp
+   - https://resources.pcb.cadence.com/vidyard-all-players-12/orcad-x-feature-new-features-in-presto-footprint-editor
+
+.. req:: Default pad properties
+   :id: REQ_LIB_028
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: yes
+   :altium: yes
+   :orcad: unknown
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall apply user-defined default properties to each new pad.
+
+   KiCad: Default Pad Properties, plus Push Pad Properties to other pads with shape and type filters. Altium: Find Similar Objects followed by a Properties edit. Allegro: padstack replace (Tools > Padstack > Replace).
+
+   Surveyed as: SRV_LIB_021.
+
+   Sources:
+
+   - kicad:pcbnew/dialogs/dialog_push_pad_properties.cpp
+   - kicad:pcbnew/tools/pcb_actions.cpp
+
+.. req:: Pad property copy to similar pad
+   :id: REQ_LIB_029
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: yes
+   :altium: yes
+   :orcad: unknown
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall copy the properties of one pad to every similar pad in the footprint or on the board.
+
+   KiCad: Default Pad Properties, plus Push Pad Properties to other pads with shape and type filters. Altium: Find Similar Objects followed by a Properties edit. Allegro: padstack replace (Tools > Padstack > Replace).
+
+   Surveyed as: SRV_LIB_021.
+
+   Sources:
+
+   - kicad:pcbnew/dialogs/dialog_push_pad_properties.cpp
+   - kicad:pcbnew/tools/pcb_actions.cpp
+
+.. req:: Unused-layer pad removal
+   :id: REQ_LIB_030
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Footprint editor: pads
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall remove or keep the copper annulus of through-hole pads and vias on layers where they have no connection, selectable per pad and globally.
+
+   KiCad: Remove Unused Pads (dialog_unused_pad_layers) and UNCONNECTED_LAYER_MODE. Altium: remove unused pad shapes. Allegro: dynamic unused pad suppression.
+
+   Surveyed as: SRV_LIB_022, SRV_BRD_113.
+
+   Sources:
+
+   - kicad:pcbnew/dialogs/dialog_unused_pad_layers.cpp
+   - kicad:pcbnew/padstack.h
 
 Padstack and via libraries
 --------------------------
 
-.. req:: Standalone padstack editor
-   :id: REQ_LIB_023
+.. req:: Padstack editor
+   :id: REQ_LIB_031
    :status: proposed
    :priority: should
    :area: LIB
@@ -512,17 +733,19 @@ Padstack and via libraries
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall provide a dedicated padstack editor that creates, edits and previews named padstacks (pad and via) with full layer, drill, mask/paste and post-machining definition.
+   ticad shall provide a padstack editor that creates, edits and previews named pad and via padstacks with layer, drill, mask, paste and post-machining definitions.
 
-   Allegro X/OrCAD X Padstack Editor (.pad files) with Start, Drill, Secondary Drill, Drill Symbol, Drill Offset, Design Layers and Mask Layers tabs, plus a 2D/3D preview. Altium: the Pad/Via Template Editor. KiCad has no standalone padstack objects: padstacks live inside each pad or via.
+   Allegro X and OrCAD X Padstack Editor (.pad files) has Start, Drill, Secondary Drill, Drill Symbol, Drill Offset, Design Layers and Mask Layers tabs, plus a 2D and 3D preview. Altium: the Pad Via Template Editor. KiCad has no standalone padstack objects, because each pad or via holds its own padstack.
+
+   Surveyed as: SRV_LIB_023.
 
    Sources:
 
    - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/why-move-up-to-allegro-17-2-2016-new-padstack-editor-more-than-just-a-new-gui-reason-3-of-10
    - https://www.altium.com/documentation/altium-designer/components-libraries/pad-via-templates-libraries
 
-.. req:: Padstack/via template libraries
-   :id: REQ_LIB_024
+.. req:: Padstack libraries
+   :id: REQ_LIB_032
    :status: proposed
    :priority: should
    :area: LIB
@@ -533,16 +756,18 @@ Padstack and via libraries
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall store reusable named pad and via definitions in libraries (project or global), shareable across footprints and boards.
+   ticad shall store named pad and via definitions in project or global libraries that footprints and boards share.
 
-   Altium: \*.PvLib Pad Via Library and the Pad Via Library panel, with templates created from pads selected on a PCB. Allegro: padstack library directories on 'padpath'. KiCad has none: via sizes are netclass/rule values only.
+   Altium: .PvLib Pad Via Library and the Pad Via Library panel, with templates created from pads selected on a board. Allegro: padstack library directories on padpath. KiCad has none, because via sizes are net class and rule values only.
+
+   Surveyed as: SRV_LIB_024.
 
    Sources:
 
    - https://www.altium.com/documentation/altium-designer/components-libraries/pad-via-templates-libraries
 
-.. req:: Padstack library refresh into designs
-   :id: REQ_LIB_025
+.. req:: Padstack update from library
+   :id: REQ_LIB_033
    :status: proposed
    :priority: should
    :area: LIB
@@ -553,16 +778,40 @@ Padstack and via libraries
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall update padstacks placed in a board from their library definitions on request, with options to keep local overrides, and shall report what changed.
+   ticad shall update the padstacks placed on a board from their library definitions on request, keeping local overrides when the user selects that option.
 
-   Allegro: Tools > Padstack > Refresh, and Place > Update Symbols with "Update symbol padstacks from library" and "Reset customizable drill data". Altium: templates linked to a library can be updated. KiCad: only by updating whole footprints.
+   Allegro: Tools > Padstack > Refresh, and Place > Update Symbols with Update symbol padstacks from library and Reset customizable drill data. Altium: templates linked to a library can be updated. KiCad: only by updating whole footprints.
+
+   Surveyed as: SRV_LIB_025.
+
+   Sources:
+
+   - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/59071/allegro-design-17-4-after-revising-pad-stack-what-is-preventing-me-from-updating-the-pad-stack-in-the-design
+
+.. req:: Padstack update report
+   :id: REQ_LIB_034
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Padstack and via libraries
+   :kicad: partial
+   :altium: yes
+   :orcad: unknown
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall report each padstack that an update from the library changed.
+
+   Allegro: Tools > Padstack > Refresh, and Place > Update Symbols with Update symbol padstacks from library and Reset customizable drill data. Altium: templates linked to a library can be updated. KiCad: only by updating whole footprints.
+
+   Surveyed as: SRV_LIB_025.
 
    Sources:
 
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/59071/allegro-design-17-4-after-revising-pad-stack-what-is-preventing-me-from-updating-the-pad-stack-in-the-design
 
 .. req:: Parametric padstack sizing
-   :id: REQ_LIB_026
+   :id: REQ_LIB_035
    :status: proposed
    :priority: could
    :area: LIB
@@ -573,16 +822,18 @@ Padstack and via libraries
    :allegro: unknown
    :ticad: unassessed
 
-   The padstack editor should support parametric definitions (e.g. mask = pad + expansion, anti-pad = drill + clearance) that recompute when the base size changes.
+   ticad shall recompute dependent padstack dimensions, such as mask expansion and anti-pad clearance, when the base pad size changes.
 
-   OrCAD X Presto: parametric SMD padstacks. KiCad: rule-derived mask/paste and clearance values. Altium: Rule-based expansions.
+   OrCAD X Presto: parametric SMD padstacks. KiCad: rule-derived mask, paste and clearance values. Altium: rule-based expansions.
+
+   Surveyed as: SRV_LIB_026.
 
    Sources:
 
    - https://resources.pcb.cadence.com/vidyard-all-players-12/orcad-x-feature-new-features-in-presto-footprint-editor
 
-.. req:: Padstack search and preview when adding pins
-   :id: REQ_LIB_027
+.. req:: Padstack search when adding pins
+   :id: REQ_LIB_036
    :status: proposed
    :priority: could
    :area: LIB
@@ -593,16 +844,18 @@ Padstack and via libraries
    :allegro: unknown
    :ticad: unassessed
 
-   When adding a pin in the footprint editor, the user shall be able to search existing padstacks (library and in-design) with a preview.
+   ticad shall let the user search library and in-design padstacks, with a preview, when adding a pin in the footprint editor.
 
-   OrCAD X: "Add Pin using Search" in the floating toolbar, with padstack preview. Altium: template selection in the pad properties.
+   OrCAD X: Add Pin using Search in the floating toolbar, with padstack preview. Altium: template selection in the pad properties.
+
+   Surveyed as: SRV_LIB_027.
 
    Sources:
 
    - https://resources.pcb.cadence.com/vidyard-all-players-12/orcad-x-feature-new-features-in-presto-footprint-editor
 
-.. req:: Microvia and laser drill padstacks
-   :id: REQ_LIB_028
+.. req:: Blind, buried and micro via padstacks
+   :id: REQ_LIB_037
    :status: proposed
    :priority: must
    :area: LIB
@@ -613,550 +866,742 @@ Padstack and via libraries
    :allegro: yes
    :ticad: unassessed
 
-   Via padstacks shall support blind, buried and microvia (laser) definitions with start/end layers, including slotted microvias where fabrication allows.
+   ticad shall define blind, buried and micro via padstacks with start and end layers.
 
-   KiCad: via types through, blind, buried, micro, with layer pairs. Allegro 23.1: oval/rectangular slots for microvia padstacks, and drilled holes/slots before plating. Altium: via templates with a layer span.
+   KiCad: via types through, blind, buried and micro, with layer pairs. Altium: via templates with a layer span. Allegro 23.1 adds laser drill definitions.
+
+   Surveyed as: SRV_LIB_028.
 
    Sources:
 
-   - pcbnew/pcb_track.h
-   - AX-231
+   - kicad:pcbnew/pcb_track.h
+   - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/whats-new-in-allegro-x-pcb-editor-in-release-231
 
-Footprint editor: graphics, text, properties and checks
--------------------------------------------------------
-
-.. req:: Footprint layer semantics
-   :id: REQ_LIB_029
+.. req:: Slotted micro via holes
+   :id: REQ_LIB_038
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Padstack and via libraries
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   Footprints shall support drawing on copper, silkscreen, fabrication/assembly, courtyard, mask, paste, adhesive and user/mechanical layers, with top/bottom layer pairs that swap when the footprint is flipped.
+   ticad shall define oval and rectangular slotted holes in micro via padstacks.
 
-   KiCad: F/B layer pairs (Silk, Fab, CrtYd, Mask, Paste, Adhesive) and User layers. Altium: component layer pairs typed Assembly, Courtyard, 3D Body, Designator, Value, Glue Points, Component Outline and so on, with unlimited mechanical layers. Allegro: classes/subclasses (PACKAGE GEOMETRY/ASSEMBLY_TOP, PLACE_BOUND_TOP, SILKSCREEN_TOP, DFA_BOUND_TOP).
+   Allegro 23.1: oval and rectangular slots for microvia padstacks, and drilled holes and slots before plating.
+
+   Surveyed as: SRV_LIB_028.
 
    Sources:
 
-   - include/layer_ids.h
+   - kicad:pcbnew/pcb_track.h
+   - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/whats-new-in-allegro-x-pcb-editor-in-release-231
+
+Footprint editor: graphics, text and properties
+-----------------------------------------------
+
+.. req:: Footprint layers
+   :id: REQ_LIB_039
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Footprint editor: graphics, text and properties
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall provide footprint layers for copper, silkscreen, fabrication, courtyard, mask, paste, adhesive and user graphics.
+
+   KiCad: front and back layer pairs (Silk, Fab, CrtYd, Mask, Paste, Adhesive) and User layers. Altium: component layer pairs typed Assembly, Courtyard, 3D Body, Designator, Value, Glue Points and Component Outline, with unlimited mechanical layers. Allegro: classes and subclasses such as PACKAGE GEOMETRY/ASSEMBLY_TOP, PLACE_BOUND_TOP, SILKSCREEN_TOP and DFA_BOUND_TOP.
+
+   Surveyed as: SRV_LIB_029.
+
+   Sources:
+
+   - kicad:include/layer_ids.h
    - https://www.altium.com/documentation/altium-designer/mechanical-layers
 
-.. req:: Courtyard / place bound
-   :id: REQ_LIB_030
+.. req:: Footprint layer swap on flip
+   :id: REQ_LIB_040
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   Footprints shall carry a courtyard (place bound) outline per side, used for overlap checks, with an option to generate one automatically when missing.
+   ticad shall swap the top and bottom footprint layer pairs when the user flips a footprint to the other side.
 
-   KiCad: F/B.CrtYd, with DRC for missing, malformed and overlapping courtyards and an "allow missing courtyard" attribute. Allegro: PLACE_BOUND_TOP is auto-created since 17.2 ("Auto Create Place Bound"); DFA_BOUND is used for DFA. Altium: Courtyard layer type, used for collision checks when there is no 3D body.
+   KiCad: front and back layer pairs (Silk, Fab, CrtYd, Mask, Paste, Adhesive) and User layers. Altium: component layer pairs typed Assembly, Courtyard, 3D Body, Designator, Value, Glue Points and Component Outline, with unlimited mechanical layers. Allegro: classes and subclasses such as PACKAGE GEOMETRY/ASSEMBLY_TOP, PLACE_BOUND_TOP, SILKSCREEN_TOP and DFA_BOUND_TOP.
+
+   Surveyed as: SRV_LIB_029.
 
    Sources:
 
-   - pcbnew/drc/drc_test_provider_courtyard_clearance.cpp
+   - kicad:include/layer_ids.h
+   - https://www.altium.com/documentation/altium-designer/mechanical-layers
+
+.. req:: Footprint courtyard
+   :id: REQ_LIB_041
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Footprint editor: graphics, text and properties
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall store a courtyard outline on each side of a footprint for use in overlap checks.
+
+   KiCad: F.CrtYd and B.CrtYd, with DRC for missing, malformed and overlapping courtyards and an allow-missing-courtyard attribute. Allegro: PLACE_BOUND_TOP is auto-created since 17.2 (Auto Create Place Bound); DFA_BOUND is used for DFA. Altium: the Courtyard layer type, used for collision checks when there is no 3D body.
+
+   Surveyed as: SRV_LIB_030.
+
+   Sources:
+
+   - kicad:pcbnew/drc/drc_test_provider_courtyard_clearance.cpp
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/58392/auto-placebound-of-footprints
 
-.. req:: Component height on outlines
-   :id: REQ_LIB_031
+.. req:: Courtyard generation
+   :id: REQ_LIB_042
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Footprint editor: graphics, text and properties
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall generate a courtyard for a footprint that has none when the user requests it.
+
+   KiCad: F.CrtYd and B.CrtYd, with DRC for missing, malformed and overlapping courtyards and an allow-missing-courtyard attribute. Allegro: PLACE_BOUND_TOP is auto-created since 17.2 (Auto Create Place Bound); DFA_BOUND is used for DFA. Altium: the Courtyard layer type, used for collision checks when there is no 3D body.
+
+   Surveyed as: SRV_LIB_030.
+
+   Sources:
+
+   - kicad:pcbnew/drc/drc_test_provider_courtyard_clearance.cpp
+   - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/58392/auto-placebound-of-footprints
+
+.. req:: Footprint component height
+   :id: REQ_LIB_043
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: no
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   Footprints shall carry a component height (min/max), optionally per outline region, for use in height-limit rules, IDF/IDX export and 3D placeholders.
+   ticad shall store a minimum and a maximum component height in a footprint, optionally per outline region.
 
-   Allegro: PACKAGE_HEIGHT_MAX/MIN properties on place-bound shapes. Altium: 3D body Overall Height and Standoff. KiCad: no explicit height property; height comes from the 3D model only.
+   Heights feed height-limit rules, IDF and IDX export and 3D placeholders. Allegro: PACKAGE_HEIGHT_MAX and MIN properties on place-bound shapes. Altium: 3D body Overall Height and Standoff; KiCad takes height from the 3D model only.
+
+   Surveyed as: SRV_LIB_031, SRV_BRD_091.
 
    Sources:
 
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/30988/how-to-extract-over-thousands-of-symbol-s-subclass-with-skill
    - https://altium.com/documentation/altium-designer/3d-bodies
+   - https://www.altium.com/documentation/knowledge-base/altium-designer/understanding-component-height-vs-3d-body-height-in-altium-designer
+   - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/63473/height-zone-check
 
-.. req:: Graphic primitives in footprints
-   :id: REQ_LIB_032
+.. req:: Footprint graphic primitives
+   :id: REQ_LIB_044
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The footprint editor shall provide lines, arcs, circles, rectangles, polygons, Bezier curves, filled shapes, dimensions, reference points and tables, with snapping and constraints identical to the board editor.
+   ticad shall provide lines, arcs, circles, rectangles, polygons, Bezier curves, filled shapes, dimensions, reference points and tables in the footprint editor, with the same snapping and constraints as the board editor.
 
-   KiCad uses the board editor's shape tools in the footprint editor (PCB_SHAPE incl. Bezier, PCB_TABLE, dimensions; 'placePoint' in 10). Altium: the same primitives as the PCB editor. Presto: the footprint editor shares the layout UI.
+   KiCad uses the board editor shape tools in the footprint editor (PCB_SHAPE including Bezier, PCB_TABLE, dimensions, placePoint in 10). Altium: the same primitives as the PCB editor. Presto: the footprint editor shares the layout interface.
+
+   Surveyed as: SRV_LIB_032.
 
    Sources:
 
-   - pcbnew/pcb_shape.h
-   - pcbnew/tools/pcb_actions.cpp
+   - kicad:pcbnew/pcb_shape.h
+   - kicad:pcbnew/tools/pcb_actions.cpp
    - https://resources.pcb.cadence.com/vidyard-all-players-12/orcad-x-feature-new-features-in-presto-footprint-editor
 
-.. req:: Footprint copper zones and keepouts
-   :id: REQ_LIB_033
+.. req:: Footprint zones and rule areas
+   :id: REQ_LIB_045
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   Footprints shall be able to contain copper zones and rule areas (keepouts) that move with the footprint and act on the board.
+   ticad shall let a footprint contain zones and rule areas that move with the footprint and act on the board.
 
-   KiCad: footprint zones and rule areas (keepout tracks/vias/pads/zones/footprints). Altium: polygons and keepout primitives in footprints. Allegro: ROUTE KEEPOUT/VIA KEEPOUT shapes in package symbols.
+   KiCad: footprint zones and rule areas (keepout tracks, vias, pads, zones, footprints). Altium: polygons and keepout primitives in footprints. Allegro: ROUTE KEEPOUT and VIA KEEPOUT shapes in package symbols.
+
+   Surveyed as: SRV_LIB_033, SRV_BRD_093.
 
    Sources:
 
-   - pcbnew/zone.h
-   - KDOC
+   - kicad:pcbnew/zone.h
+   - https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html
+   - kicad:pcbnew/footprint.h
 
-.. req:: Text fields and variables
-   :id: REQ_LIB_034
+.. req:: Footprint text fields
+   :id: REQ_LIB_046
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   Footprints shall have reference and value fields plus arbitrary user fields, each with independent layer, position, size, visibility and text variables (e.g. '${REFERENCE}') that resolve on the board.
+   ticad shall give each footprint reference and value fields plus user-defined fields, each with its own layer, position, size and visibility.
 
-   KiCad: Reference, Value, Datasheet, Description and user fields, with text variables; text can sit on Fab layers ('${REFERENCE}' on F.Fab). Altium: designator/comment strings and special strings (.Designator) on any layer. Allegro: REFDES and other labels on ASSEMBLY/SILKSCREEN subclasses.
+   KiCad: Reference, Value, Datasheet, Description and user fields, with text variables; text can sit on Fab layers (${REFERENCE} on F.Fab). Altium: designator and comment strings and special strings such as .Designator on any layer. Allegro: REFDES and other labels on ASSEMBLY and SILKSCREEN subclasses.
+
+   Surveyed as: SRV_LIB_034.
 
    Sources:
 
-   - pcbnew/footprint.h
-   - pcbnew/pcb_field.h
+   - kicad:pcbnew/footprint.h
+   - kicad:pcbnew/pcb_field.h
 
-.. req:: Text and font support
-   :id: REQ_LIB_035
+.. req:: Text variables
+   :id: REQ_LIB_047
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall resolve text variables such as ${REFERENCE} in footprint text to the value on the board.
+
+   KiCad: Reference, Value, Datasheet, Description and user fields, with text variables; text can sit on Fab layers (${REFERENCE} on F.Fab). Altium: designator and comment strings and special strings such as .Designator on any layer. Allegro: REFDES and other labels on ASSEMBLY and SILKSCREEN subclasses.
+
+   Surveyed as: SRV_LIB_034.
+
+   Sources:
+
+   - kicad:pcbnew/footprint.h
+   - kicad:pcbnew/pcb_field.h
+
+.. req:: Text fonts
+   :id: REQ_LIB_048
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: unknown
    :ticad: unassessed
 
-   Footprint and board text shall support a stroke font and system TrueType/OpenType fonts, with bold, italic, mirrored, knockout and keep-upright options.
+   ticad shall render footprint and board text in a stroke font and in system TrueType and OpenType fonts.
 
-   KiCad: stroke and outline (system) fonts, knockout, keep-upright. Altium: Stroke, TrueType and Barcode text. OrCAD X 25.1 added OpenType/TrueType on the canvas.
+   KiCad: stroke and outline (system) fonts, knockout and keep-upright. Altium: Stroke, TrueType and Barcode text. OrCAD X 25.1 added OpenType and TrueType fonts on the canvas.
+
+   Surveyed as: SRV_LIB_035.
 
    Sources:
 
-   - common/font/
+   - kicad:common/font/
+   - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/cadence-orcad-x-and-allegro-x-25-1-is-now-available
+
+.. req:: Text style options
+   :id: REQ_LIB_049
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Footprint editor: graphics, text and properties
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall apply bold, italic, mirrored, knockout and keep-upright options to footprint and board text.
+
+   KiCad: stroke and outline (system) fonts, knockout and keep-upright. Altium: Stroke, TrueType and Barcode text. OrCAD X 25.1 added OpenType and TrueType fonts on the canvas.
+
+   Surveyed as: SRV_LIB_035.
+
+   Sources:
+
+   - kicad:common/font/
    - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/cadence-orcad-x-and-allegro-x-25-1-is-now-available
 
 .. req:: Barcode and QR code objects
-   :id: REQ_LIB_036
+   :id: REQ_LIB_050
    :status: proposed
    :priority: could
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
    :altium: yes
    :orcad: unknown
    :allegro: unknown
    :ticad: unassessed
 
-   The editor shall place barcode and QR-code objects whose content may come from text variables.
+   ticad shall place barcode and QR-code objects whose content comes from text variables.
 
-   KiCad 10: 'placeBarcode', plus QR-code and USS-39 footprint wizards. Altium: Barcode text (Code 39/128). Allegro: unknown.
+   KiCad 10: placeBarcode, plus QR-code and USS-39 footprint wizards. Altium: Barcode text (Code 39 and 128). Allegro and OrCAD X: unknown.
+
+   Surveyed as: SRV_LIB_036.
 
    Sources:
 
-   - pcbnew/tools/pcb_actions.cpp
-   - scripting/plugins/qrcode_footprint_wizard.py
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - kicad:pcbnew/python/plugins/qrcode_footprint_wizard.py
 
 .. req:: Footprint attributes
-   :id: REQ_LIB_037
+   :id: REQ_LIB_051
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
    :altium: yes
    :orcad: unknown
    :allegro: partial
    :ticad: unassessed
 
-   Footprints shall carry attributes for mount type (SMD, through-hole, other), exclude from position files, exclude from BOM, not-in-netlist (board-only), do-not-populate, allow-missing-courtyard and allow-solder-mask-bridges.
+   ticad shall store on each footprint the attributes mount type (SMD, through-hole or other), exclude from position files, exclude from BOM, not in netlist (board-only), do-not-populate, allow missing courtyard and allow solder-mask bridges.
 
    KiCad FP\_ flags: THROUGH_HOLE, SMD, EXCLUDE_FROM_POS_FILES, EXCLUDE_FROM_BOM, BOARD_ONLY, DNP, plus allow missing courtyard and allow soldermask bridges. Altium: Component Type (Standard, Mechanical, Graphical, Net Tie, Standard No BOM, Jumper). Allegro: symbol properties.
 
+   Surveyed as: SRV_LIB_037.
+
    Sources:
 
-   - pcbnew/footprint.h
+   - kicad:pcbnew/footprint.h
 
 .. req:: Footprint description and keywords
-   :id: REQ_LIB_038
+   :id: REQ_LIB_052
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
    :altium: yes
    :orcad: unknown
    :allegro: partial
    :ticad: unassessed
 
-   Footprints shall store a description, keywords and a datasheet/documentation link that are searchable in library browsers.
+   ticad shall store a description, keywords and a datasheet link in each footprint.
 
    KiCad: Description and Keywords, searched in the footprint chooser. Altium: Description, Height and Type in the footprint properties. Allegro: symbol text properties.
 
+   Surveyed as: SRV_LIB_038.
+
    Sources:
 
-   - pcbnew/footprint.h
-   - A-LIB
+   - kicad:pcbnew/footprint.h
+   - https://www.altium.com/documentation/altium-designer/pcb-libraries
 
-.. req:: Footprint-level clearance and connection overrides
-   :id: REQ_LIB_039
+.. req:: Footprint-level clearance overrides
+   :id: REQ_LIB_053
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
    :altium: partial
    :orcad: unknown
    :allegro: partial
    :ticad: unassessed
 
-   Footprints shall allow local overrides of copper clearance, mask/paste margins and zone connection that apply to all their pads unless a pad overrides them.
+   ticad shall let a footprint override copper clearance, mask and paste margins and zone connection for all its pads unless a pad overrides them.
 
-   KiCad footprint properties Clearance Overrides and Settings tab. Altium: rule scoping by component or footprint (InComponent). Allegro: constraint regions and properties.
+   KiCad: footprint properties Clearance Overrides and the Settings tab. Altium: rule scoping by component or footprint (InComponent). Allegro: constraint regions and properties.
+
+   Surveyed as: SRV_LIB_039.
 
    Sources:
 
-   - pcbnew/dialogs/dialog_footprint_properties_fp_editor.cpp
+   - kicad:pcbnew/dialogs/dialog_footprint_properties_fp_editor.cpp
 
-.. req:: Footprint-private layers and component classes
-   :id: REQ_LIB_040
+.. req:: Footprint private layers
+   :id: REQ_LIB_054
    :status: proposed
    :priority: could
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
    :altium: partial
    :orcad: unknown
    :allegro: unknown
    :ticad: unassessed
 
-   Footprints shall support private layers (graphics visible only in the footprint editor) and an optional component class used by rules.
+   ticad shall let a footprint carry private layers whose graphics are visible only in the footprint editor.
 
-   KiCad: Private Layers in the footprint properties, plus component classes (KiCad 9+) usable in custom rules. Altium: component classes on the board.
+   KiCad: Private Layers in the footprint properties, plus component classes (KiCad 9 and later) usable in custom rules. Altium: component classes on the board.
+
+   Surveyed as: SRV_LIB_040.
 
    Sources:
 
-   - pcbnew/footprint.h
+   - kicad:pcbnew/footprint.h
+
+.. req:: Footprint component class
+   :id: REQ_LIB_055
+   :status: proposed
+   :priority: could
+   :area: LIB
+   :subarea: Footprint editor: graphics, text and properties
+   :kicad: yes
+   :altium: partial
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall let a footprint carry an optional component class that design rules can match.
+
+   KiCad: Private Layers in the footprint properties, plus component classes (KiCad 9 and later) usable in custom rules. Altium: component classes on the board.
+
+   Surveyed as: SRV_LIB_040.
+
+   Sources:
+
+   - kicad:pcbnew/footprint.h
 
 .. req:: Footprint checker
-   :id: REQ_LIB_041
+   :id: REQ_LIB_056
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
    :altium: yes
    :orcad: unknown
    :allegro: partial
    :ticad: unassessed
 
-   The footprint editor shall run a footprint check that reports at least: missing/malformed courtyard, overlapping or shorting pads, pad issues (drill larger than pad, missing mask/paste, SMD on inner layers), clipped silkscreen, invalid net-tie groups, and attribute inconsistencies, each with a jump-to-location marker.
+   ticad shall run a footprint check in the footprint editor that reports missing or malformed courtyards, overlapping or shorting pads, pad issues (drill larger than the pad, missing mask or paste, SMD pad on inner layers), clipped silkscreen, invalid net-tie groups and attribute inconsistencies, each with a jump-to-location marker.
 
-   KiCad Footprint Checker (CheckFootprintAttributes, CheckPads, CheckShortingPads, CheckNetTies, CheckNetTiePadGroups, CheckClippedSilk; colocated or too-close holes). Altium: Reports > Component Rule Check (.ERR: duplicate primitives, missing pad designators, floating copper, unconnected/short circuits). Allegro: Database check / dbdoctor.
+   KiCad Footprint Checker: CheckFootprintAttributes, CheckPads, CheckShortingPads, CheckNetTies, CheckNetTiePadGroups, CheckClippedSilk, plus colocated or too-close holes. Altium: Reports > Component Rule Check (.ERR file with duplicate primitives, missing pad designators, floating copper, unconnected and short circuits). Allegro: database check and dbdoctor.
+
+   Surveyed as: SRV_LIB_041.
 
    Sources:
 
-   - pcbnew/dialogs/dialog_footprint_checker.cpp
-   - pcbnew/footprint.cpp
-   - A-LIB
+   - kicad:pcbnew/dialogs/dialog_footprint_checker.cpp
+   - kicad:pcbnew/footprint.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-libraries
 
-.. req:: Library-wide quality checks and reports
-   :id: REQ_LIB_042
+.. req:: Library-wide quality checks
+   :id: REQ_LIB_057
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: partial
    :altium: yes
    :orcad: unknown
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall batch-check an entire footprint library against configurable library rules (e.g. silk-to-pad clearance, courtyard margins, naming) and produce a report.
+   ticad shall check a whole footprint library against user-defined library rules, such as silkscreen-to-pad clearance, courtyard margin and naming, and write a report.
 
-   Altium: Component Rule Check run on the whole library, Library Report (HTML/Word) and Library List. KiCad: CLI 'fp upgrade'/'fp export svg', with checks run per footprint in the GUI; the KiCad Library Convention checker is an external script. Allegro Pulse: library checking.
+   Altium: Component Rule Check on the whole library, Library Report (HTML or Word) and Library List. KiCad: checks run per footprint in the GUI, CLI fp upgrade and fp export svg, and the Library Convention checker is an external script. Allegro Pulse: library checking.
+
+   Surveyed as: SRV_LIB_042.
 
    Sources:
 
-   - kicad/cli/command_fp_upgrade.cpp
-   - A-LIB
+   - kicad:kicad/cli/command_fp_upgrade.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-libraries
    - https://www.ema-eda.com/wp-content/uploads/2024/04/allegro-pulse-ds.pdf
 
-.. req:: Footprint text and graphics cleanup
-   :id: REQ_LIB_043
+.. req:: Footprint graphics cleanup
+   :id: REQ_LIB_058
    :status: proposed
    :priority: could
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
    :altium: partial
    :orcad: unknown
    :allegro: unknown
    :ticad: unassessed
 
-   The footprint editor shall provide a cleanup tool that merges collinear lines, removes duplicate items and converts line chains to polygons.
+   ticad shall provide a cleanup tool that merges collinear lines, removes duplicate items and converts line chains to polygons.
 
-   KiCad: Cleanup Graphics (dialog_cleanup_graphics). Altium: Tools > Remove duplicate primitives (via Component Rule Check). Allegro: unknown.
+   KiCad: Cleanup Graphics (dialog_cleanup_graphics). Altium: remove duplicate primitives via Component Rule Check. Allegro: unknown.
+
+   Surveyed as: SRV_LIB_043.
 
    Sources:
 
-   - pcbnew/dialogs/dialog_cleanup_graphics.cpp
+   - kicad:pcbnew/dialogs/dialog_cleanup_graphics.cpp
 
-.. req:: Footprint repair
-   :id: REQ_LIB_044
+.. req:: Footprint and board repair
+   :id: REQ_LIB_059
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
    :altium: unknown
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall detect and repair corrupt or inconsistent footprint data (duplicate UUIDs, invalid layers) in boards and libraries.
+   ticad shall detect and repair corrupt or inconsistent footprint data, such as duplicate UUIDs and invalid layers, in boards and libraries.
 
-   KiCad: Repair Footprint and Repair Board ('repairFootprint', 'repairBoard'). Allegro: DBDoctor. Altium: unknown.
+   KiCad: Repair Footprint and Repair Board (repairFootprint, repairBoard). Allegro: DBDoctor. Altium: unknown.
+
+   Surveyed as: SRV_LIB_044.
 
    Sources:
 
-   - pcbnew/tools/pcb_actions.cpp
+   - kicad:pcbnew/tools/pcb_actions.cpp
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/58598/how-do-you-use-allegro_uprev-to-update-dra-padstacks-etc-i-need-to-update-my-library-and-using-dbdoctor-is-a-little-tedious
 
-.. req:: Footprint anchor and origin tools
-   :id: REQ_LIB_045
+.. req:: Footprint anchor relocation
+   :id: REQ_LIB_060
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The footprint editor shall let the user move the footprint anchor/origin to a chosen point (e.g. pad 1, centroid, pick-and-place centre) without moving the geometry.
+   ticad shall let the user move the footprint anchor to a chosen point, such as pad 1, the centroid or the pick-and-place centre, without moving the geometry.
 
-   KiCad: Move Anchor / Set footprint anchor. Altium: Edit > Set Reference (Pin 1, Center, Location). Allegro: Setup > Change Drawing Origin.
+   KiCad: Move Anchor and Set footprint anchor. Altium: Edit > Set Reference (Pin 1, Center, Location). Allegro: Setup > Change Drawing Origin.
+
+   Surveyed as: SRV_LIB_045.
 
    Sources:
 
-   - pcbnew/tools/footprint_editor_control.cpp
-   - A-LIB
+   - kicad:pcbnew/tools/footprint_editor_control.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-libraries
 
-.. req:: Mechanical, format and non-electrical symbols
-   :id: REQ_LIB_046
+.. req:: Non-electrical footprints
+   :id: REQ_LIB_061
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: Footprint editor: graphics, text, properties and checks
+   :subarea: Footprint editor: graphics, text and properties
    :kicad: partial
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The library shall support non-electrical footprints (mechanical parts, mounting holes, logos, drawing formats/title blocks, board outline templates) that need not appear in the netlist.
+   ticad shall store non-electrical footprints, such as mechanical parts, mounting holes, logos, drawing formats with title blocks and board outline templates, that need not appear in the netlist.
 
-   Allegro: mechanical symbols (.bsm, which can hold the board outline and keepouts), format symbols (.osm) and shape/flash symbols. Altium: Mechanical/Graphical component types. KiCad: board-only footprints, drawing sheets and design blocks.
+   Allegro: mechanical symbols (.bsm, which can hold the board outline and keepouts), format symbols (.osm) and shape and flash symbols. Altium: Mechanical and Graphical component types. KiCad: board-only footprints, drawing sheets and design blocks.
+
+   Surveyed as: SRV_LIB_046.
 
    Sources:
 
    - https://community.cadence.com/cadence_technology_forums/f/pcb-design/10684/place_bound_top-vs-dfa_bound_top-vs-package_keepout_top
-   - pcbnew/footprint.h
+   - kicad:pcbnew/footprint.h
 
-Footprint generators and wizards
---------------------------------
+Footprint generators
+--------------------
 
-.. req:: IPC-7351 land-pattern calculator
-   :id: REQ_LIB_047
+.. req:: IPC-7351 footprint calculator
+   :id: REQ_LIB_062
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: Footprint generators and wizards
+   :subarea: Footprint generators
    :kicad: no
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall generate land patterns from package dimensions (body, lead span, terminal size with tolerances) using IPC-7351 formulas with selectable density level (most/nominal/least), including pads, courtyard, silkscreen, assembly outline and naming.
+   ticad shall generate footprints from package dimensions (body, lead span and terminal size with tolerances) using IPC-7351 formulas at a selectable density level of most, nominal or least, including pad, courtyard, silkscreen, assembly outline and name.
 
-   Altium: IPC Compliant Footprint Wizard (IPC-7351, needs the IPC Footprint Generator extension). OrCAD X 24.1: File > New > Template Based Footprint, with IPC-A/B/C density, producing footprint, padstacks and 3D model. Allegro: ECAD-MCAD Library Creator (IPC-7351 with custom rules). KiCad's bundled Python wizards are not IPC-formula driven.
+   Altium: IPC Compliant Footprint Wizard (IPC-7351, needs the IPC Footprint Generator extension). OrCAD X 24.1: File > New > Template Based Footprint with IPC-A, B and C density, producing footprint, padstacks and 3D model. Allegro: ECAD-MCAD Library Creator (IPC-7351 with custom rules); KiCad's bundled Python wizards are not IPC-formula driven.
+
+   Surveyed as: SRV_LIB_047.
 
    Sources:
 
-   - A-LIB
+   - https://www.altium.com/documentation/altium-designer/pcb-libraries
    - https://www.ema-eda.com/how-to-page/how-to-create-pcb-footprints-from-a-template-in-orcad-x-presto
    - https://www.cadence.com/en_US/home/resources/datasheets/allegro-ecad-mcad-library-creator-ds.html
 
 .. req:: Package-family generators
-   :id: REQ_LIB_048
+   :id: REQ_LIB_063
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: Footprint generators and wizards
+   :subarea: Footprint generators
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall provide parametric generators for at least chip (R/C/L), SOT, SOIC/SSOP/TSSOP, QFP, QFN/DFN with exposed pad, BGA (full, perimeter, depopulated), PGA, DIP/SIP, pin headers/connectors and FPC connectors.
+   ticad shall provide parametric footprint generators for chip (R, C, L), SOT, SOIC, SSOP, TSSOP, QFP, QFN and DFN with exposed pad, BGA (full, perimeter and depopulated), PGA, DIP, SIP, pin header, connector and FPC connector packages.
 
-   KiCad Footprint Wizards: BGA, QFN, QFP, SDIP, ZIP, FPC, circular pad array, microMatch connectors. Altium Footprint Wizard: BGA, BQFP, CFP, chip, DIP, LCC, PGA, QUAD, SBGA, SOP, SPGA, edge connectors. OrCAD X: "hundreds" of package templates. Allegro Library Creator: package templates.
+   KiCad Footprint Wizards: BGA, QFN, QFP, SDIP, ZIP, FPC, circular pad array, microMatch connectors. Altium Footprint Wizard: BGA, BQFP, CFP, chip, DIP, LCC, PGA, QUAD, SBGA, SOP, SPGA, edge connectors. OrCAD X offers hundreds of package templates; Allegro Library Creator offers package templates.
+
+   Surveyed as: SRV_LIB_048.
 
    Sources:
 
-   - scripting/plugins/\*.py
-   - pcbnew/footprint_wizard.cpp
-   - A-LIB
+   - kicad:pcbnew/python/plugins
+   - kicad:pcbnew/footprint_wizard.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-libraries
 
 .. req:: Batch footprint generation from tables
-   :id: REQ_LIB_049
+   :id: REQ_LIB_064
    :status: proposed
    :priority: could
    :area: LIB
-   :subarea: Footprint generators and wizards
+   :subarea: Footprint generators
    :kicad: partial
    :altium: yes
    :orcad: unknown
    :allegro: unknown
    :ticad: unassessed
 
-   The tool shall generate many footprints in one run from a table (CSV/spreadsheet) of package dimensions, writing them to a chosen library and producing a report.
+   ticad shall generate multiple footprints in one run from a CSV or spreadsheet table of package dimensions, write them to a chosen library and produce a report.
 
-   Altium: Tools > IPC Compliant Footprints Batch Generator (Excel/CSV templates, output to one library, one library per file or one per footprint, plus an HTML report). KiCad: no GUI batch, though scripting is possible.
+   Altium: Tools > IPC Compliant Footprints Batch Generator (Excel and CSV templates; output to one library, one library per file or one per footprint; HTML report). KiCad: no GUI batch, though scripting is possible.
+
+   Surveyed as: SRV_LIB_049.
 
    Sources:
 
-   - A-LIB
+   - https://www.altium.com/documentation/altium-designer/pcb-libraries
 
-.. req:: Scriptable footprint wizard API
-   :id: REQ_LIB_050
+.. req:: Footprint wizard plug-in API
+   :id: REQ_LIB_065
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: Footprint generators and wizards
+   :subarea: Footprint generators
    :kicad: yes
    :altium: partial
    :orcad: unknown
    :allegro: partial
    :ticad: unassessed
 
-   The tool shall expose a documented plug-in API for user-written footprint generators that present parameters in a GUI and preview the result live.
+   ticad shall expose a documented plug-in API for user-written footprint generators that present parameters in a GUI and preview the result live.
 
    KiCad: Python FootprintWizardBase with parameter pages in the Footprint Wizard frame. Altium: script-based (DelphiScript). Allegro: SKILL.
 
+   Surveyed as: SRV_LIB_050.
+
    Sources:
 
-   - scripting/plugins/FootprintWizardBase.py
-   - pcbnew/footprint_wizard_frame.cpp
+   - kicad:pcbnew/python/plugins/FootprintWizardBase.py
+   - kicad:pcbnew/footprint_wizard_frame.cpp
 
-.. req:: Special-purpose generators (touch, antennas, logos)
-   :id: REQ_LIB_051
+.. req:: Touch and slider footprint generators
+   :id: REQ_LIB_066
    :status: proposed
    :priority: could
    :area: LIB
-   :subarea: Footprint generators and wizards
+   :subarea: Footprint generators
    :kicad: yes
    :altium: unknown
    :orcad: unknown
    :allegro: unknown
    :ticad: unassessed
 
-   The tool should include generators for capacitive touch buttons/sliders/wheels and similar algorithmic copper patterns.
+   ticad shall provide generators for capacitive touch buttons, sliders and wheels.
 
-   KiCad wizards: mutualcap button, touch slider, scroll wheel. Others: unknown.
+   KiCad wizards: mutual-capacitance button, touch slider and scroll wheel. Other tools: unknown.
+
+   Surveyed as: SRV_LIB_051.
 
    Sources:
 
-   - scripting/plugins/touch_slider_wizard.py
-   - scripting/plugins/scrollwheel_wizard.py
+   - kicad:pcbnew/python/plugins/touch_slider_wizard.py
+   - kicad:pcbnew/python/plugins/scrollwheel_wizard.py
 
 .. req:: Footprint from 3D model
-   :id: REQ_LIB_052
+   :id: REQ_LIB_067
    :status: proposed
    :priority: could
    :area: LIB
-   :subarea: Footprint generators and wizards
+   :subarea: Footprint generators
    :kicad: no
    :altium: no
    :orcad: unknown
    :allegro: yes
    :ticad: unassessed
 
-   The tool should be able to derive a footprint (pads, outlines, courtyard) from an imported STEP model of the part.
+   ticad shall derive a footprint (pads, outlines and courtyard) from an imported STEP model of the part.
 
-   Allegro ECAD-MCAD Library Creator: "Footprint creation using a STEP model". Others: no.
+   Allegro ECAD-MCAD Library Creator: footprint creation using a STEP model. Other tools: no.
+
+   Surveyed as: SRV_LIB_052.
 
    Sources:
 
    - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/boardsurfers-footprint-creation-using-a-step-model-in-library-creator
 
 .. req:: Generated 3D model with footprint
-   :id: REQ_LIB_053
+   :id: REQ_LIB_068
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: Footprint generators and wizards
+   :subarea: Footprint generators
    :kicad: no
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   Land-pattern generators shall optionally produce a matching parametric 3D body (STEP or simple primitive) aligned to the footprint.
+   ticad shall produce, on request, a parametric 3D body in STEP format or as a basic primitive, aligned to the footprint, from its land-pattern generators.
 
-   Altium IPC wizard: generates STEP or extruded 3D bodies. OrCAD X template generator: footprint plus 3D model. Allegro Library Creator: exports .dra, padstacks and STEP. KiCad wizards generate no 3D model.
+   Altium IPC wizard: generates STEP or extruded 3D bodies. OrCAD X template generator: footprint plus 3D model. Allegro Library Creator: exports .dra, padstacks and STEP; KiCad wizards generate no 3D model.
+
+   Surveyed as: SRV_LIB_053.
 
    Sources:
 
-   - A-LIB
+   - https://www.altium.com/documentation/altium-designer/pcb-libraries
    - https://www.ema-eda.com/ema-resources/videos/orcad-x-24-1-template-based-footprint-wizard
 
 Library management
 ------------------
 
 .. req:: Global and project library tables
-   :id: REQ_LIB_054
+   :id: REQ_LIB_069
    :status: proposed
    :priority: must
    :area: LIB
@@ -1167,17 +1612,42 @@ Library management
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall resolve footprint libraries through a global table and a per-project table, each entry having a nickname, URI/path (with environment-variable substitution), format, options, description and enabled/visible flags, with project entries taking precedence.
+   ticad shall resolve footprint libraries through a global table and a project table, with project entries overriding global entries of the same nickname.
 
-   KiCad: fp-lib-table (global/project), library nicknames, '${KICAD10_FOOTPRINT_DIR}' and '${KIPRJMOD}', plugin type per row, enable/visible. Altium: Available File-based Libraries (Project, Installed, Search Path). Allegro: 'psmpath'/'padpath' search paths in user preferences.
+   KiCad: fp-lib-table (global and project), nicknames, ${KICAD10_FOOTPRINT_DIR} and ${KIPRJMOD}, plugin type per row, enable and visible flags. Altium: Available File-based Libraries (Project, Installed, Search Path). Allegro: psmpath and padpath search paths in user preferences.
+
+   Surveyed as: SRV_LIB_054.
 
    Sources:
 
-   - common/libraries/library_table.cpp
-   - pcbnew/dialogs/panel_fp_lib_table.cpp
+   - kicad:common/libraries/library_table.cpp
+   - kicad:pcbnew/dialogs/panel_fp_lib_table.cpp
+
+.. req:: Library table entry fields
+   :id: REQ_LIB_070
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Library management
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall store for each library table entry a nickname, a path with environment-variable substitution, a format, options, a description and enabled and visible flags.
+
+   KiCad: fp-lib-table (global and project), nicknames, ${KICAD10_FOOTPRINT_DIR} and ${KIPRJMOD}, plugin type per row, enable and visible flags. Altium: Available File-based Libraries (Project, Installed, Search Path). Allegro: psmpath and padpath search paths in user preferences.
+
+   Surveyed as: SRV_LIB_054.
+
+   Sources:
+
+   - kicad:common/libraries/library_table.cpp
+   - kicad:pcbnew/dialogs/panel_fp_lib_table.cpp
 
 .. req:: Library-qualified footprint identity
-   :id: REQ_LIB_055
+   :id: REQ_LIB_071
    :status: proposed
    :priority: must
    :area: LIB
@@ -1188,16 +1658,18 @@ Library management
    :allegro: yes
    :ticad: unassessed
 
-   Every placed footprint shall record the library identifier (library nickname and item name, and a revision for managed libraries) it came from.
+   ticad shall record on every placed footprint the library nickname and item name it came from, and the revision when the library is managed.
 
-   KiCad: LIB_ID "lib:footprint". Altium: footprint name plus library reference (or Workspace item revision). Allegro: symbol name resolved on psmpath.
+   KiCad: LIB_ID lib:footprint. Altium: footprint name plus library reference, or Workspace item revision. Allegro: symbol name resolved on psmpath.
+
+   Surveyed as: SRV_LIB_055.
 
    Sources:
 
-   - include/lib_id.h
+   - kicad:include/lib_id.h
 
 .. req:: Library browser with preview
-   :id: REQ_LIB_056
+   :id: REQ_LIB_072
    :status: proposed
    :priority: must
    :area: LIB
@@ -1208,18 +1680,20 @@ Library management
    :allegro: partial
    :ticad: unassessed
 
-   The tool shall provide a library browser that lists libraries and footprints in a tree, with a live 2D footprint preview, 3D preview and the footprint's metadata.
+   ticad shall provide a library browser that lists libraries and footprints in a tree with a live 2D footprint preview, a 3D preview and the footprint metadata.
 
    KiCad: Footprint Library Browser plus Footprint Chooser (2D and 3D preview). Altium: Components panel and PCB Library panel with a 3D preview. OrCAD X: Component Explorer.
 
+   Surveyed as: SRV_LIB_056.
+
    Sources:
 
-   - pcbnew/fp_tree_model_adapter.cpp
-   - pcbnew/footprint_preview_panel.cpp
+   - kicad:pcbnew/fp_tree_model_adapter.cpp
+   - kicad:pcbnew/footprint_preview_panel.cpp
    - https://ema-eda.com/how-to-page/how-to-use-unified-search-in-orcad-capture
 
-.. req:: Search and filtering
-   :id: REQ_LIB_057
+.. req:: Library search
+   :id: REQ_LIB_073
    :status: proposed
    :priority: must
    :area: LIB
@@ -1230,17 +1704,42 @@ Library management
    :allegro: unknown
    :ticad: unassessed
 
-   The library browser shall search names, descriptions and keywords with wildcard/regex and shall filter by library, pad count and the symbol's footprint filters.
+   ticad shall search footprint names, descriptions and keywords in the library browser with wildcard and regular-expression patterns.
 
    KiCad Footprint Chooser: keyword search plus filters by pin count, footprint filter patterns from the symbol, and library. Altium Components panel: parametric filters and a Lifecycle filter. OrCAD: Unified Search.
 
+   Surveyed as: SRV_LIB_057.
+
    Sources:
 
-   - pcbnew/fp_tree_model_adapter.cpp
+   - kicad:pcbnew/fp_tree_model_adapter.cpp
    - https://www.altium.com/documentation/altium-designer/components-libraries/searching-manufacturer-parts
 
-.. req:: Favourites and recently used
-   :id: REQ_LIB_058
+.. req:: Library filtering
+   :id: REQ_LIB_074
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Library management
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall filter the library browser by library, pad count and the footprint filters of the schematic symbol.
+
+   KiCad Footprint Chooser: keyword search plus filters by pin count, footprint filter patterns from the symbol, and library. Altium Components panel: parametric filters and a Lifecycle filter. OrCAD: Unified Search.
+
+   Surveyed as: SRV_LIB_057.
+
+   Sources:
+
+   - kicad:pcbnew/fp_tree_model_adapter.cpp
+   - https://www.altium.com/documentation/altium-designer/components-libraries/searching-manufacturer-parts
+
+.. req:: Favourite libraries
+   :id: REQ_LIB_075
    :status: proposed
    :priority: should
    :area: LIB
@@ -1251,16 +1750,40 @@ Library management
    :allegro: unknown
    :ticad: unassessed
 
-   The library browser shall keep pinned/favourite libraries and a recently used footprints list.
+   ticad shall keep a list of pinned favourite libraries in the library browser.
 
-   KiCad: Pin library, plus "Recently Used" in the chooser tree. Altium: Favorites in the Components panel.
+   KiCad: Pin library, plus Recently Used in the chooser tree. Altium: Favorites in the Components panel.
+
+   Surveyed as: SRV_LIB_058.
 
    Sources:
 
-   - common/lib_tree_model_adapter.cpp
+   - kicad:common/lib_tree_model_adapter.cpp
+
+.. req:: Recently used footprints
+   :id: REQ_LIB_076
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Library management
+   :kicad: yes
+   :altium: yes
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall keep a list of recently used footprints in the library browser.
+
+   KiCad: Pin library, plus Recently Used in the chooser tree. Altium: Favorites in the Components panel.
+
+   Surveyed as: SRV_LIB_058.
+
+   Sources:
+
+   - kicad:common/lib_tree_model_adapter.cpp
 
 .. req:: Library editing operations
-   :id: REQ_LIB_059
+   :id: REQ_LIB_077
    :status: proposed
    :priority: must
    :area: LIB
@@ -1271,16 +1794,18 @@ Library management
    :allegro: yes
    :ticad: unassessed
 
-   The library manager shall create, rename, copy, move, delete and save-as libraries and footprints, including cut/copy/paste of footprints between libraries.
+   ticad shall create, rename, copy, move, delete and save as libraries and footprints, including cut, copy and paste of footprints between libraries.
 
-   KiCad Footprint Editor library tree: New/Add/Save As Library, Cut/Copy/Paste/Duplicate/Delete footprint. Altium: PCB Library panel operations. Allegro: per-file .dra/.psm management.
+   KiCad Footprint Editor library tree: New, Add and Save As Library, and Cut, Copy, Paste, Duplicate and Delete footprint. Altium: PCB Library panel operations. Allegro: per-file .dra and .psm management.
+
+   Surveyed as: SRV_LIB_059.
 
    Sources:
 
-   - pcbnew/tools/footprint_editor_control.cpp
+   - kicad:pcbnew/tools/footprint_editor_control.cpp
 
-.. req:: Library from board (extract footprints)
-   :id: REQ_LIB_060
+.. req:: Library from board
+   :id: REQ_LIB_078
    :status: proposed
    :priority: must
    :area: LIB
@@ -1291,17 +1816,19 @@ Library management
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall export all footprints used on a board (or a selection) into a new or existing library.
+   ticad shall export all footprints used on a board, or a selection of them, into a new or existing library.
 
-   KiCad: Export Footprints to Library / Export Footprints to New Library ('exportFootprints'). Altium: Design > Make PCB Library, and Make Integrated Library. Allegro: File > Export > Libraries. OrCAD X 25.1: "Extract libraries directly from existing designs".
+   KiCad: Export Footprints to Library and Export Footprints to New Library (exportFootprints). Altium: Design > Make PCB Library and Make Integrated Library. Allegro: File > Export > Libraries; OrCAD X 25.1 extracts libraries directly from existing designs.
+
+   Surveyed as: SRV_LIB_060.
 
    Sources:
 
-   - pcbnew/tools/pcb_actions.cpp
+   - kicad:pcbnew/tools/pcb_actions.cpp
    - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/cadence-orcad-x-and-allegro-x-25-1-is-now-available
 
-.. req:: Edit board footprint in library editor
-   :id: REQ_LIB_061
+.. req:: Placed footprint editing
+   :id: REQ_LIB_079
    :status: proposed
    :priority: must
    :area: LIB
@@ -1312,17 +1839,66 @@ Library management
    :allegro: yes
    :ticad: unassessed
 
-   The user shall be able to open a placed footprint in the footprint editor, edit it, and either save it to the library or write it back into the board only.
+   ticad shall open a placed footprint in the footprint editor for editing.
 
-   KiCad: Edit Footprint (board copy) and Edit Library Footprint ('editLibFpInFpEditor'), with "Update footprint on board" or "Save to library". Altium: Tools > Update PCB with Current Footprint. Allegro: Edit Symbol from the board, then Place > Update Symbols.
+   KiCad: Edit Footprint (board copy) and Edit Library Footprint (editLibFpInFpEditor), with Update footprint on board or Save to library. Altium: Tools > Update PCB with Current Footprint. Allegro: Edit Symbol from the board, then Place > Update Symbols.
+
+   Surveyed as: SRV_LIB_061.
 
    Sources:
 
-   - pcbnew/tools/pcb_actions.cpp
-   - A-LIB
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-libraries
 
-.. req:: Read foreign library formats in place
-   :id: REQ_LIB_062
+.. req:: Board-only footprint write-back
+   :id: REQ_LIB_080
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Library management
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall write an edited footprint back into the board only, leaving the library unchanged.
+
+   KiCad: Update footprint on board from the footprint editor. Altium: Tools > Update PCB with Current Footprint. Allegro: Edit Symbol, then Place > Update Symbols.
+
+   Surveyed as: SRV_LIB_061.
+
+   Sources:
+
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-libraries
+
+.. req:: Footprint save to library from board
+   :id: REQ_LIB_081
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Library management
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall save a footprint edited in the board back to its library item or to a new library item.
+
+   KiCad: Save to library from the board-footprint editor. Altium: Update PCB With Current or All Footprints. Allegro: Edit Symbol, save .dra, then Update Symbols.
+
+   Surveyed as: SRV_LIB_061, SRV_LIB_081.
+
+   Sources:
+
+   - kicad:pcbnew/tools/footprint_editor_control.cpp
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-libraries
+
+.. req:: Foreign library formats read in place
+   :id: REQ_LIB_082
    :status: proposed
    :priority: should
    :area: LIB
@@ -1333,17 +1909,19 @@ Library management
    :allegro: no
    :ticad: unassessed
 
-   The library table shall accept libraries in other tools' native formats (read-only at least) so that footprints can be browsed and placed without conversion.
+   ticad shall read footprint libraries in other tools' native file formats, read-only at least, from the library table without conversion.
 
-   KiCad fp-lib-table plugin types: KiCad, Legacy, Altium (.PcbLib, including CircuitStudio/CircuitMaker), Eagle (.lbr), EasyEDA/EasyEDA Pro, gEDA. Altium: Library Importer converts to Workspace/file libraries rather than reading them in place.
+   KiCad fp-lib-table plugin types: KiCad, Legacy, Altium (.PcbLib, including CircuitStudio and CircuitMaker), Eagle (.lbr), EasyEDA and EasyEDA Pro, gEDA. Altium: Library Importer converts to Workspace or file libraries rather than reading them in place.
+
+   Surveyed as: SRV_LIB_062.
 
    Sources:
 
-   - pcbnew/pcb_io/pcb_io_mgr.h
-   - pcbnew/footprint_library_adapter.cpp
+   - kicad:pcbnew/pcb_io/pcb_io_mgr.h
+   - kicad:pcbnew/footprint_library_adapter.cpp
 
-.. req:: Library format upgrade and migration
-   :id: REQ_LIB_063
+.. req:: Library format upgrade
+   :id: REQ_LIB_083
    :status: proposed
    :priority: should
    :area: LIB
@@ -1354,17 +1932,66 @@ Library management
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall batch-upgrade libraries from older file-format versions and migrate libraries from other tools with a log of losses.
+   ticad shall upgrade libraries from older file-format versions in one batch operation.
 
-   KiCad CLI 'kicad-cli fp upgrade', and 'pcb upgrade'. Altium: Library Importer / Library Migrator to Workspace. Allegro: 'allegro_uprev'. OrCAD X: PADS Library translator.
+   KiCad CLI: kicad-cli fp upgrade, and pcb upgrade. Allegro: allegro_uprev. Altium: Library Migrator to Workspace.
+
+   Surveyed as: SRV_LIB_063.
 
    Sources:
 
-   - kicad/cli/command_fp_upgrade.cpp
+   - kicad:kicad/cli/command_fp_upgrade.cpp
    - https://www.altium.com/documentation/altium-designer/migrating-existing-libraries-to-connected-workspace
 
-.. req:: Library documentation output
-   :id: REQ_LIB_064
+.. req:: Library import from other tools
+   :id: REQ_LIB_084
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Library management
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall import footprint libraries from other tools' library files, such as Altium PcbLib and IntLib, Eagle lbr, PADS library and Allegro symbol files, into native libraries.
+
+   KiCad: Altium .PcbLib, Eagle .lbr, EasyEDA and gEDA through the library table, plus Import Footprint. Altium: Import Wizard and Library Importer. OrCAD X: PADS Library translator.
+
+   Surveyed as: SRV_LIB_063, SRV_LIB_123.
+
+   Sources:
+
+   - kicad:pcbnew/pcb_io/pcb_io_mgr.h
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing
+   - https://www.altium.com/documentation/altium-designer/migrating-existing-libraries-to-connected-workspace
+
+.. req:: Library migration loss log
+   :id: REQ_LIB_085
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Library management
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall write a log of the items lost when it migrates a library from another tool.
+
+   Altium: Library Importer and Library Migrator to Workspace. OrCAD X: PADS Library translator. Allegro: allegro_uprev.
+
+   Surveyed as: SRV_LIB_063.
+
+   Sources:
+
+   - https://www.altium.com/documentation/altium-designer/migrating-existing-libraries-to-connected-workspace
+   - kicad:kicad/cli/command_fp_upgrade.cpp
+
+.. req:: Footprint image export
+   :id: REQ_LIB_086
    :status: proposed
    :priority: could
    :area: LIB
@@ -1375,37 +2002,86 @@ Library management
    :allegro: unknown
    :ticad: unassessed
 
-   The tool shall export footprint images (SVG/PDF) and library reports for documentation and review.
+   ticad shall export footprint images in SVG and PDF formats.
 
-   KiCad CLI 'fp export svg'. Altium: Library Report (HTML/Word) and per-footprint .CMP report.
+   KiCad: CLI fp export svg. Altium: Library Report (HTML or Word) and a per-footprint .CMP report.
+
+   Surveyed as: SRV_LIB_064.
 
    Sources:
 
-   - kicad/cli/command_fp_export_svg.cpp
-   - A-LIB
+   - kicad:kicad/cli/command_fp_export_svg.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-libraries
 
-.. req:: Command-line library access
-   :id: REQ_LIB_065
+.. req:: Library report export
+   :id: REQ_LIB_087
+   :status: proposed
+   :priority: could
+   :area: LIB
+   :subarea: Library management
+   :kicad: yes
+   :altium: yes
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall export a library report for documentation and review.
+
+   KiCad: CLI fp export svg. Altium: Library Report (HTML or Word) and a per-footprint .CMP report.
+
+   Surveyed as: SRV_LIB_064.
+
+   Sources:
+
+   - kicad:kicad/cli/command_fp_export_svg.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb-libraries
+
+.. req:: Command-line library operations
+   :id: REQ_LIB_088
    :status: proposed
    :priority: should
    :area: LIB
    :subarea: Library management
-   :kicad: yes
-   :altium: partial
+   :kicad: partial
+   :altium: yes
    :orcad: unknown
    :allegro: yes
    :ticad: unassessed
 
-   Library operations (upgrade, export, check) shall be scriptable from a command line and an API without the GUI.
+   ticad shall run library upgrade, export and check operations from a command line without the GUI.
 
-   KiCad: kicad-cli fp commands plus the Python/IPC API. Allegro: SKILL and batch utilities. Altium: scripting inside the application only.
+   KiCad: kicad-cli fp commands plus the Python and IPC API. Allegro: SKILL and batch utilities. Altium: scripting inside the application only.
+
+   Surveyed as: SRV_LIB_065.
 
    Sources:
 
-   - kicad/cli/command_fp.h
+   - kicad:kicad/cli/command_fp.h
 
-.. req:: Library change notification
-   :id: REQ_LIB_066
+.. req:: Library programming interface
+   :id: REQ_LIB_089
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Library management
+   :kicad: partial
+   :altium: yes
+   :orcad: unknown
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall expose library upgrade, export and check operations through a programming interface without the GUI.
+
+   KiCad: kicad-cli fp commands plus the Python and IPC API. Allegro: SKILL and batch utilities. Altium: scripting inside the application only.
+
+   Surveyed as: SRV_LIB_065.
+
+   Sources:
+
+   - kicad:kicad/cli/command_fp.h
+
+.. req:: Library change reload
+   :id: REQ_LIB_090
    :status: proposed
    :priority: should
    :area: LIB
@@ -1416,76 +2092,107 @@ Library management
    :allegro: unknown
    :ticad: unassessed
 
-   The library browser shall detect external changes to library files and reload them without restarting.
+   ticad shall detect external changes to library files and reload them in the library browser without a restart.
 
-   KiCad: library tables are reloaded and 'MAIL_RELOAD_LIB' is sent between frames. Altium: linked 3D models warn when the source file changes.
+   KiCad: library tables are reloaded and MAIL_RELOAD_LIB is sent between frames. Altium: linked 3D models warn when the source file changes.
+
+   Surveyed as: SRV_LIB_066.
 
    Sources:
 
-   - include/mail_type.h
+   - kicad:include/mail_type.h
 
-Managed libraries, lifecycle and part data
-------------------------------------------
+Managed libraries and part data
+-------------------------------
 
-.. req:: Managed (server or cloud) component libraries
-   :id: REQ_LIB_067
+.. req:: Managed component libraries
+   :id: REQ_LIB_091
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: Managed libraries, lifecycle and part data
+   :subarea: Managed libraries and part data
    :kicad: partial
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall support a managed library server in which footprints, 3D models and component definitions are stored as versioned items with check-out/check-in or publish semantics.
+   ticad shall store footprints, 3D models and component definitions as versioned items on a managed library server, with check-out and check-in or publish operations.
 
-   Altium: Workspace libraries (Altium 365 / Enterprise Server), with items, revisions and Explorer panel. OrCAD X: OnCloud Workspaces (check-out locks, Publish creates a version). Allegro: Pulse/EDM library management. KiCad 10: remote providers and HTTP libraries (read access to remote part data), with no server-side versioning.
+   Altium: Workspace libraries (Altium 365 or Enterprise Server) with items, revisions and the Explorer panel. OrCAD X: OnCloud Workspaces (check-out locks; Publish creates a version). Allegro: Pulse and EDM library management; KiCad 10 has remote providers and HTTP libraries with read access only and no server-side versioning.
+
+   Surveyed as: SRV_LIB_067.
 
    Sources:
 
-   - common/remote_provider_client.cpp
-   - common/http_lib/
+   - kicad:common/remote_provider_client.cpp
+   - kicad:common/http_lib/
    - https://resources.pcb.cadence.com/blog/orcad-x-oncloud-workspaces
    - https://www.ema-eda.com/wp-content/uploads/2024/04/allegro-pulse-ds.pdf
 
 .. req:: Database-backed libraries
-   :id: REQ_LIB_068
+   :id: REQ_LIB_092
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: Managed libraries, lifecycle and part data
+   :subarea: Managed libraries and part data
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall be able to source component records (part number, parameters, footprint link, 3D link) from an external database or HTTP service via a documented, vendor-neutral connector.
+   ticad shall read component records (part number, parameters, footprint link and 3D model link) from an external database or HTTP service through a documented, vendor-neutral connector.
 
-   KiCad: database libraries (ODBC) and HTTP libraries (symbol side, linking to footprints). Altium: Database libraries (DbLib/SVNDbLib) and Custom Database Parts Provider. OrCAD: CIS database.
+   KiCad: database libraries (ODBC) and HTTP libraries (symbol side, linking to footprints). Altium: database libraries (DbLib, SVNDbLib) and Custom Database Parts Provider. OrCAD: CIS database.
+
+   Surveyed as: SRV_LIB_068.
 
    Sources:
 
-   - common/http_lib/
+   - kicad:common/http_lib/
    - https://www.altium.com/documentation/altium-designer/components-libraries/searching-manufacturer-parts
 
-.. req:: Item revisions and history
-   :id: REQ_LIB_069
+.. req:: Library item revisions
+   :id: REQ_LIB_093
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: Managed libraries, lifecycle and part data
+   :subarea: Managed libraries and part data
    :kicad: no
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   Managed library items shall have immutable revisions with history, and designs shall reference a specific revision.
+   ticad shall keep immutable revisions with a history for each managed library item.
 
-   Altium: item revisions, with the Explorer panel showing history; designs reference revisions. OrCAD X OnCloud: version history and restore of components and projects. KiCad: no built-in revisions; users rely on Git.
+   Altium: item revisions, with the Explorer panel showing history; designs reference revisions. OrCAD X OnCloud: version history and restore of components and projects. KiCad: no built-in revisions, so users rely on Git.
+
+   Surveyed as: SRV_LIB_069.
+
+   Sources:
+
+   - https://www.altium.com/documentation/altium-designer/managing-workspace-item-revision-lifecycle
+   - https://resources.pcb.cadence.com/blog/orcad-x-oncloud-workspaces
+
+.. req:: Design revision reference
+   :id: REQ_LIB_094
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Managed libraries and part data
+   :kicad: no
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall let a design reference a specific revision of a managed library item.
+
+   Altium: item revisions, with the Explorer panel showing history; designs reference revisions. OrCAD X OnCloud: version history and restore of components and projects. KiCad: no built-in revisions, so users rely on Git.
+
+   Surveyed as: SRV_LIB_069.
 
    Sources:
 
@@ -1493,20 +2200,45 @@ Managed libraries, lifecycle and part data
    - https://resources.pcb.cadence.com/blog/orcad-x-oncloud-workspaces
 
 .. req:: Lifecycle states
-   :id: REQ_LIB_070
+   :id: REQ_LIB_095
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: Managed libraries, lifecycle and part data
+   :subarea: Managed libraries and part data
    :kicad: no
    :altium: yes
    :orcad: unknown
    :allegro: yes
    :ticad: unassessed
 
-   Managed items shall carry configurable lifecycle states (e.g. new, in design, released, deprecated, obsolete), and the tool shall be able to block or warn about use of disallowed states in a design or release.
+   ticad shall assign each managed library item a user-defined lifecycle state, such as new, in design, released, deprecated or obsolete.
 
-   Altium: lifecycle definitions with promote/rollback, a state may be blocked from use, and Component State Checking at release. Allegro EDM: Database Editor lifecycle states. OrCAD X: marketing mentions "Component lifecycle management".
+   Altium: lifecycle definitions with promote and rollback, blocked states, and Component State Checking at release. Allegro EDM: Database Editor lifecycle states. OrCAD X: marketing mentions component lifecycle management.
+
+   Surveyed as: SRV_LIB_070.
+
+   Sources:
+
+   - https://www.altium.com/documentation/altium-designer/managing-workspace-item-revision-lifecycle
+   - https://newstaging.cadence.com/content/dam/cadence-www/global/en_US/documents/tools/pcb-design-analysis/allegro-edm-ds.pdf
+
+.. req:: Lifecycle state enforcement
+   :id: REQ_LIB_096
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Managed libraries and part data
+   :kicad: no
+   :altium: yes
+   :orcad: unknown
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall apply a user-selected action, block or warn, when a design or release uses a library item in a disallowed lifecycle state.
+
+   Altium: lifecycle definitions with promote and rollback, blocked states, and Component State Checking at release. Allegro EDM: Database Editor lifecycle states. OrCAD X: marketing mentions component lifecycle management.
+
+   Surveyed as: SRV_LIB_070.
 
    Sources:
 
@@ -1514,135 +2246,238 @@ Managed libraries, lifecycle and part data
    - https://newstaging.cadence.com/content/dam/cadence-www/global/en_US/documents/tools/pcb-design-analysis/allegro-edm-ds.pdf
 
 .. req:: Where-used query
-   :id: REQ_LIB_071
+   :id: REQ_LIB_097
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: Managed libraries, lifecycle and part data
+   :subarea: Managed libraries and part data
    :kicad: partial
    :altium: yes
    :orcad: unknown
    :allegro: unknown
    :ticad: unassessed
 
-   The tool shall report where a footprint, padstack or 3D model is used: in which components, libraries and boards (with revisions).
+   ticad shall report in which components, libraries and boards, with revisions, a footprint, padstack or 3D model is used.
 
-   Altium: Where-used tab in the Explorer panel, plus Where Used in the Altium 365 web view. Allegro/OrCAD: unknown. KiCad: Footprint Associations shows the library link for placed parts only.
+   Altium: Where-used tab in the Explorer panel, plus Where Used in the Altium 365 web view. KiCad: Footprint Associations shows the library link for placed parts only. Allegro and OrCAD: unknown.
+
+   Surveyed as: SRV_LIB_071.
 
    Sources:
 
    - https://www.altium.com/documentation/altium-designer/managing-workspace-item-revision-lifecycle
-   - pcbnew/dialogs/dialog_footprint_associations.cpp
+   - kicad:pcbnew/dialogs/dialog_footprint_associations.cpp
 
-.. req:: Access control on shared libraries
-   :id: REQ_LIB_072
+.. req:: Shared library permissions
+   :id: REQ_LIB_098
    :status: proposed
    :priority: could
    :area: LIB
-   :subarea: Managed libraries, lifecycle and part data
+   :subarea: Managed libraries and part data
    :kicad: no
    :altium: yes
    :orcad: yes
    :allegro: unknown
    :ticad: unassessed
 
-   Shared libraries shall support per-user or per-role read/write permissions and edit locking.
+   ticad shall apply per-user or per-role read and write permissions to shared libraries.
 
-   OrCAD X OnCloud: check-out lock with admin override, plus access control and data residency (24.1). Altium Workspace: sharing permissions.
+   OrCAD X OnCloud: check-out lock with administrator override, plus access control and data residency (24.1). Altium Workspace: sharing permissions.
+
+   Surveyed as: SRV_LIB_072.
 
    Sources:
 
    - https://resources.pcb.cadence.com/blog/orcad-x-oncloud-workspaces
 
-.. req:: Parametric component data
-   :id: REQ_LIB_073
+.. req:: Shared library edit locking
+   :id: REQ_LIB_099
+   :status: proposed
+   :priority: could
+   :area: LIB
+   :subarea: Managed libraries and part data
+   :kicad: no
+   :altium: yes
+   :orcad: yes
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall lock a shared library item against edits by other users while one user has it checked out.
+
+   OrCAD X OnCloud: check-out lock with administrator override, plus access control and data residency (24.1). Altium Workspace: sharing permissions.
+
+   Surveyed as: SRV_LIB_072.
+
+   Sources:
+
+   - https://resources.pcb.cadence.com/blog/orcad-x-oncloud-workspaces
+
+.. req:: Typed component parameters
+   :id: REQ_LIB_100
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: Managed libraries, lifecycle and part data
+   :subarea: Managed libraries and part data
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   Components shall carry arbitrary typed parameters (value, tolerance, rating, manufacturer, MPN, etc.) that can be shown in the board, filtered in the browser and exported in BOMs.
+   ticad shall store typed parameters on a component, including value, tolerance, rating, manufacturer and manufacturer part number.
 
    KiCad: footprint fields mirrored from the symbol. Altium: component parameters and parametric search. OrCAD CIS: database parameters.
 
+   Surveyed as: SRV_LIB_073.
+
    Sources:
 
-   - pcbnew/footprint.h
+   - kicad:pcbnew/footprint.h
    - https://www.altium.com/documentation/altium-designer/components-libraries/searching-manufacturer-parts
 
-.. req:: Supplier data and part chooser (vendor-neutral)
-   :id: REQ_LIB_074
+.. req:: Component parameter display
+   :id: REQ_LIB_101
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Managed libraries and part data
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall show component parameters on the board as text.
+
+   KiCad: footprint fields mirrored from the symbol. Altium: component parameters and parametric search. OrCAD CIS: database parameters.
+
+   Surveyed as: SRV_LIB_073.
+
+   Sources:
+
+   - kicad:pcbnew/footprint.h
+   - https://www.altium.com/documentation/altium-designer/components-libraries/searching-manufacturer-parts
+
+.. req:: Component parameter filtering
+   :id: REQ_LIB_102
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Managed libraries and part data
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall filter the library browser by component parameter.
+
+   KiCad: footprint fields mirrored from the symbol. Altium: component parameters and parametric search. OrCAD CIS: database parameters.
+
+   Surveyed as: SRV_LIB_073.
+
+   Sources:
+
+   - kicad:pcbnew/footprint.h
+   - https://www.altium.com/documentation/altium-designer/components-libraries/searching-manufacturer-parts
+
+.. req:: Component parameter BOM export
+   :id: REQ_LIB_103
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Managed libraries and part data
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall include component parameters in an exported bill of materials.
+
+   KiCad: footprint fields mirrored from the symbol. Altium: component parameters and parametric search. OrCAD CIS: database parameters.
+
+   Surveyed as: SRV_LIB_073.
+
+   Sources:
+
+   - kicad:pcbnew/footprint.h
+   - https://www.altium.com/documentation/altium-designer/components-libraries/searching-manufacturer-parts
+
+.. req:: Part search providers
+   :id: REQ_LIB_104
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: Managed libraries, lifecycle and part data
+   :subarea: Managed libraries and part data
    :kicad: partial
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall offer a part-search panel backed by pluggable, user-configurable content providers that return parametrics, lifecycle, availability and downloadable footprints/3D models, without depending on any single supplier.
+   ticad shall provide a part-search panel backed by user-configured content providers that return parametrics, lifecycle, availability and downloadable footprints and 3D models, without depending on any single supplier.
 
-   Altium: Manufacturer Part Search panel (Altium Parts Provider or Custom Database Parts Provider; lifecycle, stock/price, Alternatives, Save to Workspace). OrCAD X: Unified Search, with several content providers and Live BOM (cloud). KiCad 10: remote provider client with a configurable 'api_base_url' and parts endpoint template.
+   Altium: Manufacturer Part Search panel (Altium Parts Provider or Custom Database Parts Provider; lifecycle, stock and price, Alternatives, Save to Workspace). OrCAD X: Unified Search with multiple content providers and Live BOM (cloud). KiCad 10: remote provider client with a configurable api_base_url and parts endpoint template.
+
+   Surveyed as: SRV_LIB_074.
 
    Sources:
 
-   - common/remote_provider_client.cpp
+   - kicad:common/remote_provider_client.cpp
    - https://www.altium.com/documentation/altium-designer/components-libraries/searching-manufacturer-parts
    - https://ema-eda.com/how-to-page/how-to-use-unified-search-in-orcad-capture
 
 .. req:: Alternate parts
-   :id: REQ_LIB_075
+   :id: REQ_LIB_105
    :status: proposed
    :priority: could
    :area: LIB
-   :subarea: Managed libraries, lifecycle and part data
+   :subarea: Managed libraries and part data
    :kicad: partial
    :altium: yes
    :orcad: yes
    :allegro: unknown
    :ticad: unassessed
 
-   Components shall support alternate/approved manufacturer parts (part choices) sharing the same footprint.
+   ticad shall store alternate manufacturer parts for a component, all sharing the component's footprint.
 
    Altium: Part Choices. OrCAD CIS: alternate parts. KiCad: user fields only.
+
+   Surveyed as: SRV_LIB_075.
 
    Sources:
 
    - https://www.altium.com/documentation/altium-designer/components-libraries/searching-manufacturer-parts
 
-.. req:: Import downloaded vendor library packages
-   :id: REQ_LIB_076
+.. req:: Vendor library package import
+   :id: REQ_LIB_106
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: Managed libraries, lifecycle and part data
+   :subarea: Managed libraries and part data
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: unknown
    :ticad: unassessed
 
-   The tool shall import third-party downloaded library packages (footprint plus 3D model plus metadata) into a chosen library in one action.
+   ticad shall import a downloaded third-party library package, with footprint, 3D model and metadata, into a chosen library in one action.
 
-   KiCad: Import Footprint ('importFootprint'), drag-and-drop footprint import ('ddImportFootprint'), and footprint import reconciliation (footprint_import_reconciler). Altium: Download as File Library / Save to Workspace. OrCAD: Place from content providers.
+   KiCad: Import Footprint (importFootprint), drag-and-drop import (ddImportFootprint) and footprint_import_reconciler. Altium: Download as File Library and Save to Workspace. OrCAD: Place from content providers.
+
+   Surveyed as: SRV_LIB_076.
 
    Sources:
 
-   - pcbnew/footprint_import_reconciler.cpp
-   - pcbnew/tools/pcb_actions.cpp
+   - kicad:pcbnew/footprint_import_reconciler.cpp
+   - kicad:pcbnew/tools/pcb_actions.cpp
 
 Library-to-board synchronisation
 --------------------------------
 
-.. req:: Update footprints from library
-   :id: REQ_LIB_077
+.. req:: Footprint update from library
+   :id: REQ_LIB_107
    :status: proposed
    :priority: must
    :area: LIB
@@ -1653,17 +2488,19 @@ Library-to-board synchronisation
    :allegro: yes
    :ticad: unassessed
 
-   The board editor shall update selected or all placed footprints from their current library versions, with options to keep or reset text positions/content/effects/layers, fabrication attributes, clearance overrides and 3D models, and to remove items no longer in the library footprint.
+   ticad shall update selected or all footprints on the board from their current library versions, with user-selected options to keep or reset text positions, content, effects and layers, fabrication attributes, clearance overrides and 3D models, and to remove items absent from the library footprint.
 
-   KiCad: Update Footprints from Library (dialog_exchange_footprints: remove extra, reset text layers/effects/positions/content, reset fabrication attributes, clearance overrides, 3D models). Altium: Tools > Update From PCB Libraries (Accept Changes, Generate ECO). Allegro: Place > Update Symbols (ignore FIXED, update padstacks, reset drill data).
+   KiCad: Update Footprints from Library (dialog_exchange_footprints). Altium: Tools > Update From PCB Libraries (Accept Changes, Generate ECO). Allegro: Place > Update Symbols (ignore FIXED, update padstacks, reset drill data).
+
+   Surveyed as: SRV_LIB_077.
 
    Sources:
 
-   - pcbnew/dialogs/dialog_exchange_footprints.cpp
+   - kicad:pcbnew/dialogs/dialog_exchange_footprints.cpp
    - https://www.altium.com/documentation/altium-designer/workspacemanager-dlg-pcblibupdateformupdate-from-pcb-libraries-ad
 
-.. req:: Compare board footprint with library
-   :id: REQ_LIB_078
+.. req:: Footprint comparison with library
+   :id: REQ_LIB_108
    :status: proposed
    :priority: must
    :area: LIB
@@ -1674,37 +2511,19 @@ Library-to-board synchronisation
    :allegro: unknown
    :ticad: unassessed
 
-   The tool shall compare a placed footprint against its library source and list each geometric or property difference within a tolerance before any update.
+   ticad shall compare a placed footprint against its library source and list each geometric or property difference within a tolerance before any update.
 
-   KiCad: Compare Footprint with Library ('diffFootprint', with highlight). Altium: Update From PCB Libraries, with a Match column, Difference Details and a Footprint Comparison Report (also an OutJob). Allegro: unknown.
+   KiCad: Compare Footprint with Library (diffFootprint, with highlight). Altium: Update From PCB Libraries with a Match column, Difference Details and a Footprint Comparison Report that an output job can generate. Allegro: unknown.
 
-   Sources:
-
-   - pcbnew/tools/board_inspection_tool.cpp
-   - pcbnew/tools/pcb_actions.cpp
-
-.. req:: Library-modified indication
-   :id: REQ_LIB_079
-   :status: proposed
-   :priority: should
-   :area: LIB
-   :subarea: Library-to-board synchronisation
-   :kicad: yes
-   :altium: yes
-   :orcad: unknown
-   :allegro: unknown
-   :ticad: unassessed
-
-   The board editor shall flag placed footprints that differ from their library source, e.g. in DRC or the properties panel.
-
-   KiCad DRC: "Footprint doesn't match copy in library" (lib_footprint_mismatch) and "Footprint not found in libraries". Altium: Update From PCB Libraries match status.
+   Surveyed as: SRV_LIB_078.
 
    Sources:
 
-   - pcbnew/drc/drc_test_provider_library_parity.cpp
+   - kicad:pcbnew/tools/board_inspection_tool.cpp
+   - kicad:pcbnew/tools/pcb_actions.cpp
 
-.. req:: Change footprint (swap to a different footprint)
-   :id: REQ_LIB_080
+.. req:: Footprint swap
+   :id: REQ_LIB_110
    :status: proposed
    :priority: must
    :area: LIB
@@ -1715,37 +2534,18 @@ Library-to-board synchronisation
    :allegro: yes
    :ticad: unassessed
 
-   The board editor shall replace a footprint with a different library footprint for one part, parts with the same value, or parts with the same current footprint, preserving position, orientation, side, nets and selected field data.
+   ticad shall replace the footprint of one component, of the components with the same value, or of the components with the same current footprint, with a different library footprint, preserving position, orientation, side, nets and selected field data.
 
-   KiCad: Change Footprints ('changeFootprints') with match by reference, value or library ID. Altium: change Footprint in the component properties, or through the ECO from the schematic. Allegro: Place > Replace symbol (unknown name).
+   KiCad: Change Footprints (changeFootprints) with match by reference, value or library ID. Altium: change Footprint in the component properties, or through the ECO from the schematic. Allegro: Place > Replace symbol, name unverified.
 
-   Sources:
-
-   - pcbnew/dialogs/dialog_exchange_footprints.cpp
-
-.. req:: Push footprint edits from board to library
-   :id: REQ_LIB_081
-   :status: proposed
-   :priority: must
-   :area: LIB
-   :subarea: Library-to-board synchronisation
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   A footprint edited in the board shall be savable back to its library (or a new library item), with the other instances updatable afterwards.
-
-   KiCad: Save to library from the board-footprint editor. Altium: Update PCB With Current/All Footprints. Allegro: Edit Symbol, save .dra, then Update Symbols.
+   Surveyed as: SRV_LIB_080.
 
    Sources:
 
-   - pcbnew/tools/footprint_editor_control.cpp
-   - A-LIB
+   - kicad:pcbnew/dialogs/dialog_exchange_footprints.cpp
 
 .. req:: Footprint associations report
-   :id: REQ_LIB_082
+   :id: REQ_LIB_111
    :status: proposed
    :priority: could
    :area: LIB
@@ -1756,17 +2556,19 @@ Library-to-board synchronisation
    :allegro: unknown
    :ticad: unassessed
 
-   The tool shall report, for every placed footprint, its source library ID, its schematic symbol link and whether it matches the library.
+   ticad shall report for every placed footprint its source library identifier, its schematic symbol link and whether it matches the library.
 
-   KiCad: Show Footprint Associations ('showFootprintAssociations', dialog_footprint_associations) and export_footprint_associations. Altium: Component Links (Project > Component Links).
+   KiCad: Show Footprint Associations (showFootprintAssociations) and export_footprint_associations. Altium: Component Links (Project > Component Links).
+
+   Surveyed as: SRV_LIB_082.
 
    Sources:
 
-   - pcbnew/dialogs/dialog_footprint_associations.cpp
-   - pcbnew/exporters/export_footprint_associations.cpp
+   - kicad:pcbnew/dialogs/dialog_footprint_associations.cpp
+   - kicad:pcbnew/exporters/export_footprint_associations.cpp
 
-.. req:: Embedded library data in design
-   :id: REQ_LIB_083
+.. req:: Embedded footprints and padstacks
+   :id: REQ_LIB_112
    :status: proposed
    :priority: must
    :area: LIB
@@ -1777,342 +2579,500 @@ Library-to-board synchronisation
    :allegro: yes
    :ticad: unassessed
 
-   The board file shall embed full copies of every footprint, padstack and (optionally) 3D model used, so that it opens, renders and fabricates without the original libraries.
+   ticad shall store a full copy of every footprint and padstack used on the board in the board file, so that the board opens and fabricates without the original libraries.
 
-   KiCad: footprints are embedded in .kicad_pcb, and KiCad 9+ can embed 3D models and fonts (embedded files). Altium: PcbDoc holds footprints, and 3D models can be embedded. Allegro: padstacks and symbols live in the .brd database.
+   KiCad: footprints are embedded in .kicad_pcb, and KiCad 9 and later can embed 3D models and fonts (embedded files). Altium: the PcbDoc holds footprints, and 3D models can be embedded. Allegro: padstacks and symbols live in the .brd database.
+
+   Surveyed as: SRV_LIB_083.
 
    Sources:
 
-   - common/embedded_files.cpp
-   - pcbnew/footprint.h
+   - kicad:common/embedded_files.cpp
+   - kicad:pcbnew/footprint.h
 
-3D models and 3D viewer
------------------------
-
-.. req:: 3D model association
-   :id: REQ_LIB_084
+.. req:: Embedded 3D models
+   :id: REQ_LIB_113
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: 3D models and 3D viewer
+   :subarea: Library-to-board synchronisation
+   :kicad: yes
+   :altium: yes
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall let the user embed 3D model data in a library footprint or in the board file instead of linking it.
+
+   KiCad 9 and later: embedded files for 3D models. Altium: embedded generic models.
+
+   Surveyed as: SRV_LIB_083, SRV_LIB_088.
+
+   Sources:
+
+   - kicad:common/embedded_files.cpp
+   - https://altium.com/documentation/altium-designer/3d-bodies
+
+3D models
+---------
+
+.. req:: 3D model association
+   :id: REQ_LIB_114
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: 3D models
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   Footprints shall reference one or more 3D models (STEP, STPZ, IGES, WRL/VRML, X3D at minimum) via library-relative or environment-variable paths, each with offset, rotation, scale, opacity and a visibility toggle.
+   ticad shall let a footprint reference one or more 3D models in STEP, STPZ, IGES, WRL and X3D formats through library-relative or environment-variable paths.
 
-   KiCad: 3D Models panel (multiple models; offset/rotation/scale/opacity; show), with plugins for oce (STEP/IGES/STPZ), vrml (WRL/X3D) and idf. Altium: Generic 3D bodies (STEP, Parasolid, SldPrt; linked or embedded). Allegro/OrCAD: STEP mapping with a 'steppath' search.
+   KiCad: 3D Models panel (multiple models; offset, rotation, scale, opacity, show) with plugins for oce (STEP, IGES, STPZ), vrml (WRL, X3D) and idf. Altium: generic 3D bodies (STEP, Parasolid, SldPrt; linked or embedded). Allegro and OrCAD: STEP mapping with a steppath search.
+
+   Surveyed as: SRV_LIB_084, SRV_BRD_114.
 
    Sources:
 
-   - pcbnew/dialogs/panel_fp_properties_3d_model.cpp
-   - plugins/3d/
+   - kicad:pcbnew/dialogs/panel_fp_properties_3d_model.cpp
+   - kicad:plugins/3d/
+   - https://altium.com/documentation/altium-designer/3d-bodies
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/cadence-orcad-x-and-allegro-x-24-1-is-now-available
+
+.. req:: 3D model placement and display
+   :id: REQ_LIB_115
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: 3D models
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall let the user set the offset, rotation, scale, opacity and visibility of each 3D model of a footprint.
+
+   KiCad: 3D Models panel (multiple models; offset, rotation, scale, opacity, show) with plugins for oce (STEP, IGES, STPZ), vrml (WRL, X3D) and idf. Altium: generic 3D bodies (STEP, Parasolid, SldPrt; linked or embedded). Allegro and OrCAD: STEP mapping with a steppath search.
+
+   Surveyed as: SRV_LIB_084.
+
+   Sources:
+
+   - kicad:pcbnew/dialogs/panel_fp_properties_3d_model.cpp
+   - kicad:plugins/3d/
    - https://altium.com/documentation/altium-designer/3d-bodies
 
-.. req:: 3D model alignment UI
-   :id: REQ_LIB_085
+.. req:: 3D model alignment preview
+   :id: REQ_LIB_116
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: 3D models and 3D viewer
+   :subarea: 3D models
    :kicad: partial
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The footprint editor shall show a live 3D preview while aligning a model, and shall offer aids such as align-face-to-board, snap to model vertices, and automatic top/bottom/XY/Z mapping.
+   ticad shall show a live 3D preview while the user aligns a 3D model in the footprint editor.
 
-   Altium: Tools > 3D Body Placement > Align Face With Board, and Add Snap Points From Vertices. OrCAD X/Allegro: 3D Mapper modes AUTO/MAN/TOP/BTM/XY/Z with offset and rotation, plus .map export/import. KiCad: numeric offset/rotation with a live preview, but no face-alignment aid.
+   Altium: Tools > 3D Body Placement > Align Face With Board, and Add Snap Points From Vertices. OrCAD X and Allegro: 3D Mapper modes AUTO, MAN, TOP, BTM, XY and Z with offset and rotation, plus .map export and import. KiCad: numeric offset and rotation with a live preview, but no face-alignment aid.
+
+   Surveyed as: SRV_LIB_085.
 
    Sources:
 
-   - pcbnew/dialogs/panel_fp_properties_3d_model.cpp
-   - O-3D
+   - kicad:pcbnew/dialogs/panel_fp_properties_3d_model.cpp
+   - https://ema-eda.com/how-to-page/how-to-use-3d-functionality-in-orcad-x
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/40864/step-files-not-updating-in-board-but-update-in-some-symbols
 
-.. req:: Simple 3D primitive bodies
-   :id: REQ_LIB_086
+.. req:: 3D model alignment aids
+   :id: REQ_LIB_117
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: 3D models and 3D viewer
+   :subarea: 3D models
+   :kicad: partial
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall provide alignment aids for 3D models: align face to board, snap to model vertices and automatic top, bottom, XY and Z mapping.
+
+   Altium: Tools > 3D Body Placement > Align Face With Board, and Add Snap Points From Vertices. OrCAD X and Allegro: 3D Mapper modes AUTO, MAN, TOP, BTM, XY and Z with offset and rotation, plus .map export and import. KiCad: numeric offset and rotation with a live preview, but no face-alignment aid.
+
+   Surveyed as: SRV_LIB_085.
+
+   Sources:
+
+   - kicad:pcbnew/dialogs/panel_fp_properties_3d_model.cpp
+   - https://ema-eda.com/how-to-page/how-to-use-3d-functionality-in-orcad-x
+   - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/40864/step-files-not-updating-in-board-but-update-in-some-symbols
+
+.. req:: Basic 3D primitive bodies
+   :id: REQ_LIB_118
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: 3D models
    :kicad: no
    :altium: yes
    :orcad: partial
    :allegro: partial
    :ticad: unassessed
 
-   When no model exists, the tool shall let the user define simple 3D bodies (extruded polygon with standoff and height, cylinder, sphere) in the footprint.
+   ticad shall let the user define a 3D body in a footprint as an extruded polygon with standoff and height, a cylinder or a sphere when no model exists.
 
    Altium: Extruded, Cylinder and Sphere 3D bodies (Place > Extruded 3D Body). Allegro: place-bound height produces block placeholders. KiCad: no primitive 3D bodies.
+
+   Surveyed as: SRV_LIB_086.
 
    Sources:
 
    - https://altium.com/documentation/altium-designer/3d-bodies
 
 .. req:: 3D model path migration
-   :id: REQ_LIB_087
+   :id: REQ_LIB_119
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: 3D models and 3D viewer
+   :subarea: 3D models
    :kicad: yes
    :altium: unknown
    :orcad: unknown
    :allegro: partial
    :ticad: unassessed
 
-   The tool shall help repair missing 3D model paths, e.g. by remapping old library paths or environment variables in bulk.
+   ticad shall remap missing 3D model paths, old library paths and environment variables in bulk.
 
    KiCad: Migrate 3D Models dialog (dialog_migrate_3d_models). Allegro: steppath and .map re-import.
 
-   Sources:
-
-   - pcbnew/dialogs/dialog_migrate_3d_models.cpp
-
-.. req:: Model embedding
-   :id: REQ_LIB_088
-   :status: proposed
-   :priority: should
-   :area: LIB
-   :subarea: 3D models and 3D viewer
-   :kicad: yes
-   :altium: yes
-   :orcad: unknown
-   :allegro: unknown
-   :ticad: unassessed
-
-   The user shall be able to embed 3D model data in the library footprint or board instead of linking it.
-
-   KiCad 9+: embedded files for 3D models. Altium: embedded generic models.
+   Surveyed as: SRV_LIB_087.
 
    Sources:
 
-   - common/embedded_files.cpp
-   - https://altium.com/documentation/altium-designer/3d-bodies
+   - kicad:pcbnew/dialogs/dialog_migrate_3d_models.cpp
+
+3D viewer
+---------
 
 .. req:: Interactive 3D board viewer
-   :id: REQ_LIB_089
+   :id: REQ_LIB_120
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: 3D models and 3D viewer
+   :subarea: 3D viewer
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall render the board in 3D (board body, copper, mask, silk, paste, components) with orbit/pan/zoom, preset views, orthographic/perspective projection and 3D mouse support, updating as the design changes.
+   ticad shall render the board in 3D, including board body, copper, mask, silkscreen, paste and components, with orbit, pan, zoom and preset views, and update the view as the design changes.
 
-   KiCad 3D Viewer (OpenGL, with SpaceMouse/navlib support). Altium: 3D Layout Mode (key 3), orthographic/perspective. OrCAD X/Allegro: 3DX Canvas.
+   KiCad 3D Viewer (OpenGL, with SpaceMouse and navlib support). Altium: 3D Layout Mode (key 3), orthographic and perspective. OrCAD X and Allegro: 3DX Canvas.
+
+   Surveyed as: SRV_LIB_089.
 
    Sources:
 
-   - 3d-viewer/3d_viewer/eda_3d_viewer_frame.cpp
-   - 3d-viewer/3d_navlib/
-   - A-3D
-   - O-3D
+   - kicad:3d-viewer/3d_viewer/eda_3d_viewer_frame.cpp
+   - kicad:3d-viewer/3d_navlib/
+   - https://www.altium.com/documentation/altium-designer/pcb/3d-view
+   - https://ema-eda.com/how-to-page/how-to-use-3d-functionality-in-orcad-x
 
-.. req:: Realistic rendering and raytracing
-   :id: REQ_LIB_090
+.. req:: 3D projection modes
+   :id: REQ_LIB_121
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: 3D viewer
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall switch the 3D viewer between orthographic and perspective projection.
+
+   KiCad 3D Viewer (OpenGL, with SpaceMouse and navlib support). Altium: 3D Layout Mode (key 3), orthographic and perspective. OrCAD X and Allegro: 3DX Canvas.
+
+   Surveyed as: SRV_LIB_089.
+
+   Sources:
+
+   - kicad:3d-viewer/3d_viewer/eda_3d_viewer_frame.cpp
+   - kicad:3d-viewer/3d_navlib/
+   - https://www.altium.com/documentation/altium-designer/pcb/3d-view
+   - https://ema-eda.com/how-to-page/how-to-use-3d-functionality-in-orcad-x
+
+.. req:: 3D mouse input
+   :id: REQ_LIB_122
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: 3D viewer
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall accept 3D mouse input to navigate the 3D viewer.
+
+   KiCad 3D Viewer (OpenGL, with SpaceMouse and navlib support). Altium: 3D Layout Mode (key 3), orthographic and perspective. OrCAD X and Allegro: 3DX Canvas.
+
+   Surveyed as: SRV_LIB_089.
+
+   Sources:
+
+   - kicad:3d-viewer/3d_viewer/eda_3d_viewer_frame.cpp
+   - kicad:3d-viewer/3d_navlib/
+   - https://www.altium.com/documentation/altium-designer/pcb/3d-view
+   - https://ema-eda.com/how-to-page/how-to-use-3d-functionality-in-orcad-x
+
+.. req:: Realistic 3D material mode
+   :id: REQ_LIB_123
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: 3D models and 3D viewer
+   :subarea: 3D viewer
    :kicad: yes
-   :altium: partial
+   :altium: unknown
    :orcad: unknown
    :allegro: unknown
    :ticad: unassessed
 
-   The 3D viewer shall offer a realistic material mode (board, mask, silk and finish colours from the stackup) and a high-quality raytraced or physically based render for presentation images.
+   ticad shall colour the board, mask, silkscreen and finish in the 3D viewer from the layer stack.
 
-   KiCad: realistic mode from stackup colours, plus a raytracing renderer with shadows, reflections, refractions, post-processing and SSAO. Altium: Realistic vs By Layer colours, and the PCB 3D Movie Editor. Raytracing: unknown in Altium, OrCAD and Allegro.
+   KiCad: realistic mode from stackup colours, plus a raytracing renderer with shadows, reflections, refractions, post-processing and SSAO. Altium: Realistic and By Layer colours, and the PCB 3D Movie Editor. Raytracing in Altium, OrCAD and Allegro: unknown.
+
+   Surveyed as: SRV_LIB_090.
 
    Sources:
 
-   - 3d-viewer/3d_rendering/raytracing/
-   - 3d-viewer/3d_rendering/post_shader_ssao.cpp
-   - A-3D
+   - kicad:3d-viewer/3d_rendering/raytracing/
+   - kicad:3d-viewer/3d_rendering/post_shader_ssao.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb/3d-view
 
-.. req:: Layer and object visibility in 3D
-   :id: REQ_LIB_091
+.. req:: Raytraced 3D rendering
+   :id: REQ_LIB_124
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: 3D viewer
+   :kicad: yes
+   :altium: unknown
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall render presentation images of the board with raytracing or physically based shading.
+
+   KiCad: realistic mode from stackup colours, plus a raytracing renderer with shadows, reflections, refractions, post-processing and SSAO. Altium: Realistic and By Layer colours, and the PCB 3D Movie Editor. Raytracing in Altium, OrCAD and Allegro: unknown.
+
+   Surveyed as: SRV_LIB_090.
+
+   Sources:
+
+   - kicad:3d-viewer/3d_rendering/raytracing/
+   - kicad:3d-viewer/3d_rendering/post_shader_ssao.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb/3d-view
+
+.. req:: 3D layer and object visibility
+   :id: REQ_LIB_125
    :status: proposed
    :priority: must
    :area: LIB
-   :subarea: 3D models and 3D viewer
+   :subarea: 3D viewer
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The 3D viewer shall toggle visibility of individual layers and object classes (THT/SMD/virtual components, DNP, models, zones, user layers) and save visibility presets.
+   ticad shall toggle the visibility of individual layers and of object classes (THT, SMD and virtual components, DNP, models, zones and user layers) in the 3D viewer.
 
-   KiCad 3D Appearance manager with presets, and show/hide of THT, SMD, virtual and DNP models. Altium: View Configuration with layer transparency. OrCAD: 3D canvas filters.
+   KiCad 3D Appearance manager with presets, and show and hide of THT, SMD, virtual and DNP models. Altium: View Configuration with layer transparency. OrCAD: 3D canvas filters.
+
+   Surveyed as: SRV_LIB_091.
 
    Sources:
 
-   - 3d-viewer/3d_viewer/
-   - A-3D
+   - kicad:3d-viewer/3d_viewer/
+   - https://www.altium.com/documentation/altium-designer/pcb/3d-view
+
+.. req:: 3D visibility presets
+   :id: REQ_LIB_126
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: 3D viewer
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall save and recall 3D viewer visibility presets.
+
+   KiCad 3D Appearance manager with presets, and show and hide of THT, SMD, virtual and DNP models. Altium: View Configuration with layer transparency. OrCAD: 3D canvas filters.
+
+   Surveyed as: SRV_LIB_091.
+
+   Sources:
+
+   - kicad:3d-viewer/3d_viewer/
+   - https://www.altium.com/documentation/altium-designer/pcb/3d-view
 
 .. req:: 3D cross-section view
-   :id: REQ_LIB_092
+   :id: REQ_LIB_127
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: 3D models and 3D viewer
+   :subarea: 3D viewer
    :kicad: no
    :altium: yes
    :orcad: partial
    :allegro: yes
    :ticad: unassessed
 
-   The 3D viewer shall provide an adjustable cutting plane (any axis, with offset, tilt and invert) to view the board and components in section.
+   ticad shall provide an adjustable cutting plane in the 3D viewer, along any axis with offset, tilt and invert, to view the board and components in section.
 
-   Altium: View > Toggle Section View with a drag gizmo and Invert Cutout. OrCAD X/Allegro: "Enable Cutting plane" with Offset and Tilt (3DX Canvas). KiCad: none in the 3D viewer.
+   Altium: View > Toggle Section View with a drag gizmo and Invert Cutout. OrCAD X and Allegro: Enable Cutting plane with Offset and Tilt (3DX Canvas). KiCad: none in the 3D viewer.
+
+   Surveyed as: SRV_LIB_092.
 
    Sources:
 
-   - A-3D
+   - https://www.altium.com/documentation/altium-designer/pcb/3d-view
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/63057/3d-canvas-versus-3dx-canvas
 
 .. req:: 3D measurement
-   :id: REQ_LIB_093
+   :id: REQ_LIB_128
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: 3D models and 3D viewer
+   :subarea: 3D viewer
    :kicad: no
    :altium: yes
    :orcad: yes
    :allegro: unknown
    :ticad: unassessed
 
-   The 3D viewer shall measure distances between points, edges and faces of board and component geometry.
+   ticad shall measure distances between points, edges and faces of board and component geometry in the 3D viewer.
 
    Altium: Reports > Measure 3D Objects. OrCAD X: ALT+hover distance between components. KiCad: none in 3D.
 
+   Surveyed as: SRV_LIB_093.
+
    Sources:
 
-   - A-3D
-   - O-3D
+   - https://www.altium.com/documentation/altium-designer/pcb/3d-view
+   - https://ema-eda.com/how-to-page/how-to-use-3d-functionality-in-orcad-x
 
-.. req:: Board thickness scaling and flex folding in 3D
-   :id: REQ_LIB_094
+.. req:: 3D board thickness scaling
+   :id: REQ_LIB_129
    :status: proposed
    :priority: could
    :area: LIB
-   :subarea: 3D models and 3D viewer
+   :subarea: 3D viewer
    :kicad: no
    :altium: yes
    :orcad: unknown
    :allegro: unknown
    :ticad: unassessed
 
-   The 3D viewer should exaggerate board thickness for inspection and should show rigid-flex boards folded according to bend definitions.
+   ticad shall scale the displayed board thickness in the 3D viewer to exaggerate it for inspection.
 
-   Altium: board thickness scaling 1x-100x, plus folded rigid-flex (and Export Folded Board in STEP). KiCad: none.
+   Altium: board thickness scaling 1x to 100x, plus folded rigid-flex (and Export Folded Board in STEP). KiCad: none.
+
+   Surveyed as: SRV_LIB_094.
 
    Sources:
 
-   - A-3D
-   - A-MCAD
+   - https://www.altium.com/documentation/altium-designer/pcb/3d-view
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export
 
-.. req:: 3D image and animation output
-   :id: REQ_LIB_095
+.. req:: Folded rigid-flex 3D view
+   :id: REQ_LIB_130
+   :status: proposed
+   :priority: could
+   :area: LIB
+   :subarea: 3D viewer
+   :kicad: no
+   :altium: yes
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall show a rigid-flex board in the 3D viewer folded according to its bend definitions.
+
+   Altium: board thickness scaling 1x to 100x, plus folded rigid-flex (and Export Folded Board in STEP). KiCad: none.
+
+   Surveyed as: SRV_LIB_094.
+
+   Sources:
+
+   - https://www.altium.com/documentation/altium-designer/pcb/3d-view
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export
+
+.. req:: 3D image export
+   :id: REQ_LIB_131
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: 3D models and 3D viewer
+   :subarea: 3D viewer
    :kicad: yes
    :altium: yes
    :orcad: yes
    :allegro: unknown
    :ticad: unassessed
 
-   The 3D viewer shall export rendered images (PNG/JPEG/clipboard) at a chosen resolution, both interactively and from the command line.
+   ticad shall export rendered 3D images in PNG and JPEG formats, or to the clipboard, at a user-chosen resolution.
 
-   KiCad: Export Image / Copy to clipboard, and 'kicad-cli pcb render' (raytraced). Altium: File > Export > PCB 3D Print, plus PCB 3D Video (Movie Editor) and PDF3D. Allegro/OrCAD: 3D PDF export.
+   KiCad: Export Image and Copy to clipboard, and kicad-cli pcb render (raytraced). Altium: File > Export > PCB 3D Print, plus PCB 3D Video (Movie Editor) and PDF3D. Allegro and OrCAD: 3D PDF export.
 
-   Sources:
-
-   - kicad/cli/command_pcb_render.cpp
-   - A-3D
-
-.. req:: 3D component clearance (collision) check
-   :id: REQ_LIB_096
-   :status: proposed
-   :priority: should
-   :area: LIB
-   :subarea: 3D models and 3D viewer
-   :kicad: partial
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   DRC shall check component-to-component clearance using actual 3D model geometry (horizontal and vertical), falling back to courtyard/bounding outlines when no model exists.
-
-   Altium: Component Clearance rule (Vertical Clearance Mode Infinite/Specified, "Check clearance by component boundary", show actual violation distances). OrCAD X/Allegro: 3DX Canvas Collision Detection (Calculate) and the 3D Constraint Manager. KiCad: courtyard-based only, not 3D.
+   Surveyed as: SRV_LIB_095.
 
    Sources:
 
-   - https://www.altium.com/documentation/altium-designer/pcb-placement-rule-component-clearance
-   - O-3D
-   - pcbnew/drc/drc_test_provider_courtyard_clearance.cpp
+   - kicad:kicad/cli/command_pcb_render.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb/3d-view
 
-.. req:: Height-limit regions
-   :id: REQ_LIB_097
+3D export and MCAD collaboration
+--------------------------------
+
+.. req:: Enclosure model import
+   :id: REQ_LIB_135
    :status: proposed
    :priority: should
    :area: LIB
-   :subarea: 3D models and 3D viewer
-   :kicad: no
-   :altium: yes
-   :orcad: unknown
-   :allegro: yes
-   :ticad: unassessed
-
-   The tool shall check component heights against height-restricted board regions (keep-in/keep-out with maximum height), per side.
-
-   Altium: Height rule (Placement) scoped to regions. Allegro: PACKAGE_HEIGHT_MAX on place-bound shapes checked against package keepouts with height. KiCad: no height rule.
-
-   Sources:
-
-   - https://www.altium.com/documentation/altium-designer/pcb-placement-rule-height
-   - https://community.cadence.com/cadence_technology_forums/f/pcb-design/10684/place_bound_top-vs-dfa_bound_top-vs-package_keepout_top
-
-.. req:: Enclosure and mechanical model import
-   :id: REQ_LIB_098
-   :status: proposed
-   :priority: should
-   :area: LIB
-   :subarea: 3D models and 3D viewer
+   :subarea: 3D export and MCAD collaboration
    :kicad: no
    :altium: yes
    :orcad: yes
    :allegro: unknown
    :ticad: unassessed
 
-   The tool shall import STEP models of enclosures and mechanical parts into the board's 3D scene, positioned relative to the board, and include them in 3D collision checks.
+   ticad shall import STEP models of enclosures and mechanical parts into the 3D scene of the board, positioned relative to the board.
 
-   Altium: enclosure STEP imported as a 3D body, with board shape definable from the MCAD board shape. OrCAD X: enclosure STEP added under the "Mechanical" category in the 3D canvas. Allegro: unknown (a forum post says enclosure checks were not supported in older 3DX). KiCad: no.
+   Altium: enclosure STEP imported as a 3D body, with board shape definable from the MCAD board shape. OrCAD X: enclosure STEP added under the Mechanical category in the 3D canvas. Allegro: unknown (a forum post says enclosure checks were not supported in older 3DX); KiCad: no.
+
+   Surveyed as: SRV_LIB_098.
 
    Sources:
 
-   - A-MCAD
-   - O-3D
-
-3D export and MCAD collaboration
---------------------------------
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export
+   - https://ema-eda.com/how-to-page/how-to-use-3d-functionality-in-orcad-x
 
 .. req:: STEP board assembly export
-   :id: REQ_LIB_099
+   :id: REQ_LIB_137
    :status: proposed
    :priority: must
    :area: LIB
@@ -2123,18 +3083,20 @@ Library-to-board synchronisation
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall export the board and components as a STEP assembly (AP214/AP242), with options to include copper, mask and silkscreen, include or exclude DNP/virtual/unmodelled parts, substitute models, set origin (absolute, grid, drill/place origin, board centre), and fuse or keep separate shapes.
+   ticad shall export the board and components as a STEP assembly in AP214 or AP242 format, with user-selected options to include copper, mask and silkscreen, to include or exclude DNP, virtual and unmodelled parts, to substitute models, to set the origin (absolute, grid, drill or place origin, board centre) and to fuse or keep separate shapes.
 
-   KiCad: Export STEP (dialog_export_step and 'kicad-cli pcb export step'), with copper, silkscreen and solder-mask options, board-only, no-DNP, user/grid/drill origin, and fuse shapes. Altium: File > Export > STEP 3D (AP214; Folded Board, Skip Free/Hidden 3D Bodies, Export As Single Part, pad hole options). Allegro: File > Export > STEP (24.1 uses Spatial InterOp 3D). OrCAD X: File > 3D Export.
+   KiCad: Export STEP (dialog_export_step and kicad-cli pcb export step) with copper, silkscreen, solder-mask, board-only, no-DNP, origin and fuse options. Altium: File > Export > STEP 3D (AP214; Folded Board, Skip Free and Hidden 3D Bodies, Export As Single Part, pad hole options). Allegro: File > Export > STEP (24.1 uses Spatial InterOp 3D); OrCAD X: File > 3D Export.
+
+   Surveyed as: SRV_LIB_099.
 
    Sources:
 
-   - pcbnew/exporters/step/exporter_step.cpp
-   - kicad/cli/command_pcb_export_3d.cpp
-   - A-MCAD
+   - kicad:pcbnew/exporters/step/exporter_step.cpp
+   - kicad:kicad/cli/command_pcb_export_3d.cpp
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export
 
-.. req:: Other 3D exchange formats
-   :id: REQ_LIB_100
+.. req:: 3D mesh export
+   :id: REQ_LIB_138
    :status: proposed
    :priority: should
    :area: LIB
@@ -2145,18 +3107,44 @@ Library-to-board synchronisation
    :allegro: partial
    :ticad: unassessed
 
-   The tool shall export the 3D board in at least one mesh/visualisation format (VRML, glTF/GLB, STL, PLY) and one B-rep alternative (BREP, Parasolid, XAO or IGES).
+   ticad shall export the 3D board in at least one of the VRML, glTF, STL and PLY mesh formats.
 
    KiCad 10 3D export formats: STEP, STPZ, BREP, XAO, GLB, PLY, STL, U3D, PDF (3D), plus VRML (dialog_export_vrml). Altium: Parasolid (can include copper), VRML and PDF3D; native glTF not found. OrCAD X: STEP, IGES, ACIS and 3D PDF (per a Cadence FAQ snippet).
 
+   Surveyed as: SRV_LIB_100.
+
    Sources:
 
-   - kicad/cli/command_pcb_export_3d.cpp
-   - pcbnew/exporters/exporter_vrml.cpp
-   - A-MCAD
+   - kicad:kicad/cli/command_pcb_export_3d.cpp
+   - kicad:pcbnew/exporters/exporter_vrml.cpp
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export
 
-.. req:: Per-footprint 3D export
-   :id: REQ_LIB_102
+.. req:: 3D B-rep export
+   :id: REQ_LIB_139
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: 3D export and MCAD collaboration
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: partial
+   :ticad: unassessed
+
+   ticad shall export the 3D board in at least one of the BREP, Parasolid, XAO and IGES boundary-representation formats.
+
+   KiCad 10 3D export formats: STEP, STPZ, BREP, XAO, GLB, PLY, STL, U3D, PDF (3D), plus VRML (dialog_export_vrml). Altium: Parasolid (can include copper), VRML and PDF3D; native glTF not found. OrCAD X: STEP, IGES, ACIS and 3D PDF (per a Cadence FAQ snippet).
+
+   Surveyed as: SRV_LIB_100.
+
+   Sources:
+
+   - kicad:kicad/cli/command_pcb_export_3d.cpp
+   - kicad:pcbnew/exporters/exporter_vrml.cpp
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export
+
+.. req:: Per-footprint STEP export
+   :id: REQ_LIB_140
    :status: proposed
    :priority: could
    :area: LIB
@@ -2167,16 +3155,18 @@ Library-to-board synchronisation
    :allegro: yes
    :ticad: unassessed
 
-   The tool should export a single footprint's 3D model (with generated pads/body) as STEP for MCAD library use.
+   ticad shall export the 3D model of a single footprint, with generated pad and body, as a STEP file.
 
-   OrCAD X/Allegro: '3d_model_export' per footprint. Allegro Library Creator: STEP output. KiCad: none, beyond exporting a board containing one part.
+   OrCAD X and Allegro: 3d_model_export per footprint. Allegro Library Creator: STEP output. KiCad: none, beyond exporting a board that contains one part.
+
+   Surveyed as: SRV_LIB_102.
 
    Sources:
 
    - https://community.cadence.com/cadence_technology_forums/orcadx/f/orcad-x-presto-pcb/63108/how-to-export-the-3d-model-step-file-for-individual-footprints-from-the-pcb-board
 
-.. req:: IDF export and import
-   :id: REQ_LIB_103
+.. req:: IDF export
+   :id: REQ_LIB_141
    :status: proposed
    :priority: should
    :area: LIB
@@ -2187,18 +3177,44 @@ Library-to-board synchronisation
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall export IDF 3.0 board (.emn) and library (.emp) files (outline, cutouts, holes, keepouts, component placements and heights), and shall import IDF board files to update outline and placement.
+   ticad shall export an IDF 3.0 board file (.emn) and library file (.emp) containing the outline, cutouts, holes, keepouts, component placements and heights.
 
-   KiCad: Export IDF (export_idf.cpp, IDFv3) only, with no board import. Altium: File > Import/Export > IDF Board (up to v3.0). Allegro: File > Export/Import > IDF (2.0/3.0). OrCAD X: IDF export listed.
+   KiCad: Export IDF (export_idf.cpp, IDFv3) only, with no board import. Altium: File > Import/Export > IDF Board (up to v3.0). Allegro: File > Export/Import > IDF (2.0 and 3.0); OrCAD X: IDF export listed.
+
+   Surveyed as: SRV_LIB_103.
 
    Sources:
 
-   - pcbnew/exporters/export_idf.cpp
-   - A-MCAD
+   - kicad:pcbnew/exporters/export_idf.cpp
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/57937/understanding-mechanical-data-exchange-formats
 
-.. req:: IDX (ProSTEP EDMD) incremental exchange
-   :id: REQ_LIB_104
+.. req:: IDF board import
+   :id: REQ_LIB_142
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: 3D export and MCAD collaboration
+   :kicad: partial
+   :altium: yes
+   :orcad: partial
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall import an IDF board file to update the board outline and the component placements.
+
+   KiCad: Export IDF (export_idf.cpp, IDFv3) only, with no board import. Altium: File > Import/Export > IDF Board (up to v3.0). Allegro: File > Export/Import > IDF (2.0 and 3.0); OrCAD X: IDF export listed.
+
+   Surveyed as: SRV_LIB_103.
+
+   Sources:
+
+   - kicad:pcbnew/exporters/export_idf.cpp
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export
+   - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/57937/understanding-mechanical-data-exchange-formats
+
+.. req:: IDX baseline export
+   :id: REQ_LIB_143
    :status: proposed
    :priority: should
    :area: LIB
@@ -2209,18 +3225,92 @@ Library-to-board synchronisation
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall exchange data with MCAD using IDX/EDMD: export a baseline, then send and receive incremental change proposals (outline, holes, keepouts, component moves) that the user accepts or rejects item by item, with a transaction history.
+   ticad shall export an IDX (ProSTEP EDMD) baseline of the board for MCAD tools.
 
-   Allegro: IDX 1.2/2.0 baseline and incremental import/export, rebaseline, accept/reject per change, transaction history. OrCAD X: ECO > IDX Import ("IDX In", Use as Baseline, IDX Flow Manager). Altium: MCAD IDX Exchange panel (Export Baseline, Import Baseline; extension plus subscription). KiCad: none.
+   Allegro: IDX 1.2 and 2.0 baseline and incremental import and export, rebaseline, accept or reject per change and transaction history; OrCAD X: ECO > IDX Import (IDX In, Use as Baseline, IDX Flow Manager); Altium: MCAD IDX Exchange panel (Export Baseline, Import Baseline; extension plus subscription). KiCad: none.
+
+   Surveyed as: SRV_LIB_104.
 
    Sources:
 
    - https://resources.pcb.cadence.com/i/1180284/7
    - https://www.ema-eda.com/how-to-page/how-to-import-a-board-outline-from-an-idx-file-with-orcad-x-presto/
-   - A-MCAD
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export
 
-.. req:: Direct MCAD round-trip collaboration
-   :id: REQ_LIB_105
+.. req:: IDX incremental exchange
+   :id: REQ_LIB_144
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: 3D export and MCAD collaboration
+   :kicad: no
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall send and receive IDX incremental change proposals for the board outline, holes, keepouts and component moves.
+
+   Allegro: IDX 1.2 and 2.0 baseline and incremental import and export, rebaseline, accept or reject per change and transaction history; OrCAD X: ECO > IDX Import (IDX In, Use as Baseline, IDX Flow Manager); Altium: MCAD IDX Exchange panel (Export Baseline, Import Baseline; extension plus subscription). KiCad: none.
+
+   Surveyed as: SRV_LIB_104.
+
+   Sources:
+
+   - https://resources.pcb.cadence.com/i/1180284/7
+   - https://www.ema-eda.com/how-to-page/how-to-import-a-board-outline-from-an-idx-file-with-orcad-x-presto/
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export
+
+.. req:: IDX change review
+   :id: REQ_LIB_145
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: 3D export and MCAD collaboration
+   :kicad: no
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall let the user accept or reject each received IDX change item by item.
+
+   Allegro: IDX 1.2 and 2.0 baseline and incremental import and export, rebaseline, accept or reject per change and transaction history; OrCAD X: ECO > IDX Import (IDX In, Use as Baseline, IDX Flow Manager); Altium: MCAD IDX Exchange panel (Export Baseline, Import Baseline; extension plus subscription). KiCad: none.
+
+   Surveyed as: SRV_LIB_104.
+
+   Sources:
+
+   - https://resources.pcb.cadence.com/i/1180284/7
+   - https://www.ema-eda.com/how-to-page/how-to-import-a-board-outline-from-an-idx-file-with-orcad-x-presto/
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export
+
+.. req:: IDX transaction history
+   :id: REQ_LIB_146
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: 3D export and MCAD collaboration
+   :kicad: no
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall keep a transaction history of IDX exchanges.
+
+   Allegro: IDX 1.2 and 2.0 baseline and incremental import and export, rebaseline, accept or reject per change and transaction history; OrCAD X: ECO > IDX Import (IDX In, Use as Baseline, IDX Flow Manager); Altium: MCAD IDX Exchange panel (Export Baseline, Import Baseline; extension plus subscription). KiCad: none.
+
+   Surveyed as: SRV_LIB_104.
+
+   Sources:
+
+   - https://resources.pcb.cadence.com/i/1180284/7
+   - https://www.ema-eda.com/how-to-page/how-to-import-a-board-outline-from-an-idx-file-with-orcad-x-presto/
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export
+
+.. req:: MCAD round-trip synchronisation
+   :id: REQ_LIB_147
    :status: proposed
    :priority: could
    :area: LIB
@@ -2231,38 +3321,19 @@ Library-to-board synchronisation
    :allegro: partial
    :ticad: unassessed
 
-   The tool could provide a push/pull collaboration channel with MCAD tools through a documented exchange (not a proprietary single-vendor bridge) that synchronises board shape, cutouts, components, holes, copper and rigid-flex bends.
+   ticad shall synchronise board shape, cutouts, components, holes, copper and rigid-flex bends with an MCAD tool in both directions through a documented exchange rather than a proprietary single-vendor bridge.
 
-   Altium MCAD CoDesigner: push/pull via Workspace with SOLIDWORKS, Inventor, Creo, NX and Fusion; syncs board shape, components, 3D copper, countersinks, cavities, rigid-flex and component links. Cadence: IDX-based flows with SOLIDWORKS/Creo (EMA). KiCad: none.
+   Altium MCAD CoDesigner: push and pull via Workspace with SOLIDWORKS, Inventor, Creo, NX and Fusion, syncing board shape, components, 3D copper, countersinks, cavities, rigid-flex and component links. Cadence: IDX-based flows with SOLIDWORKS and Creo (EMA). KiCad: none.
+
+   Surveyed as: SRV_LIB_105.
 
    Sources:
 
    - https://www.altium.com/documentation/altium-codesigner/new
    - https://www.ema-eda.com/products/orcad/features/on-demand-ecad-mcad-collaboration/
 
-.. req:: Board outline from 3D/MCAD model
-   :id: REQ_LIB_107
-   :status: proposed
-   :priority: could
-   :area: LIB
-   :subarea: 3D export and MCAD collaboration
-   :kicad: no
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   The tool should derive or update the board outline from an imported MCAD board model or STEP face.
-
-   Altium: board shape from MCAD board shape (Design > Board Shape > Define from 3D body). OrCAD X: IDX outline import. KiCad: none.
-
-   Sources:
-
-   - A-MCAD
-   - https://www.ema-eda.com/how-to-page/how-to-import-a-board-outline-from-an-idx-file-with-orcad-x-presto/
-
-.. req:: Component placement exchange with MCAD
-   :id: REQ_LIB_108
+.. req:: Component placement export
+   :id: REQ_LIB_149
    :status: proposed
    :priority: should
    :area: LIB
@@ -2273,17 +3344,42 @@ Library-to-board synchronisation
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall export and import component placement (reference, position, rotation, side) as a CSV/text file so placements fixed in MCAD can be applied to the board.
+   ticad shall export component reference, position, rotation and side as a CSV or text file.
 
-   KiCad: position file export (place_file_exporter), with import via the API/scripts only. OrCAD X: ECO > Import Placement and Manufacturing > Export Placement. Altium: Pick and Place export, and placement through IDF/IDX import.
+   KiCad: position file export (place_file_exporter), with import via the API or scripts only. OrCAD X: ECO > Import Placement and Manufacturing > Export Placement. Altium: Pick and Place export, and placement through IDF or IDX import.
+
+   Surveyed as: SRV_LIB_108.
 
    Sources:
 
-   - pcbnew/exporters/place_file_exporter.cpp
+   - kicad:pcbnew/exporters/place_file_exporter.cpp
    - https://resources.pcb.cadence.com/orcad-x-presto-user-guide/09-placing-components-and-circuits-in-orcad-x-presto
 
-.. req:: Mechanical ownership locking
-   :id: REQ_LIB_109
+.. req:: Component placement import
+   :id: REQ_LIB_150
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: 3D export and MCAD collaboration
+   :kicad: partial
+   :altium: partial
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall import a CSV or text file of component reference, position, rotation and side to apply placements fixed in MCAD to the board.
+
+   KiCad: position file export (place_file_exporter), with import via the API or scripts only. OrCAD X: ECO > Import Placement and Manufacturing > Export Placement. Altium: Pick and Place export, and placement through IDF or IDX import.
+
+   Surveyed as: SRV_LIB_108.
+
+   Sources:
+
+   - kicad:pcbnew/exporters/place_file_exporter.cpp
+   - https://resources.pcb.cadence.com/orcad-x-presto-user-guide/09-placing-components-and-circuits-in-orcad-x-presto
+
+.. req:: Mechanical ownership flag
+   :id: REQ_LIB_151
    :status: proposed
    :priority: could
    :area: LIB
@@ -2294,20 +3390,45 @@ Library-to-board synchronisation
    :allegro: yes
    :ticad: unassessed
 
-   Objects received from MCAD (outline, mounting holes, connectors) shall be lockable and flagged as mechanically owned so electrical edits do not move them unintentionally.
+   ticad shall flag objects received from MCAD, such as the outline, mounting holes and connectors, as mechanically owned.
 
    Allegro: FIXED property plus IDX ownership. Altium: locked objects and CoDesigner component links. KiCad: locked items.
 
+   Surveyed as: SRV_LIB_109.
+
    Sources:
 
-   - include/board_item.h
+   - kicad:include/board_item.h
+   - https://resources.pcb.cadence.com/i/1180284/7
+
+.. req:: Mechanical ownership locking
+   :id: REQ_LIB_152
+   :status: proposed
+   :priority: could
+   :area: LIB
+   :subarea: 3D export and MCAD collaboration
+   :kicad: partial
+   :altium: yes
+   :orcad: unknown
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall not move mechanically owned objects during electrical edits.
+
+   Allegro: FIXED property plus IDX ownership. Altium: locked objects and CoDesigner component links. KiCad: locked items.
+
+   Surveyed as: SRV_LIB_109.
+
+   Sources:
+
+   - kicad:include/board_item.h
    - https://resources.pcb.cadence.com/i/1180284/7
 
 Netlist, ECO and schematic interface
 ------------------------------------
 
-.. req:: Forward annotation with change preview
-   :id: REQ_LIB_110
+.. req:: Netlist update from schematic
+   :id: REQ_LIB_153
    :status: proposed
    :priority: must
    :area: LIB
@@ -2318,18 +3439,44 @@ Netlist, ECO and schematic interface
    :allegro: yes
    :ticad: unassessed
 
-   The board editor shall import a netlist (from the integrated schematic tool or a file) and show a list of proposed changes (add/remove/replace footprints, change values, fields, nets, net classes) that the user reviews before applying.
+   ticad shall import the netlist directly from the integrated schematic tool to update the board.
 
-   KiCad: Update PCB from Schematic (dialog_update_pcb) with dry-run messages, and Import Netlist. Altium: Engineering Change Order dialog (Validate Changes, Execute Changes). OrCAD X: PCB > Update Layout from Capture. Allegro: File > Import > Logic.
+   KiCad: Update PCB from Schematic (dialog_update_pcb) with dry-run messages, and Import Netlist. Altium: Engineering Change Order dialog (Validate Changes, Execute Changes). OrCAD X: PCB > Update Layout from Capture; Allegro: File > Import > Logic.
+
+   Surveyed as: SRV_LIB_110.
 
    Sources:
 
-   - pcbnew/dialogs/dialog_update_pcb.cpp
-   - pcbnew/netlist_reader/board_netlist_updater.cpp
+   - kicad:pcbnew/dialogs/dialog_update_pcb.cpp
+   - kicad:pcbnew/netlist_reader/board_netlist_updater.cpp
    - https://www.altium.com/documentation/altium-designer/differences-panel
 
-.. req:: Selective ECO options
-   :id: REQ_LIB_111
+.. req:: Forward annotation change preview
+   :id: REQ_LIB_154
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Netlist, ECO and schematic interface
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall list the proposed changes of a netlist update, covering added, removed and replaced footprints and changed values, fields, nets and net classes, for the user to review before applying them.
+
+   KiCad: Update PCB from Schematic (dialog_update_pcb) with dry-run messages, and Import Netlist. Altium: Engineering Change Order dialog (Validate Changes, Execute Changes). OrCAD X: PCB > Update Layout from Capture; Allegro: File > Import > Logic.
+
+   Surveyed as: SRV_LIB_110.
+
+   Sources:
+
+   - kicad:pcbnew/dialogs/dialog_update_pcb.cpp
+   - kicad:pcbnew/netlist_reader/board_netlist_updater.cpp
+   - https://www.altium.com/documentation/altium-designer/differences-panel
+
+.. req:: Netlist update options
+   :id: REQ_LIB_155
    :status: proposed
    :priority: must
    :area: LIB
@@ -2340,17 +3487,42 @@ Netlist, ECO and schematic interface
    :allegro: partial
    :ticad: unassessed
 
-   The netlist update shall offer options to match footprints by reference or by persistent ID, update or keep footprints, delete extra footprints, override locks, update/remove fields, transfer groups and apply reuse-block layouts, and shall let the user exclude individual changes.
+   ticad shall offer netlist update options to match footprints by reference or by persistent ID, update or keep footprints, delete extra footprints, override locks, update or remove fields, transfer groups and apply design block layouts.
 
-   KiCad dialog_update_pcb options: Relink footprints, Transfer groups, Apply design block layouts, Update footprints, Delete extra footprints, Override locks, Update fields, Remove extra fields. Altium: per-line enable checkboxes in the ECO dialog, and the Comparator settings (Generate Change Orders or Ignore Differences).
+   KiCad dialog_update_pcb options: Relink footprints, Transfer groups, Apply design block layouts, Update footprints, Delete extra footprints, Override locks, Update fields, Remove extra fields. Altium: per-line enable checkboxes in the ECO dialog, and Comparator settings (Generate Change Orders or Ignore Differences).
+
+   Surveyed as: SRV_LIB_111.
 
    Sources:
 
-   - pcbnew/dialogs/dialog_update_pcb_base.h
+   - kicad:pcbnew/dialogs/dialog_update_pcb_base.h
    - https://www.altium.com/documentation/altium-designer/differences-panel
 
-.. req:: Netlist file formats
-   :id: REQ_LIB_112
+.. req:: Per-change update exclusion
+   :id: REQ_LIB_156
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Netlist, ECO and schematic interface
+   :kicad: yes
+   :altium: yes
+   :orcad: unknown
+   :allegro: partial
+   :ticad: unassessed
+
+   ticad shall let the user exclude individual changes from a netlist update.
+
+   KiCad dialog_update_pcb options: Relink footprints, Transfer groups, Apply design block layouts, Update footprints, Delete extra footprints, Override locks, Update fields, Remove extra fields. Altium: per-line enable checkboxes in the ECO dialog, and Comparator settings (Generate Change Orders or Ignore Differences).
+
+   Surveyed as: SRV_LIB_111.
+
+   Sources:
+
+   - kicad:pcbnew/dialogs/dialog_update_pcb_base.h
+   - https://www.altium.com/documentation/altium-designer/differences-panel
+
+.. req:: Native netlist import
+   :id: REQ_LIB_157
    :status: proposed
    :priority: must
    :area: LIB
@@ -2361,16 +3533,40 @@ Netlist, ECO and schematic interface
    :allegro: yes
    :ticad: unassessed
 
-   The board editor shall import a documented native netlist format and common third-party netlist formats (e.g. generic keyword/ASCII and Telesis/Allegro third-party formats).
+   ticad shall import a documented native netlist format.
 
    KiCad: KiCad S-expression and legacy netlists (kicad_netlist_reader, legacy_netlist_reader). Allegro: Import Logic (Cadence and third-party netlists). Altium: netlist import via a blank project.
 
+   Surveyed as: SRV_LIB_112.
+
    Sources:
 
-   - pcbnew/netlist_reader/netlist_reader.cpp
+   - kicad:pcbnew/netlist_reader/netlist_reader.cpp
+
+.. req:: Third-party netlist import
+   :id: REQ_LIB_158
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Netlist, ECO and schematic interface
+   :kicad: yes
+   :altium: partial
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall import third-party netlist formats, including a generic keyword ASCII format and the Telesis format.
+
+   KiCad: KiCad S-expression and legacy netlists (kicad_netlist_reader, legacy_netlist_reader). Allegro: Import Logic (Cadence and third-party netlists). Altium: netlist import via a blank project.
+
+   Surveyed as: SRV_LIB_112.
+
+   Sources:
+
+   - kicad:pcbnew/netlist_reader/netlist_reader.cpp
 
 .. req:: Persistent symbol-to-footprint link
-   :id: REQ_LIB_113
+   :id: REQ_LIB_159
    :status: proposed
    :priority: must
    :area: LIB
@@ -2381,17 +3577,19 @@ Netlist, ECO and schematic interface
    :allegro: unknown
    :ticad: unassessed
 
-   Each footprint shall store a persistent link (unique ID path) to its schematic symbol so that re-annotation of references does not break the association.
+   ticad shall store on each footprint a persistent unique-identifier path to its schematic symbol so that re-annotation of references does not break the link.
 
    KiCad: footprint path (KIID path) with relink by reference when needed (MAIL_PCB_UPDATE_LINKS). Altium: Unique IDs (Component Links). Allegro: unknown.
 
+   Surveyed as: SRV_LIB_113.
+
    Sources:
 
-   - pcbnew/footprint.h
-   - include/mail_type.h
+   - kicad:pcbnew/footprint.h
+   - kicad:include/mail_type.h
 
 .. req:: Back annotation
-   :id: REQ_LIB_114
+   :id: REQ_LIB_160
    :status: proposed
    :priority: must
    :area: LIB
@@ -2402,38 +3600,91 @@ Netlist, ECO and schematic interface
    :allegro: yes
    :ticad: unassessed
 
-   The board editor shall send board-side changes (reference re-annotation, footprint assignment, values, fields, net changes) back to the schematic as a reviewable change list.
+   ticad shall send board-side changes to reference, footprint assignment, value, fields and nets back to the schematic as a change list that the user reviews.
 
-   KiCad: Update Schematic from PCB (MAIL_SCH_UPDATE; references, values, footprints, nets). Altium: Design > Update Schematics. OrCAD X: PCB > Update Schematic (menu path unverified). Allegro: back-annotation to System Capture (File > Import > Layout) or a Capture swap file.
+   KiCad: Update Schematic from PCB (MAIL_SCH_UPDATE). Altium: Design > Update Schematics; OrCAD X: PCB > Update Schematic (menu path unverified). Allegro: back-annotation to System Capture (File > Import > Layout) or a Capture swap file.
+
+   Surveyed as: SRV_LIB_114.
 
    Sources:
 
-   - include/mail_type.h
+   - kicad:include/mail_type.h
    - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/customer-support-recommended-pin-swapping-in-allegro-design-entry-cis-and-pcb-editor-flow
 
-.. req:: Pin and gate swap with back annotation
-   :id: REQ_LIB_116
+.. req:: Pin swap
+   :id: REQ_LIB_161
    :status: proposed
    :priority: should
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
    :altium: yes
-   :orcad: unknown
+   :orcad: yes
    :allegro: yes
    :ticad: unassessed
 
-   The board editor shall support swapping equivalent pins and equivalent gates (as defined by swap groups from the netlist/library), update the copper nets, and back-annotate the swaps.
+   ticad shall swap equivalent pins, as defined by swap groups from the netlist or library, and update the copper nets.
 
-   KiCad: Swap Pad Nets and Swap Gate Nets ('swapPadNets', 'swapGateNets'), back-annotated through Update Schematic. Altium: Configure Pin Swapping (pin, pair and part groups), with back-annotation by swapping symbol pins or net labels. Allegro: Place > Swap > Pins/Functions, then back-annotate.
+   KiCad: Swap Pad Nets and Swap Gate Nets (swapPadNets, swapGateNets), back-annotated through Update Schematic. Altium: Configure Pin Swapping (pin, pair and part groups), back-annotated by swapping symbol pins or net labels. Allegro: Place > Swap > Pins and Functions, then back-annotate.
+
+   Surveyed as: SRV_LIB_116, SRV_BRD_110.
 
    Sources:
 
-   - pcbnew/tools/pcb_actions.cpp
+   - kicad:pcbnew/tools/pcb_actions.cpp
    - https://www.altium.com/documentation/altium-designer/swapping-pins-pairs-parts
+   - https://www.altium.com/documentation/altium-designer/pcb/placing-components
 
-.. req:: Cross-probing with the integrated schematic tool
-   :id: REQ_LIB_117
+.. req:: Gate swap
+   :id: REQ_LIB_162
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Netlist, ECO and schematic interface
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall swap equivalent gates, as defined by swap groups from the netlist or library, and update the copper nets.
+
+   KiCad: Swap Pad Nets and Swap Gate Nets (swapPadNets, swapGateNets), back-annotated through Update Schematic. Altium: Configure Pin Swapping (pin, pair and part groups), back-annotated by swapping symbol pins or net labels. Allegro: Place > Swap > Pins and Functions, then back-annotate.
+
+   Surveyed as: SRV_LIB_116, SRV_BRD_111.
+
+   Sources:
+
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://www.altium.com/documentation/altium-designer/swapping-pins-pairs-parts
+   - https://www.altium.com/documentation/altium-designer/pcb/placing-components
+
+.. req:: Swap back annotation
+   :id: REQ_LIB_163
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Netlist, ECO and schematic interface
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall back-annotate pin and gate swaps to the schematic.
+
+   KiCad: Swap Pad Nets and Swap Gate Nets (swapPadNets, swapGateNets), back-annotated through Update Schematic. Altium: Configure Pin Swapping (pin, pair and part groups), back-annotated by swapping symbol pins or net labels. Allegro: Place > Swap > Pins and Functions, then back-annotate.
+
+   Surveyed as: SRV_LIB_116, SRV_BRD_110, SRV_BRD_111.
+
+   Sources:
+
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://www.altium.com/documentation/altium-designer/swapping-pins-pairs-parts
+   - https://www.altium.com/documentation/altium-designer/pcb/placing-components
+
+.. req:: Cross-probe from board to schematic
+   :id: REQ_LIB_164
    :status: proposed
    :priority: must
    :area: LIB
@@ -2444,19 +3695,68 @@ Netlist, ECO and schematic interface
    :allegro: yes
    :ticad: unassessed
 
-   Also covers BRD_077 (the same feature as surveyed in another area).
+   ticad shall highlight and select in the schematic the component, pin or net that the user selects in the board.
 
-   Selecting a component, pin or net in the board shall highlight and select it in the schematic and vice versa, with options for cross-select, zoom-to and net highlight.
+   KiCad: Kiway MAIL_CROSS_PROBE and MAIL_SELECTION (selection sync). Altium: Tools > Cross Probe (Continuous, Jump To) and Cross Select Mode. OrCAD X: layout-to-schematic cross-select with Capture.
 
-   KiCad: Kiway MAIL_CROSS_PROBE and MAIL_SELECTION (selection sync). Altium: Tools > Cross Probe (Continuous / Jump To) and Cross Select Mode. OrCAD X: layout-to-schematic cross-select with Capture.
+   Surveyed as: SRV_LIB_117, SRV_BRD_077.
 
    Sources:
 
-   - include/mail_type.h
+   - kicad:include/mail_type.h
+   - kicad:pcbnew/tools/pcb_actions.cpp
    - https://www.altium.com/documentation/altium-designer/cross-probing-selecting-schematics-pcb
 
-.. req:: Documented external cross-probing interface
-   :id: REQ_LIB_118
+.. req:: Cross-probe from schematic to board
+   :id: REQ_LIB_165
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Netlist, ECO and schematic interface
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall highlight and select in the board the component or net that the user selects in the schematic or the bill of materials.
+
+   KiCad: Kiway MAIL_CROSS_PROBE and MAIL_SELECTION (selection sync). Altium: Tools > Cross Probe (Continuous, Jump To) and Cross Select Mode. OrCAD X: layout-to-schematic cross-select with Capture.
+
+   Surveyed as: SRV_LIB_117, SRV_BRD_077.
+
+   Sources:
+
+   - kicad:include/mail_type.h
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://www.altium.com/documentation/altium-designer/cross-probing-selecting-schematics-pcb
+
+.. req:: Automatic cross-select option
+   :id: REQ_LIB_166
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Netlist, ECO and schematic interface
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall provide a user option that turns automatic cross-select between the board and the schematic on or off.
+
+   KiCad: Kiway MAIL_CROSS_PROBE and MAIL_SELECTION (selection sync). Altium: Tools > Cross Probe (Continuous, Jump To) and Cross Select Mode. OrCAD X: layout-to-schematic cross-select with Capture.
+
+   Surveyed as: SRV_LIB_117, SRV_BRD_077.
+
+   Sources:
+
+   - kicad:include/mail_type.h
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://www.altium.com/documentation/altium-designer/cross-probing-selecting-schematics-pcb
+
+.. req:: External cross-probing interface
+   :id: REQ_LIB_167
    :status: proposed
    :priority: must
    :area: LIB
@@ -2467,17 +3767,19 @@ Netlist, ECO and schematic interface
    :allegro: partial
    :ticad: unassessed
 
-   The board editor shall expose a documented, local inter-process interface (e.g. socket or API) through which an external schematic tool can send and receive cross-probe and selection messages for components, pins and nets.
+   ticad shall expose a documented local inter-process interface through which an external schematic tool sends and receives cross-probe and selection messages for components, pins and nets.
 
-   KiCad: eda_dde socket on port 4242 (PCB) / 4243 (schematic), with messages "$PART:", "$PIN:", "$NET:", plus the KiCad IPC API (protobuf). Altium: DXP API (internal). Allegro: SKILL/IPC with Capture (proprietary).
+   KiCad: eda_dde socket on port 4242 (PCB) and 4243 (schematic), with messages $PART:, $PIN: and $NET:, plus the KiCad IPC API (protobuf). Altium: DXP API (internal). Allegro: SKILL and IPC with Capture (proprietary).
+
+   Surveyed as: SRV_LIB_118.
 
    Sources:
 
-   - common/eda_dde.cpp
-   - include/eda_dde.h
+   - kicad:common/eda_dde.cpp
+   - kicad:include/eda_dde.h
 
 .. req:: Netlist export from board
-   :id: REQ_LIB_119
+   :id: REQ_LIB_168
    :status: proposed
    :priority: should
    :area: LIB
@@ -2488,20 +3790,22 @@ Netlist, ECO and schematic interface
    :allegro: yes
    :ticad: unassessed
 
-   The board editor shall export the board's current connectivity as a netlist for comparison with the schematic.
+   ticad shall export the current board connectivity as a netlist for comparison with the schematic.
 
    KiCad: MAIL_PCB_GET_NETLIST, IPC-D-356 and GenCAD exports. Altium: Design > Netlist > Create Netlist From Connected Copper. Allegro: Export Netlist.
 
+   Surveyed as: SRV_LIB_119.
+
    Sources:
 
-   - include/mail_type.h
-   - pcbnew/exporters/export_d356.cpp
+   - kicad:include/mail_type.h
+   - kicad:pcbnew/exporters/export_d356.cpp
 
 Import and export of other tools' data
 --------------------------------------
 
 .. req:: Board import from other PCB tools
-   :id: REQ_LIB_120
+   :id: REQ_LIB_169
    :status: proposed
    :priority: must
    :area: LIB
@@ -2512,19 +3816,46 @@ Import and export of other tools' data
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall import complete boards (stackup, outline, footprints, pads, tracks, vias, zones, rules where possible, text) from at least Altium, Allegro, PADS, Eagle and EasyEDA files on disk, reporting what could not be translated.
+   ticad shall import boards, with layer stack, board outline, footprints, pads, tracks, vias, zones, rules and text, from Altium, Allegro, PADS, Eagle and EasyEDA files on disk.
 
-   KiCad 10 PCB_FILE_T: Altium Designer/CircuitStudio/CircuitMaker/SolidWorks PCB, Allegro (.brd binary, new in 10) and Fabmaster ASCII, CADSTAR archive, Eagle, EasyEDA (Std/Pro), gEDA, P-CAD, PADS, Legacy KiCad. Altium Import Wizard: Allegro (needs Allegro installed), OrCAD, PADS, Xpedition, Eagle, KiCad, CADSTAR, CR-5000, P-CAD. OrCAD X: Import Altium PCB, Eagle, PADS. Allegro: CAD Translators (Altium ASCII, PADS, Eagle2Allegro); no KiCad or CADSTAR.
+   KiCad 10 PCB_FILE_T: Altium Designer, CircuitStudio, CircuitMaker, SolidWorks PCB, Allegro (.brd binary, new in 10), Fabmaster ASCII, CADSTAR archive, Eagle, EasyEDA (Std and Pro), gEDA, P-CAD, PADS, Legacy KiCad. Altium Import Wizard: Allegro (needs Allegro installed), OrCAD, PADS, Xpedition, Eagle, KiCad, CADSTAR, CR-5000, P-CAD. OrCAD X: Import Altium PCB, Eagle, PADS; Allegro: CAD Translators (no KiCad or CADSTAR).
+
+   Surveyed as: SRV_LIB_120.
 
    Sources:
 
-   - pcbnew/pcb_io/pcb_io_mgr.h
-   - pcbnew/pcb_io/\*
-   - A-IF
+   - kicad:pcbnew/pcb_io/pcb_io_mgr.h
+   - kicad:pcbnew/pcb_io
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing
+   - https://ema-eda.com/how-to-page/how-to-import-an-altium-pcb-file-in-orcad-x-presto
+
+.. req:: Board import translation report
+   :id: REQ_LIB_170
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Import and export of other tools' data
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall report the items that it could not translate when it imports a board file.
+
+   KiCad 10 PCB_FILE_T: Altium Designer, CircuitStudio, CircuitMaker, SolidWorks PCB, Allegro (.brd binary, new in 10), Fabmaster ASCII, CADSTAR archive, Eagle, EasyEDA (Std and Pro), gEDA, P-CAD, PADS, Legacy KiCad. Altium Import Wizard: Allegro (needs Allegro installed), OrCAD, PADS, Xpedition, Eagle, KiCad, CADSTAR, CR-5000, P-CAD. OrCAD X: Import Altium PCB, Eagle, PADS; Allegro: CAD Translators (no KiCad or CADSTAR).
+
+   Surveyed as: SRV_LIB_120.
+
+   Sources:
+
+   - kicad:pcbnew/pcb_io/pcb_io_mgr.h
+   - kicad:pcbnew/pcb_io
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing
    - https://ema-eda.com/how-to-page/how-to-import-an-altium-pcb-file-in-orcad-x-presto
 
 .. req:: Layer mapping on import
-   :id: REQ_LIB_121
+   :id: REQ_LIB_171
    :status: proposed
    :priority: must
    :area: LIB
@@ -2535,17 +3866,19 @@ Import and export of other tools' data
    :allegro: yes
    :ticad: unassessed
 
-   Importers shall present a layer-mapping dialog, auto-matching foreign layers to native layers and letting the user remap or drop them.
+   ticad shall present a layer-mapping dialog on board import that auto-matches foreign layers to native layers and lets the user remap or drop them.
 
    KiCad: Imported Layers dialog (dialog_imported_layers, plugin_common_layer_mapping). Altium: Import Wizard layer mapping. Allegro: .cnv mapping for DXF.
 
+   Surveyed as: SRV_LIB_121.
+
    Sources:
 
-   - pcbnew/dialogs/dialog_imported_layers_base.h
-   - pcbnew/pcb_io/common/plugin_common_layer_mapping.h
+   - kicad:pcbnew/dialogs/dialog_imported_layers_base.h
+   - kicad:pcbnew/pcb_io/common/plugin_common_layer_mapping.h
 
-.. req:: Rule translation on import
-   :id: REQ_LIB_122
+.. req:: Design rule translation on import
+   :id: REQ_LIB_172
    :status: proposed
    :priority: should
    :area: LIB
@@ -2556,37 +3889,40 @@ Import and export of other tools' data
    :allegro: no
    :ticad: unassessed
 
-   Importers shall translate design rules and net classes from the source format where expressible, and list the rules that were not translated.
+   ticad shall translate design rules and net classes from the source format on board import when the target has an equivalent.
 
-   KiCad: altium_rule_transformer converts Altium rules to custom DRC rules. Allegro: Altium rules not imported. Altium Import Wizard: imports rules from supported tools.
+   KiCad: altium_rule_transformer converts Altium rules to custom DRC rules. Allegro: Altium rules are not imported. Altium Import Wizard: imports rules from supported tools.
+
+   Surveyed as: SRV_LIB_122.
 
    Sources:
 
-   - pcbnew/pcb_io/altium/altium_rule_transformer.cpp
+   - kicad:pcbnew/pcb_io/altium/altium_rule_transformer.cpp
 
-.. req:: Library import from other tools
-   :id: REQ_LIB_123
+.. req:: Untranslated rule report
+   :id: REQ_LIB_173
    :status: proposed
-   :priority: must
+   :priority: should
    :area: LIB
    :subarea: Import and export of other tools' data
-   :kicad: yes
+   :kicad: partial
    :altium: yes
-   :orcad: yes
-   :allegro: unknown
+   :orcad: unknown
+   :allegro: no
    :ticad: unassessed
 
-   The tool shall import footprint libraries from other tools' library files (e.g. Altium PcbLib/IntLib, Eagle lbr, PADS libraries, Allegro symbols) into native libraries.
+   ticad shall list the design rules that it did not translate on board import.
 
-   KiCad: Altium .PcbLib, Eagle .lbr, EasyEDA and gEDA via the library table, plus Import Footprint. Altium: Import Wizard / Library Importer. OrCAD X: PADS Library translator. Allegro: unknown.
+   KiCad: altium_rule_transformer converts Altium rules to custom DRC rules. Allegro: Altium rules are not imported. Altium Import Wizard: imports rules from supported tools.
+
+   Surveyed as: SRV_LIB_122.
 
    Sources:
 
-   - pcbnew/pcb_io/pcb_io_mgr.h
-   - A-IF
+   - kicad:pcbnew/pcb_io/altium/altium_rule_transformer.cpp
 
 .. req:: Export to other PCB tools
-   :id: REQ_LIB_125
+   :id: REQ_LIB_174
    :status: proposed
    :priority: could
    :area: LIB
@@ -2597,17 +3933,19 @@ Import and export of other tools' data
    :allegro: partial
    :ticad: unassessed
 
-   The tool could export the board in a format readable by other PCB tools (e.g. a neutral ASCII interchange or another tool's ASCII format).
+   ticad shall export the board in a neutral ASCII interchange format or in another PCB tool's ASCII format.
 
-   Altium: exports Specctra, P-CAD ASCII PCB, Protel PCB 2.8 ASCII, CircuitMaker/CircuitStudio. KiCad: neutral formats only (Specctra DSN, GenCAD, IPC-2581, ODB++). Allegro: IPC-2581 and Specctra.
+   Altium: exports Specctra, P-CAD ASCII PCB, Protel PCB 2.8 ASCII, CircuitMaker and CircuitStudio. KiCad: neutral formats only (Specctra DSN, GenCAD, IPC-2581, ODB++). Allegro: IPC-2581 and Specctra.
+
+   Surveyed as: SRV_LIB_125.
 
    Sources:
 
-   - A-IF
-   - pcbnew/exporters/export_gencad.cpp
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing
+   - kicad:pcbnew/exporters/export_gencad.cpp
 
-.. req:: Neutral manufacturing/CAD data exchange
-   :id: REQ_LIB_127
+.. req:: HyperLynx export
+   :id: REQ_LIB_175
    :status: proposed
    :priority: must
    :area: LIB
@@ -2618,19 +3956,21 @@ Import and export of other tools' data
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall export IPC-2581, ODB++, GenCAD, IPC-D-356 and HyperLynx for downstream CAM, test and analysis tools.
+   ticad shall export HyperLynx files for signal-integrity analysis tools.
 
-   KiCad: IPC-2581, ODB++, GenCAD, IPC-D-356, HyperLynx (.hyp). Altium: IPC-2581, ODB++, HyperLynx, Ansys EDB, Simbeor. Allegro: IPC-2581 (Rev A/B), ODB++ via the Valor ODB++ Inside add-on, Cadence SI formats.
+   KiCad: IPC-2581, ODB++, GenCAD, IPC-D-356, HyperLynx (.hyp). Altium: IPC-2581, ODB++, HyperLynx, Ansys EDB, Simbeor. Allegro: IPC-2581 (Rev A and B), ODB++ via the Valor ODB++ Inside add-on, Cadence SI formats.
+
+   Surveyed as: SRV_LIB_127.
 
    Sources:
 
-   - pcbnew/exporters/
-   - kicad/cli/command_pcb_export_ipc2581.cpp
-   - kicad/cli/command_pcb_export_odb.cpp
-   - A-IF
+   - kicad:pcbnew/exporters
+   - kicad:kicad/cli/command_pcb_export_ipc2581.cpp
+   - kicad:kicad/cli/command_pcb_export_odb.cpp
+   - https://www.altium.com/documentation/altium-designer/design-tools-interfacing
 
-.. req:: Import of manufacturing data back to a board
-   :id: REQ_LIB_128
+.. req:: Board reconstruction from manufacturing data
+   :id: REQ_LIB_176
    :status: proposed
    :priority: could
    :area: LIB
@@ -2641,18 +3981,20 @@ Import and export of other tools' data
    :allegro: partial
    :ticad: unassessed
 
-   The tool could reconstruct a board from Gerber/drill, ODB++ or IPC-2581 data (with copper converted to tracks, pads and regions) for reverse engineering.
+   ticad shall reconstruct a board from Gerber and drill, ODB++ or IPC-2581 data, converting copper to tracks, pads and regions, for reverse engineering.
 
-   Altium: CAM Editor imports Gerber, ODB++, IPC-D-356 and NC drill, with conversion to a PCB document (KB). Allegro: IPC-2581 stackup import via Cross-Section Editor; board import "for viewing only". KiCad: GerbView can export Gerber layers to a PCB.
+   Altium: CAM Editor imports Gerber, ODB++, IPC-D-356 and NC drill, with conversion to a PCB document. Allegro: IPC-2581 stackup import via Cross-Section Editor, and board import for viewing only. KiCad: GerbView can export Gerber layers to a PCB.
+
+   Surveyed as: SRV_LIB_128.
 
    Sources:
 
-   - gerbview/export_to_pcbnew.cpp
+   - kicad:gerbview/export_to_pcbnew.cpp
    - https://www.altium.com/documentation/altium-designer/cam-editor-imports-exports
    - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/exchanging-stackup-using-ipc2581
 
-.. req:: Stackup exchange
-   :id: REQ_LIB_129
+.. req:: Layer stack import
+   :id: REQ_LIB_177
    :status: proposed
    :priority: should
    :area: LIB
@@ -2663,16 +4005,18 @@ Import and export of other tools' data
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall import and export the layer stackup in a neutral format (e.g. IPC-2581 stackup) for fabricator and SI-tool exchange.
+   ticad shall import the layer stack from a neutral format such as IPC-2581 stackup.
 
-   Allegro Cross-Section Editor: Import/Export IPC-2581 stackup. Altium: Layer Stack Manager import/export. KiCad: stackup in IPC-2581/ODB++ export, and import from another board.
+   Allegro Cross-Section Editor: Import and Export IPC-2581 stackup. Altium: Layer Stack Manager import and export. KiCad: stackup in IPC-2581 and ODB++ export, and import from another board.
+
+   Surveyed as: SRV_LIB_129.
 
    Sources:
 
    - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/exchanging-stackup-using-ipc2581
 
-.. req:: Graphics import (DXF/SVG)
-   :id: REQ_LIB_130
+.. req:: Graphics import from DXF and SVG
+   :id: REQ_LIB_179
    :status: proposed
    :priority: must
    :area: LIB
@@ -2683,17 +4027,19 @@ Import and export of other tools' data
    :allegro: yes
    :ticad: unassessed
 
-   The board and footprint editors shall import DXF and SVG graphics onto a chosen layer with scale, units, line width, origin/interactive placement and grouping, optionally converting closed shapes to filled polygons.
+   ticad shall import DXF and SVG graphics in the board and footprint editors onto a chosen layer, with scale, units, line width, origin or interactive placement and grouping, optionally converting closed shapes to filled polygons.
 
-   KiCad: Import Graphics (DXF, SVG; placement, layer, scale, group, fix discontinuities), with drag-and-drop import ('ddImportGraphics'). Altium: DXF/DWG import and SVG via Place > Graphics. OrCAD X/Allegro: DXF In.
+   KiCad: Import Graphics (DXF, SVG; placement, layer, scale, group, fix discontinuities), with drag-and-drop import (ddImportGraphics). Altium: DXF and DWG import and SVG via Place > Graphics. OrCAD X and Allegro: DXF In.
+
+   Surveyed as: SRV_LIB_130.
 
    Sources:
 
-   - pcbnew/import_gfx/graphics_importer_pcbnew.cpp
+   - kicad:pcbnew/import_gfx/graphics_importer_pcbnew.cpp
    - https://www.altium.com/documentation/altium-designer/design-tools-interfacing/autocad-dxf-import-export
 
-.. req:: Image to footprint or logo conversion
-   :id: REQ_LIB_131
+.. req:: Image to polygon conversion
+   :id: REQ_LIB_180
    :status: proposed
    :priority: should
    :area: LIB
@@ -2704,18 +4050,20 @@ Import and export of other tools' data
    :allegro: partial
    :ticad: unassessed
 
-   The tool shall convert a raster image (PNG/JPEG/BMP) into vectorised polygons on a chosen layer (silk, copper, mask, user) at a given size/DPI with threshold and invert options, outputting a footprint or placing directly.
+   ticad shall convert a raster image in PNG, JPEG or BMP format into vector polygons on a chosen silkscreen, copper, mask or user layer at a chosen size or resolution, with threshold and invert options, and deliver the polygons as a new footprint or place them directly.
 
-   KiCad: Image Converter (bitmap2component, potrace vectorisation; outputs footprint, symbol, PostScript, drawing sheet). Altium: Place > Graphics, Import Image (JPG/BMP/PNG/SVG; Inverted Levels, Union, DPI). Allegro: File > Import > Logo (monochrome BMP to lines). OrCAD X: unknown.
+   KiCad: Image Converter (bitmap2component, potrace vectorisation; outputs footprint, symbol, PostScript, drawing sheet). Altium: Place > Graphics, Import Image (JPG, BMP, PNG, SVG; Inverted Levels, Union, DPI). Allegro: File > Import > Logo (monochrome BMP to lines); OrCAD X: unknown.
+
+   Surveyed as: SRV_LIB_131.
 
    Sources:
 
-   - bitmap2component/bitmap2component.h
+   - kicad:bitmap2component/bitmap2component.h
    - https://www.altium.com/documentation/altium-designer/pcb-dlg-importimagepropertiesformimport-image-ad
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/64968/idea-for-improvement-with-file-import-logo-feature
 
-.. req:: Bitmap image objects
-   :id: REQ_LIB_132
+.. req:: Reference bitmap images
+   :id: REQ_LIB_181
    :status: proposed
    :priority: could
    :area: LIB
@@ -2726,16 +4074,18 @@ Import and export of other tools' data
    :allegro: unknown
    :ticad: unassessed
 
-   The board and footprint editors could place reference bitmap images (e.g. for tracing mechanical drawings) on a non-fabricated layer.
+   ticad shall place reference bitmap images, such as mechanical drawings for tracing, on a non-fabricated layer of the board and footprint editors.
 
    KiCad: reference images (PCB_REFERENCE_IMAGE). Altium: image import. Others: unknown.
 
+   Surveyed as: SRV_LIB_132.
+
    Sources:
 
-   - pcbnew/pcb_reference_image.h
+   - kicad:pcbnew/pcb_reference_image.h
 
-.. req:: Command-line import and export
-   :id: REQ_LIB_133
+.. req:: Command-line import
+   :id: REQ_LIB_182
    :status: proposed
    :priority: should
    :area: LIB
@@ -2746,20 +4096,22 @@ Import and export of other tools' data
    :allegro: yes
    :ticad: unassessed
 
-   All import and export translators shall be runnable from a command-line interface with options equivalent to the dialogs.
+   ticad shall run every import translator from the command line with options equivalent to those of its dialog.
 
-   KiCad: 'kicad-cli pcb import' and 'pcb export' (step, glb, vrml, dxf, gencad, ipc2581, ipcd356, odb, svg, pdf, pos, drill). Allegro: batch translators and SKILL. Altium: OutJobs (GUI-driven, with a scripting API).
+   KiCad: kicad-cli pcb import and pcb export (step, glb, vrml, dxf, gencad, ipc2581, ipcd356, odb, svg, pdf, pos, drill). Allegro: batch translators and SKILL. Altium: output jobs (GUI-driven, with a scripting API).
+
+   Surveyed as: SRV_LIB_133.
 
    Sources:
 
-   - kicad/cli/command_pcb_import.cpp
-   - kicad/cli/command_pcb_export_3d.cpp
+   - kicad:kicad/cli/command_pcb_import.cpp
+   - kicad:kicad/cli/command_pcb_export_3d.cpp
 
 Design reuse
 ------------
 
-.. req:: Design-block libraries
-   :id: REQ_LIB_134
+.. req:: Design block libraries
+   :id: REQ_LIB_183
    :status: proposed
    :priority: must
    :area: LIB
@@ -2770,18 +4122,68 @@ Design reuse
    :allegro: yes
    :ticad: unassessed
 
-   The tool shall store reusable board fragments (components with relative placement, routing, zones, graphics and rule areas, optionally with linked schematic) in browsable libraries with preview, description and keywords.
+   ticad shall store design blocks, being components with relative placement, routing, zones, graphics and rule areas with an optional linked schematic or without connectivity, in libraries.
 
-   KiCad 10: Design Blocks panel ('showDesignBlockPanel') and design block libraries (design_block_io), with PCB layout stored with schematic. Altium: Design Reuse panel (Reuse Blocks, Snippets, Device/Managed Sheets). Allegro: reuse modules (.mdd) and the Pulse Module Manager. OrCAD X: Place Replicate modules (.mdd).
+   KiCad 10: Design Blocks panel (showDesignBlockPanel) and design block libraries (design_block_io), with PCB layout stored with the schematic. Altium: Design Reuse panel (Reuse Blocks, Snippets, Device and Managed Sheets); snippets hold graphics, cutouts, mechanical patterns and net-less copper. Allegro: reuse modules (.mdd) and the Pulse Module Manager; OrCAD X: Place Replicate modules (.mdd).
+
+   Surveyed as: SRV_LIB_134, SRV_LIB_138.
 
    Sources:
 
-   - common/design_block_io.cpp
-   - pcbnew/pcb_design_block_utils.cpp
+   - kicad:common/design_block_io.cpp
+   - kicad:pcbnew/pcb_design_block_utils.cpp
+   - https://www.altium.com/documentation/altium-designer/design-reuse
+   - kicad:common/design_block.cpp
+
+.. req:: Design block library browsing
+   :id: REQ_LIB_184
+   :status: proposed
+   :priority: must
+   :area: LIB
+   :subarea: Design reuse
+   :kicad: yes
+   :altium: yes
+   :orcad: yes
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall list design blocks in a browsable library with a preview, a description and keywords.
+
+   KiCad 10: Design Blocks panel with preview. Altium: Design Reuse panel. Allegro: Pulse Module Manager.
+
+   Surveyed as: SRV_LIB_134.
+
+   Sources:
+
+   - kicad:common/design_block_io.cpp
+   - kicad:pcbnew/pcb_design_block_utils.cpp
    - https://www.altium.com/documentation/altium-designer/design-reuse
 
-.. req:: Apply block layout to netlist-matched parts
-   :id: REQ_LIB_135
+.. req:: Design block placement
+   :id: REQ_LIB_185
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Design reuse
+   :kicad: yes
+   :altium: yes
+   :orcad: unknown
+   :allegro: partial
+   :ticad: unassessed
+
+   ticad shall paste a design block from a library onto the board, including unconnected design blocks of graphics, cutouts, mechanical patterns and net-less copper.
+
+   Altium: Snippets (local and Workspace). KiCad: design blocks without a schematic. Allegro: mechanical symbols.
+
+   Surveyed as: SRV_LIB_138.
+
+   Sources:
+
+   - https://www.altium.com/documentation/altium-designer/design-reuse
+   - kicad:common/design_block.cpp
+
+.. req:: Design block layout application
+   :id: REQ_LIB_186
    :status: proposed
    :priority: must
    :area: LIB
@@ -2792,18 +4194,20 @@ Design reuse
    :allegro: yes
    :ticad: unassessed
 
-   When a reuse block's circuit already exists in the netlist, the tool shall apply the stored layout to the matching footprints (matching by hierarchy/ID) and remap nets.
+   ticad shall apply the stored layout of a design block to the footprints that match its circuit in the netlist, matching by hierarchy path or identifier and remapping nets.
 
-   KiCad: Apply Design Block Layout ('applyDesignBlockLayout'), plus "Apply design block layouts" in Update PCB. Altium: Reuse Blocks placed through the ECO. Allegro/OrCAD: Place Replicate Apply (.mdd) to matched circuits, with 'module_instance_no_rename'.
+   KiCad: Apply Design Block Layout (applyDesignBlockLayout), plus Apply design block layouts in Update PCB. Altium: Reuse Blocks placed through the ECO. Allegro and OrCAD: Place Replicate Apply (.mdd) to matched circuits, with module_instance_no_rename.
+
+   Surveyed as: SRV_LIB_135.
 
    Sources:
 
-   - pcbnew/tools/pcb_actions.cpp
-   - pcbnew/dialogs/dialog_update_pcb_base.h
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - kicad:pcbnew/dialogs/dialog_update_pcb_base.h
    - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/what-s-good-about-allegro-placement-replication-fine-tuning-look-to-spb16-3-and-see
 
-.. req:: Save selection as reuse block and keep linked
-   :id: REQ_LIB_136
+.. req:: Design block creation from selection
+   :id: REQ_LIB_187
    :status: proposed
    :priority: should
    :area: LIB
@@ -2814,17 +4218,42 @@ Design reuse
    :allegro: yes
    :ticad: unassessed
 
-   The user shall save a selection from a board as a new or updated reuse block, and placed instances shall keep a link to the block so later block changes can be propagated.
+   ticad shall save a selection from the board as a new or updated design block.
 
-   KiCad: Save to Linked Design Block / Place Linked Design Block. Altium: Reuse Block revisions in the Workspace. Allegro: Pulse Module Manager updates modules in layout.
+   KiCad: Save to Linked Design Block and Place Linked Design Block. Altium: Reuse Block revisions in the Workspace. Allegro: Pulse Module Manager updates modules in the layout.
+
+   Surveyed as: SRV_LIB_136.
 
    Sources:
 
-   - pcbnew/tools/pcb_actions.cpp
+   - kicad:pcbnew/tools/pcb_actions.cpp
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pulse-edm/59762/updating-modules-in-layout-with-pulse-module-manager
 
-.. req:: Stackup-tolerant reuse
-   :id: REQ_LIB_137
+.. req:: Design block link propagation
+   :id: REQ_LIB_188
+   :status: proposed
+   :priority: should
+   :area: LIB
+   :subarea: Design reuse
+   :kicad: yes
+   :altium: yes
+   :orcad: unknown
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall keep a link from each placed design block instance to its design block and propagate later design block changes through it.
+
+   KiCad: Save to Linked Design Block and Place Linked Design Block. Altium: Reuse Block revisions in the Workspace. Allegro: Pulse Module Manager updates modules in the layout.
+
+   Surveyed as: SRV_LIB_136.
+
+   Sources:
+
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pulse-edm/59762/updating-modules-in-layout-with-pulse-module-manager
+
+.. req:: Design block placement across layer stacks
+   :id: REQ_LIB_189
    :status: proposed
    :priority: could
    :area: LIB
@@ -2835,32 +4264,13 @@ Design reuse
    :allegro: yes
    :ticad: unassessed
 
-   Reuse blocks shall be placeable into boards with a different layer count by mapping layers by name or function, reporting unmappable content.
+   ticad shall place a design block into a board with a different layer count by mapping layers by name or function, and report the content that it cannot map.
 
-   Allegro: REUSE across different layer counts if layer names match. KiCad: blocks are stored as board files, with layer mapping on paste (unknown).
+   Allegro: reuse across different layer counts if layer names match. KiCad: blocks are stored as board files, with layer mapping on paste unconfirmed.
+
+   Surveyed as: SRV_LIB_137.
 
    Sources:
 
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/51126/reuse-module-with-different-stackup
-
-.. req:: Snippets (graphics-only reuse)
-   :id: REQ_LIB_138
-   :status: proposed
-   :priority: should
-   :area: LIB
-   :subarea: Design reuse
-   :kicad: yes
-   :altium: yes
-   :orcad: unknown
-   :allegro: partial
-   :ticad: unassessed
-
-   The tool shall store and paste unconnected board snippets (graphics, cutouts, mechanical patterns, net-less copper) from a library.
-
-   Altium: Snippets (local and Workspace). KiCad: design blocks without a schematic. Allegro: mechanical symbols.
-
-   Sources:
-
-   - https://www.altium.com/documentation/altium-designer/design-reuse
-   - common/design_block.cpp
 

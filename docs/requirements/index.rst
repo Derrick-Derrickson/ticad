@@ -21,9 +21,11 @@ How it was collected
 
 Each area was surveyed against all four tools. KiCad entries are checked against its source
 code (``third_party/kicad``); Altium entries against its public documentation; OrCAD X and
-Allegro X against Cadence's public material. The raw survey notes, with every source, are kept
-in ``survey/`` and the pages here are generated from them (``build.sh``), so the IDs are stable.
-Duplicates found in more than one area were merged (``merges.py``); merged IDs are not reused.
+Allegro X against Cadence's public material. The raw survey notes are kept in ``survey/``.
+The requirements were then de-duplicated and rewritten to the :doc:`guide`; the result lives
+in ``source/`` (one file per area), each requirement recording the survey entries it came
+from (``SRV_<AREA>_<NNN>``: the NNN-th entry of that area's survey notes, which are frozen).
+``build.sh`` lints the sources against the guide and generates these pages.
 
 .. warning::
 
@@ -36,7 +38,7 @@ Reading a requirement
 ---------------------
 
 Each requirement has an ID (``REQ_<AREA>_<NNN>``), a one-sentence *shall* statement, what the
-surveyed tools do, and its sources. Fields:
+surveyed tools do, its sources and the survey entries it came from. Fields:
 
 ``priority``
    **must**: expected of any professional PCB editor. **should**: expected of a full-featured
@@ -50,6 +52,12 @@ surveyed tools do, and its sources. Fields:
 
 ``status``
    ``proposed`` (from the survey), ``accepted`` or ``rejected`` after review.
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Writing requirements
+
+   guide
 
 .. toctree::
    :maxdepth: 2
