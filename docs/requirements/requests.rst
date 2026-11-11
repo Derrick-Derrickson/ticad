@@ -23,7 +23,7 @@ requirements that cite it (``Was: USR_<NNN>``); vague terms are made verifiable 
      - :need:`REQ_UI_281`
    * - USR_004
      - The user interface shall be modern and well laid out.
-     - :need:`REQ_UI_280` (made verifiable as conformance to a UI design guide, to be written)
+     - :need:`REQ_UI_280` (made verifiable as conformance to a UI design guide, to be written, based on the KDE Human Interface Guidelines)
    * - USR_005
      - The user interface shall allow power users to rapidly work.
      - :need:`REQ_UI_263`, :need:`REQ_UI_279`

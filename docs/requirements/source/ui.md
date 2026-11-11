@@ -1785,9 +1785,9 @@
 ### Interface design guide conformance
 - ID: REQ_UI_280
 - Statement: ticad shall lay out every window, panel, dialog and toolbar according to the ticad user interface design guide.
-- Detail: The design guide, still to be written, defines the visual style, spacing, typography, iconography and layout patterns of a modern, consistent interface; conformance is checked by design review.
+- Detail: The design guide, still to be written, is based on the KDE Human Interface Guidelines (develop.kde.org/hig, CC-BY-SA-4.0) and adds what they do not cover: the board canvas, layer colours, the tool and cursor model and the command palette. It defines the visual style, spacing, typography, iconography and layout patterns; conformance is checked by design review.
 - Found in: KiCad unknown; Altium unknown; OrCAD X unknown; Allegro X unknown
-- Sources: request:USR_004
+- Sources: request:USR_004; https://develop.kde.org/hig/
 - Was: USR_004
 
 ## Scripting, automation and APIs
