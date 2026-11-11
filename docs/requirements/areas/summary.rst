@@ -8,5 +8,5 @@
    "Routing and copper (RTE)",161,122,144,130,147
    "Rules, verification and analysis (RUL)",208,130,148,127,150
    "Libraries, 3D and data exchange (LIB)",179,125,152,110,119
-   "Outputs, documentation and release (OUT)",181,115,141,93,124
-   **Total**,**1211**,**828**,**989**,**780**,**882**
+   "Outputs, documentation and release (OUT)",181,114,140,92,124
+   **Total**,**1211**,**827**,**988**,**779**,**882**
