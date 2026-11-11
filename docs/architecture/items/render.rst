@@ -26,7 +26,7 @@ person sees.
    once. The response-time and frame-rate requirements apply on a hardware GPU only; on the
    fallback the software rasteriser's threads count against the user's thread limit
    (:need:`ARCH_CORE_004`). An adapter may be chosen by name; with several GPUs, rendering
-   and compute may use different ones. The render pass is submitted by the UI thread;
+   and compute use different ones (:need:`ARCH_REND_006`). The render pass is submitted by the UI thread;
    compute passes are submitted by workers through a per-device queue and read back
    asynchronously, so no thread blocks on the GPU (:need:`ARCH_CORE_005`).
 
@@ -121,3 +121,45 @@ person sees.
    overview pane, library previews and output previews are offscreen views. View state set
    through the API (visible layers, extents, highlight) is an ``Appearance`` and a ``View``,
    the same values the canvas uses.
+
+.. arch:: GPU compute and multiple GPUs
+   :id: ARCH_REND_006
+   :status: partial
+   :crates: ticad-gpu, ticad-core, ticad-drc, ticad-zone, ticad-conn, ticad-route, ticad-fab
+   :satisfies: REQ_UI_296, REQ_UI_297, REQ_UI_298
+
+   **Responsibility.** Run the data-parallel stages of the heavy engines on the GPU where that
+   is faster, spread that work over every GPU present, keep the rendering GPU free for
+   frames, and guarantee that the results do not depend on where a stage ran.
+
+   **Interfaces.** A ``Stage`` trait with ``run_cpu`` and ``run_gpu`` for each offloadable
+   stage; ``GpuPool { render: Device, compute: Vec<Device> }`` built at startup; a per-stage
+   dispatch table ``{stage, board size class} -> Cpu | Gpu`` filled by calibration;
+   preferences ``gpu.render_adapter``, ``gpu.compute_adapters``, ``gpu.compute`` (auto, on,
+   off); ``ticad bench gpu BOARD`` compares each stage both ways.
+
+   **Design.** Exists in part: ``CapsuleBroadphase`` finds DRC candidate pairs on the GPU.
+   Offloaded stages are those that are wide and branch-light: broad-phase pair finding for
+   DRC, connectivity and routing (sort-and-sweep or LBVH over item bounds); rasterising zone
+   fills, copper and outputs (Gerber-to-image comparison, plot rasterisation); distance fields
+   and route-cost grids for routing search and placement scoring; thermal-relief and
+   island candidate tests. Exact polygon booleans, the final clearance confirmation and the
+   writers of text formats stay on the CPU. Each GPU stage produces *candidates*; the CPU
+   confirms every one with exact integer geometry (:need:`ARCH_GEOM_001`), and GPU floating
+   point only ever widens the candidate set by a safety margin, never decides a result. So
+   the output is identical with the GPU on, off, on a different GPU or on lavapipe, which
+   the identity check of :need:`ARCH_CORE_010` verifies on every push.
+
+   *Choosing CPU or GPU.* A stage goes to the GPU when calibration says it is faster for the
+   board's size class: below a few thousand items the upload and read-back cost more than
+   the CPU pool saves. Calibration runs once per adapter and is cached; it is re-run when
+   drivers change. The scheduler (:need:`ARCH_CORE_004`) treats a GPU as a worker: while a
+   compute pass runs, CPU workers carry on with the CPU stages of the same job.
+
+   *Several GPUs.* At startup every adapter is opened. The one driving the display renders;
+   the others take compute. Compute work is split by the same data tiles as on the CPU
+   (:need:`ARCH_CORE_009`), so it divides over any number of GPUs and the results are
+   merged in tile order. With a single GPU, compute passes are submitted in slices of at
+   most 1 ms of GPU time and the frame's render pass has priority, so a heavy check never
+   holds a frame back (:need:`REQ_UI_281`). The user can choose the render GPU and the
+   compute GPUs, or switch GPU compute off.

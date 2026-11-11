@@ -5825,6 +5825,69 @@ Performance, platform and help
 
    - request:USR_013
 
+.. req:: GPU compute for heavy operations
+   :id: REQ_UI_296
+   :status: proposed
+   :area: UI
+   :subarea: Performance, platform and help
+   :kicad: no
+   :altium: unknown
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall run the data-parallel stages of DRC, zone fill, connectivity rebuild, routing search, placement scoring and output rasterisation on the GPU wherever the GPU completes a stage faster than the CPU worker pool.
+
+   Measured per stage with GPU compute on and off on the reference boards. Broad-phase pair finding, rasterisation, distance fields and cost grids gain most; exact polygon operations may stay on the CPU.
+
+   Surveyed as: USR_028.
+
+   Sources:
+
+   - request:USR_028
+
+.. req:: Identical results on GPU and CPU
+   :id: REQ_UI_297
+   :status: proposed
+   :area: UI
+   :subarea: Performance, platform and help
+   :kicad: no
+   :altium: unknown
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall produce identical DRC, zone fill, connectivity, routing and output results whether a stage runs on the GPU or on the CPU.
+
+   The GPU finds candidates and the CPU confirms them with exact integer geometry, so results never depend on GPU floating point, the GPU model or the software renderer.
+
+   Surveyed as: USR_028.
+
+   Sources:
+
+   - request:USR_028
+
+.. req:: Multiple GPUs
+   :id: REQ_UI_298
+   :status: proposed
+   :area: UI
+   :subarea: Performance, platform and help
+   :kicad: no
+   :altium: unknown
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall use every available GPU, with canvas rendering on one GPU and compute work spread over the others, so that compute work never delays a canvas frame.
+
+   With one GPU, rendering and compute share it and rendering has priority. The user can choose which GPU renders and which GPUs compute.
+
+   Surveyed as: USR_029.
+
+   Sources:
+
+   - request:USR_029
+
 .. req:: Long operation progress indication
    :id: REQ_UI_255
    :status: proposed

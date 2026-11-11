@@ -117,7 +117,7 @@ the model as a whole and how each subsystem divides its work; these items are th
    :id: ARCH_CORE_009
    :status: partial
    :crates: ticad-core, ticad-geom, ticad-drc, ticad-zone, ticad-conn, ticad-route, ticad-render, ticad-fab
-   :satisfies: REQ_UI_293, REQ_UI_243, REQ_RTE_146, REQ_RUL_151
+   :satisfies: REQ_UI_293, REQ_UI_297, REQ_UI_243, REQ_RTE_146, REQ_RUL_151
 
    **Responsibility.** The rules every parallel computation in ticad follows, so that using
    more cores changes how long a result takes and nothing else.
@@ -156,7 +156,7 @@ the model as a whole and how each subsystem divides its work; these items are th
    :id: ARCH_CORE_010
    :status: partial
    :crates: ticad-agent, apps/ticad
-   :satisfies: REQ_UI_293, REQ_UI_294, REQ_UI_281, REQ_RUL_150, REQ_RUL_151
+   :satisfies: REQ_UI_293, REQ_UI_294, REQ_UI_296, REQ_UI_297, REQ_UI_281, REQ_RUL_150, REQ_RUL_151
 
    **Responsibility.** Prove the performance requirements continuously: multi-core speed-up
    of the four named operations, identical results at every thread count, and input latency

@@ -243,7 +243,7 @@ How each subsystem uses the cores
    * - DRC
      - (check, tile): each pairwise check over fixed-size tiles of each layer, a pair
        belonging to the tile of its lower-numbered item; per-net checks by net; the
-       clearance broad phase optionally on the GPU
+       clearance broad phase on the GPU (:need:`ARCH_REND_006`)
      - Only tiles under dirty rectangles and only nets touched; cached violations kept
        elsewhere
      - Parallel over index cells; GPU broad phase; incremental by dirty rectangle

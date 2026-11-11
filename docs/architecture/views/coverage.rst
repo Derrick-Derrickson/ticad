@@ -19,11 +19,11 @@ By area
      - Links
      - Items involved
    * - UI: Core UI and navigation
-     - 287
-     - 287
+     - 290
+     - 290
      - 0
-     - 348
-     - 62
+     - 354
+     - 63
    * - BRD: Board setup and placement
      - 205
      - 205
@@ -55,13 +55,13 @@ By area
      - 201
      - 30
    * - **Total**
-     - 1217
-     - 1217
+     - 1220
+     - 1220
      - 0
-     - 1405
-     - 126
+     - 1411
+     - 127
 
-126 architecture items: 8 exists, 57 partial, 61 new.
+127 architecture items: 8 exists, 58 partial, 61 new.
 
 UI: Core UI and navigation
 --------------------------
@@ -862,6 +862,15 @@ UI: Core UI and navigation
    * - :need:`REQ_UI_294`
      - Worker thread limit
      - :need:`ARCH_CORE_004`, :need:`ARCH_CORE_010`
+   * - :need:`REQ_UI_296`
+     - GPU compute for heavy operations
+     - :need:`ARCH_CORE_010`, :need:`ARCH_REND_006`
+   * - :need:`REQ_UI_297`
+     - Identical results on GPU and CPU
+     - :need:`ARCH_CORE_009`, :need:`ARCH_CORE_010`, :need:`ARCH_REND_006`
+   * - :need:`REQ_UI_298`
+     - Multiple GPUs
+     - :need:`ARCH_REND_006`
    * - :need:`REQ_UI_255`
      - Long operation progress indication
      - :need:`ARCH_CORE_004`, :need:`ARCH_UI_013`

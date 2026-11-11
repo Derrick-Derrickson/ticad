@@ -134,3 +134,10 @@ Answers on the revised architecture (Tom, 2026-11-11):
    * - USR_027
      - Negative layers removed entirely.
      - removed REQ_RTE_134, REQ_OUT_017
+   * - USR_028
+     - Have we recorded the requirement for all high-compute tasks to take advantage of the
+       GPU? DRC, zone, rebuild and so on.
+     - :need:`REQ_UI_296`, :need:`REQ_UI_297`
+   * - USR_029
+     - Multi-GPU (using more than one GPU when present).
+     - :need:`REQ_UI_298`

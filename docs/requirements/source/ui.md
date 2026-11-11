@@ -2132,6 +2132,30 @@
 - Sources: request:USR_013
 - Was: USR_013
 
+### GPU compute for heavy operations
+- ID: REQ_UI_296
+- Statement: ticad shall run the data-parallel stages of DRC, zone fill, connectivity rebuild, routing search, placement scoring and output rasterisation on the GPU wherever the GPU completes a stage faster than the CPU worker pool.
+- Detail: Measured per stage with GPU compute on and off on the reference boards. Broad-phase pair finding, rasterisation, distance fields and cost grids gain most; exact polygon operations may stay on the CPU.
+- Found in: KiCad no; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_028
+- Was: USR_028
+
+### Identical results on GPU and CPU
+- ID: REQ_UI_297
+- Statement: ticad shall produce identical DRC, zone fill, connectivity, routing and output results whether a stage runs on the GPU or on the CPU.
+- Detail: The GPU finds candidates and the CPU confirms them with exact integer geometry, so results never depend on GPU floating point, the GPU model or the software renderer.
+- Found in: KiCad no; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_028
+- Was: USR_028
+
+### Multiple GPUs
+- ID: REQ_UI_298
+- Statement: ticad shall use every available GPU, with canvas rendering on one GPU and compute work spread over the others, so that compute work never delays a canvas frame.
+- Detail: With one GPU, rendering and compute share it and rendering has priority. The user can choose which GPU renders and which GPUs compute.
+- Found in: KiCad no; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_029
+- Was: USR_029
+
 ### Long operation progress indication
 - ID: REQ_UI_255
 - Statement: ticad shall show a progress indicator during zone fill, DRC, board load and connectivity update.
