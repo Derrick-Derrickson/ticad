@@ -2787,27 +2787,6 @@ Copper zone creation and editing
    - kicad:pcbnew/zone_filler.cpp
    - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/creating-managing-copper-shapes
 
-.. req:: Negative plane layers
-   :id: REQ_RTE_134
-   :status: proposed
-   :area: RTE
-   :subarea: Copper zone creation and editing
-   :kicad: no
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall provide negative plane layers whose artwork is generated from anti-pads and thermals.
-
-   Altium internal plane layers (negative); Allegro negative planes using padstack thermal and anti-pad geometry; KiCad has no negative planes.
-
-   Surveyed as: SRV_RTE_104.
-
-   Sources:
-
-   - https://community.cadence.com/cadence_technology_forums/pcb-design/f/pcb-design/17286/help-with-thermal-reliefs/1244195
-
 .. req:: Same-net copper connectivity
    :id: REQ_RTE_135
    :status: proposed

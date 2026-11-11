@@ -355,29 +355,6 @@ Gerber fabrication data
 
    - kicad:common/jobs/job_export_pcb_plot.h
 
-.. req:: Negative layer output
-   :id: REQ_OUT_017
-   :status: proposed
-   :area: OUT
-   :subarea: Gerber fabrication data
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall plot a layer in negative polarity when the user selects negative output for that layer.
-
-   KiCad Negative plot; Allegro film Plot mode Negative; Altium split and internal planes plotted negative.
-
-   Surveyed as: SRV_OUT_012.
-
-   Sources:
-
-   - kicad:pcbnew/pcb_plot_params.h
-   - kicad:pcbnew/dialogs/dialog_plot.cpp
-   - kicad:common/plotters/
-
 Drill and NC route data
 -----------------------
 

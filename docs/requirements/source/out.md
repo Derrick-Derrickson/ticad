@@ -122,14 +122,6 @@
 - Sources: kicad:common/jobs/job_export_pcb_plot.h
 - Was: SRV_OUT_011
 
-### Negative layer output
-- ID: REQ_OUT_017
-- Statement: ticad shall plot a layer in negative polarity when the user selects negative output for that layer.
-- Detail: KiCad Negative plot; Allegro film Plot mode Negative; Altium split and internal planes plotted negative.
-- Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: kicad:pcbnew/pcb_plot_params.h; kicad:pcbnew/dialogs/dialog_plot.cpp; kicad:common/plotters/
-- Was: SRV_OUT_012
-
 ## Drill and NC route data
 
 ### Excellon drill files

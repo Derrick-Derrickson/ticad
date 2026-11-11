@@ -1014,14 +1014,6 @@
 - Sources: kicad:pcbnew/zone_filler.cpp; https://community.cadence.com/cadence_blogs_8/b/pcb/posts/creating-managing-copper-shapes
 - Was: SRV_RTE_103
 
-### Negative plane layers
-- ID: REQ_RTE_134
-- Statement: ticad shall provide negative plane layers whose artwork is generated from anti-pads and thermals.
-- Detail: Altium internal plane layers (negative); Allegro negative planes using padstack thermal and anti-pad geometry; KiCad has no negative planes.
-- Found in: KiCad no; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: https://community.cadence.com/cadence_technology_forums/pcb-design/f/pcb-design/17286/help-with-thermal-reliefs/1244195
-- Was: SRV_RTE_104
-
 ### Same-net copper connectivity
 - ID: REQ_RTE_135
 - Statement: ticad shall treat overlapping same-net zones, tracks and pad copper as connected for connectivity and for DRC.

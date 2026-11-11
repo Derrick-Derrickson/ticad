@@ -2997,15 +2997,16 @@ High-speed and electrical constraints
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall store signal integrity limits (overshoot, undershoot, slope and flight time) as design rules that simulation checks.
+   ticad shall store signal integrity limits (overshoot, undershoot, slope and flight time) as design rules and write them into simulation exports.
 
    Altium Signal Integrity rules (Flight Time, Overshoot, Undershoot, Slope, Supply Nets, Stimulus). Cadence SI constraints in the ECSet.
 
-   Surveyed as: SRV_RUL_109.
+   Surveyed as: SRV_RUL_109, USR_024.
 
    Sources:
 
    - https://www.altium.com/documentation/altium-designer/pcb-design-rule-types
+   - request:USR_024
 
 .. req:: Routing priority rule
    :id: REQ_RUL_142
@@ -4027,7 +4028,7 @@ Analysis
    - https://www.cadence.com/en_US/home/tools/pcb-design-and-analysis/si-pi-analysis/sigrity-aurora.html
    - https://www.altium.com/documentation/altium-designer/analyzing-pcb/si-analysis/si-analyzer-keysight
 
-.. req:: Signal integrity simulation
+.. req:: Signal integrity simulation export
    :id: REQ_RUL_191
    :status: proposed
    :area: RUL
@@ -4038,16 +4039,17 @@ Analysis
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall simulate reflection and crosstalk before and after layout using IBIS models and extracted interconnect.
+   ticad shall export chosen nets with their extracted interconnect, layer stack, IBIS model assignments and port definitions for simulation of reflection and crosstalk in an external tool.
 
    Cadence Aurora Reflection and Crosstalk workflows, Topology Workbench (26.1) and Sigrity. Altium Signal Integrity analyzer (legacy) and SI Analyzer by Keysight. Not in KiCad.
 
-   Surveyed as: SRV_RUL_144.
+   Surveyed as: SRV_RUL_144, USR_020.
 
    Sources:
 
    - https://www.cadence.com/en_US/home/tools/pcb-design-and-analysis/si-pi-analysis/sigrity-aurora.html
    - https://www.ema-eda.com/products/allegro/whats-new
+   - request:USR_020
 
 .. req:: Return path analysis
    :id: REQ_RUL_192
@@ -4071,7 +4073,7 @@ Analysis
    - https://www.cadence.com/en_US/home/tools/pcb-design-and-analysis/si-pi-analysis/sigrity-aurora.html
    - https://www.altium.com/documentation/altium-designer/pcb-design-rule-types
 
-.. req:: DC voltage drop analysis
+.. req:: DC voltage drop simulation export
    :id: REQ_RUL_193
    :status: proposed
    :area: RUL
@@ -4082,16 +4084,17 @@ Analysis
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall compute DC voltage drop and current density on power nets from source and sink definitions, display them as board overlays and report pass or fail against limits.
+   ticad shall export power nets with their copper geometry, layer stack, and source and sink definitions for DC voltage drop analysis in an external tool.
 
    Altium Power Analyzer by Keysight (formerly PDN Analyzer). Cadence Aurora IR Drop workflow (voltage, IR drop, current density overlays). Not in KiCad.
 
-   Surveyed as: SRV_RUL_146.
+   Surveyed as: SRV_RUL_146, USR_020.
 
    Sources:
 
    - https://www.altium.com/documentation/altium-designer/pdn-analyzer-ad
    - https://www.cadence.com/en_US/home/tools/pcb-design-and-analysis/si-pi-analysis/sigrity-aurora.html
+   - request:USR_020
 
 .. req:: Decoupling placement analysis
    :id: REQ_RUL_194
@@ -4114,7 +4117,7 @@ Analysis
 
    - https://community.cadence.com/cadence_technology_forums/orcadx/f/orcad-x-presto-pcb/66009
 
-.. req:: Power plane impedance analysis
+.. req:: Power plane impedance simulation export
    :id: REQ_RUL_195
    :status: proposed
    :area: RUL
@@ -4125,17 +4128,18 @@ Analysis
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall analyse the impedance of power planes.
+   ticad shall export power planes with their layer stack, decoupling components and port definitions for impedance analysis in an external tool.
 
    OrCAD X Presto lists Decap Placement analysis. Sigrity PowerSI / OptimizePI for Allegro.
 
-   Surveyed as: SRV_RUL_147.
+   Surveyed as: SRV_RUL_147, USR_020.
 
    Sources:
 
    - https://community.cadence.com/cadence_technology_forums/orcadx/f/orcad-x-presto-pcb/66009
+   - request:USR_020
 
-.. req:: Thermal analysis
+.. req:: Thermal simulation export
    :id: REQ_RUL_196
    :status: proposed
    :area: RUL
@@ -4146,15 +4150,37 @@ Analysis
    :allegro: partial
    :ticad: unassessed
 
-   ticad shall estimate the board temperature rise from component power and copper distribution, including heating of tracks by current.
+   ticad shall export the board's copper distribution, layer stack, component power and track currents for thermal analysis in an external tool.
 
    Cadence Celsius thermal / Aurora (thermal in APD). Not native to KiCad or Altium Designer.
 
-   Surveyed as: SRV_RUL_148.
+   Surveyed as: SRV_RUL_148, USR_020.
 
    Sources:
 
    - https://www.cadence.com/en_US/home/tools/pcb-design-and-analysis/si-pi-analysis/sigrity-aurora.html
+   - request:USR_020
+
+.. req:: One-step external simulation
+   :id: REQ_RUL_219
+   :status: proposed
+   :area: RUL
+   :subarea: Analysis
+   :kicad: partial
+   :altium: unknown
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall export the data for a user-configured external simulation tool and start that tool on it with one command.
+
+   Simulation is done by external tools; each is a user configuration (format, command line, working directory), not built-in vendor logic.
+
+   Surveyed as: USR_020.
+
+   Sources:
+
+   - request:USR_020
 
 .. req:: Current capacity check
    :id: REQ_RUL_197
@@ -4301,7 +4327,7 @@ Design review and change tracking
 
    Altium Physical Differences / Show Differences and Altium 365 visual compare. Cadence Design Compare (XML compare, sorted by net). KiCad compares one footprint with its library only.
 
-   Surveyed as: SRV_RUL_154, SRV_UI_141, SRV_RUL_155.
+   Surveyed as: SRV_RUL_154, SRV_UI_141, SRV_RUL_155, USR_019.
 
    Sources:
 
@@ -4311,6 +4337,7 @@ Design review and change tracking
    - kicad:common/git/git_compare_handler.cpp
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/51378/comparing-two-pcb-layout-databases-in-allegro-pcb-editor
    - https://www.altium.com/documentation/altium-designer/constraint-manager
+   - request:USR_019
 
 .. req:: ECO review
    :id: REQ_RUL_205

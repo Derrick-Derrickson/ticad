@@ -948,22 +948,6 @@
 - Sources: kicad:pcbnew/tools/pcb_actions.cpp; https://www.altium.com/documentation/altium-designer/pcb/placing-components/advanced-tools; https://www.ema-eda.com/how-to-page/how-to-quick-place-components-on-the-pcb-with-orcad-x/
 - Was: SRV_BRD_076
 
-### Cross-placement one by one
-- ID: REQ_BRD_127
-- Statement: ticad shall attach the components selected in the schematic to the cursor one after another in the board editor.
-- Detail: Altium Reposition Selected Components with cross-select order. OrCAD X cross-placement (place parts selected in Capture). KiCad selects synced items and grabs them via move.
-- Found in: KiCad partial; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: https://www.altium.com/documentation/altium-designer/pcb/placing-components/advanced-tools; https://resources.pcb.cadence.com/blog/2024-cross-select-components-in-orcad-x; https://www.ema-eda.com/how-to-page/how-to-place-components-on-the-pcb-from-the-schematic/
-- Was: SRV_BRD_078
-
-### Cross-placement as cluster
-- ID: REQ_BRD_128
-- Statement: ticad shall attach the components selected in the schematic to the cursor as one cluster in the board editor.
-- Detail: Altium Reposition Selected Components with cross-select order. OrCAD X cross-placement (place parts selected in Capture). KiCad selects synced items and grabs them via move.
-- Found in: KiCad partial; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: https://www.altium.com/documentation/altium-designer/pcb/placing-components/advanced-tools; https://resources.pcb.cadence.com/blog/2024-cross-select-components-in-orcad-x; https://www.ema-eda.com/how-to-page/how-to-place-components-on-the-pcb-from-the-schematic/
-- Was: SRV_BRD_078
-
 ### Select by schematic sheet
 - ID: REQ_BRD_129
 - Statement: ticad shall select all components that belong to a chosen schematic sheet.

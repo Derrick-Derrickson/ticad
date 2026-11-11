@@ -1086,11 +1086,11 @@
 
 ### 3D B-rep export
 - ID: REQ_LIB_139
-- Statement: ticad shall export the 3D board in the BREP, Parasolid, XAO and IGES boundary-representation formats.
+- Statement: ticad shall export the 3D board in the BREP, XAO and IGES boundary-representation formats.
 - Detail: KiCad 10 3D export formats: STEP, STPZ, BREP, XAO, GLB, PLY, STL, U3D, PDF (3D), plus VRML (dialog_export_vrml). Altium: Parasolid (can include copper), VRML and PDF3D; native glTF not found. OrCAD X: STEP, IGES, ACIS and 3D PDF (per a Cadence FAQ snippet).
 - Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X partial
-- Sources: kicad:kicad/cli/command_pcb_export_3d.cpp; kicad:pcbnew/exporters/exporter_vrml.cpp; https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export
-- Was: SRV_LIB_100
+- Sources: kicad:kicad/cli/command_pcb_export_3d.cpp; kicad:pcbnew/exporters/exporter_vrml.cpp; https://www.altium.com/documentation/altium-designer/design-tools-interfacing/mechanical-data-import-export; request:USR_026
+- Was: SRV_LIB_100, USR_026
 
 ### Per-footprint STEP export
 - ID: REQ_LIB_140
@@ -1182,14 +1182,6 @@
 
 ## Netlist, ECO and schematic interface
 
-### Netlist update from schematic
-- ID: REQ_LIB_153
-- Statement: ticad shall import the netlist directly from the integrated schematic tool to update the board.
-- Detail: KiCad: Update PCB from Schematic (dialog_update_pcb) with dry-run messages, and Import Netlist. Altium: Engineering Change Order dialog (Validate Changes, Execute Changes). OrCAD X: PCB > Update Layout from Capture; Allegro: File > Import > Logic.
-- Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: kicad:pcbnew/dialogs/dialog_update_pcb.cpp; kicad:pcbnew/netlist_reader/board_netlist_updater.cpp; https://www.altium.com/documentation/altium-designer/differences-panel
-- Was: SRV_LIB_110
-
 ### Forward annotation change preview
 - ID: REQ_LIB_154
 - Statement: ticad shall list the proposed changes of a netlist update, covering added, removed and replaced footprints and changed values, fields, nets and net classes, for the user to review before applying them.
@@ -1262,37 +1254,21 @@
 - Sources: kicad:pcbnew/tools/pcb_actions.cpp; https://www.altium.com/documentation/altium-designer/swapping-pins-pairs-parts; https://www.altium.com/documentation/altium-designer/pcb/placing-components
 - Was: SRV_LIB_116, SRV_BRD_111
 
-### Cross-probe from board to schematic
-- ID: REQ_LIB_164
-- Statement: ticad shall highlight and select in the schematic the component, pin or net that the user selects in the board.
-- Detail: KiCad: Kiway MAIL_CROSS_PROBE and MAIL_SELECTION (selection sync). Altium: Tools > Cross Probe (Continuous, Jump To) and Cross Select Mode. OrCAD X: layout-to-schematic cross-select with Capture.
-- Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: kicad:include/mail_type.h; kicad:pcbnew/tools/pcb_actions.cpp; https://www.altium.com/documentation/altium-designer/cross-probing-selecting-schematics-pcb
-- Was: SRV_LIB_117, SRV_BRD_077
-
-### Cross-probe from schematic to board
-- ID: REQ_LIB_165
-- Statement: ticad shall highlight and select in the board the component or net that the user selects in the schematic or the bill of materials.
-- Detail: KiCad: Kiway MAIL_CROSS_PROBE and MAIL_SELECTION (selection sync). Altium: Tools > Cross Probe (Continuous, Jump To) and Cross Select Mode. OrCAD X: layout-to-schematic cross-select with Capture.
-- Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: kicad:include/mail_type.h; kicad:pcbnew/tools/pcb_actions.cpp; https://www.altium.com/documentation/altium-designer/cross-probing-selecting-schematics-pcb
-- Was: SRV_LIB_117, SRV_BRD_077
-
-### Automatic cross-select option
+### Cross-select with an external schematic tool
 - ID: REQ_LIB_166
-- Statement: ticad shall provide a user option that turns automatic cross-select between the board and the schematic on or off.
+- Statement: ticad shall select and highlight on the board the components, pins and nets that a connected external schematic tool reports as selected, and report its own selection to that tool, under a user option that turns this on or off.
 - Detail: KiCad: Kiway MAIL_CROSS_PROBE and MAIL_SELECTION (selection sync). Altium: Tools > Cross Probe (Continuous, Jump To) and Cross Select Mode. OrCAD X: layout-to-schematic cross-select with Capture.
 - Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: kicad:include/mail_type.h; kicad:pcbnew/tools/pcb_actions.cpp; https://www.altium.com/documentation/altium-designer/cross-probing-selecting-schematics-pcb
-- Was: SRV_LIB_117, SRV_BRD_077
+- Sources: kicad:include/mail_type.h; kicad:pcbnew/tools/pcb_actions.cpp; https://www.altium.com/documentation/altium-designer/cross-probing-selecting-schematics-pcb; request:USR_017
+- Was: SRV_LIB_117, SRV_BRD_077, USR_017
 
 ### External cross-probing interface
 - ID: REQ_LIB_167
 - Statement: ticad shall expose a documented local inter-process interface through which an external schematic tool sends and receives cross-probe and selection messages for components, pins and nets.
-- Detail: KiCad: eda_dde socket on port 4242 (PCB) and 4243 (schematic), with messages $PART:, $PIN: and $NET:, plus the KiCad IPC API (protobuf). Altium: DXP API (internal). Allegro: SKILL and IPC with Capture (proprietary).
+- Detail: KiCad: eda_dde socket on port 4242 (PCB) and 4243 (schematic), with messages $PART:, $PIN: and $NET:, plus the KiCad IPC API (protobuf). Altium and Allegro use proprietary links to their own schematic tools. This connector is the only link to schematic capture, which ticad does not include.
 - Found in: KiCad yes; Altium partial; OrCAD X partial; Allegro X partial
-- Sources: kicad:common/eda_dde.cpp; kicad:include/eda_dde.h
-- Was: SRV_LIB_118
+- Sources: kicad:common/eda_dde.cpp; kicad:include/eda_dde.h; request:USR_017
+- Was: SRV_LIB_118, USR_017
 
 ### Netlist export from board
 - ID: REQ_LIB_168

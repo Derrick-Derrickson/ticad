@@ -13,10 +13,18 @@
 ### Software rendering fallback
 - ID: REQ_UI_002
 - Statement: ticad shall render the board canvas with a software renderer when GPU acceleration is unavailable.
-- Detail: KiCad offers "Fallback Graphics" (Cairo), selectable at run time.
+- Detail: The software renderer is a fallback through a software Vulkan driver such as lavapipe: the response-time and frame-rate requirements (REQ_UI_281, REQ_UI_253) apply only to GPU rendering. KiCad falls back from OpenGL to its Cairo renderer.
 - Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: kicad:common/widgets/gal_options_panel_base.cpp; https://www.altium.com/documentation/altium-designer/pcb/your-view-of-the-board; https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor
-- Was: SRV_UI_001
+- Sources: kicad:common/widgets/gal_options_panel_base.cpp; https://www.altium.com/documentation/altium-designer/pcb/your-view-of-the-board; https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor; request:USR_016; request:USR_025
+- Was: SRV_UI_001, USR_016, USR_025
+
+### Software renderer notice
+- ID: REQ_UI_285
+- Statement: ticad shall tell the user at startup, and show for as long as it runs, that it is using the software renderer when it has fallen back to it.
+- Detail: A message bar at startup names the reason (no Vulkan 1.2 device found, driver error) and a persistent status-bar indicator remains.
+- Found in: KiCad no; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_016
+- Was: USR_016
 
 ### Antialiasing quality setting
 - ID: REQ_UI_003
@@ -1380,6 +1388,14 @@
 - Sources: kicad:common/tool/actions.cpp; https://www.altium.com/documentation/altium-designer/shortcut-keys/pcb-editors
 - Was: SRV_UI_101
 
+### Per-user undo while co-editing
+- ID: REQ_UI_295
+- Statement: ticad shall undo only the user's own changes while co-editing, refusing an undo and naming the collaborator when another user has since changed the same objects.
+- Detail: Each peer keeps its own undo history over the shared board.
+- Found in: KiCad no; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_021
+- Was: USR_021
+
 ### Undo depth setting
 - ID: REQ_UI_175
 - Statement: ticad shall let the user set the number of undo steps retained.
@@ -1800,13 +1816,13 @@
 
 ## Scripting, automation and APIs
 
-### Embedded scripting language
+### Embedded Python scripting
 - ID: REQ_UI_224
-- Statement: ticad shall embed a scripting language that reads, creates, modifies and deletes any object of the board data model.
-- Detail: KiCad has a Python console (SWIG bindings, being deprecated) and action plugins. Altium has the Scripting System (DelphiScript, JavaScript) with the PCB API. Allegro has SKILL (axl functions) and Tcl; in OrCAD X, SKILL is limited to higher tiers.
+- Statement: ticad shall embed a Python interpreter whose scripts read, create, modify and delete any object of the board data model.
+- Detail: KiCad has a Python console (SWIG bindings, being deprecated) and action plugins. Altium has DelphiScript and JavaScript, Allegro has SKILL and Tcl; ticad uses the system's Python installation.
 - Found in: KiCad yes; Altium yes; OrCAD X partial; Allegro X yes
-- Sources: kicad:pcbnew/tools/pcb_actions.cpp; https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-scripting-skill/41348/compare-keepout-shapes/1359543
-- Was: SRV_UI_130
+- Sources: kicad:pcbnew/tools/pcb_actions.cpp; https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-scripting-skill/41348/compare-keepout-shapes/1359543; request:USR_014; request:USR_022
+- Was: SRV_UI_130, USR_014, USR_022
 
 ### Undoable script transactions
 - ID: REQ_UI_225
@@ -1946,13 +1962,13 @@
 - Sources: kicad:kicad/project_tree_pane.cpp; kicad:common/tool/actions.cpp
 - Was: SRV_UI_138
 
-### Built-in Git operations
+### Native Git operations
 - ID: REQ_UI_240
-- Statement: ticad shall perform the version-control operations init, clone, status, commit, push, pull, branch, switch, revert and conflict resolution on a project.
+- Statement: ticad shall perform the Git operations init, clone, status, stage, commit, push, pull, fetch, branch, switch, merge, rebase, tag, stash and revert on a project from within ticad.
 - Detail: KiCad common/git handlers cover init, clone, add, remove, commit, push, pull, sync, branch, switch branch, revert, resolve conflict, status and compare. Altium has Git and SVN in the Storage Manager, plus Altium 365 Workspace. Allegro integrates with Pulse version control.
 - Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: kicad:common/git; https://community.cadence.com/cadence_blogs_8/b/pcb/posts/team-design-with-allegro-symphony-and-allegro-pulse
-- Was: SRV_UI_139
+- Sources: kicad:common/git; https://community.cadence.com/cadence_blogs_8/b/pcb/posts/team-design-with-allegro-symphony-and-allegro-pulse; request:USR_019
+- Was: SRV_UI_139, USR_019
 
 ### Per-file version-control status
 - ID: REQ_UI_241
@@ -1961,6 +1977,22 @@
 - Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
 - Sources: kicad:common/git; https://community.cadence.com/cadence_blogs_8/b/pcb/posts/team-design-with-allegro-symphony-and-allegro-pulse
 - Was: SRV_UI_139
+
+### Board-aware three-way merge
+- ID: REQ_UI_291
+- Statement: ticad shall merge two Git branches of a board object by object against their common ancestor and show each conflicting object on the canvas for the user to resolve.
+- Detail: A text merge of the board file can produce a valid-looking but broken board; merging at object level avoids that. KiCad resolves Git conflicts per file only.
+- Found in: KiCad partial; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: kicad:common/git; request:USR_019
+- Was: USR_019
+
+### Commit history graph
+- ID: REQ_UI_292
+- Statement: ticad shall show the project's commit history as a branch graph and open the board comparison of REQ_RUL_203 between any two commits the user picks.
+- Detail: Diffing against the working copy, a branch or a tag uses the same comparison.
+- Found in: KiCad partial; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: kicad:common/git; request:USR_019
+- Was: USR_019
 
 ### Text-based board format
 - ID: REQ_UI_242
@@ -1978,37 +2010,69 @@
 - Sources: kicad:include/local_history.h; kicad:common/io/kicad
 - Was: SRV_UI_140
 
-### Concurrent multi-user editing
+### Real-time peer-to-peer co-editing
 - ID: REQ_UI_244
-- Statement: ticad shall let more than one user edit the same board at the same time and propagate each user's changes to the others.
-- Detail: Allegro has Symphony Team Design (since 17.4): a shared database served over TCP. Altium has PCB CoDesign, with local copies merged through the Workspace. GoEngineer reports real-time concurrent editing for OrCAD X Presto.
+- Statement: ticad shall let users connect their ticad directly to a host user's ticad and edit the same board together in real time, without a central server.
+- Detail: One peer hosts the session and holds the authoritative board; others join by address or invitation. Allegro's Symphony uses a shared database server and Altium merges local copies through its Workspace; this is closer to game networking. An agent session is a peer like any other.
 - Found in: KiCad no; Altium partial; OrCAD X partial; Allegro X yes
-- Sources: https://resources.pcb.cadence.com/team-design/getting-started-with-symphony-team-design; https://www.altium.com/documentation/altium-designer/pcb/codesign; https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor; https://altium.com/documentation/altium-designer/collaborators-visualization-conflict-prevention
-- Was: SRV_UI_142, SRV_UI_144
+- Sources: https://resources.pcb.cadence.com/team-design/getting-started-with-symphony-team-design; https://www.altium.com/documentation/altium-designer/pcb/codesign; https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor; https://altium.com/documentation/altium-designer/collaborators-visualization-conflict-prevention; request:USR_018
+- Was: SRV_UI_142, SRV_UI_144, USR_018
 
 ### Concurrent edit conflict handling
 - ID: REQ_UI_245
 - Statement: ticad shall prevent or resolve conflicts between simultaneous edits of the same object by different users.
 - Detail: Allegro gives exclusive Constraint Manager access. Altium uses soft locks.
 - Found in: KiCad no; Altium partial; OrCAD X partial; Allegro X yes
-- Sources: https://resources.pcb.cadence.com/team-design/getting-started-with-symphony-team-design; https://www.altium.com/documentation/altium-designer/pcb/codesign; https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor; https://altium.com/documentation/altium-designer/collaborators-visualization-conflict-prevention
-- Was: SRV_UI_142, SRV_UI_144
-
-### Design partitioning
-- ID: REQ_UI_246
-- Statement: ticad shall let the user split a board into partitions that are checked out, edited separately and merged back.
-- Detail: Allegro has Design Partitioning (asynchronous team design).
-- Found in: KiCad no; Altium partial; OrCAD X no; Allegro X yes
-- Sources: https://resources.pcb.cadence.com/i/1180266/4
-- Was: SRV_UI_143
+- Sources: https://resources.pcb.cadence.com/team-design/getting-started-with-symphony-team-design; https://www.altium.com/documentation/altium-designer/pcb/codesign; https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor; https://altium.com/documentation/altium-designer/collaborators-visualization-conflict-prevention; request:USR_018
+- Was: SRV_UI_142, SRV_UI_144, USR_018
 
 ### Collaborator visibility
 - ID: REQ_UI_247
-- Statement: ticad shall show who else is editing a shared design.
+- Statement: ticad shall show each collaborator's name, pointer, selection, active tool and route in progress on the canvas while they edit.
 - Detail: Altium has collaborator visualisation.
 - Found in: KiCad no; Altium yes; OrCAD X unknown; Allegro X partial
-- Sources: https://altium.com/documentation/altium-designer/collaborators-visualization-conflict-prevention
-- Was: SRV_UI_144
+- Sources: https://altium.com/documentation/altium-designer/collaborators-visualization-conflict-prevention; request:USR_018
+- Was: SRV_UI_144, USR_018
+
+### Immediate local edits while co-editing
+- ID: REQ_UI_286
+- Statement: ticad shall apply a user's own edits locally under the response limit of REQ_UI_281 while co-editing, and correct them when the host rejects or reorders them.
+- Detail: Client-side prediction with host reconciliation, as in networked games: the network round trip never delays the user's own feedback.
+- Found in: KiCad no; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_018
+- Was: USR_018
+
+### Remote edit latency
+- ID: REQ_UI_287
+- Statement: ticad shall show a collaborator's edit within 50 milliseconds plus the one-way network latency between the two peers.
+- Detail: Measured on a local network and with injected latency; pointer and route-in-progress updates count as edits.
+- Found in: KiCad no; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_018
+- Was: USR_018
+
+### Co-editing session size
+- ID: REQ_UI_288
+- Statement: ticad shall support at least 8 users co-editing one board while meeting REQ_UI_286 and REQ_UI_287.
+- Detail: The number is a starting target to be revised from measurement.
+- Found in: KiCad no; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_018
+- Was: USR_018
+
+### Secure co-editing connections
+- ID: REQ_UI_289
+- Statement: ticad shall encrypt co-editing traffic and admit a peer only with an invitation or a key that the host has accepted.
+- Detail: Peers connect directly, so each connection is authenticated end to end rather than through a server.
+- Found in: KiCad no; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_018
+- Was: USR_018
+
+### Rejoining a co-editing session
+- ID: REQ_UI_290
+- Statement: ticad shall let a peer that loses its connection rejoin the session and keep the edits it made while disconnected, reconciled with the host's board.
+- Detail: Edits made offline are replayed against the host's board; those that conflict are shown for the user to resolve.
+- Found in: KiCad no; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_018
+- Was: USR_018
 
 ### Review comments
 - ID: REQ_UI_249
@@ -2046,11 +2110,27 @@
 
 ### Large-board pan and zoom rate
 - ID: REQ_UI_253
-- Statement: ticad shall pan and zoom at 30 frames per second or more on a board of at least 20,000 components, 200,000 track segments and 50 layers.
+- Statement: ticad shall pan and zoom at 30 frames per second or more on a board of at least 20,000 components, 200,000 track segments and 50 layers when rendering on a GPU.
 - Detail: Cadence advertises 20x faster load and 10x lower memory on large designs in OrCAD X. KiCad uses view caching and incremental connectivity. The thresholds are proposed targets, not vendor figures.
 - Found in: KiCad partial; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor
-- Was: SRV_UI_147
+- Sources: https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor; request:USR_016
+- Was: SRV_UI_147, USR_016
+
+### Multi-core scaling of long operations
+- ID: REQ_UI_293
+- Statement: ticad shall complete full DRC, full zone fill, a connectivity rebuild and fabrication output on the largest reference board at least 5 times faster with 8 CPU cores than with 1 core.
+- Detail: Every long operation is split across all available cores; the factor is measured on the reference boards in CI. KiCad parallelises zone fill and parts of DRC with a thread pool.
+- Found in: KiCad partial; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: kicad:include/thread_pool.h; request:USR_013
+- Was: USR_013
+
+### Worker thread limit
+- ID: REQ_UI_294
+- Statement: ticad shall let the user set the maximum number of CPU threads it uses for background work.
+- Detail: Lets ticad share a machine with other heavy jobs. The default is every available core.
+- Found in: KiCad unknown; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_013
+- Was: USR_013
 
 ### Long operation progress indication
 - ID: REQ_UI_255
@@ -2068,13 +2148,13 @@
 - Sources: kicad:common/widgets/wx_progress_reporters.cpp
 - Was: SRV_UI_148
 
-### Native operation on three platforms
+### Portability to Windows and macOS
 - ID: REQ_UI_258
-- Statement: ticad shall run natively on Windows, macOS and Linux.
-- Detail: KiCad runs on Windows, macOS and Linux. Altium Designer is Windows only. OrCAD X and Allegro X target Windows, with Linux for Allegro on some platforms (unconfirmed for 25.1).
+- Statement: ticad shall keep operating-system-specific code behind a platform layer so that it can be built for Windows and macOS without changes elsewhere.
+- Detail: Linux is the only platform built and tested (REQ_UI_282); Windows and macOS are kept possible, not supported. KiCad runs natively on all three; Altium and OrCAD X run on Windows only.
 - Found in: KiCad yes; Altium no; OrCAD X no; Allegro X partial
-- Sources: kicad:README.md
-- Was: SRV_UI_149
+- Sources: kicad:README.md; request:USR_015
+- Was: SRV_UI_149, USR_015
 
 ### Platform-independent board files
 - ID: REQ_UI_259
@@ -2230,11 +2310,11 @@
 
 ### Input response within 5 ms
 - ID: REQ_UI_281
-- Statement: ticad shall show a visible response to every user input within 5 milliseconds on any board, including while a long operation runs.
+- Statement: ticad shall show a visible response to every user input within 5 milliseconds on any board when rendering on a GPU, including while a long operation runs.
 - Detail: The limit is a maximum, not an average, so ticad never stalls and then catches up in a burst mid-click; a long operation shows its progress within the limit but does not have to finish within it. This replaces the survey's 100 ms targets for selection feedback and for input during long operations.
 - Found in: KiCad unknown; Altium unknown; OrCAD X unknown; Allegro X unknown
-- Sources: request:USR_003; request:USR_009; https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor; kicad:common/widgets/wx_progress_reporters.cpp
-- Was: USR_003, USR_009, SRV_UI_147, SRV_UI_148
+- Sources: request:USR_003; request:USR_009; https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor; kicad:common/widgets/wx_progress_reporters.cpp; request:USR_016
+- Was: USR_003, USR_009, SRV_UI_147, SRV_UI_148, USR_016
 
 ### Linux on any current GPU
 - ID: REQ_UI_282

@@ -29,6 +29,8 @@ jobs:
         run: scripts/make-corpus.sh
       - name: Requirements follow the writing guide
         run: python3 scripts/reqs_lint.py docs/requirements/source/*.md
+      - name: Architecture covers every requirement
+        run: python3 scripts/arch_coverage.py
       - name: Build
         run: cargo build --release --workspace --all-targets
       - name: Tests
