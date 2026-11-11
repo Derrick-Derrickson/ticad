@@ -12,3 +12,4 @@ bench/replay/*.mp4
 docs/requirements/_build/
 __pycache__/
 docs/architecture/_build/
+docs/architecture/extra/

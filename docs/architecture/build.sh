@@ -7,6 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 python3 ../../scripts/arch_coverage.py --rst views/coverage.rst
+python3 ../../scripts/arch_explorer.py extra/explorer.html
 ../../.venv-docs/bin/sphinx-build -q -b needs -d _build/requirements/.doctrees ../requirements _build/requirements \
   2> >(grep -v 'needs.deprecated' >&2)
 ../../.venv-docs/bin/sphinx-build -q -b html . _build/html

@@ -54,6 +54,7 @@ sources are not modified.
    :caption: Architecture
 
    overview
+   views/diagrams
 
 .. toctree::
    :maxdepth: 1
