@@ -4297,15 +4297,16 @@ Workspace, commands and preferences
    :allegro: partial
    :ticad: unassessed
 
-   ticad shall provide a searchable command palette that finds and runs any command by name and shows its hotkey.
+   ticad shall provide a command palette that finds any command by fuzzy matching the typed text against command names, descriptions and keywords, shows the hotkey of each match and runs the chosen command.
 
-   Allegro X has added "Smart Search" (reported on the Cadence community, not fetched). KiCad has no command palette, although every command is a named TOOL_ACTION. Altium is unknown.
+   Modelled on the VS Code command palette. Allegro X has added "Smart Search" (reported on the Cadence community, not fetched); Altium is unknown. KiCad has no command palette, although every command is a named TOOL_ACTION.
 
-   Surveyed as: SRV_UI_114.
+   Surveyed as: SRV_UI_114, USR_002.
 
    Sources:
 
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/65708/new-feature-alert-smart-search-revolutionizes-designing-experience
+   - request:USR_002
 
 .. req:: Typed command line
    :id: REQ_UI_199
@@ -4360,17 +4361,18 @@ Workspace, commands and preferences
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall let the user bind any command to a hotkey.
+   ticad shall let the user bind any command to any key combination or multi-key sequence.
 
    KiCad has the hotkey editor ('panel_hotkeys_editor'). Altium uses the Customize dialog. Allegro uses funckey and alias in env files, and Allegro X adds a GUI for creating shortcut keys.
 
-   Surveyed as: SRV_UI_116.
+   Surveyed as: SRV_UI_116, USR_006.
 
    Sources:
 
    - kicad:common/dialogs/panel_hotkeys_editor.cpp
    - kicad:common/tool/actions.cpp
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/66211/easy-gui-for-shortcut-key-creation-in-allegro-x
+   - request:USR_006
 
 .. req:: Hotkey editor search
    :id: REQ_UI_202
@@ -4846,6 +4848,48 @@ Workspace, commands and preferences
 
    - kicad:common/tool/actions.cpp
 
+.. req:: Command line in the main window
+   :id: REQ_UI_279
+   :status: proposed
+   :area: UI
+   :subarea: Workspace, commands and preferences
+   :kicad: no
+   :altium: no
+   :orcad: unknown
+   :allegro: yes
+   :ticad: unassessed
+
+   ticad shall accept typed tl commands in a command line in the main window and run each one when the user enters it.
+
+   Allegro has a command window that accepts typed commands; KiCad and Altium have scripting consoles but no command line for editor commands.
+
+   Surveyed as: USR_005.
+
+   Sources:
+
+   - request:USR_005
+
+.. req:: Interface design guide conformance
+   :id: REQ_UI_280
+   :status: proposed
+   :area: UI
+   :subarea: Workspace, commands and preferences
+   :kicad: unknown
+   :altium: unknown
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall lay out every window, panel, dialog and toolbar according to the ticad user interface design guide.
+
+   The design guide, still to be written, defines the visual style, spacing, typography, iconography and layout patterns of a modern, consistent interface; conformance is checked by design review.
+
+   Surveyed as: USR_004.
+
+   Sources:
+
+   - request:USR_004
+
 Scripting, automation and APIs
 ------------------------------
 
@@ -5156,6 +5200,48 @@ Scripting, automation and APIs
    Sources:
 
    - kicad:api/proto/board/board_commands.proto
+
+.. req:: MCP tool for every command
+   :id: REQ_UI_277
+   :status: proposed
+   :area: UI
+   :subarea: Scripting, automation and APIs
+   :kicad: no
+   :altium: no
+   :orcad: no
+   :allegro: no
+   :ticad: unassessed
+
+   ticad shall expose every command a user can perform as an MCP tool with the same parameters, options and effects as the interactive command.
+
+   No surveyed tool ships a built-in MCP server; KiCad exposes part of its editor through an IPC API.
+
+   Surveyed as: USR_001.
+
+   Sources:
+
+   - request:USR_001
+
+.. req:: Command-language equivalent for every command
+   :id: REQ_UI_278
+   :status: proposed
+   :area: UI
+   :subarea: Scripting, automation and APIs
+   :kicad: partial
+   :altium: partial
+   :orcad: unknown
+   :allegro: partial
+   :ticad: unassessed
+
+   ticad shall provide a tl command for every command a user can perform, with the same parameters, options and effects as the interactive command.
+
+   tl is ticad's text command language. Allegro records interactive commands as replayable script lines; KiCad and Altium reach part of their commands through scripting APIs.
+
+   Surveyed as: USR_001.
+
+   Sources:
+
+   - request:USR_001
 
 Project, version control, collaboration and compare
 ---------------------------------------------------
@@ -5493,27 +5579,6 @@ Performance, platform and help
 
    - https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor
 
-.. req:: Large-board selection latency
-   :id: REQ_UI_254
-   :status: proposed
-   :area: UI
-   :subarea: Performance, platform and help
-   :kicad: partial
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall show selection feedback within 100 milliseconds on a board of at least 20,000 components, 200,000 track segments and 50 layers.
-
-   The thresholds are proposed targets, not vendor figures.
-
-   Surveyed as: SRV_UI_147.
-
-   Sources:
-
-   - https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor
-
 .. req:: Long operation progress indication
    :id: REQ_UI_255
    :status: proposed
@@ -5549,27 +5614,6 @@ Performance, platform and help
    ticad shall let the user cancel zone fill, DRC, board load and connectivity update while they run.
 
    Origin requirement: long operations are cancellable.
-
-   Surveyed as: SRV_UI_148.
-
-   Sources:
-
-   - kicad:common/widgets/wx_progress_reporters.cpp
-
-.. req:: Responsive interface during long operations
-   :id: REQ_UI_257
-   :status: proposed
-   :area: UI
-   :subarea: Performance, platform and help
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall handle user input within 100 milliseconds while a long operation runs.
-
-   KiCad runs zone filling and DRC off the UI thread.
 
    Surveyed as: SRV_UI_148.
 
@@ -5696,15 +5740,16 @@ Performance, platform and help
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall let the user operate every dialog and panel with the keyboard alone.
+   ticad shall let the user run every command and enter all of its parameters with the keyboard alone.
 
    KiCad partially supports this through wxWidgets native controls and alternating table row colours. No surveyed tool documents canvas accessibility.
 
-   Surveyed as: SRV_UI_151.
+   Surveyed as: SRV_UI_151, USR_005.
 
    Sources:
 
    - kicad:common/dialogs/panel_common_settings_base.cpp
+   - request:USR_005
 
 .. req:: Screen-reader labels
    :id: REQ_UI_264
@@ -5986,4 +6031,48 @@ Performance, platform and help
 
    - kicad:common/dialogs/panel_data_collection.cpp
    - kicad:common/tool/actions.cpp
+
+.. req:: Input response within 5 ms
+   :id: REQ_UI_281
+   :status: proposed
+   :area: UI
+   :subarea: Performance, platform and help
+   :kicad: unknown
+   :altium: unknown
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall show a visible response to every user input within 5 milliseconds on any board, including while a long operation runs.
+
+   A long operation shows its progress within the limit; it does not have to finish within it. This replaces the survey's 100 ms targets for selection feedback and for input during long operations.
+
+   Surveyed as: USR_003, SRV_UI_147, SRV_UI_148.
+
+   Sources:
+
+   - request:USR_003
+   - https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor
+   - kicad:common/widgets/wx_progress_reporters.cpp
+
+.. req:: Linux on any current GPU
+   :id: REQ_UI_282
+   :status: proposed
+   :area: UI
+   :subarea: Performance, platform and help
+   :kicad: partial
+   :altium: no
+   :orcad: no
+   :allegro: partial
+   :ticad: unassessed
+
+   ticad shall run on Linux on any GPU whose driver supports Vulkan 1.2 or later.
+
+   A current GPU is taken to mean one with a Vulkan 1.2 driver. Altium and OrCAD X run on Windows only; KiCad runs on Linux with OpenGL.
+
+   Surveyed as: USR_008.
+
+   Sources:
+
+   - request:USR_008
 

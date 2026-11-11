@@ -44,12 +44,13 @@ Found in
 
 Sources
    Semicolon-separated. KiCad source paths are prefixed ``kicad:`` and relative to the KiCad
-   source root; documentation is a full URL. At least one source, or exactly ``unverified``
+   source root; documentation is a full URL; a project request is ``request:USR_<NNN>`` (see
+   :doc:`requests`). At least one source, or exactly ``unverified``
    when the survey found none. Never cite a page that does not support the requirement.
 
 Was
-   The survey entries this requirement came from, comma-separated: ``SRV_<AREA>_<NNN>`` is the
-   NNN-th entry of that area's notes in ``survey/``. A merged requirement lists all of them; a
+   Where this requirement came from, comma-separated: ``SRV_<AREA>_<NNN>`` is the NNN-th entry
+   of that area's survey notes in ``survey/``; ``USR_<NNN>`` is a project request (:doc:`requests`). A merged requirement lists all of them; a
    split one lists the same origin in each part.
 
 The statement

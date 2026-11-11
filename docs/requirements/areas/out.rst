@@ -803,11 +803,11 @@ Intelligent data formats and netlists
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall write the layer stack with materials, thicknesses and impedance data into IPC-2581 and ODB++ exports.
+   ticad shall write the layer stack into IPC-2581 and ODB++ exports with the material, thickness, relative permittivity and loss tangent of each layer and the conductivity of each copper layer.
 
-   KiCad stackup appears in the Gerber job file and IPC-2581; Altium Layer Stack Manager exports it; Allegro exports a cross-section. Merged from the stackup content of the IPC-2581 export and the stackup report.
+   KiCad stackup appears in the Gerber job file and IPC-2581; Altium Layer Stack Manager exports it; Allegro exports a cross-section. Merged from the stackup content of the IPC-2581 export and the stackup report. These are the properties electromagnetic simulation tools read.
 
-   Surveyed as: SRV_OUT_025, SRV_OUT_113, SRV_BRD_033, SRV_LIB_129.
+   Surveyed as: SRV_OUT_025, SRV_OUT_113, SRV_BRD_033, SRV_LIB_129, USR_007.
 
    Sources:
 
@@ -816,6 +816,7 @@ Intelligent data formats and netlists
    - kicad:pcbnew/board_stackup_manager/panel_board_stackup.cpp
    - https://www.altium.com/documentation/altium-designer/pcb/defining-layer-stack
    - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/exchanging-stackup-using-ipc2581
+   - request:USR_007
 
 .. req:: Restricted intelligent-format export
    :id: REQ_OUT_038
@@ -925,6 +926,48 @@ Intelligent data formats and netlists
    Sources:
 
    - kicad:gerbview/export_to_pcbnew.cpp
+
+.. req:: GDSII export for EM simulation
+   :id: REQ_OUT_191
+   :status: proposed
+   :area: OUT
+   :subarea: Intelligent data formats and netlists
+   :kicad: no
+   :altium: unknown
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall export the copper, via and board outline geometry as a GDSII file with one GDSII layer per board layer.
+
+   Planar electromagnetic solvers commonly import GDSII. The survey did not cover GDSII export in the four tools.
+
+   Surveyed as: USR_007.
+
+   Sources:
+
+   - request:USR_007
+
+.. req:: Board region export for EM simulation
+   :id: REQ_OUT_192
+   :status: proposed
+   :area: OUT
+   :subarea: Intelligent data formats and netlists
+   :kicad: no
+   :altium: unknown
+   :orcad: unknown
+   :allegro: unknown
+   :ticad: unassessed
+
+   ticad shall export a user-selected region of the board, with the nets and layer stack inside it, as IPC-2581, ODB++ and GDSII files.
+
+   Cutting out a region keeps electromagnetic simulation models small. The survey did not cover region export in the four tools.
+
+   Surveyed as: USR_007.
+
+   Sources:
+
+   - request:USR_007
 
 Plots, prints and graphic exports
 ---------------------------------

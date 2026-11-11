@@ -95,11 +95,11 @@ def lint(path: Path, seen_ids: dict, seen_titles: dict) -> list:
             pass  # the survey found no source; never cite an unrelated page instead
         else:
           for sp in [x.strip() for x in src.split(";") if x.strip()]:
-            if not (sp.startswith("kicad:") or sp.startswith("http://") or sp.startswith("https://")):
+            if not (sp.startswith("kicad:") or sp.startswith("http://") or sp.startswith("https://") or re.match(r"^request:USR_[0-9]{3}$", sp)):
                   errs.append(f"{at}: source must be 'kicad:<path>' or a URL: {sp!r}")
         was = [w.strip() for w in f.get("Was", "").split(",") if w.strip()]
-        if not was or not all(re.match(r"^SRV_(UI|BRD|RTE|RUL|LIB|OUT)_[0-9]{3}$", w) for w in was):
-            errs.append(f"{at}: 'Was' must list survey entry IDs (SRV_<AREA>_<NNN>)")
+        if not was or not all(re.match(r"^(SRV_(UI|BRD|RTE|RUL|LIB|OUT)_[0-9]{3}|USR_[0-9]{3})$", w) for w in was):
+            errs.append(f"{at}: 'Was' must list survey entries (SRV_<AREA>_<NNN>) or user requests (USR_<NNN>)")
     return errs
 
 

@@ -280,11 +280,11 @@
 
 ### Layer stack in intelligent formats
 - ID: REQ_OUT_037
-- Statement: ticad shall write the layer stack with materials, thicknesses and impedance data into IPC-2581 and ODB++ exports.
-- Detail: KiCad stackup appears in the Gerber job file and IPC-2581; Altium Layer Stack Manager exports it; Allegro exports a cross-section. Merged from the stackup content of the IPC-2581 export and the stackup report.
+- Statement: ticad shall write the layer stack into IPC-2581 and ODB++ exports with the material, thickness, relative permittivity and loss tangent of each layer and the conductivity of each copper layer.
+- Detail: KiCad stackup appears in the Gerber job file and IPC-2581; Altium Layer Stack Manager exports it; Allegro exports a cross-section. Merged from the stackup content of the IPC-2581 export and the stackup report. These are the properties electromagnetic simulation tools read.
 - Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: kicad:common/jobs/job_export_pcb_ipc2581.h; kicad:pcbnew/board_stackup_manager/board_stackup_reporter.cpp; kicad:pcbnew/board_stackup_manager/panel_board_stackup.cpp; https://www.altium.com/documentation/altium-designer/pcb/defining-layer-stack; https://community.cadence.com/cadence_blogs_8/b/pcb/posts/exchanging-stackup-using-ipc2581
-- Was: SRV_OUT_025, SRV_OUT_113, SRV_BRD_033, SRV_LIB_129
+- Sources: kicad:common/jobs/job_export_pcb_ipc2581.h; kicad:pcbnew/board_stackup_manager/board_stackup_reporter.cpp; kicad:pcbnew/board_stackup_manager/panel_board_stackup.cpp; https://www.altium.com/documentation/altium-designer/pcb/defining-layer-stack; https://community.cadence.com/cadence_blogs_8/b/pcb/posts/exchanging-stackup-using-ipc2581; request:USR_007
+- Was: SRV_OUT_025, SRV_OUT_113, SRV_BRD_033, SRV_LIB_129, USR_007
 
 ### Restricted intelligent-format export
 - ID: REQ_OUT_038
@@ -325,6 +325,22 @@
 - Found in: KiCad yes; Altium yes; OrCAD X unknown; Allegro X partial
 - Sources: kicad:gerbview/export_to_pcbnew.cpp
 - Was: SRV_OUT_030
+
+### GDSII export for EM simulation
+- ID: REQ_OUT_191
+- Statement: ticad shall export the copper, via and board outline geometry as a GDSII file with one GDSII layer per board layer.
+- Detail: Planar electromagnetic solvers commonly import GDSII. The survey did not cover GDSII export in the four tools.
+- Found in: KiCad no; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_007
+- Was: USR_007
+
+### Board region export for EM simulation
+- ID: REQ_OUT_192
+- Statement: ticad shall export a user-selected region of the board, with the nets and layer stack inside it, as IPC-2581, ODB++ and GDSII files.
+- Detail: Cutting out a region keeps electromagnetic simulation models small. The survey did not cover region export in the four tools.
+- Found in: KiCad no; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_007
+- Was: USR_007
 
 ## Plots, prints and graphic exports
 

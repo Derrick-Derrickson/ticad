@@ -1568,11 +1568,11 @@
 
 ### Command palette
 - ID: REQ_UI_198
-- Statement: ticad shall provide a searchable command palette that finds and runs any command by name and shows its hotkey.
-- Detail: Allegro X has added "Smart Search" (reported on the Cadence community, not fetched). KiCad has no command palette, although every command is a named TOOL_ACTION. Altium is unknown.
+- Statement: ticad shall provide a command palette that finds any command by fuzzy matching the typed text against command names, descriptions and keywords, shows the hotkey of each match and runs the chosen command.
+- Detail: Modelled on the VS Code command palette. Allegro X has added "Smart Search" (reported on the Cadence community, not fetched); Altium is unknown. KiCad has no command palette, although every command is a named TOOL_ACTION.
 - Found in: KiCad no; Altium unknown; OrCAD X unknown; Allegro X partial
-- Sources: https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/65708/new-feature-alert-smart-search-revolutionizes-designing-experience
-- Was: SRV_UI_114
+- Sources: https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/65708/new-feature-alert-smart-search-revolutionizes-designing-experience; request:USR_002
+- Was: SRV_UI_114, USR_002
 
 ### Typed command line
 - ID: REQ_UI_199
@@ -1592,11 +1592,11 @@
 
 ### Hotkey binding for any command
 - ID: REQ_UI_201
-- Statement: ticad shall let the user bind any command to a hotkey.
+- Statement: ticad shall let the user bind any command to any key combination or multi-key sequence.
 - Detail: KiCad has the hotkey editor (`panel_hotkeys_editor`). Altium uses the Customize dialog. Allegro uses funckey and alias in env files, and Allegro X adds a GUI for creating shortcut keys.
 - Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: kicad:common/dialogs/panel_hotkeys_editor.cpp; kicad:common/tool/actions.cpp; https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/66211/easy-gui-for-shortcut-key-creation-in-allegro-x
-- Was: SRV_UI_116
+- Sources: kicad:common/dialogs/panel_hotkeys_editor.cpp; kicad:common/tool/actions.cpp; https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/66211/easy-gui-for-shortcut-key-creation-in-allegro-x; request:USR_006
+- Was: SRV_UI_116, USR_006
 
 ### Hotkey editor search
 - ID: REQ_UI_202
@@ -1774,6 +1774,22 @@
 - Sources: kicad:common/tool/actions.cpp
 - Was: SRV_UI_129
 
+### Command line in the main window
+- ID: REQ_UI_279
+- Statement: ticad shall accept typed tl commands in a command line in the main window and run each one when the user enters it.
+- Detail: Allegro has a command window that accepts typed commands; KiCad and Altium have scripting consoles but no command line for editor commands.
+- Found in: KiCad no; Altium no; OrCAD X unknown; Allegro X yes
+- Sources: request:USR_005
+- Was: USR_005
+
+### Interface design guide conformance
+- ID: REQ_UI_280
+- Statement: ticad shall lay out every window, panel, dialog and toolbar according to the ticad user interface design guide.
+- Detail: The design guide, still to be written, defines the visual style, spacing, typography, iconography and layout patterns of a modern, consistent interface; conformance is checked by design review.
+- Found in: KiCad unknown; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_004
+- Was: USR_004
+
 ## Scripting, automation and APIs
 
 ### Embedded scripting language
@@ -1887,6 +1903,22 @@
 - Found in: KiCad yes; Altium yes; OrCAD X partial; Allegro X yes
 - Sources: kicad:api/proto/board/board_commands.proto
 - Was: SRV_UI_137
+
+### MCP tool for every command
+- ID: REQ_UI_277
+- Statement: ticad shall expose every command a user can perform as an MCP tool with the same parameters, options and effects as the interactive command.
+- Detail: No surveyed tool ships a built-in MCP server; KiCad exposes part of its editor through an IPC API.
+- Found in: KiCad no; Altium no; OrCAD X no; Allegro X no
+- Sources: request:USR_001
+- Was: USR_001
+
+### Command-language equivalent for every command
+- ID: REQ_UI_278
+- Statement: ticad shall provide a tl command for every command a user can perform, with the same parameters, options and effects as the interactive command.
+- Detail: tl is ticad's text command language. Allegro records interactive commands as replayable script lines; KiCad and Altium reach part of their commands through scripting APIs.
+- Found in: KiCad partial; Altium partial; OrCAD X unknown; Allegro X partial
+- Sources: request:USR_001
+- Was: USR_001
 
 ## Project, version control, collaboration and compare
 
@@ -2012,14 +2044,6 @@
 - Sources: https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor
 - Was: SRV_UI_147
 
-### Large-board selection latency
-- ID: REQ_UI_254
-- Statement: ticad shall show selection feedback within 100 milliseconds on a board of at least 20,000 components, 200,000 track segments and 50 layers.
-- Detail: The thresholds are proposed targets, not vendor figures.
-- Found in: KiCad partial; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor
-- Was: SRV_UI_147
-
 ### Long operation progress indication
 - ID: REQ_UI_255
 - Statement: ticad shall show a progress indicator during zone fill, DRC, board load and connectivity update.
@@ -2032,14 +2056,6 @@
 - ID: REQ_UI_256
 - Statement: ticad shall let the user cancel zone fill, DRC, board load and connectivity update while they run.
 - Detail: Origin requirement: long operations are cancellable.
-- Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: kicad:common/widgets/wx_progress_reporters.cpp
-- Was: SRV_UI_148
-
-### Responsive interface during long operations
-- ID: REQ_UI_257
-- Statement: ticad shall handle user input within 100 milliseconds while a long operation runs.
-- Detail: KiCad runs zone filling and DRC off the UI thread.
 - Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
 - Sources: kicad:common/widgets/wx_progress_reporters.cpp
 - Was: SRV_UI_148
@@ -2086,11 +2102,11 @@
 
 ### Keyboard-only operation
 - ID: REQ_UI_263
-- Statement: ticad shall let the user operate every dialog and panel with the keyboard alone.
+- Statement: ticad shall let the user run every command and enter all of its parameters with the keyboard alone.
 - Detail: KiCad partially supports this through wxWidgets native controls and alternating table row colours. No surveyed tool documents canvas accessibility.
 - Found in: KiCad partial; Altium unknown; OrCAD X unknown; Allegro X unknown
-- Sources: kicad:common/dialogs/panel_common_settings_base.cpp
-- Was: SRV_UI_151
+- Sources: kicad:common/dialogs/panel_common_settings_base.cpp; request:USR_005
+- Was: SRV_UI_151, USR_005
 
 ### Screen-reader labels
 - ID: REQ_UI_264
@@ -2195,4 +2211,20 @@
 - Found in: KiCad yes; Altium unknown; OrCAD X unknown; Allegro X unknown
 - Sources: kicad:common/dialogs/panel_data_collection.cpp; kicad:common/tool/actions.cpp
 - Was: SRV_UI_155
+
+### Input response within 5 ms
+- ID: REQ_UI_281
+- Statement: ticad shall show a visible response to every user input within 5 milliseconds on any board, including while a long operation runs.
+- Detail: A long operation shows its progress within the limit; it does not have to finish within it. This replaces the survey's 100 ms targets for selection feedback and for input during long operations.
+- Found in: KiCad unknown; Altium unknown; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_003; https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor; kicad:common/widgets/wx_progress_reporters.cpp
+- Was: USR_003, SRV_UI_147, SRV_UI_148
+
+### Linux on any current GPU
+- ID: REQ_UI_282
+- Statement: ticad shall run on Linux on any GPU whose driver supports Vulkan 1.2 or later.
+- Detail: A current GPU is taken to mean one with a Vulkan 1.2 driver. Altium and OrCAD X run on Windows only; KiCad runs on Linux with OpenGL.
+- Found in: KiCad partial; Altium no; OrCAD X no; Allegro X partial
+- Sources: request:USR_008
+- Was: USR_008
 
