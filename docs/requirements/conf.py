@@ -12,8 +12,8 @@ needs_types = [
     {"directive": "req", "title": "Requirement", "prefix": "REQ_", "color": "#BFD8D2", "style": "node"},
 ]
 
-# Who has the feature today, and how important it is for a full-featured PCB editor.
-needs_extra_options = ["priority", "area", "subarea", "kicad", "altium", "orcad", "allegro", "sources", "ticad"]
+# Who has the feature today (every requirement is mandatory: no priorities).
+needs_extra_options = ["area", "subarea", "kicad", "altium", "orcad", "allegro", "sources", "ticad"]
 needs_id_required = True
 needs_id_regex = r"^REQ_[A-Z]+_[0-9]{3,4}$"
 needs_statuses = [

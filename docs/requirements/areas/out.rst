@@ -3,7 +3,7 @@ Outputs, documentation and release
 
 .. needtable::
    :filter: area == 'OUT'
-   :columns: id, title, priority, kicad, altium, orcad, allegro
+   :columns: id, title, kicad, altium, orcad, allegro
    :style: table
    :sort: id
 
@@ -13,7 +13,6 @@ Gerber fabrication data
 .. req:: Gerber layer output
    :id: REQ_OUT_001
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -43,7 +42,6 @@ Gerber fabrication data
 .. req:: Gerber X2 file and aperture attributes
    :id: REQ_OUT_002
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -52,7 +50,7 @@ Gerber fabrication data
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall write Gerber X2 file attributes and aperture attributes when the user enables X2 output.
+   ticad shall write Gerber files with or without X2 file attributes and aperture attributes, as selected by the user.
 
    KiCad option Use extended X2 format writes %TF and %TA attributes; Altium Gerber X2 generator writes X2 with stack and pad and via functions. Attributes include .FileFunction, .FilePolarity, .Part, .SameCoordinates, .GenerationSoftware, .CreationDate, .ProjectId, .MD5 and .AperFunction values such as ViaPad and SMDPad; Allegro support is not confirmed publicly.
 
@@ -67,7 +65,6 @@ Gerber fabrication data
 .. req:: Gerber X2 netlist attributes
    :id: REQ_OUT_003
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -76,7 +73,7 @@ Gerber fabrication data
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall write net, pin and component object attributes into copper Gerber layers when the user enables netlist attributes.
+   ticad shall write copper Gerber layers with or without net, pin and component object attributes, as selected by the user.
 
    KiCad option Include netlist attributes; KiCad GerbView can highlight by net, component or attribute from these. Altium X2 includes net information.
 
@@ -93,7 +90,6 @@ Gerber fabrication data
 .. req:: Gerber X3 component layers
    :id: REQ_OUT_004
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -116,7 +112,6 @@ Gerber fabrication data
 .. req:: Gerber job file
    :id: REQ_OUT_005
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -139,7 +134,6 @@ Gerber fabrication data
 .. req:: Gerber units
    :id: REQ_OUT_006
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -162,7 +156,6 @@ Gerber fabrication data
 .. req:: Gerber coordinate precision
    :id: REQ_OUT_007
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -185,7 +178,6 @@ Gerber fabrication data
 .. req:: Zone fills as Gerber regions
    :id: REQ_OUT_008
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -207,7 +199,6 @@ Gerber fabrication data
 .. req:: Aperture macro disabling
    :id: REQ_OUT_009
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -216,7 +207,7 @@ Gerber fabrication data
    :allegro: partial
    :ticad: unassessed
 
-   ticad shall write Gerber files without aperture macros when the user disables them.
+   ticad shall write Gerber files with or without aperture macros, as selected by the user.
 
    KiCad options Disable aperture macros; Allegro artwork options for unfilled shapes and suppressed shape fill; Altium output optimisation options. Pads are normally emitted as flashes or macros.
 
@@ -229,7 +220,6 @@ Gerber fabrication data
 .. req:: Per-file layer composition
    :id: REQ_OUT_010
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -255,7 +245,6 @@ Gerber fabrication data
 .. req:: Layer file extension convention
    :id: REQ_OUT_011
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -279,7 +268,6 @@ Gerber fabrication data
 .. req:: Mask subtraction from legend
    :id: REQ_OUT_012
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -288,7 +276,7 @@ Gerber fabrication data
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall subtract solder mask openings from legend layers in plots when the user enables the option.
+   ticad shall plot legend layers with or without solder mask openings subtracted, as selected by the user.
 
    KiCad Subtract soldermask from silkscreen, Skip NPTH pads and via tenting from board setup; Altium Gerber Setup options and mask expansion rules; Allegro film options suppress unconnected pads and exclude vias.
 
@@ -303,7 +291,6 @@ Gerber fabrication data
 .. req:: Via and hole inclusion in plots
    :id: REQ_OUT_013
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -327,7 +314,6 @@ Gerber fabrication data
 .. req:: Via tenting on mask layers
    :id: REQ_OUT_014
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -351,7 +337,6 @@ Gerber fabrication data
 .. req:: Zone refill before output
    :id: REQ_OUT_015
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -370,32 +355,9 @@ Gerber fabrication data
 
    - kicad:common/jobs/job_export_pcb_plot.h
 
-.. req:: Out-of-date zone warning
-   :id: REQ_OUT_016
-   :status: proposed
-   :priority: must
-   :area: OUT
-   :subarea: Gerber fabrication data
-   :kicad: yes
-   :altium: yes
-   :orcad: partial
-   :allegro: partial
-   :ticad: unassessed
-
-   ticad shall warn the user when zones are out of date at the start of fabrication output generation.
-
-   KiCad m_checkZonesBeforePlot; Allegro shape out-of-date checks; Altium Repour polygons prompts.
-
-   Surveyed as: SRV_OUT_011.
-
-   Sources:
-
-   - kicad:common/jobs/job_export_pcb_plot.h
-
 .. req:: Negative layer output
    :id: REQ_OUT_017
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Gerber fabrication data
    :kicad: yes
@@ -422,7 +384,6 @@ Drill and NC route data
 .. req:: Excellon drill files
    :id: REQ_OUT_018
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drill and NC route data
    :kicad: yes
@@ -447,7 +408,6 @@ Drill and NC route data
 .. req:: Gerber X2 drill files
    :id: REQ_OUT_019
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drill and NC route data
    :kicad: yes
@@ -469,7 +429,6 @@ Drill and NC route data
 .. req:: Drill files per drill span
    :id: REQ_OUT_020
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drill and NC route data
    :kicad: yes
@@ -491,7 +450,6 @@ Drill and NC route data
 .. req:: Plated and non-plated drill separation
    :id: REQ_OUT_021
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drill and NC route data
    :kicad: yes
@@ -500,29 +458,7 @@ Drill and NC route data
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall write plated holes and non-plated holes to separate drill files.
-
-   KiCad option PTH and NPTH in single file and separate files per layer pair; Altium per drill pair; Allegro NC drill by layer with separate files for blind and buried holes and for back-drill.
-
-   Surveyed as: SRV_OUT_015.
-
-   Sources:
-
-   - kicad:common/jobs/job_export_pcb_drill.h
-
-.. req:: Merged plated and non-plated drill file
-   :id: REQ_OUT_022
-   :status: proposed
-   :priority: must
-   :area: OUT
-   :subarea: Drill and NC route data
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall write plated and non-plated holes to one drill file when the user selects merging.
+   ticad shall write plated holes and non-plated holes to separate drill files or, when the user selects merging, to one drill file.
 
    KiCad option PTH and NPTH in single file and separate files per layer pair; Altium per drill pair; Allegro NC drill by layer with separate files for blind and buried holes and for back-drill.
 
@@ -535,7 +471,6 @@ Drill and NC route data
 .. req:: Slot output mode
    :id: REQ_OUT_023
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drill and NC route data
    :kicad: yes
@@ -557,7 +492,6 @@ Drill and NC route data
 .. req:: NC route output
    :id: REQ_OUT_024
    :status: proposed
-   :priority: could
    :area: OUT
    :subarea: Drill and NC route data
    :kicad: no
@@ -580,7 +514,6 @@ Drill and NC route data
 .. req:: Output coordinate origin
    :id: REQ_OUT_025
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drill and NC route data
    :kicad: yes
@@ -604,7 +537,6 @@ Drill and NC route data
 .. req:: Drill map
    :id: REQ_OUT_026
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drill and NC route data
    :kicad: yes
@@ -626,7 +558,6 @@ Drill and NC route data
 .. req:: Drill report
    :id: REQ_OUT_027
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drill and NC route data
    :kicad: partial
@@ -651,7 +582,6 @@ Drill and NC route data
 .. req:: Drill table on drawings
    :id: REQ_OUT_028
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drill and NC route data
    :kicad: partial
@@ -676,7 +606,6 @@ Drill and NC route data
 .. req:: Hole size tolerance
    :id: REQ_OUT_029
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drill and NC route data
    :kicad: no
@@ -700,7 +629,6 @@ Drill and NC route data
 .. req:: Finished hole size reporting
    :id: REQ_OUT_030
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drill and NC route data
    :kicad: no
@@ -724,7 +652,6 @@ Drill and NC route data
 .. req:: Back-drill data in drill files
    :id: REQ_OUT_031
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drill and NC route data
    :kicad: yes
@@ -751,7 +678,6 @@ Drill and NC route data
 .. req:: Back-drill data in drill tables
    :id: REQ_OUT_032
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drill and NC route data
    :kicad: partial
@@ -778,7 +704,6 @@ Intelligent data formats and netlists
 .. req:: ODB++ export
    :id: REQ_OUT_033
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Intelligent data formats and netlists
    :kicad: yes
@@ -803,7 +728,6 @@ Intelligent data formats and netlists
 .. req:: IPC-2581 revision selection
    :id: REQ_OUT_034
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Intelligent data formats and netlists
    :kicad: yes
@@ -827,7 +751,6 @@ Intelligent data formats and netlists
 .. req:: IPC-2581 units and precision
    :id: REQ_OUT_035
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Intelligent data formats and netlists
    :kicad: yes
@@ -851,7 +774,6 @@ Intelligent data formats and netlists
 .. req:: IPC-2581 BOM section
    :id: REQ_OUT_036
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Intelligent data formats and netlists
    :kicad: yes
@@ -873,7 +795,6 @@ Intelligent data formats and netlists
 .. req:: Layer stack in intelligent formats
    :id: REQ_OUT_037
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Intelligent data formats and netlists
    :kicad: yes
@@ -899,7 +820,6 @@ Intelligent data formats and netlists
 .. req:: Restricted intelligent-format export
    :id: REQ_OUT_038
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Intelligent data formats and netlists
    :kicad: partial
@@ -908,7 +828,7 @@ Intelligent data formats and netlists
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall limit ODB++ and IPC-2581 exports to the layers and data categories the user selects, so that the netlist or BOM can be omitted.
+   ticad shall limit ODB++ and IPC-2581 exports to the layers and data categories the user selects, including omitting the netlist or the BOM.
 
    Allegro IPC-2581 functional modes (USERDEF, FABRICATION, ASSEMBLY, TEST, STENCIL, DOCUMENTATION, DESIGN) and level, film domain selection; Allegro Manufacturing Option exports a subset of design data.
 
@@ -922,7 +842,6 @@ Intelligent data formats and netlists
 .. req:: IPC-D-356 netlist
    :id: REQ_OUT_039
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Intelligent data formats and netlists
    :kicad: yes
@@ -945,7 +864,6 @@ Intelligent data formats and netlists
 .. req:: GenCAD export
    :id: REQ_OUT_040
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Intelligent data formats and netlists
    :kicad: yes
@@ -968,7 +886,6 @@ Intelligent data formats and netlists
 .. req:: Pluggable neutral format exporters
    :id: REQ_OUT_041
    :status: proposed
-   :priority: could
    :area: OUT
    :subarea: Intelligent data formats and netlists
    :kicad: partial
@@ -988,32 +905,9 @@ Intelligent data formats and netlists
    - kicad:pcbnew/exporters/export_hyperlynx.cpp
    - kicad:pcbnew/tools/pcb_actions.cpp
 
-.. req:: Gerber import as reference graphics
-   :id: REQ_OUT_042
-   :status: proposed
-   :priority: could
-   :area: OUT
-   :subarea: Intelligent data formats and netlists
-   :kicad: yes
-   :altium: yes
-   :orcad: unknown
-   :allegro: partial
-   :ticad: unassessed
-
-   ticad shall import Gerber and Excellon files as reference graphics.
-
-   KiCad GerbView Export to PCB Editor; Altium CAMtastic Export to PCB; Allegro Gerber and IPC-2581 import.
-
-   Surveyed as: SRV_OUT_030.
-
-   Sources:
-
-   - kicad:gerbview/export_to_pcbnew.cpp
-
 .. req:: Gerber conversion to board objects
    :id: REQ_OUT_043
    :status: proposed
-   :priority: could
    :area: OUT
    :subarea: Intelligent data formats and netlists
    :kicad: yes
@@ -1022,7 +916,7 @@ Intelligent data formats and netlists
    :allegro: partial
    :ticad: unassessed
 
-   ticad shall convert imported Gerber and Excellon data to board objects.
+   ticad shall import Gerber and Excellon files as board objects.
 
    KiCad GerbView Export to PCB Editor; Altium CAMtastic Export to PCB; Allegro Gerber and IPC-2581 import.
 
@@ -1038,7 +932,6 @@ Plots, prints and graphic exports
 .. req:: PDF plot output
    :id: REQ_OUT_044
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1061,7 +954,6 @@ Plots, prints and graphic exports
 .. req:: Searchable PDF text
    :id: REQ_OUT_045
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1084,7 +976,6 @@ Plots, prints and graphic exports
 .. req:: PDF bookmarks
    :id: REQ_OUT_046
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1107,7 +998,6 @@ Plots, prints and graphic exports
 .. req:: PDF metadata
    :id: REQ_OUT_047
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1130,7 +1020,6 @@ Plots, prints and graphic exports
 .. req:: PDF component popups
    :id: REQ_OUT_048
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1139,7 +1028,7 @@ Plots, prints and graphic exports
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall add clickable component property popups to PDF plots when the user enables them.
+   ticad shall write PDF plots with or without clickable component property popups, as selected by the user.
 
    KiCad PDF outline nodes per page and group, property popups and metadata; Altium Smart PDF bookmarks for components and nets and multi-page drawing PDF.
 
@@ -1153,7 +1042,6 @@ Plots, prints and graphic exports
 .. req:: 3D PDF export
    :id: REQ_OUT_049
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1176,7 +1064,6 @@ Plots, prints and graphic exports
 .. req:: SVG export
    :id: REQ_OUT_050
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1199,7 +1086,6 @@ Plots, prints and graphic exports
 .. req:: DXF export
    :id: REQ_OUT_051
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: partial
@@ -1212,17 +1098,19 @@ Plots, prints and graphic exports
 
    KiCad DXF plot with units, polygon mode and multi-layered DXF option but no DWG; Altium Export AutoCAD DWG and DXF with layer mapping; Allegro Export DXF with a layer conversion file.
 
-   Surveyed as: SRV_OUT_035.
+   Surveyed as: SRV_OUT_035, SRV_BRD_008, SRV_LIB_106.
 
    Sources:
 
    - kicad:common/plotters/DXF_plotter.cpp
    - kicad:pcbnew/pcb_plot_params.h
+   - kicad:pcbnew/import_gfx/dialog_import_graphics.cpp
+   - kicad:kicad/cli/command_pcb_export_dxf.cpp
+   - https://www.ema-eda.com/how-to-page/how-to-create-a-board-outline-from-a-dxf-in-orcad-x-presto/
 
 .. req:: DWG export
    :id: REQ_OUT_052
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: partial
@@ -1245,7 +1133,6 @@ Plots, prints and graphic exports
 .. req:: Legacy plotter formats
    :id: REQ_OUT_053
    :status: proposed
-   :priority: could
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1268,7 +1155,6 @@ Plots, prints and graphic exports
 .. req:: Plot scale
    :id: REQ_OUT_054
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1290,7 +1176,6 @@ Plots, prints and graphic exports
 .. req:: Plot mirroring
    :id: REQ_OUT_055
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1312,7 +1197,6 @@ Plots, prints and graphic exports
 .. req:: Plot scale correction
    :id: REQ_OUT_056
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1334,7 +1218,6 @@ Plots, prints and graphic exports
 .. req:: Plot line width adjustment
    :id: REQ_OUT_057
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1356,7 +1239,6 @@ Plots, prints and graphic exports
 .. req:: Drill marks on plots
    :id: REQ_OUT_058
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1378,7 +1260,6 @@ Plots, prints and graphic exports
 .. req:: Plot content filters
    :id: REQ_OUT_059
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1400,7 +1281,6 @@ Plots, prints and graphic exports
 .. req:: Sketch mode pad outlines
    :id: REQ_OUT_060
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1422,7 +1302,6 @@ Plots, prints and graphic exports
 .. req:: Colour and monochrome exports
    :id: REQ_OUT_061
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1444,7 +1323,6 @@ Plots, prints and graphic exports
 .. req:: Export background colour
    :id: REQ_OUT_062
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1466,7 +1344,6 @@ Plots, prints and graphic exports
 .. req:: Printing
    :id: REQ_OUT_063
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1488,7 +1365,6 @@ Plots, prints and graphic exports
 .. req:: Raster 3D render images
    :id: REQ_OUT_064
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Plots, prints and graphic exports
    :kicad: yes
@@ -1508,39 +1384,11 @@ Plots, prints and graphic exports
    - kicad:common/jobs/job_pcb_render.h
    - kicad:kicad/cli/command_pcb_render.cpp
 
-.. req:: Batch 3D rendering
-   :id: REQ_OUT_065
-   :status: proposed
-   :priority: should
-   :area: OUT
-   :subarea: Plots, prints and graphic exports
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: partial
-   :ticad: unassessed
-
-   ticad shall render 3D board images from the command line without the graphical interface.
-
-   KiCad 'kicad-cli pcb render' and the Render job (side, perspective, quality, procedural textures, appearance preset); Altium 3D view export and realistic drawing views; Allegro 3D canvas image export.
-
-   Surveyed as: SRV_OUT_042, SRV_LIB_095.
-
-   Sources:
-
-   - kicad:common/jobs/job_pcb_render.h
-   - kicad:kicad/cli/command_pcb_render.cpp
-   - https://www.altium.com/documentation/altium-designer/pcb/3d-view
-
-Assembly data
--------------
-
 .. req:: Component placement file
    :id: REQ_OUT_066
    :status: proposed
-   :priority: must
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: yes
    :altium: yes
    :orcad: partial
@@ -1551,20 +1399,20 @@ Assembly data
 
    KiCad position file (ASCII, CSV or Gerber; front, back or both sides; units); Altium Pick and Place Setup; Allegro Export Placement (place_txt); OrCAD X Presto assembly outputs.
 
-   Surveyed as: SRV_OUT_043.
+   Surveyed as: SRV_OUT_043, SRV_LIB_108.
 
    Sources:
 
    - kicad:pcbnew/exporters/place_file_exporter.cpp
    - kicad:common/jobs/job_export_pcb_pos.h
    - https://www.altium.com/documentation/altium-designer/preparing-for-manufacture/output-jobs/assembly-data
+   - https://resources.pcb.cadence.com/orcad-x-presto-user-guide/09-placing-components-and-circuits-in-orcad-x-presto
 
 .. req:: Placement file columns
    :id: REQ_OUT_067
    :status: proposed
-   :priority: must
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: yes
    :altium: yes
    :orcad: unknown
@@ -1584,9 +1432,8 @@ Assembly data
 .. req:: Placement file units
    :id: REQ_OUT_068
    :status: proposed
-   :priority: must
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: yes
    :altium: yes
    :orcad: unknown
@@ -1606,9 +1453,8 @@ Assembly data
 .. req:: Placement rotation convention
    :id: REQ_OUT_069
    :status: proposed
-   :priority: must
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: yes
    :altium: yes
    :orcad: unknown
@@ -1628,16 +1474,15 @@ Assembly data
 .. req:: Bottom-side X negation
    :id: REQ_OUT_070
    :status: proposed
-   :priority: must
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: yes
    :altium: yes
    :orcad: unknown
    :allegro: partial
    :ticad: unassessed
 
-   ticad shall negate the X coordinate of bottom-side components in placement files when the user selects it.
+   ticad shall write the X coordinate of bottom-side components in placement files negated or unchanged, as selected by the user.
 
    KiCad m_smdOnly, m_excludeFootprintsWithTh, m_negateBottomX, m_useDrillPlaceFileOrigin; Altium column and parameter selection; vendor-specific column sets are user-defined presets.
 
@@ -1650,9 +1495,8 @@ Assembly data
 .. req:: Placement file component filters
    :id: REQ_OUT_071
    :status: proposed
-   :priority: must
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: yes
    :altium: yes
    :orcad: unknown
@@ -1672,9 +1516,8 @@ Assembly data
 .. req:: Exclusion from placement files
    :id: REQ_OUT_072
    :status: proposed
-   :priority: must
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: yes
    :altium: yes
    :orcad: yes
@@ -1695,9 +1538,8 @@ Assembly data
 .. req:: Exclusion from the BOM
    :id: REQ_OUT_073
    :status: proposed
-   :priority: must
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: yes
    :altium: yes
    :orcad: yes
@@ -1718,9 +1560,8 @@ Assembly data
 .. req:: Configurable BOM from the board
    :id: REQ_OUT_074
    :status: proposed
-   :priority: must
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: partial
    :altium: yes
    :orcad: yes
@@ -1742,9 +1583,8 @@ Assembly data
 .. req:: BOM output formats
    :id: REQ_OUT_075
    :status: proposed
-   :priority: must
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: partial
    :altium: yes
    :orcad: yes
@@ -1766,9 +1606,8 @@ Assembly data
 .. req:: Supplier data in the BOM
    :id: REQ_OUT_076
    :status: proposed
-   :priority: could
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: no
    :altium: yes
    :orcad: yes
@@ -1786,58 +1625,11 @@ Assembly data
    - https://resources.pcb.cadence.com/home/unlocking-new-features-in-orcad-x-presto-a-pcb-layout-recap-faq
    - https://www.ema-eda.com/how-to-page/how-to-export-a-manufacturing-package-in-orcad/
 
-.. req:: Variant alternate part data
-   :id: REQ_OUT_078
-   :status: proposed
-   :priority: must
-   :area: OUT
-   :subarea: Assembly data
-   :kicad: yes
-   :altium: yes
-   :orcad: partial
-   :allegro: partial
-   :ticad: unassessed
-
-   ticad shall let each assembly variant carry alternate part data for components.
-
-   Altium Variant Manager; KiCad 10 variant field in plot, position, BOM, IPC-2581 and 3D jobs; Allegro Manufacture Variants from Capture or HDL subgroups.
-
-   Surveyed as: SRV_OUT_049.
-
-   Sources:
-
-   - kicad:common/jobs/job_export_pcb_plot.h
-   - kicad:common/jobs/job_export_pcb_pos.h
-   - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/54126/allegro-assembly-drawing-and-pick-n-place-exportation-for-variant-excluding-not-fitted-parts
-
-.. req:: Per-output variant selection
-   :id: REQ_OUT_079
-   :status: proposed
-   :priority: must
-   :area: OUT
-   :subarea: Assembly data
-   :kicad: yes
-   :altium: yes
-   :orcad: partial
-   :allegro: partial
-   :ticad: unassessed
-
-   ticad shall let each output in an output job select its own variant.
-
-   Altium variant per OutJob and per output; KiCad per-job m_variant. Merged from the per-output variant selection of output jobs.
-
-   Surveyed as: SRV_OUT_049, SRV_OUT_093.
-
-   Sources:
-
-   - kicad:common/jobs/job_export_pcb_plot.h
-
 .. req:: Do-not-populate display in plots
    :id: REQ_OUT_080
    :status: proposed
-   :priority: must
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: yes
    :altium: yes
    :orcad: unknown
@@ -1859,38 +1651,15 @@ Assembly data
 .. req:: Not-fitted omission in data outputs
    :id: REQ_OUT_081
    :status: proposed
-   :priority: must
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: yes
    :altium: yes
    :orcad: unknown
    :allegro: partial
    :ticad: unassessed
 
-   ticad shall omit components that the selected variant marks as not fitted from placement files, the bill of materials, IPC-2581, ODB++ and Gerber X3 outputs.
-
-   KiCad m_excludeDNP in position files; Altium variant-aware outputs; Allegro exclusion from place_txt is not confirmed.
-
-   Surveyed as: SRV_OUT_051.
-
-   Sources:
-
-   - kicad:common/jobs/job_export_pcb_pos.h
-
-.. req:: Not-fitted flagging in data outputs
-   :id: REQ_OUT_082
-   :status: proposed
-   :priority: must
-   :area: OUT
-   :subarea: Assembly data
-   :kicad: yes
-   :altium: yes
-   :orcad: unknown
-   :allegro: partial
-   :ticad: unassessed
-
-   ticad shall flag components that the selected variant marks as not fitted in placement files, the bill of materials, IPC-2581, ODB++ and Gerber X3 outputs, instead of omitting them, when the user selects flagging.
+   ticad shall omit components that the selected variant marks as not fitted from placement files, the bill of materials, IPC-2581, ODB++ and Gerber X3 outputs, or flag them in those outputs instead when the user selects flagging.
 
    KiCad m_excludeDNP in position files; Altium variant-aware outputs; Allegro exclusion from place_txt is not confirmed.
 
@@ -1903,9 +1672,8 @@ Assembly data
 .. req:: Component report
    :id: REQ_OUT_083
    :status: proposed
-   :priority: should
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: yes
    :altium: yes
    :orcad: yes
@@ -1926,9 +1694,8 @@ Assembly data
 .. req:: Test point report
    :id: REQ_OUT_085
    :status: proposed
-   :priority: should
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: partial
    :altium: yes
    :orcad: unknown
@@ -1949,9 +1716,8 @@ Assembly data
 .. req:: Probe location data
    :id: REQ_OUT_086
    :status: proposed
-   :priority: could
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: no
    :altium: partial
    :orcad: unknown
@@ -1972,9 +1738,8 @@ Assembly data
 .. req:: Test fixture drill files
    :id: REQ_OUT_087
    :status: proposed
-   :priority: could
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: no
    :altium: partial
    :orcad: unknown
@@ -1995,9 +1760,8 @@ Assembly data
 .. req:: Probe size and spacing check
    :id: REQ_OUT_088
    :status: proposed
-   :priority: could
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: no
    :altium: partial
    :orcad: unknown
@@ -2018,9 +1782,8 @@ Assembly data
 .. req:: Stencil paste data
    :id: REQ_OUT_089
    :status: proposed
-   :priority: must
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: yes
    :altium: yes
    :orcad: yes
@@ -2043,9 +1806,8 @@ Assembly data
 .. req:: Step stencil zones
    :id: REQ_OUT_090
    :status: proposed
-   :priority: could
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: yes
    :altium: yes
    :orcad: yes
@@ -2068,9 +1830,8 @@ Assembly data
 .. req:: Interactive assembly guide
    :id: REQ_OUT_091
    :status: proposed
-   :priority: could
    :area: OUT
-   :subarea: Assembly data
+   :subarea: Plots, prints and graphic exports
    :kicad: no
    :altium: yes
    :orcad: no
@@ -2093,7 +1854,6 @@ Drawings and documentation
 .. req:: Drawing editor
    :id: REQ_OUT_092
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: partial
@@ -2119,7 +1879,6 @@ Drawings and documentation
 .. req:: Drawing update from the board
    :id: REQ_OUT_093
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2142,7 +1901,6 @@ Drawings and documentation
 .. req:: Drawing out-of-date detection
    :id: REQ_OUT_094
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2165,7 +1923,6 @@ Drawings and documentation
 .. req:: Board fabrication view
    :id: REQ_OUT_095
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: partial
@@ -2188,7 +1945,6 @@ Drawings and documentation
 .. req:: Assembly views per side
    :id: REQ_OUT_096
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2212,7 +1968,6 @@ Drawings and documentation
 .. req:: Variant-aware assembly views
    :id: REQ_OUT_097
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2236,7 +1991,6 @@ Drawings and documentation
 .. req:: Cross-section views
    :id: REQ_OUT_098
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: no
@@ -2260,7 +2014,6 @@ Drawings and documentation
 .. req:: Detail views
    :id: REQ_OUT_099
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: no
@@ -2284,7 +2037,6 @@ Drawings and documentation
 .. req:: Realistic views in drawings
    :id: REQ_OUT_100
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: partial
@@ -2307,7 +2059,6 @@ Drawings and documentation
 .. req:: Aligned and orthogonal dimensions
    :id: REQ_OUT_101
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2334,7 +2085,6 @@ Drawings and documentation
 .. req:: Baseline dimensions
    :id: REQ_OUT_102
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2361,7 +2111,6 @@ Drawings and documentation
 .. req:: Dimension units and affixes
    :id: REQ_OUT_103
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2386,7 +2135,6 @@ Drawings and documentation
 .. req:: Dimension tolerances
    :id: REQ_OUT_104
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2410,7 +2158,6 @@ Drawings and documentation
 .. req:: Dual-unit display
    :id: REQ_OUT_105
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: partial
@@ -2433,7 +2180,6 @@ Drawings and documentation
 .. req:: Dimension arrow and text styles
    :id: REQ_OUT_106
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2457,7 +2203,6 @@ Drawings and documentation
 .. req:: Drawing projection method
    :id: REQ_OUT_107
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: partial
@@ -2479,7 +2224,6 @@ Drawings and documentation
 .. req:: Angular dimensions
    :id: REQ_OUT_108
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: partial
@@ -2504,7 +2248,6 @@ Drawings and documentation
 .. req:: Radius and diameter dimensions
    :id: REQ_OUT_109
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2526,7 +2269,6 @@ Drawings and documentation
 .. req:: Centre marks
    :id: REQ_OUT_110
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2549,7 +2291,6 @@ Drawings and documentation
 .. req:: Leaders
    :id: REQ_OUT_111
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: partial
@@ -2573,7 +2314,6 @@ Drawings and documentation
 .. req:: Callouts to note numbers
    :id: REQ_OUT_112
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: partial
@@ -2597,7 +2337,6 @@ Drawings and documentation
 .. req:: Callouts to BOM item numbers
    :id: REQ_OUT_113
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: partial
@@ -2621,7 +2360,6 @@ Drawings and documentation
 .. req:: Ordinate dimensions
    :id: REQ_OUT_114
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: no
@@ -2644,7 +2382,6 @@ Drawings and documentation
 .. req:: Drawing sheet editor
    :id: REQ_OUT_115
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2668,7 +2405,6 @@ Drawings and documentation
 .. req:: Drawing sheet variable fields
    :id: REQ_OUT_116
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2693,7 +2429,6 @@ Drawings and documentation
 .. req:: Revision history block
    :id: REQ_OUT_117
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: partial
@@ -2715,7 +2450,6 @@ Drawings and documentation
 .. req:: Numbered note lists
    :id: REQ_OUT_118
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: partial
@@ -2739,7 +2473,6 @@ Drawings and documentation
 .. req:: Notes from templates
    :id: REQ_OUT_119
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: partial
@@ -2763,7 +2496,6 @@ Drawings and documentation
 .. req:: Layer stack table
    :id: REQ_OUT_120
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2788,7 +2520,6 @@ Drawings and documentation
 .. req:: Parts list table
    :id: REQ_OUT_121
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: no
@@ -2812,7 +2543,6 @@ Drawings and documentation
 .. req:: User tables
    :id: REQ_OUT_122
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2836,7 +2566,6 @@ Drawings and documentation
 .. req:: Impedance tables on drawings
    :id: REQ_OUT_123
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2860,7 +2589,6 @@ Drawings and documentation
 .. req:: Drawing text and graphics
    :id: REQ_OUT_124
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2884,7 +2612,6 @@ Drawings and documentation
 .. req:: DXF import into drawings
    :id: REQ_OUT_125
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2908,7 +2635,6 @@ Drawings and documentation
 .. req:: Barcodes and QR codes
    :id: REQ_OUT_126
    :status: proposed
-   :priority: could
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2930,7 +2656,6 @@ Drawings and documentation
 .. req:: Drawing PDF export
    :id: REQ_OUT_127
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2953,7 +2678,6 @@ Drawings and documentation
 .. req:: Drawing DXF export
    :id: REQ_OUT_128
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -2976,7 +2700,6 @@ Drawings and documentation
 .. req:: Drawing printing at scale
    :id: REQ_OUT_129
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Drawings and documentation
    :kicad: yes
@@ -3002,7 +2725,6 @@ Panelization
 .. req:: Panel definition
    :id: REQ_OUT_130
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Panelization
    :kicad: no
@@ -3025,7 +2747,6 @@ Panelization
 .. req:: Linked panel updates
    :id: REQ_OUT_131
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Panelization
    :kicad: no
@@ -3047,7 +2768,6 @@ Panelization
 .. req:: Panel rails and frame
    :id: REQ_OUT_132
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Panelization
    :kicad: no
@@ -3070,7 +2790,6 @@ Panelization
 .. req:: Breakaway tabs and mouse bites
    :id: REQ_OUT_133
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Panelization
    :kicad: no
@@ -3092,7 +2811,6 @@ Panelization
 .. req:: V-score lines
    :id: REQ_OUT_134
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Panelization
    :kicad: no
@@ -3114,7 +2832,6 @@ Panelization
 .. req:: V-score output layer
    :id: REQ_OUT_135
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Panelization
    :kicad: no
@@ -3136,7 +2853,6 @@ Panelization
 .. req:: Panel router path
    :id: REQ_OUT_136
    :status: proposed
-   :priority: could
    :area: OUT
    :subarea: Panelization
    :kicad: no
@@ -3158,7 +2874,6 @@ Panelization
 .. req:: Panel fiducials
    :id: REQ_OUT_137
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Panelization
    :kicad: no
@@ -3180,7 +2895,6 @@ Panelization
 .. req:: Panel tooling holes
    :id: REQ_OUT_138
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Panelization
    :kicad: no
@@ -3202,7 +2916,6 @@ Panelization
 .. req:: Panel labels
    :id: REQ_OUT_139
    :status: proposed
-   :priority: could
    :area: OUT
    :subarea: Panelization
    :kicad: no
@@ -3224,7 +2937,6 @@ Panelization
 .. req:: Impedance test coupons
    :id: REQ_OUT_140
    :status: proposed
-   :priority: could
    :area: OUT
    :subarea: Panelization
    :kicad: no
@@ -3246,7 +2958,6 @@ Panelization
 .. req:: Panel design rule check
    :id: REQ_OUT_141
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Panelization
    :kicad: no
@@ -3268,7 +2979,6 @@ Panelization
 .. req:: Panel outputs
    :id: REQ_OUT_142
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Panelization
    :kicad: no
@@ -3290,7 +3000,6 @@ Panelization
 .. req:: Panel fabrication drawing
    :id: REQ_OUT_143
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Panelization
    :kicad: no
@@ -3315,7 +3024,6 @@ Output management and automation
 .. req:: Output job definitions
    :id: REQ_OUT_144
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3328,7 +3036,7 @@ Output management and automation
 
    Altium OutJob with output categories; KiCad jobsets; OrCAD X batch manufacturing generator and Export to Manufacturing; Allegro Export to Manufacturing. Merged from per-output data source and parameter selection.
 
-   Surveyed as: SRV_OUT_091, SRV_OUT_093.
+   Surveyed as: SRV_OUT_091, SRV_OUT_093, SRV_OUT_049.
 
    Sources:
 
@@ -3336,11 +3044,11 @@ Output management and automation
    - https://altium.com/documentation/altium-designer/preparing-manufacturing-data-with-output-jobs
    - https://resources.pcb.cadence.com/home/unlocking-new-features-in-orcad-x-presto-a-pcb-layout-recap-faq
    - https://www.ema-eda.com/how-to-page/how-to-export-a-manufacturing-package-in-orcad/
+   - kicad:common/jobs/job_export_pcb_plot.h
 
 .. req:: Output job text storage
    :id: REQ_OUT_145
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3364,7 +3072,6 @@ Output management and automation
 .. req:: Output job import
    :id: REQ_OUT_146
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3387,7 +3094,6 @@ Output management and automation
 .. req:: Output path and name templates
    :id: REQ_OUT_147
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3400,7 +3106,7 @@ Output management and automation
 
    KiCad text variables in output paths; Altium output path templates with parameters; Allegro names files by film. Merged from the file naming template and the path and name variables.
 
-   Surveyed as: SRV_OUT_009, SRV_OUT_094, SRV_OUT_108.
+   Surveyed as: SRV_OUT_009, SRV_OUT_094, SRV_OUT_108, SRV_OUT_092.
 
    Sources:
 
@@ -3409,34 +3115,11 @@ Output management and automation
    - kicad:pcbnew/dialogs/dialog_plot.cpp
    - kicad:common/plotters/
    - https://altium.com/documentation/altium-designer/preparing-manufacturing-data-with-output-jobs
-
-.. req:: Output folder destination
-   :id: REQ_OUT_148
-   :status: proposed
-   :priority: must
-   :area: OUT
-   :subarea: Output management and automation
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall write output job results into folders whose paths come from user-defined templates.
-
-   Altium Output Containers (PDF, Folder Structure, Video; output path templates); KiCad jobset outputs (folder, archive); OrCAD X Export to Manufacturing archive.
-
-   Surveyed as: SRV_OUT_092.
-
-   Sources:
-
    - kicad:common/jobs/jobs_output_folder.h
-   - https://altium.com/documentation/altium-designer/preparing-manufacturing-data-with-output-jobs
 
 .. req:: Output zip archive
    :id: REQ_OUT_149
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3460,7 +3143,6 @@ Output management and automation
 .. req:: Combined PDF destination
    :id: REQ_OUT_150
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3482,7 +3164,6 @@ Output management and automation
 .. req:: Package manifest with checksums
    :id: REQ_OUT_151
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3506,7 +3187,6 @@ Output management and automation
 .. req:: Single-action batch generation
    :id: REQ_OUT_152
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3529,7 +3209,6 @@ Output management and automation
 .. req:: Per-output generation status
    :id: REQ_OUT_153
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3552,7 +3231,6 @@ Output management and automation
 .. req:: Command-line exports
    :id: REQ_OUT_154
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: partial
@@ -3565,17 +3243,19 @@ Output management and automation
 
    KiCad 'kicad-cli pcb export gerbers\|drill\|pos\|odb\|ipc2581\|ipcd356\|gencad\|dxf\|svg\|pdf\|3d\|stats', 'kicad-cli pcb render' and 'kicad-cli jobset run'; Allegro batch via scripts and command-line utilities; Altium generation is GUI or Altium 365 server based.
 
-   Surveyed as: SRV_OUT_096.
+   Surveyed as: SRV_OUT_096, SRV_OUT_042, SRV_LIB_095.
 
    Sources:
 
    - kicad:kicad/cli/
    - kicad:kicad/cli/command_jobset_run.cpp
+   - kicad:common/jobs/job_pcb_render.h
+   - kicad:kicad/cli/command_pcb_render.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb/3d-view
 
 .. req:: Command-line output jobs
    :id: REQ_OUT_155
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: partial
@@ -3598,7 +3278,6 @@ Output management and automation
 .. req:: DRC validation step
    :id: REQ_OUT_156
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3621,7 +3300,6 @@ Output management and automation
 .. req:: Netlist consistency validation step
    :id: REQ_OUT_157
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3644,7 +3322,6 @@ Output management and automation
 .. req:: Outputs-up-to-date validation step
    :id: REQ_OUT_158
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3667,7 +3344,6 @@ Output management and automation
 .. req:: Generation stop on validation failure
    :id: REQ_OUT_159
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3691,7 +3367,6 @@ Output management and automation
 .. req:: Custom copy step
    :id: REQ_OUT_160
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3714,7 +3389,6 @@ Output management and automation
 .. req:: Custom command step
    :id: REQ_OUT_161
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3734,32 +3408,9 @@ Output management and automation
    - kicad:common/jobs/job_special_copyfiles.h
    - kicad:common/jobs/job_special_execute.h
 
-.. req:: Board output settings in jobs
-   :id: REQ_OUT_162
-   :status: proposed
-   :priority: should
-   :area: OUT
-   :subarea: Output management and automation
-   :kicad: yes
-   :altium: yes
-   :orcad: unknown
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall let an output job use the output settings stored with the board.
-
-   KiCad m_useBoardPlotParams.
-
-   Surveyed as: SRV_OUT_099.
-
-   Sources:
-
-   - kicad:common/jobs/job_export_pcb_gerbers.h
-
 .. req:: Per-job setting override
    :id: REQ_OUT_163
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3768,7 +3419,7 @@ Output management and automation
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall let an output job override the output settings stored with the board.
+   ticad shall let an output job use the output settings stored with the board or override them with its own settings.
 
    KiCad m_useBoardPlotParams.
 
@@ -3781,7 +3432,6 @@ Output management and automation
 .. req:: Fabrication data viewer
    :id: REQ_OUT_164
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3804,7 +3454,6 @@ Output management and automation
 .. req:: Viewer measurement
    :id: REQ_OUT_165
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3827,7 +3476,6 @@ Output management and automation
 .. req:: Viewer display modes
    :id: REQ_OUT_166
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3850,7 +3498,6 @@ Output management and automation
 .. req:: Viewer attribute highlighting
    :id: REQ_OUT_167
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Output management and automation
    :kicad: yes
@@ -3872,7 +3519,6 @@ Output management and automation
 .. req:: Output comparison with the board
    :id: REQ_OUT_168
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Output management and automation
    :kicad: no
@@ -3894,7 +3540,6 @@ Output management and automation
 .. req:: Release comparison
    :id: REQ_OUT_169
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Output management and automation
    :kicad: no
@@ -3917,7 +3562,6 @@ Output management and automation
 .. req:: Output preview
    :id: REQ_OUT_170
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Output management and automation
    :kicad: partial
@@ -3939,7 +3583,6 @@ Output management and automation
 .. req:: Stale output detection
    :id: REQ_OUT_171
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Output management and automation
    :kicad: no
@@ -3964,7 +3607,6 @@ Release and archiving
 .. req:: Release output generation
    :id: REQ_OUT_172
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Release and archiving
    :kicad: no
@@ -3987,7 +3629,6 @@ Release and archiving
 .. req:: Numbered release freeze
    :id: REQ_OUT_173
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Release and archiving
    :kicad: no
@@ -4010,7 +3651,6 @@ Release and archiving
 .. req:: Release working copy check
    :id: REQ_OUT_174
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Release and archiving
    :kicad: no
@@ -4032,7 +3672,6 @@ Release and archiving
 .. req:: Project revision identifier
    :id: REQ_OUT_175
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Release and archiving
    :kicad: partial
@@ -4055,7 +3694,6 @@ Release and archiving
 .. req:: Revision in output metadata
    :id: REQ_OUT_176
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Release and archiving
    :kicad: partial
@@ -4078,7 +3716,6 @@ Release and archiving
 .. req:: Project archive
    :id: REQ_OUT_177
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Release and archiving
    :kicad: yes
@@ -4101,7 +3738,6 @@ Release and archiving
 .. req:: Read-only reviewer viewer
    :id: REQ_OUT_178
    :status: proposed
-   :priority: could
    :area: OUT
    :subarea: Release and archiving
    :kicad: yes
@@ -4126,7 +3762,6 @@ Manufacturing interfaces
 .. req:: Layer stack report
    :id: REQ_OUT_179
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Manufacturing interfaces
    :kicad: yes
@@ -4148,7 +3783,6 @@ Manufacturing interfaces
 .. req:: Controlled impedance report
    :id: REQ_OUT_180
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Manufacturing interfaces
    :kicad: no
@@ -4171,7 +3805,6 @@ Manufacturing interfaces
 .. req:: Board fabrication parameters
    :id: REQ_OUT_181
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Manufacturing interfaces
    :kicad: yes
@@ -4194,7 +3827,6 @@ Manufacturing interfaces
 .. req:: Fabrication parameters in outputs
    :id: REQ_OUT_182
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Manufacturing interfaces
    :kicad: yes
@@ -4217,7 +3849,6 @@ Manufacturing interfaces
 .. req:: Fabrication parameters on drawings
    :id: REQ_OUT_183
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Manufacturing interfaces
    :kicad: yes
@@ -4240,7 +3871,6 @@ Manufacturing interfaces
 .. req:: Output presets
    :id: REQ_OUT_184
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Manufacturing interfaces
    :kicad: yes
@@ -4264,7 +3894,6 @@ Manufacturing interfaces
 .. req:: No built-in manufacturer presets
    :id: REQ_OUT_185
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Manufacturing interfaces
    :kicad: yes
@@ -4288,7 +3917,6 @@ Manufacturing interfaces
 .. req:: Manufacturer rule set import
    :id: REQ_OUT_186
    :status: proposed
-   :priority: should
    :area: OUT
    :subarea: Manufacturing interfaces
    :kicad: partial
@@ -4310,7 +3938,6 @@ Manufacturing interfaces
 .. req:: DFM check on output data
    :id: REQ_OUT_187
    :status: proposed
-   :priority: could
    :area: OUT
    :subarea: Manufacturing interfaces
    :kicad: no
@@ -4332,7 +3959,6 @@ Manufacturing interfaces
 .. req:: DFM findings import
    :id: REQ_OUT_188
    :status: proposed
-   :priority: could
    :area: OUT
    :subarea: Manufacturing interfaces
    :kicad: no
@@ -4354,7 +3980,6 @@ Manufacturing interfaces
 .. req:: DFM findings export
    :id: REQ_OUT_189
    :status: proposed
-   :priority: could
    :area: OUT
    :subarea: Manufacturing interfaces
    :kicad: no
@@ -4376,7 +4001,6 @@ Manufacturing interfaces
 .. req:: Mechanical model export
    :id: REQ_OUT_190
    :status: proposed
-   :priority: must
    :area: OUT
    :subarea: Manufacturing interfaces
    :kicad: yes

@@ -95,16 +95,13 @@ def render(code: str, title: str, reqs, intro: str = "", drop=None, related=None
             out.append("- " + esc(line.lstrip()[1:].strip()) if item else esc(line))
             prev_item = item
         out.append("")
-    out.append(f".. needtable::\n   :filter: area == '{code}'\n   :columns: id, title, priority, kicad, altium, orcad, allegro\n   :style: table\n   :sort: id\n")
+    out.append(f".. needtable::\n   :filter: area == '{code}'\n   :columns: id, title, kicad, altium, orcad, allegro\n   :style: table\n   :sort: id\n")
     sub = None
     for i, r in enumerate(reqs, 1):
         if r["subarea"] != sub:
             sub = r["subarea"]
             out += [sub, "-" * len(sub), ""]
         f = r["fields"]
-        pri = one_line(f.get("priority", "should")).split()[0].lower().strip(".,")
-        if pri not in ("must", "should", "could"):
-            pri = "should"
         fi = found(f.get("found in", ""))
         key = f"{code}_{i:03d}"
         rid = one_line(f["id"]) if f.get("id") else f"REQ_{key}"
@@ -115,7 +112,6 @@ def render(code: str, title: str, reqs, intro: str = "", drop=None, related=None
         out.append(f".. req:: {one_line(r['title']).replace(chr(10), ' ')}")
         out.append(f"   :id: {rid}")
         out.append("   :status: proposed")
-        out.append(f"   :priority: {pri}")
         out.append(f"   :area: {code}")
         out.append(f"   :subarea: {one_line(sub)}")
         for k, _ in TOOLS:
@@ -171,19 +167,19 @@ def main():
         reqs = parse(md)
         (outdir / f"{code.lower()}.rst").write_text(render(code, title, reqs, preamble(md), drop, related))
         kept_reqs = [r for i, r in enumerate(reqs, 1) if f"{code}_{i:03d}" not in drop]
-        pri = lambda r: (one_line(r["fields"].get("priority", "should")).split() or ["should"])[0].lower().strip(".,")
-        summary.append((code, title, len(kept_reqs), *(sum(1 for r in kept_reqs if pri(r) == p) for p in ("must", "should", "could"))))
+        have = lambda r, tool: found(r["fields"].get("found in", ""))[tool] == "yes"
+        summary.append((code, title, len(kept_reqs), *(sum(1 for r in kept_reqs if have(r, t)) for t in ("kicad", "altium", "orcad", "allegro"))))
         kept = len(reqs) - sum(1 for d in drop if d.startswith(code + "_"))
         print(f"{code}: {kept} requirements -> {outdir / (code.lower() + '.rst')}")
     # Counts table, regenerated with the pages so it never goes stale.
-    rows = ["Area,Requirements,Must,Should,Could"]
-    tot = [0, 0, 0, 0]
-    for code, title, n, m, sh, c in summary:
-        rows.append(f"\"{title} ({code})\",{n},{m},{sh},{c}")
-        tot = [tot[0] + n, tot[1] + m, tot[2] + sh, tot[3] + c]
-    rows.append(f"**Total**,**{tot[0]}**,**{tot[1]}**,**{tot[2]}**,**{tot[3]}**")
+    rows = ["Area,Requirements,Met by KiCad,Met by Altium,Met by OrCAD X,Met by Allegro X"]
+    tot = [0, 0, 0, 0, 0]
+    for code, title, *n in summary:
+        rows.append(f"\"{title} ({code})\"," + ",".join(str(x) for x in n))
+        tot = [a + b for a, b in zip(tot, n)]
+    rows.append("**Total**," + ",".join(f"**{x}**" for x in tot))
     body = "\n".join("   " + r for r in rows)
-    (outdir / "summary.rst").write_text(f".. csv-table::\n   :header-rows: 1\n   :widths: 40, 15, 15, 15, 15\n\n{body}\n")
+    (outdir / "summary.rst").write_text(f".. csv-table::\n   :header-rows: 1\n   :widths: 35, 13, 13, 13, 13, 13\n\n{body}\n")
 
 
 if __name__ == "__main__":

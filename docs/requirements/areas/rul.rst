@@ -3,7 +3,7 @@ Rules, verification and analysis
 
 .. needtable::
    :filter: area == 'RUL'
-   :columns: id, title, priority, kicad, altium, orcad, allegro
+   :columns: id, title, kicad, altium, orcad, allegro
    :style: table
    :sort: id
 
@@ -13,7 +13,6 @@ Constraint system and rule management
 .. req:: Central design rule store
    :id: REQ_RUL_001
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -38,7 +37,6 @@ Constraint system and rule management
 .. req:: Spreadsheet constraint editor
    :id: REQ_RUL_002
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: partial
@@ -63,7 +61,6 @@ Constraint system and rule management
 .. req:: Typed rule list editor
    :id: REQ_RUL_003
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -87,7 +84,6 @@ Constraint system and rule management
 .. req:: Text rule language
    :id: REQ_RUL_004
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -110,7 +106,6 @@ Constraint system and rule management
 .. req:: Rule scope expression language
    :id: REQ_RUL_005
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -134,7 +129,6 @@ Constraint system and rule management
 .. req:: Pairwise rule scoping
    :id: REQ_RUL_006
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -157,7 +151,6 @@ Constraint system and rule management
 .. req:: Deterministic rule precedence
    :id: REQ_RUL_007
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -166,7 +159,7 @@ Constraint system and rule management
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall resolve overlapping design rules by a deterministic precedence order that the user can view.
+   ticad shall resolve overlapping design rules by a deterministic precedence order that it displays to the user.
 
    Altium has numbered priorities per rule type and, in Constraint Manager, automatic precedence (All < class < object). In KiCad, later rules in the file win and local (pad/footprint) overrides win over net classes. In Cadence, the order is object override > CSet assignment > default, with region constraints over global.
 
@@ -180,7 +173,6 @@ Constraint system and rule management
 .. req:: Minimum, preferred and maximum values
    :id: REQ_RUL_008
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -203,7 +195,6 @@ Constraint system and rule management
 .. req:: Layer-specific rule values
    :id: REQ_RUL_009
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -226,7 +217,6 @@ Constraint system and rule management
 .. req:: Named rule sets
    :id: REQ_RUL_010
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: partial
@@ -235,7 +225,7 @@ Constraint system and rule management
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall provide named design rule sets that the user can assign to any number of nets or net classes, so that editing a set updates every assignee.
+   ticad shall provide named design rule sets that the user assigns to any number of nets or net classes, so that editing a set updates every assignee.
 
    Cadence Physical, Spacing and Electrical CSets (ECSets) are referenced from net and class rows. Altium Constraint Manager has Constraint Sets. KiCad net classes play a similar role, but there are no independent sets.
 
@@ -249,7 +239,6 @@ Constraint system and rule management
 .. req:: Per-object rule overrides
    :id: REQ_RUL_011
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -272,7 +261,6 @@ Constraint system and rule management
 .. req:: Docked constraint panel
    :id: REQ_RUL_012
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: partial
@@ -297,7 +285,6 @@ Constraint system and rule management
 .. req:: Per-check enable for online and batch
    :id: REQ_RUL_013
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -320,7 +307,6 @@ Constraint system and rule management
 .. req:: Per-rule severity
    :id: REQ_RUL_014
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -343,7 +329,6 @@ Constraint system and rule management
 .. req:: Custom assertion rules
    :id: REQ_RUL_015
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -365,7 +350,6 @@ Constraint system and rule management
 .. req:: Disallow rules and keepout areas
    :id: REQ_RUL_016
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -387,7 +371,6 @@ Constraint system and rule management
 .. req:: Rule syntax validation
    :id: REQ_RUL_017
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -410,7 +393,6 @@ Constraint system and rule management
 .. req:: Unreachable rule detection
    :id: REQ_RUL_018
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -433,7 +415,6 @@ Constraint system and rule management
 .. req:: Conflicting rule detection
    :id: REQ_RUL_019
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -456,7 +437,6 @@ Constraint system and rule management
 .. req:: Rule scope match preview
    :id: REQ_RUL_020
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: partial
@@ -479,7 +459,6 @@ Constraint system and rule management
 .. req:: Rule set export and import
    :id: REQ_RUL_021
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -502,7 +481,6 @@ Constraint system and rule management
 .. req:: Rule templates for new boards
    :id: REQ_RUL_022
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -525,7 +503,6 @@ Constraint system and rule management
 .. req:: Fabricator capability profiles
    :id: REQ_RUL_023
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: partial
@@ -534,11 +511,11 @@ Constraint system and rule management
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall load a named fabricator capability profile (minimum track and space, drill, annular ring, mask web and aspect ratio) and apply its limits as design rules.
+   ticad shall load a named fabricator or IPC class capability profile (minimum track and space, drill, annular ring, mask web and aspect ratio) and apply its limits as design rules.
 
    KiCad has Board Setup > Constraints with global minimum values plus the pcb_calculator "Board Classes" (IPC classes). Allegro DesignTrue DFM uses fabricator rule libraries. Altium relies on rule templates and the Altium 365 manufacturer workflow.
 
-   Surveyed as: SRV_RUL_020.
+   Surveyed as: SRV_RUL_020, SRV_RUL_164.
 
    Sources:
 
@@ -549,7 +526,6 @@ Constraint system and rule management
 .. req:: In-context rule documentation
    :id: REQ_RUL_024
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -571,7 +547,6 @@ Constraint system and rule management
 .. req:: Schematic-originated rule import
    :id: REQ_RUL_025
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -594,7 +569,6 @@ Constraint system and rule management
 .. req:: Imported rule difference report
    :id: REQ_RUL_026
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Constraint system and rule management
    :kicad: yes
@@ -620,7 +594,6 @@ Net classes, groups and regions
 .. req:: Net class parameters
    :id: REQ_RUL_027
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Net classes, groups and regions
    :kicad: yes
@@ -643,7 +616,6 @@ Net classes, groups and regions
 .. req:: Multiple net class membership
    :id: REQ_RUL_028
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Net classes, groups and regions
    :kicad: yes
@@ -666,7 +638,6 @@ Net classes, groups and regions
 .. req:: Pattern-based net class assignment
    :id: REQ_RUL_029
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Net classes, groups and regions
    :kicad: yes
@@ -688,7 +659,6 @@ Net classes, groups and regions
 .. req:: Class-to-class clearance matrix
    :id: REQ_RUL_030
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Net classes, groups and regions
    :kicad: partial
@@ -697,7 +667,7 @@ Net classes, groups and regions
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall provide a matrix in which the user sets a clearance for each pair of net classes, optionally per object pair type and per layer.
+   ticad shall provide a matrix in which the user sets a clearance for each pair of net classes, per object pair type and per layer.
 
    The Altium Constraint Manager Clearances view is a matrix with drill-down to an object-pair table. Cadence Net Class-Class spacing in the Spacing worksheet covers line, pin, via, shape, hole and test pin pairs. KiCad expresses this through custom rules on 'A.NetClass' / 'B.NetClass'.
 
@@ -711,7 +681,6 @@ Net classes, groups and regions
 .. req:: Object-pair clearance table
    :id: REQ_RUL_031
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Net classes, groups and regions
    :kicad: partial
@@ -734,7 +703,6 @@ Net classes, groups and regions
 .. req:: Component classes
    :id: REQ_RUL_032
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Net classes, groups and regions
    :kicad: yes
@@ -743,7 +711,7 @@ Net classes, groups and regions
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall provide component classes that rule scopes can use for placement and assembly rules.
+   ticad shall provide component classes that rule scopes select for placement and assembly rules.
 
    KiCad has component classes ('hasComponentClass()', 'assign_component_class'). Altium has component classes in Object Class Explorer. Cadence uses package classes in the DFA matrix.
 
@@ -756,7 +724,6 @@ Net classes, groups and regions
 .. req:: Region-specific design rules
    :id: REQ_RUL_033
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Net classes, groups and regions
    :kicad: yes
@@ -765,7 +732,7 @@ Net classes, groups and regions
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall apply different spacing, physical and electrical design rules inside a board region, optionally for one layer only.
+   ticad shall apply different spacing, physical and electrical design rules inside a board region, on all layers or on a single layer.
 
    Allegro constraint regions have Region worksheets that override Physical and Spacing CSets. Altium has Rooms with the WithinRoom() query and Room Definition rules. KiCad uses rule areas with 'intersectsArea()' / 'enclosedByArea()' in custom rules.
 
@@ -780,7 +747,6 @@ Net classes, groups and regions
 .. req:: Differential pair inference
    :id: REQ_RUL_034
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Net classes, groups and regions
    :kicad: partial
@@ -803,7 +769,6 @@ Net classes, groups and regions
 .. req:: Manual differential pair definition
    :id: REQ_RUL_035
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Net classes, groups and regions
    :kicad: partial
@@ -826,7 +791,6 @@ Net classes, groups and regions
 .. req:: Differential pair rule scopes
    :id: REQ_RUL_036
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Net classes, groups and regions
    :kicad: partial
@@ -835,7 +799,7 @@ Net classes, groups and regions
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall expose differential pairs and differential pair classes as objects that rule scopes can select.
+   ticad shall expose differential pairs and differential pair classes as objects that rule scopes select.
 
    KiCad infers pairs from the '_P/_N' and '+/-' suffixes ('inDiffPair()'). Altium has Create Differential Pairs From Nets and diff pair classes. Cadence has Create » Differential Pair and auto-setup in Constraint Manager.
 
@@ -849,7 +813,6 @@ Net classes, groups and regions
 .. req:: Extended nets through series parts
    :id: REQ_RUL_037
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Net classes, groups and regions
    :kicad: partial
@@ -872,7 +835,6 @@ Net classes, groups and regions
 .. req:: Net groups and match groups
    :id: REQ_RUL_038
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Net classes, groups and regions
    :kicad: partial
@@ -895,7 +857,6 @@ Net classes, groups and regions
 .. req:: Pin-pair rule targets
    :id: REQ_RUL_039
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Net classes, groups and regions
    :kicad: partial
@@ -921,7 +882,6 @@ Clearance and spacing checks
 .. req:: Copper clearance between object pairs
    :id: REQ_RUL_040
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: yes
@@ -945,7 +905,6 @@ Clearance and spacing checks
 .. req:: Crossing tracks
    :id: REQ_RUL_041
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: yes
@@ -967,7 +926,6 @@ Clearance and spacing checks
 .. req:: Same-net spacing
    :id: REQ_RUL_042
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: partial
@@ -976,7 +934,7 @@ Clearance and spacing checks
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall check spacing between objects of the same net against a separate same-net rule set when the user enables the check.
+   ticad shall check spacing between objects of the same net against a separate same-net rule set.
 
    The Cadence Same Net Spacing worksheet must be enabled in Analysis Modes. Altium has the Clearance rule "Ignore same-net" option and the Same Net Clearance constraint. KiCad covers this partly through hole_to_hole and physical_clearance with 'A.Net == B.Net' conditions.
 
@@ -990,7 +948,6 @@ Clearance and spacing checks
 .. req:: Net-agnostic physical clearance
    :id: REQ_RUL_043
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: yes
@@ -1012,7 +969,6 @@ Clearance and spacing checks
 .. req:: Hole-to-copper clearance
    :id: REQ_RUL_044
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: yes
@@ -1035,7 +991,6 @@ Clearance and spacing checks
 .. req:: Hole-to-hole spacing
    :id: REQ_RUL_045
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: yes
@@ -1044,30 +999,7 @@ Clearance and spacing checks
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall flag drilled holes whose spacing is below the minimum hole-to-hole spacing.
-
-   KiCad reports DRCE_DRILLED_HOLES_TOO_CLOSE and DRCE_DRILLED_HOLES_COLOCATED. Altium has the Hole To Hole Clearance rule (with an allow-stacked-microvias option). Cadence has Hole-to-hole in Spacing and DFM.
-
-   Surveyed as: SRV_RUL_039.
-
-   Sources:
-
-   - kicad:pcbnew/drc/drc_test_provider_hole_to_hole.cpp
-   - https://www.altium.com/documentation/altium-designer/pcb-design-rule-types
-
-.. req:: Co-located holes
-   :id: REQ_RUL_046
-   :status: proposed
-   :priority: must
-   :area: RUL
-   :subarea: Clearance and spacing checks
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall flag drilled holes that share the same position.
+   ticad shall flag drilled holes whose spacing is below the minimum hole-to-hole spacing, including holes at the same position.
 
    KiCad reports DRCE_DRILLED_HOLES_TOO_CLOSE and DRCE_DRILLED_HOLES_COLOCATED. Altium has the Hole To Hole Clearance rule (with an allow-stacked-microvias option). Cadence has Hole-to-hole in Spacing and DFM.
 
@@ -1081,7 +1013,6 @@ Clearance and spacing checks
 .. req:: Board outline and cutout clearance
    :id: REQ_RUL_047
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: yes
@@ -1090,7 +1021,7 @@ Clearance and spacing checks
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall flag copper, holes and, when enabled, silkscreen that are closer than the resolved clearance to the board outline, an internal cutout or a slot.
+   ticad shall flag copper, holes and silkscreen that are closer than the resolved clearance to the board outline, an internal cutout or a slot.
 
    KiCad has 'edge_clearance' (DRCE_EDGE_CLEARANCE) and DRCE_SILK_EDGE_CLEARANCE. Altium has the Board Outline Clearance rule. Cadence has a route keepin and a DFM Outline check.
 
@@ -1105,7 +1036,6 @@ Clearance and spacing checks
 .. req:: Overlapping zone outlines
    :id: REQ_RUL_048
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: yes
@@ -1128,7 +1058,6 @@ Clearance and spacing checks
 .. req:: Inter-layer clearance
    :id: REQ_RUL_049
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: no
@@ -1137,7 +1066,7 @@ Clearance and spacing checks
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall check clearance through the dielectric between copper on adjacent layers where a design rule requires it.
+   ticad shall check clearance through the dielectric between copper on adjacent layers against the inter-layer clearance of the design rule.
 
    Altium has the Z-Axis Clearance rule (open beta, 'PCB.Rules.ZAxisClearanceRule'). Not found in KiCad.
 
@@ -1151,7 +1080,6 @@ Clearance and spacing checks
 .. req:: Creepage distance
    :id: REQ_RUL_050
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: yes
@@ -1174,7 +1102,6 @@ Clearance and spacing checks
 .. req:: Courtyard overlap
    :id: REQ_RUL_051
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: yes
@@ -1197,7 +1124,6 @@ Clearance and spacing checks
 .. req:: Missing courtyard
    :id: REQ_RUL_052
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: yes
@@ -1220,7 +1146,6 @@ Clearance and spacing checks
 .. req:: Malformed courtyard
    :id: REQ_RUL_053
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: yes
@@ -1243,7 +1168,6 @@ Clearance and spacing checks
 .. req:: Holes inside courtyards
    :id: REQ_RUL_054
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: yes
@@ -1265,7 +1189,6 @@ Clearance and spacing checks
 .. req:: Assembly spacing matrix
    :id: REQ_RUL_055
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Clearance and spacing checks
    :kicad: partial
@@ -1292,7 +1215,6 @@ Physical and geometry checks
 .. req:: Track width
    :id: REQ_RUL_056
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1315,7 +1237,6 @@ Physical and geometry checks
 .. req:: Neck-down allowance
    :id: REQ_RUL_057
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: partial
@@ -1337,7 +1258,6 @@ Physical and geometry checks
 .. req:: Minimum copper connection width
    :id: REQ_RUL_058
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1359,7 +1279,6 @@ Physical and geometry checks
 .. req:: Copper slivers and acid traps
    :id: REQ_RUL_059
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1383,7 +1302,6 @@ Physical and geometry checks
 .. req:: Track angle
    :id: REQ_RUL_060
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1406,7 +1324,6 @@ Physical and geometry checks
 .. req:: Track segment length
    :id: REQ_RUL_061
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1428,7 +1345,6 @@ Physical and geometry checks
 .. req:: Track not centred on via
    :id: REQ_RUL_062
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1450,7 +1366,6 @@ Physical and geometry checks
 .. req:: Annular ring
    :id: REQ_RUL_063
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1459,7 +1374,7 @@ Physical and geometry checks
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall flag a via or plated pad whose annular ring on a copper layer is below the minimum or above the optional maximum, using the per-layer padstack.
+   ticad shall flag a via or plated pad whose annular ring on a copper layer lies outside the minimum and maximum of its rule, using the per-layer padstack.
 
    KiCad 'annular_width' (DRCE_ANNULAR_WIDTH). Altium Minimum Annular Ring. Cadence DFM Annular Ring.
 
@@ -1473,7 +1388,6 @@ Physical and geometry checks
 .. req:: Drill and slot size limits
    :id: REQ_RUL_064
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1496,7 +1410,6 @@ Physical and geometry checks
 .. req:: Drill aspect ratio
    :id: REQ_RUL_065
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: no
@@ -1518,7 +1431,6 @@ Physical and geometry checks
 .. req:: Via size check
    :id: REQ_RUL_066
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1541,7 +1453,6 @@ Physical and geometry checks
 .. req:: Router via style selection
    :id: REQ_RUL_067
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1564,7 +1475,6 @@ Physical and geometry checks
 .. req:: Allowed via spans per layer pair
    :id: REQ_RUL_068
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: partial
@@ -1587,7 +1497,6 @@ Physical and geometry checks
 .. req:: Padstack validity
    :id: REQ_RUL_069
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1609,7 +1518,6 @@ Physical and geometry checks
 .. req:: Allowed routing layers
    :id: REQ_RUL_070
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: partial
@@ -1632,7 +1540,6 @@ Physical and geometry checks
 .. req:: Vias under SMD pads
    :id: REQ_RUL_071
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1655,7 +1562,6 @@ Physical and geometry checks
 .. req:: SMD pad entry rules
    :id: REQ_RUL_072
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: no
@@ -1677,7 +1583,6 @@ Physical and geometry checks
 .. req:: Fanout rules
    :id: REQ_RUL_073
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: no
@@ -1699,7 +1604,6 @@ Physical and geometry checks
 .. req:: Items on disabled layers
    :id: REQ_RUL_074
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1721,7 +1625,6 @@ Physical and geometry checks
 .. req:: Text on board outline layer
    :id: REQ_RUL_075
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1743,7 +1646,6 @@ Physical and geometry checks
 .. req:: Invalid board outline
    :id: REQ_RUL_076
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Physical and geometry checks
    :kicad: yes
@@ -1768,7 +1670,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Solder mask expansion
    :id: REQ_RUL_077
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: yes
@@ -1791,7 +1692,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Via tenting and plugging
    :id: REQ_RUL_078
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: yes
@@ -1814,7 +1714,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Solder mask web check
    :id: REQ_RUL_079
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: yes
@@ -1837,7 +1736,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Solder mask bridge check
    :id: REQ_RUL_080
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: yes
@@ -1859,7 +1757,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Mask bridge allowance
    :id: REQ_RUL_081
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: yes
@@ -1881,7 +1778,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Missing solder mask opening
    :id: REQ_RUL_082
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: partial
@@ -1903,7 +1799,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Missing paste opening
    :id: REQ_RUL_083
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: partial
@@ -1925,7 +1820,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Unintended through-hole paste
    :id: REQ_RUL_084
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: partial
@@ -1947,7 +1841,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Paste mask expansion
    :id: REQ_RUL_085
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: yes
@@ -1970,7 +1863,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Silkscreen over exposed copper
    :id: REQ_RUL_086
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: yes
@@ -1993,7 +1885,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Silk-to-silk clearance
    :id: REQ_RUL_087
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: yes
@@ -2016,7 +1907,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Text height and stroke thickness
    :id: REQ_RUL_088
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: yes
@@ -2038,7 +1928,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Text mirroring per side
    :id: REQ_RUL_089
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: yes
@@ -2060,7 +1949,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Component height
    :id: REQ_RUL_090
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: no
@@ -2086,7 +1974,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Allowed component orientations
    :id: REQ_RUL_091
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: partial
@@ -2099,17 +1986,17 @@ Mask, paste, silkscreen and assembly checks
 
    Altium Component Orientations and Permitted Layers rules. KiCad 10 rule editor "Allowed orientation". Cadence handles this through DFA and placement properties.
 
-   Surveyed as: SRV_RUL_076.
+   Surveyed as: SRV_RUL_076, SRV_BRD_095.
 
    Sources:
 
    - kicad:pcbnew/drc/rule_editor/drc_re_allowed_orientation_overlay_panel.cpp
    - https://www.altium.com/documentation/altium-designer/pcb-design-rule-types
+   - kicad:pcbnew/drc/drc_rule_parser.cpp
 
 .. req:: Allowed component sides
    :id: REQ_RUL_092
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: partial
@@ -2132,7 +2019,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Fiducial presence
    :id: REQ_RUL_093
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: no
@@ -2154,7 +2040,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Fiducial and tooling hole clearance
    :id: REQ_RUL_094
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: no
@@ -2176,7 +2061,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Escape routing feasibility
    :id: REQ_RUL_095
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: no
@@ -2185,7 +2069,7 @@ Mask, paste, silkscreen and assembly checks
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall check whether the pins of a dense package, such as a BGA, can be escape routed.
+   ticad shall check the escape routing feasibility of the pins of a dense package, such as a BGA.
 
    Allegro X 26.1 Venture adds five DesignTrue DFA component-level checks for escape routing and pad dispersal.
 
@@ -2198,7 +2082,6 @@ Mask, paste, silkscreen and assembly checks
 .. req:: Pad dispersal check
    :id: REQ_RUL_096
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Mask, paste, silkscreen and assembly checks
    :kicad: no
@@ -2223,7 +2106,6 @@ Copper pours, thermals and connectivity
 .. req:: Zone connection style rules
    :id: REQ_RUL_097
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2246,7 +2128,6 @@ Copper pours, thermals and connectivity
 .. req:: Starved thermal check
    :id: REQ_RUL_098
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2269,7 +2150,6 @@ Copper pours, thermals and connectivity
 .. req:: Isolated copper islands
    :id: REQ_RUL_099
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2291,7 +2171,6 @@ Copper pours, thermals and connectivity
 .. req:: Out-of-date fill detection
    :id: REQ_RUL_101
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2315,7 +2194,6 @@ Copper pours, thermals and connectivity
 .. req:: Refill before DRC
    :id: REQ_RUL_102
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2324,7 +2202,7 @@ Copper pours, thermals and connectivity
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall offer to refill out-of-date zones before running DRC.
+   ticad shall prompt the user to refill out-of-date zones before running DRC.
 
    KiCad "Refill all zones before performing DRC" and CLI '--refill-zones'. Altium Modified Polygon rule. Allegro dynamic shapes "out of date" status (run Update All before manufacturing output).
 
@@ -2339,7 +2217,6 @@ Copper pours, thermals and connectivity
 .. req:: Unrouted connections
    :id: REQ_RUL_103
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2352,17 +2229,18 @@ Copper pours, thermals and connectivity
 
    KiCad DRCE_UNCONNECTED_ITEMS and the ratsnest status. Altium Un-Routed Net rule. Cadence Status dialog (unrouted connections percentage).
 
-   Surveyed as: SRV_RUL_083.
+   Surveyed as: SRV_RUL_083, SRV_UI_063, SRV_RTE_124.
 
    Sources:
 
    - kicad:pcbnew/drc/drc_test_provider_connectivity.cpp
    - https://www.altium.com/documentation/altium-designer/pcb-design-rule-types
+   - kicad:pcbnew/widgets/search_handlers.h
+   - kicad:pcbnew/tools/pcb_actions.cpp
 
 .. req:: Unrouted count display
    :id: REQ_RUL_104
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2385,7 +2263,6 @@ Copper pours, thermals and connectivity
 .. req:: Shorts
    :id: REQ_RUL_105
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2408,7 +2285,6 @@ Copper pours, thermals and connectivity
 .. req:: Net ties
    :id: REQ_RUL_106
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2430,7 +2306,6 @@ Copper pours, thermals and connectivity
 .. req:: Dangling tracks
    :id: REQ_RUL_107
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2439,7 +2314,7 @@ Copper pours, thermals and connectivity
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall flag a track with an unconnected end, with exceptions that a design rule can set.
+   ticad shall flag a track with an unconnected end unless a design rule exempts it.
 
    KiCad DRCE_DANGLING_TRACK, DRCE_DANGLING_VIA and the 'via_dangling' constraint. Altium Net Antennae rule. Cadence dangling line/via reports.
 
@@ -2453,7 +2328,6 @@ Copper pours, thermals and connectivity
 .. req:: Dangling vias
    :id: REQ_RUL_108
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2462,7 +2336,7 @@ Copper pours, thermals and connectivity
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall flag a via connected on fewer than two layers, with exceptions that a design rule can set, such as stitching vias.
+   ticad shall flag a via connected on fewer than two layers unless a design rule exempts it, as for a stitching via.
 
    KiCad DRCE_DANGLING_TRACK, DRCE_DANGLING_VIA and the 'via_dangling' constraint. Altium Net Antennae rule. Cadence dangling line/via reports.
 
@@ -2476,7 +2350,6 @@ Copper pours, thermals and connectivity
 .. req:: Unconnected pins
    :id: REQ_RUL_109
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2498,7 +2371,6 @@ Copper pours, thermals and connectivity
 .. req:: Overlapping pad nets in a footprint
    :id: REQ_RUL_110
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2520,7 +2392,6 @@ Copper pours, thermals and connectivity
 .. req:: Footprint definition errors
    :id: REQ_RUL_111
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2529,7 +2400,7 @@ Copper pours, thermals and connectivity
    :allegro: partial
    :ticad: unassessed
 
-   ticad shall flag a footprint whose definition fails an enabled footprint check.
+   ticad shall flag a footprint whose definition fails a footprint check.
 
    KiCad DRCE_OVERLAPPING_PADS and DRCE_FOOTPRINT.
 
@@ -2542,7 +2413,6 @@ Copper pours, thermals and connectivity
 .. req:: Netlist parity
    :id: REQ_RUL_112
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2564,7 +2434,6 @@ Copper pours, thermals and connectivity
 .. req:: Library footprint mismatch
    :id: REQ_RUL_113
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2587,7 +2456,6 @@ Copper pours, thermals and connectivity
 .. req:: Missing library footprint
    :id: REQ_RUL_114
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2610,7 +2478,6 @@ Copper pours, thermals and connectivity
 .. req:: Footprint type consistency
    :id: REQ_RUL_116
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2632,7 +2499,6 @@ Copper pours, thermals and connectivity
 .. req:: Unresolved text variables
    :id: REQ_RUL_117
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Copper pours, thermals and connectivity
    :kicad: yes
@@ -2657,7 +2523,6 @@ High-speed and electrical constraints
 .. req:: Net length limits
    :id: REQ_RUL_118
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: yes
@@ -2680,7 +2545,6 @@ High-speed and electrical constraints
 .. req:: Length matching and skew
    :id: REQ_RUL_119
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: yes
@@ -2703,7 +2567,6 @@ High-speed and electrical constraints
 .. req:: Delay-based constraints
    :id: REQ_RUL_120
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: yes
@@ -2723,56 +2586,9 @@ High-speed and electrical constraints
    - kicad:pcbnew/dialogs/panel_setup_tuning_profiles.cpp
    - kicad:pcbnew/length_delay_calculation/length_delay_calculation.h
 
-.. req:: Package length contribution
-   :id: REQ_RUL_121
-   :status: proposed
-   :priority: must
-   :area: RUL
-   :subarea: High-speed and electrical constraints
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall include the pad-to-die length or delay of each pin in length and delay calculations.
-
-   KiCad pad die length / die delay, and via length in the Net Inspector. Cadence pin delay in Constraint Manager. Altium pin package length.
-
-   Surveyed as: SRV_RUL_096.
-
-   Sources:
-
-   - kicad:pcbnew/widgets/pcb_net_inspector_panel.cpp
-   - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/setup-pin-delays-in-constraint-manager
-
-.. req:: Via barrel length contribution
-   :id: REQ_RUL_122
-   :status: proposed
-   :priority: must
-   :area: RUL
-   :subarea: High-speed and electrical constraints
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall include the via barrel length through the layer stack in length and delay calculations.
-
-   KiCad pad die length / die delay, and via length in the Net Inspector. Cadence pin delay in Constraint Manager. Altium pin package length.
-
-   Surveyed as: SRV_RUL_096.
-
-   Sources:
-
-   - kicad:pcbnew/widgets/pcb_net_inspector_panel.cpp
-   - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/setup-pin-delays-in-constraint-manager
-
 .. req:: Differential pair width and gap values
    :id: REQ_RUL_123
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: yes
@@ -2795,7 +2611,6 @@ High-speed and electrical constraints
 .. req:: Differential pair gap check
    :id: REQ_RUL_124
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: yes
@@ -2818,7 +2633,6 @@ High-speed and electrical constraints
 .. req:: Differential pair uncoupled length
    :id: REQ_RUL_125
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: yes
@@ -2840,7 +2654,6 @@ High-speed and electrical constraints
 .. req:: Static intra-pair skew
    :id: REQ_RUL_126
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: partial
@@ -2862,7 +2675,6 @@ High-speed and electrical constraints
 .. req:: Dynamic intra-pair skew
    :id: REQ_RUL_127
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: partial
@@ -2884,7 +2696,6 @@ High-speed and electrical constraints
 .. req:: Via count limits
    :id: REQ_RUL_128
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: yes
@@ -2909,7 +2720,6 @@ High-speed and electrical constraints
 .. req:: Matched via counts
    :id: REQ_RUL_129
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: yes
@@ -2932,7 +2742,6 @@ High-speed and electrical constraints
 .. req:: Stub length
    :id: REQ_RUL_130
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: no
@@ -2954,7 +2763,6 @@ High-speed and electrical constraints
 .. req:: Routing topology
    :id: REQ_RUL_131
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: no
@@ -2978,7 +2786,6 @@ High-speed and electrical constraints
 .. req:: Back-drill stub check
    :id: REQ_RUL_132
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: yes
@@ -3003,7 +2810,6 @@ High-speed and electrical constraints
 .. req:: Tracks on back-drilled layers
    :id: REQ_RUL_133
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: partial
@@ -3026,7 +2832,6 @@ High-speed and electrical constraints
 .. req:: Impedance-driven width and gap
    :id: REQ_RUL_134
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: yes
@@ -3039,7 +2844,7 @@ High-speed and electrical constraints
 
    Altium Impedance profiles in Layer Stack Manager drive Width and DP rules. Cadence impedance in Cross-Section Editor (24.1) plus an Impedance constraint checked by the Aurora workflow. KiCad 10 tuning profiles compute track width and DP gap from target impedance (DRCE_TUNING_PROFILE_IMPLICIT_RULES).
 
-   Surveyed as: SRV_RUL_104, SRV_RUL_142.
+   Surveyed as: SRV_RUL_104, SRV_RUL_142, SRV_RTE_128.
 
    Sources:
 
@@ -3048,11 +2853,11 @@ High-speed and electrical constraints
    - https://resources.pcb.cadence.com/blog/2024-unlocking-new-features-in-orcad-x-presto-a-pcb-layout-recap
    - https://resources.pcb.cadence.com/blog/2024-orcad-x-constraint-manager-webinar-recap-cadence
    - kicad:common/transline_calculations/
+   - https://altium.com/documentation/altium-designer/pcb-high-speed-rule-return-path
 
 .. req:: Impedance deviation check
    :id: REQ_RUL_135
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: yes
@@ -3077,7 +2882,6 @@ High-speed and electrical constraints
 .. req:: Parallel run length limit
    :id: REQ_RUL_136
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: partial
@@ -3100,7 +2904,6 @@ High-speed and electrical constraints
 .. req:: Crosstalk estimate limit
    :id: REQ_RUL_137
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: no
@@ -3122,7 +2925,6 @@ High-speed and electrical constraints
 .. req:: Maximum exposed length
    :id: REQ_RUL_138
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: no
@@ -3144,7 +2946,6 @@ High-speed and electrical constraints
 .. req:: Return path check
    :id: REQ_RUL_139
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: no
@@ -3167,7 +2968,6 @@ High-speed and electrical constraints
 .. req:: Stitching via spacing check
    :id: REQ_RUL_140
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: no
@@ -3189,7 +2989,6 @@ High-speed and electrical constraints
 .. req:: Signal integrity rule values
    :id: REQ_RUL_141
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: no
@@ -3211,7 +3010,6 @@ High-speed and electrical constraints
 .. req:: Routing priority rule
    :id: REQ_RUL_142
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: no
@@ -3233,7 +3031,6 @@ High-speed and electrical constraints
 .. req:: Routing corner style rule
    :id: REQ_RUL_143
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: no
@@ -3255,7 +3052,6 @@ High-speed and electrical constraints
 .. req:: Wire bond rules
    :id: REQ_RUL_144
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: High-speed and electrical constraints
    :kicad: no
@@ -3280,7 +3076,6 @@ Testability
 .. req:: Test point rules
    :id: REQ_RUL_145
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Testability
    :kicad: no
@@ -3302,7 +3097,6 @@ Testability
 .. req:: Test point presence per net
    :id: REQ_RUL_146
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Testability
    :kicad: no
@@ -3324,7 +3118,6 @@ Testability
 .. req:: Overall testability coverage
    :id: REQ_RUL_147
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Testability
    :kicad: no
@@ -3346,35 +3139,9 @@ Testability
 DRC execution and violation management
 --------------------------------------
 
-.. req:: Online DRC
-   :id: REQ_RUL_148
-   :status: proposed
-   :priority: must
-   :area: RUL
-   :subarea: DRC execution and violation management
-   :kicad: partial
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall check each edit as the user makes it and show resulting violations without a manual DRC run.
-
-   Altium Online DRC (per-rule online enable). Cadence live DRC in Allegro/Presto, with DesignTrue DFM checked in-design. KiCad enforces clearances while routing and checks courtyards live during moves, but has no general live DRC.
-
-   Surveyed as: SRV_RUL_114.
-
-   Sources:
-
-   - kicad:pcbnew/drc/drc_interactive_courtyard_clearance.cpp
-   - https://www.altium.com/documentation/altium-designer/pcb/drc
-   - https://resources.pcb.cadence.com/blog/2024-unlocking-new-features-in-orcad-x-presto-a-pcb-layout-recap
-   - https://resources.pcb.cadence.com/blog/2024-orcad-x-constraint-manager-webinar-recap-cadence
-
 .. req:: Batch DRC
    :id: REQ_RUL_149
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3397,7 +3164,6 @@ DRC execution and violation management
 .. req:: Incremental DRC
    :id: REQ_RUL_150
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: no
@@ -3406,21 +3172,23 @@ DRC execution and violation management
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall update the online DRC result within 200 milliseconds of an edit on a board of 50,000 tracks by re-checking only the objects that the edit affects.
+   ticad shall check each edit as the user makes it and show the resulting violations within 200 milliseconds on a board of 50,000 tracks by re-checking only the objects that the edit affects.
 
    Altium online DRC and Cadence live DRC are incremental. KiCad DRC is a full run (with caches).
 
-   Surveyed as: SRV_RUL_116.
+   Surveyed as: SRV_RUL_116, SRV_RUL_114.
 
    Sources:
 
    - https://www.altium.com/documentation/altium-designer/pcb/drc
    - kicad:pcbnew/drc/drc_cache_generator.cpp
+   - kicad:pcbnew/drc/drc_interactive_courtyard_clearance.cpp
+   - https://resources.pcb.cadence.com/blog/2024-unlocking-new-features-in-orcad-x-presto-a-pcb-layout-recap
+   - https://resources.pcb.cadence.com/blog/2024-orcad-x-constraint-manager-webinar-recap-cadence
 
 .. req:: Batch DRC performance
    :id: REQ_RUL_151
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3443,7 +3211,6 @@ DRC execution and violation management
 .. req:: Report all errors per object
    :id: REQ_RUL_152
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3465,7 +3232,6 @@ DRC execution and violation management
 .. req:: On-canvas violation markers
    :id: REQ_RUL_153
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3488,7 +3254,6 @@ DRC execution and violation management
 .. req:: Violation browser
    :id: REQ_RUL_154
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3513,7 +3278,6 @@ DRC execution and violation management
 .. req:: Violation selection zoom
    :id: REQ_RUL_155
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3538,7 +3302,6 @@ DRC execution and violation management
 .. req:: Violation detail
    :id: REQ_RUL_156
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3561,7 +3324,6 @@ DRC execution and violation management
 .. req:: Violation navigation
    :id: REQ_RUL_157
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3583,7 +3345,6 @@ DRC execution and violation management
 .. req:: Waivers with comments
    :id: REQ_RUL_158
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3606,7 +3367,6 @@ DRC execution and violation management
 .. req:: Waiver of all violations of a rule
    :id: REQ_RUL_159
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3629,7 +3389,6 @@ DRC execution and violation management
 .. req:: Waiver persistence
    :id: REQ_RUL_160
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: partial
@@ -3652,7 +3411,6 @@ DRC execution and violation management
 .. req:: Waiver review list
    :id: REQ_RUL_161
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: partial
@@ -3675,7 +3433,6 @@ DRC execution and violation management
 .. req:: Waiver reversal
    :id: REQ_RUL_162
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: partial
@@ -3698,7 +3455,6 @@ DRC execution and violation management
 .. req:: Waiver invalidation
    :id: REQ_RUL_163
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: partial
@@ -3721,7 +3477,6 @@ DRC execution and violation management
 .. req:: Severity changes from the browser
    :id: REQ_RUL_164
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3743,7 +3498,6 @@ DRC execution and violation management
 .. req:: Jump from violation to rule
    :id: REQ_RUL_165
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: partial
@@ -3765,7 +3519,6 @@ DRC execution and violation management
 .. req:: DRC reports
    :id: REQ_RUL_166
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3789,7 +3542,6 @@ DRC execution and violation management
 .. req:: Command-line DRC
    :id: REQ_RUL_167
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3798,7 +3550,7 @@ DRC execution and violation management
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall provide a headless command that runs DRC with selectable severities, optional zone refill and optional netlist parity checks and writes a report.
+   ticad shall provide a headless command that runs DRC with selectable severities, zone refill and netlist parity checks and writes a report.
 
    'kicad-cli pcb drc' with '--format', '--severity-\*', '--refill-zones', '--schematic-parity', '--exit-code-violations' and '--save-board'. Altium has OutJob Validation Outputs and Design Release. Cadence runs batch DRC via 'dbdoctor' and SKILL ('axlDBCheck' in 26.1).
 
@@ -3813,7 +3565,6 @@ DRC execution and violation management
 .. req:: DRC exit code
    :id: REQ_RUL_168
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3837,7 +3588,6 @@ DRC execution and violation management
 .. req:: Release gating
    :id: REQ_RUL_169
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: partial
@@ -3860,7 +3610,6 @@ DRC execution and violation management
 .. req:: Stale marker clearing
    :id: REQ_RUL_170
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3882,7 +3631,6 @@ DRC execution and violation management
 .. req:: Marker deletion
    :id: REQ_RUL_171
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3904,7 +3652,6 @@ DRC execution and violation management
 .. req:: Interactive rule enforcement
    :id: REQ_RUL_172
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: DRC execution and violation management
    :kicad: yes
@@ -3930,7 +3677,6 @@ Inspection and reporting
 .. req:: Clearance resolution inspector
    :id: REQ_RUL_173
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Inspection and reporting
    :kicad: yes
@@ -3953,7 +3699,6 @@ Inspection and reporting
 .. req:: Rule resolution inspector
    :id: REQ_RUL_174
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Inspection and reporting
    :kicad: yes
@@ -3977,7 +3722,6 @@ Inspection and reporting
 .. req:: Actual versus required values
    :id: REQ_RUL_175
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Inspection and reporting
    :kicad: partial
@@ -4000,7 +3744,6 @@ Inspection and reporting
 .. req:: Net inspector filtering and grouping
    :id: REQ_RUL_177
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Inspection and reporting
    :kicad: yes
@@ -4022,7 +3765,6 @@ Inspection and reporting
 .. req:: Net inspector highlighting
    :id: REQ_RUL_178
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Inspection and reporting
    :kicad: yes
@@ -4044,7 +3786,6 @@ Inspection and reporting
 .. req:: Net inspector export
    :id: REQ_RUL_179
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Inspection and reporting
    :kicad: yes
@@ -4063,32 +3804,9 @@ Inspection and reporting
 
    - kicad:pcbnew/widgets/pcb_net_inspector_panel.cpp
 
-.. req:: Live length readout while routing
-   :id: REQ_RUL_180
-   :status: proposed
-   :priority: must
-   :area: RUL
-   :subarea: Inspection and reporting
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall display the current length or delay of the net or pair against its target and tolerance during routing and tuning.
-
-   KiCad length tuner status overlay. Altium interactive length gauge. Cadence dynamic timing gauge (Smart Router timing display).
-
-   Surveyed as: SRV_RUL_136.
-
-   Sources:
-
-   - kicad:pcbnew/generators/pcb_tuning_pattern.cpp
-
 .. req:: Board statistics
    :id: REQ_RUL_181
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Inspection and reporting
    :kicad: yes
@@ -4097,7 +3815,7 @@ Inspection and reporting
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall report board dimensions, area, component counts by type and side, pad, via, net and hole counts, drill table, copper area, minimum track width, clearance and drill used, layer stack thickness and routing completion, optionally for the selection only.
+   ticad shall report board dimensions, area, component counts by type and side, pad, via, net and hole counts, drill table, copper area, minimum track width, clearance and drill used, layer stack thickness and routing completion, for the whole board and for the selection.
 
    KiCad Board Statistics (also 'kicad-cli pcb export stats'). Altium Reports » Board Information. Cadence Display » Status and Quick Reports.
 
@@ -4114,7 +3832,6 @@ Inspection and reporting
 .. req:: Board statistics export
    :id: REQ_RUL_182
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Inspection and reporting
    :kicad: yes
@@ -4139,7 +3856,6 @@ Inspection and reporting
 .. req:: Design status dashboard
    :id: REQ_RUL_183
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Inspection and reporting
    :kicad: partial
@@ -4161,7 +3877,6 @@ Inspection and reporting
 .. req:: Measurement tools
    :id: REQ_RUL_184
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Inspection and reporting
    :kicad: yes
@@ -4183,7 +3898,6 @@ Inspection and reporting
 .. req:: Query-based reports
    :id: REQ_RUL_185
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Inspection and reporting
    :kicad: partial
@@ -4205,7 +3919,6 @@ Inspection and reporting
 .. req:: Scripted reports
    :id: REQ_RUL_186
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Inspection and reporting
    :kicad: partial
@@ -4227,7 +3940,6 @@ Inspection and reporting
 .. req:: Footprint association report
    :id: REQ_RUL_187
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Inspection and reporting
    :kicad: yes
@@ -4252,7 +3964,6 @@ Analysis
 .. req:: Layer stack impedance calculation
    :id: REQ_RUL_188
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Analysis
    :kicad: yes
@@ -4275,7 +3986,6 @@ Analysis
 .. req:: Impedance discontinuity screening
    :id: REQ_RUL_189
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Analysis
    :kicad: no
@@ -4298,7 +4008,6 @@ Analysis
 .. req:: Coupling screening
    :id: REQ_RUL_190
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Analysis
    :kicad: no
@@ -4321,7 +4030,6 @@ Analysis
 .. req:: Signal integrity simulation
    :id: REQ_RUL_191
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Analysis
    :kicad: no
@@ -4344,7 +4052,6 @@ Analysis
 .. req:: Return path analysis
    :id: REQ_RUL_192
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Analysis
    :kicad: no
@@ -4367,7 +4074,6 @@ Analysis
 .. req:: DC voltage drop analysis
    :id: REQ_RUL_193
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Analysis
    :kicad: no
@@ -4390,7 +4096,6 @@ Analysis
 .. req:: Decoupling placement analysis
    :id: REQ_RUL_194
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Analysis
    :kicad: no
@@ -4412,7 +4117,6 @@ Analysis
 .. req:: Power plane impedance analysis
    :id: REQ_RUL_195
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Analysis
    :kicad: no
@@ -4434,7 +4138,6 @@ Analysis
 .. req:: Thermal analysis
    :id: REQ_RUL_196
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Analysis
    :kicad: no
@@ -4456,7 +4159,6 @@ Analysis
 .. req:: Current capacity check
    :id: REQ_RUL_197
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Analysis
    :kicad: partial
@@ -4478,7 +4180,6 @@ Analysis
 .. req:: Manufacturability check suite
    :id: REQ_RUL_198
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Analysis
    :kicad: partial
@@ -4487,7 +4188,7 @@ Analysis
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall run a manufacturability check suite covering copper features, mask, silkscreen, drill, annular ring, outline, acid traps and slivers against a fabricator profile, in-design or as sign-off.
+   ticad shall run a manufacturability check suite covering copper features, mask, silkscreen, drill, annular ring, outline, acid traps and slivers against a fabricator profile, both in-design and as sign-off.
 
    Allegro DesignTrue DFM (100+ core, 1000+ extended checks, wizard). Altium manufacturing rules (Acute Angle, Sliver, Silk, Hole). KiCad covers this through the individual DRC providers listed above.
 
@@ -4501,7 +4202,6 @@ Analysis
 .. req:: Route quality grading
    :id: REQ_RUL_199
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Analysis
    :kicad: no
@@ -4523,7 +4223,6 @@ Analysis
 .. req:: Route quality export
    :id: REQ_RUL_200
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Analysis
    :kicad: no
@@ -4548,7 +4247,6 @@ Design review and change tracking
 .. req:: Review comments anchored to the board
    :id: REQ_RUL_201
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Design review and change tracking
    :kicad: no
@@ -4570,7 +4268,6 @@ Design review and change tracking
 .. req:: Markup layer
    :id: REQ_RUL_202
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Design review and change tracking
    :kicad: no
@@ -4579,7 +4276,7 @@ Design review and change tracking
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall let a reviewer draw arrows, shapes and text on a non-manufacturing review layer that the user can show or hide.
+   ticad shall let a reviewer draw arrows, shapes and text on a non-manufacturing review layer with a visibility toggle.
 
    Cadence Design Markup (Tools menu). Altium 365 comment areas.
 
@@ -4592,7 +4289,6 @@ Design review and change tracking
 .. req:: Board compare
    :id: REQ_RUL_203
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Design review and change tracking
    :kicad: partial
@@ -4601,11 +4297,11 @@ Design review and change tracking
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall compare two versions of a board and show the added, removed and changed objects, nets, components and design rules as a list and graphically, with navigation between differences.
+   ticad shall compare two versions of a board, or two boards, and show the added, removed and changed objects, nets, components and design rules as a list and graphically, with navigation between differences.
 
    Altium Physical Differences / Show Differences and Altium 365 visual compare. Cadence Design Compare (XML compare, sorted by net). KiCad compares one footprint with its library only.
 
-   Surveyed as: SRV_RUL_154, SRV_UI_141.
+   Surveyed as: SRV_RUL_154, SRV_UI_141, SRV_RUL_155.
 
    Sources:
 
@@ -4614,33 +4310,11 @@ Design review and change tracking
    - kicad:common/widgets/footprint_diff_widget.cpp
    - kicad:common/git/git_compare_handler.cpp
    - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/51378/comparing-two-pcb-layout-databases-in-allegro-pcb-editor
-
-.. req:: Design rule diff
-   :id: REQ_RUL_204
-   :status: proposed
-   :priority: could
-   :area: RUL
-   :subarea: Design review and change tracking
-   :kicad: partial
-   :altium: partial
-   :orcad: partial
-   :allegro: partial
-   :ticad: unassessed
-
-   ticad shall compare the design rules of two boards or versions and report the differences.
-
-   Altium Constraint Manager import flags unmatched objects. Cadence Constraint Manager compare during import of a '.dcf' with a report. KiCad custom rules are text and can be diffed externally.
-
-   Surveyed as: SRV_RUL_155.
-
-   Sources:
-
    - https://www.altium.com/documentation/altium-designer/constraint-manager
 
 .. req:: ECO review
    :id: REQ_RUL_205
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Design review and change tracking
    :kicad: yes
@@ -4662,7 +4336,6 @@ Design review and change tracking
 .. req:: ECO record
    :id: REQ_RUL_206
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Design review and change tracking
    :kicad: yes
@@ -4684,7 +4357,6 @@ Design review and change tracking
 .. req:: Review sign-off workflow
    :id: REQ_RUL_207
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Design review and change tracking
    :kicad: no
@@ -4706,7 +4378,6 @@ Design review and change tracking
 .. req:: Violation history across revisions
    :id: REQ_RUL_208
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Design review and change tracking
    :kicad: no
@@ -4731,7 +4402,6 @@ Calculators
 .. req:: Track width and current calculator
    :id: REQ_RUL_209
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Calculators
    :kicad: yes
@@ -4753,7 +4423,6 @@ Calculators
 .. req:: Via properties calculator
    :id: REQ_RUL_210
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Calculators
    :kicad: yes
@@ -4775,7 +4444,6 @@ Calculators
 .. req:: Transmission line calculator
    :id: REQ_RUL_211
    :status: proposed
-   :priority: must
    :area: RUL
    :subarea: Calculators
    :kicad: yes
@@ -4798,7 +4466,6 @@ Calculators
 .. req:: IPC-2221 electrical spacing calculator
    :id: REQ_RUL_212
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Calculators
    :kicad: yes
@@ -4822,7 +4489,6 @@ Calculators
 .. req:: IEC 60664 electrical spacing calculator
    :id: REQ_RUL_213
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Calculators
    :kicad: yes
@@ -4846,7 +4512,6 @@ Calculators
 .. req:: Fusing current calculator
    :id: REQ_RUL_214
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Calculators
    :kicad: yes
@@ -4865,32 +4530,9 @@ Calculators
 
    - kicad:pcb_calculator/calculator_panels/panel_fusing_current.cpp
 
-.. req:: Board class reference
-   :id: REQ_RUL_215
-   :status: proposed
-   :priority: could
-   :area: RUL
-   :subarea: Calculators
-   :kicad: yes
-   :altium: no
-   :orcad: unknown
-   :allegro: unknown
-   :ticad: unassessed
-
-   ticad shall provide a reference of fabrication classes (IPC classes with minimum widths, clearances and annular rings) that the user can use to seed design rule values.
-
-   KiCad Board Classes panel.
-
-   Surveyed as: SRV_RUL_164.
-
-   Sources:
-
-   - kicad:pcb_calculator/calculator_panels/panel_board_class.cpp
-
 .. req:: Propagation delay and wavelength calculator
    :id: REQ_RUL_216
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Calculators
    :kicad: yes
@@ -4912,7 +4554,6 @@ Calculators
 .. req:: Auxiliary calculators
    :id: REQ_RUL_217
    :status: proposed
-   :priority: could
    :area: RUL
    :subarea: Calculators
    :kicad: yes
@@ -4934,7 +4575,6 @@ Calculators
 .. req:: Calculator results into rules
    :id: REQ_RUL_218
    :status: proposed
-   :priority: should
    :area: RUL
    :subarea: Calculators
    :kicad: partial
@@ -4943,7 +4583,7 @@ Calculators
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall apply a calculator result (width, gap or clearance) to a net class or design rule when the user chooses.
+   ticad shall apply a calculator result (width, gap or clearance) to a net class or design rule selected by the user.
 
    KiCad 10 tuning profiles compute width and gap from impedance into rules. Altium impedance profiles feed width and differential pair rules, and Cadence cross-section impedance feeds constraint sets. Standalone calculators in the surveyed tools do not write rules.
 

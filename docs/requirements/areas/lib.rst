@@ -3,7 +3,7 @@ Libraries, 3D and data exchange
 
 .. needtable::
    :filter: area == 'LIB'
-   :columns: id, title, priority, kicad, altium, orcad, allegro
+   :columns: id, title, kicad, altium, orcad, allegro
    :style: table
    :sort: id
 
@@ -13,7 +13,6 @@ Footprint editor: pads
 .. req:: Standard pad shapes
    :id: REQ_LIB_001
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -38,7 +37,6 @@ Footprint editor: pads
 .. req:: Custom pad shapes
    :id: REQ_LIB_002
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -63,7 +61,6 @@ Footprint editor: pads
 .. req:: Pad creation from graphics
    :id: REQ_LIB_003
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -88,7 +85,6 @@ Footprint editor: pads
 .. req:: Custom pad explosion
    :id: REQ_LIB_004
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -113,7 +109,6 @@ Footprint editor: pads
 .. req:: Per-layer pad shape modes
    :id: REQ_LIB_005
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -137,7 +132,6 @@ Footprint editor: pads
 .. req:: Per-layer anti-pad shape
    :id: REQ_LIB_006
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: partial
@@ -146,7 +140,7 @@ Footprint editor: pads
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall let a padstack carry an optional anti-pad shape on each copper layer that overrides the rule-derived plane clearance.
+   ticad shall let a padstack carry an anti-pad shape on each copper layer that overrides the rule-derived plane clearance.
 
    Allegro: per-layer Regular Pad, Thermal Relief, Anti Pad and Keepout columns; thermal shapes can be flash symbols (.fsm). KiCad derives anti-pads and thermals from clearance and zone rules, with per-pad overrides. Altium derives them from power plane rules plus pad and via templates.
 
@@ -160,7 +154,6 @@ Footprint editor: pads
 .. req:: Per-layer thermal relief shape
    :id: REQ_LIB_007
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: partial
@@ -169,7 +162,7 @@ Footprint editor: pads
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall let a padstack carry an optional thermal relief shape on each copper layer that overrides the rule-derived thermal relief.
+   ticad shall let a padstack carry a thermal relief shape on each copper layer that overrides the rule-derived thermal relief.
 
    Allegro: per-layer Regular Pad, Thermal Relief, Anti Pad and Keepout columns; thermal shapes can be flash symbols (.fsm). KiCad derives anti-pads and thermals from clearance and zone rules, with per-pad overrides. Altium derives them from power plane rules plus pad and via templates.
 
@@ -183,7 +176,6 @@ Footprint editor: pads
 .. req:: Per-layer pad route keepout
    :id: REQ_LIB_008
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: partial
@@ -192,7 +184,7 @@ Footprint editor: pads
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall let a padstack carry an optional route keepout on each copper layer.
+   ticad shall let a padstack carry a route keepout on each copper layer.
 
    Allegro: per-layer Regular Pad, Thermal Relief, Anti Pad and Keepout columns; thermal shapes can be flash symbols (.fsm). KiCad derives anti-pads and thermals from clearance and zone rules, with per-pad overrides. Altium derives them from power plane rules plus pad and via templates.
 
@@ -206,7 +198,6 @@ Footprint editor: pads
 .. req:: Per-pad thermal relief overrides
    :id: REQ_LIB_009
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -230,7 +221,6 @@ Footprint editor: pads
 .. req:: Pad types
    :id: REQ_LIB_010
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -253,7 +243,6 @@ Footprint editor: pads
 .. req:: Drill and slot definition
    :id: REQ_LIB_011
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -276,7 +265,6 @@ Footprint editor: pads
 .. req:: Drill tolerance and symbol
    :id: REQ_LIB_012
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: partial
@@ -299,7 +287,6 @@ Footprint editor: pads
 .. req:: Back-drill definition
    :id: REQ_LIB_013
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -326,7 +313,6 @@ Footprint editor: pads
 .. req:: Counterbore and countersink definition
    :id: REQ_LIB_014
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -339,7 +325,7 @@ Footprint editor: pads
 
    KiCad 10 PADSTACK: BACKDRILL_MODE (none, bottom, top, both) and POST_MACHINING_PROPS (mode, size, depth, angle). Allegro 23.1: counterbore and countersink from the primary or secondary side (Secondary Drill tab), with backdrill setup options. Altium: counterbore and countersink pad holes, which CoDesigner passes to MCAD.
 
-   Surveyed as: SRV_LIB_009.
+   Surveyed as: SRV_LIB_009, SRV_BRD_030.
 
    Sources:
 
@@ -350,7 +336,6 @@ Footprint editor: pads
 .. req:: Via protection properties
    :id: REQ_LIB_015
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -359,7 +344,7 @@ Footprint editor: pads
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall record tenting, plugging, filling and capping per side on a padstack so that the IPC-4761 via protection types can be specified and exported.
+   ticad shall record tenting, plugging, filling and capping per side on a padstack for each IPC-4761 via protection type, and export them.
 
    KiCad 10: MASK_LAYER_PROPS has_covering and has_plugging, and DRILL_PROPS is_filled and is_capped. Altium: Tented, plus fill and cap types in pad and via templates. Allegro: via fill and plugging attributes are not confirmed.
 
@@ -374,7 +359,6 @@ Footprint editor: pads
 .. req:: Solder mask and paste per pad
    :id: REQ_LIB_016
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -398,7 +382,6 @@ Footprint editor: pads
 .. req:: Paste apertures independent of copper
    :id: REQ_LIB_017
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -422,7 +405,6 @@ Footprint editor: pads
 .. req:: Pad fabrication property
    :id: REQ_LIB_018
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -445,7 +427,6 @@ Footprint editor: pads
 .. req:: Test point designation
    :id: REQ_LIB_019
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: partial
@@ -468,7 +449,6 @@ Footprint editor: pads
 .. req:: Pad number
    :id: REQ_LIB_020
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -490,7 +470,6 @@ Footprint editor: pads
 .. req:: Pad pin function and type
    :id: REQ_LIB_021
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -512,7 +491,6 @@ Footprint editor: pads
 .. req:: Pad-to-die length and delay
    :id: REQ_LIB_022
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -521,7 +499,7 @@ Footprint editor: pads
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall store an optional pad-to-die length or delay on each pad and add it to the net length used in length matching.
+   ticad shall store a pad-to-die length or delay on each pad and add it to the net length used in length matching.
 
    KiCad: pad-to-die length and delay (SetPadToDieLength, GetPadToDieDelay). Altium: Pin Package Length in the footprint pad properties. Allegro: a PIN_DELAY property on pins.
 
@@ -535,7 +513,6 @@ Footprint editor: pads
 .. req:: Net-tie pad groups
    :id: REQ_LIB_023
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -559,7 +536,6 @@ Footprint editor: pads
 .. req:: Jumper pad groups
    :id: REQ_LIB_024
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -583,7 +559,6 @@ Footprint editor: pads
 .. req:: Interactive pad renumbering
    :id: REQ_LIB_025
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -592,7 +567,7 @@ Footprint editor: pads
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall provide an interactive renumbering tool that assigns pad numbers in click order or by geometric sweep from a start value, an increment and an optional prefix.
+   ticad shall provide an interactive renumbering tool that assigns pad numbers in click order or by geometric sweep from a start value, an increment and a prefix.
 
    KiCad: Renumber Pads (enumeratePads; dialog_enum_pads with first number, increment and prefix). Altium: no dedicated renumber command was found in the documentation. Allegro: pin renumbering in the symbol editor, command name unverified.
 
@@ -606,7 +581,6 @@ Footprint editor: pads
 .. req:: Pad array creation
    :id: REQ_LIB_026
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -629,7 +603,6 @@ Footprint editor: pads
 .. req:: Tabular pad editing
    :id: REQ_LIB_027
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -652,7 +625,6 @@ Footprint editor: pads
 .. req:: Default pad properties
    :id: REQ_LIB_028
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -675,7 +647,6 @@ Footprint editor: pads
 .. req:: Pad property copy to similar pad
    :id: REQ_LIB_029
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -698,7 +669,6 @@ Footprint editor: pads
 .. req:: Unused-layer pad removal
    :id: REQ_LIB_030
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: pads
    :kicad: yes
@@ -724,7 +694,6 @@ Padstack and via libraries
 .. req:: Padstack editor
    :id: REQ_LIB_031
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Padstack and via libraries
    :kicad: no
@@ -747,7 +716,6 @@ Padstack and via libraries
 .. req:: Padstack libraries
    :id: REQ_LIB_032
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Padstack and via libraries
    :kicad: no
@@ -769,7 +737,6 @@ Padstack and via libraries
 .. req:: Padstack update from library
    :id: REQ_LIB_033
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Padstack and via libraries
    :kicad: partial
@@ -778,7 +745,7 @@ Padstack and via libraries
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall update the padstacks placed on a board from their library definitions on request, keeping local overrides when the user selects that option.
+   ticad shall update the padstacks placed on a board from their library definitions on request, with a user-selected choice to keep or replace local overrides.
 
    Allegro: Tools > Padstack > Refresh, and Place > Update Symbols with Update symbol padstacks from library and Reset customizable drill data. Altium: templates linked to a library can be updated. KiCad: only by updating whole footprints.
 
@@ -791,7 +758,6 @@ Padstack and via libraries
 .. req:: Padstack update report
    :id: REQ_LIB_034
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Padstack and via libraries
    :kicad: partial
@@ -813,7 +779,6 @@ Padstack and via libraries
 .. req:: Parametric padstack sizing
    :id: REQ_LIB_035
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Padstack and via libraries
    :kicad: partial
@@ -835,7 +800,6 @@ Padstack and via libraries
 .. req:: Padstack search when adding pins
    :id: REQ_LIB_036
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Padstack and via libraries
    :kicad: no
@@ -857,7 +821,6 @@ Padstack and via libraries
 .. req:: Blind, buried and micro via padstacks
    :id: REQ_LIB_037
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Padstack and via libraries
    :kicad: yes
@@ -880,7 +843,6 @@ Padstack and via libraries
 .. req:: Slotted micro via holes
    :id: REQ_LIB_038
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Padstack and via libraries
    :kicad: yes
@@ -906,7 +868,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint layers
    :id: REQ_LIB_039
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -929,7 +890,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint layer swap on flip
    :id: REQ_LIB_040
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -952,7 +912,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint courtyard
    :id: REQ_LIB_041
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -975,7 +934,6 @@ Footprint editor: graphics, text and properties
 .. req:: Courtyard generation
    :id: REQ_LIB_042
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -998,7 +956,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint component height
    :id: REQ_LIB_043
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: no
@@ -1007,7 +964,7 @@ Footprint editor: graphics, text and properties
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall store a minimum and a maximum component height in a footprint, optionally per outline region.
+   ticad shall store a minimum and a maximum component height for a footprint and for each outline region within it.
 
    Heights feed height-limit rules, IDF and IDX export and 3D placeholders. Allegro: PACKAGE_HEIGHT_MAX and MIN properties on place-bound shapes. Altium: 3D body Overall Height and Standoff; KiCad takes height from the 3D model only.
 
@@ -1023,7 +980,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint graphic primitives
    :id: REQ_LIB_044
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1047,7 +1003,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint zones and rule areas
    :id: REQ_LIB_045
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1071,7 +1026,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint text fields
    :id: REQ_LIB_046
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1094,7 +1048,6 @@ Footprint editor: graphics, text and properties
 .. req:: Text variables
    :id: REQ_LIB_047
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1117,7 +1070,6 @@ Footprint editor: graphics, text and properties
 .. req:: Text fonts
    :id: REQ_LIB_048
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1140,7 +1092,6 @@ Footprint editor: graphics, text and properties
 .. req:: Text style options
    :id: REQ_LIB_049
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1163,7 +1114,6 @@ Footprint editor: graphics, text and properties
 .. req:: Barcode and QR code objects
    :id: REQ_LIB_050
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1186,7 +1136,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint attributes
    :id: REQ_LIB_051
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1208,7 +1157,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint description and keywords
    :id: REQ_LIB_052
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1231,7 +1179,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint-level clearance overrides
    :id: REQ_LIB_053
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1253,7 +1200,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint private layers
    :id: REQ_LIB_054
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1275,7 +1221,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint component class
    :id: REQ_LIB_055
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1284,7 +1229,7 @@ Footprint editor: graphics, text and properties
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall let a footprint carry an optional component class that design rules can match.
+   ticad shall let a footprint carry a component class that design rules match.
 
    KiCad: Private Layers in the footprint properties, plus component classes (KiCad 9 and later) usable in custom rules. Altium: component classes on the board.
 
@@ -1297,7 +1242,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint checker
    :id: REQ_LIB_056
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1321,7 +1265,6 @@ Footprint editor: graphics, text and properties
 .. req:: Library-wide quality checks
    :id: REQ_LIB_057
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: partial
@@ -1345,7 +1288,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint graphics cleanup
    :id: REQ_LIB_058
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1367,7 +1309,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint and board repair
    :id: REQ_LIB_059
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1390,7 +1331,6 @@ Footprint editor: graphics, text and properties
 .. req:: Footprint anchor relocation
    :id: REQ_LIB_060
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: yes
@@ -1413,7 +1353,6 @@ Footprint editor: graphics, text and properties
 .. req:: Non-electrical footprints
    :id: REQ_LIB_061
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint editor: graphics, text and properties
    :kicad: partial
@@ -1439,7 +1378,6 @@ Footprint generators
 .. req:: IPC-7351 footprint calculator
    :id: REQ_LIB_062
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint generators
    :kicad: no
@@ -1463,7 +1401,6 @@ Footprint generators
 .. req:: Package-family generators
    :id: REQ_LIB_063
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Footprint generators
    :kicad: yes
@@ -1487,7 +1424,6 @@ Footprint generators
 .. req:: Batch footprint generation from tables
    :id: REQ_LIB_064
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Footprint generators
    :kicad: partial
@@ -1509,7 +1445,6 @@ Footprint generators
 .. req:: Footprint wizard plug-in API
    :id: REQ_LIB_065
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint generators
    :kicad: yes
@@ -1532,7 +1467,6 @@ Footprint generators
 .. req:: Touch and slider footprint generators
    :id: REQ_LIB_066
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Footprint generators
    :kicad: yes
@@ -1555,7 +1489,6 @@ Footprint generators
 .. req:: Footprint from 3D model
    :id: REQ_LIB_067
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Footprint generators
    :kicad: no
@@ -1577,7 +1510,6 @@ Footprint generators
 .. req:: Generated 3D model with footprint
    :id: REQ_LIB_068
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Footprint generators
    :kicad: no
@@ -1603,7 +1535,6 @@ Library management
 .. req:: Global and project library tables
    :id: REQ_LIB_069
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1626,7 +1557,6 @@ Library management
 .. req:: Library table entry fields
    :id: REQ_LIB_070
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1649,7 +1579,6 @@ Library management
 .. req:: Library-qualified footprint identity
    :id: REQ_LIB_071
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1671,7 +1600,6 @@ Library management
 .. req:: Library browser with preview
    :id: REQ_LIB_072
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1695,7 +1623,6 @@ Library management
 .. req:: Library search
    :id: REQ_LIB_073
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1718,7 +1645,6 @@ Library management
 .. req:: Library filtering
    :id: REQ_LIB_074
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1741,7 +1667,6 @@ Library management
 .. req:: Favourite libraries
    :id: REQ_LIB_075
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1763,7 +1688,6 @@ Library management
 .. req:: Recently used footprints
    :id: REQ_LIB_076
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1785,7 +1709,6 @@ Library management
 .. req:: Library editing operations
    :id: REQ_LIB_077
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1807,7 +1730,6 @@ Library management
 .. req:: Library from board
    :id: REQ_LIB_078
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1830,7 +1752,6 @@ Library management
 .. req:: Placed footprint editing
    :id: REQ_LIB_079
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1853,7 +1774,6 @@ Library management
 .. req:: Board-only footprint write-back
    :id: REQ_LIB_080
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1876,7 +1796,6 @@ Library management
 .. req:: Footprint save to library from board
    :id: REQ_LIB_081
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1889,7 +1808,7 @@ Library management
 
    KiCad: Save to library from the board-footprint editor. Altium: Update PCB With Current or All Footprints. Allegro: Edit Symbol, save .dra, then Update Symbols.
 
-   Surveyed as: SRV_LIB_061, SRV_LIB_081.
+   Surveyed as: SRV_LIB_061, SRV_LIB_081, SRV_BRD_109.
 
    Sources:
 
@@ -1900,7 +1819,6 @@ Library management
 .. req:: Foreign library formats read in place
    :id: REQ_LIB_082
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1909,7 +1827,7 @@ Library management
    :allegro: no
    :ticad: unassessed
 
-   ticad shall read footprint libraries in other tools' native file formats, read-only at least, from the library table without conversion.
+   ticad shall read footprint libraries in other tools' native file formats directly from the library table without conversion.
 
    KiCad fp-lib-table plugin types: KiCad, Legacy, Altium (.PcbLib, including CircuitStudio and CircuitMaker), Eagle (.lbr), EasyEDA and EasyEDA Pro, gEDA. Altium: Library Importer converts to Workspace or file libraries rather than reading them in place.
 
@@ -1923,7 +1841,6 @@ Library management
 .. req:: Library format upgrade
    :id: REQ_LIB_083
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1946,7 +1863,6 @@ Library management
 .. req:: Library import from other tools
    :id: REQ_LIB_084
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1970,7 +1886,6 @@ Library management
 .. req:: Library migration loss log
    :id: REQ_LIB_085
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -1993,7 +1908,6 @@ Library management
 .. req:: Footprint image export
    :id: REQ_LIB_086
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -2016,7 +1930,6 @@ Library management
 .. req:: Library report export
    :id: REQ_LIB_087
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -2039,7 +1952,6 @@ Library management
 .. req:: Command-line library operations
    :id: REQ_LIB_088
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Library management
    :kicad: partial
@@ -2061,7 +1973,6 @@ Library management
 .. req:: Library programming interface
    :id: REQ_LIB_089
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Library management
    :kicad: partial
@@ -2083,7 +1994,6 @@ Library management
 .. req:: Library change reload
    :id: REQ_LIB_090
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Library management
    :kicad: yes
@@ -2108,7 +2018,6 @@ Managed libraries and part data
 .. req:: Managed component libraries
    :id: REQ_LIB_091
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: partial
@@ -2133,7 +2042,6 @@ Managed libraries and part data
 .. req:: Database-backed libraries
    :id: REQ_LIB_092
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: yes
@@ -2156,7 +2064,6 @@ Managed libraries and part data
 .. req:: Library item revisions
    :id: REQ_LIB_093
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: no
@@ -2179,7 +2086,6 @@ Managed libraries and part data
 .. req:: Design revision reference
    :id: REQ_LIB_094
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: no
@@ -2202,7 +2108,6 @@ Managed libraries and part data
 .. req:: Lifecycle states
    :id: REQ_LIB_095
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: no
@@ -2225,7 +2130,6 @@ Managed libraries and part data
 .. req:: Lifecycle state enforcement
    :id: REQ_LIB_096
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: no
@@ -2248,7 +2152,6 @@ Managed libraries and part data
 .. req:: Where-used query
    :id: REQ_LIB_097
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: partial
@@ -2271,7 +2174,6 @@ Managed libraries and part data
 .. req:: Shared library permissions
    :id: REQ_LIB_098
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: no
@@ -2293,7 +2195,6 @@ Managed libraries and part data
 .. req:: Shared library edit locking
    :id: REQ_LIB_099
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: no
@@ -2315,7 +2216,6 @@ Managed libraries and part data
 .. req:: Typed component parameters
    :id: REQ_LIB_100
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: yes
@@ -2338,7 +2238,6 @@ Managed libraries and part data
 .. req:: Component parameter display
    :id: REQ_LIB_101
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: yes
@@ -2361,7 +2260,6 @@ Managed libraries and part data
 .. req:: Component parameter filtering
    :id: REQ_LIB_102
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: yes
@@ -2384,7 +2282,6 @@ Managed libraries and part data
 .. req:: Component parameter BOM export
    :id: REQ_LIB_103
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: yes
@@ -2407,7 +2304,6 @@ Managed libraries and part data
 .. req:: Part search providers
    :id: REQ_LIB_104
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: partial
@@ -2431,7 +2327,6 @@ Managed libraries and part data
 .. req:: Alternate parts
    :id: REQ_LIB_105
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: partial
@@ -2453,7 +2348,6 @@ Managed libraries and part data
 .. req:: Vendor library package import
    :id: REQ_LIB_106
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Managed libraries and part data
    :kicad: yes
@@ -2479,7 +2373,6 @@ Library-to-board synchronisation
 .. req:: Footprint update from library
    :id: REQ_LIB_107
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library-to-board synchronisation
    :kicad: yes
@@ -2502,7 +2395,6 @@ Library-to-board synchronisation
 .. req:: Footprint comparison with library
    :id: REQ_LIB_108
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library-to-board synchronisation
    :kicad: yes
@@ -2525,7 +2417,6 @@ Library-to-board synchronisation
 .. req:: Footprint swap
    :id: REQ_LIB_110
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library-to-board synchronisation
    :kicad: yes
@@ -2547,7 +2438,6 @@ Library-to-board synchronisation
 .. req:: Footprint associations report
    :id: REQ_LIB_111
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Library-to-board synchronisation
    :kicad: yes
@@ -2570,7 +2460,6 @@ Library-to-board synchronisation
 .. req:: Embedded footprints and padstacks
    :id: REQ_LIB_112
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library-to-board synchronisation
    :kicad: yes
@@ -2593,7 +2482,6 @@ Library-to-board synchronisation
 .. req:: Embedded 3D models
    :id: REQ_LIB_113
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Library-to-board synchronisation
    :kicad: yes
@@ -2619,7 +2507,6 @@ Library-to-board synchronisation
 .. req:: 3D model association
    :id: REQ_LIB_114
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: 3D models
    :kicad: yes
@@ -2645,7 +2532,6 @@ Library-to-board synchronisation
 .. req:: 3D model placement and display
    :id: REQ_LIB_115
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: 3D models
    :kicad: yes
@@ -2669,7 +2555,6 @@ Library-to-board synchronisation
 .. req:: 3D model alignment preview
    :id: REQ_LIB_116
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D models
    :kicad: partial
@@ -2693,7 +2578,6 @@ Library-to-board synchronisation
 .. req:: 3D model alignment aids
    :id: REQ_LIB_117
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D models
    :kicad: partial
@@ -2717,7 +2601,6 @@ Library-to-board synchronisation
 .. req:: Basic 3D primitive bodies
    :id: REQ_LIB_118
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D models
    :kicad: no
@@ -2739,7 +2622,6 @@ Library-to-board synchronisation
 .. req:: 3D model path migration
    :id: REQ_LIB_119
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D models
    :kicad: yes
@@ -2764,7 +2646,6 @@ Library-to-board synchronisation
 .. req:: Interactive 3D board viewer
    :id: REQ_LIB_120
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: 3D viewer
    :kicad: yes
@@ -2789,7 +2670,6 @@ Library-to-board synchronisation
 .. req:: 3D projection modes
    :id: REQ_LIB_121
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: 3D viewer
    :kicad: yes
@@ -2814,7 +2694,6 @@ Library-to-board synchronisation
 .. req:: 3D mouse input
    :id: REQ_LIB_122
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: 3D viewer
    :kicad: yes
@@ -2839,7 +2718,6 @@ Library-to-board synchronisation
 .. req:: Realistic 3D material mode
    :id: REQ_LIB_123
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D viewer
    :kicad: yes
@@ -2863,7 +2741,6 @@ Library-to-board synchronisation
 .. req:: Raytraced 3D rendering
    :id: REQ_LIB_124
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D viewer
    :kicad: yes
@@ -2887,7 +2764,6 @@ Library-to-board synchronisation
 .. req:: 3D layer and object visibility
    :id: REQ_LIB_125
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: 3D viewer
    :kicad: yes
@@ -2910,7 +2786,6 @@ Library-to-board synchronisation
 .. req:: 3D visibility presets
    :id: REQ_LIB_126
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: 3D viewer
    :kicad: yes
@@ -2933,7 +2808,6 @@ Library-to-board synchronisation
 .. req:: 3D cross-section view
    :id: REQ_LIB_127
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D viewer
    :kicad: no
@@ -2956,7 +2830,6 @@ Library-to-board synchronisation
 .. req:: 3D measurement
    :id: REQ_LIB_128
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D viewer
    :kicad: no
@@ -2979,7 +2852,6 @@ Library-to-board synchronisation
 .. req:: 3D board thickness scaling
    :id: REQ_LIB_129
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: 3D viewer
    :kicad: no
@@ -3002,7 +2874,6 @@ Library-to-board synchronisation
 .. req:: Folded rigid-flex 3D view
    :id: REQ_LIB_130
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: 3D viewer
    :kicad: no
@@ -3025,7 +2896,6 @@ Library-to-board synchronisation
 .. req:: 3D image export
    :id: REQ_LIB_131
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D viewer
    :kicad: yes
@@ -3034,7 +2904,7 @@ Library-to-board synchronisation
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall export rendered 3D images in PNG and JPEG formats, or to the clipboard, at a user-chosen resolution.
+   ticad shall export rendered 3D images as PNG files, JPEG files and clipboard images at a user-chosen resolution.
 
    KiCad: Export Image and Copy to clipboard, and kicad-cli pcb render (raytraced). Altium: File > Export > PCB 3D Print, plus PCB 3D Video (Movie Editor) and PDF3D. Allegro and OrCAD: 3D PDF export.
 
@@ -3051,7 +2921,6 @@ Library-to-board synchronisation
 .. req:: Enclosure model import
    :id: REQ_LIB_135
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: no
@@ -3074,7 +2943,6 @@ Library-to-board synchronisation
 .. req:: STEP board assembly export
    :id: REQ_LIB_137
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: yes
@@ -3098,7 +2966,6 @@ Library-to-board synchronisation
 .. req:: 3D mesh export
    :id: REQ_LIB_138
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: yes
@@ -3107,7 +2974,7 @@ Library-to-board synchronisation
    :allegro: partial
    :ticad: unassessed
 
-   ticad shall export the 3D board in at least one of the VRML, glTF, STL and PLY mesh formats.
+   ticad shall export the 3D board in the VRML, glTF, STL and PLY mesh formats.
 
    KiCad 10 3D export formats: STEP, STPZ, BREP, XAO, GLB, PLY, STL, U3D, PDF (3D), plus VRML (dialog_export_vrml). Altium: Parasolid (can include copper), VRML and PDF3D; native glTF not found. OrCAD X: STEP, IGES, ACIS and 3D PDF (per a Cadence FAQ snippet).
 
@@ -3122,7 +2989,6 @@ Library-to-board synchronisation
 .. req:: 3D B-rep export
    :id: REQ_LIB_139
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: yes
@@ -3131,7 +2997,7 @@ Library-to-board synchronisation
    :allegro: partial
    :ticad: unassessed
 
-   ticad shall export the 3D board in at least one of the BREP, Parasolid, XAO and IGES boundary-representation formats.
+   ticad shall export the 3D board in the BREP, Parasolid, XAO and IGES boundary-representation formats.
 
    KiCad 10 3D export formats: STEP, STPZ, BREP, XAO, GLB, PLY, STL, U3D, PDF (3D), plus VRML (dialog_export_vrml). Altium: Parasolid (can include copper), VRML and PDF3D; native glTF not found. OrCAD X: STEP, IGES, ACIS and 3D PDF (per a Cadence FAQ snippet).
 
@@ -3146,7 +3012,6 @@ Library-to-board synchronisation
 .. req:: Per-footprint STEP export
    :id: REQ_LIB_140
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: no
@@ -3168,7 +3033,6 @@ Library-to-board synchronisation
 .. req:: IDF export
    :id: REQ_LIB_141
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: partial
@@ -3192,7 +3056,6 @@ Library-to-board synchronisation
 .. req:: IDF board import
    :id: REQ_LIB_142
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: partial
@@ -3216,7 +3079,6 @@ Library-to-board synchronisation
 .. req:: IDX baseline export
    :id: REQ_LIB_143
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: no
@@ -3240,7 +3102,6 @@ Library-to-board synchronisation
 .. req:: IDX incremental exchange
    :id: REQ_LIB_144
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: no
@@ -3264,7 +3125,6 @@ Library-to-board synchronisation
 .. req:: IDX change review
    :id: REQ_LIB_145
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: no
@@ -3288,7 +3148,6 @@ Library-to-board synchronisation
 .. req:: IDX transaction history
    :id: REQ_LIB_146
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: no
@@ -3312,7 +3171,6 @@ Library-to-board synchronisation
 .. req:: MCAD round-trip synchronisation
    :id: REQ_LIB_147
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: no
@@ -3332,33 +3190,9 @@ Library-to-board synchronisation
    - https://www.altium.com/documentation/altium-codesigner/new
    - https://www.ema-eda.com/products/orcad/features/on-demand-ecad-mcad-collaboration/
 
-.. req:: Component placement export
-   :id: REQ_LIB_149
-   :status: proposed
-   :priority: should
-   :area: LIB
-   :subarea: 3D export and MCAD collaboration
-   :kicad: partial
-   :altium: partial
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall export component reference, position, rotation and side as a CSV or text file.
-
-   KiCad: position file export (place_file_exporter), with import via the API or scripts only. OrCAD X: ECO > Import Placement and Manufacturing > Export Placement. Altium: Pick and Place export, and placement through IDF or IDX import.
-
-   Surveyed as: SRV_LIB_108.
-
-   Sources:
-
-   - kicad:pcbnew/exporters/place_file_exporter.cpp
-   - https://resources.pcb.cadence.com/orcad-x-presto-user-guide/09-placing-components-and-circuits-in-orcad-x-presto
-
 .. req:: Component placement import
    :id: REQ_LIB_150
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: partial
@@ -3381,7 +3215,6 @@ Library-to-board synchronisation
 .. req:: Mechanical ownership flag
    :id: REQ_LIB_151
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: partial
@@ -3404,7 +3237,6 @@ Library-to-board synchronisation
 .. req:: Mechanical ownership locking
    :id: REQ_LIB_152
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: 3D export and MCAD collaboration
    :kicad: partial
@@ -3430,7 +3262,6 @@ Netlist, ECO and schematic interface
 .. req:: Netlist update from schematic
    :id: REQ_LIB_153
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3454,7 +3285,6 @@ Netlist, ECO and schematic interface
 .. req:: Forward annotation change preview
    :id: REQ_LIB_154
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3478,7 +3308,6 @@ Netlist, ECO and schematic interface
 .. req:: Netlist update options
    :id: REQ_LIB_155
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3501,7 +3330,6 @@ Netlist, ECO and schematic interface
 .. req:: Per-change update exclusion
    :id: REQ_LIB_156
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3524,7 +3352,6 @@ Netlist, ECO and schematic interface
 .. req:: Native netlist import
    :id: REQ_LIB_157
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3546,7 +3373,6 @@ Netlist, ECO and schematic interface
 .. req:: Third-party netlist import
    :id: REQ_LIB_158
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3568,7 +3394,6 @@ Netlist, ECO and schematic interface
 .. req:: Persistent symbol-to-footprint link
    :id: REQ_LIB_159
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3591,7 +3416,6 @@ Netlist, ECO and schematic interface
 .. req:: Back annotation
    :id: REQ_LIB_160
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3600,21 +3424,23 @@ Netlist, ECO and schematic interface
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall send board-side changes to reference, footprint assignment, value, fields and nets back to the schematic as a change list that the user reviews.
+   ticad shall send board-side changes to reference, footprint assignment, value, fields and nets, including pin and gate swaps, back to the schematic as a change list that the user reviews.
 
    KiCad: Update Schematic from PCB (MAIL_SCH_UPDATE). Altium: Design > Update Schematics; OrCAD X: PCB > Update Schematic (menu path unverified). Allegro: back-annotation to System Capture (File > Import > Layout) or a Capture swap file.
 
-   Surveyed as: SRV_LIB_114.
+   Surveyed as: SRV_LIB_114, SRV_LIB_116, SRV_BRD_110, SRV_BRD_111.
 
    Sources:
 
    - kicad:include/mail_type.h
    - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/customer-support-recommended-pin-swapping-in-allegro-design-entry-cis-and-pcb-editor-flow
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://www.altium.com/documentation/altium-designer/swapping-pins-pairs-parts
+   - https://www.altium.com/documentation/altium-designer/pcb/placing-components
 
 .. req:: Pin swap
    :id: REQ_LIB_161
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3638,7 +3464,6 @@ Netlist, ECO and schematic interface
 .. req:: Gate swap
    :id: REQ_LIB_162
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3659,34 +3484,9 @@ Netlist, ECO and schematic interface
    - https://www.altium.com/documentation/altium-designer/swapping-pins-pairs-parts
    - https://www.altium.com/documentation/altium-designer/pcb/placing-components
 
-.. req:: Swap back annotation
-   :id: REQ_LIB_163
-   :status: proposed
-   :priority: should
-   :area: LIB
-   :subarea: Netlist, ECO and schematic interface
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall back-annotate pin and gate swaps to the schematic.
-
-   KiCad: Swap Pad Nets and Swap Gate Nets (swapPadNets, swapGateNets), back-annotated through Update Schematic. Altium: Configure Pin Swapping (pin, pair and part groups), back-annotated by swapping symbol pins or net labels. Allegro: Place > Swap > Pins and Functions, then back-annotate.
-
-   Surveyed as: SRV_LIB_116, SRV_BRD_110, SRV_BRD_111.
-
-   Sources:
-
-   - kicad:pcbnew/tools/pcb_actions.cpp
-   - https://www.altium.com/documentation/altium-designer/swapping-pins-pairs-parts
-   - https://www.altium.com/documentation/altium-designer/pcb/placing-components
-
 .. req:: Cross-probe from board to schematic
    :id: REQ_LIB_164
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3710,7 +3510,6 @@ Netlist, ECO and schematic interface
 .. req:: Cross-probe from schematic to board
    :id: REQ_LIB_165
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3734,7 +3533,6 @@ Netlist, ECO and schematic interface
 .. req:: Automatic cross-select option
    :id: REQ_LIB_166
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3758,7 +3556,6 @@ Netlist, ECO and schematic interface
 .. req:: External cross-probing interface
    :id: REQ_LIB_167
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3781,7 +3578,6 @@ Netlist, ECO and schematic interface
 .. req:: Netlist export from board
    :id: REQ_LIB_168
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Netlist, ECO and schematic interface
    :kicad: yes
@@ -3807,7 +3603,6 @@ Import and export of other tools' data
 .. req:: Board import from other PCB tools
    :id: REQ_LIB_169
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Import and export of other tools' data
    :kicad: yes
@@ -3832,7 +3627,6 @@ Import and export of other tools' data
 .. req:: Board import translation report
    :id: REQ_LIB_170
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Import and export of other tools' data
    :kicad: yes
@@ -3841,11 +3635,11 @@ Import and export of other tools' data
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall report the items that it could not translate when it imports a board file.
+   ticad shall report the items, including design rules, that it could not translate when it imports a board file.
 
    KiCad 10 PCB_FILE_T: Altium Designer, CircuitStudio, CircuitMaker, SolidWorks PCB, Allegro (.brd binary, new in 10), Fabmaster ASCII, CADSTAR archive, Eagle, EasyEDA (Std and Pro), gEDA, P-CAD, PADS, Legacy KiCad. Altium Import Wizard: Allegro (needs Allegro installed), OrCAD, PADS, Xpedition, Eagle, KiCad, CADSTAR, CR-5000, P-CAD. OrCAD X: Import Altium PCB, Eagle, PADS; Allegro: CAD Translators (no KiCad or CADSTAR).
 
-   Surveyed as: SRV_LIB_120.
+   Surveyed as: SRV_LIB_120, SRV_LIB_122.
 
    Sources:
 
@@ -3853,11 +3647,11 @@ Import and export of other tools' data
    - kicad:pcbnew/pcb_io
    - https://www.altium.com/documentation/altium-designer/design-tools-interfacing
    - https://ema-eda.com/how-to-page/how-to-import-an-altium-pcb-file-in-orcad-x-presto
+   - kicad:pcbnew/pcb_io/altium/altium_rule_transformer.cpp
 
 .. req:: Layer mapping on import
    :id: REQ_LIB_171
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Import and export of other tools' data
    :kicad: yes
@@ -3880,7 +3674,6 @@ Import and export of other tools' data
 .. req:: Design rule translation on import
    :id: REQ_LIB_172
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Import and export of other tools' data
    :kicad: partial
@@ -3899,32 +3692,9 @@ Import and export of other tools' data
 
    - kicad:pcbnew/pcb_io/altium/altium_rule_transformer.cpp
 
-.. req:: Untranslated rule report
-   :id: REQ_LIB_173
-   :status: proposed
-   :priority: should
-   :area: LIB
-   :subarea: Import and export of other tools' data
-   :kicad: partial
-   :altium: yes
-   :orcad: unknown
-   :allegro: no
-   :ticad: unassessed
-
-   ticad shall list the design rules that it did not translate on board import.
-
-   KiCad: altium_rule_transformer converts Altium rules to custom DRC rules. Allegro: Altium rules are not imported. Altium Import Wizard: imports rules from supported tools.
-
-   Surveyed as: SRV_LIB_122.
-
-   Sources:
-
-   - kicad:pcbnew/pcb_io/altium/altium_rule_transformer.cpp
-
 .. req:: Export to other PCB tools
    :id: REQ_LIB_174
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Import and export of other tools' data
    :kicad: partial
@@ -3933,7 +3703,7 @@ Import and export of other tools' data
    :allegro: partial
    :ticad: unassessed
 
-   ticad shall export the board in a neutral ASCII interchange format or in another PCB tool's ASCII format.
+   ticad shall export the board in the Specctra DSN, GenCAD and P-CAD ASCII PCB formats.
 
    Altium: exports Specctra, P-CAD ASCII PCB, Protel PCB 2.8 ASCII, CircuitMaker and CircuitStudio. KiCad: neutral formats only (Specctra DSN, GenCAD, IPC-2581, ODB++). Allegro: IPC-2581 and Specctra.
 
@@ -3947,7 +3717,6 @@ Import and export of other tools' data
 .. req:: HyperLynx export
    :id: REQ_LIB_175
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Import and export of other tools' data
    :kicad: yes
@@ -3972,7 +3741,6 @@ Import and export of other tools' data
 .. req:: Board reconstruction from manufacturing data
    :id: REQ_LIB_176
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Import and export of other tools' data
    :kicad: partial
@@ -3996,7 +3764,6 @@ Import and export of other tools' data
 .. req:: Layer stack import
    :id: REQ_LIB_177
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Import and export of other tools' data
    :kicad: partial
@@ -4018,7 +3785,6 @@ Import and export of other tools' data
 .. req:: Graphics import from DXF and SVG
    :id: REQ_LIB_179
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Import and export of other tools' data
    :kicad: yes
@@ -4027,7 +3793,7 @@ Import and export of other tools' data
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall import DXF and SVG graphics in the board and footprint editors onto a chosen layer, with scale, units, line width, origin or interactive placement and grouping, optionally converting closed shapes to filled polygons.
+   ticad shall import DXF and SVG graphics in the board and footprint editors onto a chosen layer, with scale, units, line width, origin or interactive placement and grouping and a user-selected conversion of closed shapes to filled polygons.
 
    KiCad: Import Graphics (DXF, SVG; placement, layer, scale, group, fix discontinuities), with drag-and-drop import (ddImportGraphics). Altium: DXF and DWG import and SVG via Place > Graphics. OrCAD X and Allegro: DXF In.
 
@@ -4041,7 +3807,6 @@ Import and export of other tools' data
 .. req:: Image to polygon conversion
    :id: REQ_LIB_180
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Import and export of other tools' data
    :kicad: yes
@@ -4065,7 +3830,6 @@ Import and export of other tools' data
 .. req:: Reference bitmap images
    :id: REQ_LIB_181
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Import and export of other tools' data
    :kicad: yes
@@ -4087,7 +3851,6 @@ Import and export of other tools' data
 .. req:: Command-line import
    :id: REQ_LIB_182
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Import and export of other tools' data
    :kicad: yes
@@ -4113,7 +3876,6 @@ Design reuse
 .. req:: Design block libraries
    :id: REQ_LIB_183
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Design reuse
    :kicad: yes
@@ -4122,7 +3884,7 @@ Design reuse
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall store design blocks, being components with relative placement, routing, zones, graphics and rule areas with an optional linked schematic or without connectivity, in libraries.
+   ticad shall store design blocks, being components with relative placement, routing, zones, graphics and rule areas with a linked schematic or without connectivity, in libraries.
 
    KiCad 10: Design Blocks panel (showDesignBlockPanel) and design block libraries (design_block_io), with PCB layout stored with the schematic. Altium: Design Reuse panel (Reuse Blocks, Snippets, Device and Managed Sheets); snippets hold graphics, cutouts, mechanical patterns and net-less copper. Allegro: reuse modules (.mdd) and the Pulse Module Manager; OrCAD X: Place Replicate modules (.mdd).
 
@@ -4138,7 +3900,6 @@ Design reuse
 .. req:: Design block library browsing
    :id: REQ_LIB_184
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Design reuse
    :kicad: yes
@@ -4162,7 +3923,6 @@ Design reuse
 .. req:: Design block placement
    :id: REQ_LIB_185
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Design reuse
    :kicad: yes
@@ -4185,7 +3945,6 @@ Design reuse
 .. req:: Design block layout application
    :id: REQ_LIB_186
    :status: proposed
-   :priority: must
    :area: LIB
    :subarea: Design reuse
    :kicad: yes
@@ -4209,7 +3968,6 @@ Design reuse
 .. req:: Design block creation from selection
    :id: REQ_LIB_187
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Design reuse
    :kicad: yes
@@ -4232,7 +3990,6 @@ Design reuse
 .. req:: Design block link propagation
    :id: REQ_LIB_188
    :status: proposed
-   :priority: should
    :area: LIB
    :subarea: Design reuse
    :kicad: yes
@@ -4255,7 +4012,6 @@ Design reuse
 .. req:: Design block placement across layer stacks
    :id: REQ_LIB_189
    :status: proposed
-   :priority: could
    :area: LIB
    :subarea: Design reuse
    :kicad: unknown

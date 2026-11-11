@@ -5,6 +5,6 @@ Requirements that exactly one surveyed tool has today: distinctive features, oft
 
 .. needtable::
    :filter: [kicad, altium, orcad, allegro].count('yes') == 1
-   :columns: id, title, priority, kicad, altium, orcad, allegro
+   :columns: id, title, kicad, altium, orcad, allegro
    :style: table
    :sort: id

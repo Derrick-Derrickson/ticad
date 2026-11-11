@@ -15,7 +15,6 @@ order, each on one line starting with ``- Field:``::
    - Statement: ticad shall ...
    - Detail: ...
    - Found in: KiCad yes; Altium partial; OrCAD X no; Allegro X unknown
-   - Priority: must
    - Sources: kicad:pcbnew/router/pns_router.cpp; https://...
    - Was: SRV_RTE_014, SRV_RTE_031
 
@@ -42,11 +41,6 @@ Found in
    Exactly ``KiCad <r>; Altium <r>; OrCAD X <r>; Allegro X <r>`` where ``<r>`` is ``yes``,
    ``partial``, ``no`` or ``unknown``. ``unknown`` means the survey could not confirm it; never
    guess.
-
-Priority
-   ``must``: expected of any professional PCB editor; a user would consider its absence a
-   defect. ``should``: expected of a full-featured editor. ``could``: niche, high-end, or found
-   in only one surveyed tool.
 
 Sources
    Semicolon-separated. KiCad source paths are prefixed ``kicad:`` and relative to the KiCad
@@ -86,6 +80,13 @@ The statement
   as the main verb (say what ticad does).
 * **Terms from the glossary**, spelt as there.
 
+Every requirement is mandatory
+------------------------------
+
+There are no priorities: every requirement is a *shall* that ticad must meet. Nothing is
+optional, desirable or "nice to have"; a capability that is not wanted is removed, not
+downgraded. Ordering the work is planning, not part of the requirements.
+
 Granularity and duplicates
 --------------------------
 
@@ -93,7 +94,11 @@ Granularity and duplicates
   that has a tool side and a check side (a routing mode and the rule it obeys, an action and
   its report) is two requirements, one in each area; neither restates the other.
 * Merge near-duplicates into the most general correct statement; union the sources; list all
-  origins in *Was*; keep the highest priority of the merged ones.
+  origins in *Was*.
+* When two requirements state the same capability at different strengths, keep the stronger
+  one: the one that demands more (more cases, tighter limits, live rather than on demand,
+  associative rather than static). The weaker is removed and its origins go to the stronger.
+  The stronger keeps its ID; the weaker's ID becomes a gap.
 * Split a requirement whose statement needs *and* to join different capabilities.
 * Do not invent requirements the survey did not find, and do not drop a surveyed capability
   except as a duplicate.

@@ -37,12 +37,11 @@ from (``SRV_<AREA>_<NNN>``: the NNN-th entry of that area's survey notes, which 
 Reading a requirement
 ---------------------
 
+Every requirement is mandatory: there are no priorities. The summary counts how many of
+them each surveyed tool already meets (rated ``yes``).
+
 Each requirement has an ID (``REQ_<AREA>_<NNN>``), a one-sentence *shall* statement, what the
 surveyed tools do, its sources and the survey entries it came from. Fields:
-
-``priority``
-   **must**: expected of any professional PCB editor. **should**: expected of a full-featured
-   one. **could**: niche, high-end or unique to one tool.
 
 ``kicad`` / ``altium`` / ``orcad`` / ``allegro``
    Whether that tool has it: ``yes``, ``partial``, ``no`` or ``unknown``.
@@ -74,6 +73,5 @@ surveyed tools do, its sources and the survey entries it came from. Fields:
    :maxdepth: 1
    :caption: Views
 
-   views/must
    views/gaps
    views/unique

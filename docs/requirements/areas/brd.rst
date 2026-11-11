@@ -3,7 +3,7 @@ Board setup and placement
 
 .. needtable::
    :filter: area == 'BRD'
-   :columns: id, title, priority, kicad, altium, orcad, allegro
+   :columns: id, title, kicad, altium, orcad, allegro
    :style: table
    :sort: id
 
@@ -13,7 +13,6 @@ Board outline and mechanical definition
 .. req:: Draw board outline from primitives
    :id: REQ_BRD_001
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -38,7 +37,6 @@ Board outline and mechanical definition
 .. req:: Closed contours as board outline
    :id: REQ_BRD_002
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -63,7 +61,6 @@ Board outline and mechanical definition
 .. req:: Define outline from selected objects
    :id: REQ_BRD_003
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: partial
@@ -87,7 +84,6 @@ Board outline and mechanical definition
 .. req:: Edit outline vertices and edges
    :id: REQ_BRD_004
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -111,7 +107,6 @@ Board outline and mechanical definition
 .. req:: Board outline validation
    :id: REQ_BRD_005
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -135,7 +130,6 @@ Board outline and mechanical definition
 .. req:: Internal cut-outs
    :id: REQ_BRD_006
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -159,7 +153,6 @@ Board outline and mechanical definition
 .. req:: Routed slots
    :id: REQ_BRD_007
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -183,7 +176,6 @@ Board outline and mechanical definition
 .. req:: Outline corner fillets
    :id: REQ_BRD_008
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -206,7 +198,6 @@ Board outline and mechanical definition
 .. req:: Outline corner chamfers
    :id: REQ_BRD_009
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -229,7 +220,6 @@ Board outline and mechanical definition
 .. req:: Dog-bone relief for internal corners
    :id: REQ_BRD_010
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -252,7 +242,6 @@ Board outline and mechanical definition
 .. req:: Boolean operations on outline shapes
    :id: REQ_BRD_011
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -275,7 +264,6 @@ Board outline and mechanical definition
 .. req:: Import mechanical drawings
    :id: REQ_BRD_012
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -300,34 +288,9 @@ Board outline and mechanical definition
    - kicad:kicad/cli/command_pcb_export_dxf.cpp
    - https://www.ema-eda.com/how-to-page/how-to-create-a-board-outline-from-a-dxf-in-orcad-x-presto/
 
-.. req:: Export outline to DXF
-   :id: REQ_BRD_013
-   :status: proposed
-   :priority: should
-   :area: BRD
-   :subarea: Board outline and mechanical definition
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall export the board outline and other layers as DXF files.
-
-   KiCad 'Import Graphics' dialog (DXF, SVG; layer, scale, offset, place interactively). Altium 'File » Import » DXF/DWG' with layer mapping. OrCAD X/Allegro 'File > Import > MCAD > DXF' with layer conversion file.
-
-   Surveyed as: SRV_BRD_008, SRV_LIB_106.
-
-   Sources:
-
-   - kicad:pcbnew/import_gfx/dialog_import_graphics.cpp
-   - kicad:kicad/cli/command_pcb_export_dxf.cpp
-   - https://www.ema-eda.com/how-to-page/how-to-create-a-board-outline-from-a-dxf-in-orcad-x-presto/
-
 .. req:: Import mechanical data from IDF and IDX
    :id: REQ_BRD_014
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: no
@@ -351,7 +314,6 @@ Board outline and mechanical definition
 .. req:: Bidirectional ECAD-MCAD exchange
    :id: REQ_BRD_015
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: no
@@ -375,7 +337,6 @@ Board outline and mechanical definition
 .. req:: Board outline from 3D body
    :id: REQ_BRD_016
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: no
@@ -399,7 +360,6 @@ Board outline and mechanical definition
 .. req:: Multiple board outlines
    :id: REQ_BRD_017
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -422,7 +382,6 @@ Board outline and mechanical definition
 .. req:: Plated board edge attribute
    :id: REQ_BRD_018
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -445,7 +404,6 @@ Board outline and mechanical definition
 .. req:: Castellated pad attribute
    :id: REQ_BRD_019
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -468,7 +426,6 @@ Board outline and mechanical definition
 .. req:: Edge-card connector bevel attribute
    :id: REQ_BRD_020
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -491,7 +448,6 @@ Board outline and mechanical definition
 .. req:: Copper to board edge clearance
    :id: REQ_BRD_021
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -514,7 +470,6 @@ Board outline and mechanical definition
 .. req:: Reference images for tracing
    :id: REQ_BRD_022
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Board outline and mechanical definition
    :kicad: yes
@@ -539,7 +494,6 @@ Rigid-flex
 .. req:: Board regions with own layer stacks
    :id: REQ_BRD_023
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Rigid-flex
    :kicad: no
@@ -564,7 +518,6 @@ Rigid-flex
 .. req:: Bend lines with angle and radius
    :id: REQ_BRD_024
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Rigid-flex
    :kicad: no
@@ -588,7 +541,6 @@ Rigid-flex
 .. req:: Fold and unfold in 3D
    :id: REQ_BRD_025
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Rigid-flex
    :kicad: no
@@ -612,7 +564,6 @@ Rigid-flex
 .. req:: Flex-specific layer types
    :id: REQ_BRD_026
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Rigid-flex
    :kicad: no
@@ -635,7 +586,6 @@ Rigid-flex
 .. req:: Rigid-flex inter-layer and bend-area checks
    :id: REQ_BRD_027
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Rigid-flex
    :kicad: no
@@ -658,7 +608,6 @@ Rigid-flex
 .. req:: Zone-aware placement in rigid-flex
    :id: REQ_BRD_028
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Rigid-flex
    :kicad: no
@@ -684,7 +633,6 @@ Layer stack
 .. req:: Copper layer count
    :id: REQ_BRD_029
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Layer stack
    :kicad: yes
@@ -693,7 +641,7 @@ Layer stack
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall allow a board to have from 1 to 32 copper layers.
+   ticad shall let the user set the number of copper layers of a board from 1 to 32.
 
    KiCad stackup panel: 1-32 copper layers; layer types 'LT_SIGNAL/POWER/MIXED/JUMPER'. Altium: up to 128 signal and 16 plane layers; types Signal, Internal Plane. Allegro cross-section: Conductor/Plane.
 
@@ -708,7 +656,6 @@ Layer stack
 .. req:: Copper layer types
    :id: REQ_BRD_030
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Layer stack
    :kicad: yes
@@ -732,7 +679,6 @@ Layer stack
 .. req:: User layer naming
    :id: REQ_BRD_031
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Layer stack
    :kicad: yes
@@ -755,7 +701,6 @@ Layer stack
 .. req:: Dielectric and non-copper layers
    :id: REQ_BRD_032
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Layer stack
    :kicad: yes
@@ -779,7 +724,6 @@ Layer stack
 .. req:: Materials library
    :id: REQ_BRD_033
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Layer stack
    :kicad: partial
@@ -804,7 +748,6 @@ Layer stack
 .. req:: Board thickness calculation
    :id: REQ_BRD_034
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Layer stack
    :kicad: yes
@@ -827,7 +770,6 @@ Layer stack
 .. req:: Dielectric thickness adjustment
    :id: REQ_BRD_035
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Layer stack
    :kicad: yes
@@ -850,7 +792,6 @@ Layer stack
 .. req:: Layer stack symmetry check
    :id: REQ_BRD_036
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Layer stack
    :kicad: no
@@ -872,7 +813,6 @@ Layer stack
 .. req:: Symmetric layer stack editing
    :id: REQ_BRD_037
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Layer stack
    :kicad: no
@@ -881,7 +821,7 @@ Layer stack
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall mirror a layer stack edit to the symmetric layer when the user enables symmetry.
+   ticad shall provide a layer stack symmetry mode in which each edit is mirrored to the symmetric layer.
 
    Altium 'Stack Symmetry' option with mirror. KiCad and Cadence: not found.
 
@@ -894,7 +834,6 @@ Layer stack
 .. req:: Impedance profiles
    :id: REQ_BRD_038
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Layer stack
    :kicad: partial
@@ -919,7 +858,6 @@ Layer stack
 .. req:: Impedance-driven track geometry
    :id: REQ_BRD_039
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Layer stack
    :kicad: partial
@@ -944,7 +882,6 @@ Layer stack
 .. req:: Via span definition
    :id: REQ_BRD_040
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Layer stack
    :kicad: partial
@@ -967,7 +904,6 @@ Layer stack
 .. req:: Via placement restricted to spans
    :id: REQ_BRD_041
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Layer stack
    :kicad: partial
@@ -987,32 +923,9 @@ Layer stack
    - kicad:pcbnew/pcb_track.h
    - https://www.altium.com/documentation/altium-designer/pcb/defining-layer-stack
 
-.. req:: Counterbore and countersink holes
-   :id: REQ_BRD_044
-   :status: proposed
-   :priority: could
-   :area: BRD
-   :subarea: Layer stack
-   :kicad: yes
-   :altium: yes
-   :orcad: unknown
-   :allegro: unknown
-   :ticad: unassessed
-
-   ticad shall define counterbored and countersunk holes with diameter, depth and angle.
-
-   KiCad 10 'PAD_DRILL_POST_MACHINING_MODE' (counterbore/countersink). Altium pad countersink/counterbore properties. Allegro: unknown.
-
-   Surveyed as: SRV_BRD_030.
-
-   Sources:
-
-   - kicad:pcbnew/padstack.h
-
 .. req:: Counterbore and countersink outputs
    :id: REQ_BRD_045
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Layer stack
    :kicad: yes
@@ -1034,7 +947,6 @@ Layer stack
 .. req:: Embedded components in cavities
    :id: REQ_BRD_046
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Layer stack
    :kicad: no
@@ -1057,7 +969,6 @@ Layer stack
 .. req:: Cavity fabrication data
    :id: REQ_BRD_047
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Layer stack
    :kicad: no
@@ -1080,7 +991,6 @@ Layer stack
 .. req:: Copper weight and plating parameters
    :id: REQ_BRD_048
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Layer stack
    :kicad: partial
@@ -1103,7 +1013,6 @@ Layer stack
 .. req:: Layer stack templates
    :id: REQ_BRD_049
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Layer stack
    :kicad: partial
@@ -1126,7 +1035,6 @@ Layer stack
 .. req:: Layer stack table export
    :id: REQ_BRD_050
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Layer stack
    :kicad: partial
@@ -1149,7 +1057,6 @@ Layer stack
 .. req:: Layer stack table on the board
    :id: REQ_BRD_052
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Layer stack
    :kicad: yes
@@ -1173,7 +1080,6 @@ Layer stack
 .. req:: Board characteristics table
    :id: REQ_BRD_053
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Layer stack
    :kicad: yes
@@ -1197,7 +1103,6 @@ Layer stack
 .. req:: Layer stack cross-section preview
    :id: REQ_BRD_054
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Layer stack
    :kicad: no
@@ -1219,7 +1124,6 @@ Layer stack
 .. req:: User-defined mechanical layers
    :id: REQ_BRD_055
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Layer stack
    :kicad: yes
@@ -1242,7 +1146,6 @@ Layer stack
 .. req:: Front and back layer pairing
    :id: REQ_BRD_056
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Layer stack
    :kicad: yes
@@ -1265,7 +1168,6 @@ Layer stack
 .. req:: Move layer content
    :id: REQ_BRD_057
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Layer stack
    :kicad: yes
@@ -1288,7 +1190,6 @@ Layer stack
 .. req:: Swap layer content
    :id: REQ_BRD_058
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Layer stack
    :kicad: yes
@@ -1310,7 +1211,6 @@ Layer stack
 .. req:: Single-layer board outputs
    :id: REQ_BRD_059
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Layer stack
    :kicad: yes
@@ -1336,7 +1236,6 @@ Board and design setup
 .. req:: Central board setup dialog
    :id: REQ_BRD_060
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1359,7 +1258,6 @@ Board and design setup
 .. req:: Drawing sheet size
    :id: REQ_BRD_061
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1381,7 +1279,6 @@ Board and design setup
 .. req:: Display units and precision
    :id: REQ_BRD_062
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1403,7 +1300,6 @@ Board and design setup
 .. req:: Fixed absolute origin
    :id: REQ_BRD_063
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1424,34 +1320,9 @@ Board and design setup
    - kicad:pcbnew/tools/pcb_actions.cpp
    - kicad:pcbnew/dialogs/panel_pcbnew_display_origin.cpp
 
-.. req:: Local relative origin
-   :id: REQ_BRD_065
-   :status: proposed
-   :priority: must
-   :area: BRD
-   :subarea: Board and design setup
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall let the user set a local origin from which coordinates are shown relative.
-
-   KiCad 'common.Control.gridSetOrigin/gridResetOrigin', 'EditorControl.drillSetOrigin/drillResetOrigin', local origin (space bar). Altium 'Edit » Origin » Set'. Allegro 'Setup > Change Drawing Origin', datums.
-
-   Surveyed as: SRV_BRD_041.
-
-   Sources:
-
-   - kicad:common/tool/actions.cpp
-   - kicad:pcbnew/tools/pcb_actions.cpp
-   - kicad:pcbnew/dialogs/panel_pcbnew_display_origin.cpp
-
 .. req:: Drill and placement origin setting
    :id: REQ_BRD_066
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1475,7 +1346,6 @@ Board and design setup
 .. req:: Grid presets
    :id: REQ_BRD_067
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1499,7 +1369,6 @@ Board and design setup
 .. req:: Independent X and Y grid spacing
    :id: REQ_BRD_068
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1508,7 +1377,7 @@ Board and design setup
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall allow different X and Y spacing in one grid.
+   ticad shall let the user set different X and Y spacing in one grid.
 
    KiCad grid list, fast grid 1/2, grid overrides for connected items, wires, vias, text, graphics ('common.Control.gridPreset', 'toggleGridOverrides'). Altium Grid Manager with object-purpose (Comp) grids and priorities, '.PCBGrid' export. Allegro 'Setup > Grids' per-layer etch/non-etch grids.
 
@@ -1523,7 +1392,6 @@ Board and design setup
 .. req:: Grids per object type
    :id: REQ_BRD_069
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1547,7 +1415,6 @@ Board and design setup
 .. req:: Local Cartesian grids
    :id: REQ_BRD_070
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Board and design setup
    :kicad: partial
@@ -1570,7 +1437,6 @@ Board and design setup
 .. req:: Polar grids
    :id: REQ_BRD_071
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Board and design setup
    :kicad: partial
@@ -1593,7 +1459,6 @@ Board and design setup
 .. req:: Predefined track and via sizes
    :id: REQ_BRD_072
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1615,7 +1480,6 @@ Board and design setup
 .. req:: Text and graphics defaults per layer class
    :id: REQ_BRD_073
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1637,7 +1501,6 @@ Board and design setup
 .. req:: Dimension defaults
    :id: REQ_BRD_074
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1659,7 +1522,6 @@ Board and design setup
 .. req:: Solder mask global settings
    :id: REQ_BRD_075
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1681,7 +1543,6 @@ Board and design setup
 .. req:: Paste global settings
    :id: REQ_BRD_076
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1703,7 +1564,6 @@ Board and design setup
 .. req:: Via tenting
    :id: REQ_BRD_077
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1725,7 +1585,6 @@ Board and design setup
 .. req:: Per-footprint and per-pad mask overrides
    :id: REQ_BRD_078
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1747,7 +1606,6 @@ Board and design setup
 .. req:: Zone defaults
    :id: REQ_BRD_079
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1770,7 +1628,6 @@ Board and design setup
 .. req:: Board text variables
    :id: REQ_BRD_080
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1793,7 +1650,6 @@ Board and design setup
 .. req:: Import settings from another board
    :id: REQ_BRD_081
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1815,7 +1671,6 @@ Board and design setup
 .. req:: Board templates
    :id: REQ_BRD_082
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1838,7 +1693,6 @@ Board and design setup
 .. req:: Rotation increment
    :id: REQ_BRD_083
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1860,7 +1714,6 @@ Board and design setup
 .. req:: Angle snapping mode
    :id: REQ_BRD_084
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Board and design setup
    :kicad: yes
@@ -1885,7 +1738,6 @@ Interactive component placement
 .. req:: Place footprint from library
    :id: REQ_BRD_085
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -1909,7 +1761,6 @@ Interactive component placement
 .. req:: Place from unplaced component list
    :id: REQ_BRD_086
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -1922,7 +1773,7 @@ Interactive component placement
 
    KiCad has a footprint chooser, a place-footprint action and a find-and-move action that finds an item by reference. Altium drags from the Components panel or moves a component chosen by designator to the cursor. Allegro places manually from a placement list by reference designator, part or symbol, and OrCAD X places from engineering change orders.
 
-   Surveyed as: SRV_BRD_053.
+   Surveyed as: SRV_BRD_053, SRV_BRD_126.
 
    Sources:
 
@@ -1933,7 +1784,6 @@ Interactive component placement
 .. req:: Find and move by reference designator
    :id: REQ_BRD_087
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -1957,7 +1807,6 @@ Interactive component placement
 .. req:: Move with reference point
    :id: REQ_BRD_088
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -1981,7 +1830,6 @@ Interactive component placement
 .. req:: Exact numeric move
    :id: REQ_BRD_089
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2005,7 +1853,6 @@ Interactive component placement
 .. req:: Move individually
    :id: REQ_BRD_090
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2028,7 +1875,6 @@ Interactive component placement
 .. req:: Rotate by increment
    :id: REQ_BRD_091
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2051,7 +1897,6 @@ Interactive component placement
 .. req:: Rotate by entered angle
    :id: REQ_BRD_092
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2074,7 +1919,6 @@ Interactive component placement
 .. req:: Flip component to opposite side
    :id: REQ_BRD_093
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2097,7 +1941,6 @@ Interactive component placement
 .. req:: Swap component positions
    :id: REQ_BRD_094
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2120,7 +1963,6 @@ Interactive component placement
 .. req:: Align components
    :id: REQ_BRD_095
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2144,7 +1986,6 @@ Interactive component placement
 .. req:: Distribute components
    :id: REQ_BRD_096
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2168,7 +2009,6 @@ Interactive component placement
 .. req:: Align to anchor item
    :id: REQ_BRD_097
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Interactive component placement
    :kicad: partial
@@ -2192,7 +2032,6 @@ Interactive component placement
 .. req:: Alignment guides during move
    :id: REQ_BRD_098
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Interactive component placement
    :kicad: partial
@@ -2216,7 +2055,6 @@ Interactive component placement
 .. req:: Snap to grid
    :id: REQ_BRD_099
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2240,7 +2078,6 @@ Interactive component placement
 .. req:: Snap to object features
    :id: REQ_BRD_100
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2264,7 +2101,6 @@ Interactive component placement
 .. req:: Move to grid
    :id: REQ_BRD_101
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Interactive component placement
    :kicad: no
@@ -2286,7 +2122,6 @@ Interactive component placement
 .. req:: Push placement mode
    :id: REQ_BRD_102
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Interactive component placement
    :kicad: no
@@ -2308,7 +2143,6 @@ Interactive component placement
 .. req:: Avoid placement mode
    :id: REQ_BRD_103
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Interactive component placement
    :kicad: no
@@ -2330,7 +2164,6 @@ Interactive component placement
 .. req:: Stretch tracks when moving a component
    :id: REQ_BRD_104
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2339,7 +2172,7 @@ Interactive component placement
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall keep the tracks of a moved component attached by stretching them when the user selects stretch mode.
+   ticad shall provide a move mode in which the tracks of a moved component stay attached by stretching.
 
    KiCad drag ('InteractiveRouter.InlineDrag' / drag footprints with tracks). Altium drag with connected tracks option. Presto moves components and dynamically adjusts routed traces; Allegro 'Slide' / move with stretch etch option.
 
@@ -2353,7 +2186,6 @@ Interactive component placement
 .. req:: Re-route tracks when moving a component
    :id: REQ_BRD_105
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2362,7 +2194,7 @@ Interactive component placement
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall keep the tracks of a moved component attached by re-routing them when the user selects re-route mode.
+   ticad shall provide a move mode in which the tracks of a moved component stay attached by re-routing.
 
    KiCad drag ('InteractiveRouter.InlineDrag' / drag footprints with tracks). Altium drag with connected tracks option. Presto moves components and dynamically adjusts routed traces; Allegro 'Slide' / move with stretch etch option.
 
@@ -2376,7 +2208,6 @@ Interactive component placement
 .. req:: Live ratsnest during move
    :id: REQ_BRD_106
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Interactive component placement
    :kicad: partial
@@ -2399,7 +2230,6 @@ Interactive component placement
 .. req:: Optimal position vector
    :id: REQ_BRD_107
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Interactive component placement
    :kicad: partial
@@ -2419,33 +2249,9 @@ Interactive component placement
    - kicad:pcbnew/tools/pcb_actions.cpp
    - https://www.altium.com/documentation/altium-designer/pcb/placing-components/advanced-tools
 
-.. req:: Lock and unlock items
-   :id: REQ_BRD_108
-   :status: proposed
-   :priority: must
-   :area: BRD
-   :subarea: Interactive component placement
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall lock components and other items so that interactive edits do not move them.
-
-   KiCad 'EditorControl.lock/unlock/toggleLock'. Altium Locked property, Primitives/Strings locks. Allegro 'Edit > Fix/Unfix' (FIXED property).
-
-   Surveyed as: SRV_BRD_067.
-
-   Sources:
-
-   - kicad:pcbnew/tools/pcb_actions.cpp
-   - https://www.altium.com/documentation/altium-designer/pcb/placing-components
-
 .. req:: Lock state display
    :id: REQ_BRD_109
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2468,7 +2274,6 @@ Interactive component placement
 .. req:: Bulk lock editing
    :id: REQ_BRD_110
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2477,7 +2282,7 @@ Interactive component placement
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall set or clear the lock of all selected items in one command.
+   ticad shall lock or unlock all selected items in one command so that interactive edits do not move a locked item.
 
    KiCad 'EditorControl.lock/unlock/toggleLock'. Altium Locked property, Primitives/Strings locks. Allegro 'Edit > Fix/Unfix' (FIXED property).
 
@@ -2491,7 +2296,6 @@ Interactive component placement
 .. req:: Duplicate with designator increment
    :id: REQ_BRD_111
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2515,7 +2319,6 @@ Interactive component placement
 .. req:: Paste keeping net names
    :id: REQ_BRD_112
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2524,7 +2327,7 @@ Interactive component placement
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall paste copied items with their net names kept when the user selects that option.
+   ticad shall provide a paste mode that keeps the net names of the pasted items.
 
    KiCad duplicate / duplicate-increment, 'copyWithReference', paste special. Altium 'Edit » Paste Special' (Paste Array, keep net name, duplicate designator). Allegro 'Edit > Copy', Presto Paste Special.
 
@@ -2539,7 +2342,6 @@ Interactive component placement
 .. req:: Paste at original location
    :id: REQ_BRD_113
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2548,7 +2350,7 @@ Interactive component placement
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall paste copied items at their original location when the user selects that option.
+   ticad shall provide a paste mode that places the pasted items at their original location.
 
    KiCad duplicate / duplicate-increment, 'copyWithReference', paste special. Altium 'Edit » Paste Special' (Paste Array, keep net name, duplicate designator). Allegro 'Edit > Copy', Presto Paste Special.
 
@@ -2563,7 +2365,6 @@ Interactive component placement
 .. req:: Component text positioning
    :id: REQ_BRD_114
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2586,7 +2387,6 @@ Interactive component placement
 .. req:: Component text visibility
    :id: REQ_BRD_115
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2609,7 +2409,6 @@ Interactive component placement
 .. req:: Reset component text to library
    :id: REQ_BRD_116
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2632,7 +2431,6 @@ Interactive component placement
 .. req:: Assembly designator layer
    :id: REQ_BRD_117
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2654,7 +2452,6 @@ Interactive component placement
 .. req:: Selection filters
    :id: REQ_BRD_119
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Interactive component placement
    :kicad: yes
@@ -2676,7 +2473,6 @@ Interactive component placement
 .. req:: Placement editing mode
    :id: REQ_BRD_120
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Interactive component placement
    :kicad: partial
@@ -2698,7 +2494,6 @@ Interactive component placement
 .. req:: Explode component to primitives
    :id: REQ_BRD_121
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Interactive component placement
    :kicad: partial
@@ -2721,7 +2516,6 @@ Interactive component placement
 .. req:: Add primitives to component
    :id: REQ_BRD_122
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Interactive component placement
    :kicad: partial
@@ -2747,7 +2541,6 @@ Placement automation
 .. req:: Initial spread of unplaced components
    :id: REQ_BRD_123
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Placement automation
    :kicad: yes
@@ -2770,7 +2563,6 @@ Placement automation
 .. req:: Arrange within rectangle
    :id: REQ_BRD_124
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement automation
    :kicad: partial
@@ -2794,7 +2586,6 @@ Placement automation
 .. req:: Arrange within room
    :id: REQ_BRD_125
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement automation
    :kicad: partial
@@ -2818,7 +2609,6 @@ Placement automation
 .. req:: Arrange outside board
    :id: REQ_BRD_126
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement automation
    :kicad: partial
@@ -2842,7 +2632,6 @@ Placement automation
 .. req:: Cross-placement one by one
    :id: REQ_BRD_127
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement automation
    :kicad: partial
@@ -2866,7 +2655,6 @@ Placement automation
 .. req:: Cross-placement as cluster
    :id: REQ_BRD_128
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement automation
    :kicad: partial
@@ -2890,7 +2678,6 @@ Placement automation
 .. req:: Select by schematic sheet
    :id: REQ_BRD_129
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Placement automation
    :kicad: yes
@@ -2912,7 +2699,6 @@ Placement automation
 .. req:: Select by hierarchical block
    :id: REQ_BRD_130
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Placement automation
    :kicad: yes
@@ -2934,7 +2720,6 @@ Placement automation
 .. req:: Select by component class
    :id: REQ_BRD_131
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Placement automation
    :kicad: yes
@@ -2956,7 +2741,6 @@ Placement automation
 .. req:: Place from file
    :id: REQ_BRD_132
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement automation
    :kicad: partial
@@ -2980,7 +2764,6 @@ Placement automation
 .. req:: Export placement file
    :id: REQ_BRD_133
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement automation
    :kicad: partial
@@ -2989,7 +2772,7 @@ Placement automation
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall export component positions as a placement file that the user can reuse.
+   ticad shall export component positions as a placement file in the format read by placement from file.
 
    Altium 'Place From File'. OrCAD X/Allegro placement files ('File > Import > Placement'). KiCad exports position files but imports placement only via footprint associations/scripting.
 
@@ -3004,7 +2787,6 @@ Placement automation
 .. req:: Automatic placement
    :id: REQ_BRD_134
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Placement automation
    :kicad: partial
@@ -3027,7 +2809,6 @@ Placement automation
 .. req:: Geographic re-annotation
    :id: REQ_BRD_135
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement automation
    :kicad: yes
@@ -3049,7 +2830,6 @@ Placement automation
 .. req:: Reference change back-annotation
    :id: REQ_BRD_136
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement automation
    :kicad: yes
@@ -3071,7 +2851,6 @@ Placement automation
 .. req:: Placement density map
    :id: REQ_BRD_137
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Placement automation
    :kicad: no
@@ -3093,7 +2872,6 @@ Placement automation
 .. req:: Placement statistics
    :id: REQ_BRD_138
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement automation
    :kicad: yes
@@ -3115,7 +2893,6 @@ Placement automation
 .. req:: Board utilisation
    :id: REQ_BRD_139
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement automation
    :kicad: yes
@@ -3140,7 +2917,6 @@ Rooms, rule areas and keep-outs
 .. req:: Rooms bound to components
    :id: REQ_BRD_140
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: yes
@@ -3165,7 +2941,6 @@ Rooms, rule areas and keep-outs
 .. req:: Room moves its contents
    :id: REQ_BRD_141
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: yes
@@ -3190,7 +2965,6 @@ Rooms, rule areas and keep-outs
 .. req:: Component outside its room
    :id: REQ_BRD_142
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: yes
@@ -3215,7 +2989,6 @@ Rooms, rule areas and keep-outs
 .. req:: Automatic room generation
    :id: REQ_BRD_143
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: yes
@@ -3238,7 +3011,6 @@ Rooms, rule areas and keep-outs
 .. req:: Rules scoped to a rule area
    :id: REQ_BRD_144
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: yes
@@ -3261,7 +3033,6 @@ Rooms, rule areas and keep-outs
 .. req:: Keep-out rule areas by object type
    :id: REQ_BRD_145
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: yes
@@ -3284,7 +3055,6 @@ Rooms, rule areas and keep-outs
 .. req:: Package keep-in areas
    :id: REQ_BRD_146
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: partial
@@ -3308,7 +3078,6 @@ Rooms, rule areas and keep-outs
 .. req:: Route keep-in areas
    :id: REQ_BRD_147
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: partial
@@ -3332,7 +3101,6 @@ Rooms, rule areas and keep-outs
 .. req:: Height-restricted areas
    :id: REQ_BRD_148
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: no
@@ -3355,7 +3123,6 @@ Rooms, rule areas and keep-outs
 .. req:: Component height from 3D model
    :id: REQ_BRD_151
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: no
@@ -3378,7 +3145,6 @@ Rooms, rule areas and keep-outs
 .. req:: Convert graphics to rule areas
    :id: REQ_BRD_152
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: yes
@@ -3400,7 +3166,6 @@ Rooms, rule areas and keep-outs
 .. req:: Convert graphics to zones
    :id: REQ_BRD_153
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: yes
@@ -3422,7 +3187,6 @@ Rooms, rule areas and keep-outs
 .. req:: Convert rule areas and zones to graphics
    :id: REQ_BRD_154
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: yes
@@ -3444,7 +3208,6 @@ Rooms, rule areas and keep-outs
 .. req:: Board side restriction
    :id: REQ_BRD_156
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: partial
@@ -3466,7 +3229,6 @@ Rooms, rule areas and keep-outs
 .. req:: Board side violation check
    :id: REQ_BRD_157
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: partial
@@ -3488,7 +3250,6 @@ Rooms, rule areas and keep-outs
 .. req:: Component orientation restriction
    :id: REQ_BRD_158
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Rooms, rule areas and keep-outs
    :kicad: partial
@@ -3507,35 +3268,12 @@ Rooms, rule areas and keep-outs
 
    - kicad:pcbnew/drc/drc_rule_parser.cpp
 
-.. req:: Component orientation violation check
-   :id: REQ_BRD_159
-   :status: proposed
-   :priority: could
-   :area: BRD
-   :subarea: Rooms, rule areas and keep-outs
-   :kicad: partial
-   :altium: yes
-   :orcad: unknown
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall flag a component whose rotation is not allowed for its class.
-
-   Altium Component Orientations rule. Allegro placement orientation constraint. KiCad via custom 'assertion' rules on orientation.
-
-   Surveyed as: SRV_BRD_095.
-
-   Sources:
-
-   - kicad:pcbnew/drc/drc_rule_parser.cpp
-
 Groups, arrays and layout reuse
 -------------------------------
 
 .. req:: Groups
    :id: REQ_BRD_160
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3558,7 +3296,6 @@ Groups, arrays and layout reuse
 .. req:: Group editing
    :id: REQ_BRD_161
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3582,7 +3319,6 @@ Groups, arrays and layout reuse
 .. req:: Rectangular array duplication
    :id: REQ_BRD_162
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3608,7 +3344,6 @@ Groups, arrays and layout reuse
 .. req:: Rectangular array arrangement
    :id: REQ_BRD_163
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3631,7 +3366,6 @@ Groups, arrays and layout reuse
 .. req:: Array reference renumbering
    :id: REQ_BRD_164
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3654,7 +3388,6 @@ Groups, arrays and layout reuse
 .. req:: Circular array duplication
    :id: REQ_BRD_165
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3676,7 +3409,6 @@ Groups, arrays and layout reuse
 .. req:: Circular array arrangement
    :id: REQ_BRD_166
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3685,7 +3417,7 @@ Groups, arrays and layout reuse
    :allegro: partial
    :ticad: unassessed
 
-   ticad shall arrange the items of a selection around a centre point with a user-set angle step, count and start angle, rotating the items when the user selects that option.
+   ticad shall arrange the items of a selection around a centre point with a user-set angle step, count and start angle and a user-selected choice between rotating the items and keeping their orientation.
 
    KiCad circular array (centre, angle, count, rotate items). Altium Paste Array (circular). Allegro 'Place > Polar' / copy with rotation (partial).
 
@@ -3698,7 +3430,6 @@ Groups, arrays and layout reuse
 .. req:: Multi-channel placement replication
    :id: REQ_BRD_167
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3723,7 +3454,6 @@ Groups, arrays and layout reuse
 .. req:: Multi-channel routing replication
    :id: REQ_BRD_168
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3748,7 +3478,6 @@ Groups, arrays and layout reuse
 .. req:: Manual mapping for replication
    :id: REQ_BRD_169
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: partial
@@ -3771,7 +3500,6 @@ Groups, arrays and layout reuse
 .. req:: Update replicated instances
    :id: REQ_BRD_170
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3794,7 +3522,6 @@ Groups, arrays and layout reuse
 .. req:: Reusable layout blocks in a library
    :id: REQ_BRD_171
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3819,7 +3546,6 @@ Groups, arrays and layout reuse
 .. req:: Place design block in a board
    :id: REQ_BRD_172
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3844,7 +3570,6 @@ Groups, arrays and layout reuse
 .. req:: Update design block from source
    :id: REQ_BRD_173
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3867,7 +3592,6 @@ Groups, arrays and layout reuse
 .. req:: Push design block edits to source
    :id: REQ_BRD_174
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3890,7 +3614,6 @@ Groups, arrays and layout reuse
 .. req:: Append layout from another board
    :id: REQ_BRD_175
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3913,7 +3636,6 @@ Groups, arrays and layout reuse
 .. req:: Paste layout between boards
    :id: REQ_BRD_176
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: yes
@@ -3936,7 +3658,6 @@ Groups, arrays and layout reuse
 .. req:: Copy placement pattern to a matching set
    :id: REQ_BRD_177
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Groups, arrays and layout reuse
    :kicad: partial
@@ -3962,7 +3683,6 @@ Footprint updates, changes and swapping
 .. req:: Update footprints from library
    :id: REQ_BRD_178
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Footprint updates, changes and swapping
    :kicad: yes
@@ -3984,7 +3704,6 @@ Footprint updates, changes and swapping
 .. req:: Footprint update scope
    :id: REQ_BRD_179
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Footprint updates, changes and swapping
    :kicad: yes
@@ -4006,7 +3725,6 @@ Footprint updates, changes and swapping
 .. req:: Keep local overrides on update
    :id: REQ_BRD_180
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Footprint updates, changes and swapping
    :kicad: yes
@@ -4015,7 +3733,7 @@ Footprint updates, changes and swapping
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall keep local overrides of a footprint during an update when the user selects that option.
+   ticad shall let the user choose for each footprint update whether local overrides of the footprint are kept or replaced.
 
    KiCad 'GlobalEdit.updateFootprint(s)' with options to reset text layers/sizes/positions/content, fabrication attributes, clearance overrides, 3D models, remove extra text. Altium 'Tools » Update From PCB Libraries'. Allegro 'Place > Update Symbols'.
 
@@ -4028,7 +3746,6 @@ Footprint updates, changes and swapping
 .. req:: Change footprint
    :id: REQ_BRD_181
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Footprint updates, changes and swapping
    :kicad: yes
@@ -4050,7 +3767,6 @@ Footprint updates, changes and swapping
 .. req:: Footprint change back-annotation
    :id: REQ_BRD_182
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Footprint updates, changes and swapping
    :kicad: yes
@@ -4072,7 +3788,6 @@ Footprint updates, changes and swapping
 .. req:: Footprint difference from library
    :id: REQ_BRD_183
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Footprint updates, changes and swapping
    :kicad: yes
@@ -4096,7 +3811,6 @@ Footprint updates, changes and swapping
 .. req:: Edit footprint in place
    :id: REQ_BRD_184
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Footprint updates, changes and swapping
    :kicad: yes
@@ -4115,32 +3829,9 @@ Footprint updates, changes and swapping
 
    - kicad:pcbnew/tools/pcb_actions.cpp
 
-.. req:: Save edited footprint to library
-   :id: REQ_BRD_185
-   :status: proposed
-   :priority: should
-   :area: BRD
-   :subarea: Footprint updates, changes and swapping
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall save a footprint edited in place to the library.
-
-   KiCad 'ModuleEditor.loadFootprintFromBoard'/'saveFootprintToBoard'. Altium 'Edit Footprint' in place. Allegro 'Edit Symbol' (in-design symbol edit).
-
-   Surveyed as: SRV_BRD_109.
-
-   Sources:
-
-   - kicad:pcbnew/tools/pcb_actions.cpp
-
 .. req:: Automatic pin and gate swap optimisation
    :id: REQ_BRD_190
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Footprint updates, changes and swapping
    :kicad: no
@@ -4162,7 +3853,6 @@ Footprint updates, changes and swapping
 .. req:: 3D model path remapping
    :id: REQ_BRD_192
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Footprint updates, changes and swapping
    :kicad: yes
@@ -4188,7 +3878,6 @@ Variants and assembly options
 .. req:: Assembly variants
    :id: REQ_BRD_193
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Variants and assembly options
    :kicad: yes
@@ -4214,7 +3903,6 @@ Variants and assembly options
 .. req:: Variant field overrides
    :id: REQ_BRD_194
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Variants and assembly options
    :kicad: yes
@@ -4227,17 +3915,19 @@ Variants and assembly options
 
    KiCad 10 'FOOTPRINT_VARIANT' (per-variant DNP, exclusions, field overrides, synced from schematic). Altium Variant Manager (Fitted/Not Fitted/Alternate). Allegro/OrCAD X variants from Capture CIS with variant assembly outputs.
 
-   Surveyed as: SRV_BRD_115.
+   Surveyed as: SRV_BRD_115, SRV_OUT_049.
 
    Sources:
 
    - kicad:pcbnew/footprint.h
    - https://www.altium.com/documentation/altium-designer/design-variants
+   - kicad:common/jobs/job_export_pcb_plot.h
+   - kicad:common/jobs/job_export_pcb_pos.h
+   - https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/54126/allegro-assembly-drawing-and-pick-n-place-exportation-for-variant-excluding-not-fitted-parts
 
 .. req:: Active variant selection
    :id: REQ_BRD_195
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Variants and assembly options
    :kicad: yes
@@ -4260,7 +3950,6 @@ Variants and assembly options
 .. req:: Not-fitted display on canvas
    :id: REQ_BRD_196
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Variants and assembly options
    :kicad: yes
@@ -4282,7 +3971,6 @@ Variants and assembly options
 .. req:: Not-fitted display in 3D
    :id: REQ_BRD_197
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Variants and assembly options
    :kicad: yes
@@ -4304,7 +3992,6 @@ Variants and assembly options
 .. req:: Exclude from BOM
    :id: REQ_BRD_198
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Variants and assembly options
    :kicad: yes
@@ -4327,7 +4014,6 @@ Variants and assembly options
 .. req:: Exclude from placement output
    :id: REQ_BRD_199
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Variants and assembly options
    :kicad: yes
@@ -4350,7 +4036,6 @@ Variants and assembly options
 .. req:: Alternate components per variant
    :id: REQ_BRD_200
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Variants and assembly options
    :kicad: partial
@@ -4359,7 +4044,7 @@ Variants and assembly options
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall allow alternative components to occupy the same location in different variants without reporting DRC conflicts between them.
+   ticad shall place alternative components at the same location in different variants without reporting DRC conflicts between them.
 
    Altium alternate parts in variants; KiCad/Allegro: overlapping alternates require DRC exclusions or rules.
 
@@ -4372,7 +4057,6 @@ Variants and assembly options
 .. req:: Board-only components
    :id: REQ_BRD_201
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Variants and assembly options
    :kicad: yes
@@ -4397,7 +4081,6 @@ Placement checking
 .. req:: Live courtyard collision during move
    :id: REQ_BRD_202
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Placement checking
    :kicad: yes
@@ -4422,7 +4105,6 @@ Placement checking
 .. req:: Component clearance rule
    :id: REQ_BRD_203
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Placement checking
    :kicad: yes
@@ -4445,7 +4127,6 @@ Placement checking
 .. req:: Courtyard validity check
    :id: REQ_BRD_204
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Placement checking
    :kicad: yes
@@ -4469,7 +4150,6 @@ Placement checking
 .. req:: Component 3D collision check
    :id: REQ_BRD_205
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement checking
    :kicad: partial
@@ -4494,7 +4174,6 @@ Placement checking
 .. req:: Mechanical body collision check
    :id: REQ_BRD_206
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement checking
    :kicad: no
@@ -4519,7 +4198,6 @@ Placement checking
 .. req:: Component outside board check
    :id: REQ_BRD_207
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Placement checking
    :kicad: yes
@@ -4541,7 +4219,6 @@ Placement checking
 .. req:: Component over cut-out check
    :id: REQ_BRD_208
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Placement checking
    :kicad: yes
@@ -4563,7 +4240,6 @@ Placement checking
 .. req:: Component in keep-out check
    :id: REQ_BRD_209
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Placement checking
    :kicad: yes
@@ -4585,7 +4261,6 @@ Placement checking
 .. req:: Unplaced components report
    :id: REQ_BRD_210
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement checking
    :kicad: partial
@@ -4604,32 +4279,9 @@ Placement checking
 
    - https://www.ema-eda.com/how-to-page/how-to-quick-place-components-on-the-pcb-with-orcad-x/
 
-.. req:: Placement from unplaced list
-   :id: REQ_BRD_211
-   :status: proposed
-   :priority: should
-   :area: BRD
-   :subarea: Placement checking
-   :kicad: partial
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall let the user select and place components directly from the unplaced components list.
-
-   KiCad off-board footprints shown via selection; Altium Components outside board; Allegro 'Place > Manually' unplaced list and Unplaced report.
-
-   Surveyed as: SRV_BRD_126.
-
-   Sources:
-
-   - https://www.ema-eda.com/how-to-page/how-to-quick-place-components-on-the-pcb-with-orcad-x/
-
 .. req:: Footprint net check
    :id: REQ_BRD_212
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Placement checking
    :kicad: yes
@@ -4654,7 +4306,6 @@ Mechanical items
 .. req:: Mounting holes
    :id: REQ_BRD_213
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Mechanical items
    :kicad: yes
@@ -4663,7 +4314,7 @@ Mechanical items
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall place mounting holes, plated or non-plated, with optional pad ring, rule area and net.
+   ticad shall place mounting holes with user-set plating, pad ring, rule area and net.
 
    KiCad mounting hole footprints (board-only, NPTH pads). Altium free pads/mechanical components. Allegro mechanical symbols / 'Place > Manually > Mechanical Symbols'.
 
@@ -4677,7 +4328,6 @@ Mechanical items
 .. req:: Fiducials
    :id: REQ_BRD_214
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Mechanical items
    :kicad: yes
@@ -4699,7 +4349,6 @@ Mechanical items
 .. req:: Fiducial flagging for assembly
    :id: REQ_BRD_215
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Mechanical items
    :kicad: yes
@@ -4721,7 +4370,6 @@ Mechanical items
 .. req:: Tooling holes
    :id: REQ_BRD_216
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Mechanical items
    :kicad: yes
@@ -4743,7 +4391,6 @@ Mechanical items
 .. req:: Test point placement
    :id: REQ_BRD_217
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Mechanical items
    :kicad: partial
@@ -4766,7 +4413,6 @@ Mechanical items
 .. req:: Test point flagging
    :id: REQ_BRD_218
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Mechanical items
    :kicad: partial
@@ -4789,7 +4435,6 @@ Mechanical items
 .. req:: Test coverage and probe spacing report
    :id: REQ_BRD_219
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Mechanical items
    :kicad: partial
@@ -4812,7 +4457,6 @@ Mechanical items
 .. req:: Automatic test point generation
    :id: REQ_BRD_220
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Mechanical items
    :kicad: no
@@ -4834,7 +4478,6 @@ Mechanical items
 .. req:: Radial and diameter dimensions
    :id: REQ_BRD_223
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Mechanical items
    :kicad: partial
@@ -4856,7 +4499,6 @@ Mechanical items
 .. req:: Leader callouts
    :id: REQ_BRD_226
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Mechanical items
    :kicad: partial
@@ -4878,7 +4520,6 @@ Mechanical items
 .. req:: Object-to-object measurement
    :id: REQ_BRD_229
    :status: proposed
-   :priority: must
    :area: BRD
    :subarea: Mechanical items
    :kicad: yes
@@ -4900,7 +4541,6 @@ Mechanical items
 .. req:: Fabrication notes and drawings
    :id: REQ_BRD_230
    :status: proposed
-   :priority: should
    :area: BRD
    :subarea: Mechanical items
    :kicad: yes
@@ -4922,7 +4562,6 @@ Mechanical items
 .. req:: Reference points
    :id: REQ_BRD_231
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Mechanical items
    :kicad: yes
@@ -4944,7 +4583,6 @@ Mechanical items
 .. req:: Barcodes
    :id: REQ_BRD_232
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Mechanical items
    :kicad: yes
@@ -4966,7 +4604,6 @@ Mechanical items
 .. req:: Logo import
    :id: REQ_BRD_233
    :status: proposed
-   :priority: could
    :area: BRD
    :subarea: Mechanical items
    :kicad: yes

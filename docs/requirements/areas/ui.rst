@@ -3,7 +3,7 @@ Core UI and navigation
 
 .. needtable::
    :filter: area == 'UI'
-   :columns: id, title, priority, kicad, altium, orcad, allegro
+   :columns: id, title, kicad, altium, orcad, allegro
    :style: table
    :sort: id
 
@@ -13,7 +13,6 @@ Canvas rendering and display
 .. req:: GPU-accelerated canvas rendering
    :id: REQ_UI_001
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -37,7 +36,6 @@ Canvas rendering and display
 .. req:: Software rendering fallback
    :id: REQ_UI_002
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -61,7 +59,6 @@ Canvas rendering and display
 .. req:: Antialiasing quality setting
    :id: REQ_UI_003
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -84,7 +81,6 @@ Canvas rendering and display
 .. req:: High-DPI rendering
    :id: REQ_UI_004
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -106,7 +102,6 @@ Canvas rendering and display
 .. req:: Canvas and icon scale override
    :id: REQ_UI_005
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -128,7 +123,6 @@ Canvas rendering and display
 .. req:: Filled and outline item display
    :id: REQ_UI_006
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -151,7 +145,6 @@ Canvas rendering and display
 .. req:: Layer and object class opacity
    :id: REQ_UI_007
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -175,7 +168,6 @@ Canvas rendering and display
 .. req:: Active layer emphasis mode
    :id: REQ_UI_008
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -200,7 +192,6 @@ Canvas rendering and display
 .. req:: Layer emphasis mode hotkey
    :id: REQ_UI_009
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -223,7 +214,6 @@ Canvas rendering and display
 .. req:: Board flip view
    :id: REQ_UI_010
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -246,7 +236,6 @@ Canvas rendering and display
 .. req:: Editing in the flipped view
    :id: REQ_UI_011
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -269,7 +258,6 @@ Canvas rendering and display
 .. req:: Output coordinates independent of view flip
    :id: REQ_UI_012
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -292,7 +280,6 @@ Canvas rendering and display
 .. req:: Active layer drawn on top
    :id: REQ_UI_013
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -315,7 +302,6 @@ Canvas rendering and display
 .. req:: Layer draw order when flipped
    :id: REQ_UI_014
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -338,7 +324,6 @@ Canvas rendering and display
 .. req:: Clearance outline display
    :id: REQ_UI_015
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -360,7 +345,6 @@ Canvas rendering and display
 .. req:: Net name labels
    :id: REQ_UI_016
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -383,7 +367,6 @@ Canvas rendering and display
 .. req:: Pad number labels
    :id: REQ_UI_017
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -406,7 +389,6 @@ Canvas rendering and display
 .. req:: Via layer span labels
    :id: REQ_UI_018
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -429,7 +411,6 @@ Canvas rendering and display
 .. req:: Locked object indication
    :id: REQ_UI_019
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -452,7 +433,6 @@ Canvas rendering and display
 .. req:: Integrated 3D view
    :id: REQ_UI_020
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -476,7 +456,6 @@ Canvas rendering and display
 .. req:: Drawing-sheet border display
    :id: REQ_UI_021
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Canvas rendering and display
    :kicad: yes
@@ -485,7 +464,7 @@ Canvas rendering and display
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall optionally display the drawing-sheet border and title block on the canvas.
+   ticad shall let the user switch the display of the drawing-sheet border and title block on the canvas on and off.
 
    KiCad has "Show page limits". Altium Sheet Settings define and display a sheet area.
 
@@ -502,7 +481,6 @@ Pan and zoom
 .. req:: Zoom about cursor
    :id: REQ_UI_022
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -525,7 +503,6 @@ Pan and zoom
 .. req:: Zoom to fit commands
    :id: REQ_UI_023
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -548,7 +525,6 @@ Pan and zoom
 .. req:: Zoom to area
    :id: REQ_UI_024
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -570,7 +546,6 @@ Pan and zoom
 .. req:: Zoom presets
    :id: REQ_UI_025
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -594,7 +569,6 @@ Pan and zoom
 .. req:: View history navigation
    :id: REQ_UI_026
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -616,7 +590,6 @@ Pan and zoom
 .. req:: Drag panning
    :id: REQ_UI_027
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -639,7 +612,6 @@ Pan and zoom
 .. req:: Keyboard panning
    :id: REQ_UI_028
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -662,7 +634,6 @@ Pan and zoom
 .. req:: Scroll-wheel panning
    :id: REQ_UI_029
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -685,7 +656,6 @@ Pan and zoom
 .. req:: Touchpad two-finger pan
    :id: REQ_UI_030
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -707,7 +677,6 @@ Pan and zoom
 .. req:: Touchpad pinch zoom
    :id: REQ_UI_031
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -729,7 +698,6 @@ Pan and zoom
 .. req:: Touchpad default settings
    :id: REQ_UI_032
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -738,7 +706,7 @@ Pan and zoom
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall provide a set of mouse and gesture defaults for touchpads that the user can restore.
+   ticad shall restore a set of mouse and gesture defaults for touchpads when the user runs the touchpad defaults command.
 
    KiCad has "Reset to Trackpad Defaults".
 
@@ -751,7 +719,6 @@ Pan and zoom
 .. req:: Zoom speed settings
    :id: REQ_UI_033
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -773,7 +740,6 @@ Pan and zoom
 .. req:: Auto-pan during edits
    :id: REQ_UI_034
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -795,7 +761,6 @@ Pan and zoom
 .. req:: Overview pane
    :id: REQ_UI_035
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Pan and zoom
    :kicad: no
@@ -817,7 +782,6 @@ Pan and zoom
 .. req:: Overview pane panning
    :id: REQ_UI_036
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Pan and zoom
    :kicad: no
@@ -839,7 +803,6 @@ Pan and zoom
 .. req:: Overview pane zooming
    :id: REQ_UI_037
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Pan and zoom
    :kicad: no
@@ -861,7 +824,6 @@ Pan and zoom
 .. req:: Saved viewports
    :id: REQ_UI_038
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -883,7 +845,6 @@ Pan and zoom
 .. req:: Jump to location or object
    :id: REQ_UI_039
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Pan and zoom
    :kicad: partial
@@ -906,7 +867,6 @@ Pan and zoom
 .. req:: Arrow-key cursor movement
    :id: REQ_UI_040
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -929,7 +889,6 @@ Pan and zoom
 .. req:: Keyboard click at cursor
    :id: REQ_UI_041
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -952,7 +911,6 @@ Pan and zoom
 .. req:: Optional scrollbars
    :id: REQ_UI_042
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Pan and zoom
    :kicad: yes
@@ -961,7 +919,7 @@ Pan and zoom
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall optionally show scrollbars on the canvas.
+   ticad shall let the user switch the canvas scrollbars on and off.
 
    KiCad has "Show scrollbars in editors".
 
@@ -977,7 +935,6 @@ Grids, snapping and input constraints
 .. req:: User-defined grid list
    :id: REQ_UI_043
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -986,7 +943,7 @@ Grids, snapping and input constraints
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall maintain a list of grids that the user can edit.
+   ticad shall let the user edit a list of grids.
 
    KiCad has 'editGrids' and 'gridPreset'. Altium has the Grid Manager. Allegro uses Setup > Grids.
 
@@ -1001,7 +958,6 @@ Grids, snapping and input constraints
 .. req:: Grid stepping commands
    :id: REQ_UI_044
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1025,7 +981,6 @@ Grids, snapping and input constraints
 .. req:: Grid switching hotkeys
    :id: REQ_UI_045
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1049,7 +1004,6 @@ Grids, snapping and input constraints
 .. req:: Per-object-type grid overrides
    :id: REQ_UI_046
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1072,7 +1026,6 @@ Grids, snapping and input constraints
 .. req:: Grid override toggle
    :id: REQ_UI_047
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1095,7 +1048,6 @@ Grids, snapping and input constraints
 .. req:: Polar snap grids
    :id: REQ_UI_048
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: partial
@@ -1118,7 +1070,6 @@ Grids, snapping and input constraints
 .. req:: Area-limited grids
    :id: REQ_UI_049
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: no
@@ -1141,7 +1092,6 @@ Grids, snapping and input constraints
 .. req:: Grid priority
    :id: REQ_UI_050
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: no
@@ -1164,7 +1114,6 @@ Grids, snapping and input constraints
 .. req:: Grid display style
    :id: REQ_UI_051
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1186,7 +1135,6 @@ Grids, snapping and input constraints
 .. req:: Grid visibility toggle
    :id: REQ_UI_052
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1208,7 +1156,6 @@ Grids, snapping and input constraints
 .. req:: Grid origin
    :id: REQ_UI_053
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1233,7 +1180,6 @@ Grids, snapping and input constraints
 .. req:: Relative origin
    :id: REQ_UI_054
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1242,22 +1188,22 @@ Grids, snapping and input constraints
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall let the user set a relative origin at a picked point.
+   ticad shall let the user set a relative origin at a picked point and show coordinates relative to it.
 
    KiCad has 'resetLocalCoords', and the space bar sets the local origin. Altium Ctrl+End jumps to the relative origin.
 
-   Surveyed as: SRV_UI_032.
+   Surveyed as: SRV_UI_032, SRV_BRD_041.
 
    Sources:
 
    - kicad:common/tool/actions.cpp
    - kicad:pcbnew/dialogs/panel_pcbnew_display_origin.cpp
    - https://www.altium.com/documentation/altium-designer/pcb/cursor-snap-system
+   - kicad:pcbnew/tools/pcb_actions.cpp
 
 .. req:: Axis direction setting
    :id: REQ_UI_055
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1279,7 +1225,6 @@ Grids, snapping and input constraints
 .. req:: Readout origin setting
    :id: REQ_UI_056
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1301,7 +1246,6 @@ Grids, snapping and input constraints
 .. req:: Object hotspot snapping
    :id: REQ_UI_057
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1326,7 +1270,6 @@ Grids, snapping and input constraints
 .. req:: Alignment guide display
    :id: REQ_UI_058
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: partial
@@ -1349,7 +1292,6 @@ Grids, snapping and input constraints
 .. req:: Alignment guide snapping
    :id: REQ_UI_059
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: partial
@@ -1372,7 +1314,6 @@ Grids, snapping and input constraints
 .. req:: User guide lines
    :id: REQ_UI_060
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: no
@@ -1394,7 +1335,6 @@ Grids, snapping and input constraints
 .. req:: User snap points
    :id: REQ_UI_061
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: no
@@ -1416,7 +1356,6 @@ Grids, snapping and input constraints
 .. req:: Temporary grid snap suspension
    :id: REQ_UI_062
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1439,7 +1378,6 @@ Grids, snapping and input constraints
 .. req:: Temporary object snap suspension
    :id: REQ_UI_063
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1462,7 +1400,6 @@ Grids, snapping and input constraints
 .. req:: Angle constraint modes
    :id: REQ_UI_064
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1485,7 +1422,6 @@ Grids, snapping and input constraints
 .. req:: Angle constraint hotkey
    :id: REQ_UI_065
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1508,7 +1444,6 @@ Grids, snapping and input constraints
 .. req:: Typed coordinate entry during commands
    :id: REQ_UI_066
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: partial
@@ -1531,7 +1466,6 @@ Grids, snapping and input constraints
 .. req:: Arithmetic expressions in numeric fields
    :id: REQ_UI_067
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1555,7 +1489,6 @@ Grids, snapping and input constraints
 .. req:: Unit suffixes in numeric fields
    :id: REQ_UI_068
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1579,7 +1512,6 @@ Grids, snapping and input constraints
 .. req:: Rotation step setting
    :id: REQ_UI_069
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Grids, snapping and input constraints
    :kicad: yes
@@ -1604,7 +1536,6 @@ Units, cursor and readouts
 .. req:: Unit systems
    :id: REQ_UI_070
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Units, cursor and readouts
    :kicad: yes
@@ -1613,7 +1544,7 @@ Units, cursor and readouts
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall display and accept lengths in millimetres, mils or inches, as selected by the user.
+   ticad shall display and accept lengths, including those in dialogs, in millimetres, mils or inches, as selected by the user.
 
    KiCad has 'metricUnits', 'imperialUnits' and 'mils'. Allegro sets units in Setup > Design Parameters.
 
@@ -1627,7 +1558,6 @@ Units, cursor and readouts
 .. req:: Unit toggle hotkey
    :id: REQ_UI_071
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Units, cursor and readouts
    :kicad: yes
@@ -1647,33 +1577,9 @@ Units, cursor and readouts
    - kicad:common/tool/actions.cpp
    - https://www.altium.com/documentation/altium-designer/pcb/environment-setup
 
-.. req:: Dialog units follow selection
-   :id: REQ_UI_072
-   :status: proposed
-   :priority: must
-   :area: UI
-   :subarea: Units, cursor and readouts
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall show dialog lengths in the unit system the user has selected.
-
-   Altium Ctrl+Q toggles units inside dialogs only.
-
-   Surveyed as: SRV_UI_042.
-
-   Sources:
-
-   - kicad:common/tool/actions.cpp
-   - https://www.altium.com/documentation/altium-designer/pcb/environment-setup
-
 .. req:: Status bar readouts
    :id: REQ_UI_073
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Units, cursor and readouts
    :kicad: yes
@@ -1697,7 +1603,6 @@ Units, cursor and readouts
 .. req:: Polar coordinate readout
    :id: REQ_UI_074
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Units, cursor and readouts
    :kicad: yes
@@ -1706,7 +1611,7 @@ Units, cursor and readouts
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall optionally show relative coordinates in polar form as radius and angle.
+   ticad shall let the user switch the relative coordinate readout between Cartesian form and polar form as radius and angle.
 
    KiCad has 'togglePolarCoords'.
 
@@ -1719,7 +1624,6 @@ Units, cursor and readouts
 .. req:: Heads-up display near cursor
    :id: REQ_UI_075
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Units, cursor and readouts
    :kicad: no
@@ -1728,7 +1632,7 @@ Units, cursor and readouts
    :allegro: partial
    :ticad: unassessed
 
-   ticad shall optionally show an overlay near the cursor with the position, the delta, the layer, the grid and details of the object under the cursor.
+   ticad shall let the user switch on and off an overlay near the cursor that shows the position, the delta, the layer, the grid and details of the object under the cursor.
 
    Altium has the Heads Up Display (Shift+H) with a hover mode showing net, component and violation summaries. Allegro shows datatips on hover. KiCad has no HUD.
 
@@ -1741,7 +1645,6 @@ Units, cursor and readouts
 .. req:: Crosshair cursor styles
    :id: REQ_UI_076
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Units, cursor and readouts
    :kicad: yes
@@ -1764,7 +1667,6 @@ Units, cursor and readouts
 .. req:: Always-visible crosshair
    :id: REQ_UI_077
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Units, cursor and readouts
    :kicad: yes
@@ -1773,7 +1675,7 @@ Units, cursor and readouts
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall optionally keep the crosshair visible whenever the cursor is over the canvas.
+   ticad shall let the user choose whether the crosshair stays visible whenever the cursor is over the canvas.
 
    KiCad has 'toggleCursor' and "Always show crosshairs".
 
@@ -1787,7 +1689,6 @@ Units, cursor and readouts
 .. req:: Hotkey toggle feedback
    :id: REQ_UI_078
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Units, cursor and readouts
    :kicad: yes
@@ -1813,7 +1714,6 @@ Layer and appearance control
 .. req:: Layer panel
    :id: REQ_UI_079
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Layer and appearance control
    :kicad: yes
@@ -1837,7 +1737,6 @@ Layer and appearance control
 .. req:: Object class visibility
    :id: REQ_UI_080
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Layer and appearance control
    :kicad: yes
@@ -1860,7 +1759,6 @@ Layer and appearance control
 .. req:: Direct active layer hotkeys
    :id: REQ_UI_081
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Layer and appearance control
    :kicad: yes
@@ -1883,7 +1781,6 @@ Layer and appearance control
 .. req:: Relative active layer switching
    :id: REQ_UI_082
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Layer and appearance control
    :kicad: yes
@@ -1906,7 +1803,6 @@ Layer and appearance control
 .. req:: Layer visibility presets
    :id: REQ_UI_083
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Layer and appearance control
    :kicad: yes
@@ -1915,7 +1811,7 @@ Layer and appearance control
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall provide built-in and user-defined named presets that store layer and object visibility and can be applied from a list.
+   ticad shall provide built-in and user-defined named presets that store layer and object visibility and apply the preset the user picks from a list.
 
    KiCad has built-in presets ("All Layers", "All Copper Layers", "Inner Copper Layers", "Front Layers", "Back Layers" and the assembly views) and user presets. Altium has Layer Sets (Design > Manage Layer Sets). Allegro has saved Views in the Visibility pane.
 
@@ -1929,7 +1825,6 @@ Layer and appearance control
 .. req:: Preset switching hotkeys
    :id: REQ_UI_084
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Layer and appearance control
    :kicad: yes
@@ -1952,7 +1847,6 @@ Layer and appearance control
 .. req:: Preset import and export
    :id: REQ_UI_085
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Layer and appearance control
    :kicad: yes
@@ -1975,7 +1869,6 @@ Layer and appearance control
 .. req:: Save view configuration file
    :id: REQ_UI_086
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Layer and appearance control
    :kicad: partial
@@ -1998,7 +1891,6 @@ Layer and appearance control
 .. req:: Load view configuration file
    :id: REQ_UI_087
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Layer and appearance control
    :kicad: partial
@@ -2021,7 +1913,6 @@ Layer and appearance control
 .. req:: Built-in colour themes
    :id: REQ_UI_088
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Layer and appearance control
    :kicad: yes
@@ -2044,7 +1935,6 @@ Layer and appearance control
 .. req:: User-defined colour themes
    :id: REQ_UI_089
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Layer and appearance control
    :kicad: yes
@@ -2067,7 +1957,6 @@ Layer and appearance control
 .. req:: Colour theme import and export
    :id: REQ_UI_090
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Layer and appearance control
    :kicad: yes
@@ -2090,7 +1979,6 @@ Layer and appearance control
 .. req:: Application light and dark theme
    :id: REQ_UI_091
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Layer and appearance control
    :kicad: yes
@@ -2112,7 +2000,6 @@ Layer and appearance control
 .. req:: Layer names in the layer panel
    :id: REQ_UI_092
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Layer and appearance control
    :kicad: yes
@@ -2135,7 +2022,6 @@ Layer and appearance control
 .. req:: Layer type and side indication
    :id: REQ_UI_093
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Layer and appearance control
    :kicad: yes
@@ -2158,7 +2044,6 @@ Layer and appearance control
 .. req:: System item colours
    :id: REQ_UI_094
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Layer and appearance control
    :kicad: yes
@@ -2184,7 +2069,6 @@ Net and connectivity display
 .. req:: Ratsnest display toggle
    :id: REQ_UI_095
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Net and connectivity display
    :kicad: yes
@@ -2208,7 +2092,6 @@ Net and connectivity display
 .. req:: Ratsnest line style
    :id: REQ_UI_096
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Net and connectivity display
    :kicad: yes
@@ -2228,33 +2111,9 @@ Net and connectivity display
    - kicad:pcbnew/tools/pcb_actions.cpp
    - kicad:pcbnew/dialogs/panel_display_options_base.cpp
 
-.. req:: Per-net ratsnest visibility
-   :id: REQ_UI_097
-   :status: proposed
-   :priority: must
-   :area: UI
-   :subarea: Net and connectivity display
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall let the user hide and show the ratsnest of selected nets and net classes.
-
-   KiCad has the 'hideNet' and 'showNet' actions and per-net and per-netclass visibility in the Appearance Nets tab. Altium shows connection lines per net in the PCB panel.
-
-   Surveyed as: SRV_UI_057, SRV_UI_061.
-
-   Sources:
-
-   - kicad:pcbnew/tools/pcb_actions.cpp
-   - kicad:pcbnew/widgets/appearance_controls.cpp
-
 .. req:: Dynamic ratsnest during move
    :id: REQ_UI_098
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Net and connectivity display
    :kicad: yes
@@ -2276,7 +2135,6 @@ Net and connectivity display
 .. req:: Ratsnest layer colouring
    :id: REQ_UI_099
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Net and connectivity display
    :kicad: no
@@ -2285,7 +2143,7 @@ Net and connectivity display
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall optionally colour each ratsnest line by the layers on which it starts and ends.
+   ticad shall let the user switch on and off colouring of each ratsnest line by the layers on which it starts and ends.
 
    Altium has "Use Layer Colors for Connection Drawing", which blends the start and end layer colours along each connection.
 
@@ -2298,7 +2156,6 @@ Net and connectivity display
 .. req:: Net and net class colouring
    :id: REQ_UI_100
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Net and connectivity display
    :kicad: yes
@@ -2323,7 +2180,6 @@ Net and connectivity display
 .. req:: Persistent net colours and patterns
    :id: REQ_UI_101
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Net and connectivity display
    :kicad: partial
@@ -2346,7 +2202,6 @@ Net and connectivity display
 .. req:: Net statistics panel
    :id: REQ_UI_102
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Net and connectivity display
    :kicad: yes
@@ -2371,7 +2226,6 @@ Net and connectivity display
 .. req:: Net panel sorting, filtering and grouping
    :id: REQ_UI_103
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Net and connectivity display
    :kicad: yes
@@ -2393,33 +2247,9 @@ Net and connectivity display
    - kicad:pcbnew/tools/pcb_actions.cpp
    - https://www.altium.com/documentation/altium-designer/managing-xsignals
 
-.. req:: Unrouted connection list
-   :id: REQ_UI_104
-   :status: proposed
-   :priority: should
-   :area: UI
-   :subarea: Net and connectivity display
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall list the unrouted connections with their count.
-
-   KiCad search pane has a Ratsnest tab. Altium PCB panel and Board Report show routing completion.
-
-   Surveyed as: SRV_UI_063, SRV_RTE_124.
-
-   Sources:
-
-   - kicad:pcbnew/widgets/search_handlers.h
-   - kicad:pcbnew/tools/pcb_actions.cpp
-
 .. req:: Next unrouted connection navigation
    :id: REQ_UI_105
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Net and connectivity display
    :kicad: yes
@@ -2442,7 +2272,6 @@ Net and connectivity display
 .. req:: Select all unconnected items
    :id: REQ_UI_106
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Net and connectivity display
    :kicad: yes
@@ -2468,7 +2297,6 @@ Selection
 .. req:: Click selection
    :id: REQ_UI_107
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Selection
    :kicad: yes
@@ -2491,7 +2319,6 @@ Selection
 .. req:: Selection disambiguation list
    :id: REQ_UI_108
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Selection
    :kicad: yes
@@ -2514,7 +2341,6 @@ Selection
 .. req:: Selection modifier keys
    :id: REQ_UI_109
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Selection
    :kicad: yes
@@ -2537,7 +2363,6 @@ Selection
 .. req:: Window and crossing rectangle selection
    :id: REQ_UI_110
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Selection
    :kicad: yes
@@ -2561,7 +2386,6 @@ Selection
 .. req:: Lasso selection
    :id: REQ_UI_111
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Selection
    :kicad: yes
@@ -2585,7 +2409,6 @@ Selection
 .. req:: Select objects crossed by a line
    :id: REQ_UI_112
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Selection
    :kicad: no
@@ -2607,7 +2430,6 @@ Selection
 .. req:: Select objects outside an area
    :id: REQ_UI_113
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Selection
    :kicad: no
@@ -2629,7 +2451,6 @@ Selection
 .. req:: Selection filter
    :id: REQ_UI_114
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Selection
    :kicad: yes
@@ -2653,7 +2474,6 @@ Selection
 .. req:: Narrowing an existing selection
    :id: REQ_UI_115
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Selection
    :kicad: yes
@@ -2675,7 +2495,6 @@ Selection
 .. req:: Select connected copper
    :id: REQ_UI_116
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Selection
    :kicad: yes
@@ -2700,7 +2519,6 @@ Selection
 .. req:: Select by net
    :id: REQ_UI_117
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Selection
    :kicad: yes
@@ -2722,7 +2540,6 @@ Selection
 .. req:: Deselect by net
    :id: REQ_UI_118
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Selection
    :kicad: yes
@@ -2744,7 +2561,6 @@ Selection
 .. req:: Select by footprint, group or block
    :id: REQ_UI_119
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Selection
    :kicad: yes
@@ -2767,7 +2583,6 @@ Selection
 .. req:: Select all variants
    :id: REQ_UI_120
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Selection
    :kicad: partial
@@ -2790,7 +2605,6 @@ Selection
 .. req:: Store selection in memory slots
    :id: REQ_UI_121
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Selection
    :kicad: no
@@ -2813,7 +2627,6 @@ Selection
 .. req:: Recall selection from memory slots
    :id: REQ_UI_122
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Selection
    :kicad: no
@@ -2836,7 +2649,6 @@ Selection
 .. req:: Select-then-command editing
    :id: REQ_UI_123
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Selection
    :kicad: partial
@@ -2858,7 +2670,6 @@ Selection
 .. req:: Command-then-pick editing
    :id: REQ_UI_124
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Selection
    :kicad: partial
@@ -2880,7 +2691,6 @@ Selection
 .. req:: Left-drag mode setting
    :id: REQ_UI_125
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Selection
    :kicad: yes
@@ -2903,7 +2713,6 @@ Selection
 .. req:: Drag of unselected objects setting
    :id: REQ_UI_126
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Selection
    :kicad: yes
@@ -2929,7 +2738,6 @@ Highlighting, cross-probing and measurement
 .. req:: Net highlighting
    :id: REQ_UI_127
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: yes
@@ -2952,7 +2760,6 @@ Highlighting, cross-probing and measurement
 .. req:: Toggle last net highlight
    :id: REQ_UI_128
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: yes
@@ -2975,7 +2782,6 @@ Highlighting, cross-probing and measurement
 .. req:: Clear net highlight
    :id: REQ_UI_129
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: yes
@@ -2998,7 +2804,6 @@ Highlighting, cross-probing and measurement
 .. req:: Filter result display modes
    :id: REQ_UI_130
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: partial
@@ -3021,7 +2826,6 @@ Highlighting, cross-probing and measurement
 .. req:: Filter mask intensity
    :id: REQ_UI_131
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: partial
@@ -3044,7 +2848,6 @@ Highlighting, cross-probing and measurement
 .. req:: Clear filter display
    :id: REQ_UI_132
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: partial
@@ -3067,7 +2870,6 @@ Highlighting, cross-probing and measurement
 .. req:: Hover highlighting
    :id: REQ_UI_133
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: partial
@@ -3076,7 +2878,7 @@ Highlighting, cross-probing and measurement
    :allegro: partial
    :ticad: unassessed
 
-   ticad shall optionally highlight the object or net under the cursor before the user clicks.
+   ticad shall let the user switch on and off highlighting of the object or net under the cursor before the user clicks.
 
    Altium has hover outline highlighting. KiCad highlights the item under the cursor in some tools (router, selection). Allegro shows datatips on hover.
 
@@ -3089,7 +2891,6 @@ Highlighting, cross-probing and measurement
 .. req:: Object list under cursor
    :id: REQ_UI_134
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: partial
@@ -3112,7 +2913,6 @@ Highlighting, cross-probing and measurement
 .. req:: Violation list under cursor
    :id: REQ_UI_135
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: partial
@@ -3135,7 +2935,6 @@ Highlighting, cross-probing and measurement
 .. req:: Panel selection shown on canvas
    :id: REQ_UI_136
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: yes
@@ -3162,7 +2961,6 @@ Highlighting, cross-probing and measurement
 .. req:: Zoom to panel selection
    :id: REQ_UI_137
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: yes
@@ -3171,7 +2969,7 @@ Highlighting, cross-probing and measurement
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall optionally zoom the view to the item that the user selects in a list panel.
+   ticad shall let the user choose whether selecting an item in a list panel zooms the view to that item.
 
    KiCad has "Zoom to fit cross-probed items", "Center view on cross-probed items" and "Flash cross-probed selection".
 
@@ -3186,7 +2984,6 @@ Highlighting, cross-probing and measurement
 .. req:: Canvas selection shown in panels
    :id: REQ_UI_138
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: yes
@@ -3210,7 +3007,6 @@ Highlighting, cross-probing and measurement
 .. req:: Point-to-point measure tool
    :id: REQ_UI_139
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: yes
@@ -3234,7 +3030,6 @@ Highlighting, cross-probing and measurement
 .. req:: Measure tool snapping
    :id: REQ_UI_140
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: yes
@@ -3257,7 +3052,6 @@ Highlighting, cross-probing and measurement
 .. req:: Edge-to-edge measurement
    :id: REQ_UI_141
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: partial
@@ -3280,7 +3074,6 @@ Highlighting, cross-probing and measurement
 .. req:: Effective rule identification
    :id: REQ_UI_142
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: yes
@@ -3302,7 +3095,6 @@ Highlighting, cross-probing and measurement
 .. req:: Rule resolution trace
    :id: REQ_UI_143
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: yes
@@ -3324,7 +3116,6 @@ Highlighting, cross-probing and measurement
 .. req:: Object information report
    :id: REQ_UI_144
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: partial
@@ -3347,7 +3138,6 @@ Highlighting, cross-probing and measurement
 .. req:: Copy object information report
    :id: REQ_UI_145
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: partial
@@ -3370,7 +3160,6 @@ Highlighting, cross-probing and measurement
 .. req:: Canvas edge rulers
    :id: REQ_UI_146
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Highlighting, cross-probing and measurement
    :kicad: no
@@ -3395,7 +3184,6 @@ Properties, search and bulk editing
 .. req:: Properties panel
    :id: REQ_UI_147
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3419,7 +3207,6 @@ Properties, search and bulk editing
 .. req:: Mixed-value multi-selection editing
    :id: REQ_UI_148
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3443,7 +3230,6 @@ Properties, search and bulk editing
 .. req:: Board-level properties panel
    :id: REQ_UI_149
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: partial
@@ -3466,7 +3252,6 @@ Properties, search and bulk editing
 .. req:: Find similar objects
    :id: REQ_UI_150
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: partial
@@ -3489,7 +3274,6 @@ Properties, search and bulk editing
 .. req:: Query expression language
    :id: REQ_UI_151
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: no
@@ -3513,7 +3297,6 @@ Properties, search and bulk editing
 .. req:: Query builder
    :id: REQ_UI_152
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: no
@@ -3537,7 +3320,6 @@ Properties, search and bulk editing
 .. req:: Saved queries and history
    :id: REQ_UI_153
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: no
@@ -3561,7 +3343,6 @@ Properties, search and bulk editing
 .. req:: Object list view
    :id: REQ_UI_154
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: partial
@@ -3584,7 +3365,6 @@ Properties, search and bulk editing
 .. req:: In-cell editing in the object list
    :id: REQ_UI_155
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: partial
@@ -3607,7 +3387,6 @@ Properties, search and bulk editing
 .. req:: Spreadsheet copy and paste
    :id: REQ_UI_156
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: partial
@@ -3630,7 +3409,6 @@ Properties, search and bulk editing
 .. req:: Relative expressions in bulk edits
    :id: REQ_UI_157
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: no
@@ -3652,7 +3430,6 @@ Properties, search and bulk editing
 .. req:: Find-and-replace patterns in bulk edits
    :id: REQ_UI_158
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: no
@@ -3674,7 +3451,6 @@ Properties, search and bulk editing
 .. req:: Global edit of tracks and vias
    :id: REQ_UI_159
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3697,7 +3473,6 @@ Properties, search and bulk editing
 .. req:: Global edit of text and graphics
    :id: REQ_UI_160
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3720,7 +3495,6 @@ Properties, search and bulk editing
 .. req:: Global footprint update
    :id: REQ_UI_161
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3743,7 +3517,6 @@ Properties, search and bulk editing
 .. req:: Search pane tabs
    :id: REQ_UI_162
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3767,7 +3540,6 @@ Properties, search and bulk editing
 .. req:: Search pane live filtering
    :id: REQ_UI_163
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3791,7 +3563,6 @@ Properties, search and bulk editing
 .. req:: Text find
    :id: REQ_UI_164
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3814,7 +3585,6 @@ Properties, search and bulk editing
 .. req:: Text replace
    :id: REQ_UI_165
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3837,7 +3607,6 @@ Properties, search and bulk editing
 .. req:: Copy and paste between boards
    :id: REQ_UI_166
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3861,7 +3630,6 @@ Properties, search and bulk editing
 .. req:: Paste special options
    :id: REQ_UI_167
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3885,7 +3653,6 @@ Properties, search and bulk editing
 .. req:: Copy object data as text
    :id: REQ_UI_168
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3909,7 +3676,6 @@ Properties, search and bulk editing
 .. req:: Object locking
    :id: REQ_UI_169
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3932,7 +3698,6 @@ Properties, search and bulk editing
 .. req:: Locked object selectability
    :id: REQ_UI_170
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3955,7 +3720,6 @@ Properties, search and bulk editing
 .. req:: Object grouping
    :id: REQ_UI_171
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -3978,7 +3742,6 @@ Properties, search and bulk editing
 .. req:: Ungrouping
    :id: REQ_UI_173
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Properties, search and bulk editing
    :kicad: yes
@@ -4004,7 +3767,6 @@ Undo, history and recovery
 .. req:: Undo and redo
    :id: REQ_UI_174
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: yes
@@ -4027,7 +3789,6 @@ Undo, history and recovery
 .. req:: Undo depth setting
    :id: REQ_UI_175
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: yes
@@ -4050,7 +3811,6 @@ Undo, history and recovery
 .. req:: Atomic undo steps
    :id: REQ_UI_176
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: yes
@@ -4073,7 +3833,6 @@ Undo, history and recovery
 .. req:: Undo history list
    :id: REQ_UI_177
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: no
@@ -4095,7 +3854,6 @@ Undo, history and recovery
 .. req:: Jump to earlier undo state
    :id: REQ_UI_178
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: no
@@ -4117,7 +3875,6 @@ Undo, history and recovery
 .. req:: Undo of in-progress steps
    :id: REQ_UI_179
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: yes
@@ -4139,7 +3896,6 @@ Undo, history and recovery
 .. req:: Autosave
    :id: REQ_UI_180
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: yes
@@ -4162,7 +3918,6 @@ Undo, history and recovery
 .. req:: Crash recovery
    :id: REQ_UI_181
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: yes
@@ -4184,7 +3939,6 @@ Undo, history and recovery
 .. req:: Local version history
    :id: REQ_UI_182
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: yes
@@ -4208,7 +3962,6 @@ Undo, history and recovery
 .. req:: Autosaved versions in history
    :id: REQ_UI_183
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: yes
@@ -4217,7 +3970,7 @@ Undo, history and recovery
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall optionally add autosaved versions to the local version history.
+   ticad shall let the user choose whether autosaved versions are added to the local version history.
 
    KiCad backup settings decide whether autosave commits to the local history.
 
@@ -4232,7 +3985,6 @@ Undo, history and recovery
 .. req:: Version history browsing
    :id: REQ_UI_184
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: yes
@@ -4256,7 +4008,6 @@ Undo, history and recovery
 .. req:: Version history restore
    :id: REQ_UI_185
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: yes
@@ -4280,7 +4031,6 @@ Undo, history and recovery
 .. req:: Revert to saved
    :id: REQ_UI_186
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: yes
@@ -4302,7 +4052,6 @@ Undo, history and recovery
 .. req:: Board integrity check
    :id: REQ_UI_187
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: yes
@@ -4324,7 +4073,6 @@ Undo, history and recovery
 .. req:: Board integrity repair
    :id: REQ_UI_188
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Undo, history and recovery
    :kicad: yes
@@ -4349,7 +4097,6 @@ Workspace, commands and preferences
 .. req:: Dockable panels
    :id: REQ_UI_189
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4372,7 +4119,6 @@ Workspace, commands and preferences
 .. req:: Panel layout persistence
    :id: REQ_UI_190
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4395,7 +4141,6 @@ Workspace, commands and preferences
 .. req:: Panel layout reset
    :id: REQ_UI_191
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4418,7 +4163,6 @@ Workspace, commands and preferences
 .. req:: Multiple open boards
    :id: REQ_UI_192
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: partial
@@ -4440,7 +4184,6 @@ Workspace, commands and preferences
 .. req:: Document window arrangement
    :id: REQ_UI_193
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: partial
@@ -4462,7 +4205,6 @@ Workspace, commands and preferences
 .. req:: Synchronised views of one board
    :id: REQ_UI_194
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: no
@@ -4484,7 +4226,6 @@ Workspace, commands and preferences
 .. req:: Context menus
    :id: REQ_UI_195
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4506,7 +4247,6 @@ Workspace, commands and preferences
 .. req:: Customisable toolbars
    :id: REQ_UI_196
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4528,7 +4268,6 @@ Workspace, commands and preferences
 .. req:: Customisable menus
    :id: REQ_UI_197
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4550,7 +4289,6 @@ Workspace, commands and preferences
 .. req:: Command palette
    :id: REQ_UI_198
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: no
@@ -4572,7 +4310,6 @@ Workspace, commands and preferences
 .. req:: Typed command line
    :id: REQ_UI_199
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: partial
@@ -4581,7 +4318,7 @@ Workspace, commands and preferences
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall provide a command line in which the user can type commands and coordinates.
+   ticad shall provide a command line that accepts typed commands and coordinates.
 
    Allegro has a command window that accepts any command name, coordinates and SKILL. KiCad has a Python console ('showPythonConsole'). Altium has a Command Line in its scripting system.
 
@@ -4594,7 +4331,6 @@ Workspace, commands and preferences
 .. req:: Command echo and messages
    :id: REQ_UI_200
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: partial
@@ -4616,7 +4352,6 @@ Workspace, commands and preferences
 .. req:: Hotkey binding for any command
    :id: REQ_UI_201
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4640,7 +4375,6 @@ Workspace, commands and preferences
 .. req:: Hotkey editor search
    :id: REQ_UI_202
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4664,7 +4398,6 @@ Workspace, commands and preferences
 .. req:: Hotkey conflict detection
    :id: REQ_UI_203
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4687,7 +4420,6 @@ Workspace, commands and preferences
 .. req:: Hotkey import and export
    :id: REQ_UI_204
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4710,7 +4442,6 @@ Workspace, commands and preferences
 .. req:: Printable hotkey reference
    :id: REQ_UI_205
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4733,7 +4464,6 @@ Workspace, commands and preferences
 .. req:: Single-key hotkeys
    :id: REQ_UI_206
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: partial
@@ -4756,7 +4486,6 @@ Workspace, commands and preferences
 .. req:: Multi-key hotkey sequences
    :id: REQ_UI_207
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: partial
@@ -4779,7 +4508,6 @@ Workspace, commands and preferences
 .. req:: Mouse stroke gestures
    :id: REQ_UI_208
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: no
@@ -4801,7 +4529,6 @@ Workspace, commands and preferences
 .. req:: Escape cancels operation
    :id: REQ_UI_209
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4824,7 +4551,6 @@ Workspace, commands and preferences
 .. req:: Selection tool as default tool
    :id: REQ_UI_210
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4847,7 +4573,6 @@ Workspace, commands and preferences
 .. req:: Repeat last command
    :id: REQ_UI_211
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: no
@@ -4869,7 +4594,6 @@ Workspace, commands and preferences
 .. req:: Non-modal notifications
    :id: REQ_UI_212
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4891,7 +4615,6 @@ Workspace, commands and preferences
 .. req:: External file change detection
    :id: REQ_UI_213
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4913,7 +4636,6 @@ Workspace, commands and preferences
 .. req:: Central preferences dialog
    :id: REQ_UI_214
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4936,7 +4658,6 @@ Workspace, commands and preferences
 .. req:: Preferences search
    :id: REQ_UI_215
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4959,7 +4680,6 @@ Workspace, commands and preferences
 .. req:: Per-page preferences reset
    :id: REQ_UI_216
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -4982,7 +4702,6 @@ Workspace, commands and preferences
 .. req:: Preferences export
    :id: REQ_UI_217
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: partial
@@ -5004,7 +4723,6 @@ Workspace, commands and preferences
 .. req:: Preferences import
    :id: REQ_UI_218
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: partial
@@ -5026,7 +4744,6 @@ Workspace, commands and preferences
 .. req:: Named preference profiles
    :id: REQ_UI_219
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: no
@@ -5048,7 +4765,6 @@ Workspace, commands and preferences
 .. req:: Design settings stored with the design
    :id: REQ_UI_220
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -5070,7 +4786,6 @@ Workspace, commands and preferences
 .. req:: Session file restore
    :id: REQ_UI_221
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -5079,7 +4794,7 @@ Workspace, commands and preferences
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall optionally reopen the files that were open when the previous session ended.
+   ticad shall let the user choose whether the files that were open when the previous session ended are reopened at the next start.
 
    KiCad has "Remember open files for next project launch" and a file history size setting.
 
@@ -5092,7 +4807,6 @@ Workspace, commands and preferences
 .. req:: Session view restore
    :id: REQ_UI_222
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -5101,7 +4815,7 @@ Workspace, commands and preferences
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall optionally restore the view and layer state of reopened boards.
+   ticad shall let the user choose whether the view and layer state of reopened boards is restored.
 
    Origin requirement: restore view and layer state on launch.
 
@@ -5114,7 +4828,6 @@ Workspace, commands and preferences
 .. req:: Path variables
    :id: REQ_UI_223
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Workspace, commands and preferences
    :kicad: yes
@@ -5139,7 +4852,6 @@ Scripting, automation and APIs
 .. req:: Embedded scripting language
    :id: REQ_UI_224
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Scripting, automation and APIs
    :kicad: yes
@@ -5162,7 +4874,6 @@ Scripting, automation and APIs
 .. req:: Undoable script transactions
    :id: REQ_UI_225
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Scripting, automation and APIs
    :kicad: yes
@@ -5185,7 +4896,6 @@ Scripting, automation and APIs
 .. req:: Out-of-process API server
    :id: REQ_UI_226
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Scripting, automation and APIs
    :kicad: yes
@@ -5208,7 +4918,6 @@ Scripting, automation and APIs
 .. req:: API version reporting
    :id: REQ_UI_227
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Scripting, automation and APIs
    :kicad: yes
@@ -5231,7 +4940,6 @@ Scripting, automation and APIs
 .. req:: API selection control
    :id: REQ_UI_228
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Scripting, automation and APIs
    :kicad: yes
@@ -5254,7 +4962,6 @@ Scripting, automation and APIs
 .. req:: API command invocation
    :id: REQ_UI_229
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Scripting, automation and APIs
    :kicad: yes
@@ -5277,7 +4984,6 @@ Scripting, automation and APIs
 .. req:: API undoable commits
    :id: REQ_UI_230
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Scripting, automation and APIs
    :kicad: yes
@@ -5300,7 +5006,6 @@ Scripting, automation and APIs
 .. req:: Plugin command registration
    :id: REQ_UI_231
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Scripting, automation and APIs
    :kicad: yes
@@ -5324,7 +5029,6 @@ Scripting, automation and APIs
 .. req:: Plugin reload
    :id: REQ_UI_232
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Scripting, automation and APIs
    :kicad: yes
@@ -5348,7 +5052,6 @@ Scripting, automation and APIs
 .. req:: Plugin package manager
    :id: REQ_UI_233
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Scripting, automation and APIs
    :kicad: yes
@@ -5371,7 +5074,6 @@ Scripting, automation and APIs
 .. req:: Macro recording and replay
    :id: REQ_UI_234
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Scripting, automation and APIs
    :kicad: no
@@ -5393,7 +5095,6 @@ Scripting, automation and APIs
 .. req:: Command-line scripted edits
    :id: REQ_UI_235
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Scripting, automation and APIs
    :kicad: yes
@@ -5416,7 +5117,6 @@ Scripting, automation and APIs
 .. req:: Stable command identifiers
    :id: REQ_UI_236
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Scripting, automation and APIs
    :kicad: yes
@@ -5439,7 +5139,6 @@ Scripting, automation and APIs
 .. req:: API access to view state
    :id: REQ_UI_237
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Scripting, automation and APIs
    :kicad: yes
@@ -5464,7 +5163,6 @@ Project, version control, collaboration and compare
 .. req:: Project context
    :id: REQ_UI_238
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Project, version control, collaboration and compare
    :kicad: yes
@@ -5487,7 +5185,6 @@ Project, version control, collaboration and compare
 .. req:: Recent projects list
    :id: REQ_UI_239
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Project, version control, collaboration and compare
    :kicad: yes
@@ -5510,7 +5207,6 @@ Project, version control, collaboration and compare
 .. req:: Built-in Git operations
    :id: REQ_UI_240
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Project, version control, collaboration and compare
    :kicad: yes
@@ -5533,7 +5229,6 @@ Project, version control, collaboration and compare
 .. req:: Per-file version-control status
    :id: REQ_UI_241
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Project, version control, collaboration and compare
    :kicad: yes
@@ -5556,7 +5251,6 @@ Project, version control, collaboration and compare
 .. req:: Text-based board format
    :id: REQ_UI_242
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Project, version control, collaboration and compare
    :kicad: yes
@@ -5579,7 +5273,6 @@ Project, version control, collaboration and compare
 .. req:: Deterministic board file output
    :id: REQ_UI_243
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Project, version control, collaboration and compare
    :kicad: yes
@@ -5602,7 +5295,6 @@ Project, version control, collaboration and compare
 .. req:: Concurrent multi-user editing
    :id: REQ_UI_244
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Project, version control, collaboration and compare
    :kicad: no
@@ -5615,18 +5307,18 @@ Project, version control, collaboration and compare
 
    Allegro has Symphony Team Design (since 17.4): a shared database served over TCP. Altium has PCB CoDesign, with local copies merged through the Workspace. GoEngineer reports real-time concurrent editing for OrCAD X Presto.
 
-   Surveyed as: SRV_UI_142.
+   Surveyed as: SRV_UI_142, SRV_UI_144.
 
    Sources:
 
    - https://resources.pcb.cadence.com/team-design/getting-started-with-symphony-team-design
    - https://www.altium.com/documentation/altium-designer/pcb/codesign
    - https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor
+   - https://altium.com/documentation/altium-designer/collaborators-visualization-conflict-prevention
 
 .. req:: Concurrent edit conflict handling
    :id: REQ_UI_245
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Project, version control, collaboration and compare
    :kicad: no
@@ -5639,18 +5331,18 @@ Project, version control, collaboration and compare
 
    Allegro gives exclusive Constraint Manager access. Altium uses soft locks.
 
-   Surveyed as: SRV_UI_142.
+   Surveyed as: SRV_UI_142, SRV_UI_144.
 
    Sources:
 
    - https://resources.pcb.cadence.com/team-design/getting-started-with-symphony-team-design
    - https://www.altium.com/documentation/altium-designer/pcb/codesign
    - https://www.goengineer.com/en-us/orcad-x-presto-pcb-editor
+   - https://altium.com/documentation/altium-designer/collaborators-visualization-conflict-prevention
 
 .. req:: Design partitioning
    :id: REQ_UI_246
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Project, version control, collaboration and compare
    :kicad: no
@@ -5672,7 +5364,6 @@ Project, version control, collaboration and compare
 .. req:: Collaborator visibility
    :id: REQ_UI_247
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Project, version control, collaboration and compare
    :kicad: no
@@ -5691,32 +5382,9 @@ Project, version control, collaboration and compare
 
    - https://altium.com/documentation/altium-designer/collaborators-visualization-conflict-prevention
 
-.. req:: Conflicting edit warning
-   :id: REQ_UI_248
-   :status: proposed
-   :priority: could
-   :area: UI
-   :subarea: Project, version control, collaboration and compare
-   :kicad: no
-   :altium: yes
-   :orcad: unknown
-   :allegro: partial
-   :ticad: unassessed
-
-   ticad shall warn the user before an edit conflicts with another user's edit of a shared design.
-
-   Altium soft locks can be overridden with "Ignore Lock" or "Revert My Edits".
-
-   Surveyed as: SRV_UI_144.
-
-   Sources:
-
-   - https://altium.com/documentation/altium-designer/collaborators-visualization-conflict-prevention
-
 .. req:: Review comments
    :id: REQ_UI_249
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Project, version control, collaboration and compare
    :kicad: no
@@ -5739,7 +5407,6 @@ Project, version control, collaboration and compare
 .. req:: Comment display
    :id: REQ_UI_250
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Project, version control, collaboration and compare
    :kicad: no
@@ -5762,7 +5429,6 @@ Project, version control, collaboration and compare
 .. req:: Comment resolve and assign states
    :id: REQ_UI_251
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Project, version control, collaboration and compare
    :kicad: no
@@ -5785,7 +5451,6 @@ Project, version control, collaboration and compare
 .. req:: Read-only viewer mode
    :id: REQ_UI_252
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Project, version control, collaboration and compare
    :kicad: partial
@@ -5810,7 +5475,6 @@ Performance, platform and help
 .. req:: Large-board pan and zoom rate
    :id: REQ_UI_253
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Performance, platform and help
    :kicad: partial
@@ -5832,7 +5496,6 @@ Performance, platform and help
 .. req:: Large-board selection latency
    :id: REQ_UI_254
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Performance, platform and help
    :kicad: partial
@@ -5854,7 +5517,6 @@ Performance, platform and help
 .. req:: Long operation progress indication
    :id: REQ_UI_255
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes
@@ -5876,7 +5538,6 @@ Performance, platform and help
 .. req:: Long operation cancellation
    :id: REQ_UI_256
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes
@@ -5898,7 +5559,6 @@ Performance, platform and help
 .. req:: Responsive interface during long operations
    :id: REQ_UI_257
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes
@@ -5920,7 +5580,6 @@ Performance, platform and help
 .. req:: Native operation on three platforms
    :id: REQ_UI_258
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes
@@ -5942,7 +5601,6 @@ Performance, platform and help
 .. req:: Platform-independent board files
    :id: REQ_UI_259
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes
@@ -5964,7 +5622,6 @@ Performance, platform and help
 .. req:: UI language selection
    :id: REQ_UI_260
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes
@@ -5987,7 +5644,6 @@ Performance, platform and help
 .. req:: Unicode text in designs
    :id: REQ_UI_261
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes
@@ -6010,7 +5666,6 @@ Performance, platform and help
 .. req:: Locale-independent number parsing
    :id: REQ_UI_262
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes
@@ -6033,7 +5688,6 @@ Performance, platform and help
 .. req:: Keyboard-only operation
    :id: REQ_UI_263
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Performance, platform and help
    :kicad: partial
@@ -6055,7 +5709,6 @@ Performance, platform and help
 .. req:: Screen-reader labels
    :id: REQ_UI_264
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Performance, platform and help
    :kicad: partial
@@ -6077,7 +5730,6 @@ Performance, platform and help
 .. req:: Colour-blind-safe default themes
    :id: REQ_UI_265
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Performance, platform and help
    :kicad: partial
@@ -6099,7 +5751,6 @@ Performance, platform and help
 .. req:: Scalable UI fonts
    :id: REQ_UI_266
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Performance, platform and help
    :kicad: partial
@@ -6121,7 +5772,6 @@ Performance, platform and help
 .. req:: Documentation links
    :id: REQ_UI_267
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes
@@ -6143,7 +5793,6 @@ Performance, platform and help
 .. req:: Command tooltips
    :id: REQ_UI_268
    :status: proposed
-   :priority: must
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes
@@ -6165,7 +5814,6 @@ Performance, platform and help
 .. req:: Project templates
    :id: REQ_UI_269
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Performance, platform and help
    :kicad: partial
@@ -6188,7 +5836,6 @@ Performance, platform and help
 .. req:: Sample designs
    :id: REQ_UI_270
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Performance, platform and help
    :kicad: partial
@@ -6211,7 +5858,6 @@ Performance, platform and help
 .. req:: First-run tour
    :id: REQ_UI_271
    :status: proposed
-   :priority: should
    :area: UI
    :subarea: Performance, platform and help
    :kicad: partial
@@ -6234,7 +5880,6 @@ Performance, platform and help
 .. req:: Update notification
    :id: REQ_UI_272
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes
@@ -6257,7 +5902,6 @@ Performance, platform and help
 .. req:: Update notification opt-out
    :id: REQ_UI_273
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes
@@ -6280,7 +5924,6 @@ Performance, platform and help
 .. req:: Opt-in crash reporting
    :id: REQ_UI_274
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes
@@ -6303,7 +5946,6 @@ Performance, platform and help
 .. req:: Opt-in usage data
    :id: REQ_UI_275
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes
@@ -6326,7 +5968,6 @@ Performance, platform and help
 .. req:: Bug report command
    :id: REQ_UI_276
    :status: proposed
-   :priority: could
    :area: UI
    :subarea: Performance, platform and help
    :kicad: yes

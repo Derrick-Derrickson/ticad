@@ -3,7 +3,7 @@ Routing and copper
 
 .. needtable::
    :filter: area == 'RTE'
-   :columns: id, title, priority, kicad, altium, orcad, allegro
+   :columns: id, title, kicad, altium, orcad, allegro
    :style: table
    :sort: id
 
@@ -13,7 +13,6 @@ Routing modes and geometry
 .. req:: Interactive single-track routing
    :id: REQ_RTE_001
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -39,7 +38,6 @@ Routing modes and geometry
 .. req:: Obstacle-ignoring routing mode
    :id: REQ_RTE_002
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -62,7 +60,6 @@ Routing modes and geometry
 .. req:: Walkaround routing mode
    :id: REQ_RTE_003
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -86,7 +83,6 @@ Routing modes and geometry
 .. req:: Push-and-shove routing mode
    :id: REQ_RTE_004
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -111,7 +107,6 @@ Routing modes and geometry
 .. req:: Via shoving option
    :id: REQ_RTE_005
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -135,7 +130,6 @@ Routing modes and geometry
 .. req:: Hug-and-push routing mode
    :id: REQ_RTE_006
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: partial
@@ -160,7 +154,6 @@ Routing modes and geometry
 .. req:: Stop-at-first-obstacle routing mode
    :id: REQ_RTE_007
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: partial
@@ -182,7 +175,6 @@ Routing modes and geometry
 .. req:: Routing mode cycling
    :id: REQ_RTE_008
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -205,7 +197,6 @@ Routing modes and geometry
 .. req:: 45-degree corner style
    :id: REQ_RTE_009
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -228,7 +219,6 @@ Routing modes and geometry
 .. req:: Corner posture toggle
    :id: REQ_RTE_010
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -251,7 +241,6 @@ Routing modes and geometry
 .. req:: Mouse-trail posture inference
    :id: REQ_RTE_011
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -273,7 +262,6 @@ Routing modes and geometry
 .. req:: 90-degree corner style
    :id: REQ_RTE_012
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -296,7 +284,6 @@ Routing modes and geometry
 .. req:: Any-angle routing
    :id: REQ_RTE_013
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -320,7 +307,6 @@ Routing modes and geometry
 .. req:: Arc corner styles while routing
    :id: REQ_RTE_014
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -344,7 +330,6 @@ Routing modes and geometry
 .. req:: Arc radius adjustment while routing
    :id: REQ_RTE_015
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -367,7 +352,6 @@ Routing modes and geometry
 .. req:: Net class values in routing
    :id: REQ_RTE_016
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -391,7 +375,6 @@ Routing modes and geometry
 .. req:: Track width override while routing
    :id: REQ_RTE_017
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -415,7 +398,6 @@ Routing modes and geometry
 .. req:: Via size selection while routing
    :id: REQ_RTE_018
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -439,7 +421,6 @@ Routing modes and geometry
 .. req:: Via type selection while routing
    :id: REQ_RTE_019
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -463,7 +444,6 @@ Routing modes and geometry
 .. req:: Layer change with automatic via
    :id: REQ_RTE_020
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -486,7 +466,6 @@ Routing modes and geometry
 .. req:: Layer pair presets
    :id: REQ_RTE_021
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Routing modes and geometry
    :kicad: yes
@@ -511,7 +490,6 @@ Route assistance
 .. req:: Last segment undo while routing
    :id: REQ_RTE_022
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Route assistance
    :kicad: yes
@@ -534,7 +512,6 @@ Route assistance
 .. req:: Route auto-completion
    :id: REQ_RTE_023
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Route assistance
    :kicad: yes
@@ -558,7 +535,6 @@ Route assistance
 .. req:: Route end snapping
    :id: REQ_RTE_024
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Route assistance
    :kicad: yes
@@ -581,7 +557,6 @@ Route assistance
 .. req:: Remaining ratsnest from route head
    :id: REQ_RTE_025
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Route assistance
    :kicad: yes
@@ -604,7 +579,6 @@ Route assistance
 .. req:: Route start points
    :id: REQ_RTE_026
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Route assistance
    :kicad: yes
@@ -627,7 +601,6 @@ Route assistance
 .. req:: Route selected connections
    :id: REQ_RTE_027
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Route assistance
    :kicad: yes
@@ -650,7 +623,6 @@ Route assistance
 .. req:: Automatic loop removal
    :id: REQ_RTE_028
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Route assistance
    :kicad: yes
@@ -659,7 +631,7 @@ Route assistance
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall remove the redundant old copper when a new route duplicates an existing connection of the same net, unless the user has disabled loop removal for that net or for the whole board.
+   ticad shall remove the redundant old copper when a new route duplicates an existing connection of the same net, according to a loop-removal setting that the user selects per net and for the whole board.
 
    KiCad "Remove redundant tracks" (RemoveLoops); Altium Automatic Loop Removal, per-net in the PCB panel, with options for loops containing vias and net antennas; Allegro "Replace etch".
 
@@ -673,7 +645,6 @@ Route assistance
 .. req:: Pad entry optimisation
    :id: REQ_RTE_029
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Route assistance
    :kicad: yes
@@ -696,7 +667,6 @@ Route assistance
 .. req:: Live route optimisation
    :id: REQ_RTE_030
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Route assistance
    :kicad: yes
@@ -721,7 +691,6 @@ Route assistance
 .. req:: Sketch routing
    :id: REQ_RTE_031
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Route assistance
    :kicad: no
@@ -745,7 +714,6 @@ Route assistance
 .. req:: Contour routing
    :id: REQ_RTE_032
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Route assistance
    :kicad: no
@@ -768,7 +736,6 @@ Route assistance
 .. req:: Automatic neck-down through narrow gaps
    :id: REQ_RTE_033
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Route assistance
    :kicad: partial
@@ -791,7 +758,6 @@ Route assistance
 .. req:: Net-tie aware routing
    :id: REQ_RTE_034
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Route assistance
    :kicad: yes
@@ -800,7 +766,7 @@ Route assistance
    :allegro: unknown
    :ticad: unassessed
 
-   ticad shall allow a route to enter a net-tie footprint from either of its nets without reporting a short.
+   ticad shall route into a net-tie footprint from either of its nets without reporting a short.
 
    Altium routes from the net-tie pad or with Ignore Obstacles; KiCad net-tie pad groups are honoured by the router and DRC.
 
@@ -814,7 +780,6 @@ Route assistance
 .. req:: Pin swap during routing
    :id: REQ_RTE_035
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Route assistance
    :kicad: partial
@@ -837,7 +802,6 @@ Route assistance
 .. req:: Subnet jumper insertion
    :id: REQ_RTE_036
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Route assistance
    :kicad: partial
@@ -863,7 +827,6 @@ Rule-aware routing and feedback
 .. req:: Region-dependent routing rules
    :id: REQ_RTE_037
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Rule-aware routing and feedback
    :kicad: yes
@@ -887,7 +850,6 @@ Rule-aware routing and feedback
 .. req:: Layer restrictions per net class
    :id: REQ_RTE_038
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Rule-aware routing and feedback
    :kicad: yes
@@ -910,7 +872,6 @@ Rule-aware routing and feedback
 .. req:: Via count enforcement while routing
    :id: REQ_RTE_039
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Rule-aware routing and feedback
    :kicad: yes
@@ -933,7 +894,6 @@ Rule-aware routing and feedback
 .. req:: Parallel-length spacing while routing
    :id: REQ_RTE_040
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Rule-aware routing and feedback
    :kicad: partial
@@ -955,7 +915,6 @@ Rule-aware routing and feedback
 .. req:: Locked track and via protection
    :id: REQ_RTE_041
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Rule-aware routing and feedback
    :kicad: yes
@@ -977,7 +936,6 @@ Rule-aware routing and feedback
 .. req:: Clearance boundary display while routing
    :id: REQ_RTE_042
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Rule-aware routing and feedback
    :kicad: yes
@@ -1000,7 +958,6 @@ Rule-aware routing and feedback
 .. req:: Routing status readout
    :id: REQ_RTE_043
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Rule-aware routing and feedback
    :kicad: yes
@@ -1024,7 +981,6 @@ Rule-aware routing and feedback
 .. req:: Router settings panel
    :id: REQ_RTE_044
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Rule-aware routing and feedback
    :kicad: yes
@@ -1051,7 +1007,6 @@ Differential pair, multi-trace and fanout routing
 .. req:: Differential pair definition
    :id: REQ_RTE_045
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Differential pair, multi-trace and fanout routing
    :kicad: yes
@@ -1074,7 +1029,6 @@ Differential pair, multi-trace and fanout routing
 .. req:: Differential pair rule values
    :id: REQ_RTE_046
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Differential pair, multi-trace and fanout routing
    :kicad: yes
@@ -1096,7 +1050,6 @@ Differential pair, multi-trace and fanout routing
 .. req:: Coupled differential pair routing
    :id: REQ_RTE_047
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Differential pair, multi-trace and fanout routing
    :kicad: yes
@@ -1120,7 +1073,6 @@ Differential pair, multi-trace and fanout routing
 .. req:: Differential pair dimension override
    :id: REQ_RTE_048
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Differential pair, multi-trace and fanout routing
    :kicad: yes
@@ -1142,7 +1094,6 @@ Differential pair, multi-trace and fanout routing
 .. req:: Single-leg routing within a pair
    :id: REQ_RTE_049
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Differential pair, multi-trace and fanout routing
    :kicad: yes
@@ -1164,7 +1115,6 @@ Differential pair, multi-trace and fanout routing
 .. req:: Uncoupled length readout
    :id: REQ_RTE_050
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Differential pair, multi-trace and fanout routing
    :kicad: yes
@@ -1186,7 +1136,6 @@ Differential pair, multi-trace and fanout routing
 .. req:: Coupled drag of differential pairs
    :id: REQ_RTE_051
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Differential pair, multi-trace and fanout routing
    :kicad: yes
@@ -1209,7 +1158,6 @@ Differential pair, multi-trace and fanout routing
 .. req:: Multi-trace bus routing
    :id: REQ_RTE_052
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Differential pair, multi-trace and fanout routing
    :kicad: no
@@ -1232,7 +1180,6 @@ Differential pair, multi-trace and fanout routing
 .. req:: Interactive fanout
    :id: REQ_RTE_053
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Differential pair, multi-trace and fanout routing
    :kicad: no
@@ -1255,7 +1202,6 @@ Differential pair, multi-trace and fanout routing
 .. req:: BGA escape routing
    :id: REQ_RTE_054
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Differential pair, multi-trace and fanout routing
    :kicad: no
@@ -1278,7 +1224,6 @@ Differential pair, multi-trace and fanout routing
 .. req:: Bundle and flow planning
    :id: REQ_RTE_055
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Differential pair, multi-trace and fanout routing
    :kicad: no
@@ -1304,7 +1249,6 @@ Length and delay tuning
 .. req:: Single-track length tuning
    :id: REQ_RTE_056
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Length and delay tuning
    :kicad: yes
@@ -1329,7 +1273,6 @@ Length and delay tuning
 .. req:: Differential pair length tuning
    :id: REQ_RTE_057
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Length and delay tuning
    :kicad: yes
@@ -1352,7 +1295,6 @@ Length and delay tuning
 .. req:: Differential pair skew tuning
    :id: REQ_RTE_058
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Length and delay tuning
    :kicad: yes
@@ -1376,7 +1318,6 @@ Length and delay tuning
 .. req:: Meander pattern styles
    :id: REQ_RTE_059
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Length and delay tuning
    :kicad: partial
@@ -1400,7 +1341,6 @@ Length and delay tuning
 .. req:: Meander geometry parameters
    :id: REQ_RTE_060
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Length and delay tuning
    :kicad: yes
@@ -1424,7 +1364,6 @@ Length and delay tuning
 .. req:: Parametric tuning patterns
    :id: REQ_RTE_061
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Length and delay tuning
    :kicad: yes
@@ -1447,7 +1386,6 @@ Length and delay tuning
 .. req:: Tuning pattern regeneration
    :id: REQ_RTE_062
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Length and delay tuning
    :kicad: yes
@@ -1470,7 +1408,6 @@ Length and delay tuning
 .. req:: Tuning pattern explosion
    :id: REQ_RTE_063
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Length and delay tuning
    :kicad: yes
@@ -1493,7 +1430,6 @@ Length and delay tuning
 .. req:: Tuning targets from rules
    :id: REQ_RTE_064
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Length and delay tuning
    :kicad: yes
@@ -1517,7 +1453,6 @@ Length and delay tuning
 .. req:: Tuning stop within tolerance
    :id: REQ_RTE_065
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Length and delay tuning
    :kicad: yes
@@ -1526,7 +1461,7 @@ Length and delay tuning
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall provide an option to stop adding meanders once the length is within the tolerance of the target.
+   ticad shall stop adding meanders once the length is within the tolerance of the target.
 
    Altium "Clip to Target".
 
@@ -1539,7 +1474,6 @@ Length and delay tuning
 .. req:: Automatic group tuning
    :id: REQ_RTE_066
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Length and delay tuning
    :kicad: no
@@ -1562,7 +1496,6 @@ Length and delay tuning
 .. req:: Live length and delay gauge
    :id: REQ_RTE_067
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Length and delay tuning
    :kicad: yes
@@ -1575,7 +1508,7 @@ Length and delay tuning
 
    Altium Length Tuning Gauge (Shift+G) and colour-coded PCB panel; Allegro Timing Vision, which colours traces on the canvas by slack; KiCad router status overlay and net inspector.
 
-   Surveyed as: SRV_RTE_046, SRV_RTE_059.
+   Surveyed as: SRV_RTE_046, SRV_RTE_059, SRV_RUL_136.
 
    Sources:
 
@@ -1589,7 +1522,6 @@ Length and delay tuning
 .. req:: Timing slack colouring on canvas
    :id: REQ_RTE_068
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Length and delay tuning
    :kicad: no
@@ -1614,7 +1546,6 @@ Length and delay rules
 .. req:: Matched-length groups
    :id: REQ_RTE_069
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Length and delay rules
    :kicad: partial
@@ -1638,7 +1569,6 @@ Length and delay rules
 .. req:: Delay-based tuning
    :id: REQ_RTE_070
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Length and delay rules
    :kicad: yes
@@ -1662,7 +1592,6 @@ Length and delay rules
 .. req:: Via barrel length in length calculation
    :id: REQ_RTE_071
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Length and delay rules
    :kicad: yes
@@ -1675,17 +1604,18 @@ Length and delay rules
 
    Altium Signal Length includes via lengths; Allegro "Z-axis delay" setting; KiCad length/delay calculation includes via height from the layer stack.
 
-   Surveyed as: SRV_RTE_055.
+   Surveyed as: SRV_RTE_055, SRV_RUL_096.
 
    Sources:
 
    - kicad:pcbnew/length_delay_calculation/length_delay_calculation.cpp
    - https://www.altium.com/documentation/altium-designer/pcb/high-speed-design/length-tuning
+   - kicad:pcbnew/widgets/pcb_net_inspector_panel.cpp
+   - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/setup-pin-delays-in-constraint-manager
 
 .. req:: Pad package length and delay
    :id: REQ_RTE_072
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Length and delay rules
    :kicad: yes
@@ -1698,17 +1628,18 @@ Length and delay rules
 
    KiCad pad-to-die length and delay (SetPadToDieLength/Delay); Altium Pin Package Length and Propagation Delay on pads; Allegro pin delay.
 
-   Surveyed as: SRV_RTE_056.
+   Surveyed as: SRV_RTE_056, SRV_RUL_096.
 
    Sources:
 
    - kicad:pcbnew/pad.h
    - https://www.altium.com/documentation/altium-designer/pcb/high-speed-design/xsignals/pin-package-delay
+   - kicad:pcbnew/widgets/pcb_net_inspector_panel.cpp
+   - https://community.cadence.com/cadence_blogs_8/b/pcb/posts/setup-pin-delays-in-constraint-manager
 
 .. req:: Extended net length computation
    :id: REQ_RTE_073
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Length and delay rules
    :kicad: no
@@ -1731,7 +1662,6 @@ Length and delay rules
 .. req:: Extended net design rules
    :id: REQ_RTE_074
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Length and delay rules
    :kicad: no
@@ -1754,7 +1684,6 @@ Length and delay rules
 .. req:: Pin-pair length rules
    :id: REQ_RTE_075
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Length and delay rules
    :kicad: no
@@ -1778,7 +1707,6 @@ Length and delay rules
 .. req:: Pin-pair length tuning
    :id: REQ_RTE_076
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Length and delay rules
    :kicad: no
@@ -1802,7 +1730,6 @@ Length and delay rules
 .. req:: Length and skew rule check
    :id: REQ_RTE_077
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Length and delay rules
    :kicad: yes
@@ -1828,7 +1755,6 @@ Track editing
 .. req:: Track segment drag with shove
    :id: REQ_RTE_078
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Track editing
    :kicad: yes
@@ -1852,7 +1778,6 @@ Track editing
 .. req:: Free-angle drag
    :id: REQ_RTE_079
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Track editing
    :kicad: yes
@@ -1875,7 +1800,6 @@ Track editing
 .. req:: Via drag with shove
    :id: REQ_RTE_080
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Track editing
    :kicad: yes
@@ -1898,7 +1822,6 @@ Track editing
 .. req:: Multi-track drag
    :id: REQ_RTE_081
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Track editing
    :kicad: yes
@@ -1920,7 +1843,6 @@ Track editing
 .. req:: Component drag with attached routing
    :id: REQ_RTE_082
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Track editing
    :kicad: yes
@@ -1943,7 +1865,6 @@ Track editing
 .. req:: Break track
    :id: REQ_RTE_083
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Track editing
    :kicad: yes
@@ -1963,32 +1884,9 @@ Track editing
    - kicad:pcbnew/tools/pcb_actions.cpp
    - https://www.altium.com/documentation/altium-designer/pcb/routing/interactive
 
-.. req:: Collinear segment merge
-   :id: REQ_RTE_084
-   :status: proposed
-   :priority: should
-   :area: RTE
-   :subarea: Track editing
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall merge collinear connected segments of the same width and net into one segment.
-
-   KiCad "Merge co-linear tracks" in Cleanup Tracks & Vias; Altium Merge Parallel and Gloss; Allegro Gloss line smoothing.
-
-   Surveyed as: SRV_RTE_066.
-
-   Sources:
-
-   - kicad:pcbnew/dialogs/dialog_cleanup_tracks_and_vias_base.cpp
-
 .. req:: Batch optimisation of existing routes
    :id: REQ_RTE_085
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Track editing
    :kicad: partial
@@ -1997,21 +1895,21 @@ Track editing
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall re-optimise selected existing routes by shortening them, smoothing them and removing redundant corners and vias, without changing connectivity.
+   ticad shall re-optimise selected existing routes by shortening them, smoothing them and removing redundant corners, collinear segment joints and vias, without changing connectivity.
 
    Altium Gloss Selected (Ctrl+Alt+G) and Retrace Selected; Allegro Route » Gloss (line smoothing, via eliminate, centre lines between pads); KiCad optimises only during route and drag.
 
-   Surveyed as: SRV_RTE_067.
+   Surveyed as: SRV_RTE_067, SRV_RTE_066.
 
    Sources:
 
    - https://www.altium.com/documentation/altium-designer/pcb/routing/interactive
    - https://www.ema-eda.com/wp-content/uploads/2024/04/allegro-pcb-design-solution.pdf
+   - kicad:pcbnew/dialogs/dialog_cleanup_tracks_and_vias_base.cpp
 
 .. req:: Corner fillet with arcs
    :id: REQ_RTE_086
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Track editing
    :kicad: yes
@@ -2033,7 +1931,6 @@ Track editing
 .. req:: Arc to segment conversion
    :id: REQ_RTE_087
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Track editing
    :kicad: yes
@@ -2055,7 +1952,6 @@ Track editing
 .. req:: Bulk track and via property edit
    :id: REQ_RTE_088
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Track editing
    :kicad: yes
@@ -2077,7 +1973,6 @@ Track editing
 .. req:: Unroute commands
    :id: REQ_RTE_090
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Track editing
    :kicad: yes
@@ -2100,7 +1995,6 @@ Track editing
 .. req:: Select net copper
    :id: REQ_RTE_092
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Track editing
    :kicad: yes
@@ -2123,7 +2017,6 @@ Track editing
 .. req:: Track centring between obstacles
    :id: REQ_RTE_093
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Track editing
    :kicad: no
@@ -2145,7 +2038,6 @@ Track editing
 .. req:: Routing reuse across channels
    :id: REQ_RTE_094
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Track editing
    :kicad: yes
@@ -2171,7 +2063,6 @@ Track cleanup and teardrops
 .. req:: Track and via cleanup
    :id: REQ_RTE_095
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Track cleanup and teardrops
    :kicad: yes
@@ -2180,21 +2071,22 @@ Track cleanup and teardrops
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall provide a cleanup command that removes redundant vias, dangling tracks, tracks lying inside a pad and tracks shorting different nets, filtered by net, net class, layer or selection.
+   ticad shall provide a cleanup command that removes redundant vias (including vias that connect copper on only one layer), dangling tracks, tracks lying inside a pad and tracks shorting different nets, filtered by net, net class, layer or selection.
 
    KiCad Cleanup Tracks & Vias dialog; Altium Clean Single Nets / Clean All Nets; Allegro Gloss via eliminate and dangling-line reports.
 
-   Surveyed as: SRV_RTE_068.
+   Surveyed as: SRV_RTE_068, SRV_RTE_090.
 
    Sources:
 
    - kicad:pcbnew/dialogs/dialog_cleanup_tracks_and_vias_base.cpp
    - https://www.altium.com/documentation/altium-designer/pcb/routing/interactive
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://www.altium.com/documentation/altium-designer/pcb/removing-unused-pads-adding-teardrops
 
 .. req:: Cleanup preview list
    :id: REQ_RTE_096
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Track cleanup and teardrops
    :kicad: yes
@@ -2214,33 +2106,9 @@ Track cleanup and teardrops
    - kicad:pcbnew/dialogs/dialog_cleanup_tracks_and_vias_base.cpp
    - https://www.altium.com/documentation/altium-designer/pcb/routing/interactive
 
-.. req:: Single-layer via removal
-   :id: REQ_RTE_097
-   :status: proposed
-   :priority: should
-   :area: RTE
-   :subarea: Track cleanup and teardrops
-   :kicad: yes
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall remove vias that connect copper on only one layer.
-
-   KiCad "Delete vias connected on only one layer"; Altium and Allegro cleanup commands remove unused vias.
-
-   Surveyed as: SRV_RTE_090.
-
-   Sources:
-
-   - kicad:pcbnew/tools/pcb_actions.cpp
-   - https://www.altium.com/documentation/altium-designer/pcb/removing-unused-pads-adding-teardrops
-
 .. req:: Teardrop generation
    :id: REQ_RTE_098
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Track cleanup and teardrops
    :kicad: yes
@@ -2265,7 +2133,6 @@ Track cleanup and teardrops
 .. req:: Teardrop removal
    :id: REQ_RTE_099
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Track cleanup and teardrops
    :kicad: yes
@@ -2288,7 +2155,6 @@ Track cleanup and teardrops
 .. req:: Teardrop automatic update
    :id: REQ_RTE_100
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Track cleanup and teardrops
    :kicad: yes
@@ -2314,7 +2180,6 @@ Vias
 .. req:: Through, blind, buried and micro vias
    :id: REQ_RTE_101
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Vias
    :kicad: yes
@@ -2337,7 +2202,6 @@ Vias
 .. req:: Stacked and staggered microvias
    :id: REQ_RTE_102
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Vias
    :kicad: partial
@@ -2346,7 +2210,7 @@ Vias
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall allow microvias to be stacked or staggered across build-up layers.
+   ticad shall place microvias stacked or staggered across build-up layers.
 
    Allegro HDI/Miniaturization Option; Altium via types with microvia rules; KiCad microvias with DRC but limited stack rules.
 
@@ -2359,7 +2223,6 @@ Vias
 .. req:: Microvia stack rule check
    :id: REQ_RTE_103
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Vias
    :kicad: partial
@@ -2381,7 +2244,6 @@ Vias
 .. req:: Per-layer via pad size
    :id: REQ_RTE_104
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Vias
    :kicad: yes
@@ -2403,7 +2265,6 @@ Vias
 .. req:: Unused inner-layer pad removal
    :id: REQ_RTE_105
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Vias
    :kicad: yes
@@ -2412,7 +2273,7 @@ Vias
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall remove the inner-layer pad and annular copper of a via or pad that is not connected on that layer, when the user enables the option.
+   ticad shall remove the inner-layer pad and annular copper of a via or pad that is not connected on that layer, in a user-selected mode of keep all, remove all or keep start and end layers.
 
    KiCad UNCONNECTED_LAYER_MODE (keep all / remove all / keep start-end) and "Remove unused pads"; Altium Tools » Remove Unused Pad Shapes; Allegro unused pad suppression.
 
@@ -2427,7 +2288,6 @@ Vias
 .. req:: Back-drill display
    :id: REQ_RTE_107
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Vias
    :kicad: yes
@@ -2450,7 +2310,6 @@ Vias
 .. req:: Via protection output
    :id: REQ_RTE_111
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Vias
    :kicad: yes
@@ -2473,7 +2332,6 @@ Vias
 .. req:: Via-in-pad placement
    :id: REQ_RTE_112
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Vias
    :kicad: yes
@@ -2482,7 +2340,7 @@ Vias
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall allow a via to be placed inside an SMD pad where the design rules permit.
+   ticad shall accept a via placed inside an SMD pad when the placement meets the design rules.
 
    All tools permit this through rules (Altium SMD rules, KiCad DRC allows same-net via in pad, Allegro via-at-SMD settings).
 
@@ -2496,7 +2354,6 @@ Vias
 .. req:: Via-in-pad fill flagging
    :id: REQ_RTE_113
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Vias
    :kicad: yes
@@ -2519,7 +2376,6 @@ Vias
 .. req:: Free vias taking zone net
    :id: REQ_RTE_114
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Vias
    :kicad: yes
@@ -2528,7 +2384,7 @@ Vias
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall allow a free-standing via to be placed and take automatically the net of the zone it sits in.
+   ticad shall assign a free-standing via the net of the zone it is placed in.
 
    KiCad stand-alone vias bind to the zone net (findStitchedZoneNet); Altium free vias; Allegro free via with net assignment.
 
@@ -2541,7 +2397,6 @@ Vias
 .. req:: High-speed via structures
    :id: REQ_RTE_115
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Vias
    :kicad: no
@@ -2564,7 +2419,6 @@ Vias
 .. req:: Via anti-pad override
    :id: REQ_RTE_116
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Vias
    :kicad: partial
@@ -2590,7 +2444,6 @@ Via stitching and arrays
 .. req:: Area via stitching
    :id: REQ_RTE_118
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Via stitching and arrays
    :kicad: partial
@@ -2613,7 +2466,6 @@ Via stitching and arrays
 .. req:: Via fencing along routes
    :id: REQ_RTE_119
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Via stitching and arrays
    :kicad: no
@@ -2636,7 +2488,6 @@ Via stitching and arrays
 .. req:: Via arrays
    :id: REQ_RTE_120
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Via stitching and arrays
    :kicad: yes
@@ -2659,7 +2510,6 @@ Via stitching and arrays
 .. req:: Stitching via groups
    :id: REQ_RTE_121
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Via stitching and arrays
    :kicad: partial
@@ -2684,7 +2534,6 @@ Copper zone creation and editing
 .. req:: Polygon zone creation
    :id: REQ_RTE_122
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: yes
@@ -2708,7 +2557,6 @@ Copper zone creation and editing
 .. req:: Zone fill priority
    :id: REQ_RTE_123
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: yes
@@ -2731,7 +2579,6 @@ Copper zone creation and editing
 .. req:: Zone cut-outs
    :id: REQ_RTE_124
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: yes
@@ -2753,7 +2600,6 @@ Copper zone creation and editing
 .. req:: Copper-excluding rule areas
    :id: REQ_RTE_125
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: yes
@@ -2775,7 +2621,6 @@ Copper zone creation and editing
 .. req:: Zone outline vertex editing
    :id: REQ_RTE_126
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: yes
@@ -2797,7 +2642,6 @@ Copper zone creation and editing
 .. req:: Zone merge
    :id: REQ_RTE_127
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: yes
@@ -2819,7 +2663,6 @@ Copper zone creation and editing
 .. req:: Zone duplication to other layers
    :id: REQ_RTE_128
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: yes
@@ -2841,7 +2684,6 @@ Copper zone creation and editing
 .. req:: Zone creation from graphics
    :id: REQ_RTE_129
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: yes
@@ -2863,7 +2705,6 @@ Copper zone creation and editing
 .. req:: Named zones usable in design rules
    :id: REQ_RTE_130
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: yes
@@ -2885,7 +2726,6 @@ Copper zone creation and editing
 .. req:: Zone display modes
    :id: REQ_RTE_131
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: yes
@@ -2907,7 +2747,6 @@ Copper zone creation and editing
 .. req:: Zone outline corner smoothing
    :id: REQ_RTE_132
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: yes
@@ -2929,7 +2768,6 @@ Copper zone creation and editing
 .. req:: Split planes
    :id: REQ_RTE_133
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: partial
@@ -2952,7 +2790,6 @@ Copper zone creation and editing
 .. req:: Negative plane layers
    :id: REQ_RTE_134
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: no
@@ -2974,7 +2811,6 @@ Copper zone creation and editing
 .. req:: Same-net copper connectivity
    :id: REQ_RTE_135
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: yes
@@ -2996,7 +2832,6 @@ Copper zone creation and editing
 .. req:: Zone fill over same-net tracks
    :id: REQ_RTE_136
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone creation and editing
    :kicad: yes
@@ -3021,7 +2856,6 @@ Copper zone fill and connection
 .. req:: Thermal relief connection styles
    :id: REQ_RTE_137
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone fill and connection
    :kicad: yes
@@ -3046,7 +2880,6 @@ Copper zone fill and connection
 .. req:: Thermal spoke geometry
    :id: REQ_RTE_138
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone fill and connection
    :kicad: yes
@@ -3070,7 +2903,6 @@ Copper zone fill and connection
 .. req:: Zone connection overrides
    :id: REQ_RTE_139
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone fill and connection
    :kicad: yes
@@ -3093,7 +2925,6 @@ Copper zone fill and connection
 .. req:: Island removal
    :id: REQ_RTE_140
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone fill and connection
    :kicad: yes
@@ -3117,7 +2948,6 @@ Copper zone fill and connection
 .. req:: Minimum copper width in zones
    :id: REQ_RTE_141
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone fill and connection
    :kicad: yes
@@ -3140,7 +2970,6 @@ Copper zone fill and connection
 .. req:: Hatched zone fill
    :id: REQ_RTE_142
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Copper zone fill and connection
    :kicad: yes
@@ -3163,7 +2992,6 @@ Copper zone fill and connection
 .. req:: Automatic zone refill
    :id: REQ_RTE_143
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone fill and connection
    :kicad: yes
@@ -3188,7 +3016,6 @@ Copper zone fill and connection
 .. req:: Explicit zone fill commands
    :id: REQ_RTE_144
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone fill and connection
    :kicad: yes
@@ -3212,7 +3039,6 @@ Copper zone fill and connection
 .. req:: Zone unfill
    :id: REQ_RTE_145
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone fill and connection
    :kicad: yes
@@ -3235,7 +3061,6 @@ Copper zone fill and connection
 .. req:: Multithreaded zone fill
    :id: REQ_RTE_146
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Copper zone fill and connection
    :kicad: yes
@@ -3257,7 +3082,6 @@ Copper zone fill and connection
 .. req:: Copper thieving
    :id: REQ_RTE_147
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Copper zone fill and connection
    :kicad: no
@@ -3279,7 +3103,6 @@ Copper zone fill and connection
 .. req:: Copper coverage report
    :id: REQ_RTE_148
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Copper zone fill and connection
    :kicad: no
@@ -3301,7 +3124,6 @@ Copper zone fill and connection
 .. req:: Zone degassing
    :id: REQ_RTE_149
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Copper zone fill and connection
    :kicad: no
@@ -3323,34 +3145,9 @@ Copper zone fill and connection
 Autorouting
 -----------
 
-.. req:: Built-in autorouter
-   :id: REQ_RTE_150
-   :status: proposed
-   :priority: should
-   :area: RTE
-   :subarea: Autorouting
-   :kicad: partial
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall provide a batch autorouter that routes all or selected unrouted connections under the design rules.
-
-   Altium Situs autorouter; Allegro PCB Router (Routing Option) with batch strategies, DFM passes and test-point insertion; Allegro X AI routing; KiCad has sequential "Attempt Finish Selected (Autoroute)" only.
-
-   Surveyed as: SRV_RTE_111.
-
-   Sources:
-
-   - kicad:pcbnew/tools/pcb_actions.cpp
-   - https://www.ema-eda.com/wp-content/uploads/2024/04/allegro-pcb-design-solution.pdf
-   - https://www.ema-eda.com/ema-resources/product-guide/x-ai/setup-required-design-inputs-routing/
-
 .. req:: SPECCTRA DSN export
    :id: REQ_RTE_151
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Autorouting
    :kicad: yes
@@ -3374,7 +3171,6 @@ Autorouting
 .. req:: SPECCTRA SES import
    :id: REQ_RTE_152
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Autorouting
    :kicad: yes
@@ -3398,7 +3194,6 @@ Autorouting
 .. req:: Autorouting scopes
    :id: REQ_RTE_153
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Autorouting
    :kicad: partial
@@ -3407,21 +3202,22 @@ Autorouting
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall autoroute by a user-selected scope of all, net, net class, connection, component, area or selection.
+   ticad shall autoroute unrouted connections under the design rules in a user-selected scope of all, net, net class, connection, component, area or selection.
 
    Altium Situs Route » Auto Route (All, Net, Net Class, Connection, Area, Room, Component); Allegro Auto-route » Route selected; KiCad selection-based.
 
-   Surveyed as: SRV_RTE_113.
+   Surveyed as: SRV_RTE_113, SRV_RTE_111.
 
    Sources:
 
    - https://www.altium.com/documentation/altium-designer/pcb/routing/interactive
    - https://www.ema-eda.com/wp-content/uploads/2024/04/allegro-pcb-design-solution.pdf
+   - kicad:pcbnew/tools/pcb_actions.cpp
+   - https://www.ema-eda.com/ema-resources/product-guide/x-ai/setup-required-design-inputs-routing/
 
 .. req:: Autorouter pass configuration
    :id: REQ_RTE_154
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Autorouting
    :kicad: no
@@ -3443,7 +3239,6 @@ Autorouting
 .. req:: High-speed-aware autorouting
    :id: REQ_RTE_155
    :status: proposed
-   :priority: could
    :area: RTE
    :subarea: Autorouting
    :kicad: no
@@ -3465,7 +3260,6 @@ Autorouting
 .. req:: Autorouter progress display
    :id: REQ_RTE_156
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Autorouting
    :kicad: yes
@@ -3487,7 +3281,6 @@ Autorouting
 .. req:: Autorouter abort
    :id: REQ_RTE_157
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Autorouting
    :kicad: yes
@@ -3509,7 +3302,6 @@ Autorouting
 .. req:: Autorouter single-step undo
    :id: REQ_RTE_158
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Autorouting
    :kicad: yes
@@ -3534,7 +3326,6 @@ Net-aware display and navigation
 .. req:: Net and net class colours
    :id: REQ_RTE_159
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Net-aware display and navigation
    :kicad: yes
@@ -3556,7 +3347,6 @@ Net-aware display and navigation
 .. req:: Last highlighted net toggle
    :id: REQ_RTE_161
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Net-aware display and navigation
    :kicad: yes
@@ -3578,7 +3368,6 @@ Net-aware display and navigation
 .. req:: Ratsnest visibility
    :id: REQ_RTE_162
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Net-aware display and navigation
    :kicad: yes
@@ -3591,16 +3380,16 @@ Net-aware display and navigation
 
    KiCad showRatsnest, hideNet/showNet; Altium connection show/hide per net/class; Allegro rats show/hide.
 
-   Surveyed as: SRV_RTE_121.
+   Surveyed as: SRV_RTE_121, SRV_UI_057, SRV_UI_061.
 
    Sources:
 
    - kicad:pcbnew/tools/pcb_actions.cpp
+   - kicad:pcbnew/widgets/appearance_controls.cpp
 
 .. req:: Dynamic shortest-length ratsnest
    :id: REQ_RTE_163
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Net-aware display and navigation
    :kicad: yes
@@ -3622,7 +3411,6 @@ Net-aware display and navigation
 .. req:: Curved ratsnest display
    :id: REQ_RTE_164
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: Net-aware display and navigation
    :kicad: yes
@@ -3631,7 +3419,7 @@ Net-aware display and navigation
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall offer an optional curved display of ratsnest lines.
+   ticad shall display ratsnest lines as straight or curved lines according to a user-selected mode.
 
    KiCad curved mode (ratsnestLineMode) and per-layer mode (ratsnestModeCycle); Altium connection lines; Allegro rats.
 
@@ -3644,7 +3432,6 @@ Net-aware display and navigation
 .. req:: Local ratsnest
    :id: REQ_RTE_165
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Net-aware display and navigation
    :kicad: yes
@@ -3666,7 +3453,6 @@ Net-aware display and navigation
 .. req:: Layer focus display modes
    :id: REQ_RTE_166
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Net-aware display and navigation
    :kicad: yes
@@ -3689,7 +3475,6 @@ Net-aware display and navigation
 .. req:: Track and via outline display
    :id: REQ_RTE_167
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Net-aware display and navigation
    :kicad: yes
@@ -3712,7 +3497,6 @@ Net-aware display and navigation
 .. req:: Net names on tracks and pads
    :id: REQ_RTE_168
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: Net-aware display and navigation
    :kicad: yes
@@ -3734,33 +3518,9 @@ Net-aware display and navigation
 High-speed routing helpers
 --------------------------
 
-.. req:: Impedance-based width calculation
-   :id: REQ_RTE_169
-   :status: proposed
-   :priority: must
-   :area: RTE
-   :subarea: High-speed routing helpers
-   :kicad: yes
-   :altium: yes
-   :orcad: unknown
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall compute the track width and the differential pair gap needed for a target impedance on each layer from the layer stack.
-
-   KiCad 10 tuning profiles calculate width and diff-pair gap from target impedance, reference layers and dielectric data; Altium Impedance Profiles in the Layer Stack Manager; Allegro 24.1 impedance-based rules (secondhand report).
-
-   Surveyed as: SRV_RTE_128.
-
-   Sources:
-
-   - kicad:pcbnew/dialogs/panel_setup_tuning_profile_info.cpp
-   - https://altium.com/documentation/altium-designer/pcb-high-speed-rule-return-path
-
 .. req:: Impedance-controlled routing
    :id: REQ_RTE_170
    :status: proposed
-   :priority: must
    :area: RTE
    :subarea: High-speed routing helpers
    :kicad: yes
@@ -3783,7 +3543,6 @@ High-speed routing helpers
 .. req:: Reference plane awareness
    :id: REQ_RTE_171
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: High-speed routing helpers
    :kicad: yes
@@ -3806,7 +3565,6 @@ High-speed routing helpers
 .. req:: Return-path continuity check
    :id: REQ_RTE_172
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: High-speed routing helpers
    :kicad: no
@@ -3826,33 +3584,9 @@ High-speed routing helpers
    - https://altium.com/documentation/altium-designer/pcb-high-speed-rule-return-path
    - https://resources.pcb.cadence.com/blog/getting-started-with-electrical-constraints-in-orcad-x-faq
 
-.. req:: Return via prompt at layer transitions
-   :id: REQ_RTE_173
-   :status: proposed
-   :priority: should
-   :area: RTE
-   :subarea: High-speed routing helpers
-   :kicad: no
-   :altium: no
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall prompt the user to add a ground return via or stitching capacitor near a signal via when a route changes reference plane.
-
-   Allegro via structures with return-path vias; no automatic equivalent found in Altium or KiCad.
-
-   Surveyed as: SRV_RTE_131.
-
-   Sources:
-
-   - https://www.ema-eda.com/ema-resources/blog/allegro-x-high-speed-routing-best-practices-emd/
-   - https://ema-eda.com/how-to-page/how-to-adjust-voiding-for-differential-pair-return-path-vias
-
 .. req:: Automatic return vias at layer transitions
    :id: REQ_RTE_174
    :status: proposed
-   :priority: should
    :area: RTE
    :subarea: High-speed routing helpers
    :kicad: no

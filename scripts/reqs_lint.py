@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-FIELDS = ["ID", "Statement", "Detail", "Found in", "Priority", "Sources", "Was"]
+FIELDS = ["ID", "Statement", "Detail", "Found in", "Sources", "Was"]
 AREAS = {"UI", "BRD", "RTE", "RUL", "LIB", "OUT"}
 VAGUE = [
     "easy", "easily", "user-friendly", "intuitive", "simple", "simply", "fast", "quick", "quickly",
@@ -85,8 +85,6 @@ def lint(path: Path, seen_ids: dict, seen_titles: dict) -> list:
             errs.append(f"{at}: use 'shall' only (no should/must/will/may) in the statement")
         if not FOUND.match(f.get("Found in", "")):
             errs.append(f"{at}: 'Found in' must be 'KiCad r; Altium r; OrCAD X r; Allegro X r' (r: yes|partial|no|unknown)")
-        if f.get("Priority") not in ("must", "should", "could"):
-            errs.append(f"{at}: priority must be must, should or could")
         d = f.get("Detail", "")
         if len(re.findall(r"[.!?](\s|$)", d)) > 3:
             errs.append(f"{at}: detail longer than three sentences")
