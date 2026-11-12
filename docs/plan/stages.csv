@@ -1,0 +1,1221 @@
+requirement,stage,architecture_items,title
+REQ_BRD_001,2,ARCH_EDIT_002,Draw board outline from primitives
+REQ_BRD_002,2,ARCH_EDIT_002,Closed contours as board outline
+REQ_BRD_003,2,ARCH_EDIT_002,Define outline from selected objects
+REQ_BRD_004,2,ARCH_EDIT_002,Edit outline vertices and edges
+REQ_BRD_005,2,ARCH_EDIT_002,Board outline validation
+REQ_BRD_006,2,ARCH_EDIT_002,Internal cut-outs
+REQ_BRD_007,2,ARCH_EDIT_002,Routed slots
+REQ_BRD_008,2,ARCH_EDIT_002,Outline corner fillets
+REQ_BRD_009,2,ARCH_EDIT_002,Outline corner chamfers
+REQ_BRD_010,2,ARCH_EDIT_002,Dog-bone relief for internal corners
+REQ_BRD_011,2,"ARCH_GEOM_001,ARCH_EDIT_002",Boolean operations on outline shapes
+REQ_BRD_012,3,ARCH_IO_004,Import mechanical drawings
+REQ_BRD_014,4,ARCH_MCAD_001,Import mechanical data from IDF and IDX
+REQ_BRD_015,4,ARCH_MCAD_001,Bidirectional ECAD-MCAD exchange
+REQ_BRD_016,4,"ARCH_MCAD_001,ARCH_3D_002",Board outline from 3D body
+REQ_BRD_017,4,"ARCH_MODEL_001,ARCH_EDIT_002",Multiple board outlines
+REQ_BRD_018,4,ARCH_MODEL_002,Plated board edge attribute
+REQ_BRD_019,4,ARCH_MODEL_003,Castellated pad attribute
+REQ_BRD_020,4,ARCH_MODEL_002,Edge-card connector bevel attribute
+REQ_BRD_021,2,ARCH_DRC_002,Copper to board edge clearance
+REQ_BRD_022,3,ARCH_IO_004,Reference images for tracing
+REQ_BRD_023,1,"ARCH_MODEL_002,ARCH_MODEL_004",Board regions with own layer stacks
+REQ_BRD_024,1,ARCH_MODEL_002,Bend lines with angle and radius
+REQ_BRD_025,4,ARCH_3D_001,Fold and unfold in 3D
+REQ_BRD_026,4,ARCH_MODEL_002,Flex-specific layer types
+REQ_BRD_027,2,ARCH_DRC_003,Rigid-flex inter-layer and bend-area checks
+REQ_BRD_028,2,ARCH_PLACE_001,Zone-aware placement in rigid-flex
+REQ_BRD_029,2,"ARCH_MODEL_002,ARCH_EDIT_001",Copper layer count
+REQ_BRD_030,2,"ARCH_MODEL_002,ARCH_EDIT_001",Copper layer types
+REQ_BRD_031,1,ARCH_MODEL_002,User layer naming
+REQ_BRD_032,1,ARCH_MODEL_002,Dielectric and non-copper layers
+REQ_BRD_033,1,ARCH_MODEL_002,Materials library
+REQ_BRD_034,2,ARCH_EDIT_001,Board thickness calculation
+REQ_BRD_035,2,ARCH_EDIT_001,Dielectric thickness adjustment
+REQ_BRD_036,2,ARCH_EDIT_001,Layer stack symmetry check
+REQ_BRD_037,2,ARCH_EDIT_001,Symmetric layer stack editing
+REQ_BRD_038,3,"ARCH_MODEL_002,ARCH_SIG_002",Impedance profiles
+REQ_BRD_039,3,ARCH_SIG_002,Impedance-driven track geometry
+REQ_BRD_040,1,ARCH_MODEL_002,Via span definition
+REQ_BRD_041,2,ARCH_ROUTE_007,Via placement restricted to spans
+REQ_BRD_045,4,"ARCH_OUT_003,ARCH_3D_001",Counterbore and countersink outputs
+REQ_BRD_046,2,"ARCH_MODEL_002,ARCH_PLACE_001",Embedded components in cavities
+REQ_BRD_047,4,ARCH_OUT_004,Cavity fabrication data
+REQ_BRD_048,1,ARCH_MODEL_002,Copper weight and plating parameters
+REQ_BRD_049,2,ARCH_EDIT_001,Layer stack templates
+REQ_BRD_050,4,ARCH_OUT_012,Layer stack table export
+REQ_BRD_052,1,"ARCH_CORE_003,ARCH_MODEL_006",Layer stack table on the board
+REQ_BRD_053,1,"ARCH_CORE_003,ARCH_MODEL_006",Board characteristics table
+REQ_BRD_054,2,ARCH_UI_019,Layer stack cross-section preview
+REQ_BRD_055,1,ARCH_MODEL_001,User-defined mechanical layers
+REQ_BRD_056,1,ARCH_MODEL_001,Front and back layer pairing
+REQ_BRD_057,2,ARCH_EDIT_001,Move layer content
+REQ_BRD_058,2,ARCH_EDIT_001,Swap layer content
+REQ_BRD_059,2,ARCH_OUT_002,Single-layer board outputs
+REQ_BRD_060,2,ARCH_UI_019,Central board setup dialog
+REQ_BRD_061,2,ARCH_EDIT_001,Drawing sheet size
+REQ_BRD_062,1,ARCH_UNIT_001,Display units and precision
+REQ_BRD_063,1,ARCH_MODEL_001,Fixed absolute origin
+REQ_BRD_066,2,ARCH_EDIT_001,Drill and placement origin setting
+REQ_BRD_067,2,ARCH_UI_007,Grid presets
+REQ_BRD_068,2,ARCH_UI_007,Independent X and Y grid spacing
+REQ_BRD_069,2,ARCH_UI_007,Grids per object type
+REQ_BRD_070,2,ARCH_UI_007,Local Cartesian grids
+REQ_BRD_071,2,ARCH_UI_007,Polar grids
+REQ_BRD_072,2,ARCH_EDIT_001,Predefined track and via sizes
+REQ_BRD_073,2,ARCH_EDIT_001,Text and graphics defaults per layer class
+REQ_BRD_074,2,ARCH_EDIT_001,Dimension defaults
+REQ_BRD_075,2,ARCH_EDIT_001,Solder mask global settings
+REQ_BRD_076,2,ARCH_EDIT_001,Paste global settings
+REQ_BRD_077,2,ARCH_EDIT_001,Via tenting
+REQ_BRD_078,1,ARCH_MODEL_003,Per-footprint and per-pad mask overrides
+REQ_BRD_079,2,ARCH_ZONE_002,Zone defaults
+REQ_BRD_080,1,ARCH_MODEL_006,Board text variables
+REQ_BRD_081,2,ARCH_EDIT_001,Import settings from another board
+REQ_BRD_082,1,ARCH_IO_002,Board templates
+REQ_BRD_083,2,ARCH_UI_007,Rotation increment
+REQ_BRD_084,2,ARCH_UI_007,Angle snapping mode
+REQ_BRD_085,3,"ARCH_PLACE_001,ARCH_LIB_001",Place footprint from library
+REQ_BRD_086,2,ARCH_PLACE_001,Place from unplaced component list
+REQ_BRD_087,2,ARCH_PLACE_001,Find and move by reference designator
+REQ_BRD_088,2,ARCH_PLACE_001,Move with reference point
+REQ_BRD_089,2,ARCH_PLACE_001,Exact numeric move
+REQ_BRD_090,2,ARCH_PLACE_001,Move individually
+REQ_BRD_091,2,ARCH_PLACE_001,Rotate by increment
+REQ_BRD_092,2,ARCH_PLACE_001,Rotate by entered angle
+REQ_BRD_093,2,ARCH_PLACE_001,Flip component to opposite side
+REQ_BRD_094,2,ARCH_PLACE_001,Swap component positions
+REQ_BRD_095,2,ARCH_PLACE_001,Align components
+REQ_BRD_096,2,ARCH_PLACE_001,Distribute components
+REQ_BRD_097,2,ARCH_PLACE_001,Align to anchor item
+REQ_BRD_098,2,ARCH_UI_007,Alignment guides during move
+REQ_BRD_099,2,ARCH_UI_007,Snap to grid
+REQ_BRD_100,2,ARCH_UI_007,Snap to object features
+REQ_BRD_101,2,ARCH_PLACE_001,Move to grid
+REQ_BRD_102,2,ARCH_PLACE_001,Push placement mode
+REQ_BRD_103,2,ARCH_PLACE_001,Avoid placement mode
+REQ_BRD_104,2,ARCH_ROUTE_002,Stretch tracks when moving a component
+REQ_BRD_105,2,ARCH_ROUTE_002,Re-route tracks when moving a component
+REQ_BRD_106,2,"ARCH_CONN_001,ARCH_CORE_003",Live ratsnest during move
+REQ_BRD_107,2,ARCH_PLACE_001,Optimal position vector
+REQ_BRD_109,2,ARCH_REND_004,Lock state display
+REQ_BRD_110,2,ARCH_EDIT_004,Bulk lock editing
+REQ_BRD_111,2,ARCH_EDIT_004,Duplicate with designator increment
+REQ_BRD_112,2,ARCH_EDIT_004,Paste keeping net names
+REQ_BRD_113,2,ARCH_EDIT_004,Paste at original location
+REQ_BRD_114,2,ARCH_PLACE_001,Component text positioning
+REQ_BRD_115,2,ARCH_PLACE_001,Component text visibility
+REQ_BRD_116,2,ARCH_PLACE_001,Reset component text to library
+REQ_BRD_117,2,ARCH_PLACE_001,Assembly designator layer
+REQ_BRD_119,2,ARCH_UI_008,Selection filters
+REQ_BRD_120,2,ARCH_UI_006,Placement editing mode
+REQ_BRD_121,2,ARCH_EDIT_004,Explode component to primitives
+REQ_BRD_122,2,ARCH_EDIT_004,Add primitives to component
+REQ_BRD_123,3,ARCH_PLACE_002,Initial spread of unplaced components
+REQ_BRD_124,3,ARCH_PLACE_002,Arrange within rectangle
+REQ_BRD_125,3,ARCH_PLACE_002,Arrange within room
+REQ_BRD_126,3,ARCH_PLACE_002,Arrange outside board
+REQ_BRD_129,2,ARCH_UI_008,Select by schematic sheet
+REQ_BRD_130,2,ARCH_UI_008,Select by hierarchical block
+REQ_BRD_131,2,ARCH_UI_008,Select by component class
+REQ_BRD_132,3,ARCH_PLACE_002,Place from file
+REQ_BRD_133,3,ARCH_PLACE_002,Export placement file
+REQ_BRD_134,3,ARCH_PLACE_002,Automatic placement
+REQ_BRD_135,3,ARCH_PLACE_002,Geographic re-annotation
+REQ_BRD_136,2,ARCH_IO_005,Reference change back-annotation
+REQ_BRD_137,3,ARCH_PLACE_002,Placement density map
+REQ_BRD_138,4,ARCH_OUT_012,Placement statistics
+REQ_BRD_139,4,ARCH_OUT_012,Board utilisation
+REQ_BRD_140,1,ARCH_MODEL_004,Rooms bound to components
+REQ_BRD_141,2,"ARCH_MODEL_004,ARCH_PLACE_001",Room moves its contents
+REQ_BRD_142,3,"ARCH_MODEL_004,ARCH_DRC_005",Component outside its room
+REQ_BRD_143,3,"ARCH_MODEL_004,ARCH_PLACE_002",Automatic room generation
+REQ_BRD_144,1,"ARCH_MODEL_004,ARCH_RULE_002",Rules scoped to a rule area
+REQ_BRD_145,1,ARCH_MODEL_004,Keep-out rule areas by object type
+REQ_BRD_146,1,ARCH_MODEL_004,Package keep-in areas
+REQ_BRD_147,1,ARCH_MODEL_004,Route keep-in areas
+REQ_BRD_148,1,ARCH_MODEL_004,Height-restricted areas
+REQ_BRD_151,4,"ARCH_MODEL_003,ARCH_3D_002",Component height from 3D model
+REQ_BRD_152,2,ARCH_EDIT_002,Convert graphics to rule areas
+REQ_BRD_153,2,ARCH_EDIT_002,Convert graphics to zones
+REQ_BRD_154,2,ARCH_EDIT_002,Convert rule areas and zones to graphics
+REQ_BRD_156,1,ARCH_RULE_001,Board side restriction
+REQ_BRD_157,3,ARCH_DRC_005,Board side violation check
+REQ_BRD_158,1,ARCH_RULE_001,Component orientation restriction
+REQ_BRD_160,1,ARCH_MODEL_007,Groups
+REQ_BRD_161,1,ARCH_MODEL_007,Group editing
+REQ_BRD_162,2,ARCH_PLACE_001,Rectangular array duplication
+REQ_BRD_163,2,ARCH_PLACE_001,Rectangular array arrangement
+REQ_BRD_164,2,ARCH_PLACE_001,Array reference renumbering
+REQ_BRD_165,2,ARCH_PLACE_001,Circular array duplication
+REQ_BRD_166,2,ARCH_PLACE_001,Circular array arrangement
+REQ_BRD_167,3,ARCH_PLACE_003,Multi-channel placement replication
+REQ_BRD_168,3,ARCH_PLACE_003,Multi-channel routing replication
+REQ_BRD_169,3,ARCH_PLACE_003,Manual mapping for replication
+REQ_BRD_170,3,ARCH_PLACE_003,Update replicated instances
+REQ_BRD_171,3,ARCH_PLACE_003,Reusable layout blocks in a library
+REQ_BRD_172,3,ARCH_PLACE_003,Place design block in a board
+REQ_BRD_173,3,ARCH_PLACE_003,Update design block from source
+REQ_BRD_174,3,ARCH_PLACE_003,Push design block edits to source
+REQ_BRD_175,3,ARCH_PLACE_003,Append layout from another board
+REQ_BRD_176,3,"ARCH_EDIT_004,ARCH_PLACE_003",Paste layout between boards
+REQ_BRD_177,3,ARCH_PLACE_003,Copy placement pattern to a matching set
+REQ_BRD_178,3,ARCH_LIB_005,Update footprints from library
+REQ_BRD_179,3,ARCH_LIB_005,Footprint update scope
+REQ_BRD_180,3,ARCH_LIB_005,Keep local overrides on update
+REQ_BRD_181,3,ARCH_LIB_005,Change footprint
+REQ_BRD_182,2,ARCH_IO_005,Footprint change back-annotation
+REQ_BRD_183,3,ARCH_LIB_005,Footprint difference from library
+REQ_BRD_184,3,ARCH_LIB_002,Edit footprint in place
+REQ_BRD_190,2,ARCH_IO_005,Automatic pin and gate swap optimisation
+REQ_BRD_192,4,ARCH_3D_002,3D model path remapping
+REQ_BRD_193,1,ARCH_MODEL_005,Assembly variants
+REQ_BRD_194,1,ARCH_MODEL_005,Variant field overrides
+REQ_BRD_195,1,ARCH_MODEL_005,Active variant selection
+REQ_BRD_196,2,ARCH_REND_004,Not-fitted display on canvas
+REQ_BRD_197,4,ARCH_3D_001,Not-fitted display in 3D
+REQ_BRD_198,1,ARCH_MODEL_005,Exclude from BOM
+REQ_BRD_199,1,ARCH_MODEL_005,Exclude from placement output
+REQ_BRD_200,3,"ARCH_MODEL_005,ARCH_DRC_005",Alternate components per variant
+REQ_BRD_201,2,ARCH_IO_005,Board-only components
+REQ_BRD_202,3,"ARCH_PLACE_001,ARCH_DRC_005",Live courtyard collision during move
+REQ_BRD_203,3,ARCH_DRC_005,Component clearance rule
+REQ_BRD_204,3,ARCH_DRC_005,Courtyard validity check
+REQ_BRD_205,4,"ARCH_DRC_005,ARCH_3D_002",Component 3D collision check
+REQ_BRD_206,4,"ARCH_DRC_005,ARCH_3D_002",Mechanical body collision check
+REQ_BRD_207,3,ARCH_DRC_005,Component outside board check
+REQ_BRD_208,3,ARCH_DRC_005,Component over cut-out check
+REQ_BRD_209,3,ARCH_DRC_005,Component in keep-out check
+REQ_BRD_210,3,ARCH_PLACE_002,Unplaced components report
+REQ_BRD_212,2,ARCH_DRC_006,Footprint net check
+REQ_BRD_213,3,ARCH_EDIT_003,Mounting holes
+REQ_BRD_214,3,ARCH_EDIT_003,Fiducials
+REQ_BRD_215,3,ARCH_EDIT_003,Fiducial flagging for assembly
+REQ_BRD_216,4,"ARCH_OUT_003,ARCH_EDIT_003",Tooling holes
+REQ_BRD_217,3,ARCH_EDIT_003,Test point placement
+REQ_BRD_218,3,ARCH_EDIT_003,Test point flagging
+REQ_BRD_219,3,ARCH_DRC_009,Test coverage and probe spacing report
+REQ_BRD_220,3,ARCH_EDIT_003,Automatic test point generation
+REQ_BRD_223,1,ARCH_MODEL_006,Radial and diameter dimensions
+REQ_BRD_226,1,ARCH_MODEL_006,Leader callouts
+REQ_BRD_229,2,ARCH_UI_009,Object-to-object measurement
+REQ_BRD_230,1,ARCH_MODEL_006,Fabrication notes and drawings
+REQ_BRD_231,2,"ARCH_MODEL_006,ARCH_UI_007",Reference points
+REQ_BRD_232,1,ARCH_MODEL_006,Barcodes
+REQ_BRD_233,3,ARCH_IO_004,Logo import
+REQ_LIB_001,1,ARCH_MODEL_003,Standard pad shapes
+REQ_LIB_002,1,ARCH_MODEL_003,Custom pad shapes
+REQ_LIB_003,3,"ARCH_MODEL_003,ARCH_LIB_002",Pad creation from graphics
+REQ_LIB_004,3,"ARCH_MODEL_003,ARCH_LIB_002",Custom pad explosion
+REQ_LIB_005,1,ARCH_MODEL_003,Per-layer pad shape modes
+REQ_LIB_006,1,ARCH_MODEL_003,Per-layer anti-pad shape
+REQ_LIB_007,1,ARCH_MODEL_003,Per-layer thermal relief shape
+REQ_LIB_008,1,ARCH_MODEL_003,Per-layer pad route keepout
+REQ_LIB_009,1,ARCH_MODEL_003,Per-pad thermal relief overrides
+REQ_LIB_010,1,ARCH_MODEL_003,Pad types
+REQ_LIB_011,1,ARCH_MODEL_003,Drill and slot definition
+REQ_LIB_012,1,ARCH_MODEL_003,Drill tolerance and symbol
+REQ_LIB_013,1,ARCH_MODEL_003,Back-drill definition
+REQ_LIB_014,1,ARCH_MODEL_003,Counterbore and countersink definition
+REQ_LIB_015,4,ARCH_MODEL_003,Via protection properties
+REQ_LIB_016,1,ARCH_MODEL_003,Solder mask and paste per pad
+REQ_LIB_017,1,ARCH_MODEL_003,Paste apertures independent of copper
+REQ_LIB_018,1,ARCH_MODEL_003,Pad fabrication property
+REQ_LIB_019,1,ARCH_MODEL_003,Test point designation
+REQ_LIB_020,1,ARCH_MODEL_003,Pad number
+REQ_LIB_021,1,ARCH_MODEL_003,Pad pin function and type
+REQ_LIB_022,3,ARCH_MODEL_003,Pad-to-die length and delay
+REQ_LIB_023,1,ARCH_MODEL_003,Net-tie pad groups
+REQ_LIB_024,1,ARCH_MODEL_003,Jumper pad groups
+REQ_LIB_025,3,ARCH_LIB_002,Interactive pad renumbering
+REQ_LIB_026,3,ARCH_LIB_002,Pad array creation
+REQ_LIB_027,3,ARCH_LIB_002,Tabular pad editing
+REQ_LIB_028,3,ARCH_LIB_002,Default pad properties
+REQ_LIB_029,3,ARCH_LIB_002,Pad property copy to similar pad
+REQ_LIB_030,2,"ARCH_MODEL_003,ARCH_ROUTE_007",Unused-layer pad removal
+REQ_LIB_031,3,ARCH_LIB_003,Padstack editor
+REQ_LIB_032,3,ARCH_LIB_003,Padstack libraries
+REQ_LIB_033,3,ARCH_LIB_003,Padstack update from library
+REQ_LIB_034,3,ARCH_LIB_003,Padstack update report
+REQ_LIB_035,3,ARCH_LIB_003,Parametric padstack sizing
+REQ_LIB_036,3,ARCH_LIB_003,Padstack search when adding pins
+REQ_LIB_037,3,ARCH_LIB_003,"Blind, buried and micro via padstacks"
+REQ_LIB_038,3,ARCH_LIB_003,Slotted micro via holes
+REQ_LIB_039,1,ARCH_MODEL_003,Footprint layers
+REQ_LIB_040,1,ARCH_MODEL_003,Footprint layer swap on flip
+REQ_LIB_041,1,ARCH_MODEL_003,Footprint courtyard
+REQ_LIB_042,3,ARCH_LIB_002,Courtyard generation
+REQ_LIB_043,1,ARCH_MODEL_003,Footprint component height
+REQ_LIB_044,3,ARCH_LIB_002,Footprint graphic primitives
+REQ_LIB_045,1,ARCH_MODEL_003,Footprint zones and rule areas
+REQ_LIB_046,1,ARCH_MODEL_003,Footprint text fields
+REQ_LIB_047,1,ARCH_MODEL_006,Text variables
+REQ_LIB_048,1,ARCH_MODEL_006,Text fonts
+REQ_LIB_049,1,ARCH_MODEL_006,Text style options
+REQ_LIB_050,1,ARCH_MODEL_006,Barcode and QR code objects
+REQ_LIB_051,1,ARCH_MODEL_003,Footprint attributes
+REQ_LIB_052,1,ARCH_MODEL_003,Footprint description and keywords
+REQ_LIB_053,1,ARCH_MODEL_003,Footprint-level clearance overrides
+REQ_LIB_054,3,ARCH_MODEL_003,Footprint private layers
+REQ_LIB_055,1,ARCH_MODEL_003,Footprint component class
+REQ_LIB_056,3,ARCH_LIB_008,Footprint checker
+REQ_LIB_057,3,ARCH_LIB_008,Library-wide quality checks
+REQ_LIB_058,3,ARCH_LIB_002,Footprint graphics cleanup
+REQ_LIB_059,1,ARCH_CORE_007,Footprint and board repair
+REQ_LIB_060,3,ARCH_LIB_002,Footprint anchor relocation
+REQ_LIB_061,1,ARCH_MODEL_003,Non-electrical footprints
+REQ_LIB_062,3,ARCH_LIB_004,IPC-7351 footprint calculator
+REQ_LIB_063,3,ARCH_LIB_004,Package-family generators
+REQ_LIB_064,3,ARCH_LIB_004,Batch footprint generation from tables
+REQ_LIB_065,3,ARCH_LIB_004,Footprint wizard plug-in API
+REQ_LIB_066,3,ARCH_LIB_004,Touch and slider footprint generators
+REQ_LIB_067,4,"ARCH_LIB_004,ARCH_3D_002",Footprint from 3D model
+REQ_LIB_068,4,"ARCH_LIB_004,ARCH_3D_002",Generated 3D model with footprint
+REQ_LIB_069,3,ARCH_LIB_001,Global and project library tables
+REQ_LIB_070,3,ARCH_LIB_001,Library table entry fields
+REQ_LIB_071,4,ARCH_LIB_001,Library-qualified footprint identity
+REQ_LIB_072,4,ARCH_LIB_001,Library browser with preview
+REQ_LIB_073,3,ARCH_LIB_001,Library search
+REQ_LIB_074,3,ARCH_LIB_001,Library filtering
+REQ_LIB_075,3,ARCH_LIB_001,Favourite libraries
+REQ_LIB_076,3,ARCH_LIB_001,Recently used footprints
+REQ_LIB_077,3,ARCH_LIB_001,Library editing operations
+REQ_LIB_078,3,ARCH_LIB_001,Library from board
+REQ_LIB_079,3,ARCH_LIB_002,Placed footprint editing
+REQ_LIB_080,3,ARCH_LIB_002,Board-only footprint write-back
+REQ_LIB_081,3,ARCH_LIB_002,Footprint save to library from board
+REQ_LIB_082,3,ARCH_LIB_007,Foreign library formats read in place
+REQ_LIB_083,3,ARCH_LIB_007,Library format upgrade
+REQ_LIB_084,3,ARCH_LIB_007,Library import from other tools
+REQ_LIB_085,3,ARCH_LIB_007,Library migration loss log
+REQ_LIB_086,4,"ARCH_LIB_002,ARCH_OUT_005",Footprint image export
+REQ_LIB_087,3,ARCH_LIB_008,Library report export
+REQ_LIB_088,3,"ARCH_API_007,ARCH_LIB_001",Command-line library operations
+REQ_LIB_089,3,"ARCH_API_007,ARCH_LIB_001",Library programming interface
+REQ_LIB_090,3,ARCH_LIB_001,Library change reload
+REQ_LIB_091,4,ARCH_LIB_006,Managed component libraries
+REQ_LIB_092,5,ARCH_LIB_006,Database-backed libraries
+REQ_LIB_093,4,ARCH_LIB_006,Library item revisions
+REQ_LIB_094,4,ARCH_LIB_006,Design revision reference
+REQ_LIB_095,4,ARCH_LIB_006,Lifecycle states
+REQ_LIB_096,4,ARCH_LIB_006,Lifecycle state enforcement
+REQ_LIB_097,4,ARCH_LIB_006,Where-used query
+REQ_LIB_098,4,ARCH_LIB_006,Shared library permissions
+REQ_LIB_099,4,ARCH_LIB_006,Shared library edit locking
+REQ_LIB_100,1,ARCH_MODEL_005,Typed component parameters
+REQ_LIB_101,1,ARCH_MODEL_006,Component parameter display
+REQ_LIB_102,4,ARCH_LIB_006,Component parameter filtering
+REQ_LIB_103,2,ARCH_OUT_006,Component parameter BOM export
+REQ_LIB_104,5,ARCH_LIB_006,Part search providers
+REQ_LIB_105,1,ARCH_MODEL_005,Alternate parts
+REQ_LIB_106,3,ARCH_LIB_007,Vendor library package import
+REQ_LIB_107,3,ARCH_LIB_005,Footprint update from library
+REQ_LIB_108,3,ARCH_LIB_005,Footprint comparison with library
+REQ_LIB_110,3,ARCH_LIB_005,Footprint swap
+REQ_LIB_111,3,ARCH_LIB_005,Footprint associations report
+REQ_LIB_112,1,ARCH_IO_001,Embedded footprints and padstacks
+REQ_LIB_113,4,"ARCH_IO_001,ARCH_3D_002",Embedded 3D models
+REQ_LIB_114,4,ARCH_3D_002,3D model association
+REQ_LIB_115,4,ARCH_3D_002,3D model placement and display
+REQ_LIB_116,4,ARCH_3D_002,3D model alignment preview
+REQ_LIB_117,4,ARCH_3D_002,3D model alignment aids
+REQ_LIB_118,4,ARCH_3D_002,Basic 3D primitive bodies
+REQ_LIB_119,4,ARCH_3D_002,3D model path migration
+REQ_LIB_120,4,ARCH_3D_001,Interactive 3D board viewer
+REQ_LIB_121,4,ARCH_3D_001,3D projection modes
+REQ_LIB_122,4,ARCH_3D_001,3D mouse input
+REQ_LIB_123,4,ARCH_3D_001,Realistic 3D material mode
+REQ_LIB_124,4,ARCH_3D_001,Raytraced 3D rendering
+REQ_LIB_125,4,ARCH_3D_001,3D layer and object visibility
+REQ_LIB_126,4,ARCH_3D_001,3D visibility presets
+REQ_LIB_127,4,ARCH_3D_001,3D cross-section view
+REQ_LIB_128,4,ARCH_3D_001,3D measurement
+REQ_LIB_129,4,ARCH_3D_001,3D board thickness scaling
+REQ_LIB_130,4,ARCH_3D_001,Folded rigid-flex 3D view
+REQ_LIB_131,4,ARCH_3D_001,3D image export
+REQ_LIB_135,4,ARCH_3D_002,Enclosure model import
+REQ_LIB_137,4,ARCH_3D_002,STEP board assembly export
+REQ_LIB_138,4,ARCH_3D_002,3D mesh export
+REQ_LIB_139,4,ARCH_3D_002,3D B-rep export
+REQ_LIB_140,4,ARCH_3D_002,Per-footprint STEP export
+REQ_LIB_141,4,ARCH_MCAD_001,IDF export
+REQ_LIB_142,4,ARCH_MCAD_001,IDF board import
+REQ_LIB_143,4,ARCH_MCAD_001,IDX baseline export
+REQ_LIB_144,4,ARCH_MCAD_001,IDX incremental exchange
+REQ_LIB_145,4,ARCH_MCAD_001,IDX change review
+REQ_LIB_146,4,ARCH_MCAD_001,IDX transaction history
+REQ_LIB_147,4,ARCH_MCAD_001,MCAD round-trip synchronisation
+REQ_LIB_150,3,ARCH_PLACE_002,Component placement import
+REQ_LIB_151,4,ARCH_MCAD_001,Mechanical ownership flag
+REQ_LIB_152,4,ARCH_MCAD_001,Mechanical ownership locking
+REQ_LIB_154,2,ARCH_IO_005,Forward annotation change preview
+REQ_LIB_155,2,ARCH_IO_005,Netlist update options
+REQ_LIB_156,2,ARCH_IO_005,Per-change update exclusion
+REQ_LIB_157,2,ARCH_IO_005,Native netlist import
+REQ_LIB_158,2,ARCH_IO_005,Third-party netlist import
+REQ_LIB_159,2,ARCH_IO_005,Persistent symbol-to-footprint link
+REQ_LIB_160,2,ARCH_IO_005,Back annotation
+REQ_LIB_161,2,ARCH_IO_005,Pin swap
+REQ_LIB_162,2,ARCH_IO_005,Gate swap
+REQ_LIB_166,4,ARCH_IO_005,Cross-select with an external schematic tool
+REQ_LIB_167,4,ARCH_IO_005,External cross-probing interface
+REQ_LIB_168,2,ARCH_IO_005,Netlist export from board
+REQ_LIB_169,4,ARCH_IO_003,Board import from other PCB tools
+REQ_LIB_170,4,ARCH_IO_003,Board import translation report
+REQ_LIB_171,4,ARCH_IO_003,Layer mapping on import
+REQ_LIB_172,4,ARCH_IO_003,Design rule translation on import
+REQ_LIB_174,4,ARCH_IO_008,Export to other PCB tools
+REQ_LIB_175,4,"ARCH_SIG_005,ARCH_IO_008",HyperLynx export
+REQ_LIB_176,4,"ARCH_IO_003,ARCH_OUT_010",Board reconstruction from manufacturing data
+REQ_LIB_177,4,ARCH_IO_003,Layer stack import
+REQ_LIB_179,3,ARCH_IO_004,Graphics import from DXF and SVG
+REQ_LIB_180,3,ARCH_IO_004,Image to polygon conversion
+REQ_LIB_181,3,ARCH_IO_004,Reference bitmap images
+REQ_LIB_182,4,"ARCH_API_007,ARCH_IO_003",Command-line import
+REQ_LIB_183,3,ARCH_PLACE_003,Design block libraries
+REQ_LIB_184,3,ARCH_PLACE_003,Design block library browsing
+REQ_LIB_185,3,ARCH_PLACE_003,Design block placement
+REQ_LIB_186,3,ARCH_PLACE_003,Design block layout application
+REQ_LIB_187,3,ARCH_PLACE_003,Design block creation from selection
+REQ_LIB_188,3,ARCH_PLACE_003,Design block link propagation
+REQ_LIB_189,3,ARCH_PLACE_003,Design block placement across layer stacks
+REQ_OUT_001,2,ARCH_OUT_002,Gerber layer output
+REQ_OUT_002,2,ARCH_OUT_002,Gerber X2 file and aperture attributes
+REQ_OUT_003,2,ARCH_OUT_002,Gerber X2 netlist attributes
+REQ_OUT_004,2,ARCH_OUT_002,Gerber X3 component layers
+REQ_OUT_005,2,ARCH_OUT_002,Gerber job file
+REQ_OUT_006,2,ARCH_OUT_002,Gerber units
+REQ_OUT_007,2,ARCH_OUT_002,Gerber coordinate precision
+REQ_OUT_008,2,ARCH_OUT_002,Zone fills as Gerber regions
+REQ_OUT_009,2,ARCH_OUT_002,Aperture macro disabling
+REQ_OUT_010,2,ARCH_OUT_001,Per-file layer composition
+REQ_OUT_011,2,ARCH_OUT_002,Layer file extension convention
+REQ_OUT_012,2,ARCH_OUT_002,Mask subtraction from legend
+REQ_OUT_013,2,ARCH_OUT_002,Via and hole inclusion in plots
+REQ_OUT_014,2,ARCH_OUT_002,Via tenting on mask layers
+REQ_OUT_015,2,"ARCH_ZONE_001,ARCH_OUT_001",Zone refill before output
+REQ_OUT_018,2,ARCH_OUT_003,Excellon drill files
+REQ_OUT_019,2,ARCH_OUT_003,Gerber X2 drill files
+REQ_OUT_020,2,ARCH_OUT_003,Drill files per drill span
+REQ_OUT_021,2,ARCH_OUT_003,Plated and non-plated drill separation
+REQ_OUT_023,2,ARCH_OUT_003,Slot output mode
+REQ_OUT_024,2,ARCH_OUT_003,NC route output
+REQ_OUT_025,2,ARCH_OUT_001,Output coordinate origin
+REQ_OUT_026,4,ARCH_OUT_003,Drill map
+REQ_OUT_027,2,ARCH_OUT_003,Drill report
+REQ_OUT_028,4,"ARCH_MODEL_006,ARCH_OUT_007",Drill table on drawings
+REQ_OUT_029,2,"ARCH_MODEL_003,ARCH_OUT_003",Hole size tolerance
+REQ_OUT_030,2,ARCH_OUT_003,Finished hole size reporting
+REQ_OUT_031,2,ARCH_OUT_003,Back-drill data in drill files
+REQ_OUT_032,2,ARCH_OUT_003,Back-drill data in drill tables
+REQ_OUT_033,4,ARCH_OUT_004,ODB++ export
+REQ_OUT_034,4,ARCH_OUT_004,IPC-2581 revision selection
+REQ_OUT_035,4,ARCH_OUT_004,IPC-2581 units and precision
+REQ_OUT_036,4,ARCH_OUT_004,IPC-2581 BOM section
+REQ_OUT_037,4,ARCH_OUT_004,Layer stack in intelligent formats
+REQ_OUT_038,4,ARCH_OUT_004,Restricted intelligent-format export
+REQ_OUT_039,4,ARCH_OUT_004,IPC-D-356 netlist
+REQ_OUT_040,4,ARCH_OUT_004,GenCAD export
+REQ_OUT_041,2,"ARCH_API_005,ARCH_OUT_001",Pluggable neutral format exporters
+REQ_OUT_043,4,"ARCH_IO_003,ARCH_OUT_010",Gerber conversion to board objects
+REQ_OUT_044,4,ARCH_OUT_005,PDF plot output
+REQ_OUT_045,4,ARCH_OUT_005,Searchable PDF text
+REQ_OUT_046,4,ARCH_OUT_005,PDF bookmarks
+REQ_OUT_047,4,ARCH_OUT_005,PDF metadata
+REQ_OUT_048,4,ARCH_OUT_005,PDF component popups
+REQ_OUT_049,4,"ARCH_3D_002,ARCH_OUT_005",3D PDF export
+REQ_OUT_050,4,ARCH_OUT_005,SVG export
+REQ_OUT_051,4,ARCH_OUT_005,DXF export
+REQ_OUT_052,4,ARCH_OUT_005,DWG export
+REQ_OUT_053,4,ARCH_OUT_005,Legacy plotter formats
+REQ_OUT_054,4,ARCH_OUT_005,Plot scale
+REQ_OUT_055,4,ARCH_OUT_005,Plot mirroring
+REQ_OUT_056,4,ARCH_OUT_005,Plot scale correction
+REQ_OUT_057,4,ARCH_OUT_005,Plot line width adjustment
+REQ_OUT_058,4,ARCH_OUT_005,Drill marks on plots
+REQ_OUT_059,4,ARCH_OUT_005,Plot content filters
+REQ_OUT_060,4,ARCH_OUT_005,Sketch mode pad outlines
+REQ_OUT_061,4,ARCH_OUT_005,Colour and monochrome exports
+REQ_OUT_062,4,ARCH_OUT_005,Export background colour
+REQ_OUT_063,4,ARCH_OUT_005,Printing
+REQ_OUT_064,4,ARCH_3D_001,Raster 3D render images
+REQ_OUT_066,2,ARCH_OUT_006,Component placement file
+REQ_OUT_067,2,ARCH_OUT_006,Placement file columns
+REQ_OUT_068,2,ARCH_OUT_006,Placement file units
+REQ_OUT_069,2,ARCH_OUT_006,Placement rotation convention
+REQ_OUT_070,2,ARCH_OUT_006,Bottom-side X negation
+REQ_OUT_071,2,ARCH_OUT_006,Placement file component filters
+REQ_OUT_072,2,ARCH_OUT_006,Exclusion from placement files
+REQ_OUT_073,2,ARCH_OUT_006,Exclusion from the BOM
+REQ_OUT_074,2,ARCH_OUT_006,Configurable BOM from the board
+REQ_OUT_075,4,ARCH_OUT_006,BOM output formats
+REQ_OUT_076,5,ARCH_OUT_006,Supplier data in the BOM
+REQ_OUT_080,4,ARCH_OUT_005,Do-not-populate display in plots
+REQ_OUT_081,4,"ARCH_MODEL_005,ARCH_OUT_001",Not-fitted omission in data outputs
+REQ_OUT_083,4,ARCH_OUT_012,Component report
+REQ_OUT_085,4,ARCH_OUT_011,Test point report
+REQ_OUT_086,4,ARCH_OUT_011,Probe location data
+REQ_OUT_087,4,ARCH_OUT_011,Test fixture drill files
+REQ_OUT_088,4,"ARCH_DRC_009,ARCH_OUT_011",Probe size and spacing check
+REQ_OUT_089,4,ARCH_OUT_011,Stencil paste data
+REQ_OUT_090,4,ARCH_OUT_011,Step stencil zones
+REQ_OUT_091,2,ARCH_OUT_006,Interactive assembly guide
+REQ_OUT_092,4,ARCH_OUT_007,Drawing editor
+REQ_OUT_093,4,ARCH_OUT_007,Drawing update from the board
+REQ_OUT_094,4,ARCH_OUT_007,Drawing out-of-date detection
+REQ_OUT_095,4,ARCH_OUT_007,Board fabrication view
+REQ_OUT_096,4,ARCH_OUT_007,Assembly views per side
+REQ_OUT_097,4,ARCH_OUT_007,Variant-aware assembly views
+REQ_OUT_098,4,ARCH_OUT_007,Cross-section views
+REQ_OUT_099,4,ARCH_OUT_007,Detail views
+REQ_OUT_100,4,ARCH_OUT_007,Realistic views in drawings
+REQ_OUT_101,1,ARCH_MODEL_006,Aligned and orthogonal dimensions
+REQ_OUT_102,1,ARCH_MODEL_006,Baseline dimensions
+REQ_OUT_103,1,ARCH_MODEL_006,Dimension units and affixes
+REQ_OUT_104,1,ARCH_MODEL_006,Dimension tolerances
+REQ_OUT_105,1,ARCH_MODEL_006,Dual-unit display
+REQ_OUT_106,1,ARCH_MODEL_006,Dimension arrow and text styles
+REQ_OUT_107,4,ARCH_OUT_007,Drawing projection method
+REQ_OUT_108,1,ARCH_MODEL_006,Angular dimensions
+REQ_OUT_109,1,ARCH_MODEL_006,Radius and diameter dimensions
+REQ_OUT_110,1,ARCH_MODEL_006,Centre marks
+REQ_OUT_111,1,ARCH_MODEL_006,Leaders
+REQ_OUT_112,4,ARCH_OUT_007,Callouts to note numbers
+REQ_OUT_113,4,ARCH_OUT_007,Callouts to BOM item numbers
+REQ_OUT_114,1,ARCH_MODEL_006,Ordinate dimensions
+REQ_OUT_115,4,ARCH_OUT_007,Drawing sheet editor
+REQ_OUT_116,4,ARCH_OUT_007,Drawing sheet variable fields
+REQ_OUT_117,4,ARCH_OUT_007,Revision history block
+REQ_OUT_118,4,ARCH_OUT_007,Numbered note lists
+REQ_OUT_119,4,ARCH_OUT_007,Notes from templates
+REQ_OUT_120,4,ARCH_OUT_007,Layer stack table
+REQ_OUT_121,4,ARCH_OUT_007,Parts list table
+REQ_OUT_122,4,ARCH_OUT_007,User tables
+REQ_OUT_123,4,ARCH_OUT_007,Impedance tables on drawings
+REQ_OUT_124,4,ARCH_OUT_007,Drawing text and graphics
+REQ_OUT_125,4,ARCH_OUT_007,DXF import into drawings
+REQ_OUT_126,1,ARCH_MODEL_006,Barcodes and QR codes
+REQ_OUT_127,4,"ARCH_OUT_005,ARCH_OUT_007",Drawing PDF export
+REQ_OUT_128,4,"ARCH_OUT_005,ARCH_OUT_007",Drawing DXF export
+REQ_OUT_129,4,ARCH_OUT_007,Drawing printing at scale
+REQ_OUT_130,4,ARCH_OUT_008,Panel definition
+REQ_OUT_131,4,ARCH_OUT_008,Linked panel updates
+REQ_OUT_132,4,ARCH_OUT_008,Panel rails and frame
+REQ_OUT_133,4,ARCH_OUT_008,Breakaway tabs and mouse bites
+REQ_OUT_134,4,ARCH_OUT_008,V-score lines
+REQ_OUT_135,4,ARCH_OUT_008,V-score output layer
+REQ_OUT_136,4,ARCH_OUT_008,Panel router path
+REQ_OUT_137,4,ARCH_OUT_008,Panel fiducials
+REQ_OUT_138,4,ARCH_OUT_008,Panel tooling holes
+REQ_OUT_139,4,ARCH_OUT_008,Panel labels
+REQ_OUT_140,4,ARCH_OUT_008,Impedance test coupons
+REQ_OUT_141,4,ARCH_OUT_008,Panel design rule check
+REQ_OUT_142,4,ARCH_OUT_008,Panel outputs
+REQ_OUT_143,4,ARCH_OUT_008,Panel fabrication drawing
+REQ_OUT_144,4,ARCH_OUT_009,Output job definitions
+REQ_OUT_145,4,ARCH_OUT_009,Output job text storage
+REQ_OUT_146,4,ARCH_OUT_009,Output job import
+REQ_OUT_147,4,ARCH_OUT_009,Output path and name templates
+REQ_OUT_149,4,ARCH_OUT_009,Output zip archive
+REQ_OUT_150,4,ARCH_OUT_009,Combined PDF destination
+REQ_OUT_151,4,ARCH_OUT_009,Package manifest with checksums
+REQ_OUT_152,4,ARCH_OUT_009,Single-action batch generation
+REQ_OUT_153,4,ARCH_OUT_009,Per-output generation status
+REQ_OUT_154,4,"ARCH_API_007,ARCH_OUT_009",Command-line exports
+REQ_OUT_155,4,"ARCH_API_007,ARCH_OUT_009",Command-line output jobs
+REQ_OUT_156,4,ARCH_OUT_009,DRC validation step
+REQ_OUT_157,4,ARCH_OUT_009,Netlist consistency validation step
+REQ_OUT_158,4,ARCH_OUT_009,Outputs-up-to-date validation step
+REQ_OUT_159,4,ARCH_OUT_009,Generation stop on validation failure
+REQ_OUT_160,4,ARCH_OUT_009,Custom copy step
+REQ_OUT_161,4,ARCH_OUT_009,Custom command step
+REQ_OUT_163,4,ARCH_OUT_009,Per-job setting override
+REQ_OUT_164,4,ARCH_OUT_010,Fabrication data viewer
+REQ_OUT_165,4,ARCH_OUT_010,Viewer measurement
+REQ_OUT_166,4,ARCH_OUT_010,Viewer display modes
+REQ_OUT_167,4,ARCH_OUT_010,Viewer attribute highlighting
+REQ_OUT_168,4,ARCH_OUT_010,Output comparison with the board
+REQ_OUT_169,4,"ARCH_IO_009,ARCH_OUT_010",Release comparison
+REQ_OUT_170,4,ARCH_OUT_010,Output preview
+REQ_OUT_171,4,ARCH_OUT_009,Stale output detection
+REQ_OUT_172,4,ARCH_OUT_009,Release output generation
+REQ_OUT_173,4,ARCH_OUT_009,Numbered release freeze
+REQ_OUT_174,4,ARCH_OUT_009,Release working copy check
+REQ_OUT_175,4,"ARCH_IO_002,ARCH_OUT_009",Project revision identifier
+REQ_OUT_176,4,ARCH_OUT_009,Revision in output metadata
+REQ_OUT_177,4,"ARCH_IO_002,ARCH_OUT_009",Project archive
+REQ_OUT_178,4,"ARCH_OUT_010,ARCH_UI_018",Read-only reviewer viewer
+REQ_OUT_179,4,ARCH_OUT_012,Layer stack report
+REQ_OUT_180,4,ARCH_OUT_012,Controlled impedance report
+REQ_OUT_181,1,ARCH_MODEL_002,Board fabrication parameters
+REQ_OUT_182,4,"ARCH_OUT_002,ARCH_OUT_004",Fabrication parameters in outputs
+REQ_OUT_183,4,ARCH_OUT_007,Fabrication parameters on drawings
+REQ_OUT_184,2,ARCH_OUT_001,Output presets
+REQ_OUT_185,2,ARCH_OUT_001,No built-in manufacturer presets
+REQ_OUT_186,1,ARCH_RULE_003,Manufacturer rule set import
+REQ_OUT_187,4,"ARCH_DRC_009,ARCH_OUT_010",DFM check on output data
+REQ_OUT_188,2,ARCH_DRC_008,DFM findings import
+REQ_OUT_189,2,ARCH_DRC_008,DFM findings export
+REQ_OUT_190,4,"ARCH_MCAD_001,ARCH_3D_002",Mechanical model export
+REQ_OUT_191,4,"ARCH_SIG_005,ARCH_OUT_004",GDSII export for EM simulation
+REQ_OUT_192,4,"ARCH_SIG_005,ARCH_OUT_004",Board region export for EM simulation
+REQ_RTE_001,2,ARCH_ROUTE_001,Interactive single-track routing
+REQ_RTE_002,2,ARCH_ROUTE_001,Obstacle-ignoring routing mode
+REQ_RTE_003,2,ARCH_ROUTE_002,Walkaround routing mode
+REQ_RTE_004,2,ARCH_ROUTE_002,Push-and-shove routing mode
+REQ_RTE_005,2,ARCH_ROUTE_002,Via shoving option
+REQ_RTE_006,2,ARCH_ROUTE_002,Hug-and-push routing mode
+REQ_RTE_007,2,ARCH_ROUTE_001,Stop-at-first-obstacle routing mode
+REQ_RTE_008,2,ARCH_ROUTE_001,Routing mode cycling
+REQ_RTE_009,2,ARCH_ROUTE_001,45-degree corner style
+REQ_RTE_010,2,ARCH_ROUTE_001,Corner posture toggle
+REQ_RTE_011,2,ARCH_ROUTE_001,Mouse-trail posture inference
+REQ_RTE_012,2,ARCH_ROUTE_001,90-degree corner style
+REQ_RTE_013,2,ARCH_ROUTE_001,Any-angle routing
+REQ_RTE_014,2,ARCH_ROUTE_001,Arc corner styles while routing
+REQ_RTE_015,2,ARCH_ROUTE_001,Arc radius adjustment while routing
+REQ_RTE_016,3,"ARCH_RULE_002,ARCH_ROUTE_001",Net class values in routing
+REQ_RTE_017,2,ARCH_ROUTE_001,Track width override while routing
+REQ_RTE_018,2,ARCH_ROUTE_001,Via size selection while routing
+REQ_RTE_019,2,"ARCH_ROUTE_001,ARCH_ROUTE_007",Via type selection while routing
+REQ_RTE_020,2,ARCH_ROUTE_001,Layer change with automatic via
+REQ_RTE_021,2,ARCH_ROUTE_001,Layer pair presets
+REQ_RTE_022,2,ARCH_ROUTE_001,Last segment undo while routing
+REQ_RTE_023,3,ARCH_ROUTE_003,Route auto-completion
+REQ_RTE_024,2,ARCH_ROUTE_001,Route end snapping
+REQ_RTE_025,2,ARCH_ROUTE_001,Remaining ratsnest from route head
+REQ_RTE_026,2,ARCH_ROUTE_001,Route start points
+REQ_RTE_027,3,ARCH_ROUTE_003,Route selected connections
+REQ_RTE_028,2,ARCH_ROUTE_001,Automatic loop removal
+REQ_RTE_029,2,ARCH_ROUTE_002,Pad entry optimisation
+REQ_RTE_030,2,ARCH_ROUTE_002,Live route optimisation
+REQ_RTE_031,3,ARCH_ROUTE_003,Sketch routing
+REQ_RTE_032,2,ARCH_ROUTE_002,Contour routing
+REQ_RTE_033,2,ARCH_ROUTE_001,Automatic neck-down through narrow gaps
+REQ_RTE_034,2,"ARCH_ROUTE_001,ARCH_DRC_006",Net-tie aware routing
+REQ_RTE_035,3,"ARCH_IO_005,ARCH_ROUTE_003",Pin swap during routing
+REQ_RTE_036,3,ARCH_ROUTE_003,Subnet jumper insertion
+REQ_RTE_037,2,"ARCH_RULE_002,ARCH_ROUTE_001",Region-dependent routing rules
+REQ_RTE_038,2,ARCH_ROUTE_001,Layer restrictions per net class
+REQ_RTE_039,2,ARCH_ROUTE_001,Via count enforcement while routing
+REQ_RTE_040,2,ARCH_ROUTE_001,Parallel-length spacing while routing
+REQ_RTE_041,3,"ARCH_ROUTE_002,ARCH_ROUTE_003,ARCH_ROUTE_006",Locked track and via protection
+REQ_RTE_042,2,ARCH_REND_004,Clearance boundary display while routing
+REQ_RTE_043,2,"ARCH_ROUTE_001,ARCH_REND_004",Routing status readout
+REQ_RTE_044,2,ARCH_UI_006,Router settings panel
+REQ_RTE_045,1,ARCH_RULE_001,Differential pair definition
+REQ_RTE_046,3,ARCH_ROUTE_004,Differential pair rule values
+REQ_RTE_047,3,ARCH_ROUTE_004,Coupled differential pair routing
+REQ_RTE_048,3,ARCH_ROUTE_004,Differential pair dimension override
+REQ_RTE_049,3,ARCH_ROUTE_004,Single-leg routing within a pair
+REQ_RTE_050,3,ARCH_ROUTE_004,Uncoupled length readout
+REQ_RTE_051,3,ARCH_ROUTE_004,Coupled drag of differential pairs
+REQ_RTE_052,3,ARCH_ROUTE_004,Multi-trace bus routing
+REQ_RTE_053,3,ARCH_ROUTE_008,Interactive fanout
+REQ_RTE_054,3,ARCH_ROUTE_008,BGA escape routing
+REQ_RTE_055,3,ARCH_ROUTE_008,Bundle and flow planning
+REQ_RTE_056,3,ARCH_ROUTE_005,Single-track length tuning
+REQ_RTE_057,3,ARCH_ROUTE_005,Differential pair length tuning
+REQ_RTE_058,3,ARCH_ROUTE_005,Differential pair skew tuning
+REQ_RTE_059,3,ARCH_ROUTE_005,Meander pattern styles
+REQ_RTE_060,3,ARCH_ROUTE_005,Meander geometry parameters
+REQ_RTE_061,3,"ARCH_MODEL_007,ARCH_ROUTE_005",Parametric tuning patterns
+REQ_RTE_062,3,"ARCH_CORE_003,ARCH_MODEL_007,ARCH_ROUTE_005",Tuning pattern regeneration
+REQ_RTE_063,3,"ARCH_MODEL_007,ARCH_ROUTE_005",Tuning pattern explosion
+REQ_RTE_064,3,ARCH_ROUTE_005,Tuning targets from rules
+REQ_RTE_065,3,ARCH_ROUTE_005,Tuning stop within tolerance
+REQ_RTE_066,3,ARCH_ROUTE_005,Automatic group tuning
+REQ_RTE_067,3,"ARCH_ROUTE_005,ARCH_SIG_001",Live length and delay gauge
+REQ_RTE_068,3,"ARCH_REND_004,ARCH_SIG_001",Timing slack colouring on canvas
+REQ_RTE_069,1,ARCH_RULE_001,Matched-length groups
+REQ_RTE_070,3,ARCH_SIG_001,Delay-based tuning
+REQ_RTE_071,3,ARCH_SIG_001,Via barrel length in length calculation
+REQ_RTE_072,3,ARCH_SIG_001,Pad package length and delay
+REQ_RTE_073,3,ARCH_SIG_001,Extended net length computation
+REQ_RTE_074,3,ARCH_RULE_001,Extended net design rules
+REQ_RTE_075,1,ARCH_RULE_001,Pin-pair length rules
+REQ_RTE_076,3,ARCH_ROUTE_005,Pin-pair length tuning
+REQ_RTE_077,3,ARCH_DRC_007,Length and skew rule check
+REQ_RTE_078,2,ARCH_ROUTE_002,Track segment drag with shove
+REQ_RTE_079,2,ARCH_ROUTE_002,Free-angle drag
+REQ_RTE_080,2,ARCH_ROUTE_002,Via drag with shove
+REQ_RTE_081,2,ARCH_ROUTE_002,Multi-track drag
+REQ_RTE_082,2,ARCH_ROUTE_002,Component drag with attached routing
+REQ_RTE_083,3,ARCH_ROUTE_006,Break track
+REQ_RTE_085,2,ARCH_ROUTE_002,Batch optimisation of existing routes
+REQ_RTE_086,3,ARCH_ROUTE_006,Corner fillet with arcs
+REQ_RTE_087,3,ARCH_ROUTE_006,Arc to segment conversion
+REQ_RTE_088,2,ARCH_EDIT_004,Bulk track and via property edit
+REQ_RTE_090,3,ARCH_ROUTE_006,Unroute commands
+REQ_RTE_092,2,ARCH_UI_008,Select net copper
+REQ_RTE_093,3,ARCH_ROUTE_006,Track centring between obstacles
+REQ_RTE_094,3,ARCH_PLACE_003,Routing reuse across channels
+REQ_RTE_095,3,ARCH_ROUTE_006,Track and via cleanup
+REQ_RTE_096,3,ARCH_ROUTE_006,Cleanup preview list
+REQ_RTE_098,3,ARCH_ROUTE_006,Teardrop generation
+REQ_RTE_099,3,ARCH_ROUTE_006,Teardrop removal
+REQ_RTE_100,3,"ARCH_CORE_003,ARCH_MODEL_007,ARCH_ROUTE_006",Teardrop automatic update
+REQ_RTE_101,2,"ARCH_MODEL_003,ARCH_ROUTE_007","Through, blind, buried and micro vias"
+REQ_RTE_102,2,ARCH_ROUTE_007,Stacked and staggered microvias
+REQ_RTE_103,2,ARCH_DRC_003,Microvia stack rule check
+REQ_RTE_104,1,ARCH_MODEL_003,Per-layer via pad size
+REQ_RTE_105,2,ARCH_ROUTE_007,Unused inner-layer pad removal
+REQ_RTE_107,2,ARCH_REND_004,Back-drill display
+REQ_RTE_111,4,"ARCH_OUT_002,ARCH_OUT_004",Via protection output
+REQ_RTE_112,2,ARCH_ROUTE_007,Via-in-pad placement
+REQ_RTE_113,2,ARCH_ROUTE_007,Via-in-pad fill flagging
+REQ_RTE_114,2,"ARCH_CONN_001,ARCH_ROUTE_007",Free vias taking zone net
+REQ_RTE_115,3,ARCH_ROUTE_007,High-speed via structures
+REQ_RTE_116,2,ARCH_ROUTE_007,Via anti-pad override
+REQ_RTE_118,2,ARCH_ROUTE_007,Area via stitching
+REQ_RTE_119,2,ARCH_ROUTE_007,Via fencing along routes
+REQ_RTE_120,2,ARCH_ROUTE_007,Via arrays
+REQ_RTE_121,2,"ARCH_MODEL_007,ARCH_ROUTE_007",Stitching via groups
+REQ_RTE_122,2,"ARCH_ZONE_001,ARCH_ZONE_002",Polygon zone creation
+REQ_RTE_123,2,"ARCH_ZONE_001,ARCH_ZONE_002",Zone fill priority
+REQ_RTE_124,2,ARCH_ZONE_002,Zone cut-outs
+REQ_RTE_125,2,"ARCH_MODEL_004,ARCH_ZONE_002",Copper-excluding rule areas
+REQ_RTE_126,2,ARCH_ZONE_002,Zone outline vertex editing
+REQ_RTE_127,2,ARCH_ZONE_002,Zone merge
+REQ_RTE_128,2,ARCH_ZONE_002,Zone duplication to other layers
+REQ_RTE_129,2,ARCH_ZONE_002,Zone creation from graphics
+REQ_RTE_130,2,"ARCH_RULE_002,ARCH_ZONE_002",Named zones usable in design rules
+REQ_RTE_131,2,ARCH_REND_003,Zone display modes
+REQ_RTE_132,2,ARCH_ZONE_002,Zone outline corner smoothing
+REQ_RTE_133,2,ARCH_ZONE_002,Split planes
+REQ_RTE_135,1,ARCH_CONN_001,Same-net copper connectivity
+REQ_RTE_136,2,ARCH_ZONE_001,Zone fill over same-net tracks
+REQ_RTE_137,2,ARCH_ZONE_001,Thermal relief connection styles
+REQ_RTE_138,2,ARCH_ZONE_001,Thermal spoke geometry
+REQ_RTE_139,2,ARCH_ZONE_001,Zone connection overrides
+REQ_RTE_140,2,ARCH_ZONE_001,Island removal
+REQ_RTE_141,2,ARCH_ZONE_001,Minimum copper width in zones
+REQ_RTE_142,2,ARCH_ZONE_001,Hatched zone fill
+REQ_RTE_143,2,"ARCH_CORE_003,ARCH_ZONE_001",Automatic zone refill
+REQ_RTE_144,2,ARCH_ZONE_001,Explicit zone fill commands
+REQ_RTE_145,2,ARCH_ZONE_001,Zone unfill
+REQ_RTE_146,2,"ARCH_CORE_009,ARCH_ZONE_001",Multithreaded zone fill
+REQ_RTE_147,2,ARCH_ZONE_002,Copper thieving
+REQ_RTE_148,4,ARCH_OUT_012,Copper coverage report
+REQ_RTE_149,2,ARCH_ZONE_002,Zone degassing
+REQ_RTE_151,4,ARCH_IO_008,SPECCTRA DSN export
+REQ_RTE_152,4,ARCH_IO_008,SPECCTRA SES import
+REQ_RTE_153,3,"ARCH_API_006,ARCH_ROUTE_003",Autorouting scopes
+REQ_RTE_154,3,ARCH_ROUTE_003,Autorouter pass configuration
+REQ_RTE_155,3,ARCH_ROUTE_003,High-speed-aware autorouting
+REQ_RTE_156,3,"ARCH_API_006,ARCH_CORE_004,ARCH_ROUTE_003",Autorouter progress display
+REQ_RTE_157,3,"ARCH_API_006,ARCH_CORE_004,ARCH_ROUTE_003",Autorouter abort
+REQ_RTE_158,3,"ARCH_API_006,ARCH_CORE_001,ARCH_CORE_002,ARCH_ROUTE_003",Autorouter single-step undo
+REQ_RTE_159,2,ARCH_REND_003,Net and net class colours
+REQ_RTE_161,2,ARCH_UI_009,Last highlighted net toggle
+REQ_RTE_162,2,ARCH_REND_004,Ratsnest visibility
+REQ_RTE_163,2,ARCH_CONN_001,Dynamic shortest-length ratsnest
+REQ_RTE_164,2,ARCH_REND_004,Curved ratsnest display
+REQ_RTE_165,2,ARCH_REND_004,Local ratsnest
+REQ_RTE_166,2,ARCH_REND_003,Layer focus display modes
+REQ_RTE_167,2,ARCH_REND_003,Track and via outline display
+REQ_RTE_168,2,ARCH_REND_004,Net names on tracks and pads
+REQ_RTE_170,3,"ARCH_ROUTE_001,ARCH_SIG_002",Impedance-controlled routing
+REQ_RTE_171,3,ARCH_SIG_002,Reference plane awareness
+REQ_RTE_172,3,ARCH_DRC_007,Return-path continuity check
+REQ_RTE_174,3,ARCH_ROUTE_007,Automatic return vias at layer transitions
+REQ_RUL_001,1,ARCH_RULE_001,Central design rule store
+REQ_RUL_002,3,ARCH_UI_016,Spreadsheet constraint editor
+REQ_RUL_003,3,ARCH_UI_016,Typed rule list editor
+REQ_RUL_004,3,ARCH_RULE_003,Text rule language
+REQ_RUL_005,1,ARCH_RULE_002,Rule scope expression language
+REQ_RUL_006,1,ARCH_RULE_002,Pairwise rule scoping
+REQ_RUL_007,1,ARCH_RULE_002,Deterministic rule precedence
+REQ_RUL_008,1,ARCH_RULE_001,"Minimum, preferred and maximum values"
+REQ_RUL_009,1,ARCH_RULE_001,Layer-specific rule values
+REQ_RUL_010,1,ARCH_RULE_001,Named rule sets
+REQ_RUL_011,1,ARCH_RULE_002,Per-object rule overrides
+REQ_RUL_012,3,ARCH_UI_016,Docked constraint panel
+REQ_RUL_013,2,ARCH_DRC_001,Per-check enable for online and batch
+REQ_RUL_014,2,ARCH_DRC_001,Per-rule severity
+REQ_RUL_015,2,ARCH_DRC_001,Custom assertion rules
+REQ_RUL_016,2,ARCH_DRC_002,Disallow rules and keepout areas
+REQ_RUL_017,3,ARCH_RULE_004,Rule syntax validation
+REQ_RUL_018,3,ARCH_RULE_004,Unreachable rule detection
+REQ_RUL_019,3,ARCH_RULE_004,Conflicting rule detection
+REQ_RUL_020,3,ARCH_RULE_004,Rule scope match preview
+REQ_RUL_021,1,ARCH_RULE_003,Rule set export and import
+REQ_RUL_022,1,ARCH_RULE_003,Rule templates for new boards
+REQ_RUL_023,1,ARCH_RULE_003,Fabricator capability profiles
+REQ_RUL_024,3,ARCH_UI_016,In-context rule documentation
+REQ_RUL_025,2,"ARCH_RULE_003,ARCH_IO_005",Schematic-originated rule import
+REQ_RUL_026,2,ARCH_IO_005,Imported rule difference report
+REQ_RUL_027,1,ARCH_RULE_001,Net class parameters
+REQ_RUL_028,1,ARCH_RULE_001,Multiple net class membership
+REQ_RUL_029,1,ARCH_RULE_001,Pattern-based net class assignment
+REQ_RUL_030,3,"ARCH_RULE_001,ARCH_UI_016",Class-to-class clearance matrix
+REQ_RUL_031,1,ARCH_RULE_001,Object-pair clearance table
+REQ_RUL_032,1,ARCH_RULE_001,Component classes
+REQ_RUL_033,1,"ARCH_MODEL_004,ARCH_RULE_002",Region-specific design rules
+REQ_RUL_034,1,ARCH_RULE_001,Differential pair inference
+REQ_RUL_035,1,ARCH_RULE_001,Manual differential pair definition
+REQ_RUL_036,1,ARCH_RULE_001,Differential pair rule scopes
+REQ_RUL_037,3,"ARCH_RULE_001,ARCH_SIG_001",Extended nets through series parts
+REQ_RUL_038,1,ARCH_RULE_001,Net groups and match groups
+REQ_RUL_039,1,ARCH_RULE_001,Pin-pair rule targets
+REQ_RUL_040,2,"ARCH_GEOM_001,ARCH_DRC_002",Copper clearance between object pairs
+REQ_RUL_041,2,ARCH_DRC_002,Crossing tracks
+REQ_RUL_042,2,ARCH_DRC_002,Same-net spacing
+REQ_RUL_043,2,ARCH_DRC_002,Net-agnostic physical clearance
+REQ_RUL_044,2,ARCH_DRC_002,Hole-to-copper clearance
+REQ_RUL_045,2,ARCH_DRC_002,Hole-to-hole spacing
+REQ_RUL_047,2,ARCH_DRC_002,Board outline and cutout clearance
+REQ_RUL_048,2,ARCH_DRC_002,Overlapping zone outlines
+REQ_RUL_049,2,ARCH_DRC_002,Inter-layer clearance
+REQ_RUL_050,2,ARCH_DRC_002,Creepage distance
+REQ_RUL_051,3,ARCH_DRC_005,Courtyard overlap
+REQ_RUL_052,3,ARCH_DRC_005,Missing courtyard
+REQ_RUL_053,3,ARCH_DRC_005,Malformed courtyard
+REQ_RUL_054,3,ARCH_DRC_005,Holes inside courtyards
+REQ_RUL_055,3,ARCH_DRC_005,Assembly spacing matrix
+REQ_RUL_056,2,ARCH_DRC_003,Track width
+REQ_RUL_057,2,ARCH_DRC_003,Neck-down allowance
+REQ_RUL_058,2,ARCH_DRC_003,Minimum copper connection width
+REQ_RUL_059,2,ARCH_DRC_003,Copper slivers and acid traps
+REQ_RUL_060,2,ARCH_DRC_003,Track angle
+REQ_RUL_061,2,ARCH_DRC_003,Track segment length
+REQ_RUL_062,2,ARCH_DRC_003,Track not centred on via
+REQ_RUL_063,2,ARCH_DRC_003,Annular ring
+REQ_RUL_064,2,ARCH_DRC_003,Drill and slot size limits
+REQ_RUL_065,2,ARCH_DRC_003,Drill aspect ratio
+REQ_RUL_066,2,ARCH_DRC_003,Via size check
+REQ_RUL_067,2,ARCH_ROUTE_007,Router via style selection
+REQ_RUL_068,2,ARCH_DRC_003,Allowed via spans per layer pair
+REQ_RUL_069,2,ARCH_DRC_003,Padstack validity
+REQ_RUL_070,2,ARCH_DRC_003,Allowed routing layers
+REQ_RUL_071,2,ARCH_DRC_003,Vias under SMD pads
+REQ_RUL_072,2,ARCH_DRC_003,SMD pad entry rules
+REQ_RUL_073,2,ARCH_DRC_003,Fanout rules
+REQ_RUL_074,2,ARCH_DRC_003,Items on disabled layers
+REQ_RUL_075,2,ARCH_DRC_003,Text on board outline layer
+REQ_RUL_076,2,ARCH_DRC_003,Invalid board outline
+REQ_RUL_077,2,"ARCH_RULE_002,ARCH_OUT_002",Solder mask expansion
+REQ_RUL_078,1,ARCH_RULE_001,Via tenting and plugging
+REQ_RUL_079,2,ARCH_DRC_004,Solder mask web check
+REQ_RUL_080,2,ARCH_DRC_004,Solder mask bridge check
+REQ_RUL_081,2,ARCH_DRC_004,Mask bridge allowance
+REQ_RUL_082,2,ARCH_DRC_004,Missing solder mask opening
+REQ_RUL_083,2,ARCH_DRC_004,Missing paste opening
+REQ_RUL_084,2,ARCH_DRC_004,Unintended through-hole paste
+REQ_RUL_085,2,"ARCH_RULE_002,ARCH_OUT_002",Paste mask expansion
+REQ_RUL_086,2,ARCH_DRC_004,Silkscreen over exposed copper
+REQ_RUL_087,2,ARCH_DRC_004,Silk-to-silk clearance
+REQ_RUL_088,2,ARCH_DRC_004,Text height and stroke thickness
+REQ_RUL_089,2,ARCH_DRC_004,Text mirroring per side
+REQ_RUL_090,3,ARCH_DRC_005,Component height
+REQ_RUL_091,3,ARCH_DRC_005,Allowed component orientations
+REQ_RUL_092,3,ARCH_DRC_005,Allowed component sides
+REQ_RUL_093,3,ARCH_DRC_005,Fiducial presence
+REQ_RUL_094,3,ARCH_DRC_005,Fiducial and tooling hole clearance
+REQ_RUL_095,3,ARCH_DRC_009,Escape routing feasibility
+REQ_RUL_096,3,ARCH_DRC_009,Pad dispersal check
+REQ_RUL_097,2,ARCH_ZONE_001,Zone connection style rules
+REQ_RUL_098,2,ARCH_DRC_006,Starved thermal check
+REQ_RUL_099,2,ARCH_DRC_006,Isolated copper islands
+REQ_RUL_101,2,"ARCH_CORE_003,ARCH_ZONE_001",Out-of-date fill detection
+REQ_RUL_102,2,"ARCH_ZONE_001,ARCH_UI_017",Refill before DRC
+REQ_RUL_103,2,"ARCH_CONN_001,ARCH_DRC_006",Unrouted connections
+REQ_RUL_104,2,"ARCH_CORE_003,ARCH_UI_013",Unrouted count display
+REQ_RUL_105,2,ARCH_DRC_006,Shorts
+REQ_RUL_106,2,ARCH_DRC_006,Net ties
+REQ_RUL_107,2,ARCH_DRC_006,Dangling tracks
+REQ_RUL_108,2,ARCH_DRC_006,Dangling vias
+REQ_RUL_109,2,ARCH_DRC_006,Unconnected pins
+REQ_RUL_110,2,ARCH_DRC_006,Overlapping pad nets in a footprint
+REQ_RUL_111,3,ARCH_LIB_008,Footprint definition errors
+REQ_RUL_112,2,"ARCH_IO_005,ARCH_DRC_006",Netlist parity
+REQ_RUL_113,2,ARCH_DRC_006,Library footprint mismatch
+REQ_RUL_114,2,ARCH_DRC_006,Missing library footprint
+REQ_RUL_116,2,ARCH_DRC_006,Footprint type consistency
+REQ_RUL_117,2,ARCH_DRC_006,Unresolved text variables
+REQ_RUL_118,3,"ARCH_SIG_001,ARCH_DRC_007",Net length limits
+REQ_RUL_119,3,"ARCH_SIG_001,ARCH_DRC_007",Length matching and skew
+REQ_RUL_120,3,"ARCH_SIG_001,ARCH_DRC_007",Delay-based constraints
+REQ_RUL_123,1,ARCH_RULE_001,Differential pair width and gap values
+REQ_RUL_124,3,ARCH_DRC_007,Differential pair gap check
+REQ_RUL_125,3,ARCH_DRC_007,Differential pair uncoupled length
+REQ_RUL_126,3,ARCH_DRC_007,Static intra-pair skew
+REQ_RUL_127,3,ARCH_DRC_007,Dynamic intra-pair skew
+REQ_RUL_128,3,ARCH_DRC_007,Via count limits
+REQ_RUL_129,3,ARCH_DRC_007,Matched via counts
+REQ_RUL_130,3,ARCH_DRC_007,Stub length
+REQ_RUL_131,3,ARCH_DRC_007,Routing topology
+REQ_RUL_132,3,ARCH_DRC_007,Back-drill stub check
+REQ_RUL_133,3,ARCH_DRC_007,Tracks on back-drilled layers
+REQ_RUL_134,3,ARCH_SIG_002,Impedance-driven width and gap
+REQ_RUL_135,3,"ARCH_SIG_002,ARCH_DRC_007",Impedance deviation check
+REQ_RUL_136,3,ARCH_DRC_007,Parallel run length limit
+REQ_RUL_137,3,"ARCH_SIG_003,ARCH_DRC_007",Crosstalk estimate limit
+REQ_RUL_138,3,ARCH_DRC_007,Maximum exposed length
+REQ_RUL_139,3,ARCH_DRC_007,Return path check
+REQ_RUL_140,3,ARCH_DRC_007,Stitching via spacing check
+REQ_RUL_141,4,"ARCH_RULE_001,ARCH_SIG_005",Signal integrity rule values
+REQ_RUL_142,1,ARCH_RULE_001,Routing priority rule
+REQ_RUL_143,1,ARCH_RULE_001,Routing corner style rule
+REQ_RUL_144,3,ARCH_DRC_007,Wire bond rules
+REQ_RUL_145,3,ARCH_DRC_009,Test point rules
+REQ_RUL_146,3,ARCH_DRC_009,Test point presence per net
+REQ_RUL_147,3,ARCH_DRC_009,Overall testability coverage
+REQ_RUL_149,2,ARCH_DRC_001,Batch DRC
+REQ_RUL_150,2,"ARCH_CORE_010,ARCH_CORE_003,ARCH_GEOM_002,ARCH_DRC_001",Incremental DRC
+REQ_RUL_151,2,"ARCH_CORE_009,ARCH_CORE_010,ARCH_GEOM_002,ARCH_REND_001,ARCH_DRC_001",Batch DRC performance
+REQ_RUL_152,2,ARCH_DRC_001,Report all errors per object
+REQ_RUL_153,2,"ARCH_REND_004,ARCH_DRC_008",On-canvas violation markers
+REQ_RUL_154,2,ARCH_UI_017,Violation browser
+REQ_RUL_155,2,ARCH_UI_017,Violation selection zoom
+REQ_RUL_156,2,ARCH_DRC_008,Violation detail
+REQ_RUL_157,2,ARCH_UI_017,Violation navigation
+REQ_RUL_158,2,ARCH_DRC_008,Waivers with comments
+REQ_RUL_159,2,ARCH_DRC_008,Waiver of all violations of a rule
+REQ_RUL_160,2,ARCH_DRC_008,Waiver persistence
+REQ_RUL_161,2,ARCH_DRC_008,Waiver review list
+REQ_RUL_162,2,ARCH_DRC_008,Waiver reversal
+REQ_RUL_163,2,ARCH_DRC_008,Waiver invalidation
+REQ_RUL_164,2,ARCH_UI_017,Severity changes from the browser
+REQ_RUL_165,2,ARCH_UI_017,Jump from violation to rule
+REQ_RUL_166,2,ARCH_DRC_008,DRC reports
+REQ_RUL_167,2,"ARCH_API_007,ARCH_DRC_008",Command-line DRC
+REQ_RUL_168,2,"ARCH_API_007,ARCH_DRC_008",DRC exit code
+REQ_RUL_169,4,ARCH_OUT_009,Release gating
+REQ_RUL_170,2,ARCH_DRC_008,Stale marker clearing
+REQ_RUL_171,2,ARCH_DRC_008,Marker deletion
+REQ_RUL_172,2,"ARCH_DRC_001,ARCH_UI_006",Interactive rule enforcement
+REQ_RUL_173,1,ARCH_RULE_002,Clearance resolution inspector
+REQ_RUL_174,1,ARCH_RULE_002,Rule resolution inspector
+REQ_RUL_175,3,ARCH_UI_016,Actual versus required values
+REQ_RUL_177,2,ARCH_UI_010,Net inspector filtering and grouping
+REQ_RUL_178,2,ARCH_UI_010,Net inspector highlighting
+REQ_RUL_179,2,ARCH_UI_010,Net inspector export
+REQ_RUL_181,4,ARCH_OUT_012,Board statistics
+REQ_RUL_182,4,ARCH_OUT_012,Board statistics export
+REQ_RUL_183,2,ARCH_UI_017,Design status dashboard
+REQ_RUL_184,2,ARCH_UI_009,Measurement tools
+REQ_RUL_185,4,"ARCH_QUERY_001,ARCH_OUT_012",Query-based reports
+REQ_RUL_186,4,"ARCH_API_005,ARCH_OUT_012",Scripted reports
+REQ_RUL_187,3,ARCH_LIB_005,Footprint association report
+REQ_RUL_188,3,ARCH_SIG_002,Layer stack impedance calculation
+REQ_RUL_189,3,ARCH_SIG_003,Impedance discontinuity screening
+REQ_RUL_190,3,ARCH_SIG_003,Coupling screening
+REQ_RUL_191,4,ARCH_SIG_005,Signal integrity simulation export
+REQ_RUL_192,3,ARCH_SIG_003,Return path analysis
+REQ_RUL_193,4,ARCH_SIG_005,DC voltage drop simulation export
+REQ_RUL_194,3,ARCH_SIG_003,Decoupling placement analysis
+REQ_RUL_195,4,ARCH_SIG_005,Power plane impedance simulation export
+REQ_RUL_196,4,ARCH_SIG_005,Thermal simulation export
+REQ_RUL_197,3,"ARCH_SIG_004,ARCH_DRC_007",Current capacity check
+REQ_RUL_198,3,ARCH_DRC_009,Manufacturability check suite
+REQ_RUL_199,3,ARCH_SIG_003,Route quality grading
+REQ_RUL_200,3,ARCH_SIG_003,Route quality export
+REQ_RUL_201,4,ARCH_UI_018,Review comments anchored to the board
+REQ_RUL_202,4,ARCH_UI_018,Markup layer
+REQ_RUL_203,4,"ARCH_CORE_002,ARCH_IO_009",Board compare
+REQ_RUL_205,2,ARCH_IO_005,ECO review
+REQ_RUL_206,2,ARCH_IO_005,ECO record
+REQ_RUL_207,4,ARCH_UI_018,Review sign-off workflow
+REQ_RUL_208,4,"ARCH_DRC_008,ARCH_IO_009",Violation history across revisions
+REQ_RUL_209,3,ARCH_SIG_004,Track width and current calculator
+REQ_RUL_210,3,ARCH_SIG_004,Via properties calculator
+REQ_RUL_211,3,ARCH_SIG_004,Transmission line calculator
+REQ_RUL_212,3,ARCH_SIG_004,IPC-2221 electrical spacing calculator
+REQ_RUL_213,3,ARCH_SIG_004,IEC 60664 electrical spacing calculator
+REQ_RUL_214,3,ARCH_SIG_004,Fusing current calculator
+REQ_RUL_216,3,ARCH_SIG_004,Propagation delay and wavelength calculator
+REQ_RUL_217,3,ARCH_SIG_004,Auxiliary calculators
+REQ_RUL_218,3,ARCH_SIG_004,Calculator results into rules
+REQ_RUL_219,4,ARCH_SIG_005,One-step external simulation
+REQ_UI_001,2,"ARCH_REND_001,ARCH_REND_002,ARCH_UI_001",GPU-accelerated canvas rendering
+REQ_UI_002,1,ARCH_REND_001,Software rendering fallback
+REQ_UI_003,2,ARCH_REND_002,Antialiasing quality setting
+REQ_UI_004,2,"ARCH_REND_002,ARCH_UI_001,ARCH_UI_011",High-DPI rendering
+REQ_UI_005,2,ARCH_UI_011,Canvas and icon scale override
+REQ_UI_006,2,ARCH_REND_003,Filled and outline item display
+REQ_UI_007,2,ARCH_REND_003,Layer and object class opacity
+REQ_UI_008,2,ARCH_REND_003,Active layer emphasis mode
+REQ_UI_009,2,ARCH_REND_003,Layer emphasis mode hotkey
+REQ_UI_010,2,ARCH_UI_005,Board flip view
+REQ_UI_011,2,ARCH_UI_005,Editing in the flipped view
+REQ_UI_012,2,ARCH_OUT_001,Output coordinates independent of view flip
+REQ_UI_013,2,ARCH_REND_003,Active layer drawn on top
+REQ_UI_014,2,ARCH_REND_003,Layer draw order when flipped
+REQ_UI_015,2,ARCH_REND_004,Clearance outline display
+REQ_UI_016,2,ARCH_REND_004,Net name labels
+REQ_UI_017,2,ARCH_REND_004,Pad number labels
+REQ_UI_018,2,ARCH_REND_004,Via layer span labels
+REQ_UI_019,2,ARCH_REND_004,Locked object indication
+REQ_UI_020,4,ARCH_3D_001,Integrated 3D view
+REQ_UI_021,2,ARCH_REND_004,Drawing-sheet border display
+REQ_UI_022,2,ARCH_UI_005,Zoom about cursor
+REQ_UI_023,2,ARCH_UI_005,Zoom to fit commands
+REQ_UI_024,2,ARCH_UI_005,Zoom to area
+REQ_UI_025,2,ARCH_UI_005,Zoom presets
+REQ_UI_026,2,ARCH_UI_005,View history navigation
+REQ_UI_027,2,"ARCH_UI_004,ARCH_UI_005",Drag panning
+REQ_UI_028,2,ARCH_UI_005,Keyboard panning
+REQ_UI_029,2,"ARCH_UI_004,ARCH_UI_005",Scroll-wheel panning
+REQ_UI_030,2,ARCH_UI_005,Touchpad two-finger pan
+REQ_UI_031,2,ARCH_UI_005,Touchpad pinch zoom
+REQ_UI_032,2,ARCH_UI_004,Touchpad default settings
+REQ_UI_033,2,ARCH_UI_004,Zoom speed settings
+REQ_UI_034,2,ARCH_UI_005,Auto-pan during edits
+REQ_UI_035,2,"ARCH_REND_005,ARCH_UI_005",Overview pane
+REQ_UI_036,2,ARCH_UI_005,Overview pane panning
+REQ_UI_037,2,ARCH_UI_005,Overview pane zooming
+REQ_UI_038,2,ARCH_UI_005,Saved viewports
+REQ_UI_039,2,ARCH_UI_005,Jump to location or object
+REQ_UI_040,2,ARCH_UI_007,Arrow-key cursor movement
+REQ_UI_041,2,ARCH_UI_007,Keyboard click at cursor
+REQ_UI_042,2,ARCH_UI_005,Optional scrollbars
+REQ_UI_043,2,ARCH_UI_007,User-defined grid list
+REQ_UI_044,2,ARCH_UI_007,Grid stepping commands
+REQ_UI_045,2,ARCH_UI_007,Grid switching hotkeys
+REQ_UI_046,2,ARCH_UI_007,Per-object-type grid overrides
+REQ_UI_047,2,ARCH_UI_007,Grid override toggle
+REQ_UI_048,2,ARCH_UI_007,Polar snap grids
+REQ_UI_049,2,ARCH_UI_007,Area-limited grids
+REQ_UI_050,2,ARCH_UI_007,Grid priority
+REQ_UI_051,2,ARCH_UI_007,Grid display style
+REQ_UI_052,2,ARCH_UI_007,Grid visibility toggle
+REQ_UI_053,2,ARCH_UI_007,Grid origin
+REQ_UI_054,2,ARCH_UI_007,Relative origin
+REQ_UI_055,2,ARCH_UI_007,Axis direction setting
+REQ_UI_056,2,ARCH_UI_007,Readout origin setting
+REQ_UI_057,2,"ARCH_GEOM_002,ARCH_UI_007",Object hotspot snapping
+REQ_UI_058,2,ARCH_UI_007,Alignment guide display
+REQ_UI_059,2,ARCH_UI_007,Alignment guide snapping
+REQ_UI_060,2,ARCH_UI_007,User guide lines
+REQ_UI_061,2,ARCH_UI_007,User snap points
+REQ_UI_062,2,ARCH_UI_007,Temporary grid snap suspension
+REQ_UI_063,2,ARCH_UI_007,Temporary object snap suspension
+REQ_UI_064,2,ARCH_UI_007,Angle constraint modes
+REQ_UI_065,2,ARCH_UI_007,Angle constraint hotkey
+REQ_UI_066,2,ARCH_UI_007,Typed coordinate entry during commands
+REQ_UI_067,1,ARCH_UNIT_001,Arithmetic expressions in numeric fields
+REQ_UI_068,1,ARCH_UNIT_001,Unit suffixes in numeric fields
+REQ_UI_069,2,ARCH_UI_007,Rotation step setting
+REQ_UI_070,1,ARCH_UNIT_001,Unit systems
+REQ_UI_071,2,ARCH_UNIT_001,Unit toggle hotkey
+REQ_UI_073,2,ARCH_UI_013,Status bar readouts
+REQ_UI_074,2,ARCH_UI_013,Polar coordinate readout
+REQ_UI_075,2,ARCH_REND_004,Heads-up display near cursor
+REQ_UI_076,2,ARCH_REND_004,Crosshair cursor styles
+REQ_UI_077,2,ARCH_REND_004,Always-visible crosshair
+REQ_UI_078,2,ARCH_UI_013,Hotkey toggle feedback
+REQ_UI_079,2,"ARCH_REND_003,ARCH_UI_010",Layer panel
+REQ_UI_080,2,ARCH_REND_003,Object class visibility
+REQ_UI_081,2,ARCH_REND_003,Direct active layer hotkeys
+REQ_UI_082,2,ARCH_REND_003,Relative active layer switching
+REQ_UI_083,2,ARCH_REND_003,Layer visibility presets
+REQ_UI_084,2,ARCH_REND_003,Preset switching hotkeys
+REQ_UI_085,2,ARCH_REND_003,Preset import and export
+REQ_UI_086,2,ARCH_REND_003,Save view configuration file
+REQ_UI_087,2,ARCH_REND_003,Load view configuration file
+REQ_UI_088,2,ARCH_REND_003,Built-in colour themes
+REQ_UI_089,2,ARCH_REND_003,User-defined colour themes
+REQ_UI_090,2,ARCH_REND_003,Colour theme import and export
+REQ_UI_091,2,ARCH_UI_011,Application light and dark theme
+REQ_UI_092,2,ARCH_UI_010,Layer names in the layer panel
+REQ_UI_093,2,ARCH_UI_010,Layer type and side indication
+REQ_UI_094,2,ARCH_REND_003,System item colours
+REQ_UI_095,2,ARCH_REND_004,Ratsnest display toggle
+REQ_UI_096,2,ARCH_REND_004,Ratsnest line style
+REQ_UI_098,2,"ARCH_CONN_001,ARCH_REND_004",Dynamic ratsnest during move
+REQ_UI_099,2,ARCH_REND_004,Ratsnest layer colouring
+REQ_UI_100,2,ARCH_REND_003,Net and net class colouring
+REQ_UI_101,2,"ARCH_IO_002,ARCH_REND_003",Persistent net colours and patterns
+REQ_UI_102,3,"ARCH_UI_010,ARCH_SIG_001",Net statistics panel
+REQ_UI_103,3,ARCH_UI_010,"Net panel sorting, filtering and grouping"
+REQ_UI_105,2,ARCH_UI_009,Next unrouted connection navigation
+REQ_UI_106,2,ARCH_UI_008,Select all unconnected items
+REQ_UI_107,2,"ARCH_GEOM_002,ARCH_UI_008",Click selection
+REQ_UI_108,2,ARCH_UI_008,Selection disambiguation list
+REQ_UI_109,2,ARCH_UI_008,Selection modifier keys
+REQ_UI_110,2,ARCH_UI_008,Window and crossing rectangle selection
+REQ_UI_111,2,ARCH_UI_008,Lasso selection
+REQ_UI_112,2,ARCH_UI_008,Select objects crossed by a line
+REQ_UI_113,2,ARCH_UI_008,Select objects outside an area
+REQ_UI_114,2,ARCH_UI_008,Selection filter
+REQ_UI_115,2,ARCH_UI_008,Narrowing an existing selection
+REQ_UI_116,2,"ARCH_CONN_001,ARCH_UI_008",Select connected copper
+REQ_UI_117,2,ARCH_UI_008,Select by net
+REQ_UI_118,2,ARCH_UI_008,Deselect by net
+REQ_UI_119,2,ARCH_UI_008,"Select by footprint, group or block"
+REQ_UI_120,2,ARCH_UI_008,Select all variants
+REQ_UI_121,2,ARCH_UI_008,Store selection in memory slots
+REQ_UI_122,2,ARCH_UI_008,Recall selection from memory slots
+REQ_UI_123,2,ARCH_UI_008,Select-then-command editing
+REQ_UI_124,2,ARCH_UI_008,Command-then-pick editing
+REQ_UI_125,2,ARCH_UI_008,Left-drag mode setting
+REQ_UI_126,2,ARCH_UI_008,Drag of unselected objects setting
+REQ_UI_127,2,ARCH_UI_009,Net highlighting
+REQ_UI_128,2,ARCH_UI_009,Toggle last net highlight
+REQ_UI_129,2,ARCH_UI_009,Clear net highlight
+REQ_UI_130,2,ARCH_UI_009,Filter result display modes
+REQ_UI_131,2,ARCH_UI_009,Filter mask intensity
+REQ_UI_132,2,ARCH_UI_009,Clear filter display
+REQ_UI_133,2,ARCH_UI_009,Hover highlighting
+REQ_UI_134,2,ARCH_UI_009,Object list under cursor
+REQ_UI_135,2,ARCH_UI_017,Violation list under cursor
+REQ_UI_136,2,ARCH_UI_009,Panel selection shown on canvas
+REQ_UI_137,2,ARCH_UI_009,Zoom to panel selection
+REQ_UI_138,2,ARCH_UI_009,Canvas selection shown in panels
+REQ_UI_139,2,ARCH_UI_009,Point-to-point measure tool
+REQ_UI_140,2,ARCH_UI_009,Measure tool snapping
+REQ_UI_141,2,"ARCH_GEOM_001,ARCH_UI_009",Edge-to-edge measurement
+REQ_UI_142,1,ARCH_RULE_002,Effective rule identification
+REQ_UI_143,1,ARCH_RULE_002,Rule resolution trace
+REQ_UI_144,2,ARCH_UI_009,Object information report
+REQ_UI_145,2,ARCH_UI_009,Copy object information report
+REQ_UI_146,2,ARCH_REND_004,Canvas edge rulers
+REQ_UI_147,2,ARCH_UI_010,Properties panel
+REQ_UI_148,2,ARCH_UI_010,Mixed-value multi-selection editing
+REQ_UI_149,2,ARCH_UI_010,Board-level properties panel
+REQ_UI_150,2,ARCH_QUERY_001,Find similar objects
+REQ_UI_151,2,ARCH_QUERY_001,Query expression language
+REQ_UI_152,2,"ARCH_QUERY_001,ARCH_UI_010",Query builder
+REQ_UI_153,2,ARCH_QUERY_001,Saved queries and history
+REQ_UI_154,2,ARCH_UI_010,Object list view
+REQ_UI_155,2,ARCH_UI_010,In-cell editing in the object list
+REQ_UI_156,2,ARCH_UI_010,Spreadsheet copy and paste
+REQ_UI_157,2,ARCH_EDIT_004,Relative expressions in bulk edits
+REQ_UI_158,2,ARCH_EDIT_004,Find-and-replace patterns in bulk edits
+REQ_UI_159,2,ARCH_EDIT_004,Global edit of tracks and vias
+REQ_UI_160,2,ARCH_EDIT_004,Global edit of text and graphics
+REQ_UI_161,3,ARCH_LIB_005,Global footprint update
+REQ_UI_162,2,ARCH_UI_010,Search pane tabs
+REQ_UI_163,2,ARCH_UI_010,Search pane live filtering
+REQ_UI_164,2,ARCH_EDIT_004,Text find
+REQ_UI_165,2,ARCH_EDIT_004,Text replace
+REQ_UI_166,2,ARCH_EDIT_004,Copy and paste between boards
+REQ_UI_167,2,ARCH_EDIT_004,Paste special options
+REQ_UI_168,2,ARCH_EDIT_004,Copy object data as text
+REQ_UI_169,2,ARCH_EDIT_004,Object locking
+REQ_UI_170,2,ARCH_UI_008,Locked object selectability
+REQ_UI_171,1,ARCH_MODEL_007,Object grouping
+REQ_UI_173,1,ARCH_MODEL_007,Ungrouping
+REQ_UI_174,1,ARCH_CORE_001,Undo and redo
+REQ_UI_175,1,ARCH_CORE_001,Undo depth setting
+REQ_UI_176,1,ARCH_CORE_001,Atomic undo steps
+REQ_UI_177,2,ARCH_CORE_001,Undo history list
+REQ_UI_178,1,"ARCH_CORE_001,ARCH_CORE_002",Jump to earlier undo state
+REQ_UI_179,2,ARCH_UI_006,Undo of in-progress steps
+REQ_UI_180,2,ARCH_IO_006,Autosave
+REQ_UI_181,2,ARCH_IO_006,Crash recovery
+REQ_UI_182,2,ARCH_IO_006,Local version history
+REQ_UI_183,2,ARCH_IO_006,Autosaved versions in history
+REQ_UI_184,2,ARCH_IO_006,Version history browsing
+REQ_UI_185,2,ARCH_IO_006,Version history restore
+REQ_UI_186,2,ARCH_IO_006,Revert to saved
+REQ_UI_187,1,ARCH_CORE_007,Board integrity check
+REQ_UI_188,1,ARCH_CORE_007,Board integrity repair
+REQ_UI_189,2,ARCH_UI_002,Dockable panels
+REQ_UI_190,2,ARCH_UI_002,Panel layout persistence
+REQ_UI_191,2,ARCH_UI_002,Panel layout reset
+REQ_UI_192,2,ARCH_UI_002,Multiple open boards
+REQ_UI_193,2,ARCH_UI_002,Document window arrangement
+REQ_UI_194,2,"ARCH_CORE_008,ARCH_UI_002",Synchronised views of one board
+REQ_UI_195,2,ARCH_UI_003,Context menus
+REQ_UI_196,2,ARCH_UI_003,Customisable toolbars
+REQ_UI_197,2,ARCH_UI_003,Customisable menus
+REQ_UI_198,2,ARCH_UI_003,Command palette
+REQ_UI_199,2,"ARCH_API_002,ARCH_UI_014",Typed command line
+REQ_UI_200,2,ARCH_UI_014,Command echo and messages
+REQ_UI_201,2,ARCH_UI_004,Hotkey binding for any command
+REQ_UI_202,2,ARCH_UI_004,Hotkey editor search
+REQ_UI_203,2,ARCH_UI_004,Hotkey conflict detection
+REQ_UI_204,2,ARCH_UI_004,Hotkey import and export
+REQ_UI_205,2,ARCH_UI_004,Printable hotkey reference
+REQ_UI_206,2,ARCH_UI_004,Single-key hotkeys
+REQ_UI_207,2,ARCH_UI_004,Multi-key hotkey sequences
+REQ_UI_208,2,ARCH_UI_004,Mouse stroke gestures
+REQ_UI_209,2,ARCH_UI_006,Escape cancels operation
+REQ_UI_210,2,ARCH_UI_006,Selection tool as default tool
+REQ_UI_211,2,ARCH_UI_006,Repeat last command
+REQ_UI_212,2,ARCH_UI_013,Non-modal notifications
+REQ_UI_213,2,ARCH_IO_006,External file change detection
+REQ_UI_214,2,ARCH_UI_012,Central preferences dialog
+REQ_UI_215,2,ARCH_UI_012,Preferences search
+REQ_UI_216,2,ARCH_UI_012,Per-page preferences reset
+REQ_UI_217,2,ARCH_UI_012,Preferences export
+REQ_UI_218,2,ARCH_UI_012,Preferences import
+REQ_UI_219,2,ARCH_UI_012,Named preference profiles
+REQ_UI_220,1,ARCH_IO_002,Design settings stored with the design
+REQ_UI_221,2,ARCH_UI_012,Session file restore
+REQ_UI_222,2,ARCH_UI_012,Session view restore
+REQ_UI_223,1,ARCH_IO_002,Path variables
+REQ_UI_224,1,ARCH_API_005,Embedded Python scripting
+REQ_UI_225,1,ARCH_API_005,Undoable script transactions
+REQ_UI_226,4,"ARCH_API_003,ARCH_API_004",Out-of-process API server
+REQ_UI_227,4,ARCH_API_004,API version reporting
+REQ_UI_228,4,ARCH_API_004,API selection control
+REQ_UI_229,4,"ARCH_API_001,ARCH_API_004",API command invocation
+REQ_UI_230,4,ARCH_API_004,API undoable commits
+REQ_UI_231,1,ARCH_API_005,Plugin command registration
+REQ_UI_232,1,ARCH_API_005,Plugin reload
+REQ_UI_233,5,ARCH_API_005,Plugin package manager
+REQ_UI_234,2,"ARCH_API_002,ARCH_UI_014",Macro recording and replay
+REQ_UI_235,1,"ARCH_API_002,ARCH_API_007",Command-line scripted edits
+REQ_UI_236,1,"ARCH_API_001,ARCH_UI_003",Stable command identifiers
+REQ_UI_237,4,"ARCH_REND_005,ARCH_API_004",API access to view state
+REQ_UI_238,5,ARCH_UI_015,Project context
+REQ_UI_239,5,ARCH_UI_015,Recent projects list
+REQ_UI_240,4,ARCH_IO_007,Native Git operations
+REQ_UI_241,5,ARCH_IO_007,Per-file version-control status
+REQ_UI_242,1,ARCH_IO_001,Text-based board format
+REQ_UI_243,1,"ARCH_CORE_009,ARCH_IO_001",Deterministic board file output
+REQ_UI_244,4,"ARCH_NET_001,ARCH_NET_003,ARCH_NET_005",Real-time peer-to-peer co-editing
+REQ_UI_245,4,"ARCH_NET_001,ARCH_NET_002",Concurrent edit conflict handling
+REQ_UI_247,4,ARCH_NET_004,Collaborator visibility
+REQ_UI_249,4,ARCH_UI_018,Review comments
+REQ_UI_250,4,ARCH_UI_018,Comment display
+REQ_UI_251,4,ARCH_UI_018,Comment resolve and assign states
+REQ_UI_252,4,ARCH_UI_018,Read-only viewer mode
+REQ_UI_253,2,"ARCH_CORE_005,ARCH_GEOM_002,ARCH_REND_002,ARCH_UI_001",Large-board pan and zoom rate
+REQ_UI_255,2,"ARCH_CORE_004,ARCH_UI_013",Long operation progress indication
+REQ_UI_256,2,"ARCH_CORE_004,ARCH_UI_013",Long operation cancellation
+REQ_UI_258,1,ARCH_PLAT_001,Portability to Windows and macOS
+REQ_UI_259,1,"ARCH_PLAT_001,ARCH_IO_001",Platform-independent board files
+REQ_UI_260,5,ARCH_UI_011,UI language selection
+REQ_UI_261,1,ARCH_MODEL_001,Unicode text in designs
+REQ_UI_262,1,ARCH_UNIT_001,Locale-independent number parsing
+REQ_UI_263,5,"ARCH_UI_003,ARCH_UI_007",Keyboard-only operation
+REQ_UI_264,5,ARCH_UI_011,Screen-reader labels
+REQ_UI_265,2,ARCH_REND_003,Colour-blind colour presets
+REQ_UI_266,2,ARCH_UI_011,Scalable UI fonts
+REQ_UI_267,5,ARCH_UI_015,Documentation links
+REQ_UI_268,2,ARCH_UI_003,Command tooltips
+REQ_UI_269,5,ARCH_UI_015,Project templates
+REQ_UI_270,5,ARCH_UI_015,Sample designs
+REQ_UI_271,5,ARCH_UI_015,First-run tour
+REQ_UI_272,5,ARCH_UI_015,Update notification
+REQ_UI_273,5,ARCH_UI_015,Update notification opt-out
+REQ_UI_274,5,ARCH_UI_015,Opt-in crash reporting
+REQ_UI_275,5,ARCH_UI_015,Opt-in usage data
+REQ_UI_276,5,ARCH_UI_015,Bug report command
+REQ_UI_277,5,"ARCH_API_001,ARCH_API_003,ARCH_API_006,ARCH_UI_003",MCP tool for every command
+REQ_UI_278,5,"ARCH_API_001,ARCH_API_002,ARCH_API_006,ARCH_UI_003",Command-language equivalent for every command
+REQ_UI_279,2,ARCH_UI_014,Command line in the main window
+REQ_UI_280,5,"ARCH_UI_002,ARCH_UI_011",Interface design guide conformance
+REQ_UI_281,2,"ARCH_CORE_005,ARCH_CORE_008,ARCH_CORE_004,ARCH_CORE_010,ARCH_UI_001",Input response within 5 ms
+REQ_UI_282,2,"ARCH_PLAT_001,ARCH_REND_001,ARCH_UI_001",Linux on any current GPU
+REQ_UI_283,2,ARCH_REND_003,Industry-standard default layer colours
+REQ_UI_284,5,ARCH_UI_004,Shortcut presets of other ECAD tools
+REQ_UI_285,2,"ARCH_REND_001,ARCH_UI_013",Software renderer notice
+REQ_UI_286,4,"ARCH_CORE_008,ARCH_NET_002",Immediate local edits while co-editing
+REQ_UI_287,4,"ARCH_NET_002,ARCH_NET_003,ARCH_NET_004",Remote edit latency
+REQ_UI_288,4,"ARCH_NET_001,ARCH_NET_003",Co-editing session size
+REQ_UI_289,4,ARCH_NET_003,Secure co-editing connections
+REQ_UI_290,4,"ARCH_NET_005,ARCH_IO_010",Rejoining a co-editing session
+REQ_UI_291,4,"ARCH_IO_007,ARCH_IO_010",Board-aware three-way merge
+REQ_UI_292,4,"ARCH_IO_007,ARCH_IO_009",Commit history graph
+REQ_UI_293,1,"ARCH_CORE_005,ARCH_CORE_008,ARCH_CORE_009,ARCH_CORE_010",Multi-core scaling of long operations
+REQ_UI_294,1,"ARCH_CORE_004,ARCH_CORE_010",Worker thread limit
+REQ_UI_295,4,ARCH_CORE_001,Per-user undo while co-editing
+REQ_UI_296,3,"ARCH_CORE_010,ARCH_REND_006",GPU compute for heavy operations
+REQ_UI_297,3,"ARCH_CORE_009,ARCH_CORE_010,ARCH_REND_006",Identical results on GPU and CPU
+REQ_UI_298,3,ARCH_REND_006,Multiple GPUs
