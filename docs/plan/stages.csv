@@ -47,7 +47,7 @@ REQ_BRD_049,2,ARCH_EDIT_001,Layer stack templates
 REQ_BRD_050,4,ARCH_OUT_012,Layer stack table export
 REQ_BRD_052,1,"ARCH_CORE_003,ARCH_MODEL_006",Layer stack table on the board
 REQ_BRD_053,1,"ARCH_CORE_003,ARCH_MODEL_006",Board characteristics table
-REQ_BRD_054,2,ARCH_UI_019,Layer stack cross-section preview
+REQ_BRD_054,4,"ARCH_UI_019,ARCH_3D_001",Layer stack cross-section preview
 REQ_BRD_055,1,ARCH_MODEL_001,User-defined mechanical layers
 REQ_BRD_056,1,ARCH_MODEL_001,Front and back layer pairing
 REQ_BRD_057,2,ARCH_EDIT_001,Move layer content
@@ -427,7 +427,6 @@ REQ_OUT_048,4,ARCH_OUT_005,PDF component popups
 REQ_OUT_049,4,"ARCH_3D_002,ARCH_OUT_005",3D PDF export
 REQ_OUT_050,4,ARCH_OUT_005,SVG export
 REQ_OUT_051,4,ARCH_OUT_005,DXF export
-REQ_OUT_052,4,ARCH_OUT_005,DWG export
 REQ_OUT_053,4,ARCH_OUT_005,Legacy plotter formats
 REQ_OUT_054,4,ARCH_OUT_005,Plot scale
 REQ_OUT_055,4,ARCH_OUT_005,Plot mirroring
@@ -929,6 +928,7 @@ REQ_RUL_216,3,ARCH_SIG_004,Propagation delay and wavelength calculator
 REQ_RUL_217,3,ARCH_SIG_004,Auxiliary calculators
 REQ_RUL_218,3,ARCH_SIG_004,Calculator results into rules
 REQ_RUL_219,4,ARCH_SIG_005,One-step external simulation
+REQ_RUL_220,3,ARCH_MODEL_003,Wire bond objects
 REQ_UI_001,2,"ARCH_REND_001,ARCH_REND_002,ARCH_UI_001",GPU-accelerated canvas rendering
 REQ_UI_002,1,ARCH_REND_001,Software rendering fallback
 REQ_UI_003,2,ARCH_REND_002,Antialiasing quality setting
@@ -1219,3 +1219,4 @@ REQ_UI_295,4,ARCH_CORE_001,Per-user undo while co-editing
 REQ_UI_296,3,"ARCH_CORE_010,ARCH_REND_006",GPU compute for heavy operations
 REQ_UI_297,3,"ARCH_CORE_009,ARCH_CORE_010,ARCH_REND_006",Identical results on GPU and CPU
 REQ_UI_298,3,ARCH_REND_006,Multiple GPUs
+REQ_UI_299,4,ARCH_3D_001,Seamless 2D and 3D transition

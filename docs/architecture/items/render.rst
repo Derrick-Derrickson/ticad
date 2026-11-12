@@ -50,7 +50,10 @@ person sees.
    zoom re-composite without redrawing geometry; and, while a new render is pending, the
    previous image shown shifted and scaled (UIG-108). *Parallelism:* tessellation and instance buffers are built per layer and tile on
    workers and uploaded by the UI thread in bounded pieces per frame, so a large rebuild
-   never costs a frame. Coverage antialiasing is computed in
+   never costs a frame. The pipeline takes a camera matrix, of which the 2D view is the top-down
+   orthographic case (:need:`ARCH_UI_005`); the cached layer textures are used whenever the
+   camera is top-down, and the 3D scene, built from the same tessellation, takes over as
+   soon as it tilts (:need:`ARCH_3D_001`). Coverage antialiasing is computed in
    the fragment shader from the primitive's distance function, with a quality setting.
 
 .. arch:: Appearance state

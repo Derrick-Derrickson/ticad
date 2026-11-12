@@ -92,11 +92,11 @@
 
 ### Import mechanical drawings
 - ID: REQ_BRD_012
-- Statement: ticad shall import DXF, DWG and SVG files with a user-set unit, scale, origin offset and source-layer to board-layer mapping.
+- Statement: ticad shall import DXF and SVG files with a user-set unit, scale, origin offset and source-layer to board-layer mapping.
 - Detail: KiCad `Import Graphics` dialog (DXF, SVG; layer, scale, offset, place interactively). Altium `File » Import » DXF/DWG` with layer mapping. OrCAD X/Allegro `File > Import > MCAD > DXF` with layer conversion file.
 - Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: kicad:pcbnew/import_gfx/dialog_import_graphics.cpp; kicad:pcbnew/import_gfx/; https://www.altium.com/documentation/knowledge-base/altium-designer/import-a-mechanical-outline-to-pcb; https://www.ema-eda.com/how-to-page/how-to-create-a-board-outline-from-a-dxf-in-orcad-x/; kicad:pcbnew/import_gfx/dialog_import_graphics.cpp; kicad:kicad/cli/command_pcb_export_dxf.cpp; https://www.ema-eda.com/how-to-page/how-to-create-a-board-outline-from-a-dxf-in-orcad-x-presto/
-- Was: SRV_BRD_008, SRV_LIB_106
+- Sources: kicad:pcbnew/import_gfx/dialog_import_graphics.cpp; kicad:pcbnew/import_gfx/; https://www.altium.com/documentation/knowledge-base/altium-designer/import-a-mechanical-outline-to-pcb; https://www.ema-eda.com/how-to-page/how-to-create-a-board-outline-from-a-dxf-in-orcad-x/; kicad:pcbnew/import_gfx/dialog_import_graphics.cpp; kicad:kicad/cli/command_pcb_export_dxf.cpp; https://www.ema-eda.com/how-to-page/how-to-create-a-board-outline-from-a-dxf-in-orcad-x-presto/; request:USR_031
+- Was: SRV_BRD_008, SRV_LIB_106, USR_031
 
 ### Import mechanical data from IDF and IDX
 - ID: REQ_BRD_014
@@ -392,11 +392,11 @@
 
 ### Layer stack cross-section preview
 - ID: REQ_BRD_054
-- Statement: ticad shall show a 2D and a 3D cross-section preview of the layer stack, including via spans.
+- Statement: ticad shall show a 2D and a 3D cross-section of the layer stack, including via spans, with the 3D cross-section rendered from the board's 3D model.
 - Detail: Altium Layerstack Visualizer (2D/3D). Allegro cross-section preview. KiCad: tabular only.
 - Found in: KiCad no; Altium yes; OrCAD X unknown; Allegro X partial
-- Sources: https://www.altium.com/documentation/altium-designer/pcb/defining-layer-stack
-- Was: SRV_BRD_035
+- Sources: https://www.altium.com/documentation/altium-designer/pcb/defining-layer-stack; request:USR_035
+- Was: SRV_BRD_035, USR_035
 
 ### User-defined mechanical layers
 - ID: REQ_BRD_055

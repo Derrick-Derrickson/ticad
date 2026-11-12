@@ -161,24 +161,63 @@ Libraries and 3D
    :id: ARCH_3D_001
    :status: new
    :crates: ticad-3d, ticad-ui
-   :satisfies: REQ_UI_020, REQ_BRD_025, REQ_BRD_045, REQ_BRD_197, REQ_LIB_120, REQ_LIB_121, REQ_LIB_122,
+   :satisfies: REQ_UI_020, REQ_UI_299, REQ_BRD_054, REQ_BRD_025, REQ_BRD_045, REQ_BRD_197, REQ_LIB_120, REQ_LIB_121, REQ_LIB_122,
       REQ_LIB_123, REQ_LIB_124, REQ_LIB_125, REQ_LIB_126, REQ_LIB_127, REQ_LIB_128, REQ_LIB_129,
       REQ_LIB_130, REQ_LIB_131, REQ_OUT_064
 
-   **Responsibility.** Show the board in three dimensions: board body, copper, mask,
-   silkscreen, paste and component models; orbit, pan, zoom, projections and preset views;
-   materials from the layer stack; visibility presets; cross-sections; measurement; folded
-   rigid-flex; not-fitted components; selection shared with the 2D view; and image export.
+   **Responsibility.** Show the board in three dimensions as a continuation of the 2D view,
+   not a separate viewer: board body, copper, mask, silkscreen, paste, component models and
+   wire bonds; orbit, pan, zoom, projections and preset views; materials from the layer
+   stack; visibility presets; cross-sections, including the layer stack cross-section cut
+   from the board's own 3D model; measurement; folded rigid-flex; not-fitted components;
+   image export; and a seamless, animated switch between 2D and 3D that keeps the viewed
+   region, selection, highlighting and cross-section plane.
 
-   **Interfaces.** ``Scene3d::build(snapshot)`` and ``update(change_set)``; a panel that
-   renders it with the same wgpu device as the canvas; ``render_image(size, view) -> Image``
-   for exports and for agents.
+   **Interfaces.** ``Scene3d::build(snapshot)`` and ``update(change_set)``; the shared
+   ``Camera`` of :need:`ARCH_UI_005`; ``view.to_3d``, ``view.to_2d`` and ``view.toggle_3d``
+   commands; ``SectionPlane`` in editor state; ``render_image(size, camera) -> Image`` for
+   exports and for agents.
 
-   **Design.** Layer geometry is extruded from the same tessellation the 2D renderer uses,
-   so the two views cannot disagree. Component models are meshes cached per model file.
+   **Design.** *One camera, one canvas.* 2D and 3D are not two widgets with two cameras.
+   There is one ``Camera`` (a target point on the board, a distance, yaw, pitch and a
+   projection), and the 2D view is its limiting case: looking straight down with an
+   orthographic projection. The 3D view is drawn in the same canvas pane by the same wgpu
+   device, so tools, overlays, picking and presence work in both; picking in 3D is a ray
+   against the scene instead of a point against the plane.
+
+   *One snapshot, kept warm.* The scene is built from the same snapshot as the 2D render
+   buffers and from the same tessellation, extruded by the layer stack, so the two views
+   cannot disagree. It is a stage of the derived-data pipeline (:need:`ARCH_CORE_003`):
+   built once after load by background-class jobs (one task per layer and per model file)
+   and then patched from each commit's change set, so it is already current when the user
+   asks for it. Its GPU buffers stay resident within a memory budget. Component models are
+   meshes cached per model file. If the scene is not ready (just after load, or evicted
+   under the budget), the transition starts at once with the board body and layer textures
+   and the remaining meshes appear as they arrive; the switch never waits.
+
+   *The transition.* Switching to 3D replaces the composited 2D image by the 3D scene seen
+   through the same top-down orthographic camera, which gives the same picture, and then
+   interpolates the camera to the 3D pose: pitch and yaw along the shortest arc, and the
+   projection from orthographic to perspective by narrowing and widening the field of view
+   while moving the camera so that the target keeps its size on screen. Layer colours fade
+   to materials over the same interval. The target point is the centre of the 2D view, so
+   the region the user was looking at stays in the middle at the same scale. Switching back
+   runs the same path in reverse and ends on the exact 2D view. The animation lasts at most
+   400 ms with eased timing, is drawn at the display's frame rate, and is interruptible:
+   any input during it takes effect at once from the camera's current interpolated pose (an
+   orbit drag continues from there; a second toggle reverses from there).
+
+   *Shared state.* Selection, highlight, appearance and the cross-section plane are editor
+   state (:need:`ARCH_UI_008`, :need:`ARCH_UI_009`), not view state, so they are the same
+   before, during and after the transition without being copied. The section plane is one
+   object: in 2D it is drawn as a section line; in 3D the scene is clipped against it and
+   the cut faces are capped and coloured by material. The layer stack cross-section is that
+   same cut of the real board model at a chosen place, so it shows the actual copper, vias
+   with their true spans, and back-drills, beside the schematic 2D stack diagram drawn from
+   ``LayerStack``.
+
    Presentation rendering is a physically based shading pass in the rasteriser, with
-   hardware ray queries where the driver offers them. Selection is editor state
-   (:need:`ARCH_UI_008`), so both views show it without talking to each other.
+   hardware ray queries where the driver offers them.
 
 .. arch:: 3D model kernel and export
    :id: ARCH_3D_002

@@ -1132,28 +1132,6 @@ Plots, prints and graphic exports
    - kicad:kicad/cli/command_pcb_export_dxf.cpp
    - https://www.ema-eda.com/how-to-page/how-to-create-a-board-outline-from-a-dxf-in-orcad-x-presto/
 
-.. req:: DWG export
-   :id: REQ_OUT_052
-   :status: proposed
-   :area: OUT
-   :subarea: Plots, prints and graphic exports
-   :kicad: partial
-   :altium: yes
-   :orcad: yes
-   :allegro: yes
-   :ticad: unassessed
-
-   ticad shall export board layers to DWG files.
-
-   KiCad DXF plot with units, polygon mode and multi-layered DXF option but no DWG; Altium Export AutoCAD DWG and DXF with layer mapping; Allegro Export DXF with a layer conversion file.
-
-   Surveyed as: SRV_OUT_035.
-
-   Sources:
-
-   - kicad:common/plotters/DXF_plotter.cpp
-   - kicad:pcbnew/pcb_plot_params.h
-
 .. req:: Legacy plotter formats
    :id: REQ_OUT_053
    :status: proposed

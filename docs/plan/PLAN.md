@@ -1,7 +1,7 @@
 # ticad project plan
 
 From today's code to a polished, tested package that meets every requirement in
-`docs/requirements` (1,220), built to the architecture in `docs/architecture` (127 items) and
+`docs/requirements` (1,221), built to the architecture in `docs/architecture` (127 items) and
 the UI design guide (`docs/requirements/ui_design_guide.rst`, UIG-001..140).
 
 ## How the plan works
@@ -15,9 +15,9 @@ architecture items, title); the appendix lists it per stage.
 | Stage | Name | Requirements | Ends when |
 |---|---|---|---|
 | 1 | Foundation | 152 | the engine, data model, files, commits, concurrency, command registry and measurement requirements pass |
-| 2 | Usable editor | 554 | a person can lay out a simple board end to end in the GUI, and the same layout by tl and MCP gives an identical board with 0 DRC errors; 5 ms and 30 fps pass on a GPU |
-| 3 | Professional layout | 246 | every advanced routing, full-DRC, signal, placement-automation, library and GPU-compute requirement passes |
-| 4 | Manufacturing, exchange and collaboration | 245 | every output, import/export, 3D, Git and co-editing requirement passes |
+| 2 | Usable editor | 553 | a person can lay out a simple board end to end in the GUI, and the same layout by tl and MCP gives an identical board with 0 DRC errors; 5 ms and 30 fps pass on a GPU |
+| 3 | Professional layout | 247 | every advanced routing, full-DRC, signal, placement-automation, library and GPU-compute requirement passes |
+| 4 | Manufacturing, exchange and collaboration | 246 | every output, import/export, 3D, Git and co-editing requirement passes |
 | 5 | Completion and polish | 23 | the full requirement suite passes, every UIG rule is checked, and the release installs on a clean machine |
 
 **Stage gate.** A stage ends when `scripts/stage_gate.py N` reports every requirement of stages
@@ -151,8 +151,9 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   indexing source-compatible, with the corpus round trip and DRC parity as the safety net.
 * *5 times on 8 cores* (REQ_UI_293) leaves room for about 8.5 per cent serial time. The harness
   (T1.105) arrives in wave 3 so that two later waves can remove the serial stretches it finds
-  (T1.145). The scaling check needs a runner with 8 physical cores that is not shared with other
-  heavy jobs; the identity check runs anywhere.
+  (T1.145). The scaling check runs on the 8-core performance machine, which is shared with
+  other heavy jobs: it waits for a quiet machine (T1.151) and never touches other processes; the
+  identity check runs anywhere.
 * *Registry re-basing* (T1.032 to T1.037, T1.067, T1.068) must not change any reply text or tool
   schema agents rely on; the existing tl and MCP tests and the route-mode replay guard this.
 * *Python embedding* (T1.049) links the system CPython; CI needs the Python development package,
@@ -171,12 +172,14 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   `docs/plan/stages.csv`, scans `crates/` and `apps/` for `// req: REQ_XXX_NNN[, ...]` on the line
   above `#[test]` (and `# req:` above Python test functions under `scripts/`), runs `cargo test
   --workspace --no-fail-fast` once, parses the per-test result lines, and prints each requirement of
-  stages 1..N as pass, fail or missing with the test names; exit status 1 unless all pass. `--reqs
-  FILE` restricts the report and the exit status to the requirement IDs listed in FILE (one per
-  line, as in `docs/plan/parts/*.txt`), which is how the two parts of stage 2 are gated separately;
-  an ID in FILE that is not allocated to stages 1..N is an error. `tests/req_checks.toml` maps a
-  requirement to a shell command for checks that are not Rust tests (parity scripts, `ticad bench
-  scale --check`). Ignored tests count as missing.
+  stages 1..N as pass, fail, missing or not measured with the test names (not measured is what a
+  performance check reports, by a reserved exit status, when the quiet-machine wait of T1.151 timed
+  out; it is not a pass); exit status 1 unless all pass. `--reqs FILE` restricts the report and the
+  exit status to the requirement IDs listed in FILE (one per line, as in `docs/plan/parts/*.txt`),
+  which is how the two parts of stage 2 are gated separately; an ID in FILE that is not allocated to
+  stages 1..N is an error. `tests/req_checks.toml` maps a requirement to a shell command for checks
+  that are not Rust tests (parity scripts, `ticad bench scale --check`). Ignored tests count as
+  missing.
 - Tests: test_gate_reports_pass_fail_missing (a fixture tree with one passing, one failing and one
   untagged requirement gives the three states and exit 1); test_gate_reads_req_checks (a command
   entry that exits 0 is a pass); test_tag_with_two_ids_counts_for_both;
@@ -419,6 +422,37 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   ext_properties_survive_sexpr_prettify.
 - Review focus: the encoding has one canonical form; keys are namespaced; nothing ticad writes
   stops KiCad opening the file.
+
+#### T1.151 Quiet-machine wait for performance measurements [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_CORE_010
+- Depends on: none
+- Files: crates/ticad-agent/src/quiet.rs (new); apps/ticad/src/main.rs (`bench wait-quiet`,
+  `--wait-quiet`); scripts/wait_quiet.sh (new); crates/ticad-agent/tests/quiet.rs (new)
+- Do: The machine that measures performance is the developer's workstation (8 or more physical
+  cores, RTX 4070 Ti and RTX 4070), which also runs other people's long jobs; there is no dedicated
+  runner. Add the one mechanism every performance, scaling, latency and GPU measurement of every
+  stage uses: `quiet::wait(&QuietSpec) -> Quiet | TimedOut`, which samples, read-only, the CPU busy
+  fraction and run-queue length from `/proc` and each GPU's utilisation and memory use from the
+  driver's query interface, and returns once all are below their thresholds (defaults: CPU busy
+  below 10 per cent, each GPU below 10 per cent utilisation) continuously for a settling period
+  (default 60 s), waiting for as long as a timeout allows (default 12 hours). `quiet::guard()` keeps
+  sampling during a measurement and marks the run *void* if foreign load rose above the thresholds,
+  in which case the caller waits again and repeats. A wait that times out gives the result *not
+  measured*, which is neither a pass nor a fail: the stage gate lists the requirement as not
+  measured and the measurement is run again later. Every bench command takes `--wait-quiet` (the
+  default for `--check` on hardware) and writes the load samples before, during and after into its
+  report; `ticad bench wait-quiet` and `scripts/wait_quiet.sh` expose the wait to scripts and CI
+  jobs. The helper only reads: it never stops, signals, re-prioritises, pins or otherwise touches a
+  process it did not start, and never changes GPU settings. Identity (same result) checks need no
+  quiet machine and run anywhere.
+- Tests: quiet_wait_returns_only_after_settling_period_below_thresholds (injected samples);
+  quiet_wait_times_out_as_not_measured; quiet_guard_voids_run_when_foreign_load_rises;
+  own_child_load_is_not_counted_as_foreign; quiet_helper_issues_no_signal_and_no_priority_call
+  (source lint over the module).
+- Review focus: read-only by construction (no kill, nice, taskset, cgroup or GPU control call
+  anywhere in the module); thresholds and periods are settings recorded in every report; ticad's own
+  processes are excluded from the foreign load by process tree.
 
 ### Wave 2
 
@@ -1795,20 +1829,22 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 #### T1.105 Scaling harness: ticad bench scale [M]
 - Requirements: REQ_UI_293
 - Architecture: ARCH_CORE_010
-- Depends on: T1.014, T1.020, T1.050, T1.051, T1.052, T1.053, T1.054
+- Depends on: T1.014, T1.020, T1.050, T1.051, T1.052, T1.053, T1.054, T1.151
 - Files: crates/ticad-agent/src/scale.rs (new); apps/ticad/src/main.rs (`bench scale`);
   crates/ticad-agent/tests/scale.rs (new)
 - Do: Add `ticad bench scale BOARD [--threads 1,2,4,8] [--check] [--min-speedup 5]
-  [--identity-only]`: run full DRC, full zone fill, a connectivity rebuild and fabrication output
-  at each thread count through the job system, and print per operation the time, speed-up and
-  implied serial fraction. Hash every result (violation list, fill vertices, clusters and
-  ratsnest, every output file) and compare with the one-thread result. `--check` exits non-zero
-  below the speed-up or on any difference. Also time load and index build, reported but not
+  [--identity-only]`: run full DRC, full zone fill, a connectivity rebuild and fabrication output at
+  each thread count through the job system, and print per operation the time, speed-up and implied
+  serial fraction. Hash every result (violation list, fill vertices, clusters and ratsnest, every
+  output file) and compare with the one-thread result. `--check` exits non-zero below the speed-up
+  or on any difference. Timed runs go under the quiet-machine wait (T1.151): the speed-up is
+  measured only on a quiet machine, a void run is repeated, and a timed-out wait reports *not
+  measured*; `--identity-only` never waits. Also time load and index build, reported but not
   bounded.
 - Tests: scale_identity_on_corpus_board_1_2_8 (identity only, small board, runs in CI on any
   machine); scale_report_format_stable; scale_check_fails_on_injected_difference.
-- Review focus: timings exclude load unless asked; the one-thread run is the same code on a pool
-  of one; the report names the serial fraction so the next fixes are obvious.
+- Review focus: timings exclude load unless asked; the one-thread run is the same code on a pool of
+  one; the report names the serial fraction so the next fixes are obvious.
 
 #### T1.106 Group commands and group editing state [S]
 - Requirements: REQ_UI_171, REQ_UI_173, REQ_BRD_161
@@ -2214,15 +2250,18 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Architecture: ARCH_CORE_010
 - Depends on: T1.105, T1.016
 - Files: .github/workflows/ci.yml; .github/workflows/scale.yml (new); tests/req_checks.toml
-- Do: Add two CI jobs. *Identity*, on every push: generate the reference board (cached) and run
-  `ticad bench scale --identity-only --threads 1,2,8 --check`. *Scaling*, on a runner labelled as
-  having 8 free physical cores, on `main` and on request: `ticad bench scale --threads 1,2,4,8
-  --check --min-speedup 5`, uploading the report. Until T1.149 the scaling job reports without
-  failing. Register the scaling check for REQ_UI_293 in `tests/req_checks.toml`.
+- Do: Add two CI jobs. *Identity*, on every push, on any runner: generate the reference board
+  (cached) and run `ticad bench scale --identity-only --threads 1,2,8 --check`. *Scaling*, on `main`
+  and on request, on the performance machine as a self-hosted runner (it has the 8 physical cores;
+  it is not a dedicated machine): `ticad bench scale --threads 1,2,4,8 --check --min-speedup 5
+  --wait-quiet`, which waits for a quiet machine (T1.151) before timing, repeats a void run, and
+  uploads the report with its load samples. Until T1.149 the scaling job reports without failing.
+  Register the scaling check for REQ_UI_293 in `tests/req_checks.toml`.
 - Tests: test_scale_jobs_present_in_workflows (workflow lint); the identity job itself passing on
   the pull request.
-- Review focus: the scaling job never runs on a shared or oversubscribed machine (it checks free
-  cores first and reports "not measured" instead of a false failure); the reference board is not
+- Review focus: the scaling job measures only under the quiet-machine wait (T1.151) and reports *not
+  measured*, never a false failure, when the machine does not become quiet in time; it touches no
+  other process; the job's own time limit is longer than the wait; the reference board is not
   committed to the repository.
 
 #### T1.131 Unicode text in designs [S]
@@ -2517,10 +2556,11 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Depends on: T1.107, T1.011, T1.019
 - Files: crates/ticad-agent/src/scale.rs (`bench latency`); apps/ticad/src/main.rs;
   crates/ticad-agent/tests/latency_under_load.rs (new)
-- Do: Add `ticad bench latency BOARD`: with a full DRC and a zone fill running as foreground
-  jobs and the pool saturated, issue a stream of read-only snapshot queries (probe, pick) from a
-  thread standing in for the UI thread and interactive-class jobs (a short route search), and
-  record with `LatencyProbe` the time to each answer. This is the headless half of the latency
+- Do: Add `ticad bench latency BOARD`: with a full DRC and a zone fill running as foreground jobs
+  and the pool saturated, issue a stream of read-only snapshot queries (probe, pick) from a thread
+  standing in for the UI thread and interactive-class jobs (a short route search), and record with
+  `LatencyProbe` the time to each answer. The timed run goes under the quiet-machine wait (T1.151),
+  so the only load is the one the bench itself creates. This is the headless half of the latency
   under load check; the GUI half (frame presented within 5 ms) is stage 2 work on the same probe.
 - Tests: snapshot_queries_under_one_millisecond_while_drc_and_fill_run;
   interactive_job_starts_within_one_task_under_load; report_uses_latency_format.
@@ -2570,13 +2610,13 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Files: .github/workflows/scale.yml; tests/req_checks.toml; bench/scale-report.txt
 - Do: Switch the scaling job from reporting to enforcing: `ticad bench scale --threads 1,2,4,8
   --check --min-speedup 5` on the reference board must pass for full DRC, full zone fill,
-  connectivity rebuild and fabrication output, with every result identical to the one-thread
-  result. Commit the passing report. The gate reads this check for REQ_UI_293.
-- Tests: req_ui_293_five_times_faster_on_eight_cores (the `tests/req_checks.toml` entry running
-  the command above; pass means all four operations at or above 5 times and identity holds).
-- Review focus: the run was on 8 physical cores with nothing else heavy running (the report
-  records load average and core count); the one-core time is not inflated to flatter the ratio
-  (it is compared with the pre-stage serial time in the report).
+  connectivity rebuild and fabrication output, with every result identical to the one-thread result.
+  Commit the passing report. The gate reads this check for REQ_UI_293.
+- Tests: req_ui_293_five_times_faster_on_eight_cores (the `tests/req_checks.toml` entry running the
+  command above; pass means all four operations at or above 5 times and identity holds).
+- Review focus: the run was on 8 physical cores under the quiet-machine wait (T1.151), not void (the
+  report records the load samples and core count); the one-core time is not inflated to flatter the
+  ratio (it is compared with the pre-stage serial time in the report).
 
 #### T1.150 Stage 1 end-to-end scenario [S]
 - Requirements: none (infrastructure)
@@ -2615,9 +2655,10 @@ Stage 1 ends when every item below holds on `main`.
 5. Undo: `undo_sweep` passes.
 6. Determinism: `ticad bench scale REFBOARD --identity-only --threads 1,2,8 --check` passes
    (violations, fills, connectivity, fabrication files and the saved board byte-identical).
-7. Scaling: `ticad bench scale REFBOARD --threads 1,2,4,8 --check --min-speedup 5` passes on an
-   idle machine with 8 physical cores, and the report is committed in `bench/scale-report.txt`.
-8. Concurrency: `ticad bench latency REFBOARD` shows snapshot queries answered within 1 ms and
+7. Scaling: `ticad bench scale REFBOARD --threads 1,2,4,8 --check --min-speedup 5` passes on the
+   performance machine (8 physical cores) under the quiet-machine wait (T1.151), run not void,
+   and the report with its load samples is committed in `bench/scale-report.txt`.
+8. Concurrency: `ticad bench latency REFBOARD`, also under the quiet-machine wait, shows snapshot queries answered within 1 ms and
    interactive jobs started within one task while a full DRC and a zone fill run; the thread
    limit test passes; `scripts/platform_lint.py` passes.
 9. End to end: `scripts/stage1-scenario.sh` passes (the same board, rule file, project file and
@@ -2644,7 +2685,7 @@ and snapshots (ARCH_CORE_005, ARCH_CORE_008), the job scheduler (ARCH_CORE_004),
 scope language (ARCH_RULE_002), the software-renderer fallback (ARCH_REND_001) and the
 measurement tools (ARCH_CORE_010) exist.
 
-**Exit condition.** Every requirement in `docs/plan/parts/stage2a.txt` (242) has a passing
+**Exit condition.** Every requirement in `docs/plan/parts/stage2a.txt` (241) has a passing
 acceptance test, the 5 ms and 30 fps measurements pass on the GPU machine, and the end-to-end
 scenario in the Gate section runs. The stage 2 gate itself needs part B as well.
 
@@ -2688,8 +2729,10 @@ tooltip models and `history.list` are stage 1 data that this part draws.
 - *Frame rate on large boards.* Cached layer textures for 50 layers must fit in GPU memory;
   T2.022, T2.024 and T2.025 carry this and T2.127 measures it.
 - *GPU measurements.* They need the RTX 4070 Ti / 4070 machine, which is shared with other
-  long-running jobs: runs record the machine's load, are repeated when it is busy, and never
-  stop or reprioritise anything.
+  long-running jobs. Every timed run uses the quiet-machine wait of stage 1 (T1.151): it waits
+  until CPU load and GPU utilisation have been below the thresholds for the settling period,
+  repeats a run that foreign load made void, reports *not measured* if the machine never
+  becomes quiet, and never stops, signals or re-prioritises anything.
 - *Shortcut presets.* The four tools' default shortcuts must be tabulated from their published
   documentation before the presets can be written (T2.018 to T2.021); the
   presets bind part B's commands too, so they are complete only at the gate.
@@ -4438,15 +4481,16 @@ tooltip models and `history.list` are stage 1 data that this part draws.
 - Do: Add `ticad bench fps BOARD`: a scripted pan and zoom tour on the large reference board in the
   real app, reporting frame times in the stage 1 report format; `--check` fails below 30 frames per
   second (99th percentile frame time above 33.3 ms). The acceptance run is on the GPU machine (RTX
-  4070 Ti and RTX 4070); CI runs the same tour on lavapipe for correctness only. The large reference
-  board is the one `ticad bench refboard` of stage 1 writes (20,000 components, 200,000 track
-  segments, 50 layers by default); the test asserts those counts before measuring.
+  4070 Ti and RTX 4070) under the stage 1 quiet-machine wait (`--wait-quiet`), which
+  `scripts/gpu_bench.sh` applies to every timed run; CI runs the same tour on lavapipe for
+  correctness only. The large reference board is the one `ticad bench refboard` of stage 1 writes
+  (20,000 components, 200,000 track segments, 50 layers by default); the test asserts those counts
+  before measuring.
 - Tests: req_ui_253_pan_zoom_30_fps_on_large_board (GPU machine, both cards);
   fps_tour_images_match_reference (CI, lavapipe); fps_board_meets_required_size (the stage 1
   reference board has at least 20,000 components, 200,000 track segments and 50 layers).
-- Review focus: The run records GPU and CPU load from other jobs and is repeated when the machine is
-  busy; it never stops or reprioritises other users' jobs; no frame in the tour redraws geometry on
-  the UI thread.
+- Review focus: The run waited for a quiet machine, was not void (load samples in the report) and
+  touched no other process; no frame in the tour redraws geometry on the UI thread.
 
 #### T2.162 Undo History panel [S]
 - Requirements: REQ_UI_177
@@ -4822,9 +4866,9 @@ tooltip models and `history.list` are stage 1 data that this part draws.
 - Tests: req_ui_281_visible_response_within_5_ms (GPU machine: maximum over all events and boards,
   idle and under load); latency_events_all_classes_covered; ui_thread_no_call_over_1_ms
   (instrumented frame sections).
-- Review focus: UIG-106 to UIG-109, UIG-140; the maximum is asserted, not the mean; the run notes
-  other load on the machine and is repeated rather than disturbing other jobs; lavapipe runs check
-  the event coverage only.
+- Review focus: UIG-106 to UIG-109, UIG-140; the maximum is asserted, not the mean; the hardware run
+  waited for a quiet machine (stage 1 quiet-machine wait), was not void and touched no other
+  process; lavapipe runs check the event coverage only.
 
 ### Wave 5
 
@@ -4909,19 +4953,19 @@ tooltip models and `history.list` are stage 1 data that this part draws.
   req_rul_155_select_violation_zooms_and_highlights (on a corpus board with known violations).
 - Review focus: UIG-061, UIG-089, UIG-101, UIG-103; severity shown by glyph as well as colour.
 
-#### T2.157 Layer stack cross-section preview [M]
-- Requirements: REQ_BRD_054
+#### T2.157 Layer stack cross-section in 2D [S]
+- Requirements: none (infrastructure)
 - Architecture: ARCH_UI_019
 - Depends on: T2.148
-- Files: crates/ticad-ui/src/dialogs/stack_preview.rs (new);
-  crates/ticad-ui/tests/stack_preview.rs (new)
-- Do: Add to the Layer Stack page a 2D cross-section drawn to scale (with a minimum drawn
-  thickness) showing each layer, its material and thickness and one column per via span in use,
-  and a 3D form of the same section as an oblique projection of the layer slabs with the via
-  barrels cut through. The 3D form is drawn with the 2D renderer and does not use the 3D scene of
-  a later stage.
-- Tests: req_brd_054_2d_and_3d_cross_section_with_via_spans (a board with through, blind and
-  buried vias: each span drawn between the right layers in both forms).
+- Files: crates/ticad-ui/src/dialogs/stack_preview.rs (new); crates/ticad-ui/tests/stack_preview.rs
+  (new)
+- Do: Add to the Layer Stack page a 2D cross-section drawn to scale (with a minimum drawn thickness)
+  showing each layer, its material and thickness and one column per via span in use. Groundwork for
+  REQ_BRD_054 (stage 4): the 3D cross-section is rendered there from the board's 3D model, beside
+  this 2D form, and the acceptance test is written there; no oblique or pseudo-3D drawing is made
+  here.
+- Tests: stack_cross_section_2d_shows_layers_and_via_spans (a board with through, blind and buried
+  vias: each span drawn between the right layers; thickness labels equal the stack).
 - Review focus: Legible for 2 to 50 layers; colours from the canvas theme; labels follow UIG-124.
 
 #### T2.158 Keyboard-only operation [S]
@@ -4999,12 +5043,13 @@ Part A is complete when all of the following hold on `main`:
 1. `python3 scripts/plan_check.py --reqs docs/plan/parts/stage2a.txt docs/plan/stages/stage2a.md`
    reports 0 problems, and every task above is merged.
 2. Requirement tests: `python3 scripts/stage_gate.py 2 --reqs docs/plan/parts/stage2a.txt`
-   reports *pass* for all 242 requirements of this part (none missing, none failing), and
+   reports *pass* for all 241 requirements of this part (none missing, none failing), and
    `python3 scripts/stage_gate.py 1` still reports every stage 1 requirement as *pass*.
 3. `cargo test --workspace` passes on lavapipe in CI, including the UI tests and screenshot
    comparisons, and `python3 scripts/uig_lint.py` reports nothing.
-4. GPU measurements, run with `scripts/gpu_bench.sh` on the GPU machine on both cards, without
-   disturbing other jobs on it:
+4. GPU measurements, run with `scripts/gpu_bench.sh` on the GPU machine on both cards, each timed
+   run after the quiet-machine wait of stage 1 (not void; *not measured* is not a pass), without
+   touching other jobs on it:
    - `ticad bench latency --check` on the corpus boards and the large reference board: maximum
      input-to-present time at most 5 ms, idle and while DRC and zone fill run (REQ_UI_281);
    - `ticad bench fps --check` on the large reference board (at least 20,000 components,
@@ -5214,7 +5259,9 @@ MCP) gives three identical boards with 0 DRC errors.
 - Do: Implement `History::record(board_text, kind)`, `list()` and `read(id)`: a directory beside the
   board holding compressed board texts and an index with a timestamp and kind (save, autosave) per
   entry. Identical texts are stored once. Every save of the board records an entry. No
-  version-control system is involved.
+  version-control system is involved. Interval versions of unsaved work (kind autosave) are written
+  by the recovery journal task when its preference is on; recovery itself uses the journal, not this
+  store.
 - Tests: req_ui_182_each_save_adds_timestamped_version; history_stores_identical_versions_once;
   history_survives_damaged_index (rebuilt from the entries).
 - Review focus: writes are atomic (temporary file then rename); the store never writes over the
@@ -5938,19 +5985,41 @@ MCP) gives three identical boards with 0 DRC errors.
 - Tests: req_lib_168_exported_netlist_reimports_with_empty_plan; export_is_byte_deterministic.
 - Review focus: unconnected pads and single-pad nets are written as the native format documents.
 
-#### T2.454 Autosave recovery copies [S]
+#### T2.454 Recovery journal of commits [M]
 - Requirements: REQ_UI_180, REQ_UI_183
 - Architecture: ARCH_IO_006
 - Depends on: T2.406
-- Files: crates/ticad-project/src/autosave.rs (new), crates/ticad-project/tests/autosave.rs (new)
-- Do: Add the autosave job: at the user-set interval (a preference; 0 turns it off), if the board
-  has unsaved commits, a background job writes a recovery copy from a snapshot to a recovery file
-  beside the board, never to the board file, and removes it after a clean save or close. A
-  preference decides whether each autosave is also recorded in the local history.
-- Tests: req_ui_180_recovery_copy_written_at_interval_and_board_file_untouched (injected clock);
-  req_ui_183_autosaves_added_to_history_only_when_enabled; nothing_written_when_nothing_changed.
-- Review focus: a background-class job from a snapshot, so editing never pauses (UIG-107); atomic
-  rename; tests do not sleep.
+- Files: crates/ticad-project/src/journal.rs (new), crates/ticad-core/src/ops_codec.rs (new),
+  crates/ticad-engine/src/journal_writer.rs (new), crates/ticad-project/tests/journal.rs (new)
+- Do: Replace interval autosave by a commit journal. `Journal` is an append-only file beside the
+  board (never the board file): a header naming the board file's content hash and revision it starts
+  from, then one checksummed, length-prefixed record per commit holding its title, author and
+  operations in a canonical codec of the stage 1 invertible operations (`ops_codec`, also covering
+  undo, redo and history jumps, which are commits). A journal writer on its own service thread
+  receives every change set from the commit thread over a channel, appends and calls fsync, so that
+  each change is durable on disk within 1 second of the commit (target 250 ms, group commit when
+  edits come faster); the UI thread and the commit thread never write or wait for the disk.
+  `Journal::replay(saved_board) -> Board` applies the records in order and stops cleanly at a torn
+  or corrupt last record. A successful save writes the board atomically and then compacts the
+  journal (a new journal starting from the saved hash, swapped in by rename); a clean close with
+  nothing unsaved removes it. A journal whose header does not match the board file is kept and
+  reported, never applied. A preference decides whether a version is added to the local history at
+  an interval while there are unsaved changes (the autosaved versions of REQ_UI_183); the journal
+  itself has no off switch. The journal also accepts the tool-state records of T2.581.
+- Tests: req_ui_180_every_commit_in_journal_on_disk_within_1_second_and_board_file_untouched (a
+  commit stream at several rates with an injected clock and a fsync-recording file layer: every
+  record is synced within 1 s of its commit; the board file's bytes and modification time do not
+  change); journal_replay_equals_live_board (random edit sequences including undo and redo: replay
+  on the saved board is byte-identical to the live board when saved);
+  journal_torn_last_record_is_dropped_and_the_rest_replayed (the file cut at every byte of the last
+  record); journal_compacted_on_save_and_removed_on_clean_close;
+  journal_of_other_board_version_is_refused_and_kept;
+  req_ui_183_autosaved_versions_added_to_history_only_when_enabled;
+  journal_never_written_on_ui_or_commit_thread (thread assertion in the file layer).
+- Review focus: fsync is real (file and, on creation and rename, the directory) and goes through the
+  platform layer; the codec is canonical and versioned, and is the one stage 4's co-editing messages
+  reuse; journal size is bounded by compaction on save and reported in the status bar's details;
+  tests do not sleep; nothing here touches the board file.
 
 #### T2.455 Revert to saved and restore from history [S]
 - Requirements: REQ_UI_185, REQ_UI_186
@@ -7335,21 +7404,28 @@ MCP) gives three identical boards with 0 DRC errors.
 - Review focus: a panel, not a dialog (UIG-089, UIG-090); table rules UIG-100 to UIG-103; labels
   UIG-118 to UIG-120; an empty plan shows a placeholder (UIG-103).
 
-#### T2.553 Offer to restore recovery data [S]
+#### T2.553 Restore from the recovery journal on open and at start [S]
 - Requirements: REQ_UI_181
 - Architecture: ARCH_IO_006
 - Depends on: T2.001, T2.006, T2.454
 - Files: crates/ticad-ui/src/recovery.rs (new), crates/ticad-ui/tests/recovery.rs (new)
-- Do: When a board is opened and a recovery copy newer than the board file exists (the previous
-  session ended abnormally), show a message bar above the canvas saying so with the copy's time, and
-  the actions Restore, Open Saved Board and Compare (the text difference summary of the two).
-  Restore loads the recovery copy as unsaved changes on top of the saved board; the copy is deleted
-  only after a later clean save. Headless open reports the copy and takes `--recover`.
-- Tests: req_ui_181_restore_offered_after_abnormal_exit_and_restores_work (a process killed in the
-  test by its own handle, then reopened); no_offer_after_clean_exit;
-  declining_keeps_the_copy_until_next_save.
-- Review focus: UIG-113 and UIG-114 (inline message with actions, no modal dialog); the test stops
-  only the child process it started, by handle.
+- Do: When a board is opened, or reopened at start, and a journal with records beyond the saved
+  board exists (the previous session ended abnormally: crash, power loss or kill), replay it as a
+  job and open the board in the restored state as unsaved changes, with the undo history of the
+  replayed commits. A message bar above the canvas says that work up to the journal's last record
+  time was restored, with the actions Compare With Saved Board and Discard Recovered Changes (which
+  reopens the saved board and keeps the journal as a dated file until the next clean save). ticad
+  started after an abnormal exit reopens the boards that had journals, whatever the
+  reopen-previous-session setting. Headless open restores the same way, reports it in its reply, and
+  takes `--no-recover`. The in-progress edit carried by the journal is resumed by T2.582.
+- Tests: req_ui_181_board_restored_from_journal_on_next_open_after_abnormal_exit (a child process
+  started by the test edits, is killed by its handle without saving, and is started again: the board
+  equals the state at the last journal record and the message bar is shown);
+  req_ui_181_restored_at_start_without_open_command; no_restore_and_no_message_after_clean_exit;
+  discard_reopens_saved_board_and_keeps_journal_file; recovered_commits_can_be_undone.
+- Review focus: UIG-113 and UIG-114 (inline message with actions, no modal dialog); replay runs off
+  the UI thread with progress; a journal that cannot be applied is reported with its path and never
+  deleted; the test stops only the child process it started, by handle.
 
 #### T2.554 Version history panel [S]
 - Requirements: REQ_UI_184
@@ -7428,9 +7504,9 @@ MCP) gives three identical boards with 0 DRC errors.
   (per-net checks), and replaces the markers of those tiles in the marker store. Add a timing test
   on the reference scale board with 50,000 tracks.
 - Tests: req_rul_150_edit_checked_and_violations_shown_within_200_ms_on_50000_tracks (time from
-  commit to markers published; run on the performance machine and recorded, with a relaxed bound in
-  CI); online_result_equals_batch_result_after_every_edit (random edit sequence);
-  superseded_run_never_publishes_stale_markers.
+  commit to markers published; run on the performance machine under the stage 1 quiet-machine wait
+  and recorded, with a relaxed bound in CI); online_result_equals_batch_result_after_every_edit
+  (random edit sequence); superseded_run_never_publishes_stale_markers.
 - Review focus: equality with batch DRC is the main test; no check runs on the UI or commit thread;
   determinism at any thread count.
 
@@ -7644,6 +7720,31 @@ MCP) gives three identical boards with 0 DRC errors.
   thread; it receives data only, with no write access to the board; none is bundled for a named
   vendor format.
 
+#### T2.581 In-progress edits in the recovery journal [S]
+- Requirements: REQ_UI_180
+- Architecture: ARCH_IO_006, ARCH_UI_006
+- Depends on: T2.002, T2.408, T2.454
+- Files: crates/ticad-edit/src/tool_state.rs (new), crates/ticad-route/src/session_state.rs (new),
+  crates/ticad-edit/tests/tool_state.rs (new)
+- Do: Make an edit in progress durable. Add `Tool::persist() -> Option<ToolState>` and
+  `Tool::resume(ToolState, &Snapshot)` to the tool framework, where `ToolState` is plain
+  serialisable data naming objects by UUID: for a route session its start, fixed segments and vias,
+  settings and head; for the drawing tool its placed points; for a move or drag its items, anchor
+  and current offset; for a tl or MCP route session the same route state. Whenever the active tool's
+  state changes, a tool-state record that supersedes the previous one is sent to the journal writer,
+  at most 1 second after the change (pointer-move previews are not state; a fixed segment, a placed
+  point or a changed option is); committing or cancelling the tool writes an empty tool-state
+  record. Building the record is a bounded copy on the UI thread; encoding and writing are on the
+  journal writer's thread.
+- Tests: req_ui_180_partly_routed_track_in_journal_within_1_second (route three segments and a via
+  without committing: within 1 s of each fixed step the journal's last tool-state record holds
+  exactly those steps; the board file is untouched);
+  tool_state_round_trips_for_route_draw_move_and_drag; tool_state_cleared_on_commit_and_on_cancel;
+  persist_costs_under_budget_on_ui_thread.
+- Review focus: UIG-107 (no encoding or I/O on the UI thread); state refers to objects by UUID and
+  survives replay of commits written before it; one record supersedes, the journal does not grow per
+  pointer event.
+
 ### Wave 4
 
 #### T2.573 Automatic pin and gate swap optimisation [S]
@@ -7693,7 +7794,8 @@ MCP) gives three identical boards with 0 DRC errors.
   machine and recorded by the gate; CI checks that results are identical and that time is within a
   relaxed bound); results_identical_before_and_after_tuning.
 - Review focus: no check is dropped or weakened to meet the time; results identical at any thread
-  count; the benchmark honours the thread limit (the machine is shared with other jobs).
+  count; the timed run on the performance machine goes under the stage 1 quiet-machine wait, is not
+  void, and touches no other process.
 
 #### T2.576 KiCad parity in CI for the new checks [S]
 - Requirements: none (infrastructure)
@@ -7745,6 +7847,35 @@ MCP) gives three identical boards with 0 DRC errors.
   first, ellipsis only where more input is needed), UIG-012 (routing options present: width, via
   size, layer pair, conflict mode, corner style).
 
+#### T2.582 Crash-proof editing: resume the edit in progress, with forced-kill tests [M]
+- Requirements: REQ_UI_180, REQ_UI_181
+- Architecture: ARCH_IO_006, ARCH_UI_006, ARCH_CORE_010
+- Depends on: T2.545, T2.547, T2.549, T2.553, T2.581
+- Files: crates/ticad-ui/src/recovery_resume.rs (new), apps/ticad/tests/kill_recovery.rs (new),
+  crates/ticad-testkit/src/kill.rs (new), scripts/kill_recovery_soak.sh (new)
+- Do: After the journal's commits are replayed, resume the edit that was in progress: the last
+  tool-state record re-activates its tool through `Tool::resume` on the restored board (a partly
+  routed track is back as the active route with its fixed segments and settings, ready for the next
+  click; a drawing or a move likewise), the message bar names it, and Escape cancels it as usual. A
+  tool state that no longer applies (its objects are gone) is dropped with a message and the board
+  is still restored. Headless sessions resume a tl or MCP route session the same way, so an agent's
+  `route_to` can continue. Add the forced-kill test kit: start ticad as a child process (GUI on
+  lavapipe and headless), drive a scripted session that logs each action with its time to a side
+  channel, send SIGKILL to that child at a chosen or random instant, start it again and compare.
+- Tests: req_ui_180_req_ui_181_kill_9_mid_route_loses_nothing_older_than_1_second (the child is
+  killed while routing, between and during steps, at 200 seeded instants: after restart every commit
+  and every fixed route step logged more than 1 s before the kill is present, the route is active
+  again, and the board file on disk is unchanged from the last save);
+  req_ui_181_edit_in_progress_resumed_for_route_draw_and_move;
+  kill_during_save_leaves_old_or_new_board_never_a_partial_file;
+  kill_during_journal_compaction_loses_nothing; kill_during_replay_then_restart_restores_again;
+  headless_tl_route_session_resumed_after_kill; soak_script_runs_1000_kills_without_loss (run at the
+  gate, not in CI).
+- Review focus: the test kills only the child it started, by handle, never by name or pattern; times
+  come from the side channel and the journal, not from sleeps; power loss is argued from fsync
+  ordering (data, then rename, then directory) and reviewed line by line, since it cannot be tested
+  directly; the 1 s bound holds while a full DRC and zone fill saturate the pool.
+
 ### Wave 5
 
 #### T2.579 Gate scenario: one board laid out by GUI, tl and MCP [M]
@@ -7775,7 +7906,7 @@ MCP) gives three identical boards with 0 DRC errors.
 #### T2.580 Part B requirement-test audit [S]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_CORE_010
-- Depends on: T2.578, T2.575, T2.576, T2.573, T2.574, T2.577
+- Depends on: T2.578, T2.575, T2.576, T2.573, T2.574, T2.577, T2.582
 - Files: tests/req_checks.toml, bench/stage2b-gate.txt (new)
 - Do: Run `scripts/stage_gate.py` restricted to the requirements of `docs/plan/parts/stage2b.txt`
   and bring it to all pass: add the missing `// req:` tags, register the non-Rust checks (kicad
@@ -7794,7 +7925,7 @@ Part B is complete when all of the following hold on `main`:
 1. **Plan check.** `python3 scripts/plan_check.py --reqs docs/plan/parts/stage2b.txt docs/plan/stages/stage2a.md docs/plan/stages/stage2b.md`
    reports 0 problems.
 2. **Requirement tests.** `python3 scripts/stage_gate.py 2` reports *pass* for every requirement
-   of stages 1 and 2 (152 and 554), which includes the 312 of `docs/plan/parts/stage2b.txt`
+   of stages 1 and 2 (152 and 553), which includes the 312 of `docs/plan/parts/stage2b.txt`
    (`--reqs docs/plan/parts/stage2b.txt` reports this part alone); T2.580 is merged.
 3. **Workspace tests.** `cargo test --release --workspace` is green, including every
    `parity(...)` command test: each part B command gives byte-identical boards through the
@@ -7805,16 +7936,21 @@ Part B is complete when all of the following hold on `main`:
 5. **Determinism.** Zone fill, DRC, optimiser and fabrication outputs are identical at 1, 2, 4
    and 8 threads (`ticad bench scale --check`).
 6. **Performance, measured on the GPU machine and recorded.** Online DRC within 200 ms on
-   50,000 tracks (REQ_RUL_150); batch DRC of 100,000 objects within 10 s (REQ_RUL_151). Runs
-   respect the thread limit, because the machine is shared with other jobs.
+   50,000 tracks (REQ_RUL_150); batch DRC of 100,000 objects within 10 s (REQ_RUL_151). Each
+   timed run waits for a quiet machine (the quiet-machine wait of stage 1), is not void, and
+   touches no other process; *not measured* is not a pass.
 7. **End-to-end scenario.** T2.579 passes: one corpus design laid out by GUI commands, by
    tl and by MCP gives three byte-identical boards with 0 unrouted connections and 0 DRC errors
    (ticad and kicad-cli), and three identical sets of fabrication files. This is the stage 2
    gate scenario; part A's latency and frame-rate gates are measured on the same run.
-8. **Review checks.** For the UI added here (Netlist Changes and Versions panels, recovery and
+8. **Crash-proof saving.** T2.582 passes, including the 1,000-kill soak run at the gate: after
+   SIGKILL at any instant, restart restores the board and the edit in progress with nothing
+   older than 1 second lost (REQ_UI_180, REQ_UI_181), the board file is never touched by the
+   journal, and no journal write happens on the UI or commit thread.
+9. **Review checks.** For the UI added here (Netlist Changes and Versions panels, recovery and
    file-change message bars, route, drag, draw, vertex and move tools, violation markers), Fable
    reviews screenshots against the UIG rules named in each task.
-9. **Standing rules.** No shipped preset, default or resource names a manufacturer
+10. **Standing rules.** No shipped preset, default or resource names a manufacturer
    (REQ_OUT_185); no task added a feature that fetches web pages; corpus boards are unmodified.
 
 **Requirements moved out of this part,** because their statements are fully met only later.
@@ -7850,7 +7986,7 @@ and testability); rule validation and the rule and constraint editors; the lengt
 impedance models, screening analyses and calculators; placement automation, rooms, layout reuse
 and design blocks; mechanical items and test points; libraries, the footprint and padstack
 editors, generators, library-to-board synchronisation and foreign formats; graphics and image
-import; and GPU compute on every GPU present. 246 requirements.
+import; and GPU compute on every GPU present. 247 requirements.
 
 **Entry condition.** `scripts/stage_gate.py 2` passes. The tasks below assume what stages 1 and 2
 delivered and do not re-plan it: the command registry (ARCH_UI_003), sessions, snapshots, jobs and
@@ -7893,17 +8029,18 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   carries an identity test (GPU on, off, lavapipe, the other card) and the reviewer rejects any
   stage where floating point decides a result (REQ_UI_297).
 - *GPU measurements on a shared machine.* Speed and frame-isolation numbers are taken on the
-  machine with the RTX 4070 Ti and the RTX 4070, which also runs the owner's CFD jobs. The
-  benches record the load they found and report "inconclusive" rather than fail when the machine
-  is busy; no task stops, signals or re-prioritises any other process.
+  machine with the RTX 4070 Ti and the RTX 4070, which also runs the owner's CFD jobs. Every
+  timed bench uses the quiet-machine wait of stage 1: it waits until CPU load and GPU utilisation
+  have stayed below the thresholds for the settling period, repeats a void run, and reports *not
+  measured* (neither pass nor fail) if the machine never becomes quiet; no task stops, signals or
+  re-prioritises any other process.
 - *Foreign library formats.* Altium, PADS and Allegro library files are binary or loosely
   documented. Each reader is its own task with fixture files made for the test, reads only what
   the footprint model holds, and logs what it drops (REQ_LIB_085). The stage 4 board importers
   reuse these parsers.
 - *Requirements that lean on stage 4.* A requirement whose statement needs the 3D viewer, panel
   outputs or managed libraries is allocated to stage 4; the stage 3 task keeps the groundwork
-  and says so. The list, and the two open points that need the owner's decision, are in the Gate
-  section.
+  and says so. The list is in the Gate section.
 
 ### Wave 1
 
@@ -8560,6 +8697,35 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 - Tests: req_rul_024_every_rule_kind_property_and_function_documented (fails when one is added
   without an entry); req_rul_024_help_for_token_under_cursor; req_rul_024_rule_help_command_text.
 - Review focus: wording rules UIG-118, UIG-122; every example is valid (each is parsed in the test).
+
+#### T3.193 Wire bond object: model, file, connectivity and commands [M]
+- Requirements: REQ_RUL_220
+- Architecture: ARCH_MODEL_003, ARCH_MODEL_001, ARCH_CONN_001
+- Depends on: none
+- Files: crates/ticad-model/src/wire_bond.rs (new); crates/ticad-model/src/item.rs (one variant);
+  crates/ticad-conn/src/lib.rs (bond edges); crates/ticad-edit/src/commands/wire_bond.rs (new);
+  crates/ticad-model/tests/req_wire_bond_object.rs (new)
+- Do: Add the item kind `WireBond { uuid, die_pad, finger_pad, diameter, material, loop_profile, net
+  }`: the two ends name pads by UUID (a pad of the die's footprint and a substrate bond-finger pad),
+  the diameter is a length, the material a name (gold, aluminium, copper or user text), the loop
+  profile a kind with a loop height and optional intermediate points, and the net is that of its
+  pads (a bond between pads of different nets is refused). It implements `Reflect`, so `object.add`,
+  `object.set`, `object.get` and `object.remove` work on it and it is undoable like every item; it
+  is stored in the board file through the extension properties of stage 1, so KiCad ignores it and
+  ticad round-trips it. Connectivity treats a bond as a connection between its two pads, so the
+  ratsnest line between them goes away and the unrouted count drops. Register `place.wire_bond
+  DIE_PAD FINGER_PAD [diameter] [material] [loop]`, `edit.wire_bond` and `place.wire_bonds_auto
+  DIE_REF` (the nearest free finger pad of the same net for every die pad). A bond follows its pads
+  when either footprint moves and is removed with either pad.
+- Tests: req_rul_220_wire_bond_joins_die_pad_to_bond_finger_with_diameter_material_loop_profile_and_net
+  (place by command, read every property back, save and reload byte-identically);
+  req_rul_220_place_edit_and_delete_by_command_each_one_undo_step (registry, tl and MCP give
+  identical boards); wire_bond_connects_its_pads_in_connectivity;
+  wire_bond_between_different_nets_refused;
+  wire_bond_follows_moved_footprint_and_is_removed_with_its_pad;
+  board_with_wire_bonds_still_opens_in_kicad.
+- Review focus: ends are pad UUIDs, never coordinates; lengths are integer nanometres; no per-kind
+  code in the generic object commands; boards without bonds are byte-identical to before.
 
 ### Wave 2
 
@@ -9672,6 +9838,27 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   one-line reason, the board unchanged); table rules UIG-100 to UIG-103; a panel, not a dialog
   (UIG-089); no rule state held by the panel.
 
+#### T3.194 Wire bonds on the canvas: display and bonding tool [S]
+- Requirements: REQ_RUL_220
+- Architecture: ARCH_MODEL_003, ARCH_UI_006, ARCH_REND_004
+- Depends on: T3.193
+- Files: crates/ticad-render/src/scene.rs (bond primitives);
+  crates/ticad-edit/src/tools/wire_bond.rs (new); crates/ticad-ui/tests/req_wire_bond_tool.rs (new)
+- Do: Draw each wire bond in the board scene as a line of its diameter from the die pad to the bond
+  finger, on a Wire Bonds object class with its own visibility and colour token, pickable and
+  selectable like a track. Add the bonding tool on the tool framework: click a die pad, then a
+  bond-finger pad (valid targets of the same net are highlighted, others refused with the reason),
+  repeating until Escape; the tool options bar holds diameter, material and loop profile. A selected
+  bond is edited in the Properties panel and deleted with Delete. The tool issues the
+  `place.wire_bond` command of T3.193 only.
+- Tests: req_rul_220_user_places_edits_and_deletes_wire_bond_on_canvas (UI test: place two bonds
+  with the tool, change the diameter of one in the Properties panel, delete the other; the canvas
+  screenshot shows each state and the board equals the one made by commands);
+  wire_bond_class_visibility_toggle; bonding_tool_refuses_pad_of_other_net_with_reason.
+- Review focus: UIG-055 to UIG-059 (tool rules, rejection with reason), UIG-045 (bonds
+  distinguishable from tracks by pattern, not colour alone); the Gerber and drill outputs do not
+  contain bonds.
+
 ### Wave 3
 
 #### T3.109 Impedance profiles and impedance-driven geometry [M]
@@ -9970,19 +10157,21 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 #### T3.126 Wire bond checks [S]
 - Requirements: REQ_RUL_144
 - Architecture: ARCH_DRC_007, ARCH_RULE_001
-- Depends on: T3.005
+- Depends on: T3.005, T3.193
 - Files: crates/ticad-drc/src/checks/wire_bond.rs (new); crates/ticad-rules/src/wire_bond.rs (new);
   crates/ticad-drc/tests/req_wire_bond.rs (new)
 - Do: A rule kind `wire_bond` (minimum and maximum bond length, minimum bond-finger pad size and
-  pitch, maximum bond angle, no crossing bonds) and its check for chip-on-board designs. The model
-  has no wire object, so a bond is derived: a connection between a pad flagged as a die pad and a
-  pad flagged as a bond finger on the same net (two pad fabrication properties added here), taken as
-  a straight line between pad centres.
+  pitch, minimum spacing between adjacent wires given their diameters, maximum bond angle from the
+  die edge normal, no crossing bonds, allowed wire diameters and materials) and its check for
+  chip-on-board designs, run on the wire bond objects of T3.193: length and angle are measured
+  between the two pads along the bond, pitch and size on the finger pads that bonds end on, and
+  crossings between bonds in plan view. Nothing is derived from pad flags.
 - Tests: req_rul_144_bond_too_long_and_too_short; req_rul_144_finger_pitch_and_size;
-  req_rul_144_crossing_bonds_flagged; req_rul_144_board_without_die_pads_has_no_violations.
-- Review focus: the two pad properties round-trip in the board file and are ignored by KiCad; the
-  derived bond is stated in the violation text; bonds are excluded from the unrouted count only when
-  the rule says so.
+  req_rul_144_wire_spacing_and_angle; req_rul_144_crossing_bonds_flagged;
+  req_rul_144_board_without_wire_bonds_has_no_violations.
+- Review focus: each violation names the bond objects and gives the measured and required values;
+  crossings use exact integer geometry; a die pad without a bond is reported by the unconnected
+  check, not here.
 
 #### T3.127 Current capacity check [S]
 - Requirements: REQ_RUL_197
@@ -10112,16 +10301,17 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   read-back included); the table is cached per adapter set. `ticad bench gpu BOARD [--check]` runs
   each of the six stages (DRC, zone fill, connectivity rebuild, routing search, placement scoring,
   output rasterisation) both ways on the board, prints both times, the choice made and whether
-  results were identical, and records the machine's load (CPU and GPU utilisation found at the
-  start).
+  results were identical, and runs its timed part under the stage 1 quiet-machine wait
+  (`--wait-quiet`), with the load samples in the report. Calibration on a user's machine does not
+  wait; it takes the best of several short runs.
 - Tests: req_ui_296_dispatch_picks_faster_path_per_stage (injected timings);
   req_ui_296_bench_gpu_lists_six_stages_with_choice;
   req_ui_296_gpu_faster_stages_run_on_gpu_on_largest_board (hardware: RTX 4070 Ti and RTX 4070,
-  largest reference board; reports "inconclusive" when the machine is loaded);
-  calibration_runs_in_background_and_is_cached.
-- Review focus: calibration never blocks start-up or a frame; the bench only reads load figures and
-  touches no other process; with `gpu.compute=off` every stage runs on the CPU; a stage slower on
-  the GPU at every size is reported so it can be removed.
+  largest reference board; after the quiet-machine wait; *not measured* if the machine never becomes
+  quiet); calibration_runs_in_background_and_is_cached.
+- Review focus: calibration never blocks start-up or a frame; the bench waited for a quiet machine,
+  was not void and touches no other process; with `gpu.compute=off` every stage runs on the CPU; a
+  stage slower on the GPU at every size is reported so it can be removed.
 
 #### T3.135 GPU and CPU identity check in CI [S]
 - Requirements: REQ_UI_297
@@ -10149,13 +10339,14 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 - Do: `ticad bench frames BOARD --during gpu-compute`: with the latency probe of stage 2, pan and
   zoom the largest reference board while a forced-GPU batch DRC and a zone refill loop run, and
   report the input-to-present maximum and frame times with compute on the second adapter, and again
-  with one adapter only (sliced submission). Passes when the 5 ms input bound and 30 frames per
-  second hold in both arrangements.
+  with one adapter only (sliced submission). The hardware runs go under the stage 1 quiet-machine
+  wait. Passes when the 5 ms input bound and 30 frames per second hold in both arrangements.
 - Tests: req_ui_298_frame_times_unaffected_with_compute_on_second_gpu (hardware: renders on the RTX
   4070 Ti, computes on the RTX 4070); req_ui_298_single_gpu_sliced_compute_keeps_frame_bound
   (hardware, one adapter enabled); frames_bench_runs_on_lavapipe_without_bound (CI smoke test).
-- Review focus: the bench states which adapter did what, from the driver's own names; "inconclusive"
-  when the machine was loaded by other work at the start; nothing is killed or re-prioritised.
+- Review focus: the bench states which adapter did what, from the driver's own names; the run waited
+  for a quiet machine and was not void, or is recorded as *not measured*; nothing is killed or
+  re-prioritised.
 
 #### T3.137 Automatic placement [M]
 - Requirements: REQ_BRD_134
@@ -10643,23 +10834,6 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 - Review focus: import mapping is one of the cases where a dialog is right (UIG-090); the import
   parses in a job with progress (UIG-110); the result is one undo step; the mapping is remembered
   per source file name.
-
-#### T3.165 DWG import through a converter library [S]
-- Requirements: REQ_BRD_012
-- Architecture: ARCH_IO_004
-- Depends on: T3.104
-- Files: crates/ticad-interop/src/graphics/dwg.rs (new); crates/ticad-interop/Cargo.toml (feature
-  `dwg`); crates/ticad-interop/tests/req_dwg.rs (new)
-- Do: Behind the Cargo feature `dwg`, read DWG through LibreDWG (GPL-3, compatible with ticad's
-  licence) into `ParsedDrawing`, mapping the same entity set as the DXF parser. Without the feature,
-  or for a DWG version the library cannot read, `import.graphics` replies with a message that names
-  the file's version and says to export DXF.
-- Tests: req_brd_012_dwg_file_imported_with_feature_enabled;
-  req_brd_012_dwg_without_feature_gives_actionable_message;
-  dwg_unsupported_version_reported_with_version.
-- Review focus: the open point on DWG stands: coverage of recent DWG versions is incomplete and the
-  task documents which versions pass; the dependency is optional and never linked by default without
-  the owner's decision; C library input is bounded and failures are errors, not crashes.
 
 #### T3.166 Image to polygons and logo placement [S]
 - Requirements: REQ_LIB_180, REQ_BRD_233
@@ -11153,7 +11327,7 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 Stage 3 ends when every item below holds on `main`.
 
 1. **Requirement tests.** `python3 scripts/stage_gate.py 3` reports every requirement of stages
-   1, 2 and 3 as pass (no fail, no missing): the 246 requirements of this stage and the 706 of
+   1, 2 and 3 as pass (no fail, no missing): the 247 requirements of this stage and the 705 of
    the earlier stages.
 2. **Plan check.** `python3 scripts/plan_check.py --reqs docs/plan/parts/stage3.txt
    docs/plan/stages/stage3.md` reports 0 problems.
@@ -11182,8 +11356,8 @@ Stage 3 ends when every item below holds on `main`.
       suite against a profile, and the screening analyses; export route quality.
    9. Swap one footprint, update all footprints matching a filter from the library, and read
       the association report.
-5. **GPU compute** on the machine with the RTX 4070 Ti and the RTX 4070, run when the machine is
-   not loaded by other work (the benches report "inconclusive" otherwise; no other process is
+5. **GPU compute** on the machine with the RTX 4070 Ti and the RTX 4070, each timed run after
+   the quiet-machine wait of stage 1 (not void; *not measured* is not a pass; no other process is
    stopped or re-prioritised):
    - `ticad bench gpu BOARD --check` on the largest reference board: each of the six stages
      runs on the GPU where calibration found it faster, and every result is identical
@@ -11219,12 +11393,9 @@ the groundwork:
 | REQ_LIB_106 | the statement asks for the footprint, the 3D model file and the metadata to be imported and linked in one action; viewing the model is a different requirement |
 | REQ_RUL_198 | the suite runs in-design and as sign-off on the board; sign-off on generated output data is REQ_OUT_187 (stage 4), which calls the same suite |
 
-**Open points for the owner.**
-
-| Requirement | Planned | Decision needed |
-|---|---|---|
-| REQ_BRD_012 | DXF and SVG natively; DWG through LibreDWG behind an optional Cargo feature, with partial DWG version coverage (T3.165) | whether a GPL-3 C library behind a feature is acceptable for DWG, or DWG is dropped from the statement |
-| REQ_RUL_144 | wire bond rules checked on bonds derived from pads flagged die pad and bond finger (T3.126) | whether a wire bond object should be added to the model; no requirement of any stage adds one |
+**Owner's decisions applied.** Wire bonds are board objects (REQ_RUL_220: T3.193, T3.194) and
+the wire bond checks of REQ_RUL_144 run on them (T3.126). DWG import is dropped: REQ_BRD_012 is
+DXF and SVG only, and no DWG library is linked.
 
 ## Stage 4: Manufacturing, exchange and collaboration
 
@@ -11233,7 +11404,7 @@ manufacturing formats, vector plots and printing, drawing and panel documents, o
 numbered releases, the fabrication data viewer and comparison, test and stencil data, reports;
 import from and export to other design tools; the 3D view, solid models and mechanical CAD
 exchange; Git inside ticad with an object-level board merge; peer-to-peer co-editing; design
-review; simulation export; managed libraries; and the inter-process API. 245 requirements.
+review; simulation export; managed libraries; and the inter-process API. 246 requirements.
 
 **Entry condition.** The stage 3 gate has passed (`scripts/stage_gate.py 3`). Tasks here rely on
 earlier stages for: the command registry and its tl and MCP forms (ARCH_UI_003), persistent
@@ -11263,12 +11434,13 @@ pass, and the end-to-end scenarios in the Gate section pass.
   compatible licences in `corpus/import/`, with KiCad's importers as the oracle where they exist.
   Allegro support is limited to the versions whose layout is publicly known, and the importer
   says so.
-* *DWG and 3D PDF.* Neither has a small open writer. DWG goes through LibreDWG behind a feature;
-  3D PDF needs a native PRC stream. Both are isolated in one module each; if either proves larger
-  than its task, it is split there, not spread.
+* *3D PDF.* It has no small open writer and needs a native PRC stream. It is isolated in one
+  module; if it proves larger than its task, it is split there, not spread. (DWG export was
+  dropped by the owner: DXF is the CAD exchange format and no DWG library is linked.)
 * *Co-editing latency and convergence.* Proven only by the multi-process tests on an impaired
   loopback link, so the test kit is a wave 1 task and every collaboration task names the run that
-  proves it. The 5 ms figure is measured on the GPU machine; CI checks identity and ordering.
+  proves it. The 5 ms figure is measured on the GPU machine under the quiet-machine wait of stage 1;
+  CI checks identity and ordering.
 * *Determinism.* Merge, comparison, release reproduction and co-editing all assume that the same
   commits give the same board and the same bytes. Every writer in this stage has a
   thread-count-independence or byte-stability test.
@@ -11474,7 +11646,9 @@ pass, and the end-to-end scenarios in the Gate section pass.
   client_seq, base_seq, ops }`, `Accepted { seq, author, client_seq, ops }`, `Rejected { client_seq,
   reason, objects }`, `Claim`, `Release`, `Join { last_seq }`, `Snapshot`, `Deltas`, `Handover`,
   `Presence`, with a compact, versioned binary encoding of commit operations (the existing
-  invertible operations naming objects by UUID).
+  invertible operations naming objects by UUID). The encoding of commit operations is the canonical
+  `ops_codec` that stage 2 wrote for the recovery journal; it is reused here, not written a second
+  time.
 - Tests: proto_round_trip_every_message; proto_commit_encoding_round_trips_every_operation_kind;
   proto_rejects_unknown_version; proto_decode_never_panics_on_random_bytes.
 - Review focus: Encoding is canonical (same commit, same bytes); length limits on every field
@@ -12596,39 +12770,53 @@ pass, and the end-to-end scenarios in the Gate section pass.
 - Review focus: Unknown nets or padstacks are reported, not guessed; existing locked routing
   untouched.
 
-#### T4.087 3D model association and placement on footprints [S]
+#### T4.087 3D models on footprints, and wire bonds in the scene [M]
 - Requirements: REQ_LIB_114, REQ_LIB_115
 - Architecture: ARCH_3D_002
 - Depends on: T4.007, T4.008, T4.009
-- Files: crates/ticad-3d/src/models.rs (new); crates/ticad-3d/tests/models.rs (new)
+- Files: crates/ticad-3d/src/models.rs (new); crates/ticad-3d/src/wire_bond.rs (new);
+  crates/ticad-3d/tests/models.rs (new)
 - Do: Resolve each footprint's 3D model references (one or more per footprint; STEP, STPZ, IGES,
   WRL, X3D; library-relative or `${VAR}` paths through the project's path variables), load them
   through the kernel or the mesh loaders with a per-file cache, and add them to the scene with each
   reference's offset, rotation, scale, opacity and visibility. The model reference properties are in
-  the property table, so the Properties panel edits them.
+  the property table, so the Properties panel edits them. The wire bond objects of stage 3 are added
+  to the scene as swept round wires of their diameter and material colour along their loop profile,
+  from the top of the die pad (at the die body's height) to the bond finger, with the bond's UUID so
+  that selection is shared with the 2D view.
 - Tests: req_lib_114_footprint_references_models_in_step_stpz_iges_wrl_x3d_by_relative_or_variable_path;
   req_lib_115_model_offset_rotation_scale_opacity_visibility (transform checked on the scene node's
-  bounding box; invisible model absent).
+  bounding box; invisible model absent); wire_bonds_drawn_as_loops_from_die_pad_to_bond_finger
+  (scene nodes carry the bond UUIDs; loop apex at the profile's height; a moved die updates them).
 - Review focus: Missing models are listed, not fatal; loading is parallel jobs; STEP and IGES need
   the `occt` feature and say so when absent; cache keyed by content.
 
-#### T4.088 Interactive 3D viewer panel [M]
+#### T4.088 Interactive 3D view in the board view, on the 2D camera model [M]
 - Requirements: REQ_LIB_120, REQ_BRD_017
 - Architecture: ARCH_3D_001
 - Depends on: T4.007
 - Files: crates/ticad-3d/src/render.rs (new); crates/ticad-3d/src/camera.rs (new);
   crates/ticad-ui/src/view3d.rs (new); crates/ticad-ui/tests/view3d.rs (new)
-- Do: Render `Scene3d` with the canvas's wgpu device in a 3D View panel or document tab: board body,
-  copper, mask, silkscreen, paste and components with simple lit shading; orbit, pan and zoom with
-  the pointer and keyboard; preset views (top, bottom, front, back, left, right, isometric, fit);
-  and live update from change sets as the design changes. Commands `view3d.open`, `view3d.preset`,
-  `view3d.orbit`, `view3d.zoom`, `view3d.fit`.
+- Do: Render `Scene3d` with the canvas's wgpu device in the board's own view area: the 3D view is a
+  mode of the board view (and may also be opened as a second view or panel of the same board), not a
+  separate window. Board body, copper, mask, silkscreen, paste and components are drawn with simple
+  lit shading. `camera.rs` defines one camera model for both modes: a pose (target point on the
+  board plane in board nanometres, distance, azimuth, elevation, roll) with a projection that blends
+  orthographic and perspective. The 2D view transform of the canvas view controller (centre, scale,
+  rotation, mirror) is exactly the pose looking straight down with the orthographic projection, in
+  both directions (`Camera::from_view2d`, `Camera::to_view2d`), so going from 2D to 3D is a camera
+  move and nothing else. Orbit, pan and zoom with the pointer and keyboard; preset views (top,
+  bottom, front, back, left, right, isometric, fit); live update from change sets as the design
+  changes. Commands `view3d.open`, `view3d.preset`, `view3d.orbit`, `view3d.zoom`, `view3d.fit`.
 - Tests: req_lib_120_3d_view_renders_board_layers_components_with_orbit_pan_zoom_presets_and_live_update
   (headless on lavapipe: screenshots of presets compared with stored images; move a footprint, the
   next frame shows it moved); view3d_redraws_only_on_change;
   req_brd_017_disjoint_outlines_are_separate_bodies_in_drc_3d_view_and_fabrication_outputs (a board
   with two outlines: the 3D view shows two separate bodies with nothing between them; edge clearance
-  is checked against each; both are in the outline Gerber and the IPC-2581 profile).
+  is checked against each; both are in the outline Gerber and the IPC-2581 profile);
+  camera_top_down_orthographic_equals_2d_view_transform (for random 2D views, including rotated and
+  mirrored ones: every board point lands on the same pixel through the camera as through the 2D
+  transform, and the conversion round-trips).
 - Review focus: UIG-019/021 (panel rules), UIG-085 and UIG-088 (wheel and no Alt-drag), UIG-106/107
   (scene updates off the UI thread, input answered within budget), UIG-109 (no continuous redraw).
 
@@ -13161,20 +13349,6 @@ pass, and the end-to-end scenarios in the Gate section pass.
   on, zero when off).
 - Review focus: No script actions in the PDF; pop-up content is escaped; dates only from the job
   context so output stays reproducible.
-
-#### T4.123 DWG export [S]
-- Requirements: REQ_OUT_052
-- Architecture: ARCH_OUT_005
-- Depends on: T4.044
-- Files: crates/ticad-plot/src/dwg.rs (new); crates/ticad-plot/Cargo.toml (feature `dwg`);
-  crates/ticad-plot/tests/dwg.rs (new)
-- Do: DWG output with the same options as DXF, produced by converting the DXF plotter's document to
-  DWG (R2000) through LibreDWG, linked behind the Cargo feature `dwg` (GPL-3.0-or-later, the same
-  licence as ticad). Without the feature the generator reports that the build has no DWG support.
-- Tests: req_out_052_dwg_export_of_board_layers (file read back through the same library: entity
-  counts and layer names equal the DXF's); dwg_absent_feature_reports_clear_error.
-- Review focus: Confined to dwg.rs; the release build enables the feature; no proprietary converter
-  is called.
 
 #### T4.124 Printing [S]
 - Requirements: REQ_OUT_063
@@ -14576,6 +14750,60 @@ pass, and the end-to-end scenarios in the Gate section pass.
   only for their injected delay); no derived-data work before present; clocks compared on one
   machine, so no clock-sync assumption.
 
+#### T4.217 Layer stack cross-section in 2D and in 3D from the board model [S]
+- Requirements: REQ_BRD_054
+- Architecture: ARCH_UI_019, ARCH_3D_001
+- Depends on: T4.088, T4.157
+- Files: crates/ticad-ui/src/dialogs/stack_preview_3d.rs (new); crates/ticad-3d/src/stack_section.rs
+  (new); crates/ticad-ui/tests/stack_section.rs (new)
+- Do: Complete the cross-section of the layer stack: beside the 2D section of stage 2 on the Layer
+  Stack page (and as the command `view.stack_section [at]`), show the 3D cross-section, which is the
+  board's own 3D scene cut by the cutting plane of the 3D viewer through a chosen place (by default
+  a place that crosses one via of every span in use), with capped cut faces in each material's
+  colour, the layer slabs at their stack heights with an adjustable thickness exaggeration, and the
+  via barrels in section. It is the real scene, so orbit, zoom and the animated switch to it from
+  the 2D view work, and an edit of the stack in the page updates both sections.
+- Tests: req_brd_054_2d_and_3d_cross_section_of_layer_stack_with_via_spans_from_3d_model (a board
+  with through, blind, buried and micro vias: the 2D section draws each span between the right
+  layers; the 3D section is rendered from `Scene3d` (node IDs of the board's own layers and vias are
+  in the picked image), shows each barrel between the same layers, and is compared with a stored
+  image; changing a dielectric thickness changes both).
+- Review focus: no second geometry for the 3D section: the scene and the clip plane only; legible
+  for 2 to 50 layers through the thickness exaggeration, which is stated on the view; scene work off
+  the UI thread (UIG-107).
+
+#### T4.218 Animated switch between the 2D and 3D views [M]
+- Requirements: REQ_UI_299
+- Architecture: ARCH_3D_001, ARCH_UI_005, ARCH_UI_001
+- Depends on: T4.088, T4.156, T4.157, T4.160
+- Files: crates/ticad-3d/src/transition.rs (new); crates/ticad-ui/src/view_switch.rs (new);
+  crates/ticad-edit/src/commands/view_switch.rs (new); crates/ticad-3d/tests/transition.rs (new);
+  crates/ticad-ui/tests/view_switch.rs (new)
+- Do: `view.toggle_3d` (and `view.mode 2d|3d`) switches the board view between 2D and 3D as one
+  continuous camera move on the shared camera model: from the pose that equals the current 2D view
+  to the last 3D pose over the same target (or a default tilt), and back, interpolating pose and the
+  orthographic-to-perspective blend with an ease curve in at most 400 ms (a preference, 0 for an
+  instant switch; the bound is enforced). During the move the 3D renderer draws every frame, and the
+  2D layer images are cross-faded on the board plane so nothing pops. The viewed region is kept (the
+  centre of the view and the visible extent on the board plane are the same before and after), as
+  are the selection and its halo, net and object highlighting and dimming, layer visibility, and the
+  cross-section plane (a plane set in either mode is the same plane in the other). The transition is
+  interruptible: any view input (pan, zoom, orbit), a second toggle or Escape takes over from the
+  pose reached, with no jump. The animation is frame work only; the scene is built ahead as a
+  background job when a board is opened and kept current by change sets, so the first switch does
+  not wait.
+- Tests: req_ui_299_2d_3d_switch_is_continuous_and_within_400_ms (UI test: frames captured through a
+  switch each way; the pose is monotonic along the path, the first frame equals the 2D image and the
+  last the 3D pose, and the time from the key to the final frame is at most 400 ms);
+  req_ui_299_viewed_region_selection_highlight_and_section_plane_kept (the board point at the view
+  centre, the selected set with its halo, the highlighted net with dimming and the cutting plane are
+  the same before and after, both ways); req_ui_299_transition_interruptible_without_jump (a pan, an
+  orbit and a reverse toggle injected mid-move: the next frame continues from the current pose);
+  transition_duration_zero_switches_in_one_frame.
+- Review focus: one camera model, no second view state; no engine call and no scene build on the UI
+  thread during the move (UIG-107); redraw stops when the move ends (UIG-109); reduced-motion
+  preference gives the instant switch.
+
 ### Wave 5
 
 #### T4.208 Release comparison [S]
@@ -14647,15 +14875,35 @@ pass, and the end-to-end scenarios in the Gate section pass.
 - Review focus: Scenarios use only registry commands (so they also prove tl coverage); the name list
   in the check is reviewed by the owner; corpus boards are copied, never modified.
 
+#### T4.219 Input latency during the 2D and 3D transition [S]
+- Requirements: REQ_UI_299
+- Architecture: ARCH_CORE_010, ARCH_UI_001
+- Depends on: T4.218
+- Files: apps/ticad/src/bench_transition.rs (new); apps/ticad/tests/req_view_transition_latency.rs
+  (new)
+- Do: `ticad bench transition BOARD [--check]`: on the largest reference board, with the latency
+  probe, run switches both ways while injecting every input class (pointer move, click, wheel, key,
+  a toggle that interrupts) during the move, idle and with a full DRC and a zone fill saturating the
+  worker pool, and report the transition time and the maximum input-to-present time. `--check` fails
+  when a transition exceeds 400 ms or an input event exceeds the 5 ms of REQ_UI_281. The hardware
+  run is on the RTX 4070 Ti and RTX 4070 machine under the quiet-machine wait of stage 1; CI runs it
+  on lavapipe for the event coverage and the interruption behaviour only.
+- Tests: req_ui_299_input_during_transition_answered_within_5_ms_and_transition_within_400_ms
+  (hardware, largest reference board, idle and under load; the maximum is asserted);
+  transition_bench_covers_every_input_class (CI, lavapipe).
+- Review focus: the maximum is reported, never a percentile; the run waited for a quiet machine or
+  is recorded as not measured, and touched no other process; first-switch time (scene already built)
+  is reported separately.
+
 ### Gate
 
 The stage ends when all of the following hold on `main`:
 
 - [ ] `python3 scripts/stage_gate.py 4` reports **pass** for every requirement of stages 1 to 4
-      (no *fail*, no *missing*); the 245 requirements of this stage each have at least one
+      (no *fail*, no *missing*); the 246 requirements of this stage each have at least one
       acceptance test tagged `// req: REQ_...`.
 - [ ] `python3 scripts/plan_check.py` reports 0 problems.
-- [ ] `cargo test --workspace` passes with default features, with `--features occt,dwg`, and a
+- [ ] `cargo test --workspace` passes with default features, with `--features occt`, and a
       headless build without them links no C++ (`headless_build_does_not_link_occt`).
 - [ ] The command parity test passes for every command added in this stage (registry, tl and MCP
       give identical boards; UIG-065), and every new command has a menu path and a palette entry
@@ -14681,9 +14929,14 @@ The stage ends when all of the following hold on `main`:
       local input-to-present latency stays within the limit of REQ_UI_281 on the GPU machine;
       remote edits appear within 50 ms plus the one-way latency; a packet capture contains no
       plaintext commit data; a peer without an accepted invitation is refused.
-- [ ] **3D scenario**: the 3D view of the largest reference board opens, follows an edit in the
-      next frame, shares selection with the 2D view, and `render3d` writes the image headless on
-      lavapipe.
+- [ ] **3D scenario**: on the largest reference board, `view.toggle_3d` moves the board view from
+      2D to 3D and back as one continuous camera move of at most 400 ms that keeps the viewed
+      region, the selection, the highlighting and the cross-section plane, can be interrupted at
+      any frame, and answers input within 5 ms throughout (`ticad bench transition --check` on the
+      GPU machine after the quiet-machine wait of stage 1); the 3D view follows an edit in the
+      next frame and shares selection with the 2D view; the Layer Stack page shows the 2D
+      cross-section and the 3D cross-section rendered from the board's 3D model; wire bonds are
+      drawn in 3D; and `render3d` writes the image headless on lavapipe.
 - [ ] **API scenario**: an external process connects, reads the API version, selects objects,
       runs commands by ID inside one commit group, sets the view, and the user's undo reverts the
       group in one step; the cross-select reference client follows and drives the selection.
@@ -14711,17 +14964,25 @@ largest reference boards, a text review, user documentation, Linux packaging and
 preferences, library tables, plugin loading, BOM outputs, managed libraries, the latency probe
 and the scaling harness all exist; this stage uses them and does not re-plan them.
 
-**Exit condition.** `python3 scripts/stage_gate.py 5` reports all 1,220 requirements as pass;
+**Exit condition.** `python3 scripts/stage_gate.py 5` reports all 1,221 requirements as pass;
 the UIG conformance matrix has no open cell; the performance numbers hold on the RTX 4070 Ti/4070
 machine; the release candidate installs and runs on a clean machine. The full list is under
 *Gate*.
 
-**Rules for the network features.** ticad makes no network request unless the user has enabled
-the feature that needs it (ARCH_UI_015). Every outbound request goes through one gate (T5.001).
-Every endpoint is configured by the user or the packager and speaks a schema documented under
+**Rules for the network features.** Every outbound request ticad makes on its own behalf goes
+through one gate (T5.001) and is logged where the user can read it. Two features have a built-in
+address, the ticad GitHub repository (one build constant, from the package metadata): the
+release check, which is on by default, reads the repository's releases at most once a day and
+is turned off by REQ_UI_273; and the crash report, which sends nothing itself: after a crash,
+and only when the user agrees after reading the whole report, ticad opens a pre-filled issue in
+the user's browser. The repository is private at present, so the release check must treat "not
+reachable" (no network, not found, forbidden, rate limited) as a quiet no-result: no message,
+no retry before the next day, one line in the request log. Usage data stays off with an empty
+endpoint by default. Every other endpoint (package repositories, component databases, part
+providers) is configured by the user or the packager and speaks a schema documented under
 `docs/user/reference/schemas/`; the source tree holds no built-in supplier, service or vendor
 connector, and nothing is read by scraping web pages (ARCH_LIB_006). Tests use loopback servers
-only.
+only and never contact GitHub.
 
 **Where earlier-stage files are named.** Review, text and performance tasks fix code written in
 stages 1 to 4, whose module names are fixed by those stages. Such tasks name the screens or
@@ -14737,11 +14998,15 @@ a task changes only the modules of its own screens. New files of this stage are 
 - *The 5 ms maximum fails on rare events.* The limit is a maximum, not a percentile, so one slow
   frame fails it. Measurement runs come first (wave 4), fixes second (wave 5), confirmation last
   (wave 6), each on the hardware GPU and on lavapipe.
-- *The GPU machine is shared with the owner's CFD jobs.* Performance runs record CPU and GPU
-  load before and after, never stop or re-prioritise other processes, and are repeated later when
-  the machine was busy; a run made under foreign load is not accepted as a pass or as a fail.
+- *The GPU machine is shared with the owner's CFD jobs.* Every performance run uses the
+  quiet-machine wait of stage 1: it waits until CPU load and GPU utilisation have stayed below
+  the thresholds for the settling period, never stops or re-prioritises other processes, and is
+  repeated when foreign load made it void; a void or not-measured run is not accepted as a pass
+  or as a fail.
 - *Network features leak a request or a vendor.* One gate, one lint, and a test that runs the
-  whole UI suite with a recording proxy and expects zero requests in the default configuration.
+  whole UI suite with a recording proxy and expects, in the default configuration, the daily
+  release check to the ticad GitHub repository and nothing else, and nothing at all once update
+  notification is turned off.
 - *Late fixes break earlier tests.* Every merge runs the tests of stages 1 to 4; the last wave
   changes no behaviour, only documents and release files.
 
@@ -14757,20 +15022,26 @@ schemas, and the tooling the polish waves need.
 - Files: crates/ticad-fetch/ (new crate: lib.rs, feature.rs, log.rs, testserver.rs);
   scripts/net_lint.py (new)
 - Do: Create ticad-fetch, the only place ticad makes outbound HTTP requests on its own behalf.
-  `fetch(feature, request)` takes a `Feature` (UpdateCheck, CrashReport, UsageData,
-  PackageRepository, ComponentDatabase, PartProvider) and refuses with a typed error unless the
-  preference that enables that feature is on and an endpoint is configured. Requests run as jobs on
-  the worker pool with a timeout and cancellation, never on the UI thread. Each request is appended
-  to a local request log (time, feature, host, bytes) that the user can read. A `testserver` module
-  (test builds only) serves canned replies on loopback and records what it received. `net_lint.py`
-  fails CI if any other crate opens an HTTP client; the co-editing transport, the MCP and API
-  servers and the agent's model connection are the listed exceptions.
+  `fetch(feature, request)` takes a `Feature` (UpdateCheck, UsageData, PackageRepository,
+  ComponentDatabase, PartProvider) and refuses with a typed error unless the preference that enables
+  that feature is on and an endpoint is configured. The only built-in endpoint is the releases
+  address of the ticad GitHub repository for UpdateCheck, one constant taken from the package
+  metadata; crash reporting makes no request (it opens the browser through the platform layer), so
+  it is not a feature of the gate. A reply of not found, forbidden or rate limited, a timeout and a
+  failed connection are all the typed result `Unreachable`, which callers treat as no result.
+  Requests run as jobs on the worker pool with a timeout and cancellation, never on the UI thread.
+  Each request is appended to a local request log (time, feature, host, bytes) that the user can
+  read. A `testserver` module (test builds only) serves canned replies on loopback and records what
+  it received. `net_lint.py` fails CI if any other crate opens an HTTP client; the co-editing
+  transport, the MCP and API servers and the agent's model connection are the listed exceptions.
 - Tests: gate_refuses_when_feature_disabled; gate_refuses_without_endpoint; gate_logs_every_request;
   gate_request_is_cancellable; net_lint_finds_stray_client (a fixture crate with a direct client is
-  reported).
-- Review focus: no default endpoint anywhere in the source; no request path that bypasses the
-  feature check; TLS certificate checking is on; the UI thread never blocks on a request (UIG-107);
-  the exception list of the lint is minimal and justified.
+  reported); gate_maps_404_403_429_timeout_and_refused_connection_to_unreachable;
+  only_built_in_endpoint_is_the_release_address.
+- Review focus: the release address of the ticad repository is the only default endpoint in the
+  source, in one place; no request path that bypasses the feature check; TLS certificate checking is
+  on; the UI thread never blocks on a request (UIG-107); the exception list of the lint is minimal
+  and justified.
 
 #### T5.002 Network and data-collection preference keys [S]
 - Requirements: none (infrastructure)
@@ -14778,16 +15049,20 @@ schemas, and the tooling the polish waves need.
 - Depends on: none
 - Files: crates/ticad-edit/src/prefs_network.rs (new); crates/ticad-edit/tests/prefs_network.rs
   (new)
-- Do: Add the user preference keys the stage's features read: `updates.notify`, `updates.feed_url`,
-  `crash.send`, `crash.endpoint`, `usage.send`, `usage.endpoint`, `packages.repositories`,
-  `parts.providers`, `help.docs_root`. `crash.send` and `usage.send` default to off and all
-  endpoints default to empty. Secrets (provider tokens) are stored through the desktop secret
+- Do: Add the user preference keys the stage's features read: `updates.notify` (on by default),
+  `updates.notify_plugins`, `updates.include_prereleases`, `usage.send` (off by default),
+  `usage.endpoint` (empty by default), `packages.repositories`, `parts.providers`, `help.docs_root`.
+  The release address and the issue address of the ticad GitHub repository are build constants, not
+  preferences; a packager's build option sets the default of `updates.notify` to off. There is no
+  preference that sends crash reports automatically: a crash report leaves the machine only by the
+  user's action after each crash. Secrets (provider tokens) are stored through the desktop secret
   service or named by an environment variable, never written to a project or preference file. These
   are user preferences, not design settings: nothing here travels with a project. The keys are
   registered in the stage 2 preferences schema (`Prefs`, one `register` function), so the generated
   Configure ticad dialog shows them.
-- Tests: network_prefs_defaults_are_off_and_empty; secrets_never_serialised_to_prefs_file;
-  network_prefs_round_trip.
+- Tests: network_prefs_defaults (update notification on, usage data off with an empty endpoint, no
+  repositories or providers); packager_option_turns_update_default_off;
+  secrets_never_serialised_to_prefs_file; network_prefs_round_trip.
 - Review focus: defaults; no key stored in the project; keys are registry properties so tl and MCP
   can read and set them.
 
@@ -14905,10 +15180,11 @@ schemas, and the tooling the polish waves need.
 - Depends on: none
 - Files: apps/ticad/src/crash.rs (new); apps/ticad/tests/crash.rs (new);
   docs/user/reference/schemas/crash-report.md (new)
-- Do: A panic hook and fatal-signal handler that write a crash record (version block, thread name,
-  backtrace, the last 50 command IDs without parameters) to the user state directory and nothing
-  else. The record's JSON schema is documented. Nothing is sent in this task; the hook must not
-  interfere with autosave and recovery.
+- Do: A panic hook and fatal-signal handler that write a crash record (ticad version and commit,
+  platform block, thread name, backtrace, the last 50 command IDs without parameters; no board
+  content, path or name) to the user state directory and nothing else. The record's JSON schema and
+  its readable text form are documented. Nothing is sent or opened in this task; the hook must not
+  interfere with the recovery journal, which is what restores the board.
 - Tests: req_ui_274_crash_writes_local_record_and_sends_nothing (a child process panics; the record
   exists and the loopback server saw no request); crash_record_matches_documented_schema;
   crash_record_has_no_paths_or_parameters.
@@ -14931,20 +15207,23 @@ schemas, and the tooling the polish waves need.
 - Review focus: anonymity: nothing that identifies a person, machine or design; recording costs no
   measurable time on the commit path.
 
-#### T5.012 Update feed schema and checker [S]
+#### T5.012 Release list reader and version comparison [S]
 - Requirements: REQ_UI_272
 - Architecture: ARCH_UI_015
 - Depends on: none
 - Files: crates/ticad-project/src/update_feed.rs (new); crates/ticad-project/tests/update_feed.rs
-  (new); docs/user/reference/schemas/update-feed.md (new)
-- Do: Define and document the update feed: a small JSON document listing releases (version, date,
-  notes address, minimum supported version). `UpdateFeed::parse` and `newer_than(current)` with
-  semantic-version ordering, pre-releases ignored unless the user asks for them. Pure parsing and
-  comparison here; fetching and the notification come in wave 2.
-- Tests: req_ui_272_feed_reports_newer_version; update_feed_ignores_prereleases_by_default;
-  update_feed_rejects_malformed_document_without_panic.
-- Review focus: the schema is neutral (any static file host can serve it); malformed or hostile
-  input cannot crash or hang the parser.
+  (new); docs/user/reference/schemas/release-list.md (new)
+- Do: Read the release list of the ticad GitHub repository as its releases interface returns it (a
+  JSON array with tag name, draft and pre-release flags, publication date and page address per
+  release): `ReleaseList::parse` and `newer_than(current)` with semantic-version ordering of the
+  tags, drafts ignored and pre-releases ignored unless the user asks for them. Document the fields
+  ticad reads. Pure parsing and comparison here; fetching and the notification come in wave 2.
+- Tests: req_ui_272_release_list_reports_newer_release (a recorded reply as fixture);
+  release_list_ignores_drafts_and_prereleases_by_default;
+  release_list_rejects_malformed_document_without_panic;
+  tag_with_and_without_v_prefix_compare_equal.
+- Review focus: only documented fields are read, unknown ones ignored; malformed or hostile input
+  cannot crash or hang the parser; the fixture is a recorded reply, the test contacts nothing.
 
 #### T5.013 Package format and repository index [S]
 - Requirements: REQ_UI_233
@@ -15056,19 +15335,21 @@ schemas, and the tooling the polish waves need.
 - Architecture: ARCH_CORE_010
 - Depends on: none
 - Files: scripts/perf_release.sh (new); scripts/perf_report.py (new); bench/release/README.md (new)
-- Do: One script that runs the existing measurements in their release form on the largest
-  reference boards: the latency probe with the worker pool saturated (maximum per event class),
-  the frame-rate bench, `ticad bench scale` at 1, 2, 4 and 8 threads, and each GPU compute stage
-  on and off with a result comparison. It records the machine (CPU, both GPUs, driver, kernel),
-  the CPU and GPU load from other processes before and after, and writes one dated directory
-  under `bench/release/`. `perf_report.py` turns a run into a pass or fail table against the
-  limits (5 ms maximum, 30 frames per second, 5 times at 8 cores, identical results GPU on and
-  off) and marks a run *void* when foreign load was above a stated threshold.
+- Do: One script that runs the existing measurements in their release form on the largest reference
+  boards: the latency probe with the worker pool saturated (maximum per event class), the frame-rate
+  bench, `ticad bench scale` at 1, 2, 4 and 8 threads, and each GPU compute stage on and off with a
+  result comparison. Every measurement starts with the quiet-machine wait of stage 1 (`ticad bench
+  wait-quiet`) and runs under its guard, so the script may wait for hours for the machine to become
+  quiet. It records the machine (CPU, both GPUs, driver, kernel) and the load samples before, during
+  and after, and writes one dated directory under `bench/release/`. `perf_report.py` turns a run
+  into a pass or fail table against the limits (5 ms maximum, 30 frames per second, 5 times at 8
+  cores, identical results GPU on and off) and marks a run *void* when the guard saw foreign load
+  above the thresholds, and *not measured* when the wait timed out.
 - Tests: perf_report_flags_single_event_over_5ms; perf_report_voids_run_under_foreign_load;
   perf_release_dry_run_on_lavapipe (the script completes on a small board in CI).
-- Review focus: the script never stops, signals or re-prioritises any process it did not start;
-  the maximum is reported, never a percentile; thresholds come from the requirements, not from
-  the script.
+- Review focus: the script never stops, signals or re-prioritises any process it did not start; the
+  maximum is reported, never a percentile; thresholds come from the requirements, not from the
+  script.
 
 #### T5.020 User documentation skeleton and build [S]
 - Requirements: none (infrastructure)
@@ -15209,22 +15490,34 @@ screen.
 - Review focus: UIG-009, UIG-068 to UIG-072 (F1 not rebound by a preset), no dialog opened from a
   dialog (UIG-091).
 
-#### T5.029 Crash report consent and sending [S]
+#### T5.029 Crash report: review, consent and pre-filled GitHub issue [S]
 - Requirements: REQ_UI_274
 - Architecture: ARCH_UI_015
-- Depends on: T5.010, T5.001, T5.002
-- Files: crates/ticad-ui/src/crash_notice.rs (new); crates/ticad-project/src/crash_send.rs (new);
+- Depends on: T5.010, T5.002, T5.009
+- Files: crates/ticad-ui/src/crash_notice.rs (new); crates/ticad-project/src/crash_issue.rs (new);
   crates/ticad-ui/tests/crash_notice.rs (new)
-- Do: On the start after a crash, an inline message says a crash record was saved and offers Show
-  Report, Send Report (only if an endpoint is configured), and Report Bug…. A report is sent only
-  when `crash.send` is on, or once when the user presses Send Report after seeing the full text.
-  With the preference off and no press, nothing leaves the machine. Sending goes through the gate to
-  the configured endpoint in the documented schema.
-- Tests: req_ui_274_no_report_sent_without_opt_in (loopback server sees nothing after a crash and
-  restart); req_ui_274_report_sent_after_opt_in_matches_schema;
-  crash_notice_shows_exact_text_to_be_sent.
-- Review focus: the default is off; the text shown is byte for byte what is sent; UIG-113 to
-  UIG-117; a failed send is kept and reported, never retried silently for ever.
+- Do: On the start after a crash, an inline message says that ticad closed unexpectedly, that the
+  board was restored from the recovery journal, and offers Review Crash Report… and Dismiss. Review
+  opens a dialog showing the whole report exactly as it would be submitted (version, platform,
+  backtrace, recent command IDs), a field for what the user was doing, and the buttons Open Issue on
+  GitHub and Cancel. Only Open Issue does anything outside the machine: it opens the new-issue page
+  of the ticad GitHub repository in the user's browser, pre-filled with a title and the report as
+  the body, for the user to read again and submit there. ticad itself makes no request and attaches
+  no board content; a report too long for an address is shortened in the body and the full text is
+  copied to the clipboard and saved to a file the dialog names, for the user to attach. With Dismiss
+  or Cancel nothing leaves the machine and the record stays in the state directory. There is no
+  setting that reports automatically.
+- Tests: req_ui_274_after_crash_nothing_opened_or_sent_without_consent (a child process crashes and
+  restarts: the recorded opener and the recording proxy saw nothing until Open Issue is pressed);
+  req_ui_274_report_shown_in_full_before_issue_is_opened (the dialog text equals the record's text
+  form); req_ui_274_consent_opens_prefilled_issue_on_ticad_repository (the opened address is the
+  repository's new-issue page and its decoded body is the text shown);
+  crash_issue_body_within_address_limit_and_full_text_offered;
+  crash_report_contains_no_board_content_paths_or_names.
+- Review focus: consent is per crash and after the full text; the text shown is byte for byte what
+  the issue is pre-filled with; UIG-090 to UIG-092 and UIG-113 to UIG-117; the browser is opened
+  through the platform layer and recorded in the request log; the issue address is the build
+  constant the bug report command uses.
 
 #### T5.030 Usage data sending [S]
 - Requirements: REQ_UI_275
@@ -15247,13 +15540,17 @@ screen.
 - Depends on: T5.002, T5.001
 - Files: crates/ticad-ui/src/dialogs/prefs_network.rs (new); crates/ticad-ui/tests/prefs_network.rs
   (new)
-- Do: Two pages in Configure ticad…: *Updates* (notify about new versions, notify about plugin
-  updates, feed address, Check Now) and *Data Collection* (send crash reports, send anonymous usage
-  data, each with its endpoint, a plain description of what is sent, Show What Would Be Sent, and
-  View Request Log). Switches apply at once and both pages have Reset to Defaults.
-- Tests: req_ui_273_updates_page_has_notification_switch;
-  req_ui_274_crash_reporting_is_off_by_default (screenshot of the page in a fresh profile);
-  req_ui_275_usage_data_is_off_by_default; prefs_network_reset_restores_off.
+- Do: Two pages in Configure ticad…: *Updates* (notify about new ticad releases, on by default, with
+  a line saying that it reads the ticad GitHub releases once a day; notify about plugin updates;
+  include pre-releases; Check Now) and *Data Collection* (send anonymous usage data, off by default,
+  with its endpoint, a plain description of what is sent and Show What Would Be Sent; a paragraph
+  saying that crash reports are never sent automatically and how the review and GitHub issue work,
+  with Show Last Crash Report; and View Request Log). Switches apply at once and both pages have
+  Reset to Defaults.
+- Tests: req_ui_273_updates_page_switch_turns_notification_off;
+  req_ui_274_no_automatic_crash_reporting_setting_exists (screenshot of the page in a fresh
+  profile); req_ui_275_usage_data_is_off_by_default; prefs_network_reset_restores_defaults (updates
+  on, usage off).
 - Review focus: UIG-093, UIG-094; the descriptions say exactly what is sent in plain words (UIG-118
   to UIG-127); no pre-ticked consent; the request log is readable from here.
 
@@ -15263,16 +15560,22 @@ screen.
 - Depends on: T5.012, T5.001, T5.002
 - Files: crates/ticad-ui/src/update_notice.rs (new); crates/ticad-project/src/update_check.rs (new);
   crates/ticad-ui/tests/update_notice.rs (new)
-- Do: When `updates.notify` is on and a feed address is configured, fetch the feed at most once a
-  day as a background job and, when a newer version exists, show one inline message with the
-  version, Release Notes and Don't Show Again for This Version. ticad does not download or install
-  anything. With `updates.notify` off there is no request and no message. Distribution packages may
-  ship with the feed address empty, which also means no check.
-- Tests: req_ui_272_newer_version_shows_notification (loopback feed; screenshot);
-  req_ui_273_disabled_notifications_make_no_request_and_show_nothing; update_check_at_most_daily;
-  update_check_failure_is_silent_and_logged.
-- Review focus: the message is not modal and not repeated (UIG-113 to UIG-117); no check before the
-  first-run offer has been shown; network failure never delays start-up.
+- Do: When `updates.notify` is on (the default), read the release list of the ticad GitHub
+  repository at most once a day as a background job through the gate and, when a newer release
+  exists, show one inline message with the version, Release Notes (opens the release page) and Don't
+  Show Again for This Version. ticad does not download or install anything. With `updates.notify`
+  off there is no request and no message (REQ_UI_273). The repository is private at present and may
+  be unreachable for other reasons: an `Unreachable` result (not found, forbidden, rate limited, no
+  network, timeout) gives no message and no status-bar note, is written once to the request log, and
+  is not retried before the next day.
+- Tests: req_ui_272_newer_release_on_github_shows_notification (loopback server standing in for the
+  releases address; screenshot); req_ui_272_check_is_on_by_default_and_at_most_daily;
+  req_ui_273_disabled_notifications_make_no_request_and_show_nothing;
+  update_check_unreachable_repository_is_quiet (404, 403, 429, refused connection and timeout: no
+  message, one log line, next attempt a day later); update_check_never_delays_start_up.
+- Review focus: the message is not modal and not repeated (UIG-113 to UIG-117); the request carries
+  nothing but the ticad version in its client name (no installation ID); the first-run tour says
+  that the check exists and where to turn it off; network failure never delays start-up.
 
 #### T5.033 Package manager core [M]
 - Requirements: REQ_UI_233
@@ -15591,21 +15894,25 @@ The features that sit on wave 2, and the checks that close the stage's own requi
 - Review focus: the test fails on a new unlabelled control; no exclusion list beyond
   plugin-contributed screens.
 
-#### T5.053 Zero-request default test [S]
+#### T5.053 Default network behaviour test [S]
 - Requirements: REQ_UI_274, REQ_UI_275, REQ_UI_273
 - Architecture: ARCH_UI_015
 - Depends on: T5.029, T5.030, T5.032, T5.033, T5.039, T5.034
 - Files: crates/ticad-ui/tests/zero_network.rs (new); scripts/zero_network.sh (new)
-- Do: An end-to-end test that runs a long scripted session (open, edit, DRC, outputs, a forced
-  crash and restart, the tour, the part search and packages panels) in a fresh profile inside a
-  network namespace whose only route is a recording proxy, and expects no connection attempt at
-  all. A second run enables each feature in turn against loopback endpoints and expects requests
-  only from the feature just enabled.
-- Tests: req_ui_274_req_ui_275_default_profile_makes_no_network_request;
-  req_ui_273_updates_disabled_makes_no_request; each_feature_requests_only_when_enabled.
+- Do: An end-to-end test that runs a long scripted session (open, edit, DRC, outputs, a forced crash
+  and restart, the tour, the part search and packages panels) in a fresh profile inside a network
+  namespace whose only route is a recording proxy. With the defaults it expects exactly the release
+  check to the ticad GitHub repository's address (answered by the proxy as not found, as the private
+  repository does) at most once, no message about it, and no other connection attempt; after the
+  crash nothing is sent and the browser opener is not called. A second run with update notification
+  off expects no connection attempt at all. A third enables each other feature in turn against
+  loopback endpoints and expects requests only from the feature just enabled.
+- Tests: req_ui_274_req_ui_275_default_profile_sends_no_crash_or_usage_data;
+  default_profile_requests_only_the_release_check;
+  req_ui_273_updates_disabled_makes_no_request_at_all; each_feature_requests_only_when_enabled.
 - Review focus: the test observes sockets, not ticad's own log; DNS lookups count as requests;
-  co-editing and the agent's model connection are off in the scripted session and are checked to
-  be off by default.
+  co-editing and the agent's model connection are off in the scripted session and are checked to be
+  off by default.
 
 #### T5.054 Schema reference and examples check [S]
 - Requirements: none (infrastructure)
@@ -15613,7 +15920,7 @@ The features that sit on wave 2, and the checks that close the stage's own requi
 - Depends on: T5.010, T5.011, T5.012, T5.013, T5.014, T5.015, T5.034
 - Files: docs/user/reference/schemas/index.rst (new); docs/user/reference/schemas/examples/ (new);
   crates/ticad-lib/tests/schema_examples.rs (new)
-- Do: Gather the seven schema pages (update feed, package and repository index, crash report, usage
+- Do: Gather the seven schema pages (release list as read from GitHub, package and repository index, crash report, usage
   data, database library configuration, component service, part provider) under one index with a
   JSON Schema file and a worked example each, and a small example server script per HTTP schema so a
   user can stand one up. A test parses every example with the real parsers.
@@ -15903,48 +16210,47 @@ store before and after screenshots under `docs/release/uig/shots/<screen>/`.
   No fixes in this task.
 - Tests: latency_run_recorded_on_hardware_gpu_and_lavapipe;
   latency_report_lists_every_event_over_5ms.
-- Review focus: the run was not void (foreign load recorded); every screen of the catalogue was
-  exercised, not only the canvas; the maximum is reported.
+- Review focus: the run waited for a quiet machine and was not void (load samples recorded); every
+  screen of the catalogue was exercised, not only the canvas; the maximum is reported.
 
 #### T5.077 Measure: frame rate and UI-thread time [S]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_REND_002, ARCH_CORE_010
 - Depends on: T5.019
 - Files: bench/release/framerate/ (new: run output and report)
-- Do: Measure pan and zoom frame rate on the board of 20,000 components, 200,000 track segments
-  and 50 layers, at 1080p and 4K, in both themes and with all layers visible; and record every
-  UI-thread section over 1 ms on the largest reference board (UIG-107). Report the minimum frame
-  rate, the slowest frames and their cause.
+- Do: Measure pan and zoom frame rate on the board of 20,000 components, 200,000 track segments and
+  50 layers, at 1080p and 4K, in both themes and with all layers visible; and record every UI-thread
+  section over 1 ms on the largest reference board (UIG-107). Report the minimum frame rate, the
+  slowest frames and their cause.
 - Tests: framerate_run_recorded_at_1080p_and_4k; ui_thread_sections_over_1ms_listed.
-- Review focus: the minimum, not the average, is compared with 30; the previous-image path
-  (UIG-108) is exercised.
+- Review focus: the minimum, not the average, is compared with 30; the previous-image path (UIG-108)
+  is exercised. The hardware run waited for a quiet machine and was not void.
 
 #### T5.078 Measure: multi-core scaling and determinism [S]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_CORE_010, ARCH_CORE_009
 - Depends on: T5.019
 - Files: bench/release/scaling/ (new: run output and report)
-- Do: Run full DRC, full zone fill, the connectivity rebuild and fabrication output on the
-  largest reference board at 1, 2, 4 and 8 threads, five repetitions each; report the factor at 8
-  threads per operation, the serial fraction, and whether results are identical at every thread
-  count.
+- Do: Run full DRC, full zone fill, the connectivity rebuild and fabrication output on the largest
+  reference board at 1, 2, 4 and 8 threads, five repetitions each; report the factor at 8 threads
+  per operation, the serial fraction, and whether results are identical at every thread count.
 - Tests: scaling_run_recorded_for_four_operations; scaling_results_identical_across_thread_counts.
-- Review focus: the run was not void; the thread limit was honoured; the comparison is of
-  results, not of timings only.
+- Review focus: the run waited for a quiet machine and was not void; the comparison is of results,
+  not of timings only.
 
 #### T5.079 Measure: GPU compute on and off, one and two GPUs [S]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_REND_006
 - Depends on: T5.019
 - Files: bench/release/gpu/ (new: run output and report)
-- Do: For each data-parallel stage (DRC broad phase, zone rasterisation, connectivity, routing
-  cost grids, placement scoring, output rasterisation) run with GPU compute off, on with the
-  4070 Ti, on with the 4070, and on with both. Report time per stage and configuration, whether
-  the automatic choice picked the faster path, and whether every result is identical to the CPU
-  result.
+- Do: For each data-parallel stage (DRC broad phase, zone rasterisation, connectivity, routing cost
+  grids, placement scoring, output rasterisation) run with GPU compute off, on with the 4070 Ti, on
+  with the 4070, and on with both. Report time per stage and configuration, whether the automatic
+  choice picked the faster path, and whether every result is identical to the CPU result.
 - Tests: gpu_on_off_results_identical_per_stage; gpu_run_recorded_for_one_and_two_devices.
 - Review focus: identity is exact (the same board, the same violations in the same order), not
-  approximate; a GPU busy with another user's job is handled without failure.
+  approximate; a GPU busy with another user's job means waiting (the quiet-machine wait covers each
+  GPU's utilisation), never a failure and never touching that job.
 
 #### T5.080 Measure: long-session stability and memory [S]
 - Requirements: none (infrastructure)
@@ -15952,12 +16258,13 @@ store before and after screenshots under `docs/release/uig/shots/<screen>/`.
 - Depends on: T5.019
 - Files: scripts/soak.sh (new); bench/release/soak/ (new: run output and report)
 - Do: A two-hour scripted session on a large board (routing, undo and redo, zone refills, DRC,
-  checkpoints, panel changes, theme and scale changes, open and close of boards) recording
-  resident memory, GPU memory, snapshot count, handle count and latency over time. Report any
-  growth without bound, any crash and any latency drift.
+  checkpoints, panel changes, theme and scale changes, open and close of boards) recording resident
+  memory, GPU memory, snapshot count, handle count and latency over time. Report any growth without
+  bound, any crash and any latency drift.
 - Tests: soak_run_completes_without_crash; soak_memory_returns_to_baseline_after_close.
-- Review focus: old snapshots are released; GPU buffers of closed boards are freed; the run does
-  not starve other users of the machine (thread limit set).
+- Review focus: old snapshots are released; GPU buffers of closed boards are freed; the soak starts
+  after the quiet-machine wait and records foreign load throughout; growth figures from a period
+  with foreign load are marked, not used; no other process is touched.
 
 #### T5.081 Text review: engine, DRC and routing messages [S]
 - Requirements: none (infrastructure)
@@ -16095,7 +16402,7 @@ store before and after screenshots under `docs/release/uig/shots/<screen>/`.
 - Depends on: T5.022, T5.007, T5.006
 - Files: packaging/deb/ (new: control, rules, copyright, changelog, build.sh)
 - Do: Build a `.deb` for current Debian and Ubuntu from the install tree with correct dependencies,
-  the documentation in a separate `ticad-doc` package, and the update feed address left empty so the
+  the documentation in a separate `ticad-doc` package, and a packager's switch that builds with update notification off by default, so that the
   distribution's package manager stays in charge of updates.
 - Tests: deb_passes_lintian; deb_installs_and_removes_cleanly_in_container;
   deb_declares_runtime_dependencies.
@@ -16497,7 +16804,7 @@ the rest.
 - Tests: clean_container_install_and_smoke_passes_for_each_distribution;
   installed_tree_has_docs_samples_templates; hardware_clean_machine_checklist_signed_off.
 - Review focus: the containers really are minimal (the dependency list is what the package
-  declares); the first start in a fresh profile makes no network request; uninstalling leaves
+  declares); the first start in a fresh profile makes no request other than the release check; uninstalling leaves
   nothing but user files.
 
 ### Wave 6
@@ -16528,15 +16835,15 @@ candidate and the gate.
 - Architecture: ARCH_CORE_010
 - Depends on: T5.108, T5.109, T5.110, T5.111, T5.112
 - Files: bench/release/final/ (new: run output and signed report)
-- Do: With all fixes merged, run the whole release performance harness three times on the RTX
-  4070 Ti/4070 machine at times when it is not otherwise loaded, and once on lavapipe in CI. All
-  three hardware runs must pass every limit: 5 ms maximum for every input event, 30 frames per
-  second minimum, 5 times at 8 cores for the four operations, identical results with GPU compute
-  on and off and at every thread count. A void run is repeated, not counted.
+- Do: With all fixes merged, run the whole release performance harness three times on the RTX 4070
+  Ti/4070 machine, each run after the quiet-machine wait and under its guard, and once on lavapipe
+  in CI. All three hardware runs must pass every limit: 5 ms maximum for every input event, 30
+  frames per second minimum, 5 times at 8 cores for the four operations, identical results with GPU
+  compute on and off and at every thread count. A void run is repeated, not counted.
 - Tests: final_perf_three_hardware_runs_pass_every_limit; final_perf_lavapipe_identity_passes;
   final_perf_report_stored.
-- Review focus: no run was dropped for any reason other than recorded foreign load; the build
-  measured is the release candidate's commit.
+- Review focus: no run was dropped for any reason other than being void or not measured by the
+  quiet-machine rules; the build measured is the release candidate's commit.
 
 #### T5.121 Documentation screenshots and final read-through [S]
 - Requirements: none (infrastructure)
@@ -16560,7 +16867,8 @@ candidate and the gate.
 - Do: Write the release process and automate it: version bump and tag, the release workflow that
   builds in the release container, runs the full suite and the clean-machine test, builds the
   tarball, the `.deb`, the documentation and the debug symbols, writes checksums and signatures, and
-  publishes the artefacts and the update feed entry. Include the change log format, the
+  publishes the artefacts as a GitHub release of the ticad repository, which is what the release
+  check of installed copies reads. Include the change log format, the
   release-candidate period, how a failed release is withdrawn, and how patch releases branch.
 - Tests: release_script_dry_run_produces_all_artefacts;
   release_workflow_refuses_untagged_or_dirty_tree; checksums_and_signatures_verify.
@@ -16601,12 +16909,12 @@ candidate and the gate.
 - Depends on: T5.052, T5.053, T5.115, T5.040, T5.050, T5.051, T5.048, T5.049, T5.046, T5.047,
   T5.023, T5.024, T5.025, T5.026, T5.027, T5.031, T5.009, T5.084, T5.099, T5.100, T5.105
 - Files: docs/release/gate5.md (new); scripts/stage_gate.py (report output only, if needed)
-- Do: Run `python3 scripts/stage_gate.py 5` on the release candidate commit: all 1,220 requirements
+- Do: Run `python3 scripts/stage_gate.py 5` on the release candidate commit: all 1,221 requirements
   must report pass, none missing, none failing; with the tests of stages 1 to 4 unchanged in number
   or weakened. Run the suite on lavapipe in CI and the hardware-only tests on the reference machine,
   and store the per-requirement table. Compare the test list with the list at the end of stage 4 and
   explain every removed or changed acceptance test.
-- Tests: stage_gate_5_reports_1220_pass; no_acceptance_test_removed_or_weakened_since_stage_4;
+- Tests: stage_gate_5_reports_1221_pass; no_acceptance_test_removed_or_weakened_since_stage_4;
   gate_report_stored_with_commit_and_machine.
 - Review focus: a requirement passes by a test that tests the requirement; no test is skipped or
   ignored on the gate run; the 23 requirements of this stage each have a test tagged with their ID.
@@ -16616,7 +16924,7 @@ candidate and the gate.
 Stage 5, and with it the plan, ends when all of the following hold on one commit of `main`, the
 release candidate:
 
-- [ ] **Requirements.** `python3 scripts/stage_gate.py 5` reports all 1,220 requirements as
+- [ ] **Requirements.** `python3 scripts/stage_gate.py 5` reports all 1,221 requirements as
   pass: none missing, none failing, no test skipped (T5.125).
 - [ ] **This stage's 23.** REQ_UI_233, 238, 239, 241, 264, 267, 269 to 276, REQ_LIB_092,
   REQ_LIB_104 and REQ_OUT_076, and the six whole-application requirements REQ_UI_260, 263, 277,
@@ -16630,14 +16938,17 @@ release candidate:
   complete with no pointer event; the screen-reader session notes are stored; no clipping at
   100, 150 and 200 %.
 - [ ] **Performance on the RTX 4070 Ti/4070 machine,** three accepted runs on the largest
-  reference boards: maximum input latency 5 ms for every event with the worker pool saturated;
+  reference boards, each after the quiet-machine wait and not void: maximum input latency 5 ms for every event with the worker pool saturated;
   pan and zoom at 30 frames per second or more; full DRC, zone fill, connectivity rebuild and
   fabrication output at least 5 times faster on 8 cores than on 1; results identical with GPU
   compute on and off, on either GPU and both, and at every thread count. The two-hour soak run
-  shows no growth, crash or drift. No run disturbed another user's jobs.
-- [ ] **Network.** A fresh profile makes no network request in the zero-request test; each
-  feature requests only when enabled; `scripts/net_lint.py` passes; no schema page, default,
-  example or test names a supplier or service; nothing parses web pages.
+  shows no growth, crash or drift. No run touched another user's jobs.
+- [ ] **Network.** In the default-network test a fresh profile makes only the daily release check
+  to the ticad GitHub repository, and no request at all with update notification off; an
+  unreachable repository gives no message; a crash sends nothing and opens the issue page only
+  after the user has read the report and agreed; usage data is off; each other feature requests
+  only when enabled; `scripts/net_lint.py` passes; apart from the ticad repository address no
+  schema page, default, example or test names a supplier or service; nothing parses web pages.
 - [ ] **Text.** All four text review tables are complete; the string lints pass; the translation
   template is current.
 - [ ] **Documentation.** The user guide, the tl reference, the MCP reference, the command and
@@ -16852,7 +17163,6 @@ Every requirement, its stage and the tasks that deliver it. Statements are in
 | REQ_BRD_041 | Via placement restricted to spans | T2.410 |
 | REQ_BRD_046 | Embedded components in cavities | T2.445 |
 | REQ_BRD_049 | Layer stack templates | T2.420 |
-| REQ_BRD_054 | Layer stack cross-section preview | T2.157 |
 | REQ_BRD_057 | Move layer content | T2.421 |
 | REQ_BRD_058 | Swap layer content | T2.421 |
 | REQ_BRD_059 | Single-layer board outputs | T2.564 |
@@ -17331,8 +17641,8 @@ Every requirement, its stage and the tasks that deliver it. Statements are in
 | REQ_UI_170 | Locked object selectability | T2.062 |
 | REQ_UI_177 | Undo history list | T2.162 |
 | REQ_UI_179 | Undo of in-progress steps | T2.059 |
-| REQ_UI_180 | Autosave | T2.454 |
-| REQ_UI_181 | Crash recovery | T2.553 |
+| REQ_UI_180 | Autosave | T2.454, T2.581, T2.582 |
+| REQ_UI_181 | Crash recovery | T2.553, T2.582 |
 | REQ_UI_182 | Local version history | T2.406 |
 | REQ_UI_183 | Autosaved versions in history | T2.454 |
 | REQ_UI_184 | Version history browsing | T2.554 |
@@ -17388,7 +17698,7 @@ Every requirement, its stage and the tasks that deliver it. Statements are in
 
 | Requirement | Title | Tasks |
 |---|---|---|
-| REQ_BRD_012 | Import mechanical drawings | T3.104, T3.105, T3.164, T3.165 |
+| REQ_BRD_012 | Import mechanical drawings | T3.104, T3.105, T3.164 |
 | REQ_BRD_022 | Reference images for tracing | T3.107 |
 | REQ_BRD_038 | Impedance profiles | T3.109 |
 | REQ_BRD_039 | Impedance-driven track geometry | T3.109 |
@@ -17628,6 +17938,7 @@ Every requirement, its stage and the tasks that deliver it. Statements are in
 | REQ_RUL_216 | Propagation delay and wavelength calculator | T3.052 |
 | REQ_RUL_217 | Auxiliary calculators | T3.052 |
 | REQ_RUL_218 | Calculator results into rules | T3.115 |
+| REQ_RUL_220 | Wire bond objects | T3.193, T3.194 |
 | REQ_UI_102 | Net statistics panel | T3.053 |
 | REQ_UI_103 | Net panel sorting, filtering and grouping | T3.053 |
 | REQ_UI_161 | Global footprint update | T3.183 |
@@ -17651,6 +17962,7 @@ Every requirement, its stage and the tasks that deliver it. Statements are in
 | REQ_BRD_045 | Counterbore and countersink outputs | T4.028, T4.162 |
 | REQ_BRD_047 | Cavity fabrication data | T4.119 |
 | REQ_BRD_050 | Layer stack table export | T4.075 |
+| REQ_BRD_054 | Layer stack cross-section preview | T4.217 |
 | REQ_BRD_138 | Placement statistics | T4.072 |
 | REQ_BRD_139 | Board utilisation | T4.072 |
 | REQ_BRD_151 | Component height from 3D model | T4.091 |
@@ -17737,7 +18049,6 @@ Every requirement, its stage and the tasks that deliver it. Statements are in
 | REQ_OUT_049 | 3D PDF export | T4.199 |
 | REQ_OUT_050 | SVG export | T4.043 |
 | REQ_OUT_051 | DXF export | T4.044 |
-| REQ_OUT_052 | DWG export | T4.123 |
 | REQ_OUT_053 | Legacy plotter formats | T4.045 |
 | REQ_OUT_054 | Plot scale | T4.046 |
 | REQ_OUT_055 | Plot mirroring | T4.046 |
@@ -17884,6 +18195,7 @@ Every requirement, its stage and the tasks that deliver it. Statements are in
 | REQ_UI_291 | Board-aware three-way merge | T4.100, T4.170, T4.171, T4.201 |
 | REQ_UI_292 | Commit history graph | T4.101, T4.172 |
 | REQ_UI_295 | Per-user undo while co-editing | T4.205 |
+| REQ_UI_299 | Seamless 2D and 3D transition | T4.218, T4.219 |
 
 ### Stage 5 requirements
 

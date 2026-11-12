@@ -98,19 +98,26 @@ parity: anything the GUI can do is a command acting on state that exists without
       REQ_UI_028, REQ_UI_029, REQ_UI_030, REQ_UI_031, REQ_UI_034, REQ_UI_035, REQ_UI_036,
       REQ_UI_037, REQ_UI_038, REQ_UI_039, REQ_UI_042
 
-   **Responsibility.** Where the canvas is looking: zoom about the cursor, fit commands,
-   zoom to area, presets, view history, panning by drag, keys, wheel and touchpad, auto-pan
-   during tools, the overview pane, saved viewports, jump to a location or object, the
-   flipped view, and scrollbars.
+   **Responsibility.** Where the canvas is looking, in 2D and in 3D: zoom about the cursor,
+   fit commands, zoom to area, presets, view history, panning by drag, keys, wheel and
+   touchpad, auto-pan during tools, the overview pane, saved viewports, jump to a location
+   or object, the flipped view, scrollbars, and the camera that the 2D and 3D views share.
 
-   **Interfaces.** ``View`` (centre, scale, flip) per canvas; view commands
-   (``view.zoom_fit_board`` and others); ``View::to_board`` and ``to_screen`` used by every
-   tool, so tools work unchanged in a flipped view.
+   **Interfaces.** ``Camera { target, distance, yaw, pitch, projection, flip }`` per canvas;
+   ``Camera::top_down(centre, scale)`` is the 2D view and is what ``View`` becomes;
+   ``Camera::ray(screen point)`` and ``to_board`` / ``to_screen`` used by every tool, so
+   tools work unchanged in a flipped view and on the board plane in a tilted one;
+   ``CameraAnimation { from, to, start, duration }``; view commands
+   (``view.zoom_fit_board``, ``view.toggle_3d`` and others).
 
    **Design.** Pan and zoom exist in the GUI and ``View`` is already the renderer's type
-   with exact pixel-to-millimetre transforms. A view change is editor state only: it never
-   touches the commit thread and is answered in the same frame from the composited layer
-   textures.
+   with exact pixel-to-millimetre transforms; in the top-down case the camera reduces to
+   exactly that transform, so 2D work loses no precision. A view change is editor state
+   only: it never touches the commit thread and is answered in the same frame. Animated
+   changes (the 2D to 3D transition of :need:`ARCH_3D_001`, zoom to fit) are a
+   ``CameraAnimation`` evaluated each frame on the UI thread; an input during one replaces
+   it, starting from the pose reached. View history and saved viewports store cameras, so
+   they return to a 3D pose as well as a 2D one.
 
 .. arch:: Tool framework
    :id: ARCH_UI_006
@@ -307,14 +314,30 @@ parity: anything the GUI can do is a command acting on state that exists without
 
    **Responsibility.** Around the editor: the project context and its files, recent
    projects, project templates and sample designs, documentation links, a first-run tour,
-   update notification, opt-in crash and usage reporting, and the bug-report command.
+   notification of new releases and plugin updates, crash reports with consent, opt-in usage
+   data, and the bug-report command.
 
    **Interfaces.** A project panel over :need:`ARCH_IO_002`; ``help.*`` commands that open
-   the documentation page named in a command's or dialog's registry entry.
+   the documentation page named in a command's or dialog's registry entry; the preferences
+   ``updates.notify`` (on by default) and ``usage_data.send`` (off by default).
 
-   **Design.** ticad makes no network request unless the user has enabled the feature that
-   needs it: update checks can be disabled, and crash and usage reporting are off until
-   enabled.
+   **Design.** *Updates.* At startup, and at most once a day, a background job asks the
+   ticad GitHub repository for its latest release and compares the version with the running
+   one; a newer release is announced in a message bar with a link to the release page.
+   Nothing is downloaded or installed. Plugin updates are checked the same way against the
+   plugin's configured index. The check is on by default and one preference turns it off.
+
+   *Crash reports.* A panic handler and a signal handler write the report (version, GPU and
+   driver, the stack trace, the last commands from the console echo) to a file in the
+   user's state directory; nothing is sent. At the next start ticad shows the whole report
+   and asks. Only if the user agrees does it open the browser on a new issue in the ticad
+   GitHub repository with the report filled in, for the user to review, edit and submit
+   under their own account. The report contains no board data. The bug-report command opens
+   the same pre-filled issue without a crash.
+
+   *Usage data* is off until the user turns it on. Apart from these, and from features the
+   user points at an address (Git remotes, co-editing, part providers, plugin indexes),
+   ticad makes no network request.
 
 .. arch:: Rule and constraint editors
    :id: ARCH_UI_016

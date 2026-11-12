@@ -1,7 +1,7 @@
 # ticad project plan
 
 From today's code to a polished, tested package that meets every requirement in
-`docs/requirements` (1,220), built to the architecture in `docs/architecture` (127 items) and
+`docs/requirements` (1,221), built to the architecture in `docs/architecture` (127 items) and
 the UI design guide (`docs/requirements/ui_design_guide.rst`, UIG-001..140).
 
 ## How the plan works
@@ -15,9 +15,9 @@ architecture items, title); the appendix lists it per stage.
 | Stage | Name | Requirements | Ends when |
 |---|---|---|---|
 | 1 | Foundation | 152 | the engine, data model, files, commits, concurrency, command registry and measurement requirements pass |
-| 2 | Usable editor | 554 | a person can lay out a simple board end to end in the GUI, and the same layout by tl and MCP gives an identical board with 0 DRC errors; 5 ms and 30 fps pass on a GPU |
-| 3 | Professional layout | 246 | every advanced routing, full-DRC, signal, placement-automation, library and GPU-compute requirement passes |
-| 4 | Manufacturing, exchange and collaboration | 245 | every output, import/export, 3D, Git and co-editing requirement passes |
+| 2 | Usable editor | 553 | a person can lay out a simple board end to end in the GUI, and the same layout by tl and MCP gives an identical board with 0 DRC errors; 5 ms and 30 fps pass on a GPU |
+| 3 | Professional layout | 247 | every advanced routing, full-DRC, signal, placement-automation, library and GPU-compute requirement passes |
+| 4 | Manufacturing, exchange and collaboration | 246 | every output, import/export, 3D, Git and co-editing requirement passes |
 | 5 | Completion and polish | 23 | the full requirement suite passes, every UIG rule is checked, and the release installs on a clean machine |
 
 **Stage gate.** A stage ends when `scripts/stage_gate.py N` reports every requirement of stages

@@ -1123,8 +1123,16 @@
 - Statement: ticad shall check wire bond constraints for chip-on-board designs.
 - Detail: Altium Wire Bonding rule. Cadence APD (package tools) bondfinger spacing.
 - Found in: KiCad no; Altium yes; OrCAD X no; Allegro X partial
-- Sources: https://www.altium.com/documentation/altium-designer/pcb-design-rule-types
-- Was: SRV_RUL_111
+- Sources: https://www.altium.com/documentation/altium-designer/pcb-design-rule-types; request:USR_030
+- Was: SRV_RUL_111, USR_030
+
+### Wire bond objects
+- ID: REQ_RUL_220
+- Statement: ticad shall model a wire bond as a board object joining a die pad to a substrate bond finger, with wire diameter, material, loop profile and net, and let the user place, edit and delete it.
+- Detail: Needed for chip-on-board designs; the wire bond checks of REQ_RUL_144 run on these objects. Altium and Cadence's package tools model bond wires; KiCad does not.
+- Found in: KiCad no; Altium partial; OrCAD X no; Allegro X partial
+- Sources: request:USR_030
+- Was: USR_030
 
 ## Testability
 

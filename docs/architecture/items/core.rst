@@ -26,7 +26,10 @@ spread over threads is in :doc:`concurrency`; how commits travel between users i
    command is one commit (UIG-065), whoever issued it. Undo is per user: each user's stack
    holds that user's commits, and undoing one issues a new commit of the inverse operations,
    which is checked like any other and refused if someone else has since changed the same
-   objects. With one user this is ordinary undo.
+   objects. With one user this is ordinary undo. Operations have one serialised form, used to
+   replicate commits to peers and to write the recovery journal: every commit is handed to
+   the journal writer as it is applied (:need:`ARCH_IO_006`), without the commit thread
+   waiting for the disk.
 
 .. arch:: Checkpoints and branches
    :id: ARCH_CORE_002

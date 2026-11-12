@@ -141,3 +141,37 @@ Answers on the revised architecture (Tom, 2026-11-11):
    * - USR_029
      - Multi-GPU (using more than one GPU when present).
      - :need:`REQ_UI_298`
+
+Decisions on the project plan (Tom, 2026-11-12):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 10, 55, 35
+
+   * - ID
+     - Request
+     - Requirements
+   * - USR_030
+     - Yes, support wire bonds.
+     - :need:`REQ_RUL_220`, :need:`REQ_RUL_144`
+   * - USR_031
+     - DWG can go.
+     - :need:`REQ_BRD_012`; removed REQ_OUT_052
+   * - USR_032
+     - Update should check GitHub for new releases.
+     - :need:`REQ_UI_272`
+   * - USR_033
+     - Crash reports to GitHub if possible.
+     - :need:`REQ_UI_274`
+   * - USR_034
+     - Measure performance when the machine is quiet.
+     - :need:`REQ_UI_293` (plan: measurements run only when the machine is quiet)
+   * - USR_035
+     - 3D and 3D cross-section are very important; a seamless transition between 2D and 3D
+       views is a must.
+     - :need:`REQ_UI_299`, :need:`REQ_BRD_054`
+   * - USR_036
+     - Crash-proof saves are a must: if the software crashes mid-track and the user has not
+       saved in a while, all is kept and no work is lost, like the continuous saving of word
+       processors.
+     - :need:`REQ_UI_180`, :need:`REQ_UI_181`

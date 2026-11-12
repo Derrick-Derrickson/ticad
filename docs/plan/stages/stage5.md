@@ -14,17 +14,25 @@ largest reference boards, a text review, user documentation, Linux packaging and
 preferences, library tables, plugin loading, BOM outputs, managed libraries, the latency probe
 and the scaling harness all exist; this stage uses them and does not re-plan them.
 
-**Exit condition.** `python3 scripts/stage_gate.py 5` reports all 1,220 requirements as pass;
+**Exit condition.** `python3 scripts/stage_gate.py 5` reports all 1,221 requirements as pass;
 the UIG conformance matrix has no open cell; the performance numbers hold on the RTX 4070 Ti/4070
 machine; the release candidate installs and runs on a clean machine. The full list is under
 *Gate*.
 
-**Rules for the network features.** ticad makes no network request unless the user has enabled
-the feature that needs it (ARCH_UI_015). Every outbound request goes through one gate (T5.001).
-Every endpoint is configured by the user or the packager and speaks a schema documented under
+**Rules for the network features.** Every outbound request ticad makes on its own behalf goes
+through one gate (T5.001) and is logged where the user can read it. Two features have a built-in
+address, the ticad GitHub repository (one build constant, from the package metadata): the
+release check, which is on by default, reads the repository's releases at most once a day and
+is turned off by REQ_UI_273; and the crash report, which sends nothing itself: after a crash,
+and only when the user agrees after reading the whole report, ticad opens a pre-filled issue in
+the user's browser. The repository is private at present, so the release check must treat "not
+reachable" (no network, not found, forbidden, rate limited) as a quiet no-result: no message,
+no retry before the next day, one line in the request log. Usage data stays off with an empty
+endpoint by default. Every other endpoint (package repositories, component databases, part
+providers) is configured by the user or the packager and speaks a schema documented under
 `docs/user/reference/schemas/`; the source tree holds no built-in supplier, service or vendor
 connector, and nothing is read by scraping web pages (ARCH_LIB_006). Tests use loopback servers
-only.
+only and never contact GitHub.
 
 **Where earlier-stage files are named.** Review, text and performance tasks fix code written in
 stages 1 to 4, whose module names are fixed by those stages. Such tasks name the screens or
@@ -40,11 +48,15 @@ a task changes only the modules of its own screens. New files of this stage are 
 - *The 5 ms maximum fails on rare events.* The limit is a maximum, not a percentile, so one slow
   frame fails it. Measurement runs come first (wave 4), fixes second (wave 5), confirmation last
   (wave 6), each on the hardware GPU and on lavapipe.
-- *The GPU machine is shared with the owner's CFD jobs.* Performance runs record CPU and GPU
-  load before and after, never stop or re-prioritise other processes, and are repeated later when
-  the machine was busy; a run made under foreign load is not accepted as a pass or as a fail.
+- *The GPU machine is shared with the owner's CFD jobs.* Every performance run uses the
+  quiet-machine wait of stage 1: it waits until CPU load and GPU utilisation have stayed below
+  the thresholds for the settling period, never stops or re-prioritises other processes, and is
+  repeated when foreign load made it void; a void or not-measured run is not accepted as a pass
+  or as a fail.
 - *Network features leak a request or a vendor.* One gate, one lint, and a test that runs the
-  whole UI suite with a recording proxy and expects zero requests in the default configuration.
+  whole UI suite with a recording proxy and expects, in the default configuration, the daily
+  release check to the ticad GitHub repository and nothing else, and nothing at all once update
+  notification is turned off.
 - *Late fixes break earlier tests.* Every merge runs the tests of stages 1 to 4; the last wave
   changes no behaviour, only documents and release files.
 
@@ -60,20 +72,26 @@ schemas, and the tooling the polish waves need.
 - Files: crates/ticad-fetch/ (new crate: lib.rs, feature.rs, log.rs, testserver.rs);
   scripts/net_lint.py (new)
 - Do: Create ticad-fetch, the only place ticad makes outbound HTTP requests on its own behalf.
-  `fetch(feature, request)` takes a `Feature` (UpdateCheck, CrashReport, UsageData,
-  PackageRepository, ComponentDatabase, PartProvider) and refuses with a typed error unless the
-  preference that enables that feature is on and an endpoint is configured. Requests run as jobs on
-  the worker pool with a timeout and cancellation, never on the UI thread. Each request is appended
-  to a local request log (time, feature, host, bytes) that the user can read. A `testserver` module
-  (test builds only) serves canned replies on loopback and records what it received. `net_lint.py`
-  fails CI if any other crate opens an HTTP client; the co-editing transport, the MCP and API
-  servers and the agent's model connection are the listed exceptions.
+  `fetch(feature, request)` takes a `Feature` (UpdateCheck, UsageData, PackageRepository,
+  ComponentDatabase, PartProvider) and refuses with a typed error unless the preference that enables
+  that feature is on and an endpoint is configured. The only built-in endpoint is the releases
+  address of the ticad GitHub repository for UpdateCheck, one constant taken from the package
+  metadata; crash reporting makes no request (it opens the browser through the platform layer), so
+  it is not a feature of the gate. A reply of not found, forbidden or rate limited, a timeout and a
+  failed connection are all the typed result `Unreachable`, which callers treat as no result.
+  Requests run as jobs on the worker pool with a timeout and cancellation, never on the UI thread.
+  Each request is appended to a local request log (time, feature, host, bytes) that the user can
+  read. A `testserver` module (test builds only) serves canned replies on loopback and records what
+  it received. `net_lint.py` fails CI if any other crate opens an HTTP client; the co-editing
+  transport, the MCP and API servers and the agent's model connection are the listed exceptions.
 - Tests: gate_refuses_when_feature_disabled; gate_refuses_without_endpoint; gate_logs_every_request;
   gate_request_is_cancellable; net_lint_finds_stray_client (a fixture crate with a direct client is
-  reported).
-- Review focus: no default endpoint anywhere in the source; no request path that bypasses the
-  feature check; TLS certificate checking is on; the UI thread never blocks on a request (UIG-107);
-  the exception list of the lint is minimal and justified.
+  reported); gate_maps_404_403_429_timeout_and_refused_connection_to_unreachable;
+  only_built_in_endpoint_is_the_release_address.
+- Review focus: the release address of the ticad repository is the only default endpoint in the
+  source, in one place; no request path that bypasses the feature check; TLS certificate checking is
+  on; the UI thread never blocks on a request (UIG-107); the exception list of the lint is minimal
+  and justified.
 
 #### T5.002 Network and data-collection preference keys [S]
 - Requirements: none (infrastructure)
@@ -81,16 +99,20 @@ schemas, and the tooling the polish waves need.
 - Depends on: none
 - Files: crates/ticad-edit/src/prefs_network.rs (new); crates/ticad-edit/tests/prefs_network.rs
   (new)
-- Do: Add the user preference keys the stage's features read: `updates.notify`, `updates.feed_url`,
-  `crash.send`, `crash.endpoint`, `usage.send`, `usage.endpoint`, `packages.repositories`,
-  `parts.providers`, `help.docs_root`. `crash.send` and `usage.send` default to off and all
-  endpoints default to empty. Secrets (provider tokens) are stored through the desktop secret
+- Do: Add the user preference keys the stage's features read: `updates.notify` (on by default),
+  `updates.notify_plugins`, `updates.include_prereleases`, `usage.send` (off by default),
+  `usage.endpoint` (empty by default), `packages.repositories`, `parts.providers`, `help.docs_root`.
+  The release address and the issue address of the ticad GitHub repository are build constants, not
+  preferences; a packager's build option sets the default of `updates.notify` to off. There is no
+  preference that sends crash reports automatically: a crash report leaves the machine only by the
+  user's action after each crash. Secrets (provider tokens) are stored through the desktop secret
   service or named by an environment variable, never written to a project or preference file. These
   are user preferences, not design settings: nothing here travels with a project. The keys are
   registered in the stage 2 preferences schema (`Prefs`, one `register` function), so the generated
   Configure ticad dialog shows them.
-- Tests: network_prefs_defaults_are_off_and_empty; secrets_never_serialised_to_prefs_file;
-  network_prefs_round_trip.
+- Tests: network_prefs_defaults (update notification on, usage data off with an empty endpoint, no
+  repositories or providers); packager_option_turns_update_default_off;
+  secrets_never_serialised_to_prefs_file; network_prefs_round_trip.
 - Review focus: defaults; no key stored in the project; keys are registry properties so tl and MCP
   can read and set them.
 
@@ -208,10 +230,11 @@ schemas, and the tooling the polish waves need.
 - Depends on: none
 - Files: apps/ticad/src/crash.rs (new); apps/ticad/tests/crash.rs (new);
   docs/user/reference/schemas/crash-report.md (new)
-- Do: A panic hook and fatal-signal handler that write a crash record (version block, thread name,
-  backtrace, the last 50 command IDs without parameters) to the user state directory and nothing
-  else. The record's JSON schema is documented. Nothing is sent in this task; the hook must not
-  interfere with autosave and recovery.
+- Do: A panic hook and fatal-signal handler that write a crash record (ticad version and commit,
+  platform block, thread name, backtrace, the last 50 command IDs without parameters; no board
+  content, path or name) to the user state directory and nothing else. The record's JSON schema and
+  its readable text form are documented. Nothing is sent or opened in this task; the hook must not
+  interfere with the recovery journal, which is what restores the board.
 - Tests: req_ui_274_crash_writes_local_record_and_sends_nothing (a child process panics; the record
   exists and the loopback server saw no request); crash_record_matches_documented_schema;
   crash_record_has_no_paths_or_parameters.
@@ -234,20 +257,23 @@ schemas, and the tooling the polish waves need.
 - Review focus: anonymity: nothing that identifies a person, machine or design; recording costs no
   measurable time on the commit path.
 
-#### T5.012 Update feed schema and checker [S]
+#### T5.012 Release list reader and version comparison [S]
 - Requirements: REQ_UI_272
 - Architecture: ARCH_UI_015
 - Depends on: none
 - Files: crates/ticad-project/src/update_feed.rs (new); crates/ticad-project/tests/update_feed.rs
-  (new); docs/user/reference/schemas/update-feed.md (new)
-- Do: Define and document the update feed: a small JSON document listing releases (version, date,
-  notes address, minimum supported version). `UpdateFeed::parse` and `newer_than(current)` with
-  semantic-version ordering, pre-releases ignored unless the user asks for them. Pure parsing and
-  comparison here; fetching and the notification come in wave 2.
-- Tests: req_ui_272_feed_reports_newer_version; update_feed_ignores_prereleases_by_default;
-  update_feed_rejects_malformed_document_without_panic.
-- Review focus: the schema is neutral (any static file host can serve it); malformed or hostile
-  input cannot crash or hang the parser.
+  (new); docs/user/reference/schemas/release-list.md (new)
+- Do: Read the release list of the ticad GitHub repository as its releases interface returns it (a
+  JSON array with tag name, draft and pre-release flags, publication date and page address per
+  release): `ReleaseList::parse` and `newer_than(current)` with semantic-version ordering of the
+  tags, drafts ignored and pre-releases ignored unless the user asks for them. Document the fields
+  ticad reads. Pure parsing and comparison here; fetching and the notification come in wave 2.
+- Tests: req_ui_272_release_list_reports_newer_release (a recorded reply as fixture);
+  release_list_ignores_drafts_and_prereleases_by_default;
+  release_list_rejects_malformed_document_without_panic;
+  tag_with_and_without_v_prefix_compare_equal.
+- Review focus: only documented fields are read, unknown ones ignored; malformed or hostile input
+  cannot crash or hang the parser; the fixture is a recorded reply, the test contacts nothing.
 
 #### T5.013 Package format and repository index [S]
 - Requirements: REQ_UI_233
@@ -359,19 +385,21 @@ schemas, and the tooling the polish waves need.
 - Architecture: ARCH_CORE_010
 - Depends on: none
 - Files: scripts/perf_release.sh (new); scripts/perf_report.py (new); bench/release/README.md (new)
-- Do: One script that runs the existing measurements in their release form on the largest
-  reference boards: the latency probe with the worker pool saturated (maximum per event class),
-  the frame-rate bench, `ticad bench scale` at 1, 2, 4 and 8 threads, and each GPU compute stage
-  on and off with a result comparison. It records the machine (CPU, both GPUs, driver, kernel),
-  the CPU and GPU load from other processes before and after, and writes one dated directory
-  under `bench/release/`. `perf_report.py` turns a run into a pass or fail table against the
-  limits (5 ms maximum, 30 frames per second, 5 times at 8 cores, identical results GPU on and
-  off) and marks a run *void* when foreign load was above a stated threshold.
+- Do: One script that runs the existing measurements in their release form on the largest reference
+  boards: the latency probe with the worker pool saturated (maximum per event class), the frame-rate
+  bench, `ticad bench scale` at 1, 2, 4 and 8 threads, and each GPU compute stage on and off with a
+  result comparison. Every measurement starts with the quiet-machine wait of stage 1 (`ticad bench
+  wait-quiet`) and runs under its guard, so the script may wait for hours for the machine to become
+  quiet. It records the machine (CPU, both GPUs, driver, kernel) and the load samples before, during
+  and after, and writes one dated directory under `bench/release/`. `perf_report.py` turns a run
+  into a pass or fail table against the limits (5 ms maximum, 30 frames per second, 5 times at 8
+  cores, identical results GPU on and off) and marks a run *void* when the guard saw foreign load
+  above the thresholds, and *not measured* when the wait timed out.
 - Tests: perf_report_flags_single_event_over_5ms; perf_report_voids_run_under_foreign_load;
   perf_release_dry_run_on_lavapipe (the script completes on a small board in CI).
-- Review focus: the script never stops, signals or re-prioritises any process it did not start;
-  the maximum is reported, never a percentile; thresholds come from the requirements, not from
-  the script.
+- Review focus: the script never stops, signals or re-prioritises any process it did not start; the
+  maximum is reported, never a percentile; thresholds come from the requirements, not from the
+  script.
 
 #### T5.020 User documentation skeleton and build [S]
 - Requirements: none (infrastructure)
@@ -512,22 +540,34 @@ screen.
 - Review focus: UIG-009, UIG-068 to UIG-072 (F1 not rebound by a preset), no dialog opened from a
   dialog (UIG-091).
 
-#### T5.029 Crash report consent and sending [S]
+#### T5.029 Crash report: review, consent and pre-filled GitHub issue [S]
 - Requirements: REQ_UI_274
 - Architecture: ARCH_UI_015
-- Depends on: T5.010, T5.001, T5.002
-- Files: crates/ticad-ui/src/crash_notice.rs (new); crates/ticad-project/src/crash_send.rs (new);
+- Depends on: T5.010, T5.002, T5.009
+- Files: crates/ticad-ui/src/crash_notice.rs (new); crates/ticad-project/src/crash_issue.rs (new);
   crates/ticad-ui/tests/crash_notice.rs (new)
-- Do: On the start after a crash, an inline message says a crash record was saved and offers Show
-  Report, Send Report (only if an endpoint is configured), and Report Bug…. A report is sent only
-  when `crash.send` is on, or once when the user presses Send Report after seeing the full text.
-  With the preference off and no press, nothing leaves the machine. Sending goes through the gate to
-  the configured endpoint in the documented schema.
-- Tests: req_ui_274_no_report_sent_without_opt_in (loopback server sees nothing after a crash and
-  restart); req_ui_274_report_sent_after_opt_in_matches_schema;
-  crash_notice_shows_exact_text_to_be_sent.
-- Review focus: the default is off; the text shown is byte for byte what is sent; UIG-113 to
-  UIG-117; a failed send is kept and reported, never retried silently for ever.
+- Do: On the start after a crash, an inline message says that ticad closed unexpectedly, that the
+  board was restored from the recovery journal, and offers Review Crash Report… and Dismiss. Review
+  opens a dialog showing the whole report exactly as it would be submitted (version, platform,
+  backtrace, recent command IDs), a field for what the user was doing, and the buttons Open Issue on
+  GitHub and Cancel. Only Open Issue does anything outside the machine: it opens the new-issue page
+  of the ticad GitHub repository in the user's browser, pre-filled with a title and the report as
+  the body, for the user to read again and submit there. ticad itself makes no request and attaches
+  no board content; a report too long for an address is shortened in the body and the full text is
+  copied to the clipboard and saved to a file the dialog names, for the user to attach. With Dismiss
+  or Cancel nothing leaves the machine and the record stays in the state directory. There is no
+  setting that reports automatically.
+- Tests: req_ui_274_after_crash_nothing_opened_or_sent_without_consent (a child process crashes and
+  restarts: the recorded opener and the recording proxy saw nothing until Open Issue is pressed);
+  req_ui_274_report_shown_in_full_before_issue_is_opened (the dialog text equals the record's text
+  form); req_ui_274_consent_opens_prefilled_issue_on_ticad_repository (the opened address is the
+  repository's new-issue page and its decoded body is the text shown);
+  crash_issue_body_within_address_limit_and_full_text_offered;
+  crash_report_contains_no_board_content_paths_or_names.
+- Review focus: consent is per crash and after the full text; the text shown is byte for byte what
+  the issue is pre-filled with; UIG-090 to UIG-092 and UIG-113 to UIG-117; the browser is opened
+  through the platform layer and recorded in the request log; the issue address is the build
+  constant the bug report command uses.
 
 #### T5.030 Usage data sending [S]
 - Requirements: REQ_UI_275
@@ -550,13 +590,17 @@ screen.
 - Depends on: T5.002, T5.001
 - Files: crates/ticad-ui/src/dialogs/prefs_network.rs (new); crates/ticad-ui/tests/prefs_network.rs
   (new)
-- Do: Two pages in Configure ticad…: *Updates* (notify about new versions, notify about plugin
-  updates, feed address, Check Now) and *Data Collection* (send crash reports, send anonymous usage
-  data, each with its endpoint, a plain description of what is sent, Show What Would Be Sent, and
-  View Request Log). Switches apply at once and both pages have Reset to Defaults.
-- Tests: req_ui_273_updates_page_has_notification_switch;
-  req_ui_274_crash_reporting_is_off_by_default (screenshot of the page in a fresh profile);
-  req_ui_275_usage_data_is_off_by_default; prefs_network_reset_restores_off.
+- Do: Two pages in Configure ticad…: *Updates* (notify about new ticad releases, on by default, with
+  a line saying that it reads the ticad GitHub releases once a day; notify about plugin updates;
+  include pre-releases; Check Now) and *Data Collection* (send anonymous usage data, off by default,
+  with its endpoint, a plain description of what is sent and Show What Would Be Sent; a paragraph
+  saying that crash reports are never sent automatically and how the review and GitHub issue work,
+  with Show Last Crash Report; and View Request Log). Switches apply at once and both pages have
+  Reset to Defaults.
+- Tests: req_ui_273_updates_page_switch_turns_notification_off;
+  req_ui_274_no_automatic_crash_reporting_setting_exists (screenshot of the page in a fresh
+  profile); req_ui_275_usage_data_is_off_by_default; prefs_network_reset_restores_defaults (updates
+  on, usage off).
 - Review focus: UIG-093, UIG-094; the descriptions say exactly what is sent in plain words (UIG-118
   to UIG-127); no pre-ticked consent; the request log is readable from here.
 
@@ -566,16 +610,22 @@ screen.
 - Depends on: T5.012, T5.001, T5.002
 - Files: crates/ticad-ui/src/update_notice.rs (new); crates/ticad-project/src/update_check.rs (new);
   crates/ticad-ui/tests/update_notice.rs (new)
-- Do: When `updates.notify` is on and a feed address is configured, fetch the feed at most once a
-  day as a background job and, when a newer version exists, show one inline message with the
-  version, Release Notes and Don't Show Again for This Version. ticad does not download or install
-  anything. With `updates.notify` off there is no request and no message. Distribution packages may
-  ship with the feed address empty, which also means no check.
-- Tests: req_ui_272_newer_version_shows_notification (loopback feed; screenshot);
-  req_ui_273_disabled_notifications_make_no_request_and_show_nothing; update_check_at_most_daily;
-  update_check_failure_is_silent_and_logged.
-- Review focus: the message is not modal and not repeated (UIG-113 to UIG-117); no check before the
-  first-run offer has been shown; network failure never delays start-up.
+- Do: When `updates.notify` is on (the default), read the release list of the ticad GitHub
+  repository at most once a day as a background job through the gate and, when a newer release
+  exists, show one inline message with the version, Release Notes (opens the release page) and Don't
+  Show Again for This Version. ticad does not download or install anything. With `updates.notify`
+  off there is no request and no message (REQ_UI_273). The repository is private at present and may
+  be unreachable for other reasons: an `Unreachable` result (not found, forbidden, rate limited, no
+  network, timeout) gives no message and no status-bar note, is written once to the request log, and
+  is not retried before the next day.
+- Tests: req_ui_272_newer_release_on_github_shows_notification (loopback server standing in for the
+  releases address; screenshot); req_ui_272_check_is_on_by_default_and_at_most_daily;
+  req_ui_273_disabled_notifications_make_no_request_and_show_nothing;
+  update_check_unreachable_repository_is_quiet (404, 403, 429, refused connection and timeout: no
+  message, one log line, next attempt a day later); update_check_never_delays_start_up.
+- Review focus: the message is not modal and not repeated (UIG-113 to UIG-117); the request carries
+  nothing but the ticad version in its client name (no installation ID); the first-run tour says
+  that the check exists and where to turn it off; network failure never delays start-up.
 
 #### T5.033 Package manager core [M]
 - Requirements: REQ_UI_233
@@ -894,21 +944,25 @@ The features that sit on wave 2, and the checks that close the stage's own requi
 - Review focus: the test fails on a new unlabelled control; no exclusion list beyond
   plugin-contributed screens.
 
-#### T5.053 Zero-request default test [S]
+#### T5.053 Default network behaviour test [S]
 - Requirements: REQ_UI_274, REQ_UI_275, REQ_UI_273
 - Architecture: ARCH_UI_015
 - Depends on: T5.029, T5.030, T5.032, T5.033, T5.039, T5.034
 - Files: crates/ticad-ui/tests/zero_network.rs (new); scripts/zero_network.sh (new)
-- Do: An end-to-end test that runs a long scripted session (open, edit, DRC, outputs, a forced
-  crash and restart, the tour, the part search and packages panels) in a fresh profile inside a
-  network namespace whose only route is a recording proxy, and expects no connection attempt at
-  all. A second run enables each feature in turn against loopback endpoints and expects requests
-  only from the feature just enabled.
-- Tests: req_ui_274_req_ui_275_default_profile_makes_no_network_request;
-  req_ui_273_updates_disabled_makes_no_request; each_feature_requests_only_when_enabled.
+- Do: An end-to-end test that runs a long scripted session (open, edit, DRC, outputs, a forced crash
+  and restart, the tour, the part search and packages panels) in a fresh profile inside a network
+  namespace whose only route is a recording proxy. With the defaults it expects exactly the release
+  check to the ticad GitHub repository's address (answered by the proxy as not found, as the private
+  repository does) at most once, no message about it, and no other connection attempt; after the
+  crash nothing is sent and the browser opener is not called. A second run with update notification
+  off expects no connection attempt at all. A third enables each other feature in turn against
+  loopback endpoints and expects requests only from the feature just enabled.
+- Tests: req_ui_274_req_ui_275_default_profile_sends_no_crash_or_usage_data;
+  default_profile_requests_only_the_release_check;
+  req_ui_273_updates_disabled_makes_no_request_at_all; each_feature_requests_only_when_enabled.
 - Review focus: the test observes sockets, not ticad's own log; DNS lookups count as requests;
-  co-editing and the agent's model connection are off in the scripted session and are checked to
-  be off by default.
+  co-editing and the agent's model connection are off in the scripted session and are checked to be
+  off by default.
 
 #### T5.054 Schema reference and examples check [S]
 - Requirements: none (infrastructure)
@@ -916,7 +970,7 @@ The features that sit on wave 2, and the checks that close the stage's own requi
 - Depends on: T5.010, T5.011, T5.012, T5.013, T5.014, T5.015, T5.034
 - Files: docs/user/reference/schemas/index.rst (new); docs/user/reference/schemas/examples/ (new);
   crates/ticad-lib/tests/schema_examples.rs (new)
-- Do: Gather the seven schema pages (update feed, package and repository index, crash report, usage
+- Do: Gather the seven schema pages (release list as read from GitHub, package and repository index, crash report, usage
   data, database library configuration, component service, part provider) under one index with a
   JSON Schema file and a worked example each, and a small example server script per HTTP schema so a
   user can stand one up. A test parses every example with the real parsers.
@@ -1206,48 +1260,47 @@ store before and after screenshots under `docs/release/uig/shots/<screen>/`.
   No fixes in this task.
 - Tests: latency_run_recorded_on_hardware_gpu_and_lavapipe;
   latency_report_lists_every_event_over_5ms.
-- Review focus: the run was not void (foreign load recorded); every screen of the catalogue was
-  exercised, not only the canvas; the maximum is reported.
+- Review focus: the run waited for a quiet machine and was not void (load samples recorded); every
+  screen of the catalogue was exercised, not only the canvas; the maximum is reported.
 
 #### T5.077 Measure: frame rate and UI-thread time [S]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_REND_002, ARCH_CORE_010
 - Depends on: T5.019
 - Files: bench/release/framerate/ (new: run output and report)
-- Do: Measure pan and zoom frame rate on the board of 20,000 components, 200,000 track segments
-  and 50 layers, at 1080p and 4K, in both themes and with all layers visible; and record every
-  UI-thread section over 1 ms on the largest reference board (UIG-107). Report the minimum frame
-  rate, the slowest frames and their cause.
+- Do: Measure pan and zoom frame rate on the board of 20,000 components, 200,000 track segments and
+  50 layers, at 1080p and 4K, in both themes and with all layers visible; and record every UI-thread
+  section over 1 ms on the largest reference board (UIG-107). Report the minimum frame rate, the
+  slowest frames and their cause.
 - Tests: framerate_run_recorded_at_1080p_and_4k; ui_thread_sections_over_1ms_listed.
-- Review focus: the minimum, not the average, is compared with 30; the previous-image path
-  (UIG-108) is exercised.
+- Review focus: the minimum, not the average, is compared with 30; the previous-image path (UIG-108)
+  is exercised. The hardware run waited for a quiet machine and was not void.
 
 #### T5.078 Measure: multi-core scaling and determinism [S]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_CORE_010, ARCH_CORE_009
 - Depends on: T5.019
 - Files: bench/release/scaling/ (new: run output and report)
-- Do: Run full DRC, full zone fill, the connectivity rebuild and fabrication output on the
-  largest reference board at 1, 2, 4 and 8 threads, five repetitions each; report the factor at 8
-  threads per operation, the serial fraction, and whether results are identical at every thread
-  count.
+- Do: Run full DRC, full zone fill, the connectivity rebuild and fabrication output on the largest
+  reference board at 1, 2, 4 and 8 threads, five repetitions each; report the factor at 8 threads
+  per operation, the serial fraction, and whether results are identical at every thread count.
 - Tests: scaling_run_recorded_for_four_operations; scaling_results_identical_across_thread_counts.
-- Review focus: the run was not void; the thread limit was honoured; the comparison is of
-  results, not of timings only.
+- Review focus: the run waited for a quiet machine and was not void; the comparison is of results,
+  not of timings only.
 
 #### T5.079 Measure: GPU compute on and off, one and two GPUs [S]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_REND_006
 - Depends on: T5.019
 - Files: bench/release/gpu/ (new: run output and report)
-- Do: For each data-parallel stage (DRC broad phase, zone rasterisation, connectivity, routing
-  cost grids, placement scoring, output rasterisation) run with GPU compute off, on with the
-  4070 Ti, on with the 4070, and on with both. Report time per stage and configuration, whether
-  the automatic choice picked the faster path, and whether every result is identical to the CPU
-  result.
+- Do: For each data-parallel stage (DRC broad phase, zone rasterisation, connectivity, routing cost
+  grids, placement scoring, output rasterisation) run with GPU compute off, on with the 4070 Ti, on
+  with the 4070, and on with both. Report time per stage and configuration, whether the automatic
+  choice picked the faster path, and whether every result is identical to the CPU result.
 - Tests: gpu_on_off_results_identical_per_stage; gpu_run_recorded_for_one_and_two_devices.
 - Review focus: identity is exact (the same board, the same violations in the same order), not
-  approximate; a GPU busy with another user's job is handled without failure.
+  approximate; a GPU busy with another user's job means waiting (the quiet-machine wait covers each
+  GPU's utilisation), never a failure and never touching that job.
 
 #### T5.080 Measure: long-session stability and memory [S]
 - Requirements: none (infrastructure)
@@ -1255,12 +1308,13 @@ store before and after screenshots under `docs/release/uig/shots/<screen>/`.
 - Depends on: T5.019
 - Files: scripts/soak.sh (new); bench/release/soak/ (new: run output and report)
 - Do: A two-hour scripted session on a large board (routing, undo and redo, zone refills, DRC,
-  checkpoints, panel changes, theme and scale changes, open and close of boards) recording
-  resident memory, GPU memory, snapshot count, handle count and latency over time. Report any
-  growth without bound, any crash and any latency drift.
+  checkpoints, panel changes, theme and scale changes, open and close of boards) recording resident
+  memory, GPU memory, snapshot count, handle count and latency over time. Report any growth without
+  bound, any crash and any latency drift.
 - Tests: soak_run_completes_without_crash; soak_memory_returns_to_baseline_after_close.
-- Review focus: old snapshots are released; GPU buffers of closed boards are freed; the run does
-  not starve other users of the machine (thread limit set).
+- Review focus: old snapshots are released; GPU buffers of closed boards are freed; the soak starts
+  after the quiet-machine wait and records foreign load throughout; growth figures from a period
+  with foreign load are marked, not used; no other process is touched.
 
 #### T5.081 Text review: engine, DRC and routing messages [S]
 - Requirements: none (infrastructure)
@@ -1398,7 +1452,7 @@ store before and after screenshots under `docs/release/uig/shots/<screen>/`.
 - Depends on: T5.022, T5.007, T5.006
 - Files: packaging/deb/ (new: control, rules, copyright, changelog, build.sh)
 - Do: Build a `.deb` for current Debian and Ubuntu from the install tree with correct dependencies,
-  the documentation in a separate `ticad-doc` package, and the update feed address left empty so the
+  the documentation in a separate `ticad-doc` package, and a packager's switch that builds with update notification off by default, so that the
   distribution's package manager stays in charge of updates.
 - Tests: deb_passes_lintian; deb_installs_and_removes_cleanly_in_container;
   deb_declares_runtime_dependencies.
@@ -1800,7 +1854,7 @@ the rest.
 - Tests: clean_container_install_and_smoke_passes_for_each_distribution;
   installed_tree_has_docs_samples_templates; hardware_clean_machine_checklist_signed_off.
 - Review focus: the containers really are minimal (the dependency list is what the package
-  declares); the first start in a fresh profile makes no network request; uninstalling leaves
+  declares); the first start in a fresh profile makes no request other than the release check; uninstalling leaves
   nothing but user files.
 
 ### Wave 6
@@ -1831,15 +1885,15 @@ candidate and the gate.
 - Architecture: ARCH_CORE_010
 - Depends on: T5.108, T5.109, T5.110, T5.111, T5.112
 - Files: bench/release/final/ (new: run output and signed report)
-- Do: With all fixes merged, run the whole release performance harness three times on the RTX
-  4070 Ti/4070 machine at times when it is not otherwise loaded, and once on lavapipe in CI. All
-  three hardware runs must pass every limit: 5 ms maximum for every input event, 30 frames per
-  second minimum, 5 times at 8 cores for the four operations, identical results with GPU compute
-  on and off and at every thread count. A void run is repeated, not counted.
+- Do: With all fixes merged, run the whole release performance harness three times on the RTX 4070
+  Ti/4070 machine, each run after the quiet-machine wait and under its guard, and once on lavapipe
+  in CI. All three hardware runs must pass every limit: 5 ms maximum for every input event, 30
+  frames per second minimum, 5 times at 8 cores for the four operations, identical results with GPU
+  compute on and off and at every thread count. A void run is repeated, not counted.
 - Tests: final_perf_three_hardware_runs_pass_every_limit; final_perf_lavapipe_identity_passes;
   final_perf_report_stored.
-- Review focus: no run was dropped for any reason other than recorded foreign load; the build
-  measured is the release candidate's commit.
+- Review focus: no run was dropped for any reason other than being void or not measured by the
+  quiet-machine rules; the build measured is the release candidate's commit.
 
 #### T5.121 Documentation screenshots and final read-through [S]
 - Requirements: none (infrastructure)
@@ -1863,7 +1917,8 @@ candidate and the gate.
 - Do: Write the release process and automate it: version bump and tag, the release workflow that
   builds in the release container, runs the full suite and the clean-machine test, builds the
   tarball, the `.deb`, the documentation and the debug symbols, writes checksums and signatures, and
-  publishes the artefacts and the update feed entry. Include the change log format, the
+  publishes the artefacts as a GitHub release of the ticad repository, which is what the release
+  check of installed copies reads. Include the change log format, the
   release-candidate period, how a failed release is withdrawn, and how patch releases branch.
 - Tests: release_script_dry_run_produces_all_artefacts;
   release_workflow_refuses_untagged_or_dirty_tree; checksums_and_signatures_verify.
@@ -1904,12 +1959,12 @@ candidate and the gate.
 - Depends on: T5.052, T5.053, T5.115, T5.040, T5.050, T5.051, T5.048, T5.049, T5.046, T5.047,
   T5.023, T5.024, T5.025, T5.026, T5.027, T5.031, T5.009, T5.084, T5.099, T5.100, T5.105
 - Files: docs/release/gate5.md (new); scripts/stage_gate.py (report output only, if needed)
-- Do: Run `python3 scripts/stage_gate.py 5` on the release candidate commit: all 1,220 requirements
+- Do: Run `python3 scripts/stage_gate.py 5` on the release candidate commit: all 1,221 requirements
   must report pass, none missing, none failing; with the tests of stages 1 to 4 unchanged in number
   or weakened. Run the suite on lavapipe in CI and the hardware-only tests on the reference machine,
   and store the per-requirement table. Compare the test list with the list at the end of stage 4 and
   explain every removed or changed acceptance test.
-- Tests: stage_gate_5_reports_1220_pass; no_acceptance_test_removed_or_weakened_since_stage_4;
+- Tests: stage_gate_5_reports_1221_pass; no_acceptance_test_removed_or_weakened_since_stage_4;
   gate_report_stored_with_commit_and_machine.
 - Review focus: a requirement passes by a test that tests the requirement; no test is skipped or
   ignored on the gate run; the 23 requirements of this stage each have a test tagged with their ID.
@@ -1919,7 +1974,7 @@ candidate and the gate.
 Stage 5, and with it the plan, ends when all of the following hold on one commit of `main`, the
 release candidate:
 
-- [ ] **Requirements.** `python3 scripts/stage_gate.py 5` reports all 1,220 requirements as
+- [ ] **Requirements.** `python3 scripts/stage_gate.py 5` reports all 1,221 requirements as
   pass: none missing, none failing, no test skipped (T5.125).
 - [ ] **This stage's 23.** REQ_UI_233, 238, 239, 241, 264, 267, 269 to 276, REQ_LIB_092,
   REQ_LIB_104 and REQ_OUT_076, and the six whole-application requirements REQ_UI_260, 263, 277,
@@ -1933,14 +1988,17 @@ release candidate:
   complete with no pointer event; the screen-reader session notes are stored; no clipping at
   100, 150 and 200 %.
 - [ ] **Performance on the RTX 4070 Ti/4070 machine,** three accepted runs on the largest
-  reference boards: maximum input latency 5 ms for every event with the worker pool saturated;
+  reference boards, each after the quiet-machine wait and not void: maximum input latency 5 ms for every event with the worker pool saturated;
   pan and zoom at 30 frames per second or more; full DRC, zone fill, connectivity rebuild and
   fabrication output at least 5 times faster on 8 cores than on 1; results identical with GPU
   compute on and off, on either GPU and both, and at every thread count. The two-hour soak run
-  shows no growth, crash or drift. No run disturbed another user's jobs.
-- [ ] **Network.** A fresh profile makes no network request in the zero-request test; each
-  feature requests only when enabled; `scripts/net_lint.py` passes; no schema page, default,
-  example or test names a supplier or service; nothing parses web pages.
+  shows no growth, crash or drift. No run touched another user's jobs.
+- [ ] **Network.** In the default-network test a fresh profile makes only the daily release check
+  to the ticad GitHub repository, and no request at all with update notification off; an
+  unreachable repository gives no message; a crash sends nothing and opens the issue page only
+  after the user has read the report and agreed; usage data is off; each other feature requests
+  only when enabled; `scripts/net_lint.py` passes; apart from the ticad repository address no
+  schema page, default, example or test names a supplier or service; nothing parses web pages.
 - [ ] **Text.** All four text review tables are complete; the string lints pass; the translation
   template is current.
 - [ ] **Documentation.** The user guide, the tl reference, the MCP reference, the command and

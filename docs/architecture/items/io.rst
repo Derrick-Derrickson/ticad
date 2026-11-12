@@ -73,16 +73,16 @@ Files ticad reads and writes other than manufacturing outputs (those are in :doc
    :crates: ticad-interop
    :satisfies: REQ_BRD_012, REQ_BRD_022, REQ_BRD_233, REQ_LIB_179, REQ_LIB_180, REQ_LIB_181
 
-   **Responsibility.** Bring drawings and pictures in as board or footprint graphics: DXF,
-   DWG and SVG with unit, scale, origin and layer mapping; raster images traced to polygons;
+   **Responsibility.** Bring drawings and pictures in as board or footprint graphics: DXF
+   and SVG with unit, scale, origin and layer mapping; raster images traced to polygons;
    reference bitmaps shown under the board for tracing and kept out of outputs.
 
    **Interfaces.** ``import_graphics(path, &GraphicsOptions) -> Vec<Graphic>`` returned as a
    commit the user places; ``trace_image(image, threshold, size) -> Vec<Polygon>``;
    ``ReferenceImage`` board item on a non-fabricated layer.
 
-   **Design.** DXF and SVG are parsed natively. DWG has no open specification, so it is read
-   through a converter library behind a feature flag. Curves stay arcs and Béziers where the
+   **Design.** DXF and SVG are parsed natively; both are open formats and no other drawing
+   format is read. Curves stay arcs and Béziers where the
    model has them and are flattened only where it does not.
 
 .. arch:: Netlist, engineering change and schematic link
@@ -116,24 +116,56 @@ Files ticad reads and writes other than manufacturing outputs (those are in :doc
    (:need:`ARCH_UI_008`) and reports ticad's selection back; any schematic tool that speaks
    the documented messages can use it.
 
-.. arch:: Autosave, recovery, file watching and local history
+.. arch:: Recovery journal, file watching and local history
    :id: ARCH_IO_006
    :status: partial
    :crates: ticad-project, ticad-ui
    :satisfies: REQ_UI_180, REQ_UI_181, REQ_UI_182, REQ_UI_183, REQ_UI_184, REQ_UI_185, REQ_UI_186, REQ_UI_213
 
-   **Responsibility.** Never lose work and never silently overwrite it: timed recovery
-   copies, an offer to restore after an abnormal exit, a timestamped local history of saved
-   versions, revert to saved, and detection of files changed on disk by another program.
+   **Responsibility.** Never lose work and never silently overwrite it: a recovery journal
+   that records every change, and the edit in progress, on disk within a second; recovery
+   from it after a crash, a kill or a power loss; a timestamped local history of saved
+   versions; revert to saved; and detection of files changed on disk by another program.
 
-   **Interfaces.** ``History::record(board_text, kind)``, ``list``, ``restore``; a watcher
-   that emits ``FileChanged`` for the board, rules and library files.
+   **Interfaces.** ``Journal::open(board path)``, ``append(Record)``, ``replay() ->
+   (commits, tool state)``, ``compact(saved revision)``; records are ``Base { board file
+   hash, revision }``, ``Commit { operations, author, time }`` and ``ToolState { tool,
+   steps }``. ``History::record(board_text, kind)``, ``list``, ``restore``. A watcher that
+   emits ``FileChanged`` for the board, rules and library files.
 
-   **Design.** Watching exists: the GUI's ``Live::watch`` reloads the board and rules when
-   they change on disk and there are no local edits. Recovery copies are written by a job
-   from a snapshot, beside the board and never over it. Local history is a directory of
-   compressed board texts with an index; because saves are deterministic, identical versions
-   are stored once.
+   **Design.** *Journal.* An append-only file beside the board (never the board file
+   itself). Each record is length-prefixed and checksummed. Commits are written in the
+   serialised form already used to replicate them between peers (:need:`ARCH_NET_001`), so
+   there is one encoding of an operation. The commit thread hands each commit to the
+   *journal writer*, a service thread, over a channel and carries on; the writer appends and
+   calls ``fdatasync``, taking together whatever arrived while the previous sync was in
+   flight. A change is therefore durable typically within tens of milliseconds and always
+   within the one-second bound; if the disk falls behind, the status bar says so. Neither
+   the UI thread nor the commit thread ever waits for the disk.
+
+   *Edits in progress.* A tool with uncommitted steps (a partly routed track, a polygon
+   half drawn, a drag) publishes its state as abstract steps, the same form in which tools
+   are driven (:need:`ARCH_UI_006`). The latest state is written as a ``ToolState`` record
+   when it changes, at most twice a second; a later record or a commit supersedes it.
+
+   *Recovery.* On opening a board, a journal whose base matches the board file means the
+   last session did not end with a save. ticad loads the board, replays the commits in order
+   (they are deterministic, and derived data is recomputed, not stored), re-enters the tool
+   with its recorded steps, and says in a message bar how many changes were recovered, with
+   the choice to discard them. A torn final record fails its checksum and is dropped. If the
+   board file has changed since the journal's base, the journal's result is offered as a
+   separate recovered version instead of being applied. Replayed commits are back on the
+   undo stack.
+
+   *Compaction.* Saving writes the board to a temporary file, syncs it, renames it over the
+   board and syncs the directory, then starts a new journal with the new base and deletes
+   the old one. The journal never grows beyond one unsaved session. At a user-set interval,
+   and if the user wishes, the journalled state is also added to the local history.
+
+   *History and watching.* Local history is a directory of compressed board texts with an
+   index; because saves are deterministic, identical versions are stored once. Watching
+   exists: the GUI's ``Live::watch`` reloads the board and rules when they change on disk
+   and there are no local edits.
 
 .. arch:: Git integration
    :id: ARCH_IO_007

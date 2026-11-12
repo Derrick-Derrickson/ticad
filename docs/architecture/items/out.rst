@@ -92,12 +92,12 @@ Outputs, documentation and release
    :status: new
    :crates: ticad-plot
    :satisfies: REQ_LIB_086, REQ_OUT_044, REQ_OUT_045, REQ_OUT_046, REQ_OUT_047, REQ_OUT_048, REQ_OUT_049,
-      REQ_OUT_050, REQ_OUT_051, REQ_OUT_052, REQ_OUT_053, REQ_OUT_054, REQ_OUT_055, REQ_OUT_056,
+      REQ_OUT_050, REQ_OUT_051, REQ_OUT_053, REQ_OUT_054, REQ_OUT_055, REQ_OUT_056,
       REQ_OUT_057, REQ_OUT_058, REQ_OUT_059, REQ_OUT_060, REQ_OUT_061, REQ_OUT_062, REQ_OUT_063,
       REQ_OUT_080, REQ_OUT_127, REQ_OUT_128
 
    **Responsibility.** Vector drawings of layers: PDF with searchable text, bookmarks,
-   metadata and component pop-ups, SVG, DXF, DWG, PostScript and HPGL, printing; with scale,
+   metadata and component pop-ups, SVG, DXF, PostScript and HPGL, printing; with scale,
    mirroring, corrections, drill marks, content filters, sketch mode, colour or monochrome,
    background, and not-fitted display.
 

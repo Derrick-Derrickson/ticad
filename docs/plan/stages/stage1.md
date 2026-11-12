@@ -52,8 +52,9 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   indexing source-compatible, with the corpus round trip and DRC parity as the safety net.
 * *5 times on 8 cores* (REQ_UI_293) leaves room for about 8.5 per cent serial time. The harness
   (T1.105) arrives in wave 3 so that two later waves can remove the serial stretches it finds
-  (T1.145). The scaling check needs a runner with 8 physical cores that is not shared with other
-  heavy jobs; the identity check runs anywhere.
+  (T1.145). The scaling check runs on the 8-core performance machine, which is shared with
+  other heavy jobs: it waits for a quiet machine (T1.151) and never touches other processes; the
+  identity check runs anywhere.
 * *Registry re-basing* (T1.032 to T1.037, T1.067, T1.068) must not change any reply text or tool
   schema agents rely on; the existing tl and MCP tests and the route-mode replay guard this.
 * *Python embedding* (T1.049) links the system CPython; CI needs the Python development package,
@@ -72,12 +73,14 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   `docs/plan/stages.csv`, scans `crates/` and `apps/` for `// req: REQ_XXX_NNN[, ...]` on the line
   above `#[test]` (and `# req:` above Python test functions under `scripts/`), runs `cargo test
   --workspace --no-fail-fast` once, parses the per-test result lines, and prints each requirement of
-  stages 1..N as pass, fail or missing with the test names; exit status 1 unless all pass. `--reqs
-  FILE` restricts the report and the exit status to the requirement IDs listed in FILE (one per
-  line, as in `docs/plan/parts/*.txt`), which is how the two parts of stage 2 are gated separately;
-  an ID in FILE that is not allocated to stages 1..N is an error. `tests/req_checks.toml` maps a
-  requirement to a shell command for checks that are not Rust tests (parity scripts, `ticad bench
-  scale --check`). Ignored tests count as missing.
+  stages 1..N as pass, fail, missing or not measured with the test names (not measured is what a
+  performance check reports, by a reserved exit status, when the quiet-machine wait of T1.151 timed
+  out; it is not a pass); exit status 1 unless all pass. `--reqs FILE` restricts the report and the
+  exit status to the requirement IDs listed in FILE (one per line, as in `docs/plan/parts/*.txt`),
+  which is how the two parts of stage 2 are gated separately; an ID in FILE that is not allocated to
+  stages 1..N is an error. `tests/req_checks.toml` maps a requirement to a shell command for checks
+  that are not Rust tests (parity scripts, `ticad bench scale --check`). Ignored tests count as
+  missing.
 - Tests: test_gate_reports_pass_fail_missing (a fixture tree with one passing, one failing and one
   untagged requirement gives the three states and exit 1); test_gate_reads_req_checks (a command
   entry that exits 0 is a pass); test_tag_with_two_ids_counts_for_both;
@@ -320,6 +323,37 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   ext_properties_survive_sexpr_prettify.
 - Review focus: the encoding has one canonical form; keys are namespaced; nothing ticad writes
   stops KiCad opening the file.
+
+#### T1.151 Quiet-machine wait for performance measurements [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_CORE_010
+- Depends on: none
+- Files: crates/ticad-agent/src/quiet.rs (new); apps/ticad/src/main.rs (`bench wait-quiet`,
+  `--wait-quiet`); scripts/wait_quiet.sh (new); crates/ticad-agent/tests/quiet.rs (new)
+- Do: The machine that measures performance is the developer's workstation (8 or more physical
+  cores, RTX 4070 Ti and RTX 4070), which also runs other people's long jobs; there is no dedicated
+  runner. Add the one mechanism every performance, scaling, latency and GPU measurement of every
+  stage uses: `quiet::wait(&QuietSpec) -> Quiet | TimedOut`, which samples, read-only, the CPU busy
+  fraction and run-queue length from `/proc` and each GPU's utilisation and memory use from the
+  driver's query interface, and returns once all are below their thresholds (defaults: CPU busy
+  below 10 per cent, each GPU below 10 per cent utilisation) continuously for a settling period
+  (default 60 s), waiting for as long as a timeout allows (default 12 hours). `quiet::guard()` keeps
+  sampling during a measurement and marks the run *void* if foreign load rose above the thresholds,
+  in which case the caller waits again and repeats. A wait that times out gives the result *not
+  measured*, which is neither a pass nor a fail: the stage gate lists the requirement as not
+  measured and the measurement is run again later. Every bench command takes `--wait-quiet` (the
+  default for `--check` on hardware) and writes the load samples before, during and after into its
+  report; `ticad bench wait-quiet` and `scripts/wait_quiet.sh` expose the wait to scripts and CI
+  jobs. The helper only reads: it never stops, signals, re-prioritises, pins or otherwise touches a
+  process it did not start, and never changes GPU settings. Identity (same result) checks need no
+  quiet machine and run anywhere.
+- Tests: quiet_wait_returns_only_after_settling_period_below_thresholds (injected samples);
+  quiet_wait_times_out_as_not_measured; quiet_guard_voids_run_when_foreign_load_rises;
+  own_child_load_is_not_counted_as_foreign; quiet_helper_issues_no_signal_and_no_priority_call
+  (source lint over the module).
+- Review focus: read-only by construction (no kill, nice, taskset, cgroup or GPU control call
+  anywhere in the module); thresholds and periods are settings recorded in every report; ticad's own
+  processes are excluded from the foreign load by process tree.
 
 ### Wave 2
 
@@ -1696,20 +1730,22 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 #### T1.105 Scaling harness: ticad bench scale [M]
 - Requirements: REQ_UI_293
 - Architecture: ARCH_CORE_010
-- Depends on: T1.014, T1.020, T1.050, T1.051, T1.052, T1.053, T1.054
+- Depends on: T1.014, T1.020, T1.050, T1.051, T1.052, T1.053, T1.054, T1.151
 - Files: crates/ticad-agent/src/scale.rs (new); apps/ticad/src/main.rs (`bench scale`);
   crates/ticad-agent/tests/scale.rs (new)
 - Do: Add `ticad bench scale BOARD [--threads 1,2,4,8] [--check] [--min-speedup 5]
-  [--identity-only]`: run full DRC, full zone fill, a connectivity rebuild and fabrication output
-  at each thread count through the job system, and print per operation the time, speed-up and
-  implied serial fraction. Hash every result (violation list, fill vertices, clusters and
-  ratsnest, every output file) and compare with the one-thread result. `--check` exits non-zero
-  below the speed-up or on any difference. Also time load and index build, reported but not
+  [--identity-only]`: run full DRC, full zone fill, a connectivity rebuild and fabrication output at
+  each thread count through the job system, and print per operation the time, speed-up and implied
+  serial fraction. Hash every result (violation list, fill vertices, clusters and ratsnest, every
+  output file) and compare with the one-thread result. `--check` exits non-zero below the speed-up
+  or on any difference. Timed runs go under the quiet-machine wait (T1.151): the speed-up is
+  measured only on a quiet machine, a void run is repeated, and a timed-out wait reports *not
+  measured*; `--identity-only` never waits. Also time load and index build, reported but not
   bounded.
 - Tests: scale_identity_on_corpus_board_1_2_8 (identity only, small board, runs in CI on any
   machine); scale_report_format_stable; scale_check_fails_on_injected_difference.
-- Review focus: timings exclude load unless asked; the one-thread run is the same code on a pool
-  of one; the report names the serial fraction so the next fixes are obvious.
+- Review focus: timings exclude load unless asked; the one-thread run is the same code on a pool of
+  one; the report names the serial fraction so the next fixes are obvious.
 
 #### T1.106 Group commands and group editing state [S]
 - Requirements: REQ_UI_171, REQ_UI_173, REQ_BRD_161
@@ -2115,15 +2151,18 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Architecture: ARCH_CORE_010
 - Depends on: T1.105, T1.016
 - Files: .github/workflows/ci.yml; .github/workflows/scale.yml (new); tests/req_checks.toml
-- Do: Add two CI jobs. *Identity*, on every push: generate the reference board (cached) and run
-  `ticad bench scale --identity-only --threads 1,2,8 --check`. *Scaling*, on a runner labelled as
-  having 8 free physical cores, on `main` and on request: `ticad bench scale --threads 1,2,4,8
-  --check --min-speedup 5`, uploading the report. Until T1.149 the scaling job reports without
-  failing. Register the scaling check for REQ_UI_293 in `tests/req_checks.toml`.
+- Do: Add two CI jobs. *Identity*, on every push, on any runner: generate the reference board
+  (cached) and run `ticad bench scale --identity-only --threads 1,2,8 --check`. *Scaling*, on `main`
+  and on request, on the performance machine as a self-hosted runner (it has the 8 physical cores;
+  it is not a dedicated machine): `ticad bench scale --threads 1,2,4,8 --check --min-speedup 5
+  --wait-quiet`, which waits for a quiet machine (T1.151) before timing, repeats a void run, and
+  uploads the report with its load samples. Until T1.149 the scaling job reports without failing.
+  Register the scaling check for REQ_UI_293 in `tests/req_checks.toml`.
 - Tests: test_scale_jobs_present_in_workflows (workflow lint); the identity job itself passing on
   the pull request.
-- Review focus: the scaling job never runs on a shared or oversubscribed machine (it checks free
-  cores first and reports "not measured" instead of a false failure); the reference board is not
+- Review focus: the scaling job measures only under the quiet-machine wait (T1.151) and reports *not
+  measured*, never a false failure, when the machine does not become quiet in time; it touches no
+  other process; the job's own time limit is longer than the wait; the reference board is not
   committed to the repository.
 
 #### T1.131 Unicode text in designs [S]
@@ -2418,10 +2457,11 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Depends on: T1.107, T1.011, T1.019
 - Files: crates/ticad-agent/src/scale.rs (`bench latency`); apps/ticad/src/main.rs;
   crates/ticad-agent/tests/latency_under_load.rs (new)
-- Do: Add `ticad bench latency BOARD`: with a full DRC and a zone fill running as foreground
-  jobs and the pool saturated, issue a stream of read-only snapshot queries (probe, pick) from a
-  thread standing in for the UI thread and interactive-class jobs (a short route search), and
-  record with `LatencyProbe` the time to each answer. This is the headless half of the latency
+- Do: Add `ticad bench latency BOARD`: with a full DRC and a zone fill running as foreground jobs
+  and the pool saturated, issue a stream of read-only snapshot queries (probe, pick) from a thread
+  standing in for the UI thread and interactive-class jobs (a short route search), and record with
+  `LatencyProbe` the time to each answer. The timed run goes under the quiet-machine wait (T1.151),
+  so the only load is the one the bench itself creates. This is the headless half of the latency
   under load check; the GUI half (frame presented within 5 ms) is stage 2 work on the same probe.
 - Tests: snapshot_queries_under_one_millisecond_while_drc_and_fill_run;
   interactive_job_starts_within_one_task_under_load; report_uses_latency_format.
@@ -2471,13 +2511,13 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Files: .github/workflows/scale.yml; tests/req_checks.toml; bench/scale-report.txt
 - Do: Switch the scaling job from reporting to enforcing: `ticad bench scale --threads 1,2,4,8
   --check --min-speedup 5` on the reference board must pass for full DRC, full zone fill,
-  connectivity rebuild and fabrication output, with every result identical to the one-thread
-  result. Commit the passing report. The gate reads this check for REQ_UI_293.
-- Tests: req_ui_293_five_times_faster_on_eight_cores (the `tests/req_checks.toml` entry running
-  the command above; pass means all four operations at or above 5 times and identity holds).
-- Review focus: the run was on 8 physical cores with nothing else heavy running (the report
-  records load average and core count); the one-core time is not inflated to flatter the ratio
-  (it is compared with the pre-stage serial time in the report).
+  connectivity rebuild and fabrication output, with every result identical to the one-thread result.
+  Commit the passing report. The gate reads this check for REQ_UI_293.
+- Tests: req_ui_293_five_times_faster_on_eight_cores (the `tests/req_checks.toml` entry running the
+  command above; pass means all four operations at or above 5 times and identity holds).
+- Review focus: the run was on 8 physical cores under the quiet-machine wait (T1.151), not void (the
+  report records the load samples and core count); the one-core time is not inflated to flatter the
+  ratio (it is compared with the pre-stage serial time in the report).
 
 #### T1.150 Stage 1 end-to-end scenario [S]
 - Requirements: none (infrastructure)
@@ -2516,9 +2556,10 @@ Stage 1 ends when every item below holds on `main`.
 5. Undo: `undo_sweep` passes.
 6. Determinism: `ticad bench scale REFBOARD --identity-only --threads 1,2,8 --check` passes
    (violations, fills, connectivity, fabrication files and the saved board byte-identical).
-7. Scaling: `ticad bench scale REFBOARD --threads 1,2,4,8 --check --min-speedup 5` passes on an
-   idle machine with 8 physical cores, and the report is committed in `bench/scale-report.txt`.
-8. Concurrency: `ticad bench latency REFBOARD` shows snapshot queries answered within 1 ms and
+7. Scaling: `ticad bench scale REFBOARD --threads 1,2,4,8 --check --min-speedup 5` passes on the
+   performance machine (8 physical cores) under the quiet-machine wait (T1.151), run not void,
+   and the report with its load samples is committed in `bench/scale-report.txt`.
+8. Concurrency: `ticad bench latency REFBOARD`, also under the quiet-machine wait, shows snapshot queries answered within 1 ms and
    interactive jobs started within one task while a full DRC and a zone fill run; the thread
    limit test passes; `scripts/platform_lint.py` passes.
 9. End to end: `scripts/stage1-scenario.sh` passes (the same board, rule file, project file and

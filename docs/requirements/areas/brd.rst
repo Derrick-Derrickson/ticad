@@ -272,11 +272,11 @@ Board outline and mechanical definition
    :allegro: yes
    :ticad: unassessed
 
-   ticad shall import DXF, DWG and SVG files with a user-set unit, scale, origin offset and source-layer to board-layer mapping.
+   ticad shall import DXF and SVG files with a user-set unit, scale, origin offset and source-layer to board-layer mapping.
 
    KiCad 'Import Graphics' dialog (DXF, SVG; layer, scale, offset, place interactively). Altium 'File » Import » DXF/DWG' with layer mapping. OrCAD X/Allegro 'File > Import > MCAD > DXF' with layer conversion file.
 
-   Surveyed as: SRV_BRD_008, SRV_LIB_106.
+   Surveyed as: SRV_BRD_008, SRV_LIB_106, USR_031.
 
    Sources:
 
@@ -287,6 +287,7 @@ Board outline and mechanical definition
    - kicad:pcbnew/import_gfx/dialog_import_graphics.cpp
    - kicad:kicad/cli/command_pcb_export_dxf.cpp
    - https://www.ema-eda.com/how-to-page/how-to-create-a-board-outline-from-a-dxf-in-orcad-x-presto/
+   - request:USR_031
 
 .. req:: Import mechanical data from IDF and IDX
    :id: REQ_BRD_014
@@ -1111,15 +1112,16 @@ Layer stack
    :allegro: partial
    :ticad: unassessed
 
-   ticad shall show a 2D and a 3D cross-section preview of the layer stack, including via spans.
+   ticad shall show a 2D and a 3D cross-section of the layer stack, including via spans, with the 3D cross-section rendered from the board's 3D model.
 
    Altium Layerstack Visualizer (2D/3D). Allegro cross-section preview. KiCad: tabular only.
 
-   Surveyed as: SRV_BRD_035.
+   Surveyed as: SRV_BRD_035, USR_035.
 
    Sources:
 
    - https://www.altium.com/documentation/altium-designer/pcb/defining-layer-stack
+   - request:USR_035
 
 .. req:: User-defined mechanical layers
    :id: REQ_BRD_055

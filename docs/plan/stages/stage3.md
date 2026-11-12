@@ -8,7 +8,7 @@ and testability); rule validation and the rule and constraint editors; the lengt
 impedance models, screening analyses and calculators; placement automation, rooms, layout reuse
 and design blocks; mechanical items and test points; libraries, the footprint and padstack
 editors, generators, library-to-board synchronisation and foreign formats; graphics and image
-import; and GPU compute on every GPU present. 246 requirements.
+import; and GPU compute on every GPU present. 247 requirements.
 
 **Entry condition.** `scripts/stage_gate.py 2` passes. The tasks below assume what stages 1 and 2
 delivered and do not re-plan it: the command registry (ARCH_UI_003), sessions, snapshots, jobs and
@@ -51,17 +51,18 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   carries an identity test (GPU on, off, lavapipe, the other card) and the reviewer rejects any
   stage where floating point decides a result (REQ_UI_297).
 - *GPU measurements on a shared machine.* Speed and frame-isolation numbers are taken on the
-  machine with the RTX 4070 Ti and the RTX 4070, which also runs the owner's CFD jobs. The
-  benches record the load they found and report "inconclusive" rather than fail when the machine
-  is busy; no task stops, signals or re-prioritises any other process.
+  machine with the RTX 4070 Ti and the RTX 4070, which also runs the owner's CFD jobs. Every
+  timed bench uses the quiet-machine wait of stage 1: it waits until CPU load and GPU utilisation
+  have stayed below the thresholds for the settling period, repeats a void run, and reports *not
+  measured* (neither pass nor fail) if the machine never becomes quiet; no task stops, signals or
+  re-prioritises any other process.
 - *Foreign library formats.* Altium, PADS and Allegro library files are binary or loosely
   documented. Each reader is its own task with fixture files made for the test, reads only what
   the footprint model holds, and logs what it drops (REQ_LIB_085). The stage 4 board importers
   reuse these parsers.
 - *Requirements that lean on stage 4.* A requirement whose statement needs the 3D viewer, panel
   outputs or managed libraries is allocated to stage 4; the stage 3 task keeps the groundwork
-  and says so. The list, and the two open points that need the owner's decision, are in the Gate
-  section.
+  and says so. The list is in the Gate section.
 
 ### Wave 1
 
@@ -718,6 +719,35 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 - Tests: req_rul_024_every_rule_kind_property_and_function_documented (fails when one is added
   without an entry); req_rul_024_help_for_token_under_cursor; req_rul_024_rule_help_command_text.
 - Review focus: wording rules UIG-118, UIG-122; every example is valid (each is parsed in the test).
+
+#### T3.193 Wire bond object: model, file, connectivity and commands [M]
+- Requirements: REQ_RUL_220
+- Architecture: ARCH_MODEL_003, ARCH_MODEL_001, ARCH_CONN_001
+- Depends on: none
+- Files: crates/ticad-model/src/wire_bond.rs (new); crates/ticad-model/src/item.rs (one variant);
+  crates/ticad-conn/src/lib.rs (bond edges); crates/ticad-edit/src/commands/wire_bond.rs (new);
+  crates/ticad-model/tests/req_wire_bond_object.rs (new)
+- Do: Add the item kind `WireBond { uuid, die_pad, finger_pad, diameter, material, loop_profile, net
+  }`: the two ends name pads by UUID (a pad of the die's footprint and a substrate bond-finger pad),
+  the diameter is a length, the material a name (gold, aluminium, copper or user text), the loop
+  profile a kind with a loop height and optional intermediate points, and the net is that of its
+  pads (a bond between pads of different nets is refused). It implements `Reflect`, so `object.add`,
+  `object.set`, `object.get` and `object.remove` work on it and it is undoable like every item; it
+  is stored in the board file through the extension properties of stage 1, so KiCad ignores it and
+  ticad round-trips it. Connectivity treats a bond as a connection between its two pads, so the
+  ratsnest line between them goes away and the unrouted count drops. Register `place.wire_bond
+  DIE_PAD FINGER_PAD [diameter] [material] [loop]`, `edit.wire_bond` and `place.wire_bonds_auto
+  DIE_REF` (the nearest free finger pad of the same net for every die pad). A bond follows its pads
+  when either footprint moves and is removed with either pad.
+- Tests: req_rul_220_wire_bond_joins_die_pad_to_bond_finger_with_diameter_material_loop_profile_and_net
+  (place by command, read every property back, save and reload byte-identically);
+  req_rul_220_place_edit_and_delete_by_command_each_one_undo_step (registry, tl and MCP give
+  identical boards); wire_bond_connects_its_pads_in_connectivity;
+  wire_bond_between_different_nets_refused;
+  wire_bond_follows_moved_footprint_and_is_removed_with_its_pad;
+  board_with_wire_bonds_still_opens_in_kicad.
+- Review focus: ends are pad UUIDs, never coordinates; lengths are integer nanometres; no per-kind
+  code in the generic object commands; boards without bonds are byte-identical to before.
 
 ### Wave 2
 
@@ -1830,6 +1860,27 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   one-line reason, the board unchanged); table rules UIG-100 to UIG-103; a panel, not a dialog
   (UIG-089); no rule state held by the panel.
 
+#### T3.194 Wire bonds on the canvas: display and bonding tool [S]
+- Requirements: REQ_RUL_220
+- Architecture: ARCH_MODEL_003, ARCH_UI_006, ARCH_REND_004
+- Depends on: T3.193
+- Files: crates/ticad-render/src/scene.rs (bond primitives);
+  crates/ticad-edit/src/tools/wire_bond.rs (new); crates/ticad-ui/tests/req_wire_bond_tool.rs (new)
+- Do: Draw each wire bond in the board scene as a line of its diameter from the die pad to the bond
+  finger, on a Wire Bonds object class with its own visibility and colour token, pickable and
+  selectable like a track. Add the bonding tool on the tool framework: click a die pad, then a
+  bond-finger pad (valid targets of the same net are highlighted, others refused with the reason),
+  repeating until Escape; the tool options bar holds diameter, material and loop profile. A selected
+  bond is edited in the Properties panel and deleted with Delete. The tool issues the
+  `place.wire_bond` command of T3.193 only.
+- Tests: req_rul_220_user_places_edits_and_deletes_wire_bond_on_canvas (UI test: place two bonds
+  with the tool, change the diameter of one in the Properties panel, delete the other; the canvas
+  screenshot shows each state and the board equals the one made by commands);
+  wire_bond_class_visibility_toggle; bonding_tool_refuses_pad_of_other_net_with_reason.
+- Review focus: UIG-055 to UIG-059 (tool rules, rejection with reason), UIG-045 (bonds
+  distinguishable from tracks by pattern, not colour alone); the Gerber and drill outputs do not
+  contain bonds.
+
 ### Wave 3
 
 #### T3.109 Impedance profiles and impedance-driven geometry [M]
@@ -2128,19 +2179,21 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 #### T3.126 Wire bond checks [S]
 - Requirements: REQ_RUL_144
 - Architecture: ARCH_DRC_007, ARCH_RULE_001
-- Depends on: T3.005
+- Depends on: T3.005, T3.193
 - Files: crates/ticad-drc/src/checks/wire_bond.rs (new); crates/ticad-rules/src/wire_bond.rs (new);
   crates/ticad-drc/tests/req_wire_bond.rs (new)
 - Do: A rule kind `wire_bond` (minimum and maximum bond length, minimum bond-finger pad size and
-  pitch, maximum bond angle, no crossing bonds) and its check for chip-on-board designs. The model
-  has no wire object, so a bond is derived: a connection between a pad flagged as a die pad and a
-  pad flagged as a bond finger on the same net (two pad fabrication properties added here), taken as
-  a straight line between pad centres.
+  pitch, minimum spacing between adjacent wires given their diameters, maximum bond angle from the
+  die edge normal, no crossing bonds, allowed wire diameters and materials) and its check for
+  chip-on-board designs, run on the wire bond objects of T3.193: length and angle are measured
+  between the two pads along the bond, pitch and size on the finger pads that bonds end on, and
+  crossings between bonds in plan view. Nothing is derived from pad flags.
 - Tests: req_rul_144_bond_too_long_and_too_short; req_rul_144_finger_pitch_and_size;
-  req_rul_144_crossing_bonds_flagged; req_rul_144_board_without_die_pads_has_no_violations.
-- Review focus: the two pad properties round-trip in the board file and are ignored by KiCad; the
-  derived bond is stated in the violation text; bonds are excluded from the unrouted count only when
-  the rule says so.
+  req_rul_144_wire_spacing_and_angle; req_rul_144_crossing_bonds_flagged;
+  req_rul_144_board_without_wire_bonds_has_no_violations.
+- Review focus: each violation names the bond objects and gives the measured and required values;
+  crossings use exact integer geometry; a die pad without a bond is reported by the unconnected
+  check, not here.
 
 #### T3.127 Current capacity check [S]
 - Requirements: REQ_RUL_197
@@ -2270,16 +2323,17 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   read-back included); the table is cached per adapter set. `ticad bench gpu BOARD [--check]` runs
   each of the six stages (DRC, zone fill, connectivity rebuild, routing search, placement scoring,
   output rasterisation) both ways on the board, prints both times, the choice made and whether
-  results were identical, and records the machine's load (CPU and GPU utilisation found at the
-  start).
+  results were identical, and runs its timed part under the stage 1 quiet-machine wait
+  (`--wait-quiet`), with the load samples in the report. Calibration on a user's machine does not
+  wait; it takes the best of several short runs.
 - Tests: req_ui_296_dispatch_picks_faster_path_per_stage (injected timings);
   req_ui_296_bench_gpu_lists_six_stages_with_choice;
   req_ui_296_gpu_faster_stages_run_on_gpu_on_largest_board (hardware: RTX 4070 Ti and RTX 4070,
-  largest reference board; reports "inconclusive" when the machine is loaded);
-  calibration_runs_in_background_and_is_cached.
-- Review focus: calibration never blocks start-up or a frame; the bench only reads load figures and
-  touches no other process; with `gpu.compute=off` every stage runs on the CPU; a stage slower on
-  the GPU at every size is reported so it can be removed.
+  largest reference board; after the quiet-machine wait; *not measured* if the machine never becomes
+  quiet); calibration_runs_in_background_and_is_cached.
+- Review focus: calibration never blocks start-up or a frame; the bench waited for a quiet machine,
+  was not void and touches no other process; with `gpu.compute=off` every stage runs on the CPU; a
+  stage slower on the GPU at every size is reported so it can be removed.
 
 #### T3.135 GPU and CPU identity check in CI [S]
 - Requirements: REQ_UI_297
@@ -2307,13 +2361,14 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 - Do: `ticad bench frames BOARD --during gpu-compute`: with the latency probe of stage 2, pan and
   zoom the largest reference board while a forced-GPU batch DRC and a zone refill loop run, and
   report the input-to-present maximum and frame times with compute on the second adapter, and again
-  with one adapter only (sliced submission). Passes when the 5 ms input bound and 30 frames per
-  second hold in both arrangements.
+  with one adapter only (sliced submission). The hardware runs go under the stage 1 quiet-machine
+  wait. Passes when the 5 ms input bound and 30 frames per second hold in both arrangements.
 - Tests: req_ui_298_frame_times_unaffected_with_compute_on_second_gpu (hardware: renders on the RTX
   4070 Ti, computes on the RTX 4070); req_ui_298_single_gpu_sliced_compute_keeps_frame_bound
   (hardware, one adapter enabled); frames_bench_runs_on_lavapipe_without_bound (CI smoke test).
-- Review focus: the bench states which adapter did what, from the driver's own names; "inconclusive"
-  when the machine was loaded by other work at the start; nothing is killed or re-prioritised.
+- Review focus: the bench states which adapter did what, from the driver's own names; the run waited
+  for a quiet machine and was not void, or is recorded as *not measured*; nothing is killed or
+  re-prioritised.
 
 #### T3.137 Automatic placement [M]
 - Requirements: REQ_BRD_134
@@ -2801,23 +2856,6 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 - Review focus: import mapping is one of the cases where a dialog is right (UIG-090); the import
   parses in a job with progress (UIG-110); the result is one undo step; the mapping is remembered
   per source file name.
-
-#### T3.165 DWG import through a converter library [S]
-- Requirements: REQ_BRD_012
-- Architecture: ARCH_IO_004
-- Depends on: T3.104
-- Files: crates/ticad-interop/src/graphics/dwg.rs (new); crates/ticad-interop/Cargo.toml (feature
-  `dwg`); crates/ticad-interop/tests/req_dwg.rs (new)
-- Do: Behind the Cargo feature `dwg`, read DWG through LibreDWG (GPL-3, compatible with ticad's
-  licence) into `ParsedDrawing`, mapping the same entity set as the DXF parser. Without the feature,
-  or for a DWG version the library cannot read, `import.graphics` replies with a message that names
-  the file's version and says to export DXF.
-- Tests: req_brd_012_dwg_file_imported_with_feature_enabled;
-  req_brd_012_dwg_without_feature_gives_actionable_message;
-  dwg_unsupported_version_reported_with_version.
-- Review focus: the open point on DWG stands: coverage of recent DWG versions is incomplete and the
-  task documents which versions pass; the dependency is optional and never linked by default without
-  the owner's decision; C library input is bounded and failures are errors, not crashes.
 
 #### T3.166 Image to polygons and logo placement [S]
 - Requirements: REQ_LIB_180, REQ_BRD_233
@@ -3311,7 +3349,7 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 Stage 3 ends when every item below holds on `main`.
 
 1. **Requirement tests.** `python3 scripts/stage_gate.py 3` reports every requirement of stages
-   1, 2 and 3 as pass (no fail, no missing): the 246 requirements of this stage and the 706 of
+   1, 2 and 3 as pass (no fail, no missing): the 247 requirements of this stage and the 705 of
    the earlier stages.
 2. **Plan check.** `python3 scripts/plan_check.py --reqs docs/plan/parts/stage3.txt
    docs/plan/stages/stage3.md` reports 0 problems.
@@ -3340,8 +3378,8 @@ Stage 3 ends when every item below holds on `main`.
       suite against a profile, and the screening analyses; export route quality.
    9. Swap one footprint, update all footprints matching a filter from the library, and read
       the association report.
-5. **GPU compute** on the machine with the RTX 4070 Ti and the RTX 4070, run when the machine is
-   not loaded by other work (the benches report "inconclusive" otherwise; no other process is
+5. **GPU compute** on the machine with the RTX 4070 Ti and the RTX 4070, each timed run after
+   the quiet-machine wait of stage 1 (not void; *not measured* is not a pass; no other process is
    stopped or re-prioritised):
    - `ticad bench gpu BOARD --check` on the largest reference board: each of the six stages
      runs on the GPU where calibration found it faster, and every result is identical
@@ -3377,9 +3415,6 @@ the groundwork:
 | REQ_LIB_106 | the statement asks for the footprint, the 3D model file and the metadata to be imported and linked in one action; viewing the model is a different requirement |
 | REQ_RUL_198 | the suite runs in-design and as sign-off on the board; sign-off on generated output data is REQ_OUT_187 (stage 4), which calls the same suite |
 
-**Open points for the owner.**
-
-| Requirement | Planned | Decision needed |
-|---|---|---|
-| REQ_BRD_012 | DXF and SVG natively; DWG through LibreDWG behind an optional Cargo feature, with partial DWG version coverage (T3.165) | whether a GPL-3 C library behind a feature is acceptable for DWG, or DWG is dropped from the statement |
-| REQ_RUL_144 | wire bond rules checked on bonds derived from pads flagged die pad and bond finger (T3.126) | whether a wire bond object should be added to the model; no requirement of any stage adds one |
+**Owner's decisions applied.** Wire bonds are board objects (REQ_RUL_220: T3.193, T3.194) and
+the wire bond checks of REQ_RUL_144 run on them (T3.126). DWG import is dropped: REQ_BRD_012 is
+DXF and SVG only, and no DWG library is linked.

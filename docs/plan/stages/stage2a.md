@@ -16,7 +16,7 @@ and snapshots (ARCH_CORE_005, ARCH_CORE_008), the job scheduler (ARCH_CORE_004),
 scope language (ARCH_RULE_002), the software-renderer fallback (ARCH_REND_001) and the
 measurement tools (ARCH_CORE_010) exist.
 
-**Exit condition.** Every requirement in `docs/plan/parts/stage2a.txt` (242) has a passing
+**Exit condition.** Every requirement in `docs/plan/parts/stage2a.txt` (241) has a passing
 acceptance test, the 5 ms and 30 fps measurements pass on the GPU machine, and the end-to-end
 scenario in the Gate section runs. The stage 2 gate itself needs part B as well.
 
@@ -60,8 +60,10 @@ tooltip models and `history.list` are stage 1 data that this part draws.
 - *Frame rate on large boards.* Cached layer textures for 50 layers must fit in GPU memory;
   T2.022, T2.024 and T2.025 carry this and T2.127 measures it.
 - *GPU measurements.* They need the RTX 4070 Ti / 4070 machine, which is shared with other
-  long-running jobs: runs record the machine's load, are repeated when it is busy, and never
-  stop or reprioritise anything.
+  long-running jobs. Every timed run uses the quiet-machine wait of stage 1 (T1.151): it waits
+  until CPU load and GPU utilisation have been below the thresholds for the settling period,
+  repeats a run that foreign load made void, reports *not measured* if the machine never
+  becomes quiet, and never stops, signals or re-prioritises anything.
 - *Shortcut presets.* The four tools' default shortcuts must be tabulated from their published
   documentation before the presets can be written (T2.018 to T2.021); the
   presets bind part B's commands too, so they are complete only at the gate.
@@ -1810,15 +1812,16 @@ tooltip models and `history.list` are stage 1 data that this part draws.
 - Do: Add `ticad bench fps BOARD`: a scripted pan and zoom tour on the large reference board in the
   real app, reporting frame times in the stage 1 report format; `--check` fails below 30 frames per
   second (99th percentile frame time above 33.3 ms). The acceptance run is on the GPU machine (RTX
-  4070 Ti and RTX 4070); CI runs the same tour on lavapipe for correctness only. The large reference
-  board is the one `ticad bench refboard` of stage 1 writes (20,000 components, 200,000 track
-  segments, 50 layers by default); the test asserts those counts before measuring.
+  4070 Ti and RTX 4070) under the stage 1 quiet-machine wait (`--wait-quiet`), which
+  `scripts/gpu_bench.sh` applies to every timed run; CI runs the same tour on lavapipe for
+  correctness only. The large reference board is the one `ticad bench refboard` of stage 1 writes
+  (20,000 components, 200,000 track segments, 50 layers by default); the test asserts those counts
+  before measuring.
 - Tests: req_ui_253_pan_zoom_30_fps_on_large_board (GPU machine, both cards);
   fps_tour_images_match_reference (CI, lavapipe); fps_board_meets_required_size (the stage 1
   reference board has at least 20,000 components, 200,000 track segments and 50 layers).
-- Review focus: The run records GPU and CPU load from other jobs and is repeated when the machine is
-  busy; it never stops or reprioritises other users' jobs; no frame in the tour redraws geometry on
-  the UI thread.
+- Review focus: The run waited for a quiet machine, was not void (load samples in the report) and
+  touched no other process; no frame in the tour redraws geometry on the UI thread.
 
 #### T2.162 Undo History panel [S]
 - Requirements: REQ_UI_177
@@ -2194,9 +2197,9 @@ tooltip models and `history.list` are stage 1 data that this part draws.
 - Tests: req_ui_281_visible_response_within_5_ms (GPU machine: maximum over all events and boards,
   idle and under load); latency_events_all_classes_covered; ui_thread_no_call_over_1_ms
   (instrumented frame sections).
-- Review focus: UIG-106 to UIG-109, UIG-140; the maximum is asserted, not the mean; the run notes
-  other load on the machine and is repeated rather than disturbing other jobs; lavapipe runs check
-  the event coverage only.
+- Review focus: UIG-106 to UIG-109, UIG-140; the maximum is asserted, not the mean; the hardware run
+  waited for a quiet machine (stage 1 quiet-machine wait), was not void and touched no other
+  process; lavapipe runs check the event coverage only.
 
 ### Wave 5
 
@@ -2281,19 +2284,19 @@ tooltip models and `history.list` are stage 1 data that this part draws.
   req_rul_155_select_violation_zooms_and_highlights (on a corpus board with known violations).
 - Review focus: UIG-061, UIG-089, UIG-101, UIG-103; severity shown by glyph as well as colour.
 
-#### T2.157 Layer stack cross-section preview [M]
-- Requirements: REQ_BRD_054
+#### T2.157 Layer stack cross-section in 2D [S]
+- Requirements: none (infrastructure)
 - Architecture: ARCH_UI_019
 - Depends on: T2.148
-- Files: crates/ticad-ui/src/dialogs/stack_preview.rs (new);
-  crates/ticad-ui/tests/stack_preview.rs (new)
-- Do: Add to the Layer Stack page a 2D cross-section drawn to scale (with a minimum drawn
-  thickness) showing each layer, its material and thickness and one column per via span in use,
-  and a 3D form of the same section as an oblique projection of the layer slabs with the via
-  barrels cut through. The 3D form is drawn with the 2D renderer and does not use the 3D scene of
-  a later stage.
-- Tests: req_brd_054_2d_and_3d_cross_section_with_via_spans (a board with through, blind and
-  buried vias: each span drawn between the right layers in both forms).
+- Files: crates/ticad-ui/src/dialogs/stack_preview.rs (new); crates/ticad-ui/tests/stack_preview.rs
+  (new)
+- Do: Add to the Layer Stack page a 2D cross-section drawn to scale (with a minimum drawn thickness)
+  showing each layer, its material and thickness and one column per via span in use. Groundwork for
+  REQ_BRD_054 (stage 4): the 3D cross-section is rendered there from the board's 3D model, beside
+  this 2D form, and the acceptance test is written there; no oblique or pseudo-3D drawing is made
+  here.
+- Tests: stack_cross_section_2d_shows_layers_and_via_spans (a board with through, blind and buried
+  vias: each span drawn between the right layers; thickness labels equal the stack).
 - Review focus: Legible for 2 to 50 layers; colours from the canvas theme; labels follow UIG-124.
 
 #### T2.158 Keyboard-only operation [S]
@@ -2371,12 +2374,13 @@ Part A is complete when all of the following hold on `main`:
 1. `python3 scripts/plan_check.py --reqs docs/plan/parts/stage2a.txt docs/plan/stages/stage2a.md`
    reports 0 problems, and every task above is merged.
 2. Requirement tests: `python3 scripts/stage_gate.py 2 --reqs docs/plan/parts/stage2a.txt`
-   reports *pass* for all 242 requirements of this part (none missing, none failing), and
+   reports *pass* for all 241 requirements of this part (none missing, none failing), and
    `python3 scripts/stage_gate.py 1` still reports every stage 1 requirement as *pass*.
 3. `cargo test --workspace` passes on lavapipe in CI, including the UI tests and screenshot
    comparisons, and `python3 scripts/uig_lint.py` reports nothing.
-4. GPU measurements, run with `scripts/gpu_bench.sh` on the GPU machine on both cards, without
-   disturbing other jobs on it:
+4. GPU measurements, run with `scripts/gpu_bench.sh` on the GPU machine on both cards, each timed
+   run after the quiet-machine wait of stage 1 (not void; *not measured* is not a pass), without
+   touching other jobs on it:
    - `ticad bench latency --check` on the corpus boards and the large reference board: maximum
      input-to-present time at most 5 ms, idle and while DRC and zone fill run (REQ_UI_281);
    - `ticad bench fps --check` on the large reference board (at least 20,000 components,

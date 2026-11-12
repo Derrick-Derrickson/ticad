@@ -53,7 +53,7 @@ every other component uses. Nothing here depends on a GPU, a window or a file fo
    :id: ARCH_MODEL_003
    :status: partial
    :crates: ticad-model
-   :satisfies: REQ_BRD_019, REQ_BRD_078, REQ_BRD_151, REQ_RTE_101, REQ_RTE_104, REQ_LIB_001, REQ_LIB_002,
+   :satisfies: REQ_BRD_019, REQ_RUL_220, REQ_BRD_078, REQ_BRD_151, REQ_RTE_101, REQ_RTE_104, REQ_LIB_001, REQ_LIB_002,
       REQ_LIB_003, REQ_LIB_004, REQ_LIB_005, REQ_LIB_006, REQ_LIB_007, REQ_LIB_008, REQ_LIB_009,
       REQ_LIB_010, REQ_LIB_011, REQ_LIB_012, REQ_LIB_013, REQ_LIB_014, REQ_LIB_015, REQ_LIB_016,
       REQ_LIB_017, REQ_LIB_018, REQ_LIB_019, REQ_LIB_020, REQ_LIB_021, REQ_LIB_022, REQ_LIB_023,
@@ -77,6 +77,15 @@ every other component uses. Nothing here depends on a GPU, a window or a file fo
    a drill and a span. The target replaces the single size by a ``Padstack`` with three modes
    (same on all layers, top/inner/bottom, per layer) that a via also references, so that
    annular ring, anti-pad and unused-layer handling have one definition.
+
+   *Wire bonds.* A ``WireBond`` is a board object for chip-on-board and package designs: it
+   joins a die pad to a substrate bond finger (both pads, named by reference and pad
+   number), and carries a wire diameter, a material, a loop profile (loop height and the
+   shape parameters of the wire's arc) and a net. It is placed, edited and deleted through
+   ordinary commits. Connectivity treats it as a conductor between its two pads; the 2D
+   renderer draws it as a line between the pads on a bond layer and the 3D scene sweeps its
+   diameter along the loop profile; the wire-bond checks (:need:`ARCH_DRC_007`) read its
+   length, angle, loop height and spacing to neighbouring wires.
 
 .. arch:: Rule areas, rooms and height regions
    :id: ARCH_MODEL_004

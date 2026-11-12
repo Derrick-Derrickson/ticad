@@ -176,7 +176,9 @@ MCP) gives three identical boards with 0 DRC errors.
 - Do: Implement `History::record(board_text, kind)`, `list()` and `read(id)`: a directory beside the
   board holding compressed board texts and an index with a timestamp and kind (save, autosave) per
   entry. Identical texts are stored once. Every save of the board records an entry. No
-  version-control system is involved.
+  version-control system is involved. Interval versions of unsaved work (kind autosave) are written
+  by the recovery journal task when its preference is on; recovery itself uses the journal, not this
+  store.
 - Tests: req_ui_182_each_save_adds_timestamped_version; history_stores_identical_versions_once;
   history_survives_damaged_index (rebuilt from the entries).
 - Review focus: writes are atomic (temporary file then rename); the store never writes over the
@@ -900,19 +902,41 @@ MCP) gives three identical boards with 0 DRC errors.
 - Tests: req_lib_168_exported_netlist_reimports_with_empty_plan; export_is_byte_deterministic.
 - Review focus: unconnected pads and single-pad nets are written as the native format documents.
 
-#### T2.454 Autosave recovery copies [S]
+#### T2.454 Recovery journal of commits [M]
 - Requirements: REQ_UI_180, REQ_UI_183
 - Architecture: ARCH_IO_006
 - Depends on: T2.406
-- Files: crates/ticad-project/src/autosave.rs (new), crates/ticad-project/tests/autosave.rs (new)
-- Do: Add the autosave job: at the user-set interval (a preference; 0 turns it off), if the board
-  has unsaved commits, a background job writes a recovery copy from a snapshot to a recovery file
-  beside the board, never to the board file, and removes it after a clean save or close. A
-  preference decides whether each autosave is also recorded in the local history.
-- Tests: req_ui_180_recovery_copy_written_at_interval_and_board_file_untouched (injected clock);
-  req_ui_183_autosaves_added_to_history_only_when_enabled; nothing_written_when_nothing_changed.
-- Review focus: a background-class job from a snapshot, so editing never pauses (UIG-107); atomic
-  rename; tests do not sleep.
+- Files: crates/ticad-project/src/journal.rs (new), crates/ticad-core/src/ops_codec.rs (new),
+  crates/ticad-engine/src/journal_writer.rs (new), crates/ticad-project/tests/journal.rs (new)
+- Do: Replace interval autosave by a commit journal. `Journal` is an append-only file beside the
+  board (never the board file): a header naming the board file's content hash and revision it starts
+  from, then one checksummed, length-prefixed record per commit holding its title, author and
+  operations in a canonical codec of the stage 1 invertible operations (`ops_codec`, also covering
+  undo, redo and history jumps, which are commits). A journal writer on its own service thread
+  receives every change set from the commit thread over a channel, appends and calls fsync, so that
+  each change is durable on disk within 1 second of the commit (target 250 ms, group commit when
+  edits come faster); the UI thread and the commit thread never write or wait for the disk.
+  `Journal::replay(saved_board) -> Board` applies the records in order and stops cleanly at a torn
+  or corrupt last record. A successful save writes the board atomically and then compacts the
+  journal (a new journal starting from the saved hash, swapped in by rename); a clean close with
+  nothing unsaved removes it. A journal whose header does not match the board file is kept and
+  reported, never applied. A preference decides whether a version is added to the local history at
+  an interval while there are unsaved changes (the autosaved versions of REQ_UI_183); the journal
+  itself has no off switch. The journal also accepts the tool-state records of T2.581.
+- Tests: req_ui_180_every_commit_in_journal_on_disk_within_1_second_and_board_file_untouched (a
+  commit stream at several rates with an injected clock and a fsync-recording file layer: every
+  record is synced within 1 s of its commit; the board file's bytes and modification time do not
+  change); journal_replay_equals_live_board (random edit sequences including undo and redo: replay
+  on the saved board is byte-identical to the live board when saved);
+  journal_torn_last_record_is_dropped_and_the_rest_replayed (the file cut at every byte of the last
+  record); journal_compacted_on_save_and_removed_on_clean_close;
+  journal_of_other_board_version_is_refused_and_kept;
+  req_ui_183_autosaved_versions_added_to_history_only_when_enabled;
+  journal_never_written_on_ui_or_commit_thread (thread assertion in the file layer).
+- Review focus: fsync is real (file and, on creation and rename, the directory) and goes through the
+  platform layer; the codec is canonical and versioned, and is the one stage 4's co-editing messages
+  reuse; journal size is bounded by compaction on save and reported in the status bar's details;
+  tests do not sleep; nothing here touches the board file.
 
 #### T2.455 Revert to saved and restore from history [S]
 - Requirements: REQ_UI_185, REQ_UI_186
@@ -2297,21 +2321,28 @@ MCP) gives three identical boards with 0 DRC errors.
 - Review focus: a panel, not a dialog (UIG-089, UIG-090); table rules UIG-100 to UIG-103; labels
   UIG-118 to UIG-120; an empty plan shows a placeholder (UIG-103).
 
-#### T2.553 Offer to restore recovery data [S]
+#### T2.553 Restore from the recovery journal on open and at start [S]
 - Requirements: REQ_UI_181
 - Architecture: ARCH_IO_006
 - Depends on: T2.001, T2.006, T2.454
 - Files: crates/ticad-ui/src/recovery.rs (new), crates/ticad-ui/tests/recovery.rs (new)
-- Do: When a board is opened and a recovery copy newer than the board file exists (the previous
-  session ended abnormally), show a message bar above the canvas saying so with the copy's time, and
-  the actions Restore, Open Saved Board and Compare (the text difference summary of the two).
-  Restore loads the recovery copy as unsaved changes on top of the saved board; the copy is deleted
-  only after a later clean save. Headless open reports the copy and takes `--recover`.
-- Tests: req_ui_181_restore_offered_after_abnormal_exit_and_restores_work (a process killed in the
-  test by its own handle, then reopened); no_offer_after_clean_exit;
-  declining_keeps_the_copy_until_next_save.
-- Review focus: UIG-113 and UIG-114 (inline message with actions, no modal dialog); the test stops
-  only the child process it started, by handle.
+- Do: When a board is opened, or reopened at start, and a journal with records beyond the saved
+  board exists (the previous session ended abnormally: crash, power loss or kill), replay it as a
+  job and open the board in the restored state as unsaved changes, with the undo history of the
+  replayed commits. A message bar above the canvas says that work up to the journal's last record
+  time was restored, with the actions Compare With Saved Board and Discard Recovered Changes (which
+  reopens the saved board and keeps the journal as a dated file until the next clean save). ticad
+  started after an abnormal exit reopens the boards that had journals, whatever the
+  reopen-previous-session setting. Headless open restores the same way, reports it in its reply, and
+  takes `--no-recover`. The in-progress edit carried by the journal is resumed by T2.582.
+- Tests: req_ui_181_board_restored_from_journal_on_next_open_after_abnormal_exit (a child process
+  started by the test edits, is killed by its handle without saving, and is started again: the board
+  equals the state at the last journal record and the message bar is shown);
+  req_ui_181_restored_at_start_without_open_command; no_restore_and_no_message_after_clean_exit;
+  discard_reopens_saved_board_and_keeps_journal_file; recovered_commits_can_be_undone.
+- Review focus: UIG-113 and UIG-114 (inline message with actions, no modal dialog); replay runs off
+  the UI thread with progress; a journal that cannot be applied is reported with its path and never
+  deleted; the test stops only the child process it started, by handle.
 
 #### T2.554 Version history panel [S]
 - Requirements: REQ_UI_184
@@ -2390,9 +2421,9 @@ MCP) gives three identical boards with 0 DRC errors.
   (per-net checks), and replaces the markers of those tiles in the marker store. Add a timing test
   on the reference scale board with 50,000 tracks.
 - Tests: req_rul_150_edit_checked_and_violations_shown_within_200_ms_on_50000_tracks (time from
-  commit to markers published; run on the performance machine and recorded, with a relaxed bound in
-  CI); online_result_equals_batch_result_after_every_edit (random edit sequence);
-  superseded_run_never_publishes_stale_markers.
+  commit to markers published; run on the performance machine under the stage 1 quiet-machine wait
+  and recorded, with a relaxed bound in CI); online_result_equals_batch_result_after_every_edit
+  (random edit sequence); superseded_run_never_publishes_stale_markers.
 - Review focus: equality with batch DRC is the main test; no check runs on the UI or commit thread;
   determinism at any thread count.
 
@@ -2606,6 +2637,31 @@ MCP) gives three identical boards with 0 DRC errors.
   thread; it receives data only, with no write access to the board; none is bundled for a named
   vendor format.
 
+#### T2.581 In-progress edits in the recovery journal [S]
+- Requirements: REQ_UI_180
+- Architecture: ARCH_IO_006, ARCH_UI_006
+- Depends on: T2.002, T2.408, T2.454
+- Files: crates/ticad-edit/src/tool_state.rs (new), crates/ticad-route/src/session_state.rs (new),
+  crates/ticad-edit/tests/tool_state.rs (new)
+- Do: Make an edit in progress durable. Add `Tool::persist() -> Option<ToolState>` and
+  `Tool::resume(ToolState, &Snapshot)` to the tool framework, where `ToolState` is plain
+  serialisable data naming objects by UUID: for a route session its start, fixed segments and vias,
+  settings and head; for the drawing tool its placed points; for a move or drag its items, anchor
+  and current offset; for a tl or MCP route session the same route state. Whenever the active tool's
+  state changes, a tool-state record that supersedes the previous one is sent to the journal writer,
+  at most 1 second after the change (pointer-move previews are not state; a fixed segment, a placed
+  point or a changed option is); committing or cancelling the tool writes an empty tool-state
+  record. Building the record is a bounded copy on the UI thread; encoding and writing are on the
+  journal writer's thread.
+- Tests: req_ui_180_partly_routed_track_in_journal_within_1_second (route three segments and a via
+  without committing: within 1 s of each fixed step the journal's last tool-state record holds
+  exactly those steps; the board file is untouched);
+  tool_state_round_trips_for_route_draw_move_and_drag; tool_state_cleared_on_commit_and_on_cancel;
+  persist_costs_under_budget_on_ui_thread.
+- Review focus: UIG-107 (no encoding or I/O on the UI thread); state refers to objects by UUID and
+  survives replay of commits written before it; one record supersedes, the journal does not grow per
+  pointer event.
+
 ### Wave 4
 
 #### T2.573 Automatic pin and gate swap optimisation [S]
@@ -2655,7 +2711,8 @@ MCP) gives three identical boards with 0 DRC errors.
   machine and recorded by the gate; CI checks that results are identical and that time is within a
   relaxed bound); results_identical_before_and_after_tuning.
 - Review focus: no check is dropped or weakened to meet the time; results identical at any thread
-  count; the benchmark honours the thread limit (the machine is shared with other jobs).
+  count; the timed run on the performance machine goes under the stage 1 quiet-machine wait, is not
+  void, and touches no other process.
 
 #### T2.576 KiCad parity in CI for the new checks [S]
 - Requirements: none (infrastructure)
@@ -2707,6 +2764,35 @@ MCP) gives three identical boards with 0 DRC errors.
   first, ellipsis only where more input is needed), UIG-012 (routing options present: width, via
   size, layer pair, conflict mode, corner style).
 
+#### T2.582 Crash-proof editing: resume the edit in progress, with forced-kill tests [M]
+- Requirements: REQ_UI_180, REQ_UI_181
+- Architecture: ARCH_IO_006, ARCH_UI_006, ARCH_CORE_010
+- Depends on: T2.545, T2.547, T2.549, T2.553, T2.581
+- Files: crates/ticad-ui/src/recovery_resume.rs (new), apps/ticad/tests/kill_recovery.rs (new),
+  crates/ticad-testkit/src/kill.rs (new), scripts/kill_recovery_soak.sh (new)
+- Do: After the journal's commits are replayed, resume the edit that was in progress: the last
+  tool-state record re-activates its tool through `Tool::resume` on the restored board (a partly
+  routed track is back as the active route with its fixed segments and settings, ready for the next
+  click; a drawing or a move likewise), the message bar names it, and Escape cancels it as usual. A
+  tool state that no longer applies (its objects are gone) is dropped with a message and the board
+  is still restored. Headless sessions resume a tl or MCP route session the same way, so an agent's
+  `route_to` can continue. Add the forced-kill test kit: start ticad as a child process (GUI on
+  lavapipe and headless), drive a scripted session that logs each action with its time to a side
+  channel, send SIGKILL to that child at a chosen or random instant, start it again and compare.
+- Tests: req_ui_180_req_ui_181_kill_9_mid_route_loses_nothing_older_than_1_second (the child is
+  killed while routing, between and during steps, at 200 seeded instants: after restart every commit
+  and every fixed route step logged more than 1 s before the kill is present, the route is active
+  again, and the board file on disk is unchanged from the last save);
+  req_ui_181_edit_in_progress_resumed_for_route_draw_and_move;
+  kill_during_save_leaves_old_or_new_board_never_a_partial_file;
+  kill_during_journal_compaction_loses_nothing; kill_during_replay_then_restart_restores_again;
+  headless_tl_route_session_resumed_after_kill; soak_script_runs_1000_kills_without_loss (run at the
+  gate, not in CI).
+- Review focus: the test kills only the child it started, by handle, never by name or pattern; times
+  come from the side channel and the journal, not from sleeps; power loss is argued from fsync
+  ordering (data, then rename, then directory) and reviewed line by line, since it cannot be tested
+  directly; the 1 s bound holds while a full DRC and zone fill saturate the pool.
+
 ### Wave 5
 
 #### T2.579 Gate scenario: one board laid out by GUI, tl and MCP [M]
@@ -2737,7 +2823,7 @@ MCP) gives three identical boards with 0 DRC errors.
 #### T2.580 Part B requirement-test audit [S]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_CORE_010
-- Depends on: T2.578, T2.575, T2.576, T2.573, T2.574, T2.577
+- Depends on: T2.578, T2.575, T2.576, T2.573, T2.574, T2.577, T2.582
 - Files: tests/req_checks.toml, bench/stage2b-gate.txt (new)
 - Do: Run `scripts/stage_gate.py` restricted to the requirements of `docs/plan/parts/stage2b.txt`
   and bring it to all pass: add the missing `// req:` tags, register the non-Rust checks (kicad
@@ -2756,7 +2842,7 @@ Part B is complete when all of the following hold on `main`:
 1. **Plan check.** `python3 scripts/plan_check.py --reqs docs/plan/parts/stage2b.txt docs/plan/stages/stage2a.md docs/plan/stages/stage2b.md`
    reports 0 problems.
 2. **Requirement tests.** `python3 scripts/stage_gate.py 2` reports *pass* for every requirement
-   of stages 1 and 2 (152 and 554), which includes the 312 of `docs/plan/parts/stage2b.txt`
+   of stages 1 and 2 (152 and 553), which includes the 312 of `docs/plan/parts/stage2b.txt`
    (`--reqs docs/plan/parts/stage2b.txt` reports this part alone); T2.580 is merged.
 3. **Workspace tests.** `cargo test --release --workspace` is green, including every
    `parity(...)` command test: each part B command gives byte-identical boards through the
@@ -2767,16 +2853,21 @@ Part B is complete when all of the following hold on `main`:
 5. **Determinism.** Zone fill, DRC, optimiser and fabrication outputs are identical at 1, 2, 4
    and 8 threads (`ticad bench scale --check`).
 6. **Performance, measured on the GPU machine and recorded.** Online DRC within 200 ms on
-   50,000 tracks (REQ_RUL_150); batch DRC of 100,000 objects within 10 s (REQ_RUL_151). Runs
-   respect the thread limit, because the machine is shared with other jobs.
+   50,000 tracks (REQ_RUL_150); batch DRC of 100,000 objects within 10 s (REQ_RUL_151). Each
+   timed run waits for a quiet machine (the quiet-machine wait of stage 1), is not void, and
+   touches no other process; *not measured* is not a pass.
 7. **End-to-end scenario.** T2.579 passes: one corpus design laid out by GUI commands, by
    tl and by MCP gives three byte-identical boards with 0 unrouted connections and 0 DRC errors
    (ticad and kicad-cli), and three identical sets of fabrication files. This is the stage 2
    gate scenario; part A's latency and frame-rate gates are measured on the same run.
-8. **Review checks.** For the UI added here (Netlist Changes and Versions panels, recovery and
+8. **Crash-proof saving.** T2.582 passes, including the 1,000-kill soak run at the gate: after
+   SIGKILL at any instant, restart restores the board and the edit in progress with nothing
+   older than 1 second lost (REQ_UI_180, REQ_UI_181), the board file is never touched by the
+   journal, and no journal write happens on the UI or commit thread.
+9. **Review checks.** For the UI added here (Netlist Changes and Versions panels, recovery and
    file-change message bars, route, drag, draw, vertex and move tools, violation markers), Fable
    reviews screenshots against the UIG rules named in each task.
-9. **Standing rules.** No shipped preset, default or resource names a manufacturer
+10. **Standing rules.** No shipped preset, default or resource names a manufacturer
    (REQ_OUT_185); no task added a feature that fetches web pages; corpus boards are unmodified.
 
 **Requirements moved out of this part,** because their statements are fully met only later.

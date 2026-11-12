@@ -201,7 +201,7 @@ Today the GUI calls the engine on the UI thread and redraws continuously. The ta
           v                            |                          |
    +----------- worker pool (N = thread limit) ----------+  +--- service threads ---+
    | work-stealing (rayon); tasks of about 1 ms          |  | network (QUIC, API)   |
-   | interactive > pipeline > foreground > background    |  | file watcher          |
+   | interactive > pipeline > foreground > background    |  | watcher, journal sync |
    | each task: read snapshot, write own output          |  | Python script threads |
    +------+----------------------------------------------+  +-----------------------+
           | compute passes, async read-back
@@ -278,8 +278,9 @@ How each subsystem uses the cores
      - Unchanged files are detected by content hash and not rewritten
      - Serial
    * - 3D
-     - Model file (load and mesh); layer (extrusion); body pair (collision)
-     - Only layers and components that changed
+     - Model file (load and mesh); layer (extrusion); body pair (collision). Built as
+       background-class jobs after load and kept warm
+     - Only layers and components that changed, patched from each commit
      - New
    * - Import, export and load
      - Parsing split at top-level nodes of the file, items built in parallel, numbered in
@@ -324,8 +325,9 @@ Scheduling, priorities and the thread limit
   threads to cores, leaving placement to the operating system.
 * **GPU work** is queued, not waited for. The UI thread submits the frame; workers submit
   compute passes and collect results when the device signals completion.
-* **Blocking belongs to service threads.** Sockets, file watching and Python run there, so a
-  slow network or a slow script never occupies a worker.
+* **Blocking belongs to service threads.** Sockets, file watching, Python and the recovery
+  journal's disk syncs run there, so a slow network, script or disk never occupies a worker
+  or delays a commit.
 
 Determinism
 ~~~~~~~~~~~
@@ -354,8 +356,11 @@ Measurement
 output to run at least 5 times faster on 8 cores than on 1. A scaling harness
 (:need:`ARCH_CORE_010`) runs these four at 1, 2, 4 and 8 threads on the largest reference
 board, reports speed-up and implied serial fraction, checks that every result is identical
-to the one-thread result, and fails CI below the bound. Input latency is measured with the
-pool saturated. A 5 times speed-up on 8 cores leaves room for only about 8.5 per cent serial
+to the one-thread result, and fails below the bound. Identity checks run in CI on every
+push. Timing is measured on the development machine, and only when it is quiet: the harness
+waits until CPU and GPU load have stayed low for a settling period, reports "not measured"
+if they do not, and never touches another process. Input latency is measured the same way,
+with ticad's own pool saturated. A 5 times speed-up on 8 cores leaves room for only about 8.5 per cent serial
 time, which is why loading, index merging and file writing are parallelised too and not
 only the obvious kernels.
 
@@ -366,11 +371,13 @@ A commit, end to end
    step, a tl line, an MCP call, a Python script or a remote peer).
 #. On the commit thread the handler computes a list of operations, starting a job first if
    that needs real computation, and the session applies them as one commit, recording the
-   inverse operations for undo and the dirty rectangles.
+   inverse operations for undo and the dirty rectangles. The commit is handed to the journal
+   writer, which makes it durable on disk within a second without anyone waiting for it.
 #. The session publishes the new snapshot and a ``ChangeSet``. Pipeline jobs start: the
    spatial index, then, in parallel, connectivity for the nets touched, online DRC over the
-   dirty tiles, refill of the zones they meet, render buffers; then generated objects and
-   tables that depend on what changed.
+   dirty tiles, refill of the zones they meet, render buffers and the 3D scene (kept current
+   in the background so that switching to 3D never waits); then generated objects and tables
+   that depend on what changed.
 #. Each stage publishes its result into the latest snapshot. A newer commit supersedes a
    stage still running.
 #. The UI thread picks up the snapshot at its next frame; panels that list items refresh
@@ -379,6 +386,19 @@ A commit, end to end
 Agents, scripts and other processes enter at step 1 through the same registry, so their
 edits appear on a watching person's canvas like any others. Long agent runs and auto-routing
 work on a branch and land as a single commit when accepted.
+
+2D and 3D as one view
+---------------------
+
+The 3D view is the 2D view tilted, not a second viewer (:need:`ARCH_3D_001`). One camera
+model serves both (:need:`ARCH_UI_005`): a target on the board, a distance, yaw, pitch and a
+projection, of which 2D is the top-down orthographic limit. The 3D scene is built from the
+same snapshot and tessellation as the 2D buffers and is kept current in the background, so
+it is ready before it is asked for. Switching interpolates the camera and the projection
+over at most 400 ms, starting from a 3D frame that matches the 2D picture exactly, and can
+be interrupted by any input. Selection, highlighting and the cross-section plane live in
+editor state, outside either view, so they are simply still there. The transition runs on
+the UI thread from data already on the GPU; it starts no engine work and waits for none.
 
 Co-editing
 ----------
@@ -449,7 +469,9 @@ Persistence and file formats
      - Keymaps, themes, workspace layouts, profiles. Never stored with a design.
        :need:`ARCH_UI_012`
    * - Recovery and history
-     - Board text, compressed, in a directory beside the board
+     - An append-only, synced journal of commits and in-progress tool state beside the
+       board, replayed after a crash and compacted on save; history as compressed board
+       text
      - :need:`ARCH_IO_006`
    * - Manufacturing outputs
      - Gerber X2 and X3, Excellon, ODB++, IPC-2581, IPC-D-356, PDF, SVG, DXF, CSV and others
@@ -613,9 +635,10 @@ Verification
 * **Command parity.** A generated test runs every registry command through the GUI path, tl
   and MCP and requires the same resulting board (UIG-065).
 * **Latency.** Per-event input-to-present times are recorded on the reference boards with
-  the worker pool saturated; on a hardware GPU the maximum must be within 5 ms (UIG-106).
-* **Scaling and determinism.** The scaling harness checks the 5 times bound on 8 cores and
-  that results are identical at every thread count.
+  the worker pool saturated, under the same quiet-machine gate; on a hardware GPU the maximum must be within 5 ms (UIG-106).
+* **Scaling and determinism.** CI checks that results are identical at every thread count.
+  The scaling harness checks the 5 times bound on 8 cores on a quiet machine: it waits for
+  low CPU and GPU load over a settling period and does not interfere with other processes.
 * **Co-editing.** Sessions of 8 scripted peers over a link with injected delay, loss and
   disconnection must converge to identical boards within the latency bounds.
 * **Traceability.** ``scripts/arch_coverage.py`` requires every requirement to be allocated
@@ -644,16 +667,14 @@ Decided by the owner:
 
 Still open:
 
-* **DWG.** :need:`REQ_BRD_012` and :need:`REQ_OUT_052` name a proprietary format. LibreDWG
-  (GPL-3) gives incomplete coverage of recent versions; the complete ODA libraries are under
-  a licence incompatible with the GPL. DXF is fully open and is the dependable exchange.
 * **Scaling bound.** :need:`REQ_UI_293` (5 times on 8 cores) allows about 8.5 per cent
   serial time. It is achievable for DRC and zone fill, which are dominated by independent
   geometry. It is demanding for a connectivity rebuild, where the spatial index build and
   the merge of clusters are the natural serial parts, and for fabrication output on a board
   with few layers, where there are fewer large files than cores and the speed-up must come
-  from splitting work within a file. Zone priority chains also limit fill parallelism. CI
-  needs a runner with 8 physical cores, which the current hosted runner is not.
+  from splitting work within a file. Zone priority chains also limit fill parallelism.
+  The bound is measured on the development machine when it is quiet
+  (:need:`ARCH_CORE_010`), so a busy machine delays the measurement rather than failing it.
 * **Remote edit latency and derived data.** :need:`REQ_UI_287` (50 ms plus network latency)
   is met for the edit itself. DRC markers and zone refill for that edit follow on the
   receiving peer's own pipeline and are not within the 50 ms.
@@ -661,10 +682,13 @@ Still open:
   but those that conflict with others' work need the user's decision in the merge.
 * **Windows and macOS.** :need:`REQ_UI_258` is met by confinement and a lint, with no build
   or test; first builds there will need some work inside the platform layer.
-* **Network features.** :need:`REQ_UI_233`, :need:`REQ_UI_272`, :need:`REQ_UI_274`,
-  :need:`REQ_UI_275`, :need:`REQ_LIB_092`, :need:`REQ_LIB_104` and :need:`REQ_OUT_076` need
-  endpoints someone runs. They are user-configured addresses with documented schemas and no
-  built-in vendor.
+* **Network features.** Two have a fixed address, the ticad GitHub repository: the release
+  check (:need:`REQ_UI_272`, on by default, can be turned off) and the crash report
+  (:need:`REQ_UI_274`, which sends nothing itself: with consent it opens a pre-filled issue
+  that the user reviews and submits). :need:`REQ_UI_233`, :need:`REQ_UI_275`,
+  :need:`REQ_LIB_092`, :need:`REQ_LIB_104` and :need:`REQ_OUT_076` still need endpoints
+  someone runs; they are user-configured addresses with documented schemas and no built-in
+  vendor, and usage data has no destination until one is configured and the user opts in.
 * **Managed libraries.** :need:`REQ_LIB_091` to :need:`REQ_LIB_099` are met by a client
   interface and a Git-repository implementation; permissions come from the Git host.
 * **Shortcut presets.** :need:`REQ_UI_284`: the presets for the commercial tools must be

@@ -3065,11 +3065,33 @@ High-speed and electrical constraints
 
    Altium Wire Bonding rule. Cadence APD (package tools) bondfinger spacing.
 
-   Surveyed as: SRV_RUL_111.
+   Surveyed as: SRV_RUL_111, USR_030.
 
    Sources:
 
    - https://www.altium.com/documentation/altium-designer/pcb-design-rule-types
+   - request:USR_030
+
+.. req:: Wire bond objects
+   :id: REQ_RUL_220
+   :status: proposed
+   :area: RUL
+   :subarea: High-speed and electrical constraints
+   :kicad: no
+   :altium: partial
+   :orcad: no
+   :allegro: partial
+   :ticad: unassessed
+
+   ticad shall model a wire bond as a board object joining a die pad to a substrate bond finger, with wire diameter, material, loop profile and net, and let the user place, edit and delete it.
+
+   Needed for chip-on-board designs; the wire bond checks of REQ_RUL_144 run on these objects. Altium and Cadence's package tools model bond wires; KiCad does not.
+
+   Surveyed as: USR_030.
+
+   Sources:
+
+   - request:USR_030
 
 Testability
 -----------

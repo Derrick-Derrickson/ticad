@@ -19,16 +19,16 @@ By area
      - Links
      - Items involved
    * - UI: Core UI and navigation
-     - 290
-     - 290
+     - 291
+     - 291
      - 0
-     - 354
+     - 355
      - 63
    * - BRD: Board setup and placement
      - 205
      - 205
      - 0
-     - 230
+     - 231
      - 48
    * - RTE: Routing and copper
      - 160
@@ -37,11 +37,11 @@ By area
      - 195
      - 39
    * - RUL: Rules, verification and analysis
-     - 209
-     - 209
+     - 210
+     - 210
      - 0
-     - 243
-     - 47
+     - 244
+     - 48
    * - LIB: Libraries, 3D and data exchange
      - 176
      - 176
@@ -49,16 +49,16 @@ By area
      - 188
      - 28
    * - OUT: Outputs, documentation and release
-     - 180
-     - 180
+     - 179
+     - 179
      - 0
-     - 201
+     - 200
      - 30
    * - **Total**
-     - 1220
-     - 1220
+     - 1221
+     - 1221
      - 0
-     - 1411
+     - 1413
      - 127
 
 127 architecture items: 8 exists, 58 partial, 61 new.
@@ -135,6 +135,9 @@ UI: Core UI and navigation
      - :need:`ARCH_REND_004`
    * - :need:`REQ_UI_020`
      - Integrated 3D view
+     - :need:`ARCH_3D_001`
+   * - :need:`REQ_UI_299`
+     - Seamless 2D and 3D transition
      - :need:`ARCH_3D_001`
    * - :need:`REQ_UI_021`
      - Drawing-sheet border display
@@ -605,7 +608,7 @@ UI: Core UI and navigation
      - Undo of in-progress steps
      - :need:`ARCH_UI_006`
    * - :need:`REQ_UI_180`
-     - Autosave
+     - Continuous crash-proof saving
      - :need:`ARCH_IO_006`
    * - :need:`REQ_UI_181`
      - Crash recovery
@@ -929,7 +932,7 @@ UI: Core UI and navigation
      - Update notification opt-out
      - :need:`ARCH_UI_015`
    * - :need:`REQ_UI_274`
-     - Opt-in crash reporting
+     - Crash reports as GitHub issues
      - :need:`ARCH_UI_015`
    * - :need:`REQ_UI_275`
      - Opt-in usage data
@@ -1100,7 +1103,7 @@ BRD: Board setup and placement
      - :need:`ARCH_CORE_003`, :need:`ARCH_MODEL_006`
    * - :need:`REQ_BRD_054`
      - Layer stack cross-section preview
-     - :need:`ARCH_UI_019`
+     - :need:`ARCH_3D_001`, :need:`ARCH_UI_019`
    * - :need:`REQ_BRD_055`
      - User-defined mechanical layers
      - :need:`ARCH_MODEL_001`
@@ -2488,6 +2491,9 @@ RUL: Rules, verification and analysis
    * - :need:`REQ_RUL_144`
      - Wire bond rules
      - :need:`ARCH_DRC_007`
+   * - :need:`REQ_RUL_220`
+     - Wire bond objects
+     - :need:`ARCH_MODEL_003`
    * - :need:`REQ_RUL_145`
      - Test point rules
      - :need:`ARCH_DRC_009`
@@ -3394,9 +3400,6 @@ OUT: Outputs, documentation and release
      - :need:`ARCH_OUT_005`
    * - :need:`REQ_OUT_051`
      - DXF export
-     - :need:`ARCH_OUT_005`
-   * - :need:`REQ_OUT_052`
-     - DWG export
      - :need:`ARCH_OUT_005`
    * - :need:`REQ_OUT_053`
      - Legacy plotter formats

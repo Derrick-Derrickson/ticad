@@ -5,7 +5,7 @@ manufacturing formats, vector plots and printing, drawing and panel documents, o
 numbered releases, the fabrication data viewer and comparison, test and stencil data, reports;
 import from and export to other design tools; the 3D view, solid models and mechanical CAD
 exchange; Git inside ticad with an object-level board merge; peer-to-peer co-editing; design
-review; simulation export; managed libraries; and the inter-process API. 245 requirements.
+review; simulation export; managed libraries; and the inter-process API. 246 requirements.
 
 **Entry condition.** The stage 3 gate has passed (`scripts/stage_gate.py 3`). Tasks here rely on
 earlier stages for: the command registry and its tl and MCP forms (ARCH_UI_003), persistent
@@ -35,12 +35,13 @@ pass, and the end-to-end scenarios in the Gate section pass.
   compatible licences in `corpus/import/`, with KiCad's importers as the oracle where they exist.
   Allegro support is limited to the versions whose layout is publicly known, and the importer
   says so.
-* *DWG and 3D PDF.* Neither has a small open writer. DWG goes through LibreDWG behind a feature;
-  3D PDF needs a native PRC stream. Both are isolated in one module each; if either proves larger
-  than its task, it is split there, not spread.
+* *3D PDF.* It has no small open writer and needs a native PRC stream. It is isolated in one
+  module; if it proves larger than its task, it is split there, not spread. (DWG export was
+  dropped by the owner: DXF is the CAD exchange format and no DWG library is linked.)
 * *Co-editing latency and convergence.* Proven only by the multi-process tests on an impaired
   loopback link, so the test kit is a wave 1 task and every collaboration task names the run that
-  proves it. The 5 ms figure is measured on the GPU machine; CI checks identity and ordering.
+  proves it. The 5 ms figure is measured on the GPU machine under the quiet-machine wait of stage 1;
+  CI checks identity and ordering.
 * *Determinism.* Merge, comparison, release reproduction and co-editing all assume that the same
   commits give the same board and the same bytes. Every writer in this stage has a
   thread-count-independence or byte-stability test.
@@ -246,7 +247,9 @@ pass, and the end-to-end scenarios in the Gate section pass.
   client_seq, base_seq, ops }`, `Accepted { seq, author, client_seq, ops }`, `Rejected { client_seq,
   reason, objects }`, `Claim`, `Release`, `Join { last_seq }`, `Snapshot`, `Deltas`, `Handover`,
   `Presence`, with a compact, versioned binary encoding of commit operations (the existing
-  invertible operations naming objects by UUID).
+  invertible operations naming objects by UUID). The encoding of commit operations is the canonical
+  `ops_codec` that stage 2 wrote for the recovery journal; it is reused here, not written a second
+  time.
 - Tests: proto_round_trip_every_message; proto_commit_encoding_round_trips_every_operation_kind;
   proto_rejects_unknown_version; proto_decode_never_panics_on_random_bytes.
 - Review focus: Encoding is canonical (same commit, same bytes); length limits on every field
@@ -1368,39 +1371,53 @@ pass, and the end-to-end scenarios in the Gate section pass.
 - Review focus: Unknown nets or padstacks are reported, not guessed; existing locked routing
   untouched.
 
-#### T4.087 3D model association and placement on footprints [S]
+#### T4.087 3D models on footprints, and wire bonds in the scene [M]
 - Requirements: REQ_LIB_114, REQ_LIB_115
 - Architecture: ARCH_3D_002
 - Depends on: T4.007, T4.008, T4.009
-- Files: crates/ticad-3d/src/models.rs (new); crates/ticad-3d/tests/models.rs (new)
+- Files: crates/ticad-3d/src/models.rs (new); crates/ticad-3d/src/wire_bond.rs (new);
+  crates/ticad-3d/tests/models.rs (new)
 - Do: Resolve each footprint's 3D model references (one or more per footprint; STEP, STPZ, IGES,
   WRL, X3D; library-relative or `${VAR}` paths through the project's path variables), load them
   through the kernel or the mesh loaders with a per-file cache, and add them to the scene with each
   reference's offset, rotation, scale, opacity and visibility. The model reference properties are in
-  the property table, so the Properties panel edits them.
+  the property table, so the Properties panel edits them. The wire bond objects of stage 3 are added
+  to the scene as swept round wires of their diameter and material colour along their loop profile,
+  from the top of the die pad (at the die body's height) to the bond finger, with the bond's UUID so
+  that selection is shared with the 2D view.
 - Tests: req_lib_114_footprint_references_models_in_step_stpz_iges_wrl_x3d_by_relative_or_variable_path;
   req_lib_115_model_offset_rotation_scale_opacity_visibility (transform checked on the scene node's
-  bounding box; invisible model absent).
+  bounding box; invisible model absent); wire_bonds_drawn_as_loops_from_die_pad_to_bond_finger
+  (scene nodes carry the bond UUIDs; loop apex at the profile's height; a moved die updates them).
 - Review focus: Missing models are listed, not fatal; loading is parallel jobs; STEP and IGES need
   the `occt` feature and say so when absent; cache keyed by content.
 
-#### T4.088 Interactive 3D viewer panel [M]
+#### T4.088 Interactive 3D view in the board view, on the 2D camera model [M]
 - Requirements: REQ_LIB_120, REQ_BRD_017
 - Architecture: ARCH_3D_001
 - Depends on: T4.007
 - Files: crates/ticad-3d/src/render.rs (new); crates/ticad-3d/src/camera.rs (new);
   crates/ticad-ui/src/view3d.rs (new); crates/ticad-ui/tests/view3d.rs (new)
-- Do: Render `Scene3d` with the canvas's wgpu device in a 3D View panel or document tab: board body,
-  copper, mask, silkscreen, paste and components with simple lit shading; orbit, pan and zoom with
-  the pointer and keyboard; preset views (top, bottom, front, back, left, right, isometric, fit);
-  and live update from change sets as the design changes. Commands `view3d.open`, `view3d.preset`,
-  `view3d.orbit`, `view3d.zoom`, `view3d.fit`.
+- Do: Render `Scene3d` with the canvas's wgpu device in the board's own view area: the 3D view is a
+  mode of the board view (and may also be opened as a second view or panel of the same board), not a
+  separate window. Board body, copper, mask, silkscreen, paste and components are drawn with simple
+  lit shading. `camera.rs` defines one camera model for both modes: a pose (target point on the
+  board plane in board nanometres, distance, azimuth, elevation, roll) with a projection that blends
+  orthographic and perspective. The 2D view transform of the canvas view controller (centre, scale,
+  rotation, mirror) is exactly the pose looking straight down with the orthographic projection, in
+  both directions (`Camera::from_view2d`, `Camera::to_view2d`), so going from 2D to 3D is a camera
+  move and nothing else. Orbit, pan and zoom with the pointer and keyboard; preset views (top,
+  bottom, front, back, left, right, isometric, fit); live update from change sets as the design
+  changes. Commands `view3d.open`, `view3d.preset`, `view3d.orbit`, `view3d.zoom`, `view3d.fit`.
 - Tests: req_lib_120_3d_view_renders_board_layers_components_with_orbit_pan_zoom_presets_and_live_update
   (headless on lavapipe: screenshots of presets compared with stored images; move a footprint, the
   next frame shows it moved); view3d_redraws_only_on_change;
   req_brd_017_disjoint_outlines_are_separate_bodies_in_drc_3d_view_and_fabrication_outputs (a board
   with two outlines: the 3D view shows two separate bodies with nothing between them; edge clearance
-  is checked against each; both are in the outline Gerber and the IPC-2581 profile).
+  is checked against each; both are in the outline Gerber and the IPC-2581 profile);
+  camera_top_down_orthographic_equals_2d_view_transform (for random 2D views, including rotated and
+  mirrored ones: every board point lands on the same pixel through the camera as through the 2D
+  transform, and the conversion round-trips).
 - Review focus: UIG-019/021 (panel rules), UIG-085 and UIG-088 (wheel and no Alt-drag), UIG-106/107
   (scene updates off the UI thread, input answered within budget), UIG-109 (no continuous redraw).
 
@@ -1933,20 +1950,6 @@ pass, and the end-to-end scenarios in the Gate section pass.
   on, zero when off).
 - Review focus: No script actions in the PDF; pop-up content is escaped; dates only from the job
   context so output stays reproducible.
-
-#### T4.123 DWG export [S]
-- Requirements: REQ_OUT_052
-- Architecture: ARCH_OUT_005
-- Depends on: T4.044
-- Files: crates/ticad-plot/src/dwg.rs (new); crates/ticad-plot/Cargo.toml (feature `dwg`);
-  crates/ticad-plot/tests/dwg.rs (new)
-- Do: DWG output with the same options as DXF, produced by converting the DXF plotter's document to
-  DWG (R2000) through LibreDWG, linked behind the Cargo feature `dwg` (GPL-3.0-or-later, the same
-  licence as ticad). Without the feature the generator reports that the build has no DWG support.
-- Tests: req_out_052_dwg_export_of_board_layers (file read back through the same library: entity
-  counts and layer names equal the DXF's); dwg_absent_feature_reports_clear_error.
-- Review focus: Confined to dwg.rs; the release build enables the feature; no proprietary converter
-  is called.
 
 #### T4.124 Printing [S]
 - Requirements: REQ_OUT_063
@@ -3348,6 +3351,60 @@ pass, and the end-to-end scenarios in the Gate section pass.
   only for their injected delay); no derived-data work before present; clocks compared on one
   machine, so no clock-sync assumption.
 
+#### T4.217 Layer stack cross-section in 2D and in 3D from the board model [S]
+- Requirements: REQ_BRD_054
+- Architecture: ARCH_UI_019, ARCH_3D_001
+- Depends on: T4.088, T4.157
+- Files: crates/ticad-ui/src/dialogs/stack_preview_3d.rs (new); crates/ticad-3d/src/stack_section.rs
+  (new); crates/ticad-ui/tests/stack_section.rs (new)
+- Do: Complete the cross-section of the layer stack: beside the 2D section of stage 2 on the Layer
+  Stack page (and as the command `view.stack_section [at]`), show the 3D cross-section, which is the
+  board's own 3D scene cut by the cutting plane of the 3D viewer through a chosen place (by default
+  a place that crosses one via of every span in use), with capped cut faces in each material's
+  colour, the layer slabs at their stack heights with an adjustable thickness exaggeration, and the
+  via barrels in section. It is the real scene, so orbit, zoom and the animated switch to it from
+  the 2D view work, and an edit of the stack in the page updates both sections.
+- Tests: req_brd_054_2d_and_3d_cross_section_of_layer_stack_with_via_spans_from_3d_model (a board
+  with through, blind, buried and micro vias: the 2D section draws each span between the right
+  layers; the 3D section is rendered from `Scene3d` (node IDs of the board's own layers and vias are
+  in the picked image), shows each barrel between the same layers, and is compared with a stored
+  image; changing a dielectric thickness changes both).
+- Review focus: no second geometry for the 3D section: the scene and the clip plane only; legible
+  for 2 to 50 layers through the thickness exaggeration, which is stated on the view; scene work off
+  the UI thread (UIG-107).
+
+#### T4.218 Animated switch between the 2D and 3D views [M]
+- Requirements: REQ_UI_299
+- Architecture: ARCH_3D_001, ARCH_UI_005, ARCH_UI_001
+- Depends on: T4.088, T4.156, T4.157, T4.160
+- Files: crates/ticad-3d/src/transition.rs (new); crates/ticad-ui/src/view_switch.rs (new);
+  crates/ticad-edit/src/commands/view_switch.rs (new); crates/ticad-3d/tests/transition.rs (new);
+  crates/ticad-ui/tests/view_switch.rs (new)
+- Do: `view.toggle_3d` (and `view.mode 2d|3d`) switches the board view between 2D and 3D as one
+  continuous camera move on the shared camera model: from the pose that equals the current 2D view
+  to the last 3D pose over the same target (or a default tilt), and back, interpolating pose and the
+  orthographic-to-perspective blend with an ease curve in at most 400 ms (a preference, 0 for an
+  instant switch; the bound is enforced). During the move the 3D renderer draws every frame, and the
+  2D layer images are cross-faded on the board plane so nothing pops. The viewed region is kept (the
+  centre of the view and the visible extent on the board plane are the same before and after), as
+  are the selection and its halo, net and object highlighting and dimming, layer visibility, and the
+  cross-section plane (a plane set in either mode is the same plane in the other). The transition is
+  interruptible: any view input (pan, zoom, orbit), a second toggle or Escape takes over from the
+  pose reached, with no jump. The animation is frame work only; the scene is built ahead as a
+  background job when a board is opened and kept current by change sets, so the first switch does
+  not wait.
+- Tests: req_ui_299_2d_3d_switch_is_continuous_and_within_400_ms (UI test: frames captured through a
+  switch each way; the pose is monotonic along the path, the first frame equals the 2D image and the
+  last the 3D pose, and the time from the key to the final frame is at most 400 ms);
+  req_ui_299_viewed_region_selection_highlight_and_section_plane_kept (the board point at the view
+  centre, the selected set with its halo, the highlighted net with dimming and the cutting plane are
+  the same before and after, both ways); req_ui_299_transition_interruptible_without_jump (a pan, an
+  orbit and a reverse toggle injected mid-move: the next frame continues from the current pose);
+  transition_duration_zero_switches_in_one_frame.
+- Review focus: one camera model, no second view state; no engine call and no scene build on the UI
+  thread during the move (UIG-107); redraw stops when the move ends (UIG-109); reduced-motion
+  preference gives the instant switch.
+
 ### Wave 5
 
 #### T4.208 Release comparison [S]
@@ -3419,15 +3476,35 @@ pass, and the end-to-end scenarios in the Gate section pass.
 - Review focus: Scenarios use only registry commands (so they also prove tl coverage); the name list
   in the check is reviewed by the owner; corpus boards are copied, never modified.
 
+#### T4.219 Input latency during the 2D and 3D transition [S]
+- Requirements: REQ_UI_299
+- Architecture: ARCH_CORE_010, ARCH_UI_001
+- Depends on: T4.218
+- Files: apps/ticad/src/bench_transition.rs (new); apps/ticad/tests/req_view_transition_latency.rs
+  (new)
+- Do: `ticad bench transition BOARD [--check]`: on the largest reference board, with the latency
+  probe, run switches both ways while injecting every input class (pointer move, click, wheel, key,
+  a toggle that interrupts) during the move, idle and with a full DRC and a zone fill saturating the
+  worker pool, and report the transition time and the maximum input-to-present time. `--check` fails
+  when a transition exceeds 400 ms or an input event exceeds the 5 ms of REQ_UI_281. The hardware
+  run is on the RTX 4070 Ti and RTX 4070 machine under the quiet-machine wait of stage 1; CI runs it
+  on lavapipe for the event coverage and the interruption behaviour only.
+- Tests: req_ui_299_input_during_transition_answered_within_5_ms_and_transition_within_400_ms
+  (hardware, largest reference board, idle and under load; the maximum is asserted);
+  transition_bench_covers_every_input_class (CI, lavapipe).
+- Review focus: the maximum is reported, never a percentile; the run waited for a quiet machine or
+  is recorded as not measured, and touched no other process; first-switch time (scene already built)
+  is reported separately.
+
 ### Gate
 
 The stage ends when all of the following hold on `main`:
 
 - [ ] `python3 scripts/stage_gate.py 4` reports **pass** for every requirement of stages 1 to 4
-      (no *fail*, no *missing*); the 245 requirements of this stage each have at least one
+      (no *fail*, no *missing*); the 246 requirements of this stage each have at least one
       acceptance test tagged `// req: REQ_...`.
 - [ ] `python3 scripts/plan_check.py` reports 0 problems.
-- [ ] `cargo test --workspace` passes with default features, with `--features occt,dwg`, and a
+- [ ] `cargo test --workspace` passes with default features, with `--features occt`, and a
       headless build without them links no C++ (`headless_build_does_not_link_occt`).
 - [ ] The command parity test passes for every command added in this stage (registry, tl and MCP
       give identical boards; UIG-065), and every new command has a menu path and a palette entry
@@ -3453,9 +3530,14 @@ The stage ends when all of the following hold on `main`:
       local input-to-present latency stays within the limit of REQ_UI_281 on the GPU machine;
       remote edits appear within 50 ms plus the one-way latency; a packet capture contains no
       plaintext commit data; a peer without an accepted invitation is refused.
-- [ ] **3D scenario**: the 3D view of the largest reference board opens, follows an edit in the
-      next frame, shares selection with the 2D view, and `render3d` writes the image headless on
-      lavapipe.
+- [ ] **3D scenario**: on the largest reference board, `view.toggle_3d` moves the board view from
+      2D to 3D and back as one continuous camera move of at most 400 ms that keeps the viewed
+      region, the selection, the highlighting and the cross-section plane, can be interrupted at
+      any frame, and answers input within 5 ms throughout (`ticad bench transition --check` on the
+      GPU machine after the quiet-machine wait of stage 1); the 3D view follows an edit in the
+      next frame and shares selection with the 2D view; the Layer Stack page shows the 2D
+      cross-section and the 3D cross-section rendered from the board's 3D model; wire bonds are
+      drawn in 3D; and `render3d` writes the image headless on lavapipe.
 - [ ] **API scenario**: an external process connects, reads the API version, selects objects,
       runs commands by ID inside one commit group, sets the view, and the user's undo reverts the
       group in one step; the cross-select reference client follows and drives the selection.

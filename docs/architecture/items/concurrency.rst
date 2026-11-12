@@ -27,8 +27,10 @@ the model as a whole and how each subsystem divides its work; these items are th
    *Worker pool* (one, shared by all boards; size set by the user)
       A work-stealing pool (rayon) that runs every job and every data-parallel kernel.
    *Service threads* (few, mostly idle)
-      Network I/O for co-editing and the API, file watching, and one thread per running
-      Python script. They block on the outside world so that workers never do.
+      Network I/O for co-editing and the API, file watching, the recovery journal writer
+      (append and sync of every commit), and one thread per running Python script. They
+      block on the outside world so that workers, the commit thread and the UI thread
+      never do.
    *GPU queues*
       Not CPU threads but a second place work runs: the render queue, fed by the UI thread,
       and a compute queue per device, fed by workers.
@@ -158,23 +160,42 @@ the model as a whole and how each subsystem divides its work; these items are th
    :crates: ticad-agent, apps/ticad
    :satisfies: REQ_UI_293, REQ_UI_294, REQ_UI_296, REQ_UI_297, REQ_UI_281, REQ_RUL_150, REQ_RUL_151
 
-   **Responsibility.** Prove the performance requirements continuously: multi-core speed-up
-   of the four named operations, identical results at every thread count, and input latency
-   under load.
+   **Responsibility.** Prove the performance requirements: multi-core speed-up of the four
+   named operations, identical results at every thread count and on CPU or GPU, and input
+   latency under load; measured on the developer's own machine, only when it is quiet, and
+   without disturbing anything else running on it.
 
    **Interfaces.** ``ticad bench scale BOARD [--threads 1,2,4,8]`` runs full DRC, full zone
    fill, a connectivity rebuild and fabrication output at each thread count and prints time,
    speed-up, and the serial fraction implied; ``--check`` exits non-zero below the required
-   speed-up or if any result differs from the one-thread result. The GUI's latency probe
-   (:need:`ARCH_UI_001`) writes the same report format.
+   speed-up or if any result differs from the one-thread result; ``--wait-quiet [TIMEOUT]``
+   and ``--quiet-cpu``, ``--quiet-gpu``, ``--settle`` set the quiet-machine gate. The GUI's
+   latency probe (:need:`ARCH_UI_001`) writes the same report format.
 
    **Design.** ``ticad bench`` exists for agent routing tasks and there are timing examples
-   for DRC and rendering; the scaling harness is new. Three checks run in CI: *identity*
-   (outputs, violation lists and fills byte-identical at 1, 2 and 8 threads, on every
-   push); *scaling* (at least 5 times faster on 8 cores than on 1 for each of the four
-   operations, on the largest reference board, on a runner with 8 physical cores); and
-   *latency under load* (the 5 ms maximum while a full DRC and a zone fill are running with
-   the pool saturated). The report names the serial fraction of each operation because a
-   5 times speed-up on 8 cores allows at most about 8.5 per cent of the one-core time to be
-   serial; the harness is how the remaining serial stretches (file parsing, index merge,
-   writing files) are found.
+   for DRC and rendering; the scaling harness is new. There are two kinds of check, run in
+   different places.
+
+   *Identity* (results byte-identical at 1, 2 and 8 threads, and between the CPU and GPU
+   paths of a stage) does not depend on timing. It runs in CI on every push, on the ordinary
+   hosted runner.
+
+   *Timing* (at least 5 times faster on 8 cores than on 1 for each of the four operations
+   on the largest reference board; the 5 ms input latency with the pool saturated) is only
+   meaningful on an idle machine with enough cores, and there is no dedicated runner. The
+   harness therefore gates itself: before measuring it samples the machine's total CPU
+   utilisation and each GPU's utilisation, and starts only after both have stayed below a
+   threshold for a settling period (by default under 10 per cent for 60 seconds). If the
+   machine is busy it waits, up to the timeout, and then reports "not measured: machine
+   busy" rather than a number; it re-samples between runs and discards and repeats a run
+   during which outside load rose. It only ever observes: it reads the system's load
+   counters, never signals, re-prioritises, pins or otherwise touches another process, and
+   its own workers run at reduced priority like any ticad workers. Results are appended
+   with the machine description to a log kept in the repository, which is the record that
+   the bound is met; a release is not made without a recent passing entry.
+
+   The report names the serial fraction of each operation because a 5 times speed-up on 8
+   cores allows at most about 8.5 per cent of the one-core time to be serial; the harness
+   is how the remaining serial stretches (file parsing, index merge, writing files) are
+   found.
+

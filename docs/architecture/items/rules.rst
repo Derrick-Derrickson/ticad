@@ -230,7 +230,9 @@ on it.
    **Responsibility.** Checks on signals rather than shapes: length, delay, matching and
    skew; differential pair gap, uncoupled length and static and dynamic skew; via counts;
    stubs and topology; back-drill; impedance deviation; parallel run length and crosstalk
-   estimate; exposed length; return path; stitching spacing; current capacity; wire bonds.
+   estimate; exposed length; return path; stitching spacing; current capacity; and wire bond constraints (length, angle to the die
+   edge, loop height, wire-to-wire spacing, bond finger size) on the wire-bond objects of
+   :need:`ARCH_MODEL_003`.
 
    **Interfaces.** Checks registered with :need:`ARCH_DRC_001`. Measured values come from
    :need:`ARCH_SIG_001` (lengths, coupling) and :need:`ARCH_SIG_002` (impedance); a violation

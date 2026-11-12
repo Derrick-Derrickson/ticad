@@ -170,6 +170,14 @@
 - Sources: kicad:common/tool/actions.cpp; https://www.altium.com/documentation/altium-designer/pcb/3d-view; https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-pcb-editor/65889/navigating-seamlessly-between-2d-and-3d-in-allegro-spb-25-1
 - Was: SRV_UI_012
 
+### Seamless 2D and 3D transition
+- ID: REQ_UI_299
+- Statement: ticad shall switch between the 2D and 3D views of the board with a continuous animated transition of at most 400 milliseconds that keeps the viewed region, selection, highlighting and cross-section plane.
+- Detail: The 3D view is a camera move away from the 2D view, not a separate window. The transition is interruptible, and input during it is handled under REQ_UI_281.
+- Found in: KiCad no; Altium partial; OrCAD X unknown; Allegro X unknown
+- Sources: request:USR_035
+- Was: USR_035
+
 ### Drawing-sheet border display
 - ID: REQ_UI_021
 - Statement: ticad shall let the user switch the display of the drawing-sheet border and title block on the canvas on and off.
@@ -1436,21 +1444,21 @@
 - Sources: kicad:pcbnew/tools/pcb_actions.cpp
 - Was: SRV_UI_103
 
-### Autosave
+### Continuous crash-proof saving
 - ID: REQ_UI_180
-- Statement: ticad shall save recovery copies at a user-set interval without overwriting the board file.
-- Detail: KiCad has autosave recovery files and `rescueAutosave`. Altium auto-saves every N minutes with a number of versions. Allegro has the `autosave` and `autosave_time` environment settings.
+- Statement: ticad shall record every change, including an edit in progress such as a partly routed track, in a recovery journal on disk within 1 second of the change, without overwriting the board file.
+- Detail: After a crash, power loss or forced kill, at most the last second of work is lost, however long ago the user last saved. Allegro keeps a journal (.jrl); KiCad and Altium save recovery copies at an interval.
 - Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: kicad:include/settings/common_settings.h; kicad:pcbnew/tools/pcb_actions.cpp
-- Was: SRV_UI_104
+- Sources: kicad:include/settings/common_settings.h; kicad:pcbnew/tools/pcb_actions.cpp; request:USR_036
+- Was: SRV_UI_104, USR_036
 
 ### Crash recovery
 - ID: REQ_UI_181
-- Statement: ticad shall offer to restore recovery data when the user opens a board after an abnormal exit.
+- Statement: ticad shall restore the board from the recovery journal, including any edit in progress, when the user next opens the board or starts ticad after an abnormal exit.
 - Detail: KiCad offers rescue from autosave files. Allegro keeps a journal (.jrl) and offers database recovery (DBDoctor). Altium restores from backup.
 - Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: kicad:pcbnew/tools/pcb_actions.cpp
-- Was: SRV_UI_105
+- Sources: kicad:pcbnew/tools/pcb_actions.cpp; request:USR_036
+- Was: SRV_UI_105, USR_036
 
 ### Local version history
 - ID: REQ_UI_182
@@ -2119,10 +2127,10 @@
 ### Multi-core scaling of long operations
 - ID: REQ_UI_293
 - Statement: ticad shall complete full DRC, full zone fill, a connectivity rebuild and fabrication output on the largest reference board at least 5 times faster with 8 CPU cores than with 1 core.
-- Detail: Every long operation is split across all available cores; the factor is measured on the reference boards in CI. KiCad parallelises zone fill and parts of DRC with a thread pool.
+- Detail: Every long operation is split across all available cores; the factor is measured on the reference boards in CI. KiCad parallelises zone fill and parts of DRC with a thread pool; measured only when the machine is otherwise quiet.
 - Found in: KiCad partial; Altium unknown; OrCAD X unknown; Allegro X unknown
-- Sources: kicad:include/thread_pool.h; request:USR_013
-- Was: USR_013
+- Sources: kicad:include/thread_pool.h; request:USR_013; request:USR_034
+- Was: USR_013, USR_034
 
 ### Worker thread limit
 - ID: REQ_UI_294
@@ -2294,11 +2302,11 @@
 
 ### Update notification
 - ID: REQ_UI_272
-- Statement: ticad shall notify the user of new versions and plugin updates.
-- Detail: KiCad has `update_manager`.
+- Statement: ticad shall notify the user when a newer ticad release is published on the ticad GitHub releases page, and when installed plugins have updates.
+- Detail: The release check reads the GitHub releases of the ticad repository; REQ_UI_273 turns it off. KiCad has update_manager.
 - Found in: KiCad yes; Altium yes; OrCAD X yes; Allegro X yes
-- Sources: kicad:kicad/update_manager.cpp; kicad:common/dialogs/panel_packages_and_updates.cpp
-- Was: SRV_UI_154
+- Sources: kicad:kicad/update_manager.cpp; kicad:common/dialogs/panel_packages_and_updates.cpp; request:USR_032
+- Was: SRV_UI_154, USR_032
 
 ### Update notification opt-out
 - ID: REQ_UI_273
@@ -2308,13 +2316,13 @@
 - Sources: kicad:kicad/update_manager.cpp; kicad:common/dialogs/panel_packages_and_updates.cpp
 - Was: SRV_UI_154
 
-### Opt-in crash reporting
+### Crash reports as GitHub issues
 - ID: REQ_UI_274
-- Statement: ticad shall send crash reports only after the user opts in.
-- Detail: KiCad has a "Data collection" preferences panel.
+- Statement: ticad shall open, after a crash and only with the user's consent, a pre-filled issue on the ticad GitHub repository containing the crash report for the user to review and submit.
+- Detail: The report (version, platform, backtrace, recent commands, no board content unless the user attaches it) is shown in full before anything leaves the machine. KiCad has a data collection panel.
 - Found in: KiCad yes; Altium unknown; OrCAD X unknown; Allegro X unknown
-- Sources: kicad:common/dialogs/panel_data_collection.cpp; kicad:common/tool/actions.cpp
-- Was: SRV_UI_155
+- Sources: kicad:common/dialogs/panel_data_collection.cpp; kicad:common/tool/actions.cpp; request:USR_033
+- Was: SRV_UI_155, USR_033
 
 ### Opt-in usage data
 - ID: REQ_UI_275
