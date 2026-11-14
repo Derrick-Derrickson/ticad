@@ -13,6 +13,7 @@ pub mod layer;
 pub mod pad;
 pub mod padshape;
 pub mod padstack;
+pub mod numeric;
 pub mod read;
 pub mod store;
 pub mod reflect;
