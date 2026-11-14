@@ -3,6 +3,7 @@
 use crate::scene::{Capsule, Scene, SceneLayer};
 use crate::view::{Image, View};
 use std::sync::Arc;
+pub use ticad_gpu::device::DeviceKind;
 use wgpu::util::DeviceExt;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -35,6 +36,7 @@ pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub adapter_name: String,
+    kind: DeviceKind,
     inner: Arc<Pipelines>,
 }
 
@@ -67,50 +69,21 @@ impl std::error::Error for GpuError {}
 impl Gpu {
     /// Create a headless device. `prefer` picks an adapter whose name contains the substring.
     pub fn new(prefer: Option<&str>) -> Result<Gpu, GpuError> {
-        pollster::block_on(Self::new_async(prefer))
+        let (device, queue, info) = ticad_gpu::device::open(prefer).map_err(|e| GpuError(e.to_string()))?;
+        let inner = Arc::new(Pipelines::new(&device));
+        Ok(Gpu { device, queue, adapter_name: info.name, kind: info.kind, inner })
     }
 
-    async fn new_async(prefer: Option<&str>) -> Result<Gpu, GpuError> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let adapter = match prefer {
-            Some(name) => {
-                let all = instance.enumerate_adapters(wgpu::Backends::all()).await;
-                all.into_iter().find(|a| a.get_info().name.to_lowercase().contains(&name.to_lowercase()))
-            }
-            None => None,
-        };
-        let adapter = match adapter {
-            Some(a) => a,
-            None => instance
-                .request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::HighPerformance,
-                    force_fallback_adapter: false,
-                    compatible_surface: None,
-                    ..Default::default()
-                })
-                .await
-                .map_err(|e| GpuError(format!("no adapter: {e}")))?,
-        };
-        let adapter_name = adapter.get_info().name;
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("ticad"),
-                required_limits: wgpu::Limits { max_buffer_size: adapter.limits().max_buffer_size, ..wgpu::Limits::default() },
-                ..Default::default()
-            })
-            .await
-            .map_err(|e| GpuError(format!("device: {e}")))?;
-        let inner = Arc::new(Pipelines::new(&device));
-        Ok(Gpu { device, queue, adapter_name, inner })
+    /// Whether this renders on hardware or on the software (CPU) adapter.
+    pub fn kind(&self) -> DeviceKind {
+        self.kind
     }
 
     /// Wrap an existing device (e.g. the UI's, which owns a window surface).
-    pub fn from_device(device: wgpu::Device, queue: wgpu::Queue, adapter_name: String) -> Gpu {
+    pub fn from_device(device: wgpu::Device, queue: wgpu::Queue, info: &wgpu::AdapterInfo) -> Gpu {
         let inner = Arc::new(Pipelines::new(&device));
-        Gpu { device, queue, adapter_name, inner }
+        let kind = ticad_gpu::device::kind_of(info);
+        Gpu { device, queue, adapter_name: info.name.clone(), kind, inner }
     }
 
     /// A render target that can be drawn into repeatedly and sampled (UI) or read back.
