@@ -1,0 +1,9 @@
+//! Design settings that travel with the design (REQ_UI_220, ARCH_IO_002): the project files
+//! next to a board, `<name>.kicad_pro`, `<name>.kicad_dru` and `ticad.toml`. User preferences
+//! are never read or written here.
+
+mod project;
+mod settings;
+
+pub use project::{Project, ProjectError};
+pub use settings::{Minimums, NetClassSetting, Settings, grid_choices, settings_from_json};

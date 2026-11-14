@@ -1,0 +1,113 @@
+//! Typed views of the project files. All lengths are millimetres as stored by KiCad.
+
+use serde_json::Value;
+
+/// Board minimums (`board.design_settings.rules`); `None` when the key is absent.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Minimums {
+    pub clearance: Option<f64>,
+    pub track_width: Option<f64>,
+    pub via_diameter: Option<f64>,
+    pub through_hole: Option<f64>,
+    pub hole_clearance: Option<f64>,
+    pub copper_edge_clearance: Option<f64>,
+    pub hole_to_hole: Option<f64>,
+    pub annular_ring: Option<f64>,
+    pub silk_clearance: Option<f64>,
+    pub resolved_spokes: Option<u32>,
+}
+
+/// One net class with the net patterns assigned to it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NetClassSetting {
+    pub name: String,
+    pub clearance: f64,
+    pub track_width: f64,
+    pub via_diameter: f64,
+    pub via_drill: f64,
+    pub diff_pair_gap: f64,
+    pub patterns: Vec<String>,
+}
+
+/// Everything typed that ticad reads from `.kicad_pro`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Settings {
+    pub minimums: Minimums,
+    /// Names of design checks whose severity is "ignore".
+    pub ignored_checks: Vec<String>,
+    pub net_classes: Vec<NetClassSetting>,
+    /// (net, class name) explicit assignments.
+    pub assignments: Vec<(String, String)>,
+    /// Layer presets: (name, visible layer names).
+    pub layer_presets: Vec<(String, Vec<String>)>,
+}
+
+/// Parse the typed settings out of a `.kicad_pro` JSON value.
+pub fn settings_from_json(v: &Value) -> Settings {
+    let mut s = Settings::default();
+    if let Some(sev) = v.pointer("/board/design_settings/rule_severities").and_then(Value::as_object) {
+        s.ignored_checks = sev.iter().filter(|(_, v)| v.as_str() == Some("ignore")).map(|(k, _)| k.clone()).collect();
+    }
+    if let Some(r) = v.pointer("/board/design_settings/rules") {
+        let g = |k: &str| r.get(k).and_then(Value::as_f64);
+        s.minimums = Minimums {
+            clearance: g("min_clearance"),
+            track_width: g("min_track_width"),
+            via_diameter: g("min_via_diameter"),
+            through_hole: g("min_through_hole_diameter"),
+            hole_clearance: g("min_hole_clearance"),
+            copper_edge_clearance: g("min_copper_edge_clearance"),
+            hole_to_hole: g("min_hole_to_hole"),
+            annular_ring: g("min_via_annular_width"),
+            silk_clearance: g("min_silk_clearance"),
+            resolved_spokes: r.get("min_resolved_spokes").and_then(Value::as_u64).map(|n| n as u32),
+        };
+    }
+    if let Some(ns) = v.get("net_settings") {
+        for c in ns.get("classes").and_then(Value::as_array).into_iter().flatten() {
+            let g = |k: &str| c.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            s.net_classes.push(NetClassSetting {
+                name: c.get("name").and_then(Value::as_str).unwrap_or("").to_owned(),
+                clearance: g("clearance"),
+                track_width: g("track_width"),
+                via_diameter: g("via_diameter"),
+                via_drill: g("via_drill"),
+                diff_pair_gap: g("diff_pair_gap"),
+                patterns: Vec::new(),
+            });
+        }
+        for p in ns.get("netclass_patterns").and_then(Value::as_array).into_iter().flatten() {
+            let (Some(cls), Some(pat)) = (p.get("netclass").and_then(Value::as_str), p.get("pattern").and_then(Value::as_str)) else {
+                continue;
+            };
+            if let Some(c) = s.net_classes.iter_mut().find(|c| c.name == cls) {
+                c.patterns.push(pat.to_owned());
+            }
+        }
+        for (net, cls) in ns.get("netclass_assignments").and_then(Value::as_object).into_iter().flatten() {
+            let cls = cls.as_str().or_else(|| cls.as_array().and_then(|a| a.first()).and_then(Value::as_str));
+            if let Some(cls) = cls.filter(|c| s.net_classes.iter().any(|n| n.name == *c)) {
+                s.assignments.push((net.clone(), cls.to_owned()));
+            }
+        }
+    }
+    for p in v.pointer("/board/layer_presets").and_then(Value::as_array).into_iter().flatten() {
+        let Some(name) = p.get("name").and_then(Value::as_str) else { continue };
+        let layers = p
+            .get("activeLayers")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default();
+        s.layer_presets.push((name.to_owned(), layers));
+    }
+    s
+}
+
+/// Grid choices (millimetres) from the `[grid] sizes = [..]` list of `ticad.toml`.
+pub fn grid_choices(t: &toml::Table) -> Vec<f64> {
+    t.get("grid")
+        .and_then(|g| g.get("sizes"))
+        .and_then(|a| a.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_float().or_else(|| x.as_integer().map(|i| i as f64))).collect())
+        .unwrap_or_default()
+}

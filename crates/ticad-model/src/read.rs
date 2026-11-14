@@ -712,71 +712,51 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
     }
 }
 
-/// Apply netclasses and design-rule minimums from a `.kicad_pro` JSON string.
+/// Apply netclasses and design-rule minimums from a `.kicad_pro` JSON string (read through
+/// `ticad-project`, which owns the project files).
 pub fn apply_project(b: &mut Board, json: &str) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return };
-    let mmv = |x: &serde_json::Value| x.as_f64().map(crate::units::mm_f64);
-    if let Some(sev) = v.pointer("/board/design_settings/rule_severities").and_then(|x| x.as_object()) {
-        b.rules.ignored = sev.iter().filter(|(_, v)| v.as_str() == Some("ignore")).map(|(k, _)| k.clone()).collect();
+    let s = ticad_project::settings_from_json(&v);
+    let mm = crate::units::mm_f64;
+    b.rules.ignored = s.ignored_checks.iter().cloned().collect();
+    let m = &s.minimums;
+    let set = |dst: &mut Nm, v: Option<f64>| {
+        if let Some(n) = v {
+            *dst = mm(n);
+        }
+    };
+    set(&mut b.rules.min_clearance, m.clearance);
+    set(&mut b.rules.min_track_width, m.track_width);
+    set(&mut b.rules.min_via_diameter, m.via_diameter);
+    set(&mut b.rules.min_through_hole, m.through_hole);
+    set(&mut b.rules.min_hole_clearance, m.hole_clearance);
+    set(&mut b.rules.min_copper_edge_clearance, m.copper_edge_clearance);
+    set(&mut b.rules.min_hole_to_hole, m.hole_to_hole);
+    set(&mut b.rules.min_annular_ring, m.annular_ring);
+    set(&mut b.rules.min_silk_clearance, m.silk_clearance);
+    if let Some(n) = m.resolved_spokes {
+        b.rules.min_resolved_spokes = n;
     }
-    if let Some(r) = v.pointer("/board/design_settings/rules") {
-        let set = |dst: &mut Nm, k: &str| {
-            if let Some(n) = r.get(k).and_then(mmv) {
-                *dst = n;
-            }
-        };
-        set(&mut b.rules.min_clearance, "min_clearance");
-        set(&mut b.rules.min_track_width, "min_track_width");
-        set(&mut b.rules.min_via_diameter, "min_via_diameter");
-        set(&mut b.rules.min_through_hole, "min_through_hole_diameter");
-        set(&mut b.rules.min_hole_clearance, "min_hole_clearance");
-        set(&mut b.rules.min_copper_edge_clearance, "min_copper_edge_clearance");
-        set(&mut b.rules.min_hole_to_hole, "min_hole_to_hole");
-        set(&mut b.rules.min_annular_ring, "min_via_annular_width");
-        set(&mut b.rules.min_silk_clearance, "min_silk_clearance");
-        if let Some(n) = r.get("min_resolved_spokes").and_then(|x| x.as_u64()) {
-            b.rules.min_resolved_spokes = n as u32;
+    for c in &s.net_classes {
+        b.rules.netclasses.push(NetClass {
+            name: c.name.clone(),
+            clearance: mm(c.clearance),
+            track_width: mm(c.track_width),
+            via_diameter: mm(c.via_diameter),
+            via_drill: mm(c.via_drill),
+            diff_pair_gap: mm(c.diff_pair_gap),
+            patterns: c.patterns.clone(),
+        });
+    }
+    for (net, cls) in &s.assignments {
+        if let Some(i) = b.rules.netclasses.iter().position(|c| c.name == *cls) {
+            b.rules.net_to_class.insert(net.clone(), i);
         }
     }
-    if let Some(ns) = v.get("net_settings") {
-        if let Some(classes) = ns.get("classes").and_then(|c| c.as_array()) {
-            for c in classes {
-                let g = |k: &str| c.get(k).and_then(mmv).unwrap_or(0);
-                b.rules.netclasses.push(NetClass {
-                    name: c.get("name").and_then(|n| n.as_str()).unwrap_or("").to_owned(),
-                    clearance: g("clearance"),
-                    track_width: g("track_width"),
-                    via_diameter: g("via_diameter"),
-                    via_drill: g("via_drill"),
-                    diff_pair_gap: g("diff_pair_gap"),
-                    patterns: Vec::new(),
-                });
-            }
-        }
-        let idx = |b: &Board, name: &str| b.rules.netclasses.iter().position(|c| c.name == name);
-        if let Some(pats) = ns.get("netclass_patterns").and_then(|p| p.as_array()) {
-            for p in pats {
-                let (Some(cls), Some(pat)) = (p.get("netclass").and_then(|x| x.as_str()), p.get("pattern").and_then(|x| x.as_str())) else {
-                    continue;
-                };
-                if let Some(i) = idx(b, cls) {
-                    b.rules.netclasses[i].patterns.push(pat.to_owned());
-                }
-            }
-        }
-        if let Some(a) = ns.get("netclass_assignments").and_then(|p| p.as_object()) {
-            for (net, cls) in a {
-                let cls = cls.as_str().or_else(|| cls.as_array().and_then(|v| v.first()).and_then(|x| x.as_str()));
-                if let Some(i) = cls.and_then(|c| idx(b, c)) {
-                    b.rules.net_to_class.insert(net.clone(), i);
-                }
-            }
-        }
-        if let Some(d) = b.rules.netclasses.iter().find(|c| c.name == "Default") {
-            b.rules.clearance = d.clearance;
-            b.rules.track_width = d.track_width;
-            b.rules.via_size = d.via_diameter;
-            b.rules.via_drill = d.via_drill;
-        }
+    if let Some(d) = b.rules.netclasses.iter().find(|c| c.name == "Default") {
+        b.rules.clearance = d.clearance;
+        b.rules.track_width = d.track_width;
+        b.rules.via_size = d.via_diameter;
+        b.rules.via_drill = d.via_drill;
     }
 }
