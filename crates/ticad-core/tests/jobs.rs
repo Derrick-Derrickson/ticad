@@ -1,18 +1,21 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use ticad_core::jobs::{JobClass, Jobs};
 
 #[test]
 fn jobs_interactive_waits_at_most_one_task() {
-    let jobs = Jobs::new(4);
+    let workers = 4;
+    let jobs = Jobs::new(workers);
     let stop = Arc::new(AtomicBool::new(false));
-    let s2 = stop.clone();
+    let started = Arc::new(AtomicUsize::new(0));
+    let (s2, st2) = (stop.clone(), started.clone());
     let fg = jobs.spawn(JobClass::Foreground, "fg", move |ctx| {
         ctx.scope(|s| {
             for _ in 0..5000 {
-                let stop = s2.clone();
+                let (stop, started) = (s2.clone(), st2.clone());
                 s.spawn(move || {
+                    started.fetch_add(1, Ordering::SeqCst);
                     if !stop.load(Ordering::Relaxed) {
                         std::thread::sleep(Duration::from_millis(1));
                     }
@@ -21,13 +24,24 @@ fn jobs_interactive_waits_at_most_one_task() {
         });
     });
     std::thread::sleep(Duration::from_millis(50));
-    let t0 = Instant::now();
-    let h = jobs.spawn(JobClass::Interactive, "i", move |_| Instant::now());
-    let started = h.recv_timeout(Duration::from_secs(5)).expect("ran").unwrap();
-    let lat = started.duration_since(t0);
-    stop.store(true, Ordering::Relaxed);
+    let before = started.load(Ordering::SeqCst);
+    let (st3, stop3) = (started.clone(), stop.clone());
+    let h = jobs.spawn(JobClass::Interactive, "i", move |_| {
+        let at_start = st3.load(Ordering::SeqCst);
+        stop3.store(true, Ordering::Relaxed);
+        at_start
+    });
+    let at_start = h
+        .recv_timeout(Duration::from_secs(5))
+        .expect("ran")
+        .unwrap();
     fg.recv().unwrap().unwrap();
-    assert!(lat < Duration::from_millis(100), "latency {lat:?}");
+    // Each worker may finish the task it is on and start at most one more.
+    let extra = at_start - before;
+    assert!(
+        extra <= workers,
+        "{extra} foreground tasks started after the interactive spawn"
+    );
 }
 
 #[test]
@@ -116,9 +130,16 @@ fn jobs_lower_classes_complete_after_higher_class_interrupts() {
         });
         n.load(Ordering::SeqCst)
     });
-    hi.recv_timeout(Duration::from_secs(5)).expect("interactive").unwrap();
-    fg.recv_timeout(Duration::from_secs(5)).expect("foreground").unwrap();
-    let n = bg.recv_timeout(Duration::from_secs(5)).expect("background").unwrap();
+    hi.recv_timeout(Duration::from_secs(5))
+        .expect("interactive")
+        .unwrap();
+    fg.recv_timeout(Duration::from_secs(5))
+        .expect("foreground")
+        .unwrap();
+    let n = bg
+        .recv_timeout(Duration::from_secs(5))
+        .expect("background")
+        .unwrap();
     assert_eq!(n, 1);
 }
 
@@ -143,9 +164,140 @@ fn jobs_scope_uses_all_workers_after_higher_class_finishes() {
     });
     std::thread::sleep(Duration::from_millis(50));
     let hi = jobs.spawn(JobClass::Interactive, "i", |_| ());
-    hi.recv_timeout(Duration::from_secs(5)).expect("interactive").unwrap();
+    hi.recv_timeout(Duration::from_secs(5))
+        .expect("interactive")
+        .unwrap();
     std::thread::sleep(Duration::from_millis(20));
     after.store(true, Ordering::SeqCst);
-    fg.recv_timeout(Duration::from_secs(10)).expect("foreground").unwrap();
-    assert_eq!(seen.lock().unwrap().len(), 4, "workers used after the interrupt");
+    fg.recv_timeout(Duration::from_secs(10))
+        .expect("foreground")
+        .unwrap();
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        4,
+        "workers used after the interrupt"
+    );
+}
+
+#[test]
+fn jobs_rayon_inside_job_does_not_deadlock_with_higher_class_beneath() {
+    let jobs = Jobs::new(3);
+    let hi = jobs.spawn(JobClass::Interactive, "i", |_| {
+        rayon::join(
+            || std::thread::sleep(Duration::from_millis(200)),
+            || std::thread::sleep(Duration::from_millis(600)),
+        );
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    let n = Arc::new(AtomicUsize::new(0));
+    let n2 = n.clone();
+    let fg = jobs.spawn(JobClass::Foreground, "fg", move |ctx| {
+        ctx.scope(|s| {
+            for _ in 0..50 {
+                let n = n2.clone();
+                s.spawn(move || {
+                    std::thread::sleep(Duration::from_millis(1));
+                    n.fetch_add(1, Ordering::SeqCst);
+                });
+            }
+        });
+    });
+    hi.recv_timeout(Duration::from_secs(5))
+        .expect("interactive")
+        .unwrap();
+    fg.recv_timeout(Duration::from_secs(5))
+        .expect("foreground")
+        .unwrap();
+    assert_eq!(n.load(Ordering::SeqCst), 50);
+}
+
+#[test]
+fn jobs_rayon_inside_scope_tasks_of_every_class_completes() {
+    let jobs = Jobs::new(3);
+    let mut hs = Vec::new();
+    for c in [
+        JobClass::Background,
+        JobClass::Foreground,
+        JobClass::Pipeline,
+        JobClass::Interactive,
+    ] {
+        hs.push(jobs.spawn(c, "j", |ctx| {
+            let sum = AtomicUsize::new(0);
+            ctx.scope(|s| {
+                for _ in 0..20 {
+                    s.spawn(|| {
+                        rayon::join(
+                            || std::thread::sleep(Duration::from_millis(2)),
+                            || {
+                                sum.fetch_add(1, Ordering::SeqCst);
+                            },
+                        );
+                    });
+                }
+            });
+            sum.load(Ordering::SeqCst)
+        }));
+    }
+    for h in hs {
+        assert_eq!(
+            h.recv_timeout(Duration::from_secs(10))
+                .expect("finished")
+                .unwrap(),
+            20
+        );
+    }
+}
+
+fn scope_uses_all_workers_while_lower_class_yields(lower: JobClass, higher: JobClass) {
+    let jobs = Jobs::new(4);
+    let stop = Arc::new(AtomicBool::new(false));
+    let s2 = stop.clone();
+    let low = jobs.spawn(lower, "low", move |ctx| {
+        ctx.scope(|s| {
+            for _ in 0..4000 {
+                let stop = s2.clone();
+                s.spawn(move || {
+                    if !stop.load(Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                });
+            }
+        });
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    let seen = Arc::new(Mutex::new(std::collections::HashSet::new()));
+    let s3 = seen.clone();
+    let hi = jobs.spawn(higher, "high", move |ctx| {
+        ctx.scope(|s| {
+            for _ in 0..200 {
+                let s3 = s3.clone();
+                s.spawn(move || {
+                    s3.lock().unwrap().insert(std::thread::current().id());
+                    std::thread::sleep(Duration::from_millis(2));
+                });
+            }
+        });
+    });
+    hi.recv_timeout(Duration::from_secs(10))
+        .expect("higher")
+        .unwrap();
+    stop.store(true, Ordering::Relaxed);
+    low.recv_timeout(Duration::from_secs(10))
+        .expect("lower")
+        .unwrap();
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        4,
+        "workers used by the higher class"
+    );
+}
+
+#[test]
+fn jobs_interactive_scope_uses_all_workers_while_foreground_yields() {
+    scope_uses_all_workers_while_lower_class_yields(JobClass::Foreground, JobClass::Interactive);
+}
+
+#[test]
+fn jobs_pipeline_scope_uses_all_workers_while_foreground_yields() {
+    scope_uses_all_workers_while_lower_class_yields(JobClass::Foreground, JobClass::Pipeline);
 }

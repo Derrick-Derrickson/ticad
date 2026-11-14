@@ -4,14 +4,15 @@
 //! Every job is queued in a per-class FIFO and one "pump" task per job is handed to the rayon
 //! pool; a pump runs the highest-class job queued at that moment. Inside a job,
 //! [`JobCtx::scope`] splits work into tasks. Between tasks a job checks whether a higher class
-//! is queued or running; if so, the thread running the task loop runs queued jobs of a strictly
-//! higher class itself, or waits on a condvar, until the higher classes are idle, then carries
-//! on. A yielding thread never runs a job of its own or a lower class on its stack, so a lower
-//! class cannot deadlock on a job beneath it. No lock is held while a task or a job runs.
+//! is queued or running; if so, the owner thread runs queued jobs of a strictly higher class
+//! itself or helps with other pool work, and a helper thread returns to the pool so the higher
+//! class's tasks can use it; the owner respawns helpers once the higher classes are idle.
+//! A yielding thread never runs a job of its own or a lower class on its stack, and a
+//! helper never runs beneath a job of a higher class, so a lower class cannot deadlock on a job beneath it. No lock is held while a task or a job runs.
 
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex};
@@ -57,24 +58,29 @@ impl Inner {
             .any(|p| p.load(Ordering::Acquire) > 0)
     }
 
-    /// Pool task: run the highest-class queued job, if any. The lock is released before it
-    /// runs. A thread that is already inside a job (rayon may hand it other pool work while it
-    /// joins a scope) only takes jobs of a strictly higher class, so a job never ends up beneath
-    /// one of its own or a lower class; the pump is re-queued for a free worker instead.
+    /// Pool task: run queued jobs, highest class first, until none is eligible. The lock is
+    /// released before a job runs. A thread that is already inside a job (rayon may hand it
+    /// other pool work while it waits) only takes jobs of a strictly higher class, so a job
+    /// never ends up beneath one of its own or a lower class. If jobs are queued but none is
+    /// eligible here, a pump is re-queued for a free worker after a short pause.
     fn pump(self: Arc<Self>) {
-        let limit = CURRENT.with(|c| c.get()).map_or(CLASSES, |c| c as usize);
-        let (entry, more) = {
-            let mut q = self.queues.lock().unwrap();
-            let e = q[..limit].iter_mut().find_map(|c| c.pop_front());
-            (e, q.iter().any(|c| !c.is_empty()))
-        };
-        match entry {
-            Some(e) => e(),
-            None if more => {
-                std::thread::yield_now();
-                rayon::spawn(move || self.pump());
+        loop {
+            let limit = CURRENT.with(|c| c.get()).map_or(CLASSES, |c| c as usize);
+            let (entry, more) = {
+                let mut q = self.queues.lock().unwrap();
+                let e = q[..limit].iter_mut().find_map(|c| c.pop_front());
+                (e, q.iter().any(|c| !c.is_empty()))
+            };
+            match entry {
+                Some(e) => e(),
+                None => {
+                    if more {
+                        std::thread::sleep(Duration::from_micros(200));
+                        rayon::spawn(move || self.pump());
+                    }
+                    return;
+                }
             }
-            None => {}
         }
     }
 }
@@ -208,22 +214,40 @@ impl JobCtx {
         self.inner.higher_waiting(self.class)
     }
 
-    /// Until no higher class is waiting: run queued jobs of a strictly higher class on this
-    /// thread, or wait for the running ones to finish. Never runs the job's own or a lower class.
-    fn yield_to_higher(&self) {
+    /// Until no higher class is waiting, run queued jobs of a strictly higher class on this
+    /// thread. With nothing queued, the job's owner helps with other pool work (the higher
+    /// class's scope helpers) or waits; a helper (`owner == false`) instead gives up and returns
+    /// `Err(())` so its worker is free for the higher class. Never runs the job's own or a lower
+    /// class.
+    fn yield_to_higher(&self, owner: bool) -> Result<(), ()> {
         let inner = &*self.inner;
         let higher = self.class as usize;
-        let mut q = inner.queues.lock().unwrap();
         while inner.higher_waiting(self.class) {
-            if let Some(e) = q[..higher].iter_mut().find_map(|c| c.pop_front()) {
-                drop(q);
+            let e = inner.queues.lock().unwrap()[..higher]
+                .iter_mut()
+                .find_map(|c| c.pop_front());
+            if let Some(e) = e {
                 e();
-                q = inner.queues.lock().unwrap();
-            } else {
+                continue;
+            }
+            if !owner {
+                return Err(());
+            }
+            if let Some(rayon::Yield::Executed) = rayon::yield_now() {
+                continue;
+            }
+            let q = inner.queues.lock().unwrap();
+            if inner.higher_waiting(self.class) && q[..higher].iter().all(|c| c.is_empty()) {
                 // The timeout only guards against a missed wake-up.
-                q = inner.changed.wait_timeout(q, Duration::from_millis(5)).unwrap().0;
+                drop(
+                    inner
+                        .changed
+                        .wait_timeout(q, Duration::from_millis(5))
+                        .unwrap(),
+                );
             }
         }
+        Ok(())
     }
 
     /// Fan tasks out onto the pool and return when all have run. Tasks start in the order
@@ -236,34 +260,49 @@ impl JobCtx {
         f(&mut ts);
         let queue: Mutex<VecDeque<Box<dyn FnOnce() + Send + 's>>> = Mutex::new(ts.tasks.into());
         let next = || queue.lock().unwrap().pop_front();
-        let helpers = rayon::current_num_threads().saturating_sub(1);
+        let want = rayon::current_num_threads().saturating_sub(1);
+        // Helpers spawned and not yet finished.
+        let alive = AtomicUsize::new(0);
         // (finished, helpers running): the owner waits on this itself rather than in rayon's
         // join, which would run unrelated pool work (other jobs) on this stack.
         let latch = (Mutex::new((false, 0usize)), Condvar::new());
-        rayon::scope(|s| {
-            for _ in 0..helpers {
-                s.spawn(|_| {
-                    {
-                        let mut st = latch.0.lock().unwrap();
-                        if st.0 {
-                            return;
-                        }
-                        st.1 += 1;
-                    }
-                    let _done = Defer(|| {
-                        latch.0.lock().unwrap().1 -= 1;
-                        latch.1.notify_all();
-                    });
-                    // Helpers wait out higher classes, then resume taking tasks.
-                    while !queue.lock().unwrap().is_empty() {
-                        self.yield_to_higher();
-                        match next() {
-                            Some(t) => t(),
-                            None => break,
-                        }
-                    }
-                });
+        let class = self.class;
+        let helper = || {
+            let _alive = Defer(|| {
+                alive.fetch_sub(1, Ordering::AcqRel);
+            });
+            // Never run beneath a job of a higher class: yielding to it would wait for ever.
+            if CURRENT.with(|c| c.get()).is_some_and(|c| c < class) {
+                return;
             }
+            {
+                let mut st = latch.0.lock().unwrap();
+                if st.0 {
+                    return;
+                }
+                st.1 += 1;
+            }
+            let _done = Defer(|| {
+                latch.0.lock().unwrap().1 -= 1;
+                latch.1.notify_all();
+            });
+            let _cur = CurrentGuard(CURRENT.with(|c| c.replace(Some(class))));
+            // Helpers give their worker up to a higher class; the owner respawns them later.
+            while self.yield_to_higher(false).is_ok() {
+                match next() {
+                    Some(t) => t(),
+                    None => break,
+                }
+            }
+        };
+        rayon::scope(|s| {
+            let spawn_helpers = || {
+                while !self.should_yield() && alive.load(Ordering::Acquire) < want {
+                    alive.fetch_add(1, Ordering::AcqRel);
+                    s.spawn(|_| helper());
+                }
+            };
+            spawn_helpers();
             let _wait = Defer(|| {
                 let mut st = latch.0.lock().unwrap();
                 st.0 = true;
@@ -272,7 +311,8 @@ impl JobCtx {
                 }
             });
             loop {
-                self.yield_to_higher();
+                let _ = self.yield_to_higher(true);
+                spawn_helpers();
                 match next() {
                     Some(t) => t(),
                     None => break,
