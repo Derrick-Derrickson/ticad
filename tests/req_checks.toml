@@ -9,3 +9,14 @@
 #
 # [REQ_UI_293]
 # command = "target/release/ticad bench scale corpus/example.kicad_pcb --check"
+
+# Existing parity checks (T1.016). They need a release build, kicad-cli and the corpus.
+# The route-mode replay is the check for push-and-shove (it must not reject the original routing).
+[REQ_RTE_004]
+command = "scripts/parity-checks.sh replay"
+
+[REQ_RUL_167]
+command = "scripts/parity-checks.sh drc"
+
+[REQ_OUT_066]
+command = "scripts/parity-checks.sh pos"

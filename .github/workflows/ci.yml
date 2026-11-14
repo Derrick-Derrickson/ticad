@@ -9,6 +9,26 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  stage-gate:
+    # Requirement gate report. Runs on every push and pull request (no path filter). Report only
+    # until the stage ends; then drop `--list` for the enforcing run. A malformed `req:` tag makes
+    # stage_gate.py exit 2, which fails this job.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage gate report (stage 1)
+        shell: bash
+        run: python3 scripts/stage_gate.py 1 --list | tee stage-gate-report.txt
+      - name: Upload the stage gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-gate-report-${{ github.sha }}
+          path: stage-gate-report.txt
+          if-no-files-found: warn
+          retention-days: 30
+
   test:
     # Build, unit/integration tests (GPU tests run on Mesa's software Vulkan, lavapipe),
     # the offline routing replay, and item-level DRC parity against kicad-cli.
@@ -38,19 +58,11 @@ jobs:
       - name: Tests
         run: cargo test --release --workspace
       - name: Route-mode replay of original routing (no false rejections)
-        run: ./target/release/ticad bench --oracle --nets 8 | tee oracle.txt && grep -q " drc 0 " oracle.txt
+        run: scripts/parity-checks.sh replay
       - name: DRC parity with KiCad (item level)
-        run: |
-          scripts/make-goldens.sh
-          python3 scripts/compare-drc.py
+        run: scripts/parity-checks.sh drc
       - name: Pick-and-place parity with KiCad
-        run: |
-          for b in pic_programmer/pic_programmer ecc83/ecc83-pp interf_u/interf_u; do
-            n=$(basename $b)
-            kicad-cli pcb export pos --format csv --units mm --side both -o /tmp/$n-k.csv corpus/boards/$b.kicad_pcb
-            ./target/release/ticad fab corpus/boards/$b.kicad_pcb /tmp/fab-$n >/dev/null
-            cmp /tmp/$n-k.csv /tmp/fab-$n/$n-pos.csv
-          done
+        run: scripts/parity-checks.sh pos
       - name: Package the binary (built on Ubuntu 24.04, glibc 2.39)
         run: |
           d=ticad-linux-x86_64
