@@ -1010,7 +1010,9 @@ impl Engine {
     pub fn gpu(&mut self) -> R<Gpu> {
         if self.gpu.is_none() {
             let prefer = std::env::var("TICAD_GPU").ok();
-            self.gpu = Some(Gpu::new(prefer.as_deref()).map_err(|e| EngineError(e.to_string()))?);
+            let gpu = Gpu::new(prefer.as_deref()).map_err(|e| EngineError(e.to_string()))?;
+            eprintln!("gpu: {} ({})", gpu.adapter_name, gpu.kind());
+            self.gpu = Some(gpu);
         }
         Ok(self.gpu.clone().unwrap())
     }
