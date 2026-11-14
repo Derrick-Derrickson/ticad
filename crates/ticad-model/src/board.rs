@@ -24,6 +24,21 @@ pub struct LayerDef {
     /// "signal", "power", "mixed", "jumper", "user"
     pub kind: String,
     pub user_name: Option<String>,
+    /// User-assigned function of a user or mechanical layer ("assembly drawing", ...).
+    pub function: Option<String>,
+}
+
+impl LayerDef {
+    /// The name shown in replies and outputs: the user name, else the canonical name.
+    pub fn name(&self) -> String {
+        self.user_name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| self.id.name())
+    }
+}
+
+impl std::fmt::Display for LayerDef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -286,6 +301,9 @@ pub fn dp_complement(name: &str) -> Option<String> {
 pub struct Board {
     pub version: u32,
     pub layers: Vec<LayerDef>,
+    /// Front/back layer pairs (a layer swaps with its partner when a footprint flips).
+    pub layer_pairs: Vec<(LayerId, LayerId)>,
+    pub origins: crate::layer::Origins,
     /// Net names; index = NetId. `nets[0] == ""`.
     pub nets: Vec<String>,
     pub net_index: HashMap<String, NetId>,
@@ -316,6 +334,7 @@ pub struct Board {
 impl Board {
     pub fn new() -> Board {
         let mut b = Board::default();
+        b.layer_pairs = crate::layer::DEFAULT_PAIRS.iter().map(|&(a, b)| (LayerId(a), LayerId(b))).collect();
         b.nets.push(String::new());
         b.net_index.insert(String::new(), NetId::NONE);
         b
