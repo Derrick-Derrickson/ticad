@@ -8,33 +8,14 @@ pub type Nm = i64;
 
 pub const NM_PER_MM: i64 = 1_000_000;
 
-/// Parse a KiCad decimal millimetre literal ("110.49", "-0.000001") to nm exactly.
-/// Digits beyond 1e-6 mm are rounded half away from zero. Falls back to f64 for exotic forms.
+/// Parse a decimal millimetre literal ("110.49", "-0.000001") to nm exactly via
+/// `numeric::parse_length`; unit suffixes are accepted. Exotic forms (exponents) fall back to
+/// f64 parsing, which is itself locale independent.
 pub fn parse_mm(s: &str) -> Option<Nm> {
-    let (neg, body) = match s.as_bytes().first()? {
-        b'-' => (true, &s[1..]),
-        b'+' => (false, &s[1..]),
-        _ => (false, s),
-    };
-    let (int, frac) = body.split_once('.').unwrap_or((body, ""));
-    if int.is_empty() && frac.is_empty()
-        || !int.bytes().all(|b| b.is_ascii_digit())
-        || !frac.bytes().all(|b| b.is_ascii_digit())
-    {
-        return s.parse::<f64>().ok().map(mm_f64);
+    match crate::numeric::parse_length(s, crate::numeric::LengthUnit::Mm) {
+        Ok(v) => Some(v),
+        Err(_) => s.parse::<f64>().ok().map(mm_f64),
     }
-    let mut v: i64 = if int.is_empty() { 0 } else { int.parse().ok()? };
-    v = v.checked_mul(NM_PER_MM)?;
-    let fb = frac.as_bytes();
-    let mut f: i64 = 0;
-    for i in 0..6 {
-        f = f * 10 + fb.get(i).map_or(0, |b| (b - b'0') as i64);
-    }
-    if fb.get(6).is_some_and(|&b| b >= b'5') {
-        f += 1;
-    }
-    v += f;
-    Some(if neg { -v } else { v })
 }
 
 pub fn mm_f64(mm: f64) -> Nm {
