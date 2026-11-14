@@ -1,8 +1,13 @@
 //! Extension properties: the one convention for data KiCad's format has no node for.
 //!
-//! Data is stored as `(property "ticad:<key>" "<value>")` on an item node or the board node.
-//! KiCad keeps unknown properties, so files stay openable. Keys are namespaced by the
-//! `ticad:` prefix; ticad properties are kept sorted by key after any other properties.
+//! Data is stored as `(property "ticad:<key>" "<value>")` on the board node (`kicad_pcb`) or a
+//! footprint node. Those are the only node kinds KiCad accepts a `property` child on (it
+//! rejects the file on a segment, gr_line, zone and others), so [`set`] refuses every other
+//! kind with [`ExtError::Unsupported`]. Data for other items belongs in a board-level property
+//! keyed by the item's uuid. On a footprint the property is written `(hide yes)`, otherwise
+//! KiCad shows it as a text field. Keys are namespaced by the `ticad:` prefix; ticad
+//! properties are kept sorted by key after any other properties (this assumes [`set`] is the
+//! only writer of `ticad:` properties).
 //! Structured values use [`Value`], whose text encoding is canonical: object keys sorted,
 //! no whitespace, lengths as exact integer nanometres with an `nm` suffix.
 
@@ -12,6 +17,28 @@ use ticad_sexpr::Sexpr;
 use crate::units::Nm;
 
 pub const PREFIX: &str = "ticad:";
+
+/// Deepest list/map nesting [`Value::decode`] accepts.
+pub const MAX_DEPTH: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExtError {
+    /// The node is not a list.
+    NotAList,
+    /// KiCad does not accept a `property` child on this node kind.
+    Unsupported(String),
+}
+
+impl std::fmt::Display for ExtError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ExtError::NotAList => write!(f, "extension property target is not a list node"),
+            ExtError::Unsupported(h) => write!(f, "KiCad does not accept properties on `{h}` nodes"),
+        }
+    }
+}
+
+impl std::error::Error for ExtError {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
@@ -66,11 +93,13 @@ impl Value {
         }
     }
 
-    /// Parse the canonical form; `None` if `s` is not exactly one encoded value.
+    /// Parse the canonical form; `None` if `s` is not exactly one encoded value in canonical
+    /// form (no `+`, leading zeros or `-0`, keys sorted and unique, nesting at most
+    /// [`MAX_DEPTH`]), so `encode(decode(s)) == s` always holds.
     pub fn decode(s: &str) -> Option<Value> {
         let mut p = Parser { b: s.as_bytes(), i: 0 };
-        let v = p.value()?;
-        (p.i == p.b.len()).then_some(v)
+        let v = p.value(0)?;
+        (p.i == p.b.len() && v.encode() == s).then_some(v)
     }
 }
 
@@ -104,7 +133,10 @@ impl Parser<'_> {
         }
     }
 
-    fn value(&mut self) -> Option<Value> {
+    fn value(&mut self, depth: usize) -> Option<Value> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
         match *self.b.get(self.i)? {
             b'"' => self.string().map(Value::Str),
             b'[' => {
@@ -114,7 +146,7 @@ impl Parser<'_> {
                     return Some(Value::List(v));
                 }
                 loop {
-                    v.push(self.value()?);
+                    v.push(self.value(depth + 1)?);
                     if self.eat(b']') {
                         return Some(Value::List(v));
                     }
@@ -134,7 +166,7 @@ impl Parser<'_> {
                     if !self.eat(b':') {
                         return None;
                     }
-                    m.insert(k, self.value()?);
+                    m.insert(k, self.value(depth + 1)?);
                     if self.eat(b'}') {
                         return Some(Value::Map(m));
                     }
@@ -209,16 +241,36 @@ pub fn get(node: &Sexpr, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Set an extension property, replacing an existing one in place; a new one goes among the
-/// ticad properties in key order, after other properties (or at the end of the node).
-pub fn set(node: &mut Sexpr, key: &str, value: &str) {
+/// Set an extension property on a `kicad_pcb` or `footprint` node; other node kinds are
+/// refused because KiCad cannot open a file with a `property` there. An existing property has
+/// only its value replaced (children KiCad added are kept). A new one goes among the ticad
+/// properties in key order, after other properties (or at the end of the node); on a
+/// footprint it is written `(hide yes)`.
+pub fn set(node: &mut Sexpr, key: &str, value: &str) -> Result<(), ExtError> {
     let full = format!("{PREFIX}{key}");
-    let Some(items) = node.as_list_mut() else { return };
-    let prop = Sexpr::list(vec![Sexpr::atom("property"), Sexpr::string(full.clone()), Sexpr::string(value)]);
+    let head = node.head().map(str::to_string);
+    let is_fp = match head.as_deref() {
+        Some("kicad_pcb") => false,
+        Some("footprint") => true,
+        Some(h) => return Err(ExtError::Unsupported(h.to_string())),
+        None => return Err(if node.as_list().is_some() { ExtError::Unsupported(String::new()) } else { ExtError::NotAList }),
+    };
+    let items = node.as_list_mut().ok_or(ExtError::NotAList)?;
     if let Some(i) = items.iter().position(|c| is_ext(c, Some(&full))) {
-        items[i] = prop;
-        return;
+        if let Some(l) = items[i].as_list_mut() {
+            if l.len() > 2 {
+                l[2] = Sexpr::string(value);
+            } else {
+                l.push(Sexpr::string(value));
+            }
+        }
+        return Ok(());
     }
+    let mut parts = vec![Sexpr::atom("property"), Sexpr::string(full.clone()), Sexpr::string(value)];
+    if is_fp {
+        parts.push(Sexpr::list(vec![Sexpr::atom("hide"), Sexpr::atom("yes")]));
+    }
+    let prop = Sexpr::list(parts);
     let pos = items
         .iter()
         .enumerate()
@@ -229,6 +281,7 @@ pub fn set(node: &mut Sexpr, key: &str, value: &str) {
         .or_else(|| items.iter().rposition(|c| c.is("property")).map(|i| i + 1))
         .unwrap_or(items.len());
     items.insert(pos, prop);
+    Ok(())
 }
 
 /// Remove an extension property; true if it existed.
@@ -254,6 +307,6 @@ pub fn get_value(node: &Sexpr, key: &str) -> Option<Value> {
     get(node, key).and_then(|s| Value::decode(&s))
 }
 
-pub fn set_value(node: &mut Sexpr, key: &str, v: &Value) {
-    set(node, key, &v.encode());
+pub fn set_value(node: &mut Sexpr, key: &str, v: &Value) -> Result<(), ExtError> {
+    set(node, key, &v.encode())
 }
