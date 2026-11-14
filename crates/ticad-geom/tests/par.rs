@@ -71,3 +71,48 @@ fn par_cancel_stops_within_one_task() {
     // The task that raised the flag finishes; nothing after it starts.
     assert_eq!(ran.load(Ordering::SeqCst), 6);
 }
+
+#[test]
+fn scratch_is_per_worker_and_reset() {
+    let n = 4;
+    let items: Vec<u32> = (0..400).collect();
+    let r = pool(n).install(|| {
+        par_items(&items, &NoCtx, |_, _, s| {
+            let fresh = s.bytes.capacity() == 0;
+            let clean = s.bytes.is_empty() && s.ints.is_empty() && s.points.is_empty();
+            s.bytes.extend_from_slice(&[1u8; 256]);
+            s.ints.extend(0..16);
+            s.points.push(Point::new(1, 2));
+            std::thread::sleep(Duration::from_micros(200));
+            (fresh, clean)
+        })
+        .unwrap()
+    });
+    assert!(r.iter().all(|x| x.1), "scratch not reset");
+    let fresh = r.iter().filter(|x| x.0).count();
+    assert!(fresh <= n, "{fresh} tasks saw a fresh scratch on a {n}-thread pool");
+}
+
+#[test]
+fn tile_grid_is_origin_anchored() {
+    let tile = 10;
+    let big = tile_list(Rect { min: Point::new(-25, -5), max: Point::new(44, 34) }, tile);
+    let small = tile_list(Rect { min: Point::new(0, 0), max: Point::new(29, 19) }, tile);
+    // Every full tile of the smaller region appears unchanged in the larger one.
+    for t in &small {
+        assert!(big.contains(t), "{t:?}");
+    }
+    assert_eq!(big[0], Rect { min: Point::new(-25, -5), max: Point::new(-21, -1) });
+}
+
+#[test]
+fn tile_edge_cases() {
+    let empty = Rect { min: Point::new(5, 5), max: Point::new(4, 9) };
+    assert!(tile_list(empty, 10).is_empty());
+    assert!(par_tiles(empty, 10, &NoCtx, |i, _, _| i).unwrap().is_empty());
+    let region = Rect { min: Point::new(0, 0), max: Point::new(9, 9) };
+    assert!(std::panic::catch_unwind(|| tile_list(region, 0)).is_err());
+    assert!(std::panic::catch_unwind(|| tile_list(region, -3)).is_err());
+    let r = std::panic::catch_unwind(|| par_tiles(region, 0, &NoCtx, |i, _, _| i));
+    assert!(r.is_err());
+}

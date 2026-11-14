@@ -43,20 +43,24 @@ impl Scratch {
     }
 }
 
-/// The tiles of `region` in row-major order. Tiles are `tile` nm square (inclusive bounds,
-/// disjoint), clipped to the region. Depends only on `region` and `tile`.
+/// The tiles of `region` in row-major order. The grid is anchored at the board origin: tile
+/// edges lie at multiples of `tile` nm, so the same board area falls in the same tile whatever
+/// the region is (an online run can keep the tiles whose inputs did not change). Tiles are
+/// inclusive-bounded and disjoint, clipped to the region. Depends only on `region` and `tile`.
 pub fn tile_list(region: Rect, tile: Nm) -> Vec<Rect> {
     assert!(tile > 0, "tile size must be positive");
     if region.is_empty() {
         return Vec::new();
     }
+    // Last coordinate of the grid cell containing `v`.
+    let cell_end = |v: Nm| v.div_euclid(tile).saturating_add(1).saturating_mul(tile).saturating_sub(1);
     let mut out = Vec::new();
     let mut y = region.min.y;
     loop {
-        let y1 = y.saturating_add(tile - 1).min(region.max.y);
+        let y1 = cell_end(y).min(region.max.y);
         let mut x = region.min.x;
         loop {
-            let x1 = x.saturating_add(tile - 1).min(region.max.x);
+            let x1 = cell_end(x).min(region.max.x);
             out.push(Rect { min: Point::new(x, y), max: Point::new(x1, y1) });
             if x1 >= region.max.x {
                 break;
@@ -81,6 +85,10 @@ pub fn pair_owner(item_a: usize, tile_a: usize, item_b: usize, tile_b: usize) ->
     }
 }
 
+thread_local! {
+    static WORKER_SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default());
+}
+
 fn run<T: Sync, R: Send>(
     tasks: &[T],
     ctx: &dyn TaskCtx,
@@ -89,7 +97,7 @@ fn run<T: Sync, R: Send>(
     let out: Vec<Option<R>> = tasks
         .par_iter()
         .enumerate()
-        .map_init(Scratch::default, |s, (i, t)| {
+        .map(|(i, t)| {
             if ctx.cancelled() {
                 return None;
             }
@@ -97,8 +105,13 @@ fn run<T: Sync, R: Send>(
             if ctx.cancelled() {
                 return None;
             }
+            // The arena belongs to the worker thread and is reused across its tasks. It is taken
+            // out while the task runs, so a nested parallel call on this thread cannot alias it.
+            let mut s = WORKER_SCRATCH.with(|c| std::mem::take(&mut *c.borrow_mut()));
             s.reset();
-            Some(f(i, t, s))
+            let r = f(i, t, &mut s);
+            WORKER_SCRATCH.with(|c| *c.borrow_mut() = s);
+            Some(r)
         })
         .collect();
     out.into_iter().collect::<Option<Vec<R>>>().ok_or(Cancelled)
