@@ -1,0 +1,360 @@
+//! Property reflection: a static table per item kind giving each property's name, type, unit,
+//! getter and setter. Property names follow the rule scope language where both exist
+//! (`Layer`, `Reference`, `Pad_Type`); lengths are `Nm`, never floats.
+
+use crate::board::{Footprint, Graphic, NetId, Pad, PadKind, Track, TrackGeom, Via, Zone, ZoneConnection};
+use crate::item::ItemKind;
+use crate::layer::{LayerId, LayerSet};
+use crate::units::{Nm, Point};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Length(Nm),
+    OptLength(Option<Nm>),
+    Angle(f64),
+    OptAngle(Option<f64>),
+    Point(Point),
+    Size(Nm, Nm),
+    Net(NetId),
+    Layer(LayerId),
+    Layers(LayerSet),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueType {
+    Bool,
+    Int,
+    Float,
+    Str,
+    Length,
+    OptLength,
+    Angle,
+    OptAngle,
+    Point,
+    Size,
+    Net,
+    Layer,
+    Layers,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+    None,
+    /// Stored as nanometres.
+    Length,
+    Degrees,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ValueError {
+    /// The value has the wrong type for the property.
+    Type { property: &'static str, expected: ValueType },
+    /// The value is not one of the property's allowed values.
+    Invalid { property: &'static str, got: String },
+    ReadOnly(&'static str),
+    UnknownProperty(String),
+}
+
+impl std::fmt::Display for ValueError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ValueError::Type { property, expected } => write!(f, "{property}: expected {expected:?}"),
+            ValueError::Invalid { property, got } => write!(f, "{property}: invalid value '{got}'"),
+            ValueError::ReadOnly(p) => write!(f, "{p} is read-only"),
+            ValueError::UnknownProperty(p) => write!(f, "unknown property '{p}'"),
+        }
+    }
+}
+impl std::error::Error for ValueError {}
+
+pub type Setter<T> = fn(&mut T, Value) -> Result<(), ValueError>;
+
+/// One entry of a kind's property table.
+pub struct Property<T: 'static> {
+    pub name: &'static str,
+    pub ty: ValueType,
+    pub unit: Unit,
+    pub get: fn(&T) -> Value,
+    /// None for read-only properties.
+    pub set: Option<Setter<T>>,
+}
+
+pub trait Reflect: Sized + 'static {
+    const KIND: ItemKind;
+    fn properties() -> &'static [Property<Self>];
+
+    fn property(name: &str) -> Option<&'static Property<Self>> {
+        Self::properties().iter().find(|p| p.name == name)
+    }
+    fn get(&self, name: &str) -> Result<Value, ValueError> {
+        Self::property(name).map(|p| (p.get)(self)).ok_or_else(|| ValueError::UnknownProperty(name.to_owned()))
+    }
+    fn set(&mut self, name: &str, v: Value) -> Result<(), ValueError> {
+        let p = Self::property(name).ok_or_else(|| ValueError::UnknownProperty(name.to_owned()))?;
+        match p.set {
+            Some(s) => s(self, v),
+            None => Err(ValueError::ReadOnly(p.name)),
+        }
+    }
+}
+
+/// A read-write property that is a plain field whose `Value` variant has the same name as its
+/// `ValueType`.
+macro_rules! rw {
+    ($name:literal, $ty:ident, $unit:ident, $f:ident) => {
+        Property {
+            name: $name,
+            ty: ValueType::$ty,
+            unit: Unit::$unit,
+            get: |t| Value::$ty(t.$f.clone()),
+            set: Some(|t, v| match v {
+                Value::$ty(x) => {
+                    t.$f = x;
+                    Ok(())
+                }
+                _ => Err(ValueError::Type { property: $name, expected: ValueType::$ty }),
+            }),
+        }
+    };
+}
+
+macro_rules! ro_uuid {
+    () => {
+        Property { name: "UUID", ty: ValueType::Str, unit: Unit::None, get: |t| Value::Str(t.uuid.clone()), set: None }
+    };
+}
+
+fn invalid(property: &'static str, got: &str) -> ValueError {
+    ValueError::Invalid { property, got: got.to_owned() }
+}
+
+fn wrong(property: &'static str, expected: ValueType) -> ValueError {
+    ValueError::Type { property, expected }
+}
+
+const PAD_KINDS: [(PadKind, &str); 4] = [
+    (PadKind::ThruHole, "thru_hole"),
+    (PadKind::Smd, "smd"),
+    (PadKind::Connect, "connect"),
+    (PadKind::NpThruHole, "np_thru_hole"),
+];
+
+const ZONE_CONNS: [(ZoneConnection, &str); 4] = [
+    (ZoneConnection::Thermal, "thermal"),
+    (ZoneConnection::Full, "full"),
+    (ZoneConnection::None, "none"),
+    (ZoneConnection::ThtThermal, "tht_thermal"),
+];
+
+impl Reflect for Track {
+    const KIND: ItemKind = ItemKind::Track;
+    fn properties() -> &'static [Property<Track>] {
+        static P: [Property<Track>; 7] = [
+            Property {
+                name: "Start",
+                ty: ValueType::Point,
+                unit: Unit::Length,
+                get: |t| Value::Point(t.endpoints().0),
+                set: Some(|t, v| {
+                    let Value::Point(p) = v else { return Err(wrong("Start", ValueType::Point)) };
+                    match &mut t.geom {
+                        TrackGeom::Segment { a, .. } => *a = p,
+                        TrackGeom::Arc { start, .. } => *start = p,
+                    }
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "End",
+                ty: ValueType::Point,
+                unit: Unit::Length,
+                get: |t| Value::Point(t.endpoints().1),
+                set: Some(|t, v| {
+                    let Value::Point(p) = v else { return Err(wrong("End", ValueType::Point)) };
+                    match &mut t.geom {
+                        TrackGeom::Segment { b, .. } => *b = p,
+                        TrackGeom::Arc { end, .. } => *end = p,
+                    }
+                    Ok(())
+                }),
+            },
+            rw!("Width", Length, Length, width),
+            rw!("Layer", Layer, None, layer),
+            rw!("Net", Net, None, net),
+            rw!("Locked", Bool, None, locked),
+            ro_uuid!(),
+        ];
+        &P
+    }
+}
+
+impl Reflect for Via {
+    const KIND: ItemKind = ItemKind::Via;
+    fn properties() -> &'static [Property<Via>] {
+        static P: [Property<Via>; 8] = [
+            rw!("Position", Point, Length, pos),
+            rw!("Diameter", Length, Length, size),
+            rw!("Drill", Length, Length, drill),
+            Property {
+                name: "Start_Layer",
+                ty: ValueType::Layer,
+                unit: Unit::None,
+                get: |t| Value::Layer(t.layers.0),
+                set: Some(|t, v| match v {
+                    Value::Layer(l) => {
+                        t.layers.0 = l;
+                        Ok(())
+                    }
+                    _ => Err(wrong("Start_Layer", ValueType::Layer)),
+                }),
+            },
+            Property {
+                name: "End_Layer",
+                ty: ValueType::Layer,
+                unit: Unit::None,
+                get: |t| Value::Layer(t.layers.1),
+                set: Some(|t, v| match v {
+                    Value::Layer(l) => {
+                        t.layers.1 = l;
+                        Ok(())
+                    }
+                    _ => Err(wrong("End_Layer", ValueType::Layer)),
+                }),
+            },
+            rw!("Net", Net, None, net),
+            rw!("Locked", Bool, None, locked),
+            ro_uuid!(),
+        ];
+        &P
+    }
+}
+
+impl Reflect for Pad {
+    const KIND: ItemKind = ItemKind::Pad;
+    fn properties() -> &'static [Property<Pad>] {
+        static P: [Property<Pad>; 12] = [
+            rw!("Number", Str, None, number),
+            Property {
+                name: "Pad_Type",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(PAD_KINDS.iter().find(|(k, _)| *k == t.kind).map_or("", |(_, n)| n).to_owned()),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Pad_Type", ValueType::Str)) };
+                    t.kind = PAD_KINDS.iter().find(|(_, n)| *n == s).ok_or_else(|| invalid("Pad_Type", &s))?.0;
+                    Ok(())
+                }),
+            },
+            rw!("Position", Point, Length, pos),
+            rw!("Orientation", Angle, Degrees, angle),
+            Property {
+                name: "Size",
+                ty: ValueType::Size,
+                unit: Unit::Length,
+                get: |t| Value::Size(t.size.0, t.size.1),
+                set: Some(|t, v| match v {
+                    Value::Size(x, y) => {
+                        t.size = (x, y);
+                        Ok(())
+                    }
+                    _ => Err(wrong("Size", ValueType::Size)),
+                }),
+            },
+            rw!("Layers", Layers, None, layers),
+            rw!("Net", Net, None, net),
+            rw!("Clearance", OptLength, Length, clearance),
+            rw!("Mask_Margin", OptLength, Length, mask_margin),
+            rw!("Thermal_Gap", OptLength, Length, thermal_gap),
+            rw!("Thermal_Bridge_Width", OptLength, Length, thermal_bridge_width),
+            ro_uuid!(),
+        ];
+        &P
+    }
+}
+
+impl Reflect for Footprint {
+    const KIND: ItemKind = ItemKind::Footprint;
+    fn properties() -> &'static [Property<Footprint>] {
+        static P: [Property<Footprint>; 8] = [
+            rw!("Reference", Str, None, reference),
+            rw!("Value", Str, None, value),
+            rw!("Library_Id", Str, None, lib_id),
+            rw!("Position", Point, Length, pos),
+            rw!("Orientation", Angle, Degrees, angle),
+            rw!("Layer", Layer, None, layer),
+            rw!("Locked", Bool, None, locked),
+            ro_uuid!(),
+        ];
+        &P
+    }
+}
+
+impl Reflect for Zone {
+    const KIND: ItemKind = ItemKind::Zone;
+    fn properties() -> &'static [Property<Zone>] {
+        static P: [Property<Zone>; 13] = [
+            rw!("Net", Net, None, net),
+            rw!("Layers", Layers, None, layers),
+            rw!("Name", Str, None, name),
+            Property {
+                name: "Priority",
+                ty: ValueType::Int,
+                unit: Unit::None,
+                get: |t| Value::Int(t.priority as i64),
+                set: Some(|t, v| {
+                    let Value::Int(n) = v else { return Err(wrong("Priority", ValueType::Int)) };
+                    t.priority = u32::try_from(n).map_err(|_| invalid("Priority", &n.to_string()))?;
+                    Ok(())
+                }),
+            },
+            rw!("Clearance", Length, Length, clearance),
+            rw!("Min_Thickness", Length, Length, min_thickness),
+            rw!("Thermal_Gap", Length, Length, thermal_gap),
+            rw!("Thermal_Bridge_Width", Length, Length, thermal_bridge_width),
+            Property {
+                name: "Pad_Connection",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(ZONE_CONNS.iter().find(|(c, _)| *c == t.pad_connection).map_or("", |(_, n)| n).to_owned()),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Pad_Connection", ValueType::Str)) };
+                    t.pad_connection = ZONE_CONNS.iter().find(|(_, n)| *n == s).ok_or_else(|| invalid("Pad_Connection", &s))?.0;
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "Island_Removal",
+                ty: ValueType::Int,
+                unit: Unit::None,
+                get: |t| Value::Int(t.island_removal as i64),
+                set: Some(|t, v| {
+                    let Value::Int(n) = v else { return Err(wrong("Island_Removal", ValueType::Int)) };
+                    t.island_removal = u8::try_from(n).map_err(|_| invalid("Island_Removal", &n.to_string()))?;
+                    Ok(())
+                }),
+            },
+            rw!("Min_Island_Area", Float, None, min_island_area),
+            rw!("Filled", Bool, None, filled),
+            ro_uuid!(),
+        ];
+        &P
+    }
+}
+
+impl Reflect for Graphic {
+    const KIND: ItemKind = ItemKind::Graphic;
+    fn properties() -> &'static [Property<Graphic>] {
+        static P: [Property<Graphic>; 5] = [
+            rw!("Layer", Layer, None, layer),
+            rw!("Width", Length, Length, width),
+            rw!("Filled", Bool, None, filled),
+            rw!("Net", Net, None, net),
+            ro_uuid!(),
+        ];
+        &P
+    }
+}
