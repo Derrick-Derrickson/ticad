@@ -2,6 +2,7 @@
 
 pub mod index;
 pub mod par;
+pub mod poly;
 pub mod prim;
 
 pub use index::{CopperIndex, CopperItem, FillPoly, ItemRef};

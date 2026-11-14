@@ -3322,6 +3322,7 @@ dependencies = [
 name = "ticad-geom"
 version = "0.2.0"
 dependencies = [
+ "clipper2",
  "rayon",
  "ticad-model",
 ]
