@@ -3263,6 +3263,7 @@ dependencies = [
  "ticad-geom",
  "ticad-gpu",
  "ticad-model",
+ "ticad-rules",
  "ticad-sexpr",
 ]
 
@@ -3373,7 +3374,17 @@ dependencies = [
  "ticad-engine",
  "ticad-geom",
  "ticad-model",
+ "ticad-rules",
  "ticad-zone",
+]
+
+[[package]]
+name = "ticad-rules"
+version = "0.2.0"
+dependencies = [
+ "ticad-geom",
+ "ticad-model",
+ "ticad-sexpr",
 ]
 
 [[package]]
@@ -3408,6 +3419,7 @@ dependencies = [
  "ticad-geom",
  "ticad-model",
  "ticad-render",
+ "ticad-rules",
 ]
 
 [[package]]
