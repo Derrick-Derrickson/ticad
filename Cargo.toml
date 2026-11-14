@@ -18,6 +18,7 @@ members = [
     "crates/ticad-ui",
     "crates/ticad-engine",
     "crates/ticad-fab",
+    "crates/ticad-platform",
     "apps/ticad",
 ]
 
