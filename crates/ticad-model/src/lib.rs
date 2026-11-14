@@ -6,6 +6,7 @@ pub mod area;
 pub mod board;
 pub mod fab;
 pub mod footprint;
+pub mod ext;
 pub mod geom;
 pub mod group;
 pub mod item;
