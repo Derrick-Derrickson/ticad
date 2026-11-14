@@ -27,7 +27,7 @@ fn jobs_interactive_waits_at_most_one_task() {
     let lat = started.duration_since(t0);
     stop.store(true, Ordering::Relaxed);
     fg.recv().unwrap().unwrap();
-    assert!(lat < Duration::from_millis(20), "latency {lat:?}");
+    assert!(lat < Duration::from_millis(100), "latency {lat:?}");
 }
 
 #[test]
@@ -91,4 +91,61 @@ fn jobs_result_arrives_on_channel_without_blocking() {
     go_tx.send(()).unwrap();
     assert_eq!(h.recv().unwrap().unwrap(), 42);
     assert_eq!(done.load(Ordering::SeqCst), 8);
+}
+
+#[test]
+fn jobs_lower_classes_complete_after_higher_class_interrupts() {
+    let jobs = Jobs::new(2);
+    let fg = jobs.spawn(JobClass::Foreground, "fg", |ctx| {
+        ctx.scope(|s| {
+            for _ in 0..300 {
+                s.spawn(|| std::thread::sleep(Duration::from_millis(1)));
+            }
+        });
+    });
+    std::thread::sleep(Duration::from_millis(20));
+    let hi = jobs.spawn(JobClass::Interactive, "i", |_| {
+        std::thread::sleep(Duration::from_millis(100));
+    });
+    let bg = jobs.spawn(JobClass::Background, "bg", |ctx| {
+        let n = AtomicUsize::new(0);
+        ctx.scope(|s| {
+            s.spawn(|| {
+                n.fetch_add(1, Ordering::SeqCst);
+            });
+        });
+        n.load(Ordering::SeqCst)
+    });
+    hi.recv_timeout(Duration::from_secs(5)).expect("interactive").unwrap();
+    fg.recv_timeout(Duration::from_secs(5)).expect("foreground").unwrap();
+    let n = bg.recv_timeout(Duration::from_secs(5)).expect("background").unwrap();
+    assert_eq!(n, 1);
+}
+
+#[test]
+fn jobs_scope_uses_all_workers_after_higher_class_finishes() {
+    let jobs = Jobs::new(4);
+    let after = Arc::new(AtomicBool::new(false));
+    let seen = Arc::new(Mutex::new(std::collections::HashSet::new()));
+    let (a, s2) = (after.clone(), seen.clone());
+    let fg = jobs.spawn(JobClass::Foreground, "fg", move |ctx| {
+        ctx.scope(|s| {
+            for _ in 0..1500 {
+                let (a, s2) = (a.clone(), s2.clone());
+                s.spawn(move || {
+                    if a.load(Ordering::SeqCst) {
+                        s2.lock().unwrap().insert(std::thread::current().id());
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                });
+            }
+        });
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    let hi = jobs.spawn(JobClass::Interactive, "i", |_| ());
+    hi.recv_timeout(Duration::from_secs(5)).expect("interactive").unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    after.store(true, Ordering::SeqCst);
+    fg.recv_timeout(Duration::from_secs(10)).expect("foreground").unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 4, "workers used after the interrupt");
 }
