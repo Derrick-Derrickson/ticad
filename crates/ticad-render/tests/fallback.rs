@@ -18,7 +18,8 @@ fn req_ui_002_software_renderer_draws_board() {
     let gpu = match Gpu::new(Some("software")) {
         Ok(g) => g,
         Err(e) => {
-            eprintln!("skipped: no software adapter ({e})");
+            // CI has lavapipe; a machine without it must opt out explicitly.
+            assert!(std::env::var("TICAD_ALLOW_NO_SOFTWARE").is_ok(), "no software adapter ({e}); install mesa-vulkan-drivers or set TICAD_ALLOW_NO_SOFTWARE=1");
             return;
         }
     };
@@ -45,4 +46,47 @@ fn req_ui_002_software_renderer_draws_board() {
     let bad = gold.chunks_exact(3).zip(got.chunks_exact(3)).filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 48)).count();
     assert!(mean < 2.0, "mean channel difference {mean}");
     assert!((bad as f64) < 0.01 * (w * h) as f64, "{bad} pixels differ strongly");
+}
+
+const LVP_ICD: &str = "/usr/share/vulkan/icd.d/lvp_icd.json";
+
+/// Re-run this binary's `child_select` with the given Vulkan ICD list and return its output.
+fn run_child(mode: &str, icd: &str) -> std::process::Output {
+    std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["child_select", "--exact", "--nocapture", "--test-threads=1"])
+        .env("TICAD_CHILD", mode)
+        .env("VK_ICD_FILENAMES", icd)
+        .env("VK_DRIVER_FILES", icd)
+        .output()
+        .expect("spawn child")
+}
+
+/// Runs only in a child process started by the tests below.
+#[test]
+fn child_select() {
+    let Ok(mode) = std::env::var("TICAD_CHILD") else { return };
+    match (mode.as_str(), ticad_gpu::device::select(None)) {
+        ("software", Ok(s)) => println!("RESULT software {}", s.info.kind == ticad_gpu::device::DeviceKind::Software),
+        ("none", Err(e)) => println!("RESULT error {e}"),
+        (m, r) => panic!("mode {m}: unexpected {:?}", r.map(|s| s.info)),
+    }
+}
+
+// req: REQ_UI_002 (automatic fallback: no hardware adapter, software is chosen)
+#[test]
+fn automatic_fallback_to_software() {
+    if !std::path::Path::new(LVP_ICD).exists() {
+        assert!(std::env::var("TICAD_ALLOW_NO_SOFTWARE").is_ok(), "lavapipe ICD missing at {LVP_ICD}");
+        return;
+    }
+    let out = run_child("software", LVP_ICD);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.contains("RESULT software true"), "{text}{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn no_adapter_is_an_error_not_a_panic() {
+    let out = run_child("none", "/nonexistent/none_icd.json");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.contains("RESULT error no graphics adapter"), "{text}{}", String::from_utf8_lossy(&out.stderr));
 }

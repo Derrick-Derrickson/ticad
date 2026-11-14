@@ -68,14 +68,18 @@ pub struct Selection {
     pub adapter: wgpu::Adapter,
 }
 
-fn instance() -> wgpu::Instance {
-    wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY), ..wgpu::InstanceDescriptor::new_without_display_handle() })
+/// One process-wide instance: creating and dropping instances concurrently crashes some
+/// Vulkan drivers, and every device in the process then comes from the same loader state.
+fn instance() -> &'static wgpu::Instance {
+    static INSTANCE: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
+    INSTANCE.get_or_init(|| wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY), ..wgpu::InstanceDescriptor::new_without_display_handle() }))
 }
 
 /// Choose an adapter. `prefer` is `Some("software")` to force the CPU adapter, any other
 /// `Some(text)` for the first adapter whose name contains it (case-insensitive), or `None`
 /// for the best hardware adapter. When nothing hardware is usable the software adapter is
-/// used; when no adapter exists at all the error says so.
+/// used; when no adapter exists at all the error says so. A name that matches no adapter is
+/// an error (a typo must not silently pick another GPU).
 pub fn select(prefer: Option<&str>) -> Result<Selection, DeviceError> {
     pollster::block_on(select_async(prefer))
 }
@@ -93,6 +97,10 @@ async fn select_async(prefer: Option<&str>) -> Result<Selection, DeviceError> {
             all.into_iter().find(|a| a.get_info().name.to_lowercase().contains(w.as_str()))
         };
     }
+    if want.is_some() && adapter.is_none() && !force_soft {
+        let names: Vec<String> = inst.enumerate_adapters(wgpu::Backends::all()).await.iter().map(|a| a.get_info().name).collect();
+        return Err(DeviceError(format!("no graphics adapter matches \"{}\"; available: {}", prefer.unwrap_or(""), names.join(", "))));
+    }
     if adapter.is_none() && !force_soft {
         adapter = inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() }).await.ok();
     }
@@ -109,10 +117,25 @@ async fn select_async(prefer: Option<&str>) -> Result<Selection, DeviceError> {
     Ok(Selection { info: DeviceInfo { kind: kind_of(&i), name: i.name }, adapter })
 }
 
+type Opened = (wgpu::Device, wgpu::Queue, DeviceInfo);
+
 /// Select an adapter and create the device and queue on it. Limits are raised to what the
-/// adapter offers for buffer sizes; no optional features are requested.
-pub fn open(prefer: Option<&str>) -> Result<(wgpu::Device, wgpu::Queue, DeviceInfo), DeviceError> {
+/// adapter offers for buffer sizes; no optional features are requested. Devices are cached
+/// per adapter name, so rendering and compute that resolve to the same adapter share one
+/// device and queue.
+pub fn open(prefer: Option<&str>) -> Result<Opened, DeviceError> {
+    static OPEN: std::sync::Mutex<Vec<Opened>> = std::sync::Mutex::new(Vec::new());
     let sel = select(prefer)?;
+    let mut cache = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(o) = cache.iter().find(|o| o.2 == sel.info) {
+        return Ok(o.clone());
+    }
+    let o = create(sel)?;
+    cache.push(o.clone());
+    Ok(o)
+}
+
+fn create(sel: Selection) -> Result<Opened, DeviceError> {
     let lim = sel.adapter.limits();
     let (d, q) = pollster::block_on(sel.adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("ticad"),
@@ -129,7 +152,10 @@ mod tests {
 
     #[test]
     fn device_select_by_name() {
-        let Ok(first) = select(None) else { return };
+        let Ok(first) = select(None) else {
+            assert!(std::env::var("TICAD_ALLOW_NO_ADAPTER").is_ok(), "no graphics adapter (set TICAD_ALLOW_NO_ADAPTER=1 to skip)");
+            return;
+        };
         let again = select(Some(&first.info.name)).expect("by name");
         assert_eq!(again.info.name, first.info.name);
         let upper = select(Some(&first.info.name.to_uppercase())).expect("case-insensitive");
@@ -137,7 +163,19 @@ mod tests {
         if let Ok(sw) = select(Some(SOFTWARE)) {
             assert_eq!(sw.info.kind, DeviceKind::Software);
         }
+        assert!(select(Some("no such adapter name xyz")).is_err());
         assert_eq!(kind_of_name("llvmpipe (LLVM 21.1.8, 256 bits)"), DeviceKind::Software);
         assert_eq!(kind_of_name("NVIDIA GeForce RTX 4070"), DeviceKind::Hardware);
+    }
+
+    #[test]
+    fn open_shares_one_device_per_adapter() {
+        let Ok((d1, _, i1)) = open(None) else {
+            assert!(std::env::var("TICAD_ALLOW_NO_ADAPTER").is_ok(), "no graphics adapter");
+            return;
+        };
+        let (d2, _, i2) = open(Some(&i1.name)).expect("by name");
+        assert_eq!(i1, i2);
+        assert!(d1 == d2, "same adapter must give the same device");
     }
 }

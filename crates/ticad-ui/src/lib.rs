@@ -212,7 +212,7 @@ impl ApplicationHandler for App {
             color_space: Default::default(),
         };
         surface.configure(&device, &config);
-        let gpu = Gpu::from_device(device.clone(), queue.clone(), adapter.get_info().name);
+        let gpu = Gpu::from_device(device.clone(), queue.clone(), &adapter.get_info());
         self.ui.engine.set_gpu(gpu.clone());
         let _ = &queue;
         self.ui.log.push(format!("GPU: {}", gpu.adapter_name));

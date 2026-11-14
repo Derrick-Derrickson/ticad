@@ -69,10 +69,6 @@ impl std::error::Error for GpuError {}
 impl Gpu {
     /// Create a headless device. `prefer` picks an adapter whose name contains the substring.
     pub fn new(prefer: Option<&str>) -> Result<Gpu, GpuError> {
-        pollster::block_on(Self::new_async(prefer))
-    }
-
-    async fn new_async(prefer: Option<&str>) -> Result<Gpu, GpuError> {
         let (device, queue, info) = ticad_gpu::device::open(prefer).map_err(|e| GpuError(e.to_string()))?;
         let inner = Arc::new(Pipelines::new(&device));
         Ok(Gpu { device, queue, adapter_name: info.name, kind: info.kind, inner })
@@ -84,10 +80,10 @@ impl Gpu {
     }
 
     /// Wrap an existing device (e.g. the UI's, which owns a window surface).
-    pub fn from_device(device: wgpu::Device, queue: wgpu::Queue, adapter_name: String) -> Gpu {
+    pub fn from_device(device: wgpu::Device, queue: wgpu::Queue, info: &wgpu::AdapterInfo) -> Gpu {
         let inner = Arc::new(Pipelines::new(&device));
-        let kind = ticad_gpu::device::kind_of_name(&adapter_name);
-        Gpu { device, queue, adapter_name, kind, inner }
+        let kind = ticad_gpu::device::kind_of(info);
+        Gpu { device, queue, adapter_name: info.name.clone(), kind, inner }
     }
 
     /// A render target that can be drawn into repeatedly and sampled (UI) or read back.
