@@ -14,7 +14,8 @@ USAGE:
                                     render a view
   ticad exec BOARD SCRIPT [OUT]     run a ticad-language script (- = stdin), optionally save
   ticad agent BOARD [--goal TEXT]   run the native Claude harness on BOARD
-  ticad bench [ARGS]                AI layout benchmark
+  ticad bench [ARGS]                AI layout benchmark; --wait-quiet waits for an idle machine first
+  ticad bench wait-quiet [ARGS]     wait until CPU and GPUs are idle (exit 3 = not measured)
   ticad exittest views|route [ARGS] live plan exit tests (Phase 2 vision, Phase 3 full re-route)
   ticad serve PORT BOARD            persistent engine on 127.0.0.1:PORT (tl over TCP)
   ticad send PORT < script.tl       run tl on a serve'd engine; views saved as PNG files
@@ -165,7 +166,7 @@ fn main() {
             }
         }
         Some("bench") => bench(&args),
-        Some("exittest") => exittest(&args),
+        Some("exittest") => with_quiet(&args, || exittest(&args)),
         Some("serve") if args.len() >= 3 => serve(&args[1], &args[2]),
         Some("send") if args.len() >= 2 => send(&args[1]),
         Some("netlist") if args.len() >= 3 => {
@@ -281,8 +282,83 @@ fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
 }
 
+/// Quiet-machine settings from `--quiet-cpu PCT --quiet-gpu PCT --quiet-settle S --quiet-timeout S`.
+fn quiet_spec(args: &[String]) -> ticad_agent::quiet::QuietSpec {
+    let mut q = ticad_agent::quiet::QuietSpec::default();
+    let num = |n: &str| flag(args, n).and_then(|s| s.parse::<f64>().ok());
+    if let Some(v) = num("--quiet-cpu") {
+        q.cpu_busy_max = v / 100.0;
+    }
+    if let Some(v) = num("--quiet-gpu") {
+        q.gpu_util_max = v;
+    }
+    if let Some(v) = num("--quiet-settle") {
+        q.settle = std::time::Duration::from_secs_f64(v);
+    }
+    if let Some(v) = num("--quiet-timeout") {
+        q.timeout = std::time::Duration::from_secs_f64(v);
+    }
+    q
+}
+
+/// Waits for a quiet machine; a timeout is the result "not measured" (exit 3), neither pass nor fail.
+fn wait_quiet(args: &[String]) -> ticad_agent::quiet::Json {
+    let out = ticad_agent::quiet::wait(&quiet_spec(args));
+    if !out.is_quiet() {
+        eprintln!("ticad: machine not quiet within the timeout: NOT MEASURED");
+        if let Some(d) = flag(args, "--out") {
+            let _ = std::fs::create_dir_all(&d);
+            let _ = std::fs::write(PathBuf::from(d).join("quiet.json"), out.to_json().to_string());
+        }
+        std::process::exit(3)
+    }
+    out.to_json()
+}
+
+/// ticad bench wait-quiet [--quiet-cpu PCT] [--quiet-gpu PCT] [--quiet-settle S] [--quiet-timeout S] [--out DIR]
+fn bench_wait_quiet(args: &[String]) {
+    let report = wait_quiet(args);
+    if let Some(d) = flag(args, "--out") {
+        let _ = std::fs::create_dir_all(&d);
+        std::fs::write(PathBuf::from(d).join("quiet.json"), report.to_string()).unwrap();
+    }
+    sayln!("quiet after {} s", report["waited_s"]);
+}
+
+/// Runs `f` after a quiet wait when `--wait-quiet` is given, with the load samples before, during
+/// and after written to `quiet.json` in `--out`. A void run (foreign load rose) waits and repeats.
+fn with_quiet(args: &[String], f: impl Fn()) {
+    if !args.iter().any(|a| a == "--wait-quiet") {
+        return f();
+    }
+    let spec = quiet_spec(args);
+    loop {
+        let before = wait_quiet(args);
+        let g = ticad_agent::quiet::guard(&spec);
+        f();
+        let verdict = g.finish();
+        if verdict.is_void() {
+            eprintln!("ticad: foreign load rose during the run: void, waiting to repeat");
+            continue;
+        }
+        if let Some(d) = flag(args, "--out") {
+            let _ = std::fs::create_dir_all(&d);
+            let rep = format!("{{\"before\":{before},\"during_and_after\":{}}}", verdict.to_json());
+            let _ = std::fs::write(PathBuf::from(d).join("quiet.json"), rep.to_string());
+        }
+        return;
+    }
+}
+
 /// ticad bench [--corpus DIR] [--nets N] [--modes native,tools] [--oracle] [--model M] [--auto] [--stop-on-query] [--out DIR] [--repeat N]
 fn bench(args: &[String]) {
+    if args.get(1).map(String::as_str) == Some("wait-quiet") {
+        return bench_wait_quiet(args);
+    }
+    with_quiet(args, || bench_run(args))
+}
+
+fn bench_run(args: &[String]) {
     use ticad_agent::bench::*;
     let root = PathBuf::from(flag(args, "--corpus").unwrap_or_else(|| "corpus/boards".into()));
     let n: usize = flag(args, "--nets").and_then(|s| s.parse().ok()).unwrap_or(4);
