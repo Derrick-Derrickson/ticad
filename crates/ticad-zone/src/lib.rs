@@ -7,8 +7,8 @@
 
 use clipper2::{EndType, FillRule, JoinType, One, Path, Paths};
 use rayon::prelude::*;
-use ticad_drc::rules::Subject;
-use ticad_drc::Resolver;
+use ticad_rules::Subject;
+use ticad_rules::Resolver;
 use ticad_geom::prim::P;
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
@@ -267,7 +267,7 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
             zb.add_point(*p);
         }
     }
-    let max_clear = 5_000_000;
+    let max_clear = res.max_clearance(b).max(5_000_000);
     let mut knock: Vec<Path<One>> = Vec::new();
     // Thermal-gap rings: removed from the fill but *not* from the spokes that cross them.
     let mut gaps: Vec<Path<One>> = Vec::new();
@@ -334,8 +334,8 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
         }
     }
     // NPTH holes: hole clearance.
-    for f in &b.footprints {
-        for p in &f.pads {
+    for (fi, f) in b.footprints.iter().enumerate() {
+        for (pi, p) in f.pads.iter().enumerate() {
             if p.kind != PadKind::NpThruHole {
                 continue;
             }
@@ -345,7 +345,8 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
                     continue;
                 }
                 // Pad (or footprint) local clearance wins; otherwise the hole clearance.
-                let r = d.size.0.min(d.size.1) as f64 / 2.0 + p.clearance.unwrap_or(b.rules.min_hole_clearance) as f64;
+                let me = Subject { item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 }, net: p.net, prims: &[] };
+                let r = d.size.0.min(d.size.1) as f64 / 2.0 + p.clearance.unwrap_or_else(|| res.hole_clearance(b, zs, me, Some(l))) as f64;
                 knock.extend(prim_shape(&Prim::Cap { a: P::from(c), b: P::from(c), r: 0.0 }, r).into_iter());
             }
         }

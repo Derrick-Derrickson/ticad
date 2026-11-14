@@ -159,9 +159,9 @@ impl Route {
         })
     }
 
-    fn clearance_for(&self, b: &Board, res: &ticad_drc::Resolver, prim: &Prim, other: &ticad_geom::CopperItem, layer: LayerId) -> Nm {
-        let me = ticad_drc::rules::Subject { item: ItemRef::Track(u32::MAX), net: self.net, prims: std::slice::from_ref(prim) };
-        let them = ticad_drc::rules::Subject { item: other.item, net: other.net, prims: &other.prims };
+    fn clearance_for(&self, b: &Board, res: &ticad_rules::Resolver, prim: &Prim, other: &ticad_geom::CopperItem, layer: LayerId) -> Nm {
+        let me = ticad_rules::Subject { item: ItemRef::Track(u32::MAX), net: self.net, prims: std::slice::from_ref(prim) };
+        let them = ticad_rules::Subject { item: other.item, net: other.net, prims: &other.prims };
         if other.hole_only {
             res.hole_clearance(b, me, them, Some(layer))
         } else {
@@ -177,9 +177,9 @@ impl Route {
     /// [`Route::check`] for a track (`is_via` false) or a via: a rule area forbids each
     /// separately ("no tracks" still lets a via through, as in KiCad).
     pub fn check_item(&self, b: &Board, idx: &CopperIndex, prim: &Prim, layers: &[LayerId], is_via: bool) -> Option<Blocker> {
-        let max_clear = b.rules.netclasses.iter().map(|c| c.clearance).chain([b.rules.clearance]).max().unwrap_or(0) + 1_000_000;
+        let res = ticad_rules::Resolver::new(b);
+        let max_clear = res.max_clearance(b) + 1_000_000;
         let bb = prim.bbox();
-        let res = ticad_drc::Resolver::new(b);
         let mut worst: Option<(f64, Blocker)> = None;
         for &l in layers {
             for j in idx.query_items(l, &bb.inflate(max_clear)) {
@@ -250,10 +250,10 @@ impl Route {
     /// Every foreign item that blocks `prim` on the current layer (for shove decisions).
     /// Returns None if something unmovable (pad, via, zone, edge, keepout) blocks.
     pub fn movable_blockers(&self, b: &Board, idx: &CopperIndex, prim: &Prim) -> Option<Vec<u32>> {
-        let res = ticad_drc::Resolver::new(b);
+        let res = ticad_rules::Resolver::new(b);
         let l = self.layer;
         let mut out = Vec::new();
-        for j in idx.query_items(l, &prim.bbox().inflate(5_000_000)) {
+        for j in idx.query_items(l, &prim.bbox().inflate(res.max_clearance(b).max(5_000_000))) {
             let it = &idx.items[j as usize];
             if it.has_net(self.net) && !it.hole_only {
                 continue;

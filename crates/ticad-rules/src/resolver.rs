@@ -1,0 +1,257 @@
+//! Rule resolution: clearance, hole clearance, item limits and the GPU encoding.
+
+use crate::{model::Rule, parse_rules, scope::{AreaCache, Ctx, Subject}};
+use ticad_geom::ItemRef;
+use ticad_model::*;
+
+/// Clearance resolution following KiCad's DRC_ENGINE::EvalRules precedence:
+/// local overrides (max of both, board min) > custom rules (last matching wins) >
+/// netclass diff-pair override > netclass clearance (max of both) > board minimum.
+pub struct Resolver {
+    pub custom: std::sync::Arc<Vec<Rule>>,
+    has_custom_clearance: bool,
+    areas: AreaCache,
+    /// Clearance memo for boards whose rule conditions don't depend on geometry.
+    memo: Option<std::sync::RwLock<std::collections::HashMap<ClearKey, Nm>>>,
+}
+
+/// Everything a geometry-free clearance resolution can depend on.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ClearKey {
+    nets: (NetId, NetId),
+    kinds: (u8, u8),
+    own_layers: (u8, u8),
+    locals: (Option<Nm>, Option<Nm>),
+    zones: (Nm, Nm),
+    fps: (u32, u32),
+    layer: u8,
+}
+
+fn custom_rules(b: &Board) -> std::sync::Arc<Vec<Rule>> {
+    use std::collections::HashMap;
+    use std::hash::{Hash, Hasher};
+    use std::sync::{Arc, Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<u64, Arc<Vec<Rule>>>>> = OnceLock::new();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    b.custom_rules.hash(&mut h);
+    let k = h.finish();
+    let mut c = CACHE.get_or_init(Default::default).lock().unwrap();
+    c.entry(k).or_insert_with(|| Arc::new(parse_rules(&b.custom_rules))).clone()
+}
+
+impl Resolver {
+    pub fn new(b: &Board) -> Resolver {
+        let custom = custom_rules(b);
+        let has_custom_clearance = custom.iter().any(|r| r.constraint("clearance").is_some());
+        // Conditions that look at geometry (areas, membership) defeat memoisation.
+        let geometric = custom.iter().filter_map(|r| r.condition.as_ref()).any(|c| {
+            let t = format!("{c:?}");
+            ["intersectsArea", "enclosedByArea", "insideArea", "memberOf", "Reference", "existsOnLayer"].iter().any(|k| t.contains(k))
+        });
+        Resolver { custom, has_custom_clearance, areas: Default::default(), memo: (!geometric).then(Default::default) }
+    }
+
+    fn local(b: &Board, it: ItemRef) -> Option<Nm> {
+        match it {
+            // Only pads (incl. footprint-level overrides) override clearance in KiCad's DRC;
+            // a zone's own clearance drives the filler, not DRC.
+            ItemRef::Pad { fp, pad } => b.footprints[fp as usize].pads[pad as usize].clearance,
+            _ => None,
+        }
+    }
+
+    /// Largest clearance any pair of items on `b` can be required to keep (board minimums,
+    /// netclasses, zone and pad overrides, custom rules). Search margin for every tool.
+    pub fn max_clearance(&self, b: &Board) -> Nm {
+        let max_custom = self.custom.iter().filter_map(|r| r.constraint("clearance").and_then(|c| c.min)).max().unwrap_or(0);
+        b.rules
+            .netclasses
+            .iter()
+            .map(|c| c.clearance)
+            .chain([b.rules.clearance, b.rules.min_clearance])
+            .chain(b.zones.iter().map(|z| z.clearance))
+            .chain(b.footprints.iter().flat_map(|f| f.pads.iter().filter_map(|p| p.clearance)))
+            .max()
+            .unwrap_or(0)
+            .max(max_custom)
+            .max(b.rules.min_hole_clearance)
+    }
+
+    /// Required copper clearance between two items on `layer`.
+    pub fn clearance(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>) -> Nm {
+        let Some(memo) = &self.memo else { return self.clearance_uncached(b, a, c, layer) };
+        let kind = |i: ItemRef| match i {
+            ItemRef::Track(_) => 0u8,
+            ItemRef::Via(_) => 1,
+            ItemRef::Pad { .. } => 2,
+            ItemRef::ZoneFill { .. } => 3,
+            _ => 4,
+        };
+        let own = |i: ItemRef| match i {
+            ItemRef::Track(t) if (t as usize) < b.tracks.len() => b.tracks[t as usize].layer.0,
+            ItemRef::Pad { fp, .. } => b.footprints[fp as usize].layer.0,
+            ItemRef::ZoneFill { zone, .. } => b.zones[zone as usize].layers.iter().next().map_or(255, |l| l.0),
+            _ => 255,
+        };
+        let zc = |i: ItemRef| match i {
+            ItemRef::ZoneFill { zone, .. } => b.zones[zone as usize].clearance,
+            _ => 0,
+        };
+        let fpi = |i: ItemRef| match i {
+            ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => fp,
+            _ => u32::MAX,
+        };
+        let key = ClearKey {
+            nets: (a.net, c.net),
+            kinds: (kind(a.item), kind(c.item)),
+            own_layers: (own(a.item), own(c.item)),
+            locals: (Self::local(b, a.item), Self::local(b, c.item)),
+            zones: (zc(a.item), zc(c.item)),
+            fps: (fpi(a.item), fpi(c.item)),
+            layer: layer.map_or(255, |l| l.0),
+        };
+        if let Some(v) = memo.read().unwrap().get(&key) {
+            return *v;
+        }
+        let v = self.clearance_uncached(b, a, c, layer);
+        memo.write().unwrap().insert(key, v);
+        v
+    }
+
+    fn clearance_uncached(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>) -> Nm {
+        let min = b.rules.min_clearance;
+        let (la, lc) = (Self::local(b, a.item), Self::local(b, c.item));
+        if la.is_some() || lc.is_some() {
+            return la.unwrap_or(0).max(lc.unwrap_or(0)).max(min);
+        }
+        if self.has_custom_clearance {
+            let ctx = Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas), maybe: None };
+            let mut hit = None;
+            for r in self.custom.iter() {
+                let Some(v) = r.constraint("clearance").and_then(|v| v.min) else { continue };
+                if r.layer_ok(layer, b) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                    hit = Some(v);
+                }
+            }
+            if let Some(v) = hit {
+                // Custom rules override the board minimum (only local overrides are clamped).
+                return v;
+            }
+        }
+        let mut implicit = None;
+        if b.is_coupled_pair(a.net, c.net) {
+            let gap = |n: NetId| b.netclass_for(n).filter(|k| k.diff_pair_gap > 0 && k.diff_pair_gap < k.clearance).map(|k| k.diff_pair_gap);
+            implicit = gap(a.net).or(gap(c.net));
+        }
+        let nc = |n: NetId| b.netclass_for(n).map_or(b.rules.clearance, |k| k.clearance);
+        let mut v = implicit.unwrap_or_else(|| nc(a.net).max(nc(c.net)));
+        // Implicit results are max'ed with "classic" local clearances (zones) and the board min.
+        for it in [a.item, c.item] {
+            if let ItemRef::ZoneFill { zone, .. } = it {
+                v = v.max(b.zones[zone as usize].clearance);
+            }
+        }
+        v.max(min)
+    }
+
+    /// Upper bound on the clearance item `a` can require against *any* other item (sound:
+    /// every custom rule that could match is included). Used to filter GPU candidates.
+    pub fn clearance_bound(&self, b: &Board, a: Subject) -> Nm {
+        let nc = |n: NetId| b.netclass_for(n).map_or(b.rules.clearance, |k| k.clearance);
+        let max_nc = b.rules.netclasses.iter().map(|k| k.clearance).chain([b.rules.clearance]).max().unwrap_or(0);
+        let mut v = nc(a.net).max(b.rules.min_clearance).max(b.rules.min_hole_clearance);
+        if let Some(l) = Self::local(b, a.item) {
+            v = v.max(l);
+        }
+        if let ItemRef::ZoneFill { zone, .. } = a.item {
+            v = v.max(b.zones[zone as usize].clearance);
+        }
+        let ctx = Ctx { b, a, bb: None, layer: None, cache: Some(&self.areas), maybe: None };
+        for r in self.custom.iter() {
+            if let Some(m) = r.constraint("clearance").and_then(|c| c.min).or_else(|| r.constraint("hole_clearance").and_then(|c| c.min)) {
+                if r.condition.as_ref().is_none_or(|e| ctx.could_match(e)) {
+                    v = v.max(m);
+                }
+            }
+        }
+        // The *other* item's netclass may be larger; the pair threshold is max(bound_a, bound_b),
+        // and bound_b covers it. Pad local overrides are included above.
+        let _ = max_nc;
+        v
+    }
+
+    /// Clearance-type custom rules usable by the GPU filter (at most 32), with their minimum.
+    pub fn gpu_rule_mins(&self) -> Vec<f32> {
+        self.custom
+            .iter()
+            .filter_map(|r| r.constraint("clearance").and_then(|c| c.min).or_else(|| r.constraint("hole_clearance").and_then(|c| c.min)))
+            .take(32)
+            .map(|m| (m as f64 / 1e6) as f32)
+            .collect()
+    }
+
+    /// Per-item GPU filter data: implicit bound (mm), and for each clearance rule whether the
+    /// item could be its A side / B side. Rules beyond 32 are folded into the base (sound).
+    pub fn gpu_masks(&self, b: &Board, a: Subject) -> (f32, u32, u32) {
+        let nc = |n: NetId| b.netclass_for(n).map_or(b.rules.clearance, |k| k.clearance);
+        let mut base = nc(a.net).max(b.rules.min_clearance).max(b.rules.min_hole_clearance);
+        if let Some(l) = Self::local(b, a.item) {
+            base = base.max(l);
+        }
+        if let ItemRef::ZoneFill { zone, .. } = a.item {
+            base = base.max(b.zones[zone as usize].clearance);
+        }
+        let ctx = Ctx { b, a, bb: None, layer: None, cache: Some(&self.areas), maybe: None };
+        let (mut ma, mut mb) = (0u32, 0u32);
+        let mut k = 0usize;
+        for r in self.custom.iter() {
+            let Some(m) = r.constraint("clearance").and_then(|c| c.min).or_else(|| r.constraint("hole_clearance").and_then(|c| c.min)) else { continue };
+            let (ca, cb) = match &r.condition {
+                None => (true, true),
+                Some(e) => (ctx.could_be_a(e), ctx.could_be_b(e)),
+            };
+            if k < 32 {
+                if ca {
+                    ma |= 1 << k;
+                }
+                if cb {
+                    mb |= 1 << k;
+                }
+            } else if ca || cb {
+                base = base.max(m);
+            }
+            k += 1;
+        }
+        ((base as f64 / 1e6) as f32, ma, mb)
+    }
+
+    /// Required clearance between a drilled hole and copper.
+    pub fn hole_clearance(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>) -> Nm {
+        let mut v = b.rules.min_hole_clearance;
+        let ctx = Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas), maybe: None };
+        for r in self.custom.iter() {
+            if let Some(m) = r.constraint("hole_clearance").and_then(|v| v.min) {
+                if r.layer_ok(layer, b) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                    v = m;
+                }
+            }
+        }
+        v
+    }
+}
+
+impl Resolver {
+    /// Last matching custom rule's (min, max) for a single-item constraint, else `default`.
+    pub fn item_limits(&self, b: &Board, kind: &str, it: Subject, layer: Option<LayerId>, default: (Option<Nm>, Option<Nm>)) -> (Option<Nm>, Option<Nm>) {
+        let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
+        let mut out = default;
+        for r in self.custom.iter() {
+            if let Some(v) = r.constraint(kind) {
+                if r.layer_ok(layer, b) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                    out = (v.min.or(out.0), v.max);
+                }
+            }
+        }
+        out
+    }
+}

@@ -233,7 +233,7 @@ fn path_geometry(r: &Route, steps: &[Step]) -> (Vec<Track>, Vec<Via>) {
 
 /// Items (index ids) the planned path would collide with.
 fn collisions(b: &Board, idx: &CopperIndex, net: NetId, ts: &[Track], vs: &[Via]) -> Vec<u32> {
-    let res = ticad_drc::Resolver::new(b);
+    let res = ticad_rules::Resolver::new(b);
     let stack = b.copper_stack();
     let mut prims: Vec<(Prim, Vec<LayerId>)> = ts.iter().flat_map(|t| ticad_geom::index::track_prims(t).into_iter().map(move |p| (p, vec![t.layer]))).collect();
     for v in vs {
@@ -247,8 +247,8 @@ fn collisions(b: &Board, idx: &CopperIndex, net: NetId, ts: &[Track], vs: &[Via]
                 if it.fill.is_some() || it.has_net(net) && !it.hole_only {
                     continue;
                 }
-                let me = ticad_drc::rules::Subject { item: ItemRef::Track(u32::MAX), net, prims: &[] };
-                let them = ticad_drc::rules::Subject { item: it.item, net: it.net, prims: &it.prims };
+                let me = ticad_rules::Subject { item: ItemRef::Track(u32::MAX), net, prims: &[] };
+                let them = ticad_rules::Subject { item: it.item, net: it.net, prims: &it.prims };
                 let req = if it.hole_only { res.hole_clearance(b, me, them, Some(l)) } else { res.clearance(b, me, them, Some(l)) };
                 let d = it.prims.iter().map(|q| gap(p, q)).fold(f64::INFINITY, f64::min);
                 if d < req as f64 + 30_000.0 && !hit.contains(&j) {

@@ -1,0 +1,10 @@
+[package]
+name = "ticad-rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ticad-model = { path = "../ticad-model" }
+ticad-geom = { path = "../ticad-geom" }
+ticad-sexpr = { path = "../ticad-sexpr" }

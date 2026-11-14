@@ -8,6 +8,7 @@ license.workspace = true
 ticad-model = { path = "../ticad-model" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-drc = { path = "../ticad-drc" }
+ticad-rules = { path = "../ticad-rules" }
 clipper2 = "0.6"
 rayon = "1"
 
