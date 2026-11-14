@@ -12,6 +12,7 @@ use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
 use ticad_route::{Outcome, Route, Start};
 
+pub mod command;
 pub mod silk;
 pub mod structure;
 pub use structure::Outline;
@@ -90,6 +91,8 @@ pub struct Engine {
     drc_baseline: Option<std::collections::HashSet<String>>,
     /// Copper and edge violations of the last full-board check, at that session revision.
     drc_cache: Option<(u64, Vec<Found>)>,
+    /// Command registry hook (see `command.rs`).
+    dispatch: Option<Arc<dyn command::Dispatch>>,
 }
 
 impl Default for Engine {
@@ -211,7 +214,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, variants: Vec::new(), drc_baseline: None, drc_cache: None }
+        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, variants: Vec::new(), drc_baseline: None, drc_cache: None, dispatch: None }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -878,10 +881,8 @@ impl Engine {
             _ => None,
         };
         let want_gpu = dirty.is_none() && (mode == "gpu" || mode == "both" || (mode == "auto" && large));
-        if want_gpu && self.broadphase.is_none() {
-            if let Some((d, q, _)) = ticad_gpu::compute_device() {
-                self.broadphase = Some(Arc::new(ticad_gpu::CapsuleBroadphase::new(d, q)));
-            }
+        if want_gpu {
+            self.ensure_broadphase();
         }
         let b = &self.session.as_ref().unwrap().board;
         let t = std::time::Instant::now();
@@ -996,9 +997,26 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ view
+    /// The DRC broadphase, created on first use. With a render device already set and no
+    /// explicit `TICAD_COMPUTE_GPU`, compute shares that device (one GPU: one device);
+    /// otherwise it takes the compute device from the shared adapter selection.
+    pub fn ensure_broadphase(&mut self) -> Option<Arc<ticad_gpu::CapsuleBroadphase>> {
+        if self.broadphase.is_none() {
+            let shared = match (&self.gpu, std::env::var("TICAD_COMPUTE_GPU").ok().filter(|s| !s.trim().is_empty())) {
+                (Some(g), None) => Some((g.device.clone(), g.queue.clone())),
+                _ => ticad_gpu::compute_device().map(|(d, q, _)| (d, q)),
+            };
+            if let Some((d, q)) = shared {
+                self.broadphase = Some(Arc::new(ticad_gpu::CapsuleBroadphase::new(d, q)));
+            }
+        }
+        self.broadphase.clone()
+    }
+
     /// Use an existing GPU device (the UI shares its device with the engine).
     pub fn set_gpu(&mut self, gpu: Gpu) {
         self.gpu = Some(gpu);
+        self.broadphase = None;
         self.scene = None;
     }
 
@@ -1010,7 +1028,9 @@ impl Engine {
     pub fn gpu(&mut self) -> R<Gpu> {
         if self.gpu.is_none() {
             let prefer = std::env::var("TICAD_GPU").ok();
-            self.gpu = Some(Gpu::new(prefer.as_deref()).map_err(|e| EngineError(e.to_string()))?);
+            let gpu = Gpu::new(prefer.as_deref()).map_err(|e| EngineError(e.to_string()))?;
+            eprintln!("gpu: {} ({})", gpu.adapter_name, gpu.kind());
+            self.gpu = Some(gpu);
         }
         Ok(self.gpu.clone().unwrap())
     }

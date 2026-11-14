@@ -161,8 +161,8 @@ impl FootprintLibs {
             tables.extend(lib_table(&d.join("fp-lib-table"), Some(d)));
         }
         // The newest KiCad configuration's global table.
-        if let Some(home) = std::env::var_os("HOME") {
-            let cfg = PathBuf::from(home).join(".config/kicad");
+        if let Some(base) = ticad_platform::config_dir() {
+            let cfg = base.join("kicad");
             let mut vers: Vec<PathBuf> = std::fs::read_dir(&cfg).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.join("fp-lib-table").exists()).collect();
             vers.sort_by(|a, b| {
                 let v = |p: &PathBuf| p.file_name().and_then(|n| n.to_str()).map(|n| n.split('.').map(|x| x.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>()).unwrap_or_default();

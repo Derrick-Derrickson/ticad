@@ -79,7 +79,7 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
     let w = (rect.width() / pitch + 1) as usize;
     let h = (rect.height() / pitch + 1) as usize;
     use rayon::prelude::*;
-    let res = ticad_drc::Resolver::new(b);
+    let res = ticad_rules::Resolver::new(b);
     let mut out = Vec::new();
     for &l in layers {
         let items = idx.query_items(l, &rect);
@@ -97,8 +97,8 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
                 if skip.is_some_and(|f| f(it)) {
                     return None;
                 }
-                let me = ticad_drc::rules::Subject { item: ticad_geom::ItemRef::Track(u32::MAX), net: route.net, prims: &[] };
-                let them = ticad_drc::rules::Subject { item: it.item, net: it.net, prims: &it.prims };
+                let me = ticad_rules::Subject { item: ticad_geom::ItemRef::Track(u32::MAX), net: route.net, prims: &[] };
+                let them = ticad_rules::Subject { item: it.item, net: it.net, prims: &it.prims };
                 let req = if it.hole_only { res.hole_clearance(b, me, them, Some(l)) } else { res.clearance(b, me, them, Some(l)) };
                 let reach = req + r + pitch;
                 let bb = it.bbox.inflate(reach);

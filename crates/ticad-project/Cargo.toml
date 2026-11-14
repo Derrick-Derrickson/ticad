@@ -1,0 +1,9 @@
+[package]
+name = "ticad-project"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+toml = { version = "0.8", features = ["preserve_order"] }

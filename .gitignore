@@ -14,3 +14,4 @@ __pycache__/
 docs/architecture/_build/
 docs/architecture/extra/
 docs/plan/PLAN.html
+.claude/worktrees/

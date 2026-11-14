@@ -4,6 +4,8 @@
 //! different nets whose gap is below a threshold. Coordinates are f32 millimetres relative to
 //! a local origin; callers confirm candidates exactly on the CPU.
 
+pub mod device;
+
 use wgpu::util::DeviceExt;
 
 #[repr(C)]
@@ -52,6 +54,11 @@ pub struct CapsuleBroadphase {
 }
 
 impl CapsuleBroadphase {
+    /// The device the broadphase runs on.
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("broadphase"),
@@ -214,32 +221,9 @@ impl CapsuleBroadphase {
 
 /// Create a compute-capable device (prefers a discrete GPU; `TICAD_COMPUTE_GPU` substring picks).
 pub fn compute_device() -> Option<(wgpu::Device, wgpu::Queue, String)> {
-    pollster::block_on(async {
-        let inst = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::PRIMARY, ..wgpu::InstanceDescriptor::new_without_display_handle() });
-        let want = std::env::var("TICAD_COMPUTE_GPU").ok().map(|s| s.to_lowercase());
-        let mut adapter = None;
-        if let Some(w) = &want {
-            adapter = inst.enumerate_adapters(wgpu::Backends::all()).await.into_iter().find(|a| a.get_info().name.to_lowercase().contains(w));
-        }
-        let adapter = match adapter {
-            Some(a) => a,
-            None => inst
-                .request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })
-                .await
-                .ok()?,
-        };
-        let name = adapter.get_info().name;
-        let lim = adapter.limits();
-        let (d, q) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("ticad-compute"),
-                required_limits: wgpu::Limits { max_buffer_size: lim.max_buffer_size, max_storage_buffer_binding_size: lim.max_storage_buffer_binding_size, ..wgpu::Limits::default() },
-                ..Default::default()
-            })
-            .await
-            .ok()?;
-        Some((d, q, name))
-    })
+    let want = std::env::var("TICAD_COMPUTE_GPU").ok();
+    let (d, q, info) = device::open(want.as_deref()).ok()?;
+    Some((d, q, info.name))
 }
 
 #[cfg(test)]

@@ -1,0 +1,161 @@
+//! Platform layer: the only place operating-system-specific code lives (REQ_UI_258).
+//! The public interface is platform neutral; `scripts/platform_lint.py` keeps other crates
+//! from using OS-specific APIs.
+
+use std::path::PathBuf;
+
+fn env_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
+fn home() -> Option<PathBuf> {
+    env_dir("HOME").or_else(|| env_dir("USERPROFILE"))
+}
+
+/// Per-user configuration directory of the platform (not specific to ticad).
+pub fn config_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        env_dir("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        home().map(|h| h.join("Library/Application Support"))
+    } else {
+        env_dir("XDG_CONFIG_HOME").or_else(|| home().map(|h| h.join(".config")))
+    }
+}
+
+/// Per-user cache directory of the platform.
+pub fn cache_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        env_dir("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        home().map(|h| h.join("Library/Caches"))
+    } else {
+        env_dir("XDG_CACHE_HOME").or_else(|| home().map(|h| h.join(".cache")))
+    }
+}
+
+/// Per-user data directory of the platform.
+pub fn data_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        env_dir("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        home().map(|h| h.join("Library/Application Support"))
+    } else {
+        env_dir("XDG_DATA_HOME").or_else(|| home().map(|h| h.join(".local/share")))
+    }
+}
+
+/// Directories searched for system fonts, existing ones only.
+pub fn system_font_dirs() -> Vec<PathBuf> {
+    let mut c: Vec<PathBuf> = Vec::new();
+    if cfg!(windows) {
+        if let Some(w) = env_dir("SystemRoot") {
+            c.push(w.join("Fonts"));
+        }
+    } else if cfg!(target_os = "macos") {
+        c.push("/System/Library/Fonts".into());
+        c.push("/Library/Fonts".into());
+        if let Some(h) = home() {
+            c.push(h.join("Library/Fonts"));
+        }
+    } else {
+        c.push("/usr/share/fonts".into());
+        c.push("/usr/local/share/fonts".into());
+        if let Some(d) = data_dir() {
+            c.push(d.join("fonts"));
+        }
+        if let Some(h) = home() {
+            c.push(h.join(".fonts"));
+        }
+    }
+    c.retain(|p| p.is_dir());
+    c
+}
+
+/// Cores this process may use: the affinity mask, limited by a cgroup CPU quota; at least 1.
+pub fn allowed_cores() -> usize {
+    let mut n = affinity_cores().unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+    if let Some(q) = cgroup_quota_cores() {
+        n = n.min(q);
+    }
+    n.max(1)
+}
+
+#[cfg(target_os = "linux")]
+fn affinity_cores() -> Option<usize> {
+    // SAFETY: sched_getaffinity writes at most size_of::<cpu_set_t> bytes into `set`.
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        if libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set) != 0 {
+            return None;
+        }
+        let n = (0..libc::CPU_SETSIZE as usize).filter(|&i| libc::CPU_ISSET(i, &set)).count();
+        (n > 0).then_some(n)
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn affinity_cores() -> Option<usize> {
+    None
+}
+
+/// Parse cgroup v2 `cpu.max` ("max 100000" or "200000 100000") into whole cores, rounded up.
+fn parse_cpu_max(text: &str) -> Option<usize> {
+    let mut it = text.split_whitespace();
+    let quota: u64 = it.next()?.parse().ok()?;
+    let period: u64 = it.next()?.parse().ok()?;
+    (period > 0 && quota > 0).then(|| quota.div_ceil(period) as usize)
+}
+
+// Limitation: only the root cgroup files are read. That is right inside a container with a
+// cgroup namespace, but a quota on a nested cgroup (for example a systemd slice on the host)
+// is not seen.
+fn cgroup_quota_cores() -> Option<usize> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    if let Ok(t) = std::fs::read_to_string("/sys/fs/cgroup/cpu.max") {
+        return parse_cpu_max(&t);
+    }
+    let q: i64 = std::fs::read_to_string("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").ok()?.trim().parse().ok()?;
+    let p: i64 = std::fs::read_to_string("/sys/fs/cgroup/cpu/cpu.cfs_period_us").ok()?.trim().parse().ok()?;
+    (q > 0 && p > 0).then(|| ((q + p - 1) / p) as usize)
+}
+
+/// Lower the scheduling priority of the calling thread (background work) to nice 10, never
+/// raising it if the thread is already nicer. Returns whether the thread is now at nice 10 or
+/// above; unsupported platforms return false.
+pub fn lower_thread_priority() -> bool {
+    #[cfg(target_os = "linux")]
+    // SAFETY: get/setpriority on the calling thread's kernel id; errno is cleared before
+    // getpriority because -1 is a valid return value.
+    unsafe {
+        const TARGET: libc::c_int = 10;
+        let tid = libc::syscall(libc::SYS_gettid) as libc::id_t;
+        *libc::__errno_location() = 0;
+        let cur = libc::getpriority(libc::PRIO_PROCESS, tid);
+        if cur == -1 && *libc::__errno_location() != 0 {
+            return false;
+        }
+        cur >= TARGET || libc::setpriority(libc::PRIO_PROCESS, tid, TARGET) == 0
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_max_parsing() {
+        assert_eq!(parse_cpu_max("max 100000"), None);
+        assert_eq!(parse_cpu_max("150000 100000"), Some(2));
+        assert_eq!(parse_cpu_max("200000 100000"), Some(2));
+        assert_eq!(parse_cpu_max("50000 100000"), Some(1));
+        assert_eq!(parse_cpu_max("100000 0"), None);
+        assert_eq!(parse_cpu_max(""), None);
+    }
+}

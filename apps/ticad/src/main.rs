@@ -14,7 +14,8 @@ USAGE:
                                     render a view
   ticad exec BOARD SCRIPT [OUT]     run a ticad-language script (- = stdin), optionally save
   ticad agent BOARD [--goal TEXT]   run the native Claude harness on BOARD
-  ticad bench [ARGS]                AI layout benchmark
+  ticad bench [ARGS]                AI layout benchmark; --wait-quiet [S] waits for an idle machine first
+  ticad bench wait-quiet [ARGS]     wait until CPU and GPUs are idle (exit 3 = not measured)
   ticad exittest views|route [ARGS] live plan exit tests (Phase 2 vision, Phase 3 full re-route)
   ticad serve PORT BOARD            persistent engine on 127.0.0.1:PORT (tl over TCP)
   ticad send PORT < script.tl       run tl on a serve'd engine; views saved as PNG files
@@ -165,7 +166,7 @@ fn main() {
             }
         }
         Some("bench") => bench(&args),
-        Some("exittest") => exittest(&args),
+        Some("exittest") => with_quiet(&args, || exittest(&args)),
         Some("serve") if args.len() >= 3 => serve(&args[1], &args[2]),
         Some("send") if args.len() >= 2 => send(&args[1]),
         Some("netlist") if args.len() >= 3 => {
@@ -261,9 +262,9 @@ fn main() {
             }
         }
         Some("gui") => {
-            // ticad gui [BOARD] [--serve PORT] [--attach PORT] [--no-watch]
-            let board = args.iter().enumerate().skip(1).find(|(i, a)| !a.starts_with("--") && !matches!(args[i - 1].as_str(), "--serve" | "--attach")).map(|(_, a)| PathBuf::from(a));
-            let live = ticad_ui::Live { serve: flag(&args, "--serve"), attach: flag(&args, "--attach"), watch: !args.iter().any(|a| a == "--no-watch") };
+            // ticad gui [BOARD] [--serve PORT] [--attach PORT] [--no-watch] [--latency-report FILE]
+            let board = args.iter().enumerate().skip(1).find(|(i, a)| !a.starts_with("--") && !matches!(args[i - 1].as_str(), "--serve" | "--attach" | "--latency-report")).map(|(_, a)| PathBuf::from(a));
+            let live = ticad_ui::Live { serve: flag(&args, "--serve"), attach: flag(&args, "--attach"), watch: !args.iter().any(|a| a == "--no-watch"), latency_report: flag(&args, "--latency-report").map(PathBuf::from) };
             if live.attach.is_none() && board.is_none() && live.serve.is_some() {
                 eprintln!("ticad gui --serve needs a BOARD");
                 std::process::exit(1);
@@ -281,9 +282,174 @@ fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
 }
 
+/// ticad bench refboard OUT [--components N --tracks N --layers N --seed S]
+fn bench_refboard(args: &[String]) {
+    let Some(out) = args.first().filter(|a| !a.starts_with("--")) else {
+        eprintln!("usage: ticad bench refboard OUT [--components N --tracks N --layers N --seed S]");
+        std::process::exit(2)
+    };
+    let mut spec = ticad_agent::refboard::RefSpec::default();
+    // A flag that is present must parse; anything else is a usage error.
+    fn num<T: std::str::FromStr>(args: &[String], name: &str, d: T) -> T {
+        match flag(args, name) {
+            None => d,
+            Some(v) => v.parse().unwrap_or_else(|_| {
+                eprintln!("ticad bench refboard: {name}: not a valid number: {v}");
+                std::process::exit(2)
+            }),
+        }
+    }
+    spec.components = num(args, "--components", spec.components);
+    spec.tracks = num(args, "--tracks", spec.tracks);
+    spec.layers = num(args, "--layers", spec.layers);
+    spec.seed = num(args, "--seed", spec.seed);
+    if !(2..=ticad_agent::refboard::MAX_LAYERS).contains(&spec.layers) {
+        eprintln!("ticad bench refboard: --layers must be 2 to {} (the board model's copper layer limit)", ticad_agent::refboard::MAX_LAYERS);
+        std::process::exit(2)
+    }
+    if let Err(e) = ticad_agent::refboard::write(&spec, std::path::Path::new(out)) {
+        eprintln!("ticad bench refboard: {out}: {e}");
+        std::process::exit(1)
+    }
+    sayln!("wrote {out}: {} components, {} tracks, {} layers, seed {}", spec.components, spec.tracks, spec.layers, spec.seed);
+}
+
+/// A numeric flag: absent is `Ok(None)`; a missing or unparseable value is an error, because the
+/// thresholds are recorded settings.
+fn num_flag(args: &[String], name: &str) -> Result<Option<f64>, String> {
+    let Some(i) = args.iter().position(|a| a == name) else { return Ok(None) };
+    match args.get(i + 1).map(|v| v.parse::<f64>()) {
+        Some(Ok(v)) if v.is_finite() && v >= 0.0 => Ok(Some(v)),
+        Some(_) => Err(format!("{name}: `{}` is not a non-negative number", args[i + 1])),
+        None => Err(format!("{name} needs a value")),
+    }
+}
+
+/// Quiet-machine settings from `--wait-quiet [TIMEOUT_S] --quiet-cpu PCT --quiet-gpu PCT
+/// --settle S --require-gpu`. A bad value is an error.
+fn quiet_spec(args: &[String]) -> Result<ticad_agent::quiet::QuietSpec, String> {
+    let secs = |v: f64| std::time::Duration::from_secs_f64(v);
+    let mut q = ticad_agent::quiet::QuietSpec::default();
+    if let Some(v) = num_flag(args, "--quiet-cpu")? {
+        q.cpu_busy_max = v / 100.0;
+    }
+    if let Some(v) = num_flag(args, "--quiet-gpu")? {
+        q.gpu_util_max = v;
+    }
+    if let Some(v) = num_flag(args, "--settle")? {
+        q.settle = secs(v);
+    }
+    // `--wait-quiet` takes an optional timeout; the value is the next argument unless that is a flag.
+    if let Some(i) = args.iter().position(|a| a == "--wait-quiet") {
+        if let Some(v) = args.get(i + 1).filter(|v| !v.starts_with("--")) {
+            match v.parse::<f64>() {
+                Ok(t) if t.is_finite() && t >= 0.0 => q.timeout = secs(t),
+                _ => return Err(format!("--wait-quiet: `{v}` is not a timeout in seconds")),
+            }
+        }
+    }
+    q.require_gpu = args.iter().any(|a| a == "--require-gpu");
+    Ok(q)
+}
+
+fn quiet_spec_or_exit(args: &[String]) -> ticad_agent::quiet::QuietSpec {
+    quiet_spec(args).unwrap_or_else(|e| {
+        eprintln!("ticad: {e}");
+        std::process::exit(2)
+    })
+}
+
+/// Writes `quiet.json` in `--out` (when given). A write error is an error, not ignored. With no
+/// `--out` the report goes to stderr so the samples are never lost.
+fn write_quiet(args: &[String], report: &ticad_agent::quiet::Json) {
+    match flag(args, "--out") {
+        Some(d) => {
+            let res = std::fs::create_dir_all(&d).and_then(|_| std::fs::write(PathBuf::from(&d).join("quiet.json"), report.to_string()));
+            if let Err(e) = res {
+                eprintln!("ticad: cannot write {d}/quiet.json: {e}");
+                std::process::exit(1);
+            }
+        }
+        None => eprintln!("ticad: quiet report: {report}"),
+    }
+}
+
+fn not_measured(args: &[String], report: ticad_agent::quiet::Json, why: &str) -> ! {
+    eprintln!("ticad: {why}: NOT MEASURED");
+    write_quiet(args, &report);
+    std::process::exit(3)
+}
+
+/// ticad bench wait-quiet [--wait-quiet [S]] [--quiet-cpu PCT] [--quiet-gpu PCT] [--settle S] [--require-gpu] [--out DIR]
+fn bench_wait_quiet(args: &[String]) {
+    let out = ticad_agent::quiet::wait(&quiet_spec_or_exit(args));
+    if !out.is_quiet() {
+        not_measured(args, out.to_json(), "machine not quiet within the timeout");
+    }
+    let report = out.to_json();
+    write_quiet(args, &report);
+    sayln!("quiet after {} s", report["waited_s"]);
+}
+
+/// Most guarded attempts before the run is reported as not measured.
+const QUIET_ATTEMPTS: u32 = 3;
+
+/// Runs `f` after a quiet wait when `--wait-quiet [TIMEOUT]` is given, guarded by load sampling.
+/// A void run (foreign load rose) is repeated, at most `--quiet-attempts N` times (default 3), and
+/// the timeout bounds the waits and repeats together; running out of either is *not measured*
+/// (exit 3). Every attempt's samples, void ones included, go into `quiet.json`.
+fn with_quiet(args: &[String], f: impl Fn()) {
+    if !args.iter().any(|a| a == "--wait-quiet") {
+        return f();
+    }
+    let spec = quiet_spec_or_exit(args);
+    let max_attempts = num_flag(args, "--quiet-attempts").unwrap_or_else(|e| {
+        eprintln!("ticad: {e}");
+        std::process::exit(2)
+    });
+    let max_attempts = max_attempts.map_or(QUIET_ATTEMPTS, |n| n as u32).max(1);
+    let start = std::time::Instant::now();
+    let mut attempts = vec![];
+    let report = |attempts: &Vec<ticad_agent::quiet::Json>, status: &str| {
+        serde_json::json!({"status": status, "spec": spec.to_json(), "attempts": attempts})
+    };
+    for n in 1..=max_attempts {
+        let remaining = spec.timeout.saturating_sub(start.elapsed());
+        let wait_spec = ticad_agent::quiet::QuietSpec { timeout: remaining, ..spec.clone() };
+        let before = ticad_agent::quiet::wait(&wait_spec);
+        if !before.is_quiet() {
+            attempts.push(serde_json::json!({"attempt": n, "before": before.to_json(), "run": null}));
+            not_measured(args, report(&attempts, "not measured"), "machine not quiet within the timeout");
+        }
+        let g = ticad_agent::quiet::guard(&spec);
+        f();
+        let verdict = g.finish();
+        attempts.push(serde_json::json!({"attempt": n, "before": before.to_json(), "run": verdict.to_json()}));
+        if !verdict.is_void() {
+            write_quiet(args, &report(&attempts, "valid"));
+            return;
+        }
+        eprintln!("ticad: foreign load rose during the run (attempt {n} of {max_attempts}): void");
+        if start.elapsed() >= spec.timeout {
+            break;
+        }
+    }
+    not_measured(args, report(&attempts, "not measured"), "every attempt was voided by foreign load or the timeout ran out");
+}
+
 /// ticad bench [--corpus DIR] [--nets N] [--modes native,tools] [--oracle] [--model M] [--auto] [--stop-on-query] [--out DIR] [--repeat N]
 fn bench(args: &[String]) {
+    if args.get(1).map(String::as_str) == Some("wait-quiet") {
+        return bench_wait_quiet(args);
+    }
+    with_quiet(args, || bench_run(args))
+}
+
+fn bench_run(args: &[String]) {
     use ticad_agent::bench::*;
+    if args.get(1).map(String::as_str) == Some("refboard") {
+        return bench_refboard(&args[2..]);
+    }
     let root = PathBuf::from(flag(args, "--corpus").unwrap_or_else(|| "corpus/boards".into()));
     let n: usize = flag(args, "--nets").and_then(|s| s.parse().ok()).unwrap_or(4);
     let oracle = args.iter().any(|a| a == "--oracle");

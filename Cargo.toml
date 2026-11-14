@@ -1,11 +1,13 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/ticad-project",
     "crates/ticad-model",
     "crates/ticad-sexpr",
     "crates/ticad-geom",
     "crates/ticad-gpu",
     "crates/ticad-render",
+    "crates/ticad-rules",
     "crates/ticad-drc",
     "crates/ticad-conn",
     "crates/ticad-zone",
@@ -17,7 +19,9 @@ members = [
     "crates/ticad-agent",
     "crates/ticad-ui",
     "crates/ticad-engine",
+    "crates/ticad-edit",
     "crates/ticad-fab",
+    "crates/ticad-platform",
     "apps/ticad",
 ]
 
