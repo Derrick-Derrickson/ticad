@@ -48,12 +48,18 @@ fn req_ui_002_software_renderer_draws_board() {
     assert!((bad as f64) < 0.01 * (w * h) as f64, "{bad} pixels differ strongly");
 }
 
-const LVP_ICD: &str = "/usr/share/vulkan/icd.d/lvp_icd.json";
+/// The lavapipe ICD file; distributions name it `lvp_icd.json` or `lvp_icd.<arch>.json`.
+fn lvp_icd() -> Option<String> {
+    let dir = std::fs::read_dir("/usr/share/vulkan/icd.d").ok()?;
+    let mut found: Vec<String> = dir.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("lvp_icd") && n.ends_with(".json")).collect();
+    found.sort();
+    found.into_iter().next().map(|n| format!("/usr/share/vulkan/icd.d/{n}"))
+}
 
 /// Re-run this binary's `child_select` with the given Vulkan ICD list and return its output.
 fn run_child(mode: &str, icd: &str) -> std::process::Output {
     std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["child_select", "--exact", "--nocapture", "--test-threads=1"])
+        .args(["child_select", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
         .env("TICAD_CHILD", mode)
         .env("VK_ICD_FILENAMES", icd)
         .env("VK_DRIVER_FILES", icd)
@@ -61,8 +67,9 @@ fn run_child(mode: &str, icd: &str) -> std::process::Output {
         .expect("spawn child")
 }
 
-/// Runs only in a child process started by the tests below.
+/// Runs only in a child process started by the tests below (ignored in normal runs).
 #[test]
+#[ignore]
 fn child_select() {
     let Ok(mode) = std::env::var("TICAD_CHILD") else { return };
     match (mode.as_str(), ticad_gpu::device::select(None)) {
@@ -75,11 +82,11 @@ fn child_select() {
 // req: REQ_UI_002 (automatic fallback: no hardware adapter, software is chosen)
 #[test]
 fn automatic_fallback_to_software() {
-    if !std::path::Path::new(LVP_ICD).exists() {
-        assert!(std::env::var("TICAD_ALLOW_NO_SOFTWARE").is_ok(), "lavapipe ICD missing at {LVP_ICD}");
+    let Some(icd) = lvp_icd() else {
+        assert!(std::env::var("TICAD_ALLOW_NO_SOFTWARE").is_ok(), "lavapipe ICD missing in /usr/share/vulkan/icd.d");
         return;
-    }
-    let out = run_child("software", LVP_ICD);
+    };
+    let out = run_child("software", &icd);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success() && text.contains("RESULT software true"), "{text}{}", String::from_utf8_lossy(&out.stderr));
 }

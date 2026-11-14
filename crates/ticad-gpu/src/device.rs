@@ -65,6 +65,8 @@ pub fn kind_of_name(name: &str) -> DeviceKind {
 /// An adapter chosen by [`select`].
 pub struct Selection {
     pub info: DeviceInfo,
+    /// Cache identity: backend, vendor, device id, name and driver.
+    key: String,
     pub adapter: wgpu::Adapter,
 }
 
@@ -114,25 +116,51 @@ async fn select_async(prefer: Option<&str>) -> Result<Selection, DeviceError> {
         })
     })?;
     let i = adapter.get_info();
-    Ok(Selection { info: DeviceInfo { kind: kind_of(&i), name: i.name }, adapter })
+    let key = format!("{:?}/{:04x}:{:04x}/{}/{}", i.backend, i.vendor, i.device, i.name, i.driver_info);
+    Ok(Selection { info: DeviceInfo { kind: kind_of(&i), name: i.name }, key, adapter })
 }
 
 type Opened = (wgpu::Device, wgpu::Queue, DeviceInfo);
 
+static FALLBACK_REASON: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Why the last automatic selection fell back to the software adapter after a hardware adapter
+/// was found but could not create a device (driver error), for the user-facing notice.
+pub fn fallback_reason() -> Option<String> {
+    FALLBACK_REASON.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// Select an adapter and create the device and queue on it. Limits are raised to what the
 /// adapter offers for buffer sizes; no optional features are requested. Devices are cached
-/// per adapter name, so rendering and compute that resolve to the same adapter share one
-/// device and queue.
+/// per adapter (backend, vendor, device id, name, driver), so rendering and compute that
+/// resolve to the same adapter share one device and queue. With no explicit choice, a hardware
+/// adapter whose device cannot be created falls back to the software adapter; an explicitly
+/// named adapter returns its error.
 pub fn open(prefer: Option<&str>) -> Result<Opened, DeviceError> {
-    static OPEN: std::sync::Mutex<Vec<Opened>> = std::sync::Mutex::new(Vec::new());
-    let sel = select(prefer)?;
+    static OPEN: std::sync::Mutex<Vec<(String, Opened)>> = std::sync::Mutex::new(Vec::new());
+    let mut sel = select(prefer)?;
     let mut cache = OPEN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(o) = cache.iter().find(|o| o.2 == sel.info) {
-        return Ok(o.clone());
+    loop {
+        if let Some((_, o)) = cache.iter().find(|(k, _)| *k == sel.key) {
+            return Ok(o.clone());
+        }
+        let key = sel.key.clone();
+        let hardware = sel.info.kind == DeviceKind::Hardware;
+        match create(sel) {
+            Ok(o) => {
+                cache.push((key, o.clone()));
+                return Ok(o);
+            }
+            Err(e) if prefer.is_none() && hardware => match select(Some(SOFTWARE)) {
+                Ok(soft) => {
+                    *FALLBACK_REASON.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.0);
+                    sel = soft;
+                }
+                Err(_) => return Err(e),
+            },
+            Err(e) => return Err(e),
+        }
     }
-    let o = create(sel)?;
-    cache.push(o.clone());
-    Ok(o)
 }
 
 fn create(sel: Selection) -> Result<Opened, DeviceError> {

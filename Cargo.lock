@@ -3279,6 +3279,7 @@ dependencies = [
 name = "ticad-engine"
 version = "0.2.0"
 dependencies = [
+ "pollster",
  "rayon",
  "serde_json",
  "ticad-conn",
@@ -3292,6 +3293,7 @@ dependencies = [
  "ticad-route",
  "ticad-sexpr",
  "ticad-zone",
+ "wgpu",
 ]
 
 [[package]]

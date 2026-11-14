@@ -54,6 +54,11 @@ pub struct CapsuleBroadphase {
 }
 
 impl CapsuleBroadphase {
+    /// The device the broadphase runs on.
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("broadphase"),
