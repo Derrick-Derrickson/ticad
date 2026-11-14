@@ -1,0 +1,9 @@
+[package]
+name = "ticad-edit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ticad-engine = { path = "../ticad-engine" }
+ticad-model = { path = "../ticad-model" }

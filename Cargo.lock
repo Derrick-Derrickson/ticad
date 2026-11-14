@@ -3276,6 +3276,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ticad-edit"
+version = "0.2.0"
+dependencies = [
+ "ticad-engine",
+ "ticad-model",
+]
+
+[[package]]
 name = "ticad-engine"
 version = "0.2.0"
 dependencies = [
