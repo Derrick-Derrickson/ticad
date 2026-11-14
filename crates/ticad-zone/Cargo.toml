@@ -8,9 +8,9 @@ license.workspace = true
 ticad-model = { path = "../ticad-model" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-drc = { path = "../ticad-drc" }
-clipper2 = "0.6"
 rayon = "1"
 
 [dev-dependencies]
+clipper2 = "0.6"
 ticad-bridge = { path = "../ticad-bridge" }
 ticad-render = { path = "../ticad-render" }
