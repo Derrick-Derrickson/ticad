@@ -1,0 +1,152 @@
+//! The command registry. A `CommandSpec` is plain data that tl, MCP, menus, the palette and
+//! plugins read; the handler is separate and gets the engine and typed parameters.
+
+use crate::params::{bind, ParamSpec};
+use std::collections::BTreeMap;
+use ticad_engine::command::{Dispatch, Params};
+use ticad_engine::{Engine, Reply};
+
+pub type Handler = Box<dyn Fn(&mut Engine, &Params) -> Reply + Send + Sync>;
+/// Enabled-state check: `Err(reason)` when the command cannot run now.
+pub type Enabled = Box<dyn Fn(&Engine) -> Result<(), String> + Send + Sync>;
+
+#[derive(Clone, Debug, Default)]
+pub struct CommandSpec {
+    /// Stable ID, `<group>.<action>`.
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub keywords: Vec<String>,
+    /// Menu path, for example `Edit/Align`.
+    pub menu: Option<String>,
+    pub icon: Option<String>,
+    /// Default key bindings, for example `Ctrl+Z`.
+    pub bindings: Vec<String>,
+    pub params: Vec<ParamSpec>,
+    pub aliases: Vec<String>,
+    /// tl short form, for example `mv`.
+    pub tl_short: Option<String>,
+    /// MCP tool name.
+    pub mcp_name: Option<String>,
+    pub example: Option<String>,
+}
+
+impl CommandSpec {
+    pub fn new(id: &str, title: &str) -> CommandSpec {
+        CommandSpec { id: id.into(), title: title.into(), ..Default::default() }
+    }
+}
+
+struct Entry {
+    spec: CommandSpec,
+    handler: Handler,
+    enabled: Option<Enabled>,
+}
+
+#[derive(Default)]
+pub struct Registry {
+    entries: BTreeMap<String, Entry>,
+    aliases: BTreeMap<String, String>,
+}
+
+fn valid_id(id: &str) -> bool {
+    let ok = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    matches!(id.split_once('.'), Some((g, a)) if ok(g) && ok(a))
+}
+
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut cur = vec![i];
+        for j in 1..=b.len() {
+            cur.push((prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + usize::from(a[i - 1] != b[j - 1])));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+impl Registry {
+    pub fn new() -> Registry {
+        Registry::default()
+    }
+
+    /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
+    pub fn register(&mut self, spec: CommandSpec, handler: Handler) -> Result<(), String> {
+        self.register_with(spec, handler, None)
+    }
+
+    pub fn register_with(&mut self, spec: CommandSpec, handler: Handler, enabled: Option<Enabled>) -> Result<(), String> {
+        if !valid_id(&spec.id) {
+            return Err(format!("command id '{}' is not of the form <group>.<action>", spec.id));
+        }
+        for name in std::iter::once(&spec.id).chain(&spec.aliases) {
+            if self.entries.contains_key(name) || self.aliases.contains_key(name) {
+                return Err(format!("duplicate command id or alias '{name}'"));
+            }
+        }
+        for a in &spec.aliases {
+            self.aliases.insert(a.clone(), spec.id.clone());
+        }
+        self.entries.insert(spec.id.clone(), Entry { spec, handler, enabled });
+        Ok(())
+    }
+
+    fn resolve(&self, id: &str) -> Option<&Entry> {
+        self.entries.get(id).or_else(|| self.aliases.get(id).and_then(|c| self.entries.get(c)))
+    }
+
+    /// The spec of a command by ID or alias.
+    pub fn get(&self, id: &str) -> Option<&CommandSpec> {
+        self.resolve(id).map(|e| &e.spec)
+    }
+
+    /// All specs sorted by ID.
+    pub fn iter(&self) -> impl Iterator<Item = &CommandSpec> {
+        self.entries.values().map(|e| &e.spec)
+    }
+
+    /// Ok when the command exists and can run now; otherwise the reason.
+    pub fn enabled(&self, id: &str, engine: &Engine) -> Result<(), String> {
+        let e = self.resolve(id).ok_or_else(|| self.unknown(id))?;
+        e.enabled.as_ref().map_or(Ok(()), |f| f(engine))
+    }
+
+    /// Up to three IDs or aliases closest to `id`.
+    pub fn near(&self, id: &str) -> Vec<String> {
+        let mut c: Vec<(usize, &String)> = self
+            .entries
+            .keys()
+            .chain(self.aliases.keys())
+            .map(|k| (if k.contains(id) || id.contains(k.as_str()) { 1 } else { distance(k, id) }, k))
+            .filter(|(d, _)| *d <= 3.max(id.len() / 3))
+            .collect();
+        c.sort();
+        c.into_iter().take(3).map(|(_, k)| k.clone()).collect()
+    }
+
+    fn unknown(&self, id: &str) -> String {
+        let n = self.near(id);
+        if n.is_empty() { format!("unknown command '{id}'") } else { format!("unknown command '{id}'; did you mean {}?", n.join(", ")) }
+    }
+
+    /// Run a command by ID or alias: bind parameters, check enabled state, call the handler.
+    pub fn invoke(&self, engine: &mut Engine, id: &str, params: Params) -> Reply {
+        let Some(e) = self.resolve(id) else { return Reply::error(self.unknown(id)) };
+        let bound = match bind(&e.spec.id, &e.spec.params, &params) {
+            Ok(b) => b,
+            Err(m) => return Reply::error(m),
+        };
+        if let Some(Err(why)) = e.enabled.as_ref().map(|f| f(engine)) {
+            return Reply::error(format!("{}: not available: {why}", e.spec.id));
+        }
+        (e.handler)(engine, &bound)
+    }
+}
+
+impl Dispatch for Registry {
+    fn dispatch(&self, engine: &mut Engine, id: &str, params: Params) -> Reply {
+        self.invoke(engine, id, params)
+    }
+}
