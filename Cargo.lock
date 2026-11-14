@@ -3297,6 +3297,7 @@ dependencies = [
  "ticad-geom",
  "ticad-gpu",
  "ticad-model",
+ "ticad-platform",
  "ticad-render",
  "ticad-route",
  "ticad-sexpr",
@@ -3356,6 +3357,13 @@ dependencies = [
  "serde_json",
  "ticad-sexpr",
  "uuid",
+]
+
+[[package]]
+name = "ticad-platform"
+version = "0.2.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
