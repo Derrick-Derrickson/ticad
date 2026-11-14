@@ -117,6 +117,28 @@ fn graphic() -> Graphic {
     }
 }
 
+/// Writes every reflected value of `src` into `dst` (which differs in every reflected field)
+/// and checks each property then reads back equal; UUID must stay read-only and unchanged.
+fn transfer<T: Reflect + Clone>(src: &T, dst: &T) {
+    let mut d = dst.clone();
+    for p in T::properties() {
+        let want = src.get(p.name).unwrap();
+        let before = d.get(p.name).unwrap();
+        match p.set {
+            Some(_) => {
+                assert_ne!(want, before, "fixture must differ in {}", p.name);
+                d.set(p.name, want.clone()).unwrap();
+                assert_eq!(d.get(p.name).unwrap(), want, "{}", p.name);
+            }
+            None => {
+                assert_eq!(p.name, "UUID");
+                assert_eq!(d.set(p.name, want), Err(ValueError::ReadOnly(p.name)));
+                assert_eq!(d.get(p.name).unwrap(), before);
+            }
+        }
+    }
+}
+
 #[test]
 fn reflect_round_trip_existing_kinds() {
     round_trip(&track());
@@ -125,6 +147,88 @@ fn reflect_round_trip_existing_kinds() {
     round_trip(&footprint());
     round_trip(&zone());
     round_trip(&graphic());
+
+    let mut t = track();
+    t.geom = TrackGeom::Segment { a: Point { x: 9, y: 8 }, b: Point { x: 7, y: 6 } };
+    t.width = 1;
+    t.layer = LayerId::B_CU;
+    t.net = NetId(9);
+    t.locked = true;
+    transfer(&track(), &t);
+
+    let mut v = via();
+    v.pos = Point { x: 1, y: 2 };
+    v.size = 1;
+    v.drill = 2;
+    v.layers = (LayerId::B_CU, LayerId::F_CU);
+    v.net = NetId(9);
+    v.locked = false;
+    transfer(&via(), &v);
+
+    let mut p = pad();
+    p.number = "9".into();
+    p.kind = PadKind::ThruHole;
+    p.pos = Point { x: 5, y: 5 };
+    p.angle = 45.0;
+    p.size = (1, 2);
+    p.layers = LayerSet::single(LayerId::F_CU);
+    p.net = NetId(9);
+    p.clearance = None;
+    p.mask_margin = Some(5);
+    p.thermal_gap = None;
+    p.thermal_bridge_width = Some(7);
+    p.thermal_bridge_angle = Some(30.0);
+    p.zone_connect = Some(ZoneConnection::Full);
+    transfer(&pad(), &p);
+    transfer(&p, &pad());
+
+    let mut f = footprint();
+    f.reference = "C9".into();
+    f.value = "1u".into();
+    f.lib_id = "C:0402".into();
+    f.pos = Point { x: 1, y: 1 };
+    f.angle = 0.0;
+    f.layer = LayerId::F_CU;
+    f.locked = false;
+    transfer(&footprint(), &f);
+
+    let mut z = zone();
+    z.net = NetId(9);
+    z.layers = LayerSet::single(LayerId::F_CU);
+    z.name = "pwr".into();
+    z.priority = 7;
+    z.clearance = 1;
+    z.min_thickness = 2;
+    z.thermal_gap = 3;
+    z.thermal_bridge_width = 4;
+    z.pad_connection = ZoneConnection::None;
+    z.island_removal = 0;
+    z.min_island_area = 99.0;
+    z.filled = false;
+    transfer(&zone(), &z);
+
+    let mut g = graphic();
+    g.layer = LayerId::F_CU;
+    g.width = 1;
+    g.filled = false;
+    g.net = NetId(4);
+    transfer(&graphic(), &g);
+}
+
+#[test]
+fn pad_type_uses_rule_scope_strings() {
+    let mut p = pad();
+    for (kind, name) in [
+        (PadKind::Smd, "SMD"),
+        (PadKind::ThruHole, "Through-hole"),
+        (PadKind::Connect, "Edge connector"),
+        (PadKind::NpThruHole, "NPTH, mechanical"),
+    ] {
+        p.set("Pad_Type", Value::Str(name.into())).unwrap();
+        assert_eq!(p.kind, kind);
+        assert_eq!(p.get("Pad_Type").unwrap(), Value::Str(name.into()));
+    }
+    assert!(matches!(p.set("Pad_Type", Value::Str("smd".into())), Err(ValueError::Invalid { .. })));
 }
 
 #[test]

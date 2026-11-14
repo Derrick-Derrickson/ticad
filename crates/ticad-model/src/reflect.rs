@@ -102,6 +102,15 @@ pub trait Reflect: Sized + 'static {
     }
 }
 
+// Deferred to later tasks (plain fields with no property yet): Pad `shape`, `drill`, `unused`;
+// Zone `teardrop`, `smoothing`, `keepout`; Footprint `attrs`, `props`, `net_tie_groups`;
+// geometry-valued fields (outlines, fills, graphics).
+//
+// The rule scope language also has NetName, NetClass, Type and Via_Type. They need board context
+// (net and class tables), so they are not in these per-item tables, and `Net` here is always the
+// NetId. A later task must not add a string `Net` property to these tables; resolve names in the
+// board-aware query layer instead.
+
 /// A read-write property that is a plain field whose `Value` variant has the same name as its
 /// `ValueType`.
 macro_rules! rw {
@@ -136,11 +145,13 @@ fn wrong(property: &'static str, expected: ValueType) -> ValueError {
     ValueError::Type { property, expected }
 }
 
+/// Value strings are those of the rule scope language (`A.Pad_Type == 'SMD'`), which shares this
+/// property table with the query language.
 const PAD_KINDS: [(PadKind, &str); 4] = [
-    (PadKind::ThruHole, "thru_hole"),
-    (PadKind::Smd, "smd"),
-    (PadKind::Connect, "connect"),
-    (PadKind::NpThruHole, "np_thru_hole"),
+    (PadKind::ThruHole, "Through-hole"),
+    (PadKind::Smd, "SMD"),
+    (PadKind::Connect, "Edge connector"),
+    (PadKind::NpThruHole, "NPTH, mechanical"),
 ];
 
 const ZONE_CONNS: [(ZoneConnection, &str); 4] = [
@@ -149,6 +160,10 @@ const ZONE_CONNS: [(ZoneConnection, &str); 4] = [
     (ZoneConnection::None, "none"),
     (ZoneConnection::ThtThermal, "tht_thermal"),
 ];
+
+fn zone_conn_name(c: ZoneConnection) -> &'static str {
+    ZONE_CONNS.iter().find(|(k, _)| *k == c).map_or("", |(_, n)| n)
+}
 
 impl Reflect for Track {
     const KIND: ItemKind = ItemKind::Track;
@@ -236,7 +251,7 @@ impl Reflect for Via {
 impl Reflect for Pad {
     const KIND: ItemKind = ItemKind::Pad;
     fn properties() -> &'static [Property<Pad>] {
-        static P: [Property<Pad>; 12] = [
+        static P: [Property<Pad>; 14] = [
             rw!("Number", Str, None, number),
             Property {
                 name: "Pad_Type",
@@ -270,6 +285,23 @@ impl Reflect for Pad {
             rw!("Mask_Margin", OptLength, Length, mask_margin),
             rw!("Thermal_Gap", OptLength, Length, thermal_gap),
             rw!("Thermal_Bridge_Width", OptLength, Length, thermal_bridge_width),
+            rw!("Thermal_Bridge_Angle", OptAngle, Degrees, thermal_bridge_angle),
+            Property {
+                name: "Zone_Connection",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                // Empty string means unset (inherit the zone's setting).
+                get: |t| Value::Str(t.zone_connect.map_or("", zone_conn_name).to_owned()),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Zone_Connection", ValueType::Str)) };
+                    t.zone_connect = if s.is_empty() {
+                        None
+                    } else {
+                        Some(ZONE_CONNS.iter().find(|(_, n)| *n == s).ok_or_else(|| invalid("Zone_Connection", &s))?.0)
+                    };
+                    Ok(())
+                }),
+            },
             ro_uuid!(),
         ];
         &P

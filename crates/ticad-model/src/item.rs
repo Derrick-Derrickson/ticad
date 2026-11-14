@@ -81,7 +81,9 @@ impl ItemKind {
 }
 
 /// Names one item of a board by kind and position in the kind's array. For pads `index` is the
-/// footprint and `sub` the pad within it; for every other kind `sub` is 0.
+/// footprint and `sub` the pad within it; for every other kind `sub` is 0. Limit: it cannot name
+/// a footprint graphic (`ItemRef::FpGraphic`), so `Item::Graphic` is reachable only for
+/// board-level graphics until a later task extends the id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ItemId {
     pub kind: ItemKind,
