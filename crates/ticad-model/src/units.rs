@@ -160,9 +160,15 @@ impl Rect {
         p.x >= self.min.x && p.x <= self.max.x && p.y >= self.min.y && p.y <= self.max.y
     }
     pub fn width(&self) -> Nm {
+        if self.is_empty() {
+            return 0;
+        }
         self.max.x - self.min.x
     }
     pub fn height(&self) -> Nm {
+        if self.is_empty() {
+            return 0;
+        }
         self.max.y - self.min.y
     }
     pub fn center(&self) -> Point {
