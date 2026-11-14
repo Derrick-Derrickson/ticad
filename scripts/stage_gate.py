@@ -19,7 +19,10 @@ exit 0 pass, exit 77 not measured (reported, never a pass), anything else fail.
 --only ID     report only this requirement
 --no-run      do not run tests; tagged requirements show "not run" and the exit status is 1
 
-Exit status: 0 all pass, 1 otherwise, 2 for usage or tag errors.
+A `// req:` line that attaches to no test, an ambiguous tagged test name, an empty requirement set
+and --only with an ID outside the set are errors.
+
+Exit status: 0 all pass, 1 otherwise, 2 for usage, tag or empty-set errors.
 Test hooks: --root DIR, --stages-csv FILE, --test-cmd CMD (replaces the cargo command; must print
 cargo-style result lines), --python-test-cmd CMD.
 """
@@ -38,8 +41,9 @@ PY_TAG = re.compile(r"^\s*#\s*req:\s*(.*?)\s*$")
 RS_ATTR = re.compile(r"^\s*#\[test\]\s*$")
 RS_FN = re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)")
 PY_FN = re.compile(r"^\s*def\s+(test_\w+)")
-CARGO_LINE = re.compile(r"^test (\S+) \.\.\. (ok|FAILED|ignored)\b")
-UNITTEST_LINE = re.compile(r"^(test_\w+) \(([\w.]+)\) \.\.\. (.*?)\s*$")
+CARGO_LINE = re.compile(r"^test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)\b")
+UNITTEST_HEAD = re.compile(r"^(test_\w+) \(([\w.]+)\)(.*)$")
+UNITTEST_RESULT = re.compile(r" \.\.\. (.*?)\s*$")
 
 
 class GateError(Exception):
@@ -62,40 +66,59 @@ def parse_ids(text, where, known):
 
 
 def scan_file(path, tag_re, attr_re, fn_re, known, rel):
-    """Yield (test_name, [ids]) for each tag directly above a test."""
+    """Return (tagged, fn_names): [(test_name, [ids])] for each tag directly above a test, and every
+    function name defined in the file. A tag that attaches to no test is a GateError."""
     lines = path.read_text(errors="replace").splitlines()
+    tagged = []
     for n, line in enumerate(lines):
         m = tag_re.match(line)
-        if not m or n + 1 >= len(lines):
+        if not m:
             continue
+        where = f"{rel}:{n + 1}"
         nxt = n + 1
-        if attr_re is not None:
-            if not attr_re.match(lines[nxt]):
-                continue
-            nxt += 1
-            while nxt < len(lines) and lines[nxt].lstrip().startswith("#["):
+        fm = None
+        if nxt < len(lines):
+            if attr_re is None:
+                fm = fn_re.match(lines[nxt])
+            elif attr_re.match(lines[nxt]):
                 nxt += 1
-        elif not fn_re.match(lines[nxt]):
-            continue
-        ids = parse_ids(m.group(1), f"{rel}:{n + 1}", known)
-        fm = fn_re.match(lines[nxt]) if nxt < len(lines) else None
-        if fm:
-            yield fm.group(1), ids
+                while nxt < len(lines) and lines[nxt].lstrip().startswith("#["):
+                    nxt += 1
+                fm = fn_re.match(lines[nxt]) if nxt < len(lines) else None
+        if not fm:
+            raise GateError(f"{where}: req tag is not directly above a test (a blank line, another "
+                            "comment or attribute in between, or no test follows)")
+        tagged.append((fm.group(1), parse_ids(m.group(1), where, known)))
+    names = [fm.group(1) for fm in (fn_re.match(x) for x in lines) if fm]
+    return tagged, names
 
 
 def scan_tags(root, known):
-    """Return (rust, python): dict test name -> set of ids, per language."""
-    rust, python = {}, {}
-    for top in ("crates", "apps"):
-        base = root / top
-        for p in sorted(base.rglob("*.rs")) if base.is_dir() else []:
-            for name, ids in scan_file(p, RS_TAG, RS_ATTR, RS_FN, known, str(p.relative_to(root))):
-                rust.setdefault(name, set()).update(ids)
-    base = root / "scripts"
-    for p in sorted(base.rglob("*.py")) if base.is_dir() else []:
-        for name, ids in scan_file(p, PY_TAG, None, PY_FN, known, str(p.relative_to(root))):
-            python.setdefault(name, set()).update(ids)
-    return rust, python
+    """Return (rust, python): dict test name -> set of ids, per language. Results are keyed by bare
+    function name, so a tagged name that is defined more than once in the scanned files is
+    ambiguous and is a GateError."""
+    out = []
+    for lang, tops, glob, tag_re, attr_re, fn_re in (
+            ("rust", ("crates", "apps"), "*.rs", RS_TAG, RS_ATTR, RS_FN),
+            ("python", ("scripts",), "*.py", PY_TAG, None, PY_FN)):
+        tags, defs, files = {}, {}, {}
+        for top in tops:
+            base = root / top
+            for p in sorted(base.rglob(glob)) if base.is_dir() else []:
+                rel = str(p.relative_to(root))
+                tagged, names = scan_file(p, tag_re, attr_re, fn_re, known, rel)
+                for name, ids in tagged:
+                    tags.setdefault(name, set()).update(ids)
+                    files.setdefault(name, set()).add(rel)
+                for name in names:
+                    defs[name] = defs.get(name, 0) + 1
+        for name in tags:
+            if defs.get(name, 0) > 1:
+                raise GateError(f"{lang} test name {name!r} is ambiguous: defined {defs[name]} times "
+                                f"(tagged in {', '.join(sorted(files[name]))}); results are matched by "
+                                "bare function name, so rename it to be unique")
+        out.append(tags)
+    return out[0], out[1]
 
 
 def run(cmd, root):
@@ -113,14 +136,32 @@ def parse_cargo(output):
 
 
 def parse_unittest(output):
+    """name -> outcomes. Handles `test_x (m.C.test_x) ... ok` and the two-line form unittest prints
+    when the test has a docstring (`test_x (m.C.test_x)` then `First doc line ... ok`)."""
     res = {}
+    pending = None
     for line in output.splitlines():
-        m = UNITTEST_LINE.match(line)
+        h = UNITTEST_HEAD.match(line)
+        if h:
+            pending, rest = h.group(1), h.group(3)
+            line = rest if UNITTEST_RESULT.search(rest) else ""
+        if pending is None:
+            continue
+        m = UNITTEST_RESULT.search(line)
         if m:
-            word = m.group(3)
+            word = m.group(1)
             out = "ok" if word == "ok" else ("ignored" if word.startswith("skipped") else "FAILED")
-            res.setdefault(m.group(1), []).append(out)
+            res.setdefault(pending, []).append(out)
+            pending = None
     return res
+
+
+def report_command_failure(label, cmd, proc, results):
+    """A failing run that produced no result line is a broken build or command, not failing tests."""
+    if proc.returncode != 0 and not results:
+        tail = "\n".join(proc.stderr.strip().splitlines()[-15:])
+        print(f"stage_gate: {label} `{cmd}` exited with status {proc.returncode} and reported no "
+              f"test results; stderr tail:\n{tail}", file=sys.stderr)
 
 
 def test_state(name, results):
@@ -169,7 +210,13 @@ def main(argv=None):
         if a.only:
             if a.only not in stages:
                 raise GateError(f"--only: unknown requirement {a.only}")
-            wanted = [a.only] if a.only in wanted else []
+            if a.only not in wanted:
+                raise GateError(f"--only: {a.only} is not in the requirement set "
+                                f"(stages 1..{a.stage}{', restricted by --reqs' if a.reqs else ''})")
+            wanted = [a.only]
+        if not wanted:
+            raise GateError(f"no requirements to check (stage {a.stage}"
+                            f"{', ' + a.reqs if a.reqs else ''}): a gate that checked nothing cannot pass")
         rust, python = scan_tags(root, stages)
         checks = {}
         ck = root / "tests/req_checks.toml"
@@ -203,9 +250,11 @@ def main(argv=None):
         if "rust" in kinds:
             p = run(a.test_cmd, root)
             rres = parse_cargo(p.stdout + "\n" + p.stderr)
+            report_command_failure("test command", a.test_cmd, p, rres)
         if "python" in kinds:
             p = run(a.python_test_cmd, root)
             pres = parse_unittest(p.stdout + "\n" + p.stderr)
+            report_command_failure("python test command", a.python_test_cmd, p, pres)
 
     ok_all = True
     counts = {}

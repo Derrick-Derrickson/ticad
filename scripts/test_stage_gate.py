@@ -38,8 +38,9 @@ def fixture(d, tests, results, extra_files=None, checks=None):
         (d / "tests").mkdir()
         (d / "tests/req_checks.toml").write_text(checks)
     for k, v in (extra_files or {}).items():
+        (d / k).parent.mkdir(parents=True, exist_ok=True)
         (d / k).write_text(v)
-    return ["--root", str(d), "--test-cmd", "cat out.txt"]
+    return ["--root", str(d), "--test-cmd", "cat out.txt", "--python-test-cmd", "cat pyout.txt"]
 
 
 def gate(args):
@@ -123,6 +124,120 @@ class StageGate(unittest.TestCase):
             rc, out, _ = gate(["1", "--list"] + a)
         self.assertEqual(rc, 0)
         self.assertIn("REQ_A_001  t1", out)
+
+    def test_bare_name_collision_with_another_file_is_an_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = fixture(d, [("REQ_A_001", "roundtrip")], [("roundtrip", "ok")],
+                        extra_files={"crates/b/src/lib.rs": "#[test]\nfn roundtrip() {}\n"})
+            rc, out, err = gate(["1"] + a)
+        self.assertEqual(rc, 2)
+        self.assertIn("roundtrip", err)
+        self.assertIn("ambiguous", err)
+        self.assertNotIn("pass", out)
+
+    def test_should_panic_line_is_matched(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = fixture(d, [("REQ_A_001", "boom")], [])
+            (Path(d) / "out.txt").write_text("test boom - should panic ... ok\n")
+            rc, out, _ = gate(["1", "--only", "REQ_A_001"] + a)
+        self.assertEqual(rc, 0)
+        self.assertIn("REQ_A_001       pass", out)
+
+    def test_only_outside_set_is_an_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = fixture(d, [("REQ_A_001", "t1")], [("t1", "ok")],
+                        extra_files={"list.txt": "REQ_A_001\n"})
+            rc, out, err = gate(["1", "--only", "REQ_B_001"] + a)
+            self.assertEqual(rc, 2)
+            self.assertIn("REQ_B_001", err)
+            rc, out, err = gate(["1", "--only", "REQ_A_002", "--reqs", str(Path(d) / "list.txt")] + a)
+            self.assertEqual(rc, 2)
+            self.assertIn("REQ_A_002", err)
+
+    def test_empty_requirement_set_is_an_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = fixture(d, [("REQ_A_001", "t1")], [("t1", "ok")],
+                        extra_files={"empty.txt": "# nothing\n\n"})
+            rc, _, err = gate(["1", "--reqs", str(Path(d) / "empty.txt")] + a)
+            self.assertEqual(rc, 2)
+            self.assertIn("no requirements", err)
+            rc, _, err = gate(["0"] + a)
+            self.assertEqual(rc, 2)
+            self.assertIn("no requirements", err)
+
+    def test_tag_not_attached_to_a_test_is_an_error(self):
+        cases = {
+            "blank": TAG + "REQ_A_001\n\n#[test]\nfn t() {}\n",
+            "tokio": TAG + "REQ_A_001\n#[tokio::test]\nasync fn t() {}\n",
+            "gap": TAG + "REQ_A_001\n#[test]\n\nfn t() {}\n",
+            "unknown": TAG + "REQ_Z_999\n\n#[test]\nfn t() {}\n",
+            "eof": TAG + "REQ_A_001\n",
+        }
+        for name, src in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                a = fixture(d, [], [], extra_files={"crates/c/tests/t.rs": src})
+                rc, _, err = gate(["1"] + a)
+                self.assertEqual(rc, 2)
+                self.assertIn("t.rs:1", err)
+
+    def test_python_tagged_tests_pass_fail_and_skipped(self):
+        py = ("# " + "req: REQ_A_001\ndef test_p1(): pass\n\n"
+              "# " + "req: REQ_A_002\ndef test_p2(): pass\n\n"
+              "# " + "req: REQ_A_003\ndef test_p3(): pass\n\n")
+        with tempfile.TemporaryDirectory() as d:
+            a = fixture(d, [], [], extra_files={
+                "scripts/test_x.py": py,
+                "pyout.txt": "test_p1 (test_x.T.test_p1) ... ok\n"
+                             "test_p2 (test_x.T.test_p2) ... FAIL\n"
+                             "test_p3 (test_x.T.test_p3) ... skipped 'no'\n"})
+            rc, out, _ = gate(["1"] + a)
+        self.assertEqual(rc, 1)
+        self.assertIn("REQ_A_001       pass", out)
+        self.assertIn("REQ_A_002       fail", out)
+        self.assertIn("REQ_A_003       missing", out)
+
+    def test_python_docstring_two_line_form_is_parsed(self):
+        py = "# " + "req: REQ_A_001\ndef test_doc(): pass\n"
+        with tempfile.TemporaryDirectory() as d:
+            a = fixture(d, [], [], extra_files={
+                "scripts/test_x.py": py,
+                "pyout.txt": "test_doc (test_x.T.test_doc)\nDoes a thing. ... ok\n"})
+            rc, out, _ = gate(["1", "--only", "REQ_A_001"] + a)
+        self.assertEqual(rc, 0)
+        self.assertIn("REQ_A_001       pass", out)
+
+    def test_python_name_collision_is_an_error(self):
+        py = "# " + "req: REQ_A_001\ndef test_dup(): pass\n"
+        with tempfile.TemporaryDirectory() as d:
+            a = fixture(d, [], [], extra_files={"scripts/test_x.py": py,
+                                                "scripts/test_y.py": "def test_dup(): pass\n"})
+            rc, _, err = gate(["1"] + a)
+        self.assertEqual(rc, 2)
+        self.assertIn("ambiguous", err)
+
+    def test_no_run_reports_not_run_and_exits_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = fixture(d, [("REQ_A_001", "t1")], [("t1", "ok")])
+            rc, out, _ = gate(["1", "--only", "REQ_A_001", "--no-run"] + a)
+        self.assertEqual(rc, 1)
+        self.assertIn("REQ_A_001       not run", out)
+
+    def test_req_checks_unknown_id_is_an_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = fixture(d, [], [], checks='[REQ_Z_999]\ncommand = "exit 0"\n')
+            rc, _, err = gate(["1"] + a)
+        self.assertEqual(rc, 2)
+        self.assertIn("REQ_Z_999", err)
+
+    def test_failing_test_command_prints_status_and_stderr_tail(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = fixture(d, [("REQ_A_001", "t1")], [])
+            a[a.index("--test-cmd") + 1] = "echo 'error[E0425]: broken build' >&2; exit 101"
+            rc, out, err = gate(["1", "--only", "REQ_A_001"] + a)
+        self.assertEqual(rc, 1)
+        self.assertIn("REQ_A_001       missing", out)
+        self.assertIn("101", err)
+        self.assertIn("broken build", err)
 
 
 if __name__ == "__main__":
