@@ -288,11 +288,24 @@ fn bench_refboard(args: &[String]) {
         std::process::exit(2)
     };
     let mut spec = ticad_agent::refboard::RefSpec::default();
-    let num = |name: &str, d: usize| flag(args, name).and_then(|s| s.parse().ok()).unwrap_or(d);
-    spec.components = num("--components", spec.components);
-    spec.tracks = num("--tracks", spec.tracks);
-    spec.layers = num("--layers", spec.layers);
-    spec.seed = flag(args, "--seed").and_then(|s| s.parse().ok()).unwrap_or(spec.seed);
+    // A flag that is present must parse; anything else is a usage error.
+    fn num<T: std::str::FromStr>(args: &[String], name: &str, d: T) -> T {
+        match flag(args, name) {
+            None => d,
+            Some(v) => v.parse().unwrap_or_else(|_| {
+                eprintln!("ticad bench refboard: {name}: not a valid number: {v}");
+                std::process::exit(2)
+            }),
+        }
+    }
+    spec.components = num(args, "--components", spec.components);
+    spec.tracks = num(args, "--tracks", spec.tracks);
+    spec.layers = num(args, "--layers", spec.layers);
+    spec.seed = num(args, "--seed", spec.seed);
+    if !(2..=ticad_agent::refboard::MAX_LAYERS).contains(&spec.layers) {
+        eprintln!("ticad bench refboard: --layers must be 2 to {} (the board model's copper layer limit)", ticad_agent::refboard::MAX_LAYERS);
+        std::process::exit(2)
+    }
     if let Err(e) = ticad_agent::refboard::write(&spec, std::path::Path::new(out)) {
         eprintln!("ticad bench refboard: {out}: {e}");
         std::process::exit(1)

@@ -7,7 +7,12 @@
 //! Layout, in three bands so nothing of different nets can overlap: components (two-pad 0402
 //! parts on a grid, one net per pair plus GND), a via band (GND vias over several drill spans:
 //! through, blind and buried), and a track band (short segments on lanes, on signal layers).
-//! Every fourth inner layer is a GND plane with a filled zone over the whole board.
+//! Every fourth inner layer is a GND plane with a zone inset from the board edge. Through vias
+//! on signal nets cross the planes, so a zone fill has real clearance cut-outs to compute; the
+//! zones are written unfilled for the fill step to compute.
+//!
+//! The board model represents at most [`MAX_LAYERS`] copper layers (F.Cu, In1..In30, B.Cu), so
+//! the layer count is clamped to that range and the default is the maximum.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -22,7 +27,21 @@ pub struct RefSpec {
 
 impl Default for RefSpec {
     fn default() -> Self {
-        RefSpec { components: 20_000, tracks: 200_000, layers: 50, seed: 1 }
+        RefSpec { components: 20_000, tracks: 200_000, layers: MAX_LAYERS, seed: 1 }
+    }
+}
+
+/// Most copper layers `ticad_model::LayerId` can represent (F.Cu, In1.Cu..In30.Cu, B.Cu).
+pub const MAX_LAYERS: usize = 32;
+/// Track width (mm); at or above KiCad's default minimum of 0.2.
+const TRACK_W: f64 = 0.2;
+/// Zone inset from the board edge (mm); more than the 0.5 edge clearance.
+const ZONE_INSET: f64 = 0.6;
+
+impl RefSpec {
+    /// The spec as written: layers clamped to 2..=[`MAX_LAYERS`].
+    pub fn effective(&self) -> RefSpec {
+        RefSpec { layers: self.layers.clamp(2, MAX_LAYERS), ..self.clone() }
     }
 }
 
@@ -59,7 +78,7 @@ const EFFECTS: &str = "(effects\n\t\t\t\t(font\n\t\t\t\t\t(size 0.5 0.5)\n\t\t\t
 
 /// Generate the board file text.
 pub fn generate(spec: &RefSpec) -> String {
-    let l = spec.layers.max(2);
+    let l = spec.layers.clamp(2, MAX_LAYERS);
     let mut rng = Rng(spec.seed);
     let names: Vec<String> = (0..l).map(|i| layer_def(i, l).1).collect();
     let mut sig: Vec<usize> = (0..l).filter(|&i| !is_plane(i, l) && (l <= 2 || (i > 0 && i < l - 1))).collect();
@@ -78,7 +97,7 @@ pub fn generate(spec: &RefSpec) -> String {
     let slots = (((w - 2.0) / 1.5) as usize).max(1);
     let per_layer = spec.tracks.div_ceil(sig.len());
     let lanes = per_layer.div_ceil(slots);
-    let track_h = if spec.tracks > 0 { lanes as f64 * 0.4 + 1.0 } else { 0.0 };
+    let track_h = if spec.tracks > 0 { lanes as f64 * 0.5 + 1.0 } else { 0.0 };
     let h = comp_h + via_h + track_h;
     let via_y0 = comp_h + 0.5;
     let track_y0 = comp_h + via_h + 0.5;
@@ -87,6 +106,7 @@ pub fn generate(spec: &RefSpec) -> String {
     // Net ids: 1 = GND, 2.. = signal nets "N1".. .
     let net_name = |id: usize| -> String { if id == 1 { "GND".into() } else { format!("N{}", id - 1) } };
     let net_id = |k: usize| k + 2;
+    // Pads carry id and name; segments, vias and zones carry the id only.
     let netref = |id: usize| format!("(net {id} \"{}\")", net_name(id));
 
     let mut o = String::with_capacity(spec.tracks * 150 + n * 700);
@@ -157,8 +177,10 @@ pub fn generate(spec: &RefSpec) -> String {
             let a = rng.below(l - 1);
             (a, a + 1 + rng.below(l - 1 - a))
         };
+        // Half the through vias carry a signal net, so they cross the planes with clearance.
+        let net = if (a, b) == (0, l - 1) && rng.below(2) == 0 { net_id(rng.below(nsig_nets)) } else { 1 };
         let (x, y) = (1.5 + (v % vias_per_row) as f64, via_y0 + (v / vias_per_row) as f64);
-        write!(o, "\t(via\n\t\t(at {x:.3} {y:.3})\n\t\t(size 0.6)\n\t\t(drill 0.3)\n\t\t(layers \"{}\" \"{}\")\n\t\t{}\n\t\t", names[a], names[b], netref(1)).unwrap();
+        write!(o, "\t(via\n\t\t(at {x:.3} {y:.3})\n\t\t(size 0.6)\n\t\t(drill 0.3)\n\t\t(layers \"{}\" \"{}\")\n\t\t(net {net})\n\t\t", names[a], names[b]).unwrap();
         uuid(&mut o);
         o.push_str("\n\t)\n");
     }
@@ -170,9 +192,9 @@ pub fn generate(spec: &RefSpec) -> String {
         let (lane, slot) = (local / slots, local % slots);
         let x0 = 1.0 + slot as f64 * 1.5;
         let len = 0.5 + rng.below(6) as f64 * 0.1;
-        let y = track_y0 + lane as f64 * 0.4;
+        let y = track_y0 + lane as f64 * 0.5;
         let net = net_id(rng.below(nsig_nets));
-        write!(o, "\t(segment\n\t\t(start {x0:.3} {y:.3})\n\t\t(end {:.3} {y:.3})\n\t\t(width 0.15)\n\t\t(layer \"{layer}\")\n\t\t{}\n\t\t", x0 + len, netref(net)).unwrap();
+        write!(o, "\t(segment\n\t\t(start {x0:.3} {y:.3})\n\t\t(end {:.3} {y:.3})\n\t\t(width {TRACK_W})\n\t\t(layer \"{layer}\")\n\t\t(net {net})\n\t\t", x0 + len).unwrap();
         uuid(&mut o);
         o.push_str("\n\t)\n");
     }
@@ -183,12 +205,13 @@ pub fn generate(spec: &RefSpec) -> String {
     let zone_layers = if planes.is_empty() { vec![(l - 1, comp_h)] } else { planes };
     for (i, zh) in zone_layers {
         let name = &names[i];
-        let pts = format!("(xy 0 0) (xy {w:.3} 0) (xy {w:.3} {zh:.3}) (xy 0 {zh:.3})");
-        write!(o, "\t(zone\n\t\t{}\n\t\t(net_name \"GND\")\n\t\t(layer \"{name}\")\n\t\t", netref(1)).unwrap();
+        let m = ZONE_INSET;
+        let pts = format!("(xy {m} {m}) (xy {:.3} {m}) (xy {:.3} {:.3}) (xy {m} {:.3})", w - m, w - m, zh - m, zh - m);
+        write!(o, "\t(zone\n\t\t(net 1)\n\t\t(net_name \"GND\")\n\t\t(layer \"{name}\")\n\t\t").unwrap();
         uuid(&mut o);
         write!(
             o,
-            "\n\t\t(hatch edge 0.5)\n\t\t(connect_pads\n\t\t\t(clearance 0.2)\n\t\t)\n\t\t(min_thickness 0.2)\n\t\t(fill yes\n\t\t\t(thermal_gap 0.3)\n\t\t\t(thermal_bridge_width 0.3)\n\t\t)\n\t\t(polygon\n\t\t\t(pts\n\t\t\t\t{pts}\n\t\t\t)\n\t\t)\n\t\t(filled_polygon\n\t\t\t(layer \"{name}\")\n\t\t\t(pts\n\t\t\t\t{pts}\n\t\t\t)\n\t\t)\n\t)\n"
+            "\n\t\t(hatch edge 0.5)\n\t\t(connect_pads\n\t\t\t(clearance 0.2)\n\t\t)\n\t\t(min_thickness 0.2)\n\t\t(fill yes\n\t\t\t(thermal_gap 0.3)\n\t\t\t(thermal_bridge_width 0.3)\n\t\t)\n\t\t(polygon\n\t\t\t(pts\n\t\t\t\t{pts}\n\t\t\t)\n\t\t)\n\t)\n"
         )
         .unwrap();
     }
