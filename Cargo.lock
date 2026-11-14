@@ -3355,7 +3355,6 @@ name = "ticad-project"
 version = "0.2.0"
 dependencies = [
  "serde_json",
- "ticad-model",
  "toml",
 ]
 

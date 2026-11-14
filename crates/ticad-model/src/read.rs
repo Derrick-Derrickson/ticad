@@ -56,11 +56,13 @@ pub fn load_with_notes(path: impl AsRef<Path>) -> Result<(Board, Sexpr, Vec<Stri
 pub fn board_from_tree(tree: &Sexpr, path: Option<&Path>) -> Result<Board, ReadError> {
     let mut b = from_sexpr(tree)?;
     if let Some(path) = path {
-        if let Ok(s) = std::fs::read_to_string(path.with_extension("kicad_pro")) {
-            apply_project(&mut b, &s);
-        }
-        if let Ok(s) = std::fs::read_to_string(path.with_extension("kicad_dru")) {
-            b.custom_rules = s;
+        // One reader for the project files; an unreadable or malformed project leaves the
+        // board with the defaults, as before.
+        if let Ok(p) = ticad_project::Project::open(path) {
+            apply_settings(&mut b, &p.settings());
+            if let Some(r) = p.rules_text() {
+                b.custom_rules = r.to_owned();
+            }
         }
     }
     Ok(b)
@@ -712,11 +714,9 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
     }
 }
 
-/// Apply netclasses and design-rule minimums from a `.kicad_pro` JSON string (read through
+/// Apply netclasses and design-rule minimums from the typed project settings (read through
 /// `ticad-project`, which owns the project files).
-pub fn apply_project(b: &mut Board, json: &str) {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return };
-    let s = ticad_project::settings_from_json(&v);
+pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
     let mm = crate::units::mm_f64;
     b.rules.ignored = s.ignored_checks.iter().cloned().collect();
     let m = &s.minimums;

@@ -38,8 +38,20 @@ pub struct Settings {
     pub net_classes: Vec<NetClassSetting>,
     /// (net, class name) explicit assignments.
     pub assignments: Vec<(String, String)>,
-    /// Layer presets: (name, visible layer names).
-    pub layer_presets: Vec<(String, Vec<String>)>,
+    /// Layer presets, in KiCad's stored shape (`board.layer_presets`).
+    pub layer_presets: Vec<LayerPreset>,
+}
+
+/// One layer preset as KiCad's `PARAM_LAYER_PRESET` stores it: `name`, `layers` (integer
+/// `PCB_LAYER_ID`s), `renderLayers` (visibility names), `activeLayer` (one integer) and
+/// `flipBoard`. Edits go through the raw document, which keeps every key.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LayerPreset {
+    pub name: String,
+    pub layers: Vec<i64>,
+    pub render_layers: Vec<String>,
+    pub active_layer: Option<i64>,
+    pub flip_board: bool,
 }
 
 /// Parse the typed settings out of a `.kicad_pro` JSON value.
@@ -93,12 +105,18 @@ pub fn settings_from_json(v: &Value) -> Settings {
     }
     for p in v.pointer("/board/layer_presets").and_then(Value::as_array).into_iter().flatten() {
         let Some(name) = p.get("name").and_then(Value::as_str) else { continue };
-        let layers = p
-            .get("activeLayers")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
-            .unwrap_or_default();
-        s.layer_presets.push((name.to_owned(), layers));
+        let ints = |k: &str| -> Vec<i64> { p.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default() };
+        s.layer_presets.push(LayerPreset {
+            name: name.to_owned(),
+            layers: ints("layers"),
+            render_layers: p
+                .get("renderLayers")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default(),
+            active_layer: p.get("activeLayer").and_then(Value::as_i64),
+            flip_board: p.get("flipBoard").and_then(Value::as_bool).unwrap_or(false),
+        });
     }
     s
 }

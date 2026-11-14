@@ -7,6 +7,3 @@ license.workspace = true
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = { version = "0.8", features = ["preserve_order"] }
-
-[dev-dependencies]
-ticad-model = { path = "../ticad-model" }

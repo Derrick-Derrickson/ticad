@@ -23,18 +23,30 @@ impl std::fmt::Display for ProjectError {
 }
 impl std::error::Error for ProjectError {}
 
+/// Extensions of KiCad files that name a design; stripped to get the design name.
+const DESIGN_EXTS: [&str; 4] = ["kicad_pcb", "kicad_pro", "kicad_dru", "kicad_sch"];
+
 /// A design's project files. Each file keeps its original text; it is rewritten from the
-/// parsed document only when it was changed, so an untouched project is written back byte
-/// for byte. Keys ticad does not know stay in the document, verbatim and in original order.
+/// parsed document only when it was changed, so an untouched project is never written at
+/// all (no new mtime). Keys ticad does not know stay in the document, verbatim and in
+/// original order.
+///
+/// Limitations once a document is changed and rewritten: numbers are printed by
+/// serde_json's formatter (`2.50` becomes `2.5`, and exponent forms such as `1e-5` differ
+/// from KiCad's `1e-05`), and `ticad.toml` loses its comments and layout. KiCad reads both
+/// forms; untouched files are unaffected.
 #[derive(Debug)]
 pub struct Project {
-    /// Path stem: `<dir>/<name>`; the files are `<stem>.kicad_pro` and so on.
-    stem: PathBuf,
+    /// Directory holding the files.
+    dir: PathBuf,
+    /// Design name: the board's file name without its KiCad extension. It may contain dots
+    /// (`amp-v1.2`), so sibling paths append an extension to it rather than replace one.
+    name: String,
     pro: Value,
     pro_text: Option<String>,
     pro_dirty: bool,
-    /// Custom rules text (`.kicad_dru`), if any.
-    pub rules_text: Option<String>,
+    rules_text: Option<String>,
+    rules_dirty: bool,
     config: toml::Table,
     config_text: Option<String>,
     config_dirty: bool,
@@ -48,12 +60,32 @@ fn read_opt(p: &Path) -> Result<Option<String>, ProjectError> {
     }
 }
 
+/// Write `text` to `path` through a temporary file in the same directory and a rename, so a
+/// crash leaves the old file or the new one, never a truncated one.
+fn write_atomic(path: &Path, text: &str) -> Result<(), ProjectError> {
+    let io = |e| ProjectError::Io(path.to_owned(), e);
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".tmp{}", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    let res = (|| {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res.map_err(io)
+}
+
 impl Project {
     /// Open the project of a board file (`x.kicad_pcb`, `x.kicad_pro`) or of a directory
     /// holding one. Missing files are empty; they are created by [`Project::write`] if set.
     pub fn open(dir_or_board: impl AsRef<Path>) -> Result<Project, ProjectError> {
         let p = dir_or_board.as_ref();
-        let stem = if p.is_dir() {
+        let file: PathBuf = if p.is_dir() {
             let mut found: Vec<PathBuf> = std::fs::read_dir(p)
                 .map_err(|e| ProjectError::Io(p.to_owned(), e))?
                 .filter_map(|e| e.ok().map(|e| e.path()))
@@ -61,38 +93,57 @@ impl Project {
                 .collect();
             // Prefer a project file, then a board; ties by name.
             found.sort_by_key(|f| (f.extension().map(|e| e != "kicad_pro"), f.clone()));
-            found.first().ok_or_else(|| ProjectError::NoBoard(p.to_owned()))?.with_extension("")
+            found.into_iter().next().ok_or_else(|| ProjectError::NoBoard(p.to_owned()))?
         } else {
-            p.with_extension("")
+            p.to_owned()
         };
-        let pro_path = stem.with_extension("kicad_pro");
-        let pro_text = read_opt(&pro_path)?;
-        let pro = match &pro_text {
-            Some(t) => serde_json::from_str(t).map_err(|e| ProjectError::Json(pro_path.clone(), e.to_string()))?,
-            None => Value::Object(Default::default()),
+        let dir = match file.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d.to_owned(),
+            _ => PathBuf::from("."),
         };
-        let rules_text = read_opt(&stem.with_extension("kicad_dru"))?;
-        let cfg_path = Self::config_path_of(&stem);
-        let config_text = read_opt(&cfg_path)?;
-        let config = match &config_text {
-            Some(t) => t.parse::<toml::Table>().map_err(|e| ProjectError::Toml(cfg_path.clone(), e.to_string()))?,
-            None => toml::Table::new(),
+        let full = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = DESIGN_EXTS
+            .iter()
+            .find_map(|e| full.strip_suffix(&format!(".{e}")))
+            .unwrap_or(&full)
+            .to_owned();
+        let mut pr = Project {
+            dir,
+            name,
+            pro: Value::Object(Default::default()),
+            pro_text: None,
+            pro_dirty: false,
+            rules_text: None,
+            rules_dirty: false,
+            config: toml::Table::new(),
+            config_text: None,
+            config_dirty: false,
         };
-        Ok(Project { stem, pro, pro_text, pro_dirty: false, rules_text, config, config_text, config_dirty: false })
+        let pro_path = pr.pro_path();
+        pr.pro_text = read_opt(&pro_path)?;
+        if let Some(t) = &pr.pro_text {
+            pr.pro = serde_json::from_str(t).map_err(|e| ProjectError::Json(pro_path.clone(), e.to_string()))?;
+        }
+        pr.rules_text = read_opt(&pr.rules_path())?;
+        let cfg_path = pr.config_path();
+        pr.config_text = read_opt(&cfg_path)?;
+        if let Some(t) = &pr.config_text {
+            pr.config = t.parse::<toml::Table>().map_err(|e| ProjectError::Toml(cfg_path.clone(), e.to_string()))?;
+        }
+        Ok(pr)
     }
 
-    fn config_path_of(stem: &Path) -> PathBuf {
-        stem.parent().map_or_else(|| PathBuf::from("ticad.toml"), |d| d.join("ticad.toml"))
+    fn sibling(&self, ext: &str) -> PathBuf {
+        self.dir.join(format!("{}.{ext}", self.name))
     }
-
     pub fn pro_path(&self) -> PathBuf {
-        self.stem.with_extension("kicad_pro")
+        self.sibling("kicad_pro")
     }
     pub fn rules_path(&self) -> PathBuf {
-        self.stem.with_extension("kicad_dru")
+        self.sibling("kicad_dru")
     }
     pub fn config_path(&self) -> PathBuf {
-        Self::config_path_of(&self.stem)
+        self.dir.join("ticad.toml")
     }
 
     /// Typed design settings read from `.kicad_pro`.
@@ -120,42 +171,54 @@ impl Project {
         self.config_dirty = true;
         &mut self.config
     }
+    /// Custom design rules text (`.kicad_dru`), if the file exists or was set.
+    pub fn rules_text(&self) -> Option<&str> {
+        self.rules_text.as_deref()
+    }
+    /// Replace the custom rules text; marks it changed.
+    pub fn set_rules_text(&mut self, text: String) {
+        self.rules_text = Some(text);
+        self.rules_dirty = true;
+    }
 
     /// The exact text `.kicad_pro` is written as: the original when unchanged, otherwise
     /// two-space indented JSON in document key order with a final newline (KiCad's layout).
-    pub fn pro_text(&self) -> String {
+    pub fn pro_text(&self) -> Result<String, ProjectError> {
         match (&self.pro_text, self.pro_dirty) {
-            (Some(t), false) => t.clone(),
+            (Some(t), false) => Ok(t.clone()),
             _ => {
-                let mut s = serde_json::to_string_pretty(&self.pro).unwrap_or_default();
+                let mut s = serde_json::to_string_pretty(&self.pro).map_err(|e| ProjectError::Json(self.pro_path(), e.to_string()))?;
                 s.push('\n');
-                s
+                Ok(s)
             }
         }
     }
     /// The exact text `ticad.toml` is written as.
-    pub fn config_text(&self) -> String {
+    pub fn config_text(&self) -> Result<String, ProjectError> {
         match (&self.config_text, self.config_dirty) {
-            (Some(t), false) => t.clone(),
-            _ => toml::to_string(&self.config).unwrap_or_default(),
+            (Some(t), false) => Ok(t.clone()),
+            _ => toml::to_string(&self.config).map_err(|e| ProjectError::Toml(self.config_path(), e.to_string())),
         }
     }
 
-    /// Write the files that exist or were changed. Untouched files get their original bytes.
+    /// Write the files that were changed, each atomically. Files that were not changed are
+    /// left alone, so their modification times stay put.
     pub fn write(&mut self) -> Result<(), ProjectError> {
-        let put = |p: PathBuf, s: &str| std::fs::write(&p, s).map_err(|e| ProjectError::Io(p, e));
-        if self.pro_text.is_some() || self.pro_dirty {
-            let t = self.pro_text();
-            put(self.pro_path(), &t)?;
+        if self.pro_dirty {
+            let t = self.pro_text()?;
+            write_atomic(&self.pro_path(), &t)?;
             self.pro_text = Some(t);
             self.pro_dirty = false;
         }
-        if let Some(t) = &self.rules_text {
-            put(self.rules_path(), t)?;
+        if self.rules_dirty {
+            if let Some(t) = &self.rules_text {
+                write_atomic(&self.rules_path(), t)?;
+            }
+            self.rules_dirty = false;
         }
-        if self.config_text.is_some() || self.config_dirty {
-            let t = self.config_text();
-            put(self.config_path(), &t)?;
+        if self.config_dirty {
+            let t = self.config_text()?;
+            write_atomic(&self.config_path(), &t)?;
             self.config_text = Some(t);
             self.config_dirty = false;
         }

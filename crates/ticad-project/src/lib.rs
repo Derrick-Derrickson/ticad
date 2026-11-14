@@ -6,4 +6,4 @@ mod project;
 mod settings;
 
 pub use project::{Project, ProjectError};
-pub use settings::{Minimums, NetClassSetting, Settings, grid_choices, settings_from_json};
+pub use settings::{LayerPreset, Minimums, NetClassSetting, Settings, grid_choices, settings_from_json};
