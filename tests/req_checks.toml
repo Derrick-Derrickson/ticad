@@ -1,0 +1,11 @@
+# Requirement checks that are not Rust tests, for scripts/stage_gate.py.
+#
+# One table per requirement; the command runs from the repository root through the shell.
+#   exit 0   pass
+#   exit 77  not measured (a performance check whose quiet-machine wait timed out; not a pass)
+#   other    fail
+#
+# Example (added by the task that implements the check):
+#
+# [REQ_UI_293]
+# command = "target/release/ticad bench scale corpus/example.kicad_pcb --check"
