@@ -10,6 +10,7 @@
 pub mod bench;
 pub mod exittest;
 pub mod model;
+pub mod refboard;
 pub mod toolagent;
 
 use base64::Engine as _;

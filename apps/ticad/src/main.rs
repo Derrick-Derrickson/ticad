@@ -281,9 +281,31 @@ fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
 }
 
+/// ticad bench refboard OUT [--components N --tracks N --layers N --seed S]
+fn bench_refboard(args: &[String]) {
+    let Some(out) = args.first().filter(|a| !a.starts_with("--")) else {
+        eprintln!("usage: ticad bench refboard OUT [--components N --tracks N --layers N --seed S]");
+        std::process::exit(2)
+    };
+    let mut spec = ticad_agent::refboard::RefSpec::default();
+    let num = |name: &str, d: usize| flag(args, name).and_then(|s| s.parse().ok()).unwrap_or(d);
+    spec.components = num("--components", spec.components);
+    spec.tracks = num("--tracks", spec.tracks);
+    spec.layers = num("--layers", spec.layers);
+    spec.seed = flag(args, "--seed").and_then(|s| s.parse().ok()).unwrap_or(spec.seed);
+    if let Err(e) = ticad_agent::refboard::write(&spec, std::path::Path::new(out)) {
+        eprintln!("ticad bench refboard: {out}: {e}");
+        std::process::exit(1)
+    }
+    sayln!("wrote {out}: {} components, {} tracks, {} layers, seed {}", spec.components, spec.tracks, spec.layers, spec.seed);
+}
+
 /// ticad bench [--corpus DIR] [--nets N] [--modes native,tools] [--oracle] [--model M] [--auto] [--stop-on-query] [--out DIR] [--repeat N]
 fn bench(args: &[String]) {
     use ticad_agent::bench::*;
+    if args.get(1).map(String::as_str) == Some("refboard") {
+        return bench_refboard(&args[2..]);
+    }
     let root = PathBuf::from(flag(args, "--corpus").unwrap_or_else(|| "corpus/boards".into()));
     let n: usize = flag(args, "--nets").and_then(|s| s.parse().ok()).unwrap_or(4);
     let oracle = args.iter().any(|a| a == "--oracle");
