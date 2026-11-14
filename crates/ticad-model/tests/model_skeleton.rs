@@ -1,0 +1,276 @@
+//! T1.003: item kinds, reflection and module layout.
+
+use ticad_model::*;
+
+fn round_trip<T: Reflect + Clone + PartialEq + std::fmt::Debug>(item: &T) {
+    assert!(!T::properties().is_empty());
+    let mut copy = item.clone();
+    for p in T::properties() {
+        let v = item.get(p.name).unwrap();
+        match p.set {
+            Some(_) => copy.set(p.name, v).unwrap(),
+            None => assert_eq!(copy.set(p.name, v), Err(ValueError::ReadOnly(p.name))),
+        }
+    }
+    assert_eq!(&copy, item);
+}
+
+fn pad() -> Pad {
+    Pad {
+        number: "3".into(),
+        kind: PadKind::Smd,
+        shape: PadShape::Rect,
+        pos: Point { x: 1_000_000, y: 2_000_000 },
+        angle: 90.0,
+        size: (800_000, 600_000),
+        drill: None,
+        layers: LayerSet::EMPTY,
+        net: NetId(2),
+        clearance: Some(150_000),
+        mask_margin: None,
+        unused: UnusedLayers::default(),
+        zone_connect: None,
+        thermal_gap: Some(250_000),
+        thermal_bridge_width: None,
+        thermal_bridge_angle: None,
+        uuid: "p-1".into(),
+    }
+}
+
+fn footprint() -> Footprint {
+    Footprint {
+        lib_id: "R:0603".into(),
+        reference: "R1".into(),
+        value: "10k".into(),
+        pos: Point { x: 5_000_000, y: 6_000_000 },
+        angle: 180.0,
+        layer: LayerId::B_CU,
+        locked: true,
+        pads: vec![pad()],
+        graphics: vec![],
+        net_tie_groups: vec![],
+        attrs: vec![],
+        props: vec![],
+        uuid: "f-1".into(),
+    }
+}
+
+fn track() -> Track {
+    Track {
+        geom: TrackGeom::Arc {
+            start: Point { x: 0, y: 0 },
+            mid: Point { x: 1_000_000, y: 500_000 },
+            end: Point { x: 2_000_000, y: 0 },
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: NetId(1),
+        locked: false,
+        uuid: "t-1".into(),
+    }
+}
+
+fn via() -> Via {
+    Via {
+        pos: Point { x: 3_000_000, y: 4_000_000 },
+        size: 600_000,
+        drill: 300_000,
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: NetId(1),
+        locked: true,
+        unused: UnusedLayers::default(),
+        uuid: "v-1".into(),
+    }
+}
+
+fn zone() -> Zone {
+    Zone {
+        net: NetId(1),
+        layers: LayerSet::EMPTY,
+        name: "gnd".into(),
+        priority: 2,
+        outline: vec![],
+        fills: vec![],
+        clearance: 200_000,
+        min_thickness: 150_000,
+        thermal_gap: 300_000,
+        thermal_bridge_width: 400_000,
+        keepout: None,
+        pad_connection: ZoneConnection::Full,
+        island_removal: 2,
+        min_island_area: 10.5,
+        filled: true,
+        teardrop: false,
+        smoothing: None,
+        uuid: "z-1".into(),
+    }
+}
+
+fn graphic() -> Graphic {
+    Graphic {
+        geom: GraphicGeom::Poly(vec![]),
+        layer: LayerId::EDGE_CUTS,
+        width: 100_000,
+        filled: true,
+        net: NetId::NONE,
+        uuid: "g-1".into(),
+    }
+}
+
+/// Writes every reflected value of `src` into `dst` (which differs in every reflected field)
+/// and checks each property then reads back equal; UUID must stay read-only and unchanged.
+fn transfer<T: Reflect + Clone>(src: &T, dst: &T) {
+    let mut d = dst.clone();
+    for p in T::properties() {
+        let want = src.get(p.name).unwrap();
+        let before = d.get(p.name).unwrap();
+        match p.set {
+            Some(_) => {
+                assert_ne!(want, before, "fixture must differ in {}", p.name);
+                d.set(p.name, want.clone()).unwrap();
+                assert_eq!(d.get(p.name).unwrap(), want, "{}", p.name);
+            }
+            None => {
+                assert_eq!(p.name, "UUID");
+                assert_eq!(d.set(p.name, want), Err(ValueError::ReadOnly(p.name)));
+                assert_eq!(d.get(p.name).unwrap(), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn reflect_round_trip_existing_kinds() {
+    round_trip(&track());
+    round_trip(&via());
+    round_trip(&pad());
+    round_trip(&footprint());
+    round_trip(&zone());
+    round_trip(&graphic());
+
+    let mut t = track();
+    t.geom = TrackGeom::Segment { a: Point { x: 9, y: 8 }, b: Point { x: 7, y: 6 } };
+    t.width = 1;
+    t.layer = LayerId::B_CU;
+    t.net = NetId(9);
+    t.locked = true;
+    transfer(&track(), &t);
+
+    let mut v = via();
+    v.pos = Point { x: 1, y: 2 };
+    v.size = 1;
+    v.drill = 2;
+    v.layers = (LayerId::B_CU, LayerId::F_CU);
+    v.net = NetId(9);
+    v.locked = false;
+    transfer(&via(), &v);
+
+    let mut p = pad();
+    p.number = "9".into();
+    p.kind = PadKind::ThruHole;
+    p.pos = Point { x: 5, y: 5 };
+    p.angle = 45.0;
+    p.size = (1, 2);
+    p.layers = LayerSet::single(LayerId::F_CU);
+    p.net = NetId(9);
+    p.clearance = None;
+    p.mask_margin = Some(5);
+    p.thermal_gap = None;
+    p.thermal_bridge_width = Some(7);
+    p.thermal_bridge_angle = Some(30.0);
+    p.zone_connect = Some(ZoneConnection::Full);
+    transfer(&pad(), &p);
+    transfer(&p, &pad());
+
+    let mut f = footprint();
+    f.reference = "C9".into();
+    f.value = "1u".into();
+    f.lib_id = "C:0402".into();
+    f.pos = Point { x: 1, y: 1 };
+    f.angle = 0.0;
+    f.layer = LayerId::F_CU;
+    f.locked = false;
+    transfer(&footprint(), &f);
+
+    let mut z = zone();
+    z.net = NetId(9);
+    z.layers = LayerSet::single(LayerId::F_CU);
+    z.name = "pwr".into();
+    z.priority = 7;
+    z.clearance = 1;
+    z.min_thickness = 2;
+    z.thermal_gap = 3;
+    z.thermal_bridge_width = 4;
+    z.pad_connection = ZoneConnection::None;
+    z.island_removal = 0;
+    z.min_island_area = 99.0;
+    z.filled = false;
+    transfer(&zone(), &z);
+
+    let mut g = graphic();
+    g.layer = LayerId::F_CU;
+    g.width = 1;
+    g.filled = false;
+    g.net = NetId(4);
+    transfer(&graphic(), &g);
+}
+
+#[test]
+fn pad_type_uses_rule_scope_strings() {
+    let mut p = pad();
+    for (kind, name) in [
+        (PadKind::Smd, "SMD"),
+        (PadKind::ThruHole, "Through-hole"),
+        (PadKind::Connect, "Edge connector"),
+        (PadKind::NpThruHole, "NPTH, mechanical"),
+    ] {
+        p.set("Pad_Type", Value::Str(name.into())).unwrap();
+        assert_eq!(p.kind, kind);
+        assert_eq!(p.get("Pad_Type").unwrap(), Value::Str(name.into()));
+    }
+    assert!(matches!(p.set("Pad_Type", Value::Str("smd".into())), Err(ValueError::Invalid { .. })));
+}
+
+#[test]
+fn reflect_set_changes_value_and_rejects_wrong_type() {
+    let mut t = track();
+    t.set("Width", Value::Length(300_000)).unwrap();
+    assert_eq!(t.width, 300_000);
+    assert!(matches!(t.set("Width", Value::Bool(true)), Err(ValueError::Type { .. })));
+    assert!(matches!(t.set("Nope", Value::Bool(true)), Err(ValueError::UnknownProperty(_))));
+    let w = Track::property("Width").unwrap();
+    assert_eq!((w.ty, w.unit), (ValueType::Length, Unit::Length));
+}
+
+#[test]
+fn item_enum_covers_every_board_field() {
+    let mut b = Board::new();
+    b.tracks.push(track());
+    b.vias.push(via());
+    b.footprints.push(footprint());
+    b.zones.push(zone());
+    b.graphics.push(graphic());
+    b.stackups.push(Default::default());
+    b.padstacks.push(Default::default());
+    b.pad_shapes.push(Default::default());
+    b.areas.push(Default::default());
+    b.variants.push(Default::default());
+    b.groups.push(Default::default());
+    b.fab_notes.push(Default::default());
+    b.regions.push(Default::default());
+    b.texts.push(Default::default());
+    b.dimensions.push(Default::default());
+    b.tables.push(Default::default());
+    b.barcodes.push(Default::default());
+    let mut seen = std::collections::HashSet::new();
+    for kind in ItemKind::ALL {
+        let ids = b.item_ids(kind);
+        assert_eq!(ids.len(), 1, "{kind:?}");
+        let item = b.item(ids[0]).unwrap_or_else(|| panic!("{kind:?} missing"));
+        assert_eq!(item.kind(), kind);
+        seen.insert(kind);
+    }
+    assert_eq!(seen.len(), ItemKind::ALL.len());
+    assert_eq!(b.item(ItemId::pad(0, 0)).unwrap().uuid(), "p-1");
+    assert!(b.item(ItemId::new(ItemKind::Track, 5)).is_none());
+}

@@ -4,6 +4,9 @@ use crate::layer::{LayerId, LayerSet};
 use crate::units::{Nm, Point, Rect};
 use std::collections::HashMap;
 
+pub use crate::footprint::Footprint;
+pub use crate::pad::Pad;
+
 /// Index into `Board::nets`. `NetId(0)` is always the unconnected net "".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NetId(pub u32);
@@ -83,33 +86,6 @@ pub struct Drill {
     pub offset: Point,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Pad {
-    pub number: String,
-    pub kind: PadKind,
-    pub shape: PadShape,
-    /// Absolute centre of the copper shape.
-    pub pos: Point,
-    /// Absolute orientation in degrees.
-    pub angle: f64,
-    pub size: (Nm, Nm),
-    pub drill: Option<Drill>,
-    pub layers: LayerSet,
-    pub net: NetId,
-    pub clearance: Option<Nm>,
-    /// Solder mask expansion of this pad (`solder_mask_margin`), overriding the board's.
-    pub mask_margin: Option<Nm>,
-    /// Unflashed-layer removal (KiCad "remove unused layers").
-    pub unused: UnusedLayers,
-    /// Pad (or footprint) override of how zones connect.
-    pub zone_connect: Option<ZoneConnection>,
-    pub thermal_gap: Option<Nm>,
-    pub thermal_bridge_width: Option<Nm>,
-    /// Spoke angle in degrees (KiCad defaults: 45 for round pads, 90 otherwise).
-    pub thermal_bridge_angle: Option<f64>,
-    pub uuid: String,
-}
-
 /// KiCad's per-via/pad "remove unused layers" settings.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UnusedLayers {
@@ -117,37 +93,6 @@ pub struct UnusedLayers {
     pub keep_end_layers: bool,
     /// Layers where a zone connects (precomputed by KiCad's zone filler).
     pub zone_connections: LayerSet,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Footprint {
-    pub lib_id: String,
-    pub reference: String,
-    pub value: String,
-    pub pos: Point,
-    pub angle: f64,
-    /// F.Cu or B.Cu.
-    pub layer: LayerId,
-    pub locked: bool,
-    pub pads: Vec<Pad>,
-    pub graphics: Vec<Graphic>,
-    /// Net-tie pad groups (`net_tie_pad_groups`): copper graphics may join these pads' nets.
-    pub net_tie_groups: Vec<Vec<String>>,
-    /// Footprint attributes (`(attr smd exclude_from_pos_files dnp ...)`).
-    pub attrs: Vec<String>,
-    /// Other properties (name, value), e.g. ("mpn", "..."), ("manufacturer", "...").
-    pub props: Vec<(String, String)>,
-    pub uuid: String,
-}
-
-impl Footprint {
-    pub fn has_attr(&self, a: &str) -> bool {
-        self.attrs.iter().any(|x| x == a)
-    }
-    /// A property by name (case-insensitive).
-    pub fn prop(&self, name: &str) -> Option<&str> {
-        self.props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -349,6 +294,19 @@ pub struct Board {
     pub vias: Vec<Via>,
     pub zones: Vec<Zone>,
     pub graphics: Vec<Graphic>,
+    // Kinds added by the data-model tasks; each is filled by its own module.
+    pub stackups: Vec<crate::stack::Stackup>,
+    pub padstacks: Vec<crate::padstack::Padstack>,
+    pub pad_shapes: Vec<crate::padshape::PadShapeDef>,
+    pub areas: Vec<crate::area::Area>,
+    pub variants: Vec<crate::variant::Variant>,
+    pub groups: Vec<crate::group::Group>,
+    pub fab_notes: Vec<crate::fab::FabNote>,
+    pub regions: Vec<crate::region::Region>,
+    pub texts: Vec<crate::annot::TextItem>,
+    pub dimensions: Vec<crate::annot::Dimension>,
+    pub tables: Vec<crate::annot::Table>,
+    pub barcodes: Vec<crate::annot::Barcode>,
     pub thickness: Nm,
     pub rules: Rules,
     /// Contents of the sibling `.kicad_dru` (custom design rules), if any.
