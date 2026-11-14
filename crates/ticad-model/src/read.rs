@@ -56,9 +56,9 @@ pub fn load_with_notes(path: impl AsRef<Path>) -> Result<(Board, Sexpr, Vec<Stri
 pub fn board_from_tree(tree: &Sexpr, path: Option<&Path>) -> Result<Board, ReadError> {
     let mut b = from_sexpr(tree)?;
     if let Some(path) = path {
-        // One reader for the project files; an unreadable or malformed project leaves the
-        // board with the defaults, as before.
-        if let Ok(p) = ticad_project::Project::open(path) {
+        // One reader for the project files. Each file fails on its own: a malformed
+        // `.kicad_pro` or `ticad.toml` leaves only that file's settings at the defaults.
+        if let Ok(p) = ticad_project::Project::open_lenient(path) {
             apply_settings(&mut b, &p.settings());
             if let Some(r) = p.rules_text() {
                 b.custom_rules = r.to_owned();

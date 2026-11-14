@@ -114,6 +114,13 @@ fn copy_project(from: &Path, to: &Path, stem: &str) {
 // live in the `.kicad_pcb` and are checked by the ticad-model test of the same name.
 #[test]
 fn req_ui_220_design_settings_travel_with_design() {
+    // An empty user configuration directory: nothing outside the design may supply settings.
+    let cfg = tmp("travel-empty-config");
+    // SAFETY: no other test in this binary reads these variables.
+    unsafe {
+        std::env::set_var("XDG_CONFIG_HOME", &*cfg);
+        std::env::set_var("HOME", &*cfg);
+    }
     let a = tmp("travel-orig");
     make(&a);
     let b = tmp("travel-copy");
@@ -243,4 +250,21 @@ fn project_unknown_keys_preserved() {
     p3.write().unwrap();
     assert_eq!(t, std::fs::read_to_string(d.join("d.kicad_pro")).unwrap());
     assert_eq!(p2.rules_text(), Some("(version 1)\n"));
+}
+
+#[test]
+fn files_fail_independently() {
+    let d = tmp("independent");
+    make(&d);
+    std::fs::write(d.join("ticad.toml"), "this is = = not toml [").unwrap();
+    assert!(Project::open(&*d).is_err());
+    let p = Project::open_lenient(&*d).unwrap();
+    assert_eq!(p.problems().len(), 1);
+    assert!(!p.settings().net_classes.is_empty());
+    assert_eq!(p.rules_text(), Some("(version 1)\n"));
+    std::fs::write(d.join("ticad.toml"), "").unwrap();
+    std::fs::write(d.join("d.kicad_pro"), "{ broken").unwrap();
+    let p = Project::open_lenient(&*d).unwrap();
+    assert_eq!(p.problems().len(), 1);
+    assert_eq!(p.rules_text(), Some("(version 1)\n"));
 }

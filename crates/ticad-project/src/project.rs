@@ -50,6 +50,7 @@ pub struct Project {
     config: toml::Table,
     config_text: Option<String>,
     config_dirty: bool,
+    problems: Vec<ProjectError>,
 }
 
 fn read_opt(p: &Path) -> Result<Option<String>, ProjectError> {
@@ -65,7 +66,8 @@ fn read_opt(p: &Path) -> Result<Option<String>, ProjectError> {
 fn write_atomic(path: &Path, text: &str) -> Result<(), ProjectError> {
     let io = |e| ProjectError::Io(path.to_owned(), e);
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".tmp{}", std::process::id()));
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    tmp.push(format!(".tmp{}-{}", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let tmp = PathBuf::from(tmp);
     let res = (|| {
         use std::io::Write;
@@ -84,6 +86,14 @@ impl Project {
     /// Open the project of a board file (`x.kicad_pcb`, `x.kicad_pro`) or of a directory
     /// holding one. Missing files are empty; they are created by [`Project::write`] if set.
     pub fn open(dir_or_board: impl AsRef<Path>) -> Result<Project, ProjectError> {
+        let mut pr = Project::open_lenient(dir_or_board)?;
+        if pr.problems.is_empty() { Ok(pr) } else { Err(pr.problems.remove(0)) }
+    }
+
+    /// Like [`Project::open`], but the three files fail independently: a file that cannot
+    /// be read or parsed is left empty and its error is kept in [`Project::problems`], so
+    /// the other files still load. Only a missing board or directory is an error here.
+    pub fn open_lenient(dir_or_board: impl AsRef<Path>) -> Result<Project, ProjectError> {
         let p = dir_or_board.as_ref();
         let file: PathBuf = if p.is_dir() {
             let mut found: Vec<PathBuf> = std::fs::read_dir(p)
@@ -118,19 +128,42 @@ impl Project {
             config: toml::Table::new(),
             config_text: None,
             config_dirty: false,
+            problems: Vec::new(),
         };
         let pro_path = pr.pro_path();
-        pr.pro_text = read_opt(&pro_path)?;
-        if let Some(t) = &pr.pro_text {
-            pr.pro = serde_json::from_str(t).map_err(|e| ProjectError::Json(pro_path.clone(), e.to_string()))?;
+        match read_opt(&pro_path) {
+            Ok(Some(t)) => match serde_json::from_str(&t) {
+                Ok(v) => {
+                    pr.pro = v;
+                    pr.pro_text = Some(t);
+                }
+                Err(e) => pr.problems.push(ProjectError::Json(pro_path, e.to_string())),
+            },
+            Ok(None) => {}
+            Err(e) => pr.problems.push(e),
         }
-        pr.rules_text = read_opt(&pr.rules_path())?;
+        match read_opt(&pr.rules_path()) {
+            Ok(t) => pr.rules_text = t,
+            Err(e) => pr.problems.push(e),
+        }
         let cfg_path = pr.config_path();
-        pr.config_text = read_opt(&cfg_path)?;
-        if let Some(t) = &pr.config_text {
-            pr.config = t.parse::<toml::Table>().map_err(|e| ProjectError::Toml(cfg_path.clone(), e.to_string()))?;
+        match read_opt(&cfg_path) {
+            Ok(Some(t)) => match t.parse::<toml::Table>() {
+                Ok(v) => {
+                    pr.config = v;
+                    pr.config_text = Some(t);
+                }
+                Err(e) => pr.problems.push(ProjectError::Toml(cfg_path, e.to_string())),
+            },
+            Ok(None) => {}
+            Err(e) => pr.problems.push(e),
         }
         Ok(pr)
+    }
+
+    /// Files that could not be read or parsed by [`Project::open_lenient`]; they are empty.
+    pub fn problems(&self) -> &[ProjectError] {
+        &self.problems
     }
 
     fn sibling(&self, ext: &str) -> PathBuf {
