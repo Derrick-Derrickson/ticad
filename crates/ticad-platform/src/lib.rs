@@ -100,13 +100,16 @@ fn affinity_cores() -> Option<usize> {
 }
 
 /// Parse cgroup v2 `cpu.max` ("max 100000" or "200000 100000") into whole cores, rounded up.
-pub fn parse_cpu_max(text: &str) -> Option<usize> {
+fn parse_cpu_max(text: &str) -> Option<usize> {
     let mut it = text.split_whitespace();
     let quota: u64 = it.next()?.parse().ok()?;
     let period: u64 = it.next()?.parse().ok()?;
     (period > 0 && quota > 0).then(|| quota.div_ceil(period) as usize)
 }
 
+// Limitation: only the root cgroup files are read. That is right inside a container with a
+// cgroup namespace, but a quota on a nested cgroup (for example a systemd slice on the host)
+// is not seen.
 fn cgroup_quota_cores() -> Option<usize> {
     if !cfg!(target_os = "linux") {
         return None;
@@ -119,17 +122,40 @@ fn cgroup_quota_cores() -> Option<usize> {
     (q > 0 && p > 0).then(|| ((q + p - 1) / p) as usize)
 }
 
-/// Lower the scheduling priority of the calling thread (background work). Returns whether it
-/// took effect; unsupported platforms return false.
+/// Lower the scheduling priority of the calling thread (background work) to nice 10, never
+/// raising it if the thread is already nicer. Returns whether the thread is now at nice 10 or
+/// above; unsupported platforms return false.
 pub fn lower_thread_priority() -> bool {
     #[cfg(target_os = "linux")]
-    // SAFETY: setpriority on the calling thread's kernel id with a valid nice value.
+    // SAFETY: get/setpriority on the calling thread's kernel id; errno is cleared before
+    // getpriority because -1 is a valid return value.
     unsafe {
+        const TARGET: libc::c_int = 10;
         let tid = libc::syscall(libc::SYS_gettid) as libc::id_t;
-        libc::setpriority(libc::PRIO_PROCESS, tid, 10) == 0
+        *libc::__errno_location() = 0;
+        let cur = libc::getpriority(libc::PRIO_PROCESS, tid);
+        if cur == -1 && *libc::__errno_location() != 0 {
+            return false;
+        }
+        cur >= TARGET || libc::setpriority(libc::PRIO_PROCESS, tid, TARGET) == 0
     }
     #[cfg(not(target_os = "linux"))]
     {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_max_parsing() {
+        assert_eq!(parse_cpu_max("max 100000"), None);
+        assert_eq!(parse_cpu_max("150000 100000"), Some(2));
+        assert_eq!(parse_cpu_max("200000 100000"), Some(2));
+        assert_eq!(parse_cpu_max("50000 100000"), Some(1));
+        assert_eq!(parse_cpu_max("100000 0"), None);
+        assert_eq!(parse_cpu_max(""), None);
     }
 }

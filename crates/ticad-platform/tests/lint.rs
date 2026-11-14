@@ -18,14 +18,33 @@ fn req_ui_258_os_code_only_in_platform_layer() {
     std::fs::create_dir_all(dir.join("crates/other/src")).unwrap();
     std::fs::write(dir.join("crates/other/src/lib.rs"), "#[cfg(target_os = \"linux\")]\nfn f() {}\n").unwrap();
     let bad = lint(&dir);
-    std::fs::remove_dir_all(&dir).ok();
     assert!(!bad.status.success(), "fixture with cfg(target_os) must fail the lint");
+    let forms = [
+        "#[cfg(windows)]\nfn f() {}\n",
+        "#[cfg_attr(target_os = \"linux\", derive(Debug))]\nstruct S;\n",
+        "use std::{os::unix::fs::MetadataExt};\n",
+        "use libc::c_int;\n",
+        "extern crate libc;\n",
+        "use os::fd::AsRawFd;\n",
+    ];
+    for src in forms {
+        std::fs::write(dir.join("crates/other/src/lib.rs"), src).unwrap();
+        assert!(!lint(&dir).status.success(), "fixture {src:?} must fail the lint");
+    }
+    // Directories named like exempt ones inside another crate's src are still scanned.
+    std::fs::create_dir_all(dir.join("crates/other/src/target")).unwrap();
+    std::fs::remove_file(dir.join("crates/other/src/lib.rs")).unwrap();
+    std::fs::write(dir.join("crates/other/src/target/m.rs"), "use libc::c_int;\n").unwrap();
+    assert!(!lint(&dir).status.success(), "nested dir named target must be scanned");
+    // Cargo manifests are checked too.
+    std::fs::remove_dir_all(dir.join("crates/other/src")).unwrap();
+    std::fs::write(dir.join("crates/other/Cargo.toml"), "[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n").unwrap();
+    assert!(!lint(&dir).status.success(), "target-specific dependency must fail the lint");
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
 fn platform_allowed_cores_respects_affinity() {
-    assert_eq!(ticad_platform::parse_cpu_max("max 100000"), None);
-    assert_eq!(ticad_platform::parse_cpu_max("150000 100000"), Some(2));
     assert!(ticad_platform::allowed_cores() >= 1);
     #[cfg(target_os = "linux")]
     {
@@ -47,7 +66,21 @@ fn platform_allowed_cores_respects_affinity() {
 
 #[test]
 fn platform_dirs_and_priority() {
-    assert!(ticad_platform::lower_thread_priority() || cfg!(not(target_os = "linux")));
+    #[cfg(target_os = "linux")]
+    {
+        // Run on a fresh thread so the nice change does not leak into other tests.
+        std::thread::spawn(|| unsafe {
+            let tid = libc::syscall(libc::SYS_gettid) as libc::id_t;
+            let before = libc::getpriority(libc::PRIO_PROCESS, tid);
+            ticad_platform::lower_thread_priority();
+            let after = libc::getpriority(libc::PRIO_PROCESS, tid);
+            assert!(after >= 10 && after >= before, "nice {before} -> {after}");
+        })
+        .join()
+        .unwrap();
+    }
+    #[cfg(not(target_os = "linux"))]
+    assert!(!ticad_platform::lower_thread_priority());
     for d in ticad_platform::system_font_dirs() {
         assert!(d.is_dir());
     }
