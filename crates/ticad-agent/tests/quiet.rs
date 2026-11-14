@@ -27,7 +27,7 @@ impl Sampler for Script {
 }
 
 fn load(cpu: f64) -> Sample {
-    Sample { cpu_busy: cpu, run_queue: 0, gpus: vec![GpuSample { util_pct: 0.0, mem_used_mib: 500.0 }] }
+    Sample { cpu_busy: cpu, run_queue: 0, gpus: vec![GpuSample { util_pct: 0.0, mem_used_mib: 500.0 }], gpu_error: None }
 }
 
 fn spec(settle: u64, timeout: u64) -> QuietSpec {
@@ -116,6 +116,112 @@ fn own_child_load_is_not_counted_as_foreign() {
     assert_eq!(c, CpuTicks { busy: 150, total: 1000 });
     let p = parse_pid_stat("42 (a b) c) R 7 0 0 0 0 0 0 0 0 0 30 12 0 0 20").unwrap();
     assert_eq!(p, (7, 42, 'R'));
+    // Waited-for children's time (fields 16 and 17) is included.
+    let p = parse_pid_stat("42 (x) S 7 0 0 0 0 0 0 0 0 0 30 12 5 6 20").unwrap();
+    assert_eq!(p, (7, 53, 'S'));
+}
+
+// req: none (infrastructure)
+#[test]
+fn own_threads_and_children_are_excluded_by_the_real_sampler() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let stop = Arc::new(AtomicBool::new(false));
+    let spin: Vec<_> = (0..4)
+        .map(|_| {
+            let s = stop.clone();
+            std::thread::spawn(move || {
+                let mut x = 0u64;
+                while !s.load(Ordering::Relaxed) {
+                    x = std::hint::black_box(x.wrapping_add(1));
+                }
+            })
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(200));
+    let tree = own_tree(&read_proc_table(), std::process::id());
+    // Spinning threads are runnable threads of our own process: all counted as ours.
+    assert!(own_running_threads(&tree) >= 4, "own runnable threads: {}", own_running_threads(&tree));
+
+    // A busy child process adds its CPU ticks to the own sum, and they stay when it is waited for.
+    let mut child = std::process::Command::new("sh").args(["-c", "while :; do :; done"]).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let t = read_proc_table();
+    let tree = own_tree(&t, std::process::id());
+    assert!(tree.contains(&child.id()));
+    let before = own_cpu_ticks(&t, &tree);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let t = read_proc_table();
+    let after = own_cpu_ticks(&t, &own_tree(&t, std::process::id()));
+    assert!(after >= before, "own ticks fell from {before} to {after} when a child was waited for");
+
+    // The real sampler: the run queue and foreign CPU busy do not rise with our 4 spinning threads
+    // (compared with the same readings after they stop, so background load cancels out).
+    let read = || {
+        let mut s = SystemSampler::new();
+        s.sample();
+        let v: Vec<Sample> = (0..5)
+            .map(|_| {
+                std::thread::sleep(Duration::from_millis(300));
+                s.sample()
+            })
+            .collect();
+        let rq = v.iter().map(|x| x.run_queue).min().unwrap();
+        let cpu = v.iter().map(|x| x.cpu_busy).fold(f64::MAX, f64::min);
+        (rq, cpu)
+    };
+    let (rq_busy, cpu_busy) = read();
+    stop.store(true, Ordering::Relaxed);
+    for h in spin {
+        h.join().unwrap();
+    }
+    let (rq_idle, cpu_idle) = read();
+    assert!(rq_busy <= rq_idle + 2, "run queue with own threads {rq_busy}, without {rq_idle}");
+    assert!(cpu_busy <= cpu_idle + 0.15, "foreign cpu with own threads {cpu_busy}, without {cpu_idle}");
+}
+
+// req: none (infrastructure)
+#[test]
+fn gpu_load_is_split_into_own_and_foreign() {
+    let rows = parse_gpu_rows("0, GPU-aaa, 90, 5000\n1, GPU-bbb, 20, 1000\n").unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(parse_gpu_rows("0, GPU-aaa, [N/A], 5000").is_none());
+    let apps = parse_compute_apps("GPU-aaa, 100, 3000\nGPU-aaa, 555, 2000\nGPU-bbb, 555, 900\n").unwrap();
+    let pmon = parse_pmon("# gpu pid type sm mem enc dec jpg ofa command\n# Idx # C/G % % % % % % name\n 0 100 C 70 10 - - - - mine\n 0 555 C 5 1 - - - - other\n 1 555 C - - - - - - other\n");
+    assert_eq!(pmon.len(), 3);
+    let tree: std::collections::HashSet<u32> = [100].into();
+    let (g, note) = foreign_gpus(&rows, &apps, Some(&pmon), &tree);
+    assert!(note.is_none());
+    assert_eq!(g[0], GpuSample { util_pct: 20.0, mem_used_mib: 2000.0 });
+    assert_eq!(g[1], GpuSample { util_pct: 20.0, mem_used_mib: 1000.0 });
+    // Without per-process utilisation, our use is not subtracted and the report says so.
+    let (g, note) = foreign_gpus(&rows, &apps, None, &tree);
+    assert_eq!(g[0].util_pct, 90.0);
+    assert!(note.is_some());
+}
+
+// req: none (infrastructure)
+#[test]
+fn unavailable_gpu_reading_is_recorded_and_can_be_required() {
+    let none = Sample { gpu_error: Some("nvidia-smi: not found".into()), ..Default::default() };
+    let mut s = QuietSpec::default();
+    assert!(none.is_quiet(&s));
+    assert_eq!(Trace(vec![(Duration::ZERO, none.clone())]).to_json()[0]["gpu_error"], "nvidia-smi: not found");
+    s.require_gpu = true;
+    assert!(!none.is_quiet(&s));
+    assert!(!Sample::default().is_quiet(&s));
+    assert!(load(0.0).is_quiet(&s));
+}
+
+// req: none (infrastructure)
+#[test]
+fn dropping_a_guard_stops_its_thread() {
+    let g = guard(&QuietSpec { interval: Duration::from_millis(10), ..Default::default() });
+    std::thread::sleep(Duration::from_millis(50));
+    let t = std::time::Instant::now();
+    drop(g);
+    assert!(t.elapsed() < Duration::from_secs(5));
 }
 
 // req: none (infrastructure)

@@ -14,7 +14,7 @@ USAGE:
                                     render a view
   ticad exec BOARD SCRIPT [OUT]     run a ticad-language script (- = stdin), optionally save
   ticad agent BOARD [--goal TEXT]   run the native Claude harness on BOARD
-  ticad bench [ARGS]                AI layout benchmark; --wait-quiet waits for an idle machine first
+  ticad bench [ARGS]                AI layout benchmark; --wait-quiet [S] waits for an idle machine first
   ticad bench wait-quiet [ARGS]     wait until CPU and GPUs are idle (exit 3 = not measured)
   ticad exittest views|route [ARGS] live plan exit tests (Phase 2 vision, Phase 3 full re-route)
   ticad serve PORT BOARD            persistent engine on 127.0.0.1:PORT (tl over TCP)
@@ -282,72 +282,127 @@ fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
 }
 
-/// Quiet-machine settings from `--quiet-cpu PCT --quiet-gpu PCT --quiet-settle S --quiet-timeout S`.
-fn quiet_spec(args: &[String]) -> ticad_agent::quiet::QuietSpec {
+/// A numeric flag: absent is `Ok(None)`; a missing or unparseable value is an error, because the
+/// thresholds are recorded settings.
+fn num_flag(args: &[String], name: &str) -> Result<Option<f64>, String> {
+    let Some(i) = args.iter().position(|a| a == name) else { return Ok(None) };
+    match args.get(i + 1).map(|v| v.parse::<f64>()) {
+        Some(Ok(v)) if v.is_finite() && v >= 0.0 => Ok(Some(v)),
+        Some(_) => Err(format!("{name}: `{}` is not a non-negative number", args[i + 1])),
+        None => Err(format!("{name} needs a value")),
+    }
+}
+
+/// Quiet-machine settings from `--wait-quiet [TIMEOUT_S] --quiet-cpu PCT --quiet-gpu PCT
+/// --settle S --require-gpu`. A bad value is an error.
+fn quiet_spec(args: &[String]) -> Result<ticad_agent::quiet::QuietSpec, String> {
+    let secs = |v: f64| std::time::Duration::from_secs_f64(v);
     let mut q = ticad_agent::quiet::QuietSpec::default();
-    let num = |n: &str| flag(args, n).and_then(|s| s.parse::<f64>().ok());
-    if let Some(v) = num("--quiet-cpu") {
+    if let Some(v) = num_flag(args, "--quiet-cpu")? {
         q.cpu_busy_max = v / 100.0;
     }
-    if let Some(v) = num("--quiet-gpu") {
+    if let Some(v) = num_flag(args, "--quiet-gpu")? {
         q.gpu_util_max = v;
     }
-    if let Some(v) = num("--quiet-settle") {
-        q.settle = std::time::Duration::from_secs_f64(v);
+    if let Some(v) = num_flag(args, "--settle")? {
+        q.settle = secs(v);
     }
-    if let Some(v) = num("--quiet-timeout") {
-        q.timeout = std::time::Duration::from_secs_f64(v);
-    }
-    q
-}
-
-/// Waits for a quiet machine; a timeout is the result "not measured" (exit 3), neither pass nor fail.
-fn wait_quiet(args: &[String]) -> ticad_agent::quiet::Json {
-    let out = ticad_agent::quiet::wait(&quiet_spec(args));
-    if !out.is_quiet() {
-        eprintln!("ticad: machine not quiet within the timeout: NOT MEASURED");
-        if let Some(d) = flag(args, "--out") {
-            let _ = std::fs::create_dir_all(&d);
-            let _ = std::fs::write(PathBuf::from(d).join("quiet.json"), out.to_json().to_string());
+    // `--wait-quiet` takes an optional timeout; the value is the next argument unless that is a flag.
+    if let Some(i) = args.iter().position(|a| a == "--wait-quiet") {
+        if let Some(v) = args.get(i + 1).filter(|v| !v.starts_with("--")) {
+            match v.parse::<f64>() {
+                Ok(t) if t.is_finite() && t >= 0.0 => q.timeout = secs(t),
+                _ => return Err(format!("--wait-quiet: `{v}` is not a timeout in seconds")),
+            }
         }
-        std::process::exit(3)
     }
-    out.to_json()
+    q.require_gpu = args.iter().any(|a| a == "--require-gpu");
+    Ok(q)
 }
 
-/// ticad bench wait-quiet [--quiet-cpu PCT] [--quiet-gpu PCT] [--quiet-settle S] [--quiet-timeout S] [--out DIR]
-fn bench_wait_quiet(args: &[String]) {
-    let report = wait_quiet(args);
-    if let Some(d) = flag(args, "--out") {
-        let _ = std::fs::create_dir_all(&d);
-        std::fs::write(PathBuf::from(d).join("quiet.json"), report.to_string()).unwrap();
+fn quiet_spec_or_exit(args: &[String]) -> ticad_agent::quiet::QuietSpec {
+    quiet_spec(args).unwrap_or_else(|e| {
+        eprintln!("ticad: {e}");
+        std::process::exit(2)
+    })
+}
+
+/// Writes `quiet.json` in `--out` (when given). A write error is an error, not ignored. With no
+/// `--out` the report goes to stderr so the samples are never lost.
+fn write_quiet(args: &[String], report: &ticad_agent::quiet::Json) {
+    match flag(args, "--out") {
+        Some(d) => {
+            let res = std::fs::create_dir_all(&d).and_then(|_| std::fs::write(PathBuf::from(&d).join("quiet.json"), report.to_string()));
+            if let Err(e) = res {
+                eprintln!("ticad: cannot write {d}/quiet.json: {e}");
+                std::process::exit(1);
+            }
+        }
+        None => eprintln!("ticad: quiet report: {report}"),
     }
+}
+
+fn not_measured(args: &[String], report: ticad_agent::quiet::Json, why: &str) -> ! {
+    eprintln!("ticad: {why}: NOT MEASURED");
+    write_quiet(args, &report);
+    std::process::exit(3)
+}
+
+/// ticad bench wait-quiet [--wait-quiet [S]] [--quiet-cpu PCT] [--quiet-gpu PCT] [--settle S] [--require-gpu] [--out DIR]
+fn bench_wait_quiet(args: &[String]) {
+    let out = ticad_agent::quiet::wait(&quiet_spec_or_exit(args));
+    if !out.is_quiet() {
+        not_measured(args, out.to_json(), "machine not quiet within the timeout");
+    }
+    let report = out.to_json();
+    write_quiet(args, &report);
     sayln!("quiet after {} s", report["waited_s"]);
 }
 
-/// Runs `f` after a quiet wait when `--wait-quiet` is given, with the load samples before, during
-/// and after written to `quiet.json` in `--out`. A void run (foreign load rose) waits and repeats.
+/// Most guarded attempts before the run is reported as not measured.
+const QUIET_ATTEMPTS: u32 = 3;
+
+/// Runs `f` after a quiet wait when `--wait-quiet [TIMEOUT]` is given, guarded by load sampling.
+/// A void run (foreign load rose) is repeated, at most `--quiet-attempts N` times (default 3), and
+/// the timeout bounds the waits and repeats together; running out of either is *not measured*
+/// (exit 3). Every attempt's samples, void ones included, go into `quiet.json`.
 fn with_quiet(args: &[String], f: impl Fn()) {
     if !args.iter().any(|a| a == "--wait-quiet") {
         return f();
     }
-    let spec = quiet_spec(args);
-    loop {
-        let before = wait_quiet(args);
+    let spec = quiet_spec_or_exit(args);
+    let max_attempts = num_flag(args, "--quiet-attempts").unwrap_or_else(|e| {
+        eprintln!("ticad: {e}");
+        std::process::exit(2)
+    });
+    let max_attempts = max_attempts.map_or(QUIET_ATTEMPTS, |n| n as u32).max(1);
+    let start = std::time::Instant::now();
+    let mut attempts = vec![];
+    let report = |attempts: &Vec<ticad_agent::quiet::Json>, status: &str| {
+        serde_json::json!({"status": status, "spec": spec.to_json(), "attempts": attempts})
+    };
+    for n in 1..=max_attempts {
+        let remaining = spec.timeout.saturating_sub(start.elapsed());
+        let wait_spec = ticad_agent::quiet::QuietSpec { timeout: remaining, ..spec.clone() };
+        let before = ticad_agent::quiet::wait(&wait_spec);
+        if !before.is_quiet() {
+            attempts.push(serde_json::json!({"attempt": n, "before": before.to_json(), "run": null}));
+            not_measured(args, report(&attempts, "not measured"), "machine not quiet within the timeout");
+        }
         let g = ticad_agent::quiet::guard(&spec);
         f();
         let verdict = g.finish();
-        if verdict.is_void() {
-            eprintln!("ticad: foreign load rose during the run: void, waiting to repeat");
-            continue;
+        attempts.push(serde_json::json!({"attempt": n, "before": before.to_json(), "run": verdict.to_json()}));
+        if !verdict.is_void() {
+            write_quiet(args, &report(&attempts, "valid"));
+            return;
         }
-        if let Some(d) = flag(args, "--out") {
-            let _ = std::fs::create_dir_all(&d);
-            let rep = format!("{{\"before\":{before},\"during_and_after\":{}}}", verdict.to_json());
-            let _ = std::fs::write(PathBuf::from(d).join("quiet.json"), rep.to_string());
+        eprintln!("ticad: foreign load rose during the run (attempt {n} of {max_attempts}): void");
+        if start.elapsed() >= spec.timeout {
+            break;
         }
-        return;
     }
+    not_measured(args, report(&attempts, "not measured"), "every attempt was voided by foreign load or the timeout ran out");
 }
 
 /// ticad bench [--corpus DIR] [--nets N] [--modes native,tools] [--oracle] [--model M] [--auto] [--stop-on-query] [--out DIR] [--repeat N]

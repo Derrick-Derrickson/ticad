@@ -1,7 +1,7 @@
 #!/bin/sh
 # Wait until this machine is quiet (CPU and GPUs idle) before a performance measurement.
 # Read-only: it never signals, re-prioritises or pins any process, and never changes GPU settings.
-# Usage: scripts/wait_quiet.sh [--quiet-cpu PCT] [--quiet-gpu PCT] [--quiet-settle S] [--quiet-timeout S] [--out DIR]
+# Usage: scripts/wait_quiet.sh [--quiet-cpu PCT] [--quiet-gpu PCT] [--settle S] [--wait-quiet S] [--out DIR]
 # Exit 0 = quiet; exit 3 = timed out, result "not measured" (neither pass nor fail).
 set -e
 cd "$(dirname "$0")/.."
