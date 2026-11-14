@@ -18,6 +18,9 @@ pub struct LatencyProbe {
     histogram: [u64; BUCKETS],
     events: u64,
     max_ns: u64,
+    dropped: u64,
+    /// Oldest receipt time among events evicted from `pending` before being presented.
+    lost_oldest: Option<u64>,
 }
 
 /// Summary written to, and read back from, a report file.
@@ -25,6 +28,9 @@ pub struct LatencyProbe {
 pub struct LatencyReport {
     pub events: u64,
     pub max_ns: u64,
+    /// Events evicted from the pending table before presentation (more than SLOTS in flight).
+    /// Their latency still counts towards `max_ns` (as a lower bound) but not `events`.
+    pub dropped: u64,
     /// `histogram[i]` counts latencies with `i` significant bits (bucket 0 is exactly 0 ns).
     pub histogram: [u64; BUCKETS],
 }
@@ -33,7 +39,7 @@ impl LatencyProbe {
     /// `capacity` bounds how many per-event latencies are kept; the histogram and maximum
     /// cover every event regardless.
     pub fn new(capacity: usize) -> LatencyProbe {
-        LatencyProbe { epoch: Instant::now(), pending: [(u64::MAX, 0); SLOTS], latencies: Vec::with_capacity(capacity), histogram: [0; BUCKETS], events: 0, max_ns: 0 }
+        LatencyProbe { epoch: Instant::now(), pending: [(u64::MAX, 0); SLOTS], latencies: Vec::with_capacity(capacity), histogram: [0; BUCKETS], events: 0, max_ns: 0, dropped: 0, lost_oldest: None }
     }
 
     fn now_ns(&self) -> u64 {
@@ -53,14 +59,28 @@ impl LatencyProbe {
     /// As [`input`](Self::input) with an explicit time (ns on the probe's one monotonic clock).
     pub fn input_at(&mut self, event_id: u64, ns: u64) {
         if event_id != u64::MAX {
-            self.pending[event_id as usize % SLOTS] = (event_id, ns);
+            let slot = &mut self.pending[event_id as usize % SLOTS];
+            if slot.0 != u64::MAX {
+                // Never lose the oldest (largest-latency) event: fold its age so far into the
+                // maximum now, and remember its receipt time for the next present.
+                self.dropped += 1;
+                self.max_ns = self.max_ns.max(ns.saturating_sub(slot.1));
+                self.lost_oldest = Some(self.lost_oldest.map_or(slot.1, |t| t.min(slot.1)));
+            }
+            *slot = (event_id, ns);
         }
     }
 
     pub fn presented_at(&mut self, event_id: u64, ns: u64) {
+        if event_id == u64::MAX {
+            return;
+        }
         let slot = &mut self.pending[event_id as usize % SLOTS];
         if slot.0 != event_id {
             return;
+        }
+        if let Some(t) = self.lost_oldest.take() {
+            self.max_ns = self.max_ns.max(ns.saturating_sub(t));
         }
         let lat = ns.saturating_sub(slot.1);
         slot.0 = u64::MAX;
@@ -78,7 +98,7 @@ impl LatencyProbe {
     }
 
     pub fn report(&self) -> LatencyReport {
-        LatencyReport { events: self.events, max_ns: self.max_ns, histogram: self.histogram }
+        LatencyReport { events: self.events, max_ns: self.max_ns, dropped: self.dropped, histogram: self.histogram }
     }
 
     pub fn write_report(&self, path: &std::path::Path) -> std::io::Result<()> {
@@ -90,7 +110,7 @@ impl LatencyReport {
     /// The `ticad-report 1 <kind>` text format shared with `ticad bench scale`: a header line
     /// then one `key value...` line per field.
     pub fn to_text(&self) -> String {
-        let mut s = format!("ticad-report 1 latency\nevents {}\nmax_ns {}\nhistogram", self.events, self.max_ns);
+        let mut s = format!("ticad-report 1 latency\nevents {}\nmax_ns {}\ndropped {}\nhistogram", self.events, self.max_ns, self.dropped);
         for c in &self.histogram {
             s.push_str(&format!(" {c}"));
         }
@@ -105,6 +125,7 @@ impl LatencyReport {
         }
         let events = lines.next()?.strip_prefix("events ")?.parse().ok()?;
         let max_ns = lines.next()?.strip_prefix("max_ns ")?.parse().ok()?;
+        let dropped = lines.next()?.strip_prefix("dropped ")?.parse().ok()?;
         let mut histogram = [0u64; BUCKETS];
         let mut it = lines.next()?.strip_prefix("histogram")?.split_whitespace();
         for h in histogram.iter_mut() {
@@ -113,6 +134,6 @@ impl LatencyReport {
         if it.next().is_some() {
             return None;
         }
-        Some(LatencyReport { events, max_ns, histogram })
+        Some(LatencyReport { events, max_ns, dropped, histogram })
     }
 }

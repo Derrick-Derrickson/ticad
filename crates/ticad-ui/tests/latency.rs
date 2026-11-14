@@ -1,7 +1,7 @@
 use std::time::Instant;
 use ticad_ui::latency::{LatencyProbe, LatencyReport};
 
-// req: none (infrastructure; UIG-106)
+// Infrastructure test, no requirement (UIG-106 headline figure).
 #[test]
 fn latency_probe_records_max_not_percentile() {
     let mut p = LatencyProbe::new(1024);
@@ -22,7 +22,7 @@ fn latency_probe_records_max_not_percentile() {
     assert_eq!(p.report().events, 100);
 }
 
-// req: none (infrastructure)
+// Infrastructure test, no requirement.
 #[test]
 fn latency_report_format_round_trips() {
     let mut p = LatencyProbe::new(16);
@@ -39,7 +39,7 @@ fn latency_report_format_round_trips() {
     assert!(LatencyReport::parse("garbage").is_none());
 }
 
-// req: none (infrastructure)
+// Infrastructure test, no requirement.
 #[test]
 fn latency_probe_overhead_below_one_microsecond_per_event() {
     const N: u64 = 100_000;
@@ -52,4 +52,29 @@ fn latency_probe_overhead_below_one_microsecond_per_event() {
     let per_event = t0.elapsed().as_nanos() as u64 / N;
     assert!(per_event < 1000, "{per_event} ns per event");
     assert_eq!(p.report().events, N);
+}
+
+// Infrastructure test, no requirement: the maximum survives more than SLOTS pending events.
+#[test]
+fn latency_probe_keeps_maximum_when_slots_overflow() {
+    let mut p = LatencyProbe::new(1024);
+    for id in 0..300u64 {
+        p.input_at(id, (id + 1) * 1_000_000);
+    }
+    for id in 0..300u64 {
+        p.presented_at(id, 301_000_000);
+    }
+    let r = p.report();
+    assert_eq!(r.max_ns, 300_000_000);
+    assert_eq!(r.dropped, 44);
+    assert_eq!(r.events, 256);
+}
+
+// Infrastructure test, no requirement: the free-slot sentinel id is never recorded.
+#[test]
+fn latency_probe_ignores_sentinel_id() {
+    let mut p = LatencyProbe::new(4);
+    p.presented_at(u64::MAX, 5_000_000_000);
+    assert_eq!(p.report().events, 0);
+    assert_eq!(p.report().max_ns, 0);
 }

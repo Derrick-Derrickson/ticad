@@ -186,6 +186,14 @@ pub fn run_live(board: Option<PathBuf>, live: Live) -> Result<(), Box<dyn std::e
 }
 
 impl ApplicationHandler for App {
+    fn exiting(&mut self, _el: &ActiveEventLoop) {
+        if let Some((p, path)) = &self.probe {
+            if let Err(e) = p.write_report(path) {
+                eprintln!("ticad gui: latency report: {e}");
+            }
+        }
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.gfx.is_some() {
             return;
@@ -235,17 +243,24 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(g) = self.gfx.as_mut() else { return };
         let resp = g.egui_state.on_window_event(&g.window, &event);
-        if let (Some((p, _)), false) = (self.probe.as_mut(), matches!(event, WindowEvent::RedrawRequested)) {
+        let is_input = matches!(
+            event,
+            WindowEvent::KeyboardInput { .. }
+                | WindowEvent::ModifiersChanged(_)
+                | WindowEvent::Ime(_)
+                | WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::PinchGesture { .. }
+                | WindowEvent::PanGesture { .. }
+                | WindowEvent::Touch(_)
+        );
+        if let (Some((p, _)), true) = (self.probe.as_mut(), is_input) {
             p.input(self.events_in);
             self.events_in += 1;
         }
         match event {
             WindowEvent::CloseRequested => {
-                if let Some((p, path)) = &self.probe {
-                    if let Err(e) = p.write_report(path) {
-                        eprintln!("ticad gui: latency report: {e}");
-                    }
-                }
                 el.exit()
             }
             WindowEvent::Resized(s) => {
