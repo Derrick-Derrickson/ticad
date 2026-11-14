@@ -5,6 +5,7 @@ pub mod board;
 pub mod geom;
 pub mod layer;
 pub mod read;
+pub mod store;
 pub mod text;
 pub mod units;
 
