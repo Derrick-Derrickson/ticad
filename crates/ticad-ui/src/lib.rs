@@ -53,6 +53,7 @@ enum AgentMsg {
     Done(Board, String),
 }
 
+pub mod latency;
 mod live;
 pub use live::Live;
 
@@ -98,6 +99,10 @@ struct Ui {
 pub struct App {
     gfx: Option<Gfx>,
     ui: Ui,
+    probe: Option<(latency::LatencyProbe, PathBuf)>,
+    /// Events received so far, and the first one not yet reported as presented.
+    events_in: u64,
+    events_out: u64,
 }
 
 impl App {
@@ -126,8 +131,12 @@ impl App {
         } else if live.watch && has_board {
             remote.push(live::Remote::watch());
         }
+        let probe = live.latency_report.clone().map(|p| (latency::LatencyProbe::new(1 << 16), p));
         App {
             gfx: None,
+            probe,
+            events_in: 0,
+            events_out: 0,
             ui: Ui {
                 engine,
                 remote,
@@ -177,6 +186,14 @@ pub fn run_live(board: Option<PathBuf>, live: Live) -> Result<(), Box<dyn std::e
 }
 
 impl ApplicationHandler for App {
+    fn exiting(&mut self, _el: &ActiveEventLoop) {
+        if let Some((p, path)) = &self.probe {
+            if let Err(e) = p.write_report(path) {
+                eprintln!("ticad gui: latency report: {e}");
+            }
+        }
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.gfx.is_some() {
             return;
@@ -226,8 +243,26 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(g) = self.gfx.as_mut() else { return };
         let resp = g.egui_state.on_window_event(&g.window, &event);
+        let is_input = matches!(
+            event,
+            WindowEvent::KeyboardInput { .. }
+                | WindowEvent::ModifiersChanged(_)
+                | WindowEvent::Ime(_)
+                | WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::PinchGesture { .. }
+                | WindowEvent::PanGesture { .. }
+                | WindowEvent::Touch(_)
+        );
+        if let (Some((p, _)), true) = (self.probe.as_mut(), is_input) {
+            p.input(self.events_in);
+            self.events_in += 1;
+        }
         match event {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => {
+                el.exit()
+            }
             WindowEvent::Resized(s) => {
                 g.config.width = s.width.max(1);
                 g.config.height = s.height.max(1);
@@ -264,6 +299,12 @@ impl App {
         let out = g.core.run(&mut self.ui, raw, &view, [g.config.width, g.config.height]);
         g.egui_state.handle_platform_output(&g.window, out);
         g.core.gpu.queue.present(frame);
+        if let Some((p, _)) = self.probe.as_mut() {
+            while self.events_out < self.events_in {
+                p.presented(self.events_out);
+                self.events_out += 1;
+            }
+        }
         if g.core.canvas_dirty {
             g.window.request_redraw();
         }

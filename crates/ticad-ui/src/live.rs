@@ -15,6 +15,8 @@ pub struct Live {
     pub attach: Option<String>,
     /// Reload the board file when it changes on disk (if there are no edits in the GUI).
     pub watch: bool,
+    /// Write the input-to-present latency report here on exit (`--latency-report FILE`).
+    pub latency_report: Option<std::path::PathBuf>,
 }
 
 pub(crate) enum Remote {
