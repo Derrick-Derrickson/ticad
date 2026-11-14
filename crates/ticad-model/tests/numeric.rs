@@ -35,12 +35,26 @@ fn locale_child() {
 // req: REQ_UI_262
 #[test]
 fn req_ui_262_parse_same_under_any_locale() {
+    // Note: de_DE.UTF-8 may not be installed (then the C fallback is used for that leg); the
+    // parser must not depend on the locale either way.
     for loc in ["de_DE.UTF-8", "C"] {
         let out = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "locale_child", "--nocapture"])
             .env("LC_ALL", loc)
             .output()
             .unwrap();
-        assert!(out.status.success(), "LC_ALL={loc}: {}", String::from_utf8_lossy(&out.stdout));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "LC_ALL={loc}: {stdout}");
+        assert!(stdout.contains("1 passed"), "LC_ALL={loc}: child ran no test: {stdout}");
     }
+}
+
+#[test]
+fn exponent_and_overflow_columns() {
+    use ticad_model::numeric::{parse_length, LengthUnit::Mm};
+    let e = parse_length("1e3", Mm).unwrap_err();
+    assert_eq!(e.column, 2);
+    assert!(e.message.contains("exponent"), "{e}");
+    let e = parse_length(" 99999999999999999999", Mm).unwrap_err();
+    assert_eq!(e.column, 2);
 }

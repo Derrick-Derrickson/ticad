@@ -9,12 +9,13 @@ pub type Nm = i64;
 pub const NM_PER_MM: i64 = 1_000_000;
 
 /// Parse a decimal millimetre literal ("110.49", "-0.000001") to nm exactly via
-/// `numeric::parse_length`; unit suffixes are accepted. Exotic forms (exponents) fall back to
-/// f64 parsing, which is itself locale independent.
+/// `numeric::parse_length_plain`. No unit suffix and no whitespace is accepted. Only exponent
+/// forms ("1e-3") fall back to f64 parsing, which is itself locale independent.
 pub fn parse_mm(s: &str) -> Option<Nm> {
-    match crate::numeric::parse_length(s, crate::numeric::LengthUnit::Mm) {
+    match crate::numeric::parse_length_plain(s, crate::numeric::LengthUnit::Mm) {
         Ok(v) => Some(v),
-        Err(_) => s.parse::<f64>().ok().map(mm_f64),
+        Err(_) if s.bytes().any(|b| b == b'e' || b == b'E') => s.parse::<f64>().ok().map(mm_f64),
+        Err(_) => None,
     }
 }
 
@@ -179,6 +180,12 @@ mod tests {
         assert_eq!(parse_mm("0.0000005"), Some(1));
         assert_eq!(parse_mm("3"), Some(3_000_000));
         assert_eq!(parse_mm(".5"), Some(500_000));
+        assert_eq!(parse_mm("99999999999999999999"), None);
+        assert_eq!(parse_mm("10mil"), None);
+        assert_eq!(parse_mm(" 1.5"), None);
+        assert_eq!(parse_mm("1.5 "), None);
+        assert_eq!(parse_mm("5mmmm"), None);
+        assert_eq!(parse_mm("1e-3"), Some(1_000));
         assert_eq!(fmt_mm(110_490_000), "110.49");
         assert_eq!(fmt_mm(-1), "-0.000001");
         assert_eq!(fmt_mm(3_000_000), "3");
