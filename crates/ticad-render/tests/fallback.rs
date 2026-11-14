@@ -79,7 +79,8 @@ fn child_select() {
     }
 }
 
-// req: REQ_UI_002 (automatic fallback: no hardware adapter, software is chosen)
+// automatic fallback: no hardware adapter, software is chosen
+// req: REQ_UI_002
 #[test]
 fn automatic_fallback_to_software() {
     let Some(icd) = lvp_icd() else {

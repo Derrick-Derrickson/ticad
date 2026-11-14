@@ -8,8 +8,9 @@ cd "$ROOT"
 TICAD="${TICAD:-target/release/ticad}"
 case "${1:-}" in
   replay) # route mode accepts the original routing of the corpus boards (no false rejections)
-    "$TICAD" bench --oracle --nets 8 | tee oracle.txt
-    grep -q " drc 0 " oracle.txt ;;
+    out="$(mktemp)"; trap 'rm -f "$out"' EXIT
+    "$TICAD" bench --oracle --nets 8 | tee "$out"
+    grep -q " drc 0 " "$out" ;;
   drc) # item-level DRC parity with kicad-cli
     scripts/make-goldens.sh
     python3 scripts/compare-drc.py ;;

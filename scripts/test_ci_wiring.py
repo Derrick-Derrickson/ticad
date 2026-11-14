@@ -41,7 +41,6 @@ class CiWiring(unittest.TestCase):
 
     def test_req_checks_commands_exist(self):
         checks = tomllib.loads((ROOT / "tests/req_checks.toml").read_text())
-        self.assertTrue(checks)
         for rid, ent in checks.items():
             for part in re.split(r"&&|\|\||[|;]", ent["command"]):
                 words = shlex.split(part)

@@ -10,13 +10,16 @@ env:
 
 jobs:
   stage-gate:
-    # Requirement gate report. Runs on every push and pull request (no path filter). Report only
+    # Requirement gate report. Runs on every push to main and on every pull request (no path filter; that is the intended
+    # meaning of "every push": a branch without a pull request is not gated). Report only
     # until the stage ends; then drop `--list` for the enforcing run. A malformed `req:` tag makes
     # stage_gate.py exit 2, which fails this job.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Scripts self-tests (stage gate, workflow lint)
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Stage gate report (stage 1)
         shell: bash
         run: python3 scripts/stage_gate.py 1 --list | tee stage-gate-report.txt

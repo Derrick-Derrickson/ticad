@@ -34,7 +34,7 @@ fn spec(settle: u64, timeout: u64) -> QuietSpec {
     QuietSpec { settle: secs(settle), timeout: secs(timeout), interval: secs(1), ..Default::default() }
 }
 
-// req: none (infrastructure)
+// infrastructure, no requirement
 #[test]
 fn quiet_wait_returns_only_after_settling_period_below_thresholds() {
     // 5 busy samples, quiet for 3, one busy spike (restarts the period), then quiet for good.
@@ -53,7 +53,7 @@ fn quiet_wait_returns_only_after_settling_period_below_thresholds() {
     assert_eq!(out.to_json()["spec"]["cpu_busy_max"], 0.1);
 }
 
-// req: none (infrastructure)
+// infrastructure, no requirement
 #[test]
 fn quiet_wait_times_out_as_not_measured() {
     let mut clock = FakeClock(Duration::ZERO);
@@ -64,7 +64,7 @@ fn quiet_wait_times_out_as_not_measured() {
     assert!(out.report().waited >= secs(30));
 }
 
-// req: none (infrastructure)
+// infrastructure, no requirement
 #[test]
 fn quiet_guard_voids_run_when_foreign_load_rises() {
     let spec = spec(1, 10);
@@ -84,7 +84,7 @@ fn quiet_guard_voids_run_when_foreign_load_rises() {
     assert!(!g.finish().is_void());
 }
 
-// req: none (infrastructure)
+// infrastructure, no requirement
 #[test]
 fn own_child_load_is_not_counted_as_foreign() {
     // The whole machine is 100 per cent busy, but all of it is our own tree.
@@ -121,7 +121,7 @@ fn own_child_load_is_not_counted_as_foreign() {
     assert_eq!(p, (7, 53, 'S'));
 }
 
-// req: none (infrastructure)
+// infrastructure, no requirement
 #[test]
 fn own_threads_and_children_are_excluded_by_the_real_sampler() {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -181,7 +181,7 @@ fn own_threads_and_children_are_excluded_by_the_real_sampler() {
     assert!(cpu_busy <= cpu_idle + 0.15, "foreign cpu with own threads {cpu_busy}, without {cpu_idle}");
 }
 
-// req: none (infrastructure)
+// infrastructure, no requirement
 #[test]
 fn gpu_load_is_split_into_own_and_foreign() {
     let rows = parse_gpu_rows("0, GPU-aaa, 90, 5000\n1, GPU-bbb, 20, 1000\n").unwrap();
@@ -201,7 +201,7 @@ fn gpu_load_is_split_into_own_and_foreign() {
     assert!(note.is_some());
 }
 
-// req: none (infrastructure)
+// infrastructure, no requirement
 #[test]
 fn unavailable_gpu_reading_is_recorded_and_can_be_required() {
     let none = Sample { gpu_error: Some("nvidia-smi: not found".into()), ..Default::default() };
@@ -214,7 +214,7 @@ fn unavailable_gpu_reading_is_recorded_and_can_be_required() {
     assert!(load(0.0).is_quiet(&s));
 }
 
-// req: none (infrastructure)
+// infrastructure, no requirement
 #[test]
 fn dropping_a_guard_stops_its_thread() {
     let g = guard(&QuietSpec { interval: Duration::from_millis(10), ..Default::default() });
@@ -224,7 +224,7 @@ fn dropping_a_guard_stops_its_thread() {
     assert!(t.elapsed() < Duration::from_secs(5));
 }
 
-// req: none (infrastructure)
+// infrastructure, no requirement
 #[test]
 fn quiet_helper_issues_no_signal_and_no_priority_call() {
     let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/quiet.rs")).unwrap().to_lowercase();
