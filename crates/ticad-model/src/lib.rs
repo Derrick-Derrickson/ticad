@@ -2,6 +2,7 @@
 //! pads, tracks, vias, zones and graphics.
 
 pub mod board;
+pub mod ext;
 pub mod geom;
 pub mod layer;
 pub mod read;
