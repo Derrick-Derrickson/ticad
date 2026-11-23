@@ -1,6 +1,6 @@
 //! Rules file (`.kicad_dru`) parser.
 
-use crate::model::{LayerSel, MinOptMax, Rule};
+use crate::model::{LayerSel, MinOptMax, Rule, Severity};
 use crate::scope::Expr;
 use ticad_model::*;
 
@@ -48,7 +48,13 @@ pub fn parse_rules(src: &str) -> Vec<Rule> {
             }
             constraints.push((kind, v));
         }
-        out.push(Rule { name, layer, condition, constraints });
+        let severity = match r.child_str("severity") {
+            Some("ignore") => Severity::Ignore,
+            Some("warning") => Severity::Warning,
+            _ => Severity::Error,
+        };
+        let priority = out.len();
+        out.push(Rule { name, layer, severity, enabled: true, priority, condition, constraints });
     }
     out
 }

@@ -1,6 +1,6 @@
 //! Rule resolution: clearance, hole clearance, item limits and the GPU encoding.
 
-use crate::{model::Rule, parse_rules, scope::{AreaCache, Ctx, Subject}};
+use crate::{model::{MinOptMax, Rule, RuleKind}, parse_rules, scope::{AreaCache, Ctx, Subject}};
 use ticad_geom::ItemRef;
 use ticad_model::*;
 
@@ -247,8 +247,43 @@ impl Resolver {
         let mut out = default;
         for r in self.custom.iter() {
             if let Some(v) = r.constraint(kind) {
-                if r.layer_ok(layer, b) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                if r.enabled && r.layer_ok(layer, b) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
                     out = (v.min.or(out.0), v.max);
+                }
+            }
+        }
+        out
+    }
+}
+
+impl Resolver {
+    /// Board-level default for `kind`: the limits DRC enforces and the preferred value tools use.
+    fn default_value(b: &Board, kind: &RuleKind, net: NetId) -> MinOptMax {
+        let r = &b.rules;
+        let nc = b.netclass_for(net);
+        match kind {
+            RuleKind::TrackWidth => MinOptMax { min: Some(r.min_track_width), opt: Some(b.net_track_width(net).max(r.min_track_width)), max: None },
+            RuleKind::ViaDiameter => MinOptMax { min: Some(r.min_via_diameter), opt: Some(nc.map_or(r.via_size, |c| c.via_diameter).max(r.min_via_diameter)), max: None },
+            RuleKind::HoleSize => MinOptMax { min: Some(r.min_through_hole), opt: Some(nc.map_or(r.via_drill, |c| c.via_drill).max(r.min_through_hole)), max: None },
+            RuleKind::AnnularWidth => MinOptMax { min: Some(r.min_annular_ring), ..Default::default() },
+            RuleKind::Clearance => {
+                let c = nc.map_or(r.clearance, |k| k.clearance).max(r.min_clearance);
+                MinOptMax { min: Some(c), opt: Some(c), max: None }
+            }
+            RuleKind::HoleClearance => MinOptMax { min: Some(r.min_hole_clearance), ..Default::default() },
+            _ => MinOptMax::default(),
+        }
+    }
+
+    /// The `MinOptMax` that applies to `item` on `layer` for `kind`: the board default overlaid
+    /// by each matching enabled custom rule in priority order. Tools use `opt`, DRC `min`/`max`.
+    pub fn value(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> MinOptMax {
+        let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
+        let mut out = Self::default_value(b, kind, it.net);
+        for r in self.custom.iter() {
+            if let Some(v) = r.constraint_of(kind) {
+                if r.enabled && r.layer_ok(layer, b) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                    out = out.overlaid(v);
                 }
             }
         }

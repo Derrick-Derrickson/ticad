@@ -137,7 +137,12 @@ impl Route {
                 return Err(RouteError(format!("width {} is below the board minimum track width {}", fmt_mm(w), fmt_mm(r.min_track_width))))
             }
             Some(w) => w,
-            None => b.net_track_width(net).max(r.min_track_width),
+            None => {
+                // The preferred value of the width rule for this net and layer.
+                let subject = ticad_rules::Subject { item: ItemRef::Track(u32::MAX), net, prims: &[] };
+                let v = ticad_rules::Resolver::new(b).value(b, &ticad_rules::RuleKind::TrackWidth, subject, Some(lyr));
+                v.opt.unwrap_or_else(|| b.net_track_width(net)).max(r.min_track_width)
+            }
         };
         let via_drill = nc.map_or(r.via_drill, |c| c.via_drill).max(r.min_through_hole);
         let via_size = nc.map_or(r.via_size, |c| c.via_diameter).max(r.min_via_diameter).max(via_drill + 2 * r.min_annular_ring);
