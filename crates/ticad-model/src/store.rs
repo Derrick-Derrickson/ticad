@@ -229,6 +229,26 @@ impl<T: Clone + HasUuid> Store<T> {
         Arc::make_mut(&mut spine[i / CHUNK]).items[i % CHUNK].as_mut()
     }
 
+    /// Replace the item in slot `id` in place (same id, same position in iteration order),
+    /// updating the UUID index if the UUID changed. Returns the old item, or `None` (and drops
+    /// `item`) if the slot is empty.
+    pub fn replace(&mut self, id: ItemId, item: T) -> Option<T> {
+        let old_uuid = self.get(id)?.uuid().to_string();
+        let new_uuid = item.uuid().to_string();
+        if old_uuid != new_uuid {
+            if self.by_uuid.get(&old_uuid) == Some(id) {
+                self.by_uuid.shard_mut(&old_uuid).remove(&old_uuid);
+            }
+            if !new_uuid.is_empty() {
+                self.by_uuid.shard_mut(&new_uuid).entry(new_uuid.clone()).or_insert(id);
+            }
+        }
+        let i = id.index();
+        let spine = Arc::make_mut(&mut self.spine);
+        let slot = &mut Arc::make_mut(&mut spine[i / CHUNK]).items[i % CHUNK];
+        slot.replace(item)
+    }
+
     /// Apply `f` to the chosen items only; clones just the chunks that hold them.
     pub fn for_each_mut(&mut self, ids: &[ItemId], mut f: impl FnMut(ItemId, &mut T)) {
         for &id in ids {

@@ -275,7 +275,8 @@ fn push_via(work: &mut Board, vi: usize, pusher: &Track, d: f64, st: &mut State)
     let nv = Via { pos: new_pos, uuid: new_uuid(), locked: false, ..v };
     *st.area = st.area.union(&Rect::from_points(nv.pos, nv.pos).inflate(nv.size));
     st.movers.insert(nv.uuid.clone());
-    work.vias[vi] = nv;
+    let id = work.vias.iter_ids().nth(vi).expect("via index in range").0;
+    work.vias.replace(id, nv);
     Ok(())
 }
 

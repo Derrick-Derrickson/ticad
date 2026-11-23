@@ -75,7 +75,7 @@ fn run_board(name: &str) -> usize {
                     e.undo().unwrap();
                 }
                 // Same tracks (undo re-adds removed ones at the end, so compare as sets).
-                let key = |ts: &[ticad_model::Track]| {
+                let key = |ts: &ticad_model::store::Store<ticad_model::Track>| {
                     let mut v: Vec<String> = ts.iter().map(|t| format!("{t:?}")).collect();
                     v.sort();
                     v

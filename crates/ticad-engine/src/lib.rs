@@ -847,7 +847,7 @@ impl Engine {
         let s = self.s()?;
         let a = s.checkpoint_board(name).ok_or_else(|| EngineError(format!("no checkpoint '{name}'")))?;
         let b = &s.board;
-        let set = |v: &[Track]| v.iter().map(|t| t.uuid.clone()).collect::<std::collections::HashSet<_>>();
+        let set = |v: &ticad_model::store::Store<Track>| v.iter().map(|t| t.uuid.clone()).collect::<std::collections::HashSet<_>>();
         let (ta, tb) = (set(&a.tracks), set(&b.tracks));
         let moved = a.footprints.iter().zip(&b.footprints).filter(|(x, y)| x.pos != y.pos || x.angle != y.angle).count();
         Ok(format!(
@@ -1046,8 +1046,12 @@ impl Engine {
         // Include the pending route so the model sees what it is drawing.
         let mut b = self.board()?.clone();
         if let Some(r) = &self.route {
-            b.tracks.extend(r.tracks.iter().cloned());
-            b.vias.extend(r.vias.iter().cloned());
+            r.tracks.iter().cloned().for_each(|t| {
+                b.tracks.push(t);
+            });
+            r.vias.iter().cloned().for_each(|v| {
+                b.vias.push(v);
+            });
         }
         let s = Arc::new(gpu.upload(&Scene::build(&b)));
         if self.route.is_none() {
@@ -1333,8 +1337,12 @@ impl Engine {
         let nets: std::collections::BTreeSet<NetId> = removed.iter().map(|t| t.net).collect();
         let before: usize = ticad_conn::ratsnest(&b).iter().filter(|e| nets.contains(&e.net)).count();
         let mut b3 = b2.clone();
-        b3.tracks.extend(r2.tracks.iter().cloned());
-        b3.vias.extend(r2.vias.iter().cloned());
+        r2.tracks.iter().cloned().for_each(|t| {
+                b3.tracks.push(t);
+            });
+        r2.vias.iter().cloned().for_each(|v| {
+                b3.vias.push(v);
+            });
         let mut repairs: Vec<Op> = Vec::new();
         for _ in 0..2 {
             let edges: Vec<_> = ticad_conn::ratsnest(&b3).into_iter().filter(|e| nets.contains(&e.net)).collect();
@@ -1359,8 +1367,12 @@ impl Engine {
                 if ticad_route::auto::autoroute(&b3, &idx3, &mut rr, e.b, tl, &Default::default()).is_ok() {
                     for op in rr.commit_ops() {
                         match &op {
-                            Op::AddTrack(t) => b3.tracks.push(t.clone()),
-                            Op::AddVia(v) => b3.vias.push(v.clone()),
+                            Op::AddTrack(t) => {
+                                b3.tracks.push(t.clone());
+                            }
+                            Op::AddVia(v) => {
+                                b3.vias.push(v.clone());
+                            }
                             _ => {}
                         }
                         repairs.push(op);

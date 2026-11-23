@@ -43,8 +43,8 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             Ok(inv)
         }
         Op::RemoveTrack { uuid } => {
-            let i = b.tracks.iter().position(|t| t.uuid == uuid).ok_or_else(|| OpError(format!("no track {uuid}")))?;
-            Ok(Op::AddTrack(b.tracks.remove(i)))
+            let i = b.tracks.by_uuid(&uuid).ok_or_else(|| OpError(format!("no track {uuid}")))?;
+            Ok(Op::AddTrack(b.tracks.remove(i).expect("indexed track is live")))
         }
         Op::AddVia(mut v) => {
             if v.uuid.is_empty() {
@@ -55,8 +55,8 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             Ok(inv)
         }
         Op::RemoveVia { uuid } => {
-            let i = b.vias.iter().position(|v| v.uuid == uuid).ok_or_else(|| OpError(format!("no via {uuid}")))?;
-            Ok(Op::AddVia(b.vias.remove(i)))
+            let i = b.vias.by_uuid(&uuid).ok_or_else(|| OpError(format!("no via {uuid}")))?;
+            Ok(Op::AddVia(b.vias.remove(i).expect("indexed via is live")))
         }
         Op::PlaceFootprint { reference, pos, angle } => {
             let f = b.footprints.iter_mut().find(|f| f.reference == reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
@@ -101,11 +101,11 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
         }
         Op::SetNet { uuid, net } => {
             let id = b.intern_net(&net);
-            if let Some(t) = b.tracks.iter_mut().find(|t| t.uuid == uuid) {
+            if let Some(t) = b.tracks.by_uuid(&uuid).and_then(|i| b.tracks.get_mut(i)) {
                 let old = std::mem::replace(&mut t.net, id);
                 return Ok(Op::SetNet { uuid, net: b.net_name(old).to_owned() });
             }
-            if let Some(v) = b.vias.iter_mut().find(|v| v.uuid == uuid) {
+            if let Some(v) = b.vias.by_uuid(&uuid).and_then(|i| b.vias.get_mut(i)) {
                 let old = std::mem::replace(&mut v.net, id);
                 return Ok(Op::SetNet { uuid, net: b.net_name(old).to_owned() });
             }

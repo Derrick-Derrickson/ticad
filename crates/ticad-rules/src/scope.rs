@@ -259,7 +259,7 @@ impl Ctx<'_> {
             // KiCad's `Layer` is the item's own (primary) layer, not the layer being tested.
             "Layer" => Val::S(match s.item {
                 // A track being drawn is not on the board yet: its own layer is the one tested.
-                ItemRef::Track(i) => match b.tracks.get(i as usize) {
+                ItemRef::Track(i) => match b.tracks.nth(i as usize) {
                     Some(t) => t.layer.name(),
                     None => match self.layer {
                         Some(l) => l.name(),
