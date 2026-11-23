@@ -1,13 +1,15 @@
 //! Net class membership: explicit assignment and pattern assignment, several classes per net,
 //! and the effective parameter values (REQ_RUL_028, REQ_RUL_029).
 //!
-//! Patterns are wildcards (`*`, `?`) unless written `re:<expr>`, which is a regular expression
-//! searched anywhere in the net name (use `^` and `$` to anchor). The regular expression engine
+//! Patterns follow KiCad's `netclass_patterns`: each is tried both as a wildcard and as a regular
+//! expression, anchored to the whole net name, with no prefix. The regular expression engine
 //! simulates the automaton state set, so match time is O(pattern x name) with no backtracking.
 
-use crate::board::{glob_match, Board, NetClass};
+use crate::board::{glob_match, Board};
 use crate::units::Nm;
 use crate::NetId;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Indices into `board.rules.netclasses` of the classes `net` belongs to, best first: by
 /// priority (lower wins; unset ranks after set; ties by declaration order), Default last.
@@ -31,32 +33,84 @@ pub fn classes_of(b: &Board, net: &str) -> Vec<usize> {
     hit
 }
 
-/// Does `pat` (wildcard, or `re:` regular expression) match `name`? An invalid expression
-/// matches nothing.
+/// Does `pat` match the whole net name `name`? As in KiCad, every pattern is tried both as a
+/// regular expression and as a wildcard (`*`, `?`), each anchored to the whole name; there is
+/// no prefix. A pattern that is not a valid regular expression is still tried as a wildcard.
 pub fn pattern_matches(pat: &str, name: &str) -> bool {
-    match pat.strip_prefix("re:") {
-        Some(re) => Regex::new(re).is_ok_and(|r| r.is_match(name)),
-        None => glob_match(pat, name),
+    glob_match(pat, name) || compiled(pat).is_some_and(|r| r.is_match(name))
+}
+
+/// Compiled whole-name regular expressions by pattern text (`None`: not a valid expression).
+/// Bounded; cleared when full. Keyed by text, so board edits can never leave it stale.
+fn compiled(pat: &str) -> Option<Arc<Regex>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<Regex>>>>> = OnceLock::new();
+    let mut m = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(r) = m.get(pat) {
+        return r.clone();
     }
+    if m.len() >= 4096 {
+        m.clear();
+    }
+    let r = Regex::new_full(pat).ok().map(Arc::new);
+    m.insert(pat.to_owned(), r.clone());
+    r
+}
+
+/// A net's effective parameters (see [`effective`]); `name` is the best class's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Effective<'a> {
+    pub name: &'a str,
+    pub clearance: Nm,
+    pub track_width: Nm,
+    pub via_diameter: Nm,
+    pub via_drill: Nm,
+    pub microvia_diameter: Nm,
+    pub microvia_drill: Nm,
+    pub diff_pair_width: Nm,
+    pub diff_pair_gap: Nm,
+    pub diff_pair_via_gap: Nm,
 }
 
 /// The class a net actually gets: for every parameter the value of the best class that sets
-/// it (a value of 0 is "not set" and falls through); the name is the best class's.
-pub fn effective(b: &Board, net: NetId) -> Option<NetClass> {
+/// it (a value of 0 is "not set" and falls through); the name is the best class's. Does not
+/// allocate or clone the classes.
+pub fn effective(b: &Board, net: NetId) -> Option<Effective<'_>> {
     let cs = &b.rules.netclasses;
-    let idx = classes_of(b, b.net_name(net));
-    let mut out = cs.get(*idx.first()?)?.clone();
-    let pick = |f: fn(&NetClass) -> Nm| idx.iter().map(|&i| f(&cs[i])).find(|&v| v != 0).unwrap_or(0);
-    out.clearance = pick(|c| c.clearance);
-    out.track_width = pick(|c| c.track_width);
-    out.via_diameter = pick(|c| c.via_diameter);
-    out.via_drill = pick(|c| c.via_drill);
-    out.microvia_diameter = pick(|c| c.microvia_diameter);
-    out.microvia_drill = pick(|c| c.microvia_drill);
-    out.diff_pair_width = pick(|c| c.diff_pair_width);
-    out.diff_pair_gap = pick(|c| c.diff_pair_gap);
-    out.diff_pair_via_gap = pick(|c| c.diff_pair_via_gap);
-    Some(out)
+    let name = b.net_name(net);
+    let explicit = b.rules.net_to_class.get(name);
+    type Key = (bool, i64, usize);
+    let mut top: Option<Key> = None;
+    let mut best: [Option<(Key, Nm)>; 9] = [None; 9];
+    for (i, c) in cs.iter().enumerate() {
+        let is_default = c.name == "Default";
+        let member = is_default || explicit.is_some_and(|e| e.contains(&i)) || c.patterns.iter().any(|p| pattern_matches(p, name));
+        if !member {
+            continue;
+        }
+        let key: Key = (is_default, c.priority.unwrap_or(i64::MAX), i);
+        if top.is_none_or(|t| key < t) {
+            top = Some(key);
+        }
+        let vals = [c.clearance, c.track_width, c.via_diameter, c.via_drill, c.microvia_diameter, c.microvia_drill, c.diff_pair_width, c.diff_pair_gap, c.diff_pair_via_gap];
+        for (slot, v) in best.iter_mut().zip(vals) {
+            if v != 0 && slot.is_none_or(|(k, _)| key < k) {
+                *slot = Some((key, v));
+            }
+        }
+    }
+    let v = |k: usize| best[k].map_or(0, |(_, v)| v);
+    Some(Effective {
+        name: cs[top?.2].name.as_str(),
+        clearance: v(0),
+        track_width: v(1),
+        via_diameter: v(2),
+        via_drill: v(3),
+        microvia_diameter: v(4),
+        microvia_drill: v(5),
+        diff_pair_width: v(6),
+        diff_pair_gap: v(7),
+        diff_pair_via_gap: v(8),
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -92,17 +146,31 @@ pub struct Regex {
 }
 
 const MAX_PROG: usize = 5000;
+/// Deepest group nesting (and longest quantifier chain on one atom) the parser accepts.
+const MAX_DEPTH: usize = 64;
 
 impl Regex {
     pub fn new(src: &str) -> Result<Regex, String> {
+        Self::build(src, false)
+    }
+
+    /// As [`Regex::new`], but a match must span the whole text.
+    pub fn new_full(src: &str) -> Result<Regex, String> {
+        Self::build(src, true)
+    }
+
+    fn build(src: &str, full: bool) -> Result<Regex, String> {
         let chars: Vec<char> = src.chars().collect();
-        let mut p = Parser { s: &chars, i: 0 };
-        let node = p.alt()?;
+        let mut p = Parser { s: &chars, i: 0, depth: 0 };
+        let mut node = p.alt()?;
         if p.i < chars.len() {
             return Err("unbalanced )".into());
         }
+        if full {
+            node = Node::Cat(vec![Node::Start, node, Node::End]);
+        }
         let mut prog = Vec::new();
-        emit(&node, &mut prog)?;
+        emit(&node, &mut prog, 0)?;
         prog.push(Inst::Match);
         Ok(Regex { prog })
     }
@@ -161,9 +229,12 @@ impl Regex {
     }
 }
 
-fn emit(n: &Node, p: &mut Vec<Inst>) -> Result<(), String> {
+fn emit(n: &Node, p: &mut Vec<Inst>, depth: usize) -> Result<(), String> {
     if p.len() > MAX_PROG {
         return Err("pattern too large".into());
+    }
+    if depth > MAX_DEPTH * 4 {
+        return Err("pattern nested too deeply".into());
     }
     match n {
         Node::Empty => {}
@@ -174,7 +245,7 @@ fn emit(n: &Node, p: &mut Vec<Inst>) -> Result<(), String> {
         Node::End => p.push(Inst::End),
         Node::Cat(v) => {
             for x in v {
-                emit(x, p)?;
+                emit(x, p, depth + 1)?;
             }
         }
         Node::Alt(v) => {
@@ -183,13 +254,13 @@ fn emit(n: &Node, p: &mut Vec<Inst>) -> Result<(), String> {
                 if k + 1 < v.len() {
                     let split = p.len();
                     p.push(Inst::Split(split + 1, 0));
-                    emit(x, p)?;
+                    emit(x, p, depth + 1)?;
                     jumps.push(p.len());
                     p.push(Inst::Jmp(0));
                     let here = p.len();
                     p[split] = Inst::Split(split + 1, here);
                 } else {
-                    emit(x, p)?;
+                    emit(x, p, depth + 1)?;
                 }
             }
             let end = p.len();
@@ -199,13 +270,13 @@ fn emit(n: &Node, p: &mut Vec<Inst>) -> Result<(), String> {
         }
         Node::Rep(x, min, max) => {
             for _ in 0..*min {
-                emit(x, p)?;
+                emit(x, p, depth + 1)?;
             }
             match max {
                 None => {
                     let split = p.len();
                     p.push(Inst::Split(split + 1, 0));
-                    emit(x, p)?;
+                    emit(x, p, depth + 1)?;
                     p.push(Inst::Jmp(split));
                     let end = p.len();
                     p[split] = Inst::Split(split + 1, end);
@@ -215,7 +286,7 @@ fn emit(n: &Node, p: &mut Vec<Inst>) -> Result<(), String> {
                     for _ in *min..*m {
                         splits.push(p.len());
                         p.push(Inst::Split(0, 0));
-                        emit(x, p)?;
+                        emit(x, p, depth + 1)?;
                     }
                     let end = p.len();
                     for s in splits {
@@ -231,6 +302,7 @@ fn emit(n: &Node, p: &mut Vec<Inst>) -> Result<(), String> {
 struct Parser<'a> {
     s: &'a [char],
     i: usize,
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -257,7 +329,7 @@ impl Parser<'_> {
         Ok(if v.is_empty() { Node::Empty } else { Node::Cat(v) })
     }
     fn quant(&mut self, mut a: Node) -> Result<Node, String> {
-        loop {
+        for _ in 0..=MAX_DEPTH {
             let (min, max) = match self.peek() {
                 Some('*') => (0, None),
                 Some('+') => (1, None),
@@ -282,6 +354,7 @@ impl Parser<'_> {
             self.i += 1;
             a = Node::Rep(Box::new(a), min, max);
         }
+        Err("too many repeats on one item".into())
     }
     fn atom(&mut self) -> Result<Node, String> {
         let c = self.peek().ok_or("unexpected end")?;
@@ -291,7 +364,12 @@ impl Parser<'_> {
                 if self.s[self.i..].starts_with(&['?', ':']) {
                     self.i += 2;
                 }
+                self.depth += 1;
+                if self.depth > MAX_DEPTH {
+                    return Err("pattern nested too deeply".into());
+                }
                 let n = self.alt()?;
+                self.depth -= 1;
                 if self.peek() != Some(')') {
                     return Err("unclosed (".into());
                 }
@@ -379,6 +457,17 @@ mod tests {
         assert!(m("(USB|HDMI)_[PN]$", "/HDMI_P"));
         assert!(!m("^a+$", "aab"));
         assert!(Regex::new("(a").is_err());
+        assert!(Regex::new_full("D[0-9]+").unwrap().is_match("D12"));
+        assert!(!Regex::new_full("D[0-9]+").unwrap().is_match("xD12"));
+        assert!(Regex::new_full("a|b").unwrap().is_match("b"));
+        assert!(!Regex::new_full("a|b").unwrap().is_match("ab"));
+    }
+    #[test]
+    fn nesting_is_bounded() {
+        let deep = format!("{}a{}", "(".repeat(100_000), ")".repeat(100_000));
+        assert!(Regex::new(&deep).is_err());
+        assert!(Regex::new(&format!("a{}", "*".repeat(100_000))).is_err());
+        assert!(Regex::new(&format!("{}a{}", "(".repeat(60), ")".repeat(60))).is_ok());
     }
     #[test]
     fn no_catastrophic_backtracking() {

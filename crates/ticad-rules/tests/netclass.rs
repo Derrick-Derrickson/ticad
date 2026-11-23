@@ -1,7 +1,9 @@
 use serde_json::json;
 use ticad_model::{read::apply_settings, Board, NetId};
 use ticad_project::settings_from_json;
+use ticad_geom::ItemRef;
 use ticad_rules::netclass::{classes_of, effective};
+use ticad_rules::{Resolver, Subject};
 
 fn board(nets: &[&str], pro: serde_json::Value) -> Board {
     let mut b = Board::default();
@@ -27,7 +29,9 @@ fn req_rul_027_net_class_parameters_round_trip() {
         "diff_pair_via_gap": 0.25, "priority": 2147483647
     }]}});
     let s = settings_from_json(&pro);
-    // Typed settings survive a JSON round trip.
+    // `to_json` is the typed-settings helper; the engine's netclass writer (structure.rs) edits
+    // the `.kicad_pro` JSON in place, so keys it does not manage (microvia, diff pair) are kept
+    // as read. This checks the typed read/write pair, not the engine's writer.
     let again = settings_from_json(&json!({"net_settings": {"classes": [s.net_classes[0].to_json()]}}));
     assert_eq!(s, again);
     let b = board(&[], pro);
@@ -57,11 +61,27 @@ fn req_rul_028_net_in_two_classes_resolves_by_priority() {
     // Clearance from the best class; track width Power; via size inherited from Default.
     assert_eq!((e.clearance, e.track_width, e.via_diameter), (400_000, 800_000, 600_000));
     assert_eq!(b.net_clearance(id(&b, "VBUS")), 400_000);
+    // The consumers (rules resolver, router) see the same values, not the raw best class.
+    let vbus = id(&b, "VBUS");
+    let r = Resolver::new(&b);
+    let sub = |i| Subject { item: ItemRef::Track(i), net: vbus, prims: &[] };
+    assert_eq!(r.clearance(&b, sub(0), sub(1), None), 400_000);
     // Swap priorities: HV wins clearance, Power still the only one with a width.
     let b = board(&["VBUS"], mk(1, 0));
     assert_eq!(names(&b, "VBUS"), ["HV", "Power", "Default"]);
     let e = effective(&b, id(&b, "VBUS")).unwrap();
-    assert_eq!((e.name.as_str(), e.clearance, e.track_width), ("HV", 600_000, 800_000));
+    assert_eq!((e.name, e.clearance, e.track_width), ("HV", 600_000, 800_000));
+    // Best class (Power at priority 0) leaves clearance unset: the resolver falls through to HV.
+    let b = board(&["VBUS"], json!({"net_settings": {
+        "classes": [{"name": "Default", "clearance": 0.2, "priority": 2147483647},
+                    {"name": "Power", "track_width": 0.8, "priority": 0},
+                    {"name": "HV", "clearance": 0.6, "priority": 1}],
+        "netclass_assignments": {"VBUS": ["Power", "HV"]}}}));
+    let vbus = id(&b, "VBUS");
+    let r = Resolver::new(&b);
+    let sub = |i| Subject { item: ItemRef::Track(i), net: vbus, prims: &[] };
+    assert_eq!(b.netclass_for(vbus).unwrap().clearance, 0);
+    assert_eq!(r.clearance(&b, sub(0), sub(1), None), 600_000);
 }
 
 // req: REQ_RUL_029
@@ -75,9 +95,9 @@ fn req_rul_029_pattern_assignment_wildcard_and_regex() {
         ],
         "netclass_patterns": [
             {"netclass": "Diff", "pattern": "/USB*"},
-            {"netclass": "Data", "pattern": "re:^/D[0-9]{1,2}$"},
-            {"netclass": "Data", "pattern": "re:(SDA|SCL)$"},
-            {"netclass": "Diff", "pattern": "re:(broken"}
+            {"netclass": "Data", "pattern": "/D[0-9]{1,2}"},
+            {"netclass": "Data", "pattern": ".*(SDA|SCL)"},
+            {"netclass": "Diff", "pattern": "(broken"}
         ]
     }});
     let b = board(&["/USB_DP", "/D7", "/D123", "/I2C_SDA", "GND", "(broken"], pro);
@@ -86,12 +106,14 @@ fn req_rul_029_pattern_assignment_wildcard_and_regex() {
     assert_eq!(names(&b, "/D123"), ["Default"]);
     assert_eq!(names(&b, "/I2C_SDA"), ["Data", "Default"]);
     assert_eq!(names(&b, "GND"), ["Default"]);
-    // An invalid expression matches nothing, even its own text.
-    assert_eq!(names(&b, "(broken"), ["Default"]);
+    // An invalid expression still works as a wildcard (KiCad tries both): its own text matches.
+    assert_eq!(names(&b, "(broken"), ["Diff", "Default"]);
+    // Regexes are anchored to the whole name, as KiCad does.
+    assert_eq!(names(&b, "x/D7"), ["Default"]);
     // Both a wildcard and a regex match: priority decides, repeatably.
     let b = board(&["/USB_SDA"], json!({"net_settings": {"classes": [
         {"name": "Default"}, {"name": "A", "priority": 5}, {"name": "B", "priority": 3}],
-        "netclass_patterns": [{"netclass": "A", "pattern": "/USB*"}, {"netclass": "B", "pattern": "re:SDA"}]}}));
+        "netclass_patterns": [{"netclass": "A", "pattern": "/USB*"}, {"netclass": "B", "pattern": ".*SDA"}]}}));
     for _ in 0..3 {
         assert_eq!(names(&b, "/USB_SDA"), ["B", "A", "Default"]);
     }

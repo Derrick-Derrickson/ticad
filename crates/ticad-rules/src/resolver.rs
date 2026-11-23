@@ -140,10 +140,10 @@ impl Resolver {
         }
         let mut implicit = None;
         if b.is_coupled_pair(a.net, c.net) {
-            let gap = |n: NetId| b.netclass_for(n).filter(|k| k.diff_pair_gap > 0 && k.diff_pair_gap < k.clearance).map(|k| k.diff_pair_gap);
+            let gap = |n: NetId| b.net_params(n).filter(|k| k.diff_pair_gap > 0 && k.diff_pair_gap < k.clearance).map(|k| k.diff_pair_gap);
             implicit = gap(a.net).or(gap(c.net));
         }
-        let nc = |n: NetId| b.netclass_for(n).map_or(b.rules.clearance, |k| k.clearance);
+        let nc = |n: NetId| b.net_clearance(n);
         let mut v = implicit.unwrap_or_else(|| nc(a.net).max(nc(c.net)));
         // Implicit results are max'ed with "classic" local clearances (zones) and the board min.
         for it in [a.item, c.item] {
@@ -157,7 +157,7 @@ impl Resolver {
     /// Upper bound on the clearance item `a` can require against *any* other item (sound:
     /// every custom rule that could match is included). Used to filter GPU candidates.
     pub fn clearance_bound(&self, b: &Board, a: Subject) -> Nm {
-        let nc = |n: NetId| b.netclass_for(n).map_or(b.rules.clearance, |k| k.clearance);
+        let nc = |n: NetId| b.net_clearance(n);
         let max_nc = b.rules.netclasses.iter().map(|k| k.clearance).chain([b.rules.clearance]).max().unwrap_or(0);
         let mut v = nc(a.net).max(b.rules.min_clearance).max(b.rules.min_hole_clearance);
         if let Some(l) = Self::local(b, a.item) {
@@ -193,7 +193,7 @@ impl Resolver {
     /// Per-item GPU filter data: implicit bound (mm), and for each clearance rule whether the
     /// item could be its A side / B side. Rules beyond 32 are folded into the base (sound).
     pub fn gpu_masks(&self, b: &Board, a: Subject) -> (f32, u32, u32) {
-        let nc = |n: NetId| b.netclass_for(n).map_or(b.rules.clearance, |k| k.clearance);
+        let nc = |n: NetId| b.net_clearance(n);
         let mut base = nc(a.net).max(b.rules.min_clearance).max(b.rules.min_hole_clearance);
         if let Some(l) = Self::local(b, a.item) {
             base = base.max(l);

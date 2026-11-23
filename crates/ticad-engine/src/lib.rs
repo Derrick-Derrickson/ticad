@@ -334,7 +334,13 @@ impl Engine {
             mm(r.min_copper_edge_clearance)
         );
         for c in &r.netclasses {
-            let _ = writeln!(o, "netclass {}: clearance {} track {} via {}/{} patterns {:?}", c.name, mm(c.clearance), mm(c.track_width), mm(c.via_diameter), mm(c.via_drill), c.patterns);
+            let prio = c.priority.map_or("-".to_string(), |p| p.to_string());
+            let _ = writeln!(
+                o,
+                "netclass {}: clearance {} track {} via {}/{} microvia {}/{} diffpair width {} gap {} via-gap {} priority {} patterns {:?}",
+                c.name, mm(c.clearance), mm(c.track_width), mm(c.via_diameter), mm(c.via_drill), mm(c.microvia_diameter), mm(c.microvia_drill),
+                mm(c.diff_pair_width), mm(c.diff_pair_gap), mm(c.diff_pair_via_gap), prio, c.patterns
+            );
         }
         let mut classes: Vec<(&String, &Vec<usize>)> = r.net_to_class.iter().collect();
         classes.sort();

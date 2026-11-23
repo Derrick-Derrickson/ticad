@@ -262,7 +262,8 @@ pub struct NetClass {
     /// KiCad class priority: lower wins. Classes without one rank after those with one, in
     /// declaration order. The Default class always ranks last.
     pub priority: Option<i64>,
-    /// Wildcard (`*`, `?`) patterns, or a regular expression written `re:<expr>`.
+    /// Net name patterns, each tried as a wildcard (`*`, `?`) and as a regular expression,
+    /// anchored to the whole name (KiCad's `netclass_patterns`).
     pub patterns: Vec<String>,
 }
 
@@ -438,8 +439,14 @@ impl Board {
         crate::netclass::classes_of(self, self.net_name(net)).first().map(|&i| &self.rules.netclasses[i])
     }
 
+    /// The net's effective class parameters (per-parameter fall-through across its classes).
+    /// Every consumer of class values goes through this, never through `netclass_for`.
+    pub fn net_params(&self, net: NetId) -> Option<crate::netclass::Effective<'_>> {
+        crate::netclass::effective(self, net)
+    }
+
     pub fn net_clearance(&self, net: NetId) -> Nm {
-        crate::netclass::effective(self, net).map_or(self.rules.clearance, |c| c.clearance)
+        self.net_params(net).map_or(self.rules.clearance, |c| c.clearance)
     }
     /// Are two nets the members of one differential pair?
     pub fn is_coupled_pair(&self, a: NetId, b: NetId) -> bool {
@@ -447,7 +454,7 @@ impl Board {
     }
 
     pub fn net_track_width(&self, net: NetId) -> Nm {
-        crate::netclass::effective(self, net).map_or(self.rules.track_width, |c| c.track_width)
+        self.net_params(net).map_or(self.rules.track_width, |c| c.track_width)
     }
 }
 
