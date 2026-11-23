@@ -82,6 +82,15 @@ struct Inner {
     /// Bumped (with `queues` held) whenever scope helpers are spawned, so a yielding owner that
     /// just found no pool work does not then sleep through them.
     helpers_spawned: AtomicUsize,
+    /// The worker pool. Replaced only while no job is pending (see `limit`).
+    pool: Mutex<Arc<rayon::ThreadPool>>,
+    /// Thread limit asked for, and the size of the pool built last.
+    wanted: AtomicUsize,
+    built: AtomicUsize,
+    /// Pool generation, bumped (with `pool` held) at each rebuild. Entries and pumps carry the
+    /// generation of the pool they were made for; a pump takes only entries of its own
+    /// generation, so a pump still alive on a replaced pool never runs a job.
+    generation: AtomicUsize,
 }
 
 impl Inner {
@@ -107,8 +116,11 @@ impl Inner {
     }
 
     /// Pop the next job this thread may start, if any.
-    fn take(&self, limit: usize) -> Result<Entry, Next> {
+    fn take(&self, limit: usize, generation: usize) -> Result<Entry, Next> {
         let mut q = self.queues.lock().unwrap();
+        if self.generation.load(Ordering::Acquire) != generation {
+            return Err(Next::Nothing);
+        }
         match self.next(&q, limit) {
             Next::Run(i) => Ok(q[i].pop_front().expect("queued")),
             other => Err(other),
@@ -124,13 +136,13 @@ impl Inner {
     /// so a job never runs on top of one of its own or a lower class. When the next job may
     /// start but not here, a pump with `spread` set asks every worker once; jobs held back by a
     /// pending higher class are started when that class finishes (see [`PendingGuard`]).
-    fn pump(self: Arc<Self>, spread: bool) {
+    fn pump(self: Arc<Self>, spread: bool, generation: usize) {
         loop {
-            match self.take(current_limit()) {
+            match self.take(current_limit(), generation) {
                 Ok(e) => e(),
                 Err(Next::NotHere) => {
                     if spread {
-                        self.spread();
+                        self.spread(generation);
                     }
                     return;
                 }
@@ -144,12 +156,12 @@ impl Inner {
     /// higher class's scope helpers) or waits; a helper (`owner == false`) instead gives up and
     /// returns `Err(())` so its worker is free for the higher class. Never runs the job's own or
     /// a lower class.
-    fn yield_to_higher(&self, class: JobClass, owner: bool) -> Result<(), ()> {
+    fn yield_to_higher(&self, class: JobClass, owner: bool, generation: usize) -> Result<(), ()> {
         let inner = self;
         let limit = class as usize;
         while inner.higher_waiting(class) {
             let spawned = inner.helpers_spawned.load(Ordering::Acquire);
-            if let Ok(e) = inner.take(limit) {
+            if let Ok(e) = inner.take(limit, generation) {
                 e();
                 continue;
             }
@@ -177,13 +189,13 @@ impl Inner {
     }
 
     /// One pump per worker; these do not spread again.
-    fn spread(self: &Arc<Self>) {
+    fn spread(self: &Arc<Self>, generation: usize) {
         let me = self.clone();
-        rayon::spawn_broadcast(move |_| me.clone().pump(false));
+        rayon::spawn_broadcast(move |_| me.clone().pump(false, generation));
     }
 }
 
-struct PendingGuard(Arc<Inner>, JobClass);
+struct PendingGuard(Arc<Inner>, JobClass, usize);
 impl Drop for PendingGuard {
     fn drop(&mut self) {
         self.0.pending[self.1 as usize].fetch_sub(1, Ordering::Release);
@@ -192,15 +204,14 @@ impl Drop for PendingGuard {
         self.0.changed.notify_all();
         // Queued jobs may have been held back by this one; offer them to every worker.
         if queued {
-            self.0.spread();
+            self.0.spread(self.2);
         }
+        self.0.apply_later();
     }
 }
 
 /// The scheduler: owns one rayon pool.
 pub struct Jobs {
-    pool: Mutex<Arc<rayon::ThreadPool>>,
-    wanted: AtomicUsize,
     inner: Arc<Inner>,
 }
 
@@ -240,9 +251,11 @@ impl Jobs {
     /// A scheduler with `threads` workers (at least one).
     pub fn new(threads: usize) -> Jobs {
         Jobs {
-            pool: Mutex::new(limit::build_pool(threads)),
-            wanted: AtomicUsize::new(threads.max(1)),
             inner: Arc::new(Inner {
+                pool: Mutex::new(limit::build_pool(threads)),
+                wanted: AtomicUsize::new(threads.max(1)),
+                built: AtomicUsize::new(threads.max(1)),
+                generation: AtomicUsize::new(0),
                 queues: Mutex::new(Default::default()),
                 pending: Default::default(),
                 changed: Condvar::new(),
@@ -252,7 +265,7 @@ impl Jobs {
     }
 
     pub fn threads(&self) -> usize {
-        self.pool.lock().unwrap().current_num_threads()
+        self.inner.locked_pool().current_num_threads()
     }
 
     /// Queue `f` as a job of `class`. Returns at once; the caller's thread never joins the pool.
@@ -264,26 +277,32 @@ impl Jobs {
         let (tx, rx) = mpsc::channel();
         let inner = self.inner.clone();
         let key = key.into();
-        let pool = self.locked_pool();
+        let pool = inner.locked_pool();
+        let generation = inner.generation.load(Ordering::Acquire);
         inner.pending[class as usize].fetch_add(1, Ordering::AcqRel);
         let entry: Entry = {
             let inner = inner.clone();
             Box::new(move || {
-                let _guard = PendingGuard(inner.clone(), class);
+                let guard = PendingGuard(inner.clone(), class, generation);
                 let _cur = CurrentGuard(CURRENT.with(|c| c.replace(Some(class))));
                 let ctx = JobCtx {
                     inner,
                     class,
+                    generation,
                     key,
                     _not_sync: PhantomData,
                 };
                 let r = catch_unwind(AssertUnwindSafe(|| f(&ctx)));
+                // Pending is counted down before the result is visible, so a caller that has
+                // the result sees an idle scheduler.
+                drop(guard);
                 let _ = tx.send(r);
             })
         };
         inner.queues.lock().unwrap()[class as usize].push_back(entry);
         inner.changed.notify_all();
-        pool.spawn(move || inner.pump(true));
+        let pumper = inner.clone();
+        pool.spawn(move || pumper.pump(true, generation));
         drop(pool);
         JobHandle { rx }
     }
@@ -301,6 +320,7 @@ impl Jobs {
 pub struct JobCtx {
     inner: Arc<Inner>,
     class: JobClass,
+    generation: usize,
     key: String,
     _not_sync: PhantomData<Cell<()>>,
 }
@@ -347,6 +367,7 @@ impl JobCtx {
         // join, which would run unrelated pool work (other jobs) on this stack.
         let latch = (Mutex::new((false, 0usize)), Condvar::new());
         let class = self.class;
+        let generation = self.generation;
         // Not `self`: `JobCtx` is not `Sync`, and helpers run on other workers.
         let inner = &self.inner;
         let helper = || {
@@ -370,7 +391,7 @@ impl JobCtx {
             });
             let _cur = CurrentGuard(CURRENT.with(|c| c.replace(Some(class))));
             // Helpers give their worker up to a higher class; the owner respawns them later.
-            while inner.yield_to_higher(class, false).is_ok() {
+            while inner.yield_to_higher(class, false, generation).is_ok() {
                 match next() {
                     Some(t) => t(),
                     None => break,
@@ -379,7 +400,7 @@ impl JobCtx {
             // This worker may be free now; a job no other worker could start may start here.
             if inner.queued() {
                 let inner = inner.clone();
-                rayon::spawn(move || inner.pump(false));
+                rayon::spawn(move || inner.pump(false, generation));
             }
         };
         rayon::scope(|s| {
@@ -406,7 +427,7 @@ impl JobCtx {
                 }
             });
             loop {
-                let _ = inner.yield_to_higher(class, true);
+                let _ = inner.yield_to_higher(class, true, generation);
                 spawn_helpers();
                 match next() {
                     Some(t) => t(),

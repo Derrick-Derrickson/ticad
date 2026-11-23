@@ -1,7 +1,18 @@
 //! Worker thread limit (REQ_UI_294, ARCH_CORE_010). The pool has `max_threads` workers, by
 //! default the cores the process may use. A changed limit is applied when the scheduler is
-//! idle: at once if it is idle now, otherwise when the next job is spawned after it went idle.
-//! Queued and running jobs are never dropped. Workers run at reduced priority; none is pinned.
+//! idle: at once if it is idle now, otherwise when the last queued or running job finishes
+//! (from a short-lived thread, never a worker of the pool being replaced). Queued and running
+//! jobs are never dropped. Workers run at reduced priority; none is pinned.
+//!
+//! A job's result becomes visible after the scheduler counts it as finished, so a caller that
+//! has the result and sets the limit sees an idle scheduler. Pool generations keep pumps that
+//! are still alive on a replaced pool from running jobs of the new one.
+//!
+//! Scope: this is the scheduler's limit only. Not yet wired: reading `TICAD_THREADS` at start
+//! (`Jobs::with_default_threads` has no caller), the preference `performance.max_threads` (no
+//! preferences store exists), and the `par_iter` calls in other crates, which still use rayon's
+//! global pool. REQ_UI_294 is met end to end only when the application builds its `Jobs` from
+//! the default and those callers run inside it.
 
 use super::{Inner, Jobs};
 use std::sync::atomic::Ordering;
@@ -43,6 +54,35 @@ impl Inner {
     pub(super) fn idle(&self) -> bool {
         self.pending.iter().all(|p| p.load(Ordering::Acquire) == 0)
     }
+
+    /// Lock the pool, first rebuilding it if the limit changed and nothing is queued or
+    /// running. A spawner keeps the guard until its job is counted as pending and tagged with
+    /// the pool's generation, so the pool is never replaced under a job in flight, and pumps
+    /// of the old pool (which may outlive the last job) ignore entries of the new one.
+    pub(super) fn locked_pool(&self) -> MutexGuard<'_, Arc<rayon::ThreadPool>> {
+        let mut pool = self.pool.lock().unwrap();
+        let want = self.wanted.load(Ordering::Acquire);
+        if self.built.load(Ordering::Acquire) != want && self.idle() {
+            *pool = build_pool(want);
+            self.built.store(want, Ordering::Release);
+            self.generation.fetch_add(1, Ordering::AcqRel);
+        }
+        pool
+    }
+
+    /// Called when a job finishes: if that left the scheduler idle with a changed limit
+    /// waiting, apply it from a short-lived thread (a worker must not replace its own pool).
+    pub(super) fn apply_later(self: &Arc<Self>) {
+        if self.built.load(Ordering::Acquire) != self.wanted.load(Ordering::Acquire)
+            && self.idle()
+        {
+            let me = self.clone();
+            // If the thread cannot start, the next spawn or `threads()` applies the limit.
+            let _ = std::thread::Builder::new()
+                .name("ticad-job-limit".into())
+                .spawn(move || drop(me.locked_pool()));
+        }
+    }
 }
 
 impl Jobs {
@@ -52,29 +92,15 @@ impl Jobs {
     }
 
     /// Set the number of workers (at least one). Applied now if no job is queued or running,
-    /// else at the next idle moment (see the module docs).
+    /// else when the last job finishes (see the module docs). Building a pool starts OS
+    /// threads, so call this from a worker or a settings thread, not the UI thread.
     pub fn set_max_threads(&self, n: usize) {
-        self.wanted.store(n.max(1), Ordering::Release);
-        self.apply_limit();
+        self.inner.wanted.store(n.max(1), Ordering::Release);
+        drop(self.inner.locked_pool());
+        self.inner.apply_later();
     }
 
     pub fn max_threads(&self) -> usize {
-        self.wanted.load(Ordering::Acquire)
-    }
-
-    /// Lock the pool, first rebuilding it if the limit changed and nothing is queued or
-    /// running. A spawner keeps the guard until its job is counted as pending and handed to
-    /// the pool, so the pool is never replaced under a job in flight.
-    pub(super) fn locked_pool(&self) -> MutexGuard<'_, Arc<rayon::ThreadPool>> {
-        let mut pool = self.pool.lock().unwrap();
-        let want = self.wanted.load(Ordering::Acquire);
-        if pool.current_num_threads() != want && self.inner.idle() {
-            *pool = build_pool(want);
-        }
-        pool
-    }
-
-    fn apply_limit(&self) {
-        drop(self.locked_pool());
+        self.inner.wanted.load(Ordering::Acquire)
     }
 }
