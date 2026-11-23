@@ -145,6 +145,28 @@ impl<T> Store<T> {
         None
     }
 
+    /// The id of the `n`-th live item in insertion order. O(1) while no slot has been removed,
+    /// otherwise O(chunks + CHUNK). Positional access (`store[n]`, `nth`) has the same cost:
+    /// hot loops over a store that has had removals should iterate with `iter_ids` and keep
+    /// ids instead of positions (follow-up before the 200k-track targets).
+    pub fn id_at(&self, n: usize) -> Option<ItemId> {
+        if n >= self.live {
+            return None;
+        }
+        if self.live == self.slots {
+            return Some(ItemId(u32::try_from(n).expect("slot fits u32")));
+        }
+        let mut rest = n;
+        for (ci, c) in self.spine.iter().enumerate() {
+            if rest < c.live {
+                let o = c.items.iter().enumerate().filter(|(_, s)| s.is_some()).nth(rest)?.0;
+                return Some(ItemId(u32::try_from(ci * CHUNK + o).expect("slot fits u32")));
+            }
+            rest -= c.live;
+        }
+        None
+    }
+
     /// Items in insertion order.
     pub fn iter(&self) -> Iter<'_, T> {
         Iter { store: self, slot: 0, remaining: self.live }

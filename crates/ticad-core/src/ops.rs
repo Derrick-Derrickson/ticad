@@ -43,6 +43,8 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             Ok(inv)
         }
         Op::RemoveTrack { uuid } => {
+            // Malformed boards with two live items sharing a UUID: only the first is indexed, so
+            // after it is removed the duplicate is not findable (the old Vec scan would find it).
             let i = b.tracks.by_uuid(&uuid).ok_or_else(|| OpError(format!("no track {uuid}")))?;
             Ok(Op::AddTrack(b.tracks.remove(i).expect("indexed track is live")))
         }

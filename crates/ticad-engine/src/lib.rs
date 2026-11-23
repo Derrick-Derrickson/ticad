@@ -599,8 +599,8 @@ impl Engine {
         let what: Vec<String> = ops
             .iter()
             .filter_map(|o| match o {
-                Op::RemoveTrack { uuid } => b.tracks.iter().find(|t| &t.uuid == uuid).map(|t| format!("track {} [{}]", t.layer, b.net_name(t.net))),
-                Op::RemoveVia { uuid } => b.vias.iter().find(|v| &v.uuid == uuid).map(|v| format!("via [{}]", b.net_name(v.net))),
+                Op::RemoveTrack { uuid } => b.tracks.by_uuid(uuid).and_then(|i| b.tracks.get(i)).map(|t| format!("track {} [{}]", t.layer, b.net_name(t.net))),
+                Op::RemoveVia { uuid } => b.vias.by_uuid(uuid).and_then(|i| b.vias.get(i)).map(|v| format!("via [{}]", b.net_name(v.net))),
                 _ => None,
             })
             .collect();
@@ -1337,12 +1337,12 @@ impl Engine {
         let nets: std::collections::BTreeSet<NetId> = removed.iter().map(|t| t.net).collect();
         let before: usize = ticad_conn::ratsnest(&b).iter().filter(|e| nets.contains(&e.net)).count();
         let mut b3 = b2.clone();
-        r2.tracks.iter().cloned().for_each(|t| {
-                b3.tracks.push(t);
-            });
-        r2.vias.iter().cloned().for_each(|v| {
-                b3.vias.push(v);
-            });
+        for t in &r2.tracks {
+            b3.tracks.push(t.clone());
+        }
+        for v in &r2.vias {
+            b3.vias.push(v.clone());
+        }
         let mut repairs: Vec<Op> = Vec::new();
         for _ in 0..2 {
             let edges: Vec<_> = ticad_conn::ratsnest(&b3).into_iter().filter(|e| nets.contains(&e.net)).collect();

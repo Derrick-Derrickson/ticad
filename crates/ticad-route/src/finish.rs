@@ -151,12 +151,12 @@ fn key(e: &RatsnestEdge) -> (NetId, Point, Point) {
 }
 
 fn add_route(b: &mut Board, r: &Route) {
-    r.tracks.iter().cloned().for_each(|t| {
-        b.tracks.push(t);
-    });
-    r.vias.iter().cloned().for_each(|v| {
-        b.vias.push(v);
-    });
+    for t in &r.tracks {
+        b.tracks.push(t.clone());
+    }
+    for v in &r.vias {
+        b.vias.push(v.clone());
+    }
 }
 
 /// Ways to start a route at one end of a connection: (start, layer).
