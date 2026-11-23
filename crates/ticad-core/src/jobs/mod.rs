@@ -1,5 +1,5 @@
 //! Job scheduler core (ARCH_CORE_004, ARCH_CORE_005): one worker pool, four job classes and
-//! co-operative yielding between tasks. Keys, progress and the thread limit come later.
+//! co-operative yielding between tasks. Keys and progress come later. The thread limit is in `limit`.
 //!
 //! Every job is queued in a per-class FIFO, and pool tasks ("pumps") start queued jobs, highest
 //! class first. A job starts only while no job of a higher class is queued or running. Inside a
@@ -18,6 +18,9 @@
 //! - Only a scope owner waits for a higher class, and [`JobCtx`] is not `Sync`, so `scope` runs
 //!   on the job's own stack and never inside rayon work. Helpers never wait: they return to the
 //!   pool instead.
+
+mod limit;
+pub use limit::{default_threads, threads_from_env, ENV_THREADS};
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -196,7 +199,8 @@ impl Drop for PendingGuard {
 
 /// The scheduler: owns one rayon pool.
 pub struct Jobs {
-    pool: rayon::ThreadPool,
+    pool: Mutex<Arc<rayon::ThreadPool>>,
+    wanted: AtomicUsize,
     inner: Arc<Inner>,
 }
 
@@ -235,13 +239,9 @@ impl<R> JobHandle<R> {
 impl Jobs {
     /// A scheduler with `threads` workers (at least one).
     pub fn new(threads: usize) -> Jobs {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads.max(1))
-            .thread_name(|i| format!("ticad-job-{i}"))
-            .build()
-            .expect("job pool");
         Jobs {
-            pool,
+            pool: Mutex::new(limit::build_pool(threads)),
+            wanted: AtomicUsize::new(threads.max(1)),
             inner: Arc::new(Inner {
                 queues: Mutex::new(Default::default()),
                 pending: Default::default(),
@@ -252,7 +252,7 @@ impl Jobs {
     }
 
     pub fn threads(&self) -> usize {
-        self.pool.current_num_threads()
+        self.pool.lock().unwrap().current_num_threads()
     }
 
     /// Queue `f` as a job of `class`. Returns at once; the caller's thread never joins the pool.
@@ -264,6 +264,7 @@ impl Jobs {
         let (tx, rx) = mpsc::channel();
         let inner = self.inner.clone();
         let key = key.into();
+        let pool = self.locked_pool();
         inner.pending[class as usize].fetch_add(1, Ordering::AcqRel);
         let entry: Entry = {
             let inner = inner.clone();
@@ -282,7 +283,8 @@ impl Jobs {
         };
         inner.queues.lock().unwrap()[class as usize].push_back(entry);
         inner.changed.notify_all();
-        self.pool.spawn(move || inner.pump(true));
+        pool.spawn(move || inner.pump(true));
+        drop(pool);
         JobHandle { rx }
     }
 }
