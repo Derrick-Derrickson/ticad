@@ -358,7 +358,7 @@ fn jobs_nested_rayon_in_jobs_and_tasks_of_mixed_classes_completes() {
     for round in 0..3 {
         for (k, &c) in classes.iter().enumerate() {
             // Jobs that use rayon directly, nested joins and par_iter.
-            hs.push(jobs.spawn(c, "direct", |_| {
+            hs.push(jobs.spawn(c, format!("direct{round}"), |_| {
                 let a = nested_sum(0, 32);
                 let b: u64 = (0..32u64)
                     .into_par_iter()
@@ -367,7 +367,7 @@ fn jobs_nested_rayon_in_jobs_and_tasks_of_mixed_classes_completes() {
                 a + b - 496 - (0..32u64).map(|i| 2 * i + 1).sum::<u64>() + 1
             }));
             // Jobs whose scope tasks use nested rayon.
-            hs.push(jobs.spawn(c, "scope", |ctx| {
+            hs.push(jobs.spawn(c, format!("scope{round}"), |ctx| {
                 let sum = AtomicUsize::new(0);
                 ctx.scope(|s| {
                     for _ in 0..12 {
