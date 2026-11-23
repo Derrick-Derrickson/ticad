@@ -41,6 +41,11 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
         }
         r
     };
+    let existing = match op {
+        Op::Remove(r) => crate::ops::find_item(b, r),
+        Op::Replace(i) => crate::ops::find_item(b, &crate::ops::ItemRef::new(i.kind(), i.uuid())),
+        _ => None,
+    };
     Some(match op {
         Op::AddTrack(t) => track_bbox(t),
         Op::AddVia(v) => via(v),
@@ -58,6 +63,41 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             .and_then(|f| f.pads.iter().find(|p| p.number == *pad))
             .map_or(Rect::EMPTY, pad_bbox),
         Op::SetZoneFills { .. } => return None,
+        Op::Add(item) => return item_bounds(item),
+        Op::AddPad { pad, .. } => pad_bbox(pad),
+        Op::Remove(_) => return existing.and_then(|i| item_bounds(&i)),
+        // Old and new bounds: the item as stored now, and the replacement.
+        Op::Replace(item) => match (item_bounds(item), existing.and_then(|i| item_bounds(&i))) {
+            (Some(a), Some(b)) => a.union(&b),
+            _ => return None,
+        },
+        Op::SetSetting { .. } => return None,
+    })
+}
+
+/// Bounds of one item on its layers (None = affects the whole board; empty = no geometry).
+fn item_bounds(item: &ticad_model::Item) -> Option<ticad_model::Rect> {
+    use ticad_model::geom::{graphic_bbox, pad_bbox, track_bbox};
+    use ticad_model::{Item, Rect};
+    Some(match item {
+        Item::Track(t) => track_bbox(t),
+        Item::Via(v) => Rect::from_points(v.pos, v.pos).inflate(v.size / 2),
+        Item::Pad(p) => pad_bbox(p),
+        Item::Graphic(g) => graphic_bbox(g),
+        Item::Footprint(f) => {
+            let r = f.pads.iter().fold(Rect::EMPTY, |r, p| r.union(&pad_bbox(p)));
+            f.graphics.iter().fold(r, |r, g| r.union(&graphic_bbox(g)))
+        }
+        Item::Zone(z) => {
+            let mut r = Rect::EMPTY;
+            for p in z.outline.iter().flatten().chain(z.fills.iter().flat_map(|(_, p)| p)) {
+                r.add_point(*p);
+            }
+            r
+        }
+        Item::Stackup(_) => return None,
+        // Placeholder kinds with no board geometry yet.
+        _ => Rect::EMPTY,
     })
 }
 
@@ -304,7 +344,7 @@ impl Session {
 fn label(inv: &[Op]) -> String {
     let (mut at, mut rt, mut av, mut rv, mut fills) = (0, 0, 0, 0, 0);
     let mut moved: Vec<&str> = Vec::new();
-    let mut nets = 0;
+    let (mut nets, mut other) = (0, 0);
     for op in inv {
         match op {
             Op::RemoveTrack { .. } => at += 1,
@@ -314,6 +354,7 @@ fn label(inv: &[Op]) -> String {
             Op::PlaceFootprint { reference, .. } => moved.push(reference),
             Op::SetZoneFills { .. } => fills += 1,
             Op::SetNet { .. } | Op::SetPadNet { .. } => nets += 1,
+            Op::Add(_) | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } => other += 1,
         }
     }
     let mut parts = Vec::new();
@@ -330,6 +371,9 @@ fn label(inv: &[Op]) -> String {
     }
     if nets > 0 {
         parts.push(format!("{nets} net changes"));
+    }
+    if other > 0 {
+        parts.push(format!("{other} item edits"));
     }
     if parts.is_empty() {
         "(no change)".into()
