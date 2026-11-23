@@ -751,6 +751,7 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
             diff_pair_via_gap: mm(c.diff_pair_via_gap),
             priority: c.priority,
             patterns: c.patterns.clone(),
+            regexes: crate::netclass::compile_patterns(&c.patterns),
         });
     }
     for (net, cls) in &s.assignments {

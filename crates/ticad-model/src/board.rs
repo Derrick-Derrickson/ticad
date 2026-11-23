@@ -265,6 +265,8 @@ pub struct NetClass {
     /// Net name patterns, each tried as a wildcard (`*`, `?`) and as a regular expression,
     /// anchored to the whole name (KiCad's `netclass_patterns`).
     pub patterns: Vec<String>,
+    /// `patterns` compiled once when the rules are built (see `netclass::compile_patterns`).
+    pub(crate) regexes: Vec<Option<std::sync::Arc<crate::netclass::Regex>>>,
 }
 
 /// KiCad's diff-pair suffix match (BOARD::MatchDpSuffix): the complementary net name for

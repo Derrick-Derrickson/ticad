@@ -5,55 +5,47 @@
 //! expression, anchored to the whole net name, with no prefix. The regular expression engine
 //! simulates the automaton state set, so match time is O(pattern x name) with no backtracking.
 
-use crate::board::{glob_match, Board};
+use crate::board::{glob_match, Board, NetClass};
 use crate::units::Nm;
 use crate::NetId;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
+
+/// Compile a class's patterns as whole-name regular expressions (`None`: not a valid one).
+/// Done once when the rules are built, so lookups during parallel work are read-only.
+pub(crate) fn compile_patterns(pats: &[String]) -> Vec<Option<Arc<Regex>>> {
+    pats.iter().map(|p| Regex::new_full(p).ok().map(Arc::new)).collect()
+}
+
+/// Is `name` matched by any of the class's patterns (wildcard or regular expression)?
+fn class_matches(c: &NetClass, name: &str) -> bool {
+    c.patterns.iter().enumerate().any(|(k, p)| {
+        glob_match(p, name)
+            || match c.regexes.get(k) {
+                Some(r) => r.as_ref().is_some_and(|r| r.is_match(name)),
+                None => pattern_matches(p, name), // patterns edited after the rules were built
+            }
+    })
+}
 
 /// Indices into `board.rules.netclasses` of the classes `net` belongs to, best first: by
 /// priority (lower wins; unset ranks after set; ties by declaration order), Default last.
 /// Always deterministic. Empty only when the board has no classes.
 pub fn classes_of(b: &Board, net: &str) -> Vec<usize> {
     let cs = &b.rules.netclasses;
-    let mut hit: Vec<usize> = b.rules.net_to_class.get(net).cloned().unwrap_or_default();
-    for (i, c) in cs.iter().enumerate() {
-        if !hit.contains(&i) && c.patterns.iter().any(|p| pattern_matches(p, net)) {
-            hit.push(i);
-        }
-    }
-    hit.retain(|&i| i < cs.len());
+    let explicit = b.rules.net_to_class.get(net);
+    let mut hit: Vec<usize> = (0..cs.len())
+        .filter(|&i| cs[i].name == "Default" || explicit.is_some_and(|e| e.contains(&i)) || class_matches(&cs[i], net))
+        .collect();
     hit.sort_by_key(|&i| (cs[i].name == "Default", cs[i].priority.unwrap_or(i64::MAX), i));
-    hit.dedup();
-    if let Some(d) = cs.iter().position(|c| c.name == "Default") {
-        if !hit.contains(&d) {
-            hit.push(d);
-        }
-    }
     hit
 }
 
 /// Does `pat` match the whole net name `name`? As in KiCad, every pattern is tried both as a
 /// regular expression and as a wildcard (`*`, `?`), each anchored to the whole name; there is
 /// no prefix. A pattern that is not a valid regular expression is still tried as a wildcard.
+/// Compiles the expression on every call: board lookups use the classes' precompiled copies.
 pub fn pattern_matches(pat: &str, name: &str) -> bool {
-    glob_match(pat, name) || compiled(pat).is_some_and(|r| r.is_match(name))
-}
-
-/// Compiled whole-name regular expressions by pattern text (`None`: not a valid expression).
-/// Bounded; cleared when full. Keyed by text, so board edits can never leave it stale.
-fn compiled(pat: &str) -> Option<Arc<Regex>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<Regex>>>>> = OnceLock::new();
-    let mut m = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(r) = m.get(pat) {
-        return r.clone();
-    }
-    if m.len() >= 4096 {
-        m.clear();
-    }
-    let r = Regex::new_full(pat).ok().map(Arc::new);
-    m.insert(pat.to_owned(), r.clone());
-    r
+    glob_match(pat, name) || Regex::new_full(pat).is_ok_and(|r| r.is_match(name))
 }
 
 /// A net's effective parameters (see [`effective`]); `name` is the best class's.
@@ -72,48 +64,26 @@ pub struct Effective<'a> {
 }
 
 /// The class a net actually gets: for every parameter the value of the best class that sets
-/// it (a value of 0 is "not set" and falls through); the name is the best class's. Does not
-/// allocate or clone the classes.
+/// it (a value of 0 is "not set" and falls through); the name is the best class's. Derived from [`classes_of`].
 pub fn effective(b: &Board, net: NetId) -> Option<Effective<'_>> {
     let cs = &b.rules.netclasses;
-    let name = b.net_name(net);
-    let explicit = b.rules.net_to_class.get(name);
-    type Key = (bool, i64, usize);
-    let mut top: Option<Key> = None;
-    let mut best: [Option<(Key, Nm)>; 9] = [None; 9];
-    for (i, c) in cs.iter().enumerate() {
-        let is_default = c.name == "Default";
-        let member = is_default || explicit.is_some_and(|e| e.contains(&i)) || c.patterns.iter().any(|p| pattern_matches(p, name));
-        if !member {
-            continue;
-        }
-        let key: Key = (is_default, c.priority.unwrap_or(i64::MAX), i);
-        if top.is_none_or(|t| key < t) {
-            top = Some(key);
-        }
-        let vals = [c.clearance, c.track_width, c.via_diameter, c.via_drill, c.microvia_diameter, c.microvia_drill, c.diff_pair_width, c.diff_pair_gap, c.diff_pair_via_gap];
-        for (slot, v) in best.iter_mut().zip(vals) {
-            if v != 0 && slot.is_none_or(|(k, _)| key < k) {
-                *slot = Some((key, v));
-            }
-        }
-    }
-    let v = |k: usize| best[k].map_or(0, |(_, v)| v);
+    let order = classes_of(b, b.net_name(net));
+    let first = |get: fn(&NetClass) -> Nm| order.iter().map(|&i| get(&cs[i])).find(|&v| v != 0).unwrap_or(0);
     Some(Effective {
-        name: cs[top?.2].name.as_str(),
-        clearance: v(0),
-        track_width: v(1),
-        via_diameter: v(2),
-        via_drill: v(3),
-        microvia_diameter: v(4),
-        microvia_drill: v(5),
-        diff_pair_width: v(6),
-        diff_pair_gap: v(7),
-        diff_pair_via_gap: v(8),
+        name: cs[*order.first()?].name.as_str(),
+        clearance: first(|c| c.clearance),
+        track_width: first(|c| c.track_width),
+        via_diameter: first(|c| c.via_diameter),
+        via_drill: first(|c| c.via_drill),
+        microvia_diameter: first(|c| c.microvia_diameter),
+        microvia_drill: first(|c| c.microvia_drill),
+        diff_pair_width: first(|c| c.diff_pair_width),
+        diff_pair_gap: first(|c| c.diff_pair_gap),
+        diff_pair_via_gap: first(|c| c.diff_pair_via_gap),
     })
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Inst {
     Char(char),
     Any,
@@ -140,12 +110,15 @@ enum Node {
 
 /// A small regular expression: literals, `.`, classes `[a-z]` `[^x]`, `\d \w \s` (and
 /// uppercase negations), escapes, groups, `|`, `* + ?`, `{n}` `{n,}` `{n,m}`, `^`, `$`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Regex {
     prog: Vec<Inst>,
 }
 
 const MAX_PROG: usize = 5000;
+/// Most `emit` calls one pattern may cost. Bounds compile time even when repeated atoms emit
+/// no instructions (`(){1000}{1000}`), which `MAX_PROG` alone does not.
+const MAX_WORK: usize = 100_000;
 /// Deepest group nesting (and longest quantifier chain on one atom) the parser accepts.
 const MAX_DEPTH: usize = 64;
 
@@ -170,12 +143,12 @@ impl Regex {
             node = Node::Cat(vec![Node::Start, node, Node::End]);
         }
         let mut prog = Vec::new();
-        emit(&node, &mut prog, 0)?;
+        emit(&node, &mut prog, 0, &mut 0)?;
         prog.push(Inst::Match);
         Ok(Regex { prog })
     }
 
-    /// Search `text` for a match anywhere.
+    /// Search `text` for a match anywhere (`new`), or a match of the whole text (`new_full`).
     pub fn is_match(&self, text: &str) -> bool {
         let t: Vec<char> = text.chars().collect();
         let mut cur: Vec<usize> = Vec::new();
@@ -229,8 +202,9 @@ impl Regex {
     }
 }
 
-fn emit(n: &Node, p: &mut Vec<Inst>, depth: usize) -> Result<(), String> {
-    if p.len() > MAX_PROG {
+fn emit(n: &Node, p: &mut Vec<Inst>, depth: usize, work: &mut usize) -> Result<(), String> {
+    *work += 1;
+    if *work > MAX_WORK || p.len() > MAX_PROG {
         return Err("pattern too large".into());
     }
     if depth > MAX_DEPTH * 4 {
@@ -245,7 +219,7 @@ fn emit(n: &Node, p: &mut Vec<Inst>, depth: usize) -> Result<(), String> {
         Node::End => p.push(Inst::End),
         Node::Cat(v) => {
             for x in v {
-                emit(x, p, depth + 1)?;
+                emit(x, p, depth + 1, work)?;
             }
         }
         Node::Alt(v) => {
@@ -254,13 +228,13 @@ fn emit(n: &Node, p: &mut Vec<Inst>, depth: usize) -> Result<(), String> {
                 if k + 1 < v.len() {
                     let split = p.len();
                     p.push(Inst::Split(split + 1, 0));
-                    emit(x, p, depth + 1)?;
+                    emit(x, p, depth + 1, work)?;
                     jumps.push(p.len());
                     p.push(Inst::Jmp(0));
                     let here = p.len();
                     p[split] = Inst::Split(split + 1, here);
                 } else {
-                    emit(x, p, depth + 1)?;
+                    emit(x, p, depth + 1, work)?;
                 }
             }
             let end = p.len();
@@ -270,13 +244,13 @@ fn emit(n: &Node, p: &mut Vec<Inst>, depth: usize) -> Result<(), String> {
         }
         Node::Rep(x, min, max) => {
             for _ in 0..*min {
-                emit(x, p, depth + 1)?;
+                emit(x, p, depth + 1, work)?;
             }
             match max {
                 None => {
                     let split = p.len();
                     p.push(Inst::Split(split + 1, 0));
-                    emit(x, p, depth + 1)?;
+                    emit(x, p, depth + 1, work)?;
                     p.push(Inst::Jmp(split));
                     let end = p.len();
                     p[split] = Inst::Split(split + 1, end);
@@ -286,7 +260,7 @@ fn emit(n: &Node, p: &mut Vec<Inst>, depth: usize) -> Result<(), String> {
                     for _ in *min..*m {
                         splits.push(p.len());
                         p.push(Inst::Split(0, 0));
-                        emit(x, p, depth + 1)?;
+                        emit(x, p, depth + 1, work)?;
                     }
                     let end = p.len();
                     for s in splits {
@@ -461,6 +435,15 @@ mod tests {
         assert!(!Regex::new_full("D[0-9]+").unwrap().is_match("xD12"));
         assert!(Regex::new_full("a|b").unwrap().is_match("b"));
         assert!(!Regex::new_full("a|b").unwrap().is_match("ab"));
+        assert!(Regex::new("a{,3}").is_err());
+    }
+    #[test]
+    fn empty_repeats_are_bounded() {
+        let t = std::time::Instant::now();
+        assert!(Regex::new("(){1000}{1000}{1000}").is_err());
+        assert!(Regex::new(&format!("(){}", "{1000}".repeat(64))).is_err());
+        assert!(t.elapsed().as_secs() < 5);
+        assert!(Regex::new("(){1000}x{1000}").is_ok());
     }
     #[test]
     fn nesting_is_bounded() {

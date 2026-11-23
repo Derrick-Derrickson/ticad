@@ -1186,27 +1186,21 @@ impl Engine {
         if !n.patterns.is_empty() {
             let pats = ns.entry("netclass_patterns").or_insert_with(|| json!([])).as_array_mut().ok_or_else(|| EngineError("netclass_patterns is not a list".into()))?;
             for p in &n.patterns {
-                // A pattern belongs to one class: move it if another class had it.
-                pats.retain(|x| x.get("pattern").and_then(|y| y.as_str()) != Some(p.as_str()));
+                // A net may be in several classes: only drop a duplicate of this very entry.
+                pats.retain(|x| !(x.get("pattern").and_then(|y| y.as_str()) == Some(p.as_str()) && x.get("netclass").and_then(|y| y.as_str()) == Some(name)));
                 pats.push(json!({ "netclass": name, "pattern": p }));
             }
-            // Explicit per-net assignments win over patterns: move those nets too.
-            if let Some(asg) = ns.get_mut("netclass_assignments").and_then(|a| a.as_object_mut()) {
-                for p in &n.patterns {
-                    for (net, cls) in asg.iter_mut() {
-                        if ticad_model::glob_match(p, net) {
-                            *cls = json!(name);
-                        }
-                    }
-                }
-            }
+            // Explicit per-net assignments (string or KiCad 9 array) are left untouched.
         }
         let text = serde_json::to_string_pretty(&v).map_err(|e| EngineError(e.to_string()))?;
         std::fs::write(&pro, text + "\n").map_err(|e| EngineError(format!("{}: {e}", pro.display())))?;
         self.reload_rules()?;
         let b = self.board()?;
         let cls = b.rules.netclasses.iter().find(|c| c.name == name);
-        let members = (1..b.nets.len()).filter(|&i| b.netclass_for(NetId(i as u32)).is_some_and(|c| c.name == name)).count();
+        let members = (1..b.nets.len()).filter(|&i| {
+            let idx = b.rules.netclasses.iter().position(|c| c.name == name);
+            idx.is_some_and(|k| ticad_model::netclass::classes_of(b, b.net_name(NetId(i as u32))).contains(&k))
+        }).count();
         Ok(format!(
             "{} netclass {name} in {}: clearance {} width {} via {}/{} | {members} net(s) in it",
             if created { "created" } else { "updated" },

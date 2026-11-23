@@ -421,7 +421,8 @@ impl Engine {
     pub fn net(&self, name: &str) -> R<String> {
         let b = self.board()?;
         let id = b.net(name).ok_or_else(|| EngineError(format!("no net '{name}'")))?;
-        let mut o = format!("net {name}: class {} clearance {} width {}\n", b.netclass_for(id).map_or("Default", |c| c.name.as_str()), mm(b.net_clearance(id)), mm(b.net_track_width(id)));
+        let classes: Vec<&str> = ticad_model::netclass::classes_of(b, name).into_iter().map(|i| b.rules.netclasses[i].name.as_str()).collect();
+        let mut o = format!("net {name}: class {} clearance {} width {}\n", if classes.is_empty() { "Default".to_owned() } else { classes.join(", ") }, mm(b.net_clearance(id)), mm(b.net_track_width(id)));
         let pads: Vec<String> = b.footprints.iter().flat_map(|f| f.pads.iter().filter(|p| p.net == id).map(move |p| format!("{}.{}@{}", f.reference, p.number, p.pos))).collect();
         let _ = writeln!(o, "pads ({}): {}", pads.len(), pads.join(" "));
         let tracks = b.tracks.iter().filter(|t| t.net == id).count();
