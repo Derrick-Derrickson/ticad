@@ -69,9 +69,19 @@ fn zone(uuid: &str) -> Zone {
     }
 }
 
-/// A new item of `kind` (uuid "new-<kind>") for the board `b`, and a changed copy of it.
-fn sample(b: &Board, kind: ItemKind) -> (Item, Item) {
-    let id = format!("new-{}", kind.name());
+/// Give every pad and graphic of `f` a uuid of its own, derived from `id`.
+fn reid(f: &mut Footprint, id: &str) {
+    for (i, p) in f.pads.iter_mut().enumerate() {
+        p.uuid = format!("{id}-pad-{i}");
+    }
+    for (i, g) in f.graphics.iter_mut().enumerate() {
+        g.uuid = format!("{id}-g-{i}");
+    }
+}
+
+/// A new item of `kind` with uuid `id` for the board `b`, and a changed copy of it.
+fn sample(b: &Board, kind: ItemKind, id: &str) -> (Item, Item) {
+    let id = id.to_owned();
     match kind {
         ItemKind::Track => {
             let t = track(&id, Point::mm(1.0, 1.0), Point::mm(4.0, 1.0));
@@ -96,11 +106,9 @@ fn sample(b: &Board, kind: ItemKind) -> (Item, Item) {
         }
         ItemKind::Footprint => {
             let mut f = b.footprints[0].clone();
-            f.uuid = id;
-            f.reference = "R2".into();
-            f.pads[0].uuid = "fp2-pad-1".into();
-            f.pads[1].uuid = "fp2-pad-2".into();
-            f.graphics[0].uuid = "fp2-g-1".into();
+            f.reference = format!("R-{id}");
+            f.uuid = id.clone();
+            reid(&mut f, &id);
             let mut g = f.clone();
             g.value = "22k".into();
             (Item::Footprint(f), Item::Footprint(g))
@@ -113,7 +121,7 @@ fn sample(b: &Board, kind: ItemKind) -> (Item, Item) {
             let g = graphic(&id);
             (Item::Graphic(g.clone()), Item::Graphic(Graphic { width: 200_000, ..g }))
         }
-        ItemKind::Stackup => (Item::Stackup(stack::Stackup { uuid: id }), Item::Stackup(stack::Stackup { uuid: format!("new-{}", kind.name()) })),
+        ItemKind::Stackup => same(Item::Stackup(stack::Stackup { uuid: id })),
         ItemKind::Padstack => same(Item::Padstack(padstack::Padstack { uuid: id })),
         ItemKind::PadShape => same(Item::PadShape(padshape::PadShapeDef { uuid: id })),
         ItemKind::Area => same(Item::Area(area::Area { uuid: id })),
@@ -133,17 +141,12 @@ fn same(i: Item) -> (Item, Item) {
     (i.clone(), i)
 }
 
-/// Every item of a kind, sorted by uuid (undo of a removal re-appends, so order is not compared).
-fn items(b: &Board, kind: ItemKind) -> Vec<Item> {
-    let mut v: Vec<Item> = b.item_ids(kind).into_iter().map(|id| b.item(id).unwrap()).collect();
-    v.sort_by(|a, b| a.uuid().cmp(b.uuid()));
-    v
-}
-
-fn with(mut base: Vec<Item>, extra: &Item) -> Vec<Item> {
-    base.push(extra.clone());
-    base.sort_by(|a, b| a.uuid().cmp(b.uuid()));
-    base
+/// The whole board as text, in list order (`Board` has no `PartialEq`; the net index is a hash map
+/// that is fully determined by `nets`, so it is left out).
+fn snap(b: &Board) -> String {
+    let mut b = b.clone();
+    b.net_index.clear();
+    format!("{b:?}")
 }
 
 fn add_op(b: &Board, item: &Item) -> Op {
@@ -158,36 +161,43 @@ fn add_op(b: &Board, item: &Item) -> Op {
 fn req_ui_174_undo_redo_every_item_kind() {
     for kind in ItemKind::ALL {
         let mut s = session(kind.name());
-        let (new, changed) = sample(&s.board, kind);
-        let r = ItemRef::new(kind, new.uuid());
-        let s0 = items(&s.board, kind);
-        let s1 = with(s0.clone(), &new);
-        let s2 = with(s0.clone(), &changed);
-        let s3 = s0.clone();
-        let at = |s: &Session, want: &Vec<Item>, step: &str| assert_eq!(&items(&s.board, kind), want, "{kind:?}: {step}");
+        // Two items of the kind already on the board (after any the file has), so removing the
+        // first one is not removing the last.
+        for id in ["seed-1", "seed-2"] {
+            let (seed, _) = sample(&s.board, kind, id);
+            let op = add_op(&s.board, &seed);
+            ops::apply(&mut s.board, op).unwrap();
+        }
+        let (new, changed) = sample(&s.board, kind, "new");
+        let r = ItemRef::new(kind, "seed-1");
+        let name = |step: &str| format!("{kind:?}: {step}");
 
+        let b0 = snap(&s.board);
         let add = add_op(&s.board, &new);
         s.apply(vec![add]).unwrap();
-        at(&s, &s1, "after add");
+        let b1 = snap(&s.board);
+        assert_ne!(b1, b0, "{}", name("add changes the board"));
         s.apply(vec![Op::Replace(changed.clone())]).unwrap();
-        at(&s, &s2, "after replace");
+        let b2 = snap(&s.board);
         s.apply(vec![Op::Remove(r.clone())]).unwrap();
-        at(&s, &s3, "after remove");
+        let b3 = snap(&s.board);
+        assert_ne!(b3, b2, "{}", name("remove changes the board"));
+        assert!(ops::find_item(&s.board, &r).is_none());
 
         assert!(s.undo());
-        at(&s, &s2, "undo remove");
+        assert_eq!(snap(&s.board), b2, "{}", name("undo remove"));
         assert!(s.undo());
-        at(&s, &s1, "undo replace");
+        assert_eq!(snap(&s.board), b1, "{}", name("undo replace"));
         assert!(s.undo());
-        at(&s, &s0, "undo add");
+        assert_eq!(snap(&s.board), b0, "{}", name("undo add"));
         assert!(!s.undo());
 
         assert!(s.redo());
-        at(&s, &s1, "redo add");
+        assert_eq!(snap(&s.board), b1, "{}", name("redo add"));
         assert!(s.redo());
-        at(&s, &s2, "redo replace");
+        assert_eq!(snap(&s.board), b2, "{}", name("redo replace"));
         assert!(s.redo());
-        at(&s, &s3, "redo remove");
+        assert_eq!(snap(&s.board), b3, "{}", name("redo remove"));
         assert!(!s.redo());
     }
 }
@@ -196,6 +206,9 @@ fn req_ui_174_undo_redo_every_item_kind() {
 #[test]
 fn req_ui_174_footprint_graphic_and_setting_undo() {
     let mut s = session("fpg");
+    let g2 = Graphic { uuid: "fpg-2".into(), ..graphic("x") };
+    s.apply(vec![Op::Insert { item: Item::Graphic(g2), parent: Some("fp-1".into()), after: Some("fpg-1".into()), skip_unnamed: 0 }]).unwrap();
+    let before = snap(&s.board);
     let all0 = s.board.footprints[0].graphics.clone();
     let g0 = all0.iter().find(|g| g.uuid == "fpg-1").unwrap().clone();
     let g1 = Graphic { width: 300_000, ..g0.clone() };
@@ -205,6 +218,7 @@ fn req_ui_174_footprint_graphic_and_setting_undo() {
     assert_eq!(s.board.footprints[0].graphics.len(), all0.len() - 1);
     assert!(s.undo() && s.undo());
     assert_eq!(s.board.footprints[0].graphics, all0);
+    assert_eq!(snap(&s.board), before);
 
     let c0 = s.board.rules.clearance;
     s.apply(vec![Op::SetSetting { path: "rules.clearance".into(), value: Value::Length(123_000) }]).unwrap();
@@ -220,21 +234,85 @@ fn req_ui_174_footprint_graphic_and_setting_undo() {
 #[test]
 fn ops_group_is_all_or_nothing() {
     let mut s = session("atomic");
-    let rev = s.rev();
-    let t = track("t1", Point::mm(1.0, 1.0), Point::mm(2.0, 1.0));
+    let t = |n: &str, y: f64| track(n, Point::mm(1.0, y), Point::mm(2.0, y));
+    s.apply(vec![Op::Add(Item::Track(t("t0", 1.0))), Op::Add(Item::Track(t("t1", 2.0)))]).unwrap();
+    let (rev, before) = (s.rev(), snap(&s.board));
     let r = s.apply(vec![
-        Op::Add(Item::Track(t.clone())),
+        Op::Remove(ItemRef::new(ItemKind::Track, "t0")),
+        Op::Remove(ItemRef::new(ItemKind::Pad, "pad-1")),
+        Op::Add(Item::Track(t("t2", 3.0))),
         Op::SetSetting { path: "rules.clearance".into(), value: Value::Length(5) },
         Op::Remove(ItemRef::new(ItemKind::Via, "missing")),
     ]);
     assert!(r.is_err());
-    assert!(s.board.tracks.is_empty());
-    assert_ne!(s.board.rules.clearance, 5);
+    assert_eq!(snap(&s.board), before);
     assert_eq!(s.rev(), rev);
     // A duplicate uuid is rejected too.
-    s.apply(vec![Op::Add(Item::Track(t.clone()))]).unwrap();
-    assert!(s.apply(vec![Op::Add(Item::Track(t))]).is_err());
-    assert_eq!(s.board.tracks.len(), 1);
+    assert!(s.apply(vec![Op::Add(Item::Track(t("t3", 4.0))), Op::Add(Item::Track(t("t1", 5.0)))]).is_err());
+    assert_eq!(snap(&s.board), before);
+}
+
+#[test]
+fn ops_replay_on_another_peer_gives_equal_boards() {
+    let (mut a, mut b) = (session("peer-a"), session("peer-b"));
+    let group = || {
+        vec![
+            Op::Add(Item::Track(track("t1", Point::mm(1.0, 1.0), Point::mm(2.0, 1.0)))),
+            Op::AddPad { footprint: "fp-1".into(), pad: Pad { uuid: "pad-3".into(), number: "3".into(), ..a_pad() } },
+            Op::Remove(ItemRef::new(ItemKind::Pad, "pad-1")),
+        ]
+    };
+    fn a_pad() -> Pad {
+        session("peer-pad").board.footprints[0].pads[0].clone()
+    }
+    a.apply(group()).unwrap();
+    b.apply(group()).unwrap();
+    assert_eq!(snap(&a.board), snap(&b.board));
+    // A later Remove by uuid works on both.
+    for s in [&mut a, &mut b] {
+        s.apply(vec![Op::Remove(ItemRef::new(ItemKind::Pad, "pad-3"))]).unwrap();
+    }
+    assert_eq!(snap(&a.board), snap(&b.board));
+}
+
+#[test]
+fn ops_add_needs_a_uuid_from_the_caller() {
+    let mut s = session("nouuid");
+    let before = snap(&s.board);
+    assert!(s.apply(vec![Op::Add(Item::Track(track("", Point::mm(1.0, 1.0), Point::mm(2.0, 1.0))))]).is_err());
+    let pad = Pad { uuid: String::new(), ..s.board.footprints[0].pads[0].clone() };
+    assert!(s.apply(vec![Op::AddPad { footprint: "fp-1".into(), pad }]).is_err());
+    assert_eq!(snap(&s.board), before);
+}
+
+#[test]
+fn ops_footprint_child_uuids_must_be_unique() {
+    let mut s = session("fpdup");
+    let (new, _) = sample(&s.board, ItemKind::Footprint, "fp-2");
+    let Item::Footprint(fp) = new else { unreachable!() };
+    s.apply(vec![Op::Add(Item::Footprint(fp.clone()))]).unwrap();
+    let before = snap(&s.board);
+
+    let mut clash_pad = fp.clone();
+    clash_pad.uuid = "fp-3".into();
+    reid(&mut clash_pad, "fp-3");
+    clash_pad.pads[0].uuid = "pad-1".into(); // belongs to fp-1
+    assert!(s.apply(vec![Op::Add(Item::Footprint(clash_pad.clone()))]).is_err());
+
+    let mut clash_gfx = fp.clone();
+    clash_gfx.uuid = "fp-3".into();
+    reid(&mut clash_gfx, "fp-3");
+    clash_gfx.graphics[0].uuid = "fpg-1".into(); // belongs to fp-1
+    assert!(s.apply(vec![Op::Add(Item::Footprint(clash_gfx))]).is_err());
+
+    // Replace: a pad uuid owned by another footprint is rejected, its own are fine.
+    let mut rep = fp.clone();
+    rep.pads[0].uuid = "pad-2".into();
+    assert!(s.apply(vec![Op::Replace(Item::Footprint(rep))]).is_err());
+    assert!(s.apply(vec![Op::Replace(Item::Footprint(Footprint { value: "1u".into(), ..fp }))]).is_ok());
+    assert_ne!(snap(&s.board), before);
+    assert!(s.undo());
+    assert_eq!(snap(&s.board), before);
 }
 
 #[test]
@@ -257,15 +335,29 @@ fn ops_inverse_of_inverse_is_original() {
         let state = b.clone();
         let inv = ops::apply(&mut b, op.clone()).unwrap();
         let inv2 = ops::apply(&mut b, inv).unwrap();
-        assert_eq!(inv2, op, "inverse of the inverse is the op");
-        assert_eq!(b.tracks, state.tracks);
-        assert_eq!(b.rules.min_track_width, state.rules.min_track_width);
+        match (&op, &inv2) {
+            // Add inverts to Remove, whose inverse names a position: an insert of the same item.
+            (Op::Add(i), Op::Insert { item, .. }) => assert_eq!(i, item),
+            _ => assert_eq!(inv2, op, "inverse of the inverse is the op"),
+        }
+        assert_eq!(snap(&b), snap(&state));
         // Put the op back so the next one sees its effect.
         ops::apply(&mut b, op).unwrap();
     }
     assert!(b.tracks.is_empty());
     assert_eq!(b.rules.min_track_width, 77_000);
     assert_eq!(before.tracks, b.tracks);
+
+    // Removing a pad or a footprint graphic inverts to an insert at the same place, and back.
+    for r in [ItemRef::new(ItemKind::Pad, "pad-1"), ItemRef::new(ItemKind::Pad, "pad-2"), ItemRef::new(ItemKind::Graphic, "fpg-1")] {
+        let state = b.clone();
+        let op = Op::Remove(r);
+        let inv = ops::apply(&mut b, op.clone()).unwrap();
+        assert!(matches!(inv, Op::Insert { .. }), "{inv:?}");
+        let inv2 = ops::apply(&mut b, inv).unwrap();
+        assert_eq!(inv2, op);
+        assert_eq!(snap(&b), snap(&state));
+    }
 
     // Footprint pad edits invert too (the inverse restores the footprint as it was).
     let pad = Pad { uuid: "pad-3".into(), number: "3".into(), ..b.footprints[0].pads[0].clone() };
@@ -316,4 +408,12 @@ fn ops_dirty_rect_covers_old_and_new_bounds() {
     let r5 = s.rev();
     s.apply(vec![Op::SetSetting { path: "rules.clearance".into(), value: Value::Length(1) }]).unwrap();
     assert!(s.dirty_since(r5).is_none());
+}
+
+#[test]
+fn ops_dirty_area_is_unknown_for_kinds_without_bounds() {
+    let mut s = session("dirty-unknown");
+    let r = s.rev();
+    s.apply(vec![Op::Add(Item::Padstack(padstack::Padstack { uuid: "ps".into() }))]).unwrap();
+    assert!(s.dirty_since(r).is_none());
 }

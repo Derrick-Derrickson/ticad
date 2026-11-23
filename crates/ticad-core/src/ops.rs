@@ -16,9 +16,15 @@ pub enum Op {
     SetPadNet { reference: String, pad: String, net: String },
     /// Replace a zone's filled polygons (by zone uuid).
     SetZoneFills { uuid: String, fills: Vec<(LayerId, Vec<Point>)> },
-    /// Add an item of any kind (appended to its kind's list; an empty uuid gets a fresh one).
+    /// Add an item of any kind (appended to its kind's list). The uuid must be set by the caller
+    /// (an empty one is rejected) so the op replays identically on every peer.
     /// Pads belong to a footprint: use `AddPad`. Graphics added this way are board-level.
     Add(Item),
+    /// Insert an item into its list after the item with uuid `after` (`None` = from the front),
+    /// then past `skip_unnamed` further items that have no uuid (footprint property texts), so the
+    /// position needs no index. `parent` is the uuid of the owning footprint for pads and
+    /// footprint graphics, else `None`. This is the inverse of `Remove`: it restores list order.
+    Insert { item: Item, parent: Option<String>, after: Option<String>, skip_unnamed: usize },
     /// Remove the item with this kind and uuid.
     Remove(ItemRef),
     /// Replace the item with the same kind and uuid by this value, in place.
@@ -123,20 +129,12 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             let old = std::mem::replace(&mut z.fills, fills);
             Ok(Op::SetZoneFills { uuid, fills: old })
         }
-        Op::Add(item) => add_item(b, item),
+        Op::Add(item) => insert_item(b, item, None, Pos::End),
+        Op::Insert { item, parent, after, skip_unnamed } => insert_item(b, item, parent, Pos::After(after, skip_unnamed)),
         Op::Remove(r) => remove_item(b, r),
         Op::Replace(item) => replace_item(b, item),
-        Op::AddPad { footprint, mut pad } => {
-            if pad.uuid.is_empty() {
-                pad.uuid = new_uuid();
-            }
-            if b.footprints.iter().any(|f| f.pads.iter().any(|p| p.uuid == pad.uuid)) {
-                return Err(OpError(format!("duplicate pad {}", pad.uuid)));
-            }
-            let f = b.footprints.iter_mut().find(|f| f.uuid == footprint).ok_or_else(|| OpError(format!("no footprint {footprint}")))?;
-            let inv = Op::Remove(ItemRef::new(ItemKind::Pad, pad.uuid.clone()));
-            f.pads.push(pad);
-            Ok(inv)
+        Op::AddPad { footprint, pad } => {
+            insert_item(b, Item::Pad(pad), Some(footprint), Pos::End)
         }
         Op::SetSetting { path, value } => set_setting(b, &path, value),
         Op::SetNet { uuid, net } => {
@@ -192,37 +190,97 @@ pub fn find_item(b: &Board, r: &ItemRef) -> Option<Item> {
     item_vecs!(find)
 }
 
-fn add_item(b: &mut Board, item: Item) -> Result<Op, OpError> {
-    let kind = item.kind();
-    let mut item = item;
-    macro_rules! fresh {
-        ($($v:ident $f:ident),*) => {
-            match &mut item {
-                $(Item::$v(x) => {
-                    if x.uuid.is_empty() {
-                        x.uuid = new_uuid();
-                    }
-                })*
-                Item::Pad(_) => return Err(OpError("a pad belongs to a footprint: use AddPad".into())),
-                Item::Graphic(x) => {
-                    if x.uuid.is_empty() {
-                        x.uuid = new_uuid();
-                    }
+/// Where `insert_item` puts the item in its list.
+enum Pos {
+    End,
+    /// After the item with this uuid (`None` = at the front), then past this many unnamed items.
+    After(Option<String>, usize),
+}
+
+fn place<T>(v: &mut Vec<T>, x: T, pos: &Pos, uuid_of: impl Fn(&T) -> &str, what: &str) -> Result<(), OpError> {
+    let i = match pos {
+        Pos::End => v.len(),
+        Pos::After(after, skip) => {
+            let mut i = match after {
+                None => 0,
+                Some(u) => v.iter().position(|y| uuid_of(y) == u).ok_or_else(|| OpError(format!("no {what} {u} to insert after")))? + 1,
+            };
+            for _ in 0..*skip {
+                if v.get(i).is_some_and(|y| uuid_of(y).is_empty()) {
+                    i += 1;
                 }
             }
-        };
+            i
+        }
+    };
+    v.insert(i, x);
+    Ok(())
+}
+
+/// Where `v[i]` sits, as `Insert` fields: the nearest preceding item with a uuid, and how many
+/// unnamed items lie between that one and `v[i]`.
+fn pred<T>(v: &[T], i: usize, uuid_of: impl Fn(&T) -> &str) -> (Option<String>, usize) {
+    let mut skip = 0;
+    for j in (0..i).rev() {
+        let u = uuid_of(&v[j]);
+        if !u.is_empty() {
+            return (Some(u.to_owned()), skip);
+        }
+        skip += 1;
     }
-    item_vecs!(fresh);
+    (None, skip)
+}
+
+/// Pad and graphic uuids inside `f` must be unique on the board (except the footprint `f` replaces).
+fn check_footprint_children(b: &Board, f: &Footprint) -> Result<(), OpError> {
+    use std::collections::HashSet;
+    let others = || b.footprints.iter().filter(|o| o.uuid != f.uuid);
+    let mut pads: HashSet<&str> = others().flat_map(|o| o.pads.iter().map(|p| p.uuid.as_str())).collect();
+    let mut gfx: HashSet<&str> = b.graphics.iter().chain(others().flat_map(|o| &o.graphics)).map(|g| g.uuid.as_str()).collect();
+    for p in &f.pads {
+        if !p.uuid.is_empty() && !pads.insert(&p.uuid) {
+            return Err(dup(ItemKind::Pad, &p.uuid));
+        }
+    }
+    for g in &f.graphics {
+        if !g.uuid.is_empty() && !gfx.insert(&g.uuid) {
+            return Err(dup(ItemKind::Graphic, &g.uuid));
+        }
+    }
+    Ok(())
+}
+
+fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> Result<Op, OpError> {
+    let kind = item.kind();
     let uuid = item.uuid().to_owned();
+    if uuid.is_empty() {
+        return Err(OpError(format!("a {} needs a uuid", kind.name())));
+    }
     if find_item(b, &ItemRef::new(kind, uuid.as_str())).is_some() {
         return Err(dup(kind, &uuid));
     }
+    if let Item::Footprint(f) = &item {
+        check_footprint_children(b, f)?;
+    }
+    let owner = |b: &Board, parent: &Option<String>| -> Result<usize, OpError> {
+        let p = parent.as_deref().ok_or_else(|| OpError(format!("a {} belongs to a footprint", kind.name())))?;
+        b.footprints.iter().position(|f| f.uuid == p).ok_or_else(|| OpError(format!("no footprint {p}")))
+    };
     macro_rules! push {
         ($($v:ident $f:ident),*) => {
             match item {
-                $(Item::$v(x) => b.$f.push(x),)*
-                Item::Graphic(x) => b.graphics.push(x),
-                Item::Pad(_) => unreachable!(),
+                $(Item::$v(x) => place(&mut b.$f, x, &pos, |y| y.uuid.as_str(), kind.name())?,)*
+                Item::Graphic(x) => match &parent {
+                    None => place(&mut b.graphics, x, &pos, |y| y.uuid.as_str(), kind.name())?,
+                    Some(_) => {
+                        let i = owner(b, &parent)?;
+                        place(&mut b.footprints[i].graphics, x, &pos, |y| y.uuid.as_str(), kind.name())?
+                    }
+                },
+                Item::Pad(x) => {
+                    let i = owner(b, &parent)?;
+                    place(&mut b.footprints[i].pads, x, &pos, |y| y.uuid.as_str(), kind.name())?
+                }
             }
         };
     }
@@ -236,22 +294,26 @@ fn remove_item(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
             match r.kind {
                 $(ItemKind::$v => {
                     let i = b.$f.iter().position(|x| x.uuid == r.uuid).ok_or_else(|| missing(r.kind, &r.uuid))?;
-                    Ok(Op::Add(Item::$v(b.$f.remove(i))))
+                    let (after, skip_unnamed) = pred(&b.$f, i, |y| y.uuid.as_str());
+                    Ok(Op::Insert { item: Item::$v(b.$f.remove(i)), parent: None, after, skip_unnamed })
                 })*
                 ItemKind::Pad => {
                     let f = b.footprints.iter_mut().find(|f| f.pads.iter().any(|p| p.uuid == r.uuid)).ok_or_else(|| missing(r.kind, &r.uuid))?;
-                    let old = f.clone();
-                    f.pads.retain(|p| p.uuid != r.uuid);
-                    Ok(Op::Replace(Item::Footprint(old)))
+                    let i = f.pads.iter().position(|p| p.uuid == r.uuid).unwrap();
+                    let (after, skip_unnamed) = pred(&f.pads, i, |y| y.uuid.as_str());
+                    let parent = Some(f.uuid.clone());
+                    Ok(Op::Insert { item: Item::Pad(f.pads.remove(i)), parent, after, skip_unnamed })
                 }
                 ItemKind::Graphic => {
                     if let Some(i) = b.graphics.iter().position(|g| g.uuid == r.uuid) {
-                        return Ok(Op::Add(Item::Graphic(b.graphics.remove(i))));
+                        let (after, skip_unnamed) = pred(&b.graphics, i, |y| y.uuid.as_str());
+                        return Ok(Op::Insert { item: Item::Graphic(b.graphics.remove(i)), parent: None, after, skip_unnamed });
                     }
                     let f = b.footprints.iter_mut().find(|f| f.graphics.iter().any(|g| g.uuid == r.uuid)).ok_or_else(|| missing(r.kind, &r.uuid))?;
-                    let old = f.clone();
-                    f.graphics.retain(|g| g.uuid != r.uuid);
-                    Ok(Op::Replace(Item::Footprint(old)))
+                    let i = f.graphics.iter().position(|g| g.uuid == r.uuid).unwrap();
+                    let (after, skip_unnamed) = pred(&f.graphics, i, |y| y.uuid.as_str());
+                    let parent = Some(f.uuid.clone());
+                    Ok(Op::Insert { item: Item::Graphic(f.graphics.remove(i)), parent, after, skip_unnamed })
                 }
             }
         };
@@ -262,6 +324,9 @@ fn remove_item(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
 fn replace_item(b: &mut Board, item: Item) -> Result<Op, OpError> {
     let kind = item.kind();
     let uuid = item.uuid().to_owned();
+    if let Item::Footprint(f) = &item {
+        check_footprint_children(b, f)?;
+    }
     macro_rules! replace {
         ($($v:ident $f:ident),*) => {
             match item {
