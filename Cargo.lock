@@ -3247,6 +3247,7 @@ dependencies = [
 name = "ticad-core"
 version = "0.2.0"
 dependencies = [
+ "rayon",
  "ticad-conn",
  "ticad-drc",
  "ticad-geom",

@@ -11,3 +11,4 @@ ticad-geom = { path = "../ticad-geom" }
 ticad-conn = { path = "../ticad-conn" }
 ticad-drc = { path = "../ticad-drc" }
 uuid = { version = "1", features = ["v4"] }
+rayon = "1"
