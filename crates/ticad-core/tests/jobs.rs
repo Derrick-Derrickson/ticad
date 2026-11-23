@@ -301,3 +301,162 @@ fn jobs_interactive_scope_uses_all_workers_while_foreground_yields() {
 fn jobs_pipeline_scope_uses_all_workers_while_foreground_yields() {
     scope_uses_all_workers_while_lower_class_yields(JobClass::Foreground, JobClass::Pipeline);
 }
+
+fn wait<R>(h: &ticad_core::jobs::JobHandle<R>, what: &str) -> R {
+    match h.recv_timeout(Duration::from_secs(10)) {
+        Some(r) => r.unwrap(),
+        None => panic!("{what} did not finish (deadlock?)"),
+    }
+}
+
+#[test]
+fn jobs_lower_class_does_not_start_on_stolen_nested_rayon_work_of_higher_class() {
+    // An idle worker steals the outer join's second half; while it waits in the nested join it
+    // must not start the background job (or its helpers) on top of the interactive work.
+    let jobs = Jobs::new(3);
+    let hi = jobs.spawn(JobClass::Interactive, "i", |_| {
+        rayon::join(
+            || std::thread::sleep(Duration::from_millis(400)),
+            || {
+                rayon::join(
+                    || std::thread::sleep(Duration::from_millis(200)),
+                    || std::thread::sleep(Duration::from_millis(400)),
+                );
+            },
+        );
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    let bg = jobs.spawn(JobClass::Background, "bg", |ctx| {
+        ctx.scope(|s| s.spawn(|| ()));
+    });
+    wait(&hi, "interactive");
+    wait(&bg, "background");
+}
+
+/// Sum of 0..n by nested rayon joins down to leaves of one, sleeping a little at each leaf.
+fn nested_sum(lo: u64, hi: u64) -> u64 {
+    if hi - lo == 1 {
+        std::thread::sleep(Duration::from_micros(200));
+        return lo;
+    }
+    let mid = lo + (hi - lo) / 2;
+    let (a, b) = rayon::join(|| nested_sum(lo, mid), || nested_sum(mid, hi));
+    a + b
+}
+
+#[test]
+fn jobs_nested_rayon_in_jobs_and_tasks_of_mixed_classes_completes() {
+    use rayon::prelude::*;
+    let jobs = Jobs::new(4);
+    let classes = [
+        JobClass::Background,
+        JobClass::Interactive,
+        JobClass::Foreground,
+        JobClass::Pipeline,
+    ];
+    let mut hs = Vec::new();
+    for round in 0..3 {
+        for (k, &c) in classes.iter().enumerate() {
+            // Jobs that use rayon directly, nested joins and par_iter.
+            hs.push(jobs.spawn(c, "direct", |_| {
+                let a = nested_sum(0, 32);
+                let b: u64 = (0..32u64)
+                    .into_par_iter()
+                    .map(|i| nested_sum(i, i + 2))
+                    .sum();
+                a + b - 496 - (0..32u64).map(|i| 2 * i + 1).sum::<u64>() + 1
+            }));
+            // Jobs whose scope tasks use nested rayon.
+            hs.push(jobs.spawn(c, "scope", |ctx| {
+                let sum = AtomicUsize::new(0);
+                ctx.scope(|s| {
+                    for _ in 0..12 {
+                        s.spawn(|| {
+                            let v: u64 = (0..8u64)
+                                .into_par_iter()
+                                .map(|i| nested_sum(0, i + 1))
+                                .sum();
+                            assert_eq!(v, (0..8u64).map(|i| i * (i + 1) / 2).sum::<u64>());
+                            sum.fetch_add(1, Ordering::SeqCst);
+                        });
+                    }
+                });
+                (sum.load(Ordering::SeqCst) == 12) as u64
+            }));
+            std::thread::sleep(Duration::from_millis(3 + (round * 4 + k) as u64 % 7));
+        }
+    }
+    for (i, h) in hs.iter().enumerate() {
+        assert_eq!(wait(h, &format!("job {i}")), 1, "job {i}");
+    }
+}
+
+#[test]
+fn jobs_lower_class_scope_while_higher_class_waits_in_nested_par_iter() {
+    use rayon::prelude::*;
+    for lower in [
+        JobClass::Pipeline,
+        JobClass::Foreground,
+        JobClass::Background,
+    ] {
+        let jobs = Jobs::new(3);
+        let hi = jobs.spawn(JobClass::Interactive, "i", |_| {
+            (0..6u64)
+                .into_par_iter()
+                .map(|i| {
+                    rayon::join(
+                        || std::thread::sleep(Duration::from_millis(20 + 10 * i)),
+                        || std::thread::sleep(Duration::from_millis(60)),
+                    );
+                    i
+                })
+                .sum::<u64>()
+        });
+        std::thread::sleep(Duration::from_millis(10));
+        let lo = jobs.spawn(lower, "lo", |ctx| {
+            let n = AtomicUsize::new(0);
+            ctx.scope(|s| {
+                for _ in 0..20 {
+                    s.spawn(|| {
+                        rayon::join(
+                            || std::thread::sleep(Duration::from_millis(1)),
+                            || rayon::join(|| (), || ()),
+                        );
+                        n.fetch_add(1, Ordering::SeqCst);
+                    });
+                }
+            });
+            n.load(Ordering::SeqCst)
+        });
+        assert_eq!(wait(&hi, "interactive"), 15);
+        assert_eq!(wait(&lo, "lower"), 20);
+    }
+}
+
+#[test]
+fn jobs_same_class_job_starts_on_a_free_worker_while_another_waits_in_rayon() {
+    // The first job waits in a join whose other half is stolen; a pump picked up by that
+    // waiting thread cannot start a second job of the same class there, so another worker must.
+    let jobs = Jobs::new(3);
+    let (tx, rx) = mpsc::channel::<()>();
+    let a = jobs.spawn(JobClass::Foreground, "a", move |_| {
+        rayon::join(
+            || std::thread::sleep(Duration::from_millis(5)),
+            || {
+                tx.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(1500));
+            },
+        );
+    });
+    rx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    let t0 = Instant::now();
+    let b = jobs.spawn(JobClass::Foreground, "b", |_| ());
+    wait(&b, "second job");
+    assert!(
+        t0.elapsed() < Duration::from_millis(1000),
+        "second job waited {:?} for the first",
+        t0.elapsed()
+    );
+    wait(&a, "first job");
+}
