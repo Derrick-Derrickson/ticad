@@ -286,6 +286,27 @@ fn ops_add_needs_a_uuid_from_the_caller() {
 }
 
 #[test]
+fn ops_remove_and_replace_reject_an_empty_uuid() {
+    let mut s = session("emptyuuid");
+    let t = track("t0", Point::mm(1.0, 1.0), Point::mm(2.0, 1.0));
+    s.apply(vec![Op::Add(Item::Track(t))]).unwrap();
+    let (rev, before) = (s.rev(), snap(&s.board));
+    for kind in [ItemKind::Graphic, ItemKind::Track, ItemKind::Pad] {
+        assert!(s.apply(vec![Op::Remove(ItemRef::new(kind, ""))]).is_err());
+    }
+    assert!(s.apply(vec![Op::Replace(Item::Track(track("", Point::mm(0.0, 0.0), Point::mm(1.0, 0.0))))]).is_err());
+    assert!(s.apply(vec![Op::Replace(Item::Graphic(graphic("")))]).is_err());
+    // Inside a group the earlier ops are rolled back.
+    let r = s.apply(vec![
+        Op::Remove(ItemRef::new(ItemKind::Track, "t0")),
+        Op::Remove(ItemRef::new(ItemKind::Graphic, "")),
+    ]);
+    assert!(r.is_err());
+    assert_eq!(snap(&s.board), before);
+    assert_eq!(s.rev(), rev);
+}
+
+#[test]
 fn ops_footprint_child_uuids_must_be_unique() {
     let mut s = session("fpdup");
     let (new, _) = sample(&s.board, ItemKind::Footprint, "fp-2");

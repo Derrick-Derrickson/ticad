@@ -289,6 +289,9 @@ fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> R
 }
 
 fn remove_item(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
+    if r.uuid.is_empty() {
+        return Err(OpError(format!("a {} is addressed by uuid; an empty uuid is not allowed", r.kind.name())));
+    }
     macro_rules! remove {
         ($($v:ident $f:ident),*) => {
             match r.kind {
@@ -324,6 +327,9 @@ fn remove_item(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
 fn replace_item(b: &mut Board, item: Item) -> Result<Op, OpError> {
     let kind = item.kind();
     let uuid = item.uuid().to_owned();
+    if uuid.is_empty() {
+        return Err(OpError(format!("a {} needs a uuid", kind.name())));
+    }
     if let Item::Footprint(f) = &item {
         check_footprint_children(b, f)?;
     }

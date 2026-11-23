@@ -203,7 +203,8 @@ impl Session {
                 }
                 Err(e) => {
                     for i in inv.into_iter().rev() {
-                        let _ = ops::apply(&mut self.board, i);
+                        let r = ops::apply(&mut self.board, i);
+                        debug_assert!(r.is_ok(), "rollback failed: {r:?}");
                     }
                     return Err(e.into());
                 }
@@ -247,7 +248,9 @@ impl Session {
         let mut area = Some(ticad_model::Rect::EMPTY);
         for op in g {
             let before = op_bounds(&self.board, &op);
-            if let Ok(i) = ops::apply(&mut self.board, op) {
+            let r = ops::apply(&mut self.board, op);
+            debug_assert!(r.is_ok(), "replay failed: {r:?}");
+            if let Ok(i) = r {
                 area = grow(area, before, op_bounds(&self.board, &i));
                 inv.push(i);
             }
