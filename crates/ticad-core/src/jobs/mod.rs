@@ -1,5 +1,5 @@
 //! Job scheduler core (ARCH_CORE_004, ARCH_CORE_005): one worker pool, four job classes and
-//! co-operative yielding between tasks. Keys, progress and the thread limit come later.
+//! co-operative yielding between tasks. Keys, supersession, cancellation and progress live in `supersede`; the thread limit comes later.
 //!
 //! Every job is queued in a per-class FIFO, and pool tasks ("pumps") start queued jobs, highest
 //! class first. A job starts only while no job of a higher class is queued or running. Inside a
@@ -18,6 +18,10 @@
 //! - Only a scope owner waits for a higher class, and [`JobCtx`] is not `Sync`, so `scope` runs
 //!   on the job's own stack and never inside rayon work. Helpers never wait: they return to the
 //!   pool instead.
+
+mod supersede;
+pub use supersede::JobInfo;
+use supersede::{JobState, Registry};
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -79,6 +83,7 @@ struct Inner {
     /// Bumped (with `queues` held) whenever scope helpers are spawned, so a yielding owner that
     /// just found no pool work does not then sleep through them.
     helpers_spawned: AtomicUsize,
+    registry: Registry,
 }
 
 impl Inner {
@@ -247,6 +252,7 @@ impl Jobs {
                 pending: Default::default(),
                 changed: Condvar::new(),
                 helpers_spawned: AtomicUsize::new(0),
+                registry: Registry::default(),
             }),
         }
     }
@@ -256,7 +262,27 @@ impl Jobs {
     }
 
     /// Queue `f` as a job of `class`. Returns at once; the caller's thread never joins the pool.
+    /// The key doubles as the title.
     pub fn spawn<R, F>(&self, class: JobClass, key: impl Into<String>, f: F) -> JobHandle<R>
+    where
+        R: Send + 'static,
+        F: FnOnce(&JobCtx) -> R + Send + 'static,
+    {
+        let key = key.into();
+        let title = key.clone();
+        self.spawn_titled(class, key, title, f)
+    }
+
+    /// Like [`Jobs::spawn`] with a human-readable title for [`Jobs::list`]. A pipeline or
+    /// interactive job supersedes a live job of the same class and key: the old one stops at
+    /// its next task boundary and its result is never delivered (its handle just closes).
+    pub fn spawn_titled<R, F>(
+        &self,
+        class: JobClass,
+        key: impl Into<String>,
+        title: impl Into<String>,
+        f: F,
+    ) -> JobHandle<R>
     where
         R: Send + 'static,
         F: FnOnce(&JobCtx) -> R + Send + 'static,
@@ -264,26 +290,46 @@ impl Jobs {
         let (tx, rx) = mpsc::channel();
         let inner = self.inner.clone();
         let key = key.into();
+        let state = inner.registry.register(class, &key, &title.into());
         inner.pending[class as usize].fetch_add(1, Ordering::AcqRel);
         let entry: Entry = {
             let inner = inner.clone();
             Box::new(move || {
                 let _guard = PendingGuard(inner.clone(), class);
+                let _reg = Defer(|| inner.registry.remove(state.id));
+                // Superseded before it started: never run.
+                if state.superseded() {
+                    return;
+                }
                 let _cur = CurrentGuard(CURRENT.with(|c| c.replace(Some(class))));
                 let ctx = JobCtx {
-                    inner,
+                    inner: inner.clone(),
                     class,
                     key,
+                    state: state.clone(),
                     _not_sync: PhantomData,
                 };
                 let r = catch_unwind(AssertUnwindSafe(|| f(&ctx)));
-                let _ = tx.send(r);
+                if !state.superseded() {
+                    let _ = tx.send(r);
+                }
             })
         };
         inner.queues.lock().unwrap()[class as usize].push_back(entry);
         inner.changed.notify_all();
         self.pool.spawn(move || inner.pump(true));
         JobHandle { rx }
+    }
+
+    /// Queued and running jobs, for the status bar and the API.
+    pub fn list(&self) -> Vec<JobInfo> {
+        self.inner.registry.list()
+    }
+
+    /// User cancel: every live job with this key stops at its next task boundary. Returns
+    /// whether one was found. A cancelled job still returns normally with what it has.
+    pub fn cancel(&self, key: &str) -> bool {
+        self.inner.registry.cancel_key(key)
     }
 }
 
@@ -300,6 +346,7 @@ pub struct JobCtx {
     inner: Arc<Inner>,
     class: JobClass,
     key: String,
+    state: Arc<JobState>,
     _not_sync: PhantomData<Cell<()>>,
 }
 
@@ -323,6 +370,17 @@ impl JobCtx {
         &self.key
     }
 
+    /// True once the job was cancelled by the user or superseded by a newer job with its key.
+    /// Scopes stop starting tasks then; long single tasks may poll this too.
+    pub fn cancelled(&self) -> bool {
+        self.state.cancelled()
+    }
+
+    /// Report `done` of `total` tasks finished (`done` is clamped to `total`).
+    pub fn progress(&self, done: usize, total: usize) {
+        self.state.set_progress(done, total);
+    }
+
     /// True while a job of a higher class is queued or running.
     pub fn should_yield(&self) -> bool {
         self.inner.higher_waiting(self.class)
@@ -337,7 +395,14 @@ impl JobCtx {
         let mut ts = TaskScope { tasks: Vec::new() };
         f(&mut ts);
         let queue: Mutex<VecDeque<Box<dyn FnOnce() + Send + 's>>> = Mutex::new(ts.tasks.into());
-        let next = || queue.lock().unwrap().pop_front();
+        let state = &self.state;
+        // A cancelled job starts no further tasks.
+        let next = || {
+            if state.cancelled() {
+                return None;
+            }
+            queue.lock().unwrap().pop_front()
+        };
         let want = rayon::current_num_threads().saturating_sub(1);
         // Helpers spawned and not yet finished.
         let alive = AtomicUsize::new(0);
