@@ -1,6 +1,12 @@
 //! Parameter specs and typing of incoming values.
 
 use ticad_engine::command::{Params, Value};
+use ticad_model::expr;
+use ticad_model::numeric::{LengthUnit, NumError, UDEG_PER_DEG};
+
+fn with_cause(msg: String, e: &NumError) -> String {
+    format!("{msg} ({e})")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParamType {
@@ -8,7 +14,7 @@ pub enum ParamType {
     Int,
     Num,
     Bool,
-    /// Millimetres in text (exact, via `parse_mm`), stored as nanometres.
+    /// Text is an arithmetic expression (`ticad_model::expr`), bare numbers are mm; stored as nanometres.
     Length,
     /// Degrees, optional `deg` suffix.
     Angle,
@@ -61,12 +67,23 @@ fn parse_text(cmd: &str, p: &ParamSpec, s: &str) -> Result<Value, String> {
             "false" | "no" | "off" | "0" => Ok(Value::Bool(false)),
             _ => Err(bad()),
         },
-        // Unit suffixes beyond `mm` arrive with the shared length parser (T1.004).
-        ParamType::Length => ticad_model::units::parse_mm(t.strip_suffix("mm").unwrap_or(t).trim())
-            .filter(|_| t.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'+' | b'm')))
-            .map(Value::Length)
-            .ok_or_else(bad),
-        ParamType::Angle => t.strip_suffix("deg").unwrap_or(t).trim().parse().map(Value::Angle).map_err(|_| bad()),
+        // Arithmetic, unit suffixes and relative forms (`+0.5`) via the shared evaluator; relative
+        // forms apply to the parameter's default, which is its current value at the call site.
+        ParamType::Length => {
+            let cur = match p.default {
+                Some(Value::Length(n)) => n,
+                _ => 0,
+            };
+            expr::eval(t, cur, LengthUnit::Mm).map(Value::Length).map_err(|e| with_cause(bad(), &e))
+        }
+        ParamType::Angle => {
+            let cur = match p.default {
+                Some(Value::Angle(a) | Value::Num(a)) => (a * UDEG_PER_DEG as f64).round() as i64,
+                Some(Value::Int(i)) => i * UDEG_PER_DEG,
+                _ => 0,
+            };
+            expr::eval_angle(t, cur).map(|u| Value::Angle(u as f64 / UDEG_PER_DEG as f64)).map_err(|e| with_cause(bad(), &e))
+        }
     }
 }
 

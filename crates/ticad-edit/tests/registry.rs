@@ -72,3 +72,19 @@ fn params_typed_defaults_and_errors() {
     let bad_len = reg.invoke(&mut e, "test.echo", Params::new().text("text", "a").text("width", "1,5"));
     assert!(bad_len.is_error && bad_len.text.contains("expects length"), "{}", bad_len.text);
 }
+
+// req: REQ_UI_067
+#[test]
+fn req_ui_067_registry_length_accepts_expressions() {
+    let reg = registry();
+    let mut e = Engine::new();
+    let mut w = |t: &str| reg.invoke(&mut e, "test.echo", Params::new().text("text", "a").text("width", t));
+    assert!(w("1+2*3").text.ends_with("w=7000000"));
+    assert!(w("10mil+0.1mm").text.ends_with("w=354000"));
+    assert!(w("(2+3)/2").text.ends_with("w=2500000"));
+    // relative to the parameter's current value (default 0.25 mm)
+    assert!(w("+0.5").text.ends_with("w=750000"));
+    assert!(w("*2").text.ends_with("w=500000"));
+    let bad = w("2mm*3mm");
+    assert!(bad.is_error && bad.text.contains("expects length") && bad.text.contains("column 4"), "{}", bad.text);
+}
