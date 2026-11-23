@@ -32,12 +32,19 @@ fn value_gives_preferred_and_limits_and_drc_limits_agree() {
 }
 
 #[test]
-fn limits_overlay_field_by_field_for_router_and_drc() {
+fn last_limit_rule_supplies_limits_for_router_and_drc() {
     let b = board("(rule a (constraint track_width (min 0.15mm) (max 0.3mm)))\n(rule b (constraint track_width (min 0.2mm)))");
     let res = Resolver::new(&b);
     let v = res.value(&b, &RuleKind::TrackWidth, subject(), None);
-    assert_eq!((v.min, v.max), (Some(200_000), Some(300_000)));
+    assert_eq!((v.min, v.max), (Some(200_000), None));
     assert_eq!(res.item_limits(&b, &RuleKind::TrackWidth, subject(), None), (v.min, v.max));
+}
+
+#[test]
+fn later_ignore_rule_with_only_max_does_not_hide_earlier_min() {
+    let b = board("(rule a (constraint track_width (min 0.2mm)))\n(rule b (severity ignore) (constraint track_width (opt 0.3mm)))");
+    let res = Resolver::new(&b);
+    assert_eq!(res.severity(&b, &RuleKind::TrackWidth, subject(), None), Severity::Error);
 }
 
 // req: REQ_RUL_009

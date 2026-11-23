@@ -279,16 +279,38 @@ impl Resolver {
         self.overlay(&ctx, Self::default_value(b, kind, it.net), kind, layer)
     }
 
-    /// `base` overlaid by each matching enabled rule of `kind`, in priority order.
-    fn overlay(&self, ctx: &Ctx, base: MinOptMax, kind: &RuleKind, layer: Option<LayerId>) -> MinOptMax {
-        let mut out = base;
+    /// The last matching enabled rule of `kind` that sets a limit (`min` or `max`), as KiCad's
+    /// highest-priority matching rule supplies the whole constraint.
+    fn limit_rule(&self, ctx: &Ctx, kind: &RuleKind, layer: Option<LayerId>) -> Option<(MinOptMax, Severity)> {
+        let mut out = None;
         for r in self.custom.iter() {
             if !r.enabled {
                 continue;
             }
             if let Some(v) = r.value_on(kind, layer, ctx.b) {
+                if (v.min.is_some() || v.max.is_some()) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                    out = Some((v, r.severity));
+                }
+            }
+        }
+        out
+    }
+
+    /// `base` with the limits of the last matching limit rule (its `max` replaces, `min` falls
+    /// back to the base) and `opt` from the last matching rule that sets one.
+    fn overlay(&self, ctx: &Ctx, base: MinOptMax, kind: &RuleKind, layer: Option<LayerId>) -> MinOptMax {
+        let mut out = base.clone();
+        if let Some((v, _)) = self.limit_rule(ctx, kind, layer) {
+            out.min = v.min.or(base.min);
+            out.max = v.max;
+        }
+        for r in self.custom.iter() {
+            if !r.enabled {
+                continue;
+            }
+            if let Some(o) = r.value_on(kind, layer, ctx.b).and_then(|v| v.opt) {
                 if r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
-                    out = out.overlaid(&v);
+                    out.opt = Some(o);
                 }
             }
         }
@@ -302,15 +324,9 @@ impl Resolver {
         (v.min, v.max)
     }
 
-    /// Severity of the last matching enabled rule of `kind` (`Error` when none matches).
+    /// Severity of the rule supplying the limits of `kind` (`Error` when none matches).
     pub fn severity(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> Severity {
         let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
-        let mut out = Severity::Error;
-        for r in self.custom.iter() {
-            if r.enabled && r.value_on(kind, layer, b).is_some() && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
-                out = r.severity;
-            }
-        }
-        out
+        self.limit_rule(&ctx, kind, layer).map_or(Severity::Error, |(_, s)| s)
     }
 }

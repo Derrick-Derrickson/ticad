@@ -81,10 +81,6 @@ pub enum Severity {
 }
 
 impl MinOptMax {
-    /// Fields set in `o` replace those of `self`.
-    pub fn overlaid(&self, o: &MinOptMax) -> MinOptMax {
-        MinOptMax { min: o.min.or(self.min), opt: o.opt.or(self.opt), max: o.max.or(self.max) }
-    }
     /// The preferred value clamped into the limits (the minimum wins if they conflict).
     pub fn preferred(&self) -> Option<Nm> {
         let mut v = self.opt?;
