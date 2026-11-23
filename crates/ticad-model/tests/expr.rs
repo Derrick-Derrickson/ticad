@@ -45,3 +45,16 @@ fn expr_errors_have_positions() {
     assert_eq!(col(""), 1);
     assert!(eval("99999999999999999999mm*99999999999", 0, Mm).is_err());
 }
+
+#[test]
+fn review_fixes_tab_relative_dimension_ratio_and_extremes() {
+    use ticad_model::expr::eval_ratio;
+    assert_eq!(eval("1\t+\t2", 0, Mm), Ok(3_000_000));
+    assert!(eval("/2mm", 4_000_000, Mm).is_err());
+    assert_eq!(eval_ratio("(1+2)/2"), Ok((3, 2)));
+    assert!(eval_ratio("1mm").is_err() && eval_ratio("+1").is_ok());
+    // huge denominators and i128::MIN-like values must error, not panic
+    let big = "1/".to_string() + &"9".repeat(30) + "/" + &"9".repeat(30) + "/" + &"9".repeat(30);
+    let _ = eval(&big, 0, Mm);
+    let _ = eval(&format!("-{}", "9".repeat(30)), 0, Mm);
+}

@@ -55,23 +55,44 @@ impl ParamSpec {
     }
 }
 
+fn is_relative(t: &str) -> bool {
+    t.starts_with(['+', '*', '/'])
+}
+
+fn no_base(msg: String) -> String {
+    format!("{msg} (a relative form such as '+x' or '*x' needs a default value to apply to)")
+}
+
 fn parse_text(cmd: &str, p: &ParamSpec, s: &str) -> Result<Value, String> {
     let bad = || format!("{cmd}: parameter '{}' expects {}, got '{s}'", p.name, p.ty.name());
     let t = s.trim();
     match p.ty {
         ParamType::Text => Ok(Value::Text(s.to_string())),
-        ParamType::Int => t.parse().map(Value::Int).map_err(|_| bad()),
-        ParamType::Num => t.parse().map(Value::Num).map_err(|_| bad()),
+        // Dimensionless arithmetic (`2*3`, `(1+2)/2`) via the shared evaluator; an Int must come out
+        // integral.
+        ParamType::Int => {
+            let (n, d) = expr::eval_ratio(t).map_err(|e| with_cause(bad(), &e))?;
+            if d != 1 {
+                return Err(format!("{} (the result is not a whole number)", bad()));
+            }
+            i64::try_from(n).map(Value::Int).map_err(|_| format!("{} (number too large)", bad()))
+        }
+        ParamType::Num => {
+            let (n, d) = expr::eval_ratio(t).map_err(|e| with_cause(bad(), &e))?;
+            Ok(Value::Num(n as f64 / d as f64))
+        }
         ParamType::Bool => match t {
             "true" | "yes" | "on" | "1" => Ok(Value::Bool(true)),
             "false" | "no" | "off" | "0" => Ok(Value::Bool(false)),
             _ => Err(bad()),
         },
-        // Arithmetic, unit suffixes and relative forms (`+0.5`) via the shared evaluator; relative
-        // forms apply to the parameter's default, which is its current value at the call site.
+        // Arithmetic, unit suffixes and relative forms (`+0.5`) via the shared evaluator. Relative
+        // forms need a base: for now the spec default stands in for it (a placeholder until callers
+        // can supply the edited object's current value). Without a default they are rejected.
         ParamType::Length => {
             let cur = match p.default {
                 Some(Value::Length(n)) => n,
+                _ if is_relative(t) => return Err(no_base(bad())),
                 _ => 0,
             };
             expr::eval(t, cur, LengthUnit::Mm).map(Value::Length).map_err(|e| with_cause(bad(), &e))
@@ -80,6 +101,7 @@ fn parse_text(cmd: &str, p: &ParamSpec, s: &str) -> Result<Value, String> {
             let cur = match p.default {
                 Some(Value::Angle(a) | Value::Num(a)) => (a * UDEG_PER_DEG as f64).round() as i64,
                 Some(Value::Int(i)) => i * UDEG_PER_DEG,
+                _ if is_relative(t) => return Err(no_base(bad())),
                 _ => 0,
             };
             expr::eval_angle(t, cur).map(|u| Value::Angle(u as f64 / UDEG_PER_DEG as f64)).map_err(|e| with_cause(bad(), &e))

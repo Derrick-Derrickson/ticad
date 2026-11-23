@@ -85,6 +85,26 @@ fn req_ui_067_registry_length_accepts_expressions() {
     // relative to the parameter's current value (default 0.25 mm)
     assert!(w("+0.5").text.ends_with("w=750000"));
     assert!(w("*2").text.ends_with("w=500000"));
+    let specs = [
+        ParamSpec::required("scale", ParamType::Num),
+        ParamSpec::optional("turn", ParamType::Angle, Value::Angle(10.0)),
+    ];
+    let bind = |name: &str, t: &str| ticad_edit::params::bind("t", &specs, &Params::new().text("scale", "1").text(name, t));
+    assert_eq!(bind("scale", "(1+2)/2").unwrap().num("scale"), Some(1.5));
+    assert_eq!(bind("scale", "0.1+0.2").unwrap().num("scale"), Some(0.3));
+    assert!(bind("scale", "1e3").is_err() && bind("scale", "inf").is_err() && bind("scale", "NaN").is_err());
+    assert!(bind("scale", "2mm").is_err());
+    assert_eq!(bind("turn", "90*2deg").unwrap().num("turn"), Some(180.0));
+    assert_eq!(bind("turn", "(45+45)/2").unwrap().num("turn"), Some(45.0));
+    assert_eq!(bind("turn", "*2").unwrap().num("turn"), Some(20.0));
+    // a relative form on a parameter without a default is rejected, not read from 0
+    assert!(bind("scale", "*2").is_err());
     let bad = w("2mm*3mm");
     assert!(bad.is_error && bad.text.contains("expects length") && bad.text.contains("column 4"), "{}", bad.text);
+    // Int and Num parameters take dimensionless expressions too
+    let mut c = |t: &str| reg.invoke(&mut e, "test.echo", Params::new().text("text", "a").text("count", t));
+    assert!(c("2*3").text.contains("x6 "), "{}", c("2*3").text);
+    assert!(c("(1+3)/2").text.contains("x2 "));
+    assert!(c("7/2").is_error);
+    assert!(c("2mm").is_error);
 }

@@ -21,9 +21,11 @@
 //!   is 7 mm. Length times length is an error, as is a number divided by a length. Length divided
 //!   by length is a plain number.
 //! - Relative forms: an expression that starts with `+`, `*` or `/` takes the current value as its
-//!   left operand (`+0.5`, `*2`, `/4`). A leading `-` is an ordinary negative number.
+//!   left operand (`+0.5`, `*2`, `/4`). A leading `-` is an ordinary negative number. A relative
+//!   form must stay a length or angle, so `/2mm` is an error.
+//! - `eval_ratio` is the dimensionless form (no suffix, no relative forms) for plain numbers.
 
-use crate::numeric::{LengthUnit, NumError, Udeg, UDEG_PER_DEG};
+use crate::numeric::{is_blank, scan_digits, scan_suffix, LengthUnit, NumError, Udeg, UDEG_PER_DEG};
 use crate::units::Nm;
 
 #[derive(Clone, Copy)]
@@ -38,6 +40,8 @@ struct Q {
 enum Kind {
     Length(LengthUnit),
     Angle,
+    /// Dimensionless: no unit suffix, no relative forms.
+    Plain,
 }
 
 impl Kind {
@@ -45,12 +49,14 @@ impl Kind {
         match self {
             Kind::Length(u) => u.nm() as i128,
             Kind::Angle => UDEG_PER_DEG as i128,
+            Kind::Plain => 1,
         }
     }
     fn noun(self) -> &'static str {
         match self {
             Kind::Length(_) => "length",
             Kind::Angle => "angle",
+            Kind::Plain => "number",
         }
     }
     fn unit_factor(self, s: &str) -> Option<i128> {
@@ -64,15 +70,16 @@ impl Kind {
                 _ => None,
             },
             Kind::Angle => (l == "deg").then_some(UDEG_PER_DEG as i128),
+            Kind::Plain => None,
         }
     }
 }
 
-fn gcd(mut a: i128, mut b: i128) -> i128 {
+fn gcd(mut a: u128, mut b: u128) -> u128 {
     while b != 0 {
         (a, b) = (b, a % b);
     }
-    a.abs()
+    a
 }
 
 fn err<T>(column: usize, message: impl Into<String>) -> Result<T, NumError> {
@@ -91,7 +98,7 @@ impl Parser<'_> {
         self.text[..i].chars().count() + 1
     }
     fn skip(&mut self) {
-        while self.text.as_bytes().get(self.pos) == Some(&b' ') {
+        while self.text.as_bytes().get(self.pos).is_some_and(|&c| is_blank(c)) {
             self.pos += 1;
         }
     }
@@ -102,13 +109,20 @@ impl Parser<'_> {
     fn big<T>(&self, at: usize) -> Result<T, NumError> {
         err(self.col(at), "number too large")
     }
+    /// Reduce `n/d` to lowest terms with a positive denominator. Magnitudes beyond `i128::MAX`
+    /// (including `i128::MIN`) are "number too large", never an overflow.
     fn make(&self, n: i128, d: i128, dim: bool, at: usize) -> Result<Q, NumError> {
         if d == 0 {
             return err(self.col(at), "division by zero");
         }
-        let g = gcd(n, d).max(1);
-        let s = if d < 0 { -1 } else { 1 };
-        Ok(Q { n: s * n / g, d: s * d / g, dim })
+        let (un, ud) = (n.unsigned_abs(), d.unsigned_abs());
+        let g = gcd(un, ud).max(1);
+        let (rn, rd) = (un / g, ud / g);
+        let (Ok(rn), Ok(rd)) = (i128::try_from(rn), i128::try_from(rd)) else {
+            return self.big(at);
+        };
+        let neg = (n < 0) != (d < 0);
+        Ok(Q { n: if neg { -rn } else { rn }, d: rd, dim })
     }
     /// Promote a bare number to the expression's dimension (default unit).
     fn promote(&self, q: Q, at: usize) -> Result<Q, NumError> {
@@ -170,8 +184,12 @@ impl Parser<'_> {
         match self.peek() {
             Some(b'-') => {
                 self.pos += 1;
+                let at = self.pos - 1;
                 let q = self.unary()?;
-                Ok(Q { n: -q.n, ..q })
+                match q.n.checked_neg() {
+                    Some(n) => Ok(Q { n, ..q }),
+                    None => self.big(at),
+                }
             }
             Some(b'+') => {
                 self.pos += 1;
@@ -193,59 +211,22 @@ impl Parser<'_> {
 
     fn number(&mut self) -> Result<Q, NumError> {
         self.skip();
-        let b = self.text.as_bytes();
         let start = self.pos;
-        let (mut mant, mut digits, mut scale, mut dot) = (0i128, 0usize, 0u32, false);
-        while let Some(&c) = b.get(self.pos) {
-            if c.is_ascii_digit() {
-                if digits >= 30 {
-                    return err(self.col(self.pos), "too many digits");
-                }
-                mant = mant * 10 + (c - b'0') as i128;
-                digits += 1;
-                scale += dot as u32;
-            } else if c == b'.' && !dot {
-                dot = true;
-            } else if c == b',' {
-                return err(
-                    self.col(self.pos),
-                    "',' is not accepted; the decimal separator is '.' and digits are not grouped",
-                );
-            } else {
-                break;
-            }
-            self.pos += 1;
-        }
-        if digits == 0 {
-            return match self.text[self.pos..].chars().next() {
-                Some(c) => err(self.col(self.pos), format!("expected a number, found '{c}'")),
-                None => err(self.col(self.pos), "expected a number"),
-            };
-        }
-        let after = self.pos;
-        self.skip();
-        let sfx_start = self.pos;
-        while b.get(self.pos).is_some_and(|c| c.is_ascii_alphabetic()) {
-            self.pos += 1;
-        }
-        let sfx = &self.text[sfx_start..self.pos];
+        let (mant, scale, after) = scan_digits(self.text, start)?;
+        let (sfx, sfx_col, end) = scan_suffix(self.text, after)?;
         let den = 10i128.pow(scale);
         if sfx.is_empty() {
             self.pos = after;
             return self.make(mant, den, false, start);
         }
-        if (sfx == "e" || sfx == "E") && b.get(self.pos).is_some_and(|c| c.is_ascii_digit() || *c == b'-' || *c == b'+') {
-            return err(self.col(sfx_start), "exponent notation ('e') is not supported");
-        }
+        self.pos = end;
         let Some(f) = self.kind.unit_factor(sfx) else {
             let hint = match self.kind {
-                Kind::Length(_) => "mm, mil, in or um",
-                Kind::Angle => "deg",
+                Kind::Length(_) => " (use mm, mil, in or um)",
+                Kind::Angle => " (use deg)",
+                Kind::Plain => " (a plain number takes no unit)",
             };
-            return err(
-                self.col(sfx_start),
-                format!("unknown {} unit '{}' (use {hint})", self.kind.noun(), sfx.to_ascii_lowercase()),
-            );
+            return err(sfx_col, format!("unknown {} unit '{}'{hint}", self.kind.noun(), sfx.to_ascii_lowercase()));
         };
         match mant.checked_mul(f) {
             Some(n) => self.make(n, den, true, start),
@@ -255,9 +236,23 @@ impl Parser<'_> {
 }
 
 fn run(expr: &str, current: i64, kind: Kind) -> Result<i64, NumError> {
+    let (q, end) = parse(expr, Some(current as i128), kind)?;
+    // Round once, half away from zero. `rem >= d - rem` cannot overflow (0 <= rem < d).
+    let (mut quo, rem) = (q.n.unsigned_abs() / q.d as u128, q.n.unsigned_abs() % q.d as u128);
+    if rem >= q.d as u128 - rem {
+        quo += 1;
+    }
+    let quo = i128::try_from(quo).ok().map(|v| if q.n < 0 { -v } else { v });
+    quo.and_then(|v| i64::try_from(v).ok()).map_or_else(|| err(end, "number too large"), Ok)
+}
+
+/// Parse and check the whole text. Returns the value (promoted to the dimension for length and
+/// angle kinds) and the end column.
+fn parse(expr: &str, current: Option<i128>, kind: Kind) -> Result<(Q, usize), NumError> {
     let mut p = Parser { text: expr, pos: 0, kind, seed: None };
-    if matches!(p.peek(), Some(b'+' | b'*' | b'/')) {
-        p.seed = Some(Q { n: current as i128, d: 1, dim: true });
+    let relative = current.is_some() && matches!(p.peek(), Some(b'+' | b'*' | b'/'));
+    if let (true, Some(c)) = (relative, current) {
+        p.seed = Some(Q { n: c, d: 1, dim: true });
     }
     let q = p.expr()?;
     if let Some(c) = p.peek() {
@@ -275,13 +270,18 @@ fn run(expr: &str, current: i64, kind: Kind) -> Result<i64, NumError> {
         return err(at, msg);
     }
     let end = p.col(p.text.len());
-    let q = p.promote(q, p.text.len())?;
-    let (mut quo, rem) = (q.n.abs() / q.d, q.n.abs() % q.d);
-    if rem * 2 >= q.d {
-        quo += 1;
+    if relative && !q.dim {
+        return err(end, format!("a relative expression must stay a {}, not a plain number", kind.noun()));
     }
-    let quo = if q.n < 0 { -quo } else { quo };
-    i64::try_from(quo).or_else(|_| err(end, "number too large"))
+    let q = if matches!(kind, Kind::Plain) { q } else { p.promote(q, p.text.len())? };
+    Ok((q, end))
+}
+
+/// Evaluate a dimensionless expression to an exact reduced fraction `(numerator, denominator)`,
+/// denominator positive. No unit suffix and no relative forms. For `Int` and `Num` parameters.
+pub fn eval_ratio(expr: &str) -> Result<(i128, i128), NumError> {
+    let (q, _) = parse(expr, None, Kind::Plain)?;
+    Ok((q.n, q.d))
 }
 
 /// Evaluate a length expression. `current` is the value `+x`, `*x` and `/x` forms apply to; bare
