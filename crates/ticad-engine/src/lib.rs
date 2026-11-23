@@ -336,11 +336,12 @@ impl Engine {
         for c in &r.netclasses {
             let _ = writeln!(o, "netclass {}: clearance {} track {} via {}/{} patterns {:?}", c.name, mm(c.clearance), mm(c.track_width), mm(c.via_diameter), mm(c.via_drill), c.patterns);
         }
-        let mut classes: Vec<(&String, &usize)> = r.net_to_class.iter().collect();
+        let mut classes: Vec<(&String, &Vec<usize>)> = r.net_to_class.iter().collect();
         classes.sort();
-        for (net, ci) in classes {
-            if let Some(c) = r.netclasses.get(*ci) {
-                let _ = writeln!(o, "net {net} -> {}", c.name);
+        for (net, cis) in classes {
+            let names: Vec<&str> = cis.iter().filter_map(|&ci| r.netclasses.get(ci)).map(|c| c.name.as_str()).collect();
+            if !names.is_empty() {
+                let _ = writeln!(o, "net {net} -> {}", names.join(", "));
             }
         }
         if let Some(dru) = self.s()?.path.as_ref().map(|p| p.with_extension("kicad_dru")).filter(|p| p.exists()) {

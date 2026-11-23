@@ -745,12 +745,17 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
             via_diameter: mm(c.via_diameter),
             via_drill: mm(c.via_drill),
             diff_pair_gap: mm(c.diff_pair_gap),
+            microvia_diameter: mm(c.microvia_diameter),
+            microvia_drill: mm(c.microvia_drill),
+            diff_pair_width: mm(c.diff_pair_width),
+            diff_pair_via_gap: mm(c.diff_pair_via_gap),
+            priority: c.priority,
             patterns: c.patterns.clone(),
         });
     }
     for (net, cls) in &s.assignments {
         if let Some(i) = b.rules.netclasses.iter().position(|c| c.name == *cls) {
-            b.rules.net_to_class.insert(net.clone(), i);
+            b.rules.net_to_class.entry(net.clone()).or_default().push(i);
         }
     }
     if let Some(d) = b.rules.netclasses.iter().find(|c| c.name == "Default") {

@@ -217,8 +217,8 @@ pub struct Rules {
     /// Thermal spokes a zone-connected pad needs ("min_resolved_spokes", KiCad default 2).
     pub min_resolved_spokes: u32,
     pub netclasses: Vec<NetClass>,
-    /// net name -> netclass index
-    pub net_to_class: HashMap<String, usize>,
+    /// net name -> indices of the classes it is explicitly assigned to (in stored order)
+    pub net_to_class: HashMap<String, Vec<usize>>,
 }
 
 impl Default for Rules {
@@ -255,6 +255,14 @@ pub struct NetClass {
     pub via_diameter: Nm,
     pub via_drill: Nm,
     pub diff_pair_gap: Nm,
+    pub microvia_diameter: Nm,
+    pub microvia_drill: Nm,
+    pub diff_pair_width: Nm,
+    pub diff_pair_via_gap: Nm,
+    /// KiCad class priority: lower wins. Classes without one rank after those with one, in
+    /// declaration order. The Default class always ranks last.
+    pub priority: Option<i64>,
+    /// Wildcard (`*`, `?`) patterns, or a regular expression written `re:<expr>`.
     pub patterns: Vec<String>,
 }
 
@@ -424,22 +432,14 @@ impl Board {
         r
     }
 
-    /// Netclass applying to a net (falls back to the Default class / board rules).
+    /// Netclass applying to a net: the highest-priority class it belongs to (falls back to
+    /// the Default class / board rules). See `netclass::classes_of` for all memberships.
     pub fn netclass_for(&self, net: NetId) -> Option<&NetClass> {
-        let name = self.net_name(net);
-        if let Some(&i) = self.rules.net_to_class.get(name) {
-            return self.rules.netclasses.get(i);
-        }
-        for c in &self.rules.netclasses {
-            if c.patterns.iter().any(|p| glob_match(p, name)) {
-                return Some(c);
-            }
-        }
-        self.rules.netclasses.iter().find(|c| c.name == "Default")
+        crate::netclass::classes_of(self, self.net_name(net)).first().map(|&i| &self.rules.netclasses[i])
     }
 
     pub fn net_clearance(&self, net: NetId) -> Nm {
-        self.netclass_for(net).map_or(self.rules.clearance, |c| c.clearance)
+        crate::netclass::effective(self, net).map_or(self.rules.clearance, |c| c.clearance)
     }
     /// Are two nets the members of one differential pair?
     pub fn is_coupled_pair(&self, a: NetId, b: NetId) -> bool {
@@ -447,7 +447,7 @@ impl Board {
     }
 
     pub fn net_track_width(&self, net: NetId) -> Nm {
-        self.netclass_for(net).map_or(self.rules.track_width, |c| c.track_width)
+        crate::netclass::effective(self, net).map_or(self.rules.track_width, |c| c.track_width)
     }
 }
 
