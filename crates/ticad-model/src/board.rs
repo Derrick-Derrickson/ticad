@@ -302,8 +302,8 @@ pub struct Board {
     pub version: u32,
     pub layers: Vec<LayerDef>,
     /// Front/back layer pairs (a layer swaps with its partner when a footprint flips).
-    pub layer_pairs: Vec<(LayerId, LayerId)>,
-    pub origins: crate::layer::Origins,
+    pub layer_pairs: crate::layerdefs::LayerPairs,
+    pub origins: crate::layerdefs::Origins,
     /// Net names; index = NetId. `nets[0] == ""`.
     pub nets: Vec<String>,
     pub net_index: HashMap<String, NetId>,
@@ -334,7 +334,6 @@ pub struct Board {
 impl Board {
     pub fn new() -> Board {
         let mut b = Board::default();
-        b.layer_pairs = crate::layer::DEFAULT_PAIRS.iter().map(|&(a, b)| (LayerId(a), LayerId(b))).collect();
         b.nets.push(String::new());
         b.net_index.insert(String::new(), NetId::NONE);
         b
