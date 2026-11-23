@@ -1,6 +1,6 @@
 //! Job scheduler core (ARCH_CORE_004, ARCH_CORE_005): one worker pool, four job classes and
 //! co-operative yielding between tasks. Keys, supersession, cancellation and progress live in
-//! `supersede`; the thread limit comes later.
+//! `supersede`; the thread limit is in `limit`.
 //!
 //! Every job is queued in a per-class FIFO, and pool tasks ("pumps") start queued jobs, highest
 //! class first. A job starts only while no job of a higher class is queued or running. Inside a
@@ -20,7 +20,9 @@
 //!   on the job's own stack and never inside rayon work. Helpers never wait: they return to the
 //!   pool instead.
 
+mod limit;
 mod supersede;
+pub use limit::{default_threads, threads_from_env, ENV_THREADS};
 pub use supersede::JobInfo;
 use supersede::{JobState, Registry};
 
@@ -85,6 +87,15 @@ struct Inner {
     /// just found no pool work does not then sleep through them.
     helpers_spawned: AtomicUsize,
     registry: Registry,
+    /// The worker pool. Replaced only while no job is pending (see `limit`).
+    pool: Mutex<Arc<rayon::ThreadPool>>,
+    /// Thread limit asked for, and the size of the pool built last.
+    wanted: AtomicUsize,
+    built: AtomicUsize,
+    /// Pool generation, bumped (with `pool` held) at each rebuild. Entries and pumps carry the
+    /// generation of the pool they were made for; a pump takes only entries of its own
+    /// generation, so a pump still alive on a replaced pool never runs a job.
+    generation: AtomicUsize,
 }
 
 impl Inner {
@@ -110,8 +121,11 @@ impl Inner {
     }
 
     /// Pop the next job this thread may start, if any.
-    fn take(&self, limit: usize) -> Result<Entry, Next> {
+    fn take(&self, limit: usize, generation: usize) -> Result<Entry, Next> {
         let mut q = self.queues.lock().unwrap();
+        if self.generation.load(Ordering::Acquire) != generation {
+            return Err(Next::Nothing);
+        }
         match self.next(&q, limit) {
             Next::Run(i) => Ok(q[i].pop_front().expect("queued")),
             other => Err(other),
@@ -127,13 +141,13 @@ impl Inner {
     /// so a job never runs on top of one of its own or a lower class. When the next job may
     /// start but not here, a pump with `spread` set asks every worker once; jobs held back by a
     /// pending higher class are started when that class finishes (see [`PendingGuard`]).
-    fn pump(self: Arc<Self>, spread: bool) {
+    fn pump(self: Arc<Self>, spread: bool, generation: usize) {
         loop {
-            match self.take(current_limit()) {
+            match self.take(current_limit(), generation) {
                 Ok(e) => e(),
                 Err(Next::NotHere) => {
                     if spread {
-                        self.spread();
+                        self.spread(generation);
                     }
                     return;
                 }
@@ -147,12 +161,12 @@ impl Inner {
     /// higher class's scope helpers) or waits; a helper (`owner == false`) instead gives up and
     /// returns `Err(())` so its worker is free for the higher class. Never runs the job's own or
     /// a lower class.
-    fn yield_to_higher(&self, class: JobClass, owner: bool) -> Result<(), ()> {
+    fn yield_to_higher(&self, class: JobClass, owner: bool, generation: usize) -> Result<(), ()> {
         let inner = self;
         let limit = class as usize;
         while inner.higher_waiting(class) {
             let spawned = inner.helpers_spawned.load(Ordering::Acquire);
-            if let Ok(e) = inner.take(limit) {
+            if let Ok(e) = inner.take(limit, generation) {
                 e();
                 continue;
             }
@@ -180,13 +194,13 @@ impl Inner {
     }
 
     /// One pump per worker; these do not spread again.
-    fn spread(self: &Arc<Self>) {
+    fn spread(self: &Arc<Self>, generation: usize) {
         let me = self.clone();
-        rayon::spawn_broadcast(move |_| me.clone().pump(false));
+        rayon::spawn_broadcast(move |_| me.clone().pump(false, generation));
     }
 }
 
-struct PendingGuard(Arc<Inner>, JobClass);
+struct PendingGuard(Arc<Inner>, JobClass, usize);
 impl Drop for PendingGuard {
     fn drop(&mut self) {
         self.0.pending[self.1 as usize].fetch_sub(1, Ordering::Release);
@@ -195,14 +209,14 @@ impl Drop for PendingGuard {
         self.0.changed.notify_all();
         // Queued jobs may have been held back by this one; offer them to every worker.
         if queued {
-            self.0.spread();
+            self.0.spread(self.2);
         }
+        self.0.apply_later();
     }
 }
 
 /// The scheduler: owns one rayon pool.
 pub struct Jobs {
-    pool: rayon::ThreadPool,
     inner: Arc<Inner>,
 }
 
@@ -244,14 +258,12 @@ impl<R> JobHandle<R> {
 impl Jobs {
     /// A scheduler with `threads` workers (at least one).
     pub fn new(threads: usize) -> Jobs {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads.max(1))
-            .thread_name(|i| format!("ticad-job-{i}"))
-            .build()
-            .expect("job pool");
         Jobs {
-            pool,
             inner: Arc::new(Inner {
+                pool: Mutex::new(limit::build_pool(threads)),
+                wanted: AtomicUsize::new(threads.max(1)),
+                built: AtomicUsize::new(threads.max(1)),
+                generation: AtomicUsize::new(0),
                 queues: Mutex::new(Default::default()),
                 pending: Default::default(),
                 changed: Condvar::new(),
@@ -262,7 +274,7 @@ impl Jobs {
     }
 
     pub fn threads(&self) -> usize {
-        self.pool.current_num_threads()
+        self.inner.locked_pool().current_num_threads()
     }
 
     /// Queue `f` as a job of `class`. Returns at once; the caller's thread never joins the pool.
@@ -296,11 +308,13 @@ impl Jobs {
         let key = key.into();
         let state = inner.registry.register(class, &key, &title.into());
         let state_h = state.clone();
+        let pool = inner.locked_pool();
+        let generation = inner.generation.load(Ordering::Acquire);
         inner.pending[class as usize].fetch_add(1, Ordering::AcqRel);
         let entry: Entry = {
             let inner = inner.clone();
             Box::new(move || {
-                let _guard = PendingGuard(inner.clone(), class);
+                let guard = PendingGuard(inner.clone(), class, generation);
                 let _reg = Defer(|| inner.registry.remove(state.id));
                 // Superseded before it started: never run.
                 if state.superseded() {
@@ -310,6 +324,7 @@ impl Jobs {
                 let ctx = JobCtx {
                     inner: inner.clone(),
                     class,
+                    generation,
                     key,
                     state: state.clone(),
                     _not_sync: PhantomData,
@@ -331,13 +346,18 @@ impl Jobs {
                     // Unlist the job first so a delivered result implies it is no longer
                     // listed (or cancellable); the guard's later removal is a no-op.
                     inner.registry.remove(state.id);
+                    // Pending is counted down before the result is visible, so a caller that
+                    // has the result sees an idle scheduler.
+                    drop(guard);
                     let _ = tx.send(r);
                 }
             })
         };
         inner.queues.lock().unwrap()[class as usize].push_back(entry);
         inner.changed.notify_all();
-        self.pool.spawn(move || inner.pump(true));
+        let pumper = inner.clone();
+        pool.spawn(move || pumper.pump(true, generation));
+        drop(pool);
         JobHandle { rx, state: state_h }
     }
 
@@ -365,6 +385,7 @@ impl Jobs {
 pub struct JobCtx {
     inner: Arc<Inner>,
     class: JobClass,
+    generation: usize,
     key: String,
     state: Arc<JobState>,
     _not_sync: PhantomData<Cell<()>>,
@@ -441,6 +462,7 @@ impl JobCtx {
         // join, which would run unrelated pool work (other jobs) on this stack.
         let latch = (Mutex::new((false, 0usize)), Condvar::new());
         let class = self.class;
+        let generation = self.generation;
         // Not `self`: `JobCtx` is not `Sync`, and helpers run on other workers.
         let inner = &self.inner;
         let helper = || {
@@ -464,7 +486,7 @@ impl JobCtx {
             });
             let _cur = CurrentGuard(CURRENT.with(|c| c.replace(Some(class))));
             // Helpers give their worker up to a higher class; the owner respawns them later.
-            while inner.yield_to_higher(class, false).is_ok() {
+            while inner.yield_to_higher(class, false, generation).is_ok() {
                 match next() {
                     Some(t) => run(t),
                     None => break,
@@ -473,7 +495,7 @@ impl JobCtx {
             // This worker may be free now; a job no other worker could start may start here.
             if inner.queued() {
                 let inner = inner.clone();
-                rayon::spawn(move || inner.pump(false));
+                rayon::spawn(move || inner.pump(false, generation));
             }
         };
         rayon::scope(|s| {
@@ -500,7 +522,7 @@ impl JobCtx {
                 }
             });
             loop {
-                let _ = inner.yield_to_higher(class, true);
+                let _ = inner.yield_to_higher(class, true, generation);
                 spawn_helpers();
                 match next() {
                     Some(t) => run(t),

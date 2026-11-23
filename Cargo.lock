@@ -3252,6 +3252,7 @@ dependencies = [
  "ticad-drc",
  "ticad-geom",
  "ticad-model",
+ "ticad-platform",
  "ticad-sexpr",
  "uuid",
 ]
