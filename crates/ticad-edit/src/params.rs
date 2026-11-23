@@ -60,7 +60,7 @@ fn is_relative(t: &str) -> bool {
 }
 
 fn no_base(msg: String) -> String {
-    format!("{msg} (a relative form such as '+x' or '*x' needs a default value to apply to)")
+    format!("{msg} (relative forms such as '+x' or '*x' are not supported here: no current value is available)")
 }
 
 fn parse_text(cmd: &str, p: &ParamSpec, s: &str) -> Result<Value, String> {
@@ -86,25 +86,20 @@ fn parse_text(cmd: &str, p: &ParamSpec, s: &str) -> Result<Value, String> {
             "false" | "no" | "off" | "0" => Ok(Value::Bool(false)),
             _ => Err(bad()),
         },
-        // Arithmetic, unit suffixes and relative forms (`+0.5`) via the shared evaluator. Relative
-        // forms need a base: for now the spec default stands in for it (a placeholder until callers
-        // can supply the edited object's current value). Without a default they are rejected.
+        // Arithmetic and unit suffixes via the shared evaluator. Relative forms (`+0.5`, `*2`) are
+        // rejected: the spec default is not the edited object's current value, so applying them to
+        // it would silently give a wrong result. Revisit once callers can supply the current value.
         ParamType::Length => {
-            let cur = match p.default {
-                Some(Value::Length(n)) => n,
-                _ if is_relative(t) => return Err(no_base(bad())),
-                _ => 0,
-            };
-            expr::eval(t, cur, LengthUnit::Mm).map(Value::Length).map_err(|e| with_cause(bad(), &e))
+            if is_relative(t) {
+                return Err(no_base(bad()));
+            }
+            expr::eval(t, 0, LengthUnit::Mm).map(Value::Length).map_err(|e| with_cause(bad(), &e))
         }
         ParamType::Angle => {
-            let cur = match p.default {
-                Some(Value::Angle(a) | Value::Num(a)) => (a * UDEG_PER_DEG as f64).round() as i64,
-                Some(Value::Int(i)) => i * UDEG_PER_DEG,
-                _ if is_relative(t) => return Err(no_base(bad())),
-                _ => 0,
-            };
-            expr::eval_angle(t, cur).map(|u| Value::Angle(u as f64 / UDEG_PER_DEG as f64)).map_err(|e| with_cause(bad(), &e))
+            if is_relative(t) {
+                return Err(no_base(bad()));
+            }
+            expr::eval_angle(t, 0).map(|u| Value::Angle(u as f64 / UDEG_PER_DEG as f64)).map_err(|e| with_cause(bad(), &e))
         }
     }
 }

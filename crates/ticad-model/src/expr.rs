@@ -91,7 +91,11 @@ struct Parser<'a> {
     pos: usize,
     kind: Kind,
     seed: Option<Q>,
+    depth: usize,
 }
+
+/// Maximum nesting of parentheses and chained unary signs.
+const MAX_DEPTH: usize = 64;
 
 impl Parser<'_> {
     fn col(&self, i: usize) -> usize {
@@ -181,6 +185,16 @@ impl Parser<'_> {
         if let Some(q) = self.seed.take() {
             return Ok(q);
         }
+        if self.depth >= MAX_DEPTH {
+            return err(self.col(self.pos), "expression nested too deeply");
+        }
+        self.depth += 1;
+        let r = self.unary_inner();
+        self.depth -= 1;
+        r
+    }
+
+    fn unary_inner(&mut self) -> Result<Q, NumError> {
         match self.peek() {
             Some(b'-') => {
                 self.pos += 1;
@@ -249,7 +263,7 @@ fn run(expr: &str, current: i64, kind: Kind) -> Result<i64, NumError> {
 /// Parse and check the whole text. Returns the value (promoted to the dimension for length and
 /// angle kinds) and the end column.
 fn parse(expr: &str, current: Option<i128>, kind: Kind) -> Result<(Q, usize), NumError> {
-    let mut p = Parser { text: expr, pos: 0, kind, seed: None };
+    let mut p = Parser { text: expr, pos: 0, kind, seed: None, depth: 0 };
     let relative = current.is_some() && matches!(p.peek(), Some(b'+' | b'*' | b'/'));
     if let (true, Some(c)) = (relative, current) {
         p.seed = Some(Q { n: c, d: 1, dim: true });

@@ -55,6 +55,15 @@ fn review_fixes_tab_relative_dimension_ratio_and_extremes() {
     assert!(eval_ratio("1mm").is_err() && eval_ratio("+1").is_ok());
     // huge denominators and i128::MIN-like values must error, not panic
     let big = "1/".to_string() + &"9".repeat(30) + "/" + &"9".repeat(30) + "/" + &"9".repeat(30);
-    let _ = eval(&big, 0, Mm);
-    let _ = eval(&format!("-{}", "9".repeat(30)), 0, Mm);
+    assert!(eval(&big, 0, Mm).is_err());
+    assert!(eval(&format!("-{}", "9".repeat(30)), 0, Mm).is_err());
+}
+
+#[test]
+fn deep_nesting_is_an_error_not_a_stack_overflow() {
+    let parens = "(".repeat(600) + "1" + &")".repeat(600);
+    assert!(eval(&parens, 0, Mm).is_err());
+    assert!(eval(&format!("{}1", "-".repeat(600)), 0, Mm).is_err());
+    assert!(eval(&format!("{}1", "+".repeat(20000)), 0, Mm).is_err());
+    assert!(eval(&("(".repeat(20) + "1" + &")".repeat(20)), 0, Mm).is_ok());
 }

@@ -82,9 +82,11 @@ fn req_ui_067_registry_length_accepts_expressions() {
     assert!(w("1+2*3").text.ends_with("w=7000000"));
     assert!(w("10mil+0.1mm").text.ends_with("w=354000"));
     assert!(w("(2+3)/2").text.ends_with("w=2500000"));
-    // relative to the parameter's current value (default 0.25 mm)
-    assert!(w("+0.5").text.ends_with("w=750000"));
-    assert!(w("*2").text.ends_with("w=500000"));
+    // relative forms are rejected: the default is not the edited object's current value
+    for t in ["+0.5", "*2"] {
+        let r = w(t);
+        assert!(r.is_error && r.text.contains("relative forms"), "{}", r.text);
+    }
     let specs = [
         ParamSpec::required("scale", ParamType::Num),
         ParamSpec::optional("turn", ParamType::Angle, Value::Angle(10.0)),
@@ -96,8 +98,8 @@ fn req_ui_067_registry_length_accepts_expressions() {
     assert!(bind("scale", "2mm").is_err());
     assert_eq!(bind("turn", "90*2deg").unwrap().num("turn"), Some(180.0));
     assert_eq!(bind("turn", "(45+45)/2").unwrap().num("turn"), Some(45.0));
-    assert_eq!(bind("turn", "*2").unwrap().num("turn"), Some(20.0));
-    // a relative form on a parameter without a default is rejected, not read from 0
+    // relative forms are rejected on Angle too, with or without a default
+    assert!(bind("turn", "*2").is_err() && bind("turn", "+45").is_err());
     assert!(bind("scale", "*2").is_err());
     let bad = w("2mm*3mm");
     assert!(bad.is_error && bad.text.contains("expects length") && bad.text.contains("column 4"), "{}", bad.text);
