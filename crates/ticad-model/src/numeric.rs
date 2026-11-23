@@ -31,6 +31,39 @@ impl LengthUnit {
     }
 }
 
+impl LengthUnit {
+    /// The suffix `parse_length` reads back.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            LengthUnit::Mm => "mm",
+            LengthUnit::Mil => "mil",
+            LengthUnit::In => "in",
+            LengthUnit::Um => "um",
+        }
+    }
+}
+
+/// Format `nm` in `unit` with exactly `precision` decimals (rounded half away from zero, display
+/// only) and the unit suffix, e.g. `format_length(25_400_000, Mil, 1)` is `"1000.0mil"`.
+pub fn format_length(nm: Nm, unit: LengthUnit, precision: u32) -> String {
+    let precision = precision.min(9);
+    let pow = 10i128.pow(precision);
+    let u = unit.nm() as i128;
+    let num = (nm as i128).abs() * pow;
+    let mut q = num / u;
+    if (num % u) * 2 >= u {
+        q += 1;
+    }
+    let (int, frac) = (q / pow, q % pow);
+    let sign = if nm < 0 && q != 0 { "-" } else { "" };
+    let sfx = unit.suffix();
+    if precision == 0 {
+        format!("{sign}{int}{sfx}")
+    } else {
+        format!("{sign}{int}.{frac:0w$}{sfx}", w = precision as usize)
+    }
+}
+
 /// A parse failure with the 1-based character column where it was detected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumError {

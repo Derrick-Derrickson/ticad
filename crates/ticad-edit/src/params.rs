@@ -1,5 +1,6 @@
 //! Parameter specs and typing of incoming values.
 
+use crate::units::DisplayUnits;
 use ticad_engine::command::{Params, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +50,7 @@ impl ParamSpec {
     }
 }
 
-fn parse_text(cmd: &str, p: &ParamSpec, s: &str) -> Result<Value, String> {
+fn parse_text(cmd: &str, p: &ParamSpec, s: &str, units: &DisplayUnits) -> Result<Value, String> {
     let bad = || format!("{cmd}: parameter '{}' expects {}, got '{s}'", p.name, p.ty.name());
     let t = s.trim();
     match p.ty {
@@ -61,11 +62,8 @@ fn parse_text(cmd: &str, p: &ParamSpec, s: &str) -> Result<Value, String> {
             "false" | "no" | "off" | "0" => Ok(Value::Bool(false)),
             _ => Err(bad()),
         },
-        // Unit suffixes beyond `mm` arrive with the shared length parser (T1.004).
-        ParamType::Length => ticad_model::units::parse_mm(t.strip_suffix("mm").unwrap_or(t).trim())
-            .filter(|_| t.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'+' | b'm')))
-            .map(Value::Length)
-            .ok_or_else(bad),
+        // A bare number is in the display unit (mm by default); a suffix overrides it.
+        ParamType::Length => units.parse(t).map(Value::Length).map_err(|_| bad()),
         ParamType::Angle => t.strip_suffix("deg").unwrap_or(t).trim().parse().map(Value::Angle).map_err(|_| bad()),
     }
 }
@@ -84,7 +82,7 @@ fn matches_type(ty: ParamType, v: &Value) -> bool {
 
 /// Check `given` against `specs`: unknown names and missing required ones are errors, text values
 /// are parsed to the declared type, defaults fill the rest. Errors are one clear sentence.
-pub fn bind(cmd: &str, specs: &[ParamSpec], given: &Params) -> Result<Params, String> {
+pub fn bind(cmd: &str, specs: &[ParamSpec], given: &Params, units: &DisplayUnits) -> Result<Params, String> {
     for name in given.0.keys() {
         if !specs.iter().any(|s| &s.name == name) {
             let known: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
@@ -94,7 +92,7 @@ pub fn bind(cmd: &str, specs: &[ParamSpec], given: &Params) -> Result<Params, St
     let mut out = Params::new();
     for s in specs {
         let v = match given.get(&s.name) {
-            Some(Value::Text(t)) if s.ty != ParamType::Text => parse_text(cmd, s, t)?,
+            Some(Value::Text(t)) if s.ty != ParamType::Text => parse_text(cmd, s, t, units)?,
             Some(v) if matches_type(s.ty, v) => match (s.ty, v) {
                 (ParamType::Num, Value::Int(i)) => Value::Num(*i as f64),
                 (ParamType::Angle, Value::Int(i)) => Value::Angle(*i as f64),

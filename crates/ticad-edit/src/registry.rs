@@ -2,6 +2,7 @@
 //! plugins read; the handler is separate and gets the engine and typed parameters.
 
 use crate::params::{bind, ParamSpec};
+use crate::units::UnitsHandle;
 use std::collections::BTreeMap;
 use ticad_engine::command::{Dispatch, Params};
 use ticad_engine::{Engine, Reply};
@@ -47,6 +48,7 @@ struct Entry {
 pub struct Registry {
     entries: BTreeMap<String, Entry>,
     aliases: BTreeMap<String, String>,
+    units: UnitsHandle,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -70,6 +72,11 @@ fn distance(a: &str, b: &str) -> usize {
 impl Registry {
     pub fn new() -> Registry {
         Registry::default()
+    }
+
+    /// The display unit state; clone the handle into handlers that write lengths.
+    pub fn units(&self) -> UnitsHandle {
+        self.units.clone()
     }
 
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
@@ -134,7 +141,7 @@ impl Registry {
     /// Run a command by ID or alias: bind parameters, check enabled state, call the handler.
     pub fn invoke(&self, engine: &mut Engine, id: &str, params: Params) -> Reply {
         let Some(e) = self.resolve(id) else { return Reply::error(self.unknown(id)) };
-        let bound = match bind(&e.spec.id, &e.spec.params, &params) {
+        let bound = match bind(&e.spec.id, &e.spec.params, &params, &self.units.get()) {
             Ok(b) => b,
             Err(m) => return Reply::error(m),
         };
