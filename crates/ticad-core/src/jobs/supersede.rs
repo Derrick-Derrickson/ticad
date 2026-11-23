@@ -4,9 +4,13 @@
 //! pipeline or interactive job with the key of a live job of the same class marks the old one
 //! cancelled and superseded: it stops at its next task boundary and its result is never
 //! delivered. Foreground and background jobs are never superseded.
+//!
+//! Decision: supersession matches the same class and key only, so an interactive job with the
+//! key of a running pipeline job does not supersede it. [`super::Jobs::cancel`] by contrast
+//! cancels live jobs with the key in every class.
 
 use super::JobClass;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Shared state of one job.
@@ -17,8 +21,14 @@ pub(crate) struct JobState {
     pub(crate) title: String,
     cancelled: AtomicBool,
     superseded: AtomicBool,
-    done: AtomicUsize,
-    total: AtomicUsize,
+    /// `(done << 32) | total` in one word, so a reader always sees a pair that was reported
+    /// (or a scope's running count), never an old total with a new done.
+    progress: AtomicU64,
+}
+
+fn pack(done: usize, total: usize) -> u64 {
+    let total = total.min(u32::MAX as usize) as u64;
+    (done.min(total as usize) as u64) << 32 | total
 }
 
 impl JobState {
@@ -34,11 +44,28 @@ impl JobState {
         self.cancelled.store(true, Ordering::Release);
     }
 
+    /// Explicit report: `done` of `total`, `done` clamped to `total`. Replaces the count kept by
+    /// scopes; later scopes add to it.
     pub(crate) fn set_progress(&self, done: usize, total: usize) {
-        // Determinate: done never exceeds total. Total is stored first so a reader that sees
-        // the new `done` also sees a total at least as large.
-        self.total.store(total, Ordering::Release);
-        self.done.store(done.min(total), Ordering::Release);
+        self.progress.store(pack(done, total), Ordering::Release);
+    }
+
+    /// A scope of `n` tasks starts: they join the known total.
+    pub(crate) fn add_known(&self, n: usize) {
+        self.progress
+            .fetch_add(n.min(u32::MAX as usize) as u64, Ordering::AcqRel);
+    }
+
+    /// One scope task finished.
+    pub(crate) fn add_done(&self) {
+        self.progress.fetch_add(1 << 32, Ordering::AcqRel);
+    }
+
+    fn snapshot(&self) -> Option<(usize, usize)> {
+        let v = self.progress.load(Ordering::Acquire);
+        let total = (v & 0xffff_ffff) as usize;
+        let done = ((v >> 32) as usize).min(total);
+        (total > 0).then_some((done, total))
     }
 }
 
@@ -48,7 +75,8 @@ pub struct JobInfo {
     pub class: JobClass,
     pub key: String,
     pub title: String,
-    /// `(done, total)` once the job has reported progress.
+    /// `(done, total)`: tasks finished over tasks known (scopes add their tasks as they start;
+    /// `JobCtx::progress` overrides). `None` until something is known.
     pub progress: Option<(usize, usize)>,
     pub cancelled: bool,
 }
@@ -70,8 +98,7 @@ impl Registry {
             title: title.to_string(),
             cancelled: AtomicBool::new(false),
             superseded: AtomicBool::new(false),
-            done: AtomicUsize::new(0),
-            total: AtomicUsize::new(0),
+            progress: AtomicU64::new(0),
         });
         let mut jobs = self.jobs.lock().unwrap();
         if matches!(class, JobClass::Pipeline | JobClass::Interactive) {
@@ -102,16 +129,12 @@ impl Registry {
     pub(crate) fn list(&self) -> Vec<JobInfo> {
         let jobs = self.jobs.lock().unwrap();
         jobs.iter()
-            .map(|j| {
-                let total = j.total.load(Ordering::Acquire);
-                let done = j.done.load(Ordering::Acquire).min(total);
-                JobInfo {
-                    class: j.class,
-                    key: j.key.clone(),
-                    title: j.title.clone(),
-                    progress: (total > 0).then_some((done, total)),
-                    cancelled: j.cancelled(),
-                }
+            .map(|j| JobInfo {
+                class: j.class,
+                key: j.key.clone(),
+                title: j.title.clone(),
+                progress: j.snapshot(),
+                cancelled: j.cancelled(),
             })
             .collect()
     }

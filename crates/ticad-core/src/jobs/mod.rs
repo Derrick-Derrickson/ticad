@@ -1,5 +1,6 @@
 //! Job scheduler core (ARCH_CORE_004, ARCH_CORE_005): one worker pool, four job classes and
-//! co-operative yielding between tasks. Keys, supersession, cancellation and progress live in `supersede`; the thread limit comes later.
+//! co-operative yielding between tasks. Keys, supersession, cancellation and progress live in
+//! `supersede`; the thread limit comes later.
 //!
 //! Every job is queued in a per-class FIFO, and pool tasks ("pumps") start queued jobs, highest
 //! class first. A job starts only while no job of a higher class is queued or running. Inside a
@@ -208,32 +209,35 @@ pub struct Jobs {
 /// Handle to a spawned job. Results arrive on a channel; nothing here joins the pool.
 pub struct JobHandle<R> {
     rx: Receiver<std::thread::Result<R>>,
+    state: Arc<JobState>,
 }
 
 impl<R> JobHandle<R> {
+    /// A result is delivered only while the job is not superseded, however late the read.
+    fn live(&self, r: std::thread::Result<R>) -> Option<std::thread::Result<R>> {
+        (!self.state.superseded()).then_some(r)
+    }
+
     /// The result if the job has finished. `Err` carries the panic payload of a panicked job.
+    /// Always `None` once a newer job superseded this one.
     pub fn try_recv(&self) -> Option<std::thread::Result<R>> {
         match self.rx.try_recv() {
-            Ok(r) => Some(r),
+            Ok(r) => self.live(r),
             Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => None,
         }
     }
 
     pub fn recv_timeout(&self, d: Duration) -> Option<std::thread::Result<R>> {
         match self.rx.recv_timeout(d) {
-            Ok(r) => Some(r),
+            Ok(r) => self.live(r),
             Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => None,
         }
     }
 
     /// Block the calling thread until the result is there (never call from the UI thread).
+    /// `None` if the job was superseded or never delivered.
     pub fn recv(&self) -> Option<std::thread::Result<R>> {
-        self.rx.recv().ok()
-    }
-
-    /// The raw channel, for `select`-style waiting.
-    pub fn receiver(&self) -> &Receiver<std::thread::Result<R>> {
-        &self.rx
+        self.rx.recv().ok().and_then(|r| self.live(r))
     }
 }
 
@@ -291,6 +295,7 @@ impl Jobs {
         let inner = self.inner.clone();
         let key = key.into();
         let state = inner.registry.register(class, &key, &title.into());
+        let state_h = state.clone();
         inner.pending[class as usize].fetch_add(1, Ordering::AcqRel);
         let entry: Entry = {
             let inner = inner.clone();
@@ -310,7 +315,19 @@ impl Jobs {
                     _not_sync: PhantomData,
                 };
                 let r = catch_unwind(AssertUnwindSafe(|| f(&ctx)));
-                if !state.superseded() {
+                if state.superseded() {
+                    // The result is dropped, but a panic must not vanish silently.
+                    if let Err(p) = r {
+                        let msg = p
+                            .downcast_ref::<&str>()
+                            .map(|s| s.to_string())
+                            .or_else(|| p.downcast_ref::<String>().cloned())
+                            .unwrap_or_default();
+                        eprintln!("superseded job '{}' panicked: {msg}", state.key);
+                    }
+                } else {
+                    // The handle re-checks supersession on every read, so a supersede that
+                    // lands after this check still hides the result.
                     let _ = tx.send(r);
                 }
             })
@@ -318,7 +335,7 @@ impl Jobs {
         inner.queues.lock().unwrap()[class as usize].push_back(entry);
         inner.changed.notify_all();
         self.pool.spawn(move || inner.pump(true));
-        JobHandle { rx }
+        JobHandle { rx, state: state_h }
     }
 
     /// Queued and running jobs, for the status bar and the API.
@@ -376,7 +393,8 @@ impl JobCtx {
         self.state.cancelled()
     }
 
-    /// Report `done` of `total` tasks finished (`done` is clamped to `total`).
+    /// Explicitly report `done` of `total` (`done` is clamped to `total`). Scopes already count
+    /// their own tasks; this overrides that count.
     pub fn progress(&self, done: usize, total: usize) {
         self.state.set_progress(done, total);
     }
@@ -394,6 +412,7 @@ impl JobCtx {
     {
         let mut ts = TaskScope { tasks: Vec::new() };
         f(&mut ts);
+        self.state.add_known(ts.tasks.len());
         let queue: Mutex<VecDeque<Box<dyn FnOnce() + Send + 's>>> = Mutex::new(ts.tasks.into());
         let state = &self.state;
         // A cancelled job starts no further tasks.
@@ -402,6 +421,11 @@ impl JobCtx {
                 return None;
             }
             queue.lock().unwrap().pop_front()
+        };
+        // Run one task and count it as done (also on the helpers, which cannot see `JobCtx`).
+        let run = |t: Box<dyn FnOnce() + Send + '_>| {
+            t();
+            state.add_done();
         };
         let want = rayon::current_num_threads().saturating_sub(1);
         // Helpers spawned and not yet finished.
@@ -435,7 +459,7 @@ impl JobCtx {
             // Helpers give their worker up to a higher class; the owner respawns them later.
             while inner.yield_to_higher(class, false).is_ok() {
                 match next() {
-                    Some(t) => t(),
+                    Some(t) => run(t),
                     None => break,
                 }
             }
@@ -472,7 +496,7 @@ impl JobCtx {
                 let _ = inner.yield_to_higher(class, true);
                 spawn_helpers();
                 match next() {
-                    Some(t) => t(),
+                    Some(t) => run(t),
                     None => break,
                 }
             }
