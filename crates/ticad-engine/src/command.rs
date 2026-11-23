@@ -75,12 +75,18 @@ impl Params {
 /// Something that can run a command by ID against an engine (the `ticad-edit` registry).
 pub trait Dispatch: Send + Sync {
     fn dispatch(&self, engine: &mut Engine, id: &str, params: Params) -> Reply;
+    /// For front ends that need the concrete registry (tl reads its specs).
+    fn as_any(&self) -> &dyn std::any::Any;
 }
 
 impl Engine {
     /// Install the command dispatcher (done once at start-up by the front end).
     pub fn set_dispatch(&mut self, d: Arc<dyn Dispatch>) {
         self.dispatch = Some(d);
+    }
+    /// The installed dispatcher, if any.
+    pub fn dispatcher(&self) -> Option<Arc<dyn Dispatch>> {
+        self.dispatch.clone()
     }
     /// Run the command `id` (or one of its aliases) with `params`.
     pub fn invoke(&mut self, id: &str, params: Params) -> Reply {

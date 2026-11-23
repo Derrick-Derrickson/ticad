@@ -149,4 +149,7 @@ impl Dispatch for Registry {
     fn dispatch(&self, engine: &mut Engine, id: &str, params: Params) -> Reply {
         self.invoke(engine, id, params)
     }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }

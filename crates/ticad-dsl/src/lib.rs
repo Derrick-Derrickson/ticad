@@ -38,6 +38,7 @@
 //! # comment
 //! ```
 
+pub mod generated;
 pub mod serve;
 
 use ticad_engine::{parse_xy, Engine, EngineError, Reply};
@@ -93,7 +94,7 @@ fn rp(r: Result<Reply, EngineError>) -> Reply {
 
 /// Execute one line of tl.
 pub fn exec_line(e: &mut Engine, line: &str) -> Option<LineResult> {
-    let l = line.split_once('#').map_or(line, |(a, _)| a).trim();
+    let l = generated::strip_comment(line).trim();
     if l.is_empty() {
         return None;
     }
@@ -327,8 +328,12 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
         "redo" => quiet(t(e.redo())),
         "save" => quiet(t(e.save(rest.first().map(std::path::Path::new)))),
         // A sentence the model wrote among its commands: ignore it rather than cut the turn short.
-        _ if is_prose(toks) => quiet(Reply::text("(note ignored)")),
-        _ => need(Reply::error(format!("unknown command '{raw}'"))),
+        // Not a short form: a registry command by ID or alias, parsed from its spec.
+        _ => match generated::exec(e, raw) {
+            Some(reply) => quiet(reply),
+            None if is_prose(toks) => quiet(Reply::text("(note ignored)")),
+            None => need(Reply::error(format!("unknown command '{raw}'"))),
+        },
     };
     e.route_image.enabled = saved;
     out
