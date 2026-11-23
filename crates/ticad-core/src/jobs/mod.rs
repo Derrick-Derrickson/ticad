@@ -328,6 +328,9 @@ impl Jobs {
                 } else {
                     // The handle re-checks supersession on every read, so a supersede that
                     // lands after this check still hides the result.
+                    // Unlist the job first so a delivered result implies it is no longer
+                    // listed (or cancellable); the guard's later removal is a no-op.
+                    inner.registry.remove(state.id);
                     let _ = tx.send(r);
                 }
             })
@@ -406,6 +409,10 @@ impl JobCtx {
 
     /// Fan tasks out onto the pool and return when all have run. Tasks start in the order
     /// spawned. Before each task a lower-class job yields to any higher class that is waiting.
+    ///
+    /// A cancelled job returns from here with tasks left unrun, and its return value is still
+    /// delivered as a normal result: check [`JobCtx::cancelled`] after `scope` before assuming
+    /// every task ran.
     pub fn scope<'s, F>(&self, f: F)
     where
         F: FnOnce(&mut TaskScope<'s>),
@@ -508,5 +515,28 @@ struct Defer<F: FnMut()>(F);
 impl<F: FnMut()> Drop for Defer<F> {
     fn drop(&mut self) {
         (self.0)();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A supersede that lands after the result was sent but before it is read hides the result.
+    #[test]
+    fn handle_hides_result_superseded_after_send() {
+        let reg = Registry::default();
+        let state = reg.register(JobClass::Pipeline, "k", "");
+        let (tx, rx) = mpsc::channel();
+        let h = JobHandle { rx, state };
+        tx.send(Ok(5)).unwrap();
+        reg.register(JobClass::Pipeline, "k", "");
+        assert!(h.try_recv().is_none());
+
+        let state = reg.register(JobClass::Pipeline, "j", "");
+        let (tx, rx) = mpsc::channel();
+        let h = JobHandle { rx, state };
+        tx.send(Ok(6)).unwrap();
+        assert_eq!(h.try_recv().unwrap().unwrap(), 6);
     }
 }

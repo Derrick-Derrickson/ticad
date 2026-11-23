@@ -140,9 +140,9 @@ fn jobs_superseded_while_queued_never_runs() {
 }
 
 #[test]
-fn jobs_superseded_result_hidden_even_if_sent() {
-    // The job has finished and its result sits unread; once a newer same-key job supersedes
-    // it (here: while it is still registered), the old handle must yield nothing.
+fn jobs_superseded_while_running_result_hidden() {
+    // The old job is still running when a newer same-key job supersedes it. Its result must
+    // never reach the old handle (the send-then-supersede window is a unit test in jobs/mod.rs).
     let jobs = Jobs::new(2);
     let (tx, rx) = mpsc::channel::<()>();
     let gate = Gate::default();
