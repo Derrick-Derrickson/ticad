@@ -479,7 +479,7 @@ pub fn copper_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<V
 #[allow(dead_code)]
 fn copper_clearance_old(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
     let res = Resolver::new(b);
-    let max_custom = res.custom.iter().filter_map(|r| r.constraint("clearance").and_then(|c| c.min)).max().unwrap_or(0);
+    let max_custom = res.custom.iter().filter_map(|r| r.bound(&rules::RuleKind::Clearance)).max().unwrap_or(0);
     let max_clear = b
         .rules
         .netclasses
@@ -695,32 +695,34 @@ pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Vio
 }
 
 pub fn sizes(b: &Board) -> Vec<Violation> {
-    let r = &b.rules;
     let res = Resolver::new(b);
     let mut v = Vec::new();
-    let mut check = |kind: &'static str, it: ItemRef, prims: &[Prim], net: NetId, pos: Point, layer: Option<LayerId>, actual: Nm, default_min: Nm| {
+    let mut check = |kind: &'static str, it: ItemRef, prims: &[Prim], net: NetId, pos: Point, layer: Option<LayerId>, actual: Nm| {
         let s = rules::Subject { item: it, net, prims };
-        let (min, max) = res.item_limits(b, match kind {
-            "drill_out_of_range" => "hole_size",
-            k => k,
-        }, s, layer, (Some(default_min), None));
+        let rk = match kind {
+            "track_width" => rules::RuleKind::TrackWidth,
+            "via_diameter" => rules::RuleKind::ViaDiameter,
+            "annular_width" => rules::RuleKind::AnnularWidth,
+            _ => rules::RuleKind::HoleSize,
+        };
+        let (min, max) = res.item_limits(b, &rk, s, layer);
         let bad_min = min.is_some_and(|m| (actual as f64) < m as f64 - DRC_EPSILON);
         let bad_max = max.is_some_and(|m| (actual as f64) > m as f64 + DRC_EPSILON);
-        if bad_min || bad_max {
+        if (bad_min || bad_max) && res.severity(b, &rk, s, layer) != rules::Severity::Ignore {
             v.push(Violation { kind, items: vec![it], pos, layer, required: if bad_min { min } else { max }, actual: Some(actual) });
         }
     };
     for (i, t) in b.tracks.iter().enumerate() {
         let (a, _) = t.endpoints();
         let prims = ticad_geom::index::track_prims(t);
-        check("track_width", ItemRef::Track(i as u32), &prims, t.net, a, Some(t.layer), t.width, r.min_track_width);
+        check("track_width", ItemRef::Track(i as u32), &prims, t.net, a, Some(t.layer), t.width);
     }
     for (i, via) in b.vias.iter().enumerate() {
         let it = ItemRef::Via(i as u32);
         let prims = [Prim::cap(via.pos, via.pos, via.size / 2)];
-        check("via_diameter", it, &prims, via.net, via.pos, None, via.size, r.min_via_diameter);
-        check("annular_width", it, &prims, via.net, via.pos, None, (via.size - via.drill) / 2, r.min_annular_ring);
-        check("drill_out_of_range", it, &prims, via.net, via.pos, None, via.drill, r.min_through_hole);
+        check("via_diameter", it, &prims, via.net, via.pos, None, via.size);
+        check("annular_width", it, &prims, via.net, via.pos, None, (via.size - via.drill) / 2);
+        check("drill_out_of_range", it, &prims, via.net, via.pos, None, via.drill);
     }
     for (fi, f) in b.footprints.iter().enumerate() {
         for (pi, p) in f.pads.iter().enumerate() {
@@ -732,7 +734,7 @@ pub fn sizes(b: &Board) -> Vec<Violation> {
             let it = ItemRef::Pad { fp: fi as u32, pad: pi as u32 };
             let prims = ticad_geom::index::pad_prims(p);
             if p.kind == PadKind::ThruHole {
-                check("drill_out_of_range", it, &prims, p.net, p.pos, None, m, r.min_through_hole);
+                check("drill_out_of_range", it, &prims, p.net, p.pos, None, m);
                 let mut ring = (p.size.0.min(p.size.1) - m) / 2;
                 // KiCad aggregates same-number pads and subtracts *their* holes: if another
                 // same-number pad's hole covers this pad's centre, the ring is 0.
@@ -749,7 +751,7 @@ pub fn sizes(b: &Board) -> Vec<Violation> {
                     }
                 }
                 if matches!(p.shape, PadShape::Circle | PadShape::Oval | PadShape::Rect | PadShape::RoundRect { .. } | PadShape::ChamferedRect { .. }) && d.offset == Point::ZERO {
-                    check("annular_width", it, &prims, p.net, p.pos, None, ring, r.min_annular_ring);
+                    check("annular_width", it, &prims, p.net, p.pos, None, ring);
                 }
             }
         }
