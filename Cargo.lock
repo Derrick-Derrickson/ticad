@@ -3304,6 +3304,7 @@ dependencies = [
  "ticad-gpu",
  "ticad-model",
  "ticad-platform",
+ "ticad-project",
  "ticad-render",
  "ticad-route",
  "ticad-sexpr",
