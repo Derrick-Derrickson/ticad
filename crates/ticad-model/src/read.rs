@@ -2,6 +2,7 @@
 
 use crate::board::*;
 use crate::footprint::{Field, FieldStyle};
+use crate::integrity::{Finding, Kind};
 use crate::layer::{LayerId, LayerSet};
 use crate::units::{parse_mm, Nm, Point};
 use std::path::Path;
@@ -38,7 +39,7 @@ pub fn load_with_notes(path: impl AsRef<Path>) -> Result<(Board, Sexpr, Vec<Stri
     let mut notes = Vec::new();
     let fixed = dedup_uuids(&mut tree);
     if !fixed.is_empty() {
-        let mut ex: Vec<String> = fixed.iter().take(3).cloned().collect();
+        let mut ex: Vec<String> = fixed.iter().take(3).map(|f| f.object.clone()).collect();
         if fixed.len() > 3 {
             ex.push("...".into());
         }
@@ -69,12 +70,39 @@ pub fn board_from_tree(tree: &Sexpr, path: Option<&Path>) -> Result<Board, ReadE
     Ok(b)
 }
 
+/// Read a footprint library file (`.kicad_mod`). Duplicate uuids are repaired as in a board
+/// (see [`dedup_uuids`]); the returned findings say which were repaired.
+pub fn read_footprint_file(src: &str) -> Result<(Footprint, Vec<Finding>), ReadError> {
+    let mut tree = ticad_sexpr::parse(src).map_err(ReadError::Parse)?;
+    if !tree.is("footprint") {
+        return Err(ReadError::Format("not a footprint file".into()));
+    }
+    let repaired = dedup_uuids(&mut tree);
+    // The footprint reader needs a board for its layer table; a library has no board, so the
+    // standard layers stand in for one.
+    let mut b = Board::new();
+    b.layers = crate::integrity::library_layers().into_iter().map(|id| LayerDef { id, kind: "signal".into(), user_name: None, function: None }).collect();
+    let copper = b.copper_layers();
+    let mut ctx = Ctx { b: &mut b, copper, legacy: Default::default() };
+    let fp = read_footprint(&mut ctx, &tree);
+    Ok((fp, repaired))
+}
+
 /// Give a fresh uuid to every top-level item (footprint, track, via, zone, drawing) whose
 /// uuid an earlier item already uses, and to ids inside a footprint that another footprint
 /// already uses (copies of one library footprint). Ids repeated within one footprint are left
-/// alone: KiCad writes stacked pads of the same number that way. Returns the duplicated ids.
-pub fn dedup_uuids(tree: &mut Sexpr) -> Vec<String> {
+/// alone: KiCad writes stacked pads of the same number that way. In a footprint library file
+/// the top-level items are the pads themselves, so pads of one number share an owner here too.
+/// Returns one `DuplicateUuid` finding per duplicated id.
+pub fn dedup_uuids(tree: &mut Sexpr) -> Vec<Finding> {
     use std::collections::{HashMap, HashSet};
+    /// `(pad "N" ...)` gives the number N.
+    fn pad_number(e: &Sexpr) -> Option<String> {
+        if e.head() != Some("pad") {
+            return None;
+        }
+        e.arg(0)?.as_str().map(str::to_owned)
+    }
     fn id_of(e: &Sexpr) -> Option<String> {
         let l = e.as_list()?;
         match (l.first(), l.get(1), l.len()) {
@@ -117,8 +145,15 @@ pub fn dedup_uuids(tree: &mut Sexpr) -> Vec<String> {
     }
     let Some(items) = tree.as_list_mut() else { return Vec::new() };
     let mut owner: HashMap<String, usize> = HashMap::new();
+    let mut by_number: HashMap<String, usize> = HashMap::new();
     let mut dups: Vec<String> = Vec::new();
     for (k, it) in items.iter_mut().enumerate().skip(1) {
+        // Stacked pads share the owner of the first pad with their number; anything else is
+        // its own owner.
+        let k = match pad_number(it) {
+            Some(n) => *by_number.entry(n).or_insert(k),
+            None => k,
+        };
         let mut ids = Vec::new();
         inner_ids(it, &mut ids);
         let mut map: HashMap<String, String> = HashMap::new();
@@ -145,7 +180,9 @@ pub fn dedup_uuids(tree: &mut Sexpr) -> Vec<String> {
             owner.insert(id, k);
         }
     }
-    dups
+    dups.into_iter()
+        .map(|id| Finding::new(Kind::DuplicateUuid, id, "repaired: a later copy got a fresh uuid"))
+        .collect()
 }
 
 
