@@ -5,10 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 # The embedded interpreter links the system CPython (pyo3 finds it through its build
-# configuration: PYO3_PYTHON, or python3 on PATH). Without the `python` feature the crate still
-# builds and every script reports that scripting is disabled.
+# configuration: PYO3_PYTHON, or python3 on PATH). `python` is off by default so that a plain
+# `cargo build` works on a machine without Python; without it every script reports that scripting
+# is disabled. Enable it with `--features ticad-script/python` (CI and release builds do).
 [features]
-default = ["python"]
+default = []
 python = ["dep:pyo3"]
 
 [dependencies]

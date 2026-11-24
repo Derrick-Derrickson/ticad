@@ -1,5 +1,9 @@
 //! Runs one script on the calling thread (the script thread spawned by [`crate::Scripts::run`]).
 //! Only this module knows the interpreter; `lib.rs` sees the outcome and the interrupt.
+//!
+//! Cancellation never touches the interpreter on the caller's thread: [`interrupt`] only queues
+//! the request for the `script-control` service thread, which is the one place (besides the
+//! script threads) that attaches to the interpreter on behalf of a cancel.
 
 #[cfg(feature = "python")]
 mod imp {
@@ -10,7 +14,8 @@ mod imp {
     use pyo3::prelude::*;
     use pyo3::types::PyDict;
     use std::ffi::{c_long, CString};
-    use std::sync::Arc;
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::{Arc, OnceLock};
 
     pub(crate) fn run(host: Arc<dyn Host>, source: &str, shared: Arc<Shared>) -> Outcome {
         let Ok(code) = CString::new(source) else {
@@ -38,8 +43,35 @@ mod imp {
         outcome
     }
 
-    /// Raises `KeyboardInterrupt` in the script thread, if a script is running.
-    pub(crate) fn interrupt(shared: &Shared) {
+    /// Asks for a `KeyboardInterrupt` in the script thread. Returns at once: the request is queued
+    /// for the script-control thread, so the caller never waits for the interpreter lock.
+    pub(crate) fn interrupt(shared: Arc<Shared>) {
+        // The queue is unbounded and its receiver lives for the whole process, so this send
+        // cannot block or fail.
+        let _ = control().send(shared);
+    }
+
+    /// The sender to the script-control thread, which is spawned on first use.
+    fn control() -> &'static Sender<Arc<Shared>> {
+        static CONTROL: OnceLock<Sender<Arc<Shared>>> = OnceLock::new();
+        CONTROL.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Arc<Shared>>();
+            std::thread::Builder::new()
+                .name("script-control".into())
+                .spawn(move || {
+                    for shared in rx {
+                        raise_in_script(&shared);
+                    }
+                })
+                .expect("spawn script-control thread");
+            tx
+        })
+    }
+
+    /// Raises `KeyboardInterrupt` in the script thread, if a script is running. Runs on the
+    /// script-control thread only. If no script has attached yet, nothing is raised here; the
+    /// script thread checks the cancel flag once it holds the interpreter lock.
+    fn raise_in_script(shared: &Shared) {
         Python::attach(|_py| {
             let st = shared.state.lock().unwrap();
             if let Some(t) = st.thread {
@@ -53,7 +85,9 @@ mod imp {
     fn exec(py: Python<'_>, code: &CString) -> PyResult<()> {
         module::ensure_module(py)?;
         // `print` writes to the script's own output, not to the process stdout; it lives in a
-        // per-script builtins copy, so no interpreter-wide state changes.
+        // per-script builtins copy, so no interpreter-wide state changes. Only `print` is
+        // captured: `sys.stdout.write`, `sys.stderr` and `traceback.print_exc()` still write to
+        // the process's stdout and stderr, and `print(..., file=f)` ignores `file`.
         let helpers = PyDict::new(py);
         helpers.set_item("_ticad_write", wrap_pyfunction!(module::write_output, py)?)?;
         py.run(
@@ -88,10 +122,12 @@ mod imp {
     use std::sync::Arc;
 
     pub(crate) fn run(_host: Arc<dyn Host>, _source: &str, _shared: Arc<Shared>) -> Outcome {
-        Outcome::Failed("scripting is disabled: ticad was built without the `python` feature".into())
+        Outcome::Failed(
+            "scripting is disabled: ticad was built without the `python` feature (rebuild with `--features ticad-script/python` and a Python 3 development package)".into(),
+        )
     }
 
-    pub(crate) fn interrupt(_shared: &Shared) {}
+    pub(crate) fn interrupt(_shared: Arc<Shared>) {}
 }
 
 pub(crate) use imp::{interrupt, run};

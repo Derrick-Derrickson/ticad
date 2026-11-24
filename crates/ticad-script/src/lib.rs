@@ -53,7 +53,8 @@ pub(crate) enum Outcome {
 /// The final result of a script.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScriptResult {
-    /// Everything the script printed.
+    /// Everything the script printed with `print` (the only output that is captured; see
+    /// `interp.rs` for what still reaches the process's stdout and stderr).
     pub output: String,
     /// The traceback of an uncaught exception, or the reason scripting did not run.
     pub error: Option<String>,
@@ -96,11 +97,13 @@ impl ScriptHandle {
         self.shared.output.lock().unwrap().clone()
     }
 
-    /// Asks the script to stop. The interpreter raises `KeyboardInterrupt` in the script thread
-    /// at its next bytecode boundary; a command already running finishes first.
+    /// Asks the script to stop and returns at once; it never waits for the interpreter lock. The
+    /// interrupt is raised by the `script-control` thread, so the caller's thread never attaches to
+    /// the interpreter. The script raises `KeyboardInterrupt` at its next bytecode boundary; a
+    /// command already running finishes first.
     pub fn cancel(&self) {
         self.shared.cancel_requested.store(true, Ordering::SeqCst);
-        interp::interrupt(&self.shared);
+        interp::interrupt(self.shared.clone());
     }
 
     /// Waits for the script to end.

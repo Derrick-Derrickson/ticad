@@ -26,7 +26,8 @@ region the agent is looking at with its token budget.
 ## Quick start
 
 ```bash
-cargo build --release
+cargo build --release                          # no Python needed; scripting reports that it is disabled
+# cargo build --release --features ticad-script/python   # with embedded Python scripting (needs a Python 3 dev package)
 scripts/make-corpus.sh                         # demo boards -> corpus/boards
 B=corpus/boards/multichannel/multichannel_mixer-unrouted.kicad_pcb
 
