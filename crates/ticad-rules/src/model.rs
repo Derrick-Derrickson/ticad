@@ -28,10 +28,17 @@ pub enum RuleKind {
     ViaDiameter,
     HoleSize,
     AnnularWidth,
+    DiffPairWidth,
     DiffPairGap,
     DiffPairUncoupled,
     Length,
+    /// Propagation delay (picoseconds), as a group or net rule.
+    Delay,
     Skew,
+    /// Placement: the sides a component may take (`choices`: `top`, `bottom`).
+    AllowedSide,
+    /// Placement: the rotations in degrees a component may take (`choices`: angles).
+    AllowedRotation,
     Other(String),
 }
 
@@ -44,10 +51,14 @@ impl RuleKind {
             RuleKind::ViaDiameter => "via_diameter",
             RuleKind::HoleSize => "hole_size",
             RuleKind::AnnularWidth => "annular_width",
+            RuleKind::DiffPairWidth => "diff_pair_width",
             RuleKind::DiffPairGap => "diff_pair_gap",
             RuleKind::DiffPairUncoupled => "diff_pair_uncoupled",
             RuleKind::Length => "length",
+            RuleKind::Delay => "delay",
             RuleKind::Skew => "skew",
+            RuleKind::AllowedSide => "allowed_side",
+            RuleKind::AllowedRotation => "allowed_rotation",
             RuleKind::Other(s) => s,
         }
     }
@@ -63,10 +74,14 @@ impl std::str::FromStr for RuleKind {
             "via_diameter" => RuleKind::ViaDiameter,
             "hole_size" => RuleKind::HoleSize,
             "annular_width" => RuleKind::AnnularWidth,
+            "diff_pair_width" => RuleKind::DiffPairWidth,
             "diff_pair_gap" => RuleKind::DiffPairGap,
             "diff_pair_uncoupled" => RuleKind::DiffPairUncoupled,
             "length" => RuleKind::Length,
+            "delay" => RuleKind::Delay,
             "skew" => RuleKind::Skew,
+            "allowed_side" => RuleKind::AllowedSide,
+            "allowed_rotation" => RuleKind::AllowedRotation,
             o => RuleKind::Other(o.to_owned()),
         })
     }
@@ -123,6 +138,8 @@ pub struct Rule {
     pub kind: RuleKind,
     pub condition: Option<Expr>,
     pub values: LayerValues,
+    /// The words of a placement rule (`allowed_side`, `allowed_rotation`); empty for other kinds.
+    pub choices: Vec<String>,
     pub severity: Severity,
     pub enabled: bool,
     /// Position in the rule text; later rules win on a tie.

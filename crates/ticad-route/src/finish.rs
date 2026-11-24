@@ -120,7 +120,7 @@ pub fn finish(b: &Board, o: &FinishOptions) -> Finished {
     done.added_tracks = work.tracks.iter().filter(|t| !ot.contains(t.uuid.as_str())).cloned().collect();
     done.added_vias = work.vias.iter().filter(|v| !ov.contains(v.uuid.as_str())).cloned().collect();
     if done.routed + done.routed_by_rip > 0 {
-        done.zone_fills = b.zones.iter().zip(&work.zones).filter(|(o, n)| n.keepout.is_none() && o.fills != n.fills).map(|(_, n)| (n.uuid.clone(), n.fills.clone())).collect();
+        done.zone_fills = b.zones.iter().zip(&work.zones).filter(|(o, n)| n.keepout.is_none() && o.fills != n.fills).map(|(_, n)| (n.uuid.clone(), n.fills.to_vec())).collect();
     }
     done
 }
@@ -133,7 +133,7 @@ fn refill(b: &mut Board) {
     let (fills, _) = ticad_zone::fill_all(b);
     for (z, f) in b.zones.iter_mut().zip(fills) {
         if z.keepout.is_none() {
-            z.fills = f;
+            z.fills = std::sync::Arc::new(f);
         }
     }
 }
@@ -255,7 +255,7 @@ fn collisions(b: &Board, idx: &CopperIndex, net: NetId, ts: &[Track], vs: &[Via]
                 }
                 let me = ticad_rules::Subject { item: ItemRef::Track(u32::MAX), net, prims: &[] };
                 let them = ticad_rules::Subject { item: it.item, net: it.net, prims: &it.prims };
-                let req = if it.hole_only { res.hole_clearance(b, me, them, Some(l)) } else { res.clearance(b, me, them, Some(l)) };
+                let req = if it.hole_only { res.hole_clearance(b, me, false, them, true, Some(l)) } else { res.clearance(b, me, them, Some(l)) };
                 let d = it.prims.iter().map(|q| gap(p, q)).fold(f64::INFINITY, f64::min);
                 if d < req as f64 + 30_000.0 && !hit.contains(&j) {
                     hit.push(j);

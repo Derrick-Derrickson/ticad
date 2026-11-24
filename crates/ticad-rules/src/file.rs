@@ -20,6 +20,11 @@ pub(crate) fn parse_len(s: &str) -> Option<Nm> {
     parse_mm(s)
 }
 
+/// A delay in picoseconds: a bare integer or one with a `ps` suffix.
+pub(crate) fn parse_ps(s: &str) -> Option<Nm> {
+    s.strip_suffix("ps").unwrap_or(s).parse::<i64>().ok()
+}
+
 pub fn parse_rules(src: &str) -> Vec<Rule> {
     parse_rules_checked(src).0
 }
@@ -50,6 +55,8 @@ pub fn parse_rules_checked(src: &str) -> (Vec<Rule>, Vec<String>) {
                 }
             },
         };
+        // `(enabled no)` keeps the rule in the file but out of resolution.
+        let enabled = r.child_str("enabled") != Some("no");
         let severity = match r.child_str("severity") {
             Some("ignore") => Severity::Ignore,
             Some("warning") => Severity::Warning,
@@ -57,23 +64,33 @@ pub fn parse_rules_checked(src: &str) -> (Vec<Rule>, Vec<String>) {
         };
         // The position of the rule in the file; its constraints share it.
         let priority = out.len();
-        let mut kinds = Vec::new();
+        let mut kinds: Vec<(RuleKind, MinOptMax, Vec<String>)> = Vec::new();
         for c in r.children("constraint") {
             let kind: RuleKind = c.arg(0).and_then(|a| a.as_str()).unwrap_or("").parse().unwrap();
             let mut v = MinOptMax::default();
+            let mut choices = Vec::new();
             for x in c.args().iter().skip(1) {
-                let val = x.arg(0).and_then(|a| a.as_str()).and_then(parse_len);
+                let text = x.arg(0).and_then(|a| a.as_str());
+                // Delay is in picoseconds; every other constraint is a length.
+                let val = text.and_then(|t| if kind == RuleKind::Delay { parse_ps(t) } else { parse_len(t) });
                 match x.head() {
                     Some("min") => v.min = val,
                     Some("opt") => v.opt = val,
                     Some("max") => v.max = val,
+                    // `(allowed top bottom)` and `(allowed 0 90)`: words, kept as written.
+                    Some("allowed") => choices.extend(x.args().iter().filter_map(|w| w.as_str().map(str::to_owned))),
                     _ => {}
                 }
             }
-            kinds.push((kind, v));
+            // A word the constraint cannot use drops only this constraint, and says why.
+            if let Some(bad) = bad_choice(&kind, &choices) {
+                errors.push(format!("rule \"{name}\" constraint dropped: {bad}"));
+                continue;
+            }
+            kinds.push((kind, v, choices));
         }
-        for (kind, v) in kinds {
-            out.push(Rule { name: name.clone(), kind, condition: condition.clone(), values: LayerValues(vec![(layer.clone(), v)]), severity, enabled: true, priority });
+        for (kind, v, choices) in kinds {
+            out.push(Rule { name: name.clone(), kind, condition: condition.clone(), values: LayerValues(vec![(layer.clone(), v)]), choices, severity, enabled, priority });
         }
     }
     (out, errors)
@@ -81,3 +98,18 @@ pub fn parse_rules_checked(src: &str) -> (Vec<Rule>, Vec<String>) {
 
 // ------------------------------------------------------------------ expressions
 
+
+/// Why the words of an `allowed` list cannot be used for `kind`, if they cannot: an unknown side,
+/// or a rotation that is not a number.
+fn bad_choice(kind: &RuleKind, words: &[String]) -> Option<String> {
+    match kind {
+        RuleKind::AllowedSide => words
+            .iter()
+            .find(|w| !matches!(w.as_str(), "top" | "bottom"))
+            .map(|w| format!("allowed side {w:?} is not top or bottom")),
+        RuleKind::AllowedRotation => {
+            words.iter().find(|w| w.parse::<f64>().is_err()).map(|w| format!("allowed rotation {w:?} is not a number"))
+        }
+        _ => None,
+    }
+}

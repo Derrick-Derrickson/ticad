@@ -6,17 +6,29 @@
 //! * `file`: the `.kicad_dru` parser.
 //! * `diffpair`: differential pairs, inferred from names or defined by the user.
 //! * `profile`: capability profiles (named limits in a TOML file) as ordinary rules.
+//! * `pairs`: the clearance table by object-type pair (REQ_RUL_031).
+//! * `pinpair`: pin pairs, rule targets between two pads of one net.
 //! * `resolver`: clearance, hole clearance, item limits and the GPU encoding.
+//! * `xnet`: extended nets, signal paths through two-pin series passives.
+//! * `sets`: named rule sets assigned by reference to nets and net classes (REQ_RUL_010).
 
+pub mod compclass;
 pub mod diffpair;
+pub mod groups;
 pub mod file;
 pub mod model;
 pub mod netclass;
 pub mod profile;
+pub mod precedence;
+pub mod pairs;
+pub mod pinpair;
 pub mod resolver;
 pub mod scope;
+pub mod sets;
+pub mod xnet;
 
+pub use compclass::{Limit, PlacementLimits, Side};
 pub use file::parse_rules;
 pub use model::{LayerSel, LayerValues, MinOptMax, Rule, RuleKind, RuleSet, Severity};
 pub use resolver::Resolver;
-pub use scope::{area_hit, area_names, AreaCache, Ctx, Expr, Subject};
+pub use scope::{area_hit, area_names, net_group_names, targets_net_group, AreaCache, Ctx, Expr, Subject};

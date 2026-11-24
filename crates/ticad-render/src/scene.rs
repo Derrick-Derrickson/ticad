@@ -111,7 +111,7 @@ impl Scene {
             if z.keepout.is_some() {
                 continue;
             }
-            for (l, pts) in &z.fills {
+            for (l, pts) in z.fills.iter() {
                 let g = s.layer(SceneLayer::ZoneFill(*l));
                 fill_poly(g, &[pts.as_slice()], z.net);
             }
