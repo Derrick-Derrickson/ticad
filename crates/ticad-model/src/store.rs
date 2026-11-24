@@ -91,7 +91,22 @@ impl UuidIndex {
     }
 }
 
-#[derive(Clone, Debug)]
+/// Prints the items in iteration order, like a `Vec` (slot bookkeeping and sharing are internal).
+impl<T: std::fmt::Debug> std::fmt::Debug for Store<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+/// Two stores are equal when they hold equal items in the same iteration order (slot ids and
+/// sharing are not compared).
+impl<T: PartialEq> PartialEq for Store<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+
+#[derive(Clone)]
 pub struct Store<T> {
     spine: Arc<Vec<Arc<Chunk<T>>>>,
     /// Number of slots used (live or removed).
@@ -308,6 +323,31 @@ impl<T: Clone + HasUuid> Store<T> {
         }
         self.live -= 1;
         Some(item)
+    }
+
+    /// Put `item` back into the empty slot `id` (the inverse of [`Store::remove`]), so it keeps its
+    /// id and its place in iteration order. Returns the item back if `id` was never allocated or
+    /// the slot is occupied. UUID indexing is as for [`Store::push`].
+    pub fn restore(&mut self, id: ItemId, item: T) -> Result<(), T> {
+        let i = id.index();
+        if i >= self.slots || self.get(id).is_some() {
+            return Err(item);
+        }
+        if !item.uuid().is_empty() {
+            self.by_uuid.shard_mut(item.uuid()).entry(item.uuid().to_string()).or_insert(id);
+        }
+        let spine = Arc::make_mut(&mut self.spine);
+        let c = Arc::make_mut(&mut spine[i / CHUNK]);
+        if c.items.len() <= i % CHUNK {
+            // The chunk released its allocation after it emptied (or is the partly filled last chunk).
+            let len = if i / CHUNK == (self.slots - 1) / CHUNK { (self.slots - 1) % CHUNK + 1 } else { CHUNK };
+            c.items.reserve_exact(CHUNK);
+            c.items.resize_with(len, || None);
+        }
+        c.items[i % CHUNK] = Some(item);
+        c.live += 1;
+        self.live += 1;
+        Ok(())
     }
 
     /// Keep only items for which `f` is true. Only chunks that lose an item are cloned; if

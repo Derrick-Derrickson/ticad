@@ -9,7 +9,7 @@ const MM: i64 = 1_000_000;
 fn board(rules: &str) -> Board {
     let mut b = Board::new();
     for id in [LayerId::F_CU, LayerId::B_CU] {
-        b.layers.push(LayerDef { id, kind: "signal".into(), user_name: None });
+        b.layers.push(LayerDef { id, kind: "signal".into(), user_name: None, function: None });
     }
     b.rules.track_width = 250_000;
     b.rules.min_track_width = 100_000;
@@ -26,7 +26,7 @@ fn begin(b: &Board, width: Option<Nm>) -> Result<Route, ticad_route::RouteError>
 
 fn width_violations(b: &mut Board, widths: &[Nm]) -> Vec<Nm> {
     let n = b.net("N").unwrap();
-    b.tracks.clear();
+    b.tracks = Default::default();
     for (i, w) in widths.iter().enumerate() {
         let y = i as i64 * 5 * MM;
         b.tracks.push(Track {

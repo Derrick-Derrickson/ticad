@@ -24,7 +24,9 @@ pub enum Op {
     /// then past `skip_unnamed` further items that have no uuid (footprint property texts), so the
     /// position needs no index. `parent` is the uuid of the owning footprint for pads and
     /// footprint graphics, else `None`. This is the inverse of `Remove`: it restores list order.
-    Insert { item: Item, parent: Option<String>, after: Option<String>, skip_unnamed: usize },
+    /// `slot` is set for tracks and vias, which live in a persistent store: the item goes back into
+    /// that store slot (its old id), which restores its order; `after` is then only informative.
+    Insert { item: Item, parent: Option<String>, after: Option<String>, skip_unnamed: usize, slot: Option<u32> },
     /// Remove the item with this kind and uuid.
     Remove(ItemRef),
     /// Replace the item with the same kind and uuid by this value, in place.
@@ -132,7 +134,11 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             Ok(Op::SetZoneFills { uuid, fills: old })
         }
         Op::Add(item) => insert_item(b, item, None, Pos::End),
-        Op::Insert { item, parent, after, skip_unnamed } => insert_item(b, item, parent, Pos::After(after, skip_unnamed)),
+        Op::Insert { item, parent, after, skip_unnamed, slot: Some(slot) } => {
+            let _ = (parent, after, skip_unnamed);
+            restore_store_item(b, item, slot)
+        }
+        Op::Insert { item, parent, after, skip_unnamed, slot: None } => insert_item(b, item, parent, Pos::After(after, skip_unnamed)),
         Op::Remove(r) => remove_item(b, r),
         Op::Replace(item) => replace_item(b, item),
         Op::AddPad { footprint, pad } => {
@@ -158,6 +164,17 @@ macro_rules! item_vecs {
     ($m:ident) => {
         $m! {
             Track tracks, Via vias, Footprint footprints, Zone zones, Stackup stackups, Padstack padstacks,
+            PadShape pad_shapes, Area areas, Variant variants, Group groups, FabNote fab_notes, Region regions,
+            Text texts, Dimension dimensions, Table tables, Barcode barcodes
+        }
+    };
+}
+
+/// The kinds kept in plain `Vec`s (tracks and vias are in a persistent `Store`).
+macro_rules! item_vec_only {
+    ($m:ident) => {
+        $m! {
+            Footprint footprints, Zone zones, Stackup stackups, Padstack padstacks,
             PadShape pad_shapes, Area areas, Variant variants, Group groups, FabNote fab_notes, Region regions,
             Text texts, Dimension dimensions, Table tables, Barcode barcodes
         }
@@ -272,6 +289,13 @@ fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> R
         ($($v:ident $f:ident),*) => {
             match item {
                 $(Item::$v(x) => place(&mut b.$f, x, &pos, |y| y.uuid.as_str(), kind.name())?,)*
+                // Appended; an exact position comes only from `Insert { slot }` (see restore_store_item).
+                Item::Track(x) => {
+                    b.tracks.push(x);
+                }
+                Item::Via(x) => {
+                    b.vias.push(x);
+                }
                 Item::Graphic(x) => match &parent {
                     None => place(&mut b.graphics, x, &pos, |y| y.uuid.as_str(), kind.name())?,
                     Some(_) => {
@@ -286,7 +310,27 @@ fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> R
             }
         };
     }
-    item_vecs!(push);
+    item_vec_only!(push);
+    Ok(Op::Remove(ItemRef::new(kind, uuid)))
+}
+
+/// Put a removed track or via back into its store slot (the inverse of `remove_item`).
+fn restore_store_item(b: &mut Board, item: Item, slot: u32) -> Result<Op, OpError> {
+    use ticad_model::store::ItemId as Slot;
+    let kind = item.kind();
+    let uuid = item.uuid().to_owned();
+    if uuid.is_empty() {
+        return Err(OpError(format!("a {} needs a uuid", kind.name())));
+    }
+    if find_item(b, &ItemRef::new(kind, uuid.as_str())).is_some() {
+        return Err(dup(kind, &uuid));
+    }
+    let bad = || OpError(format!("store slot {slot} for {} {uuid} is not free", kind.name()));
+    match item {
+        Item::Track(t) => b.tracks.restore(Slot(slot), t).map_err(|_| bad())?,
+        Item::Via(v) => b.vias.restore(Slot(slot), v).map_err(|_| bad())?,
+        _ => return Err(OpError(format!("a {} is not kept in a store slot", kind.name()))),
+    }
     Ok(Op::Remove(ItemRef::new(kind, uuid)))
 }
 
@@ -300,30 +344,40 @@ fn remove_item(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
                 $(ItemKind::$v => {
                     let i = b.$f.iter().position(|x| x.uuid == r.uuid).ok_or_else(|| missing(r.kind, &r.uuid))?;
                     let (after, skip_unnamed) = pred(&b.$f, i, |y| y.uuid.as_str());
-                    Ok(Op::Insert { item: Item::$v(b.$f.remove(i)), parent: None, after, skip_unnamed })
+                    Ok(Op::Insert { item: Item::$v(b.$f.remove(i)), parent: None, after, skip_unnamed, slot: None })
                 })*
+                ItemKind::Track => {
+                    let id = b.tracks.by_uuid(&r.uuid).ok_or_else(|| missing(r.kind, &r.uuid))?;
+                    let t = b.tracks.remove(id).expect("indexed track exists");
+                    Ok(Op::Insert { item: Item::Track(t), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0) })
+                }
+                ItemKind::Via => {
+                    let id = b.vias.by_uuid(&r.uuid).ok_or_else(|| missing(r.kind, &r.uuid))?;
+                    let v = b.vias.remove(id).expect("indexed via exists");
+                    Ok(Op::Insert { item: Item::Via(v), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0) })
+                }
                 ItemKind::Pad => {
                     let f = b.footprints.iter_mut().find(|f| f.pads.iter().any(|p| p.uuid == r.uuid)).ok_or_else(|| missing(r.kind, &r.uuid))?;
                     let i = f.pads.iter().position(|p| p.uuid == r.uuid).unwrap();
                     let (after, skip_unnamed) = pred(&f.pads, i, |y| y.uuid.as_str());
                     let parent = Some(f.uuid.clone());
-                    Ok(Op::Insert { item: Item::Pad(f.pads.remove(i)), parent, after, skip_unnamed })
+                    Ok(Op::Insert { item: Item::Pad(f.pads.remove(i)), parent, after, skip_unnamed, slot: None })
                 }
                 ItemKind::Graphic => {
                     if let Some(i) = b.graphics.iter().position(|g| g.uuid == r.uuid) {
                         let (after, skip_unnamed) = pred(&b.graphics, i, |y| y.uuid.as_str());
-                        return Ok(Op::Insert { item: Item::Graphic(b.graphics.remove(i)), parent: None, after, skip_unnamed });
+                        return Ok(Op::Insert { item: Item::Graphic(b.graphics.remove(i)), parent: None, after, skip_unnamed, slot: None });
                     }
                     let f = b.footprints.iter_mut().find(|f| f.graphics.iter().any(|g| g.uuid == r.uuid)).ok_or_else(|| missing(r.kind, &r.uuid))?;
                     let i = f.graphics.iter().position(|g| g.uuid == r.uuid).unwrap();
                     let (after, skip_unnamed) = pred(&f.graphics, i, |y| y.uuid.as_str());
                     let parent = Some(f.uuid.clone());
-                    Ok(Op::Insert { item: Item::Graphic(f.graphics.remove(i)), parent, after, skip_unnamed })
+                    Ok(Op::Insert { item: Item::Graphic(f.graphics.remove(i)), parent, after, skip_unnamed, slot: None })
                 }
             }
         };
     }
-    item_vecs!(remove)
+    item_vec_only!(remove)
 }
 
 fn replace_item(b: &mut Board, item: Item) -> Result<Op, OpError> {

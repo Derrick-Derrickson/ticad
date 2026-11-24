@@ -6,7 +6,7 @@ use ticad_rules::{LayerSel, LayerValues, MinOptMax, Resolver, Rule, RuleKind, Se
 fn board(rules: &str) -> Board {
     let mut b = Board::new();
     for id in [LayerId::F_CU, LayerId::inner(1), LayerId::inner(2), LayerId::B_CU] {
-        b.layers.push(LayerDef { id, kind: "signal".into(), user_name: None });
+        b.layers.push(LayerDef { id, kind: "signal".into(), user_name: None, function: None });
     }
     b.rules.track_width = 250_000;
     b.rules.min_track_width = 100_000;

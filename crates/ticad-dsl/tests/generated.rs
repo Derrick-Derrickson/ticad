@@ -43,7 +43,7 @@ fn registry() -> Registry {
 }
 
 fn typed(reg: &Registry, id: &str, p: &Params) -> Params {
-    bind(id, &reg.get(id).unwrap().params, p).unwrap()
+    bind(id, &reg.get(id).unwrap().params, p, &ticad_edit::units::DisplayUnits::default()).unwrap()
 }
 
 #[test]
