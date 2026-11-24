@@ -4,7 +4,11 @@
 
 use crate::Registry;
 
+pub mod board;
+
 /// The registry holding every released command.
 pub fn registry() -> Registry {
-    Registry::new()
+    let mut reg = Registry::new();
+    board::register(&mut reg).expect("board command family");
+    reg
 }
