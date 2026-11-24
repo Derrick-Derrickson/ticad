@@ -496,7 +496,15 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             _ => {}
         }
     }
-    let prop_of = |name: &str| e.children("property").find(|p| p.arg(0).and_then(|a| a.as_str()) == Some(name)).and_then(|p| p.arg(1)).and_then(|a| a.as_str()).map(str::to_owned).filter(|s| !s.is_empty());
+    // A property's value by name (case-insensitive); empty and KiCad's "~" placeholder count as absent.
+    let prop_of = |name: &str| {
+        e.children("property")
+            .find(|p| p.arg(0).and_then(|a| a.as_str()).is_some_and(|n| n.eq_ignore_ascii_case(name)))
+            .and_then(|p| p.arg(1))
+            .and_then(|a| a.as_str())
+            .map(str::to_owned)
+            .filter(|s| !s.is_empty() && s != "~")
+    };
     Footprint {
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,

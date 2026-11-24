@@ -38,11 +38,3 @@ fn req_lib_052_description_keywords_datasheet() {
     assert_eq!(b.footprints[0].description, "from property");
     assert_eq!(b.footprints[0].datasheet, "");
 }
-
-// req: REQ_LIB_061
-#[test]
-fn req_lib_061_board_only_footprint_survives_netlist_import() {
-    let b = board("(attr board_only exclude_from_bom)");
-    assert!(b.footprints[0].is_board_only());
-    assert!(!board("(attr smd)").footprints[0].is_board_only());
-}

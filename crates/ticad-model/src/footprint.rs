@@ -56,8 +56,8 @@ pub enum MountType {
     Other,
 }
 
-/// Typed footprint attributes. Words this version does not know are kept in `unknown`, in file
-/// order, and written back.
+/// Typed footprint attributes. Words this version does not know are kept in `unknown` (in file
+/// order among themselves); saving keeps the whole `(attr ...)` node, so they survive a round trip.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Attrs {
     pub mount: MountType,
@@ -90,7 +90,8 @@ impl Attrs {
         a
     }
 
-    /// The words of the `(attr ...)` node, in KiCad's order, unknown ones last.
+    /// The words of an `(attr ...)` node: known words in KiCad's order, then unknown ones.
+    /// File order is not kept when known and unknown words are mixed.
     pub fn to_words(&self) -> Vec<String> {
         let mut v: Vec<String> = Vec::new();
         match self.mount {
