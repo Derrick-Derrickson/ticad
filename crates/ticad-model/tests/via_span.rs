@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use ticad_core::session::Session;
-use ticad_model::stack::{LayerUid, SpanError, ViaKind, ViaSpan};
+use ticad_model::stack::{LayerUid, SpanError, StackKind, StackLayer, ViaKind, ViaSpan};
 use ticad_model::*;
 
 /// An 8-copper-layer board with no stackup node, so the default stack is used.
@@ -109,4 +109,34 @@ fn req_brd_040_permitted_via_spans() {
     assert!(moved.span_allowed(mf, i2_new));
     assert_eq!(moved.spans_between(mf, i2_new)[0].name, "stacked");
     assert_eq!(moved.spans.len(), 6);
+}
+
+// req: REQ_BRD_040
+#[test]
+fn req_brd_040_layers_added_by_api_have_identity_and_invalid_spans_survive_reload() {
+    let p = tmp("040b");
+    std::fs::write(&p, BOARD8).unwrap();
+    let mut s = Session::open(&p).unwrap();
+    // A layer added through the API gets an identity, and a span can name it.
+    let extra = s.board.stack.insert_layer(0, StackLayer::new("F.Cu2", StackKind::Copper, 35_000));
+    assert_ne!(extra, LayerUid(0));
+    assert_eq!(s.board.stack.layer_by_uid(extra).unwrap().name, "F.Cu2");
+    assert!(s.board.stack.layer_by_uid(LayerUid(0)).is_none());
+    let b = uid(&s, "B.Cu");
+    assert_eq!(s.board.stack.add_span(span("ext", ViaKind::Through, extra, b)), Ok(()));
+    let saved = reload(&mut s, &p);
+    assert_eq!(saved.stack.spans.len(), 1);
+    assert!(saved.stack.invalid_spans().is_empty());
+    let f2 = saved.stack.layer("F.Cu2").unwrap().uid;
+    let sb = saved.stack.layer("B.Cu").unwrap().uid;
+    assert!(saved.stack.span_allowed(f2, sb));
+    // Moving B.Cu inward (identity kept) makes the through span no longer fit. The span is kept
+    // and reported as invalid, and it no longer answers for the pair.
+    let mut moved = saved.stack.clone();
+    let idx = moved.layers.iter().position(|l| l.name == "B.Cu").unwrap();
+    let bl = moved.layers.remove(idx);
+    moved.layers.insert(5, bl);
+    assert_eq!(moved.spans.len(), 1);
+    assert!(moved.invalid_spans().iter().any(|(s, e)| s.name == "ext" && *e == SpanError::Geometry));
+    assert!(!moved.span_allowed(f2, sb));
 }

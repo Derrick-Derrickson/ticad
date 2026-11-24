@@ -148,9 +148,11 @@ pub enum SpanError {
     DuplicateName,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// A layer is compared by content: its identity ([`StackLayer::uid`]) is not part of equality,
+/// since a reload hands out fresh identities for the same file contents.
+#[derive(Clone, Debug)]
 pub struct StackLayer {
-    /// Identity, see [`LayerUid`].
+    /// Identity, see [`LayerUid`]. Not compared by `==`.
     pub uid: LayerUid,
     /// KiCad layer name ("F.Cu", "dielectric 1", "F.Mask") or the name of a finish layer.
     pub name: String,
@@ -163,6 +165,18 @@ pub struct StackLayer {
     /// Nominal copper weight in oz/ft^2 when set; see [`StackLayer::weight_oz`].
     pub weight: Option<f64>,
     pub roughness: Roughness,
+}
+
+impl PartialEq for StackLayer {
+    fn eq(&self, o: &Self) -> bool {
+        self.name == o.name
+            && self.kind == o.kind
+            && self.sub_type == o.sub_type
+            && self.slab == o.slab
+            && self.sublayers == o.sublayers
+            && self.weight == o.weight
+            && self.roughness == o.roughness
+    }
 }
 
 /// Copper thickness of 1 oz/ft^2 in nanometres.
@@ -205,7 +219,17 @@ impl StackLayer {
     }
 }
 
+/// A span read from the file that cannot be held in memory: its kind is unknown or a layer it
+/// names is not in the stack. Kept as read and written back unchanged, so a load never loses it.
 #[derive(Clone, Debug, PartialEq)]
+pub struct UnresolvedSpan {
+    pub name: String,
+    pub kind: String,
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Clone, Debug)]
 pub struct LayerStack {
     /// Top to bottom.
     pub layers: Vec<StackLayer>,
@@ -214,10 +238,27 @@ pub struct LayerStack {
     /// KiCad `copper_finish` ("ENIG", "None", ...).
     pub copper_finish: String,
     pub dielectric_constraints: bool,
-    /// Permitted via spans; see [`LayerStack::add_span`].
+    /// Permitted via spans; see [`LayerStack::add_span`]. A span whose geometry no longer fits
+    /// the layers is kept and reported by [`LayerStack::invalid_spans`].
     pub spans: Vec<ViaSpan>,
+    /// Spans read from the file that could not be resolved; see [`UnresolvedSpan`].
+    pub unresolved_spans: Vec<UnresolvedSpan>,
     /// Last layer identity handed out.
     uid_next: u32,
+}
+
+impl PartialEq for LayerStack {
+    /// Equal when the file would record the same stack. Layer identities are not compared; a
+    /// span is compared by the names of its layers, so spans differ only when they name
+    /// different layers or kinds.
+    fn eq(&self, o: &Self) -> bool {
+        self.via_plating == o.via_plating
+            && self.copper_finish == o.copper_finish
+            && self.dielectric_constraints == o.dielectric_constraints
+            && self.layers == o.layers
+            && self.unresolved_spans == o.unresolved_spans
+            && self.span_keys() == o.span_keys()
+    }
 }
 
 impl Default for LayerStack {
@@ -265,21 +306,43 @@ impl LayerStack {
             }
         }
         layers.extend([mk("B.Mask", StackKind::SolderMask, mask_nm, "Green"), mk("B.Paste", StackKind::Paste, 0, ""), mk("B.SilkS", StackKind::Silkscreen, 0, "White")]);
-        let mut st = LayerStack { layers, via_plating: DEFAULT_PLATING_NM, copper_finish: "None".into(), dielectric_constraints: false, spans: Vec::new(), uid_next: 0 };
+        let mut st = LayerStack {
+            layers,
+            via_plating: DEFAULT_PLATING_NM,
+            copper_finish: "None".into(),
+            dielectric_constraints: false,
+            spans: Vec::new(),
+            unresolved_spans: Vec::new(),
+            uid_next: 0,
+        };
         st.assign_uids();
         st
     }
 
     /// Give every layer without an identity a new one.
-    fn assign_uids(&mut self) {
+    pub fn assign_uids(&mut self) {
         for l in self.layers.iter_mut().filter(|l| l.uid == LayerUid(0)) {
             self.uid_next += 1;
             l.uid = LayerUid(self.uid_next);
         }
     }
 
-    /// The layer with this identity.
+    /// Insert a layer at position `at` (top to bottom, clamped to the stack) and give it a new
+    /// identity, which is returned. Use this rather than pushing onto `layers`, which leaves the
+    /// layer without one.
+    pub fn insert_layer(&mut self, at: usize, mut layer: StackLayer) -> LayerUid {
+        self.uid_next += 1;
+        layer.uid = LayerUid(self.uid_next);
+        let uid = layer.uid;
+        self.layers.insert(at.min(self.layers.len()), layer);
+        uid
+    }
+
+    /// The layer with this identity. Zero, the unassigned identity, names no layer.
     pub fn layer_by_uid(&self, uid: LayerUid) -> Option<&StackLayer> {
+        if uid == LayerUid(0) {
+            return None;
+        }
         self.layers.iter().find(|l| l.uid == uid)
     }
 
@@ -292,15 +355,8 @@ impl LayerStack {
         self.layers.iter().filter(|c| c.kind == StackKind::Copper).position(|c| c.uid == uid).ok_or(SpanError::MissingLayer)
     }
 
-    /// Add a permitted via span. Both layers must be copper layers of this stack, distinct, with
-    /// the name unused, and placed as the kind requires: through spans the outermost pair; blind
-    /// spans exactly one outer layer; buried spans no outer layer; micro spans one outer layer
-    /// and the adjacent layer; stacked and staggered micro spans one outer layer and the layer
-    /// two below it.
-    pub fn add_span(&mut self, span: ViaSpan) -> Result<(), SpanError> {
-        if self.spans.iter().any(|s| s.name == span.name) {
-            return Err(SpanError::DuplicateName);
-        }
+    /// Whether a span's layers and kind fit the stack as it is now. Does not check the name.
+    fn check_geometry(&self, span: &ViaSpan) -> Result<(), SpanError> {
         let a = self.copper_pos(span.from)?;
         let b = self.copper_pos(span.to)?;
         if a == b {
@@ -310,18 +366,45 @@ impl LayerStack {
         if !geometry_ok(span.kind, a, b, n) {
             return Err(SpanError::Geometry);
         }
+        Ok(())
+    }
+
+    /// Add a permitted via span. Both layers must be copper layers of this stack, distinct, with
+    /// the name unused, and placed as the kind requires: through spans the outermost pair; blind
+    /// spans exactly one outer layer; buried spans no outer layer; micro spans one outer layer
+    /// and the adjacent layer; stacked and staggered micro spans one outer layer and the layer
+    /// two below it.
+    pub fn add_span(&mut self, span: ViaSpan) -> Result<(), SpanError> {
+        if self.spans.iter().any(|s| s.name == span.name) {
+            return Err(SpanError::DuplicateName);
+        }
+        self.check_geometry(&span)?;
         self.spans.push(span);
         Ok(())
     }
 
-    /// Whether a defined via span joins these two layers, in either order.
+    /// Spans whose layers or positions no longer fit the stack, with the reason. Such a span
+    /// stays in `spans` (so it is saved and reloaded) but answers for nothing; see
+    /// [`LayerStack::spans_between`].
+    pub fn invalid_spans(&self) -> Vec<(&ViaSpan, SpanError)> {
+        self.spans.iter().filter_map(|s| self.check_geometry(s).err().map(|e| (s, e))).collect()
+    }
+
+    /// Whether a defined, still valid via span joins these two layers, in either order.
     pub fn span_allowed(&self, from: LayerUid, to: LayerUid) -> bool {
         !self.spans_between(from, to).is_empty()
     }
 
-    /// The defined via spans joining these two layers, in either order.
+    /// The defined via spans joining these two layers, in either order, that the stack still
+    /// permits (see [`LayerStack::invalid_spans`]).
     pub fn spans_between(&self, a: LayerUid, b: LayerUid) -> Vec<&ViaSpan> {
-        self.spans.iter().filter(|s| (s.from == a && s.to == b) || (s.from == b && s.to == a)).collect()
+        self.spans.iter().filter(|s| ((s.from == a && s.to == b) || (s.from == b && s.to == a)) && self.check_geometry(s).is_ok()).collect()
+    }
+
+    /// Each span by its name and kind and the names of its layers, for comparing stacks.
+    fn span_keys(&self) -> Vec<(&str, ViaKind, Option<&str>, Option<&str>)> {
+        let name = |u| self.layer_by_uid(u).map(|l| l.name.as_str());
+        self.spans.iter().map(|s| (s.name.as_str(), s.kind, name(s.from), name(s.to))).collect()
     }
 
     /// Board thickness: copper, dielectric and solder mask. Derived, never stored.
@@ -433,6 +516,15 @@ fn read_layer(n: &Sexpr) -> Option<StackLayer> {
     Some(l)
 }
 
+fn span_value(name: &str, kind: &str, from: &str, to: &str) -> Value {
+    let mut e = BTreeMap::new();
+    e.insert("name".to_string(), Value::Str(name.to_owned()));
+    e.insert("kind".to_string(), Value::Str(kind.to_owned()));
+    e.insert("from".to_string(), Value::Str(from.to_owned()));
+    e.insert("to".to_string(), Value::Str(to.to_owned()));
+    Value::Map(e)
+}
+
 fn fval(f: f64) -> Value {
     Value::Str(f.to_string())
 }
@@ -503,14 +595,21 @@ pub fn read(b: &mut Board, root: &Sexpr, general: Nm) {
     b.stack = st;
 }
 
-/// Read one span by layer name. A span with an unknown kind, a missing layer or a geometry the
-/// stack does not permit is dropped.
+/// Read one span by layer name. A span whose kind is unknown or whose layer is missing cannot be
+/// held in memory and is kept as an [`UnresolvedSpan`]. A span whose geometry the stack does not
+/// permit is kept in `spans` and reported by [`LayerStack::invalid_spans`]. Nothing is dropped.
 fn read_span(st: &mut LayerStack, e: &BTreeMap<String, Value>) {
     let (Some(Value::Str(name)), Some(Value::Str(kind)), Some(Value::Str(from)), Some(Value::Str(to))) = (e.get("name"), e.get("kind"), e.get("from"), e.get("to")) else {
         return;
     };
-    let (Some(kind), Some(from), Some(to)) = (ViaKind::parse(kind), st.layer(from).map(|l| l.uid), st.layer(to).map(|l| l.uid)) else { return };
-    let _ = st.add_span(ViaSpan { name: name.clone(), kind, from, to });
+    let resolved = match (ViaKind::parse(kind), st.layer(from).map(|l| l.uid), st.layer(to).map(|l| l.uid)) {
+        (Some(kind), Some(from), Some(to)) if !st.spans.iter().any(|s| &s.name == name) => Some(ViaSpan { name: name.clone(), kind, from, to }),
+        _ => None,
+    };
+    match resolved {
+        Some(span) => st.spans.push(span),
+        None => st.unresolved_spans.push(UnresolvedSpan { name: name.clone(), kind: kind.clone(), from: from.clone(), to: to.clone() }),
+    }
 }
 
 /// True if the stack differs from what was read, so a save must rewrite it.
@@ -626,22 +725,19 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ext::ExtError> {
         })
         .collect();
     m.insert("finish".to_string(), Value::List(finish));
-    if !st.spans.is_empty() {
-        // A span whose layer is gone is not written; `add_span` never admits one.
-        let spans = st
+    if !st.spans.is_empty() || !st.unresolved_spans.is_empty() {
+        // A span names its layers by identity; written by name. A span whose layer has no
+        // identity (it was never assigned) is written as unresolved, so it is not lost.
+        let mut spans: Vec<Value> = st
             .spans
             .iter()
-            .filter_map(|s| {
-                let from = st.layer_by_uid(s.from)?.name.clone();
-                let to = st.layer_by_uid(s.to)?.name.clone();
-                let mut e = BTreeMap::new();
-                e.insert("name".to_string(), Value::Str(s.name.clone()));
-                e.insert("kind".to_string(), Value::Str(s.kind.as_str().into()));
-                e.insert("from".to_string(), Value::Str(from));
-                e.insert("to".to_string(), Value::Str(to));
-                Some(Value::Map(e))
+            .map(|s| {
+                let from = st.layer_by_uid(s.from).map(|l| l.name.clone()).unwrap_or_default();
+                let to = st.layer_by_uid(s.to).map(|l| l.name.clone()).unwrap_or_default();
+                span_value(&s.name, s.kind.as_str(), &from, &to)
             })
             .collect();
+        spans.extend(st.unresolved_spans.iter().map(|u| span_value(&u.name, &u.kind, &u.from, &u.to)));
         m.insert("spans".to_string(), Value::List(spans));
     }
     ext::set_value(root, "stack", &Value::Map(m))
