@@ -186,6 +186,11 @@ pub fn format_line(reg: &Registry, id: &str, params: &Params) -> Result<String, 
 /// The fall-through from `exec_line`: run `line` as a registry command when its first word is
 /// one. `None` means it is not, and the caller carries on with its own diagnosis.
 pub fn exec(e: &mut Engine, line: &str) -> Option<Reply> {
+    // Short forms and long names both run through the registry; a front end that did not install
+    // one gets the standard registry the first time tl needs it.
+    if e.dispatcher().is_none() {
+        e.set_dispatch(std::sync::Arc::new(ticad_edit::commands::registry()));
+    }
     let d = e.dispatcher()?;
     let reg = d.as_any().downcast_ref::<Registry>()?;
     match parse_line(reg, line) {
