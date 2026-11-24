@@ -169,6 +169,27 @@ fn pad(g: &mut Gerber, p: &Pad, expand: Nm) {
 }
 
 /// Gerber for one board layer.
+/// Board fabrication parameters as Gerber comment lines (`G04 ticad fab <key>=<value>*`) in the
+/// outline file. An unset parameter writes nothing.
+fn fab_attributes(g: &mut Gerber, p: &ticad_model::fab::FabParams) {
+    fn clean(v: &str) -> String {
+        v.chars().map(|c| if c.is_whitespace() || c == '*' || c == '%' { '_' } else { c }).collect()
+    }
+    let yn = |v: bool| if v { "yes" } else { "no" };
+    let mut put = |key: &str, value: Option<String>| {
+        if let Some(v) = value {
+            let _ = writeln!(g.header, "G04 ticad fab {key}={}*", clean(&v));
+        }
+    };
+    put("surface_finish", p.surface_finish.clone());
+    put("mask_colour", p.mask_colour.clone());
+    put("legend_colour", p.legend_colour.clone());
+    put("plated_edge", p.plated_edge.map(|v| yn(v).to_string()));
+    put("castellation", p.castellation.map(|v| yn(v).to_string()));
+    put("press_fit", p.press_fit.map(|v| yn(v).to_string()));
+    put("edge_bevel_deg", p.edge_bevel_deg.map(|d| d.to_string()));
+}
+
 pub fn gerber_layer(b: &Board, l: LayerId, name: &str) -> String {
     let stack = b.copper_stack();
     let function = if l.is_copper() {
@@ -188,6 +209,9 @@ pub fn gerber_layer(b: &Board, l: LayerId, name: &str) -> String {
     };
     let polarity = if matches!(l, LayerId::F_MASK | LayerId::B_MASK) { "Negative" } else { "Positive" };
     let mut g = Gerber::new(&function, polarity, name);
+    if l == LayerId::EDGE_CUTS {
+        fab_attributes(&mut g, &b.fab);
+    }
     // Zone fills first (as regions).
     for z in &b.zones {
         for (zl, pts) in &z.fills {
