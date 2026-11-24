@@ -23,6 +23,8 @@ pub type Rewrite = fn(&str, &[&str]) -> Result<String, String>;
 
 pub struct ShortForm {
     pub word: &'static str,
+    /// The registry command the word runs (its ID, not an alias).
+    pub id: &'static str,
     pub attention: Attention,
     pub rewrite: Rewrite,
 }
@@ -33,55 +35,57 @@ pub fn find(word: &str) -> Option<&'static ShortForm> {
     SHORT_FORMS.iter().find(|s| s.word == key)
 }
 
-const fn sf(word: &'static str, attention: Attention, rewrite: Rewrite) -> ShortForm {
-    ShortForm { word, attention, rewrite }
+const fn sf(word: &'static str, id: &'static str, attention: Attention, rewrite: Rewrite) -> ShortForm {
+    ShortForm { word, id, attention, rewrite }
 }
 
 use Attention::{Need, Quiet, Report};
 
 pub const SHORT_FORMS: &[ShortForm] = &[
-    sf("@", Quiet, begin),
-    sf(">", Quiet, to),
-    sf(">!", Quiet, shove),
-    sf(">>", Quiet, auto),
-    sf("?alt", Need, variants),
-    sf("pick", Quiet, pick),
-    sf("v", Quiet, via),
-    sf("u", Quiet, undo),
-    sf(".", Quiet, commit),
-    sf("c", Quiet, commit),
-    sf("x", Quiet, abort),
-    sf("mv", Quiet, mv),
-    sf("rot", Quiet, rot),
-    sf("del", Quiet, del),
-    sf("rip", Quiet, rip),
-    sf("fin", Report, fin),
-    sf("autolayers", Report, autolayers),
-    sf("zone", Report, zone),
-    sf("keepout", Report, keepout),
-    sf("zoneset", Report, zoneset),
-    sf("?z", Need, zones),
-    sf("netclass", Report, netclass),
-    sf("?L", Need, layers),
-    sf("?v", Need, view),
-    sf("?p", Need, probe),
-    sf("?n", Need, net),
-    sf("?u", Need, unrouted),
-    sf("?f", Need, footprints),
-    sf("?fp", Need, footprint),
-    sf("?i", Need, info),
-    sf("?s", Need, score),
-    sf("drc", Need, drc),
-    sf("ck", Quiet, checkpoint_save),
-    sf("rs", Quiet, checkpoint_restore),
-    sf("diff", Need, checkpoint_diff),
-    sf("fill", Quiet, fill),
-    sf("netlist", Report, netlist),
-    sf("place", Report, place),
-    sf("outline", Report, outline),
-    sf("undo", Quiet, edit_undo),
-    sf("redo", Quiet, edit_redo),
-    sf("save", Quiet, save),
+    sf("@", "route.begin", Quiet, begin),
+    sf(">", "route.to", Quiet, to),
+    sf(">!", "route.shove", Quiet, shove),
+    sf(">>", "route.auto", Quiet, auto),
+    sf("?alt", "route.variants", Need, variants),
+    sf("pick", "route.pick", Quiet, pick),
+    sf("v", "route.via", Quiet, via),
+    sf("u", "route.undo", Quiet, undo),
+    sf(".", "route.commit", Quiet, commit),
+    sf("c", "route.commit", Quiet, commit),
+    sf("x", "route.abort", Quiet, abort),
+    sf("mv", "place.move", Quiet, mv),
+    sf("rot", "place.move", Quiet, rot),
+    sf("del", "edit.delete_at", Quiet, del),
+    sf("rip", "edit.rip_net", Quiet, rip),
+    sf("fin", "route.finish", Report, fin),
+    sf("autolayers", "route.auto_layers", Report, autolayers),
+    sf("zone", "zone.add", Report, zone),
+    sf("keepout", "zone.keepout", Report, keepout),
+    sf("zoneset", "zone.set", Report, zoneset),
+    sf("?z", "zone.list", Need, zones),
+    sf("netclass", "netclass.set", Report, netclass),
+    sf("?L", "query.layers", Need, layers),
+    sf("?v", "view.render", Need, view),
+    sf("?p", "query.probe", Need, probe),
+    sf("?n", "query.net", Need, net),
+    sf("?u", "query.unrouted", Need, unrouted),
+    sf("?f", "query.footprints", Need, footprints),
+    sf("?fp", "query.footprint", Need, footprint),
+    sf("?i", "board.info", Need, info),
+    sf("?s", "query.placement_score", Need, score),
+    sf("drc", "check.drc", Need, drc),
+    sf("ck", "checkpoint.save", Quiet, checkpoint_save),
+    sf("rs", "checkpoint.restore", Quiet, checkpoint_restore),
+    sf("diff", "checkpoint.diff", Need, checkpoint_diff),
+    sf("fill", "zone.fill_all", Quiet, fill),
+    sf("netlist", "netlist.import", Report, netlist),
+    sf("place", "place.table", Report, place),
+    sf("outline", "board.outline", Report, outline),
+    sf("undo", "edit.undo", Quiet, edit_undo),
+    sf("redo", "edit.redo", Quiet, edit_redo),
+    sf("save", "board.save", Quiet, save),
+    sf("ref", "silk.ref", Report, silk_ref),
+    sf("refs", "silk.refs_auto", Report, silk_refs),
 ];
 
 /// A registry command line being built. Every value is quoted as tl prints it, so the registry
@@ -297,6 +301,12 @@ fn layers(_: &str, rest: &[&str]) -> Result<String, String> {
 }
 
 /// `?v`: a view is a registry `view.render`; each word is one of its parameters.
+///
+/// Changes from the old tl reader, kept as they are (the registry's `view.render` is shared with
+/// MCP, which already behaved this way): `fit:` always overrides a centre or size given on the same
+/// line, whatever the order (the old reader let a later `x,y` or `WxH` win over the fitted one);
+/// `fit:net` includes the net's tracks as well as its pads; and a bad fit names the valid forms
+/// (`bad fit 'X' (board | ref:U3 | net:GND | pad:U3.7)`).
 fn view(_: &str, rest: &[&str]) -> Result<String, String> {
     let mut c = call("view.render");
     let mut i = 0;
@@ -437,6 +447,47 @@ fn edit_undo(_: &str, _: &[&str]) -> Result<String, String> {
 
 fn edit_redo(_: &str, _: &[&str]) -> Result<String, String> {
     call("edit.redo").done()
+}
+
+/// `ref REF X,Y [rDEG]`, `ref REF hide`, `ref REF show`: the words become the registry's
+/// `silk.ref` parameters.
+fn silk_ref(_: &str, rest: &[&str]) -> Result<String, String> {
+    const USAGE: &str = "ref REF X,Y [rDEG] | ref REF hide | ref REF show";
+    let Some(r) = rest.first() else { return Err(USAGE.into()) };
+    let (mut pos, mut angle, mut hidden) = (None, None, None);
+    for w in &rest[1..] {
+        match *w {
+            "hide" => hidden = Some(true),
+            "show" => hidden = Some(false),
+            w if w.starts_with('r') && w[1..].parse::<f64>().is_ok() => angle = w[1..].parse::<f64>().ok(),
+            w => match parse_xy(w) {
+                Some(p) => pos = Some(p),
+                None => return Err(USAGE.into()),
+            },
+        }
+    }
+    let c = call("silk.ref").arg("ref", r);
+    let c = match pos {
+        Some((x, y)) => c.mm("x", x).mm("y", y),
+        None => c,
+    };
+    let c = match angle {
+        Some(a) => c.arg("rotation", &a.to_string()),
+        None => c,
+    };
+    let c = match hidden {
+        Some(h) => c.arg("hidden", if h { "true" } else { "false" }),
+        None => c,
+    };
+    c.done()
+}
+
+/// `refs auto [hide]`: `hide` is a parameter of `silk.refs_auto`.
+fn silk_refs(_: &str, rest: &[&str]) -> Result<String, String> {
+    match rest.first() {
+        Some(&"auto") => call("silk.refs_auto").arg("hide", if rest.contains(&"hide") { "true" } else { "false" }).done(),
+        _ => Err("refs auto [hide]   (place every reference beside its part; hide the ones with no room)".into()),
+    }
 }
 
 fn save(_: &str, rest: &[&str]) -> Result<String, String> {

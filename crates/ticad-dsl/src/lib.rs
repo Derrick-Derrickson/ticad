@@ -44,7 +44,7 @@ pub mod generated;
 pub mod serve;
 pub mod short;
 
-use ticad_engine::{parse_xy, Engine, EngineError, Reply};
+use ticad_engine::{parse_xy, Engine, Reply};
 
 /// `outline X0,Y0 X1,Y1 [rR]` or `outline poly X,Y X,Y X,Y ...`
 pub fn parse_outline(rest: &[&str]) -> Result<ticad_engine::Outline, String> {
@@ -83,13 +83,6 @@ fn report(reply: Reply) -> LineResult {
     LineResult { line: String::new(), reply, needs_attention: attention, full: true }
 }
 
-fn t(r: Result<String, EngineError>) -> Reply {
-    match r {
-        Ok(s) => Reply::text(s),
-        Err(e) => Reply::error(e.0),
-    }
-}
-
 /// Execute one line of tl.
 pub fn exec_line(e: &mut Engine, line: &str) -> Option<LineResult> {
     let l = line.split_once('#').map_or(line, |(a, _)| a).trim();
@@ -107,7 +100,7 @@ fn is_prose(toks: &[&str]) -> bool {
     toks.len() >= 4 && toks[0].chars().next().is_some_and(|c| c.is_alphabetic()) && toks[0].chars().all(|c| c.is_alphanumeric() || c == '\'' || c == ',')
 }
 
-/// Runs the tl word of a line: a short form, `ref`/`refs`, `done`, or a registry ID or alias.
+/// Runs the tl word of a line: a short form, `done`, or a registry ID or alias.
 /// `raw` is the line without its comment (short forms); `full` is the original, for registry
 /// commands whose quoted values may contain `#`.
 fn run(e: &mut Engine, toks: &[&str], raw: &str, full: &str) -> LineResult {
@@ -120,7 +113,6 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str, full: &str) -> LineResult {
         Some(sf) => short_form(e, sf, cmd, rest),
         None => match cmd {
             "done" => quiet(Reply::text("done")),
-            "ref" | "refs" => silk(e, cmd, rest),
             _ => match generated::exec(e, full) {
                 Some(reply) => quiet(reply),
                 None if is_prose(toks) => quiet(Reply::text("(note ignored)")),
@@ -145,33 +137,6 @@ fn short_form(e: &mut Engine, sf: &short::ShortForm, cmd: &str, rest: &[&str]) -
     }
 }
 
-/// `ref` and `refs`, placing reference designators. No registry command serves them yet, so they
-/// call the engine here; `tl_has_no_direct_engine_calls` names exactly these two engine methods.
-fn silk(e: &mut Engine, cmd: &str, rest: &[&str]) -> LineResult {
-    if cmd == "refs" {
-        return match rest.first() {
-            Some(&"auto") => report(t(e.refs_auto(rest.contains(&"hide")))),
-            _ => need(Reply::error("refs auto [hide]   (place every reference beside its part; hide the ones with no room)")),
-        };
-    }
-    let usage = "ref REF X,Y [rDEG] | ref REF hide | ref REF show";
-    let Some(r) = rest.first() else { return need(Reply::error(usage)) };
-    let mut ed = ticad_engine::silk::RefEdit::default();
-    for w in &rest[1..] {
-        match *w {
-            "hide" => ed.hidden = Some(true),
-            "show" => ed.hidden = Some(false),
-            w if w.starts_with('r') && w[1..].parse::<f64>().is_ok() => ed.angle = w[1..].parse().ok(),
-            w => match parse_xy(w) {
-                Some(p) => ed.pos = Some(p),
-                None => return need(Reply::error(usage)),
-            },
-        }
-    }
-    report(t(e.set_ref(r, ed)))
-}
-
-
 /// Feeds streamed text, executing each completed line.
 #[derive(Default)]
 pub struct StreamExec {
@@ -187,20 +152,27 @@ pub struct StreamExec {
     pub batch_queries: bool,
 }
 
-/// Commands that hand routing to the engine rather than the model.
+/// Commands that hand routing to the engine rather than the model: their tl words.
 pub const AUTO_COMMANDS: [&str; 5] = [">>", ">!", "?alt", "pick", "fin"];
+/// The same commands by registry ID.
+pub const AUTO_IDS: [&str; 5] = ["route.auto", "route.shove", "route.variants", "route.pick", "route.finish"];
 
 /// `exec_line`, optionally refusing the auto-routing commands and any denied commands.
 pub fn exec_line_mode(e: &mut Engine, line: &str, manual: bool) -> Option<LineResult> {
     exec_line_filtered(e, line, manual, &[])
 }
 
+/// The filters look at every name of the first word (its tl word, registry ID, aliases and the
+/// short forms of that ID), so denying `?p` also refuses `query.probe` and `probe`.
 pub fn exec_line_filtered(e: &mut Engine, line: &str, manual: bool, deny: &[String]) -> Option<LineResult> {
     let l = line.split_once('#').map_or(line, |(a, _)| a).trim();
     if let Some(c) = l.split_whitespace().next() {
-        let msg = if manual && AUTO_COMMANDS.contains(&c) {
+        let names = if manual || !deny.is_empty() { generated::names(e, c) } else { Vec::new() };
+        let auto = manual && names.iter().any(|n| AUTO_COMMANDS.contains(&n.as_str()) || AUTO_IDS.contains(&n.as_str()));
+        let denied = deny.iter().any(|d| names.iter().any(|n| d == n || d.strip_suffix('*').is_some_and(|p| n.starts_with(p))));
+        let msg = if auto {
             Some("auto-routing is disabled in this session: route manually with > segments and v vias".to_string())
-        } else if deny.iter().any(|d| d == c || d.strip_suffix('*').is_some_and(|p| c.starts_with(p))) {
+        } else if denied {
             Some(format!("'{c}' is not available in this session"))
         } else if let Some(d) = deny.iter().filter_map(|d| d.strip_prefix('~')).find(|d| l.contains(d)) {
             Some(format!("'{d}' is not available in this session"))
