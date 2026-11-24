@@ -9,6 +9,7 @@
 //! * `pinpair`: pin pairs, rule targets between two pads of one net.
 //! * `resolver`: clearance, hole clearance, item limits and the GPU encoding.
 //! * `stored`: routing priority, corner style and via tenting, read by the router and the via tool.
+//! * `xnet`: extended nets, signal paths through two-pin series passives.
 //! * `sets`: named rule sets assigned by reference to nets and net classes (REQ_RUL_010).
 
 pub mod diffpair;
@@ -23,6 +24,7 @@ pub mod resolver;
 pub mod scope;
 pub mod stored;
 pub mod sets;
+pub mod xnet;
 
 pub use file::parse_rules;
 pub use model::{LayerSel, LayerValues, MinOptMax, Rule, RuleKind, RuleSet, Severity};

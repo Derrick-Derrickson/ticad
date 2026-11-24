@@ -1,7 +1,7 @@
 //! Rule resolution: clearance, hole clearance, item limits and the GPU encoding.
 
 use crate::precedence::Level;
-use crate::{model::{MinOptMax, RuleKind, RuleSet, Severity}, pairs::{object_type, ObjectType, PairTable}, scope::{area_hit, area_names, AreaCache, Ctx, Subject}};
+use crate::{model::{MinOptMax, RuleKind, RuleSet, Severity}, pairs::{object_type, ObjectType, PairTable}, scope::{area_hit, area_names, AreaCache, Ctx, Subject}, xnet::{ExtendedNet, XNets}};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, CopperItem, ItemRef};
 use ticad_model::*;
@@ -20,6 +20,7 @@ pub struct Resolver {
     has_custom_clearance: bool,
     areas: AreaCache,
     pairs: PairTable,
+    xnets: XNets,
 }
 
 /// The rule subject of a copper item.
@@ -44,7 +45,7 @@ impl Resolver {
     pub fn new(b: &Board) -> Resolver {
         let custom = custom_rules(b);
         let has_custom_clearance = custom.iter().any(|r| r.kind == RuleKind::Clearance);
-        Resolver { custom, has_custom_clearance, areas: Default::default(), pairs: PairTable::from_board(b) }
+        Resolver { custom, has_custom_clearance, areas: Default::default(), pairs: PairTable::from_board(b), xnets: XNets::default() }
     }
 
     /// The object-pair clearance table this resolver consults.
@@ -349,6 +350,44 @@ impl Resolver {
             RuleKind::DiffPairGap => MinOptMax { opt: nc.map(|c| c.diff_pair_gap).filter(|v| *v > 0), ..Default::default() },
             _ => MinOptMax::default(),
         }
+    }
+
+    /// Installs the extended nets rules resolve through (T1.075). Empty by default.
+    pub fn set_extended_nets(&mut self, x: XNets) {
+        self.xnets = x;
+    }
+
+    /// The extended net `net` belongs to, if any.
+    pub fn extended_net(&self, net: NetId) -> Option<&ExtendedNet> {
+        self.xnets.of_net(net)
+    }
+
+    /// The `MinOptMax` for `it` when its net is a member of an extended net: the value of each
+    /// member net (`value` with the member as the net), combined so that every member's limits
+    /// apply to the whole path (the largest minimum, the smallest maximum) and the preferred
+    /// value comes from the first member that sets one. Without an extended net, `value`.
+    pub fn value_extended(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> MinOptMax {
+        let Some(x) = self.xnets.of_net(it.net) else {
+            return self.value(b, kind, it, layer);
+        };
+        let mut out = MinOptMax::default();
+        for &net in &x.nets {
+            let v = if net == it.net {
+                self.value(b, kind, it, layer)
+            } else {
+                self.value(b, kind, Subject { item: it.item, net, prims: &[] }, layer)
+            };
+            out.min = match (out.min, v.min) {
+                (Some(a), Some(c)) => Some(a.max(c)),
+                (a, c) => a.or(c),
+            };
+            out.max = match (out.max, v.max) {
+                (Some(a), Some(c)) => Some(a.min(c)),
+                (a, c) => a.or(c),
+            };
+            out.opt = out.opt.or(v.opt);
+        }
+        out
     }
 
     /// The `MinOptMax` that applies to `item` on `layer` for `kind`: the board default overlaid
