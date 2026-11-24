@@ -127,7 +127,11 @@ impl Materials {
 
     /// The values of `name` at `frequency_hz`, interpolated linearly between the neighbouring
     /// points and clamped outside the listed range. `None` for an unknown or empty material.
+    /// A non-finite `frequency_hz` gives `None`.
     pub fn at(&self, name: &str, frequency_hz: f64) -> Option<BTreeMap<String, f64>> {
+        if !frequency_hz.is_finite() {
+            return None;
+        }
         let points = &self.get(name)?.points;
         let first = points.first()?;
         let last = points.last()?;
@@ -174,6 +178,9 @@ impl Materials {
         for entry in entries {
             let t = entry.as_table().ok_or_else(|| bad("`material` entry is not a table"))?;
             let name = t.get("name").and_then(toml::Value::as_str).ok_or_else(|| bad("material without a name"))?;
+            if lib.get(name).is_some() {
+                return Err(bad(&format!("material `{name}` is listed more than once")));
+            }
             let kind_key = t.get("kind").and_then(toml::Value::as_str).unwrap_or_default();
             let kind = MaterialKind::from_key(kind_key)
                 .ok_or_else(|| bad(&format!("material `{name}`: unknown kind `{kind_key}`")))?;
@@ -189,6 +196,9 @@ impl Materials {
                 for (k, v) in pt {
                     let x = v.as_float().or_else(|| v.as_integer().map(|i| i as f64));
                     let x = x.ok_or_else(|| bad(&format!("material `{name}`: `{k}` is not a number")))?;
+                    if !x.is_finite() {
+                        return Err(bad(&format!("material `{name}`: `{k}` is not finite")));
+                    }
                     if k == "frequency_hz" {
                         frequency = Some(x);
                     } else {
@@ -196,6 +206,9 @@ impl Materials {
                     }
                 }
                 let f = frequency.ok_or_else(|| bad(&format!("material `{name}`: point without frequency_hz")))?;
+                if f <= 0.0 {
+                    return Err(bad(&format!("material `{name}`: frequency_hz must be positive")));
+                }
                 m = m.with_point(f, &values);
             }
             let keys = |p: &Point| p.values.keys().cloned().collect::<Vec<_>>();
