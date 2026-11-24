@@ -299,17 +299,25 @@ impl CopperIndex {
         };
         for (i, v) in b.vias.iter().enumerate() {
             let span = via_layers(&stack, v);
-            let (flash, holes) = split_flash(span, &v.unused, (v.layers.0, v.layers.1), |l| touches(v.net, l, v.pos, v.size / 2));
-            items.push(CopperItem {
-                item: ItemRef::Via(i as u32),
-                net: v.net,
-                layers: flash,
-                prims: vec![Prim::cap(v.pos, v.pos, v.size / 2)],
-                fill: None,
-                bbox: Rect::EMPTY,
-                hole_only: false,
-                alt_nets: Vec::new(),
-            });
+            let (flash, holes) = split_flash(span, &v.unused, (v.layers.0, v.layers.1), |l| touches(v.net, l, v.pos, v.size_on(l) / 2));
+            // One item per layer when the padstack gives layers different sizes.
+            let groups: Vec<(LayerSet, Nm)> = if v.padstack.is_per_layer() {
+                flash.iter().map(|l| (LayerSet::single(l), v.size_on(l))).collect()
+            } else {
+                vec![(flash, v.size)]
+            };
+            for (layers, size) in groups {
+                items.push(CopperItem {
+                    item: ItemRef::Via(i as u32),
+                    net: v.net,
+                    layers,
+                    prims: vec![Prim::cap(v.pos, v.pos, size / 2)],
+                    fill: None,
+                    bbox: Rect::EMPTY,
+                    hole_only: false,
+                    alt_nets: Vec::new(),
+                });
+            }
             if !holes.is_empty() {
                 items.push(CopperItem {
                     item: ItemRef::Via(i as u32),
@@ -330,22 +338,31 @@ impl CopperIndex {
                     continue;
                 }
                 let ends_pair = (stack[0], *stack.last().unwrap());
-                let r = p.size.0.max(p.size.1) / 2;
                 let (flash, holes) = if p.kind == PadKind::ThruHole {
-                    split_flash(layers, &p.unused, ends_pair, |l| touches(p.net, l, p.pos, r))
+                    split_flash(layers, &p.unused, ends_pair, |l| {
+                        let sz = p.size_on(l);
+                        touches(p.net, l, p.pos, sz.0.max(sz.1) / 2)
+                    })
                 } else {
                     (layers, LayerSet::EMPTY)
                 };
-                items.push(CopperItem {
-                    item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 },
-                    net: p.net,
-                    layers: flash,
-                    prims: pad_prims(p),
-                    fill: None,
-                    bbox: Rect::EMPTY,
-                    hole_only: false,
-                alt_nets: Vec::new(),
-                });
+                let groups: Vec<(LayerSet, Vec<Prim>)> = if p.padstack.is_per_layer() {
+                    flash.iter().map(|l| (LayerSet::single(l), pad_prims(&p.on_layer(l)))).collect()
+                } else {
+                    vec![(flash, pad_prims(p))]
+                };
+                for (layers, prims) in groups {
+                    items.push(CopperItem {
+                        item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 },
+                        net: p.net,
+                        layers,
+                        prims,
+                        fill: None,
+                        bbox: Rect::EMPTY,
+                        hole_only: false,
+                        alt_nets: Vec::new(),
+                    });
+                }
                 if let (false, Some(d)) = (holes.is_empty(), &p.drill) {
                     let c = p.pos + d.offset.rotated(p.angle);
                     let (w, h) = d.size;
