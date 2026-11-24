@@ -254,3 +254,37 @@ fn auto_routing_keeps_off_planes_and_honours_rule_areas() {
     let _ = e.route_abort();
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// `netclass B nets=GND` after `netclass A nets=GND` moves GND to B (its values apply); `also=`
+/// adds a net to a class while it stays in its others, and the reply says which class applies.
+#[test]
+fn netclass_reassign_moves_the_net_and_also_adds() {
+    let d = scratch("netclass");
+    let board = d.join("b.kicad_pcb");
+    std::fs::write(&board, BLANK.replace("(net 0 \"\")", "(net 0 \"\")\n\t(net 1 \"GND\")\n\t(net 2 \"/I2C_SDA\")")).unwrap();
+    let mut e = Engine::new();
+    e.open(&board).unwrap();
+    let set = |e: &mut Engine, name: &str, s: &str| {
+        let words: Vec<&str> = s.split_whitespace().collect();
+        e.set_netclass(name, &ticad_engine::structure::NetclassSettings::parse(&words).unwrap()).unwrap()
+    };
+    let r = set(&mut e, "A", "clearance=0.3 nets=GND");
+    assert!(r.contains("1 net(s) in it, 1 with it as their first class"), "{r}");
+    let r = set(&mut e, "B", "clearance=0.5 nets=GND");
+    assert!(r.contains("1 net(s) in it, 1 with it as their first class"), "{r}");
+    let n = e.net("GND").unwrap();
+    assert!(n.starts_with("net GND: class B, Default clearance 0.5"), "{n}");
+    // A keeps no pattern for GND.
+    let r = set(&mut e, "A", "");
+    assert!(r.contains("0 net(s) in it"), "{r}");
+    // also=: the net is in both; A (priority 0) is first, so its clearance applies.
+    let r = set(&mut e, "B", r"also=/I2C_S[DC]A");
+    assert!(r.contains("2 net(s) in it, 2 with it as their first class"), "{r}");
+    let r = set(&mut e, "A", "also=/I2C_.*");
+    assert!(r.contains("1 net(s) in it, 1 with it as their first class"), "{r}");
+    let n = e.net("/I2C_SDA").unwrap();
+    assert!(n.starts_with("net /I2C_SDA: class A, B, Default clearance 0.3"), "{n}");
+    // The project keeps both entries for the shared net, one for the moved one.
+    let pro = std::fs::read_to_string(board.with_extension("kicad_pro")).unwrap();
+    assert_eq!(pro.matches("\"GND\"").count(), 1, "{pro}");
+}
