@@ -1,10 +1,10 @@
 //! Registry lint (REQ_UI_236, UIG-063, UIG-064): every command is described completely and no
 //! released command ID disappears.
 //!
-//! `full_registry` is the registry under test. Until the command groups register themselves in
-//! a shared builder, it builds a representative registry here; point it at that builder when it
-//! exists so the lint runs against the registry the binary builds.
+//! `full_registry` is the registry the binary builds (`ticad_edit::commands::registry`). The
+//! synthetic registries below only exercise `lint` and `missing` themselves.
 
+use ticad_edit::lint::{lint, missing};
 use ticad_edit::{CommandSpec, Handler, ParamSpec, ParamType, Registry};
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
@@ -28,54 +28,11 @@ fn complete(id: &str) -> CommandSpec {
 }
 
 fn full_registry() -> Registry {
-    let mut r = Registry::new();
-    r.register(complete("part.move"), h()).unwrap();
-    r
-}
-
-/// Every problem found in the registry, one line each.
-fn lint(r: &Registry) -> Vec<String> {
-    let mut out = Vec::new();
-    for s in r.iter() {
-        let id = &s.id;
-        let (group, action) = id.split_once('.').unwrap_or(("", ""));
-        let word = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-        if !word(group) || !word(action) {
-            out.push(format!("{id}: id is not <group>.<action>"));
-        }
-        if s.title.trim().is_empty() {
-            out.push(format!("{id}: no title"));
-        }
-        let d = s.description.trim();
-        let inner_stop = d.trim_end_matches('.').contains(". ");
-        if d.is_empty() || !d.ends_with('.') || inner_stop {
-            out.push(format!("{id}: description must be one sentence ending in a full stop"));
-        }
-        if s.keywords.is_empty() || s.keywords.iter().any(|k| k.trim().is_empty()) {
-            out.push(format!("{id}: no keywords"));
-        }
-        if s.menu.as_deref().map_or(true, |m| m.trim().is_empty()) {
-            out.push(format!("{id}: no menu location"));
-        }
-        if s.example.as_deref().map_or(true, |m| m.trim().is_empty()) {
-            out.push(format!("{id}: no example"));
-        }
-        for p in &s.params {
-            if matches!(p.ty, ParamType::Length | ParamType::Angle) && p.unit.as_deref().map_or(true, str::is_empty) {
-                out.push(format!("{id}: parameter '{}' is a {} without a unit", p.name, p.ty.name()));
-            }
-        }
-    }
-    out
+    ticad_edit::commands::registry()
 }
 
 fn parse_ids(text: &str) -> Vec<String> {
     text.lines().map(|l| l.split('#').next().unwrap().trim()).filter(|l| !l.is_empty()).map(String::from).collect()
-}
-
-/// Listed IDs that neither exist nor are an alias.
-fn missing(r: &Registry, released: &[String]) -> Vec<String> {
-    released.iter().filter(|id| r.get(id).is_none()).cloned().collect()
 }
 
 fn released() -> Vec<String> {
@@ -86,6 +43,13 @@ fn released() -> Vec<String> {
 fn registry_entries_complete() {
     let problems = lint(&full_registry());
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+
+    // a complete synthetic entry is clean, and abbreviations are not a second sentence
+    let mut ok = Registry::new();
+    let mut s = complete("part.move");
+    s.description = "Moves a part, e.g. to a grid point.".into();
+    ok.register(s, h()).unwrap();
+    assert!(lint(&ok).is_empty());
 
     // the lint itself catches each kind of gap
     let mut bad = Registry::new();
@@ -107,7 +71,9 @@ fn req_ui_236_released_ids_never_disappear() {
     assert!(gone.is_empty(), "released command IDs missing: {gone:?}");
 
     let list = vec!["part.move".to_string()];
-    assert!(missing(&full_registry(), &list).is_empty());
+    let mut full = Registry::new();
+    full.register(complete("part.move"), h()).unwrap();
+    assert!(missing(&full, &list).is_empty());
 
     // removed: reported
     assert_eq!(missing(&Registry::new(), &list), ["part.move"]);
