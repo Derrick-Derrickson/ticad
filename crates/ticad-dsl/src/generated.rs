@@ -99,6 +99,7 @@ pub fn usage(spec: &CommandSpec) -> String {
     let mut s = spec.id.clone();
     for p in &spec.params {
         match &p.default {
+            None if p.keep => s.push_str(&format!(" [{}:{}]", p.name, type_label(p))),
             None => s.push_str(&format!(" <{}:{}>", p.name, type_label(p))),
             Some(d) => s.push_str(&format!(" [{}:{}={}]", p.name, type_label(p), quote(&value_text(d)))),
         }

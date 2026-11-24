@@ -3,12 +3,23 @@
 //! family registers itself below as it lands.
 
 use crate::Registry;
+use ticad_engine::{EngineError, Reply};
 
 pub mod board;
+pub mod edit;
 
 /// The registry holding every released command.
 pub fn registry() -> Registry {
     let mut reg = Registry::new();
     board::register(&mut reg).expect("board command family");
+    edit::register(&mut reg).expect("edit command family");
     reg
+}
+
+/// An engine result as a command reply.
+pub(crate) fn reply(r: Result<String, EngineError>) -> Reply {
+    match r {
+        Ok(s) => Reply::text(s),
+        Err(e) => Reply::error(e.0),
+    }
 }

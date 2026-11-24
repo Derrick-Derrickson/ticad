@@ -57,7 +57,7 @@ pub fn input_schema(spec: &CommandSpec) -> JsonObject {
     let mut params: Vec<&ParamSpec> = spec.params.iter().collect();
     params.sort_by(|a, b| a.name.cmp(&b.name));
     let props: JsonObject = params.iter().map(|p| (p.name.clone(), param_schema(p))).collect();
-    let required: Vec<&str> = params.iter().filter(|p| p.default.is_none()).map(|p| p.name.as_str()).collect();
+    let required: Vec<&str> = params.iter().filter(|p| p.is_required()).map(|p| p.name.as_str()).collect();
     let mut o = JsonObject::new();
     o.insert("type".into(), json!("object"));
     o.insert("properties".into(), Json::Object(props));

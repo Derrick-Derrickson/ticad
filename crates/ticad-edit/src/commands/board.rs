@@ -5,14 +5,8 @@ use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
 use std::path::{Path, PathBuf};
 use ticad_engine::command::Value;
-use ticad_engine::{Engine, EngineError, Outline, Reply};
-
-fn reply(r: Result<String, EngineError>) -> Reply {
-    match r {
-        Ok(t) => Reply::text(t),
-        Err(e) => Reply::error(e.0),
-    }
-}
+use super::reply;
+use ticad_engine::{Engine, Outline, Reply};
 
 fn nums(s: &str, sep: &[char]) -> Option<Vec<f64>> {
     s.split(sep).map(|x| x.trim().parse().ok()).collect()
