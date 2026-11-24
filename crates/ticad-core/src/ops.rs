@@ -438,7 +438,14 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "rules.min_annular_ring" => length!(b.rules.min_annular_ring),
         "rules.pad_to_mask" => length!(b.rules.pad_to_mask),
         "rules.min_silk_clearance" => length!(b.rules.min_silk_clearance),
-        "board.thickness" => length!(b.thickness),
+        "board.thickness" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            let old = b.stack.total_thickness();
+            if !b.stack.set_total_thickness(n) {
+                return Err(bad("the layer stack cannot be made that thick"));
+            }
+            Value::Length(old)
+        }
         "rules.min_resolved_spokes" => {
             let Value::Int(n) = value else { return Err(bad("expected an integer")) };
             let n = u32::try_from(n).map_err(|_| bad("out of range"))?;

@@ -482,9 +482,9 @@ fn copper_clearance_old(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<V
     let max_custom = res.custom.iter().filter_map(|r| r.bound(&rules::RuleKind::Clearance)).max().unwrap_or(0);
     let max_clear = b
         .rules
-        .netclasses
+        .netclasses()
         .iter()
-        .map(|c| c.clearance)
+        .filter_map(|c| c.clearance)
         .chain([b.rules.clearance])
         .chain(b.zones.iter().map(|z| z.clearance))
         .chain(b.footprints.iter().flat_map(|f| f.pads.iter().filter_map(|p| p.clearance)))
@@ -750,7 +750,7 @@ pub fn sizes(b: &Board) -> Vec<Violation> {
                         }
                     }
                 }
-                if matches!(p.shape, PadShape::Circle | PadShape::Oval | PadShape::Rect | PadShape::RoundRect { .. } | PadShape::ChamferedRect { .. }) && d.offset == Point::ZERO {
+                if matches!(p.shape, PadShape::Circle | PadShape::Oval | PadShape::Rect | PadShape::RoundRect { .. } | PadShape::RoundRectAbs { .. } | PadShape::ChamferedRect { .. }) && d.offset == Point::ZERO {
                     check("annular_width", it, &prims, p.net, p.pos, None, ring);
                 }
             }
