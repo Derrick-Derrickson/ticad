@@ -1,6 +1,6 @@
 //! Rule resolution: clearance, hole clearance, item limits and the GPU encoding.
 
-use crate::{model::Rule, parse_rules, scope::{AreaCache, Ctx, Subject}};
+use crate::{model::{MinOptMax, RuleKind, RuleSet, Severity}, scope::{AreaCache, Ctx, Subject}};
 use ticad_geom::ItemRef;
 use ticad_model::*;
 
@@ -8,7 +8,7 @@ use ticad_model::*;
 /// local overrides (max of both, board min) > custom rules (last matching wins) >
 /// netclass diff-pair override > netclass clearance (max of both) > board minimum.
 pub struct Resolver {
-    pub custom: std::sync::Arc<Vec<Rule>>,
+    pub custom: std::sync::Arc<RuleSet>,
     has_custom_clearance: bool,
     areas: AreaCache,
     /// Clearance memo for boards whose rule conditions don't depend on geometry.
@@ -27,22 +27,22 @@ struct ClearKey {
     layer: u8,
 }
 
-fn custom_rules(b: &Board) -> std::sync::Arc<Vec<Rule>> {
+fn custom_rules(b: &Board) -> std::sync::Arc<RuleSet> {
     use std::collections::HashMap;
     use std::hash::{Hash, Hasher};
     use std::sync::{Arc, Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<HashMap<u64, Arc<Vec<Rule>>>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<u64, Arc<RuleSet>>>> = OnceLock::new();
     let mut h = std::collections::hash_map::DefaultHasher::new();
     b.custom_rules.hash(&mut h);
     let k = h.finish();
     let mut c = CACHE.get_or_init(Default::default).lock().unwrap();
-    c.entry(k).or_insert_with(|| Arc::new(parse_rules(&b.custom_rules))).clone()
+    c.entry(k).or_insert_with(|| Arc::new(RuleSet::parse(&b.custom_rules))).clone()
 }
 
 impl Resolver {
     pub fn new(b: &Board) -> Resolver {
         let custom = custom_rules(b);
-        let has_custom_clearance = custom.iter().any(|r| r.constraint("clearance").is_some());
+        let has_custom_clearance = custom.iter().any(|r| r.kind == RuleKind::Clearance);
         // Conditions that look at geometry (areas, membership) defeat memoisation.
         let geometric = custom.iter().filter_map(|r| r.condition.as_ref()).any(|c| {
             let t = format!("{c:?}");
@@ -63,7 +63,7 @@ impl Resolver {
     /// Largest clearance any pair of items on `b` can be required to keep (board minimums,
     /// netclasses, zone and pad overrides, custom rules). Search margin for every tool.
     pub fn max_clearance(&self, b: &Board) -> Nm {
-        let max_custom = self.custom.iter().filter_map(|r| r.constraint("clearance").and_then(|c| c.min)).max().unwrap_or(0);
+        let max_custom = self.custom.iter().filter_map(|r| r.bound(&RuleKind::Clearance)).max().unwrap_or(0);
         b.rules
             .netclasses
             .iter()
@@ -128,8 +128,8 @@ impl Resolver {
             let ctx = Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas), maybe: None };
             let mut hit = None;
             for r in self.custom.iter() {
-                let Some(v) = r.constraint("clearance").and_then(|v| v.min) else { continue };
-                if r.layer_ok(layer, b) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                let Some(v) = r.value_on(&RuleKind::Clearance, layer, b).and_then(|v| v.min) else { continue };
+                if r.enabled && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
                     hit = Some(v);
                 }
             }
@@ -168,7 +168,7 @@ impl Resolver {
         }
         let ctx = Ctx { b, a, bb: None, layer: None, cache: Some(&self.areas), maybe: None };
         for r in self.custom.iter() {
-            if let Some(m) = r.constraint("clearance").and_then(|c| c.min).or_else(|| r.constraint("hole_clearance").and_then(|c| c.min)) {
+            if let Some(m) = r.bound(&RuleKind::Clearance).or_else(|| r.bound(&RuleKind::HoleClearance)) {
                 if r.condition.as_ref().is_none_or(|e| ctx.could_match(e)) {
                     v = v.max(m);
                 }
@@ -184,7 +184,7 @@ impl Resolver {
     pub fn gpu_rule_mins(&self) -> Vec<f32> {
         self.custom
             .iter()
-            .filter_map(|r| r.constraint("clearance").and_then(|c| c.min).or_else(|| r.constraint("hole_clearance").and_then(|c| c.min)))
+            .filter_map(|r| r.bound(&RuleKind::Clearance).or_else(|| r.bound(&RuleKind::HoleClearance)))
             .take(32)
             .map(|m| (m as f64 / 1e6) as f32)
             .collect()
@@ -205,7 +205,7 @@ impl Resolver {
         let (mut ma, mut mb) = (0u32, 0u32);
         let mut k = 0usize;
         for r in self.custom.iter() {
-            let Some(m) = r.constraint("clearance").and_then(|c| c.min).or_else(|| r.constraint("hole_clearance").and_then(|c| c.min)) else { continue };
+            let Some(m) = r.bound(&RuleKind::Clearance).or_else(|| r.bound(&RuleKind::HoleClearance)) else { continue };
             let (ca, cb) = match &r.condition {
                 None => (true, true),
                 Some(e) => (ctx.could_be_a(e), ctx.could_be_b(e)),
@@ -230,8 +230,8 @@ impl Resolver {
         let mut v = b.rules.min_hole_clearance;
         let ctx = Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas), maybe: None };
         for r in self.custom.iter() {
-            if let Some(m) = r.constraint("hole_clearance").and_then(|v| v.min) {
-                if r.layer_ok(layer, b) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+            if let Some(m) = r.value_on(&RuleKind::HoleClearance, layer, b).and_then(|v| v.min) {
+                if r.enabled && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
                     v = m;
                 }
             }
@@ -241,17 +241,92 @@ impl Resolver {
 }
 
 impl Resolver {
-    /// Last matching custom rule's (min, max) for a single-item constraint, else `default`.
-    pub fn item_limits(&self, b: &Board, kind: &str, it: Subject, layer: Option<LayerId>, default: (Option<Nm>, Option<Nm>)) -> (Option<Nm>, Option<Nm>) {
+    /// Board-level default for `kind`: the limits DRC enforces and the preferred value tools use.
+    fn default_limits(b: &Board, kind: &RuleKind) -> MinOptMax {
+        let r = &b.rules;
+        let min = |m: Nm| MinOptMax { min: Some(m), ..Default::default() };
+        match kind {
+            RuleKind::TrackWidth => min(r.min_track_width),
+            RuleKind::ViaDiameter => min(r.min_via_diameter),
+            RuleKind::HoleSize => min(r.min_through_hole),
+            RuleKind::AnnularWidth => min(r.min_annular_ring),
+            RuleKind::HoleClearance => min(r.min_hole_clearance),
+            _ => MinOptMax::default(),
+        }
+    }
+
+    fn default_value(b: &Board, kind: &RuleKind, net: NetId) -> MinOptMax {
+        let r = &b.rules;
+        let nc = b.netclass_for(net);
+        match kind {
+            RuleKind::TrackWidth => MinOptMax { min: Some(r.min_track_width), opt: Some(b.net_track_width(net).max(r.min_track_width)), max: None },
+            RuleKind::ViaDiameter => MinOptMax { min: Some(r.min_via_diameter), opt: Some(nc.map_or(r.via_size, |c| c.via_diameter).max(r.min_via_diameter)), max: None },
+            RuleKind::HoleSize => MinOptMax { min: Some(r.min_through_hole), opt: Some(nc.map_or(r.via_drill, |c| c.via_drill).max(r.min_through_hole)), max: None },
+            RuleKind::AnnularWidth => MinOptMax { min: Some(r.min_annular_ring), ..Default::default() },
+            RuleKind::Clearance => {
+                let c = nc.map_or(r.clearance, |k| k.clearance).max(r.min_clearance);
+                MinOptMax { min: Some(c), opt: Some(c), max: None }
+            }
+            RuleKind::HoleClearance => MinOptMax { min: Some(r.min_hole_clearance), ..Default::default() },
+            _ => MinOptMax::default(),
+        }
+    }
+
+    /// The `MinOptMax` that applies to `item` on `layer` for `kind`: the board default overlaid
+    /// by each matching enabled custom rule in priority order. Tools use `opt`, DRC `min`/`max`.
+    pub fn value(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> MinOptMax {
         let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
-        let mut out = default;
+        self.overlay(&ctx, Self::default_value(b, kind, it.net), kind, layer)
+    }
+
+    /// The last matching enabled rule of `kind` that sets a limit (`min` or `max`), as KiCad's
+    /// highest-priority matching rule supplies the whole constraint.
+    fn limit_rule(&self, ctx: &Ctx, kind: &RuleKind, layer: Option<LayerId>) -> Option<(MinOptMax, Severity)> {
+        let mut out = None;
         for r in self.custom.iter() {
-            if let Some(v) = r.constraint(kind) {
-                if r.layer_ok(layer, b) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
-                    out = (v.min.or(out.0), v.max);
+            if !r.enabled {
+                continue;
+            }
+            if let Some(v) = r.value_on(kind, layer, ctx.b) {
+                if (v.min.is_some() || v.max.is_some()) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                    out = Some((v, r.severity));
                 }
             }
         }
         out
+    }
+
+    /// `base` with the limits of the last matching limit rule (its `max` replaces, `min` falls
+    /// back to the base) and `opt` from the last matching rule that sets one.
+    fn overlay(&self, ctx: &Ctx, base: MinOptMax, kind: &RuleKind, layer: Option<LayerId>) -> MinOptMax {
+        let mut out = base.clone();
+        if let Some((v, _)) = self.limit_rule(ctx, kind, layer) {
+            out.min = v.min.or(base.min);
+            out.max = v.max;
+        }
+        for r in self.custom.iter() {
+            if !r.enabled {
+                continue;
+            }
+            if let Some(o) = r.value_on(kind, layer, ctx.b).and_then(|v| v.opt) {
+                if r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                    out.opt = Some(o);
+                }
+            }
+        }
+        out
+    }
+
+    /// The (min, max) limits DRC enforces for `kind` on `it`; the same resolution as `value`.
+    pub fn item_limits(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> (Option<Nm>, Option<Nm>) {
+        let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
+        let v = self.overlay(&ctx, Self::default_limits(b, kind), kind, layer);
+        (v.min, v.max)
+    }
+
+    /// Severity of the rule supplying the limits of `kind` (`Error` when none matches).
+    pub fn severity(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> Severity {
+        let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
+        self.limit_rule(&ctx, kind, layer).map_or(Severity::Error, |(_, s)| s)
     }
 }

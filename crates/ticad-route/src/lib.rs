@@ -129,18 +129,27 @@ impl Route {
         if !b.copper_layers().contains(lyr) {
             return Err(RouteError(format!("{lyr} is not a copper layer of this board")));
         }
-        let nc = b.netclass_for(net);
         let r = &b.rules;
-        // Netclass defaults, raised to the board minimums so new copper is legal by default.
+        // The resolver supplies netclass defaults raised to the board minimums, then custom rules.
+        let res = ticad_rules::Resolver::new(b);
+        let value = |kind: &ticad_rules::RuleKind, item: ItemRef, l: Option<LayerId>| res.value(b, kind, ticad_rules::Subject { item, net, prims: &[] }, l);
+        use ticad_rules::RuleKind;
+        let wv = value(&RuleKind::TrackWidth, ItemRef::Track(u32::MAX), Some(lyr));
         let width = match width {
             Some(w) if w < r.min_track_width => {
                 return Err(RouteError(format!("width {} is below the board minimum track width {}", fmt_mm(w), fmt_mm(r.min_track_width))))
             }
+            Some(w) if wv.min.is_some_and(|m| w < m) || wv.max.is_some_and(|m| w > m) => {
+                return Err(RouteError(format!("width {} is outside the track width rule limits {} to {}", fmt_mm(w), wv.min.map_or("-".into(), fmt_mm), wv.max.map_or("-".into(), fmt_mm))))
+            }
             Some(w) => w,
-            None => b.net_track_width(net).max(r.min_track_width),
+            // The preferred value of the width rule for this net and layer, within its limits.
+            None => wv.preferred().unwrap_or(r.min_track_width),
         };
-        let via_drill = nc.map_or(r.via_drill, |c| c.via_drill).max(r.min_through_hole);
-        let via_size = nc.map_or(r.via_size, |c| c.via_diameter).max(r.min_via_diameter).max(via_drill + 2 * r.min_annular_ring);
+        let via = ItemRef::Via(u32::MAX);
+        let (dv, sv) = (value(&RuleKind::HoleSize, via, None), value(&RuleKind::ViaDiameter, via, None));
+        let via_drill = dv.preferred().unwrap_or(r.min_through_hole);
+        let via_size = sv.preferred().unwrap_or(r.min_via_diameter).max(via_drill + 2 * r.min_annular_ring);
         Ok(Route {
             net,
             layer: lyr,

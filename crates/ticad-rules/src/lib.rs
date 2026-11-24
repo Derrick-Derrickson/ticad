@@ -12,6 +12,6 @@ pub mod resolver;
 pub mod scope;
 
 pub use file::parse_rules;
-pub use model::{LayerSel, MinOptMax, Rule};
+pub use model::{LayerSel, LayerValues, MinOptMax, Rule, RuleKind, RuleSet, Severity};
 pub use resolver::Resolver;
 pub use scope::{AreaCache, Ctx, Expr, Subject};
