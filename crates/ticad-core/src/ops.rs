@@ -35,6 +35,9 @@ pub enum Op {
     AddPad { footprint: String, pad: Pad },
     /// Set a design setting by path ("rules.clearance", "board.thickness", ...).
     SetSetting { path: String, value: Value },
+    /// Several ops applied in order as one step; the inverse is the same ops reversed. Used when
+    /// one edit touches more than one item (a footprint and its variant overlay entries).
+    Group(Vec<Op>),
 }
 
 /// Names one item by kind and uuid (never by index, so an op replays on any peer).
@@ -145,6 +148,23 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             insert_item(b, Item::Pad(pad), Some(footprint), Pos::End)
         }
         Op::SetSetting { path, value } => set_setting(b, &path, value),
+        Op::Group(ops) => {
+            let mut inv = Vec::with_capacity(ops.len());
+            for op in ops {
+                match apply(b, op) {
+                    Ok(i) => inv.push(i),
+                    Err(e) => {
+                        for i in inv.into_iter().rev() {
+                            let r = apply(b, i);
+                            debug_assert!(r.is_ok(), "group rollback failed: {r:?}");
+                        }
+                        return Err(e);
+                    }
+                }
+            }
+            inv.reverse();
+            Ok(Op::Group(inv))
+        }
         Op::SetNet { uuid, net } => {
             let id = b.intern_net(&net);
             if let Some(t) = b.tracks.by_uuid(&uuid).and_then(|i| b.tracks.get_mut(i)) {
@@ -334,9 +354,29 @@ fn restore_store_item(b: &mut Board, item: Item, slot: u32) -> Result<Op, OpErro
     Ok(Op::Remove(ItemRef::new(kind, uuid)))
 }
 
+/// Remove a footprint and its entry in every variant's overlay, as one step. The inverse puts
+/// the footprint back in its place and restores each overlay entry it had.
+fn remove_footprint(b: &mut Board, uuid: &str) -> Result<Op, OpError> {
+    let i = b.footprints.iter().position(|f| f.uuid == uuid).ok_or_else(|| missing(ItemKind::Footprint, uuid))?;
+    let mut inv = Vec::new();
+    let touched: Vec<ticad_model::variant::Variant> = b.variants.iter().filter(|v| v.overlay.contains_key(uuid)).cloned().collect();
+    for mut v in touched {
+        v.overlay.remove(uuid);
+        inv.push(apply(b, Op::Replace(Item::Variant(v)))?);
+    }
+    let (after, skip_unnamed) = pred(&b.footprints, i, |y| y.uuid.as_str());
+    let f = b.footprints.remove(i);
+    inv.push(Op::Insert { item: Item::Footprint(f), parent: None, after, skip_unnamed, slot: None });
+    inv.reverse();
+    Ok(Op::Group(inv))
+}
+
 fn remove_item(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
     if r.uuid.is_empty() {
         return Err(OpError(format!("a {} is addressed by uuid; an empty uuid is not allowed", r.kind.name())));
+    }
+    if r.kind == ItemKind::Footprint {
+        return remove_footprint(b, &r.uuid);
     }
     macro_rules! remove {
         ($($v:ident $f:ident),*) => {
@@ -489,9 +529,9 @@ fn transform_graphic(g: &mut Graphic, xf: &impl Fn(Point) -> Point, delta: f64) 
                 *p = xf(*p);
             }
         }
-        GraphicGeom::Text { at, angle, .. } => {
-            *at = xf(*at);
-            *angle = norm_angle(*angle + delta);
+        GraphicGeom::Text { item, .. } => {
+            item.at = xf(item.at);
+            item.angle = norm_angle(item.angle + delta);
         }
     }
 }

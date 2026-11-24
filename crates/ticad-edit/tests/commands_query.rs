@@ -1,0 +1,137 @@
+use std::path::Path;
+use ticad_edit::Registry;
+use ticad_engine::command::Params;
+use ticad_engine::Engine;
+use ticad_model::{LayerId, Point, Rect};
+use ticad_render::{LayerFilter, ViewRequest};
+
+fn setup() -> (Engine, Registry) {
+    let mut e = Engine::new();
+    e.open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb")).unwrap();
+    (e, ticad_edit::commands::registry())
+}
+
+fn rev(e: &mut Engine) -> u64 {
+    e.s_mut().unwrap().rev()
+}
+
+#[test]
+fn commands_query_replies_match_engine_methods() {
+    let (mut e, r) = setup();
+    let want = e.footprints(Some("U"), 200).unwrap();
+    assert_eq!(r.invoke(&mut e, "query.footprints", Params::new().text("filter", "U")).text, want);
+    let want = e.footprints(None, 3).unwrap();
+    assert_eq!(r.invoke(&mut e, "footprints", Params::new().text("limit", "3")).text, want);
+    let want = e.footprint("U3").unwrap();
+    assert_eq!(r.invoke(&mut e, "query.footprint", Params::new().text("ref", "U3")).text, want);
+    let net = e.board().unwrap().nets[1].clone();
+    let want = e.net(&net).unwrap();
+    assert_eq!(r.invoke(&mut e, "query.net", Params::new().text("name", &net)).text, want);
+    let want = e.unrouted(50).unwrap();
+    assert_eq!(r.invoke(&mut e, "query.unrouted", Params::new()).text, want);
+    let want = e.placement_score(10).unwrap();
+    assert_eq!(r.invoke(&mut e, "query.placement_score", Params::new()).text, want);
+    let want = e.layer_report(None).unwrap();
+    assert_eq!(r.invoke(&mut e, "query.layers", Params::new()).text, want);
+    let want = e.layer_report(Some(LayerId::F_CU)).unwrap();
+    assert_eq!(r.invoke(&mut e, "layers", Params::new().text("layer", "F.Cu")).text, want);
+    let want = e.probe(Point::mm(50.0, 50.0), Some(LayerId::F_CU), 0).unwrap();
+    let got = r.invoke(&mut e, "query.probe", Params::new().text("x", "50").text("y", "50").text("layer", "F.Cu"));
+    assert_eq!(got.text, want);
+    let want = e.footprint("U3").unwrap();
+    assert_eq!(r.invoke(&mut e, "footprint", Params::new().text("ref", "U3")).text, want);
+    let want = e.net(&net).unwrap();
+    assert_eq!(r.invoke(&mut e, "net", Params::new().text("name", &net)).text, want);
+    let want = e.unrouted(5).unwrap();
+    assert_eq!(r.invoke(&mut e, "unrouted", Params::new().text("limit", "5")).text, want);
+    let want = e.placement_score(3).unwrap();
+    assert_eq!(r.invoke(&mut e, "placement_score", Params::new().text("limit", "3")).text, want);
+    let want = e.probe(Point::mm(50.0, 50.0), None, 0).unwrap();
+    assert_eq!(r.invoke(&mut e, "probe", Params::new().text("x", "50").text("y", "50")).text, want);
+    // errors come through as errors
+    assert!(r.invoke(&mut e, "query.footprint", Params::new().text("ref", "NOPE")).is_error);
+    // view.render returns the image through Reply, the same as the direct call
+    let direct = e.view_simple(Some((50.0, 50.0)), Some((20.0, 20.0)), Some(64), ticad_render::LayerFilter::Default, None).unwrap();
+    let got = r.invoke(&mut e, "view.render", Params::new().text("x", "50").text("y", "50").text("width", "20").text("tokens", "64"));
+    assert!(!got.is_error, "{}", got.text);
+    assert!(got.png.is_some());
+    assert_eq!(got.png, direct.png);
+    assert_eq!(got.text, direct.text);
+    view_options(&mut e, &r, &net);
+}
+
+fn same(e: &mut Engine, r: &Registry, p: Params, req: ViewRequest) {
+    let want = e.view(&req, &[]).unwrap();
+    let got = r.invoke(e, "view", p);
+    assert!(!got.is_error, "{}", got.text);
+    assert_eq!(got.png, want.png);
+    assert_eq!(got.text, want.text);
+}
+
+fn view_options(e: &mut Engine, r: &Registry, net: &str) {
+    let d = ViewRequest { tokens: Some(48), labels: true, grid: true, ..Default::default() };
+    // whole-board default
+    same(e, r, Params::new().text("tokens", "48"), d.clone());
+    let id = e.board().unwrap().net(net).unwrap().0;
+    same(e, r, Params::new().text("tokens", "48").text("highlight_net", net), ViewRequest { highlight_net: Some(id), ..d.clone() });
+    same(e, r, Params::new().text("tokens", "48").text("layers", "F.Cu,Edge.Cuts"), ViewRequest { layers: LayerFilter::Only(vec![e.layer("F.Cu").unwrap(), e.layer("Edge.Cuts").unwrap()]), ..d.clone() });
+    same(e, r, Params::new().text("tokens", "48").text("layers", "cu"), ViewRequest { layers: LayerFilter::Copper, ..d.clone() });
+    same(e, r, Params::new().text("tokens", "48").text("active", "B.Cu"), ViewRequest { active: Some(e.layer("B.Cu").unwrap()), ..d.clone() });
+    same(e, r, Params::new().text("tokens", "48").text("grid", "false"), ViewRequest { grid: false, ..d.clone() });
+    same(e, r, Params::new().text("tokens", "48").text("heat", "true"), ViewRequest { heat: true, ..d.clone() });
+    // explicit centre and size in mm, height defaulting to width
+    same(e, r, Params::new().text("x", "50").text("y", "50").text("width", "20").text("height", "10").text("tokens", "48"), ViewRequest { center_mm: Some((50.0, 50.0)), size_mm: Some((20.0, 10.0)), ..d.clone() });
+    // fit: the fitted rectangle plus 1 mm, as the MCP and tl views do
+    let rect = e.board().unwrap().footprint("U3").unwrap().pads.iter().fold(Rect::EMPTY, |a, p| a.union(&ticad_model::geom::pad_bbox(p)));
+    let rect = e.board().unwrap().footprint("U3").unwrap().graphics.iter().fold(rect, |a, g| a.union(&ticad_model::geom::graphic_bbox(g)));
+    let req = ViewRequest {
+        center_mm: Some((ticad_model::to_mm(rect.center().x), ticad_model::to_mm(rect.center().y))),
+        size_mm: Some((ticad_model::to_mm(rect.width()) + 1.0, ticad_model::to_mm(rect.height()) + 1.0)),
+        ..d.clone()
+    };
+    same(e, r, Params::new().text("tokens", "48").text("fit", "ref:U3"), req);
+    let board = e.board().unwrap().bbox();
+    let bb = ViewRequest {
+        center_mm: Some((ticad_model::to_mm(board.center().x), ticad_model::to_mm(board.center().y))),
+        size_mm: Some((ticad_model::to_mm(board.width()) + 1.0, ticad_model::to_mm(board.height()) + 1.0)),
+        ..d.clone()
+    };
+    same(e, r, Params::new().text("tokens", "48").text("fit", "board"), bb);
+    for bad in ["fit", "x"] {
+        let v = if bad == "fit" { "nonsense" } else { "abc" };
+        assert!(r.invoke(e, "view.render", Params::new().text(bad, v)).is_error);
+    }
+}
+
+#[test]
+fn commands_query_make_no_commit() {
+    let (mut e, r) = setup();
+    let net = e.board().unwrap().nets[1].clone();
+    let calls: Vec<(&str, Params)> = vec![
+        ("query.footprints", Params::new()),
+        ("query.footprint", Params::new().text("ref", "U3")),
+        ("query.net", Params::new().text("name", &net)),
+        ("query.unrouted", Params::new()),
+        ("query.probe", Params::new().text("x", "50").text("y", "50")),
+        ("query.placement_score", Params::new()),
+        ("query.layers", Params::new()),
+        ("view.render", Params::new().text("tokens", "32")),
+    ];
+    // every read-only command and every query.* / view.* command is in the list above
+    let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
+    for spec in r.iter() {
+        let family = spec.id.starts_with("query.") || spec.id.starts_with("view.");
+        if family || spec.read_only {
+            assert!(spec.read_only && listed.contains(&spec.id.as_str()), "{} is not declared read-only or not covered", spec.id);
+        }
+    }
+    for (id, p) in calls {
+        assert!(r.get(id).unwrap().read_only, "{id} must be declared read-only");
+        let before = rev(&mut e);
+        let hist = e.s_mut().unwrap().history().len();
+        let reply = r.invoke(&mut e, id, p);
+        assert!(!reply.is_error, "{id}: {}", reply.text);
+        assert_eq!(rev(&mut e), before, "{id} changed the revision");
+        assert_eq!(e.s_mut().unwrap().history().len(), hist, "{id} added history");
+    }
+}

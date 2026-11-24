@@ -107,6 +107,8 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let cur_vias: HashMap<&str, &Via> = b.vias.iter().map(|v| (v.uuid.as_str(), v)).collect();
     let cur_fps: HashMap<&str, &Footprint> = b.footprints.iter().map(|f| (f.uuid.as_str(), f)).collect();
     let cur_zones: HashMap<&str, &Zone> = b.zones.iter().map(|z| (z.uuid.as_str(), z)).collect();
+    let orig_texts: HashMap<&str, &annot::TextItem> = orig_board.texts.iter().map(|t| (t.uuid.as_str(), t)).collect();
+    let cur_texts: HashMap<&str, &annot::TextItem> = b.texts.iter().map(|t| (t.uuid.as_str(), t)).collect();
     let orig_zones: HashMap<&str, &Zone> = orig_board.zones.iter().map(|z| (z.uuid.as_str(), z)).collect();
     let orig_fps: HashMap<&str, &Footprint> = orig_board.footprints.iter().map(|f| (f.uuid.as_str(), f)).collect();
 
@@ -141,6 +143,20 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                     }
                 }
                 None => {}
+            },
+            // Board text: unchanged nodes copy through; a changed text is rewritten; a removed one
+            // is dropped. A node this model does not read (or never read) stays as it is.
+            Some("gr_text") | Some("gr_text_box") => match cur_texts.get(uuid) {
+                Some(t) => {
+                    seen.insert(uuid.to_owned());
+                    if orig_texts.get(uuid).is_some_and(|o| *o == *t) {
+                        out.push(it.clone());
+                    } else {
+                        out.push(t.to_node());
+                    }
+                }
+                None if orig_texts.contains_key(uuid) => {}
+                None => out.push(it.clone()),
             },
             Some("zone") => match (cur_zones.get(uuid), orig_zones.get(uuid)) {
                 (Some(z), Some(o)) if z.fills != o.fills => out.push(patch_zone_fills(it, z)),
@@ -181,6 +197,11 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             out.push(via_node(b, v, &nf));
         }
     }
+    for t in &b.texts {
+        if !seen.contains(&t.uuid) {
+            out.push(t.to_node());
+        }
+    }
     let mut root = Sexpr::List(out);
     if ticad_model::layerdefs::changed(orig_board, b) {
         // Only fails on a non-list root, which `orig` never is.
@@ -188,6 +209,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     }
     if ticad_model::stack::changed(orig_board, b) {
         let _ = ticad_model::stack::write(b, &mut root);
+    }
+    if ticad_model::variant::changed(orig_board, b) {
+        let _ = ticad_model::variant::write(b, &mut root);
     }
     root
 }
