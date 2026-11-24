@@ -30,6 +30,8 @@ pub struct CommandSpec {
     /// MCP tool name.
     pub mcp_name: Option<String>,
     pub example: Option<String>,
+    /// Where the command applies in a context menu; `None` keeps it out of context menus.
+    pub context: Option<crate::context::ContextSpec>,
 }
 
 impl CommandSpec {
