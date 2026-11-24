@@ -116,8 +116,31 @@ async fn select_async(prefer: Option<&str>) -> Result<Selection, DeviceError> {
         })
     })?;
     let i = adapter.get_info();
-    let key = format!("{:?}/{:04x}:{:04x}/{}/{}", i.backend, i.vendor, i.device, i.name, i.driver_info);
-    Ok(Selection { info: DeviceInfo { kind: kind_of(&i), name: i.name }, key, adapter })
+    let key = key_of(&i);
+    Ok(Selection { info: DeviceInfo { kind: kind_of(&i), name: i.name.clone() }, key, adapter })
+}
+
+/// Cache identity of an adapter: backend, vendor, device id, name and driver.
+pub fn key_of(i: &wgpu::AdapterInfo) -> String {
+    format!("{:?}/{:04x}:{:04x}/{}/{}", i.backend, i.vendor, i.device, i.name, i.driver_info)
+}
+
+/// Every hardware adapter whose key is not `exclude_key`, each opened on its own device
+/// (not cached: the GPU pool opens them once at start). Adapters whose device cannot be
+/// created are skipped.
+pub fn open_other_hardware(exclude_key: &str) -> Vec<(wgpu::Device, wgpu::Queue, DeviceInfo)> {
+    let all = pollster::block_on(instance().enumerate_adapters(wgpu::Backends::all()));
+    all.into_iter()
+        .filter(|a| {
+            let i = a.get_info();
+            kind_of(&i) == DeviceKind::Hardware && key_of(&i) != exclude_key
+        })
+        .filter_map(|adapter| {
+            let i = adapter.get_info();
+            let sel = Selection { info: DeviceInfo { kind: DeviceKind::Hardware, name: i.name.clone() }, key: key_of(&i), adapter };
+            create(sel).ok()
+        })
+        .collect()
 }
 
 type Opened = (wgpu::Device, wgpu::Queue, DeviceInfo);

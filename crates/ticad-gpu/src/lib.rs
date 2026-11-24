@@ -5,7 +5,11 @@
 //! a local origin; callers confirm candidates exactly on the CPU.
 
 pub mod device;
+pub mod queue;
 
+pub use queue::{ComputeQueue, GpuPool};
+
+use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 #[repr(C)]
@@ -40,6 +44,13 @@ struct Params {
     rule_min: [f32; 32],
 }
 
+/// The compiled pair-finding kernel. Cloned into each pass sent to the compute queue.
+#[derive(Clone)]
+struct Kernel {
+    pipeline: wgpu::ComputePipeline,
+    bgl: wgpu::BindGroupLayout,
+}
+
 pub struct CapsuleBroadphase {
     /// Added to the per-pair reach threshold (mm).
     pub margin: f32,
@@ -47,16 +58,15 @@ pub struct CapsuleBroadphase {
     rule_mins: std::sync::Mutex<[f32; 32]>,
     /// Last needed output capacity (pairs per capsule), so steady-state runs dispatch once.
     last_ratio: std::sync::atomic::AtomicU32,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    pipeline: wgpu::ComputePipeline,
-    bgl: wgpu::BindGroupLayout,
+    /// Passes run on this device's queue; the caller waits for each pass's result.
+    compute: ComputeQueue,
+    kernel: Kernel,
 }
 
 impl CapsuleBroadphase {
     /// The device the broadphase runs on.
     pub fn device(&self) -> &wgpu::Device {
-        &self.device
+        self.compute.device()
     }
 
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
@@ -85,7 +95,13 @@ impl CapsuleBroadphase {
             compilation_options: Default::default(),
             cache: None,
         });
-        CapsuleBroadphase { margin: 0.002, rule_mins: std::sync::Mutex::new([0.0; 32]), last_ratio: std::sync::atomic::AtomicU32::new(8), device, queue, pipeline, bgl }
+        CapsuleBroadphase {
+            margin: 0.002,
+            rule_mins: std::sync::Mutex::new([0.0; 32]),
+            last_ratio: std::sync::atomic::AtomicU32::new(8),
+            compute: ComputeQueue::new(device, queue),
+            kernel: Kernel { pipeline, bgl },
+        }
     }
 
     /// Set custom-rule minimum clearances (mm) used with the per-capsule rule masks.
@@ -148,6 +164,9 @@ impl CapsuleBroadphase {
             counts[k] += counts[k - 1];
         }
         let items: Vec<u32> = refs.into_par_iter().map(|r| r.1).collect();
+        let caps: Arc<[GpuCap]> = Arc::from(caps);
+        let counts: Arc<[u32]> = Arc::from(counts);
+        let items: Arc<[u32]> = Arc::from(items);
         let ratio = self.last_ratio.load(std::sync::atomic::Ordering::Relaxed);
         let mut capacity = (caps.len() as u64 * ratio as u64).clamp(1024, u32::MAX as u64 / 2) as u32;
         if std::env::var("TICAD_PROF").is_ok() {
@@ -155,7 +174,7 @@ impl CapsuleBroadphase {
         }
         loop {
             let t = std::time::Instant::now();
-            let (pairs, total) = self.run(caps, &counts, &items, lo, cell, max_gap, dims, capacity);
+            let (pairs, total) = self.dispatch(&caps, &counts, &items, lo, cell, max_gap, dims, capacity);
             if std::env::var("TICAD_PROF").is_ok() {
                 eprintln!("    gpu dispatch+readback {:?} ({total} raw)", t.elapsed());
             }
@@ -170,14 +189,27 @@ impl CapsuleBroadphase {
         }
     }
 
+    /// Run one pass on the compute queue and wait for its read-back.
     #[allow(clippy::too_many_arguments)]
-    fn run(&self, caps: &[GpuCap], starts: &[u32], items: &[u32], lo: [f32; 2], cell: f32, max_gap: f32, dims: [u32; 2], capacity: u32) -> (Vec<(u32, u32)>, u32) {
-        let d = &self.device;
+    fn dispatch(&self, caps: &Arc<[GpuCap]>, starts: &Arc<[u32]>, items: &Arc<[u32]>, lo: [f32; 2], cell: f32, max_gap: f32, dims: [u32; 2], capacity: u32) -> (Vec<(u32, u32)>, u32) {
+        let (kernel, caps, starts, items) = (self.kernel.clone(), caps.clone(), starts.clone(), items.clone());
+        let margin = self.margin;
+        let rule_min = *self.rule_mins.lock().unwrap();
+        self.compute
+            .submit(move |d, q| kernel.run(d, q, &caps, &starts, &items, lo, cell, max_gap, dims, capacity, margin, rule_min))
+            .recv()
+            .expect("gpu compute pass")
+    }
+}
+
+impl Kernel {
+    #[allow(clippy::too_many_arguments)]
+    fn run(&self, d: &wgpu::Device, q: &wgpu::Queue, caps: &[GpuCap], starts: &[u32], items: &[u32], lo: [f32; 2], cell: f32, max_gap: f32, dims: [u32; 2], capacity: u32, margin: f32, rule_min: [f32; 32]) -> (Vec<(u32, u32)>, u32) {
         let buf = |label, data: &[u8], usage| d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: data, usage });
         let caps_b = buf("caps", bytemuck::cast_slice(caps), wgpu::BufferUsages::STORAGE);
         let starts_b = buf("starts", bytemuck::cast_slice(starts), wgpu::BufferUsages::STORAGE);
         let items_b = buf("items", if items.is_empty() { &[0u8; 4] } else { bytemuck::cast_slice(items) }, wgpu::BufferUsages::STORAGE);
-        let params = Params { origin: lo, cell, max_gap, dims, count: caps.len() as u32, capacity, margin: self.margin, _p0: 0, _p1: [0; 2], rule_min: *self.rule_mins.lock().unwrap() };
+        let params = Params { origin: lo, cell, max_gap, dims, count: caps.len() as u32, capacity, margin, _p0: 0, _p1: [0; 2], rule_min };
         let params_b = buf("params", bytemuck::bytes_of(&params), wgpu::BufferUsages::UNIFORM);
         let out_size = capacity as u64 * 8;
         let out_b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("out"), size: out_size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
@@ -205,7 +237,7 @@ impl CapsuleBroadphase {
         }
         enc.copy_buffer_to_buffer(&cnt_b, 0, &read_cnt, 0, 4);
         enc.copy_buffer_to_buffer(&out_b, 0, &read_out, 0, out_size);
-        self.queue.submit([enc.finish()]);
+        q.submit([enc.finish()]);
         let (s1, s2) = (read_cnt.slice(..), read_out.slice(..));
         s1.map_async(wgpu::MapMode::Read, |_| {});
         s2.map_async(wgpu::MapMode::Read, |_| {});
