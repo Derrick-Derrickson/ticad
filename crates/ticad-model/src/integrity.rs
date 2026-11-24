@@ -4,8 +4,7 @@
 //! Duplicate uuids are also repaired at load (`read::dedup_uuids`), which reports them as
 //! findings of the same kind.
 //!
-//! Not yet checked: group members that do not exist. `Group` has no member list on main yet
-//! (it holds only a uuid), so there is nothing to check. Add a `Kind` and a check when it does.
+//! Net group members that do not exist (`Kind::GroupMemberMissing`) are checked from `netgroup`.
 
 use crate::board::{Board, Footprint, NetId, PadKind};
 use crate::layer::{LayerId, LayerSet};
@@ -29,6 +28,8 @@ pub enum Kind {
     NetUnused,
     /// A variant holds an overlay for a footprint uuid that is not on the board.
     VariantOrphan,
+    /// A net group member (net, differential pair or pin pair) that is not on the board.
+    GroupMemberMissing,
 }
 
 /// One problem found. `object` names what it is about: a uuid, a net name, a footprint pad.
@@ -183,6 +184,12 @@ pub fn check_integrity(board: &Board) -> Vec<Finding> {
                 out.push(Finding::new(Kind::VariantOrphan, component, format!("variant {} has an entry for a component not on the board", v.name)));
             }
         }
+    }
+
+    // A net group member (net, differential pair or pin pair) that is not on the board is kept in
+    // the definition and reported here, with the group as the object.
+    for (group, message) in crate::netgroup::missing_members(board) {
+        out.push(Finding::new(Kind::GroupMemberMissing, group, message));
     }
 
     // Nets: an id past the table is undefined; a table entry nothing uses is unused.

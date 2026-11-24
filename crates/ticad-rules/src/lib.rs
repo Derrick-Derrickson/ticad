@@ -8,6 +8,7 @@
 //! * `resolver`: clearance, hole clearance, item limits and the GPU encoding.
 
 pub mod diffpair;
+pub mod groups;
 pub mod file;
 pub mod model;
 pub mod netclass;
