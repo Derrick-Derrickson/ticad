@@ -11,6 +11,10 @@
 //! file is rewritten only when the stack differs from what was read ([`changed`]). Once it is
 //! rewritten, untouched layers may be reformatted (`4.50` becomes `4.5`, an explicit
 //! `(thickness 0)` is dropped); the values are unchanged.
+//!
+//! Via spans (the permitted layer pairs, see [`ViaSpan`]) are stored in the same property under
+//! `spans`, by layer name. In memory they name layers by [`LayerUid`], so a reorder or rename
+//! keeps them valid.
 
 use crate::board::Board;
 use crate::ext::{self, Value};
@@ -81,8 +85,73 @@ pub struct Slab {
     pub loss_tangent: Option<f64>,
 }
 
+/// Identity of a stack layer. Assigned when the layer is created or read, unique within its stack,
+/// and kept through reordering and renaming. Zero means not yet assigned.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LayerUid(pub u32);
+
+/// Kind of a via span: which copper layers the vias of that kind join.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViaKind {
+    /// Outermost copper to outermost copper.
+    Through,
+    /// One outer layer to one inner layer.
+    Blind,
+    /// Two inner layers.
+    Buried,
+    /// One outer layer to the adjacent inner layer.
+    Micro,
+    /// One outer layer to the layer two below, made of stacked micro vias.
+    StackedMicro,
+    /// One outer layer to the layer two below, with the micro vias staggered.
+    StaggeredMicro,
+}
+
+impl ViaKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ViaKind::Through => "through",
+            ViaKind::Blind => "blind",
+            ViaKind::Buried => "buried",
+            ViaKind::Micro => "micro",
+            ViaKind::StackedMicro => "stacked_micro",
+            ViaKind::StaggeredMicro => "staggered_micro",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        const ALL: [ViaKind; 6] = [ViaKind::Through, ViaKind::Blind, ViaKind::Buried, ViaKind::Micro, ViaKind::StackedMicro, ViaKind::StaggeredMicro];
+        ALL.into_iter().find(|k| k.as_str() == s)
+    }
+}
+
+/// A permitted via span: a named pair of copper layers joined by vias of one kind.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViaSpan {
+    pub name: String,
+    pub kind: ViaKind,
+    pub from: LayerUid,
+    pub to: LayerUid,
+}
+
+/// Why [`LayerStack::add_span`] refused a span.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpanError {
+    /// A layer of the span is not in the stack.
+    MissingLayer,
+    /// A layer of the span is not a copper layer.
+    NotCopper,
+    /// Both ends are the same layer.
+    SameLayer,
+    /// The layers are not where the kind allows (see [`ViaKind`]).
+    Geometry,
+    /// Another span has this name.
+    DuplicateName,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct StackLayer {
+    /// Identity, see [`LayerUid`].
+    pub uid: LayerUid,
     /// KiCad layer name ("F.Cu", "dielectric 1", "F.Mask") or the name of a finish layer.
     pub name: String,
     pub kind: StackKind,
@@ -102,6 +171,7 @@ const OZ_NM: f64 = 34_798.0;
 impl StackLayer {
     pub fn new(name: &str, kind: StackKind, thickness: Nm) -> StackLayer {
         StackLayer {
+            uid: LayerUid(0),
             name: name.to_owned(),
             kind,
             sub_type: String::new(),
@@ -144,6 +214,10 @@ pub struct LayerStack {
     /// KiCad `copper_finish` ("ENIG", "None", ...).
     pub copper_finish: String,
     pub dielectric_constraints: bool,
+    /// Permitted via spans; see [`LayerStack::add_span`].
+    pub spans: Vec<ViaSpan>,
+    /// Last layer identity handed out.
+    uid_next: u32,
 }
 
 impl Default for LayerStack {
@@ -191,7 +265,63 @@ impl LayerStack {
             }
         }
         layers.extend([mk("B.Mask", StackKind::SolderMask, mask_nm, "Green"), mk("B.Paste", StackKind::Paste, 0, ""), mk("B.SilkS", StackKind::Silkscreen, 0, "White")]);
-        LayerStack { layers, via_plating: DEFAULT_PLATING_NM, copper_finish: "None".into(), dielectric_constraints: false }
+        let mut st = LayerStack { layers, via_plating: DEFAULT_PLATING_NM, copper_finish: "None".into(), dielectric_constraints: false, spans: Vec::new(), uid_next: 0 };
+        st.assign_uids();
+        st
+    }
+
+    /// Give every layer without an identity a new one.
+    fn assign_uids(&mut self) {
+        for l in self.layers.iter_mut().filter(|l| l.uid == LayerUid(0)) {
+            self.uid_next += 1;
+            l.uid = LayerUid(self.uid_next);
+        }
+    }
+
+    /// The layer with this identity.
+    pub fn layer_by_uid(&self, uid: LayerUid) -> Option<&StackLayer> {
+        self.layers.iter().find(|l| l.uid == uid)
+    }
+
+    /// Position of a copper layer among the copper layers, top to bottom.
+    fn copper_pos(&self, uid: LayerUid) -> Result<usize, SpanError> {
+        let l = self.layer_by_uid(uid).ok_or(SpanError::MissingLayer)?;
+        if l.kind != StackKind::Copper {
+            return Err(SpanError::NotCopper);
+        }
+        self.layers.iter().filter(|c| c.kind == StackKind::Copper).position(|c| c.uid == uid).ok_or(SpanError::MissingLayer)
+    }
+
+    /// Add a permitted via span. Both layers must be copper layers of this stack, distinct, with
+    /// the name unused, and placed as the kind requires: through spans the outermost pair; blind
+    /// spans exactly one outer layer; buried spans no outer layer; micro spans one outer layer
+    /// and the adjacent layer; stacked and staggered micro spans one outer layer and the layer
+    /// two below it.
+    pub fn add_span(&mut self, span: ViaSpan) -> Result<(), SpanError> {
+        if self.spans.iter().any(|s| s.name == span.name) {
+            return Err(SpanError::DuplicateName);
+        }
+        let a = self.copper_pos(span.from)?;
+        let b = self.copper_pos(span.to)?;
+        if a == b {
+            return Err(SpanError::SameLayer);
+        }
+        let n = self.layers.iter().filter(|c| c.kind == StackKind::Copper).count();
+        if !geometry_ok(span.kind, a, b, n) {
+            return Err(SpanError::Geometry);
+        }
+        self.spans.push(span);
+        Ok(())
+    }
+
+    /// Whether a defined via span joins these two layers, in either order.
+    pub fn span_allowed(&self, from: LayerUid, to: LayerUid) -> bool {
+        !self.spans_between(from, to).is_empty()
+    }
+
+    /// The defined via spans joining these two layers, in either order.
+    pub fn spans_between(&self, a: LayerUid, b: LayerUid) -> Vec<&ViaSpan> {
+        self.spans.iter().filter(|s| (s.from == a && s.to == b) || (s.from == b && s.to == a)).collect()
     }
 
     /// Board thickness: copper, dielectric and solder mask. Derived, never stored.
@@ -222,6 +352,21 @@ impl LayerStack {
 
     pub fn layer_mut(&mut self, name: &str) -> Option<&mut StackLayer> {
         self.layers.iter_mut().find(|l| l.name == name)
+    }
+}
+
+/// Whether the copper positions `a` and `b` (top to bottom, of `n` copper layers) are where a
+/// span of `kind` may join them. Assumes `a != b`.
+fn geometry_ok(kind: ViaKind, a: usize, b: usize, n: usize) -> bool {
+    let (lo, hi) = (a.min(b), a.max(b));
+    let outer = |i: usize| i == 0 || i + 1 == n;
+    let outer_ends = outer(lo) as u8 + outer(hi) as u8;
+    match kind {
+        ViaKind::Through => lo == 0 && hi + 1 == n,
+        ViaKind::Blind => outer_ends == 1,
+        ViaKind::Buried => outer_ends == 0,
+        ViaKind::Micro => outer_ends == 1 && hi - lo == 1,
+        ViaKind::StackedMicro | ViaKind::StaggeredMicro => outer_ends == 1 && hi - lo == 2,
     }
 }
 
@@ -345,7 +490,27 @@ pub fn read(b: &mut Board, root: &Sexpr, general: Nm) {
             }
         }
     }
+    st.assign_uids();
+    if let Some(Value::Map(m)) = ext::get_value(root, "stack") {
+        if let Some(Value::List(ss)) = m.get("spans") {
+            for e in ss {
+                if let Value::Map(e) = e {
+                    read_span(&mut st, e);
+                }
+            }
+        }
+    }
     b.stack = st;
+}
+
+/// Read one span by layer name. A span with an unknown kind, a missing layer or a geometry the
+/// stack does not permit is dropped.
+fn read_span(st: &mut LayerStack, e: &BTreeMap<String, Value>) {
+    let (Some(Value::Str(name)), Some(Value::Str(kind)), Some(Value::Str(from)), Some(Value::Str(to))) = (e.get("name"), e.get("kind"), e.get("from"), e.get("to")) else {
+        return;
+    };
+    let (Some(kind), Some(from), Some(to)) = (ViaKind::parse(kind), st.layer(from).map(|l| l.uid), st.layer(to).map(|l| l.uid)) else { return };
+    let _ = st.add_span(ViaSpan { name: name.clone(), kind, from, to });
 }
 
 /// True if the stack differs from what was read, so a save must rewrite it.
@@ -461,5 +626,23 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ext::ExtError> {
         })
         .collect();
     m.insert("finish".to_string(), Value::List(finish));
+    if !st.spans.is_empty() {
+        // A span whose layer is gone is not written; `add_span` never admits one.
+        let spans = st
+            .spans
+            .iter()
+            .filter_map(|s| {
+                let from = st.layer_by_uid(s.from)?.name.clone();
+                let to = st.layer_by_uid(s.to)?.name.clone();
+                let mut e = BTreeMap::new();
+                e.insert("name".to_string(), Value::Str(s.name.clone()));
+                e.insert("kind".to_string(), Value::Str(s.kind.as_str().into()));
+                e.insert("from".to_string(), Value::Str(from));
+                e.insert("to".to_string(), Value::Str(to));
+                Some(Value::Map(e))
+            })
+            .collect();
+        m.insert("spans".to_string(), Value::List(spans));
+    }
     ext::set_value(root, "stack", &Value::Map(m))
 }
