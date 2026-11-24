@@ -67,6 +67,7 @@ pub fn via_node(b: &Board, v: &Via, nf: &NetFmtHandle) -> Sexpr {
     n.push(l(vec![a("size"), a(fmt_mm(v.size))]));
     n.push(l(vec![a("drill"), a(fmt_mm(v.drill))]));
     n.push(l(vec![a("layers"), st(v.layers.0.name()), st(v.layers.1.name())]));
+    n.extend(v.padstack.to_via_node());
     if v.locked {
         n.push(l(vec![a("locked"), a("yes")]));
     }
@@ -180,6 +181,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::layerdefs::changed(orig_board, b) {
         // Only fails on a non-list root, which `orig` never is.
         let _ = ticad_model::layerdefs::write(b, &mut root);
+    }
+    if ticad_model::stack::changed(orig_board, b) {
+        let _ = ticad_model::stack::write(b, &mut root);
     }
     root
 }

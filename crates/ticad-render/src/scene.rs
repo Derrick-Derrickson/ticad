@@ -77,7 +77,7 @@ impl Scene {
             let bi = copper.iter().position(|l| *l == bot).unwrap_or(copper.len().saturating_sub(1));
             let (ti, bi) = (ti.min(bi), ti.max(bi));
             for l in &copper[ti..=bi] {
-                s.layer(SceneLayer::Board(*l)).caps.push(cap(v.pos, v.pos, (v.size as f64 / 2e6) as f32, v.net));
+                s.layer(SceneLayer::Board(*l)).caps.push(cap(v.pos, v.pos, (v.size_on(*l) as f64 / 2e6) as f32, v.net));
             }
             s.layer(SceneLayer::Holes).caps.push(cap(v.pos, v.pos, (v.drill as f64 / 2e6) as f32, NetId::NONE));
         }
@@ -120,6 +120,13 @@ impl Scene {
     }
 
     fn add_pad(&mut self, p: &ticad_model::Pad, l: LayerId) {
+        let owned;
+        let p = if p.padstack.is_per_layer() {
+            owned = p.on_layer(l);
+            &owned
+        } else {
+            p
+        };
         let g = self.layer(SceneLayer::Board(l));
         match &p.shape {
             PadShape::Circle => g.caps.push(cap(p.pos, p.pos, (p.size.0 as f64 / 2e6) as f32, p.net)),

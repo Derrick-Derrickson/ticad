@@ -233,7 +233,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     }
     let mut b = Board::new();
     b.version = root.child_str("version").and_then(|v| v.parse().ok()).unwrap_or(0);
-    b.thickness = root.child("general").map_or(1_600_000, |g| mm(g.child("thickness").and_then(|t| t.arg(0))));
+    let general = root.child("general").map_or(1_600_000, |g| mm(g.child("thickness").and_then(|t| t.arg(0))));
 
     if let Some(ls) = root.child("layers") {
         for l in ls.args() {
@@ -246,6 +246,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
         }
     }
     crate::layerdefs::read(&mut b, root);
+    crate::stack::read(&mut b, root, general);
     let copper = b.copper_layers();
 
     if let Some(setup) = root.child("setup") {
@@ -305,6 +306,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
                     net: ctx.net(item),
                     locked: yes(item, "locked"),
                     unused: unused_layers(item),
+                    padstack: item.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &PadShape::Circle)).unwrap_or_default(),
                     uuid: item.child_str("uuid").unwrap_or("").to_owned(),
                 };
                 ctx.b.vias.push(v);
@@ -601,6 +603,7 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         }
         d => (pos, d, shape),
     };
+    let padstack = e.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &shape)).unwrap_or_default();
     Pad {
         number: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         kind,
@@ -614,6 +617,7 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         clearance: e.child("clearance").map(|c| mm(c.arg(0))),
         mask_margin: e.child("solder_mask_margin").map(|c| mm(c.arg(0))),
         unused: unused_layers(e),
+        padstack,
         zone_connect: e.child("zone_connect").and_then(|z| z.arg(0)).and_then(|a| a.as_str()).and_then(|t| t.parse().ok()).map(ZoneConnection::from_pad_code),
         thermal_gap: e.child("thermal_gap").map(|c| mm(c.arg(0))),
         thermal_bridge_width: e.child("thermal_bridge_width").or_else(|| e.child("thermal_width")).map(|c| mm(c.arg(0))),
@@ -742,26 +746,34 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
     if let Some(n) = m.resolved_spokes {
         b.rules.min_resolved_spokes = n;
     }
+    let nm = |v: Option<f64>| v.map(mm);
+    let classes = b.rules.netclasses_mut();
     for c in &s.net_classes {
-        b.rules.netclasses.push(NetClass {
+        classes.push(NetClass {
             name: c.name.clone(),
-            clearance: mm(c.clearance),
-            track_width: mm(c.track_width),
-            via_diameter: mm(c.via_diameter),
-            via_drill: mm(c.via_drill),
-            diff_pair_gap: mm(c.diff_pair_gap),
+            clearance: nm(c.clearance),
+            track_width: nm(c.track_width),
+            via_diameter: nm(c.via_diameter),
+            via_drill: nm(c.via_drill),
+            diff_pair_gap: nm(c.diff_pair_gap),
+            microvia_diameter: nm(c.microvia_diameter),
+            microvia_drill: nm(c.microvia_drill),
+            diff_pair_width: nm(c.diff_pair_width),
+            diff_pair_via_gap: nm(c.diff_pair_via_gap),
+            priority: c.priority,
             patterns: c.patterns.clone(),
         });
     }
     for (net, cls) in &s.assignments {
-        if let Some(i) = b.rules.netclasses.iter().position(|c| c.name == *cls) {
-            b.rules.net_to_class.insert(net.clone(), i);
+        if let Some(i) = b.rules.netclasses().iter().position(|c| c.name == *cls) {
+            b.rules.net_to_class_mut().entry(net.clone()).or_default().push(i);
         }
     }
-    if let Some(d) = b.rules.netclasses.iter().find(|c| c.name == "Default") {
-        b.rules.clearance = d.clearance;
-        b.rules.track_width = d.track_width;
-        b.rules.via_size = d.via_diameter;
-        b.rules.via_drill = d.via_drill;
+    if let Some(d) = b.rules.netclasses().iter().find(|c| c.name == "Default").cloned() {
+        let r = &mut b.rules;
+        r.clearance = d.clearance.unwrap_or(r.clearance);
+        r.track_width = d.track_width.unwrap_or(r.track_width);
+        r.via_size = d.via_diameter.unwrap_or(r.via_size);
+        r.via_drill = d.via_drill.unwrap_or(r.via_drill);
     }
 }

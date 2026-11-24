@@ -39,7 +39,7 @@ fn random_edit(e: &mut Engine, rng: &mut Lcg) -> String {
             let Some(p) = f.pads.first() else { return "skip".into() };
             let pos = Point::mm(ticad_model::to_mm(p.pos.x) + rng.f() * 3.0 - 1.5, ticad_model::to_mm(p.pos.y) + rng.f() * 3.0 - 1.5);
             let net = ticad_model::NetId(rng.pick(b.nets.len()) as u32);
-            vec![Op::AddVia(Via { pos, size: 600_000, drill: 300_000, layers: (LayerId::F_CU, LayerId::B_CU), net, locked: false, unused: Default::default(), uuid: String::new() })]
+            vec![Op::AddVia(Via { pos, size: 600_000, drill: 300_000, layers: (LayerId::F_CU, LayerId::B_CU), net, locked: false, unused: Default::default(), padstack: Default::default(), uuid: String::new() })]
         }
         7 => {
             let f = &b.footprints[rng.pick(b.footprints.len())];
