@@ -241,10 +241,11 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
                 continue;
             };
             if let Some(id) = LayerId::from_name(name) {
-                b.layers.push(LayerDef { id, kind: kind.to_owned(), user_name: l.arg(2).and_then(|x| x.as_str()).map(str::to_owned) });
+                b.layers.push(LayerDef { id, kind: kind.to_owned(), user_name: l.arg(2).and_then(|x| x.as_str()).map(str::to_owned), function: None });
             }
         }
     }
+    crate::layerdefs::read(&mut b, root);
     let copper = b.copper_layers();
 
     if let Some(setup) = root.child("setup") {

@@ -11,6 +11,7 @@ pub mod geom;
 pub mod group;
 pub mod item;
 pub mod layer;
+pub mod layerdefs;
 pub mod pad;
 pub mod padshape;
 pub mod padstack;
