@@ -13,6 +13,7 @@ pub mod footprint;
 pub mod geom;
 pub mod group;
 pub mod item;
+pub mod items;
 pub mod layer;
 pub mod layerdefs;
 pub mod pad;

@@ -333,6 +333,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::stack::read(&mut b, root, general);
     crate::fab::read(&mut b, root);
     crate::variant::read(&mut b, root);
+    crate::items::read(&mut b, root);
     let copper = b.copper_layers();
 
     if let Some(setup) = root.child("setup") {

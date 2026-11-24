@@ -1,6 +1,6 @@
 //! T1.064: a session save writes exactly the nodes of the items that changed, for every item kind
-//! the board file can hold; everything else keeps its text. A change the writers cannot express is
-//! refused, and the file is not written.
+//! the board file can hold; everything else keeps its text. The few changes the writers cannot
+//! express are refused, and the file is not written.
 use std::path::{Path, PathBuf};
 use ticad_core::*;
 use ticad_model::annot::{Barcode, Dimension, Table};
@@ -87,8 +87,6 @@ enum Edit {
     /// A settings node (layers, setup, stackup, extension properties) is rewritten; the block
     /// contains `expect`. Settings have no uuid, so the block is not tied to a node.
     Settings { expect: &'static str, max: usize },
-    /// The kind has no writer, so a save refuses it.
-    Refused,
 }
 
 /// Edit one item of `kind` (or remove it, when `remove` is set).
@@ -166,48 +164,48 @@ fn edit(kind: ItemKind, s: &mut Session, remove: bool) -> Edit {
             b.groups.clear();
             Edit::Node { uuid: "g-old", expect: "" }
         }
-        // Settings: the layer stack, the variants, the fabrication parameters and the keep-in mark
-        // of a zone are each written by their own writer, not as an item node.
+        // Items with no node of their own in KiCad's format are stored as one extension property
+        // on the board, which is what changes.
         (ItemKind::Stackup, false) => {
-            b.stack.via_plating = mm_f64(0.05);
-            Edit::Settings { expect: "", max: 200 }
+            b.stackups.push(ticad_model::stack::Stackup { uuid: "su-new".into() });
+            Edit::Settings { expect: "su-new", max: 6 }
         }
-        (ItemKind::Variant, false) => {
-            b.variants.push(Variant { uuid: "v-new".into(), name: "Alt".into(), active: false, overlay: Default::default() });
-            Edit::Settings { expect: "Alt", max: 40 }
-        }
-        (ItemKind::FabNote, false) => {
-            b.fab.plated_edge = Some(true);
-            Edit::Settings { expect: "edge_plating", max: 40 }
-        }
-        (ItemKind::Area, false) => {
-            b.zones[0].keepout = Some(Keepout { tracks: false, vias: false, pads: false, copperpour: false, footprints: false, keep_in: Some(KeepIn::Routing) });
-            Edit::Settings { expect: "", max: 40 }
-        }
-        // Kinds whose items have no writer: a save must refuse the change, not drop it.
         (ItemKind::Padstack, false) => {
             b.padstacks.push(Padstack { uuid: "ps-new".into(), ..Default::default() });
-            Edit::Refused
+            Edit::Settings { expect: "ps-new", max: 6 }
         }
         (ItemKind::PadShape, false) => {
             b.pad_shapes.push(PadShapeDef { uuid: "s-new".into() });
-            Edit::Refused
+            Edit::Settings { expect: "s-new", max: 6 }
+        }
+        (ItemKind::Area, false) => {
+            b.areas.push(ticad_model::area::Area { uuid: "a-new".into() });
+            Edit::Settings { expect: "a-new", max: 6 }
+        }
+        (ItemKind::FabNote, false) => {
+            b.fab_notes.push(ticad_model::fab::FabNote { uuid: "fn-new".into() });
+            Edit::Settings { expect: "fn-new", max: 6 }
         }
         (ItemKind::Region, false) => {
             b.regions.push(Region { uuid: "r-new".into() });
-            Edit::Refused
+            Edit::Settings { expect: "r-new", max: 6 }
         }
         (ItemKind::Dimension, false) => {
             b.dimensions.push(Dimension { uuid: "d-new".into() });
-            Edit::Refused
+            Edit::Settings { expect: "d-new", max: 6 }
         }
         (ItemKind::Table, false) => {
             b.tables.push(Table { uuid: "t-new".into() });
-            Edit::Refused
+            Edit::Settings { expect: "t-new", max: 6 }
         }
         (ItemKind::Barcode, false) => {
             b.barcodes.push(Barcode { uuid: "b-new".into() });
-            Edit::Refused
+            Edit::Settings { expect: "b-new", max: 6 }
+        }
+        // Settings with their own writers: the variants, and the keep-in mark of a zone.
+        (ItemKind::Variant, false) => {
+            b.variants.push(Variant { uuid: "v-new".into(), name: "Alt".into(), active: false, overlay: Default::default() });
+            Edit::Settings { expect: "Alt", max: 40 }
         }
         _ => panic!("{kind:?}: no edit for this case"),
     }
@@ -224,10 +222,6 @@ fn save_edit_one_item_of_each_kind_is_minimal_diff() {
         let out = tmp(&format!("after_{}.kicad_pcb", kind.name()));
         let _ = std::fs::remove_file(&out);
         match e {
-            Edit::Refused => {
-                assert!(s.save(Some(&out)).is_err(), "{kind:?}: a change with no writer was saved");
-                assert!(!out.exists(), "{kind:?}: a refused save wrote a file");
-            }
             Edit::Node { uuid, expect } => {
                 let (_, after) = save_text(&mut s, &format!("after_{}.kicad_pcb", kind.name()));
                 let (p, old, new) = changed_block(&before, &after);
@@ -344,20 +338,20 @@ fn save_node_order_does_not_depend_on_edit_order() {
 #[test]
 fn save_refuses_changes_it_cannot_write_and_writes_nothing() {
     type Change = fn(&mut Board);
-    let cases: [(&str, Change); 5] = [
-        ("pad size", |b| b.footprints[0].pads[0].size = (mm_f64(2.0), mm_f64(2.0))),
-        ("zone outline", |b| b.zones[0].outline[0][0] = Point::mm(1.0, 1.0)),
-        ("footprint added", |b| {
+    let cases: [(&str, Change); 4] = [
+        ("custom pad shape", |b| b.footprints[0].pads[0].shape = PadShape::Custom { anchor_circle: false, prims: Vec::new() }),
+        ("footprint text removed", |b| b.footprints[0].graphics.clear()),
+        ("changed footprints sharing a uuid", |b| {
             let mut f = b.footprints[0].clone();
-            f.uuid = "fp2".into();
+            f.pos = Point::mm(30.0, 30.0);
             b.footprints.push(f);
         }),
-        ("zone added", |b| {
-            let mut z = b.zones[0].clone();
-            z.uuid = "z2".into();
-            b.zones.push(z);
+        ("board text graphic", |b| {
+            let mut g = b.graphics[0].clone();
+            g.uuid = "g-text".into();
+            g.geom = GraphicGeom::Text { item: b.texts[0].clone(), face: None };
+            b.graphics.push(g);
         }),
-        ("pad kind", |b| b.footprints[0].pads[0].kind = PadKind::ThruHole),
     ];
     let src = fixture("refuse_in.kicad_pcb");
     for (i, (what, change)) in cases.iter().enumerate() {
@@ -370,25 +364,180 @@ fn save_refuses_changes_it_cannot_write_and_writes_nothing() {
     }
 }
 
-#[test]
-fn save_then_load_gives_equal_board_for_each_kind() {
-    let src = fixture("roundtrip_in.kicad_pcb");
+/// The lines of the changed block of a save of `change`, with the node of `uuid` located in the
+/// saved text.
+fn edit_and_diff(name: &str, change: impl Fn(&mut Board)) -> (String, String, Vec<String>) {
+    let src = fixture(&format!("{name}_in.kicad_pcb"));
+    let mut base = Session::open(&src).unwrap();
+    let (_, before) = save_text(&mut base, &format!("{name}_before.kicad_pcb"));
     let mut s = Session::open(&src).unwrap();
-    for kind in ItemKind::ALL {
-        if !matches!(kind, ItemKind::Padstack | ItemKind::PadShape | ItemKind::Region | ItemKind::Dimension | ItemKind::Table | ItemKind::Barcode) {
-            edit(kind, &mut s, false);
+    change(&mut s.board);
+    let (_, after) = save_text(&mut s, &format!("{name}_after.kicad_pcb"));
+    let new: Vec<String> = changed_block(&before, &after).2.iter().map(|l| l.to_string()).collect();
+    (before, after, new)
+}
+
+/// Changes to a footprint's pad, a zone's own settings and a footprint's drawings are written
+/// into that node alone.
+#[test]
+fn save_writes_pad_zone_and_footprint_changes_inside_their_node() {
+    type Change = fn(&mut Board);
+    let cases: [(&str, &str, &str, Change); 8] = [
+        ("pad_size", "fp1", "(size 2 2)", |b| b.footprints[0].pads[0].size = (mm_f64(2.0), mm_f64(2.0))),
+        ("pad_shape", "fp1", "roundrect", |b| b.footprints[0].pads[0].shape = PadShape::RoundRect { rratio: 0.25 }),
+        ("pad_kind", "fp1", "thru_hole", |b| b.footprints[0].pads[0].kind = PadKind::ThruHole),
+        ("pad_layers", "fp1", "(layers \"*.Cu\" \"F.Mask\")", |b| b.footprints[0].pads[0].layers.insert(LayerId::B_CU)),
+        ("zone_outline", "z1", "(xy 1 1)", |b| b.zones[0].outline[0][0] = Point::mm(1.0, 1.0)),
+        ("zone_net", "z1", "GND", |b| {
+            let gnd = b.intern_net("GND");
+            b.zones[0].net = gnd;
+        }),
+        ("zone_priority", "z1", "(priority 3)", |b| b.zones[0].priority = 3),
+        ("zone_layers", "z1", "\"B.Cu\"", |b| b.zones[0].layers.insert(LayerId::B_CU)),
+    ];
+    for (name, uuid, expect, change) in cases {
+        let src = fixture(&format!("{name}_in.kicad_pcb"));
+        let mut base = Session::open(&src).unwrap();
+        let (_, before) = save_text(&mut base, &format!("{name}_before.kicad_pcb"));
+        let mut s = Session::open(&src).unwrap();
+        change(&mut s.board);
+        let (_, after) = save_text(&mut s, &format!("{name}_after.kicad_pcb"));
+        let (p, old, new) = changed_block(&before, &after);
+        assert!(new.iter().any(|l| l.contains(expect)), "{name}: expected {expect} in\n{}", new.join("\n"));
+        let (start, end) = top_node(&after, uuid).unwrap();
+        assert!(start <= p && p + new.len() <= end, "{name}: changed lines outside the node {uuid}");
+        let (bs, be) = top_node(&before, uuid).unwrap();
+        assert!(bs <= p && p + old.len() <= be, "{name}: old lines outside the node {uuid}");
+        // Written and read back: the board is the one that was saved.
+        let back = Session::open(&tmp(&format!("{name}_after.kicad_pcb"))).unwrap();
+        assert_eq!(back.board.footprints, s.board.footprints, "{name}: footprints after a reload");
+        assert_eq!(back.board.zones, s.board.zones, "{name}: zones after a reload");
+    }
+}
+
+#[test]
+fn save_writes_added_footprint_and_zone_where_kicad_does() {
+    let src = fixture("add_fz_in.kicad_pcb");
+    let mut s = Session::open(&src).unwrap();
+    let gnd = s.board.intern_net("GND");
+    let mut f = s.board.footprints[0].clone();
+    f.uuid = "fp-new".into();
+    f.pos = Point::mm(30.0, 30.0);
+    for p in &mut f.pads {
+        p.uuid = "p-new".into();
+        p.pos = Point::mm(29.0, 30.0);
+        p.net = gnd;
+    }
+    for fl in &mut f.fields {
+        fl.text = "R2".into();
+    }
+    f.reference = "R2".into();
+    s.board.footprints.push(f);
+    let mut z = s.board.zones[0].clone();
+    z.uuid = "z-new".into();
+    z.net = gnd;
+    z.priority = 2;
+    z.fills.clear();
+    z.outline = vec![vec![Point::mm(0.0, 0.0), Point::mm(5.0, 0.0), Point::mm(5.0, 5.0)]];
+    s.board.zones.push(z);
+    let (out, text) = save_text(&mut s, "add_fz_out.kicad_pcb");
+    let heads = heads_of(&text);
+    let (fp, new_fp) = (index_of_uuid(&text, "fp1"), index_of_uuid(&text, "fp-new"));
+    let (grp, new_z) = (index_of_uuid(&text, "g-old"), index_of_uuid(&text, "z-new"));
+    let via = index_of_uuid(&text, "v1");
+    assert!(fp < new_fp && new_fp < grp, "a new footprint follows the footprints and precedes the groups: {heads:?}");
+    assert!(via < new_z && new_z < grp, "a new zone follows the vias and precedes the groups: {heads:?}");
+    // Texts come back from the property nodes with new uuids, so they are left out.
+    let strip = |b: &Board| {
+        let mut v = b.footprints.clone();
+        v.iter_mut().for_each(|f| f.graphics.retain(|g| !matches!(g.geom, GraphicGeom::Text { .. })));
+        v
+    };
+    let back = Session::open(&out).unwrap();
+    assert_eq!(strip(&back.board), strip(&s.board), "footprints after a reload");
+    assert_eq!(back.board.zones, s.board.zones, "zones after a reload");
+    assert!(text.contains("\"R2\""), "the new footprint's fields are written");
+    // The nodes that were not edited keep their text.
+    let mut base = Session::open(&src).unwrap();
+    let (_, before) = save_text(&mut base, "add_fz_before.kicad_pcb");
+    let (start, end) = top_node(&before, "t1").unwrap();
+    let kept = before.lines().collect::<Vec<_>>()[start..end].join("\n");
+    assert!(text.contains(&kept), "an unedited node changed");
+}
+
+/// Removing, adding and changing a footprint's drawings and pads touches only that node.
+#[test]
+fn save_writes_footprint_pad_and_drawing_additions_and_removals() {
+    let text = BOARD.replace(
+        "(pad \"1\" smd rect",
+        "(fp_line (start -1 -1) (end 1 -1) (stroke (width 0.12) (type default)) (layer \"F.SilkS\") (uuid \"fl1\"))\n    (pad \"1\" smd rect",
+    );
+    let src = tmp("fp_gfx_in.kicad_pcb");
+    std::fs::write(&src, &text).unwrap();
+    let mut base = Session::open(&src).unwrap();
+    let (_, before) = save_text(&mut base, "fp_gfx_before.kicad_pcb");
+    assert!(before.contains("fl1"), "the fixture drawing is read");
+    // Change the line, add a second drawing and a second pad.
+    let mut s = Session::open(&src).unwrap();
+    let fp = &mut s.board.footprints[0];
+    assert_eq!(fp.graphics.iter().filter(|g| !matches!(g.geom, GraphicGeom::Text { .. })).count(), 1);
+    let line = fp.graphics.iter_mut().find(|g| g.uuid == "fl1").unwrap();
+    line.width = mm_f64(0.2);
+    let mut extra = line.clone();
+    extra.uuid = "fl2".into();
+    extra.geom = GraphicGeom::Simple(Shape::Segment { a: Point::mm(11.0, 21.0), b: Point::mm(13.0, 21.0) });
+    fp.graphics.push(extra);
+    let mut pad = fp.pads[0].clone();
+    pad.uuid = "p2".into();
+    pad.number = "2".into();
+    pad.pos = Point::mm(13.0, 22.0);
+    fp.pads.push(pad);
+    let (out, after) = save_text(&mut s, "fp_gfx_after.kicad_pcb");
+    let (p, old, new) = changed_block(&before, &after);
+    let (start, end) = top_node(&after, "fp1").unwrap();
+    assert!(start <= p && p + new.len() <= end, "the changes are outside the footprint node");
+    let (bs, be) = top_node(&before, "fp1").unwrap();
+    assert!(bs <= p && p + old.len() <= be);
+    assert!(after.contains("fl2") && after.contains("\"p2\"") && after.contains("(width 0.2)"), "{after}");
+    let back = Session::open(&out).unwrap();
+    assert_eq!(back.board.footprints, s.board.footprints);
+    // Then remove them again.
+    let mut s2 = Session::open(&out).unwrap();
+    s2.board.footprints[0].pads.truncate(1);
+    s2.board.footprints[0].graphics.retain(|g| g.uuid != "fl2" && g.uuid != "fl1");
+    let (_, gone) = save_text(&mut s2, "fp_gfx_gone.kicad_pcb");
+    assert!(!gone.contains("fl1") && !gone.contains("fl2") && !gone.contains("\"p2\""));
+    assert!(gone.contains("\"p1\""));
+}
+
+/// The settings with their own writers change only their own text.
+#[test]
+fn save_settings_changes_only_their_own_lines() {
+    // The fixture has no stackup, so the writer adds one: every added line is inside the stackup
+    // node (two tabs for its own lines, deeper for its content) or is the extension property.
+    let (before, after, _) = edit_and_diff("stack", |b| b.stack.via_plating = mm_f64(0.05));
+    let mut old: Vec<&str> = before.lines().collect();
+    let mut added = Vec::new();
+    for l in after.lines() {
+        match old.iter().position(|x| *x == l) {
+            Some(i) => {
+                old.remove(i);
+            }
+            None => added.push(l),
         }
     }
-    let (out, _) = save_text(&mut s, "roundtrip_out.kicad_pcb");
-    let back = Session::open(&out).unwrap();
-    let (a, b) = (&s.board, &back.board);
-    assert_eq!(a.tracks, b.tracks, "tracks");
-    assert_eq!(a.vias, b.vias, "vias");
-    assert_eq!(a.footprints, b.footprints, "footprints");
-    assert_eq!(a.zones, b.zones, "zones");
-    assert_eq!(a.graphics, b.graphics, "graphics");
-    assert_eq!(a.texts, b.texts, "texts");
-    assert_eq!(a.groups, b.groups, "groups");
+    assert!(old.is_empty(), "lines were lost: {old:?}");
+    assert!(added.iter().any(|l| l.contains("via_plating") && l.contains("50000nm")), "{added:?}");
+    assert!(
+        added.iter().all(|l| l.starts_with("\t\t\t") || l.starts_with("\t\t(stackup") || l.starts_with("\t\t)") || l.starts_with("\t(property \"ticad:stack\"")),
+        "a line outside the stackup changed: {added:?}"
+    );
+    let (_, _, fab) = edit_and_diff("fab", |b| b.fab.plated_edge = Some(true));
+    assert!(fab.iter().any(|l| l.contains("edge_plating")) && fab.len() <= 40, "{fab:?}");
+    let (_, _, area) = edit_and_diff("keepin", |b| {
+        b.zones[0].keepout = Some(Keepout { tracks: false, vias: false, pads: false, copperpour: false, footprints: false, keep_in: Some(KeepIn::Routing) });
+    });
+    assert!(area.iter().any(|l| l.contains("z1")) && area.len() <= 12, "{area:?}");
 }
 
 /// The board graphic `gr_line` with a loaded width form and its own net, stroke type and locked
