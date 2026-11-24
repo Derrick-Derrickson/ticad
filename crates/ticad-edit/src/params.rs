@@ -44,21 +44,30 @@ pub struct ParamSpec {
     pub unit: Option<String>,
     pub default: Option<Value>,
     pub keep: bool,
+    /// Trailing words (text only): in tl, positional values past this parameter and `name=value`
+    /// words that name no declared parameter are appended to it, space-separated, so bare `k=v`
+    /// settings keep working. MCP and `Params` callers pass it as one string.
+    pub rest: bool,
 }
 
 impl ParamSpec {
     pub fn required(name: &str, ty: ParamType) -> ParamSpec {
-        ParamSpec { name: name.into(), ty, unit: None, default: None, keep: false }
+        ParamSpec { name: name.into(), ty, unit: None, default: None, keep: false, rest: false }
     }
     pub fn optional(name: &str, ty: ParamType, default: Value) -> ParamSpec {
-        ParamSpec { name: name.into(), ty, unit: None, default: Some(default), keep: false }
+        ParamSpec { name: name.into(), ty, unit: None, default: Some(default), keep: false, rest: false }
     }
     /// Optional with no default: absent from the bound params when not given.
     pub fn optional_keep(name: &str, ty: ParamType) -> ParamSpec {
-        ParamSpec { name: name.into(), ty, unit: None, default: None, keep: true }
+        ParamSpec { name: name.into(), ty, unit: None, default: None, keep: true, rest: false }
     }
     pub fn is_required(&self) -> bool {
         self.default.is_none() && !self.keep
+    }
+    /// Mark this text parameter as the trailing-words parameter (see `rest`).
+    pub fn rest(mut self) -> ParamSpec {
+        self.rest = true;
+        self
     }
     pub fn unit(mut self, unit: &str) -> ParamSpec {
         self.unit = Some(unit.into());

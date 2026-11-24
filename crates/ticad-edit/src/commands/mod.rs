@@ -6,8 +6,10 @@ use crate::Registry;
 use ticad_engine::{EngineError, Reply};
 
 pub mod board;
+pub mod check;
 pub mod edit;
 pub mod history;
+pub mod zone;
 
 /// The registry holding every released command.
 pub fn registry() -> Registry {
@@ -15,6 +17,8 @@ pub fn registry() -> Registry {
     board::register(&mut reg).expect("board command family");
     edit::register(&mut reg).expect("edit command family");
     history::register(&mut reg).expect("history command family");
+    zone::register(&mut reg).expect("zone command family");
+    check::register(&mut reg).expect("check command family");
     reg
 }
 

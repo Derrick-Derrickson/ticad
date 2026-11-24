@@ -32,6 +32,8 @@ pub struct CommandSpec {
     /// MCP tool name.
     pub mcp_name: Option<String>,
     pub example: Option<String>,
+    /// A long operation: the job system runs it off the calling thread with progress and cancel.
+    pub long: bool,
     /// Where the command applies in context menus; `None` means never listed there.
     pub context: Option<crate::context::ContextSpec>,
 }
