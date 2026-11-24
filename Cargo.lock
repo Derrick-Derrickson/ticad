@@ -3286,6 +3286,7 @@ version = "0.2.0"
 dependencies = [
  "ticad-engine",
  "ticad-model",
+ "ticad-render",
 ]
 
 [[package]]
