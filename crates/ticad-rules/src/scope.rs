@@ -216,7 +216,7 @@ pub struct Ctx<'a> {
     /// When set, the missing item(s) are *unknown* rather than absent: the evaluation
     /// answers "could this match?" (used to bound clearances for GPU filtering).
     pub maybe: Option<char>,
-    /// Per-run memo of (item, area pattern) -> intersects (owned by the caller, e.g. a
+    /// Per-run table of (item, area pattern) -> intersects, read-only (primed by the caller, e.g. a
     /// `Resolver` for one DRC pass, so edits between runs can never see stale entries).
     pub cache: Option<&'a AreaCache>,
 }

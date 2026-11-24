@@ -1,11 +1,18 @@
 //! T1.051: DRC runs as (check, tile) tasks; the violation list does not depend on the thread
-//! count, the tile size or the CPU/GPU pair search, and it matches the DRC of the baseline.
+//! count, the tile size, the region of an incremental run or the CPU/GPU pair search, and the
+//! primed area table gives the same clearances as the lookup it replaces.
+//!
+//! `drc_parity_with_kicad_unchanged` pins the result against the baseline recorded before T1.051
+//! (the output of `main` at that point). The comparison with KiCad itself is `scripts/compare-drc.py`
+//! and is the parity evidence; this test only guards against a change of that result.
 
 use std::path::Path;
 
 use ticad_drc::{DrcOptions, Violation};
 use ticad_geom::CopperIndex;
-use ticad_model::Board;
+use ticad_model::{Board, LayerId, Point, Rect};
+use ticad_rules::resolver::copper_subject;
+use ticad_rules::Resolver;
 
 /// Corpus boards (read only) with a broad mix of checks.
 const BOARDS: [&str; 4] = ["interf_u/interf_u", "ecc83/ecc83-pp", "stickhub/StickHub", "openair-max/One-Air-Max"];
@@ -33,6 +40,27 @@ fn dump(v: &[Violation]) -> String {
     v.iter().map(|x| format!("{x:?}\n")).collect()
 }
 
+/// A corpus board with a custom rule whose condition tests an area (`intersectsArea`), the area
+/// being the board's own first zone renamed, so the area table is in use. Read only: the board is
+/// loaded here and changed in memory.
+fn load_with_area_rule(name: &str) -> Board {
+    let mut b = load(name);
+    let zone = b.zones.first_mut().expect("a corpus board with a zone");
+    zone.name = "zz_area".to_owned();
+    b.custom_rules = "(rule \"area_clearance\" (constraint clearance (min 0.5mm)) (condition \"A.intersectsArea('zz_area') || B.intersectsArea('zz_area')\"))".to_owned();
+    b
+}
+
+/// A rectangle covering the middle half of the board in each direction.
+fn middle_region(b: &Board) -> Rect {
+    let bb = b.bbox();
+    let (w, h) = (bb.width(), bb.height());
+    Rect::from_points(
+        Point::new(bb.min.x + w / 4, bb.min.y + h / 4),
+        Point::new(bb.min.x + 3 * w / 4, bb.min.y + 3 * h / 4),
+    )
+}
+
 fn sorted_lines(v: &[Violation]) -> Vec<String> {
     let mut lines: Vec<String> = v.iter().map(|x| format!("{x:?}")).collect();
     lines.sort();
@@ -54,6 +82,9 @@ fn fnv1a(lines: &[String]) -> u64 {
 #[test]
 fn drc_identical_at_1_2_8_threads() {
     let gpu = ticad_gpu::compute_device().map(|(d, q, _)| ticad_gpu::CapsuleBroadphase::new(d, q));
+    if gpu.is_none() {
+        eprintln!("drc_identical_at_1_2_8_threads: no compute device, the GPU broad-phase half is skipped");
+    }
     for name in BOARDS {
         let b = load(name);
         let idx = CopperIndex::build(&b);
@@ -68,6 +99,77 @@ fn drc_identical_at_1_2_8_threads() {
                 let got = dump(&in_pool(threads, || ticad_drc::run_with(&b, &idx, &opts, Some(bp))));
                 assert_eq!(got, serial, "{name}: GPU broad-phase DRC differs at {threads} threads");
             }
+        }
+    }
+}
+
+// req: REQ_UI_293
+#[test]
+fn drc_identical_with_area_rules_at_1_2_8_threads() {
+    // The area table is the path these rules take; the board has no area rules in the list above.
+    let gpu = ticad_gpu::compute_device().map(|(d, q, _)| ticad_gpu::CapsuleBroadphase::new(d, q));
+    let b = load_with_area_rule("stickhub/StickHub");
+    let idx = CopperIndex::build(&b);
+    let opts = DrcOptions::default();
+    let serial = dump(&in_pool(1, || ticad_drc::run(&b, &idx, &opts)));
+    for threads in [2, 8] {
+        let got = dump(&in_pool(threads, || ticad_drc::run(&b, &idx, &opts)));
+        assert_eq!(got, serial, "area rules: CPU DRC differs at {threads} threads");
+    }
+    if let Some(bp) = &gpu {
+        let got = dump(&in_pool(8, || ticad_drc::run_with(&b, &idx, &opts, Some(bp))));
+        assert_eq!(got, serial, "area rules: GPU broad-phase DRC differs");
+    }
+}
+
+// req: REQ_UI_293
+#[test]
+fn primed_area_table_gives_the_lookup_clearances() {
+    // The table primed before a fan-out must answer every clearance the same as the lookup
+    // that computes the membership on the spot, for the first items against all others.
+    let b = load_with_area_rule("stickhub/StickHub");
+    let idx = CopperIndex::build(&b);
+    let subs: Vec<_> = idx.items.iter().map(copper_subject).collect();
+    let mut primed = Resolver::new(&b);
+    primed.prime_areas(&b, &subs);
+    let plain = Resolver::new(&b);
+    let n = idx.items.len().min(40);
+    let mut checked = 0usize;
+    for i in 0..n {
+        for j in 0..idx.items.len() {
+            for layer in [LayerId::F_CU, LayerId::B_CU] {
+                let (a, c) = (copper_subject(&idx.items[i]), copper_subject(&idx.items[j]));
+                assert_eq!(primed.clearance(&b, a, c, Some(layer)), plain.clearance(&b, a, c, Some(layer)), "pair {i},{j}");
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0);
+}
+
+// req: REQ_UI_293
+#[test]
+fn drc_region_identical_across_tiles_and_threads() {
+    // Incremental DRC (a region) must give the same list at any tile size and thread count.
+    const TILES: [i64; 3] = [1_000_000, 3_700_000, 10_000_000_000];
+    let gpu = ticad_gpu::compute_device().map(|(d, q, _)| ticad_gpu::CapsuleBroadphase::new(d, q));
+    for name in BOARDS {
+        let b = load(name);
+        let idx = CopperIndex::build(&b);
+        let opts = DrcOptions { region: Some(middle_region(&b)), ..DrcOptions::default() };
+        let reference = sorted_lines(&ticad_drc::copper_clearance_with_tile(&b, &idx, &opts, TILES[2]));
+        for tile in TILES[..2].iter().copied() {
+            let got = sorted_lines(&ticad_drc::copper_clearance_with_tile(&b, &idx, &opts, tile));
+            assert_eq!(got, reference, "{name}: region run differs at tile {tile} nm");
+        }
+        let serial = dump(&in_pool(1, || ticad_drc::run(&b, &idx, &opts)));
+        for threads in [2, 8] {
+            let got = dump(&in_pool(threads, || ticad_drc::run(&b, &idx, &opts)));
+            assert_eq!(got, serial, "{name}: region DRC differs at {threads} threads");
+        }
+        if let Some(bp) = &gpu {
+            let got = dump(&in_pool(8, || ticad_drc::run_with(&b, &idx, &opts, Some(bp))));
+            assert_eq!(got, serial, "{name}: region GPU broad-phase DRC differs");
         }
     }
 }

@@ -237,12 +237,14 @@ fn path_geometry(r: &Route, steps: &[Step]) -> (Vec<Track>, Vec<Via>) {
 
 /// Items (index ids) the planned path would collide with.
 fn collisions(b: &Board, idx: &CopperIndex, net: NetId, ts: &[Track], vs: &[Via]) -> Vec<u32> {
-    let res = ticad_rules::Resolver::new(b);
+    let mut res = ticad_rules::Resolver::new(b);
     let stack = b.copper_stack();
     let mut prims: Vec<(Prim, Vec<LayerId>)> = ts.iter().flat_map(|t| ticad_geom::index::track_prims(t).into_iter().map(move |p| (p, vec![t.layer]))).collect();
     for v in vs {
         prims.push((Prim::cap(v.pos, v.pos, v.size / 2), stack.clone()));
     }
+    let cands: Vec<u32> = prims.iter().flat_map(|(p, layers)| layers.iter().flat_map(move |&l| idx.query_items(l, &p.bbox().inflate(2_000_000)))).collect();
+    res.prime_items(b, idx, &cands);
     let mut hit: Vec<u32> = Vec::new();
     for (p, layers) in &prims {
         for &l in layers {

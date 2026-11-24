@@ -1,7 +1,7 @@
 //! Silkscreen checks, after KiCad: silk clipped by the board edge (`silk_edge_clearance`) and
 //! silk over a solder mask opening (`silk_over_copper`).
 
-use crate::Violation;
+use crate::{fan_some, fan_vecs, Violation};
 use ticad_geom::prim::{gap, pt_in_poly, Prim, P};
 use ticad_geom::ItemRef;
 use ticad_model::*;
@@ -85,8 +85,8 @@ pub fn silk_edge_clearance(b: &Board) -> Vec<Violation> {
         return Vec::new();
     }
     let req = b.rules.min_silk_clearance as f64;
-    let mut out = Vec::new();
-    for s in silk_items(b) {
+    // One task per silk item; each reads the edge list and writes only its own violation.
+    fan_some(&silk_items(b), |s| {
         let mut best: Option<(f64, ItemRef)> = None;
         for (e, ep) in &es {
             let bb = bbox_of(ep);
@@ -99,13 +99,9 @@ pub fn silk_edge_clearance(b: &Board) -> Vec<Violation> {
             }
         }
         // With no clearance set, only touching or crossing counts (KiCad's collide test).
-        if let Some((g, e)) = best {
-            if g <= 0.0 || g < req - crate::DRC_EPSILON {
-                out.push(Violation { kind: "silk_edge_clearance", items: vec![e, s.item], pos: anchor(&s.prims), layer: Some(s.layer), required: Some(req as Nm), actual: Some(g.max(0.0) as Nm) });
-            }
-        }
-    }
-    out
+        let (g, e) = best?;
+        (g <= 0.0 || g < req - crate::DRC_EPSILON).then(|| Violation { kind: "silk_edge_clearance", items: vec![e, s.item], pos: anchor(&s.prims), layer: Some(s.layer), required: Some(req as Nm), actual: Some(g.max(0.0) as Nm) })
+    })
 }
 
 /// Silk over a pad's solder mask opening (the pad's shape on the mask layer), for pads inside
@@ -175,8 +171,9 @@ pub fn silk_over_copper(b: &Board) -> Vec<Violation> {
             }
         }
     }
-    let mut out = Vec::new();
-    for s in silk_items(b) {
+    // One task per silk item; it checks the openings on its side and returns its own violations.
+    fan_vecs(&silk_items(b), |s| {
+        let mut out = Vec::new();
         for (pad, side, prims, bb) in &openings {
             if *side != s.layer || !bb.inflate(req as Nm + 1).intersects(&s.bbox) {
                 continue;
@@ -187,8 +184,8 @@ pub fn silk_over_copper(b: &Board) -> Vec<Violation> {
                 out.push(Violation { kind: "silk_over_copper", items: vec![s.item, *pad], pos: anchor(&s.prims), layer: Some(s.layer), required: Some(req as Nm), actual: Some(g.max(0.0) as Nm) });
             }
         }
-    }
-    out
+        out
+    })
 }
 
 fn grow(p: &mut Prim, d: f64) {

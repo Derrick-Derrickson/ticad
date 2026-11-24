@@ -158,7 +158,9 @@ fn effective_connection(z: &Zone, p: &Pad) -> ZoneConnection {
 /// Fill every (non-keepout) zone of the board; returns new fills per zone index.
 pub fn fill_all(b: &Board) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
     let idx = CopperIndex::build(&strip_fills(b));
-    let res = Resolver::new(b);
+    let mut res = Resolver::new(b);
+    // Every obstacle is a candidate of some zone: the whole table is primed before the fills.
+    res.prime_items(b, &idx, &(0..idx.items.len() as u32).collect::<Vec<_>>());
     let board = board_region(b);
     let edge_clear = b.rules.min_copper_edge_clearance as f64;
     let board_inset = board.as_ref().map(|r| poly::offset(r.clone(), -edge_clear, Join::Round));

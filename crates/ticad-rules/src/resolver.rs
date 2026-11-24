@@ -1,30 +1,26 @@
 //! Rule resolution: clearance, hole clearance, item limits and the GPU encoding.
 
 use crate::{model::{MinOptMax, RuleKind, RuleSet, Severity}, scope::{area_hit, area_names, AreaCache, Ctx, Subject}};
-use ticad_geom::ItemRef;
+use ticad_geom::par::{par_items, NoCtx};
+use ticad_geom::{CopperIndex, CopperItem, ItemRef};
 use ticad_model::*;
 
 /// Clearance resolution following KiCad's DRC_ENGINE::EvalRules precedence:
 /// local overrides (max of both, board min) > custom rules (last matching wins) >
 /// netclass diff-pair override > netclass clearance (max of both) > board minimum.
+///
+/// A `Resolver` holds no lock and no mutable state after construction: the area table is
+/// filled by `prime_areas` before a fan-out and only read during it, so every `clearance`
+/// call is a pure function of its arguments.
 pub struct Resolver {
     pub custom: std::sync::Arc<RuleSet>,
     has_custom_clearance: bool,
     areas: AreaCache,
-    /// Clearance memo for boards whose rule conditions don't depend on geometry.
-    memo: Option<std::sync::RwLock<std::collections::HashMap<ClearKey, Nm>>>,
 }
 
-/// Everything a geometry-free clearance resolution can depend on.
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct ClearKey {
-    nets: (NetId, NetId),
-    kinds: (u8, u8),
-    own_layers: (u8, u8),
-    locals: (Option<Nm>, Option<Nm>),
-    zones: (Nm, Nm),
-    fps: (u32, u32),
-    layer: u8,
+/// The rule subject of a copper item.
+pub fn copper_subject(it: &CopperItem) -> Subject<'_> {
+    Subject { item: it.item, net: it.net, prims: &it.prims }
 }
 
 fn custom_rules(b: &Board) -> std::sync::Arc<RuleSet> {
@@ -43,12 +39,7 @@ impl Resolver {
     pub fn new(b: &Board) -> Resolver {
         let custom = custom_rules(b);
         let has_custom_clearance = custom.iter().any(|r| r.kind == RuleKind::Clearance);
-        // Conditions that look at geometry (areas, membership) defeat memoisation.
-        let geometric = custom.iter().filter_map(|r| r.condition.as_ref()).any(|c| {
-            let t = format!("{c:?}");
-            ["intersectsArea", "enclosedByArea", "insideArea", "memberOf", "Reference", "existsOnLayer"].iter().any(|k| t.contains(k))
-        });
-        Resolver { custom, has_custom_clearance, areas: Default::default(), memo: (!geometric).then(Default::default) }
+        Resolver { custom, has_custom_clearance, areas: Default::default() }
     }
 
     fn local(b: &Board, it: ItemRef) -> Option<Nm> {
@@ -62,8 +53,10 @@ impl Resolver {
 
     /// Fills the area-membership table for `subjects` and every area name the custom rules test.
     /// Call it before a parallel fan-out: the lookups made during the fan-out are then read-only.
-    /// Items not listed are still resolved, just without the table.
-    pub fn prime_areas<'a>(&mut self, b: &Board, subjects: impl IntoIterator<Item = Subject<'a>>) {
+    /// The table is computed through `par_items`, one task per subject. Subjects not listed are
+    /// still resolved, just by computing their membership on each lookup (the same answer, slower),
+    /// so the caller picks the subjects a run can touch and nothing else is needed for correctness.
+    pub fn prime_areas(&mut self, b: &Board, subjects: &[Subject<'_>]) {
         let mut names = Vec::new();
         for r in self.custom.iter() {
             if let Some(c) = &r.condition {
@@ -72,18 +65,23 @@ impl Resolver {
         }
         names.sort();
         names.dedup();
-        if names.is_empty() {
+        if names.is_empty() || subjects.is_empty() {
             return;
         }
-        for s in subjects {
-            if s.prims.is_empty() || matches!(s.item, ticad_geom::ItemRef::Track(u32::MAX)) {
-                continue;
+        let rows: Vec<Vec<((ItemRef, String), bool)>> = par_items(subjects, &NoCtx, |_, s, _| {
+            if s.prims.is_empty() || matches!(s.item, ItemRef::Track(u32::MAX)) {
+                return Vec::new();
             }
-            for n in &names {
-                let v = area_hit(b, n, s.prims);
-                self.areas.insert((s.item, n.clone()), v);
-            }
-        }
+            names.iter().map(|n| ((s.item, n.clone()), area_hit(b, n, s.prims))).collect()
+        })
+        .expect("no cancellation");
+        self.areas.extend(rows.into_iter().flatten());
+    }
+
+    /// `prime_areas` for the indexed items `ids` (the candidates a call is about to look at).
+    pub fn prime_items(&mut self, b: &Board, idx: &CopperIndex, ids: &[u32]) {
+        let subs: Vec<Subject<'_>> = ids.iter().map(|&j| copper_subject(&idx.items[j as usize])).collect();
+        self.prime_areas(b, &subs);
     }
 
     /// Largest clearance any pair of items on `b` can be required to keep (board minimums,
@@ -103,48 +101,8 @@ impl Resolver {
             .max(b.rules.min_hole_clearance)
     }
 
-    /// Required copper clearance between two items on `layer`.
+    /// Required copper clearance between two items on `layer`. Pure: no memo, no lock.
     pub fn clearance(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>) -> Nm {
-        let Some(memo) = &self.memo else { return self.clearance_uncached(b, a, c, layer) };
-        let kind = |i: ItemRef| match i {
-            ItemRef::Track(_) => 0u8,
-            ItemRef::Via(_) => 1,
-            ItemRef::Pad { .. } => 2,
-            ItemRef::ZoneFill { .. } => 3,
-            _ => 4,
-        };
-        let own = |i: ItemRef| match i {
-            ItemRef::Track(t) if (t as usize) < b.tracks.len() => b.tracks[t as usize].layer.0,
-            ItemRef::Pad { fp, .. } => b.footprints[fp as usize].layer.0,
-            ItemRef::ZoneFill { zone, .. } => b.zones[zone as usize].layers.iter().next().map_or(255, |l| l.0),
-            _ => 255,
-        };
-        let zc = |i: ItemRef| match i {
-            ItemRef::ZoneFill { zone, .. } => b.zones[zone as usize].clearance,
-            _ => 0,
-        };
-        let fpi = |i: ItemRef| match i {
-            ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => fp,
-            _ => u32::MAX,
-        };
-        let key = ClearKey {
-            nets: (a.net, c.net),
-            kinds: (kind(a.item), kind(c.item)),
-            own_layers: (own(a.item), own(c.item)),
-            locals: (Self::local(b, a.item), Self::local(b, c.item)),
-            zones: (zc(a.item), zc(c.item)),
-            fps: (fpi(a.item), fpi(c.item)),
-            layer: layer.map_or(255, |l| l.0),
-        };
-        if let Some(v) = memo.read().unwrap().get(&key) {
-            return *v;
-        }
-        let v = self.clearance_uncached(b, a, c, layer);
-        memo.write().unwrap().insert(key, v);
-        v
-    }
-
-    fn clearance_uncached(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>) -> Nm {
         let min = b.rules.min_clearance;
         let (la, lc) = (Self::local(b, a.item), Self::local(b, c.item));
         if la.is_some() || lc.is_some() {
