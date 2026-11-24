@@ -125,25 +125,47 @@ pub fn key_of(i: &wgpu::AdapterInfo) -> String {
     format!("{:?}/{:04x}:{:04x}/{}/{}", i.backend, i.vendor, i.device, i.name, i.driver_info)
 }
 
-/// Every hardware adapter whose key is not `exclude_key`, each opened on its own device
-/// (not cached: the GPU pool opens them once at start). Adapters whose device cannot be
-/// created are skipped.
-pub fn open_other_hardware(exclude_key: &str) -> Vec<(wgpu::Device, wgpu::Queue, DeviceInfo)> {
-    let all = pollster::block_on(instance().enumerate_adapters(wgpu::Backends::all()));
-    all.into_iter()
-        .filter(|a| {
-            let i = a.get_info();
-            kind_of(&i) == DeviceKind::Hardware && key_of(&i) != exclude_key
-        })
-        .filter_map(|adapter| {
-            let i = adapter.get_info();
-            let sel = Selection { info: DeviceInfo { kind: DeviceKind::Hardware, name: i.name.clone() }, key: key_of(&i), adapter };
-            create(sel).ok()
-        })
-        .collect()
+/// Whether two adapter reports describe the same physical GPU, whichever backend reported them
+/// (Vulkan and DX12 each list the same card). The PCI bus address tells identical cards apart;
+/// without one, vendor, device id and name are compared.
+pub fn same_gpu(a: &wgpu::AdapterInfo, b: &wgpu::AdapterInfo) -> bool {
+    physical_key(a) == physical_key(b)
 }
 
-type Opened = (wgpu::Device, wgpu::Queue, DeviceInfo);
+/// Identity of the physical GPU behind an adapter, independent of the backend.
+pub fn physical_key(i: &wgpu::AdapterInfo) -> String {
+    let bus = i.device_pci_bus_id.trim().to_lowercase();
+    if bus.is_empty() {
+        format!("{:04x}:{:04x}:{}", i.vendor, i.device, i.name)
+    } else {
+        format!("pci:{bus}")
+    }
+}
+
+/// Every hardware adapter that is a different physical GPU from `render`, each opened on its own
+/// device (not cached: the GPU pool opens them once at start). One entry per physical GPU, so a
+/// card that several backends list is opened once. Adapters whose device cannot be created are
+/// skipped.
+pub fn open_other_hardware(render: &wgpu::AdapterInfo) -> Vec<Opened> {
+    let all = pollster::block_on(instance().enumerate_adapters(wgpu::Backends::all()));
+    let mut seen: Vec<wgpu::AdapterInfo> = vec![render.clone()];
+    let mut out = Vec::new();
+    for adapter in all {
+        let i = adapter.get_info();
+        if kind_of(&i) != DeviceKind::Hardware || seen.iter().any(|s| same_gpu(s, &i)) {
+            continue;
+        }
+        let sel = Selection { info: DeviceInfo { kind: DeviceKind::Hardware, name: i.name.clone() }, key: key_of(&i), adapter };
+        if let Ok(opened) = create(sel) {
+            seen.push(i);
+            out.push(opened);
+        }
+    }
+    out
+}
+
+/// An opened device: device, queue and what was opened.
+pub type Opened = (wgpu::Device, wgpu::Queue, DeviceInfo);
 
 static FALLBACK_REASON: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
@@ -160,8 +182,13 @@ pub fn fallback_reason() -> Option<String> {
 /// adapter whose device cannot be created falls back to the software adapter; an explicitly
 /// named adapter returns its error.
 pub fn open(prefer: Option<&str>) -> Result<Opened, DeviceError> {
+    open_selection(select(prefer)?, prefer.is_none())
+}
+
+/// Create the device for an adapter chosen by [`select`]. With `allow_fallback`, a hardware
+/// adapter whose device cannot be created falls back to the software adapter.
+pub fn open_selection(mut sel: Selection, allow_fallback: bool) -> Result<Opened, DeviceError> {
     static OPEN: std::sync::Mutex<Vec<(String, Opened)>> = std::sync::Mutex::new(Vec::new());
-    let mut sel = select(prefer)?;
     let mut cache = OPEN.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         if let Some((_, o)) = cache.iter().find(|(k, _)| *k == sel.key) {
@@ -174,7 +201,7 @@ pub fn open(prefer: Option<&str>) -> Result<Opened, DeviceError> {
                 cache.push((key, o.clone()));
                 return Ok(o);
             }
-            Err(e) if prefer.is_none() && hardware => match select(Some(SOFTWARE)) {
+            Err(e) if allow_fallback && hardware => match select(Some(SOFTWARE)) {
                 Ok(soft) => {
                     *FALLBACK_REASON.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.0);
                     sel = soft;
@@ -228,5 +255,45 @@ mod tests {
         let (d2, _, i2) = open(Some(&i1.name)).expect("by name");
         assert_eq!(i1, i2);
         assert!(d1 == d2, "same adapter must give the same device");
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    fn adapter(backend: wgpu::Backend, vendor: u32, device: u32, name: &str, bus: &str) -> wgpu::AdapterInfo {
+        wgpu::AdapterInfo {
+            name: name.into(),
+            vendor,
+            device,
+            device_pci_bus_id: bus.into(),
+            backend,
+            ..wgpu::AdapterInfo::new(wgpu::DeviceType::DiscreteGpu, backend)
+        }
+    }
+
+    #[test]
+    fn same_gpu_under_two_backends_is_one_gpu() {
+        let vk = adapter(wgpu::Backend::Vulkan, 0x10de, 0x2782, "NVIDIA GeForce RTX 4070 Ti", "0000:01:00.0");
+        let dx = adapter(wgpu::Backend::Dx12, 0x10de, 0x2782, "NVIDIA GeForce RTX 4070 Ti", "0000:01:00.0");
+        assert_ne!(key_of(&vk), key_of(&dx), "the cache key still tells backends apart");
+        assert!(same_gpu(&vk, &dx), "one card listed by Vulkan and DX12 is one GPU");
+    }
+
+    #[test]
+    fn identical_cards_are_told_apart_by_bus_address() {
+        let a = adapter(wgpu::Backend::Vulkan, 0x10de, 0x2684, "NVIDIA GeForce RTX 4090", "0000:01:00.0");
+        let b = adapter(wgpu::Backend::Vulkan, 0x10de, 0x2684, "NVIDIA GeForce RTX 4090", "0000:41:00.0");
+        assert!(!same_gpu(&a, &b), "two cards of one model on different buses are two GPUs");
+    }
+
+    #[test]
+    fn without_bus_address_vendor_device_and_name_identify_the_gpu() {
+        let vk = adapter(wgpu::Backend::Vulkan, 0x10de, 0x2782, "NVIDIA GeForce RTX 4070", "");
+        let dx = adapter(wgpu::Backend::Dx12, 0x10de, 0x2782, "NVIDIA GeForce RTX 4070", "");
+        let other = adapter(wgpu::Backend::Vulkan, 0x10de, 0x2786, "NVIDIA GeForce RTX 4070 Ti", "");
+        assert!(same_gpu(&vk, &dx));
+        assert!(!same_gpu(&vk, &other), "different device ids are different GPUs");
     }
 }

@@ -1,8 +1,10 @@
 //! Per-device compute queue: submitters never block on the GPU, results are the same as before,
 //! and the pool shares one device when there is one GPU.
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use ticad_gpu::device;
-use ticad_gpu::queue::{ComputeQueue, GpuPool};
+use ticad_gpu::queue::{ComputeQueue, Flight, GpuPool};
 use ticad_gpu::{CapsuleBroadphase, GpuCap};
 
 fn open_or_skip() -> Option<(wgpu::Device, wgpu::Queue)> {
@@ -23,7 +25,7 @@ fn cap(x: f32, net: u32) -> GpuCap {
 #[test]
 fn compute_queue_does_not_block_submitter() {
     let Some((d, q)) = open_or_skip() else { return };
-    let cq = ComputeQueue::new(d, q);
+    let cq = ComputeQueue::for_device(&d, &q);
     let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
     // The pass waits for the gate, which the submitter opens only after submit has returned.
     // If submit waited for the pass, this test would hang.
@@ -33,10 +35,53 @@ fn compute_queue_does_not_block_submitter() {
     });
     assert!(rx.try_recv().is_err(), "result must not be ready before the pass runs");
     gate_tx.send(()).expect("open gate");
-    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).expect("result"), 7);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).expect("result").expect("pass ok"), 7);
     // The queue keeps working for later passes.
     let rx2 = cq.submit(|_d, _q| 9u32);
-    assert_eq!(rx2.recv_timeout(Duration::from_secs(10)).expect("second result"), 9);
+    assert_eq!(rx2.recv_timeout(Duration::from_secs(10)).expect("second result").expect("pass ok"), 9);
+}
+
+// req-free infrastructure test (no requirement ID)
+#[test]
+fn flight_is_collected_by_poller_when_ready() {
+    let Some((d, q)) = open_or_skip() else { return };
+    let cq = ComputeQueue::for_device(&d, &q);
+    // The flight is ready only when the test sets the flag, the way a GPU read-back is ready only
+    // when its map callback has run. The poller must not collect it before that.
+    let flag = Arc::new(AtomicBool::new(false));
+    let f = flag.clone();
+    let rx = cq.submit_flight(move |_d, _q| {
+        let r = f.clone();
+        Flight::new(move || r.load(Ordering::Acquire), || 11u32)
+    });
+    assert!(rx.recv_timeout(Duration::from_millis(50)).is_err(), "a flight that is not ready must not be collected");
+    flag.store(true, Ordering::Release);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).expect("collected").expect("pass ok"), 11);
+}
+
+// req-free infrastructure test (no requirement ID)
+#[test]
+fn pass_panic_is_reported_to_its_caller_only() {
+    let Some((d, q)) = open_or_skip() else { return };
+    let cq = ComputeQueue::for_device(&d, &q);
+    let bad = cq.submit(|_d, _q| -> u32 { panic!("boom in pass") });
+    let err = bad.recv_timeout(Duration::from_secs(10)).expect("error sent").expect_err("panic is an error");
+    assert!(err.0.contains("boom in pass"), "{err}");
+    // The queue thread survived: a later pass on the same queue still runs.
+    let ok = cq.submit(|_d, _q| 3u32);
+    assert_eq!(ok.recv_timeout(Duration::from_secs(10)).expect("later result").expect("pass ok"), 3);
+}
+
+// req-free infrastructure test (no requirement ID)
+#[test]
+fn one_queue_per_device() {
+    let Some((d, q)) = open_or_skip() else { return };
+    let a = ComputeQueue::for_device(&d, &q);
+    let b = ComputeQueue::for_device(&d, &q);
+    assert!(Arc::ptr_eq(&a, &b), "the same device must give the same queue and thread");
+    let bp1 = CapsuleBroadphase::new(d.clone(), q.clone());
+    let bp2 = CapsuleBroadphase::new(d, q);
+    assert!(Arc::ptr_eq(bp1.queue(), bp2.queue()), "broadphases on one device share its queue");
 }
 
 // req-free infrastructure test (no requirement ID)
@@ -49,6 +94,9 @@ fn broadphase_pairs_identical_through_queue() {
     assert_eq!(bp.pairs(&caps, 0.2), expected);
     // Same input, same output on a second call through the queue.
     assert_eq!(bp.pairs(&caps, 0.2), expected);
+    // Submit, do other work, then join: the same pairs.
+    let ticket = bp.pairs_submit(&caps, 0.2);
+    assert_eq!(ticket.join(), expected);
     // A larger, deterministic set: results do not depend on which device or queue ran it.
     let mut seed = 12345u32;
     let mut rnd = move || {
@@ -71,14 +119,30 @@ fn broadphase_pairs_identical_through_queue() {
 // req-free infrastructure test (no requirement ID)
 #[test]
 fn gpu_pool_single_device_shared() {
-    let Some(_) = open_or_skip() else { return };
-    let pool = GpuPool::open().expect("gpu pool");
-    assert!(!pool.compute.is_empty(), "the pool always has a compute queue");
-    if pool.compute.len() == 1 {
-        // One GPU (or a software adapter): compute runs on the render device.
-        assert!(*pool.compute[0].device() == pool.render, "single GPU must share the render device");
-    } else {
-        // Several GPUs: compute uses other devices than rendering.
-        assert!(pool.compute.iter().all(|c| *c.device() != pool.render), "compute must not reuse the render device");
+    let Some((d, q)) = open_or_skip() else { return };
+    // One device, and no other GPU: compute runs on that same device.
+    let info = device::select(None).expect("adapter").info;
+    let pool = GpuPool::from_devices((d.clone(), q.clone(), info.clone()), Vec::new());
+    assert_eq!(pool.compute.len(), 1);
+    assert!(*pool.compute[0].device() == d, "single GPU must share the render device");
+    assert!(Arc::ptr_eq(&pool.compute[0], &ComputeQueue::for_device(&d, &q)), "the pool's queue is the device's queue");
+    // Another GPU in the list that is the render device itself is not a second device.
+    let pool = GpuPool::from_devices((d.clone(), q.clone(), info.clone()), vec![(d.clone(), q.clone(), info)]);
+    assert_eq!(pool.compute.len(), 1);
+    assert!(*pool.compute[0].device() == d);
+}
+
+// req-free infrastructure test (no requirement ID)
+#[test]
+fn gpu_pool_several_devices_are_separate() {
+    let Some((d, q)) = open_or_skip() else { return };
+    let info = device::select(None).expect("adapter").info;
+    let Ok((d2, q2, info2)) = device::open(Some(device::SOFTWARE)) else { return };
+    if d2 == d {
+        return;
     }
+    let pool = GpuPool::from_devices((d.clone(), q, info), vec![(d2.clone(), q2, info2)]);
+    assert_eq!(pool.compute.len(), 1);
+    assert!(*pool.compute[0].device() == d2, "compute uses the other device");
+    assert!(pool.compute.iter().all(|c| *c.device() != pool.render), "compute must not reuse the render device");
 }
