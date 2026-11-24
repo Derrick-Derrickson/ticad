@@ -5,6 +5,24 @@ use ticad_geom::prim::{gap, P};
 use ticad_geom::{ItemRef, Prim};
 use ticad_model::*;
 
+/// Item-level properties that need board context (net and class tables, the stack); every other
+/// property name is read through the item's `Reflect` table.
+const BOARD_PROPS: [&str; 7] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint"];
+
+/// Is `name` a property a condition may read (board-aware or in some item's `Reflect` table)?
+fn is_property(name: &str) -> bool {
+    fn in_table<T: Reflect>(name: &str) -> bool {
+        T::property(name).is_some()
+    }
+    BOARD_PROPS.contains(&name)
+        || in_table::<Track>(name)
+        || in_table::<Via>(name)
+        || in_table::<Pad>(name)
+        || in_table::<Footprint>(name)
+        || in_table::<Zone>(name)
+        || in_table::<Graphic>(name)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
     Str(String),
@@ -27,11 +45,14 @@ enum Tok {
     Comma,
 }
 
-fn lex(s: &str) -> Result<Vec<Tok>, String> {
+/// Tokens, and the character position where each one starts.
+fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
     let c: Vec<char> = s.chars().collect();
     let mut i = 0;
     let mut out = Vec::new();
+    let mut pos = Vec::new();
     while i < c.len() {
+        let start = i;
         let ch = c[i];
         if ch.is_whitespace() {
             i += 1;
@@ -80,12 +101,14 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 return Err(format!("unexpected '{ch}'"));
             }
         }
+        pos.resize(out.len(), start);
     }
-    Ok(out)
+    Ok((out, pos))
 }
 
 struct Parser {
     t: Vec<Tok>,
+    pos: Vec<usize>,
     i: usize,
 }
 
@@ -125,6 +148,7 @@ impl Parser {
         Ok(l)
     }
     fn unary(&mut self) -> Result<Expr, String> {
+        let at = self.pos.get(self.i).copied().unwrap_or(0);
         match self.next() {
             Some(Tok::Op(o)) if o == "!" => Ok(Expr::Not(Box::new(self.unary()?))),
             Some(Tok::LParen) => {
@@ -158,8 +182,10 @@ impl Parser {
                         return Err("expected ) after args".into());
                     }
                     Ok(Expr::Call(target, name, args))
-                } else {
+                } else if is_property(&name) {
                     Ok(Expr::Prop(target, name))
+                } else {
+                    Err(format!("unknown property '{id}' at position {at}"))
                 }
             }
             t => Err(format!("unexpected token {t:?}")),
@@ -169,7 +195,8 @@ impl Parser {
 
 impl Expr {
     pub fn parse(s: &str) -> Result<Expr, String> {
-        let mut p = Parser { t: lex(s)?, i: 0 };
+        let (t, pos) = lex(s)?;
+        let mut p = Parser { t, pos, i: 0 };
         let e = p.or()?;
         if p.i < p.t.len() {
             return Err("trailing tokens".into());
@@ -227,6 +254,27 @@ fn wild_eq(pat: &str, s: &str) -> bool {
     glob_match(&pat.to_lowercase(), &s.to_lowercase())
 }
 
+/// KiCad's `Via_Type`: through when the span is the whole copper stack, micro when it joins
+/// an outer layer to the adjacent inner layer, blind or buried otherwise.
+fn via_type(b: &Board, v: &Via) -> &'static str {
+    let stack = b.copper_stack();
+    let at = |l: LayerId| stack.iter().position(|x| *x == l);
+    match (at(v.layers.0), at(v.layers.1)) {
+        (Some(x), Some(y)) => {
+            let (lo, hi) = (x.min(y), x.max(y));
+            let last = stack.len() - 1;
+            if lo == 0 && hi == last {
+                "Through"
+            } else if hi - lo == 1 && (lo == 0 || hi == last) {
+                "Micro"
+            } else {
+                "Blind/buried"
+            }
+        }
+        _ => "Through",
+    }
+}
+
 fn type_name(it: ItemRef) -> &'static str {
     match it {
         ItemRef::Track(_) => "Track",
@@ -277,27 +325,53 @@ impl Ctx<'_> {
                 ItemRef::Graphic(i) => b.graphics[i as usize].layer.name(),
                 ItemRef::FpGraphic { fp, idx } => b.footprints[fp as usize].graphics[idx as usize].layer.name(),
             }),
-            "Reference" => match s.item {
-                ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => Val::S(b.footprints[fp as usize].reference.clone()),
-                _ => Val::Null,
-            },
-            "Pad_Type" => match s.item {
-                ItemRef::Pad { fp, pad } => Val::S(
-                    match b.footprints[fp as usize].pads[pad as usize].kind {
-                        PadKind::ThruHole => "Through-hole",
-                        PadKind::Smd => "SMD",
-                        PadKind::Connect => "Edge connector",
-                        PadKind::NpThruHole => "NPTH, mechanical",
-                    }
-                    .into(),
-                ),
+            // The footprint's reference designator and library id (`Reference` in its table).
+            "Reference" | "Component" | "Footprint" => match s.item {
+                ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => {
+                    let key = if name == "Footprint" { "Library_Id" } else { "Reference" };
+                    b.footprints.get(fp as usize).and_then(|f| f.get(key).ok()).map_or(Val::Null, |v| self.value(v))
+                }
                 _ => Val::Null,
             },
             "Via_Type" => match s.item {
-                ItemRef::Via(_) => Val::S("Through".into()),
+                ItemRef::Via(i) => b.vias.nth(i as usize).map_or(Val::Null, |v| Val::S(via_type(b, v).into())),
                 _ => Val::Null,
             },
-            _ => Val::Null,
+            _ => self.reflected(s.item, name).map_or(Val::Null, |v| self.value(v)),
+        }
+    }
+
+    /// The `Reflect` value of property `name` of the item, a pad's own properties first and then
+    /// its footprint's.
+    fn reflected(&self, it: ItemRef, name: &str) -> Option<Value> {
+        let b = self.b;
+        match it {
+            ItemRef::Track(i) => b.tracks.nth(i as usize)?.get(name).ok(),
+            ItemRef::Via(i) => b.vias.nth(i as usize)?.get(name).ok(),
+            ItemRef::Pad { fp, pad } => {
+                let f = b.footprints.get(fp as usize)?;
+                f.pads.get(pad as usize).and_then(|p| p.get(name).ok()).or_else(|| f.get(name).ok())
+            }
+            ItemRef::FpGraphic { fp, idx } => b.footprints.get(fp as usize)?.graphics.get(idx as usize)?.get(name).ok(),
+            ItemRef::ZoneFill { zone, .. } => b.zones.get(zone as usize)?.get(name).ok(),
+            ItemRef::Graphic(i) => b.graphics.get(i as usize)?.get(name).ok(),
+        }
+    }
+
+    /// A `Reflect` value as a condition value.
+    fn value(&self, v: Value) -> Val {
+        match v {
+            Value::Bool(x) => Val::B(x),
+            Value::Int(n) => Val::N(n as f64),
+            Value::Float(x) | Value::Angle(x) => Val::N(x),
+            Value::Str(s) => Val::S(s),
+            Value::Length(n) => Val::N(n as f64),
+            Value::OptLength(n) => n.map_or(Val::Null, |n| Val::N(n as f64)),
+            Value::OptAngle(a) => a.map_or(Val::Null, Val::N),
+            Value::Net(n) => Val::S(self.b.net_name(n).to_owned()),
+            Value::Layer(l) => Val::S(l.name()),
+            Value::Layers(set) => Val::S(set.iter().map(|l| l.name()).collect::<Vec<_>>().join(",")),
+            Value::Point(_) | Value::Size(..) => Val::Null,
         }
     }
 
@@ -358,6 +432,17 @@ impl Ctx<'_> {
                     ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => wild_eq(&r, &b.footprints[fp as usize].reference),
                     _ => false,
                 })
+            }
+            // A custom footprint field by name (`Reference` and `Value` are the footprint's own).
+            "getField" => {
+                let (ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. }) = s.item else { return Val::Null };
+                let f = &b.footprints[fp as usize];
+                let key = arg(0);
+                match key.to_lowercase().as_str() {
+                    "reference" => Val::S(f.reference.clone()),
+                    "value" => Val::S(f.value.clone()),
+                    _ => f.fields.iter().find(|x| wild_eq(&key, &x.name)).map_or(Val::Null, |x| Val::S(x.text.clone())),
+                }
             }
             "existsOnLayer" => {
                 let l = arg(0);

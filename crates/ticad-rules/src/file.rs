@@ -32,7 +32,15 @@ pub fn parse_rules(src: &str) -> Vec<Rule> {
             Some("inner") => LayerSel::Inner,
             Some(l) => LayerId::from_name(l).map_or(LayerSel::Any, LayerSel::One),
         };
-        let condition = r.child_str("condition").and_then(|c| Expr::parse(c).ok());
+        // A condition that does not parse (for example an unknown property) drops the rule: it
+        // must not turn into a rule that applies to every item.
+        let condition = match r.child_str("condition") {
+            None => None,
+            Some(c) => match Expr::parse(c) {
+                Ok(e) => Some(e),
+                Err(_) => continue,
+            },
+        };
         let severity = match r.child_str("severity") {
             Some("ignore") => Severity::Ignore,
             Some("warning") => Severity::Warning,
