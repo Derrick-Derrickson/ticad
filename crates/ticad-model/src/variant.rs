@@ -130,15 +130,6 @@ impl Board {
         }
         Some(Resolved { fitted, fields })
     }
-
-    /// Remove footprint `uuid` and every variant's overlay entry for it. Returns the footprint.
-    pub fn remove_component(&mut self, uuid: &str) -> Option<Footprint> {
-        let i = self.footprints.iter().position(|f| f.uuid == uuid)?;
-        for v in &mut self.variants {
-            v.overlay.remove(uuid);
-        }
-        Some(self.footprints.remove(i))
-    }
 }
 
 fn encode(v: &Variant) -> Value {

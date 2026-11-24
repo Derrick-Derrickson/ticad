@@ -3,7 +3,9 @@
 //! Saves go through the real path (`Session::save`) and a fresh load, as in T1.038.
 
 use std::path::{Path, PathBuf};
+use ticad_core::ops::{ItemRef, Op};
 use ticad_core::session::Session;
+use ticad_fab::outputs::{render_output, Kind, OutputSpec, Quote};
 use ticad_model::*;
 
 const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
@@ -90,6 +92,32 @@ fn req_brd_194_variant_field_overrides() {
     assert_eq!(b.resolved(R1, Some(v.as_str())).unwrap().fields["MPN"], "RC0603");
 }
 
+fn active_id(b: &Board) -> Option<String> {
+    b.active_variant().map(|v| v.uuid.clone())
+}
+
+/// The BOM of `b` as its active variant reads it: one row per value, R1 then R2.
+fn bom(b: &Board, skip: &[&str]) -> String {
+    let spec = OutputSpec {
+        file: "bom.csv".into(),
+        kind: Kind::Bom,
+        columns: vec![
+            ("Qty".into(), "{qty}".into()),
+            ("Refs".into(), "{refs}".into()),
+            ("Value".into(), "{value}".into()),
+            ("MPN".into(), "{field:MPN|-}".into()),
+        ],
+        group_by: vec!["{value}".into()],
+        skip: skip.iter().map(|s| s.to_string()).collect(),
+        sort: None,
+        separator: ",".into(),
+        quote: Quote::Needed,
+        refs_separator: " ".into(),
+        name: None,
+    };
+    render_output(b, "board", &spec).unwrap().1
+}
+
 // req: REQ_BRD_195
 #[test]
 fn req_brd_195_active_variant_selection() {
@@ -99,16 +127,33 @@ fn req_brd_195_active_variant_selection() {
     s.board.variant_mut(&lite).unwrap().set_field(R1, "Value", Some("10k 1%"));
     assert!(s.board.set_active_variant(Some(lite.as_str())));
     let b = reload(&mut s, &p);
-    assert_eq!(b.active_variant().map(|v| v.uuid.as_str()), Some(lite.as_str()));
-    assert!(!b.resolved(R1, b.active_variant().map(|v| v.uuid.as_str())).unwrap().fitted);
-    // Switching the active variant changes resolved values and moves no geometry.
+    assert_eq!(active_id(&b).as_deref(), Some(lite.as_str()));
+    // Under the active variant R1 is removed and its value overridden; R2 keeps its base state.
+    let r = b.resolved(R1, active_id(&b).as_deref()).unwrap();
+    assert!(!r.fitted);
+    assert_eq!(r.fields["Value"], "10k 1%");
+    // With no variant active the same board reads as the base board.
+    let mut base = b.clone();
+    assert!(base.set_active_variant(None));
+    assert!(base.resolved(R1, active_id(&base).as_deref()).unwrap().fitted);
+    assert_eq!(base.resolved(R1, None).unwrap().fields["Value"], "10k");
+    // The BOM rows differ: R1 drops out of the quantity and takes the variant's value.
+    let base_bom = bom(&base, &[]);
+    let lite_bom = bom(&b, &[]);
+    assert_eq!(base_bom, "Qty,Refs,Value,MPN\n1,R1,10k,RC0603\n0,R2,1k,-\n");
+    assert_eq!(lite_bom, "Qty,Refs,Value,MPN\n0,R1,10k 1%,RC0603\n0,R2,1k,-\n");
+    assert_ne!(base_bom, lite_bom);
+    // Skipping dnp follows the variant's fitted state, not the base attribute.
+    assert_eq!(bom(&b, &["dnp"]), "Qty,Refs,Value,MPN\n");
+    assert_eq!(bom(&base, &["dnp"]), "Qty,Refs,Value,MPN\n1,R1,10k,RC0603\n");
+    // Switching the active variant changes the output and moves no geometry.
     let mut b = b;
     let before = b.footprints.clone();
     assert!(b.set_active_variant(None));
     assert!(b.active_variant().is_none());
-    assert!(b.resolved(R1, None).unwrap().fitted);
-    assert_eq!(b.resolved(R1, None).unwrap().fields["Value"], "10k");
+    assert_eq!(bom(&b, &[]), base_bom);
     assert_eq!(b.footprints, before);
+    assert_eq!(base.footprints, before);
     assert!(!b.set_active_variant(Some("no-such-variant")));
 }
 
@@ -125,8 +170,37 @@ fn variant_overlay_is_sparse_and_removed_with_its_component() {
     assert_eq!(b.variant(&v).unwrap().overlay.len(), 1);
     // The variant holds no copy of component data.
     assert!(b.variant(&v).unwrap().overlay[R1].fields.is_empty());
-    let mut b = b;
-    assert!(b.remove_component(R1).is_some());
-    assert!(b.variant(&v).unwrap().overlay.is_empty());
-    assert!(b.resolved(R1, Some(v.as_str())).is_none());
+}
+
+#[test]
+fn deleting_a_footprint_removes_its_overlays_and_undo_restores_them() {
+    let (mut s, p) = open("delete");
+    let lite = s.board.add_variant("Lite");
+    let full = s.board.add_variant("Full");
+    s.board.variant_mut(&lite).unwrap().set_fitted(R1, Some(false));
+    s.board.variant_mut(&full).unwrap().set_field(R1, "Value", Some("1k"));
+    s.board.variant_mut(&full).unwrap().set_fitted(R2, Some(true));
+    let fps = s.board.footprints.clone();
+    let vars = s.board.variants.clone();
+
+    // The real deletion path: a generic Remove through the session.
+    s.apply(vec![Op::Remove(ItemRef::new(ItemKind::Footprint, R1))]).unwrap();
+    assert!(s.board.footprints.iter().all(|f| f.uuid != R1));
+    assert!(s.board.variant(&lite).unwrap().overlay.is_empty());
+    assert!(!s.board.variant(&full).unwrap().overlay.contains_key(R1));
+    assert_eq!(s.board.variant(&full).unwrap().overlay.len(), 1, "R2 keeps its entry");
+    // Saved: no orphan entry is written to ticad:variants.
+    let b = reload(&mut s, &p);
+    assert!(b.variant(&full).unwrap().overlay.keys().all(|k| k != R1));
+    assert!(b.variant(&lite).unwrap().overlay.is_empty());
+
+    // One undo puts the footprint back in its place with both of its overlay entries.
+    assert!(s.undo());
+    assert_eq!(s.board.footprints, fps);
+    assert_eq!(s.board.variants, vars);
+    assert_eq!(s.board.variant(&lite).unwrap().overlay[R1].fitted, Some(false));
+    assert_eq!(s.board.variant(&full).unwrap().overlay[R1].fields["Value"], "1k");
+    // And redo removes it again.
+    assert!(s.redo());
+    assert!(s.board.footprints.iter().all(|f| f.uuid != R1));
 }

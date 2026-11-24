@@ -24,6 +24,11 @@
 //! (empty when missing), `{board}`; placement only: `{x}`, `{y}` (mm, y down), `{y_up}` (mm, y up
 //! as KiCad pos files), `{rot}` (0..360), `{rot180}` (-180..180], `{side}` (top/bottom),
 //! `{side:Top|Bottom}`. Numbers take a precision, `{x:.4}`. `{{` and `}}` are literal braces.
+//!
+//! The board is read as the active variant resolves it (`Board::resolved`): a part's fitted
+//! state (for `dnp` in `skip` and `{qty}`) and its field values (`{value}`, `{field:NAME}`) come
+//! from the variant, while geometry and designators do not change. With no variant active the
+//! board is read as it stands.
 //! Each placeholder takes only its own kind of argument; anything else is an error at load.
 //!
 //! Rules: rows are in natural order of `sort` (R2 before R10). In a BOM, a column that is not
@@ -293,8 +298,8 @@ pub fn render_output(b: &Board, board_name: &str, spec: &OutputSpec) -> Result<(
     }
     let sort = parse(spec.sort.as_deref().unwrap_or("{ref}"))?;
     let file = render(&parse(&spec.file)?, &Ctx { board: board_name, parts: &[&dummy()], refs_sep: "," });
-    let parts: Vec<&Footprint> = b
-        .footprints
+    let view = active_view(b);
+    let parts: Vec<&Footprint> = view
         .iter()
         .filter(|f| !f.reference.is_empty() && !f.reference.starts_with('#'))
         .filter(|f| !spec.skip.iter().any(|a| f.has_attr(a)))
@@ -380,6 +385,30 @@ pub fn render_output(b: &Board, board_name: &str, spec: &OutputSpec) -> Result<(
         out.push('\n');
     }
     Ok((file, out))
+}
+
+/// The footprints as the active variant resolves them, for rendering. The fitted state is the
+/// `dnp` attribute and the field values are the variant's overrides; with no variant active the
+/// copies equal the board's footprints. Geometry is never changed.
+fn active_view(b: &Board) -> Vec<Footprint> {
+    let active = b.active_variant().map(|v| v.uuid.clone());
+    b.footprints
+        .iter()
+        .map(|f| {
+            let mut g = f.clone();
+            if let Some(r) = b.resolved(&f.uuid, active.as_deref()) {
+                g.attrs.dnp = !r.fitted;
+                g.value = r.fields.get("Value").cloned().unwrap_or_default();
+                for (name, text) in r.fields.iter().filter(|(n, _)| *n != "Value" && *n != "Reference") {
+                    match g.fields.iter_mut().find(|x| x.name == *name) {
+                        Some(x) => x.text = text.clone(),
+                        None => g.fields.push(ticad_model::footprint::Field::user(name, text)),
+                    }
+                }
+            }
+            g
+        })
+        .collect()
 }
 
 /// A footprint for rendering file-name templates (only `{board}` is meaningful there).
