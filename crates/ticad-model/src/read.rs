@@ -1,6 +1,7 @@
 //! Build a [`Board`] from a parsed `.kicad_pcb` tree (+ optional `.kicad_pro`).
 
 use crate::board::*;
+use crate::footprint::{Field, FieldStyle};
 use crate::layer::{LayerId, LayerSet};
 use crate::units::{parse_mm, Nm, Point};
 use std::path::Path;
@@ -444,6 +445,31 @@ fn read_graphic(ctx: &mut Ctx, e: &Sexpr, xf: Option<Xf>) -> Option<Graphic> {
     Some(Graphic { geom, layer: ctx.layer(e), width, filled, net: ctx.net(e), uuid: e.child_str("uuid").unwrap_or("").to_owned() })
 }
 
+/// A `(property "Name" "text" (at x y [rot]) (layer ..) [(hide yes)] (effects ...))` node.
+fn read_field(ctx: &Ctx, p: &Sexpr, name: &str, text: String) -> Field {
+    let at = p.child("at");
+    let eff = p.child("effects");
+    let font = eff.and_then(|f| f.child("font"));
+    let justify = eff.and_then(|f| f.child("justify"));
+    let flag = |n: &Sexpr, w: &str| n.has_flag(w) || n.child(w).is_some_and(|c| c.arg(0).and_then(|a| a.as_str()).map_or(true, |s| s == "yes"));
+    Field {
+        name: name.to_owned(),
+        text,
+        layer: ctx.layer(p),
+        position: at.map(pt).unwrap_or_default(),
+        size: font.and_then(|f| f.child("size")).map_or((1_000_000, 1_000_000), |s| (mm(s.arg(0)), mm(s.arg(1)))),
+        style: FieldStyle {
+            thickness: font.and_then(|f| f.child("thickness")).map_or(150_000, |s| mm(s.arg(0))),
+            bold: font.is_some_and(|f| flag(f, "bold")),
+            italic: font.is_some_and(|f| flag(f, "italic")),
+            mirror: justify.is_some_and(|j| j.has_flag("mirror")),
+            justify: justify.map(|j| j.args().iter().filter_map(|a| a.as_str()).filter(|s| *s != "mirror").collect::<Vec<_>>().join(" ")).unwrap_or_default(),
+            angle: at.and_then(|a| a.arg(2)).and_then(|a| a.as_f64()).unwrap_or(0.0),
+        },
+        visible: !(flag(p, "hide") || eff.is_some_and(|f| flag(f, "hide"))),
+    }
+}
+
 fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     let at = e.child("at");
     let pos = at.map(pt).unwrap_or_default();
@@ -451,14 +477,16 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     let xf = Xf { pos, angle };
     let mut reference = String::new();
     let mut value = String::new();
-    let mut props = Vec::new();
+    let mut fields = Vec::new();
     for p in e.children("property") {
-        match p.arg(0).and_then(|a| a.as_str()) {
-            Some("Reference") => reference = p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
-            Some("Value") => value = p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
-            Some(k) => props.push((k.to_owned(), p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned())),
-            None => {}
+        let Some(name) = p.arg(0).and_then(|a| a.as_str()).filter(|n| !n.starts_with("ticad:")) else { continue };
+        let text = p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned();
+        match name {
+            "Reference" => reference = text.clone(),
+            "Value" => value = text.clone(),
+            _ => {}
         }
+        fields.push(read_field(ctx, p, name, text));
     }
     // Legacy fp_text reference/value.
     for t in e.children("fp_text") {
@@ -509,7 +537,7 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             .map(|g| g.args().iter().filter_map(|a| a.as_str()).map(|s| s.split(',').map(|x| x.trim().to_owned()).collect()).collect())
             .unwrap_or_default(),
         attrs: e.child("attr").map(|a| a.args().iter().filter_map(|x| x.as_str()).map(str::to_owned).collect()).unwrap_or_default(),
-        props,
+        fields,
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
 }

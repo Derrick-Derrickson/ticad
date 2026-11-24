@@ -17,7 +17,7 @@ fn l(v: Vec<Sexpr>) -> Sexpr {
 fn xy(head: &str, p: Point) -> Sexpr {
     l(vec![a(head), a(fmt_mm(p.x)), a(fmt_mm(p.y))])
 }
-fn fmt_angle(x: f64) -> String {
+pub(crate) fn fmt_angle(x: f64) -> String {
     let r = (x * 1e6).round() / 1e6;
     let s = format!("{r}");
     if s == "-0" { "0".into() } else { s }
@@ -148,6 +148,10 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             Some("footprint") => match (cur_fps.get(uuid), orig_fps.get(uuid)) {
                 (Some(f), Some(o)) => {
                     let mut n = if f.pos != o.pos || f.angle != o.angle { patch_footprint(it, f, f.angle - o.angle) } else { it.clone() };
+                    let (ff, of) = (f.fields_for_save(), o.fields_for_save());
+                    if ff != of {
+                        n = crate::save_fields::patch_fields(&n, &ff);
+                    }
                     if f.pads.iter().zip(&o.pads).any(|(a, c)| a.net != c.net) {
                         n = patch_pad_nets(&n, b, f, &nf);
                     }
