@@ -8,4 +8,4 @@ pub mod text;
 pub use barcode::Barcode;
 pub use dimension::Dimension;
 pub use table::Table;
-pub use text::TextItem;
+pub use text::{HAlign, TextItem, TextLayout, TextStyle, VAlign};

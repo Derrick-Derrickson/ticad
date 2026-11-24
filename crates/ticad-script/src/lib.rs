@@ -1,0 +1,129 @@
+//! Embedded Python scripting (ARCH_API_005). A script runs on its own service thread, never on
+//! the caller's, the UI thread, the commit thread or a pool worker. Its `ticad` module reaches the
+//! board only through a [`Host`], which runs registry commands on the board's commit thread.
+//!
+//! Without the `python` feature the crate still builds; [`Scripts::run`] then reports that
+//! scripting is disabled, and nothing else changes.
+
+// Without the `python` feature the interpreter-side state below is never read; that is expected.
+#![cfg_attr(not(feature = "python"), allow(dead_code))]
+
+mod interp;
+#[cfg(feature = "python")]
+mod module;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use ticad_engine::command::Params;
+use ticad_engine::Reply;
+
+/// What a script may reach: registry commands and the tl command language. Implementations
+/// block until the command has run; the interpreter lock is released for the duration.
+pub trait Host: Send + Sync + 'static {
+    fn invoke(&self, id: &str, params: Params) -> Reply;
+    fn tl(&self, line: &str) -> Reply;
+}
+
+/// Starts scripts against one host (one board).
+pub struct Scripts {
+    host: Arc<dyn Host>,
+}
+
+/// The state a script thread and its handle share.
+pub(crate) struct Shared {
+    output: Mutex<String>,
+    state: Mutex<State>,
+    cancel_requested: AtomicBool,
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    /// The interpreter thread id while the script runs (set and cleared under the GIL).
+    pub(crate) thread: Option<i64>,
+}
+
+/// How a script ended.
+pub(crate) enum Outcome {
+    Done,
+    Failed(String),
+    Cancelled,
+}
+
+/// The final result of a script.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptResult {
+    /// Everything the script printed with `print` (the only output that is captured; see
+    /// `interp.rs` for what still reaches the process's stdout and stderr).
+    pub output: String,
+    /// The traceback of an uncaught exception, or the reason scripting did not run.
+    pub error: Option<String>,
+    /// True when the script was stopped by [`ScriptHandle::cancel`].
+    pub cancelled: bool,
+}
+
+/// A running script.
+pub struct ScriptHandle {
+    shared: Arc<Shared>,
+    join: Option<JoinHandle<Outcome>>,
+}
+
+impl Scripts {
+    pub fn new(host: Arc<dyn Host>) -> Scripts {
+        Scripts { host }
+    }
+
+    /// Runs `source` on a new script thread and returns at once.
+    pub fn run(&self, source: &str) -> ScriptHandle {
+        let shared = Arc::new(Shared {
+            output: Mutex::new(String::new()),
+            state: Mutex::new(State::default()),
+            cancel_requested: AtomicBool::new(false),
+        });
+        let host = self.host.clone();
+        let source = source.to_string();
+        let thread_shared = shared.clone();
+        let join = std::thread::Builder::new()
+            .name("ticad-script".into())
+            .spawn(move || interp::run(host, &source, thread_shared))
+            .expect("spawn script thread");
+        ScriptHandle { shared, join: Some(join) }
+    }
+}
+
+impl ScriptHandle {
+    /// The output printed so far.
+    pub fn output(&self) -> String {
+        self.shared.output.lock().unwrap().clone()
+    }
+
+    /// Asks the script to stop and returns at once; it never waits for the interpreter lock. The
+    /// interrupt is raised by the `script-control` thread, so the caller's thread never attaches to
+    /// the interpreter. The script raises `KeyboardInterrupt` at its next bytecode boundary; a
+    /// command already running finishes first.
+    pub fn cancel(&self) {
+        self.shared.cancel_requested.store(true, Ordering::SeqCst);
+        interp::interrupt(self.shared.clone());
+    }
+
+    /// Waits for the script to end.
+    pub fn wait(mut self) -> ScriptResult {
+        let outcome = self.join.take().expect("joined once").join().unwrap_or_else(|_| Outcome::Failed("script thread panicked".into()));
+        let output = self.shared.output.lock().unwrap().clone();
+        let cancelled = matches!(outcome, Outcome::Cancelled);
+        let error = match outcome {
+            Outcome::Failed(tb) => Some(tb),
+            _ => None,
+        };
+        ScriptResult { output, error, cancelled }
+    }
+}
+
+impl Shared {
+    pub(crate) fn cancel_requested(&self) -> bool {
+        self.cancel_requested.load(Ordering::SeqCst)
+    }
+    pub(crate) fn append_output(&self, text: &str) {
+        self.output.lock().unwrap().push_str(text);
+    }
+}

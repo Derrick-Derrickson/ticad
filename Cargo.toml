@@ -22,6 +22,7 @@ members = [
     "crates/ticad-edit",
     "crates/ticad-fab",
     "crates/ticad-platform",
+    "crates/ticad-script",
     "apps/ticad",
 ]
 
