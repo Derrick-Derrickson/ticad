@@ -36,6 +36,9 @@ pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub adapter_name: String,
+    /// The adapter behind `device`, when known (devices wrapped with `from_device`), so the
+    /// compute pool can find the other physical GPUs.
+    pub adapter_info: Option<wgpu::AdapterInfo>,
     kind: DeviceKind,
     inner: Arc<Pipelines>,
 }
@@ -69,9 +72,14 @@ impl std::error::Error for GpuError {}
 impl Gpu {
     /// Create a headless device. `prefer` picks an adapter whose name contains the substring.
     pub fn new(prefer: Option<&str>) -> Result<Gpu, GpuError> {
-        let (device, queue, info) = ticad_gpu::device::open(prefer).map_err(|e| GpuError(e.to_string()))?;
+        use ticad_gpu::device;
+        let sel = device::select(prefer).map_err(|e| GpuError(e.to_string()))?;
+        let adapter = sel.adapter.get_info();
+        let (device, queue, info) = device::open_selection(sel, prefer.is_none()).map_err(|e| GpuError(e.to_string()))?;
+        // After a fallback to software the device is not on `adapter`; then it is not recorded.
+        let adapter_info = (info.kind == device::kind_of(&adapter)).then_some(adapter);
         let inner = Arc::new(Pipelines::new(&device));
-        Ok(Gpu { device, queue, adapter_name: info.name, kind: info.kind, inner })
+        Ok(Gpu { device, queue, adapter_name: info.name, adapter_info, kind: info.kind, inner })
     }
 
     /// Whether this renders on hardware or on the software (CPU) adapter.
@@ -83,7 +91,7 @@ impl Gpu {
     pub fn from_device(device: wgpu::Device, queue: wgpu::Queue, info: &wgpu::AdapterInfo) -> Gpu {
         let inner = Arc::new(Pipelines::new(&device));
         let kind = ticad_gpu::device::kind_of(info);
-        Gpu { device, queue, adapter_name: info.name.clone(), kind, inner }
+        Gpu { device, queue, adapter_name: info.name.clone(), adapter_info: Some(info.clone()), kind, inner }
     }
 
     /// A render target that can be drawn into repeatedly and sampled (UI) or read back.

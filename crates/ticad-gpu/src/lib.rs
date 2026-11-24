@@ -5,7 +5,15 @@
 //! a local origin; callers confirm candidates exactly on the CPU.
 
 pub mod device;
+pub mod queue;
 
+pub use queue::{ComputeQueue, Flight, GpuPool, PassError, PassResult};
+
+use rayon::prelude::*;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+use std::time::Instant;
 use wgpu::util::DeviceExt;
 
 #[repr(C)]
@@ -40,26 +48,108 @@ struct Params {
     rule_min: [f32; 32],
 }
 
+/// The compiled pair-finding kernel. Cloned into each pass sent to the compute queue.
+#[derive(Clone)]
+struct Kernel {
+    pipeline: wgpu::ComputePipeline,
+    bgl: wgpu::BindGroupLayout,
+}
+
 pub struct CapsuleBroadphase {
     /// Added to the per-pair reach threshold (mm).
     pub margin: f32,
     /// Minimum clearance of custom rule k (mm), for the per-pair mask test.
     rule_mins: std::sync::Mutex<[f32; 32]>,
     /// Last needed output capacity (pairs per capsule), so steady-state runs dispatch once.
-    last_ratio: std::sync::atomic::AtomicU32,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    pipeline: wgpu::ComputePipeline,
-    bgl: wgpu::BindGroupLayout,
+    last_ratio: Arc<AtomicU32>,
+    /// The queue of this device, shared with every other user of the device.
+    compute: Arc<ComputeQueue>,
+    kernel: Kernel,
+}
+
+/// Everything one pair-search pass needs, owned so that the pass can run on the queue.
+struct Plan {
+    queue: Arc<ComputeQueue>,
+    kernel: Kernel,
+    caps: Arc<[GpuCap]>,
+    starts: Arc<[u32]>,
+    items: Arc<[u32]>,
+    lo: [f32; 2],
+    cell: f32,
+    max_gap: f32,
+    dims: [u32; 2],
+    margin: f32,
+    rule_min: [f32; 32],
+    last_ratio: Arc<AtomicU32>,
+}
+
+impl Plan {
+    /// Queue one pass with the given output capacity; the receiver yields pairs and the raw total.
+    fn submit(&self, capacity: u32) -> Receiver<PassResult<PairsOut>> {
+        let (kernel, caps, starts, items) = (self.kernel.clone(), self.caps.clone(), self.starts.clone(), self.items.clone());
+        let (lo, cell, max_gap, dims, margin, rule_min) = (self.lo, self.cell, self.max_gap, self.dims, self.margin, self.rule_min);
+        self.queue.submit_flight(move |d, q| kernel.start(d, q, &caps, &starts, &items, lo, cell, max_gap, dims, capacity, margin, rule_min))
+    }
+}
+
+type PairsOut = (Vec<(u32, u32)>, u32);
+
+/// A pair search that is running on the compute queue. [`PairsTicket::join`] waits for it at the
+/// caller's job boundary; the caller's thread does nothing else with the GPU in the meantime.
+pub struct PairsTicket(Ticket);
+
+enum Ticket {
+    /// Nothing to search (fewer than two capsules).
+    Ready(Vec<(u32, u32)>),
+    Running { plan: Box<Plan>, rx: Receiver<PassResult<PairsOut>>, capacity: u32, started: Instant },
+}
+
+impl PairsTicket {
+    /// The candidate pairs, sorted and without duplicates. Reruns with a larger output when the
+    /// first pass overflowed. Panics with the pass error when the GPU pass failed.
+    pub fn join(self) -> Vec<(u32, u32)> {
+        let (plan, mut rx, mut capacity, mut started) = match self.0 {
+            Ticket::Ready(p) => return p,
+            Ticket::Running { plan, rx, capacity, started } => (plan, rx, capacity, started),
+        };
+        loop {
+            let (pairs, total) = rx.recv().expect("gpu compute queue closed").unwrap_or_else(|e| panic!("{e}"));
+            if std::env::var("TICAD_PROF").is_ok() {
+                eprintln!("    gpu dispatch+readback {:?} ({total} raw)", started.elapsed());
+            }
+            if total <= capacity {
+                let mut p = pairs;
+                p.par_sort_unstable();
+                p.dedup();
+                return p;
+            }
+            capacity = total.next_power_of_two();
+            plan.last_ratio.store(((capacity as u64 / plan.caps.len().max(1) as u64) + 1) as u32, Ordering::Relaxed);
+            started = Instant::now();
+            rx = plan.submit(capacity);
+        }
+    }
 }
 
 impl CapsuleBroadphase {
     /// The device the broadphase runs on.
     pub fn device(&self) -> &wgpu::Device {
-        &self.device
+        self.compute.device()
+    }
+
+    /// The compute queue of this broadphase's device (the one the pool registered for it).
+    pub fn queue(&self) -> &Arc<ComputeQueue> {
+        &self.compute
     }
 
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+        Self::with_queue(ComputeQueue::for_device(&device, &queue))
+    }
+
+    /// A broadphase that submits through an existing compute queue (e.g. one from a [`GpuPool`]);
+    /// it runs on that queue's device.
+    pub fn with_queue(compute: Arc<ComputeQueue>) -> Self {
+        let device = compute.device().clone();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("broadphase"),
             source: wgpu::ShaderSource::Wgsl(include_str!("broadphase.wgsl").into()),
@@ -85,7 +175,13 @@ impl CapsuleBroadphase {
             compilation_options: Default::default(),
             cache: None,
         });
-        CapsuleBroadphase { margin: 0.002, rule_mins: std::sync::Mutex::new([0.0; 32]), last_ratio: std::sync::atomic::AtomicU32::new(8), device, queue, pipeline, bgl }
+        CapsuleBroadphase {
+            margin: 0.002,
+            rule_mins: std::sync::Mutex::new([0.0; 32]),
+            last_ratio: Arc::new(AtomicU32::new(8)),
+            compute,
+            kernel: Kernel { pipeline, bgl },
+        }
     }
 
     /// Set custom-rule minimum clearances (mm) used with the per-capsule rule masks.
@@ -99,8 +195,14 @@ impl CapsuleBroadphase {
 
     /// Candidate pairs (i < j) with approximate gap below `max_gap` (mm).
     pub fn pairs(&self, caps: &[GpuCap], max_gap: f32) -> Vec<(u32, u32)> {
+        self.pairs_submit(caps, max_gap).join()
+    }
+
+    /// Start the pair search on the compute queue and return at once. The caller joins the ticket
+    /// when it needs the pairs; the queue's poller completes the GPU work in the meantime.
+    pub fn pairs_submit(&self, caps: &[GpuCap], max_gap: f32) -> PairsTicket {
         if caps.len() < 2 {
-            return Vec::new();
+            return PairsTicket(Ticket::Ready(Vec::new()));
         }
         // Uniform grid (CPU-built counting sort; tiny compared with the pair search).
         let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
@@ -125,7 +227,6 @@ impl CapsuleBroadphase {
         };
         // Insert each capsule into every cell its bbox touches: parallel (cell, cap) list,
         // parallel sort, then cell start offsets.
-        use rayon::prelude::*;
         let span = |c: &GpuCap| {
             let (x0, y0) = cell_of(c.a[0].min(c.b[0]) - c.r, c.a[1].min(c.b[1]) - c.r);
             let (x1, y1) = cell_of(c.a[0].max(c.b[0]) + c.r, c.a[1].max(c.b[1]) + c.r);
@@ -148,36 +249,40 @@ impl CapsuleBroadphase {
             counts[k] += counts[k - 1];
         }
         let items: Vec<u32> = refs.into_par_iter().map(|r| r.1).collect();
-        let ratio = self.last_ratio.load(std::sync::atomic::Ordering::Relaxed);
-        let mut capacity = (caps.len() as u64 * ratio as u64).clamp(1024, u32::MAX as u64 / 2) as u32;
+        let ratio = self.last_ratio.load(Ordering::Relaxed);
+        let capacity = (caps.len() as u64 * ratio as u64).clamp(1024, u32::MAX as u64 / 2) as u32;
         if std::env::var("TICAD_PROF").is_ok() {
             eprintln!("    grid {}x{} cell {cell:.3}mm, {} refs", dims[0], dims[1], items.len());
         }
-        loop {
-            let t = std::time::Instant::now();
-            let (pairs, total) = self.run(caps, &counts, &items, lo, cell, max_gap, dims, capacity);
-            if std::env::var("TICAD_PROF").is_ok() {
-                eprintln!("    gpu dispatch+readback {:?} ({total} raw)", t.elapsed());
-            }
-            if total <= capacity {
-                let mut p = pairs;
-                p.par_sort_unstable();
-                p.dedup();
-                return p;
-            }
-            capacity = total.next_power_of_two();
-            self.last_ratio.store(((capacity as u64 / caps.len().max(1) as u64) + 1) as u32, std::sync::atomic::Ordering::Relaxed);
-        }
+        let plan = Plan {
+            queue: self.compute.clone(),
+            kernel: self.kernel.clone(),
+            caps: Arc::from(caps),
+            starts: Arc::from(counts),
+            items: Arc::from(items),
+            lo,
+            cell,
+            max_gap,
+            dims,
+            margin: self.margin,
+            rule_min: *self.rule_mins.lock().unwrap(),
+            last_ratio: self.last_ratio.clone(),
+        };
+        let rx = plan.submit(capacity);
+        PairsTicket(Ticket::Running { plan: Box::new(plan), rx, capacity, started: Instant::now() })
     }
+}
 
+impl Kernel {
+    /// Submit the pair search for `caps` on `d`/`q`. Returns at once; the flight is ready when the
+    /// read-back maps have completed, which the queue's poller observes without waiting.
     #[allow(clippy::too_many_arguments)]
-    fn run(&self, caps: &[GpuCap], starts: &[u32], items: &[u32], lo: [f32; 2], cell: f32, max_gap: f32, dims: [u32; 2], capacity: u32) -> (Vec<(u32, u32)>, u32) {
-        let d = &self.device;
+    fn start(&self, d: &wgpu::Device, q: &wgpu::Queue, caps: &[GpuCap], starts: &[u32], items: &[u32], lo: [f32; 2], cell: f32, max_gap: f32, dims: [u32; 2], capacity: u32, margin: f32, rule_min: [f32; 32]) -> Flight<PairsOut> {
         let buf = |label, data: &[u8], usage| d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: data, usage });
         let caps_b = buf("caps", bytemuck::cast_slice(caps), wgpu::BufferUsages::STORAGE);
         let starts_b = buf("starts", bytemuck::cast_slice(starts), wgpu::BufferUsages::STORAGE);
         let items_b = buf("items", if items.is_empty() { &[0u8; 4] } else { bytemuck::cast_slice(items) }, wgpu::BufferUsages::STORAGE);
-        let params = Params { origin: lo, cell, max_gap, dims, count: caps.len() as u32, capacity, margin: self.margin, _p0: 0, _p1: [0; 2], rule_min: *self.rule_mins.lock().unwrap() };
+        let params = Params { origin: lo, cell, max_gap, dims, count: caps.len() as u32, capacity, margin, _p0: 0, _p1: [0; 2], rule_min };
         let params_b = buf("params", bytemuck::bytes_of(&params), wgpu::BufferUsages::UNIFORM);
         let out_size = capacity as u64 * 8;
         let out_b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("out"), size: out_size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
@@ -205,17 +310,30 @@ impl CapsuleBroadphase {
         }
         enc.copy_buffer_to_buffer(&cnt_b, 0, &read_cnt, 0, 4);
         enc.copy_buffer_to_buffer(&out_b, 0, &read_out, 0, out_size);
-        self.queue.submit([enc.finish()]);
-        let (s1, s2) = (read_cnt.slice(..), read_out.slice(..));
-        s1.map_async(wgpu::MapMode::Read, |_| {});
-        s2.map_async(wgpu::MapMode::Read, |_| {});
-        let _ = d.poll(wgpu::PollType::wait_indefinitely());
-        let total = u32::from_le_bytes(s1.get_mapped_range().expect("count")[..4].try_into().unwrap());
-        let n = total.min(capacity) as usize;
-        let data = s2.get_mapped_range().expect("pairs");
-        let raw: &[[u32; 2]] = bytemuck::cast_slice(&data[..n * 8]);
-        let pairs = raw.iter().map(|p| (p[0], p[1])).collect();
-        (pairs, total)
+        q.submit([enc.finish()]);
+        // Both read-backs signal through one counter; the flight is ready at zero.
+        let pending = Arc::new(AtomicUsize::new(2));
+        let (p1, p2) = (pending.clone(), pending.clone());
+        read_cnt.slice(..).map_async(wgpu::MapMode::Read, move |_| {
+            p1.fetch_sub(1, Ordering::AcqRel);
+        });
+        read_out.slice(..).map_async(wgpu::MapMode::Read, move |_| {
+            p2.fetch_sub(1, Ordering::AcqRel);
+        });
+        let ready = pending.clone();
+        Flight::new(
+            move || ready.load(Ordering::Acquire) == 0,
+            move || {
+                let s1 = read_cnt.slice(..);
+                let total = u32::from_le_bytes(s1.get_mapped_range().expect("count")[..4].try_into().unwrap());
+                let n = total.min(capacity) as usize;
+                let s2 = read_out.slice(..);
+                let data = s2.get_mapped_range().expect("pairs");
+                let raw: &[[u32; 2]] = bytemuck::cast_slice(&data[..n * 8]);
+                let pairs = raw.iter().map(|p| (p[0], p[1])).collect();
+                (pairs, total)
+            },
+        )
     }
 }
 
