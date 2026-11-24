@@ -32,6 +32,8 @@ pub enum RuleKind {
     DiffPairGap,
     DiffPairUncoupled,
     Length,
+    /// Propagation delay (picoseconds), as a group or net rule.
+    Delay,
     Skew,
     Other(String),
 }
@@ -49,6 +51,7 @@ impl RuleKind {
             RuleKind::DiffPairGap => "diff_pair_gap",
             RuleKind::DiffPairUncoupled => "diff_pair_uncoupled",
             RuleKind::Length => "length",
+            RuleKind::Delay => "delay",
             RuleKind::Skew => "skew",
             RuleKind::Other(s) => s,
         }
@@ -69,6 +72,7 @@ impl std::str::FromStr for RuleKind {
             "diff_pair_gap" => RuleKind::DiffPairGap,
             "diff_pair_uncoupled" => RuleKind::DiffPairUncoupled,
             "length" => RuleKind::Length,
+            "delay" => RuleKind::Delay,
             "skew" => RuleKind::Skew,
             o => RuleKind::Other(o.to_owned()),
         })
