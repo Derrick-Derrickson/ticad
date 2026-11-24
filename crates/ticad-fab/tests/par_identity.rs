@@ -35,26 +35,27 @@ fn fnv(bytes: &[u8], mut h: u64) -> u64 {
 }
 
 /// FNV-1a over (file name, file bytes) of every file of the set, in output order, as written by
-/// the generator before one task per file was introduced.
+/// the generator before one task per file was introduced (re-recorded when the outline file gained
+/// its `G04 ticad fab` parameter comments).
 const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
-    ("CM5_MINIMA_3", "5b30683f3bdd5518"),
-    ("RoyalBlue54L-NFC-Antenna", "254d4694631589f7"),
-    ("RoyalBlue54L-Feather", "46961e578736b9c2"),
-    ("StickHub", "1954f4cab7657e6d"),
-    ("complex_hierarchy", "4a36fcfffbc304f4"),
-    ("ecc83-pp", "2137fdc3a905de69"),
-    ("ecc83-pp_v2", "d2f21174e264f3fe"),
-    ("interf_u", "32c69aa5c0e052a8"),
-    ("jetson-agx-thor-baseboard", "0ac3c6760166ee26"),
-    ("kit-dev-coldfire-xilinx_5213", "d2be34c544d6f149"),
-    ("microwave", "bb8100b9bc6f97fd"),
-    ("multichannel_mixer-unrouted", "6c06c1fee602153b"),
-    ("multichannel_mixer", "520bf96f90bcc771"),
-    ("One-Air-Max", "b4ab687ef22a8f2b"),
-    ("pic_programmer", "2300ba56c0a00447"),
-    ("sonde xilinx", "0350e7346252a644"),
-    ("tinytapeout-demo", "0f01812bcb0f2552"),
-    ("video", "4d08653db55cb395"),
+    ("CM5_MINIMA_3", "51666ce67a789bd4"),
+    ("RoyalBlue54L-NFC-Antenna", "e064c22c01711662"),
+    ("RoyalBlue54L-Feather", "6ebb7c57123e13a6"),
+    ("StickHub", "51e8062635c8a938"),
+    ("complex_hierarchy", "696fe5ed0947db2d"),
+    ("ecc83-pp", "b7498db76585da4c"),
+    ("ecc83-pp_v2", "84bc87c4f8154213"),
+    ("interf_u", "3565e97387de362b"),
+    ("jetson-agx-thor-baseboard", "4e2746cca0979e63"),
+    ("kit-dev-coldfire-xilinx_5213", "f3ca8b945a6a2fca"),
+    ("microwave", "b5ffa0dd7ea3673a"),
+    ("multichannel_mixer-unrouted", "5e674c0ec8a56a7a"),
+    ("multichannel_mixer", "c09fd6ea7a4b217a"),
+    ("One-Air-Max", "d82e06fe85ac806b"),
+    ("pic_programmer", "b0a732712fab92ec"),
+    ("sonde xilinx", "d280d1d911a2cb7d"),
+    ("tinytapeout-demo", "ce9f35e18c3450b4"),
+    ("video", "63d0cc26eddfbd00"),
     ("vme-wren", "e837f22c6fd0e92f"),
 ];
 
