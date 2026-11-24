@@ -18,6 +18,7 @@ fn pad(shape: PadShape, angle: f64) -> Pad {
         clearance: None,
         mask_margin: None,
         unused: UnusedLayers::default(),
+        padstack: Default::default(),
         zone_connect: None,
         thermal_gap: None,
         thermal_bridge_width: None,

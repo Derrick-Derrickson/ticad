@@ -2,7 +2,62 @@
 
 use crate::board::{Graphic, Pad};
 use crate::layer::LayerId;
-use crate::units::Point;
+use crate::units::{Nm, Point};
+
+/// Text style of a field.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldStyle {
+    pub thickness: Nm,
+    pub bold: bool,
+    pub italic: bool,
+    pub mirror: bool,
+    /// Justification words as written, e.g. "left bottom".
+    pub justify: String,
+    /// Rotation in degrees, relative to the footprint.
+    pub angle: f64,
+}
+
+impl Default for FieldStyle {
+    fn default() -> Self {
+        FieldStyle { thickness: 150_000, bold: false, italic: false, mirror: false, justify: String::new(), angle: 0.0 }
+    }
+}
+
+/// A footprint field (`(property "Name" "text" ...)`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    pub name: String,
+    pub text: String,
+    pub layer: LayerId,
+    /// Offset from the footprint origin, in the footprint's own frame.
+    pub position: Point,
+    /// Text height and width.
+    pub size: (Nm, Nm),
+    pub style: FieldStyle,
+    pub visible: bool,
+}
+
+impl Field {
+    /// A new hidden user field on F.Fab.
+    pub fn user(name: &str, text: &str) -> Field {
+        Field {
+            name: name.to_owned(),
+            text: text.to_owned(),
+            layer: LayerId::F_FAB,
+            position: Point::default(),
+            size: (1_000_000, 1_000_000),
+            style: FieldStyle::default(),
+            visible: false,
+        }
+    }
+    /// Reference and Value are the two fixed fields. Matched by exact name, like the reader and
+    /// `field()`; `prop()` is case-insensitive. A footprint whose reference comes only from a
+    /// legacy `fp_text reference` has no Reference field, so its `reference` is not written by
+    /// the field save path (follow-up).
+    pub fn is_fixed(&self) -> bool {
+        self.name == "Reference" || self.name == "Value"
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Footprint {
@@ -26,8 +81,10 @@ pub struct Footprint {
     pub keywords: String,
     /// Datasheet link (the `Datasheet` property).
     pub datasheet: String,
-    /// Other properties (name, value), e.g. ("mpn", "..."), ("manufacturer", "...").
-    pub props: Vec<(String, String)>,
+    /// Every `(property ...)` node in file order: Reference, Value and user fields. The text of
+    /// Reference and Value lives in `reference` and `value` (which win on save); these entries
+    /// carry their layer, position, size, style and visibility.
+    pub fields: Vec<Field>,
     pub uuid: String,
 }
 
@@ -40,9 +97,39 @@ impl Footprint {
     pub fn is_board_only(&self) -> bool {
         self.attrs.board_only
     }
-    /// A property by name (case-insensitive).
+    /// A user property by name (case-insensitive); Reference and Value are not user properties.
     pub fn prop(&self, name: &str) -> Option<&str> {
-        self.props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+        self.user_fields().find(|f| f.name.eq_ignore_ascii_case(name)).map(|f| f.text.as_str())
+    }
+    /// The user-defined fields, in file order.
+    pub fn user_fields(&self) -> impl Iterator<Item = &Field> {
+        self.fields.iter().filter(|f| !f.is_fixed())
+    }
+    /// Set a user property's text, adding a hidden field if it does not exist.
+    pub fn set_prop(&mut self, name: &str, text: &str) {
+        match self.fields.iter_mut().find(|f| !f.is_fixed() && f.name.eq_ignore_ascii_case(name)) {
+            Some(f) => f.text = text.to_owned(),
+            None => self.fields.push(Field::user(name, text)),
+        }
+    }
+    /// The field with this exact name (Reference, Value or a user field).
+    pub fn field(&self, name: &str) -> Option<&Field> {
+        self.fields.iter().find(|f| f.name == name)
+    }
+    pub fn field_mut(&mut self, name: &str) -> Option<&mut Field> {
+        self.fields.iter_mut().find(|f| f.name == name)
+    }
+    /// The fields as they are saved: Reference and Value text taken from `reference`, `value`.
+    pub fn fields_for_save(&self) -> Vec<Field> {
+        let mut v = self.fields.clone();
+        for f in &mut v {
+            match f.name.as_str() {
+                "Reference" => f.text = self.reference.clone(),
+                "Value" => f.text = self.value.clone(),
+                _ => {}
+            }
+        }
+        v
     }
 }
 

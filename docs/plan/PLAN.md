@@ -47,17 +47,20 @@ Sizes: **S** one module, roughly up to 300 changed lines including tests, one ag
 
 ### Task life cycle
 
-1. **Implement** (Sonnet 5.5): in its own git worktree off `main`, following the task text,
+1. **Implement** (Haiku 5.5): in its own git worktree off `main`, following the task text,
    the linked requirements, the architecture item and the UI guide. Writes the named tests
    first, then the code, then runs `cargo test` for the touched crates and the stage's earlier
    tests.
-2. **Review** (Fable 5.2): reads the diff, the task, the linked requirement statements and the
+2. **Review** (Opus 5.5): reads the diff, the task, the linked requirement statements and the
    architecture item. Checks the *Review focus* items, that the tests really test the
    requirement (not just the code), determinism and threading rules (ARCH_CORE_009), that no
    UI-thread work exceeds 1 ms (UIG-107), the UIG rules for any UI, and that tl and MCP see the
    command. Verdict: merge, or return with findings.
-3. **Fix and merge**: the implementer fixes findings; the reviewer re-checks; the
-   orchestrator merges to `main` (rebasing as needed) and CI runs.
+3. **Fix and merge**: the implementer fixes findings (Sonnet 5.5 takes the last of three fix
+   rounds); the reviewer re-checks only those findings; each approved task merges to `main` at
+   once, so later tasks start from it, and CI runs.
+4. **Stage gate review** (Fable 5.2): at each stage gate, Fable reviews the stage's tests and
+   results before the next stage starts.
 
 Agents never run `pkill -f`, never touch the user's CFD jobs, never commit `api_key.txt`, and
 leave corpus boards unmodified.
@@ -589,6 +592,9 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Tests: req_rul_008_router_uses_preferred_drc_checks_limits (width rule 0.15/0.2/0.3: a new route
   is 0.2 wide; 0.14 and 0.31 tracks are violations, 0.15 and 0.3 are not);
   req_rul_009_value_per_layer_and_layer_group (different widths on outer, inner and one named layer).
+- Status: `Rule` keeps one `condition` instead of `scope_a`/`scope_b`, and the `RuleSet` is parsed from
+  `Board::custom_rules` text rather than held on the board; file order decides precedence, so
+  `priority` is informational.
 - Review focus: rule kinds are an enum with a string form, not free strings; KiCad `.kicad_dru`
   rules still load to the same values.
 

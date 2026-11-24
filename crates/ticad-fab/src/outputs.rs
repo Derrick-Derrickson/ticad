@@ -399,7 +399,7 @@ fn dummy() -> Footprint {
         description: String::new(),
         keywords: String::new(),
         datasheet: String::new(),
-        props: Vec::new(),
+        fields: Vec::new(),
         uuid: String::new(),
     }
 }
