@@ -247,6 +247,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
         }
     }
     crate::layerdefs::read(&mut b, root);
+    crate::diffpair::read(&mut b, root);
     crate::stack::read(&mut b, root, general);
     let copper = b.copper_layers();
 

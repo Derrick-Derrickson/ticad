@@ -375,27 +375,9 @@ pub struct NetClass {
 }
 
 /// KiCad's diff-pair suffix match (BOARD::MatchDpSuffix): the complementary net name for
-/// names ending in P/N or +/- (optionally followed by digits/underscores).
+/// names with a positive or negative suffix (see `diffpair::SUFFIXES`).
 pub fn dp_complement(name: &str) -> Option<String> {
-    let chars: Vec<char> = name.chars().collect();
-    let mut count = 0;
-    for &ch in chars.iter().rev() {
-        count += 1;
-        let comp = match ch {
-            '0'..='9' | '_' => continue,
-            '+' => '-',
-            '-' => '+',
-            'N' => 'P',
-            'P' => 'N',
-            _ => return None,
-        };
-        let cut = chars.len() - count;
-        let mut out: String = chars[..cut].iter().collect();
-        out.push(comp);
-        out.extend(&chars[cut + 1..]);
-        return Some(out);
-    }
-    None
+    crate::diffpair::complement(name)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -431,6 +413,9 @@ pub struct Board {
     pub rules: Rules,
     /// Contents of the sibling `.kicad_dru` (custom design rules), if any.
     pub custom_rules: String,
+    /// Differential pairs the user defined (REQ_RUL_035), stored with the design; inferred
+    /// pairs are not stored (see `diffpair::all_pairs`).
+    pub diff_pairs: Vec<crate::diffpair::DiffPair>,
     /// Per-net class membership and effective values, built once per state of the rules and
     /// net list (see `netclass::NetTable`).
     pub(crate) netclass_table: crate::netclass::TableCache,
@@ -563,8 +548,17 @@ impl Board {
         self.net_params(net).map_or(self.rules.clearance, |c| c.clearance)
     }
     /// Are two nets the members of one differential pair?
+    /// Explicit pairs (user definitions) decide first; otherwise the suffix inference decides.
     pub fn is_coupled_pair(&self, a: NetId, b: NetId) -> bool {
-        !a.is_none() && !b.is_none() && dp_complement(self.net_name(a)).as_deref() == Some(self.net_name(b))
+        if a.is_none() || b.is_none() {
+            return false;
+        }
+        let (na, nb) = (self.net_name(a), self.net_name(b));
+        match (crate::diffpair::explicit_pair(self, na), crate::diffpair::explicit_pair(self, nb)) {
+            (Some(p), _) => p.other(na) == Some(nb),
+            (None, Some(_)) => false,
+            (None, None) => dp_complement(na).as_deref() == Some(nb),
+        }
     }
 
     pub fn net_track_width(&self, net: NetId) -> Nm {

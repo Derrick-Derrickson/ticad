@@ -5,6 +5,7 @@ pub mod annot;
 pub mod area;
 pub mod board;
 pub mod expr;
+pub mod diffpair;
 pub mod ext;
 pub mod fab;
 pub mod footprint;
