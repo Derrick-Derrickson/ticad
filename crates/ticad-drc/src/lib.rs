@@ -721,7 +721,9 @@ pub fn sizes(b: &Board) -> Vec<Violation> {
         let it = ItemRef::Via(i as u32);
         let prims = [Prim::cap(via.pos, via.pos, via.size / 2)];
         check("via_diameter", it, &prims, via.net, via.pos, None, via.size);
-        check("annular_width", it, &prims, via.net, via.pos, None, (via.size - via.drill) / 2);
+        // The ring is the smallest over the layers the via is flashed on.
+        let ring = copper_stack_span(b, via.layers).into_iter().map(|l| (via.size_on(l) - via.drill) / 2).min().unwrap_or((via.size - via.drill) / 2);
+        check("annular_width", it, &prims, via.net, via.pos, None, ring);
         check("drill_out_of_range", it, &prims, via.net, via.pos, None, via.drill);
     }
     for (fi, f) in b.footprints.iter().enumerate() {
@@ -736,6 +738,13 @@ pub fn sizes(b: &Board) -> Vec<Violation> {
             if p.kind == PadKind::ThruHole {
                 check("drill_out_of_range", it, &prims, p.net, p.pos, None, m);
                 let mut ring = (p.size.0.min(p.size.1) - m) / 2;
+                if p.padstack.is_per_layer() {
+                    let stack = b.copper_stack();
+                    ring = p.layers.iter().filter(|l| stack.contains(l)).map(|l| {
+                        let s = p.size_on(l);
+                        (s.0.min(s.1) - m) / 2
+                    }).min().unwrap_or(ring);
+                }
                 // KiCad aggregates same-number pads and subtracts *their* holes: if another
                 // same-number pad's hole covers this pad's centre, the ring is 0.
                 let centre = P::from(p.pos + d.offset.rotated(p.angle));
@@ -757,6 +766,14 @@ pub fn sizes(b: &Board) -> Vec<Violation> {
         }
     }
     v
+}
+
+/// Copper layers from `span.0` to `span.1` inclusive.
+fn copper_stack_span(b: &ticad_model::Board, span: (LayerId, LayerId)) -> Vec<LayerId> {
+    let copper = b.copper_stack();
+    let ti = copper.iter().position(|l| *l == span.0).unwrap_or(0);
+    let bi = copper.iter().position(|l| *l == span.1).unwrap_or(copper.len().saturating_sub(1));
+    copper[ti.min(bi)..=ti.max(bi)].to_vec()
 }
 
 /// Holes as capsules (centreline + radius).

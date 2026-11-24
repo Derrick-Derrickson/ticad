@@ -42,7 +42,10 @@ impl Pad {
 
     /// Copper size on `layer`.
     pub fn size_on(&self, layer: LayerId) -> (Nm, Nm) {
-        self.padstack.layer_shape(layer).map_or(self.size, |s| s.size)
+        match self.padstack.layer_shape(layer).map(|s| s.size) {
+            Some(sz) if sz.0 > 0 && sz.1 > 0 => sz,
+            _ => self.size,
+        }
     }
 
     /// Copper shape on `layer`.

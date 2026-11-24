@@ -73,13 +73,16 @@ impl Padstack {
         self.layers.iter().find(|(l, _)| *l == key).map(|(_, s)| s)
     }
 
-    /// Does any layer differ from the owner's own shape?
+    /// Is this a non-normal padstack with entries (so the owner's own shape is not used on
+    /// every layer)? Entries equal to the owner's shape still count.
     pub fn is_per_layer(&self) -> bool {
         self.mode != PadstackMode::Normal && !self.layers.is_empty()
     }
 
     /// Read a KiCad `(padstack ...)` node.
-    pub fn from_node(e: &Sexpr) -> Padstack {
+    /// A missing `(shape)` falls back to the owner's shape, `fallback` (KiCad's via form has
+    /// no shape; a pad entry may omit it too).
+    pub fn from_node(e: &Sexpr, fallback: &PadShape) -> Padstack {
         let mode = e.child_str("mode").and_then(PadstackMode::from_name).unwrap_or_default();
         let mut layers = Vec::new();
         for c in e.children("layer") {
@@ -100,15 +103,25 @@ impl Padstack {
                     chamfer_ratio: c.child_f64("chamfer_ratio").unwrap_or(0.2),
                     corners: 0,
                 },
-                _ => PadShape::Rect,
+                Some("rect") => PadShape::Rect,
+                _ => fallback.clone(),
             };
             layers.push((l, LayerShape { shape, size }));
         }
         Padstack { uuid: String::new(), mode, layers }
     }
 
-    /// The KiCad `(padstack ...)` node, or `None` in `Normal` mode (KiCad writes none).
+    /// The KiCad `(padstack ...)` node for a pad, or `None` in `Normal` mode (KiCad writes none).
     pub fn to_node(&self) -> Option<Sexpr> {
+        self.node(false)
+    }
+
+    /// The KiCad `(padstack ...)` node for a via: one size per layer and no shape.
+    pub fn to_via_node(&self) -> Option<Sexpr> {
+        self.node(true)
+    }
+
+    fn node(&self, via: bool) -> Option<Sexpr> {
         if !self.is_per_layer() {
             return None;
         }
@@ -116,20 +129,32 @@ impl Padstack {
         let l = Sexpr::List;
         let mut v = vec![a("padstack"), l(vec![a("mode"), a(self.mode.name())])];
         for (layer, s) in &self.layers {
+            let lname = if self.mode == PadstackMode::FrontInnerBack && *layer == LayerId::inner(1) { "Inner".to_owned() } else { layer.name() };
+            if via {
+                v.push(l(vec![a("layer"), Sexpr::Str(lname), l(vec![a("size"), a(&fmt_mm(s.size.0.max(s.size.1)))])]));
+                continue;
+            }
             let (name, extra) = match &s.shape {
                 PadShape::Circle => ("circle", vec![]),
                 PadShape::Oval => ("oval", vec![]),
-                PadShape::RoundRect { rratio } => ("roundrect", vec![l(vec![a("roundrect_rratio"), a(&rratio.to_string())])]),
+                PadShape::RoundRect { rratio } => ("roundrect", vec![l(vec![a("roundrect_rratio"), a(&fmt_f(*rratio))])]),
                 PadShape::ChamferedRect { rratio, chamfer_ratio, .. } => (
                     "chamfered_rect",
-                    vec![l(vec![a("roundrect_rratio"), a(&rratio.to_string())]), l(vec![a("chamfer_ratio"), a(&chamfer_ratio.to_string())])],
+                    vec![l(vec![a("roundrect_rratio"), a(&fmt_f(*rratio))]), l(vec![a("chamfer_ratio"), a(&fmt_f(*chamfer_ratio))])],
                 ),
                 _ => ("rect", vec![]),
             };
-            let mut n = vec![a("layer"), Sexpr::Str(layer.name()), l(vec![a("shape"), a(name)]), l(vec![a("size"), a(&fmt_mm(s.size.0)), a(&fmt_mm(s.size.1))])];
+            let mut n = vec![a("layer"), Sexpr::Str(lname), l(vec![a("shape"), a(name)]), l(vec![a("size"), a(&fmt_mm(s.size.0)), a(&fmt_mm(s.size.1))])];
             n.extend(extra);
             v.push(l(n));
         }
         Some(l(v))
     }
+}
+
+/// A ratio the way KiCad writes it: up to six decimals, trailing zeros trimmed.
+fn fmt_f(x: f64) -> String {
+    let s = format!("{x:.6}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() || s == "-0" { "0".to_owned() } else { s.to_owned() }
 }

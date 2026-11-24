@@ -299,7 +299,7 @@ impl CopperIndex {
         };
         for (i, v) in b.vias.iter().enumerate() {
             let span = via_layers(&stack, v);
-            let (flash, holes) = split_flash(span, &v.unused, (v.layers.0, v.layers.1), |l| touches(v.net, l, v.pos, v.size / 2));
+            let (flash, holes) = split_flash(span, &v.unused, (v.layers.0, v.layers.1), |l| touches(v.net, l, v.pos, v.size_on(l) / 2));
             // One item per layer when the padstack gives layers different sizes.
             let groups: Vec<(LayerSet, Nm)> = if v.padstack.is_per_layer() {
                 flash.iter().map(|l| (LayerSet::single(l), v.size_on(l))).collect()
@@ -338,9 +338,11 @@ impl CopperIndex {
                     continue;
                 }
                 let ends_pair = (stack[0], *stack.last().unwrap());
-                let r = p.size.0.max(p.size.1) / 2;
                 let (flash, holes) = if p.kind == PadKind::ThruHole {
-                    split_flash(layers, &p.unused, ends_pair, |l| touches(p.net, l, p.pos, r))
+                    split_flash(layers, &p.unused, ends_pair, |l| {
+                        let sz = p.size_on(l);
+                        touches(p.net, l, p.pos, sz.0.max(sz.1) / 2)
+                    })
                 } else {
                     (layers, LayerSet::EMPTY)
                 };

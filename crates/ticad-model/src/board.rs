@@ -159,7 +159,10 @@ impl Via {
 
     /// Pad diameter on `layer` (the larger side of the layer's size).
     pub fn size_on(&self, layer: LayerId) -> Nm {
-        self.padstack.layer_shape(layer).map_or(self.size, |s| s.size.0.max(s.size.1))
+        match self.padstack.layer_shape(layer).map(|s| s.size.0.max(s.size.1)) {
+            Some(d) if d > 0 => d,
+            _ => self.size,
+        }
     }
 
     /// Pad shape on `layer`.

@@ -67,7 +67,7 @@ pub fn via_node(b: &Board, v: &Via, nf: &NetFmtHandle) -> Sexpr {
     n.push(l(vec![a("size"), a(fmt_mm(v.size))]));
     n.push(l(vec![a("drill"), a(fmt_mm(v.drill))]));
     n.push(l(vec![a("layers"), st(v.layers.0.name()), st(v.layers.1.name())]));
-    n.extend(v.padstack.to_node());
+    n.extend(v.padstack.to_via_node());
     if v.locked {
         n.push(l(vec![a("locked"), a("yes")]));
     }
