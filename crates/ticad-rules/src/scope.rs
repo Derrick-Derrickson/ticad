@@ -383,14 +383,16 @@ fn via_type(b: &Board, v: &Via) -> &'static str {
     }
 }
 
-fn type_name(it: ItemRef) -> &'static str {
-    match it {
+fn type_name(it: ItemRef) -> Option<&'static str> {
+    Some(match it {
+        // `Track(u32::MAX)` is the "no item" subject of a net rule: it has no type.
+        ItemRef::Track(u32::MAX) => return None,
         ItemRef::Track(_) => "Track",
         ItemRef::Via(_) => "Via",
         ItemRef::Pad { .. } => "Pad",
         ItemRef::ZoneFill { .. } => "Zone",
         ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_) => "Graphic",
-    }
+    })
 }
 
 impl Ctx<'_> {
@@ -411,7 +413,7 @@ impl Ctx<'_> {
         match name {
             "NetClass" => Val::S(b.netclass_for(s.net).map_or("Default".into(), |c| c.name.clone())),
             "NetName" => Val::S(b.net_name(s.net).to_owned()),
-            "Type" => Val::S(type_name(s.item).into()),
+            "Type" => type_name(s.item).map_or(Val::Null, |t| Val::S(t.into())),
             // KiCad's `Layer` is the item's own (primary) layer, not the layer being tested.
             "Layer" => Val::S(match s.item {
                 // A track being drawn is not on the board yet: its own layer is the one tested.

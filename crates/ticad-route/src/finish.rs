@@ -15,6 +15,7 @@ use ticad_conn::RatsnestEdge;
 use ticad_geom::prim::gap;
 use ticad_geom::{CopperIndex, CopperItem, ItemRef, Prim};
 use ticad_model::*;
+use ticad_rules::stored::{self, CornerStyle, StoredRule};
 
 #[derive(Clone, Debug)]
 pub struct FinishOptions {
@@ -65,18 +66,22 @@ pub fn finish(b: &Board, o: &FinishOptions) -> Finished {
     let mut done = Finished { before, ..Default::default() };
     // Connections already given up on (net + end points), so each is tried once per state.
     let mut tried: HashSet<(NetId, Point, Point)> = HashSet::new();
+    let rules = stored::stored_rules(b);
     loop {
         if t0.elapsed() > o.budget {
             done.log.push("time budget used up".into());
             break;
         }
         let mut edges = ticad_conn::ratsnest(&work);
-        edges.sort_by(|a, c| a.length.total_cmp(&c.length));
+        order(&mut edges, &work, &rules);
         let Some(e) = edges.into_iter().find(|e| !tried.contains(&key(e))) else { break };
         tried.insert(key(&e));
         let name = work.net_name(e.net).to_owned();
+        if let Some(c) = stored::corner_style(&rules, &work, e.net).filter(|c| !octilinear(*c)) {
+            done.log.push(format!("[{name}] {} -> {}: corner style {} is not produced by the finishing router; routed octilinear", e.a, e.b, c.as_str()));
+        }
         let idx = CopperIndex::build(&work);
-        match route_edge(&work, &idx, &e, o) {
+        match route_edge(&work, &idx, &e, o, &rules) {
             Ok(r) => {
                 let was = unrouted(&work);
                 let mut nb = work.clone();
@@ -99,7 +104,7 @@ pub fn finish(b: &Board, o: &FinishOptions) -> Finished {
             Err(_) => {}
         }
         let deadline = t0 + o.budget;
-        match rip_and_route(&work, &idx, &e, o, 2, &HashSet::new(), deadline) {
+        match rip_and_route(&work, &idx, &e, o, &rules, 2, &HashSet::new(), deadline) {
             Ok((nb, note)) => {
                 work = nb;
                 done.routed_by_rip += 1;
@@ -146,8 +151,30 @@ fn auto_opts(o: &FinishOptions) -> AutoOptions {
     AutoOptions { layers: o.layers.clone(), ..Default::default() }
 }
 
+/// The auto-router options for a connection of `net`: a net whose corner style is 90 degrees is
+/// routed on the orthogonal directions only (REQ_RUL_143).
+fn auto_opts_for(o: &FinishOptions, b: &Board, rules: &[StoredRule], net: NetId) -> AutoOptions {
+    AutoOptions { orthogonal: stored::corner_style(rules, b, net) == Some(CornerStyle::Deg90), ..auto_opts(o) }
+}
+
 fn key(e: &RatsnestEdge) -> (NetId, Point, Point) {
     (e.net, e.a, e.b)
+}
+
+/// Connections in routing order: by routing priority (a lower number first; see
+/// `ticad_rules::stored`, which states the convention), then shortest first. With no priority
+/// rules this is shortest first.
+fn order(edges: &mut Vec<RatsnestEdge>, b: &Board, rules: &[StoredRule]) {
+    let mut keyed: Vec<(i64, RatsnestEdge)> = edges.drain(..).map(|e| (stored::routing_priority(rules, b, e.net).unwrap_or(i64::MAX), e)).collect();
+    keyed.sort_by(|x, y| x.0.cmp(&y.0).then(x.1.length.total_cmp(&y.1.length)));
+    edges.extend(keyed.into_iter().map(|(_, e)| e));
+}
+
+/// The corner styles the finishing router produces: 45 degrees (the octilinear search) and 90
+/// degrees (the orthogonal search). Rounded and any-angle corners are stored for the engines
+/// that draw them.
+fn octilinear(c: CornerStyle) -> bool {
+    matches!(c, CornerStyle::Deg45 | CornerStyle::Deg90)
 }
 
 fn add_route(b: &mut Board, r: &Route) {
@@ -197,15 +224,16 @@ fn begin(b: &Board, idx: &CopperIndex, net: NetId, start: &(Option<String>, Poin
 }
 
 /// Route connection `e` with the walkaround router (either direction, any start layer).
-fn route_edge(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions) -> Result<Route, String> {
+fn route_edge(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions, rules: &[StoredRule]) -> Result<Route, String> {
     let mut last = "no start layer".to_owned();
+    let ao = auto_opts_for(o, b, rules, e.net);
     // Both directions: the search window and the cleared end areas make it asymmetric.
     for (from, at, to, tat) in [(e.a_item, e.a, e.b_item, e.b), (e.b_item, e.b, e.a_item, e.a)] {
         let tl = target_layers(idx, to);
-        let allowed = auto_opts(o).track_layers(b);
+        let allowed = ao.track_layers(b);
         for s in starts(b, idx, from, at).into_iter().filter(|s| allowed.contains(&s.2)) {
             let Some(mut r) = begin(b, idx, e.net, &s) else { continue };
-            match auto::autoroute(b, idx, &mut r, tat, tl, &auto_opts(o)) {
+            match auto::autoroute(b, idx, &mut r, tat, tl, &ao) {
                 Ok(_) => return Ok(r),
                 Err(why) => last = why,
             }
@@ -412,14 +440,14 @@ fn touches_inside(o: &Track, p: Point) -> bool {
 /// (ripping up again, `depth` levels deep, without touching `protected` items or the new route).
 /// Returns the new board if fewer connections are unrouted than before.
 #[allow(clippy::too_many_arguments)]
-fn rip_and_route(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions, depth: usize, protected: &HashSet<String>, deadline: Instant) -> Result<(Board, String), String> {
+fn rip_and_route(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions, rules: &[StoredRule], depth: usize, protected: &HashSet<String>, deadline: Instant) -> Result<(Board, String), String> {
     let mut why = String::from("no path even through other nets");
     // A cheap rip cost finds short paths that rip more; a dear one rips less.
     for cost in [o.rip_cost, o.rip_cost * 4.0] {
         if Instant::now() > deadline {
             return Err("time budget used up".into());
         }
-        match rip_and_route_at(b, idx, e, o, cost, depth, protected, deadline) {
+        match rip_and_route_at(b, idx, e, o, rules, cost, depth, protected, deadline) {
             Ok(x) => return Ok(x),
             Err(w) => why = w,
         }
@@ -428,18 +456,19 @@ fn rip_and_route(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptio
 }
 
 #[allow(clippy::too_many_arguments)]
-fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions, cost: f64, depth: usize, protected: &HashSet<String>, deadline: Instant) -> Result<(Board, String), String> {
+fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions, rules: &[StoredRule], cost: f64, depth: usize, protected: &HashSet<String>, deadline: Instant) -> Result<(Board, String), String> {
     let before = unrouted(b);
     let filter = |it: &CopperItem| rippable(it, b, e.net, protected);
     let ripup = RipUp { rippable: &filter, cost };
+    let ao = auto_opts_for(o, b, rules, e.net);
     // Plan through rippable items.
     let mut planned = None;
     'outer: for (from, at, to, tat) in [(e.a_item, e.a, e.b_item, e.b), (e.b_item, e.b, e.a_item, e.a)] {
         let tl = target_layers(idx, to);
-        let allowed = auto_opts(o).track_layers(b);
+        let allowed = ao.track_layers(b);
         for s in starts(b, idx, from, at).into_iter().filter(|s| allowed.contains(&s.2)) {
             let Some(r) = begin(b, idx, e.net, &s) else { continue };
-            if let Ok(steps) = auto::plan_with(b, idx, &r, tat, tl, &auto_opts(o), Some(&ripup)) {
+            if let Ok(steps) = auto::plan_with(b, idx, &r, tat, tl, &ao, Some(&ripup)) {
                 planned = Some((r, steps));
                 break 'outer;
             }
@@ -472,7 +501,7 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
     let mut work = b.clone();
     rip(&mut work, &rt, &rv);
     let idx2 = CopperIndex::build(&work);
-    let r = route_edge(&work, &idx2, e, o).map_err(|why| format!("ripped {} items but still could not route: {why}", rt.len() + rv.len()))?;
+    let r = route_edge(&work, &idx2, e, o, rules).map_err(|why| format!("ripped {} items but still could not route: {why}", rt.len() + rv.len()))?;
     add_route(&mut work, &r);
     // The new route may not be ripped by the repairs below.
     let mut keep = protected.clone();
@@ -484,17 +513,17 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
     let mut given_up: HashSet<(NetId, Point, Point)> = HashSet::new();
     loop {
         let mut edges: Vec<RatsnestEdge> = ticad_conn::ratsnest(&work).into_iter().filter(|x| ripped_nets.contains(&x.net) && !given_up.contains(&key(x))).collect();
-        edges.sort_by(|a, c| a.length.total_cmp(&c.length));
+        order(&mut edges, &work, rules);
         let Some(x) = edges.into_iter().next() else { break };
         let idx3 = CopperIndex::build(&work);
-        match route_edge(&work, &idx3, &x, o) {
+        match route_edge(&work, &idx3, &x, o, rules) {
             Ok(r) => {
                 add_route(&mut work, &r);
                 keep.extend(r.tracks.iter().map(|t| t.uuid.clone()));
                 keep.extend(r.vias.iter().map(|v| v.uuid.clone()));
                 rerouted += 1;
             }
-            Err(_) if depth > 0 && Instant::now() < deadline => match rip_and_route(&work, &idx3, &x, o, depth - 1, &keep, deadline) {
+            Err(_) if depth > 0 && Instant::now() < deadline => match rip_and_route(&work, &idx3, &x, o, rules, depth - 1, &keep, deadline) {
                 Ok((nb, _)) => {
                     work = nb;
                     rerouted += 1;
