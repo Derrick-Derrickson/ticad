@@ -33,23 +33,21 @@ pub struct Session {
 fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
     use ticad_model::geom::{pad_bbox, track_bbox};
     use ticad_model::Rect;
-    let via = |v: &ticad_model::Via| Rect::from_points(v.pos, v.pos).inflate(v.size / 2);
-    let fp = |f: &ticad_model::Footprint| {
-        let mut r = f.pads.iter().fold(Rect::EMPTY, |r, p| r.union(&pad_bbox(p)));
-        for g in &f.graphics {
-            r = r.union(&ticad_model::geom::graphic_bbox(g));
-        }
-        r
+    let (via, fp) = (via_bounds, footprint_bounds);
+    let existing = match op {
+        Op::Remove(r) => crate::ops::find_item(b, r),
+        Op::Replace(i) => crate::ops::find_item(b, &crate::ops::ItemRef::new(i.kind(), i.uuid())),
+        _ => None,
     };
     Some(match op {
         Op::AddTrack(t) => track_bbox(t),
         Op::AddVia(v) => via(v),
-        Op::RemoveTrack { uuid } | Op::SetNet { uuid, .. } => match (b.tracks.iter().find(|t| t.uuid == *uuid), b.vias.iter().find(|v| v.uuid == *uuid)) {
+        Op::RemoveTrack { uuid } | Op::SetNet { uuid, .. } => match (b.tracks.by_uuid(uuid).and_then(|i| b.tracks.get(i)), b.vias.by_uuid(uuid).and_then(|i| b.vias.get(i))) {
             (Some(t), _) => track_bbox(t),
             (_, Some(v)) => via(v),
             _ => Rect::EMPTY,
         },
-        Op::RemoveVia { uuid } => b.vias.iter().find(|v| v.uuid == *uuid).map_or(Rect::EMPTY, via),
+        Op::RemoveVia { uuid } => b.vias.by_uuid(uuid).and_then(|i| b.vias.get(i)).map_or(Rect::EMPTY, via),
         Op::PlaceFootprint { reference, .. } => b.footprints.iter().find(|f| f.reference == *reference).map_or(Rect::EMPTY, fp),
         Op::SetPadNet { reference, pad, .. } => b
             .footprints
@@ -58,7 +56,60 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             .and_then(|f| f.pads.iter().find(|p| p.number == *pad))
             .map_or(Rect::EMPTY, pad_bbox),
         Op::SetZoneFills { .. } => return None,
+        Op::Add(item) | Op::Insert { item, .. } => return item_bounds(item),
+        Op::AddPad { pad, .. } => pad_bbox(pad),
+        Op::Remove(_) => return existing.and_then(|i| item_bounds(&i)),
+        // Old and new bounds: the item as stored now, and the replacement.
+        Op::Replace(item) => match (item_bounds(item), existing.and_then(|i| item_bounds(&i))) {
+            (Some(a), Some(b)) => a.union(&b),
+            _ => return None,
+        },
+        Op::SetSetting { .. } => return None,
     })
+}
+
+/// Bounds of one item on its layers (None = affects the whole board; empty = no geometry).
+fn item_bounds(item: &ticad_model::Item) -> Option<ticad_model::Rect> {
+    use ticad_model::geom::{graphic_bbox, pad_bbox, track_bbox};
+    use ticad_model::{Item, Rect};
+    Some(match item {
+        Item::Track(t) => track_bbox(t),
+        Item::Via(v) => via_bounds(v),
+        Item::Pad(p) => pad_bbox(p),
+        Item::Graphic(g) => graphic_bbox(g),
+        Item::Footprint(f) => footprint_bounds(f),
+        Item::Zone(z) => {
+            let mut r = Rect::EMPTY;
+            for p in z.outline.iter().flatten().chain(z.fills.iter().flat_map(|(_, p)| p)) {
+                r.add_point(*p);
+            }
+            r
+        }
+        // Kinds whose bounds are not known yet (or that other items reference): the whole board.
+        // Listed explicitly so a new kind forces a decision here.
+        Item::Stackup(_)
+        | Item::Padstack(_)
+        | Item::PadShape(_)
+        | Item::Area(_)
+        | Item::Variant(_)
+        | Item::Group(_)
+        | Item::FabNote(_)
+        | Item::Region(_)
+        | Item::Text(_)
+        | Item::Dimension(_)
+        | Item::Table(_)
+        | Item::Barcode(_) => return None,
+    })
+}
+
+fn via_bounds(v: &ticad_model::Via) -> ticad_model::Rect {
+    ticad_model::Rect::from_points(v.pos, v.pos).inflate(v.size / 2)
+}
+
+fn footprint_bounds(f: &ticad_model::Footprint) -> ticad_model::Rect {
+    use ticad_model::geom::{graphic_bbox, pad_bbox};
+    let r = f.pads.iter().fold(ticad_model::Rect::EMPTY, |r, p| r.union(&pad_bbox(p)));
+    f.graphics.iter().fold(r, |r, g| r.union(&graphic_bbox(g)))
 }
 
 #[derive(Debug)]
@@ -152,7 +203,8 @@ impl Session {
                 }
                 Err(e) => {
                     for i in inv.into_iter().rev() {
-                        let _ = ops::apply(&mut self.board, i);
+                        let r = ops::apply(&mut self.board, i);
+                        debug_assert!(r.is_ok(), "rollback failed: {r:?}");
                     }
                     return Err(e.into());
                 }
@@ -196,7 +248,9 @@ impl Session {
         let mut area = Some(ticad_model::Rect::EMPTY);
         for op in g {
             let before = op_bounds(&self.board, &op);
-            if let Ok(i) = ops::apply(&mut self.board, op) {
+            let r = ops::apply(&mut self.board, op);
+            debug_assert!(r.is_ok(), "replay failed: {r:?}");
+            if let Ok(i) = r {
                 area = grow(area, before, op_bounds(&self.board, &i));
                 inv.push(i);
             }
@@ -304,7 +358,7 @@ impl Session {
 fn label(inv: &[Op]) -> String {
     let (mut at, mut rt, mut av, mut rv, mut fills) = (0, 0, 0, 0, 0);
     let mut moved: Vec<&str> = Vec::new();
-    let mut nets = 0;
+    let (mut nets, mut other) = (0, 0);
     for op in inv {
         match op {
             Op::RemoveTrack { .. } => at += 1,
@@ -314,6 +368,7 @@ fn label(inv: &[Op]) -> String {
             Op::PlaceFootprint { reference, .. } => moved.push(reference),
             Op::SetZoneFills { .. } => fills += 1,
             Op::SetNet { .. } | Op::SetPadNet { .. } => nets += 1,
+            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } => other += 1,
         }
     }
     let mut parts = Vec::new();
@@ -330,6 +385,9 @@ fn label(inv: &[Op]) -> String {
     }
     if nets > 0 {
         parts.push(format!("{nets} net changes"));
+    }
+    if other > 0 {
+        parts.push(format!("{other} item edits"));
     }
     if parts.is_empty() {
         "(no change)".into()

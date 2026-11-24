@@ -151,8 +151,12 @@ fn key(e: &RatsnestEdge) -> (NetId, Point, Point) {
 }
 
 fn add_route(b: &mut Board, r: &Route) {
-    b.tracks.extend(r.tracks.iter().cloned());
-    b.vias.extend(r.vias.iter().cloned());
+    for t in &r.tracks {
+        b.tracks.push(t.clone());
+    }
+    for v in &r.vias {
+        b.vias.push(v.clone());
+    }
 }
 
 /// Ways to start a route at one end of a connection: (start, layer).
@@ -299,10 +303,9 @@ fn rip(b: &mut Board, tracks: &HashSet<String>, vias: &HashSet<String>) {
     let mut touched = frontier.clone();
     // A remaining track of the net ending at a frontier point with nothing else there is a stub.
     while let Some((net, p)) = frontier.pop() {
-        let at: Vec<usize> = b
+        let at: Vec<ticad_model::store::ItemId> = b
             .tracks
-            .iter()
-            .enumerate()
+            .iter_ids()
             .filter(|(_, t)| t.net == net && matches!(t.geom, TrackGeom::Segment { .. }))
             .filter(|(_, t)| {
                 let (a, e) = t.endpoints();

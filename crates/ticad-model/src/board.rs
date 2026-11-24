@@ -1,5 +1,6 @@
 //! Typed board model.
 
+use crate::store::{HasUuid, Store};
 use crate::layer::{LayerId, LayerSet};
 use crate::units::{Nm, Point, Rect};
 use std::collections::HashMap;
@@ -24,6 +25,21 @@ pub struct LayerDef {
     /// "signal", "power", "mixed", "jumper", "user"
     pub kind: String,
     pub user_name: Option<String>,
+    /// User-assigned function of a user or mechanical layer ("assembly drawing", ...).
+    pub function: Option<String>,
+}
+
+impl LayerDef {
+    /// The name shown in replies and outputs: the user name, else the canonical name.
+    pub fn name(&self) -> String {
+        self.user_name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| self.id.name())
+    }
+}
+
+impl std::fmt::Display for LayerDef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -133,6 +149,18 @@ pub struct Via {
     pub uuid: String,
 }
 
+impl HasUuid for Track {
+    fn uuid(&self) -> &str {
+        &self.uuid
+    }
+}
+
+impl HasUuid for Via {
+    fn uuid(&self) -> &str {
+        &self.uuid
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Zone {
     pub net: NetId,
@@ -228,13 +256,20 @@ pub struct Rules {
 
 /// A process-wide unique stamp for one state of a board's netclass rules. Equality of
 /// `Rules` ignores it (two rule sets with the same contents are equal).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub(crate) struct Generation(pub(crate) u64);
 
 impl Generation {
     pub(crate) fn fresh() -> Generation {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Generation(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+/// Prints nothing identifying: a generation is not part of the rules' contents.
+impl std::fmt::Debug for Generation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Generation")
     }
 }
 
@@ -343,12 +378,15 @@ pub fn dp_complement(name: &str) -> Option<String> {
 pub struct Board {
     pub version: u32,
     pub layers: Vec<LayerDef>,
+    /// Front/back layer pairs (a layer swaps with its partner when a footprint flips).
+    pub layer_pairs: crate::layerdefs::LayerPairs,
+    pub origins: crate::layerdefs::Origins,
     /// Net names; index = NetId. `nets[0] == ""`.
     pub nets: Vec<String>,
     pub net_index: HashMap<String, NetId>,
     pub footprints: Vec<Footprint>,
-    pub tracks: Vec<Track>,
-    pub vias: Vec<Via>,
+    pub tracks: Store<Track>,
+    pub vias: Store<Via>,
     pub zones: Vec<Zone>,
     pub graphics: Vec<Graphic>,
     // Kinds added by the data-model tasks; each is filled by its own module.
@@ -487,7 +525,7 @@ impl Board {
     /// Netclass applying to a net: the highest-priority class it belongs to (falls back to
     /// the Default class / board rules). See `netclass::classes_of` for all memberships.
     pub fn netclass_for(&self, net: NetId) -> Option<&NetClass> {
-        crate::netclass::best_class(self, net).map(|i| &self.rules.netclasses[i])
+        crate::netclass::best_class(self, net).map(|i| &self.rules.netclasses()[i])
     }
 
     /// The net's effective class parameters (per-parameter fall-through across its classes).

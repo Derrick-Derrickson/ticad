@@ -490,6 +490,9 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Tests: req_rul_008_router_uses_preferred_drc_checks_limits (width rule 0.15/0.2/0.3: a new route
   is 0.2 wide; 0.14 and 0.31 tracks are violations, 0.15 and 0.3 are not);
   req_rul_009_value_per_layer_and_layer_group (different widths on outer, inner and one named layer).
+- Status: `Rule` keeps one `condition` instead of `scope_a`/`scope_b`, and the `RuleSet` is parsed from
+  `Board::custom_rules` text rather than held on the board; file order decides precedence, so
+  `priority` is informational.
 - Review focus: rule kinds are an enum with a string form, not free strings; KiCad `.kicad_dru`
   rules still load to the same values.
 

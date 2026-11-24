@@ -44,21 +44,6 @@ impl LayerId {
     pub fn is_back(self) -> bool {
         matches!(self, Self::B_CU | Self::B_MASK | Self::B_SILKS | Self::B_ADHES | Self::B_PASTE | Self::B_CRTYD | Self::B_FAB)
     }
-    /// Mirror front<->back (used when a footprint is flipped). Inner copper maps by the
-    /// caller, since it depends on the copper layer count.
-    pub fn flipped(self) -> LayerId {
-        const PAIRS: [(u8, u8); 7] = [(0, 2), (1, 3), (5, 7), (9, 11), (13, 15), (31, 29), (35, 33)];
-        for (a, b) in PAIRS {
-            if self.0 == a {
-                return LayerId(b);
-            }
-            if self.0 == b {
-                return LayerId(a);
-            }
-        }
-        self
-    }
-
     /// Canonical file name ("F.Cu", "In3.Cu", "User.2", ...).
     pub fn name(self) -> String {
         match self.0 {

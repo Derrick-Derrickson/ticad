@@ -206,8 +206,8 @@ impl Board {
     pub fn item(&self, id: ItemId) -> Option<Item> {
         let i = id.index as usize;
         Some(match id.kind {
-            ItemKind::Track => Item::Track(self.tracks.get(i)?.clone()),
-            ItemKind::Via => Item::Via(self.vias.get(i)?.clone()),
+            ItemKind::Track => Item::Track(self.tracks.nth(i)?.clone()),
+            ItemKind::Via => Item::Via(self.vias.nth(i)?.clone()),
             ItemKind::Pad => Item::Pad(self.footprints.get(i)?.pads.get(id.sub as usize)?.clone()),
             ItemKind::Footprint => Item::Footprint(self.footprints.get(i)?.clone()),
             ItemKind::Zone => Item::Zone(self.zones.get(i)?.clone()),

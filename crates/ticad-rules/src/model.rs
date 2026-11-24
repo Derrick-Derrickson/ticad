@@ -18,26 +18,154 @@ pub enum LayerSel {
     One(LayerId),
 }
 
+/// The constraint a rule sets. `as_str` gives the `.kicad_dru` spelling; unknown spellings are
+/// kept in `Other` so a file round-trips.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum RuleKind {
+    Clearance,
+    HoleClearance,
+    TrackWidth,
+    ViaDiameter,
+    HoleSize,
+    AnnularWidth,
+    DiffPairGap,
+    DiffPairUncoupled,
+    Length,
+    Skew,
+    Other(String),
+}
+
+impl RuleKind {
+    pub fn as_str(&self) -> &str {
+        match self {
+            RuleKind::Clearance => "clearance",
+            RuleKind::HoleClearance => "hole_clearance",
+            RuleKind::TrackWidth => "track_width",
+            RuleKind::ViaDiameter => "via_diameter",
+            RuleKind::HoleSize => "hole_size",
+            RuleKind::AnnularWidth => "annular_width",
+            RuleKind::DiffPairGap => "diff_pair_gap",
+            RuleKind::DiffPairUncoupled => "diff_pair_uncoupled",
+            RuleKind::Length => "length",
+            RuleKind::Skew => "skew",
+            RuleKind::Other(s) => s,
+        }
+    }
+}
+
+impl std::str::FromStr for RuleKind {
+    type Err = std::convert::Infallible;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "clearance" => RuleKind::Clearance,
+            "hole_clearance" => RuleKind::HoleClearance,
+            "track_width" => RuleKind::TrackWidth,
+            "via_diameter" => RuleKind::ViaDiameter,
+            "hole_size" => RuleKind::HoleSize,
+            "annular_width" => RuleKind::AnnularWidth,
+            "diff_pair_gap" => RuleKind::DiffPairGap,
+            "diff_pair_uncoupled" => RuleKind::DiffPairUncoupled,
+            "length" => RuleKind::Length,
+            "skew" => RuleKind::Skew,
+            o => RuleKind::Other(o.to_owned()),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Severity {
+    Ignore,
+    Warning,
+    #[default]
+    Error,
+}
+
+impl MinOptMax {
+    /// The preferred value clamped into the limits (the minimum wins if they conflict).
+    pub fn preferred(&self) -> Option<Nm> {
+        let mut v = self.opt?;
+        if let Some(m) = self.max {
+            v = v.min(m);
+        }
+        if let Some(m) = self.min {
+            v = v.max(m);
+        }
+        Some(v)
+    }
+}
+
+/// Values per layer selector. The value for a layer is the last entry whose selector covers it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LayerValues(pub Vec<(LayerSel, MinOptMax)>);
+
+impl LayerValues {
+    pub fn for_layer(&self, l: Option<LayerId>, b: &Board) -> Option<MinOptMax> {
+        self.0.iter().rev().find(|(s, _)| sel_covers(s, l, b)).map(|(_, v)| v.clone())
+    }
+}
+
+pub(crate) fn sel_covers(s: &LayerSel, l: Option<LayerId>, b: &Board) -> bool {
+    let Some(l) = l else { return true };
+    match s {
+        LayerSel::Any => true,
+        LayerSel::Outer => l == LayerId::F_CU || l == LayerId::B_CU,
+        LayerSel::Inner => l.is_copper() && l != LayerId::F_CU && l != LayerId::B_CU && b.copper_layers().contains(l),
+        LayerSel::One(x) => *x == l,
+    }
+}
+
+/// One typed rule: one `kind`, applying to the items its `condition` (the scope of side A and,
+/// when it names `B`, side B) selects, with a `MinOptMax` per layer selector. A `.kicad_dru`
+/// rule with several constraints loads as one `Rule` per constraint.
 #[derive(Clone, Debug)]
 pub struct Rule {
     pub name: String,
-    pub layer: LayerSel,
+    pub kind: RuleKind,
     pub condition: Option<Expr>,
-    /// constraint type -> values (clearance, track_width, hole_size, via_diameter, diff_pair_gap, ...)
-    pub constraints: Vec<(String, MinOptMax)>,
+    pub values: LayerValues,
+    pub severity: Severity,
+    pub enabled: bool,
+    /// Position in the rule text; later rules win on a tie.
+    pub priority: usize,
 }
 
 impl Rule {
-    pub fn constraint(&self, kind: &str) -> Option<&MinOptMax> {
-        self.constraints.iter().find(|(k, _)| k == kind).map(|(_, v)| v)
-    }
-    pub fn layer_ok(&self, l: Option<LayerId>, b: &Board) -> bool {
-        let Some(l) = l else { return true };
-        match &self.layer {
-            LayerSel::Any => true,
-            LayerSel::Outer => l == LayerId::F_CU || l == LayerId::B_CU,
-            LayerSel::Inner => l.is_copper() && l != LayerId::F_CU && l != LayerId::B_CU && b.copper_layers().contains(l),
-            LayerSel::One(x) => *x == l,
+    /// The values this rule sets for `kind` on layer `l` (any layer when `None`).
+    pub fn value_on(&self, kind: &RuleKind, l: Option<LayerId>, b: &Board) -> Option<MinOptMax> {
+        if &self.kind != kind {
+            return None;
         }
+        self.values.for_layer(l, b)
+    }
+    /// The first value of a rule of `kind`, whatever its layer selector.
+    pub fn constraint(&self, kind: &RuleKind) -> Option<&MinOptMax> {
+        if &self.kind != kind {
+            return None;
+        }
+        self.values.0.first().map(|(_, v)| v)
+    }
+    /// The largest minimum this rule of `kind` sets on any layer (a sound bound for filters).
+    pub fn bound(&self, kind: &RuleKind) -> Option<Nm> {
+        if &self.kind != kind {
+            return None;
+        }
+        self.values.0.iter().filter_map(|(_, v)| v.min).max()
+    }
+}
+
+/// The parsed rules of a board (`Board::custom_rules` holds the text), in priority order.
+#[derive(Clone, Debug, Default)]
+pub struct RuleSet(pub Vec<Rule>);
+
+impl RuleSet {
+    pub fn parse(src: &str) -> RuleSet {
+        RuleSet(crate::parse_rules(src))
+    }
+}
+
+impl std::ops::Deref for RuleSet {
+    type Target = [Rule];
+    fn deref(&self) -> &[Rule] {
+        &self.0
     }
 }

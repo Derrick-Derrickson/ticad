@@ -31,6 +31,39 @@ impl LengthUnit {
     }
 }
 
+impl LengthUnit {
+    /// The suffix `parse_length` reads back.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            LengthUnit::Mm => "mm",
+            LengthUnit::Mil => "mil",
+            LengthUnit::In => "in",
+            LengthUnit::Um => "um",
+        }
+    }
+}
+
+/// Format `nm` in `unit` with exactly `precision` decimals (rounded half away from zero, display
+/// only) and the unit suffix, e.g. `format_length(25_400_000, Mil, 1)` is `"1000.0mil"`.
+pub fn format_length(nm: Nm, unit: LengthUnit, precision: u32) -> String {
+    let precision = precision.min(9);
+    let pow = 10i128.pow(precision);
+    let u = unit.nm() as i128;
+    let num = (nm as i128).abs() * pow;
+    let mut q = num / u;
+    if (num % u) * 2 >= u {
+        q += 1;
+    }
+    let (int, frac) = (q / pow, q % pow);
+    let sign = if nm < 0 && q != 0 { "-" } else { "" };
+    let sfx = unit.suffix();
+    if precision == 0 {
+        format!("{sign}{int}{sfx}")
+    } else {
+        format!("{sign}{int}.{frac:0w$}{sfx}", w = precision as usize)
+    }
+}
+
 /// A parse failure with the 1-based character column where it was detected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumError {
@@ -119,26 +152,16 @@ fn col(text: &str, i: usize) -> usize {
     text[..i].chars().count() + 1
 }
 
-/// Scan `text` in place, without allocating. With `allow_tail` false the text must be exactly
-/// `[+-]digits[.digits]`: no spaces and no suffix.
-fn split(text: &str, allow_tail: bool) -> Result<Split<'_>, NumError> {
+/// Space or tab: the only whitespace numeric input skips.
+pub(crate) fn is_blank(c: u8) -> bool {
+    c == b' ' || c == b'\t'
+}
+
+/// Scan `[digits][.digits]` from byte `i`. Returns the mantissa, the number of decimal places and
+/// the end offset. Shared by `split` and the expression parser so both give the same errors.
+pub(crate) fn scan_digits(text: &str, mut i: usize) -> Result<(i128, u32, usize), NumError> {
     let b = text.as_bytes();
-    let mut i = 0;
-    if allow_tail {
-        while i < b.len() && b[i] == b' ' {
-            i += 1;
-        }
-    }
-    let mut neg = false;
-    if i < b.len() && (b[i] == b'-' || b[i] == b'+') {
-        neg = b[i] == b'-';
-        i += 1;
-    }
-    let num_col = col(text, i);
-    let mut mant: i128 = 0;
-    let mut digits = 0usize;
-    let mut scale = 0u32;
-    let mut seen_dot = false;
+    let (mut mant, mut digits, mut scale, mut seen_dot) = (0i128, 0usize, 0u32, false);
     while i < b.len() {
         let c = b[i];
         if c.is_ascii_digit() {
@@ -168,24 +191,54 @@ fn split(text: &str, allow_tail: bool) -> Result<Split<'_>, NumError> {
             None => err(col(text, i), "expected a number"),
         };
     }
+    Ok((mant, scale, i))
+}
+
+/// Skip blanks, then scan an alphabetic unit suffix (possibly empty) from byte `i`. Returns the
+/// suffix, its 1-based column and the end offset (just after the suffix). Rejects `e` exponents.
+pub(crate) fn scan_suffix(text: &str, mut i: usize) -> Result<(&str, usize, usize), NumError> {
+    let b = text.as_bytes();
+    while i < b.len() && is_blank(b[i]) {
+        i += 1;
+    }
+    let col_ = col(text, i);
+    let start = i;
+    while i < b.len() && b[i].is_ascii_alphabetic() {
+        i += 1;
+    }
+    let suffix = &text[start..i];
+    if (suffix == "e" || suffix == "E") && b.get(i).is_some_and(|c| c.is_ascii_digit() || *c == b'-' || *c == b'+') {
+        return err(col_, "exponent notation ('e') is not supported");
+    }
+    Ok((suffix, col_, i))
+}
+
+/// Scan `text` in place, without allocating. With `allow_tail` false the text must be exactly
+/// `[+-]digits[.digits]`: no spaces and no suffix.
+fn split(text: &str, allow_tail: bool) -> Result<Split<'_>, NumError> {
+    let b = text.as_bytes();
+    let mut i = 0;
+    if allow_tail {
+        while i < b.len() && is_blank(b[i]) {
+            i += 1;
+        }
+    }
+    let mut neg = false;
+    if i < b.len() && (b[i] == b'-' || b[i] == b'+') {
+        neg = b[i] == b'-';
+        i += 1;
+    }
+    let num_col = col(text, i);
+    let (mant, scale, end) = scan_digits(text, i)?;
+    i = end;
     let mut suffix = "";
     let mut suffix_col = col(text, i);
     if allow_tail {
-        while i < b.len() && b[i] == b' ' {
-            i += 1;
-        }
-        suffix_col = col(text, i);
-        let start = i;
-        while i < b.len() && b[i].is_ascii_alphabetic() {
-            i += 1;
-        }
-        suffix = &text[start..i];
-        if (suffix == "e" || suffix == "E")
-            && b.get(i).is_some_and(|c| c.is_ascii_digit() || *c == b'-' || *c == b'+')
-        {
-            return err(suffix_col, "exponent notation ('e') is not supported");
-        }
-        while i < b.len() && b[i] == b' ' {
+        let (sfx, sfx_col, end) = scan_suffix(text, i)?;
+        suffix = sfx;
+        suffix_col = sfx_col;
+        i = end;
+        while i < b.len() && is_blank(b[i]) {
             i += 1;
         }
     }

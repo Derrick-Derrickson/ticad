@@ -72,3 +72,41 @@ fn params_typed_defaults_and_errors() {
     let bad_len = reg.invoke(&mut e, "test.echo", Params::new().text("text", "a").text("width", "1,5"));
     assert!(bad_len.is_error && bad_len.text.contains("expects length"), "{}", bad_len.text);
 }
+
+// req: REQ_UI_067
+#[test]
+fn req_ui_067_registry_length_accepts_expressions() {
+    let reg = registry();
+    let mut e = Engine::new();
+    let mut w = |t: &str| reg.invoke(&mut e, "test.echo", Params::new().text("text", "a").text("width", t));
+    assert!(w("1+2*3").text.ends_with("w=7000000"));
+    assert!(w("10mil+0.1mm").text.ends_with("w=354000"));
+    assert!(w("(2+3)/2").text.ends_with("w=2500000"));
+    // relative forms are rejected: the default is not the edited object's current value
+    for t in ["+0.5", "*2"] {
+        let r = w(t);
+        assert!(r.is_error && r.text.contains("relative forms"), "{}", r.text);
+    }
+    let specs = [
+        ParamSpec::required("scale", ParamType::Num),
+        ParamSpec::optional("turn", ParamType::Angle, Value::Angle(10.0)),
+    ];
+    let bind = |name: &str, t: &str| ticad_edit::params::bind("t", &specs, &Params::new().text("scale", "1").text(name, t), &ticad_edit::units::DisplayUnits::default());
+    assert_eq!(bind("scale", "(1+2)/2").unwrap().num("scale"), Some(1.5));
+    assert_eq!(bind("scale", "0.1+0.2").unwrap().num("scale"), Some(0.3));
+    assert!(bind("scale", "1e3").is_err() && bind("scale", "inf").is_err() && bind("scale", "NaN").is_err());
+    assert!(bind("scale", "2mm").is_err());
+    assert_eq!(bind("turn", "90*2deg").unwrap().num("turn"), Some(180.0));
+    assert_eq!(bind("turn", "(45+45)/2").unwrap().num("turn"), Some(45.0));
+    // relative forms are rejected on Angle too, with or without a default
+    assert!(bind("turn", "*2").is_err() && bind("turn", "+45").is_err());
+    assert!(bind("scale", "*2").is_err());
+    let bad = w("2mm*3mm");
+    assert!(bad.is_error && bad.text.contains("expects length") && bad.text.contains("column 4"), "{}", bad.text);
+    // Int and Num parameters take dimensionless expressions too
+    let mut c = |t: &str| reg.invoke(&mut e, "test.echo", Params::new().text("text", "a").text("count", t));
+    assert!(c("2*3").text.contains("x6 "), "{}", c("2*3").text);
+    assert!(c("(1+3)/2").text.contains("x2 "));
+    assert!(c("7/2").is_error);
+    assert!(c("2mm").is_error);
+}

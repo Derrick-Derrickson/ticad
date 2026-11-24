@@ -1,6 +1,6 @@
 //! Rules file (`.kicad_dru`) parser.
 
-use crate::model::{LayerSel, MinOptMax, Rule};
+use crate::model::{LayerSel, LayerValues, MinOptMax, Rule, RuleKind, Severity};
 use crate::scope::Expr;
 use ticad_model::*;
 
@@ -33,9 +33,16 @@ pub fn parse_rules(src: &str) -> Vec<Rule> {
             Some(l) => LayerId::from_name(l).map_or(LayerSel::Any, LayerSel::One),
         };
         let condition = r.child_str("condition").and_then(|c| Expr::parse(c).ok());
-        let mut constraints = Vec::new();
+        let severity = match r.child_str("severity") {
+            Some("ignore") => Severity::Ignore,
+            Some("warning") => Severity::Warning,
+            _ => Severity::Error,
+        };
+        // The position of the rule in the file; its constraints share it.
+        let priority = out.len();
+        let mut kinds = Vec::new();
         for c in r.children("constraint") {
-            let kind = c.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned();
+            let kind: RuleKind = c.arg(0).and_then(|a| a.as_str()).unwrap_or("").parse().unwrap();
             let mut v = MinOptMax::default();
             for x in c.args().iter().skip(1) {
                 let val = x.arg(0).and_then(|a| a.as_str()).and_then(parse_len);
@@ -46,9 +53,11 @@ pub fn parse_rules(src: &str) -> Vec<Rule> {
                     _ => {}
                 }
             }
-            constraints.push((kind, v));
+            kinds.push((kind, v));
         }
-        out.push(Rule { name, layer, condition, constraints });
+        for (kind, v) in kinds {
+            out.push(Rule { name: name.clone(), kind, condition: condition.clone(), values: LayerValues(vec![(layer.clone(), v)]), severity, enabled: true, priority });
+        }
     }
     out
 }

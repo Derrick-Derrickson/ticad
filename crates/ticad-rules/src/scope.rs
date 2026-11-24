@@ -259,7 +259,7 @@ impl Ctx<'_> {
             // KiCad's `Layer` is the item's own (primary) layer, not the layer being tested.
             "Layer" => Val::S(match s.item {
                 // A track being drawn is not on the board yet: its own layer is the one tested.
-                ItemRef::Track(i) => match b.tracks.get(i as usize) {
+                ItemRef::Track(i) => match b.tracks.nth(i as usize) {
                     Some(t) => t.layer.name(),
                     None => match self.layer {
                         Some(l) => l.name(),
@@ -470,7 +470,7 @@ impl Ctx<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{parse_rules, LayerSel};
+    use crate::{parse_rules, LayerSel, RuleKind};
     #[test]
     fn parses_corpus_conditions() {
         for c in [
@@ -485,7 +485,8 @@ mod tests {
         }
         let r = parse_rules("(version 1)\n(rule \"x\" (layer outer) (constraint clearance (min 0.1mm)) (condition \"A.NetClass == 'a'\"))");
         assert_eq!(r.len(), 1);
-        assert_eq!(r[0].constraint("clearance").unwrap().min, Some(100_000));
-        assert_eq!(r[0].layer, LayerSel::Outer);
+        assert_eq!(r[0].constraint(&RuleKind::Clearance).unwrap().min, Some(100_000));
+        assert_eq!(r[0].kind, RuleKind::Clearance);
+        assert_eq!(r[0].values.0[0].0, LayerSel::Outer);
     }
 }

@@ -171,3 +171,30 @@ fn store_for_each_mut_touches_only_chosen_chunks() {
     assert_eq!(a[ItemId(5)].v, 5);
     assert_eq!(b[ItemId(7)].v, 7);
 }
+
+#[test]
+fn store_restore_puts_item_back_in_order() {
+    // Out-of-order restores, and restoring into a chunk that released its allocation.
+    let n = CHUNK as i64 + 10;
+    let mut s = filled(n);
+    let before: Vec<It> = s.iter().cloned().collect();
+    let a = s.by_uuid("u3").unwrap();
+    let b = s.by_uuid("u5").unwrap();
+    let ra = s.remove(a).unwrap();
+    let rb = s.remove(b).unwrap();
+    assert!(s.restore(a, ra).is_ok());
+    assert!(s.restore(b, rb).is_ok());
+    assert_eq!(s.iter().cloned().collect::<Vec<_>>(), before);
+    assert_eq!(s.by_uuid("u5"), Some(b));
+    // Occupied and never-allocated slots are refused.
+    assert!(s.restore(a, it(99)).is_err());
+    assert!(s.restore(ItemId(n as u32 + 5), it(99)).is_err());
+    // Empty the last (partly filled) chunk completely, then restore into it.
+    let ids: Vec<ItemId> = (CHUNK as i64..n).map(|k| s.by_uuid(&format!("u{k}")).unwrap()).collect();
+    let items: Vec<It> = ids.iter().map(|&id| s.remove(id).unwrap()).collect();
+    for (id, item) in ids.iter().zip(items).rev() {
+        assert!(s.restore(*id, item).is_ok());
+    }
+    assert_eq!(s.iter().cloned().collect::<Vec<_>>(), before);
+    assert_eq!(s, filled(n));
+}

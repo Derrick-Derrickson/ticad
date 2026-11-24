@@ -91,7 +91,22 @@ impl UuidIndex {
     }
 }
 
-#[derive(Clone, Debug)]
+/// Prints the items in iteration order, like a `Vec` (slot bookkeeping and sharing are internal).
+impl<T: std::fmt::Debug> std::fmt::Debug for Store<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+/// Two stores are equal when they hold equal items in the same iteration order (slot ids and
+/// sharing are not compared).
+impl<T: PartialEq> PartialEq for Store<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+
+#[derive(Clone)]
 pub struct Store<T> {
     spine: Arc<Vec<Arc<Chunk<T>>>>,
     /// Number of slots used (live or removed).
@@ -139,6 +154,28 @@ impl<T> Store<T> {
         for c in self.spine.iter() {
             if rest < c.live {
                 return c.items.iter().flatten().nth(rest);
+            }
+            rest -= c.live;
+        }
+        None
+    }
+
+    /// The id of the `n`-th live item in insertion order. O(1) while no slot has been removed,
+    /// otherwise O(chunks + CHUNK). Positional access (`store[n]`, `nth`) has the same cost:
+    /// hot loops over a store that has had removals should iterate with `iter_ids` and keep
+    /// ids instead of positions (follow-up before the 200k-track targets).
+    pub fn id_at(&self, n: usize) -> Option<ItemId> {
+        if n >= self.live {
+            return None;
+        }
+        if self.live == self.slots {
+            return Some(ItemId(u32::try_from(n).expect("slot fits u32")));
+        }
+        let mut rest = n;
+        for (ci, c) in self.spine.iter().enumerate() {
+            if rest < c.live {
+                let o = c.items.iter().enumerate().filter(|(_, s)| s.is_some()).nth(rest)?.0;
+                return Some(ItemId(u32::try_from(ci * CHUNK + o).expect("slot fits u32")));
             }
             rest -= c.live;
         }
@@ -229,6 +266,26 @@ impl<T: Clone + HasUuid> Store<T> {
         Arc::make_mut(&mut spine[i / CHUNK]).items[i % CHUNK].as_mut()
     }
 
+    /// Replace the item in slot `id` in place (same id, same position in iteration order),
+    /// updating the UUID index if the UUID changed. Returns the old item, or `None` (and drops
+    /// `item`) if the slot is empty.
+    pub fn replace(&mut self, id: ItemId, item: T) -> Option<T> {
+        let old_uuid = self.get(id)?.uuid().to_string();
+        let new_uuid = item.uuid().to_string();
+        if old_uuid != new_uuid {
+            if self.by_uuid.get(&old_uuid) == Some(id) {
+                self.by_uuid.shard_mut(&old_uuid).remove(&old_uuid);
+            }
+            if !new_uuid.is_empty() {
+                self.by_uuid.shard_mut(&new_uuid).entry(new_uuid.clone()).or_insert(id);
+            }
+        }
+        let i = id.index();
+        let spine = Arc::make_mut(&mut self.spine);
+        let slot = &mut Arc::make_mut(&mut spine[i / CHUNK]).items[i % CHUNK];
+        slot.replace(item)
+    }
+
     /// Apply `f` to the chosen items only; clones just the chunks that hold them.
     pub fn for_each_mut(&mut self, ids: &[ItemId], mut f: impl FnMut(ItemId, &mut T)) {
         for &id in ids {
@@ -266,6 +323,31 @@ impl<T: Clone + HasUuid> Store<T> {
         }
         self.live -= 1;
         Some(item)
+    }
+
+    /// Put `item` back into the empty slot `id` (the inverse of [`Store::remove`]), so it keeps its
+    /// id and its place in iteration order. Returns the item back if `id` was never allocated or
+    /// the slot is occupied. UUID indexing is as for [`Store::push`].
+    pub fn restore(&mut self, id: ItemId, item: T) -> Result<(), T> {
+        let i = id.index();
+        if i >= self.slots || self.get(id).is_some() {
+            return Err(item);
+        }
+        if !item.uuid().is_empty() {
+            self.by_uuid.shard_mut(item.uuid()).entry(item.uuid().to_string()).or_insert(id);
+        }
+        let spine = Arc::make_mut(&mut self.spine);
+        let c = Arc::make_mut(&mut spine[i / CHUNK]);
+        if c.items.len() <= i % CHUNK {
+            // The chunk released its allocation after it emptied (or is the partly filled last chunk).
+            let len = if i / CHUNK == (self.slots - 1) / CHUNK { (self.slots - 1) % CHUNK + 1 } else { CHUNK };
+            c.items.reserve_exact(CHUNK);
+            c.items.resize_with(len, || None);
+        }
+        c.items[i % CHUNK] = Some(item);
+        c.live += 1;
+        self.live += 1;
+        Ok(())
     }
 
     /// Keep only items for which `f` is true. Only chunks that lose an item are cloned; if

@@ -176,7 +176,12 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             out.push(via_node(b, v, &nf));
         }
     }
-    Sexpr::List(out)
+    let mut root = Sexpr::List(out);
+    if ticad_model::layerdefs::changed(orig_board, b) {
+        // Only fails on a non-list root, which `orig` never is.
+        let _ = ticad_model::layerdefs::write(b, &mut root);
+    }
+    root
 }
 
 fn patch_pad_nets(node: &Sexpr, b: &Board, f: &Footprint, nf: &NetFmtHandle) -> Sexpr {

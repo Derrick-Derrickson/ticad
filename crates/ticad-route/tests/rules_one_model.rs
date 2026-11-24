@@ -16,8 +16,8 @@ fn scene(clearance_mm: f64) -> Board {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/multichannel/multichannel_mixer-unrouted.kicad_pcb");
     let mut b = ticad_core::Session::open(&p).unwrap().board;
     b.footprints.clear();
-    b.tracks.clear();
-    b.vias.clear();
+    b.tracks = Default::default();
+    b.vias = Default::default();
     b.zones.clear();
     b.graphics.clear();
     b.rules.netclasses_mut().clear();
