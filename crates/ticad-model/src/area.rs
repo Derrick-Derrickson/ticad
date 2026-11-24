@@ -139,14 +139,20 @@ fn marks(b: &Board) -> BTreeMap<String, KeepIn> {
     b.zones.iter().filter_map(|z| z.keepout.as_ref()?.keep_in.map(|k| (z.uuid.clone(), k))).collect()
 }
 
-/// Read the keep-in marks into the zones of `b`, which must already be read. Absent data
-/// leaves the zones as they are.
+/// Read the keep-in marks into the zones of `b`, which must already be read. A mark on a zone that
+/// has no keepout flags starts a keepout with no flags set, so the mark survives a save. Absent
+/// data leaves the zones as they are.
 pub fn read(b: &mut Board, root: &Sexpr) {
     let Some(Value::Map(m)) = ext::get_value(root, KEY) else { return };
     for z in &mut b.zones {
-        let Some(k) = z.keepout.as_mut() else { continue };
-        if let Some(Value::Str(s)) = m.get(&z.uuid) {
-            k.keep_in = KeepIn::parse(s);
+        let parsed = match m.get(&z.uuid) {
+            Some(Value::Str(s)) => KeepIn::parse(s),
+            _ => continue,
+        };
+        match (z.keepout.as_mut(), parsed) {
+            (Some(k), _) => k.keep_in = parsed,
+            (None, Some(_)) => z.keepout = Some(crate::board::Keepout { keep_in: parsed, ..Default::default() }),
+            (None, None) => {}
         }
     }
 }

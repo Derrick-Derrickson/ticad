@@ -810,7 +810,7 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
     }
 }
 
-fn translate_graphic(g: &mut Graphic, d: Point) {
+pub fn translate_graphic(g: &mut Graphic, d: Point) {
     match &mut g.geom {
         GraphicGeom::Simple(Shape::Segment { a, b }) | GraphicGeom::Simple(Shape::Rect { a, b }) => {
             *a = *a + d;
