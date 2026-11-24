@@ -618,6 +618,11 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             }
             Value::Length(old)
         }
+        // The board's custom design rules (`.kicad_dru` text), replaced as a whole.
+        "rules.custom_text" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.custom_rules, text))
+        }
         "rules.min_resolved_spokes" => {
             let Value::Int(n) = value else { return Err(bad("expected an integer")) };
             let n = u32::try_from(n).map_err(|_| bad("out of range"))?;

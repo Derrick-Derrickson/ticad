@@ -8,6 +8,8 @@ license.workspace = true
 ticad-model = { path = "../ticad-model" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-sexpr = { path = "../ticad-sexpr" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
 serde_json = "1"
 
 [dev-dependencies]

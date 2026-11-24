@@ -453,7 +453,7 @@ fn value_text(kind: &RuleKind, n: Nm) -> String {
 }
 
 /// A length as `.kicad_dru` writes it: millimetres, exact to the nanometre.
-fn mm_text(n: Nm) -> String {
+pub fn mm_text(n: Nm) -> String {
     let sign = if n < 0 { "-" } else { "" };
     let a = n.unsigned_abs();
     let (ip, fp) = (a / 1_000_000, a % 1_000_000);

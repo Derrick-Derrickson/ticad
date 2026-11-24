@@ -58,12 +58,12 @@ fn footprint(reference: &str, pads: &[NetId]) -> Footprint {
         graphics: vec![],
         net_tie_groups: vec![],
         attrs: Attrs { mount: MountType::Smd, ..Default::default() },
+        component_class: Vec::new(),
         description: String::new(),
         keywords: String::new(),
         datasheet: String::new(),
         fields: vec![],
         uuid: format!("fp-{reference}"),
-        component_class: vec![],
     }
 }
 

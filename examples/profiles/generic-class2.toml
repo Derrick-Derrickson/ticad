@@ -1,0 +1,17 @@
+# A generic capability profile: example limits for an IPC-style class 2 board.
+# A profile is user data. ticad ships this generic example only; a fabricator's own
+# limits are supplied by the user or the manufacturer, in the same form.
+#
+# Lengths are strings with a unit (mm, mil, in, um). max_aspect_ratio is the largest
+# board thickness to drill diameter ratio, unitless.
+
+name = "generic-class2"
+description = "Generic class 2 example limits"
+
+[limits]
+min_track = "0.127mm"
+min_space = "0.127mm"
+min_drill = "0.2mm"
+min_annular_ring = "0.1mm"
+min_mask_web = "0.1mm"
+max_aspect_ratio = 8.0

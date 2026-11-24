@@ -5,6 +5,7 @@
 //! * `scope`: the condition-expression language and its evaluator.
 //! * `file`: the `.kicad_dru` reader and writer.
 //! * `diffpair`: differential pairs, inferred from names or defined by the user.
+//! * `profile`: capability profiles (named limits in a TOML file) as ordinary rules.
 //! * `pairs`: the clearance table by object-type pair (REQ_RUL_031).
 //! * `pinpair`: pin pairs, rule targets between two pads of one net.
 //! * `resolver`: clearance, hole clearance, item limits and the GPU encoding.
@@ -18,6 +19,7 @@ pub mod groups;
 pub mod file;
 pub mod model;
 pub mod netclass;
+pub mod profile;
 pub mod precedence;
 pub mod pairs;
 pub mod pinpair;
