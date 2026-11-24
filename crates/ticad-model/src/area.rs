@@ -1,12 +1,22 @@
 //! Named area (rule area, room) and the rule areas of the board: keep-outs that forbid chosen
 //! object types on chosen layers, and keep-in areas that restrict placement or routing.
 //!
-//! Keep-outs are zones flagged as keep-outs (`Zone::keepout`); [`RuleArea::from_zone`] reads
-//! them as the general form. Keep-ins are stored on the board (`Board::keep_ins`).
+//! Every rule area is a zone flagged with `Zone::keepout`: its object-type flags are the
+//! keep-out, and its `keep_in` mark makes it a placement or routing keep-in as well. A keep-in
+//! is therefore the same object as a keep-out, not a separate list. KiCad has no node for the
+//! keep-in mark, so it is stored on the board as the `ticad:keep_in` extension property, a map
+//! from zone uuid to `placement` or `routing` (see [`read`] and [`write`]).
 
-use crate::board::Zone;
+use std::collections::BTreeMap;
+
+use crate::board::{Board, Zone};
+use crate::ext::{self, ExtError, Value};
 use crate::layer::{LayerId, LayerSet};
 use crate::units::Point;
+use ticad_sexpr::Sexpr;
+
+/// Board-level extension property holding the keep-in marks, keyed by zone uuid.
+pub const KEY: &str = "keep_in";
 
 /// Named area (rule area, room). Empty for now; later tasks add the fields.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -53,10 +63,29 @@ pub enum KeepIn {
     Routing,
 }
 
+impl KeepIn {
+    fn as_str(self) -> &'static str {
+        match self {
+            KeepIn::Placement => "placement",
+            KeepIn::Routing => "routing",
+        }
+    }
+
+    fn parse(s: &str) -> Option<KeepIn> {
+        match s {
+            "placement" => Some(KeepIn::Placement),
+            "routing" => Some(KeepIn::Routing),
+            _ => None,
+        }
+    }
+}
+
 /// A rule area: an outline on some layers that forbids chosen object types and/or keeps
 /// placement or routing inside it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RuleArea {
+    /// Uuid of the zone the area is read from.
+    pub uuid: String,
     pub name: String,
     /// Outline rings: the first is the boundary, the others are holes.
     pub outline: Vec<Vec<Point>>,
@@ -66,10 +95,11 @@ pub struct RuleArea {
 }
 
 impl RuleArea {
-    /// The keep-out a zone flagged as keep-out stands for; `None` for a copper zone.
+    /// The rule area a zone flagged as keep-out stands for; `None` for a copper zone.
     pub fn from_zone(z: &Zone) -> Option<RuleArea> {
         let k = z.keepout.as_ref()?;
         Some(RuleArea {
+            uuid: z.uuid.clone(),
             name: z.name.clone(),
             outline: z.outline.clone(),
             layers: z.layers,
@@ -80,7 +110,7 @@ impl RuleArea {
                 zone: k.copperpour,
                 footprint: k.footprints,
             },
-            keep_in: None,
+            keep_in: k.keep_in,
         })
     }
 
@@ -102,6 +132,40 @@ impl RuleArea {
         );
         !restricted || within(&self.outline, shape)
     }
+}
+
+/// Keep-in marks of the board's zones, by zone uuid.
+fn marks(b: &Board) -> BTreeMap<String, KeepIn> {
+    b.zones.iter().filter_map(|z| z.keepout.as_ref()?.keep_in.map(|k| (z.uuid.clone(), k))).collect()
+}
+
+/// Read the keep-in marks into the zones of `b`, which must already be read. Absent data
+/// leaves the zones as they are.
+pub fn read(b: &mut Board, root: &Sexpr) {
+    let Some(Value::Map(m)) = ext::get_value(root, KEY) else { return };
+    for z in &mut b.zones {
+        let Some(k) = z.keepout.as_mut() else { continue };
+        if let Some(Value::Str(s)) = m.get(&z.uuid) {
+            k.keep_in = KeepIn::parse(s);
+        }
+    }
+}
+
+/// Write the keep-in marks into `root` (the `kicad_pcb` node). With no marks the property is
+/// removed, so a mark whose zone was deleted does not survive.
+pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
+    let m = marks(b);
+    if m.is_empty() {
+        ext::remove(root, KEY);
+        return Ok(());
+    }
+    let m = m.iter().map(|(u, k)| (u.clone(), Value::Str(k.as_str().to_string()))).collect();
+    ext::set_value(root, KEY, &Value::Map(m))
+}
+
+/// True if the keep-in marks differ between `a` and `b`.
+pub fn changed(a: &Board, b: &Board) -> bool {
+    marks(a) != marks(b)
 }
 
 // Integer geometry in i128, so coordinates in nanometres cannot overflow the products.
@@ -221,15 +285,56 @@ fn overlaps(outline: &[Vec<Point>], shape: &[Point]) -> bool {
     edges(&s).any(|(a, b)| rings.iter().any(|r| edges(r).any(|(c, d)| segments_touch(a, b, c, d))))
 }
 
-/// A shape lies inside the region: every point is inside and no edge crosses the outline.
+/// Every point of the closed chain `a` lies in the closed region bounded by `rings` (outer
+/// first, then holes). Exact: a chain leaves the region only by crossing the outline properly
+/// or by passing through the exterior between two points where it meets the outline, so each
+/// piece between consecutive split points is tested at its midpoint.
+fn ring_within(a: &[P], rings: &[Vec<P>]) -> bool {
+    if a.is_empty() || rings.is_empty() {
+        return false;
+    }
+    if !a.iter().all(|&p| region_side(p, rings) != Side::Outside) {
+        return false;
+    }
+    // Doubled coordinates, so the midpoint of two points is an integer point.
+    let doubled: Vec<Vec<P>> = rings.iter().map(|r| r.iter().map(|&(x, y)| (2 * x, 2 * y)).collect()).collect();
+    for (s, e) in edges(a) {
+        if rings.iter().any(|r| edges(r).any(|(c, d)| segments_cross(s, e, c, d))) {
+            return false;
+        }
+        // Split points along the edge: its ends and every outline vertex lying on it. Sorting
+        // by the projection onto the edge is exact for collinear points.
+        let dir = (e.0 - s.0, e.1 - s.1);
+        let mut ts = vec![s, e];
+        for r in rings {
+            ts.extend(r.iter().copied().filter(|&v| on_segment(v, s, e)));
+        }
+        ts.sort_by_key(|p| (p.0 - s.0) * dir.0 + (p.1 - s.1) * dir.1);
+        for w in ts.windows(2) {
+            if w[0] == w[1] {
+                continue;
+            }
+            // Twice the midpoint, in doubled coordinates.
+            let mid = (w[0].0 + w[1].0, w[0].1 + w[1].1);
+            if region_side(mid, &doubled) == Side::Outside {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// A shape lies inside the region: its outline lies in the region, and no hole of the region
+/// lies inside the shape (a shape around a hole would otherwise cover the hole's interior).
 fn within(outline: &[Vec<Point>], shape: &[Point]) -> bool {
     let rings = to_rings(outline);
     let s: Vec<P> = shape.iter().map(|&p| q(p)).collect();
     if s.is_empty() || rings.is_empty() {
         return false;
     }
-    if !s.iter().all(|&p| region_side(p, &rings) != Side::Outside) {
+    if !ring_within(&s, &rings) {
         return false;
     }
-    !edges(&s).any(|(a, b)| rings.iter().any(|r| edges(r).any(|(c, d)| segments_cross(a, b, c, d))))
+    let shape_region = std::slice::from_ref(&s);
+    rings[1..].iter().all(|h| !ring_within(h, shape_region))
 }

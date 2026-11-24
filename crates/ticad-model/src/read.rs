@@ -334,6 +334,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
             _ => {}
         }
     }
+    crate::area::read(&mut b, root);
     Ok(b)
 }
 
@@ -704,6 +705,7 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
             pads: !allowed("pads"),
             copperpour: !allowed("copperpour"),
             footprints: !allowed("footprints"),
+            keep_in: None,
         }
     });
     let cp = e.child("connect_pads");

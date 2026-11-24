@@ -252,6 +252,9 @@ pub struct Keepout {
     pub pads: bool,
     pub copperpour: bool,
     pub footprints: bool,
+    /// Keep-in: the zone is a keep-in area (placement or routing) rather than only forbidding
+    /// object types. Stored on the board's `ticad:keep_in` property, see [`crate::area`].
+    pub keep_in: Option<crate::area::KeepIn>,
 }
 
 /// Board-level design rule defaults (from setup + project file netclass "Default").
@@ -421,8 +424,6 @@ pub struct Board {
     pub tracks: Store<Track>,
     pub vias: Store<Via>,
     pub zones: Vec<Zone>,
-    /// Keep-in rule areas (keep-outs are zones flagged with `keepout`).
-    pub keep_ins: Vec<RuleArea>,
     pub graphics: Vec<Graphic>,
     // Kinds added by the data-model tasks; each is filled by its own module.
     pub stackups: Vec<crate::stack::Stackup>,
@@ -448,9 +449,9 @@ pub struct Board {
 }
 
 impl Board {
-    /// Every rule area: the keep-outs (zones flagged with `keepout`) followed by the keep-ins.
+    /// Every rule area: the zones flagged with `keepout`, keep-ins included.
     pub fn rule_areas(&self) -> Vec<RuleArea> {
-        self.zones.iter().filter_map(RuleArea::from_zone).chain(self.keep_ins.iter().cloned()).collect()
+        self.zones.iter().filter_map(RuleArea::from_zone).collect()
     }
 
     pub fn new() -> Board {
