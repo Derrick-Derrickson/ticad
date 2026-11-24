@@ -1,6 +1,6 @@
 //! Rule resolution: clearance, hole clearance, item limits and the GPU encoding.
 
-use crate::{model::{MinOptMax, RuleKind, RuleSet, Severity}, scope::{area_hit, area_names, AreaCache, Ctx, Subject}};
+use crate::{model::{MinOptMax, RuleKind, RuleSet, Severity}, pairs::{object_type, PairTable}, scope::{area_hit, area_names, AreaCache, Ctx, Subject}};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, CopperItem, ItemRef};
 use ticad_model::*;
@@ -16,6 +16,7 @@ pub struct Resolver {
     pub custom: std::sync::Arc<RuleSet>,
     has_custom_clearance: bool,
     areas: AreaCache,
+    pairs: PairTable,
 }
 
 /// The rule subject of a copper item.
@@ -37,9 +38,27 @@ fn custom_rules(b: &Board) -> std::sync::Arc<RuleSet> {
 
 impl Resolver {
     pub fn new(b: &Board) -> Resolver {
+        Self::with_pairs(b, PairTable::default())
+    }
+
+    /// A resolver that also consults the object-pair clearance table `pairs` (REQ_RUL_031).
+    pub fn with_pairs(b: &Board, pairs: PairTable) -> Resolver {
         let custom = custom_rules(b);
         let has_custom_clearance = custom.iter().any(|r| r.kind == RuleKind::Clearance);
-        Resolver { custom, has_custom_clearance, areas: Default::default() }
+        Resolver { custom, has_custom_clearance, areas: Default::default(), pairs }
+    }
+
+    /// The object-pair clearance table this resolver consults.
+    pub fn pairs(&self) -> &PairTable {
+        &self.pairs
+    }
+
+    /// The table value for the pair of items, when both are keyed by the table and the cell is set.
+    fn pair_value(&self, b: &Board, a: ItemRef, c: ItemRef) -> Option<Nm> {
+        if self.pairs.is_empty() {
+            return None;
+        }
+        self.pairs.get(object_type(b, a)?, object_type(b, c)?)
     }
 
     fn local(b: &Board, it: ItemRef) -> Option<Nm> {
@@ -99,6 +118,7 @@ impl Resolver {
             .unwrap_or(0)
             .max(max_custom)
             .max(b.rules.min_hole_clearance)
+            .max(self.pairs.max_all())
     }
 
     /// Required copper clearance between two items on `layer`. Pure: no memo, no lock.
@@ -128,7 +148,11 @@ impl Resolver {
             implicit = gap(a.net).or(gap(c.net));
         }
         let nc = |n: NetId| b.net_clearance(n);
-        let mut v = implicit.unwrap_or_else(|| nc(a.net).max(nc(c.net)));
+        // The pair table gives the value for an object-type pair in place of the default
+        // (netclass or board) clearance; a differential-pair gap still takes precedence.
+        let mut v = implicit
+            .or_else(|| self.pair_value(b, a.item, c.item))
+            .unwrap_or_else(|| nc(a.net).max(nc(c.net)));
         // Implicit results are max'ed with "classic" local clearances (zones) and the board min.
         for it in [a.item, c.item] {
             if let ItemRef::ZoneFill { zone, .. } = it {
@@ -149,6 +173,9 @@ impl Resolver {
         }
         if let ItemRef::ZoneFill { zone, .. } = a.item {
             v = v.max(b.zones[zone as usize].clearance);
+        }
+        if let Some(t) = object_type(b, a.item) {
+            v = v.max(self.pairs.max_for(t));
         }
         let ctx = Ctx { b, a, bb: None, layer: None, cache: Some(&self.areas), maybe: None };
         for r in self.custom.iter() {
@@ -184,6 +211,9 @@ impl Resolver {
         }
         if let ItemRef::ZoneFill { zone, .. } = a.item {
             base = base.max(b.zones[zone as usize].clearance);
+        }
+        if let Some(t) = object_type(b, a.item) {
+            base = base.max(self.pairs.max_for(t));
         }
         let ctx = Ctx { b, a, bb: None, layer: None, cache: Some(&self.areas), maybe: None };
         let (mut ma, mut mb) = (0u32, 0u32);
