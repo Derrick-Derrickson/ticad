@@ -255,6 +255,42 @@ fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], out: &mut Vec<Op>) {
     }
 }
 
+/// Board fabrication parameters as Gerber comment lines (`G04 ticad fab <key>=<value>*`) for the
+/// outline file. An unset parameter writes nothing.
+fn fab_attributes(b: &Board) -> String {
+    use ticad_model::fab::{self, EdgeConnector};
+    fn clean(v: &str) -> String {
+        v.chars().map(|c| if c.is_whitespace() || c == '*' || c == '%' { '_' } else { c }).collect()
+    }
+    let yn = |v: bool| if v { "yes" } else { "no" };
+    let p = &b.fab;
+    let mut s = String::new();
+    let mut put = |key: &str, value: Option<&str>| {
+        if let Some(v) = value {
+            let _ = writeln!(s, "G04 ticad fab {key}={}*", clean(v));
+        }
+    };
+    put("surface_finish", fab::surface_finish(b));
+    put("mask_colour", fab::mask_colour(b));
+    put("legend_colour", fab::legend_colour(b));
+    put("plated_edge", p.plated_edge.map(yn));
+    put("castellation", p.castellation.map(yn));
+    put("press_fit", p.press_fit.map(yn));
+    put(
+        "edge_connector",
+        p.edge_connector.as_ref().map(|c| match c {
+            EdgeConnector::Plain => "yes",
+            EdgeConnector::Bevelled { .. } => "bevelled",
+        }),
+    );
+    let angle = match p.edge_connector {
+        Some(EdgeConnector::Bevelled { angle_deg: Some(d) }) => Some(d.to_string()),
+        _ => None,
+    };
+    put("edge_bevel_deg", angle.as_deref());
+    s
+}
+
 /// Gerber for one layer, from the board's work list.
 fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> String {
     let stack = b.copper_stack();
@@ -322,6 +358,9 @@ fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> String {
     .expect("no cancellation");
 
     let mut s = gerber_header(&function, polarity, name);
+    if l == LayerId::EDGE_CUTS {
+        s.push_str(&fab_attributes(b));
+    }
     for (dia, d) in &codes {
         let _ = writeln!(s, "%ADD{d}C,{}*%", fmt_mm(*dia));
     }

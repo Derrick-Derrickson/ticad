@@ -433,6 +433,8 @@ pub struct Board {
     pub variants: Vec<crate::variant::Variant>,
     pub groups: Vec<crate::group::Group>,
     pub fab_notes: Vec<crate::fab::FabNote>,
+    /// Board fabrication parameters (see [`crate::fab::FabParams`]).
+    pub fab: crate::fab::FabParams,
     pub regions: Vec<crate::region::Region>,
     pub texts: Vec<crate::annot::TextItem>,
     pub dimensions: Vec<crate::annot::Dimension>,
