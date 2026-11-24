@@ -255,7 +255,7 @@ fn collisions(b: &Board, idx: &CopperIndex, net: NetId, ts: &[Track], vs: &[Via]
                 }
                 let me = ticad_rules::Subject { item: ItemRef::Track(u32::MAX), net, prims: &[] };
                 let them = ticad_rules::Subject { item: it.item, net: it.net, prims: &it.prims };
-                let req = if it.hole_only { res.hole_clearance(b, me, them, Some(l)) } else { res.clearance(b, me, them, Some(l)) };
+                let req = if it.hole_only { res.hole_clearance(b, me, false, them, true, Some(l)) } else { res.clearance(b, me, them, Some(l)) };
                 let d = it.prims.iter().map(|q| gap(p, q)).fold(f64::INFINITY, f64::min);
                 if d < req as f64 + 30_000.0 && !hit.contains(&j) {
                     hit.push(j);

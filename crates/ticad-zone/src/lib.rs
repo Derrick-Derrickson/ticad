@@ -255,7 +255,7 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
         let same = !z.net.is_none() && (it.net == z.net || it.has_net(z.net));
         let them = Subject { item: it.item, net: it.net, prims: &it.prims };
         if it.hole_only {
-            let hc = res.hole_clearance(b, zs, them, Some(l)).max(z.clearance) as f64;
+            let hc = res.hole_clearance(b, zs, false, them, true, Some(l)).max(z.clearance) as f64;
             for p in &it.prims {
                 knock.extend(prim_shape(p, hc));
             }
@@ -323,7 +323,7 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
                 }
                 // Pad (or footprint) local clearance wins; otherwise the hole clearance.
                 let me = Subject { item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 }, net: p.net, prims: &[] };
-                let r = d.size.0.min(d.size.1) as f64 / 2.0 + p.clearance.unwrap_or_else(|| res.hole_clearance(b, zs, me, Some(l))) as f64;
+                let r = d.size.0.min(d.size.1) as f64 / 2.0 + p.clearance.unwrap_or_else(|| res.hole_clearance(b, zs, false, me, true, Some(l))) as f64;
                 knock.extend(prim_shape(&Prim::Cap { a: P::from(c), b: P::from(c), r: 0.0 }, r));
             }
         }

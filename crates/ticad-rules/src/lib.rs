@@ -5,6 +5,7 @@
 //! * `scope`: the condition-expression language and its evaluator.
 //! * `file`: the `.kicad_dru` parser.
 //! * `diffpair`: differential pairs, inferred from names or defined by the user.
+//! * `pairs`: the clearance table by object-type pair (REQ_RUL_031).
 //! * `resolver`: clearance, hole clearance, item limits and the GPU encoding.
 //! * `sets`: named rule sets assigned by reference to nets and net classes (REQ_RUL_010).
 
@@ -14,6 +15,7 @@ pub mod file;
 pub mod model;
 pub mod netclass;
 pub mod precedence;
+pub mod pairs;
 pub mod resolver;
 pub mod scope;
 pub mod sets;
