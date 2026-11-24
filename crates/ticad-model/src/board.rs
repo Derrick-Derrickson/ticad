@@ -402,7 +402,8 @@ pub struct Board {
     pub dimensions: Vec<crate::annot::Dimension>,
     pub tables: Vec<crate::annot::Table>,
     pub barcodes: Vec<crate::annot::Barcode>,
-    pub thickness: Nm,
+    /// Layer stack; the board thickness is derived from it ([`Board::thickness`]).
+    pub stack: crate::stack::LayerStack,
     pub rules: Rules,
     /// Contents of the sibling `.kicad_dru` (custom design rules), if any.
     pub custom_rules: String,
