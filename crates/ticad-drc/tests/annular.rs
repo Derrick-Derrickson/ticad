@@ -10,7 +10,7 @@ fn board() -> Board {
   (footprint "L:X" (layer "F.Cu") (uuid "11111111-1111-1111-1111-111111111111") (at 0 0)
     (pad "1" thru_hole roundrect (at 0 0 0) (size 2 1) (drill 0.9) (layers "*.Cu") (roundrect_rratio 0.25) (uuid "11111111-1111-1111-1111-111111111112"))))"#;
     let mut b = read::from_sexpr(&parse(src).unwrap()).unwrap();
-    b.rules.min_annular_ring = 130_000;
+    std::sync::Arc::make_mut(&mut b.rules).min_annular_ring = 130_000;
     b
 }
 
