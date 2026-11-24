@@ -3489,6 +3489,7 @@ dependencies = [
  "ticad-geom",
  "ticad-model",
  "ticad-rules",
+ "ticad-sexpr",
  "ticad-zone",
 ]
 

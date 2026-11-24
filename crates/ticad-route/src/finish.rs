@@ -15,6 +15,7 @@ use ticad_conn::RatsnestEdge;
 use ticad_geom::prim::gap;
 use ticad_geom::{CopperIndex, CopperItem, ItemRef, Prim};
 use ticad_model::*;
+use ticad_rules::stored::{self, CornerStyle, StoredRule};
 
 #[derive(Clone, Debug)]
 pub struct FinishOptions {
@@ -65,16 +66,20 @@ pub fn finish(b: &Board, o: &FinishOptions) -> Finished {
     let mut done = Finished { before, ..Default::default() };
     // Connections already given up on (net + end points), so each is tried once per state.
     let mut tried: HashSet<(NetId, Point, Point)> = HashSet::new();
+    let rules = stored::stored_rules(b);
     loop {
         if t0.elapsed() > o.budget {
             done.log.push("time budget used up".into());
             break;
         }
         let mut edges = ticad_conn::ratsnest(&work);
-        edges.sort_by(|a, c| a.length.total_cmp(&c.length));
+        order(&mut edges, &work, &rules);
         let Some(e) = edges.into_iter().find(|e| !tried.contains(&key(e))) else { break };
         tried.insert(key(&e));
         let name = work.net_name(e.net).to_owned();
+        if let Some(c) = stored::corner_style(&rules, &work, e.net).filter(|c| !octilinear(*c)) {
+            done.log.push(format!("[{name}] {} -> {}: corner style {} is not produced by the finishing router; routed octilinear", e.a, e.b, c.as_str()));
+        }
         let idx = CopperIndex::build(&work);
         match route_edge(&work, &idx, &e, o) {
             Ok(r) => {
@@ -148,6 +153,20 @@ fn auto_opts(o: &FinishOptions) -> AutoOptions {
 
 fn key(e: &RatsnestEdge) -> (NetId, Point, Point) {
     (e.net, e.a, e.b)
+}
+
+/// Connections in routing order: by routing priority (a lower number first, as KiCad's net class
+/// priority), then shortest first. With no priority rules this is shortest first.
+fn order(edges: &mut Vec<RatsnestEdge>, b: &Board, rules: &[StoredRule]) {
+    let mut keyed: Vec<(i64, RatsnestEdge)> = edges.drain(..).map(|e| (stored::routing_priority(rules, b, e.net).unwrap_or(i64::MAX), e)).collect();
+    keyed.sort_by(|x, y| x.0.cmp(&y.0).then(x.1.length.total_cmp(&y.1.length)));
+    edges.extend(keyed.into_iter().map(|(_, e)| e));
+}
+
+/// The corner styles the finishing router produces: its search is octilinear (45 and 90 degree
+/// corners). Rounded and any-angle corners are stored for the engines that draw them.
+fn octilinear(c: CornerStyle) -> bool {
+    matches!(c, CornerStyle::Deg45 | CornerStyle::Deg90)
 }
 
 fn add_route(b: &mut Board, r: &Route) {
@@ -484,7 +503,7 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
     let mut given_up: HashSet<(NetId, Point, Point)> = HashSet::new();
     loop {
         let mut edges: Vec<RatsnestEdge> = ticad_conn::ratsnest(&work).into_iter().filter(|x| ripped_nets.contains(&x.net) && !given_up.contains(&key(x))).collect();
-        edges.sort_by(|a, c| a.length.total_cmp(&c.length));
+        order(&mut edges, &work, &stored::stored_rules(&work));
         let Some(x) = edges.into_iter().next() else { break };
         let idx3 = CopperIndex::build(&work);
         match route_edge(&work, &idx3, &x, o) {
