@@ -49,8 +49,15 @@ on it.
    (``A.NetClass == 'x'``, ``A.insideArea('name')`` and so on), ``Resolver`` with per-pair
    clearance and hole clearance, an area-membership cache, and a compact per-item encoding of
    the rules so the GPU broad phase can use the right minimum. Parity with KiCad's resolved
-   clearance is tested through the bridge. To add: the trace, region and named-zone scopes
-   for all rule kinds, and resolved mask and paste expansions for the output writers.
+   clearance is tested through the bridge. Via type (``Via_Type``, ``isBlindVia()``,
+   ``isBuriedVia()``, ``isBlindBuriedVia()``) comes from the copper span with KiCad's layer tests:
+   Through, Blind (one end outer), Buried (neither end outer). Divergence: KiCad's Micro is an
+   explicit board-file token (``(via micro ...)``) that the model does not keep, so a micro via
+   reads as Blind, ``Via_Type == 'Micro'`` never matches and ``isMicroVia()`` is false. A
+   follow-up task keeps the file's via type in the model. A rule whose condition does not parse
+   is dropped and reported on stderr with its name and the reason. To add: the trace, region and
+   named-zone scopes for all rule kinds, and resolved mask and paste expansions for the output
+   writers.
 
 .. arch:: Rule files, templates and capability profiles
    :id: ARCH_RULE_003
