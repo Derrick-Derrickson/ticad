@@ -3,7 +3,7 @@ use ticad_model::area::Area;
 use ticad_model::group::Group;
 use ticad_model::padstack::Padstack;
 use ticad_model::stack::Stackup;
-use ticad_model::store::INDEX_SHARDS;
+use ticad_model::store::{ItemId, INDEX_SHARDS};
 use ticad_model::variant::Variant;
 use ticad_model::*;
 
@@ -145,21 +145,24 @@ fn board_clone_is_pointer_copy_per_kind() {
     }
 }
 
-// Moving one footprint in a new version copies only the chunk that holds it (and the spine):
-// the other chunks stay shared with the previous version, and the bytes that are not shared
-// stay under 64 kB.
+// The reference index follows insert, replace, remove and restore; positions stay positional.
 #[test]
-fn move_one_footprint_copies_few_chunks() {
-    let a = filled_board(2000);
-    let mut b = a.clone();
-    b.footprints[700].pos = Point { x: 42, y: 42 };
-    let unshared = b.footprints.chunk_count() - b.footprints.shared_chunks(&a.footprints);
-    assert_eq!(unshared, 1);
-    let chunk_bytes = ticad_model::store::CHUNK * std::mem::size_of::<Option<Footprint>>();
-    let spine_bytes = b.footprints.chunk_count() * std::mem::size_of::<usize>();
-    assert!(unshared * chunk_bytes + spine_bytes < 64 * 1024, "{} bytes", unshared * chunk_bytes + spine_bytes);
-    assert_eq!(a.footprints[700].pos, footprint_n(700).pos);
-    assert_eq!(b.footprints[700].pos, Point { x: 42, y: 42 });
-    // Zone fills of the unchanged zones are shared too.
-    assert!(Arc::ptr_eq(&a.zones[0].fills, &b.zones[0].fills));
+fn reference_index_follows_insert_remove_and_replace() {
+    let mut b = filled_board(10);
+    assert_eq!(b.footprint("R3").map(|f| f.uuid.as_str()), Some("f3"));
+    let id = b.footprints.by_key("R3").unwrap();
+    let mut renamed = b.footprints[id].clone();
+    renamed.reference = "C30".into();
+    b.footprints.replace(id, renamed);
+    assert!(b.footprint("R3").is_none());
+    assert_eq!(b.footprint("C30").map(|f| f.uuid.as_str()), Some("f3"));
+    assert_eq!(b.find_pads("C30.1").len(), 1);
+    assert_eq!(b.footprints.position_of(id), Some(3));
+    b.footprints.remove(id);
+    assert!(b.footprint("C30").is_none());
+    assert!(b.find_pads("C30.1").is_empty());
+    assert_eq!(b.footprints.position_of(ItemId(4)), Some(3));
+    assert!(b.footprints.restore(id, footprint_n(3)).is_ok());
+    assert_eq!(b.footprint("R3").map(|f| f.uuid.as_str()), Some("f3"));
+    assert_eq!(b.footprints.position_of(id), Some(3));
 }

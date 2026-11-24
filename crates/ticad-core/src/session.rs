@@ -57,11 +57,9 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             _ => Rect::EMPTY,
         },
         Op::RemoveVia { uuid } => b.vias.by_uuid(uuid).and_then(|i| b.vias.get(i)).map_or(Rect::EMPTY, via),
-        Op::PlaceFootprint { reference, .. } => b.footprints.iter().find(|f| f.reference == *reference).map_or(Rect::EMPTY, fp),
+        Op::PlaceFootprint { reference, .. } => b.footprint(reference).map_or(Rect::EMPTY, fp),
         Op::SetPadNet { reference, pad, .. } => b
-            .footprints
-            .iter()
-            .find(|f| f.reference == *reference)
+            .footprint(reference)
             .and_then(|f| f.pads.iter().find(|p| p.number == *pad))
             .map_or(Rect::EMPTY, pad_bbox),
         Op::SetZoneFills { .. } => return None,

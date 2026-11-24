@@ -155,7 +155,7 @@ fn removal_ref(op: &Op) -> Option<ItemRef> {
 }
 
 fn footprint<'a>(b: &'a Board, reference: &str) -> Option<&'a Footprint> {
-    b.footprints.iter().find(|f| f.reference == reference)
+    b.footprint(reference)
 }
 
 fn footprint_uuid(b: &Board, reference: &str) -> Option<String> {

@@ -66,8 +66,11 @@ fn req_lib_046_fields_with_layer_position_size_visibility() {
     m.visible = false;
     f.field_mut("MPN").unwrap().visible = true;
     f.field_mut("Reference").unwrap().layer = LayerId::F_FAB;
-    f.reference = "R7".into();
-    let want = f.clone();
+    let mut renamed = f.clone();
+    renamed.reference = "R7".into();
+    let id = s.board.footprints.id_at(0).unwrap();
+    s.board.footprints.replace(id, renamed);
+    let want = s.board.footprints[0].clone();
     let b = reload(&mut s, &p);
     let g = &b.footprints[0];
     assert_eq!(g.fields, want.fields_for_save());
@@ -134,7 +137,10 @@ fn bare_property_and_unmodelled_children_survive_an_edit() {
     let (mut s, p) = open2("bare");
     assert!(s.board.footprints[0].field("Legacy").is_some_and(|f| !f.visible), "legacy hide atom");
     s.board.footprints[0].set_prop("MPN", "XYZ");
-    s.board.footprints[0].reference = "C9".into();
+    let id = s.board.footprints.id_at(0).unwrap();
+    let mut renamed = s.board.footprints[0].clone();
+    renamed.reference = "C9".into();
+    s.board.footprints.replace(id, renamed);
     s.save(Some(&p)).unwrap();
     let txt = std::fs::read_to_string(&p).unwrap();
     // Untouched nodes are byte-identical, including the bare one and the legacy hide atom.
@@ -168,7 +174,10 @@ fn rotation_with_field_edit_rotates_field_text_alike() {
         let (mut s, p) = open2(name);
         s.board.footprints[0].angle += 90.0;
         if edit {
-            s.board.footprints[0].reference = "C2".into();
+            let id = s.board.footprints.id_at(0).unwrap();
+            let mut renamed = s.board.footprints[0].clone();
+            renamed.reference = "C2".into();
+            s.board.footprints.replace(id, renamed);
         }
         s.save(Some(&p)).unwrap();
         let b = Session::open(&p).unwrap().board;

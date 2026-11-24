@@ -1,5 +1,6 @@
 //! Reversible edit operations.
 
+use ticad_model::store::ItemId;
 use ticad_model::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -22,7 +23,9 @@ pub enum Op {
     Add(Item),
     /// Insert an item into its list after the item with uuid `after` (`None` = from the front),
     /// then past `skip_unnamed` further items that have no uuid (footprint property texts), so the
-    /// position needs no index. `parent` is the uuid of the owning footprint for pads and
+    /// position needs no index. Only pads and footprint graphics have a list position: for every
+    /// other kind (all persistent stores) `after` must be `None` and `skip_unnamed` 0, and the item is
+    /// appended, otherwise the op fails with an `OpError`. Use `slot` to put a store item back in place. `parent` is the uuid of the owning footprint for pads and
     /// footprint graphics, else `None`. This is the inverse of `Remove`: it restores list order.
     /// `slot` is set for tracks and vias, which live in a persistent store: the item goes back into
     /// that store slot (its old id), which restores its order; `after` is then only informative.
@@ -117,10 +120,11 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             })
         }
         Op::PlaceFootprint { reference, pos, angle } => {
-            let f = b.footprints.iter_mut().find(|f| f.reference == reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
-            if f.locked {
+            let id = b.footprints.by_key(&reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
+            if b.footprints[id].locked {
                 return Err(OpError(format!("{reference} is locked")));
             }
+            let f = b.footprints.get_mut(id).expect("indexed footprint is live");
             let inv = Op::PlaceFootprint { reference: reference.clone(), pos: f.pos, angle: f.angle };
             let (old_pos, old_angle) = (f.pos, f.angle);
             let delta = angle - old_angle;
@@ -143,17 +147,22 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
         }
         Op::SetPadNet { reference, pad, net } => {
             let id = b.intern_net(&net);
-            let f = b.footprints.iter_mut().find(|f| f.reference == reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
+            let fid = b.footprints.by_key(&reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
+            if !b.footprints[fid].pads.iter().any(|p| p.number == pad) {
+                return Err(OpError(format!("no pad {reference}.{pad}")));
+            }
+            let f = b.footprints.get_mut(fid).expect("indexed footprint is live");
             let mut old = None;
             for p in f.pads.iter_mut().filter(|p| p.number == pad) {
                 old = Some(p.net);
                 p.net = id;
             }
-            let old = old.ok_or_else(|| OpError(format!("no pad {reference}.{pad}")))?;
+            let old = old.expect("checked above");
             Ok(Op::SetPadNet { reference, pad, net: b.net_name(old).to_owned() })
         }
         Op::SetZoneFills { uuid, fills } => {
-            let z = b.zones.iter_mut().find(|z| z.uuid == uuid).ok_or_else(|| OpError(format!("no zone {uuid}")))?;
+            let id = b.zones.by_uuid(&uuid).ok_or_else(|| OpError(format!("no zone {uuid}")))?;
+            let z = b.zones.get_mut(id).expect("indexed zone is live");
             let old = std::mem::replace(&mut z.fills, std::sync::Arc::new(fills));
             Ok(Op::SetZoneFills { uuid, fills: old.to_vec() })
         }
@@ -247,7 +256,7 @@ pub fn find_item(b: &Board, r: &ItemRef) -> Option<Item> {
     macro_rules! find {
         ($($v:ident $f:ident),*) => {
             match r.kind {
-                $(ItemKind::$v => b.$f.iter().find(|x| x.uuid == r.uuid).cloned().map(Item::$v),)*
+                $(ItemKind::$v => b.$f.by_uuid(&r.uuid).and_then(|i| b.$f.get(i)).cloned().map(Item::$v),)*
                 ItemKind::Pad => b.footprints.iter().flat_map(|f| &f.pads).find(|p| p.uuid == r.uuid).cloned().map(Item::Pad),
                 ItemKind::Graphic => b
                     .graphics
@@ -260,6 +269,12 @@ pub fn find_item(b: &Board, r: &ItemRef) -> Option<Item> {
         };
     }
     item_vecs!(find)
+}
+
+/// The id of the first footprint for which `has` holds. An immutable scan: nothing is copied, and
+/// the caller then takes `get_mut` on this one footprint only.
+fn footprint_where(b: &Board, has: impl Fn(&Footprint) -> bool) -> Option<ItemId> {
+    b.footprints.iter_ids().find(|(_, f)| has(f)).map(|(id, _)| id)
 }
 
 /// Where `insert_item` puts the item in its list.
@@ -334,9 +349,17 @@ fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> R
     if let Item::Footprint(f) = &item {
         check_footprint_children(b, f)?;
     }
-    let owner = |b: &Board, parent: &Option<String>| -> Result<usize, OpError> {
+    // Only pads and footprint graphics have a position in a list. Every other kind is appended to
+    // its persistent store, so a position in it cannot be honoured and is refused, not ignored.
+    let in_list = kind == ItemKind::Pad || (kind == ItemKind::Graphic && parent.is_some());
+    if let (false, Pos::After(after, skip)) = (in_list, &pos) {
+        if after.is_some() || *skip > 0 {
+            return Err(OpError(format!("a {} is kept in a store and is only appended; it has no position to insert after", kind.name())));
+        }
+    }
+    let owner = |b: &Board, parent: &Option<String>| -> Result<ItemId, OpError> {
         let p = parent.as_deref().ok_or_else(|| OpError(format!("a {} belongs to a footprint", kind.name())))?;
-        b.footprints.iter().position(|f| f.uuid == p).ok_or_else(|| OpError(format!("no footprint {p}")))
+        footprint_where(b, |f| f.uuid == p).ok_or_else(|| OpError(format!("no footprint {p}")))
     };
     macro_rules! push {
         ($($v:ident $f:ident),*) => {
@@ -356,13 +379,15 @@ fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> R
                         b.graphics.push(x);
                     }
                     Some(_) => {
-                        let i = owner(b, &parent)?;
-                        place(&mut b.footprints[i].graphics, x, &pos, |y| y.uuid.as_str(), kind.name())?
+                        let id = owner(b, &parent)?;
+                        let f = b.footprints.get_mut(id).expect("owner is live");
+                        place(&mut f.graphics, x, &pos, |y| y.uuid.as_str(), kind.name())?
                     }
                 },
                 Item::Pad(x) => {
-                    let i = owner(b, &parent)?;
-                    place(&mut b.footprints[i].pads, x, &pos, |y| y.uuid.as_str(), kind.name())?
+                    let id = owner(b, &parent)?;
+                    let f = b.footprints.get_mut(id).expect("owner is live");
+                    place(&mut f.pads, x, &pos, |y| y.uuid.as_str(), kind.name())?
                 }
             }
         };
@@ -488,7 +513,8 @@ fn remove_unlinked(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
                     Ok(Op::Insert { item: Item::Via(v), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0), group: None })
                 }
                 ItemKind::Pad => {
-                    let f = b.footprints.iter_mut().find(|f| f.pads.iter().any(|p| p.uuid == r.uuid)).ok_or_else(|| missing(r.kind, &r.uuid))?;
+                    let fid = footprint_where(b, |f| f.pads.iter().any(|p| p.uuid == r.uuid)).ok_or_else(|| missing(r.kind, &r.uuid))?;
+                    let f = b.footprints.get_mut(fid).expect("owner is live");
                     let i = f.pads.iter().position(|p| p.uuid == r.uuid).unwrap();
                     let (after, skip_unnamed) = pred(&f.pads, i, |y| y.uuid.as_str());
                     let parent = Some(f.uuid.clone());
@@ -499,7 +525,8 @@ fn remove_unlinked(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
                         let g = b.graphics.remove(id).expect("indexed graphic exists");
                         return Ok(Op::Insert { item: Item::Graphic(g), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0), group: None });
                     }
-                    let f = b.footprints.iter_mut().find(|f| f.graphics.iter().any(|g| g.uuid == r.uuid)).ok_or_else(|| missing(r.kind, &r.uuid))?;
+                    let fid = footprint_where(b, |f| f.graphics.iter().any(|g| g.uuid == r.uuid)).ok_or_else(|| missing(r.kind, &r.uuid))?;
+                    let f = b.footprints.get_mut(fid).expect("owner is live");
                     let i = f.graphics.iter().position(|g| g.uuid == r.uuid).unwrap();
                     let (after, skip_unnamed) = pred(&f.graphics, i, |y| y.uuid.as_str());
                     let parent = Some(f.uuid.clone());
@@ -533,20 +560,25 @@ fn replace_item(b: &mut Board, item: Item) -> Result<Op, OpError> {
         ($($v:ident $f:ident),*) => {
             match item {
                 $(Item::$v(x) => {
-                    let s = b.$f.iter_mut().find(|y| y.uuid == uuid).ok_or_else(|| missing(kind, &uuid))?;
-                    Ok(Op::Replace(Item::$v(std::mem::replace(s, x))))
+                    let id = b.$f.by_uuid(&uuid).ok_or_else(|| missing(kind, &uuid))?;
+                    // `replace` keeps the indexes right if the item's key changed (a reference).
+                    let old = b.$f.replace(id, x).expect("indexed item is live");
+                    Ok(Op::Replace(Item::$v(old)))
                 })*
                 Item::Pad(x) => {
-                    let s = b.footprints.iter_mut().flat_map(|f| f.pads.iter_mut()).find(|p| p.uuid == uuid).ok_or_else(|| missing(kind, &uuid))?;
+                    let fid = footprint_where(b, |f| f.pads.iter().any(|p| p.uuid == uuid)).ok_or_else(|| missing(kind, &uuid))?;
+                    let f = b.footprints.get_mut(fid).expect("owner is live");
+                    let s = f.pads.iter_mut().find(|p| p.uuid == uuid).expect("found above");
                     Ok(Op::Replace(Item::Pad(std::mem::replace(s, x))))
                 }
                 Item::Graphic(x) => {
-                    let s = b
-                        .graphics
-                        .iter_mut()
-                        .chain(b.footprints.iter_mut().flat_map(|f| f.graphics.iter_mut()))
-                        .find(|g| g.uuid == uuid)
-                        .ok_or_else(|| missing(kind, &uuid))?;
+                    if let Some(id) = b.graphics.by_uuid(&uuid) {
+                        let old = b.graphics.replace(id, x).expect("indexed graphic is live");
+                        return Ok(Op::Replace(Item::Graphic(old)));
+                    }
+                    let fid = footprint_where(b, |f| f.graphics.iter().any(|g| g.uuid == uuid)).ok_or_else(|| missing(kind, &uuid))?;
+                    let f = b.footprints.get_mut(fid).expect("owner is live");
+                    let s = f.graphics.iter_mut().find(|g| g.uuid == uuid).expect("found above");
                     Ok(Op::Replace(Item::Graphic(std::mem::replace(s, x))))
                 }
             }

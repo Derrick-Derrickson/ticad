@@ -191,6 +191,11 @@ impl HasUuid for Footprint {
     fn uuid(&self) -> &str {
         &self.uuid
     }
+
+    /// The reference designator, indexed so `Board::footprint` needs no scan.
+    fn key(&self) -> &str {
+        &self.reference
+    }
 }
 
 impl HasUuid for Zone {
@@ -561,8 +566,9 @@ impl Board {
         }
     }
 
+    /// The footprint with this reference designator (O(1) through the reference index).
     pub fn footprint(&self, reference: &str) -> Option<&Footprint> {
-        self.footprints.iter().find(|f| f.reference == reference)
+        self.footprints.by_key(reference).and_then(|id| self.footprints.get(id))
     }
 
     /// Look up "U3.7" -> (footprint index, pad index).
@@ -579,8 +585,10 @@ impl Board {
     /// Every pad numbered as in "REF.NUMBER" (several when a footprint repeats a number).
     pub fn find_pads(&self, spec: &str) -> Vec<(usize, usize)> {
         let Some((r, n)) = spec.rsplit_once('.') else { return Vec::new() };
-        let Some(fi) = self.footprints.iter().position(|f| f.reference == r) else { return Vec::new() };
-        self.footprints[fi].pads.iter().enumerate().filter(|(_, p)| p.number == n).map(|(pi, _)| (fi, pi)).collect()
+        let Some(id) = self.footprints.by_key(r) else { return Vec::new() };
+        let Some(fi) = self.footprints.position_of(id) else { return Vec::new() };
+        let Some(f) = self.footprints.get(id) else { return Vec::new() };
+        f.pads.iter().enumerate().filter(|(_, p)| p.number == n).map(|(pi, _)| (fi, pi)).collect()
     }
 
     /// Board outline bounding box (Edge.Cuts), or the bbox of everything if there is no outline.
