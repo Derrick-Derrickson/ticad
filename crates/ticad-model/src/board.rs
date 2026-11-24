@@ -1,5 +1,6 @@
 //! Typed board model.
 
+use crate::store::{HasUuid, Store};
 use crate::layer::{LayerId, LayerSet};
 use crate::units::{Nm, Point, Rect};
 use std::collections::HashMap;
@@ -131,6 +132,18 @@ pub struct Via {
     pub locked: bool,
     pub unused: UnusedLayers,
     pub uuid: String,
+}
+
+impl HasUuid for Track {
+    fn uuid(&self) -> &str {
+        &self.uuid
+    }
+}
+
+impl HasUuid for Via {
+    fn uuid(&self) -> &str {
+        &self.uuid
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -290,8 +303,8 @@ pub struct Board {
     pub nets: Vec<String>,
     pub net_index: HashMap<String, NetId>,
     pub footprints: Vec<Footprint>,
-    pub tracks: Vec<Track>,
-    pub vias: Vec<Via>,
+    pub tracks: Store<Track>,
+    pub vias: Store<Via>,
     pub zones: Vec<Zone>,
     pub graphics: Vec<Graphic>,
     // Kinds added by the data-model tasks; each is filled by its own module.

@@ -40,7 +40,8 @@ fn rebuild_matches_fresh_build() {
         // Ordinary edits: add a track, remove one, move a footprint's pads. Fills are shared.
         let p = b.footprints[0].pads[0].pos;
         b.tracks.push(Track { geom: TrackGeom::Segment { a: p, b: Point::new(p.x + 2_000_000, p.y) }, width: 250_000, layer: LayerId::F_CU, net: b.footprints[0].pads[0].net, locked: false, uuid: String::new() });
-        b.tracks.remove(b.tracks.len() / 2);
+        let id = b.tracks.iter_ids().nth(b.tracks.len() / 2).unwrap().0;
+        b.tracks.remove(id);
         for pad in &mut b.footprints[1].pads {
             pad.pos = Point::new(pad.pos.x + 500_000, pad.pos.y);
         }

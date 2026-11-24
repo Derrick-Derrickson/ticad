@@ -992,8 +992,8 @@ fn graphic_kind(g: &Graphic) -> String {
 /// Stable KiCad uuid for an item (for cross-checking with KiCad).
 pub fn item_uuid(b: &Board, it: ItemRef) -> Option<String> {
     Some(match it {
-        ItemRef::Track(i) => b.tracks.get(i as usize)?.uuid.clone(),
-        ItemRef::Via(i) => b.vias.get(i as usize)?.uuid.clone(),
+        ItemRef::Track(i) => b.tracks.nth(i as usize)?.uuid.clone(),
+        ItemRef::Via(i) => b.vias.nth(i as usize)?.uuid.clone(),
         ItemRef::Pad { fp, pad } => b.footprints.get(fp as usize)?.pads.get(pad as usize)?.uuid.clone(),
         ItemRef::ZoneFill { zone, .. } => b.zones.get(zone as usize)?.uuid.clone(),
         ItemRef::Graphic(i) => b.graphics.get(i as usize)?.uuid.clone(),

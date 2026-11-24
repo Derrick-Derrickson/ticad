@@ -44,12 +44,12 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
     Some(match op {
         Op::AddTrack(t) => track_bbox(t),
         Op::AddVia(v) => via(v),
-        Op::RemoveTrack { uuid } | Op::SetNet { uuid, .. } => match (b.tracks.iter().find(|t| t.uuid == *uuid), b.vias.iter().find(|v| v.uuid == *uuid)) {
+        Op::RemoveTrack { uuid } | Op::SetNet { uuid, .. } => match (b.tracks.by_uuid(uuid).and_then(|i| b.tracks.get(i)), b.vias.by_uuid(uuid).and_then(|i| b.vias.get(i))) {
             (Some(t), _) => track_bbox(t),
             (_, Some(v)) => via(v),
             _ => Rect::EMPTY,
         },
-        Op::RemoveVia { uuid } => b.vias.iter().find(|v| v.uuid == *uuid).map_or(Rect::EMPTY, via),
+        Op::RemoveVia { uuid } => b.vias.by_uuid(uuid).and_then(|i| b.vias.get(i)).map_or(Rect::EMPTY, via),
         Op::PlaceFootprint { reference, .. } => b.footprints.iter().find(|f| f.reference == *reference).map_or(Rect::EMPTY, fp),
         Op::SetPadNet { reference, pad, .. } => b
             .footprints
