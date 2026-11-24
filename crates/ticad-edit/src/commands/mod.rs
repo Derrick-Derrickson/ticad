@@ -10,6 +10,7 @@ pub mod check;
 pub mod edit;
 pub mod history;
 pub mod zone;
+pub mod route;
 
 /// The registry holding every released command.
 pub fn registry() -> Registry {
@@ -19,6 +20,7 @@ pub fn registry() -> Registry {
     history::register(&mut reg).expect("history command family");
     zone::register(&mut reg).expect("zone command family");
     check::register(&mut reg).expect("check command family");
+    route::register(&mut reg).expect("route command family");
     reg
 }
 

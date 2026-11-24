@@ -1,0 +1,384 @@
+//! The routing command family against the engine methods it wraps.
+use std::path::PathBuf;
+use std::sync::Arc;
+use ticad_edit::{commands, lint};
+use ticad_engine::command::Params;
+use ticad_engine::{Engine, Reply};
+use ticad_model::units::{to_mm, Point};
+
+fn board_path() -> PathBuf {
+    let rel = "corpus/boards/pic_programmer/pic_programmer.kicad_pcb";
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    // The corpus is not tracked: a worktree finds it in the main checkout.
+    [here.join("../..").join(rel), here.join("../../../../..").join(rel)].into_iter().find(|p| p.exists()).expect("corpus board not found")
+}
+
+fn engine() -> Engine {
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(commands::registry()));
+    e.open(&board_path()).unwrap();
+    e
+}
+
+type Step = (bool, String, Option<Vec<u8>>);
+
+/// What an agent sees of a reply.
+fn seen(r: &Reply) -> Step {
+    (r.is_error, r.text.clone(), r.png.clone())
+}
+
+/// A text result as a reply, built the same way as the command handlers build theirs.
+fn tx(r: Result<String, ticad_engine::EngineError>) -> Reply {
+    match r {
+        Ok(s) => Reply::text(s),
+        Err(e) => Reply::error(e.0),
+    }
+}
+fn rp(r: Result<Reply, ticad_engine::EngineError>) -> Reply {
+    r.unwrap_or_else(|e| Reply::error(e.0))
+}
+
+/// Two engines, one driven through the engine methods and one through the commands. Every step
+/// is run on both and the replies compared at once.
+struct Pair {
+    a: Engine,
+    b: Engine,
+    steps: usize,
+    accepted: usize,
+    rejected: usize,
+}
+
+impl Pair {
+    fn new() -> Pair {
+        let (mut a, mut b) = (engine(), engine());
+        for e in [&mut a, &mut b] {
+            e.route_image.terse = true;
+        }
+        Pair { a, b, steps: 0, accepted: 0, rejected: 0 }
+    }
+    fn step(&mut self, method: impl FnOnce(&mut Engine) -> Reply, id: &str, p: Params) -> Reply {
+        let m = method(&mut self.a);
+        let c = self.b.invoke(id, p);
+        assert_eq!(seen(&m), seen(&c), "step {} ({id}) differs", self.steps);
+        self.steps += 1;
+        if m.is_error {
+            self.rejected += 1;
+        } else {
+            self.accepted += 1;
+        }
+        c
+    }
+    fn begin(&mut self, from: &str, layer: &str, width: Option<f64>, net: Option<&str>) -> Reply {
+        let mut p = Params::new().text("from", from).text("layer", layer);
+        if let Some(w) = width {
+            p = p.text("width", &format!("{w}"));
+        }
+        if let Some(n) = net {
+            p = p.text("net", n);
+        }
+        let layer = layer.to_string();
+        let net = net.map(String::from);
+        let f = from.to_string();
+        self.step(move |e| rp(e.route_begin(&f, Some(&layer), width, net.as_deref())), "route.begin", p)
+    }
+    fn to(&mut self, x: f64, y: f64) -> Reply {
+        self.step(move |e| rp(e.route_to(x, y)), "route.to", Params::new().text("x", &format!("{x}")).text("y", &format!("{y}")))
+    }
+    fn commit(&mut self) -> Reply {
+        self.step(|e| tx(e.route_commit()), "route.commit", Params::new())
+    }
+    fn same_board(&self) {
+        assert_eq!(fingerprint(&self.a), fingerprint(&self.b));
+    }
+}
+
+type Seg = (String, (f64, f64), (f64, f64), f64);
+
+fn fingerprint(e: &Engine) -> (Vec<(String, Point, Point, i64, u32)>, usize) {
+    let b = e.board().unwrap();
+    let mut t: Vec<_> = b
+        .tracks
+        .iter()
+        .map(|t| {
+            let (x, y) = t.endpoints();
+            (t.layer.name(), x, y, t.width, t.net.0 as u32)
+        })
+        .collect();
+    t.sort_by_key(|k| format!("{k:?}"));
+    (t, b.vias.len())
+}
+
+fn segs_of(e: &Engine, net: &str) -> Vec<Seg> {
+    let b = e.board().unwrap();
+    let id = b.net(net).unwrap();
+    b.tracks
+        .iter()
+        .filter(|t| t.net == id)
+        .map(|t| {
+            let (a, z) = t.endpoints();
+            (t.layer.name(), (to_mm(a.x), to_mm(a.y)), (to_mm(z.x), to_mm(z.y)), to_mm(t.width))
+        })
+        .collect()
+}
+
+/// (position, from layer, to layer) of the net's vias.
+fn vias_of(e: &Engine, net: &str) -> Vec<((f64, f64), String, String)> {
+    let b = e.board().unwrap();
+    let id = b.net(net).unwrap();
+    b.vias.iter().filter(|v| v.net == id).map(|v| ((to_mm(v.pos.x), to_mm(v.pos.y)), v.layers.0.name(), v.layers.1.name())).collect()
+}
+
+fn pt(p: (f64, f64)) -> String {
+    format!("{},{}", p.0, p.1)
+}
+
+/// Rip a net on both sides and replay its original routing: every segment as begin/to/commit and
+/// every via as begin/via/to/commit.
+fn replay_net(pr: &mut Pair, net: &str) {
+    let segs = segs_of(&pr.a, net);
+    let vias = vias_of(&pr.a, net);
+    let m = Reply::text(pr.a.rip_net(net).unwrap());
+    let c = pr.b.invoke("edit.rip_net", Params::new().text("net", net));
+    assert_eq!(seen(&m), seen(&c));
+    for (layer, s, z, w) in &segs {
+        pr.begin(&pt(*s), layer, Some(*w), Some(net));
+        pr.to(z.0, z.1);
+        pr.commit();
+    }
+    for (at, l0, l1) in &vias {
+        pr.begin(&pt(*at), l0, None, Some(net));
+        let l1c = l1.clone();
+        pr.step(move |e| rp(e.route_via(&l1c)), "route.via", Params::new().text("layer", l1));
+        if let Some((_, s, z, _)) = segs.iter().find(|(l, s, z, _)| l == l1 && (*s == *at || *z == *at)) {
+            let far = if *s == *at { *z } else { *s };
+            pr.to(far.0, far.1);
+        }
+        pr.commit();
+    }
+}
+
+#[test]
+fn commands_route_replay_matches_engine() {
+    let mut pr = Pair::new();
+    let b = pr.a.board().unwrap();
+    let mut nets: Vec<String> =
+        (0..b.nets.len()).filter_map(|i| b.nets.get(i).cloned()).filter(|n| !n.is_empty() && b.net(n).is_some()).collect();
+    nets.retain(|n| !segs_of(&pr.a, n).is_empty() || !vias_of(&pr.a, n).is_empty());
+    // Every net with vias, and the smallest of the rest, keeps the run short.
+    nets.sort_by_key(|n| (vias_of(&pr.a, n).is_empty(), segs_of(&pr.a, n).len()));
+    let keep = nets.iter().filter(|n| !vias_of(&pr.a, n).is_empty()).count() + 12;
+    nets.truncate(keep);
+    assert!(nets.len() > 10, "{} routed nets", nets.len());
+    let with_vias = nets.iter().filter(|n| !vias_of(&pr.a, n).is_empty()).count();
+    assert!(with_vias > 0, "the board has vias");
+    for (i, n) in nets.iter().enumerate() {
+        replay_net(&mut pr, n);
+        pr.same_board();
+        // A rejection: from this net's first segment to another net's segment end.
+        let other = &nets[(i + 1) % nets.len()];
+        if let (Some(mine), Some(theirs)) = (segs_of(&pr.a, n).first().cloned(), segs_of(&pr.a, other).first().cloned()) {
+            pr.begin(&pt(mine.1), &mine.0, Some(mine.3), Some(n));
+            pr.to(theirs.2 .0, theirs.2 .1);
+            pr.step(|e| tx(e.route_abort()), "route.abort", Params::new());
+        }
+    }
+    assert!(pr.accepted > 50 && pr.rejected > 0, "{} accepted, {} rejected of {} steps", pr.accepted, pr.rejected, pr.steps);
+}
+
+#[test]
+fn commands_route_each_command_matches_method() {
+    const NET: &str = "/DATA-RB7";
+    let mut pr = Pair::new();
+    let segs = segs_of(&pr.a, NET);
+    let (layer, s, z) = (segs[0].0.clone(), segs[0].1, segs[segs.len() - 1].2);
+    let m = Reply::text(pr.a.rip_net(NET).unwrap());
+    let c = pr.b.invoke("edit.rip_net", Params::new().text("net", NET));
+    assert_eq!(seen(&m), seen(&c));
+
+    // options and auto_layers, then bad values.
+    pr.a.route_image.terse_px = 28;
+    pr.a.route_image.terse = true;
+    let c = pr.b.invoke("route.options", Params::new().text("terse", "on").text("terse_px", "28"));
+    assert!(!c.is_error && c.text.contains("terse on (28 px"), "{}", c.text);
+    assert_eq!(format!("{:?}", pr.a.route_image), format!("{:?}", pr.b.route_image));
+    let _ = pr.a.set_auto_layers(Some("F.Cu,B.Cu"));
+    let c = pr.b.invoke("route.auto_layers", Params::new().text("layers", "F.Cu,B.Cu"));
+    assert_eq!(c.text, pr.a.set_auto_layers(Some("F.Cu,B.Cu")).unwrap());
+    let c = pr.b.invoke("route.auto_layers", Params::new());
+    assert_eq!(c.text, pr.a.set_auto_layers(None).map(|_| c.text.clone()).unwrap());
+    let before = pr.b.route_image;
+    let c = pr.b.invoke("route.options", Params::new().text("terse_px", "-3"));
+    assert!(c.is_error && c.text.contains("negative"), "{}", c.text);
+    let c = pr.b.invoke("route.options", Params::new().text("terse_px", "50").text("auto_layers", "Nope.Cu"));
+    assert!(c.is_error);
+    assert_eq!(format!("{before:?}"), format!("{:?}", pr.b.route_image), "a bad auto_layers changes nothing");
+    pr.b.set_auto_layers(Some("F.Cu,B.Cu")).unwrap();
+    pr.a.set_auto_layers(Some("F.Cu,B.Cu")).unwrap();
+    let full = pr.b.invoke("route.options", Params::new().text("images", "on").text("image_tokens", "300").text("image_size", "10"));
+    assert!(!full.is_error, "{}", full.text);
+    assert!(full.text.contains("300 tokens, 10 mm"), "{}", full.text);
+    pr.b.route_image = pr.a.route_image;
+    for n in ["route.undo", "route.pick"] {
+        let k = if n == "route.undo" { "steps" } else { "index" };
+        let c = pr.b.invoke(n, Params::new().text(k, "-1"));
+        assert!(c.is_error && c.text.contains("negative"), "{n}: {}", c.text);
+    }
+    let c = pr.b.invoke("route.variants", Params::new().text("from", "U1.5").text("to", "U1.6").text("count", "-2"));
+    assert!(c.is_error && c.text.contains("negative"), "{}", c.text);
+
+    // begin, to, via, undo, to-offset, abort.
+    pr.begin(&pt(s), &layer, None, Some(NET));
+    pr.to(s.0 + 0.5, s.1);
+    pr.step(|e| rp(e.route_via("B.Cu")), "route.via", Params::new().text("layer", "B.Cu"));
+    pr.step(|e| rp(e.route_undo(1)), "route.undo", Params::new());
+    pr.step(|e| rp(e.route_undo(1)), "route.undo", Params::new().text("steps", "1"));
+    pr.step(
+        |e| {
+            let h = e.route.as_ref().unwrap().head;
+            rp(e.route_to_pt(Point::new(h.x + 500_000, h.y)))
+        },
+        "route.to",
+        Params::new().text("dx", "0.5").text("dy", "0"),
+    );
+    pr.step(|e| rp(e.route_to_pad("U1.5")), "route.to", Params::new().text("pad", "U1.5"));
+    pr.step(|e| tx(e.route_abort()), "route.abort", Params::new());
+
+    // shove.
+    pr.begin(&pt(s), &layer, None, Some(NET));
+    pr.step(move |e| rp(e.route_to_shove(s.0 + 0.5, s.1)), "route.shove", Params::new().text("x", &format!("{}", s.0 + 0.5)).text("y", &format!("{}", s.1)));
+    pr.step(|e| tx(e.route_abort()), "route.abort", Params::new());
+
+    // auto.
+    pr.begin(&pt(s), &layer, None, Some(NET));
+    let target = pt(z);
+    let t2 = target.clone();
+    pr.step(move |e| rp(e.route_auto(&t2)), "route.auto", Params::new().text("target", &target));
+    pr.commit();
+    pr.same_board();
+
+    // variants and pick, then commit.
+    let m = Reply::text(pr.a.rip_net(NET).unwrap());
+    let c = pr.b.invoke("edit.rip_net", Params::new().text("net", NET));
+    assert_eq!(seen(&m), seen(&c));
+    let (f, t) = (pt(s), pt(z));
+    let (f2, t2) = (f.clone(), t.clone());
+    pr.step(move |e| rp(e.route_variants(&f2, &t2, 3)), "route.variants", Params::new().text("from", &f).text("to", &t).text("count", "3"));
+    pr.step(|e| rp(e.route_pick(0)), "route.pick", Params::new().text("index", "0"));
+    pr.commit();
+    pr.same_board();
+
+    // finish, with a layer restriction that is restored afterwards.
+    let m = Reply::text(pr.a.rip_net(NET).unwrap());
+    let c = pr.b.invoke("edit.rip_net", Params::new().text("net", NET));
+    assert_eq!(seen(&m), seen(&c));
+    let was = pr.b.auto_layers.clone();
+    let m = {
+        let e = &mut pr.a;
+        let saved = e.auto_layers.clone();
+        e.set_auto_layers(Some("F.Cu")).unwrap();
+        let r = e.finish(20.0, false);
+        e.auto_layers = saved;
+        tx(r)
+    };
+    let c = pr.b.invoke("route.finish", Params::new().text("seconds", "20").text("rip", "false").text("on", "F.Cu"));
+    // The elapsed time is the one thing that differs between runs.
+    let strip = |t: &str| t.replacen(t.split(": unrouted").next().unwrap_or(""), "FINISH", 1);
+    assert!(!m.is_error && !c.is_error, "{} / {}", m.text, c.text);
+    assert_eq!(strip(&m.text), strip(&c.text));
+    pr.same_board();
+    pr.steps += 1;
+    assert_eq!(pr.b.auto_layers, was);
+    assert!(pr.steps > 15, "{} steps", pr.steps);
+}
+
+#[test]
+fn commands_route_terse_reply_unchanged() {
+    let mut e = engine();
+    e.rip_net("/DATA-RB7").unwrap();
+    let r = e.invoke("route.options", Params::new().text("terse", "true"));
+    assert!(!r.is_error, "{}", r.text);
+    assert!(r.text.contains("terse on"), "{}", r.text);
+    let r = e.invoke("route.begin", Params::new().text("from", "U1.5").text("layer", "F.Cu"));
+    assert!(!r.is_error, "{}", r.text);
+    // Accepted: a 28x28 image and no text.
+    let r = e.invoke("route.to", Params::new().text("x", "188.73").text("y", "118"));
+    assert!(!r.is_error, "{}", r.text);
+    assert!(r.text.is_empty(), "{}", r.text);
+    let png = r.png.expect("image");
+    let be = |i: usize| u32::from_be_bytes([png[i], png[i + 1], png[i + 2], png[i + 3]]);
+    assert_eq!((be(16), be(20)), (28, 28));
+    // Rejected: full text, same as the method.
+    let r = e.invoke("route.to", Params::new().text("x", "186.69").text("y", "120.65"));
+    assert!(r.is_error && r.text.contains("REJECT") && r.text.contains("furthest legal point"), "{}", r.text);
+    // Terse off: full ACCEPT text.
+    e.invoke("route.options", Params::new().text("terse", "off"));
+    let r = e.invoke("route.to", Params::new().text("x", "188.73").text("y", "121.9"));
+    assert!(r.text.starts_with("ACCEPT"), "{}", r.text);
+    assert!(e.route.is_some());
+    let r = e.invoke("route.abort", Params::new());
+    assert!(!r.is_error && e.route.is_none());
+}
+
+#[test]
+fn commands_route_commit_is_the_only_commit() {
+    let mut e = engine();
+    e.rip_net("/DATA-RB7").unwrap();
+    let f0 = fingerprint(&e);
+    let ok = |e: &mut Engine, id: &str, p: Params| {
+        let r = e.invoke(id, p);
+        assert!(!r.is_error, "{id}: {}", r.text);
+    };
+    ok(&mut e, "route.begin", Params::new().text("from", "U1.5").text("layer", "F.Cu"));
+    ok(&mut e, "route.to", Params::new().text("x", "188.73").text("y", "118"));
+    assert_eq!(fingerprint(&e), f0, "begin/to do not touch the board");
+    // A via may be rejected here; either way the board is untouched.
+    e.invoke("route.via", Params::new().text("layer", "B.Cu"));
+    e.invoke("route.undo", Params::new());
+    assert_eq!(fingerprint(&e), f0, "via/undo do not touch the board");
+    ok(&mut e, "route.abort", Params::new());
+    assert_eq!(fingerprint(&e), f0, "abort does not touch the board");
+
+    ok(&mut e, "route.begin", Params::new().text("from", "U1.5").text("layer", "F.Cu"));
+    ok(&mut e, "route.to", Params::new().text("x", "188.73").text("y", "118"));
+    ok(&mut e, "route.commit", Params::new());
+    let f1 = fingerprint(&e);
+    assert_eq!(f1.0.len(), f0.0.len() + 1, "commit adds the segment");
+    // One undo step takes the whole commit back.
+    e.undo().unwrap();
+    assert_eq!(fingerprint(&e), f0);
+}
+
+#[test]
+fn commands_route_specs_complete() {
+    let reg = commands::registry();
+    let want = [
+        ("route.begin", "@", "route_begin"),
+        ("route.to", ">", "route_to"),
+        ("route.shove", ">!", "route_shove"),
+        ("route.via", "v", "route_via"),
+        ("route.auto", ">>", "route_auto"),
+        ("route.variants", "?alt", "route_variants"),
+        ("route.pick", "pick", "route_pick"),
+        ("route.undo", "u", "route_undo"),
+        ("route.commit", ".", "route_commit"),
+        ("route.abort", "x", "route_abort"),
+        ("route.options", "", "route_options"),
+        ("route.finish", "fin", "route_finish"),
+        ("route.auto_layers", "autolayers", "route_auto_layers"),
+    ];
+    for (id, tl, mcp) in want {
+        let s = reg.get(id).unwrap_or_else(|| panic!("{id} missing"));
+        assert_eq!(s.id, id);
+        assert_eq!(s.mcp_name.as_deref(), Some(mcp));
+        assert_eq!(s.tl_short.as_deref(), Some(tl).filter(|t| !t.is_empty()));
+        assert_eq!(reg.get(mcp).unwrap().id, id);
+        if !tl.is_empty() {
+            assert_eq!(reg.get(tl).unwrap().id, id);
+        }
+        for p in &s.params {
+            assert!(p.default.as_ref().map_or(true, |d| !matches!(d, ticad_engine::command::Value::Length(i64::MIN))), "{id}.{}: sentinel default", p.name);
+        }
+    }
+    let problems: Vec<String> = lint::lint(&reg).into_iter().filter(|l| l.starts_with("route.")).collect();
+    assert!(problems.is_empty(), "{problems:?}");
+}
