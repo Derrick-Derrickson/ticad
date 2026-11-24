@@ -36,7 +36,7 @@ fn stripped(path: &Path) -> Board {
     let (mut b, _) = ticad_model::load(path).unwrap();
     b.tracks = Default::default();
     for z in b.zones.iter_mut() {
-        z.fills.clear();
+        std::sync::Arc::make_mut(&mut z.fills).clear();
     }
     b
 }
