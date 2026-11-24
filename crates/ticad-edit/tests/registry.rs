@@ -91,7 +91,7 @@ fn req_ui_067_registry_length_accepts_expressions() {
         ParamSpec::required("scale", ParamType::Num),
         ParamSpec::optional("turn", ParamType::Angle, Value::Angle(10.0)),
     ];
-    let bind = |name: &str, t: &str| ticad_edit::params::bind("t", &specs, &Params::new().text("scale", "1").text(name, t));
+    let bind = |name: &str, t: &str| ticad_edit::params::bind("t", &specs, &Params::new().text("scale", "1").text(name, t), &ticad_edit::units::DisplayUnits::default());
     assert_eq!(bind("scale", "(1+2)/2").unwrap().num("scale"), Some(1.5));
     assert_eq!(bind("scale", "0.1+0.2").unwrap().num("scale"), Some(0.3));
     assert!(bind("scale", "1e3").is_err() && bind("scale", "inf").is_err() && bind("scale", "NaN").is_err());

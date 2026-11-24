@@ -1,8 +1,9 @@
 //! Parameter specs and typing of incoming values.
 
+use crate::units::DisplayUnits;
 use ticad_engine::command::{Params, Value};
 use ticad_model::expr;
-use ticad_model::numeric::{LengthUnit, NumError, UDEG_PER_DEG};
+use ticad_model::numeric::{NumError, UDEG_PER_DEG};
 
 fn with_cause(msg: String, e: &NumError) -> String {
     format!("{msg} ({e})")
@@ -63,7 +64,7 @@ fn no_base(msg: String) -> String {
     format!("{msg} (relative forms such as '+x' or '*x' are not supported here: no current value is available)")
 }
 
-fn parse_text(cmd: &str, p: &ParamSpec, s: &str) -> Result<Value, String> {
+fn parse_text(cmd: &str, p: &ParamSpec, s: &str, units: &DisplayUnits) -> Result<Value, String> {
     let bad = || format!("{cmd}: parameter '{}' expects {}, got '{s}'", p.name, p.ty.name());
     let t = s.trim();
     match p.ty {
@@ -86,14 +87,14 @@ fn parse_text(cmd: &str, p: &ParamSpec, s: &str) -> Result<Value, String> {
             "false" | "no" | "off" | "0" => Ok(Value::Bool(false)),
             _ => Err(bad()),
         },
-        // Arithmetic and unit suffixes via the shared evaluator. Relative forms (`+0.5`, `*2`) are
+        // Arithmetic and unit suffixes via the shared evaluator; a bare number is in the display unit. Relative forms (`+0.5`, `*2`) are
         // rejected: the spec default is not the edited object's current value, so applying them to
         // it would silently give a wrong result. Revisit once callers can supply the current value.
         ParamType::Length => {
             if is_relative(t) {
                 return Err(no_base(bad()));
             }
-            expr::eval(t, 0, LengthUnit::Mm).map(Value::Length).map_err(|e| with_cause(bad(), &e))
+            expr::eval(t, 0, units.unit).map(Value::Length).map_err(|e| with_cause(bad(), &e))
         }
         ParamType::Angle => {
             if is_relative(t) {
@@ -118,7 +119,7 @@ fn matches_type(ty: ParamType, v: &Value) -> bool {
 
 /// Check `given` against `specs`: unknown names and missing required ones are errors, text values
 /// are parsed to the declared type, defaults fill the rest. Errors are one clear sentence.
-pub fn bind(cmd: &str, specs: &[ParamSpec], given: &Params) -> Result<Params, String> {
+pub fn bind(cmd: &str, specs: &[ParamSpec], given: &Params, units: &DisplayUnits) -> Result<Params, String> {
     for name in given.0.keys() {
         if !specs.iter().any(|s| &s.name == name) {
             let known: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
@@ -128,7 +129,7 @@ pub fn bind(cmd: &str, specs: &[ParamSpec], given: &Params) -> Result<Params, St
     let mut out = Params::new();
     for s in specs {
         let v = match given.get(&s.name) {
-            Some(Value::Text(t)) if s.ty != ParamType::Text => parse_text(cmd, s, t)?,
+            Some(Value::Text(t)) if s.ty != ParamType::Text => parse_text(cmd, s, t, units)?,
             Some(v) if matches_type(s.ty, v) => match (s.ty, v) {
                 (ParamType::Num, Value::Int(i)) => Value::Num(*i as f64),
                 (ParamType::Angle, Value::Int(i)) => Value::Angle(*i as f64),
