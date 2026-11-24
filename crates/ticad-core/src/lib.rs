@@ -1,10 +1,12 @@
 //! ticad core: editing session (ops, undo/redo, checkpoints), lossless save.
 
+pub mod changes;
 pub mod jobs;
 pub mod ops;
 pub mod save;
 mod save_fields;
 pub mod session;
 
+pub use changes::ChangeSet;
 pub use ops::{new_uuid, Op};
 pub use session::{Session, SessionError};

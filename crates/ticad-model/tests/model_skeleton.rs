@@ -50,7 +50,10 @@ fn footprint() -> Footprint {
         pads: vec![pad()],
         graphics: vec![],
         net_tie_groups: vec![],
-        attrs: vec![],
+        attrs: Default::default(),
+        description: String::new(),
+        keywords: String::new(),
+        datasheet: String::new(),
         fields: vec![],
         uuid: "f-1".into(),
     }

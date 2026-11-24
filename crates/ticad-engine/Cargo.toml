@@ -16,6 +16,7 @@ ticad-gpu = { path = "../ticad-gpu" }
 ticad-zone = { path = "../ticad-zone" }
 ticad-fab = { path = "../ticad-fab" }
 ticad-platform = { path = "../ticad-platform" }
+ticad-project = { path = "../ticad-project" }
 ticad-sexpr = { path = "../ticad-sexpr" }
 rayon = "1"
 serde_json = { version = "1", features = ["preserve_order"] }

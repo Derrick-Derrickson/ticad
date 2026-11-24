@@ -243,12 +243,47 @@ pub struct Ctx<'a> {
     /// When set, the missing item(s) are *unknown* rather than absent: the evaluation
     /// answers "could this match?" (used to bound clearances for GPU filtering).
     pub maybe: Option<char>,
-    /// Per-run memo of (item, area pattern) -> intersects (owned by the caller, e.g. a
+    /// Per-run table of (item, area pattern) -> intersects, read-only (primed by the caller, e.g. a
     /// `Resolver` for one DRC pass, so edits between runs can never see stale entries).
     pub cache: Option<&'a AreaCache>,
 }
 
-pub type AreaCache = std::sync::RwLock<std::collections::HashMap<(ItemRef, String), bool>>;
+/// Area membership by (item, area name), filled before a parallel fan-out (`Resolver::prime_areas`)
+/// and only read during it. A miss is computed without being stored.
+pub type AreaCache = std::collections::HashMap<(ItemRef, String), bool>;
+
+/// Whether any of `prims` touches a zone named `area` (wildcards allowed).
+pub fn area_hit(b: &Board, area: &str, prims: &[Prim]) -> bool {
+    b.zones.iter().filter(|z| wild_eq(area, &z.name)).any(|z| {
+        z.outline.iter().any(|ring| {
+            let poly = Prim::Poly { pts: ring.iter().map(|p| P::from(*p)).collect() };
+            prims.iter().any(|p| gap(p, &poly) <= 0.0)
+        })
+    })
+}
+
+/// The area names a condition tests with `intersectsArea`, `enclosedByArea` or `insideArea`
+/// and a literal argument.
+pub fn area_names(e: &Expr, out: &mut Vec<String>) {
+    match e {
+        Expr::Call(_, name, args) => {
+            if matches!(name.as_str(), "intersectsArea" | "enclosedByArea" | "insideArea") {
+                if let Some(Expr::Str(s)) = args.first() {
+                    out.push(s.clone());
+                }
+            }
+            for a in args {
+                area_names(a, out);
+            }
+        }
+        Expr::Not(x) => area_names(x, out),
+        Expr::Bin(a, _, c) => {
+            area_names(a, out);
+            area_names(c, out);
+        }
+        Expr::Str(_) | Expr::Num(_) | Expr::Prop(..) => {}
+    }
+}
 
 fn wild_eq(pat: &str, s: &str) -> bool {
     glob_match(&pat.to_lowercase(), &s.to_lowercase())
@@ -281,7 +316,7 @@ fn type_name(it: ItemRef) -> &'static str {
         ItemRef::Via(_) => "Via",
         ItemRef::Pad { .. } => "Pad",
         ItemRef::ZoneFill { .. } => "Zone",
-        ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } => "Graphic",
+        ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_) => "Graphic",
     }
 }
 
@@ -324,6 +359,7 @@ impl Ctx<'_> {
                 }
                 ItemRef::Graphic(i) => b.graphics[i as usize].layer.name(),
                 ItemRef::FpGraphic { fp, idx } => b.footprints[fp as usize].graphics[idx as usize].layer.name(),
+                ItemRef::Text(t) => b.texts[t as usize].layer.name(),
             }),
             // The footprint's reference designator and library id (`Reference` in its table).
             "Reference" | "Component" | "Footprint" => match s.item {
@@ -392,23 +428,13 @@ impl Ctx<'_> {
         match name {
             "intersectsArea" | "enclosedByArea" | "insideArea" => {
                 let area = arg(0);
-                let key = (s.item, area.clone());
                 let cacheable = !s.prims.is_empty() && !matches!(s.item, ItemRef::Track(u32::MAX));
                 if let (true, Some(c)) = (cacheable, self.cache) {
-                    if let Some(v) = c.read().unwrap().get(&key) {
+                    if let Some(v) = c.get(&(s.item, area.clone())) {
                         return Val::B(*v);
                     }
                 }
-                let v = b.zones.iter().filter(|z| wild_eq(&area, &z.name)).any(|z| {
-                    z.outline.iter().any(|ring| {
-                        let poly = Prim::Poly { pts: ring.iter().map(|p| P::from(*p)).collect() };
-                        s.prims.iter().any(|p| gap(p, &poly) <= 0.0)
-                    })
-                });
-                if let (true, Some(c)) = (cacheable, self.cache) {
-                    c.write().unwrap().insert(key, v);
-                }
-                Val::B(v)
+                Val::B(area_hit(b, &area, s.prims))
             }
             "inDiffPair" => {
                 let pat = arg(0);

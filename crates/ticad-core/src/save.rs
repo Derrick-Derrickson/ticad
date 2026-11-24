@@ -107,8 +107,13 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let cur_vias: HashMap<&str, &Via> = b.vias.iter().map(|v| (v.uuid.as_str(), v)).collect();
     let cur_fps: HashMap<&str, &Footprint> = b.footprints.iter().map(|f| (f.uuid.as_str(), f)).collect();
     let cur_zones: HashMap<&str, &Zone> = b.zones.iter().map(|z| (z.uuid.as_str(), z)).collect();
+    let orig_texts: HashMap<&str, &annot::TextItem> = orig_board.texts.iter().map(|t| (t.uuid.as_str(), t)).collect();
+    let cur_texts: HashMap<&str, &annot::TextItem> = b.texts.iter().map(|t| (t.uuid.as_str(), t)).collect();
     let orig_zones: HashMap<&str, &Zone> = orig_board.zones.iter().map(|z| (z.uuid.as_str(), z)).collect();
     let orig_fps: HashMap<&str, &Footprint> = orig_board.footprints.iter().map(|f| (f.uuid.as_str(), f)).collect();
+    let orig_groups: HashMap<&str, &ticad_model::group::Group> = orig_board.groups.iter().map(|g| (g.uuid.as_str(), g)).collect();
+    let cur_groups: HashMap<&str, &ticad_model::group::Group> = b.groups.iter().map(|g| (g.uuid.as_str(), g)).collect();
+    let mut seen_groups: HashSet<String> = HashSet::new();
 
     let mut out = Vec::with_capacity(items.len() + 16);
     let mut seen: HashSet<String> = HashSet::new();
@@ -141,6 +146,31 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                     }
                 }
                 None => {}
+            },
+            // A group node is kept as loaded unless that group changed; a removed group is dropped.
+            // Groups added since the load are appended after the loop.
+            Some("group") => {
+                let guuid = ticad_model::group::Group::from_node(it).uuid;
+                match (cur_groups.get(guuid.as_str()), orig_groups.get(guuid.as_str())) {
+                    (Some(g), Some(o)) if g == o => out.push(it.clone()),
+                    (Some(g), _) => out.push(g.to_node_for(b.version)),
+                    (None, _) => {}
+                }
+                seen_groups.insert(guuid);
+            }
+            // Board text: unchanged nodes copy through; a changed text is rewritten; a removed one
+            // is dropped. A node this model does not read (or never read) stays as it is.
+            Some("gr_text") | Some("gr_text_box") => match cur_texts.get(uuid) {
+                Some(t) => {
+                    seen.insert(uuid.to_owned());
+                    if orig_texts.get(uuid).is_some_and(|o| *o == *t) {
+                        out.push(it.clone());
+                    } else {
+                        out.push(t.to_node());
+                    }
+                }
+                None if orig_texts.contains_key(uuid) => {}
+                None => out.push(it.clone()),
             },
             Some("zone") => match (cur_zones.get(uuid), orig_zones.get(uuid)) {
                 (Some(z), Some(o)) if z.fills != o.fills => out.push(patch_zone_fills(it, z)),
@@ -181,6 +211,16 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             out.push(via_node(b, v, &nf));
         }
     }
+    for g in &b.groups {
+        if !seen_groups.contains(&g.uuid) {
+            out.push(g.to_node_for(b.version));
+        }
+    }
+    for t in &b.texts {
+        if !seen.contains(&t.uuid) {
+            out.push(t.to_node());
+        }
+    }
     let mut root = Sexpr::List(out);
     if ticad_model::layerdefs::changed(orig_board, b) {
         // Only fails on a non-list root, which `orig` never is.
@@ -188,6 +228,15 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     }
     if ticad_model::stack::changed(orig_board, b) {
         let _ = ticad_model::stack::write(b, &mut root);
+    }
+    if ticad_model::variant::changed(orig_board, b) {
+        let _ = ticad_model::variant::write(b, &mut root);
+    }
+    if ticad_model::area::changed(orig_board, b) {
+        let _ = ticad_model::area::write(b, &mut root);
+    }
+    if ticad_model::fab::changed(orig_board, b) {
+        let _ = ticad_model::fab::write(b, &mut root);
     }
     root
 }

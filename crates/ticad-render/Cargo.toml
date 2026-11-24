@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 ticad-model = { path = "../ticad-model" }
+ticad-geom = { path = "../ticad-geom" }
 ticad-gpu = { path = "../ticad-gpu" }
 wgpu = "30"
 pollster = "1"

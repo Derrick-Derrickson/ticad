@@ -79,10 +79,11 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
     let w = (rect.width() / pitch + 1) as usize;
     let h = (rect.height() / pitch + 1) as usize;
     use rayon::prelude::*;
-    let res = ticad_rules::Resolver::new(b);
+    let mut res = ticad_rules::Resolver::new(b);
     let mut out = Vec::new();
     for &l in layers {
         let items = idx.query_items(l, &rect);
+        res.prime_items(b, idx, &items);
         // Each obstacle marks its cells independently (parallel); results are merged.
         let marked: Vec<Vec<u32>> = items
             .par_iter()

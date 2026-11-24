@@ -1211,6 +1211,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "heck"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+
+[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2447,6 +2453,63 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
+name = "pyo3"
+version = "0.29.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "700d18fa267b73b9b521fd7e13580e2f446916f176cacee1ab63fcc8191f1655"
+dependencies = [
+ "libc",
+ "once_cell",
+ "portable-atomic",
+ "pyo3-build-config",
+ "pyo3-ffi",
+ "pyo3-macros",
+]
+
+[[package]]
+name = "pyo3-build-config"
+version = "0.29.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b3fc0c4d08f6bb10e71fe39dfb9e2f59c6eb6854e22ec8092f50c69a4499adb"
+dependencies = [
+ "target-lexicon",
+]
+
+[[package]]
+name = "pyo3-ffi"
+version = "0.29.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dfc0b8e19df29aad7086cf977bb0c2a2f143e30567eb113e9cf72b62ca698330"
+dependencies = [
+ "libc",
+ "pyo3-build-config",
+]
+
+[[package]]
+name = "pyo3-macros"
+version = "0.29.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6100e8a4b5eba53afaa5ed078364851a0b2499c553a44c31026b929049b49dc6"
+dependencies = [
+ "proc-macro2",
+ "pyo3-macros-backend",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "pyo3-macros-backend"
+version = "0.29.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6143877a16e82b5a727b7127ff4cd86858a24a28d745d72f43e6f227c7b1bdb3"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3147,6 +3210,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "target-lexicon"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da"
+
+[[package]]
 name = "termcolor"
 version = "1.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3286,6 +3355,7 @@ version = "0.2.0"
 dependencies = [
  "ticad-engine",
  "ticad-model",
+ "ticad-render",
 ]
 
 [[package]]
@@ -3303,6 +3373,7 @@ dependencies = [
  "ticad-gpu",
  "ticad-model",
  "ticad-platform",
+ "ticad-project",
  "ticad-render",
  "ticad-route",
  "ticad-sexpr",
@@ -3315,6 +3386,7 @@ name = "ticad-fab"
 version = "0.2.0"
 dependencies = [
  "png 0.18.1",
+ "rayon",
  "serde",
  "ticad-geom",
  "ticad-model",
@@ -3364,9 +3436,11 @@ dependencies = [
 name = "ticad-model"
 version = "0.2.0"
 dependencies = [
+ "rayon",
  "serde_json",
  "ticad-core",
  "ticad-drc",
+ "ticad-fab",
  "ticad-geom",
  "ticad-project",
  "ticad-sexpr",
@@ -3397,6 +3471,7 @@ dependencies = [
  "lyon_tessellation",
  "png 0.18.1",
  "pollster",
+ "ticad-geom",
  "ticad-gpu",
  "ticad-model",
  "wgpu",
@@ -3426,6 +3501,15 @@ dependencies = [
  "ticad-model",
  "ticad-project",
  "ticad-sexpr",
+]
+
+[[package]]
+name = "ticad-script"
+version = "0.2.0"
+dependencies = [
+ "pyo3",
+ "ticad-edit",
+ "ticad-engine",
 ]
 
 [[package]]
