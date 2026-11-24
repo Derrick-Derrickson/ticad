@@ -489,9 +489,9 @@ fn transform_graphic(g: &mut Graphic, xf: &impl Fn(Point) -> Point, delta: f64) 
                 *p = xf(*p);
             }
         }
-        GraphicGeom::Text { at, angle, .. } => {
-            *at = xf(*at);
-            *angle = norm_angle(*angle + delta);
+        GraphicGeom::Text { item, .. } => {
+            item.at = xf(item.at);
+            item.angle = norm_angle(item.angle + delta);
         }
     }
 }

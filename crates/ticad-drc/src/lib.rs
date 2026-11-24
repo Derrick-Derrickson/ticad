@@ -41,7 +41,7 @@ pub struct DrcOptions {
 /// DRC code path: pad/zone paths need real nets on both sides; track/graphic paths order the
 /// pair by UUID and call it a short when the higher-UUID item is a connected item.
 fn is_short(b: &Board, it: &ticad_geom::CopperItem, jt: &ticad_geom::CopperItem) -> bool {
-    let graphic = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. });
+    let graphic = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_));
     let track = |i: ItemRef| matches!(i, ItemRef::Track(_) | ItemRef::Via(_));
     let zone = |i: ItemRef| matches!(i, ItemRef::ZoneFill { .. });
     let (a, c) = (it.item, jt.item);
@@ -61,6 +61,7 @@ fn item_uuid_any(b: &Board, i: ItemRef) -> String {
     match i {
         ItemRef::Graphic(g) => b.graphics[g as usize].uuid.clone(),
         ItemRef::FpGraphic { fp, idx } => b.footprints[fp as usize].graphics[idx as usize].uuid.clone(),
+        ItemRef::Text(t) => b.texts[t as usize].uuid.clone(),
         _ => item_uuid(b, i).unwrap_or_default(),
     }
 }
@@ -154,7 +155,7 @@ fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out:
         }
     }
     // Two copper graphics of the same (or no) net are never tested (itemNet == otherNet).
-    let gfx = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. });
+    let gfx = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_));
     if gfx(it.item) && gfx(jt.item) && it.net == jt.net {
         return;
     }
@@ -350,7 +351,7 @@ fn judge_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, g: f
         }
     }
     // Two copper graphics of the same (or no) net are never tested (itemNet == otherNet).
-    let gfx = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. });
+    let gfx = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_));
     if gfx(it.item) && gfx(jt.item) && it.net == jt.net {
         return;
     }
@@ -989,6 +990,10 @@ pub fn describe(b: &Board, it: ItemRef) -> String {
             format!("zone [{}] {}", b.net_name(z.net), z.name)
         }
         ItemRef::Graphic(i) => format!("{} on {}", graphic_kind(&b.graphics[i as usize]), b.graphics[i as usize].layer),
+        ItemRef::Text(i) => {
+            let t = &b.texts[i as usize];
+            format!("text \"{}\" on {}", t.text.chars().take(24).collect::<String>(), t.layer)
+        }
         ItemRef::FpGraphic { fp, idx } => {
             let f = &b.footprints[fp as usize];
             let g = &f.graphics[idx as usize];
@@ -999,7 +1004,7 @@ pub fn describe(b: &Board, it: ItemRef) -> String {
 
 fn graphic_kind(g: &Graphic) -> String {
     match &g.geom {
-        GraphicGeom::Text { text, .. } => format!("text \"{}\"", text.chars().take(24).collect::<String>()),
+        GraphicGeom::Text { item, .. } => format!("text \"{}\"", item.text.chars().take(24).collect::<String>()),
         GraphicGeom::Simple(Shape::Segment { .. }) => "line".into(),
         GraphicGeom::Simple(Shape::Arc { .. }) => "arc".into(),
         GraphicGeom::Simple(Shape::Circle { .. }) => "circle".into(),
@@ -1017,5 +1022,6 @@ pub fn item_uuid(b: &Board, it: ItemRef) -> Option<String> {
         ItemRef::ZoneFill { zone, .. } => b.zones.get(zone as usize)?.uuid.clone(),
         ItemRef::Graphic(i) => b.graphics.get(i as usize)?.uuid.clone(),
         ItemRef::FpGraphic { fp, idx } => b.footprints.get(fp as usize)?.graphics.get(idx as usize)?.uuid.clone(),
+        ItemRef::Text(t) => b.texts.get(t as usize)?.uuid.clone(),
     })
 }
