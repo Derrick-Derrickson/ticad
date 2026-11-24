@@ -8,3 +8,6 @@ license.workspace = true
 rayon = "1"
 clipper2 = "0.6"
 ticad-model = { path = "../ticad-model" }
+
+[dev-dependencies]
+ticad-sexpr = { path = "../ticad-sexpr" }

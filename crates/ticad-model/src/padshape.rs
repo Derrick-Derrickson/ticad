@@ -97,6 +97,13 @@ fn primitive(g: &Graphic, to_local: &dyn Fn(Point) -> Point) -> Option<Sexpr> {
 /// The shape-specific child nodes of a KiCad `(pad ...)` for `p`, after the shape keyword
 /// (`kicad_name`): ratios, chamfer corners, trapezoid delta, custom options and primitives.
 /// Custom primitives are written in the pad's own frame, arcs as arcs.
+///
+/// NOT yet wired into the product's save path: `ticad-core`'s save patches the original tree and
+/// never emits shape nodes, so an in-memory octagon or absolute radius is not written by a real
+/// save. A later task that writes pads from the model must call this. Known gaps for that task:
+/// the custom `(options (clearance ...))` value is always written as `outline` (the model does not
+/// hold the option, so a pad read with `convexhull` would change), and `primitive()` writes
+/// `(fill no)` on `gr_line`, which KiCad does not.
 pub fn shape_nodes(p: &Pad) -> Vec<Sexpr> {
     let mut out = Vec::new();
     match &p.shape {

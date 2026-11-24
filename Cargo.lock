@@ -3329,6 +3329,7 @@ dependencies = [
  "clipper2",
  "rayon",
  "ticad-model",
+ "ticad-sexpr",
 ]
 
 [[package]]
@@ -3365,6 +3366,7 @@ version = "0.2.0"
 dependencies = [
  "serde_json",
  "ticad-core",
+ "ticad-geom",
  "ticad-project",
  "ticad-sexpr",
  "uuid",

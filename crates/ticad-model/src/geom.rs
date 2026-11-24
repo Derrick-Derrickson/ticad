@@ -103,12 +103,14 @@ pub fn pad_polygon(p: &Pad, err: f64) -> Vec<Point> {
         PadShape::RoundRectAbs { radius } => rect_pts(w, h, (*radius as f64).clamp(0.0, w.min(h) / 2.0)),
         PadShape::ChamferedRect { rratio, chamfer_ratio, corners } => chamfer_pts(w, h, w.min(h) * rratio, w.min(h) * chamfer_ratio, *corners),
         PadShape::Trapezoid { delta } => {
+            // KiCad: a positive delta y narrows the top edge (top is -y), a positive delta x
+            // lowers the right edge's ends relative to the left's (left edge taller).
             let (dx, dy) = (delta.x as f64 / 2.0, delta.y as f64 / 2.0);
             vec![
-                (-w / 2.0 - dy, -h / 2.0 + dx),
-                (w / 2.0 + dy, -h / 2.0 - dx),
-                (w / 2.0 - dy, h / 2.0 + dx),
-                (-w / 2.0 + dy, h / 2.0 - dx),
+                (-w / 2.0 + dy, -h / 2.0 - dx),
+                (w / 2.0 - dy, -h / 2.0 + dx),
+                (w / 2.0 + dy, h / 2.0 - dx),
+                (-w / 2.0 - dy, h / 2.0 + dx),
             ]
         }
         PadShape::Custom { anchor_circle, .. } => {

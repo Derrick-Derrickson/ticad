@@ -750,7 +750,7 @@ pub fn sizes(b: &Board) -> Vec<Violation> {
                         }
                     }
                 }
-                if matches!(p.shape, PadShape::Circle | PadShape::Oval | PadShape::Rect | PadShape::RoundRect { .. } | PadShape::ChamferedRect { .. }) && d.offset == Point::ZERO {
+                if matches!(p.shape, PadShape::Circle | PadShape::Oval | PadShape::Rect | PadShape::RoundRect { .. } | PadShape::RoundRectAbs { .. } | PadShape::ChamferedRect { .. }) && d.offset == Point::ZERO {
                     check("annular_width", it, &prims, p.net, p.pos, None, ring);
                 }
             }
