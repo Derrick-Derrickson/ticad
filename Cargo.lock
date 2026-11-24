@@ -3294,6 +3294,7 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
+ "ticad-core",
  "ticad-dsl",
  "ticad-engine",
  "ticad-model",

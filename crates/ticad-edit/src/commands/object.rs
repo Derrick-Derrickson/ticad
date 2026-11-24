@@ -400,7 +400,7 @@ fn new_item(kind: ItemKind, uuid: String) -> Option<Item> {
             name: String::new(),
             priority: 0,
             outline: Vec::new(),
-            fills: Vec::new(),
+            fills: Default::default(),
             clearance: 0,
             min_thickness: 0,
             thermal_gap: 0,
