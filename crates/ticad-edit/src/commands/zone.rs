@@ -1,73 +1,105 @@
 //! Zones, rule areas and net classes, over the engine's structure methods.
+//!
+//! Zone settings are `key=value` words. In tl they stay bare words (`zone.add GND F.Cu
+//! clearance=0.3`) because `settings` is a trailing-words parameter (`ParamSpec::rest`): words
+//! naming no declared parameter, and positional values past it, are collected into it. For
+//! `zone.add` and `zone.keepout` that includes a rectangle `X0,Y0 X1,Y1` or `poly X,Y X,Y X,Y`
+//! given as bare words; MCP-style `rect` and `points` parameters (as `board.outline`) work too.
 
-use crate::commands::{reply, words};
+use super::reply;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::{Params, Value};
 use ticad_engine::structure::{NetclassSettings, ZoneSettings};
-use ticad_engine::{parse_xy, Engine, Outline, Reply};
-
-const ZONE_SETTINGS: &str = "`settings`: space-separated key=value: clearance=0.2 min=0.25 priority=1 thermal=0.5,0.5 connect=thermal|solid|none islands=remove|keep|AREA name=N; for rule areas tracks=no vias=yes pads=yes pour=no footprints=yes.";
+use ticad_engine::{Engine, Outline, Reply};
 
 fn text_or(name: &str) -> ParamSpec {
     ParamSpec::optional(name, ParamType::Text, Value::Text(String::new()))
 }
 
-/// `X0,Y0 X1,Y1` or `poly X,Y X,Y X,Y ...` (mm); empty means the board outline.
-fn parse_shape(s: &str) -> Result<Option<Outline>, String> {
-    let w = words(s);
-    if w.is_empty() {
-        return Ok(None);
+fn words(s: &str) -> Vec<&str> {
+    s.split_whitespace().collect()
+}
+
+/// Exactly `n` comma-separated numbers, every field parsed strictly.
+fn nums(s: &str, n: usize) -> Option<Vec<f64>> {
+    let v: Option<Vec<f64>> = s.split(',').map(|x| x.trim().parse().ok()).collect();
+    v.filter(|v| v.len() == n)
+}
+
+fn poly(pts: &[&str]) -> Option<Outline> {
+    let v: Option<Vec<(f64, f64)>> = pts.iter().map(|p| nums(p, 2).map(|v| (v[0], v[1]))).collect();
+    v.filter(|v| v.len() >= 3).map(Outline::Poly)
+}
+
+/// The zone outline from `rect`, `points` or the bare shape words (`X0,Y0 X1,Y1` or
+/// `poly X,Y ...`); none given means the board outline. More than one source is an error.
+fn shape(p: &Params, bare: &[&str]) -> Result<Option<Outline>, String> {
+    let (rect, points) = (p.str("rect").unwrap_or("").trim(), p.str("points").unwrap_or("").trim());
+    if [!rect.is_empty(), !points.is_empty(), !bare.is_empty()].iter().filter(|b| **b).count() > 1 {
+        return Err("give one outline: rect, points, or bare 'X0,Y0 X1,Y1' / 'poly X,Y ...'".into());
     }
-    let usage = "shape: 'X0,Y0 X1,Y1' or 'poly X,Y X,Y X,Y ...' in mm";
-    if w[0] == "poly" {
-        let pts: Option<Vec<(f64, f64)>> = w[1..].iter().map(|p| parse_xy(p)).collect();
-        return pts.filter(|v| v.len() >= 3).map(|v| Some(Outline::Poly(v))).ok_or_else(|| usage.into());
+    if !points.is_empty() {
+        return poly(&words(points)).map(Some).ok_or_else(|| "points: expected 'x,y x,y x,y ...' (three or more) in mm".into());
     }
-    match (parse_xy(w[0]), w.get(1).and_then(|p| parse_xy(p)), w.len()) {
-        (Some(a), Some(b), 2) => Ok(Some(Outline::Rect { x0: a.0, y0: a.1, x1: b.0, y1: b.1, r: 0.0 })),
+    if !rect.is_empty() {
+        return nums(rect, 4).map(|v| Some(Outline::Rect { x0: v[0], y0: v[1], x1: v[2], y1: v[3], r: 0.0 })).ok_or_else(|| "rect: expected x0,y0,x1,y1 in mm".into());
+    }
+    let usage = "shape: expected 'X0,Y0 X1,Y1' or 'poly X,Y X,Y X,Y ...' in mm";
+    match bare {
+        [] => Ok(None),
+        ["poly", rest @ ..] => poly(rest).map(Some).ok_or_else(|| usage.into()),
+        [a, b] => match (nums(a, 2), nums(b, 2)) {
+            (Some(a), Some(b)) => Ok(Some(Outline::Rect { x0: a[0], y0: a[1], x1: b[0], y1: b[1], r: 0.0 })),
+            _ => Err(usage.into()),
+        },
         _ => Err(usage.into()),
     }
 }
 
 fn add(e: &mut Engine, net: Option<&str>, p: &Params) -> Reply {
-    let layers: Vec<String> = p.str("layers").unwrap_or("").split(',').filter(|l| !l.is_empty()).map(str::to_owned).collect();
-    let shape = match parse_shape(p.str("shape").unwrap_or("")) {
+    let layers: Vec<String> = p.str("layers").unwrap_or("").split(',').map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
+    let all = words(p.str("settings").unwrap_or(""));
+    let (kv, bare): (Vec<&str>, Vec<&str>) = all.into_iter().partition(|w| w.contains('='));
+    let outline = match shape(p, &bare) {
         Ok(s) => s,
         Err(m) => return Reply::error(m),
     };
-    let z = match ZoneSettings::parse(&words(p.str("settings").unwrap_or(""))) {
-        Ok(z) => z,
-        Err(m) => return Reply::error(m),
-    };
-    reply(e.add_zone(net, &layers, shape, &z))
+    match ZoneSettings::parse(&kv) {
+        Ok(z) => reply(e.add_zone(net, &layers, outline, &z)),
+        Err(m) => Reply::error(m),
+    }
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("zone.add", "Add copper zone");
-    s.description = format!("Add a copper zone of `net` on `layers` (comma-separated), bounded by `shape` (default: the board outline). {ZONE_SETTINGS} Zones are filled at once; undo history is cleared.");
+    s.description = "Add a copper zone of `net` (without a net, a rule area) on `layers` (comma-separated), bounded by `rect` x0,y0,x1,y1 or `points` x,y x,y ... in mm or by the board outline, with `settings` as bare key=value words (clearance=0.2 min=0.25 priority=1 thermal=0.5,0.5 connect=thermal|solid|none islands=remove|keep|AREA name=N, for rule areas tracks=no vias=yes pads=yes pour=no footprints=yes), filled at once with the undo history cleared.".into();
     s.keywords = vec!["pour".into(), "copper".into(), "plane".into()];
+    s.menu = Some("Edit/Add zone".into());
     s.aliases = vec!["zone".into()];
     s.tl_short = Some("zone".into());
     s.mcp_name = Some("zone_add".into());
-    s.params = vec![ParamSpec::required("net", ParamType::Text), ParamSpec::required("layers", ParamType::Text), text_or("shape"), text_or("settings")];
-    s.example = Some("zone GND F.Cu".into());
-    r.register(s, Box::new(|e, p| add(e, p.str("net"), p)))?;
+    s.params = vec![text_or("net"), ParamSpec::required("layers", ParamType::Text), text_or("settings").rest(), text_or("rect"), text_or("points")];
+    s.example = Some("zone GND F.Cu 100,100 110,110 clearance=0.3".into());
+    r.register(s, Box::new(|e, p| add(e, Some(p.str("net").unwrap_or("")).filter(|n| !n.is_empty()), p)))?;
 
     let mut s = CommandSpec::new("zone.keepout", "Add rule area");
-    s.description = format!("Add a rule area (keepout) on `layers`, bounded by `shape` (default: the board outline). {ZONE_SETTINGS}");
+    s.description = "Add a rule area (keepout) on `layers`, bounded by `rect`, `points` or the board outline, with `settings` as bare key=value words (tracks=no vias=yes pads=yes pour=no footprints=yes name=N).".into();
     s.keywords = vec!["rule area".into(), "keep out".into()];
+    s.menu = Some("Edit/Add rule area".into());
     s.aliases = vec!["keepout".into()];
     s.tl_short = Some("keepout".into());
-    s.params = vec![ParamSpec::required("layers", ParamType::Text), text_or("shape"), text_or("settings")];
-    s.example = Some("keepout F.Cu".into());
+    s.params = vec![ParamSpec::required("layers", ParamType::Text), text_or("settings").rest(), text_or("rect"), text_or("points")];
+    s.example = Some("keepout F.Cu tracks=no".into());
     r.register(s, Box::new(|e, p| add(e, None, p)))?;
 
     let mut s = CommandSpec::new("zone.set", "Change zone settings");
-    s.description = format!("Change settings of zones and rule areas selected by name, NET, NET@LAYER or uuid prefix (see zone.list), then refill. {ZONE_SETTINGS}");
+    s.description = "Change settings of zones and rule areas selected by name, NET, NET@LAYER or uuid prefix (see zone.list), given as bare key=value words as for zone.add, then refill.".into();
+    s.keywords = vec!["zone".into(), "clearance".into(), "priority".into()];
+    s.menu = Some("Edit/Zone settings".into());
     s.aliases = vec!["zoneset".into()];
     s.tl_short = Some("zoneset".into());
     s.mcp_name = Some("zone_set".into());
-    s.params = vec![ParamSpec::required("select", ParamType::Text), ParamSpec::required("settings", ParamType::Text)];
+    s.params = vec![ParamSpec::required("select", ParamType::Text), ParamSpec::required("settings", ParamType::Text).rest()];
     s.example = Some("zoneset GND clearance=0.25".into());
     r.register(
         s,
@@ -79,25 +111,30 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let mut s = CommandSpec::new("zone.list", "List zones");
     s.description = "List the zones and rule areas with their settings.".into();
+    s.keywords = vec!["zones".into(), "list".into(), "rule areas".into()];
+    s.menu = Some("Edit/List zones".into());
     s.aliases = vec!["?z".into()];
     s.tl_short = Some("?z".into());
     s.example = Some("zone.list".into());
     r.register(s, Box::new(|e, _| reply(e.zones_text())))?;
 
     let mut s = CommandSpec::new("zone.fill_all", "Refill all zones");
-    s.description = "Refill all copper zones (native filler). Do this after routing; stale fills cause false shorts.".into();
+    s.description = "Refill all copper zones (native filler), which is needed after routing because stale fills cause false shorts.".into();
     s.keywords = vec!["fill".into(), "pour".into()];
+    s.menu = Some("Edit/Refill zones".into());
     s.aliases = vec!["zones_fill".into()];
     s.mcp_name = Some("zones_fill".into());
     s.example = Some("zone.fill_all".into());
     r.register(s, Box::new(|e, _| reply(e.fill_zones())))?;
 
     let mut s = CommandSpec::new("netclass.set", "Set net class");
-    s.description = "Create or change a netclass in the project file and re-read the rules. `settings`: clearance=0.15 width=0.25 via=0.6/0.3 nets=GND,+3V3,/USB* (net patterns, * and ? wildcards).".into();
+    s.description = "Create or change a netclass in the project file and re-read the rules, with `settings` as bare key=value words (clearance=0.15 width=0.25 via=0.6/0.3 nets=GND,+3V3,/USB* also=/I2C_.*, net patterns being wildcards or whole-name regular expressions).".into();
+    s.keywords = vec!["netclass".into(), "width".into(), "clearance".into()];
+    s.menu = Some("Edit/Net class".into());
     s.aliases = vec!["netclass".into()];
     s.tl_short = Some("netclass".into());
     s.mcp_name = Some("netclass_set".into());
-    s.params = vec![ParamSpec::required("name", ParamType::Text), ParamSpec::required("settings", ParamType::Text)];
+    s.params = vec![ParamSpec::required("name", ParamType::Text), ParamSpec::required("settings", ParamType::Text).rest()];
     s.example = Some("netclass Power width=0.5".into());
     r.register(
         s,
