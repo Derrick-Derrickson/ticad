@@ -3286,6 +3286,7 @@ version = "0.2.0"
 dependencies = [
  "ticad-engine",
  "ticad-model",
+ "ticad-render",
 ]
 
 [[package]]
@@ -3397,6 +3398,7 @@ dependencies = [
  "lyon_tessellation",
  "png 0.18.1",
  "pollster",
+ "ticad-geom",
  "ticad-gpu",
  "ticad-model",
  "wgpu",

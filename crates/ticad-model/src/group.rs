@@ -49,12 +49,15 @@ impl fmt::Display for GroupError {
 
 impl std::error::Error for GroupError {}
 
+/// KiCad 8 writes a group's id as `(uuid ..)` from this file version on; earlier files use `(id ..)`.
+const GROUP_UUID_TOKEN_SINCE: u32 = 20231231;
+
 impl Group {
-    /// Read a KiCad `(group "name" (id "uuid") (members "uuid" ...))` node.
+    /// Read a KiCad `(group "name" (uuid "uuid") (members "uuid" ...))` node (or the older `(id ..)`).
     pub fn from_node(e: &Sexpr) -> Group {
         Group {
             name: e.arg(0).and_then(Sexpr::as_str).unwrap_or("").to_owned(),
-            uuid: e.child_str("id").or_else(|| e.child_str("uuid")).unwrap_or("").to_owned(),
+            uuid: e.child_str("uuid").or_else(|| e.child_str("id")).unwrap_or("").to_owned(),
             members: e
                 .child("members")
                 .map(|m| m.args().iter().filter_map(|a| a.as_str().map(str::to_owned)).collect())
@@ -62,40 +65,64 @@ impl Group {
         }
     }
 
-    /// The KiCad `(group ...)` node for this group.
+    /// The KiCad `(group ...)` node for this group, in the current format (`uuid`).
     pub fn to_node(&self) -> Sexpr {
+        self.to_node_for(u32::MAX)
+    }
+
+    /// The `(group ...)` node for a board file of version `file_version`: `uuid` from
+    /// [`GROUP_UUID_TOKEN_SINCE`] on, `id` before it. Version 0 (a board not read from a file) gets
+    /// the current format.
+    pub fn to_node_for(&self, file_version: u32) -> Sexpr {
         let a = Sexpr::atom;
+        let token = if file_version != 0 && file_version < GROUP_UUID_TOKEN_SINCE { "id" } else { "uuid" };
         let mut members = vec![a("members")];
         members.extend(self.members.iter().map(Sexpr::string));
         Sexpr::List(vec![
             a("group"),
             Sexpr::string(&self.name),
-            Sexpr::List(vec![a("id"), Sexpr::string(&self.uuid)]),
+            Sexpr::List(vec![a(token), Sexpr::string(&self.uuid)]),
             Sexpr::List(members),
         ])
     }
 }
 
-/// Generated object: an owner of plain members made from parameters. Stored as a ticad node
-/// `(generated "kind" (id ..) (param "key" "value") ... (members ...))`.
+/// Generated object: an owner of plain members made from parameters, read and written in KiCad's
+/// own top-level `(generated ...)` layout, as used for tuning patterns:
+/// `(generated (uuid ..) (type tuning_pattern) (name ..) <parameter nodes> (members ..))`.
+/// Parameters are kept as KiCad wrote them, in order, so a node reads back and writes out unchanged.
+/// Here it is data only: regeneration belongs to later tasks.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Generated {
     pub uuid: String,
+    /// KiCad's `(type ..)`, such as `tuning_pattern`.
     pub kind: String,
-    pub params: Vec<(String, String)>,
+    /// KiCad's `(name ..)`.
+    pub name: String,
+    /// Every other child node (layer, base_line, target_length, ...), in file order.
+    pub params: Vec<Sexpr>,
     pub members: Vec<String>,
 }
+
+/// Child heads of a `(generated ...)` node that are not parameters.
+const GENERATED_FIXED: [&str; 4] = ["uuid", "type", "name", "members"];
 
 impl Generated {
     pub fn to_node(&self) -> Sexpr {
         let a = Sexpr::atom;
-        let s = Sexpr::string;
-        let mut v = vec![a("generated"), Sexpr::List(vec![a("kind"), s(&self.kind)]), Sexpr::List(vec![a("id"), s(&self.uuid)])];
-        for (k, val) in &self.params {
-            v.push(Sexpr::List(vec![a("param"), s(k), s(val)]));
+        let mut v = vec![a("generated")];
+        if !self.uuid.is_empty() {
+            v.push(Sexpr::List(vec![a("uuid"), Sexpr::string(&self.uuid)]));
         }
+        if !self.kind.is_empty() {
+            v.push(Sexpr::List(vec![a("type"), a(&self.kind)]));
+        }
+        if !self.name.is_empty() {
+            v.push(Sexpr::List(vec![a("name"), Sexpr::string(&self.name)]));
+        }
+        v.extend(self.params.iter().cloned());
         let mut members = vec![a("members")];
-        members.extend(self.members.iter().map(s));
+        members.extend(self.members.iter().map(Sexpr::string));
         v.push(Sexpr::List(members));
         Sexpr::List(v)
     }
@@ -105,12 +132,10 @@ impl Generated {
             return None;
         }
         Some(Generated {
-            kind: e.child_str("kind").unwrap_or("").to_owned(),
-            uuid: e.child_str("id").unwrap_or("").to_owned(),
-            params: e
-                .children("param")
-                .filter_map(|p| Some((p.arg(0)?.as_str()?.to_owned(), p.arg(1)?.as_str()?.to_owned())))
-                .collect(),
+            uuid: e.child_str("uuid").unwrap_or("").to_owned(),
+            kind: e.child_str("type").unwrap_or("").to_owned(),
+            name: e.child_str("name").unwrap_or("").to_owned(),
+            params: e.args().iter().filter(|c| c.head().is_some_and(|h| !GENERATED_FIXED.contains(&h))).cloned().collect(),
             members: e
                 .child("members")
                 .map(|m| m.args().iter().filter_map(|a| a.as_str().map(str::to_owned)).collect())

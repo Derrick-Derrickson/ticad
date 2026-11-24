@@ -26,8 +26,10 @@ pub enum Op {
     /// footprint graphics, else `None`. This is the inverse of `Remove`: it restores list order.
     /// `slot` is set for tracks and vias, which live in a persistent store: the item goes back into
     /// that store slot (its old id), which restores its order; `after` is then only informative.
-    Insert { item: Item, parent: Option<String>, after: Option<String>, skip_unnamed: usize, slot: Option<u32> },
-    /// Remove the item with this kind and uuid.
+    /// `group` is set when the item was in a group when it was removed: it goes back into that group
+    /// at its old member index.
+    Insert { item: Item, parent: Option<String>, after: Option<String>, skip_unnamed: usize, slot: Option<u32>, group: Option<GroupSlot> },
+    /// Remove the item with this kind and uuid. It also leaves the group that holds it, if any.
     Remove(ItemRef),
     /// Replace the item with the same kind and uuid by this value, in place.
     Replace(Item),
@@ -35,6 +37,15 @@ pub enum Op {
     AddPad { footprint: String, pad: Pad },
     /// Set a design setting by path ("rules.clearance", "board.thickness", ...).
     SetSetting { path: String, value: Value },
+}
+
+/// Where an item sat in a group's member list when it was removed from that group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupSlot {
+    /// UUID of the group (never its index, so an op replays on any peer).
+    pub uuid: String,
+    /// Position in that group's member list.
+    pub index: usize,
 }
 
 /// Names one item by kind and uuid (never by index, so an op replays on any peer).
@@ -78,7 +89,12 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             // Malformed boards with two live items sharing a UUID: only the first is indexed, so
             // after it is removed the duplicate is not findable (the old Vec scan would find it).
             let i = b.tracks.by_uuid(&uuid).ok_or_else(|| OpError(format!("no track {uuid}")))?;
-            Ok(Op::AddTrack(b.tracks.remove(i).expect("indexed track is live")))
+            let group = detach_membership(b, &uuid);
+            let t = b.tracks.remove(i).expect("indexed track is live");
+            Ok(match group {
+                None => Op::AddTrack(t),
+                Some(gs) => Op::Insert { item: Item::Track(t), parent: None, after: None, skip_unnamed: 0, slot: Some(i.0), group: Some(gs) },
+            })
         }
         Op::AddVia(mut v) => {
             if v.uuid.is_empty() {
@@ -90,7 +106,12 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
         }
         Op::RemoveVia { uuid } => {
             let i = b.vias.by_uuid(&uuid).ok_or_else(|| OpError(format!("no via {uuid}")))?;
-            Ok(Op::AddVia(b.vias.remove(i).expect("indexed via is live")))
+            let group = detach_membership(b, &uuid);
+            let v = b.vias.remove(i).expect("indexed via is live");
+            Ok(match group {
+                None => Op::AddVia(v),
+                Some(gs) => Op::Insert { item: Item::Via(v), parent: None, after: None, skip_unnamed: 0, slot: Some(i.0), group: Some(gs) },
+            })
         }
         Op::PlaceFootprint { reference, pos, angle } => {
             let f = b.footprints.iter_mut().find(|f| f.reference == reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
@@ -134,11 +155,23 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             Ok(Op::SetZoneFills { uuid, fills: old })
         }
         Op::Add(item) => insert_item(b, item, None, Pos::End),
-        Op::Insert { item, parent, after, skip_unnamed, slot: Some(slot) } => {
-            let _ = (parent, after, skip_unnamed);
-            restore_store_item(b, item, slot)
+        Op::Insert { item, parent, after, skip_unnamed, slot, group } => {
+            let uuid = item.uuid().to_owned();
+            let inv = match slot {
+                Some(slot) => restore_store_item(b, item, slot)?,
+                None => insert_item(b, item, parent, Pos::After(after, skip_unnamed))?,
+            };
+            if let Some(gs) = group {
+                if let Err(e) = join_group(b, &uuid, &gs) {
+                    // Undo the insertion without touching groups: another group may hold this uuid now.
+                    if let Op::Remove(r) = inv {
+                        let _ = remove_unlinked(b, r);
+                    }
+                    return Err(e);
+                }
+            }
+            Ok(inv)
         }
-        Op::Insert { item, parent, after, skip_unnamed, slot: None } => insert_item(b, item, parent, Pos::After(after, skip_unnamed)),
         Op::Remove(r) => remove_item(b, r),
         Op::Replace(item) => replace_item(b, item),
         Op::AddPad { footprint, pad } => {
@@ -311,7 +344,38 @@ fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> R
         };
     }
     item_vec_only!(push);
+    if kind == ItemKind::Group {
+        if let Err(e) = b.check_groups() {
+            if let Some(i) = b.group_index_of_uuid(&uuid) {
+                b.groups.remove(i);
+            }
+            return Err(OpError(format!("group {uuid}: {e}")));
+        }
+    }
     Ok(Op::Remove(ItemRef::new(kind, uuid)))
+}
+
+/// Takes `uuid` out of the group that holds it, if any, and says where it was.
+fn detach_membership(b: &mut Board, uuid: &str) -> Option<GroupSlot> {
+    let gi = b.group_of_uuid(uuid)?;
+    let g = &mut b.groups[gi];
+    let index = g.members.iter().position(|m| m == uuid)?;
+    g.members.remove(index);
+    Some(GroupSlot { uuid: g.uuid.clone(), index })
+}
+
+/// Puts `uuid` back into the group `gs` names, at its old index. Refused, and the group unchanged, if
+/// the group is gone or the result breaks the group rules.
+fn join_group(b: &mut Board, uuid: &str, gs: &GroupSlot) -> Result<(), OpError> {
+    let gi = b.group_index_of_uuid(&gs.uuid).ok_or_else(|| OpError(format!("no group {} to rejoin", gs.uuid)))?;
+    let members = &mut b.groups[gi].members;
+    let at = gs.index.min(members.len());
+    members.insert(at, uuid.to_owned());
+    if let Err(e) = b.check_groups() {
+        b.groups[gi].members.remove(at);
+        return Err(OpError(format!("{uuid} cannot rejoin group {}: {e}", gs.uuid)));
+    }
+    Ok(())
 }
 
 /// Put a removed track or via back into its store slot (the inverse of `remove_item`).
@@ -338,41 +402,52 @@ fn remove_item(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
     if r.uuid.is_empty() {
         return Err(OpError(format!("a {} is addressed by uuid; an empty uuid is not allowed", r.kind.name())));
     }
+    let uuid = r.uuid.clone();
+    let mut inv = remove_unlinked(b, r)?;
+    let slot = detach_membership(b, &uuid);
+    if let Op::Insert { group, .. } = &mut inv {
+        *group = slot;
+    }
+    Ok(inv)
+}
+
+/// Removes the item from its list, without touching the groups.
+fn remove_unlinked(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
     macro_rules! remove {
         ($($v:ident $f:ident),*) => {
             match r.kind {
                 $(ItemKind::$v => {
                     let i = b.$f.iter().position(|x| x.uuid == r.uuid).ok_or_else(|| missing(r.kind, &r.uuid))?;
                     let (after, skip_unnamed) = pred(&b.$f, i, |y| y.uuid.as_str());
-                    Ok(Op::Insert { item: Item::$v(b.$f.remove(i)), parent: None, after, skip_unnamed, slot: None })
+                    Ok(Op::Insert { item: Item::$v(b.$f.remove(i)), parent: None, after, skip_unnamed, slot: None, group: None })
                 })*
                 ItemKind::Track => {
                     let id = b.tracks.by_uuid(&r.uuid).ok_or_else(|| missing(r.kind, &r.uuid))?;
                     let t = b.tracks.remove(id).expect("indexed track exists");
-                    Ok(Op::Insert { item: Item::Track(t), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0) })
+                    Ok(Op::Insert { item: Item::Track(t), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0), group: None })
                 }
                 ItemKind::Via => {
                     let id = b.vias.by_uuid(&r.uuid).ok_or_else(|| missing(r.kind, &r.uuid))?;
                     let v = b.vias.remove(id).expect("indexed via exists");
-                    Ok(Op::Insert { item: Item::Via(v), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0) })
+                    Ok(Op::Insert { item: Item::Via(v), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0), group: None })
                 }
                 ItemKind::Pad => {
                     let f = b.footprints.iter_mut().find(|f| f.pads.iter().any(|p| p.uuid == r.uuid)).ok_or_else(|| missing(r.kind, &r.uuid))?;
                     let i = f.pads.iter().position(|p| p.uuid == r.uuid).unwrap();
                     let (after, skip_unnamed) = pred(&f.pads, i, |y| y.uuid.as_str());
                     let parent = Some(f.uuid.clone());
-                    Ok(Op::Insert { item: Item::Pad(f.pads.remove(i)), parent, after, skip_unnamed, slot: None })
+                    Ok(Op::Insert { item: Item::Pad(f.pads.remove(i)), parent, after, skip_unnamed, slot: None, group: None })
                 }
                 ItemKind::Graphic => {
                     if let Some(i) = b.graphics.iter().position(|g| g.uuid == r.uuid) {
                         let (after, skip_unnamed) = pred(&b.graphics, i, |y| y.uuid.as_str());
-                        return Ok(Op::Insert { item: Item::Graphic(b.graphics.remove(i)), parent: None, after, skip_unnamed, slot: None });
+                        return Ok(Op::Insert { item: Item::Graphic(b.graphics.remove(i)), parent: None, after, skip_unnamed, slot: None, group: None });
                     }
                     let f = b.footprints.iter_mut().find(|f| f.graphics.iter().any(|g| g.uuid == r.uuid)).ok_or_else(|| missing(r.kind, &r.uuid))?;
                     let i = f.graphics.iter().position(|g| g.uuid == r.uuid).unwrap();
                     let (after, skip_unnamed) = pred(&f.graphics, i, |y| y.uuid.as_str());
                     let parent = Some(f.uuid.clone());
-                    Ok(Op::Insert { item: Item::Graphic(f.graphics.remove(i)), parent, after, skip_unnamed, slot: None })
+                    Ok(Op::Insert { item: Item::Graphic(f.graphics.remove(i)), parent, after, skip_unnamed, slot: None, group: None })
                 }
             }
         };
@@ -388,6 +463,15 @@ fn replace_item(b: &mut Board, item: Item) -> Result<Op, OpError> {
     }
     if let Item::Footprint(f) = &item {
         check_footprint_children(b, f)?;
+    }
+    if let Item::Group(g) = &item {
+        let i = b.group_index_of_uuid(&uuid).ok_or_else(|| missing(kind, &uuid))?;
+        let old = std::mem::replace(&mut b.groups[i], g.clone());
+        if let Err(e) = b.check_groups() {
+            b.groups[i] = old;
+            return Err(OpError(format!("group {uuid}: {e}")));
+        }
+        return Ok(Op::Replace(Item::Group(old)));
     }
     macro_rules! replace {
         ($($v:ident $f:ident),*) => {
@@ -489,9 +573,9 @@ fn transform_graphic(g: &mut Graphic, xf: &impl Fn(Point) -> Point, delta: f64) 
                 *p = xf(*p);
             }
         }
-        GraphicGeom::Text { at, angle, .. } => {
-            *at = xf(*at);
-            *angle = norm_angle(*angle + delta);
+        GraphicGeom::Text { item, .. } => {
+            item.at = xf(item.at);
+            item.angle = norm_angle(item.angle + delta);
         }
     }
 }

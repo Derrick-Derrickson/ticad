@@ -130,7 +130,7 @@ fn sample(b: &Board, kind: ItemKind, id: &str) -> (Item, Item) {
         ItemKind::Group => same(Item::Group(group::Group { uuid: id, ..Default::default() })),
         ItemKind::FabNote => same(Item::FabNote(fab::FabNote { uuid: id })),
         ItemKind::Region => same(Item::Region(region::Region { uuid: id })),
-        ItemKind::Text => same(Item::Text(annot::TextItem { uuid: id })),
+        ItemKind::Text => same(Item::Text(annot::TextItem { uuid: id, ..Default::default() })),
         ItemKind::Dimension => same(Item::Dimension(annot::Dimension { uuid: id })),
         ItemKind::Table => same(Item::Table(annot::Table { uuid: id })),
         ItemKind::Barcode => same(Item::Barcode(annot::Barcode { uuid: id })),
@@ -208,7 +208,7 @@ fn req_ui_174_undo_redo_every_item_kind() {
 fn req_ui_174_footprint_graphic_and_setting_undo() {
     let mut s = session("fpg");
     let g2 = Graphic { uuid: "fpg-2".into(), ..graphic("x") };
-    s.apply(vec![Op::Insert { item: Item::Graphic(g2), parent: Some("fp-1".into()), after: Some("fpg-1".into()), skip_unnamed: 0, slot: None }]).unwrap();
+    s.apply(vec![Op::Insert { item: Item::Graphic(g2), parent: Some("fp-1".into()), after: Some("fpg-1".into()), skip_unnamed: 0, slot: None, group: None }]).unwrap();
     let before = snap(&s.board);
     let all0 = s.board.footprints[0].graphics.clone();
     let g0 = all0.iter().find(|g| g.uuid == "fpg-1").unwrap().clone();

@@ -47,3 +47,39 @@ fn groups_survive_edit_save_reload() {
     assert_eq!(back.board.groups[0], Group { name: "old".into(), uuid: "g-old".into(), members: vec!["x1".into(), "x2".into()] });
     assert_eq!(back.board.groups[1], Group { name: "new".into(), uuid: "g-new".into(), members: vec!["y1".into()] });
 }
+
+/// Corpus board with a group in KiCad 8 `(uuid ..)` form: edit one group, save, reload.
+// req: REQ_BRD_160
+#[test]
+fn corpus_group_edit_save_reload_keeps_uuid_form() {
+    let rel = "corpus/boards/stickhub/StickHub.kicad_pcb";
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let Some(src) = [root.join("../..").join(rel), root.join("../../../../..").join(rel)].into_iter().find(|p| p.exists()) else {
+        eprintln!("corpus board not available, skipping");
+        return;
+    };
+    let work = tmp("stickhub.kicad_pcb");
+    std::fs::copy(&src, &work).unwrap();
+    let mut s = open_at(&work);
+    let before = s.board.groups.clone();
+    assert!(!before.is_empty());
+    let text0 = std::fs::read_to_string(&work).unwrap();
+    assert!(text0.contains("(group \"\"\n\t\t(uuid \""), "corpus group form changed");
+
+    // Edit the first group: drop its last member.
+    let mut members = before[0].members.clone();
+    let dropped = members.pop().expect("group has members");
+    s.board.set_group_members(0, members.clone()).unwrap();
+    let out = tmp("stickhub-edited.kicad_pcb");
+    s.save(Some(&out)).unwrap();
+
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.contains(&format!("(uuid \"{}\")", before[0].uuid)), "edited group must keep KiCad's uuid token");
+    assert!(!text.contains(&format!("(id \"{}\")", before[0].uuid)));
+    let back = open_at(&out);
+    assert_eq!(back.board.groups.len(), before.len());
+    assert_eq!(back.board.groups[0].members, members);
+    assert!(!back.board.groups[0].members.contains(&dropped));
+    assert_eq!(back.board.groups[1..], before[1..]);
+    assert_eq!(back.board.check_groups(), Ok(()));
+}

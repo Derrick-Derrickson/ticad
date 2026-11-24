@@ -283,6 +283,7 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
         let text_box = match it.item {
             ItemRef::Graphic(gi) => text_bbox(&b.graphics[gi as usize]),
             ItemRef::FpGraphic { fp, idx } => text_bbox(&b.footprints[fp as usize].graphics[idx as usize]),
+            ItemRef::Text(ti) => Some(layout_bbox(&b.texts[ti as usize])),
             _ => None,
         };
         if let Some(bx) = text_box {
@@ -357,11 +358,15 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
 }
 
 fn text_bbox(g: &Graphic) -> Option<Vec<P>> {
-    if let GraphicGeom::Text { at, text, size, thickness, angle, mirror, justify, .. } = &g.geom {
-        let (_, bx) = ticad_model::text::stroke(*at, text, *size, *thickness, *angle, *mirror, justify);
-        return Some(bx.iter().map(|p| P::from(*p)).collect());
+    if let GraphicGeom::Text { item, .. } = &g.geom {
+        return Some(layout_bbox(item));
     }
     None
+}
+
+/// The bounding box corners of a text's layout (pen included, rotated), as the zone sees them.
+fn layout_bbox(t: &ticad_model::annot::TextItem) -> Vec<P> {
+    t.layout(Point::ZERO, 0.0).bbox.iter().map(|p| P::from(*p)).collect()
 }
 
 /// KiCad zone corner smoothing (ZONE::GetSmoothedPoly): chamfer or fillet every corner.

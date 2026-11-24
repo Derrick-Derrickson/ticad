@@ -123,6 +123,16 @@ fn tl_unknown_parameter_reports_command_usage() {
 }
 
 #[test]
+fn query_and_view_examples_parse_to_their_id() {
+    let reg = ticad_edit::commands::registry();
+    for spec in reg.iter().filter(|s| s.id.starts_with("query.") || s.id.starts_with("view.")) {
+        let ex = spec.example.as_deref().unwrap_or_else(|| panic!("{} has no example", spec.id));
+        let (id, _) = parse_line(&reg, ex).unwrap().unwrap_or_else(|| panic!("{} not a tl command", spec.id));
+        assert_eq!(id, spec.id);
+    }
+}
+
+#[test]
 fn keep_params_show_no_default_in_usage() {
     let reg = ticad_edit::commands::registry();
     let u = ticad_dsl::generated::usage(reg.get("place.move").unwrap());
