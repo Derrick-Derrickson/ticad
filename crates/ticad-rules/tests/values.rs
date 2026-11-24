@@ -8,8 +8,8 @@ fn board(rules: &str) -> Board {
     for id in [LayerId::F_CU, LayerId::inner(1), LayerId::inner(2), LayerId::B_CU] {
         b.layers.push(LayerDef { id, kind: "signal".into(), user_name: None, function: None });
     }
-    b.rules.track_width = 250_000;
-    b.rules.min_track_width = 100_000;
+    std::sync::Arc::make_mut(&mut b.rules).track_width = 250_000;
+    std::sync::Arc::make_mut(&mut b.rules).min_track_width = 100_000;
     b.custom_rules = rules.to_owned();
     b
 }

@@ -6,6 +6,7 @@
 //! * `file`: the `.kicad_dru` parser.
 //! * `diffpair`: differential pairs, inferred from names or defined by the user.
 //! * `resolver`: clearance, hole clearance, item limits and the GPU encoding.
+//! * `sets`: named rule sets assigned by reference to nets and net classes (REQ_RUL_010).
 
 pub mod diffpair;
 pub mod groups;
@@ -14,6 +15,7 @@ pub mod model;
 pub mod netclass;
 pub mod resolver;
 pub mod scope;
+pub mod sets;
 
 pub use file::parse_rules;
 pub use model::{LayerSel, LayerValues, MinOptMax, Rule, RuleKind, RuleSet, Severity};

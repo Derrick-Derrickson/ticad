@@ -16,7 +16,7 @@ fn main() {
     let (ours, _) = ticad_zone::fill_all(&b);
     for (z, f) in b.zones.iter_mut().zip(ours) {
         if z.keepout.is_none() {
-            z.fills = f;
+            z.fills = std::sync::Arc::new(f);
         }
     }
     let img = gpu.render(&gpu.upload(&ticad_render::Scene::build(&b)), &v);

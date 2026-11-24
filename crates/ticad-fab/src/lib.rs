@@ -195,7 +195,7 @@ enum Work<'a> {
 fn work_items(b: &Board) -> Vec<Work<'_>> {
     let mut w = Vec::new();
     for z in &b.zones {
-        for (zl, pts) in &z.fills {
+        for (zl, pts) in z.fills.iter() {
             w.push(Work::Zone(*zl, pts));
         }
     }

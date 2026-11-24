@@ -80,6 +80,6 @@ fn corpus_group_edit_save_reload_keeps_uuid_form() {
     assert_eq!(back.board.groups.len(), before.len());
     assert_eq!(back.board.groups[0].members, members);
     assert!(!back.board.groups[0].members.contains(&dropped));
-    assert_eq!(back.board.groups[1..], before[1..]);
+    assert!(back.board.groups.iter().skip(1).eq(before.iter().skip(1)));
     assert_eq!(back.board.check_groups(), Ok(()));
 }
