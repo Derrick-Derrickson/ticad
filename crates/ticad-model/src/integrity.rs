@@ -3,6 +3,9 @@
 //! The checks only report. A repair is a separate step that turns findings into operations.
 //! Duplicate uuids are also repaired at load (`read::dedup_uuids`), which reports them as
 //! findings of the same kind.
+//!
+//! Not yet checked: group members that do not exist. `Group` has no member list on main yet
+//! (it holds only a uuid), so there is nothing to check. Add a `Kind` and a check when it does.
 
 use crate::board::{Board, Footprint, NetId, PadKind};
 use crate::layer::{LayerId, LayerSet};
@@ -24,6 +27,8 @@ pub enum Kind {
     NetUndefined,
     /// A net in the net table that no item uses.
     NetUnused,
+    /// A variant holds an overlay for a footprint uuid that is not on the board.
+    VariantOrphan,
 }
 
 /// One problem found. `object` names what it is about: a uuid, a net name, a footprint pad.
@@ -154,6 +159,7 @@ pub fn check_integrity(board: &Board) -> Vec<Finding> {
         }
         refs.push((g.net, format!("graphic {}", g.uuid)));
     }
+    let placed: std::collections::HashSet<&str> = board.footprints.iter().map(|f| f.uuid.as_str()).collect();
     for fp in &board.footprints {
         // Every item of one footprint is one owner: a copy of a footprint shares uuids with it.
         let o = owner();
@@ -168,6 +174,16 @@ pub fn check_integrity(board: &Board) -> Vec<Finding> {
         refs.extend(footprint_nets(fp));
     }
     out.append(&mut u.out);
+
+    // A variant's overlay is keyed by footprint uuid; an entry for a footprint that is gone is
+    // an orphan. The variant name says which variant holds it.
+    for v in &board.variants {
+        for component in v.overlay.keys() {
+            if !placed.contains(component.as_str()) {
+                out.push(Finding::new(Kind::VariantOrphan, component, format!("variant {} has an entry for a component not on the board", v.name)));
+            }
+        }
+    }
 
     // Nets: an id past the table is undefined; a table entry nothing uses is unused.
     let n = board.nets.len();

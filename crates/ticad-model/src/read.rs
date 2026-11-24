@@ -91,10 +91,18 @@ pub fn read_footprint_file(src: &str) -> Result<(Footprint, Vec<Finding>), ReadE
 /// Give a fresh uuid to every top-level item (footprint, track, via, zone, drawing) whose
 /// uuid an earlier item already uses, and to ids inside a footprint that another footprint
 /// already uses (copies of one library footprint). Ids repeated within one footprint are left
-/// alone: KiCad writes stacked pads of the same number that way. Returns one
-/// `DuplicateUuid` finding per duplicated id.
+/// alone: KiCad writes stacked pads of the same number that way. In a footprint library file
+/// the top-level items are the pads themselves, so pads of one number share an owner here too.
+/// Returns one `DuplicateUuid` finding per duplicated id.
 pub fn dedup_uuids(tree: &mut Sexpr) -> Vec<Finding> {
     use std::collections::{HashMap, HashSet};
+    /// `(pad "N" ...)` gives the number N.
+    fn pad_number(e: &Sexpr) -> Option<String> {
+        if e.head() != Some("pad") {
+            return None;
+        }
+        e.arg(0)?.as_str().map(str::to_owned)
+    }
     fn id_of(e: &Sexpr) -> Option<String> {
         let l = e.as_list()?;
         match (l.first(), l.get(1), l.len()) {
@@ -137,8 +145,15 @@ pub fn dedup_uuids(tree: &mut Sexpr) -> Vec<Finding> {
     }
     let Some(items) = tree.as_list_mut() else { return Vec::new() };
     let mut owner: HashMap<String, usize> = HashMap::new();
+    let mut by_number: HashMap<String, usize> = HashMap::new();
     let mut dups: Vec<String> = Vec::new();
     for (k, it) in items.iter_mut().enumerate().skip(1) {
+        // Stacked pads share the owner of the first pad with their number; anything else is
+        // its own owner.
+        let k = match pad_number(it) {
+            Some(n) => *by_number.entry(n).or_insert(k),
+            None => k,
+        };
         let mut ids = Vec::new();
         inner_ids(it, &mut ids);
         let mut map: HashMap<String, String> = HashMap::new();

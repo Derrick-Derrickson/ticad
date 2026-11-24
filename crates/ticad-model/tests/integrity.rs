@@ -28,10 +28,25 @@ fn pairs(v: &[Finding]) -> Vec<(Kind, String)> {
     v.iter().map(|f| (f.kind, f.object.clone())).collect()
 }
 
-fn corpus_boards() -> Vec<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards");
+/// `corpus/` is checked out in the main checkout only. A linked worktree finds it there.
+fn corpus_dir() -> Option<PathBuf> {
+    let local = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards");
+    if local.is_dir() {
+        return Some(local);
+    }
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .ok()?;
+    let common = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
+    let main = common.parent()?.join("corpus/boards");
+    main.is_dir().then_some(main)
+}
+
+fn corpus_boards(root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for dir in std::fs::read_dir(&root).expect("run scripts/make-corpus.sh") {
+    for dir in std::fs::read_dir(root).unwrap() {
         for f in std::fs::read_dir(dir.unwrap().path()).unwrap() {
             let p = f.unwrap().path();
             if p.extension().and_then(|e| e.to_str()) == Some("kicad_pcb") {
@@ -56,6 +71,12 @@ fn req_ui_187_integrity_check_finds_duplicates_and_orphans() {
     b.tracks.push(track("undef", LayerId::F_CU, NetId(9)));
     // Net defined but unused: "ORPHAN" is in the table and no item uses it.
     b.intern_net("ORPHAN");
+    // Footprint R1: pad 2 is on a layer the board lacks; pad 3 is a 2 mm hole in a 1 mm pad.
+    let (fp, _) = ticad_model::read::read_footprint_file(FP_WITH_FAULTS).unwrap();
+    b.footprints.push(fp);
+    // Variant entry for a footprint uuid that is not on the board.
+    let v = b.add_variant("Lite");
+    b.variant_mut(&v).unwrap().set_fitted(MISSING_COMPONENT, Some(false));
 
     let f = check_integrity(&b);
     assert_eq!(
@@ -63,8 +84,11 @@ fn req_ui_187_integrity_check_finds_duplicates_and_orphans() {
         vec![
             finding(Kind::DuplicateUuid, "dup"),
             finding(Kind::ItemLayerMissing, "layer"),
+            finding(Kind::PadLayerMissing, "R1 pad 2"),
+            finding(Kind::PadDrillImpossible, "R1 pad 3"),
             finding(Kind::NetUndefined, "#9"),
             finding(Kind::NetUnused, "ORPHAN"),
+            finding(Kind::VariantOrphan, MISSING_COMPONENT),
         ],
         "{f:#?}"
     );
@@ -74,10 +98,28 @@ fn req_ui_187_integrity_check_finds_duplicates_and_orphans() {
     assert_eq!(sorted, f);
 }
 
+const FP_WITH_FAULTS: &str = r#"(footprint "Lib:R"
+  (layer "F.Cu")
+  (uuid "55555555-5555-5555-5555-555555555555")
+  (at 0 0)
+  (property "Reference" "R1" (at 0 -1) (layer "F.SilkS") (uuid "55555555-5555-5555-5555-555555555556"))
+  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (uuid "55555555-5555-5555-5555-555555555557"))
+  (pad "2" smd rect (at 2 0) (size 1 1) (layers "In1.Cu") (uuid "55555555-5555-5555-5555-555555555558"))
+  (pad "3" thru_hole circle (at 4 0) (size 1 1) (drill 2) (layers "F.Cu" "B.Cu") (uuid "55555555-5555-5555-5555-555555555559"))
+)
+"#;
+
+/// A uuid no footprint on the fixture board has.
+const MISSING_COMPONENT: &str = "99999999-9999-9999-9999-999999999999";
+
 // req: REQ_UI_187
 #[test]
 fn req_ui_187_clean_corpus_boards_have_no_findings() {
-    let boards = corpus_boards();
+    let Some(root) = corpus_dir() else {
+        eprintln!("corpus not checked out here, skipping");
+        return;
+    };
+    let boards = corpus_boards(&root);
     assert!(!boards.is_empty());
     for p in boards {
         let (b, _) = ticad_model::load(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
@@ -130,4 +172,26 @@ fn req_lib_059_board_load_repairs_duplicate_uuids_and_notes_them() {
     assert_eq!(b.footprints.len(), 2);
     let f = check_integrity(&b);
     assert!(f.iter().all(|x| x.kind != Kind::DuplicateUuid), "{f:#?}");
+}
+
+const LIB_STACKED: &str = r#"(footprint "Lib:SMD"
+  (layer "F.Cu")
+  (uuid "66666666-6666-6666-6666-666666666666")
+  (property "Reference" "J1" (at 0 -1) (layer "F.SilkS") (uuid "66666666-6666-6666-6666-666666666667"))
+  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask") (uuid "77777777-7777-7777-7777-777777777777"))
+  (pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu" "B.Mask") (uuid "77777777-7777-7777-7777-777777777777"))
+  (pad "2" smd rect (at 2 0) (size 1 1) (layers "F.Cu" "F.Mask") (uuid "77777777-7777-7777-7777-777777777778"))
+)
+"#;
+
+// req: REQ_LIB_059
+#[test]
+fn req_lib_059_stacked_pads_of_one_number_keep_their_shared_uuid() {
+    // KiCad writes stacked pads of one number with one uuid on purpose: no repair, no finding.
+    let (fp, repairs) = ticad_model::read::read_footprint_file(LIB_STACKED).unwrap();
+    assert!(repairs.is_empty(), "{repairs:#?}");
+    let uuids: Vec<&str> = fp.pads.iter().map(|p| p.uuid.as_str()).collect();
+    assert_eq!(uuids, vec!["77777777-7777-7777-7777-777777777777", "77777777-7777-7777-7777-777777777777", "77777777-7777-7777-7777-777777777778"]);
+    let f = check_library(LIB_STACKED).unwrap();
+    assert!(f.is_empty(), "{f:#?}");
 }
