@@ -142,6 +142,13 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 }
                 None => {}
             },
+            // Groups are kept as they were loaded unless the group list changed; then every
+            // group is written again after the loop.
+            Some("group") => {
+                if orig_board.groups == b.groups {
+                    out.push(it.clone());
+                }
+            }
             Some("zone") => match (cur_zones.get(uuid), orig_zones.get(uuid)) {
                 (Some(z), Some(o)) if z.fills != o.fills => out.push(patch_zone_fills(it, z)),
                 _ => out.push(it.clone()),
@@ -180,6 +187,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
         if !seen.contains(&v.uuid) {
             out.push(via_node(b, v, &nf));
         }
+    }
+    if orig_board.groups != b.groups {
+        out.extend(b.groups.iter().map(|g| g.to_node()));
     }
     let mut root = Sexpr::List(out);
     if ticad_model::layerdefs::changed(orig_board, b) {

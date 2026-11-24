@@ -320,6 +320,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
                 let z = read_zone(&mut ctx, item);
                 ctx.b.zones.push(z);
             }
+            Some("group") => ctx.b.groups.push(crate::group::Group::from_node(item)),
             Some(h) if h.starts_with("gr_") => {
                 if let Some(g) = read_graphic(&mut ctx, item, None) {
                     ctx.b.graphics.push(g);

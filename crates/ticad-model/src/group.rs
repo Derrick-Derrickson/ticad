@@ -1,7 +1,241 @@
-//! Item group.
+//! Item groups (KiCad's `(group ...)` node) and the generated-object container.
+//!
+//! A group names a set of members by UUID. A member is a component, track, via, graphic, zone or
+//! another group. An item is in at most one group, and groups form a forest (no cycles). The
+//! groups are stored in `Board::groups` and read from and written to the `(group ...)` nodes of
+//! the board file.
+//!
+//! A `Generated` object owns plain members produced from parameters (tuning patterns,
+//! teardrops, stitching vias). Here it is data only: regeneration belongs to later tasks.
 
-/// Item group. Empty for now; later tasks add the fields.
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+
+use crate::board::Board;
+use crate::item::ItemId;
+use ticad_sexpr::Sexpr;
+
+/// A named group of items and nested groups, members given by UUID.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Group {
+    pub name: String,
     pub uuid: String,
+    pub members: Vec<String>,
+}
+
+/// Why a group change was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GroupError {
+    /// No group has this index.
+    Unknown(usize),
+    /// The member is already in another group.
+    AlreadyGrouped { member: String },
+    /// The member is listed twice in one group.
+    Duplicate { member: String },
+    /// The group would contain itself, directly or through other groups.
+    Cycle { group: String },
+}
+
+impl fmt::Display for GroupError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GroupError::Unknown(i) => write!(f, "no group {i}"),
+            GroupError::AlreadyGrouped { member } => write!(f, "{member} is already in a group"),
+            GroupError::Duplicate { member } => write!(f, "{member} is listed twice in one group"),
+            GroupError::Cycle { group } => write!(f, "group {group} would contain itself"),
+        }
+    }
+}
+
+impl std::error::Error for GroupError {}
+
+impl Group {
+    /// Read a KiCad `(group "name" (id "uuid") (members "uuid" ...))` node.
+    pub fn from_node(e: &Sexpr) -> Group {
+        Group {
+            name: e.arg(0).and_then(Sexpr::as_str).unwrap_or("").to_owned(),
+            uuid: e.child_str("id").or_else(|| e.child_str("uuid")).unwrap_or("").to_owned(),
+            members: e
+                .child("members")
+                .map(|m| m.args().iter().filter_map(|a| a.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The KiCad `(group ...)` node for this group.
+    pub fn to_node(&self) -> Sexpr {
+        let a = Sexpr::atom;
+        let mut members = vec![a("members")];
+        members.extend(self.members.iter().map(Sexpr::string));
+        Sexpr::List(vec![
+            a("group"),
+            Sexpr::string(&self.name),
+            Sexpr::List(vec![a("id"), Sexpr::string(&self.uuid)]),
+            Sexpr::List(members),
+        ])
+    }
+}
+
+/// Generated object: an owner of plain members made from parameters. Stored as a ticad node
+/// `(generated "kind" (id ..) (param "key" "value") ... (members ...))`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Generated {
+    pub uuid: String,
+    pub kind: String,
+    pub params: Vec<(String, String)>,
+    pub members: Vec<String>,
+}
+
+impl Generated {
+    pub fn to_node(&self) -> Sexpr {
+        let a = Sexpr::atom;
+        let s = Sexpr::string;
+        let mut v = vec![a("generated"), Sexpr::List(vec![a("kind"), s(&self.kind)]), Sexpr::List(vec![a("id"), s(&self.uuid)])];
+        for (k, val) in &self.params {
+            v.push(Sexpr::List(vec![a("param"), s(k), s(val)]));
+        }
+        let mut members = vec![a("members")];
+        members.extend(self.members.iter().map(s));
+        v.push(Sexpr::List(members));
+        Sexpr::List(v)
+    }
+
+    pub fn from_node(e: &Sexpr) -> Option<Generated> {
+        if !e.is("generated") {
+            return None;
+        }
+        Some(Generated {
+            kind: e.child_str("kind").unwrap_or("").to_owned(),
+            uuid: e.child_str("id").unwrap_or("").to_owned(),
+            params: e
+                .children("param")
+                .filter_map(|p| Some((p.arg(0)?.as_str()?.to_owned(), p.arg(1)?.as_str()?.to_owned())))
+                .collect(),
+            members: e
+                .child("members")
+                .map(|m| m.args().iter().filter_map(|a| a.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default(),
+        })
+    }
+}
+
+/// Checks the whole group list: no member listed twice or in two groups, and no cycle.
+fn validate(groups: &[Group]) -> Result<(), GroupError> {
+    let mut owner: HashSet<&str> = HashSet::new();
+    for g in groups {
+        let mut here: HashSet<&str> = HashSet::new();
+        for m in &g.members {
+            if !here.insert(m.as_str()) {
+                return Err(GroupError::Duplicate { member: m.clone() });
+            }
+            if !owner.insert(m.as_str()) {
+                return Err(GroupError::AlreadyGrouped { member: m.clone() });
+            }
+        }
+    }
+    // Depth-first search over "group i contains group j" edges.
+    let by_uuid: HashMap<&str, usize> = groups.iter().enumerate().map(|(i, g)| (g.uuid.as_str(), i)).collect();
+    // 0 = unvisited, 1 = on the current path, 2 = done.
+    let mut state = vec![0u8; groups.len()];
+    fn visit(i: usize, groups: &[Group], by_uuid: &HashMap<&str, usize>, state: &mut [u8]) -> Result<(), GroupError> {
+        match state[i] {
+            1 => return Err(GroupError::Cycle { group: groups[i].uuid.clone() }),
+            2 => return Ok(()),
+            _ => {}
+        }
+        state[i] = 1;
+        for m in &groups[i].members {
+            if let Some(&j) = by_uuid.get(m.as_str()) {
+                visit(j, groups, by_uuid, state)?;
+            }
+        }
+        state[i] = 2;
+        Ok(())
+    }
+    for i in 0..groups.len() {
+        visit(i, groups, &by_uuid, &mut state)?;
+    }
+    Ok(())
+}
+
+impl Board {
+    /// Index of the group with this UUID.
+    pub fn group_index_of_uuid(&self, uuid: &str) -> Option<usize> {
+        self.groups.iter().position(|g| g.uuid == uuid)
+    }
+
+    /// Index of the group that directly holds the item (or group) with this UUID.
+    pub fn group_of_uuid(&self, uuid: &str) -> Option<usize> {
+        self.groups.iter().position(|g| g.members.iter().any(|m| m == uuid))
+    }
+
+    /// Index of the group that directly holds `item`, if any.
+    pub fn group_of(&self, item: ItemId) -> Option<usize> {
+        let uuid = self.item(item)?.uuid().to_owned();
+        self.group_of_uuid(&uuid)
+    }
+
+    /// Index of the outermost group that holds `item`: the group holding it, then the group
+    /// holding that group, and so on.
+    pub fn outermost_group(&self, item: ItemId) -> Option<usize> {
+        let mut cur = self.group_of(item)?;
+        for _ in 0..self.groups.len() {
+            match self.group_of_uuid(&self.groups[cur].uuid) {
+                Some(parent) if parent != cur => cur = parent,
+                _ => break,
+            }
+        }
+        Some(cur)
+    }
+
+    /// UUIDs of every item in the group, at any depth, in member order. Nested groups are
+    /// expanded and not listed themselves. An unknown group index gives an empty list.
+    pub fn members_deep(&self, group: usize) -> Vec<String> {
+        fn walk(b: &Board, i: usize, out: &mut Vec<String>, seen: &mut HashSet<usize>) {
+            if !seen.insert(i) {
+                return;
+            }
+            for m in &b.groups[i].members {
+                match b.group_index_of_uuid(m) {
+                    Some(j) => walk(b, j, out, seen),
+                    None => out.push(m.clone()),
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if group < self.groups.len() {
+            walk(self, group, &mut out, &mut HashSet::new());
+        }
+        out
+    }
+
+    /// Adds a group. An empty UUID gets a fresh one. Refused, and the board unchanged, if a
+    /// member is already grouped, listed twice, or the nesting would form a cycle.
+    pub fn add_group(&mut self, mut group: Group) -> Result<usize, GroupError> {
+        if group.uuid.is_empty() {
+            group.uuid = uuid::Uuid::new_v4().to_string();
+        }
+        let mut next = self.groups.clone();
+        next.push(group);
+        validate(&next)?;
+        self.groups = next;
+        Ok(self.groups.len() - 1)
+    }
+
+    /// Replaces the members of group `index`, with the same checks as [`Board::add_group`].
+    pub fn set_group_members(&mut self, index: usize, members: Vec<String>) -> Result<(), GroupError> {
+        if index >= self.groups.len() {
+            return Err(GroupError::Unknown(index));
+        }
+        let mut next = self.groups.clone();
+        next[index].members = members;
+        validate(&next)?;
+        self.groups = next;
+        Ok(())
+    }
+
+    /// Checks the groups as they are (for a board read from a file).
+    pub fn check_groups(&self) -> Result<(), GroupError> {
+        validate(&self.groups)
+    }
 }

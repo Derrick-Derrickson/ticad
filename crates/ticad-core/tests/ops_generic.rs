@@ -127,7 +127,7 @@ fn sample(b: &Board, kind: ItemKind, id: &str) -> (Item, Item) {
         ItemKind::PadShape => same(Item::PadShape(padshape::PadShapeDef { uuid: id })),
         ItemKind::Area => same(Item::Area(area::Area { uuid: id })),
         ItemKind::Variant => same(Item::Variant(variant::Variant { uuid: id })),
-        ItemKind::Group => same(Item::Group(group::Group { uuid: id })),
+        ItemKind::Group => same(Item::Group(group::Group { uuid: id, ..Default::default() })),
         ItemKind::FabNote => same(Item::FabNote(fab::FabNote { uuid: id })),
         ItemKind::Region => same(Item::Region(region::Region { uuid: id })),
         ItemKind::Text => same(Item::Text(annot::TextItem { uuid: id })),
