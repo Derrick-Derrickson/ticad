@@ -5,8 +5,10 @@ fn main() {
     let (b, _) = ticad_model::load(&a[1]).unwrap();
     let f = b.footprints.iter().find(|f| f.reference == a[2]).expect("no such footprint");
     for g in &f.graphics {
-        if let ticad_model::GraphicGeom::Text { at, text, size, thickness, angle, mirror, justify, .. } = &g.geom {
-            let (strokes, bb) = ticad_model::text::stroke(*at, text, *size, *thickness, *angle, *mirror, justify);
+        if let ticad_model::GraphicGeom::Text { item, .. } = &g.geom {
+            let (text, at, size, thickness, angle, justify) = (&item.text, item.at, item.size, item.thickness, item.angle, format!("{} {}", item.h.name(), item.v.name()));
+            let l = item.layout(ticad_model::Point::ZERO, 0.0);
+            let (strokes, bb) = (l.strokes, l.bbox);
             let xs: Vec<i64> = strokes.iter().flatten().map(|p| p.x).collect();
             let ys: Vec<i64> = strokes.iter().flatten().map(|p| p.y).collect();
             println!(

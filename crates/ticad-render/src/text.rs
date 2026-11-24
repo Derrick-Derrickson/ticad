@@ -1,14 +1,29 @@
-//! Text rendering: strokes from the shared model stroke font, drawn as capsules.
+//! Text rendering: the model's one layout (`TextItem::layout`) drawn as capsules, or as the
+//! knockout polygon of `ticad_geom::text::knockout`.
 
-use crate::scene::{cap, LayerGeom};
-use ticad_model::{NetId, Nm, Point};
+use crate::scene::{cap, fill_poly, LayerGeom};
+use ticad_geom::text::knockout;
+use ticad_model::annot::{TextItem, TextLayout};
+use ticad_model::{NetId, Point};
 
-pub use ticad_model::text::line_width;
+/// Draws a text or text box from its model layout (the same strokes the checks use). A
+/// knocked-out text draws its knockout polygon in place of the strokes; a text box adds its frame.
+pub fn text_item(g: &mut LayerGeom, t: &TextItem, parent_pos: Point, parent_angle: f64) {
+    let l: TextLayout = t.layout(parent_pos, parent_angle);
+    let r = (l.pen as f64 / 2e6) as f32;
+    if l.knockout {
+        let rings: Vec<Vec<Point>> = knockout(&l).rings().into_iter().map(|ring| ring.into_iter().map(|p| Point::new(p.x.round() as i64, p.y.round() as i64)).collect()).collect();
+        let refs: Vec<&[Point]> = rings.iter().map(Vec::as_slice).collect();
+        fill_poly(g, &refs, NetId::NONE);
+    } else {
+        push_strokes(g, &l.strokes, r);
+    }
+    for (a, b) in l.frame {
+        g.caps.push(cap(a, b, r, NetId::NONE));
+    }
+}
 
-#[allow(clippy::too_many_arguments)]
-pub fn stroke_text(g: &mut LayerGeom, at: Point, text: &str, size: (Nm, Nm), thickness: Nm, angle: f64, mirror: bool, justify: &str) {
-    let r = (thickness as f64 / 2e6) as f32;
-    let (strokes, _) = ticad_model::text::stroke(at, text, size, thickness, angle, mirror, justify);
+fn push_strokes(g: &mut LayerGeom, strokes: &[Vec<Point>], r: f32) {
     for pts in strokes {
         if pts.len() == 1 {
             g.caps.push(cap(pts[0], pts[0], r, NetId::NONE));
