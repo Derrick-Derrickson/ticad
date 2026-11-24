@@ -143,7 +143,7 @@ fn marks(b: &Board) -> BTreeMap<String, KeepIn> {
 /// leaves the zones as they are.
 pub fn read(b: &mut Board, root: &Sexpr) {
     let Some(Value::Map(m)) = ext::get_value(root, KEY) else { return };
-    for z in &mut b.zones {
+    for z in b.zones.iter_mut() {
         let Some(k) = z.keepout.as_mut() else { continue };
         if let Some(Value::Str(s)) = m.get(&z.uuid) {
             k.keep_in = KeepIn::parse(s);

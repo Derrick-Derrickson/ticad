@@ -12,7 +12,7 @@ fn main() {
         let mut e = ticad_engine::Engine::new();
         e.open(&t.board).unwrap();
         e.route_image.enabled = false;
-        for n in &t.nets {
+        for n in t.nets.iter() {
             let _ = e.rip_net(n);
         }
         let res = ticad_dsl::exec_script(&mut e, &script, true);

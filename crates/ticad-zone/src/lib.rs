@@ -212,9 +212,10 @@ pub fn fill_all_with_span(b: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Point>
 /// The board without zone fills (fills must not knock out themselves).
 fn strip_fills(b: &Board) -> Board {
     let mut c = b.clone();
-    for z in &mut c.zones {
-        z.fills.clear();
-    }
+    // Only zones that have fills are touched, and a fresh empty Arc replaces their polygons (no
+    // deep copy of the old ones).
+    let filled: Vec<_> = c.zones.iter_ids().filter(|(_, z)| !z.fills.is_empty()).map(|(id, _)| id).collect();
+    c.zones.for_each_mut(&filled, |_, z| z.fills = Default::default());
     c
 }
 

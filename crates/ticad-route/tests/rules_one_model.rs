@@ -20,11 +20,11 @@ fn scene(clearance_mm: f64) -> Board {
     b.vias = Default::default();
     b.zones.clear();
     b.graphics.clear();
-    b.rules.netclasses_mut().clear();
-    b.rules.net_to_class_mut().clear();
-    b.rules.clearance = 100_000;
-    b.rules.min_clearance = 0;
-    b.rules.min_hole_clearance = 0;
+    std::sync::Arc::make_mut(&mut b.rules).netclasses_mut().clear();
+    std::sync::Arc::make_mut(&mut b.rules).net_to_class_mut().clear();
+    std::sync::Arc::make_mut(&mut b.rules).clearance = 100_000;
+    std::sync::Arc::make_mut(&mut b.rules).min_clearance = 0;
+    std::sync::Arc::make_mut(&mut b.rules).min_hole_clearance = 0;
     let (a, bn, c) = (b.intern_net("A"), b.intern_net("B"), b.intern_net("C"));
     for (net, y) in [(a, 0), (bn, MM / 2)] {
         b.tracks.push(Track {
@@ -42,7 +42,7 @@ fn scene(clearance_mm: f64) -> Board {
         name: "fill".into(),
         priority: 0,
         outline: vec![vec![Point::new(-2 * MM, -3 * MM), Point::new(12 * MM, -3 * MM), Point::new(12 * MM, 4 * MM), Point::new(-2 * MM, 4 * MM)]],
-        fills: vec![],
+        fills: Default::default(),
         clearance: 0,
         min_thickness: 100_000,
         thermal_gap: 200_000,
