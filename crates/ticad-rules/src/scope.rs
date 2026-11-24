@@ -7,7 +7,7 @@ use ticad_model::*;
 
 /// Item-level properties that need board context (net and class tables, the stack); every other
 /// property name is read through the item's `Reflect` table.
-const BOARD_PROPS: [&str; 7] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint"];
+const BOARD_PROPS: [&str; 10] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint", "DiffPair", "DiffPairClass", "NetGroup"];
 
 /// Is `name` a property a condition may read (board-aware or in some item's `Reflect` table)?
 fn is_property(name: &str) -> bool {
@@ -285,7 +285,77 @@ pub fn area_names(e: &Expr, out: &mut Vec<String>) {
     }
 }
 
-fn wild_eq(pat: &str, s: &str) -> bool {
+/// The net groups (in file order) that hold `net`: as a net member, or through the differential
+/// pair the net is in. A pin pair member is not a net member, so it does not match here; pin
+/// pairs are targeted by `A.inPinPair` (see `Resolver::pin_pair_limits`).
+fn net_groups_of(b: &Board, net: NetId) -> impl Iterator<Item = &ticad_model::netgroup::NetGroup> {
+    use ticad_model::netgroup::Member;
+    let pair = crate::diffpair::pair_name_of(b, net);
+    b.net_groups.groups.iter().filter(move |g| {
+        g.members.iter().any(|m| match m {
+            Member::Net(n) => b.net(n) == Some(net),
+            Member::DiffPair(n) => pair.as_deref() == Some(n.as_str()),
+            Member::PinPair { .. } => false,
+        })
+    })
+}
+
+/// Does the condition target the net group `group`? True when it names the group with
+/// `A.inNetGroup(pattern)` or `A.NetGroup == pattern`, or when one side of an `&&` does. Such a
+/// rule is a group rule: `Resolver::group_limits` reads it.
+pub fn targets_net_group(e: &Expr, group: &str) -> bool {
+    match e {
+        Expr::Call('A', n, args) if n == "inNetGroup" => matches!(args.first(), Some(Expr::Str(p)) if wild_eq(p, group)),
+        Expr::Bin(l, op, r) if op == "==" => match (&**l, &**r) {
+            (Expr::Prop('A', n), Expr::Str(p)) | (Expr::Str(p), Expr::Prop('A', n)) if n == "NetGroup" => wild_eq(p, group),
+            _ => false,
+        },
+        Expr::Bin(l, op, r) if op == "&&" => targets_net_group(l, group) || targets_net_group(r, group),
+        _ => false,
+    }
+}
+
+/// The net group names a condition refers to with `inNetGroup` or `NetGroup ==` and a literal.
+pub fn net_group_names(e: &Expr, out: &mut Vec<String>) {
+    match e {
+        Expr::Call(_, n, args) => {
+            if n == "inNetGroup" {
+                if let Some(Expr::Str(s)) = args.first() {
+                    out.push(s.clone());
+                }
+            }
+            for a in args {
+                net_group_names(a, out);
+            }
+        }
+        Expr::Bin(l, op, r) => {
+            if op == "==" {
+                if let (Expr::Prop('A', n), Expr::Str(s)) | (Expr::Str(s), Expr::Prop('A', n)) = (&**l, &**r) {
+                    if n == "NetGroup" {
+                        out.push(s.clone());
+                    }
+                }
+            }
+            net_group_names(l, out);
+            net_group_names(r, out);
+        }
+        Expr::Not(x) => net_group_names(x, out),
+        Expr::Str(_) | Expr::Num(_) | Expr::Prop(..) => {}
+    }
+}
+
+/// Does the condition target the pin pair `pair`? True when it names the pair with
+/// `A.inPinPair(pattern)`, or when one side of an `&&` does. Such a rule is a pin-pair rule:
+/// `Resolver::pin_pair_limits` reads it, and it never applies to a net or an item.
+pub fn targets_pin_pair(e: &Expr, pair: &str) -> bool {
+    match e {
+        Expr::Call('A', n, args) if n == "inPinPair" => matches!(args.first(), Some(Expr::Str(p)) if wild_eq(p, pair)),
+        Expr::Bin(l, op, r) if op == "&&" => targets_pin_pair(l, pair) || targets_pin_pair(r, pair),
+        _ => false,
+    }
+}
+
+pub(crate) fn wild_eq(pat: &str, s: &str) -> bool {
     glob_match(&pat.to_lowercase(), &s.to_lowercase())
 }
 
@@ -313,14 +383,16 @@ fn via_type(b: &Board, v: &Via) -> &'static str {
     }
 }
 
-fn type_name(it: ItemRef) -> &'static str {
-    match it {
+fn type_name(it: ItemRef) -> Option<&'static str> {
+    Some(match it {
+        // `Track(u32::MAX)` is the "no item" subject of a net rule: it has no type.
+        ItemRef::Track(u32::MAX) => return None,
         ItemRef::Track(_) => "Track",
         ItemRef::Via(_) => "Via",
         ItemRef::Pad { .. } => "Pad",
         ItemRef::ZoneFill { .. } => "Zone",
         ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_) => "Graphic",
-    }
+    })
 }
 
 impl Ctx<'_> {
@@ -341,7 +413,7 @@ impl Ctx<'_> {
         match name {
             "NetClass" => Val::S(b.netclass_for(s.net).map_or("Default".into(), |c| c.name.clone())),
             "NetName" => Val::S(b.net_name(s.net).to_owned()),
-            "Type" => Val::S(type_name(s.item).into()),
+            "Type" => type_name(s.item).map_or(Val::Null, |t| Val::S(t.into())),
             // KiCad's `Layer` is the item's own (primary) layer, not the layer being tested.
             "Layer" => Val::S(match s.item {
                 // A track being drawn is not on the board yet: its own layer is the one tested.
@@ -368,11 +440,17 @@ impl Ctx<'_> {
             "Reference" | "Component" | "Footprint" => match s.item {
                 ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => {
                     let key = if name == "Footprint" { "Library_Id" } else { "Reference" };
-                    b.footprints.get(fp as usize).and_then(|f| f.get(key).ok()).map_or(Val::Null, |v| self.value(v))
+                    b.footprints.nth(fp as usize).and_then(|f| f.get(key).ok()).map_or(Val::Null, |v| self.value(v))
                 }
                 _ => Val::Null,
             },
             "Via_Type" => self.via_kind(s.item).map_or(Val::Null, |t| Val::S(t.into())),
+            // The differential pair of the net (its name, the positive net's name when inferred)
+            // and the pair class (the net class of the pair's nets); null when the net is in no pair.
+            "DiffPair" => crate::diffpair::pair_name_of(b, s.net).map_or(Val::Null, Val::S),
+            "DiffPairClass" => crate::diffpair::pair_class_of(b, s.net).map_or(Val::Null, Val::S),
+            // The first net group (in file order) that holds the net; null when none does.
+            "NetGroup" => net_groups_of(b, s.net).next().map_or(Val::Null, |g| Val::S(g.name.clone())),
             _ => self.reflected(s.item, name).map_or(Val::Null, |v| self.value(v)),
         }
     }
@@ -393,10 +471,10 @@ impl Ctx<'_> {
         match it {
             ItemRef::Track(i) => b.tracks.nth(i as usize)?.get(name).ok(),
             ItemRef::Via(i) => b.vias.nth(i as usize)?.get(name).ok(),
-            ItemRef::Pad { fp, pad } => b.footprints.get(fp as usize)?.pads.get(pad as usize)?.get(name).ok(),
-            ItemRef::FpGraphic { fp, idx } => b.footprints.get(fp as usize)?.graphics.get(idx as usize)?.get(name).ok(),
-            ItemRef::ZoneFill { zone, .. } => b.zones.get(zone as usize)?.get(name).ok(),
-            ItemRef::Graphic(i) => b.graphics.get(i as usize)?.get(name).ok(),
+            ItemRef::Pad { fp, pad } => b.footprints.nth(fp as usize)?.pads.get(pad as usize)?.get(name).ok(),
+            ItemRef::FpGraphic { fp, idx } => b.footprints.nth(fp as usize)?.graphics.get(idx as usize)?.get(name).ok(),
+            ItemRef::ZoneFill { zone, .. } => b.zones.nth(zone as usize)?.get(name).ok(),
+            ItemRef::Graphic(i) => b.graphics.nth(i as usize)?.get(name).ok(),
             // Board text has no `Reflect` table: only the board-aware properties apply to it.
             ItemRef::Text(_) => None,
         }
@@ -455,6 +533,14 @@ impl Ctx<'_> {
                 })
             }
             "isCoupledDiffPair" => Val::B(self.bb.is_some_and(|bb| b.is_coupled_pair(self.a.net, bb.net))),
+            // `A.inNetGroup('BUS')`: some group whose name matches the pattern holds the net.
+            "inNetGroup" => {
+                let pat = arg(0);
+                Val::B(net_groups_of(b, s.net).any(|g| wild_eq(&pat, &g.name)))
+            }
+            // `A.inPinPair('near')`: a pin-pair rule. No net or item is a pin pair as a whole, so
+            // the condition is false here and the rule is read by `Resolver::pin_pair_limits`.
+            "inPinPair" => Val::B(false),
             "hasNetclass" | "hasExactNetclass" => {
                 let c = b.netclass_for(s.net).map_or("Default".to_owned(), |c| c.name.clone());
                 Val::B(if name == "hasNetclass" { wild_eq(&arg(0), &c) } else { arg(0) == c })

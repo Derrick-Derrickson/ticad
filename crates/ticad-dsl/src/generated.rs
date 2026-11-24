@@ -183,9 +183,34 @@ pub fn format_line(reg: &Registry, id: &str, params: &Params) -> Result<String, 
     Ok(line)
 }
 
+/// Every name of the word a line starts with: the word itself, the ID of the registry command it
+/// runs, that command's aliases and tl short form, and the tl short forms that run it. A word
+/// that is neither a registry name nor a short form gives just itself.
+pub fn names(e: &mut Engine, word: &str) -> Vec<String> {
+    let id = crate::short::find(word).map_or(word, |s| s.id).to_owned();
+    if e.dispatcher().is_none() {
+        e.set_dispatch(std::sync::Arc::new(ticad_edit::commands::registry()));
+    }
+    let Some(d) = e.dispatcher() else { return vec![word.to_owned()] };
+    let Some(reg) = d.as_any().downcast_ref::<Registry>() else { return vec![word.to_owned()] };
+    let mut out = vec![word.to_owned()];
+    if let Some(spec) = reg.get(&id) {
+        out.push(spec.id.clone());
+        out.extend(spec.aliases.iter().cloned());
+        out.extend(spec.tl_short.iter().cloned());
+        out.extend(crate::short::SHORT_FORMS.iter().filter(|s| s.id == spec.id).map(|s| s.word.to_owned()));
+    }
+    out
+}
+
 /// The fall-through from `exec_line`: run `line` as a registry command when its first word is
 /// one. `None` means it is not, and the caller carries on with its own diagnosis.
 pub fn exec(e: &mut Engine, line: &str) -> Option<Reply> {
+    // Short forms and long names both run through the registry; a front end that did not install
+    // one gets the standard registry the first time tl needs it.
+    if e.dispatcher().is_none() {
+        e.set_dispatch(std::sync::Arc::new(ticad_edit::commands::registry()));
+    }
     let d = e.dispatcher()?;
     let reg = d.as_any().downcast_ref::<Registry>()?;
     match parse_line(reg, line) {

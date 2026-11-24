@@ -11,7 +11,10 @@
 //!   (constraint via_tenting (value plugged)))
 //! ```
 //!
-//! `routing_priority` follows KiCad's net class priority: a lower number is routed first.
+//! `routing_priority` is a lower-number-first convention: a lower number is routed first, and a
+//! net with no priority rule is routed after every net that has one. (This is KiCad's net class
+//! priority order. Altium's Routing Priority, the source cited by REQ_RUL_142, runs the other
+//! way, with higher numbers first. ticad keeps the lower-first convention.)
 //! `routing_corners` takes `45`, `90`, `rounded` or `any`. `via_tenting` takes `tented`,
 //! `plugged` or `open`. As in the rule model, the last matching rule of a kind wins, and a
 //! rule without a condition applies to every item. A constraint with an unknown value is
@@ -167,6 +170,8 @@ pub fn via_protection(rules: &[StoredRule], b: &Board, via: u32) -> Option<ViaPr
     })
 }
 
+/// The subject of a net rule: no item. `Track(u32::MAX)` is the board's "a track not on the
+/// board" sentinel, so item properties read as null instead of borrowing from a real track.
 fn net_subject(net: NetId) -> Subject<'static> {
-    Subject { item: ItemRef::Track(0), net, prims: &[] }
+    Subject { item: ItemRef::Track(u32::MAX), net, prims: &[] }
 }

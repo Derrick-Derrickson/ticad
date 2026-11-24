@@ -58,3 +58,37 @@ fn req_rul_143_corner_style_stored_and_read_by_router() {
     let f = finish(&b, &FinishOptions { rip: false, ..Default::default() });
     assert!(f.log.iter().any(|l| l.starts_with("[HI]") && l.contains("rounded")), "{:?}", f.log);
 }
+
+// A pad pair offset by (10, 7) mm: a 45-degree route has a diagonal track, a 90-degree one none.
+const DIAG: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+  (net 0 "") (net 1 "DIAG")
+  (footprint "L:d1" (layer "F.Cu") (uuid "00000000-0000-0000-0000-000000000301") (at 0 0)
+    (pad "1" smd rect (at 0 0 0) (size 0.5 0.5) (layers "F.Cu") (net 1 "DIAG") (uuid "00000000-0000-0000-0000-000000000302")))
+  (footprint "L:d2" (layer "F.Cu") (uuid "00000000-0000-0000-0000-000000000303") (at 10 7)
+    (pad "1" smd rect (at 0 0 0) (size 0.5 0.5) (layers "F.Cu") (net 1 "DIAG") (uuid "00000000-0000-0000-0000-000000000304")))
+)"#;
+
+fn diagonal_tracks(f: &ticad_route::finish::Finished) -> usize {
+    f.added_tracks.iter().filter(|t| {
+        let (a, e) = t.endpoints();
+        a.x != e.x && a.y != e.y
+    }).count()
+}
+
+// req: REQ_RUL_143 (a 90-degree net is routed with axis-aligned tracks only)
+#[test]
+fn req_rul_143_deg90_net_routes_orthogonal_only() {
+    let mut b = from_sexpr(&parse(DIAG).unwrap()).unwrap();
+    b.custom_rules = "(rule \"diag 90\" (condition \"A.NetName == 'DIAG'\") (constraint routing_corners (value 90)))".to_owned();
+    let f = finish(&b, &FinishOptions { rip: false, ..Default::default() });
+    assert_eq!(f.routed, 1, "{:?}", f.log);
+    assert!(!f.added_tracks.is_empty());
+    assert_eq!(diagonal_tracks(&f), 0, "{:?}", f.added_tracks);
+    // The same board without the rule takes the 45-degree search, which does cut a diagonal.
+    let mut plain = from_sexpr(&parse(DIAG).unwrap()).unwrap();
+    plain.custom_rules = String::new();
+    let g = finish(&plain, &FinishOptions { rip: false, ..Default::default() });
+    assert_eq!(g.routed, 1, "{:?}", g.log);
+    assert!(diagonal_tracks(&g) > 0, "{:?}", g.added_tracks);
+}

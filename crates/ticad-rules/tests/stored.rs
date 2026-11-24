@@ -1,6 +1,6 @@
 //! Stored-only rules: via protection by scope (ARCH_RULE_001).
 use ticad_model::read::from_sexpr;
-use ticad_rules::stored::{stored_rules, via_protection, ViaProtection};
+use ticad_rules::stored::{corner_style, routing_priority, stored_rules, via_protection, ViaProtection};
 use ticad_sexpr::parse;
 
 const PCB: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
@@ -26,4 +26,26 @@ fn req_rul_078_scope_sets_via_tenting() {
     // A via no rule covers has no stored protection, and an index past the vias has none.
     assert_eq!(via_protection(&rules, &b, 2), None);
     assert_eq!(via_protection(&rules, &b, 9), None);
+}
+
+const PCB_WITH_TRACK: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+  (net 0 "") (net 1 "HI") (net 2 "OTHER")
+  (segment (start 0 0) (end 5 0) (width 0.25) (layer "B.Cu") (net 2) (uuid "00000000-0000-0000-0000-000000000201"))
+)"#;
+
+// req: REQ_RUL_142 (a net rule has no item: a track of another net on the board is not its subject)
+#[test]
+fn net_rule_item_properties_do_not_read_track_zero() {
+    let mut b = from_sexpr(&parse(PCB_WITH_TRACK).unwrap()).unwrap();
+    assert_eq!(b.tracks.len(), 1);
+    // Track 0 is on B.Cu and belongs to OTHER. The net HI is on no such track, so its net rule
+    // must not see that track's layer, type or net-independent properties.
+    b.custom_rules = "(rule \"hi b\" (condition \"A.NetName == 'HI' && A.Layer == 'B.Cu'\") (constraint routing_priority (value 1)))
+(rule \"typed\" (condition \"A.Type == 'Track'\") (constraint routing_corners (value 90)))"
+        .to_owned();
+    let rules = stored_rules(&b);
+    let hi = b.net("HI").expect("net HI");
+    assert_eq!(routing_priority(&rules, &b, hi), None);
+    assert_eq!(corner_style(&rules, &b, hi), None);
 }
