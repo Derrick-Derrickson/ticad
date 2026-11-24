@@ -3355,6 +3355,7 @@ version = "0.2.0"
 dependencies = [
  "ticad-engine",
  "ticad-model",
+ "ticad-render",
 ]
 
 [[package]]
@@ -3372,6 +3373,7 @@ dependencies = [
  "ticad-gpu",
  "ticad-model",
  "ticad-platform",
+ "ticad-project",
  "ticad-render",
  "ticad-route",
  "ticad-sexpr",
@@ -3436,6 +3438,7 @@ dependencies = [
  "serde_json",
  "ticad-core",
  "ticad-drc",
+ "ticad-fab",
  "ticad-geom",
  "ticad-project",
  "ticad-sexpr",
@@ -3466,6 +3469,7 @@ dependencies = [
  "lyon_tessellation",
  "png 0.18.1",
  "pollster",
+ "ticad-geom",
  "ticad-gpu",
  "ticad-model",
  "wgpu",

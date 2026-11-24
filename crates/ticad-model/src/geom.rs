@@ -84,9 +84,13 @@ pub fn graphic_bbox(g: &Graphic) -> Rect {
             }
             r
         }
-        GraphicGeom::Text { at, size, text, .. } => {
-            let w = size.0 * text.chars().count() as Nm;
-            Rect::from_points(*at, *at).inflate(w.max(size.1) / 2)
+        GraphicGeom::Text { item, .. } => {
+            let l = item.layout(Point::ZERO, 0.0);
+            let mut r = Rect::EMPTY;
+            for p in l.bbox {
+                r.add_point(p);
+            }
+            r
         }
     };
     r.inflate(g.width / 2)

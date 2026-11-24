@@ -86,11 +86,12 @@ fn ref_box(f: &Footprint) -> (Nm, Nm) {
         .graphics
         .iter()
         .find_map(|g| match &g.geom {
-            GraphicGeom::Text { text, size, thickness, .. } if *text == f.reference => Some((*size, *thickness)),
+            GraphicGeom::Text { item, .. } if item.text == f.reference => Some((item.size, item.thickness)),
             _ => None,
         })
         .unwrap_or(((1_000_000, 1_000_000), 150_000));
-    let (_, c) = ticad_model::text::stroke(Point::new(0, 0), &f.reference, size, thick, 0.0, false, "");
+    let reference = ticad_model::annot::TextItem { text: f.reference.clone(), size, thickness: thick, ..Default::default() };
+    let c: Vec<Point> = reference.layout(Point::ZERO, 0.0).strokes.into_iter().flatten().collect();
     let (mut x0, mut y0, mut x1, mut y1) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
     for p in c {
         x0 = x0.min(p.x);
@@ -154,7 +155,7 @@ impl Engine {
                 obstacles.push(ticad_model::geom::pad_bbox(p).inflate(150_000));
             }
             for g in &f.graphics {
-                if (g.layer == LayerId::F_SILKS || g.layer == LayerId::B_SILKS) && !matches!(&g.geom, GraphicGeom::Text { text, .. } if *text == f.reference) {
+                if (g.layer == LayerId::F_SILKS || g.layer == LayerId::B_SILKS) && !matches!(&g.geom, GraphicGeom::Text { item, .. } if item.text == f.reference) {
                     obstacles.push(ticad_model::geom::graphic_bbox(g).inflate(100_000));
                 }
             }
@@ -177,7 +178,7 @@ impl Engine {
         let mut order: Vec<&Footprint> = b.footprints.iter().filter(|f| !f.reference.is_empty() && !f.reference.starts_with('#')).collect();
         order.sort_by_key(|f| std::cmp::Reverse(crate::courtyard(f).width() * crate::courtyard(f).height()));
         for f in order {
-            let visible = f.graphics.iter().any(|g| matches!(&g.geom, GraphicGeom::Text { text, .. } if *text == f.reference));
+            let visible = f.graphics.iter().any(|g| matches!(&g.geom, GraphicGeom::Text { item, .. } if item.text == f.reference));
             if !visible {
                 continue;
             }

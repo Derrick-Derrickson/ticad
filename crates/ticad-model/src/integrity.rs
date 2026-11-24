@@ -1,0 +1,300 @@
+//! Board and footprint integrity checks (ARCH_CORE_007).
+//!
+//! The checks only report. A repair is a separate step that turns findings into operations.
+//! Duplicate uuids are also repaired at load (`read::dedup_uuids`), which reports them as
+//! findings of the same kind.
+//!
+//! Not yet checked: group members that do not exist. `Group` has no member list on main yet
+//! (it holds only a uuid), so there is nothing to check. Add a `Kind` and a check when it does.
+
+use crate::board::{Board, Footprint, NetId, PadKind};
+use crate::layer::{LayerId, LayerSet};
+use crate::read::ReadError;
+use std::collections::{BTreeMap, HashMap};
+
+/// What a finding is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    /// The same uuid on two objects.
+    DuplicateUuid,
+    /// A board item or footprint graphic on a layer the board does not define.
+    ItemLayerMissing,
+    /// A pad on a layer the board (or library) does not define.
+    PadLayerMissing,
+    /// A drill that cannot be made: zero or negative size, or larger than its pad.
+    PadDrillImpossible,
+    /// An item refers to a net that is not in the net table.
+    NetUndefined,
+    /// A net in the net table that no item uses.
+    NetUnused,
+    /// A variant holds an overlay for a footprint uuid that is not on the board.
+    VariantOrphan,
+}
+
+/// One problem found. `object` names what it is about: a uuid, a net name, a footprint pad.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Finding {
+    pub kind: Kind,
+    pub object: String,
+    pub message: String,
+}
+
+impl Finding {
+    pub fn new(kind: Kind, object: impl Into<String>, message: impl Into<String>) -> Finding {
+        Finding { kind, object: object.into(), message: message.into() }
+    }
+}
+
+/// The layers a footprint library may use: the standard KiCad layers, with no inner copper.
+pub fn library_layers() -> Vec<LayerId> {
+    const NAMES: [&str; 20] = [
+        "F.Cu",
+        "B.Cu",
+        "F.Mask",
+        "B.Mask",
+        "F.Paste",
+        "B.Paste",
+        "F.SilkS",
+        "B.SilkS",
+        "F.Adhes",
+        "B.Adhes",
+        "F.CrtYd",
+        "B.CrtYd",
+        "F.Fab",
+        "B.Fab",
+        "Edge.Cuts",
+        "Margin",
+        "Dwgs.User",
+        "Cmts.User",
+        "Eco1.User",
+        "Eco2.User",
+    ];
+    NAMES.iter().filter_map(|n| LayerId::from_name(n)).collect()
+}
+
+fn set_of(layers: &[LayerId]) -> LayerSet {
+    layers.iter().fold(LayerSet::EMPTY, |mut s, &l| {
+        s.insert(l);
+        s
+    })
+}
+
+fn names(set: LayerSet) -> String {
+    set.iter().map(|l| l.name()).collect::<Vec<_>>().join(", ")
+}
+
+/// Uuids seen so far, each with the owner that holds it. Two objects with one uuid are a
+/// duplicate when their owners differ. Items given the same owner are one object for this
+/// purpose: all items of a board footprint, or the pads of one number (KiCad writes stacked
+/// pads that way).
+#[derive(Default)]
+struct Uuids<'a> {
+    seen: HashMap<&'a str, (usize, String)>,
+    out: Vec<Finding>,
+}
+
+impl<'a> Uuids<'a> {
+    fn add(&mut self, uuid: &'a str, owner: usize, what: impl FnOnce() -> String) {
+        if uuid.is_empty() {
+            return;
+        }
+        match self.seen.get(uuid) {
+            Some((o, first)) if *o != owner => {
+                let msg = format!("used by {first} and {}", what());
+                self.out.push(Finding::new(Kind::DuplicateUuid, uuid, msg));
+            }
+            Some(_) => {}
+            None => {
+                self.seen.insert(uuid, (owner, what()));
+            }
+        }
+    }
+}
+
+/// Check a board. The board is not changed.
+pub fn check_integrity(board: &Board) -> Vec<Finding> {
+    let valid = set_of(&board.layers.iter().map(|l| l.id).collect::<Vec<_>>());
+    let mut u = Uuids::default();
+    let mut out = Vec::new();
+    // (net, who uses it)
+    let mut refs: Vec<(NetId, String)> = Vec::new();
+
+    // One owner per top-level object; a footprint's items share the footprint's owner.
+    let mut next = 0usize;
+    let mut owner = || {
+        next += 1;
+        next
+    };
+    for t in board.tracks.iter() {
+        u.add(&t.uuid, owner(), || format!("track on {}", t.layer));
+        if !valid.contains(t.layer) {
+            out.push(Finding::new(Kind::ItemLayerMissing, &t.uuid, format!("track on {}, a layer the board does not define", t.layer)));
+        }
+        refs.push((t.net, format!("track {}", t.uuid)));
+    }
+    for v in board.vias.iter() {
+        u.add(&v.uuid, owner(), || "via".to_owned());
+        for l in [v.layers.0, v.layers.1] {
+            if !valid.contains(l) {
+                out.push(Finding::new(Kind::ItemLayerMissing, &v.uuid, format!("via on {l}, a layer the board does not define")));
+            }
+        }
+        refs.push((v.net, format!("via {}", v.uuid)));
+    }
+    for z in &board.zones {
+        u.add(&z.uuid, owner(), || format!("zone {}", z.name));
+        let missing = z.layers.iter().filter(|l| !valid.contains(*l)).fold(LayerSet::EMPTY, |mut s, l| {
+            s.insert(l);
+            s
+        });
+        if !missing.is_empty() {
+            out.push(Finding::new(Kind::ItemLayerMissing, &z.uuid, format!("zone {} on {}, layers the board does not define", z.name, names(missing))));
+        }
+        refs.push((z.net, format!("zone {}", z.name)));
+    }
+    for g in &board.graphics {
+        u.add(&g.uuid, owner(), || "graphic".to_owned());
+        if !valid.contains(g.layer) {
+            out.push(Finding::new(Kind::ItemLayerMissing, &g.uuid, format!("graphic on {}, a layer the board does not define", g.layer)));
+        }
+        refs.push((g.net, format!("graphic {}", g.uuid)));
+    }
+    let placed: std::collections::HashSet<&str> = board.footprints.iter().map(|f| f.uuid.as_str()).collect();
+    for fp in &board.footprints {
+        // Every item of one footprint is one owner: a copy of a footprint shares uuids with it.
+        let o = owner();
+        u.add(&fp.uuid, o, || format!("footprint {}", fp.reference));
+        for p in &fp.pads {
+            u.add(&p.uuid, o, || format!("{} pad {}", label(fp), p.number));
+        }
+        for g in &fp.graphics {
+            u.add(&g.uuid, o, || format!("{} graphic", label(fp)));
+        }
+        out.extend(check_footprint(fp, &valid_list(&valid)));
+        refs.extend(footprint_nets(fp));
+    }
+    out.append(&mut u.out);
+
+    // A variant's overlay is keyed by footprint uuid; an entry for a footprint that is gone is
+    // an orphan. The variant name says which variant holds it.
+    for v in &board.variants {
+        for component in v.overlay.keys() {
+            if !placed.contains(component.as_str()) {
+                out.push(Finding::new(Kind::VariantOrphan, component, format!("variant {} has an entry for a component not on the board", v.name)));
+            }
+        }
+    }
+
+    // Nets: an id past the table is undefined; a table entry nothing uses is unused.
+    let n = board.nets.len();
+    let mut used = vec![false; n];
+    let mut undefined: BTreeMap<u32, String> = BTreeMap::new();
+    for (id, who) in refs {
+        match used.get_mut(id.0 as usize) {
+            Some(slot) => *slot = true,
+            None => {
+                undefined.entry(id.0).or_insert(who);
+            }
+        }
+    }
+    for (id, who) in undefined {
+        out.push(Finding::new(Kind::NetUndefined, format!("#{id}"), format!("{who} uses net {id}, which is not in the net table")));
+    }
+    for (i, name) in board.nets.iter().enumerate().skip(1) {
+        if !used[i] {
+            out.push(Finding::new(Kind::NetUnused, name.as_str(), "no item uses this net"));
+        }
+    }
+    out.sort();
+    out
+}
+
+fn valid_list(set: &LayerSet) -> Vec<LayerId> {
+    set.iter().collect()
+}
+
+fn footprint_nets(fp: &Footprint) -> Vec<(NetId, String)> {
+    let mut v: Vec<(NetId, String)> = fp.pads.iter().map(|p| (p.net, format!("{} pad {}", label(fp), p.number))).collect();
+    v.extend(fp.graphics.iter().map(|g| (g.net, format!("{} graphic {}", label(fp), g.uuid))));
+    v
+}
+
+fn label(fp: &Footprint) -> String {
+    if fp.reference.is_empty() {
+        fp.lib_id.clone()
+    } else {
+        fp.reference.clone()
+    }
+}
+
+/// Check one footprint against the layers that exist where it is used. Repeated uuids within
+/// the footprint are reported here, since its items all share one owner in a board.
+pub fn check_footprint(fp: &Footprint, layers: &[LayerId]) -> Vec<Finding> {
+    let valid = set_of(layers);
+    let who = label(fp);
+    let mut out = Vec::new();
+
+    // Within a footprint, pads of one number share an owner (stacked pads); every other item
+    // is its own owner.
+    let mut u = Uuids::default();
+    let mut next = 0usize;
+    let mut owner = || {
+        next += 1;
+        next
+    };
+    u.add(&fp.uuid, owner(), || format!("{who} itself"));
+    let mut numbers: HashMap<&str, usize> = HashMap::new();
+    for p in &fp.pads {
+        let o = *numbers.entry(p.number.as_str()).or_insert_with(&mut owner);
+        u.add(&p.uuid, o, || format!("{who} pad {}", p.number));
+    }
+    for g in &fp.graphics {
+        u.add(&g.uuid, owner(), || format!("{who} graphic"));
+    }
+    out.append(&mut u.out);
+
+    if !valid.contains(fp.layer) {
+        out.push(Finding::new(Kind::ItemLayerMissing, &who, format!("{who} is placed on {}, a layer the board does not define", fp.layer)));
+    }
+    for p in &fp.pads {
+        let object = format!("{who} pad {}", p.number);
+        let missing = p.layers.iter().filter(|l| !valid.contains(*l)).fold(LayerSet::EMPTY, |mut s, l| {
+            s.insert(l);
+            s
+        });
+        if !missing.is_empty() {
+            out.push(Finding::new(Kind::PadLayerMissing, &object, format!("pad on {}, layers the board does not define", names(missing))));
+        }
+        if let Some(d) = &p.drill {
+            // A hole wider than the pad in both directions leaves no copper at all. Slots may be
+            // longer than the pad's narrow side.
+            let (dx, dy) = d.size;
+            let too_big = p.kind == PadKind::ThruHole && dx.min(dy) > p.size.0.max(p.size.1);
+            if dx <= 0 || dy <= 0 || too_big {
+                out.push(Finding::new(Kind::PadDrillImpossible, &object, format!("drill {dx} x {dy} nm cannot be made in pad {}", p.number)));
+            }
+        }
+    }
+    for g in &fp.graphics {
+        if !valid.contains(g.layer) {
+            out.push(Finding::new(Kind::ItemLayerMissing, &g.uuid, format!("{who} graphic on {}, a layer the board does not define", g.layer)));
+        }
+    }
+    for f in &fp.fields {
+        if !valid.contains(f.layer) {
+            let object = format!("{who} field {}", f.name);
+            out.push(Finding::new(Kind::ItemLayerMissing, &object, format!("field on {}, a layer the board does not define", f.layer)));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Check a footprint library file (`.kicad_mod`). Duplicate uuids are repaired while reading,
+/// as in a board, and reported; the other checks run on the repaired footprint.
+pub fn check_library(src: &str) -> Result<Vec<Finding>, ReadError> {
+    let (fp, mut out) = crate::read::read_footprint_file(src)?;
+    out.extend(check_footprint(&fp, &library_layers()));
+    out.sort();
+    Ok(out)
+}

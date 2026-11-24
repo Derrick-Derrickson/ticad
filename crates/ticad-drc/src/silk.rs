@@ -29,6 +29,10 @@ fn silk_items(b: &Board) -> Vec<SilkItem> {
         let prims = ticad_geom::index::graphic_prims(g);
         v.push(SilkItem { item: ItemRef::Graphic(i as u32), layer: g.layer, bbox: bbox_of(&prims), prims });
     }
+    for (ti, t) in b.texts.iter().enumerate().filter(|(_, t)| silk(t.layer)) {
+        let prims = ticad_geom::index::text_prims(t);
+        v.push(SilkItem { item: ItemRef::Text(ti as u32), layer: t.layer, bbox: bbox_of(&prims), prims });
+    }
     for (fi, f) in b.footprints.iter().enumerate() {
         for (gi, g) in f.graphics.iter().enumerate().filter(|(_, g)| silk(g.layer) && !outline_font(g)) {
             let prims = ticad_geom::index::graphic_prims(g);
@@ -150,6 +154,14 @@ pub fn silk_over_copper(b: &Board) -> Vec<Violation> {
             let prims = ticad_geom::index::graphic_prims(g);
             if !prims.is_empty() {
                 openings.push((ItemRef::Graphic(i as u32), side, prims.clone(), bbox_of(&prims)));
+            }
+        }
+    }
+    for (ti, t) in b.texts.iter().enumerate() {
+        if let Some(side) = mask_side(t.layer) {
+            let prims = ticad_geom::index::text_prims(t);
+            if !prims.is_empty() {
+                openings.push((ItemRef::Text(ti as u32), side, prims.clone(), bbox_of(&prims)));
             }
         }
     }
