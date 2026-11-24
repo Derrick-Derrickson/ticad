@@ -476,7 +476,8 @@ impl Engine {
         self.apply(ops)?;
         let comps: BTreeSet<&str> = nl.comps.iter().map(|c| c.reference.as_str()).collect();
         let b = self.board()?;
-        let extra: Vec<&str> = b.footprints.iter().map(|f| f.reference.as_str()).filter(|r| !comps.contains(r) && !r.starts_with('#') && !r.is_empty()).collect();
+        // Board-only footprints (mounting holes, logos, ...) are not netlist parts: kept, not reported.
+        let extra: Vec<&str> = b.footprints.iter().filter(|f| !f.is_board_only()).map(|f| f.reference.as_str()).filter(|r| !comps.contains(r) && !r.starts_with('#') && !r.is_empty()).collect();
         let _ = writeln_s(&mut o, format!("netlist: {} components, {} pin assignments; {} pad nets changed", nl.comps.len(), nl.pins.len(), n));
         if !dup_refs.is_empty() {
             let _ = writeln_s(&mut o, format!("  WARNING: the netlist gives several components the same reference: {}. Only one footprint per reference is placed; fix the schematic.", dup_refs.join(", ")));
