@@ -1,6 +1,7 @@
 //! An editing session over one board.
 
 use crate::changes::ChangeSet;
+use crate::snapshot::{Latest, Part, Snapshot};
 use crate::ops::{self, Op, OpError};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -30,6 +31,8 @@ pub struct Session {
     saved_rev: u64,
     /// Change publication: one unbounded channel per subscriber, so sending never waits.
     subscribers: Vec<mpsc::Sender<Arc<ChangeSet>>>,
+    /// The newest snapshot, shared with readers; republished after every commit.
+    latest: Arc<Latest>,
 }
 
 /// Bounding box of the geometry an op refers to on board `b` (None = unknown or everywhere).
@@ -140,6 +143,7 @@ impl Session {
     pub fn open(path: impl AsRef<Path>) -> Result<Session, SessionError> {
         let path = path.as_ref();
         let (board, tree, notes) = ticad_model::read::load_with_notes(path).map_err(|e| SessionError(format!("{}: {e}", path.display())))?;
+        let latest = Arc::new(Latest::new(Arc::new(Snapshot::new(0, Arc::new(board.clone())))));
         Ok(Session {
             orig_board: board.clone(),
             board,
@@ -155,7 +159,29 @@ impl Session {
             notes,
             saved_rev: 0,
             subscribers: Vec::new(),
+            latest,
         })
+    }
+
+    /// The latest snapshot for readers (threads that hold it see new commits without locking).
+    pub fn latest(&self) -> Arc<Latest> {
+        self.latest.clone()
+    }
+
+    /// The board as of the current revision, as an immutable snapshot.
+    pub fn snapshot(&self) -> Arc<Snapshot> {
+        self.latest.load()
+    }
+
+    /// Attach a derived part computed for revision `rev`. Refused (returns false) unless `rev`
+    /// is the current revision, so a stale part is never published as current.
+    pub fn attach(&mut self, rev: u64, part: Part) -> bool {
+        let cur = self.latest.load();
+        if rev != self.rev || cur.rev != rev {
+            return false;
+        }
+        self.latest.store(Arc::new(cur.with_part(part)));
+        true
     }
 
     /// The board as a `.kicad_pcb` tree, with every edit so far applied.
@@ -308,6 +334,7 @@ impl Session {
         self.rev += 1;
         changes.rev = self.rev;
         self.dirty.push((self.rev, changes.area));
+        self.latest.store(Arc::new(Snapshot::new(self.rev, Arc::new(self.board.clone()))));
         if self.dirty.len() > 4096 {
             let cut = self.dirty.len() - 2048;
             self.dirty_floor = self.dirty[cut - 1].0;
@@ -360,6 +387,7 @@ impl Session {
             None => CopperIndex::build(&self.board),
         });
         self.index = Some((self.rev, i.clone()));
+        self.attach(self.rev, Part::Index(i.clone()));
         i
     }
 
