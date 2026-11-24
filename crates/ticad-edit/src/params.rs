@@ -1,6 +1,12 @@
 //! Parameter specs and typing of incoming values.
 
 use ticad_engine::command::{Params, Value};
+use ticad_model::expr;
+use ticad_model::numeric::{LengthUnit, NumError, UDEG_PER_DEG};
+
+fn with_cause(msg: String, e: &NumError) -> String {
+    format!("{msg} ({e})")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParamType {
@@ -8,7 +14,7 @@ pub enum ParamType {
     Int,
     Num,
     Bool,
-    /// Millimetres in text (exact, via `parse_mm`), stored as nanometres.
+    /// Text is an arithmetic expression (`ticad_model::expr`), bare numbers are mm; stored as nanometres.
     Length,
     /// Degrees, optional `deg` suffix.
     Angle,
@@ -49,24 +55,52 @@ impl ParamSpec {
     }
 }
 
+fn is_relative(t: &str) -> bool {
+    t.starts_with(['+', '*', '/'])
+}
+
+fn no_base(msg: String) -> String {
+    format!("{msg} (relative forms such as '+x' or '*x' are not supported here: no current value is available)")
+}
+
 fn parse_text(cmd: &str, p: &ParamSpec, s: &str) -> Result<Value, String> {
     let bad = || format!("{cmd}: parameter '{}' expects {}, got '{s}'", p.name, p.ty.name());
     let t = s.trim();
     match p.ty {
         ParamType::Text => Ok(Value::Text(s.to_string())),
-        ParamType::Int => t.parse().map(Value::Int).map_err(|_| bad()),
-        ParamType::Num => t.parse().map(Value::Num).map_err(|_| bad()),
+        // Dimensionless arithmetic (`2*3`, `(1+2)/2`) via the shared evaluator; an Int must come out
+        // integral.
+        ParamType::Int => {
+            let (n, d) = expr::eval_ratio(t).map_err(|e| with_cause(bad(), &e))?;
+            if d != 1 {
+                return Err(format!("{} (the result is not a whole number)", bad()));
+            }
+            i64::try_from(n).map(Value::Int).map_err(|_| format!("{} (number too large)", bad()))
+        }
+        ParamType::Num => {
+            let (n, d) = expr::eval_ratio(t).map_err(|e| with_cause(bad(), &e))?;
+            Ok(Value::Num(n as f64 / d as f64))
+        }
         ParamType::Bool => match t {
             "true" | "yes" | "on" | "1" => Ok(Value::Bool(true)),
             "false" | "no" | "off" | "0" => Ok(Value::Bool(false)),
             _ => Err(bad()),
         },
-        // Unit suffixes beyond `mm` arrive with the shared length parser (T1.004).
-        ParamType::Length => ticad_model::units::parse_mm(t.strip_suffix("mm").unwrap_or(t).trim())
-            .filter(|_| t.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'+' | b'm')))
-            .map(Value::Length)
-            .ok_or_else(bad),
-        ParamType::Angle => t.strip_suffix("deg").unwrap_or(t).trim().parse().map(Value::Angle).map_err(|_| bad()),
+        // Arithmetic and unit suffixes via the shared evaluator. Relative forms (`+0.5`, `*2`) are
+        // rejected: the spec default is not the edited object's current value, so applying them to
+        // it would silently give a wrong result. Revisit once callers can supply the current value.
+        ParamType::Length => {
+            if is_relative(t) {
+                return Err(no_base(bad()));
+            }
+            expr::eval(t, 0, LengthUnit::Mm).map(Value::Length).map_err(|e| with_cause(bad(), &e))
+        }
+        ParamType::Angle => {
+            if is_relative(t) {
+                return Err(no_base(bad()));
+            }
+            expr::eval_angle(t, 0).map(|u| Value::Angle(u as f64 / UDEG_PER_DEG as f64)).map_err(|e| with_cause(bad(), &e))
+        }
     }
 }
 
