@@ -268,7 +268,7 @@ fn type_name(it: ItemRef) -> &'static str {
         ItemRef::Via(_) => "Via",
         ItemRef::Pad { .. } => "Pad",
         ItemRef::ZoneFill { .. } => "Zone",
-        ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } => "Graphic",
+        ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_) => "Graphic",
     }
 }
 
@@ -311,6 +311,7 @@ impl Ctx<'_> {
                 }
                 ItemRef::Graphic(i) => b.graphics[i as usize].layer.name(),
                 ItemRef::FpGraphic { fp, idx } => b.footprints[fp as usize].graphics[idx as usize].layer.name(),
+                ItemRef::Text(t) => b.texts[t as usize].layer.name(),
             }),
             "Reference" => match s.item {
                 ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => Val::S(b.footprints[fp as usize].reference.clone()),

@@ -7,6 +7,7 @@ pub mod board;
 pub mod expr;
 pub mod ext;
 pub mod fab;
+pub mod integrity;
 pub mod footprint;
 pub mod geom;
 pub mod group;

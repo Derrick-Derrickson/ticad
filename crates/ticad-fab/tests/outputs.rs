@@ -30,7 +30,7 @@ fn bom_groups_counts_and_orders_naturally() {
     let mut b = board();
     // Mark one resistor DNP: still on the BOM, counted 0.
     let i = b.footprints.iter().position(|f| f.reference == "R1").unwrap();
-    b.footprints[i].attrs.push("dnp".into());
+    b.footprints[i].attrs.dnp = true;
     let s = spec(
         r#"[[output]]
 file = "{board}-bom.csv"
@@ -131,3 +131,46 @@ columns = [["Ref", "{ref}"], ["X", "{x:.4}"], ["Y", "{y_up:.4}"], ["Side", "{sid
     let want = format!("C1,{:.4},{:.4},", f.pos.x as f64 / 1e6, -(f.pos.y as f64) / 1e6);
     assert!(t.lines().any(|l| l.starts_with(&want)), "{want}\n{t}");
 }
+
+// req: REQ_LIB_051
+#[test]
+fn placement_output_omits_footprints_excluded_from_pos_files() {
+    let mut b = board();
+    let i = b.footprints.iter().position(|f| f.reference == "C1").unwrap();
+    assert!(ticad_fab::position_csv(&b).lines().any(|l| l.starts_with("\"C1\",")));
+    b.footprints[i].attrs.exclude_from_pos_files = true;
+    let csv = ticad_fab::position_csv(&b);
+    assert!(!csv.lines().any(|l| l.starts_with("\"C1\",")), "{csv}");
+    assert!(csv.lines().any(|l| l.starts_with("\"C2\",")), "other parts stay");
+    let s = spec(
+        r#"[[output]]
+file = "cpl.csv"
+kind = "placement"
+quote = "never"
+skip = ["exclude_from_pos_files"]
+columns = [["Ref", "{ref}"]]
+"#,
+    );
+    let (_, t) = render_output(&b, "pic", &s).unwrap();
+    assert!(!t.lines().any(|l| l == "C1") && t.lines().any(|l| l == "C2"), "{t}");
+}
+
+#[test]
+fn value_renders_without_a_value_field_and_without_a_variant() {
+    // Legacy (fp_text value ...) footprints carry the value only on `value`, with no "Value" field.
+    let mut b = board();
+    let with = render_output(&b, "pic", &spec(BOM_VALUE)).unwrap().1;
+    for f in &mut b.footprints {
+        f.fields.retain(|x| x.name != "Value");
+    }
+    let without = render_output(&b, "pic", &spec(BOM_VALUE)).unwrap().1;
+    assert_eq!(with, without);
+    assert!(b.footprints.iter().any(|f| !f.value.is_empty()));
+    assert!(without.lines().skip(1).any(|l| !l.starts_with(",")), "{without}");
+}
+
+const BOM_VALUE: &str = r#"[[output]]
+file = "bom.csv"
+group_by = ["{value}", "{footprint}"]
+columns = [["Value", "{value}"], ["Refs", "{refs}"]]
+"#;

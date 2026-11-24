@@ -1,11 +1,12 @@
 //! Typed board model.
 
+use crate::area::RuleArea;
 use crate::store::{HasUuid, Store};
 use crate::layer::{LayerId, LayerSet};
 use crate::units::{Nm, Point, Rect};
 use std::collections::HashMap;
 
-pub use crate::footprint::{Field, FieldStyle, Footprint};
+pub use crate::footprint::{Attrs, Field, FieldStyle, Footprint, MountType};
 pub use crate::pad::Pad;
 
 /// Index into `Board::nets`. `NetId(0)` is always the unconnected net "".
@@ -55,10 +56,11 @@ pub enum Shape {
 pub enum GraphicGeom {
     Simple(Shape),
     Poly(Vec<Point>),
-    /// Text: anchor, string, height, stroke thickness, angle (deg), mirrored. Rendered with the
-    /// stroke font by the renderer; we keep just enough to place it.
+    /// A footprint's text (its Reference and Value, legacy `fp_text` and user text) in absolute
+    /// board coordinates; the keep-upright rule is applied by `TextItem::layout`. Board-level text
+    /// lives in `Board::texts`.
     /// `face`: an outline font (e.g. "FreeMono"); None = KiCad's stroke font.
-    Text { at: Point, text: String, size: (Nm, Nm), thickness: Nm, angle: f64, mirror: bool, justify: String, face: Option<String> },
+    Text { item: crate::annot::TextItem, face: Option<String> },
 }
 
 /// Board or footprint graphic, in *absolute* board coordinates.
@@ -236,6 +238,13 @@ impl ZoneConnection {
     }
 }
 
+impl Zone {
+    /// The keep-out flags, if this zone is a keep-out (rule area) rather than copper.
+    pub fn keepout(&self) -> Option<&Keepout> {
+        self.keepout.as_ref()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Keepout {
     pub tracks: bool,
@@ -243,6 +252,9 @@ pub struct Keepout {
     pub pads: bool,
     pub copperpour: bool,
     pub footprints: bool,
+    /// Keep-in: the zone is a keep-in area (placement or routing) rather than only forbidding
+    /// object types. Stored on the board's `ticad:keep_in` property, see [`crate::area`].
+    pub keep_in: Option<crate::area::KeepIn>,
 }
 
 /// Board-level design rule defaults (from setup + project file netclass "Default").
@@ -437,6 +449,11 @@ pub struct Board {
 }
 
 impl Board {
+    /// Every rule area: the zones flagged with `keepout`, keep-ins included.
+    pub fn rule_areas(&self) -> Vec<RuleArea> {
+        self.zones.iter().filter_map(RuleArea::from_zone).collect()
+    }
+
     pub fn new() -> Board {
         let mut b = Board::default();
         b.nets.push(String::new());
@@ -543,6 +560,11 @@ impl Board {
         }
         for g in &self.graphics {
             r = r.union(&crate::geom::graphic_bbox(g));
+        }
+        for t in &self.texts {
+            for p in t.layout(Point::ZERO, 0.0).bbox {
+                r.add_point(p);
+            }
         }
         r
     }

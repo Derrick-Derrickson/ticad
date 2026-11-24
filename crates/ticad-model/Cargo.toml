@@ -14,3 +14,4 @@ uuid = { version = "1", features = ["v4"] }
 ticad-core = { path = "../ticad-core" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-drc = { path = "../ticad-drc" }
+ticad-fab = { path = "../ticad-fab" }
