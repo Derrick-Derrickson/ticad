@@ -173,7 +173,7 @@ fn fills_key(b: &Board) -> u64 {
             continue;
         }
         (zi, z.net.0, z.fills.len()).hash(&mut h);
-        for (l, pts) in &z.fills {
+        for (l, pts) in z.fills.iter() {
             (l.0, pts.len()).hash(&mut h);
             for p in pts {
                 h.write_i64(p.x);

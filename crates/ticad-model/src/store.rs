@@ -23,11 +23,11 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::ops::Index;
+use std::ops::{Index, IndexMut};
 use std::sync::Arc;
 
 /// Items per chunk.
-pub const CHUNK: usize = 256;
+pub const CHUNK: usize = 64;
 
 /// Number of hash shards in the UUID index.
 pub const INDEX_SHARDS: usize = 1024;
@@ -132,6 +132,11 @@ impl<T> Store<T> {
 
     pub fn is_empty(&self) -> bool {
         self.live == 0
+    }
+
+    /// Removes every item. Versions that share the old chunks are not affected.
+    pub fn clear(&mut self) {
+        *self = Self::default();
     }
 
     pub fn get(&self, id: ItemId) -> Option<&T> {
@@ -410,10 +415,30 @@ impl<T> Index<usize> for Store<T> {
     }
 }
 
+/// Mutable positional access, as `Index<usize>`: clones only the chunk holding the item (see
+/// [`Store::get_mut`], whose UUID rule applies). Panics if `n >= len()`.
+impl<T: Clone + HasUuid> IndexMut<usize> for Store<T> {
+    fn index_mut(&mut self, n: usize) -> &mut T {
+        let id = self.id_at(n).expect("store index out of range");
+        self.get_mut(id).expect("live item")
+    }
+}
+
 /// Indexes by id. Panics on a removed or unknown id.
 impl<T> Index<ItemId> for Store<T> {
     type Output = T;
     fn index(&self, id: ItemId) -> &T {
         self.get(id).expect("no item with this id")
+    }
+}
+
+/// Collects the items in order into a new store (the ids are the positions).
+impl<T: Clone + HasUuid> FromIterator<T> for Store<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut s = Store::new();
+        for t in iter {
+            s.push(t);
+        }
+        s
     }
 }

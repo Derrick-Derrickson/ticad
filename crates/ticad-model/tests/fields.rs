@@ -195,7 +195,7 @@ fn corpus_board_field_edit_leaves_the_rest_alone() {
     std::fs::copy(&src, &p).unwrap();
     let mut s = Session::open(&p).unwrap();
     let before = s.board.clone();
-    for f in &mut s.board.footprints {
+    for f in s.board.footprints.iter_mut() {
         f.set_prop("ZZ", "1");
     }
     s.save(Some(&p)).unwrap();

@@ -134,7 +134,7 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
                     }
                 }
             }
-            for g in &mut f.graphics {
+            for g in f.graphics.iter_mut() {
                 transform_graphic(g, &xf, delta);
             }
             f.pos = pos;
@@ -154,8 +154,8 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
         }
         Op::SetZoneFills { uuid, fills } => {
             let z = b.zones.iter_mut().find(|z| z.uuid == uuid).ok_or_else(|| OpError(format!("no zone {uuid}")))?;
-            let old = std::mem::replace(&mut z.fills, fills);
-            Ok(Op::SetZoneFills { uuid, fills: old })
+            let old = std::mem::replace(&mut z.fills, std::sync::Arc::new(fills));
+            Ok(Op::SetZoneFills { uuid, fills: old.to_vec() })
         }
         Op::Add(item) => insert_item(b, item, None, Pos::End),
         Op::Insert { item, parent, after, skip_unnamed, slot, group } => {
@@ -341,7 +341,9 @@ fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> R
     macro_rules! push {
         ($($v:ident $f:ident),*) => {
             match item {
-                $(Item::$v(x) => place(&mut b.$f, x, &pos, |y| y.uuid.as_str(), kind.name())?,)*
+                $(Item::$v(x) => {
+                b.$f.push(x);
+            })*
                 // Appended; an exact position comes only from `Insert { slot }` (see restore_store_item).
                 Item::Track(x) => {
                     b.tracks.push(x);
@@ -350,7 +352,9 @@ fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> R
                     b.vias.push(x);
                 }
                 Item::Graphic(x) => match &parent {
-                    None => place(&mut b.graphics, x, &pos, |y| y.uuid.as_str(), kind.name())?,
+                    None => {
+                        b.graphics.push(x);
+                    }
                     Some(_) => {
                         let i = owner(b, &parent)?;
                         place(&mut b.footprints[i].graphics, x, &pos, |y| y.uuid.as_str(), kind.name())?
@@ -367,7 +371,8 @@ fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> R
     if kind == ItemKind::Group {
         if let Err(e) = b.check_groups() {
             if let Some(i) = b.group_index_of_uuid(&uuid) {
-                b.groups.remove(i);
+                let id = b.groups.id_at(i).expect("group index in range");
+                b.groups.remove(id);
             }
             return Err(OpError(format!("group {uuid}: {e}")));
         }
@@ -410,27 +415,32 @@ fn restore_store_item(b: &mut Board, item: Item, slot: u32) -> Result<Op, OpErro
         return Err(dup(kind, &uuid));
     }
     let bad = || OpError(format!("store slot {slot} for {} {uuid} is not free", kind.name()));
-    match item {
-        Item::Track(t) => b.tracks.restore(Slot(slot), t).map_err(|_| bad())?,
-        Item::Via(v) => b.vias.restore(Slot(slot), v).map_err(|_| bad())?,
-        _ => return Err(OpError(format!("a {} is not kept in a store slot", kind.name()))),
+    macro_rules! restore_kind {
+        ($($v:ident $f:ident),*) => {
+            match item {
+                $(Item::$v(x) => b.$f.restore(Slot(slot), x).map_err(|_| bad())?,)*
+                _ => return Err(OpError(format!("a {} is not kept in a store slot", kind.name()))),
+            }
+        };
     }
+    restore_kind!(Track tracks, Via vias, Footprint footprints, Zone zones, Stackup stackups, Padstack padstacks,
+        PadShape pad_shapes, Area areas, Variant variants, Group groups, FabNote fab_notes, Region regions,
+        Text texts, Dimension dimensions, Table tables, Barcode barcodes, Graphic graphics);
     Ok(Op::Remove(ItemRef::new(kind, uuid)))
 }
 
 /// Remove a footprint and its entry in every variant's overlay, as one step. The inverse puts
 /// the footprint back in its place and restores each overlay entry it had.
 fn remove_footprint(b: &mut Board, uuid: &str) -> Result<Op, OpError> {
-    let i = b.footprints.iter().position(|f| f.uuid == uuid).ok_or_else(|| missing(ItemKind::Footprint, uuid))?;
+    let id = b.footprints.by_uuid(uuid).ok_or_else(|| missing(ItemKind::Footprint, uuid))?;
     let mut inv = Vec::new();
     let touched: Vec<ticad_model::variant::Variant> = b.variants.iter().filter(|v| v.overlay.contains_key(uuid)).cloned().collect();
     for mut v in touched {
         v.overlay.remove(uuid);
         inv.push(apply(b, Op::Replace(Item::Variant(v)))?);
     }
-    let (after, skip_unnamed) = pred(&b.footprints, i, |y| y.uuid.as_str());
-    let f = b.footprints.remove(i);
-    inv.push(Op::Insert { item: Item::Footprint(f), parent: None, after, skip_unnamed, slot: None, group: None });
+    let f = b.footprints.remove(id).expect("indexed footprint exists");
+    inv.push(Op::Insert { item: Item::Footprint(f), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0), group: None });
     inv.reverse();
     Ok(Op::Group(inv))
 }
@@ -463,9 +473,9 @@ fn remove_unlinked(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
         ($($v:ident $f:ident),*) => {
             match r.kind {
                 $(ItemKind::$v => {
-                    let i = b.$f.iter().position(|x| x.uuid == r.uuid).ok_or_else(|| missing(r.kind, &r.uuid))?;
-                    let (after, skip_unnamed) = pred(&b.$f, i, |y| y.uuid.as_str());
-                    Ok(Op::Insert { item: Item::$v(b.$f.remove(i)), parent: None, after, skip_unnamed, slot: None, group: None })
+                    let id = b.$f.by_uuid(&r.uuid).ok_or_else(|| missing(r.kind, &r.uuid))?;
+                    let x = b.$f.remove(id).expect("indexed item exists");
+                    Ok(Op::Insert { item: Item::$v(x), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0), group: None })
                 })*
                 ItemKind::Track => {
                     let id = b.tracks.by_uuid(&r.uuid).ok_or_else(|| missing(r.kind, &r.uuid))?;
@@ -485,9 +495,9 @@ fn remove_unlinked(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
                     Ok(Op::Insert { item: Item::Pad(f.pads.remove(i)), parent, after, skip_unnamed, slot: None, group: None })
                 }
                 ItemKind::Graphic => {
-                    if let Some(i) = b.graphics.iter().position(|g| g.uuid == r.uuid) {
-                        let (after, skip_unnamed) = pred(&b.graphics, i, |y| y.uuid.as_str());
-                        return Ok(Op::Insert { item: Item::Graphic(b.graphics.remove(i)), parent: None, after, skip_unnamed, slot: None, group: None });
+                    if let Some(id) = b.graphics.by_uuid(&r.uuid) {
+                        let g = b.graphics.remove(id).expect("indexed graphic exists");
+                        return Ok(Op::Insert { item: Item::Graphic(g), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0), group: None });
                     }
                     let f = b.footprints.iter_mut().find(|f| f.graphics.iter().any(|g| g.uuid == r.uuid)).ok_or_else(|| missing(r.kind, &r.uuid))?;
                     let i = f.graphics.iter().position(|g| g.uuid == r.uuid).unwrap();
@@ -554,20 +564,20 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         }};
     }
     let old = match path {
-        "rules.clearance" => length!(b.rules.clearance),
-        "rules.track_width" => length!(b.rules.track_width),
-        "rules.via_size" => length!(b.rules.via_size),
-        "rules.via_drill" => length!(b.rules.via_drill),
-        "rules.min_track_width" => length!(b.rules.min_track_width),
-        "rules.min_clearance" => length!(b.rules.min_clearance),
-        "rules.min_via_diameter" => length!(b.rules.min_via_diameter),
-        "rules.min_through_hole" => length!(b.rules.min_through_hole),
-        "rules.min_hole_clearance" => length!(b.rules.min_hole_clearance),
-        "rules.min_copper_edge_clearance" => length!(b.rules.min_copper_edge_clearance),
-        "rules.min_hole_to_hole" => length!(b.rules.min_hole_to_hole),
-        "rules.min_annular_ring" => length!(b.rules.min_annular_ring),
-        "rules.pad_to_mask" => length!(b.rules.pad_to_mask),
-        "rules.min_silk_clearance" => length!(b.rules.min_silk_clearance),
+        "rules.clearance" => length!(std::sync::Arc::make_mut(&mut b.rules).clearance),
+        "rules.track_width" => length!(std::sync::Arc::make_mut(&mut b.rules).track_width),
+        "rules.via_size" => length!(std::sync::Arc::make_mut(&mut b.rules).via_size),
+        "rules.via_drill" => length!(std::sync::Arc::make_mut(&mut b.rules).via_drill),
+        "rules.min_track_width" => length!(std::sync::Arc::make_mut(&mut b.rules).min_track_width),
+        "rules.min_clearance" => length!(std::sync::Arc::make_mut(&mut b.rules).min_clearance),
+        "rules.min_via_diameter" => length!(std::sync::Arc::make_mut(&mut b.rules).min_via_diameter),
+        "rules.min_through_hole" => length!(std::sync::Arc::make_mut(&mut b.rules).min_through_hole),
+        "rules.min_hole_clearance" => length!(std::sync::Arc::make_mut(&mut b.rules).min_hole_clearance),
+        "rules.min_copper_edge_clearance" => length!(std::sync::Arc::make_mut(&mut b.rules).min_copper_edge_clearance),
+        "rules.min_hole_to_hole" => length!(std::sync::Arc::make_mut(&mut b.rules).min_hole_to_hole),
+        "rules.min_annular_ring" => length!(std::sync::Arc::make_mut(&mut b.rules).min_annular_ring),
+        "rules.pad_to_mask" => length!(std::sync::Arc::make_mut(&mut b.rules).pad_to_mask),
+        "rules.min_silk_clearance" => length!(std::sync::Arc::make_mut(&mut b.rules).min_silk_clearance),
         "board.thickness" => {
             let Value::Length(n) = value else { return Err(bad("expected a length")) };
             let old = b.stack.total_thickness();
@@ -579,7 +589,7 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "rules.min_resolved_spokes" => {
             let Value::Int(n) = value else { return Err(bad("expected an integer")) };
             let n = u32::try_from(n).map_err(|_| bad("out of range"))?;
-            Value::Int(std::mem::replace(&mut b.rules.min_resolved_spokes, n) as i64)
+            Value::Int(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).min_resolved_spokes, n) as i64)
         }
         _ => return Err(bad("unknown setting")),
     };

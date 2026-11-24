@@ -212,8 +212,8 @@ pub fn fill_all_with_span(b: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Point>
 /// The board without zone fills (fills must not knock out themselves).
 fn strip_fills(b: &Board) -> Board {
     let mut c = b.clone();
-    for z in &mut c.zones {
-        z.fills.clear();
+    for z in c.zones.iter_mut() {
+        std::sync::Arc::make_mut(&mut z.fills).clear();
     }
     c
 }

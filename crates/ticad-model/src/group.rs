@@ -240,10 +240,10 @@ impl Board {
         if group.uuid.is_empty() {
             group.uuid = uuid::Uuid::new_v4().to_string();
         }
-        let mut next = self.groups.clone();
+        let mut next: Vec<Group> = self.groups.iter().cloned().collect();
         next.push(group);
         validate(&next)?;
-        self.groups = next;
+        self.groups = next.into_iter().collect();
         Ok(self.groups.len() - 1)
     }
 
@@ -252,15 +252,15 @@ impl Board {
         if index >= self.groups.len() {
             return Err(GroupError::Unknown(index));
         }
-        let mut next = self.groups.clone();
+        let mut next: Vec<Group> = self.groups.iter().cloned().collect();
         next[index].members = members;
         validate(&next)?;
-        self.groups = next;
+        self.groups = next.into_iter().collect();
         Ok(())
     }
 
     /// Checks the groups as they are (for a board read from a file).
     pub fn check_groups(&self) -> Result<(), GroupError> {
-        validate(&self.groups)
+        validate(&self.groups.iter().cloned().collect::<Vec<_>>())
     }
 }

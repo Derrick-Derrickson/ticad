@@ -251,7 +251,7 @@ fn item_layers(b: &Board, item: &Item, out: &mut LayerSet) -> bool {
         Item::Footprint(f) => footprint_layers(f, out),
         Item::Zone(z) => {
             *out = out.union(z.layers);
-            for (l, _) in &z.fills {
+            for (l, _) in z.fills.iter() {
                 out.insert(*l);
             }
         }

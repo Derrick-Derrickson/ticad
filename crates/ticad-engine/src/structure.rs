@@ -1095,7 +1095,7 @@ impl Engine {
         };
         let mut fill = if net.is_some() { format!("; {}", self.fill_zones()?) } else { String::new() };
         // The new zone is the last one in file order.
-        if let Some(zn) = self.board()?.zones.last() {
+        if let Some(zn) = self.board()?.zones.iter().last() {
             if net.is_some() && zn.fills.is_empty() {
                 fill.push_str(if zn.island_removal == 1 {
                     "\n  the fill is empty: nothing of the zone's area is left after clearances"
