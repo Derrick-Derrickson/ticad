@@ -3517,6 +3517,17 @@ name = "ticad-sexpr"
 version = "0.2.0"
 
 [[package]]
+name = "ticad-testkit"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "ticad-dsl",
+ "ticad-edit",
+ "ticad-engine",
+ "ticad-mcp",
+]
+
+[[package]]
 name = "ticad-ui"
 version = "0.2.0"
 dependencies = [
