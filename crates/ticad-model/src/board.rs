@@ -1,5 +1,6 @@
 //! Typed board model.
 
+use crate::area::RuleArea;
 use crate::store::{HasUuid, Store};
 use crate::layer::{LayerId, LayerSet};
 use crate::units::{Nm, Point, Rect};
@@ -236,6 +237,13 @@ impl ZoneConnection {
     }
 }
 
+impl Zone {
+    /// The keep-out flags, if this zone is a keep-out (rule area) rather than copper.
+    pub fn keepout(&self) -> Option<&Keepout> {
+        self.keepout.as_ref()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Keepout {
     pub tracks: bool,
@@ -412,6 +420,8 @@ pub struct Board {
     pub tracks: Store<Track>,
     pub vias: Store<Via>,
     pub zones: Vec<Zone>,
+    /// Keep-in rule areas (keep-outs are zones flagged with `keepout`).
+    pub keep_ins: Vec<RuleArea>,
     pub graphics: Vec<Graphic>,
     // Kinds added by the data-model tasks; each is filled by its own module.
     pub stackups: Vec<crate::stack::Stackup>,
@@ -437,6 +447,11 @@ pub struct Board {
 }
 
 impl Board {
+    /// Every rule area: the keep-outs (zones flagged with `keepout`) followed by the keep-ins.
+    pub fn rule_areas(&self) -> Vec<RuleArea> {
+        self.zones.iter().filter_map(RuleArea::from_zone).chain(self.keep_ins.iter().cloned()).collect()
+    }
+
     pub fn new() -> Board {
         let mut b = Board::default();
         b.nets.push(String::new());
