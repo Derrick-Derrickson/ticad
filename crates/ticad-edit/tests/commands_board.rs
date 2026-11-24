@@ -1,21 +1,20 @@
 use std::path::{Path, PathBuf};
-use ticad_edit::commands::register_all;
+use ticad_edit::commands::board;
 use ticad_edit::Registry;
 use ticad_engine::command::Params;
 use ticad_engine::{Engine, Outline};
 
 fn registry() -> Registry {
     let mut r = Registry::new();
-    register_all(&mut r).unwrap();
+    board::register(&mut r).unwrap();
     r
 }
 
-/// The pic_programmer corpus board (found in the main checkout when a worktree lacks corpus/),
-/// copied into a scratch directory so the corpus is never written.
+/// The pic_programmer corpus board, copied into a scratch directory so the corpus is never written.
 fn scratch(tag: &str) -> PathBuf {
     let rel = "corpus/boards/pic_programmer";
     let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel);
-    let src = if here.exists() { here } else { PathBuf::from("/home/tom/dev/ticad").join(rel) };
+    let src = here;
     let d = std::env::temp_dir().join(format!("ticad_cmd_board_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -74,10 +73,46 @@ fn commands_board_replies_match_engine_methods() {
     let _ = std::fs::remove_dir_all(b.parent().unwrap());
 }
 
+const BLANK: &str = "(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n\t(general (thickness 1.6))\n\t(layers\n\t\t(0 \"F.Cu\" signal)\n\t\t(2 \"B.Cu\" signal)\n\t\t(25 \"Edge.Cuts\" user)\n\t\t(31 \"F.CrtYd\" user \"F.Courtyard\")\n\t\t(35 \"F.Fab\" user)\n\t\t(5 \"F.SilkS\" user \"F.Silkscreen\")\n\t)\n\t(setup (pad_to_mask_clearance 0))\n\t(net 0 \"\")\n)\n";
+
+const NETLIST: &str = r#"(export (version "E")
+  (components
+    (comp (ref "R1") (value "10k") (footprint "Resistor_SMD:R_0603_1608Metric"))
+    (comp (ref "R2") (value "1k") (footprint "Resistor_SMD:R_0603_1608Metric")))
+  (nets
+    (net (code "1") (name "MID") (node (ref "R1") (pin "2")) (node (ref "R2") (pin "1")))))
+"#;
+
+#[test]
+fn netlist_import_success_matches_engine_with_libs() {
+    let reg = registry();
+    let mk = |tag: &str| {
+        let d = std::env::temp_dir().join(format!("ticad_cmd_nl_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("b.kicad_pcb"), BLANK).unwrap();
+        std::fs::write(d.join("b.net"), NETLIST).unwrap();
+        d
+    };
+    let (d1, d2) = (mk("direct"), mk("via"));
+    let mut direct = Engine::new();
+    let mut via = Engine::new();
+    direct.open(&d1.join("b.kicad_pcb")).unwrap();
+    reg.invoke(&mut via, "board.open", Params::new().text("path", &s(&d2.join("b.kicad_pcb"))));
+    let libs = [PathBuf::from("/nonexistent/libA"), PathBuf::from("/nonexistent/libB")];
+    let want = direct.import_netlist_with(&d1.join("b.net"), &libs).unwrap();
+    let got = reg.invoke(&mut via, "netlist.import", Params::new().text("path", &s(&d2.join("b.net"))).text("libs", "/nonexistent/libA, /nonexistent/libB,"));
+    assert!(!got.is_error, "{}", got.text);
+    assert_eq!(got.text.replace(&s(&d2), &s(&d1)), want);
+    let _ = std::fs::remove_dir_all(&d1);
+    let _ = std::fs::remove_dir_all(&d2);
+}
+
 #[test]
 fn commands_board_specs_complete() {
     let reg = registry();
-    let ids: Vec<&str> = reg.iter().map(|c| c.id.as_str()).collect();
+    let mut ids: Vec<&str> = reg.iter().map(|c| c.id.as_str()).collect();
+    ids.sort();
     assert_eq!(ids, ["board.info", "board.new", "board.open", "board.outline", "board.save", "netlist.import", "rules.reload"]);
     for (id, mcp, tl) in [
         ("board.open", Some("board_open"), None),

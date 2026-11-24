@@ -1,10 +1,14 @@
-//! Command families: each file registers one family of commands over the engine's methods.
+//! The command families. `registry()` is the single place the full command set is built; the
+//! binary, `tl`, the MCP server and the registry lint all take their registry from here, and each
+//! family registers itself below as it lands.
 
 use crate::Registry;
 
 pub mod board;
 
-/// Register every command family into `reg`.
-pub fn register_all(reg: &mut Registry) -> Result<(), String> {
-    board::register(reg)
+/// The registry holding every released command.
+pub fn registry() -> Registry {
+    let mut reg = Registry::new();
+    board::register(&mut reg).expect("board command family");
+    reg
 }

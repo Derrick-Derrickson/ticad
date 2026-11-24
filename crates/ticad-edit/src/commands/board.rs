@@ -2,7 +2,7 @@
 //! Handlers only convert parameters and call the `Engine` methods; replies are unchanged.
 
 use crate::params::{ParamSpec, ParamType};
-use crate::registry::{CommandSpec, Handler, Registry};
+use crate::registry::{CommandSpec, Registry};
 use std::path::{Path, PathBuf};
 use ticad_engine::command::Value;
 use ticad_engine::{Engine, EngineError, Outline, Reply};
@@ -15,7 +15,7 @@ fn reply(r: Result<String, EngineError>) -> Reply {
 }
 
 fn nums(s: &str, sep: &[char]) -> Option<Vec<f64>> {
-    s.split(sep).filter(|x| !x.trim().is_empty()).map(|x| x.trim().parse().ok()).collect()
+    s.split(sep).map(|x| x.trim().parse().ok()).collect()
 }
 
 /// `X0,Y0,X1,Y1[,rR]` as used by `ticad new --outline`.
@@ -43,25 +43,19 @@ fn spec(id: &str, title: &str, description: &str) -> CommandSpec {
     s
 }
 
-fn add(reg: &mut Registry, s: CommandSpec, h: Handler) -> Result<(), String> {
-    reg.register(s, h)
-}
-
 pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = spec("board.open", "Open board", "Open a KiCad .kicad_pcb board. Returns a summary (outline, layers, rules, unrouted count).");
     s.params = vec![ParamSpec::required("path", ParamType::Text)];
     s.mcp_name = Some("board_open".into());
     s.menu = Some("File/Open".into());
-    add(reg, s, Box::new(|e: &mut Engine, p| reply(e.open(&PathBuf::from(p.str("path").unwrap_or_default())))))?;
+    reg.register(s, Box::new(|e: &mut Engine, p| reply(e.open(&PathBuf::from(p.str("path").unwrap_or_default())))))?;
 
     let mut s = spec("board.save", "Save board", "Save the board (KiCad format, lossless for untouched items). Empty path overwrites the opened file.");
     s.params = vec![text("path")];
     s.mcp_name = Some("board_save".into());
     s.tl_short = Some("save".into());
     s.menu = Some("File/Save".into());
-    add(
-        reg,
-        s,
+    reg.register(s,
         Box::new(|e: &mut Engine, p| {
             let path = p.str("path").filter(|x| !x.is_empty());
             reply(e.save(path.map(Path::new)))
@@ -71,7 +65,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = spec("board.info", "Board info", "Board summary: outline, copper stack, counts, design rules, netclasses, unrouted count.");
     s.mcp_name = Some("board_info".into());
     s.tl_short = Some("?i".into());
-    add(reg, s, Box::new(|e: &mut Engine, _| reply(e.info())))?;
+    reg.register(s, Box::new(|e: &mut Engine, _| reply(e.info())))?;
 
     let mut s = spec("board.new", "New board", "Create an empty board file (refuses to overwrite) and open it.");
     s.params = vec![
@@ -82,11 +76,12 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     ];
     s.example = Some("board.new path=new.kicad_pcb layers=4 planes=In1.Cu,In2.Cu outline=0,0,60,45,r2".into());
     s.menu = Some("File/New".into());
-    add(
-        reg,
-        s,
+    reg.register(s,
         Box::new(|e: &mut Engine, p| {
-            let layers = p.int("layers").unwrap_or(2).max(0) as usize;
+            let layers = match usize::try_from(p.int("layers").unwrap_or(2)) {
+                Ok(n) => n,
+                Err(_) => return Reply::error(format!("{} copper layers: use 1, 2, 4...", p.int("layers").unwrap_or(2))),
+            };
             let planes: Vec<String> = p.str("planes").unwrap_or_default().split(',').map(|x| x.trim().to_owned()).filter(|x| !x.is_empty()).collect();
             let outline = match p.str("outline").filter(|x| !x.is_empty()).map(rect_outline).transpose() {
                 Ok(o) => o,
@@ -105,9 +100,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("board_outline".into());
     s.tl_short = Some("outline".into());
     s.example = Some("board.outline rect=0,0,60,45 radius=2".into());
-    add(
-        reg,
-        s,
+    reg.register(s,
         Box::new(|e: &mut Engine, p| {
             let (rect, points) = (p.str("rect").unwrap_or_default(), p.str("points").unwrap_or_default());
             let o = if !points.is_empty() {
@@ -139,9 +132,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("netlist_import".into());
     s.tl_short = Some("netlist".into());
     s.example = Some("netlist.import path=board.net libs=lib1,lib2".into());
-    add(
-        reg,
-        s,
+    reg.register(s,
         Box::new(|e: &mut Engine, p| {
             let libs: Vec<PathBuf> = p.str("libs").unwrap_or_default().split(',').map(str::trim).filter(|x| !x.is_empty()).map(PathBuf::from).collect();
             reply(e.import_netlist_with(Path::new(p.str("path").unwrap_or_default()), &libs))
@@ -149,5 +140,5 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     )?;
 
     let s = spec("rules.reload", "Reload rules", "Re-read the project rules (netclasses in .kicad_pro, custom rules in .kicad_dru).");
-    add(reg, s, Box::new(|e: &mut Engine, _| reply(e.reload_rules())))
+    reg.register(s, Box::new(|e: &mut Engine, _| reply(e.reload_rules())))
 }
