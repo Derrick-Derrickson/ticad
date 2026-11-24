@@ -348,6 +348,9 @@ pub struct Rules {
     pub ignored: Vec<String>,
     /// Thermal spokes a zone-connected pad needs ("min_resolved_spokes", KiCad default 2).
     pub min_resolved_spokes: u32,
+    /// Object-pair clearance cells as `(type, type, clearance)` with the type names of the rules
+    /// crate (REQ_RUL_031). Unset pairs use the board default.
+    pub clearance_pairs: Vec<(String, String, Nm)>,
     /// Read through [`Rules::netclasses`]; changed only through [`Rules::netclasses_mut`], so
     /// the per-net class table (see `netclass`) knows when to rebuild.
     netclasses: Vec<NetClass>,
@@ -425,6 +428,7 @@ impl Default for Rules {
             min_silk_clearance: 0,
             ignored: Vec::new(),
             min_resolved_spokes: 2,
+            clearance_pairs: Vec::new(),
             netclasses: Vec::new(),
             net_to_class: HashMap::new(),
             generation: Generation::fresh(),

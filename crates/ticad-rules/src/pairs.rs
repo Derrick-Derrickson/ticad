@@ -1,10 +1,10 @@
 //! The default clearance table by object-type pair (REQ_RUL_031, ARCH_RULE_001).
 //!
-//! The table is symmetric: one cell per unordered pair of object types. An unset cell means
-//! "no pair value": the resolver then uses the board clearance (or the netclass value) as before.
-//! An empty table changes nothing, so KiCad parity holds when no cell is set.
-
-use std::fmt;
+//! The table is symmetric: one cell per unordered pair of object types. It is stored on the board
+//! rules as `(type, type, clearance)` entries (read from the project file, see
+//! `ticad_project::Settings::clearance_pairs`), and [`crate::Resolver::new`] builds it from there.
+//! An unset cell means "no pair value": the resolver then uses the board default as before, so an
+//! empty table is KiCad parity.
 
 use ticad_geom::ItemRef;
 use ticad_model::*;
@@ -34,7 +34,7 @@ impl ObjectType {
         ObjectType::BoardOutline,
     ];
 
-    /// The name used in the table's text form.
+    /// The name used in the project file.
     pub fn as_str(self) -> &'static str {
         match self {
             ObjectType::Track => "track",
@@ -57,24 +57,29 @@ impl ObjectType {
     }
 }
 
-/// The object type of an indexed item, or `None` for items the table does not key (footprint
-/// graphics that are not on the outline, and items that do not exist on this board).
+/// The object type of an indexed item. A non-plated (NPTH) pad is a hole. Drilled portions of
+/// vias and pads are typed by the caller as [`ObjectType::Hole`] (their index items carry
+/// `hole_only`). `None` for items the table does not key (footprint graphics that are not on the
+/// outline, and items that do not exist on this board).
 pub fn object_type(b: &Board, it: ItemRef) -> Option<ObjectType> {
     match it {
         ItemRef::Track(_) => Some(ObjectType::Track),
         ItemRef::Via(_) => Some(ObjectType::Via),
         ItemRef::Pad { fp, pad } => {
-            let p = b.footprints.get(fp as usize)?.pads.get(pad as usize)?;
-            let through = p.drill.is_some() && matches!(p.kind, PadKind::ThruHole | PadKind::NpThruHole);
-            Some(if through { ObjectType::ThPad } else { ObjectType::SmdPad })
+            let p = b.footprints.nth(fp as usize)?.pads.get(pad as usize)?;
+            Some(match (p.kind, p.drill.is_some()) {
+                (PadKind::NpThruHole, _) => ObjectType::Hole,
+                (PadKind::ThruHole, true) => ObjectType::ThPad,
+                _ => ObjectType::SmdPad,
+            })
         }
         ItemRef::ZoneFill { .. } => Some(ObjectType::Zone),
         ItemRef::Graphic(i) => {
-            let g = b.graphics.get(i as usize)?;
+            let g = b.graphics.nth(i as usize)?;
             (g.layer == LayerId::EDGE_CUTS).then_some(ObjectType::BoardOutline)
         }
         ItemRef::FpGraphic { fp, idx } => {
-            let g = b.footprints.get(fp as usize)?.graphics.get(idx as usize)?;
+            let g = b.footprints.nth(fp as usize)?.graphics.get(idx as usize)?;
             (g.layer == LayerId::EDGE_CUTS).then_some(ObjectType::BoardOutline)
         }
         ItemRef::Text(_) => Some(ObjectType::Text),
@@ -88,6 +93,18 @@ pub struct PairTable {
 }
 
 impl PairTable {
+    /// The table the board's rules define. Entries naming an unknown type are skipped (the
+    /// project reader cannot know the type names, so it passes them through unchecked).
+    pub fn from_board(b: &Board) -> PairTable {
+        let mut t = PairTable::default();
+        for (a, c, v) in &b.rules.clearance_pairs {
+            if let (Some(a), Some(c)) = (ObjectType::parse(a), ObjectType::parse(c)) {
+                t.set(a, c, Some(*v));
+            }
+        }
+        t
+    }
+
     /// True when no cell is set.
     pub fn is_empty(&self) -> bool {
         self.cells.iter().flatten().all(Option::is_none)
@@ -113,54 +130,4 @@ impl PairTable {
     pub fn max_all(&self) -> Nm {
         self.cells.iter().flatten().flatten().copied().max().unwrap_or(0)
     }
-
-    /// The table as text: one line `<type> <type> <nanometres>` per set unordered pair, in
-    /// type order. `parse` reads it back to an equal table.
-    pub fn to_text(&self) -> String {
-        let mut out = String::new();
-        for (i, a) in ObjectType::ALL.iter().enumerate() {
-            for b in &ObjectType::ALL[i..] {
-                if let Some(v) = self.get(*a, *b) {
-                    out.push_str(&format!("{} {} {}\n", a.as_str(), b.as_str(), v));
-                }
-            }
-        }
-        out
-    }
-
-    /// Reads the text form. Blank lines and lines starting with `#` are ignored.
-    pub fn parse(src: &str) -> Result<PairTable, PairError> {
-        let mut t = PairTable::default();
-        for (n, line) in src.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let err = |reason: &str| PairError { line: n + 1, reason: reason.to_owned() };
-            let f: Vec<&str> = line.split_whitespace().collect();
-            if f.len() != 3 {
-                return Err(err("expected `<type> <type> <nanometres>`"));
-            }
-            let a = ObjectType::parse(f[0]).ok_or_else(|| err("unknown object type"))?;
-            let b = ObjectType::parse(f[1]).ok_or_else(|| err("unknown object type"))?;
-            let v: Nm = f[2].parse().map_err(|_| err("clearance is not an integer"))?;
-            t.set(a, b, Some(v));
-        }
-        Ok(t)
-    }
 }
-
-/// A line of the table text that does not parse.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PairError {
-    pub line: usize,
-    pub reason: String,
-}
-
-impl fmt::Display for PairError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "clearance table line {}: {}", self.line, self.reason)
-    }
-}
-
-impl std::error::Error for PairError {}

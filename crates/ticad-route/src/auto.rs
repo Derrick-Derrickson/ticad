@@ -100,7 +100,7 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
                 }
                 let me = ticad_rules::Subject { item: ticad_geom::ItemRef::Track(u32::MAX), net: route.net, prims: &[] };
                 let them = ticad_rules::Subject { item: it.item, net: it.net, prims: &it.prims };
-                let req = if it.hole_only { res.hole_clearance(b, me, them, Some(l)) } else { res.clearance(b, me, them, Some(l)) };
+                let req = if it.hole_only { res.hole_clearance(b, me, false, them, true, Some(l)) } else { res.clearance(b, me, them, Some(l)) };
                 let reach = req + r + pitch;
                 let bb = it.bbox.inflate(reach);
                 if bb.max.x < rect.min.x || bb.max.y < rect.min.y || bb.min.x > rect.max.x || bb.min.y > rect.max.y {
@@ -138,7 +138,7 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
     // Board edge clearance and outline.
     let outline = crate::board_outline(b);
     let edges = ticad_drc::edge_prims(b);
-    let ec = b.rules.min_copper_edge_clearance as f64;
+    let ec = ticad_rules::Resolver::new(b).max_edge_clearance(b) as f64;
     // Edges: only cells near an edge primitive need the distance test.
     let near_edge: Vec<Vec<usize>> = edges
         .par_iter()

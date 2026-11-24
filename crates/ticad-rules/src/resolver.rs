@@ -1,13 +1,15 @@
 //! Rule resolution: clearance, hole clearance, item limits and the GPU encoding.
 
-use crate::{model::{MinOptMax, RuleKind, RuleSet, Severity}, pairs::{object_type, PairTable}, scope::{area_hit, area_names, AreaCache, Ctx, Subject}};
+use crate::{model::{MinOptMax, RuleKind, RuleSet, Severity}, pairs::{object_type, ObjectType, PairTable}, scope::{area_hit, area_names, AreaCache, Ctx, Subject}};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, CopperItem, ItemRef};
 use ticad_model::*;
 
 /// Clearance resolution following KiCad's DRC_ENGINE::EvalRules precedence:
 /// local overrides (max of both, board min) > custom rules (last matching wins) >
-/// netclass diff-pair override > netclass clearance (max of both) > board minimum.
+/// netclass diff-pair override > netclass clearance (max of both) > board default >
+/// board minimum. The object-pair table (REQ_RUL_031) gives the board-default level: a cell
+/// replaces the board default only, so a net class that sets its own clearance keeps it.
 ///
 /// A `Resolver` holds no lock and no mutable state after construction: the area table is
 /// filled by `prime_areas` before a fan-out and only read during it, so every `clearance`
@@ -37,15 +39,11 @@ fn custom_rules(b: &Board) -> std::sync::Arc<RuleSet> {
 }
 
 impl Resolver {
+    /// A resolver for `b`: the custom rules and the object-pair table (REQ_RUL_031) of the board.
     pub fn new(b: &Board) -> Resolver {
-        Self::with_pairs(b, PairTable::default())
-    }
-
-    /// A resolver that also consults the object-pair clearance table `pairs` (REQ_RUL_031).
-    pub fn with_pairs(b: &Board, pairs: PairTable) -> Resolver {
         let custom = custom_rules(b);
         let has_custom_clearance = custom.iter().any(|r| r.kind == RuleKind::Clearance);
-        Resolver { custom, has_custom_clearance, areas: Default::default(), pairs }
+        Resolver { custom, has_custom_clearance, areas: Default::default(), pairs: PairTable::from_board(b) }
     }
 
     /// The object-pair clearance table this resolver consults.
@@ -54,7 +52,7 @@ impl Resolver {
     }
 
     /// The table value for the pair of items, when both are keyed by the table and the cell is set.
-    fn pair_value(&self, b: &Board, a: ItemRef, c: ItemRef) -> Option<Nm> {
+    fn table_cell(&self, b: &Board, a: ItemRef, c: ItemRef) -> Option<Nm> {
         if self.pairs.is_empty() {
             return None;
         }
@@ -103,6 +101,18 @@ impl Resolver {
         self.prime_areas(b, &subs);
     }
 
+    /// Required clearance between copper item `it` (a drilled hole when `hole`) and the board
+    /// edge: the board-outline cell of its type, else the board copper-to-edge minimum.
+    pub fn edge_clearance(&self, b: &Board, it: ItemRef, hole: bool) -> Nm {
+        let t = if hole { Some(ObjectType::Hole) } else { object_type(b, it) };
+        t.and_then(|t| self.pairs.get(t, ObjectType::BoardOutline)).unwrap_or(b.rules.min_copper_edge_clearance)
+    }
+
+    /// Upper bound of [`Resolver::edge_clearance`] over every item: the search margin for edges.
+    pub fn max_edge_clearance(&self, b: &Board) -> Nm {
+        b.rules.min_copper_edge_clearance.max(self.pairs.max_for(ObjectType::BoardOutline))
+    }
+
     /// Largest clearance any pair of items on `b` can be required to keep (board minimums,
     /// netclasses, zone and pad overrides, custom rules). Search margin for every tool.
     pub fn max_clearance(&self, b: &Board) -> Nm {
@@ -148,11 +158,11 @@ impl Resolver {
             implicit = gap(a.net).or(gap(c.net));
         }
         let nc = |n: NetId| b.net_clearance(n);
-        // The pair table gives the value for an object-type pair in place of the default
-        // (netclass or board) clearance; a differential-pair gap still takes precedence.
-        let mut v = implicit
-            .or_else(|| self.pair_value(b, a.item, c.item))
-            .unwrap_or_else(|| nc(a.net).max(nc(c.net)));
+        // The pair table replaces the board default only: a net whose netclass sets its own
+        // clearance keeps the netclass value. A differential-pair gap still takes precedence.
+        let own = |n: NetId| b.net_params(n).is_some_and(|k| k.clearance_set);
+        let cell = if own(a.net) || own(c.net) { None } else { self.table_cell(b, a.item, c.item) };
+        let mut v = implicit.or(cell).unwrap_or_else(|| nc(a.net).max(nc(c.net)));
         // Implicit results are max'ed with "classic" local clearances (zones) and the board min.
         for it in [a.item, c.item] {
             if let ItemRef::ZoneFill { zone, .. } = it {
@@ -239,9 +249,16 @@ impl Resolver {
         ((base as f64 / 1e6) as f32, ma, mb)
     }
 
-    /// Required clearance between a drilled hole and copper.
-    pub fn hole_clearance(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>) -> Nm {
-        let mut v = b.rules.min_hole_clearance;
+    /// Required clearance between a drilled hole and copper. `a_hole` and `c_hole` say which side
+    /// is the hole (a via or pad drill, `CopperItem::hole_only`). The table cell for (hole, the
+    /// other side's type) replaces the board hole-clearance default; custom rules still override.
+    pub fn hole_clearance(&self, b: &Board, a: Subject, a_hole: bool, c: Subject, c_hole: bool, layer: Option<LayerId>) -> Nm {
+        let ty = |it: ItemRef, hole: bool| if hole { Some(ObjectType::Hole) } else { object_type(b, it) };
+        let cell = match (ty(a.item, a_hole), ty(c.item, c_hole)) {
+            (Some(x), Some(y)) if a_hole != c_hole => self.pairs.get(x, y),
+            _ => None,
+        };
+        let mut v = cell.unwrap_or(b.rules.min_hole_clearance);
         let ctx = Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas), maybe: None };
         for r in self.custom.iter() {
             if let Some(m) = r.value_on(&RuleKind::HoleClearance, layer, b).and_then(|v| v.min) {

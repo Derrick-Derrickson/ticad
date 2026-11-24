@@ -936,6 +936,7 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
     if let Some(n) = m.resolved_spokes {
         std::sync::Arc::make_mut(&mut b.rules).min_resolved_spokes = n;
     }
+    std::sync::Arc::make_mut(&mut b.rules).clearance_pairs = s.clearance_pairs.iter().map(|c| (c.a.clone(), c.b.clone(), mm(c.clearance))).collect();
     let nm = |v: Option<f64>| v.map(mm);
     let classes = std::sync::Arc::make_mut(&mut b.rules).netclasses_mut();
     for c in &s.net_classes {
