@@ -66,11 +66,9 @@ fn opt(s: &str) -> Option<&str> {
     Some(s).filter(|s| !s.is_empty())
 }
 
-/// An optional length in mm given as text ("12.5" or "12.5mm"); empty means not given.
-fn mm(p: &Params, name: &str) -> Result<Option<f64>, EngineError> {
-    let Some(s) = opt(p.str(name).unwrap().trim()) else { return Ok(None) };
-    let n = s.strip_suffix("mm").unwrap_or(s).trim();
-    n.parse().map(Some).map_err(|_| EngineError(format!("{name}: '{s}' is not a length in mm")))
+/// An optional length parameter in mm; `None` when it was not given.
+fn mm(p: &Params, name: &str) -> Option<f64> {
+    p.length(name).map(ticad_model::to_mm)
 }
 
 fn layer_filter(e: &Engine, s: &str) -> Result<LayerFilter, EngineError> {
@@ -133,7 +131,7 @@ fn view(e: &mut Engine, p: &Params) -> Result<Reply, EngineError> {
         Some(n) => Some(e.board()?.net(n).ok_or_else(|| EngineError(format!("no net '{n}'")))?.0),
         None => None,
     };
-    let (x, y, w, h) = (mm(p, "x")?, mm(p, "y")?, mm(p, "width")?, mm(p, "height")?);
+    let (x, y, w, h) = (mm(p, "x"), mm(p, "y"), mm(p, "width"), mm(p, "height"));
     let (mut center_mm, mut size_mm) = (x.zip(y), w.map(|w| (w, h.unwrap_or(w))));
     if let Some(f) = opt(p.str("fit").unwrap()) {
         // Same as today's `fit`: the fitted rectangle plus 1 mm, overriding centre and size.
@@ -144,7 +142,7 @@ fn view(e: &mut Engine, p: &Params) -> Result<Reply, EngineError> {
     let req = ViewRequest {
         center_mm,
         size_mm,
-        tokens: Some(p.int("tokens").unwrap()).filter(|t| *t > 0).map(|t| t as u32),
+        tokens: p.int("tokens").filter(|t| *t > 0).map(|t| t as u32),
         px: None,
         layers,
         active,
@@ -262,13 +260,12 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         .menu("View")
         .example("view.render fit=ref:U3 tokens=256")
         .params(vec![
-            // Optional lengths in mm are text so that "not given" is an empty string, not a number.
-            text_opt("x"),
-            text_opt("y"),
-            text_opt("width"),
-            text_opt("height"),
+            ParamSpec::optional_keep("x", T::Length).unit("mm"),
+            ParamSpec::optional_keep("y", T::Length).unit("mm"),
+            ParamSpec::optional_keep("width", T::Length).unit("mm"),
+            ParamSpec::optional_keep("height", T::Length).unit("mm"),
             text_opt("fit"),
-            ParamSpec::optional("tokens", T::Int, Value::Int(0)),
+            ParamSpec::optional_keep("tokens", T::Int),
             text_opt("layers"),
             text_opt("active"),
             text_opt("highlight_net"),
