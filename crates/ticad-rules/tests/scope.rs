@@ -11,7 +11,6 @@ use ticad_rules::{Ctx, Expr, Subject};
 
 const MM: f64 = 1_000_000.0;
 
-
 fn at(x: i64, y: i64) -> Point {
     Point { x: x * 1_000_000, y: y * 1_000_000 }
 }
@@ -75,14 +74,16 @@ fn via(net: NetId, pos: Point, layers: (LayerId, LayerId), uuid: &str) -> Via {
 }
 
 /// Board: copper F.Cu, In1.Cu, In2.Cu, B.Cu; nets HV_NET (netclass HV), SIG, DIFF_P/DIFF_N;
-/// a track on HV_NET, a through via on SIG, a micro via F.Cu to In1.Cu on HV_NET, a track on
-/// SIG, a footprint R1 with one SMD pad on HV_NET and field MPN, and a rule area `underDDR`.
+/// a track on HV_NET, a through via on SIG, a blind via F.Cu to In1.Cu on HV_NET, a buried via
+/// In1.Cu to In2.Cu on SIG, a track on SIG, a footprint R1 with one SMD pad on HV_NET and field
+/// MPN, and a rule area `underDDR`.
 struct Fixture {
     b: Board,
     hv_track: ItemRef,
     sig_track: ItemRef,
     through_via: ItemRef,
     micro_via: ItemRef,
+    buried_via: ItemRef,
     pad: ItemRef,
     hv: NetId,
     sig: NetId,
@@ -111,6 +112,7 @@ fn fixture() -> Fixture {
     let sig_track = ItemRef::Track(b.tracks.push(track(sig, at(1, 7), at(5, 7), "t-sig")).0);
     let through_via = ItemRef::Via(b.vias.push(via(sig, at(3, 3), (LayerId::F_CU, LayerId::B_CU), "v-thru")).0);
     let micro_via = ItemRef::Via(b.vias.push(via(hv, at(8, 8), (LayerId::F_CU, LayerId::inner(1)), "v-micro")).0);
+    let buried_via = ItemRef::Via(b.vias.push(via(sig, at(6, 6), (LayerId::inner(1), LayerId::inner(2)), "v-buried")).0);
 
     b.footprints.push(Footprint {
         lib_id: "Resistor_SMD:R_0603".into(),
@@ -123,7 +125,10 @@ fn fixture() -> Fixture {
         pads: vec![pad(hv)],
         graphics: vec![],
         net_tie_groups: vec![],
-        attrs: vec!["smd".into()],
+        attrs: Attrs { mount: MountType::Smd, ..Default::default() },
+        description: String::new(),
+        keywords: String::new(),
+        datasheet: String::new(),
         fields: vec![Field {
             name: "MPN".into(),
             text: "RC0603".into(),
@@ -157,7 +162,7 @@ fn fixture() -> Fixture {
         uuid: "z-ddr".into(),
     });
 
-    Fixture { b, hv_track, sig_track, through_via, micro_via, pad: ItemRef::Pad { fp: 0, pad: 0 }, hv, sig, diff_p }
+    Fixture { b, hv_track, sig_track, through_via, micro_via, buried_via, pad: ItemRef::Pad { fp: 0, pad: 0 }, hv, sig, diff_p }
 }
 
 /// Does `expr` match item `item` (on net `net`, with `prims` as its geometry) in role A?
@@ -211,10 +216,27 @@ fn req_rul_005_scope_tests_every_listed_property() {
     // Differential pair membership (suffix inference: DIFF_P pairs with DIFF_N).
     check("A.inDiffPair('*')", f.hv_track, f.diff_p, &[], true);
     check("A.inDiffPair('*')", f.hv_track, f.hv, &[], false);
-    // Via type from the copper span: through, and micro (outer layer to the adjacent inner).
+    // Via type from the copper span: through (both ends outer), blind (one end outer), buried
+    // (neither end outer). KiCad's "Micro" is not inferred from layers (see `via_type`).
     check("A.Via_Type == 'Through'", f.through_via, f.sig, &[], true);
-    check("A.Via_Type == 'Micro'", f.micro_via, f.hv, &[], true);
+    check("A.Via_Type == 'Blind'", f.micro_via, f.hv, &[], true);
     check("A.Via_Type == 'Through'", f.micro_via, f.hv, &[], false);
+    check("A.Via_Type == 'Micro'", f.micro_via, f.hv, &[], false);
+    check("A.Via_Type == 'Buried'", f.buried_via, f.sig, &[], true);
+    check("A.Via_Type == 'Blind'", f.buried_via, f.sig, &[], false);
+    check("A.Via_Type == 'Buried'", f.through_via, f.sig, &[], false);
+    check("A.Via_Type == 'Blind'", f.hv_track, f.hv, &[], false);
+    // KiCad's via predicates on the same type.
+    check("A.isBlindVia()", f.micro_via, f.hv, &[], true);
+    check("A.isBlindVia()", f.buried_via, f.sig, &[], false);
+    check("A.isBuriedVia()", f.buried_via, f.sig, &[], true);
+    check("A.isBuriedVia()", f.micro_via, f.hv, &[], false);
+    check("A.isBlindBuriedVia()", f.micro_via, f.hv, &[], true);
+    check("A.isBlindBuriedVia()", f.buried_via, f.sig, &[], true);
+    check("A.isBlindBuriedVia()", f.through_via, f.sig, &[], false);
+    check("A.isBlindBuriedVia()", f.hv_track, f.hv, &[], false);
+    // A pad reads its own properties; the footprint's Value is not inherited.
+    check("A.Value == '10k'", f.pad, f.hv, &[], false);
     // Field values.
     check("A.getField('MPN') == 'RC0603'", f.pad, f.hv, &[], true);
     check("A.getField('Missing') == 'RC0603'", f.pad, f.hv, &[], false);
@@ -233,7 +255,7 @@ fn req_rul_005_scope_tests_every_listed_property() {
         &[],
         true,
     );
-    check("A.Type == 'Track' && (A.NetName == 'SIG' || A.Via_Type == 'Micro')", f.hv_track, f.hv, &[], false);
+    check("A.Type == 'Track' && (A.NetName == 'SIG' || A.Via_Type == 'Blind')", f.hv_track, f.hv, &[], false);
     check("A.Type == 'Track'", f.sig_track, f.sig, &[], true);
 }
 
@@ -279,4 +301,19 @@ fn req_rul_006_could_match_prefilter_follows_both_roles() {
     // A via could pair with an HV item; a plain SIG track could not.
     assert!(could(f.through_via, f.sig));
     assert!(!could(f.sig_track, f.sig));
+}
+
+// req: REQ_RUL_006
+#[test]
+fn req_rul_006_could_match_prefilter_follows_role_b_properties() {
+    let f = fixture();
+    let b = &f.b;
+    // `B.Via_Type` is only readable on the B side: a blind via can be B of "a track and a blind
+    // via", a through via cannot.
+    let e = Expr::parse("B.Via_Type == 'Blind' && A.Type == 'track'").unwrap();
+    let could = |item: ItemRef, net: NetId| {
+        Ctx { b, a: Subject { item, net, prims: &[] }, bb: None, layer: Some(LayerId::F_CU), maybe: None, cache: None }.could_match(&e)
+    };
+    assert!(could(f.micro_via, f.hv));
+    assert!(!could(f.through_via, f.sig));
 }

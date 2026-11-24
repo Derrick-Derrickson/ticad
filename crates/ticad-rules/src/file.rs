@@ -21,8 +21,14 @@ pub(crate) fn parse_len(s: &str) -> Option<Nm> {
 }
 
 pub fn parse_rules(src: &str) -> Vec<Rule> {
+    parse_rules_checked(src).0
+}
+
+/// The rules of a file, and one message per rule that was dropped (its name and the reason).
+pub fn parse_rules_checked(src: &str) -> (Vec<Rule>, Vec<String>) {
+    let mut errors = Vec::new();
     // A rules file is a sequence of top-level lists; wrap to parse as one expression.
-    let Ok(root) = ticad_sexpr::parse(&format!("(rules {src})")) else { return Vec::new() };
+    let Ok(root) = ticad_sexpr::parse(&format!("(rules {src})")) else { return (Vec::new(), errors) };
     let mut out = Vec::new();
     for r in root.children("rule") {
         let name = r.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned();
@@ -33,12 +39,15 @@ pub fn parse_rules(src: &str) -> Vec<Rule> {
             Some(l) => LayerId::from_name(l).map_or(LayerSel::Any, LayerSel::One),
         };
         // A condition that does not parse (for example an unknown property) drops the rule: it
-        // must not turn into a rule that applies to every item.
+        // must not turn into a rule that applies to every item. The reason is reported.
         let condition = match r.child_str("condition") {
             None => None,
             Some(c) => match Expr::parse(c) {
                 Ok(e) => Some(e),
-                Err(_) => continue,
+                Err(e) => {
+                    errors.push(format!("rule \"{name}\" dropped: condition {c:?}: {e}"));
+                    continue;
+                }
             },
         };
         let severity = match r.child_str("severity") {
@@ -67,7 +76,7 @@ pub fn parse_rules(src: &str) -> Vec<Rule> {
             out.push(Rule { name: name.clone(), kind, condition: condition.clone(), values: LayerValues(vec![(layer.clone(), v)]), severity, enabled: true, priority });
         }
     }
-    out
+    (out, errors)
 }
 
 // ------------------------------------------------------------------ expressions

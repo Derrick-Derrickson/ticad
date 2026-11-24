@@ -289,21 +289,24 @@ fn wild_eq(pat: &str, s: &str) -> bool {
     glob_match(&pat.to_lowercase(), &s.to_lowercase())
 }
 
-/// KiCad's `Via_Type`: through when the span is the whole copper stack, micro when it joins
-/// an outer layer to the adjacent inner layer, blind or buried otherwise.
+/// KiCad's via type from the copper span, by KiCad's own layer tests (`PCB_VIA::IsBlindVia`,
+/// `IsBuriedVia`): "Through" when both ends are outer layers (the whole stack), "Blind" when
+/// exactly one end is an outer layer, "Buried" when neither is.
+///
+/// Divergence, recorded in ARCH_RULE_002: KiCad's "Micro" is an explicit token in the board file
+/// (`(via micro ...)`), not a layer test, and the model keeps no via type. So a micro via reads as
+/// "Blind" here, `A.Via_Type == 'Micro'` never matches, and `isMicroVia()` is false.
 fn via_type(b: &Board, v: &Via) -> &'static str {
     let stack = b.copper_stack();
     let at = |l: LayerId| stack.iter().position(|x| *x == l);
     match (at(v.layers.0), at(v.layers.1)) {
         (Some(x), Some(y)) => {
-            let (lo, hi) = (x.min(y), x.max(y));
             let last = stack.len() - 1;
-            if lo == 0 && hi == last {
-                "Through"
-            } else if hi - lo == 1 && (lo == 0 || hi == last) {
-                "Micro"
-            } else {
-                "Blind/buried"
+            let outer = |p: usize| p == 0 || p == last;
+            match (outer(x), outer(y)) {
+                (true, true) => "Through",
+                (false, false) => "Buried",
+                _ => "Blind",
             }
         }
         _ => "Through",
@@ -369,28 +372,33 @@ impl Ctx<'_> {
                 }
                 _ => Val::Null,
             },
-            "Via_Type" => match s.item {
-                ItemRef::Via(i) => b.vias.nth(i as usize).map_or(Val::Null, |v| Val::S(via_type(b, v).into())),
-                _ => Val::Null,
-            },
+            "Via_Type" => self.via_kind(s.item).map_or(Val::Null, |t| Val::S(t.into())),
             _ => self.reflected(s.item, name).map_or(Val::Null, |v| self.value(v)),
         }
     }
 
-    /// The `Reflect` value of property `name` of the item, a pad's own properties first and then
-    /// its footprint's.
+    /// The via type of a via item (see `via_type`); `None` for other items.
+    fn via_kind(&self, it: ItemRef) -> Option<&'static str> {
+        match it {
+            ItemRef::Via(i) => self.b.vias.nth(i as usize).map(|v| via_type(self.b, v)),
+            _ => None,
+        }
+    }
+
+    /// The `Reflect` value of property `name` of the item. A pad reads its own table only: the
+    /// footprint's properties that a pad can be asked for (`Reference`, `Component`, `Footprint`)
+    /// are handled in `prop`, so `Value`, `Locked`, `UUID` and the rest are the pad's own or null.
     fn reflected(&self, it: ItemRef, name: &str) -> Option<Value> {
         let b = self.b;
         match it {
             ItemRef::Track(i) => b.tracks.nth(i as usize)?.get(name).ok(),
             ItemRef::Via(i) => b.vias.nth(i as usize)?.get(name).ok(),
-            ItemRef::Pad { fp, pad } => {
-                let f = b.footprints.get(fp as usize)?;
-                f.pads.get(pad as usize).and_then(|p| p.get(name).ok()).or_else(|| f.get(name).ok())
-            }
+            ItemRef::Pad { fp, pad } => b.footprints.get(fp as usize)?.pads.get(pad as usize)?.get(name).ok(),
             ItemRef::FpGraphic { fp, idx } => b.footprints.get(fp as usize)?.graphics.get(idx as usize)?.get(name).ok(),
             ItemRef::ZoneFill { zone, .. } => b.zones.get(zone as usize)?.get(name).ok(),
             ItemRef::Graphic(i) => b.graphics.get(i as usize)?.get(name).ok(),
+            // Board text has no `Reflect` table: only the board-aware properties apply to it.
+            ItemRef::Text(_) => None,
         }
     }
 
@@ -469,6 +477,15 @@ impl Ctx<'_> {
                     "value" => Val::S(f.value.clone()),
                     _ => f.fields.iter().find(|x| wild_eq(&key, &x.name)).map_or(Val::Null, |x| Val::S(x.text.clone())),
                 }
+            }
+            // KiCad's via predicates on the via type. `isMicroVia()` is not mapped: see `via_type`.
+            "isBlindVia" | "isBuriedVia" | "isBlindBuriedVia" => {
+                let kind = self.via_kind(s.item);
+                Val::B(match name {
+                    "isBlindVia" => kind == Some("Blind"),
+                    "isBuriedVia" => kind == Some("Buried"),
+                    _ => matches!(kind, Some("Blind" | "Buried")),
+                })
             }
             "existsOnLayer" => {
                 let l = arg(0);
@@ -599,5 +616,14 @@ mod tests {
         assert_eq!(r[0].constraint(&RuleKind::Clearance).unwrap().min, Some(100_000));
         assert_eq!(r[0].kind, RuleKind::Clearance);
         assert_eq!(r[0].values.0[0].0, LayerSel::Outer);
+    }
+    #[test]
+    fn unparsed_condition_drops_only_its_rule_and_is_reported() {
+        let src = "(version 1)\n(rule \"bad\" (constraint clearance (min 0.1mm)) (condition \"A.Parent == 'x'\"))\n(rule \"ok\" (constraint clearance (min 0.2mm)))";
+        let (rules, errors) = crate::file::parse_rules_checked(src);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].name, "ok");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("\"bad\"") && errors[0].contains("unknown property 'A.Parent'"), "{}", errors[0]);
     }
 }
