@@ -1,8 +1,10 @@
 //! Connectivity on the parallel helpers (ARCH_CORE_009, ARCH_CONN_001): the result does not
-//! depend on the number of threads, and it equals the result recorded before the rebuild.
+//! depend on the number of threads or on the layer split of large nets, and it equals the result
+//! recorded before the rebuild.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use ticad_geom::CopperIndex;
+use ticad_model::Board;
 
 fn pool(n: usize) -> rayon::ThreadPool {
     rayon::ThreadPoolBuilder::new().num_threads(n).build().unwrap()
@@ -28,6 +30,17 @@ fn corpus_boards() -> Vec<PathBuf> {
     out
 }
 
+/// A corpus board with its tracks and zone fills removed in memory (the file is not touched).
+/// Pads and vias stay, so most nets are unrouted and their ratsnest is non-trivial.
+fn stripped(path: &Path) -> Board {
+    let (mut b, _) = ticad_model::load(path).unwrap();
+    b.tracks = Default::default();
+    for z in b.zones.iter_mut() {
+        z.fills.clear();
+    }
+    b
+}
+
 /// Everything `compute` returns, rendered exactly (clusters, ratsnest edges, dangling items).
 fn fingerprint(c: &ticad_conn::Connectivity) -> String {
     format!("{:?}\n{:?}\n{:?}", c.cluster, c.ratsnest, c.dangling)
@@ -49,11 +62,31 @@ fn digest(s: &str) -> u64 {
 fn conn_identical_at_1_2_8_threads() {
     for path in corpus_boards() {
         let (b, _) = ticad_model::load(&path).unwrap();
-        let idx = CopperIndex::build(&b);
-        let reference = fingerprint(&pool(1).install(|| ticad_conn::compute(&b, &idx)));
-        for n in [2, 8] {
-            let got = fingerprint(&pool(n).install(|| ticad_conn::compute(&b, &idx)));
-            assert!(got == reference, "{}: differs at {n} threads", path.display());
+        check_threads(&path, &b);
+        check_threads(&path, &stripped(&path));
+    }
+}
+
+fn check_threads(path: &Path, b: &Board) {
+    let idx = CopperIndex::build(b);
+    let reference = fingerprint(&pool(1).install(|| ticad_conn::compute(b, &idx)));
+    for n in [2, 8] {
+        let got = fingerprint(&pool(n).install(|| ticad_conn::compute(b, &idx)));
+        assert!(got == reference, "{}: differs at {n} threads", path.display());
+    }
+}
+
+/// Splitting every net by layer (threshold 0) or never (threshold max) gives the same result.
+// req: REQ_UI_293
+#[test]
+fn conn_split_identical_to_unsplit() {
+    for path in corpus_boards() {
+        let (b, _) = ticad_model::load(&path).unwrap();
+        for b in [b, stripped(&path)] {
+            let idx = CopperIndex::build(&b);
+            let whole = fingerprint(&ticad_conn::compute_with_split(&b, &idx, usize::MAX));
+            let split = fingerprint(&pool(8).install(|| ticad_conn::compute_with_split(&b, &idx, 0)));
+            assert!(split == whole, "{}: layer split differs from the single task per net", path.display());
         }
     }
 }
@@ -82,14 +115,35 @@ const RECORDED: &[(&str, u64, u64)] = &[
     ("vme-wren/vme-wren.kicad_pcb", 0xa5559f448683ce39, 0xc210e8160d4f329d),
 ];
 
-// req: REQ_UI_293
-#[test]
-fn conn_matches_previous_result_on_corpus() {
+/// The same, for the boards of [`stripped`] (tracks and zone fills removed): many nets with
+/// non-trivial ratsnest, so the per-net MST and the edge order are compared on many nets.
+/// Recorded from the connectivity code before the per-net rebuild of the join.
+const RECORDED_STRIPPED: &[(&str, u64, u64)] = &[
+    ("RoyalBlue54L-NFC-Antenna/RoyalBlue54L-NFC-Antenna.kicad_pcb", 0x13307617cdf7a4a7, 0x365c5d464fa5abd8),
+    ("cm5_minima/CM5_MINIMA_3.kicad_pcb", 0x4ed55038ea09a63a, 0x1d57dea7eb9ff7c2),
+    ("complex_hierarchy/complex_hierarchy.kicad_pcb", 0xb5aae7727619c7eb, 0x59767f71212abf1),
+    ("ecc83/ecc83-pp.kicad_pcb", 0x2f800552c2ca804a, 0x65d12e9d19c982a0),
+    ("interf_u/interf_u.kicad_pcb", 0x3759359fc5e6862f, 0xf2b1ca3c33871631),
+    ("jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb", 0xa9183e62faa6edaa, 0x9bf11b84a95b5bb),
+    ("microwave/microwave.kicad_pcb", 0x4c5d2da469086f59, 0xc210e8160d4f329d),
+    ("multichannel/multichannel_mixer.kicad_pcb", 0xb468c2315fbe64d7, 0xfb34e9930e356798),
+    ("openair-max/One-Air-Max.kicad_pcb", 0xdf768f75b5ae8896, 0x122e03cdc8c1ca91),
+    ("pic_programmer/pic_programmer.kicad_pcb", 0x20d569e3ff02291, 0xbd0cce07a034c5b8),
+    ("royalblue54L_feather/RoyalBlue54L-Feather.kicad_pcb", 0x2da21009766b09f4, 0x51c81aacc14635ac),
+    ("sonde_xilinx/sonde xilinx.kicad_pcb", 0x3f590aa1210c51d6, 0x688b4e00a0f999d5),
+    ("stickhub/StickHub.kicad_pcb", 0x7d15ae7016bf1cde, 0x54494e9b394687fa),
+    ("tiny_tapeout/tinytapeout-demo.kicad_pcb", 0x50f5990d9a7bba8a, 0x8737a2abee2d205c),
+    ("video/video.kicad_pcb", 0xd08dcef190fa180f, 0x2ec2662553a49183),
+    ("vme-wren/vme-wren.kicad_pcb", 0x68526223f5f21f78, 0x32cbc9a13d3fe563),
+];
+
+fn check_recorded(table: &[(&str, u64, u64)], stripped_boards: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards");
-    assert!(!RECORDED.is_empty(), "no recorded results");
+    assert!(!table.is_empty(), "no recorded results");
     let mut mismatches = Vec::new();
-    for (name, cluster_digest, rest_digest) in RECORDED {
-        let (b, _) = ticad_model::load(&root.join(name)).unwrap();
+    for (name, cluster_digest, rest_digest) in table {
+        let path = root.join(name);
+        let b = if stripped_boards { stripped(&path) } else { ticad_model::load(&path).unwrap().0 };
         let idx = CopperIndex::build(&b);
         let c = ticad_conn::compute(&b, &idx);
         let got_clusters = digest(&format!("{:?}", partition(&c.cluster)));
@@ -100,4 +154,56 @@ fn conn_matches_previous_result_on_corpus() {
         }
     }
     assert!(mismatches.is_empty(), "connectivity differs from the recorded result: {mismatches:?}");
+}
+
+// req: REQ_UI_293
+#[test]
+fn conn_matches_previous_result_on_corpus() {
+    check_recorded(RECORDED, false);
+}
+
+// req: REQ_UI_293
+#[test]
+fn conn_matches_previous_result_without_routing() {
+    check_recorded(RECORDED_STRIPPED, true);
+}
+
+/// A net tie: two touching items of one net, where the second is given another net in the index
+/// and the first gets that net as an extra net (as footprint copper touching a pad of another net
+/// does). The pair is a cross-net contact, so it goes through the net-tie join: the two items must
+/// share a cluster, and the result must be the same at 1, 2 and 8 threads and with the layer split.
+// req: REQ_UI_293
+#[test]
+fn conn_net_tie_joins_nets() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards");
+    for name in ["ecc83/ecc83-pp.kicad_pcb", "pic_programmer/pic_programmer.kicad_pcb", "cm5_minima/CM5_MINIMA_3.kicad_pcb"] {
+        let (b, _) = ticad_model::load(&root.join(name)).unwrap();
+        let base = CopperIndex::build(&b);
+        for i in 0..base.items.len() {
+            for j in i + 1..base.items.len() {
+                let (x, y) = (&base.items[i], &base.items[j]);
+                if x.net.is_none() || x.net != y.net || x.hole_only || y.hole_only || x.fill.is_some() || y.fill.is_some() {
+                    continue;
+                }
+                let common = x.layers.intersect(y.layers);
+                if common.is_empty() || !x.bbox.intersects(&y.bbox) || base.gap_items(i as u32, j as u32, common.iter().next().unwrap(), 1.0) > 0.5 {
+                    continue;
+                }
+                let other = base.items.iter().map(|it| it.net).find(|&n| !n.is_none() && n != x.net).expect("a second net");
+                let mut idx = CopperIndex::build(&b);
+                idx.items[j].net = other;
+                idx.items[i].alt_nets.push(other);
+                let c = ticad_conn::compute(&b, &idx);
+                assert_eq!(c.cluster[i], c.cluster[j], "{name}: the net tie joins the two items");
+                let reference = fingerprint(&pool(1).install(|| ticad_conn::compute(&b, &idx)));
+                for n in [2, 8] {
+                    assert!(fingerprint(&pool(n).install(|| ticad_conn::compute(&b, &idx))) == reference, "{name}: net tie differs at {n} threads");
+                }
+                let split = fingerprint(&ticad_conn::compute_with_split(&b, &idx, 0));
+                assert!(split == reference, "{name}: net tie differs with the layer split");
+                return;
+            }
+        }
+    }
+    panic!("no touching pair of one net on the boards tried");
 }
