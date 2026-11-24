@@ -39,10 +39,10 @@ fn reload(s: &mut Session, p: &PathBuf) -> Board {
     Session::open(p).unwrap().board
 }
 
-// req: REQ_BRD_031
 // The board side of "user names in replies and outputs": `Board::layer_name` and `LayerDef`
 // Display give the user name, and the canonical name still parses. Wiring the replies and fab
 // outputs to it is a later stage 1 task (with `layer.rename`).
+// req: REQ_BRD_031
 #[test]
 fn req_brd_031_user_layer_names_available_for_replies_and_outputs() {
     let (mut s, p) = open("031");
