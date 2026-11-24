@@ -398,7 +398,7 @@ impl TicadServer {
         };
         text(self.e().add_zone(a.net.as_deref(), &a.layers, shape, &z))
     }
-    #[tool(description = "Create or change a netclass in the project file and re-read the rules. `settings`: clearance=0.15 width=0.25 via=0.6/0.3 nets=GND,+3V3,/USB* (net patterns, * and ? wildcards).")]
+    #[tool(description = "Create or change a netclass in the project file and re-read the rules. `settings`: clearance=0.15 width=0.25 via=0.6/0.3 nets=GND,+3V3,/USB* also=/I2C_.* (net patterns: each tried as a * and ? wildcard and as a whole-name regular expression; nets= moves the matching nets into this class, also= adds them while they keep their other classes, the class priority deciding which values apply).")]
     async fn netclass_set(&self, Parameters(a): Parameters<NetclassArg>) -> Result<CallToolResult, ErrorData> {
         let words: Vec<&str> = a.settings.split_whitespace().collect();
         match ticad_engine::structure::NetclassSettings::parse(&words) {
