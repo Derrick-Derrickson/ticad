@@ -1,9 +1,10 @@
 //! An editing session over one board.
 
+use crate::changes::ChangeSet;
 use crate::ops::{self, Op, OpError};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use ticad_geom::CopperIndex;
 use ticad_model::Board;
 use ticad_sexpr::Sexpr;
@@ -27,6 +28,8 @@ pub struct Session {
     pub notes: Vec<String>,
     /// Revision last loaded from or saved to `path` (no unsaved edits when equal to `rev`).
     saved_rev: u64,
+    /// Change publication: one unbounded channel per subscriber, so sending never waits.
+    subscribers: Vec<mpsc::Sender<Arc<ChangeSet>>>,
 }
 
 /// Bounding box of the geometry an op refers to on board `b` (None = unknown or everywhere).
@@ -65,6 +68,13 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             _ => return None,
         },
         Op::SetSetting { .. } => return None,
+        Op::Group(ops) => {
+            let mut r = Rect::EMPTY;
+            for o in ops {
+                r = r.union(&op_bounds(b, o)?);
+            }
+            r
+        }
     })
 }
 
@@ -144,6 +154,7 @@ impl Session {
             dirty_floor: 0,
             notes,
             saved_rev: 0,
+            subscribers: Vec::new(),
         })
     }
 
@@ -163,12 +174,21 @@ impl Session {
         self.redo.clear();
         self.checkpoints.clear();
         self.index = None;
-        self.touch_area(None);
+        self.touch_whole_board();
         Ok(())
     }
 
     pub fn rev(&self) -> u64 {
         self.rev
+    }
+
+    /// Subscribe to the change sets of every later revision, in revision order. Each subscriber
+    /// has its own queue; a subscriber that stops reading only grows its own queue, and a
+    /// dropped receiver is forgotten at the next commit.
+    pub fn subscribe(&mut self) -> mpsc::Receiver<Arc<ChangeSet>> {
+        let (tx, rx) = mpsc::channel();
+        self.subscribers.push(tx);
+        rx
     }
 
     /// Edits since the board was loaded or last saved to its own file?
@@ -185,20 +205,21 @@ impl Session {
         self.orig_board.rules = fresh.rules;
         self.orig_board.custom_rules = fresh.custom_rules;
         self.index = None;
-        self.touch_area(None);
+        self.touch_whole_board();
         Ok(())
     }
 
     /// Apply a group of ops atomically (all or nothing); one undo step.
     pub fn apply(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
         let mut inv = Vec::with_capacity(group.len());
-        let mut area = Some(ticad_model::Rect::EMPTY);
+        let mut changes = ChangeSet::new(self.rev + 1);
         for op in group {
             let before = op_bounds(&self.board, &op);
+            let applied = op.clone();
             match ops::apply(&mut self.board, op) {
                 Ok(i) => {
                     let after = op_bounds(&self.board, &i);
-                    area = grow(area, before, after);
+                    changes.record(&self.board, &applied, &i, union_bounds(before, after));
                     inv.push(i);
                 }
                 Err(e) => {
@@ -213,7 +234,7 @@ impl Session {
         inv.reverse();
         self.undo.push(inv);
         self.redo.clear();
-        self.touch_area(area);
+        self.touch(changes);
         Ok(())
     }
 
@@ -222,7 +243,7 @@ impl Session {
         self.board = b;
         self.undo.clear();
         self.redo.clear();
-        self.touch_area(None);
+        self.touch_whole_board();
     }
 
     /// Areas changed after revision `rev`, or None if unknown (whole board, or log dropped).
@@ -242,47 +263,58 @@ impl Session {
         Some(out)
     }
 
-    /// Apply a stored group (undo/redo), returning its inverse and the area it touched.
-    fn replay(&mut self, g: Vec<Op>) -> (Vec<Op>, Option<ticad_model::Rect>) {
+    /// Apply a stored group (undo/redo), returning its inverse and the change it made.
+    fn replay(&mut self, g: Vec<Op>) -> (Vec<Op>, ChangeSet) {
         let mut inv = Vec::new();
-        let mut area = Some(ticad_model::Rect::EMPTY);
+        let mut changes = ChangeSet::new(self.rev + 1);
         for op in g {
             let before = op_bounds(&self.board, &op);
+            let applied = op.clone();
             let r = ops::apply(&mut self.board, op);
             debug_assert!(r.is_ok(), "replay failed: {r:?}");
             if let Ok(i) = r {
-                area = grow(area, before, op_bounds(&self.board, &i));
+                let after = op_bounds(&self.board, &i);
+                changes.record(&self.board, &applied, &i, union_bounds(before, after));
                 inv.push(i);
             }
         }
         inv.reverse();
-        (inv, area)
+        (inv, changes)
     }
 
     pub fn undo(&mut self) -> bool {
         let Some(g) = self.undo.pop() else { return false };
-        let (inv, area) = self.replay(g);
+        let (inv, changes) = self.replay(g);
         self.redo.push(inv);
-        self.touch_area(area);
+        self.touch(changes);
         true
     }
 
     pub fn redo(&mut self) -> bool {
         let Some(g) = self.redo.pop() else { return false };
-        let (inv, area) = self.replay(g);
+        let (inv, changes) = self.replay(g);
         self.undo.push(inv);
-        self.touch_area(area);
+        self.touch(changes);
         true
     }
 
-    fn touch_area(&mut self, area: Option<ticad_model::Rect>) {
+    /// A change that is not described per item: the whole board may have changed.
+    fn touch_whole_board(&mut self) {
+        self.touch(ChangeSet::whole_board(self.rev + 1));
+    }
+
+    /// Record a new revision made of `changes` and publish it to every subscriber.
+    fn touch(&mut self, mut changes: ChangeSet) {
         self.rev += 1;
-        self.dirty.push((self.rev, area));
+        changes.rev = self.rev;
+        self.dirty.push((self.rev, changes.area));
         if self.dirty.len() > 4096 {
             let cut = self.dirty.len() - 2048;
             self.dirty_floor = self.dirty[cut - 1].0;
             self.dirty.drain(..cut);
         }
+        let changes = Arc::new(changes);
+        self.subscribers.retain(|tx| tx.send(changes.clone()).is_ok());
     }
 
     pub fn checkpoint(&mut self, name: &str) {
@@ -294,7 +326,7 @@ impl Session {
         self.board = b;
         self.undo.clear();
         self.redo.clear();
-        self.touch_area(None);
+        self.touch_whole_board();
         Ok(())
     }
 
@@ -368,7 +400,7 @@ fn label(inv: &[Op]) -> String {
             Op::PlaceFootprint { reference, .. } => moved.push(reference),
             Op::SetZoneFills { .. } => fills += 1,
             Op::SetNet { .. } | Op::SetPadNet { .. } => nets += 1,
-            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } => other += 1,
+            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::Group(_) => other += 1,
         }
     }
     let mut parts = Vec::new();
@@ -396,9 +428,6 @@ fn label(inv: &[Op]) -> String {
     }
 }
 
-fn grow(area: Option<ticad_model::Rect>, a: Option<ticad_model::Rect>, b: Option<ticad_model::Rect>) -> Option<ticad_model::Rect> {
-    match (area, a, b) {
-        (Some(r), Some(a), Some(b)) => Some(r.union(&a).union(&b)),
-        _ => None,
-    }
+fn union_bounds(a: Option<ticad_model::Rect>, b: Option<ticad_model::Rect>) -> Option<ticad_model::Rect> {
+    Some(a?.union(&b?))
 }

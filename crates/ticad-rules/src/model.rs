@@ -158,8 +158,14 @@ impl Rule {
 pub struct RuleSet(pub Vec<Rule>);
 
 impl RuleSet {
+    /// Parse a rules file. Rules that are dropped (a condition that does not parse) are reported
+    /// on stderr, once per parse, with the rule name and the reason.
     pub fn parse(src: &str) -> RuleSet {
-        RuleSet(crate::parse_rules(src))
+        let (rules, errors) = crate::file::parse_rules_checked(src);
+        for e in &errors {
+            eprintln!("ticad-rules: {e}");
+        }
+        RuleSet(rules)
     }
 }
 

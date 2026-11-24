@@ -1,11 +1,12 @@
 //! Typed board model.
 
+use crate::area::RuleArea;
 use crate::store::{HasUuid, Store};
 use crate::layer::{LayerId, LayerSet};
 use crate::units::{Nm, Point, Rect};
 use std::collections::HashMap;
 
-pub use crate::footprint::{Field, FieldStyle, Footprint};
+pub use crate::footprint::{Attrs, Field, FieldStyle, Footprint, MountType};
 pub use crate::pad::Pad;
 
 /// Index into `Board::nets`. `NetId(0)` is always the unconnected net "".
@@ -55,10 +56,11 @@ pub enum Shape {
 pub enum GraphicGeom {
     Simple(Shape),
     Poly(Vec<Point>),
-    /// Text: anchor, string, height, stroke thickness, angle (deg), mirrored. Rendered with the
-    /// stroke font by the renderer; we keep just enough to place it.
+    /// A footprint's text (its Reference and Value, legacy `fp_text` and user text) in absolute
+    /// board coordinates; the keep-upright rule is applied by `TextItem::layout`. Board-level text
+    /// lives in `Board::texts`.
     /// `face`: an outline font (e.g. "FreeMono"); None = KiCad's stroke font.
-    Text { at: Point, text: String, size: (Nm, Nm), thickness: Nm, angle: f64, mirror: bool, justify: String, face: Option<String> },
+    Text { item: crate::annot::TextItem, face: Option<String> },
 }
 
 /// Board or footprint graphic, in *absolute* board coordinates.
@@ -236,6 +238,13 @@ impl ZoneConnection {
     }
 }
 
+impl Zone {
+    /// The keep-out flags, if this zone is a keep-out (rule area) rather than copper.
+    pub fn keepout(&self) -> Option<&Keepout> {
+        self.keepout.as_ref()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Keepout {
     pub tracks: bool,
@@ -243,6 +252,9 @@ pub struct Keepout {
     pub pads: bool,
     pub copperpour: bool,
     pub footprints: bool,
+    /// Keep-in: the zone is a keep-in area (placement or routing) rather than only forbidding
+    /// object types. Stored on the board's `ticad:keep_in` property, see [`crate::area`].
+    pub keep_in: Option<crate::area::KeepIn>,
 }
 
 /// Board-level design rule defaults (from setup + project file netclass "Default").
@@ -375,27 +387,9 @@ pub struct NetClass {
 }
 
 /// KiCad's diff-pair suffix match (BOARD::MatchDpSuffix): the complementary net name for
-/// names ending in P/N or +/- (optionally followed by digits/underscores).
+/// names with a positive or negative suffix (see `diffpair::SUFFIXES`).
 pub fn dp_complement(name: &str) -> Option<String> {
-    let chars: Vec<char> = name.chars().collect();
-    let mut count = 0;
-    for &ch in chars.iter().rev() {
-        count += 1;
-        let comp = match ch {
-            '0'..='9' | '_' => continue,
-            '+' => '-',
-            '-' => '+',
-            'N' => 'P',
-            'P' => 'N',
-            _ => return None,
-        };
-        let cut = chars.len() - count;
-        let mut out: String = chars[..cut].iter().collect();
-        out.push(comp);
-        out.extend(&chars[cut + 1..]);
-        return Some(out);
-    }
-    None
+    crate::diffpair::complement(name)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -421,6 +415,8 @@ pub struct Board {
     pub variants: Vec<crate::variant::Variant>,
     pub groups: Vec<crate::group::Group>,
     pub fab_notes: Vec<crate::fab::FabNote>,
+    /// Board fabrication parameters (see [`crate::fab::FabParams`]).
+    pub fab: crate::fab::FabParams,
     pub regions: Vec<crate::region::Region>,
     pub texts: Vec<crate::annot::TextItem>,
     pub dimensions: Vec<crate::annot::Dimension>,
@@ -431,12 +427,20 @@ pub struct Board {
     pub rules: Rules,
     /// Contents of the sibling `.kicad_dru` (custom design rules), if any.
     pub custom_rules: String,
+    /// Differential pairs the user defined (REQ_RUL_035), stored with the design; inferred
+    /// pairs are not stored (see `diffpair::all_pairs`).
+    pub diff_pairs: Vec<crate::diffpair::DiffPair>,
     /// Per-net class membership and effective values, built once per state of the rules and
     /// net list (see `netclass::NetTable`).
     pub(crate) netclass_table: crate::netclass::TableCache,
 }
 
 impl Board {
+    /// Every rule area: the zones flagged with `keepout`, keep-ins included.
+    pub fn rule_areas(&self) -> Vec<RuleArea> {
+        self.zones.iter().filter_map(RuleArea::from_zone).collect()
+    }
+
     pub fn new() -> Board {
         let mut b = Board::default();
         b.nets.push(String::new());
@@ -544,6 +548,11 @@ impl Board {
         for g in &self.graphics {
             r = r.union(&crate::geom::graphic_bbox(g));
         }
+        for t in &self.texts {
+            for p in t.layout(Point::ZERO, 0.0).bbox {
+                r.add_point(p);
+            }
+        }
         r
     }
 
@@ -563,8 +572,17 @@ impl Board {
         self.net_params(net).map_or(self.rules.clearance, |c| c.clearance)
     }
     /// Are two nets the members of one differential pair?
+    /// Explicit pairs (user definitions) decide first; otherwise the suffix inference decides.
     pub fn is_coupled_pair(&self, a: NetId, b: NetId) -> bool {
-        !a.is_none() && !b.is_none() && dp_complement(self.net_name(a)).as_deref() == Some(self.net_name(b))
+        if a.is_none() || b.is_none() {
+            return false;
+        }
+        let (na, nb) = (self.net_name(a), self.net_name(b));
+        match (crate::diffpair::explicit_pair(self, na), crate::diffpair::explicit_pair(self, nb)) {
+            (Some(p), _) => p.other(na) == Some(nb),
+            (None, Some(_)) => false,
+            (None, None) => dp_complement(na).as_deref() == Some(nb),
+        }
     }
 
     pub fn net_track_width(&self, net: NetId) -> Nm {

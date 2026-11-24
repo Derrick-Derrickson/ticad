@@ -5,6 +5,24 @@ use ticad_geom::prim::{gap, P};
 use ticad_geom::{ItemRef, Prim};
 use ticad_model::*;
 
+/// Item-level properties that need board context (net and class tables, the stack); every other
+/// property name is read through the item's `Reflect` table.
+const BOARD_PROPS: [&str; 7] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint"];
+
+/// Is `name` a property a condition may read (board-aware or in some item's `Reflect` table)?
+fn is_property(name: &str) -> bool {
+    fn in_table<T: Reflect>(name: &str) -> bool {
+        T::property(name).is_some()
+    }
+    BOARD_PROPS.contains(&name)
+        || in_table::<Track>(name)
+        || in_table::<Via>(name)
+        || in_table::<Pad>(name)
+        || in_table::<Footprint>(name)
+        || in_table::<Zone>(name)
+        || in_table::<Graphic>(name)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
     Str(String),
@@ -27,11 +45,14 @@ enum Tok {
     Comma,
 }
 
-fn lex(s: &str) -> Result<Vec<Tok>, String> {
+/// Tokens, and the character position where each one starts.
+fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
     let c: Vec<char> = s.chars().collect();
     let mut i = 0;
     let mut out = Vec::new();
+    let mut pos = Vec::new();
     while i < c.len() {
+        let start = i;
         let ch = c[i];
         if ch.is_whitespace() {
             i += 1;
@@ -80,12 +101,14 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 return Err(format!("unexpected '{ch}'"));
             }
         }
+        pos.resize(out.len(), start);
     }
-    Ok(out)
+    Ok((out, pos))
 }
 
 struct Parser {
     t: Vec<Tok>,
+    pos: Vec<usize>,
     i: usize,
 }
 
@@ -125,6 +148,7 @@ impl Parser {
         Ok(l)
     }
     fn unary(&mut self) -> Result<Expr, String> {
+        let at = self.pos.get(self.i).copied().unwrap_or(0);
         match self.next() {
             Some(Tok::Op(o)) if o == "!" => Ok(Expr::Not(Box::new(self.unary()?))),
             Some(Tok::LParen) => {
@@ -158,8 +182,10 @@ impl Parser {
                         return Err("expected ) after args".into());
                     }
                     Ok(Expr::Call(target, name, args))
-                } else {
+                } else if is_property(&name) {
                     Ok(Expr::Prop(target, name))
+                } else {
+                    Err(format!("unknown property '{id}' at position {at}"))
                 }
             }
             t => Err(format!("unexpected token {t:?}")),
@@ -169,7 +195,8 @@ impl Parser {
 
 impl Expr {
     pub fn parse(s: &str) -> Result<Expr, String> {
-        let mut p = Parser { t: lex(s)?, i: 0 };
+        let (t, pos) = lex(s)?;
+        let mut p = Parser { t, pos, i: 0 };
         let e = p.or()?;
         if p.i < p.t.len() {
             return Err("trailing tokens".into());
@@ -216,15 +243,74 @@ pub struct Ctx<'a> {
     /// When set, the missing item(s) are *unknown* rather than absent: the evaluation
     /// answers "could this match?" (used to bound clearances for GPU filtering).
     pub maybe: Option<char>,
-    /// Per-run memo of (item, area pattern) -> intersects (owned by the caller, e.g. a
+    /// Per-run table of (item, area pattern) -> intersects, read-only (primed by the caller, e.g. a
     /// `Resolver` for one DRC pass, so edits between runs can never see stale entries).
     pub cache: Option<&'a AreaCache>,
 }
 
-pub type AreaCache = std::sync::RwLock<std::collections::HashMap<(ItemRef, String), bool>>;
+/// Area membership by (item, area name), filled before a parallel fan-out (`Resolver::prime_areas`)
+/// and only read during it. A miss is computed without being stored.
+pub type AreaCache = std::collections::HashMap<(ItemRef, String), bool>;
+
+/// Whether any of `prims` touches a zone named `area` (wildcards allowed).
+pub fn area_hit(b: &Board, area: &str, prims: &[Prim]) -> bool {
+    b.zones.iter().filter(|z| wild_eq(area, &z.name)).any(|z| {
+        z.outline.iter().any(|ring| {
+            let poly = Prim::Poly { pts: ring.iter().map(|p| P::from(*p)).collect() };
+            prims.iter().any(|p| gap(p, &poly) <= 0.0)
+        })
+    })
+}
+
+/// The area names a condition tests with `intersectsArea`, `enclosedByArea` or `insideArea`
+/// and a literal argument.
+pub fn area_names(e: &Expr, out: &mut Vec<String>) {
+    match e {
+        Expr::Call(_, name, args) => {
+            if matches!(name.as_str(), "intersectsArea" | "enclosedByArea" | "insideArea") {
+                if let Some(Expr::Str(s)) = args.first() {
+                    out.push(s.clone());
+                }
+            }
+            for a in args {
+                area_names(a, out);
+            }
+        }
+        Expr::Not(x) => area_names(x, out),
+        Expr::Bin(a, _, c) => {
+            area_names(a, out);
+            area_names(c, out);
+        }
+        Expr::Str(_) | Expr::Num(_) | Expr::Prop(..) => {}
+    }
+}
 
 fn wild_eq(pat: &str, s: &str) -> bool {
     glob_match(&pat.to_lowercase(), &s.to_lowercase())
+}
+
+/// KiCad's via type from the copper span, by KiCad's own layer tests (`PCB_VIA::IsBlindVia`,
+/// `IsBuriedVia`): "Through" when both ends are outer layers (the whole stack), "Blind" when
+/// exactly one end is an outer layer, "Buried" when neither is.
+///
+/// Divergence, recorded in ARCH_RULE_002: KiCad's "Micro" is an explicit token in the board file
+/// (`(via micro ...)`), not a layer test, and the model keeps no via type. So a micro via reads as
+/// "Blind" here, `A.Via_Type == 'Micro'` never matches, and `isMicroVia()` is false.
+fn via_type(b: &Board, v: &Via) -> &'static str {
+    let stack = b.copper_stack();
+    let at = |l: LayerId| stack.iter().position(|x| *x == l);
+    match (at(v.layers.0), at(v.layers.1)) {
+        (Some(x), Some(y)) => {
+            let last = stack.len() - 1;
+            let outer = |p: usize| p == 0 || p == last;
+            match (outer(x), outer(y)) {
+                (true, true) => "Through",
+                (false, false) => "Buried",
+                _ => "Blind",
+            }
+        }
+        _ => "Through",
+    }
 }
 
 fn type_name(it: ItemRef) -> &'static str {
@@ -233,7 +319,7 @@ fn type_name(it: ItemRef) -> &'static str {
         ItemRef::Via(_) => "Via",
         ItemRef::Pad { .. } => "Pad",
         ItemRef::ZoneFill { .. } => "Zone",
-        ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } => "Graphic",
+        ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_) => "Graphic",
     }
 }
 
@@ -276,28 +362,60 @@ impl Ctx<'_> {
                 }
                 ItemRef::Graphic(i) => b.graphics[i as usize].layer.name(),
                 ItemRef::FpGraphic { fp, idx } => b.footprints[fp as usize].graphics[idx as usize].layer.name(),
+                ItemRef::Text(t) => b.texts[t as usize].layer.name(),
             }),
-            "Reference" => match s.item {
-                ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => Val::S(b.footprints[fp as usize].reference.clone()),
+            // The footprint's reference designator and library id (`Reference` in its table).
+            "Reference" | "Component" | "Footprint" => match s.item {
+                ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => {
+                    let key = if name == "Footprint" { "Library_Id" } else { "Reference" };
+                    b.footprints.get(fp as usize).and_then(|f| f.get(key).ok()).map_or(Val::Null, |v| self.value(v))
+                }
                 _ => Val::Null,
             },
-            "Pad_Type" => match s.item {
-                ItemRef::Pad { fp, pad } => Val::S(
-                    match b.footprints[fp as usize].pads[pad as usize].kind {
-                        PadKind::ThruHole => "Through-hole",
-                        PadKind::Smd => "SMD",
-                        PadKind::Connect => "Edge connector",
-                        PadKind::NpThruHole => "NPTH, mechanical",
-                    }
-                    .into(),
-                ),
-                _ => Val::Null,
-            },
-            "Via_Type" => match s.item {
-                ItemRef::Via(_) => Val::S("Through".into()),
-                _ => Val::Null,
-            },
-            _ => Val::Null,
+            "Via_Type" => self.via_kind(s.item).map_or(Val::Null, |t| Val::S(t.into())),
+            _ => self.reflected(s.item, name).map_or(Val::Null, |v| self.value(v)),
+        }
+    }
+
+    /// The via type of a via item (see `via_type`); `None` for other items.
+    fn via_kind(&self, it: ItemRef) -> Option<&'static str> {
+        match it {
+            ItemRef::Via(i) => self.b.vias.nth(i as usize).map(|v| via_type(self.b, v)),
+            _ => None,
+        }
+    }
+
+    /// The `Reflect` value of property `name` of the item. A pad reads its own table only: the
+    /// footprint's properties that a pad can be asked for (`Reference`, `Component`, `Footprint`)
+    /// are handled in `prop`, so `Value`, `Locked`, `UUID` and the rest are the pad's own or null.
+    fn reflected(&self, it: ItemRef, name: &str) -> Option<Value> {
+        let b = self.b;
+        match it {
+            ItemRef::Track(i) => b.tracks.nth(i as usize)?.get(name).ok(),
+            ItemRef::Via(i) => b.vias.nth(i as usize)?.get(name).ok(),
+            ItemRef::Pad { fp, pad } => b.footprints.get(fp as usize)?.pads.get(pad as usize)?.get(name).ok(),
+            ItemRef::FpGraphic { fp, idx } => b.footprints.get(fp as usize)?.graphics.get(idx as usize)?.get(name).ok(),
+            ItemRef::ZoneFill { zone, .. } => b.zones.get(zone as usize)?.get(name).ok(),
+            ItemRef::Graphic(i) => b.graphics.get(i as usize)?.get(name).ok(),
+            // Board text has no `Reflect` table: only the board-aware properties apply to it.
+            ItemRef::Text(_) => None,
+        }
+    }
+
+    /// A `Reflect` value as a condition value.
+    fn value(&self, v: Value) -> Val {
+        match v {
+            Value::Bool(x) => Val::B(x),
+            Value::Int(n) => Val::N(n as f64),
+            Value::Float(x) | Value::Angle(x) => Val::N(x),
+            Value::Str(s) => Val::S(s),
+            Value::Length(n) => Val::N(n as f64),
+            Value::OptLength(n) => n.map_or(Val::Null, |n| Val::N(n as f64)),
+            Value::OptAngle(a) => a.map_or(Val::Null, Val::N),
+            Value::Net(n) => Val::S(self.b.net_name(n).to_owned()),
+            Value::Layer(l) => Val::S(l.name()),
+            Value::Layers(set) => Val::S(set.iter().map(|l| l.name()).collect::<Vec<_>>().join(",")),
+            Value::Point(_) | Value::Size(..) => Val::Null,
         }
     }
 
@@ -318,23 +436,13 @@ impl Ctx<'_> {
         match name {
             "intersectsArea" | "enclosedByArea" | "insideArea" => {
                 let area = arg(0);
-                let key = (s.item, area.clone());
                 let cacheable = !s.prims.is_empty() && !matches!(s.item, ItemRef::Track(u32::MAX));
                 if let (true, Some(c)) = (cacheable, self.cache) {
-                    if let Some(v) = c.read().unwrap().get(&key) {
+                    if let Some(v) = c.get(&(s.item, area.clone())) {
                         return Val::B(*v);
                     }
                 }
-                let v = b.zones.iter().filter(|z| wild_eq(&area, &z.name)).any(|z| {
-                    z.outline.iter().any(|ring| {
-                        let poly = Prim::Poly { pts: ring.iter().map(|p| P::from(*p)).collect() };
-                        s.prims.iter().any(|p| gap(p, &poly) <= 0.0)
-                    })
-                });
-                if let (true, Some(c)) = (cacheable, self.cache) {
-                    c.write().unwrap().insert(key, v);
-                }
-                Val::B(v)
+                Val::B(area_hit(b, &area, s.prims))
             }
             "inDiffPair" => {
                 let pat = arg(0);
@@ -357,6 +465,26 @@ impl Ctx<'_> {
                 Val::B(match s.item {
                     ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => wild_eq(&r, &b.footprints[fp as usize].reference),
                     _ => false,
+                })
+            }
+            // A custom footprint field by name (`Reference` and `Value` are the footprint's own).
+            "getField" => {
+                let (ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. }) = s.item else { return Val::Null };
+                let f = &b.footprints[fp as usize];
+                let key = arg(0);
+                match key.to_lowercase().as_str() {
+                    "reference" => Val::S(f.reference.clone()),
+                    "value" => Val::S(f.value.clone()),
+                    _ => f.fields.iter().find(|x| wild_eq(&key, &x.name)).map_or(Val::Null, |x| Val::S(x.text.clone())),
+                }
+            }
+            // KiCad's via predicates on the via type. `isMicroVia()` is not mapped: see `via_type`.
+            "isBlindVia" | "isBuriedVia" | "isBlindBuriedVia" => {
+                let kind = self.via_kind(s.item);
+                Val::B(match name {
+                    "isBlindVia" => kind == Some("Blind"),
+                    "isBuriedVia" => kind == Some("Buried"),
+                    _ => matches!(kind, Some("Blind" | "Buried")),
                 })
             }
             "existsOnLayer" => {
@@ -488,5 +616,14 @@ mod tests {
         assert_eq!(r[0].constraint(&RuleKind::Clearance).unwrap().min, Some(100_000));
         assert_eq!(r[0].kind, RuleKind::Clearance);
         assert_eq!(r[0].values.0[0].0, LayerSel::Outer);
+    }
+    #[test]
+    fn unparsed_condition_drops_only_its_rule_and_is_reported() {
+        let src = "(version 1)\n(rule \"bad\" (constraint clearance (min 0.1mm)) (condition \"A.Parent == 'x'\"))\n(rule \"ok\" (constraint clearance (min 0.2mm)))";
+        let (rules, errors) = crate::file::parse_rules_checked(src);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].name, "ok");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("\"bad\"") && errors[0].contains("unknown property 'A.Parent'"), "{}", errors[0]);
     }
 }
