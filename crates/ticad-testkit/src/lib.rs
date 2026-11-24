@@ -1,19 +1,21 @@
 //! Test support: the command parity helper and the paths of corpus boards and fixtures.
 //!
-//! `parity` runs one registry command on three fresh engines, through `Registry::invoke`, through
-//! the tl line of `format_line` and through the MCP tool call, and asserts that the three saved
-//! boards are byte-identical, the replies equal and the undo history one entry longer in each.
-//! It compares saved files, not in-memory structures, and fails when any front-end refuses the
-//! command, so it cannot pass vacuously.
+//! `parity` runs one registry command on three fresh engines: through `Registry::invoke`, through
+//! the tl front-end (`ticad_dsl::exec_line`) on the canonical line from `format_line`, and through
+//! the MCP server (`TicadServer::call_generated`, the path the server takes for generated tools).
+//! It asserts that the three saved boards are byte-identical, the replies equal and the undo
+//! history one entry longer in each. It compares saved files, not in-memory structures, and fails
+//! when any front-end refuses the command, so it cannot pass vacuously.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ticad_dsl::generated::format_line;
 use ticad_edit::Registry;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::Engine;
+use ticad_mcp::TicadServer;
 
 /// The corpus board `name`: `corpus/boards/<name>/<name>.kicad_pcb`, searched upwards from this
 /// crate. Panics when it does not exist.
@@ -23,7 +25,9 @@ pub fn corpus(name: &str) -> PathBuf {
     here.ancestors().map(|a| a.join(&rel)).find(|p| p.exists()).unwrap_or_else(|| panic!("corpus board {name} not found"))
 }
 
-/// A test fixture file `name` in this crate's `fixtures` directory. Panics when it does not exist.
+/// A test fixture file `name` in the directory `crates/ticad-testkit/fixtures`, which is shared
+/// by every crate in the workspace: a fixture used by more than one test goes there, and any
+/// crate's tests may read it. Panics when it does not exist.
 pub fn fixture(name: &str) -> PathBuf {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join(name);
     assert!(p.exists(), "fixture {} not found", p.display());
@@ -44,6 +48,11 @@ pub fn saved_bytes(e: &mut Engine) -> Vec<u8> {
 /// Run `id` with `params` through all three front-ends on fresh engines opened from `board`, and
 /// assert that they agree. The tl line is the canonical one from `format_line`. Returns the saved
 /// bytes of the registry run.
+///
+/// The MCP leg calls the server's own generated-tool dispatch. When a hand-written tool of the
+/// same name shadows the generated one (as `place` does for `place.move` until T1.068), the server
+/// does not serve the generated tool; the helper then prints a warning to stderr and checks the
+/// generated tool directly, so that leg does not exercise the path clients reach for that name.
 pub fn parity(board: &Path, id: &str, params: Params) -> Vec<u8> {
     let line = {
         let reg = ticad_edit::commands::registry();
@@ -68,19 +77,23 @@ pub fn parity_with_tl(board: &Path, id: &str, params: Params, tl: impl FnOnce(&R
     let tl_leg = {
         let mut e = open(board, &reg);
         let before = history_len(&e);
-        let reply = ticad_dsl::generated::exec(&mut e, &line).unwrap_or_else(|| panic!("tl refused '{line}': not a registry command line"));
-        Leg::new("tl", reply.is_error, reply.text, history_len(&e) - before, saved_bytes(&mut e))
+        let res = ticad_dsl::exec_line(&mut e, &line).unwrap_or_else(|| panic!("tl: no command in '{line}'"));
+        Leg::new("tl", res.reply.is_error, res.reply.text, history_len(&e) - before, saved_bytes(&mut e))
     };
 
     let mcp_leg = {
         let name = mcp_name(&reg, id);
-        // The generated tool of the command, as the MCP server serves it. A hand-written tool of
-        // the same name takes priority in the server, so it is not what is called here.
-        let mut e = open(board, &reg);
-        let before = history_len(&e);
-        let result = ticad_mcp::generated::call(&reg, &mut e, &name, json_args(&params).as_ref()).unwrap_or_else(|| panic!("no MCP tool {name} for {id}"));
+        let args = json_args(&params);
+        let engine = Arc::new(Mutex::new(open(board, &reg)));
+        let before = history_len(&engine.lock().unwrap_or_else(|p| p.into_inner()));
+        let server = TicadServer::shared(engine.clone()).with_registry(reg.clone());
+        let result = server.call_generated(&name, args.as_ref()).unwrap_or_else(|| {
+            eprintln!("parity: MCP tool '{name}' for {id} is hand-written and shadows the generated tool; checking the generated tool");
+            ticad_mcp::generated::call(&reg, &mut engine.lock().unwrap_or_else(|p| p.into_inner()), &name, args.as_ref()).unwrap_or_else(|| panic!("no MCP tool {name} for {id}"))
+        });
         let v = serde_json::to_value(&result).expect("tool result serialises");
         let text = v["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
+        let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
         Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, history_len(&e) - before, saved_bytes(&mut e))
     };
 
