@@ -5,7 +5,7 @@ use crate::layer::{LayerId, LayerSet};
 use crate::units::{Nm, Point, Rect};
 use std::collections::HashMap;
 
-pub use crate::footprint::Footprint;
+pub use crate::footprint::{Attrs, Footprint, MountType};
 pub use crate::pad::Pad;
 
 /// Index into `Board::nets`. `NetId(0)` is always the unconnected net "".

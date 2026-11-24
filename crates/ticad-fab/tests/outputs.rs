@@ -30,7 +30,7 @@ fn bom_groups_counts_and_orders_naturally() {
     let mut b = board();
     // Mark one resistor DNP: still on the BOM, counted 0.
     let i = b.footprints.iter().position(|f| f.reference == "R1").unwrap();
-    b.footprints[i].attrs.push("dnp".into());
+    b.footprints[i].attrs.dnp = true;
     let s = spec(
         r#"[[output]]
 file = "{board}-bom.csv"
