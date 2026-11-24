@@ -71,7 +71,7 @@ fn zone(net: NetId, gap: Nm, bridge: Nm) -> Zone {
         name: "GND".into(),
         priority: 0,
         outline: vec![vec![at(0.0, 0.0), at(5.0, 0.0), at(5.0, 5.0), at(0.0, 5.0)]],
-        fills: vec![],
+        fills: vec![].into(),
         clearance: 0,
         min_thickness: mm(0.2),
         thermal_gap: gap,
@@ -99,9 +99,9 @@ fn board(custom: &str, min: f64) -> Board {
         "netclass_assignments": {"DIFF_P": ["Pair"], "DIFF_N": ["Pair"]}
     }});
     apply_settings(&mut b, &settings_from_json(&pro));
-    b.rules.clearance = mm(0.2);
-    b.rules.min_clearance = mm(min);
-    b.rules.pad_to_mask = mm(0.05);
+    std::sync::Arc::make_mut(&mut b.rules).clearance = mm(0.2);
+    std::sync::Arc::make_mut(&mut b.rules).min_clearance = mm(min);
+    std::sync::Arc::make_mut(&mut b.rules).pad_to_mask = mm(0.05);
     b.custom_rules = custom.to_owned();
     b
 }
@@ -156,7 +156,7 @@ fn req_rul_007_overlapping_rules_resolve_in_documented_order() {
     assert_eq!(res.clearance_source(&b, track_on(s), track_on(s), None), (mm(0.2), Level::NetClass));
     // ... and the minimum (0.15) beats the board clearance it would otherwise give (0.1).
     let mut b = board("", 0.15);
-    b.rules.clearance = mm(0.1);
+    std::sync::Arc::make_mut(&mut b.rules).clearance = mm(0.1);
     let res = Resolver::new(&b);
     assert_eq!(res.clearance_source(&b, track_on(s), track_on(s), None), (mm(0.15), Level::BoardMinimum));
 
