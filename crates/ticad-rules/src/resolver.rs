@@ -305,12 +305,14 @@ impl Resolver {
     }
 
     /// The `MinOptMax` of a pair constraint (`diff_pair_width`, `diff_pair_gap`) on `layer` for
-    /// the pair whose positive and negative nets are `pos` and `neg`. The values resolve for the
-    /// pair as one object: rules see side A as `pos` and side B as `neg`, and the default is the
-    /// pair's net class value.
-    pub fn pair_value(&self, b: &Board, kind: &RuleKind, pos: Subject, neg: Subject, layer: Option<LayerId>) -> MinOptMax {
+    /// the differential pair the subjects `a` and `c` are the two nets of. The values resolve for
+    /// the pair as one object, so the order of the arguments does not matter: rules see side A as
+    /// the pair's positive net and side B as its negative net, and the default is the positive
+    /// net's class value. `None` when `a` and `c` are not the two nets of one pair.
+    pub fn pair_value(&self, b: &Board, kind: &RuleKind, a: Subject, c: Subject, layer: Option<LayerId>) -> Option<MinOptMax> {
+        let (pos, neg) = ordered_pair(b, a, c)?;
         let ctx = Ctx { b, a: pos, bb: Some(neg), layer, cache: Some(&self.areas), maybe: None };
-        self.overlay(&ctx, Self::default_value(b, kind, pos.net), kind, layer)
+        Some(self.overlay(&ctx, Self::default_value(b, kind, pos.net), kind, layer))
     }
 
     /// The (min, max) limits DRC enforces for `kind` on `it`; the same resolution as `value`.
@@ -324,5 +326,20 @@ impl Resolver {
     pub fn severity(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> Severity {
         let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
         self.limit_rule(&ctx, kind, layer).map_or(Severity::Error, |(_, s)| s)
+    }
+}
+
+/// The two subjects of a differential pair in a fixed order (positive, negative), or `None` when
+/// `a` and `c` are not the two nets of one pair.
+fn ordered_pair<'a>(b: &Board, a: Subject<'a>, c: Subject<'a>) -> Option<(Subject<'a>, Subject<'a>)> {
+    let (na, nc) = (b.net_name(a.net), b.net_name(c.net));
+    let pair = crate::diffpair::pair_of(b, na)?;
+    if pair.other(na)? != nc {
+        return None;
+    }
+    if pair.positive == na {
+        Some((a, c))
+    } else {
+        Some((c, a))
     }
 }

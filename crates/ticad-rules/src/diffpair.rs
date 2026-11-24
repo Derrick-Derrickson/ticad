@@ -16,9 +16,16 @@ pub fn pair_name_of(b: &Board, net: NetId) -> Option<String> {
     pair_of(b, b.net_name(net)).map(|p| p.name)
 }
 
-/// The class of the differential pair `net` is in (`A.DiffPairClass`): the net class of the
-/// net, which is the class of both nets of a pair. `None` when the net is in no pair.
+/// The positive net of the differential pair `net` is in, `None` when it is in no pair.
+pub fn positive_net_of(b: &Board, net: NetId) -> Option<NetId> {
+    b.net(&pair_of(b, b.net_name(net))?.positive)
+}
+
+/// The class of the differential pair `net` is in (`A.DiffPairClass`). The class belongs to the
+/// pair, not to either net: it is the net class of the pair's positive net, so both nets of a
+/// pair give the same answer even when their own net classes differ. `None` when the net is in
+/// no pair; `Default` when the positive net is in no class.
 pub fn pair_class_of(b: &Board, net: NetId) -> Option<String> {
-    pair_of(b, b.net_name(net))?;
-    Some(b.netclass_for(net).map_or("Default".to_owned(), |c| c.name.clone()))
+    let pos = positive_net_of(b, net)?;
+    Some(b.netclass_for(pos).map_or("Default".to_owned(), |c| c.name.clone()))
 }
