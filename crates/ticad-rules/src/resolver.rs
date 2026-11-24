@@ -1,6 +1,6 @@
 //! Rule resolution: clearance, hole clearance, item limits and the GPU encoding.
 
-use crate::{model::{MinOptMax, RuleKind, RuleSet, Severity}, scope::{AreaCache, Ctx, Subject}};
+use crate::{model::{MinOptMax, RuleKind, RuleSet, Severity}, scope::{area_hit, area_names, AreaCache, Ctx, Subject}};
 use ticad_geom::ItemRef;
 use ticad_model::*;
 
@@ -57,6 +57,32 @@ impl Resolver {
             // a zone's own clearance drives the filler, not DRC.
             ItemRef::Pad { fp, pad } => b.footprints[fp as usize].pads[pad as usize].clearance,
             _ => None,
+        }
+    }
+
+    /// Fills the area-membership table for `subjects` and every area name the custom rules test.
+    /// Call it before a parallel fan-out: the lookups made during the fan-out are then read-only.
+    /// Items not listed are still resolved, just without the table.
+    pub fn prime_areas<'a>(&mut self, b: &Board, subjects: impl IntoIterator<Item = Subject<'a>>) {
+        let mut names = Vec::new();
+        for r in self.custom.iter() {
+            if let Some(c) = &r.condition {
+                area_names(c, &mut names);
+            }
+        }
+        names.sort();
+        names.dedup();
+        if names.is_empty() {
+            return;
+        }
+        for s in subjects {
+            if s.prims.is_empty() || matches!(s.item, ticad_geom::ItemRef::Track(u32::MAX)) {
+                continue;
+            }
+            for n in &names {
+                let v = area_hit(b, n, s.prims);
+                self.areas.insert((s.item, n.clone()), v);
+            }
         }
     }
 

@@ -221,7 +221,42 @@ pub struct Ctx<'a> {
     pub cache: Option<&'a AreaCache>,
 }
 
-pub type AreaCache = std::sync::RwLock<std::collections::HashMap<(ItemRef, String), bool>>;
+/// Area membership by (item, area name), filled before a parallel fan-out (`Resolver::prime_areas`)
+/// and only read during it. A miss is computed without being stored.
+pub type AreaCache = std::collections::HashMap<(ItemRef, String), bool>;
+
+/// Whether any of `prims` touches a zone named `area` (wildcards allowed).
+pub fn area_hit(b: &Board, area: &str, prims: &[Prim]) -> bool {
+    b.zones.iter().filter(|z| wild_eq(area, &z.name)).any(|z| {
+        z.outline.iter().any(|ring| {
+            let poly = Prim::Poly { pts: ring.iter().map(|p| P::from(*p)).collect() };
+            prims.iter().any(|p| gap(p, &poly) <= 0.0)
+        })
+    })
+}
+
+/// The area names a condition tests with `intersectsArea`, `enclosedByArea` or `insideArea`
+/// and a literal argument.
+pub fn area_names(e: &Expr, out: &mut Vec<String>) {
+    match e {
+        Expr::Call(_, name, args) => {
+            if matches!(name.as_str(), "intersectsArea" | "enclosedByArea" | "insideArea") {
+                if let Some(Expr::Str(s)) = args.first() {
+                    out.push(s.clone());
+                }
+            }
+            for a in args {
+                area_names(a, out);
+            }
+        }
+        Expr::Not(x) => area_names(x, out),
+        Expr::Bin(a, _, c) => {
+            area_names(a, out);
+            area_names(c, out);
+        }
+        Expr::Str(_) | Expr::Num(_) | Expr::Prop(..) => {}
+    }
+}
 
 fn wild_eq(pat: &str, s: &str) -> bool {
     glob_match(&pat.to_lowercase(), &s.to_lowercase())
@@ -318,23 +353,13 @@ impl Ctx<'_> {
         match name {
             "intersectsArea" | "enclosedByArea" | "insideArea" => {
                 let area = arg(0);
-                let key = (s.item, area.clone());
                 let cacheable = !s.prims.is_empty() && !matches!(s.item, ItemRef::Track(u32::MAX));
                 if let (true, Some(c)) = (cacheable, self.cache) {
-                    if let Some(v) = c.read().unwrap().get(&key) {
+                    if let Some(v) = c.get(&(s.item, area.clone())) {
                         return Val::B(*v);
                     }
                 }
-                let v = b.zones.iter().filter(|z| wild_eq(&area, &z.name)).any(|z| {
-                    z.outline.iter().any(|ring| {
-                        let poly = Prim::Poly { pts: ring.iter().map(|p| P::from(*p)).collect() };
-                        s.prims.iter().any(|p| gap(p, &poly) <= 0.0)
-                    })
-                });
-                if let (true, Some(c)) = (cacheable, self.cache) {
-                    c.write().unwrap().insert(key, v);
-                }
-                Val::B(v)
+                Val::B(area_hit(b, &area, s.prims))
             }
             "inDiffPair" => {
                 let pat = arg(0);

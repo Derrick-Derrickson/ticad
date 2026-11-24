@@ -11,12 +11,16 @@ pub use ticad_rules::Resolver;
 pub mod silk;
 
 use rayon::prelude::*;
+use ticad_geom::par::{par_items, par_tiles, NoCtx};
 use ticad_geom::prim::{gap, seg_seg, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
 /// KiCad's DRC epsilon (ADVANCED_CFG m_DRCEpsilon = 0.5 µm): violations must exceed this.
 pub const DRC_EPSILON: f64 = 500.0;
+
+/// Edge of the square tiles the pairwise checks are scheduled in (nm, 10 mm).
+pub const DRC_TILE: Nm = 10_000_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Violation {
@@ -99,7 +103,9 @@ pub fn run_with(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&tic
         Some(bp) => copper_clearance_gpu(b, idx, bp, opt),
         None => copper_clearance(b, idx, opt),
     };
-    // KiCad reports an item pair once, not once per shared layer.
+    // KiCad reports an item pair once, not once per shared layer. The entry kept is the first in
+    // the stable key order, so it does not depend on the order the tasks finished in.
+    sort_violations(b, &mut out);
     let mut seen = std::collections::HashSet::new();
     out.retain(|v| {
         let mut k = v.items.clone();
@@ -126,7 +132,25 @@ pub fn run_with(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&tic
             });
         }
     }
+    sort_violations(b, &mut out);
     out
+}
+
+/// Key of a violation for the stable order of the list: check, layer, position, item UUIDs and
+/// the values.
+type ViolationKey = (&'static str, i32, Nm, Nm, Vec<String>, Option<Nm>, Option<Nm>);
+
+fn violation_key(b: &Board, v: &Violation) -> ViolationKey {
+    (v.kind, v.layer.map_or(-1, |l| l.0 as i32), v.pos.x, v.pos.y, v.items.iter().map(|i| item_uuid_any(b, *i)).collect(), v.required, v.actual)
+}
+
+/// Sorts violations by `violation_key`. The sort is stable, so equal keys keep their merge order.
+fn sort_violations(b: &Board, v: &mut Vec<Violation>) {
+    let keys: Vec<ViolationKey> = v.iter().map(|x| violation_key(b, x)).collect();
+    let mut order: Vec<usize> = (0..v.len()).collect();
+    order.sort_by(|&i, &j| keys[i].cmp(&keys[j]));
+    let mut taken: Vec<Option<Violation>> = std::mem::take(v).into_iter().map(Some).collect();
+    *v = order.into_iter().map(|i| taken[i].take().expect("each index once")).collect();
 }
 
 fn is_capsule_item(it: &ticad_geom::CopperItem) -> bool {
@@ -193,7 +217,8 @@ fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out:
 /// containment pass catches items lying wholly inside another net's polygon or fill.
 pub fn copper_clearance_gpu(b: &Board, idx: &CopperIndex, bp: &ticad_gpu::CapsuleBroadphase, opt: &DrcOptions) -> Vec<Violation> {
     let tstart = std::time::Instant::now();
-    let res = Resolver::new(b);
+    let mut res = Resolver::new(b);
+    res.prime_areas(b, idx.items.iter().map(subj));
     let max_clear = res.max_clearance(b);
     let bb = b.bbox().union(&idx.items.iter().fold(Rect::EMPTY, |r, it| r.union(&it.bbox)));
     let (ox, oy) = (bb.min.x as f64, bb.min.y as f64);
@@ -313,7 +338,9 @@ pub fn copper_clearance_gpu(b: &Board, idx: &CopperIndex, bp: &ticad_gpu::Capsul
         eprintln!("  exact pair gaps + containment: {} item pairs in {:?}", map.len(), t1.elapsed());
     }
     // A gap at or beyond the largest clearance anywhere can never violate: skip rule work.
-    let pairs: Vec<((u32, u32), f64)> = map.into_iter().filter(|(_, g)| *g < max_clear as f64).collect();
+    // Sorted by item pair: the HashMap order is random, the judged list must not be.
+    let mut pairs: Vec<((u32, u32), f64)> = map.into_iter().filter(|(_, g)| *g < max_clear as f64).collect();
+    pairs.sort_unstable_by_key(|p| p.0);
     if prof {
         eprintln!("  {} pairs need rule resolution, {:?}", pairs.len(), t1.elapsed());
     }
@@ -380,7 +407,8 @@ fn judge_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, g: f
 /// Hybrid: capsule-vs-capsule candidates from the GPU, everything involving polygons, arcs,
 /// fills or holes on the CPU (fills stay in their slab index, which the CPU handles well).
 pub fn copper_clearance_gpu_caps(b: &Board, idx: &CopperIndex, bp: &ticad_gpu::CapsuleBroadphase, opt: &DrcOptions) -> Vec<Violation> {
-    let res = Resolver::new(b);
+    let mut res = Resolver::new(b);
+    res.prime_areas(b, idx.items.iter().map(subj));
     let max_clear = res.max_clearance(b);
     let bb = b.bbox().union(&idx.items.iter().fold(Rect::EMPTY, |r, it| r.union(&it.bbox)));
     let (ox, oy) = (bb.min.x as f64, bb.min.y as f64);
@@ -421,59 +449,96 @@ pub fn copper_clearance_gpu_caps(b: &Board, idx: &CopperIndex, bp: &ticad_gpu::C
             v.into_iter()
         })
         .collect();
-    out.extend(cpu_pairs(b, idx, &res, max_clear, opt, true));
+    out.extend(cpu_pairs(b, idx, &res, max_clear, opt, true, DRC_TILE));
     out
 }
 
-fn cpu_pairs(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &DrcOptions, skip_capsule_pairs: bool) -> Vec<Violation> {
-    (0..idx.items.len() as u32)
-        .into_par_iter()
-        .flat_map_iter(|i| {
-            let it = &idx.items[i as usize];
-            let mut v = Vec::new();
-            // In a region check, fills (whose boxes span the board) are reached from the other
-            // item: via their nearby edges or because they contain it.
-            if opt.region.is_some_and(|r| !r.intersects(&it.bbox) || it.fill.is_some()) {
-                return v.into_iter();
+/// Checks every pair an item owns against the items it is near, for one item `i`.
+#[allow(clippy::too_many_arguments)]
+fn cpu_item(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &DrcOptions, skip_capsule_pairs: bool, i: u32, v: &mut Vec<Violation>) {
+    let it = &idx.items[i as usize];
+    // In a region check, fills (whose boxes span the board) are reached from the other
+    // item: via their nearby edges or because they contain it.
+    if opt.region.is_some_and(|r| !r.intersects(&it.bbox) || it.fill.is_some()) {
+        return;
+    }
+    let cap_i = is_capsule_item(it);
+    let mut cand = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for l in it.layers.iter() {
+        cand.clear();
+        idx.query(l, &it.bbox.inflate(max_clear + 1), &mut cand);
+        // Fills are indexed by their edges: an item lying wholly inside another net's
+        // fill has no nearby fill edge, so add the fills containing it explicitly.
+        if it.fill.is_none() && !it.prims.is_empty() {
+            for f in idx.fills_containing(l, it.prims[0].anchor()) {
+                cand.push((f, 0));
             }
-            let cap_i = is_capsule_item(it);
-            let mut cand = Vec::new();
-            let mut seen = std::collections::HashSet::new();
-            for l in it.layers.iter() {
-                cand.clear();
-                idx.query(l, &it.bbox.inflate(max_clear + 1), &mut cand);
-                // Fills are indexed by their edges: an item lying wholly inside another net's
-                // fill has no nearby fill edge, so add the fills containing it explicitly.
-                if it.fill.is_none() && !it.prims.is_empty() {
-                    for f in idx.fills_containing(l, it.prims[0].anchor()) {
-                        cand.push((f, 0));
-                    }
-                }
-                for &(j, _) in &cand {
-                    // Each pair once, from its lower index. In a region check a pair whose
-                    // lower item lies outside the region is checked from the higher one.
-                    let lower_checked = opt.region.is_none_or(|r| {
-                        let jt = &idx.items[j as usize];
-                        jt.fill.is_none() && r.intersects(&jt.bbox)
-                    });
-                    if j == i || (j < i && lower_checked) || !seen.insert(j) {
-                        continue;
-                    }
-                    if skip_capsule_pairs && cap_i && is_capsule_item(&idx.items[j as usize]) {
-                        continue;
-                    }
-                    check_pair(b, idx, res, i, j, &mut v);
-                }
+        }
+        for &(j, _) in &cand {
+            // Each pair once, from its lower index. In a region check a pair whose
+            // lower item lies outside the region is checked from the higher one.
+            let lower_checked = opt.region.is_none_or(|r| {
+                let jt = &idx.items[j as usize];
+                jt.fill.is_none() && r.intersects(&jt.bbox)
+            });
+            if j == i || (j < i && lower_checked) || !seen.insert(j) {
+                continue;
             }
-            v.into_iter()
-        })
-        .collect()
+            if skip_capsule_pairs && cap_i && is_capsule_item(&idx.items[j as usize]) {
+                continue;
+            }
+            check_pair(b, idx, res, i, j, v);
+        }
+    }
+}
+
+/// The pairwise CPU checks as (check, tile) tasks: each item is checked in the fixed-size tile
+/// that holds its box corner, tiles run through `par_tiles`, and their outputs are merged in tile
+/// order. Items with an empty box run as one more task. Every pair is still produced by exactly
+/// one item, as before, so the set of violations is the same at any tile size.
+fn cpu_pairs(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &DrcOptions, skip_capsule_pairs: bool, tile: Nm) -> Vec<Violation> {
+    let region = idx.items.iter().fold(Rect::EMPTY, |r, it| r.union(&it.bbox));
+    let mut by_tile: std::collections::BTreeMap<(Nm, Nm), Vec<u32>> = std::collections::BTreeMap::new();
+    let mut loose = Vec::new();
+    for (i, it) in idx.items.iter().enumerate() {
+        if it.bbox.is_empty() {
+            loose.push(i as u32);
+            continue;
+        }
+        let p = it.bbox.min;
+        by_tile.entry((p.x.div_euclid(tile), p.y.div_euclid(tile))).or_default().push(i as u32);
+    }
+    let per_tile = par_tiles(region, tile, &NoCtx, |_, rect, _| {
+        let mut v = Vec::new();
+        if let Some(list) = by_tile.get(&(rect.min.x.div_euclid(tile), rect.min.y.div_euclid(tile))) {
+            for &i in list {
+                cpu_item(b, idx, res, max_clear, opt, skip_capsule_pairs, i, &mut v);
+            }
+        }
+        v
+    })
+    .expect("no cancellation");
+    let per_loose = par_items(&loose, &NoCtx, |_, &i, _| {
+        let mut v = Vec::new();
+        cpu_item(b, idx, res, max_clear, opt, skip_capsule_pairs, i, &mut v);
+        v
+    })
+    .expect("no cancellation");
+    per_tile.into_iter().chain(per_loose).flatten().collect()
 }
 
 pub fn copper_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
-    let res = Resolver::new(b);
+    copper_clearance_with_tile(b, idx, opt, DRC_TILE)
+}
+
+/// `copper_clearance` with the tiles of the schedule set to `tile` nm.
+pub fn copper_clearance_with_tile(b: &Board, idx: &CopperIndex, opt: &DrcOptions, tile: Nm) -> Vec<Violation> {
+    assert!(tile > 0, "tile size must be positive");
+    let mut res = Resolver::new(b);
+    res.prime_areas(b, idx.items.iter().map(subj));
     let max_clear = res.max_clearance(b);
-    cpu_pairs(b, idx, &res, max_clear, opt, false)
+    cpu_pairs(b, idx, &res, max_clear, opt, false, tile)
 }
 
 #[allow(dead_code)]
