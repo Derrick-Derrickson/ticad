@@ -4,6 +4,7 @@ use ticad_model::integrity::{check_integrity, Kind};
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_geom::ItemRef;
 use ticad_model::netgroup::{self, Member, MatchedGroup, Measure, NetGroup, Reference};
+use ticad_model::pinpair::PadKey;
 use ticad_model::read::from_sexpr;
 use ticad_model::{NetId, Point};
 use ticad_rules::groups::{dangling_group_rules, within_tolerance};
@@ -96,6 +97,11 @@ const BUS_RULES: &str = "\
 (rule \"len-off\" (constraint length (max 99mm)) (condition \"A.inNetGroup('BUS')\") (enabled no))
 (rule \"unrelated\" (constraint length (max 1mm)) (condition \"A.NetName == 'A'\"))";
 
+/// A pin-pair end: the reference and number as written, and the pad UUID.
+fn pin_key(reference: &str, number: &str, uuid: &str) -> PadKey {
+    PadKey { reference: reference.into(), number: number.into(), uuid: uuid.into() }
+}
+
 /// A subject that is the net `n` (a stand-in item with no geometry).
 fn subject(n: NetId) -> Subject<'static> {
     Subject { item: ItemRef::Track(u32::MAX), net: n, prims: &[] }
@@ -114,7 +120,7 @@ fn req_rul_038_groups_of_nets_or_pin_pairs_targeted_by_rules() {
         members: vec![
             Member::Net("A".into()),
             Member::DiffPair("USB_D_P".into()),
-            Member::PinPair { net: "A".into(), from: "R1.1".into(), to: "R1.2".into() },
+            Member::PinPair { net: "A".into(), from: pin_key("R1", "1", "p-1"), to: pin_key("R1", "2", "p-2") },
         ],
     });
     // Length, delay and skew rules target the group from the rules file.
@@ -173,8 +179,8 @@ fn req_rul_038_group_member_that_is_gone_reported_by_integrity() {
             Member::Net("A".into()),
             Member::Net("GONE".into()),
             Member::DiffPair("NO_PAIR".into()),
-            Member::PinPair { net: "A".into(), from: "R9.1".into(), to: "R1.1".into() },
-            Member::PinPair { net: "A".into(), from: "R1.1".into(), to: "R1.2".into() },
+            Member::PinPair { net: "A".into(), from: pin_key("R9", "1", "nope"), to: pin_key("R1", "1", "p-1") },
+            Member::PinPair { net: "A".into(), from: pin_key("R1", "1", "p-1"), to: pin_key("R1", "2", "p-2") },
         ],
     });
     // Nothing is dropped from the definition: every member is kept and the bad ones are reported.

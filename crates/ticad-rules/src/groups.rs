@@ -13,11 +13,11 @@ use ticad_model::Board;
 
 use crate::model::{MinOptMax, RuleKind, Severity};
 use crate::resolver::Resolver;
-use crate::scope::{net_group_names, targets_net_group};
+use crate::scope::{net_group_names, targets_net_group, Expr};
 
-/// The limit a rule sets on a group, and the severity of that rule.
+/// The limit a rule sets on a group or pin pair, and the severity of that rule.
 #[derive(Clone, Debug, PartialEq)]
-pub struct GroupLimit {
+pub struct RuleLimit {
     pub rule: String,
     pub values: MinOptMax,
     pub severity: Severity,
@@ -32,11 +32,11 @@ pub struct GroupLimits {
     /// The matched group of this name, if one is defined (the first, when there are several).
     pub matched: Option<MatchedGroup>,
     /// The last enabled length rule that targets the group (nanometres).
-    pub length: Option<GroupLimit>,
+    pub length: Option<RuleLimit>,
     /// The last enabled delay rule that targets the group (picoseconds).
-    pub delay: Option<GroupLimit>,
+    pub delay: Option<RuleLimit>,
     /// The last enabled skew rule that targets the group (length skew, nanometres).
-    pub skew: Option<GroupLimit>,
+    pub skew: Option<RuleLimit>,
 }
 
 impl Resolver {
@@ -45,24 +45,28 @@ impl Resolver {
     /// for its kind, as for every other rule kind.
     pub fn group_limits(&self, b: &Board, group: &str) -> Option<GroupLimits> {
         let g = b.net_groups.group(group)?;
-        let rule_for = |kind: RuleKind| {
-            let mut out = None;
-            for r in self.custom.iter().filter(|r| r.enabled && r.kind == kind) {
-                let Some(values) = r.constraint(&kind) else { continue };
-                if r.condition.as_ref().is_some_and(|c| targets_net_group(c, group)) {
-                    out = Some(GroupLimit { rule: r.name.clone(), values: values.clone(), severity: r.severity });
-                }
-            }
-            out
-        };
+        let targets = |c: &Expr| targets_net_group(c, group);
         Some(GroupLimits {
             group: group.to_owned(),
             members: g.members.clone(),
             matched: b.net_groups.matched.iter().find(|m| m.group == group).cloned(),
-            length: rule_for(RuleKind::Length),
-            delay: rule_for(RuleKind::Delay),
-            skew: rule_for(RuleKind::Skew),
+            length: self.last_targeting(RuleKind::Length, targets),
+            delay: self.last_targeting(RuleKind::Delay, targets),
+            skew: self.last_targeting(RuleKind::Skew, targets),
         })
+    }
+
+    /// The last enabled rule of `kind` whose condition `targets` accepts, with its values and
+    /// severity. Shared by the group and pin-pair targets.
+    pub(crate) fn last_targeting(&self, kind: RuleKind, targets: impl Fn(&Expr) -> bool) -> Option<RuleLimit> {
+        let mut out = None;
+        for r in self.custom.iter().filter(|r| r.enabled && r.kind == kind) {
+            let Some(values) = r.constraint(&kind) else { continue };
+            if r.condition.as_ref().is_some_and(&targets) {
+                out = Some(RuleLimit { rule: r.name.clone(), values: values.clone(), severity: r.severity });
+            }
+        }
+        out
     }
 }
 

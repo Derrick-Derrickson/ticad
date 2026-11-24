@@ -11,4 +11,5 @@ ticad-sexpr = { path = "../ticad-sexpr" }
 serde_json = "1"
 
 [dev-dependencies]
+ticad-core = { path = "../ticad-core" }
 ticad-project = { path = "../ticad-project" }

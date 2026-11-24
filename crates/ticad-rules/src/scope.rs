@@ -286,7 +286,8 @@ pub fn area_names(e: &Expr, out: &mut Vec<String>) {
 }
 
 /// The net groups (in file order) that hold `net`: as a net member, or through the differential
-/// pair the net is in. Pin pairs are not matched here (T1.074 gives them their own targets).
+/// pair the net is in. A pin pair member is not a net member, so it does not match here; pin
+/// pairs are targeted by `A.inPinPair` (see `Resolver::pin_pair_limits`).
 fn net_groups_of(b: &Board, net: NetId) -> impl Iterator<Item = &ticad_model::netgroup::NetGroup> {
     use ticad_model::netgroup::Member;
     let pair = crate::diffpair::pair_name_of(b, net);
@@ -340,6 +341,17 @@ pub fn net_group_names(e: &Expr, out: &mut Vec<String>) {
         }
         Expr::Not(x) => net_group_names(x, out),
         Expr::Str(_) | Expr::Num(_) | Expr::Prop(..) => {}
+    }
+}
+
+/// Does the condition target the pin pair `pair`? True when it names the pair with
+/// `A.inPinPair(pattern)`, or when one side of an `&&` does. Such a rule is a pin-pair rule:
+/// `Resolver::pin_pair_limits` reads it, and it never applies to a net or an item.
+pub fn targets_pin_pair(e: &Expr, pair: &str) -> bool {
+    match e {
+        Expr::Call('A', n, args) if n == "inPinPair" => matches!(args.first(), Some(Expr::Str(p)) if wild_eq(p, pair)),
+        Expr::Bin(l, op, r) if op == "&&" => targets_pin_pair(l, pair) || targets_pin_pair(r, pair),
+        _ => false,
     }
 }
 
@@ -524,6 +536,9 @@ impl Ctx<'_> {
                 let pat = arg(0);
                 Val::B(net_groups_of(b, s.net).any(|g| wild_eq(&pat, &g.name)))
             }
+            // `A.inPinPair('near')`: a pin-pair rule. No net or item is a pin pair as a whole, so
+            // the condition is false here and the rule is read by `Resolver::pin_pair_limits`.
+            "inPinPair" => Val::B(false),
             "hasNetclass" | "hasExactNetclass" => {
                 let c = b.netclass_for(s.net).map_or("Default".to_owned(), |c| c.name.clone());
                 Val::B(if name == "hasNetclass" { wild_eq(&arg(0), &c) } else { arg(0) == c })

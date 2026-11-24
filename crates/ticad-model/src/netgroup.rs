@@ -1,7 +1,7 @@
 //! Net groups and matched groups (REQ_RUL_038, REQ_RTE_069).
 //!
 //! A net group names members: nets, differential pairs (by pair name) or pin pairs (a net and
-//! two pads written `REF.PAD`). A matched group holds its members within a tolerance of the
+//! two pads, held as `pinpair::PadKey` and so identified by pad UUID). A matched group holds its members within a tolerance of the
 //! longest member or of a set target; the tolerance is in nanometres for length and in
 //! picoseconds for delay, so all the arithmetic stays in integers.
 //!
@@ -17,9 +17,10 @@ use std::collections::BTreeMap;
 
 use ticad_sexpr::Sexpr;
 
-use crate::board::{Board, NetId};
+use crate::board::Board;
 use crate::diffpair::all_pairs;
 use crate::ext::{self, Value};
+use crate::pinpair::{self, PadKey};
 
 /// Extension property key on the board node.
 const KEY: &str = "net_groups";
@@ -30,8 +31,8 @@ pub enum Member {
     Net(String),
     /// A differential pair, by its name (explicit or inferred, see `diffpair::all_pairs`).
     DiffPair(String),
-    /// Two pads of one net, `from` and `to` written as `REF.PAD`.
-    PinPair { net: String, from: String, to: String },
+    /// Two pads of one net, by UUID (see `pinpair::PadKey`).
+    PinPair { net: String, from: PadKey, to: PadKey },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,9 +119,12 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ext::ExtError> {
                 .map(|m| match m {
                     Member::Net(n) => map(&[("kind", s("net")), ("name", s(n))]),
                     Member::DiffPair(n) => map(&[("kind", s("diff_pair")), ("name", s(n))]),
-                    Member::PinPair { net, from, to } => {
-                        map(&[("kind", s("pin_pair")), ("net", s(net)), ("from", s(from)), ("to", s(to))])
-                    }
+                    Member::PinPair { net, from, to } => map(&[
+                        ("kind", s("pin_pair")),
+                        ("net", s(net)),
+                        ("from", pinpair::pad_value(&pinpair::refresh(b, from))),
+                        ("to", pinpair::pad_value(&pinpair::refresh(b, to))),
+                    ]),
                 })
                 .collect();
             map(&[("name", s(&grp.name)), ("members", Value::List(members))])
@@ -179,8 +183,8 @@ fn read_member(m: &BTreeMap<String, Value>) -> Option<Member> {
         "diff_pair" => Member::DiffPair(text(m, "name")?.to_owned()),
         "pin_pair" => Member::PinPair {
             net: text(m, "net")?.to_owned(),
-            from: text(m, "from")?.to_owned(),
-            to: text(m, "to")?.to_owned(),
+            from: pinpair::read_pad(m.get("from"))?,
+            to: pinpair::read_pad(m.get("to"))?,
         },
         _ => return None,
     })
@@ -230,7 +234,13 @@ pub fn missing_members(b: &Board) -> Vec<(String, String)> {
                 Member::DiffPair(n) if !pairs.iter().any(|p| &p.name == n) => Some(format!("differential pair `{n}` is not on the board")),
                 Member::PinPair { net, from, to } => match b.net(net) {
                     None => Some(format!("pin pair net `{net}` is not on the board")),
-                    Some(id) => [from, to].iter().find(|p| !pad_on_net(b, p, id)).map(|p| format!("pin pair pad `{p}` is not a pad of net `{net}`")),
+                    Some(id) => [from, to]
+                        .into_iter()
+                        .find(|p| !pinpair::pad_on_net(b, p, id))
+                        .map(|p| {
+                            let p = pinpair::refresh(b, p);
+                            format!("pin pair pad `{}.{}` is not a pad of net `{net}`", p.reference, p.number)
+                        }),
                 },
                 _ => None,
             };
@@ -240,13 +250,6 @@ pub fn missing_members(b: &Board) -> Vec<(String, String)> {
         }
     }
     out
-}
-
-/// Is `REF.PAD` a pad of a footprint on the board that is on net `net`? The pad is looked up by
-/// reference text; T1.074 (pin-pair targets, pads followed by UUID) replaces this lookup.
-fn pad_on_net(b: &Board, r: &str, net: NetId) -> bool {
-    let Some((refd, pad)) = r.rsplit_once('.') else { return false };
-    b.footprints.iter().any(|f| f.reference == refd && f.pads.iter().any(|p| p.number == pad && p.net == net))
 }
 
 /// Definitions that cannot be used as written, as `(group, message)` pairs: a group name defined

@@ -19,6 +19,7 @@ pub mod layerdefs;
 pub mod pad;
 pub mod padshape;
 pub mod padstack;
+pub mod pinpair;
 pub mod par;
 pub mod netclass;
 pub mod numeric;
