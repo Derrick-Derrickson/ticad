@@ -30,6 +30,8 @@ pub struct CommandSpec {
     /// MCP tool name.
     pub mcp_name: Option<String>,
     pub example: Option<String>,
+    /// A long operation: the job system runs it off the calling thread with progress and cancel.
+    pub long: bool,
 }
 
 impl CommandSpec {
