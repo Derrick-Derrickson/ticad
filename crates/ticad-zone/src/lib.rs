@@ -212,9 +212,10 @@ pub fn fill_all_with_span(b: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Point>
 /// The board without zone fills (fills must not knock out themselves).
 fn strip_fills(b: &Board) -> Board {
     let mut c = b.clone();
-    for z in &mut c.zones {
-        z.fills.clear();
-    }
+    // Only zones that have fills are touched, and a fresh empty Arc replaces their polygons (no
+    // deep copy of the old ones).
+    let filled: Vec<_> = c.zones.iter_ids().filter(|(_, z)| !z.fills.is_empty()).map(|(id, _)| id).collect();
+    c.zones.for_each_mut(&filled, |_, z| z.fills = Default::default());
     c
 }
 
@@ -254,7 +255,7 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
         let same = !z.net.is_none() && (it.net == z.net || it.has_net(z.net));
         let them = Subject { item: it.item, net: it.net, prims: &it.prims };
         if it.hole_only {
-            let hc = res.hole_clearance(b, zs, them, Some(l)).max(z.clearance) as f64;
+            let hc = res.hole_clearance(b, zs, false, them, true, Some(l)).max(z.clearance) as f64;
             for p in &it.prims {
                 knock.extend(prim_shape(p, hc));
             }
@@ -272,12 +273,14 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
                         }
                     }
                     _ => {
-                        let gap = p.thermal_gap.unwrap_or(z.thermal_gap) as f64;
-                        let spoke_w = p.thermal_bridge_width.unwrap_or(z.thermal_bridge_width).max(z.min_thickness) as f64;
+                        // Pad values where set, else the zone's (the resolver's one thermal rule).
+                        let t = ticad_rules::Resolver::thermal(b, fp, pad, z);
+                        let gap = t.gap as f64;
+                        let spoke_w = t.bridge_width.max(z.min_thickness) as f64;
                         for pr in &it.prims {
                             gaps.extend(prim_shape(pr, gap));
                         }
-                        let ang = p.thermal_bridge_angle.unwrap_or(if matches!(p.shape, PadShape::Circle) { 45.0 } else { 90.0 });
+                        let ang = t.bridge_angle;
                         let reach = (p.size.0.max(p.size.1) as f64) / 2.0 + gap + z.min_thickness as f64 * 2.0;
                         for k in 0..4 {
                             let a = (p.angle + ang + 90.0 * k as f64).to_radians();
@@ -320,7 +323,7 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
                 }
                 // Pad (or footprint) local clearance wins; otherwise the hole clearance.
                 let me = Subject { item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 }, net: p.net, prims: &[] };
-                let r = d.size.0.min(d.size.1) as f64 / 2.0 + p.clearance.unwrap_or_else(|| res.hole_clearance(b, zs, me, Some(l))) as f64;
+                let r = d.size.0.min(d.size.1) as f64 / 2.0 + p.clearance.unwrap_or_else(|| res.hole_clearance(b, zs, false, me, true, Some(l))) as f64;
                 knock.extend(prim_shape(&Prim::Cap { a: P::from(c), b: P::from(c), r: 0.0 }, r));
             }
         }
