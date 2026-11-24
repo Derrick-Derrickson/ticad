@@ -6,6 +6,7 @@
 //! * `file`: the `.kicad_dru` parser.
 //! * `diffpair`: differential pairs, inferred from names or defined by the user.
 //! * `resolver`: clearance, hole clearance, item limits and the GPU encoding.
+//! * `xnet`: extended nets, signal paths through two-pin series passives.
 
 pub mod diffpair;
 pub mod file;
@@ -13,6 +14,7 @@ pub mod model;
 pub mod netclass;
 pub mod resolver;
 pub mod scope;
+pub mod xnet;
 
 pub use file::parse_rules;
 pub use model::{LayerSel, LayerValues, MinOptMax, Rule, RuleKind, RuleSet, Severity};
