@@ -233,7 +233,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     }
     let mut b = Board::new();
     b.version = root.child_str("version").and_then(|v| v.parse().ok()).unwrap_or(0);
-    b.thickness = root.child("general").map_or(1_600_000, |g| mm(g.child("thickness").and_then(|t| t.arg(0))));
+    let general = root.child("general").map_or(1_600_000, |g| mm(g.child("thickness").and_then(|t| t.arg(0))));
 
     if let Some(ls) = root.child("layers") {
         for l in ls.args() {
@@ -246,6 +246,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
         }
     }
     crate::layerdefs::read(&mut b, root);
+    crate::stack::read(&mut b, root, general);
     let copper = b.copper_layers();
 
     if let Some(setup) = root.child("setup") {
