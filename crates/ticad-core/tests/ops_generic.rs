@@ -53,7 +53,7 @@ fn zone(uuid: &str) -> Zone {
         name: "z".into(),
         priority: 0,
         outline: vec![vec![Point::mm(0.0, 0.0), Point::mm(5.0, 0.0), Point::mm(5.0, 5.0)]],
-        fills: vec![],
+        fills: Default::default(),
         clearance: 200_000,
         min_thickness: 250_000,
         thermal_gap: 500_000,
@@ -146,7 +146,7 @@ fn same(i: Item) -> (Item, Item) {
 /// that is fully determined by `nets`, so it is left out).
 fn snap(b: &Board) -> String {
     let mut b = b.clone();
-    b.net_index.clear();
+    std::sync::Arc::make_mut(&mut b.net_index).clear();
     format!("{b:?}")
 }
 

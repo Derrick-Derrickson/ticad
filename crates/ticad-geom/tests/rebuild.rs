@@ -50,8 +50,9 @@ fn rebuild_matches_fresh_build() {
         same(&re, &CopperIndex::build(&b), &b);
 
         // A changed fill must not be shared.
-        if let Some(z) = b.zones.iter_mut().find(|z| z.keepout.is_none() && !z.fills.is_empty()) {
-            z.fills[0].1[0].x += 10_000;
+        let zid = b.zones.iter_ids().find(|(_, z)| z.keepout.is_none() && !z.fills.is_empty()).map(|(id, _)| id);
+        if let Some(zid) = zid {
+            std::sync::Arc::make_mut(&mut b.zones.get_mut(zid).unwrap().fills)[0].1[0].x += 10_000;
             let re2 = re.rebuild(&b);
             assert!(!re2.shares_fills_with(&re), "{name}: changed fills must be rebuilt");
             same(&re2, &CopperIndex::build(&b), &b);

@@ -1,5 +1,6 @@
 //! Rule resolution: clearance, hole clearance, item limits and the GPU encoding.
 
+use crate::precedence::Level;
 use crate::{model::{MinOptMax, RuleKind, RuleSet, Severity}, scope::{area_hit, area_names, AreaCache, Ctx, Subject}, xnet::{ExtendedNet, XNets}};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, CopperItem, ItemRef};
@@ -104,10 +105,16 @@ impl Resolver {
 
     /// Required copper clearance between two items on `layer`. Pure: no memo, no lock.
     pub fn clearance(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>) -> Nm {
+        self.clearance_source(b, a, c, layer).0
+    }
+
+    /// The clearance and the precedence level that supplied it (see `precedence`). This is the
+    /// only place the clearance order is coded; `clearance` returns its value.
+    pub fn clearance_source(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>) -> (Nm, Level) {
         let min = b.rules.min_clearance;
         let (la, lc) = (Self::local(b, a.item), Self::local(b, c.item));
         if la.is_some() || lc.is_some() {
-            return la.unwrap_or(0).max(lc.unwrap_or(0)).max(min);
+            return (la.unwrap_or(0).max(lc.unwrap_or(0)).max(min), Level::PadOverride);
         }
         if self.has_custom_clearance {
             let ctx = Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas), maybe: None };
@@ -120,7 +127,7 @@ impl Resolver {
             }
             if let Some(v) = hit {
                 // Custom rules override the board minimum (only local overrides are clamped).
-                return v;
+                return (v, Level::CustomRule);
             }
         }
         let mut implicit = None;
@@ -129,14 +136,21 @@ impl Resolver {
             implicit = gap(a.net).or(gap(c.net));
         }
         let nc = |n: NetId| b.net_clearance(n);
-        let mut v = implicit.unwrap_or_else(|| nc(a.net).max(nc(c.net)));
+        let (mut v, mut level) = match implicit {
+            Some(g) => (g, Level::PairGap),
+            None => (nc(a.net).max(nc(c.net)), Level::NetClass),
+        };
         // Implicit results are max'ed with "classic" local clearances (zones) and the board min.
         for it in [a.item, c.item] {
             if let ItemRef::ZoneFill { zone, .. } = it {
                 v = v.max(b.zones[zone as usize].clearance);
             }
         }
-        v.max(min)
+        if v < min {
+            v = min;
+            level = Level::BoardMinimum;
+        }
+        (v, level)
     }
 
     /// Upper bound on the clearance item `a` can require against *any* other item (sound:
@@ -225,6 +239,34 @@ impl Resolver {
     }
 }
 
+/// Thermal relief of one pad in one zone: the pad's value where it sets one, else the zone's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thermal {
+    pub gap: Nm,
+    pub bridge_width: Nm,
+    /// Spoke angle in degrees (KiCad defaults: 45 for round pads, 90 otherwise).
+    pub bridge_angle: f64,
+}
+
+impl Resolver {
+    /// Solder mask expansion of pad `pad` of footprint `fp`: the pad's `mask_margin` in place of
+    /// the board's `pad_to_mask`.
+    pub fn mask_expansion(b: &Board, fp: u32, pad: u32) -> Nm {
+        b.footprints[fp as usize].pads[pad as usize].mask_margin.unwrap_or(b.rules.pad_to_mask)
+    }
+
+    /// Thermal relief of pad `pad` of footprint `fp` connected to `zone`.
+    pub fn thermal(b: &Board, fp: u32, pad: u32, zone: &Zone) -> Thermal {
+        let p = &b.footprints[fp as usize].pads[pad as usize];
+        let round = matches!(p.shape, PadShape::Circle);
+        Thermal {
+            gap: p.thermal_gap.unwrap_or(zone.thermal_gap),
+            bridge_width: p.thermal_bridge_width.unwrap_or(zone.thermal_bridge_width),
+            bridge_angle: p.thermal_bridge_angle.unwrap_or(if round { 45.0 } else { 90.0 }),
+        }
+    }
+}
+
 impl Resolver {
     /// Board-level default for `kind`: the limits DRC enforces and the preferred value tools use.
     fn default_limits(b: &Board, kind: &RuleKind) -> MinOptMax {
@@ -254,6 +296,8 @@ impl Resolver {
                 MinOptMax { min: Some(c), opt: Some(c), max: None }
             }
             RuleKind::HoleClearance => MinOptMax { min: Some(r.min_hole_clearance), ..Default::default() },
+            RuleKind::DiffPairWidth => MinOptMax { opt: nc.map(|c| c.diff_pair_width).filter(|v| *v > 0), ..Default::default() },
+            RuleKind::DiffPairGap => MinOptMax { opt: nc.map(|c| c.diff_pair_gap).filter(|v| *v > 0), ..Default::default() },
             _ => MinOptMax::default(),
         }
     }
@@ -341,6 +385,17 @@ impl Resolver {
         out
     }
 
+    /// The `MinOptMax` of a pair constraint (`diff_pair_width`, `diff_pair_gap`) on `layer` for
+    /// the differential pair the subjects `a` and `c` are the two nets of. The values resolve for
+    /// the pair as one object, so the order of the arguments does not matter: rules see side A as
+    /// the pair's positive net and side B as its negative net, and the default is the positive
+    /// net's class value. `None` when `a` and `c` are not the two nets of one pair.
+    pub fn pair_value(&self, b: &Board, kind: &RuleKind, a: Subject, c: Subject, layer: Option<LayerId>) -> Option<MinOptMax> {
+        let (pos, neg) = ordered_pair(b, a, c)?;
+        let ctx = Ctx { b, a: pos, bb: Some(neg), layer, cache: Some(&self.areas), maybe: None };
+        Some(self.overlay(&ctx, Self::default_value(b, kind, pos.net), kind, layer))
+    }
+
     /// The (min, max) limits DRC enforces for `kind` on `it`; the same resolution as `value`.
     pub fn item_limits(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> (Option<Nm>, Option<Nm>) {
         let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
@@ -352,5 +407,20 @@ impl Resolver {
     pub fn severity(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> Severity {
         let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
         self.limit_rule(&ctx, kind, layer).map_or(Severity::Error, |(_, s)| s)
+    }
+}
+
+/// The two subjects of a differential pair in a fixed order (positive, negative), or `None` when
+/// `a` and `c` are not the two nets of one pair.
+fn ordered_pair<'a>(b: &Board, a: Subject<'a>, c: Subject<'a>) -> Option<(Subject<'a>, Subject<'a>)> {
+    let (na, nc) = (b.net_name(a.net), b.net_name(c.net));
+    let pair = crate::diffpair::pair_of(b, na)?;
+    if pair.other(na)? != nc {
+        return None;
+    }
+    if pair.positive == na {
+        Some((a, c))
+    } else {
+        Some((c, a))
     }
 }
