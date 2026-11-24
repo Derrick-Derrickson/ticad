@@ -13,7 +13,7 @@ fn board(rules: &str) -> Board {
     }
     b.rules.track_width = 250_000;
     b.rules.min_track_width = 100_000;
-    b.rules.netclasses.clear();
+    b.rules.netclasses_mut().clear();
     b.intern_net("N");
     b.custom_rules = rules.to_owned();
     b

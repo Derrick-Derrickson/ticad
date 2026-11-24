@@ -1,0 +1,3 @@
+# Command IDs (and aliases) shipped in a release, one per line. Appended to at each release,
+# never edited or removed: a renamed command keeps its old ID as an alias (REQ_UI_236).
+# Checked by crates/ticad-edit/tests/lint.rs.

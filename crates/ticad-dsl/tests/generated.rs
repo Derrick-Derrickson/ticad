@@ -121,3 +121,11 @@ fn tl_unknown_parameter_reports_command_usage() {
     assert!(err.contains("too many values"), "{err}");
     assert!(parse_line(&reg, "nothing here").unwrap().is_none());
 }
+
+#[test]
+fn keep_params_show_no_default_in_usage() {
+    let reg = ticad_edit::commands::registry();
+    let u = ticad_dsl::generated::usage(reg.get("place.move").unwrap());
+    assert!(u.contains("[x:length(mm)]") && u.contains("[rotation:angle(deg)]"), "{u}");
+    assert!(!u.contains("NaN") && !u.contains("9223372036854"), "{u}");
+}

@@ -244,9 +244,61 @@ pub struct Rules {
     pub ignored: Vec<String>,
     /// Thermal spokes a zone-connected pad needs ("min_resolved_spokes", KiCad default 2).
     pub min_resolved_spokes: u32,
-    pub netclasses: Vec<NetClass>,
-    /// net name -> netclass index
-    pub net_to_class: HashMap<String, usize>,
+    /// Read through [`Rules::netclasses`]; changed only through [`Rules::netclasses_mut`], so
+    /// the per-net class table (see `netclass`) knows when to rebuild.
+    netclasses: Vec<NetClass>,
+    /// net name -> indices of the classes it is explicitly assigned to (in stored order).
+    /// Read through [`Rules::net_to_class`], changed through [`Rules::net_to_class_mut`].
+    net_to_class: HashMap<String, Vec<usize>>,
+    /// Identity of the current netclass contents: renewed by every mutable access to them.
+    pub(crate) generation: Generation,
+}
+
+/// A process-wide unique stamp for one state of a board's netclass rules. Equality of
+/// `Rules` ignores it (two rule sets with the same contents are equal).
+#[derive(Clone, Copy)]
+pub(crate) struct Generation(pub(crate) u64);
+
+impl Generation {
+    pub(crate) fn fresh() -> Generation {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Generation(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+/// Prints nothing identifying: a generation is not part of the rules' contents.
+impl std::fmt::Debug for Generation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Generation")
+    }
+}
+
+impl PartialEq for Generation {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Rules {
+    /// The net classes, in declaration order (indices are what `net_to_class` stores).
+    pub fn netclasses(&self) -> &[NetClass] {
+        &self.netclasses
+    }
+    /// Change the net classes (values, patterns, the list itself). Invalidates the per-net
+    /// class table, which is rebuilt on the next lookup.
+    pub fn netclasses_mut(&mut self) -> &mut Vec<NetClass> {
+        self.generation = Generation::fresh();
+        &mut self.netclasses
+    }
+    /// Explicit net -> class assignments (indices into [`Rules::netclasses`]).
+    pub fn net_to_class(&self) -> &HashMap<String, Vec<usize>> {
+        &self.net_to_class
+    }
+    /// Change the explicit assignments; invalidates the per-net class table.
+    pub fn net_to_class_mut(&mut self) -> &mut HashMap<String, Vec<usize>> {
+        self.generation = Generation::fresh();
+        &mut self.net_to_class
+    }
 }
 
 impl Default for Rules {
@@ -271,6 +323,7 @@ impl Default for Rules {
             min_resolved_spokes: 2,
             netclasses: Vec::new(),
             net_to_class: HashMap::new(),
+            generation: Generation::fresh(),
         }
     }
 }
@@ -278,11 +331,22 @@ impl Default for Rules {
 #[derive(Clone, Debug, PartialEq)]
 pub struct NetClass {
     pub name: String,
-    pub clearance: Nm,
-    pub track_width: Nm,
-    pub via_diameter: Nm,
-    pub via_drill: Nm,
-    pub diff_pair_gap: Nm,
+    // Parameters: `None` when the class does not set it (the key is absent in the project
+    // file), so a net in several classes takes it from the next class that does.
+    pub clearance: Option<Nm>,
+    pub track_width: Option<Nm>,
+    pub via_diameter: Option<Nm>,
+    pub via_drill: Option<Nm>,
+    pub diff_pair_gap: Option<Nm>,
+    pub microvia_diameter: Option<Nm>,
+    pub microvia_drill: Option<Nm>,
+    pub diff_pair_width: Option<Nm>,
+    pub diff_pair_via_gap: Option<Nm>,
+    /// KiCad class priority: lower wins. Classes without one rank after those with one, in
+    /// declaration order. The Default class always ranks last.
+    pub priority: Option<i64>,
+    /// Net name patterns, each tried as a wildcard (`*`, `?`) and as a regular expression,
+    /// anchored to the whole name (KiCad's `netclass_patterns`).
     pub patterns: Vec<String>,
 }
 
@@ -343,6 +407,9 @@ pub struct Board {
     pub rules: Rules,
     /// Contents of the sibling `.kicad_dru` (custom design rules), if any.
     pub custom_rules: String,
+    /// Per-net class membership and effective values, built once per state of the rules and
+    /// net list (see `netclass::NetTable`).
+    pub(crate) netclass_table: crate::netclass::TableCache,
 }
 
 impl Board {
@@ -456,22 +523,20 @@ impl Board {
         r
     }
 
-    /// Netclass applying to a net (falls back to the Default class / board rules).
+    /// Netclass applying to a net: the highest-priority class it belongs to (falls back to
+    /// the Default class / board rules). See `netclass::classes_of` for all memberships.
     pub fn netclass_for(&self, net: NetId) -> Option<&NetClass> {
-        let name = self.net_name(net);
-        if let Some(&i) = self.rules.net_to_class.get(name) {
-            return self.rules.netclasses.get(i);
-        }
-        for c in &self.rules.netclasses {
-            if c.patterns.iter().any(|p| glob_match(p, name)) {
-                return Some(c);
-            }
-        }
-        self.rules.netclasses.iter().find(|c| c.name == "Default")
+        crate::netclass::best_class(self, net).map(|i| &self.rules.netclasses()[i])
+    }
+
+    /// The net's effective class parameters (per-parameter fall-through across its classes).
+    /// Every consumer of class values goes through this, never through `netclass_for`.
+    pub fn net_params(&self, net: NetId) -> Option<crate::netclass::Effective<'_>> {
+        crate::netclass::effective(self, net)
     }
 
     pub fn net_clearance(&self, net: NetId) -> Nm {
-        self.netclass_for(net).map_or(self.rules.clearance, |c| c.clearance)
+        self.net_params(net).map_or(self.rules.clearance, |c| c.clearance)
     }
     /// Are two nets the members of one differential pair?
     pub fn is_coupled_pair(&self, a: NetId, b: NetId) -> bool {
@@ -479,7 +544,7 @@ impl Board {
     }
 
     pub fn net_track_width(&self, net: NetId) -> Nm {
-        self.netclass_for(net).map_or(self.rules.track_width, |c| c.track_width)
+        self.net_params(net).map_or(self.rules.track_width, |c| c.track_width)
     }
 }
 
