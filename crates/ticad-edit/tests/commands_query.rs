@@ -116,6 +116,9 @@ fn commands_query_make_no_commit() {
         ("query.placement_score", Params::new()),
         ("query.layers", Params::new()),
         ("view.render", Params::new().text("tokens", "32")),
+        ("object.get", Params::new().text("target", "U3")),
+        ("object.kinds", Params::new()),
+        ("object.props", Params::new().text("kind", "track")),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

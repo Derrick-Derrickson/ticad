@@ -3353,6 +3353,7 @@ dependencies = [
 name = "ticad-edit"
 version = "0.2.0"
 dependencies = [
+ "ticad-core",
  "ticad-engine",
  "ticad-model",
  "ticad-render",
