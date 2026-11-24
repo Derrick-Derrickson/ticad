@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 ticad-engine = { path = "../ticad-engine" }
 ticad-dsl = { path = "../ticad-dsl" }
+ticad-edit = { path = "../ticad-edit" }
 ticad-model = { path = "../ticad-model" }
 ticad-render = { path = "../ticad-render" }
 rmcp = { version = "3.9", features = ["server", "macros", "transport-io", "schemars", "transport-streamable-http-server"] }
@@ -15,3 +16,4 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "syn
 serde = { version = "1", features = ["derive"] }
 schemars = "1"
 base64 = "0.22"
+serde_json = "1"

@@ -203,6 +203,11 @@ pub fn mm(nm: Nm) -> String {
     fmt_mm(nm)
 }
 
+/// A netclass parameter: its value, or "-" when the class leaves it unset.
+pub(crate) fn opt_mm(nm: Option<Nm>) -> String {
+    nm.map_or("-".to_owned(), fmt_mm)
+}
+
 fn parse_layer(s: &str) -> R<LayerId> {
     let s2 = match s.to_ascii_lowercase().as_str() {
         "f" | "top" | "f.cu" | "l1" => "F.Cu".to_string(),
@@ -307,8 +312,8 @@ impl Engine {
             mm(r.min_copper_edge_clearance),
             mm(r.min_hole_to_hole)
         );
-        for c in &r.netclasses {
-            let _ = writeln!(o, "  netclass {}: clearance {} track {} via {}/{} patterns {:?}", c.name, mm(c.clearance), mm(c.track_width), mm(c.via_diameter), mm(c.via_drill), c.patterns);
+        for c in r.netclasses() {
+            let _ = writeln!(o, "  netclass {}: clearance {} track {} via {}/{} patterns {:?}", c.name, opt_mm(c.clearance), opt_mm(c.track_width), opt_mm(c.via_diameter), opt_mm(c.via_drill), c.patterns);
         }
         let rn = ticad_conn::ratsnest(b);
         let _ = writeln!(o, "unrouted connections: {}", rn.len());
@@ -333,14 +338,21 @@ impl Engine {
             mm(r.min_hole_to_hole),
             mm(r.min_copper_edge_clearance)
         );
-        for c in &r.netclasses {
-            let _ = writeln!(o, "netclass {}: clearance {} track {} via {}/{} patterns {:?}", c.name, mm(c.clearance), mm(c.track_width), mm(c.via_diameter), mm(c.via_drill), c.patterns);
+        for c in r.netclasses() {
+            let prio = c.priority.map_or("-".to_string(), |p| p.to_string());
+            let _ = writeln!(
+                o,
+                "netclass {}: clearance {} track {} via {}/{} microvia {}/{} diffpair width {} gap {} via-gap {} priority {} patterns {:?}",
+                c.name, opt_mm(c.clearance), opt_mm(c.track_width), opt_mm(c.via_diameter), opt_mm(c.via_drill), opt_mm(c.microvia_diameter), opt_mm(c.microvia_drill),
+                opt_mm(c.diff_pair_width), opt_mm(c.diff_pair_gap), opt_mm(c.diff_pair_via_gap), prio, c.patterns
+            );
         }
-        let mut classes: Vec<(&String, &usize)> = r.net_to_class.iter().collect();
+        let mut classes: Vec<(&String, &Vec<usize>)> = r.net_to_class().iter().collect();
         classes.sort();
-        for (net, ci) in classes {
-            if let Some(c) = r.netclasses.get(*ci) {
-                let _ = writeln!(o, "net {net} -> {}", c.name);
+        for (net, cis) in classes {
+            let names: Vec<&str> = cis.iter().filter_map(|&ci| r.netclasses().get(ci)).map(|c| c.name.as_str()).collect();
+            if !names.is_empty() {
+                let _ = writeln!(o, "net {net} -> {}", names.join(", "));
             }
         }
         if let Some(dru) = self.s()?.path.as_ref().map(|p| p.with_extension("kicad_dru")).filter(|p| p.exists()) {
@@ -414,7 +426,8 @@ impl Engine {
     pub fn net(&self, name: &str) -> R<String> {
         let b = self.board()?;
         let id = b.net(name).ok_or_else(|| EngineError(format!("no net '{name}'")))?;
-        let mut o = format!("net {name}: class {} clearance {} width {}\n", b.netclass_for(id).map_or("Default", |c| c.name.as_str()), mm(b.net_clearance(id)), mm(b.net_track_width(id)));
+        let classes: Vec<&str> = ticad_model::netclass::classes_of_net(b, id).into_iter().map(|i| b.rules.netclasses()[i].name.as_str()).collect();
+        let mut o = format!("net {name}: class {} clearance {} width {}\n", if classes.is_empty() { "Default".to_owned() } else { classes.join(", ") }, mm(b.net_clearance(id)), mm(b.net_track_width(id)));
         let pads: Vec<String> = b.footprints.iter().flat_map(|f| f.pads.iter().filter(|p| p.net == id).map(move |p| format!("{}.{}@{}", f.reference, p.number, p.pos))).collect();
         let _ = writeln!(o, "pads ({}): {}", pads.len(), pads.join(" "));
         let tracks = b.tracks.iter().filter(|t| t.net == id).count();
@@ -723,7 +736,7 @@ impl Engine {
     pub fn reload_rules(&mut self) -> R<String> {
         self.s_mut()?.reload_rules().map_err(|e| EngineError(e.0))?;
         self.drc_cache = None;
-        let n = self.board()?.rules.netclasses.len();
+        let n = self.board()?.rules.netclasses().len();
         let t = self.rules_text()?;
         Ok(format!("project rules re-read: {n} netclass(es); {}", t.lines().next().unwrap_or("")))
     }
