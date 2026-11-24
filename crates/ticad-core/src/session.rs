@@ -174,7 +174,7 @@ impl Session {
         self.redo.clear();
         self.checkpoints.clear();
         self.index = None;
-        self.touch_area(None);
+        self.touch_whole_board();
         Ok(())
     }
 
@@ -205,23 +205,21 @@ impl Session {
         self.orig_board.rules = fresh.rules;
         self.orig_board.custom_rules = fresh.custom_rules;
         self.index = None;
-        self.touch_area(None);
+        self.touch_whole_board();
         Ok(())
     }
 
     /// Apply a group of ops atomically (all or nothing); one undo step.
     pub fn apply(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
         let mut inv = Vec::with_capacity(group.len());
-        let mut area = Some(ticad_model::Rect::EMPTY);
-        let mut changes = ChangeSet::new(self.rev + 1, None);
+        let mut changes = ChangeSet::new(self.rev + 1);
         for op in group {
             let before = op_bounds(&self.board, &op);
             let applied = op.clone();
             match ops::apply(&mut self.board, op) {
                 Ok(i) => {
                     let after = op_bounds(&self.board, &i);
-                    area = grow(area, before, after);
-                    changes.record(&self.board, &applied, &i);
+                    changes.record(&self.board, &applied, &i, union_bounds(before, after));
                     inv.push(i);
                 }
                 Err(e) => {
@@ -236,7 +234,6 @@ impl Session {
         inv.reverse();
         self.undo.push(inv);
         self.redo.clear();
-        changes.area = area;
         self.touch(changes);
         Ok(())
     }
@@ -246,7 +243,7 @@ impl Session {
         self.board = b;
         self.undo.clear();
         self.redo.clear();
-        self.touch_area(None);
+        self.touch_whole_board();
     }
 
     /// Areas changed after revision `rev`, or None if unknown (whole board, or log dropped).
@@ -269,21 +266,19 @@ impl Session {
     /// Apply a stored group (undo/redo), returning its inverse and the change it made.
     fn replay(&mut self, g: Vec<Op>) -> (Vec<Op>, ChangeSet) {
         let mut inv = Vec::new();
-        let mut area = Some(ticad_model::Rect::EMPTY);
-        let mut changes = ChangeSet::new(self.rev + 1, None);
+        let mut changes = ChangeSet::new(self.rev + 1);
         for op in g {
             let before = op_bounds(&self.board, &op);
             let applied = op.clone();
             let r = ops::apply(&mut self.board, op);
             debug_assert!(r.is_ok(), "replay failed: {r:?}");
             if let Ok(i) = r {
-                area = grow(area, before, op_bounds(&self.board, &i));
-                changes.record(&self.board, &applied, &i);
+                let after = op_bounds(&self.board, &i);
+                changes.record(&self.board, &applied, &i, union_bounds(before, after));
                 inv.push(i);
             }
         }
         inv.reverse();
-        changes.area = area;
         (inv, changes)
     }
 
@@ -303,9 +298,9 @@ impl Session {
         true
     }
 
-    /// A change that is not described per item: the area is given (`None` = whole board).
-    fn touch_area(&mut self, area: Option<ticad_model::Rect>) {
-        self.touch(ChangeSet::new(self.rev + 1, area));
+    /// A change that is not described per item: the whole board may have changed.
+    fn touch_whole_board(&mut self) {
+        self.touch(ChangeSet::whole_board(self.rev + 1));
     }
 
     /// Record a new revision made of `changes` and publish it to every subscriber.
@@ -331,7 +326,7 @@ impl Session {
         self.board = b;
         self.undo.clear();
         self.redo.clear();
-        self.touch_area(None);
+        self.touch_whole_board();
         Ok(())
     }
 
@@ -433,9 +428,6 @@ fn label(inv: &[Op]) -> String {
     }
 }
 
-fn grow(area: Option<ticad_model::Rect>, a: Option<ticad_model::Rect>, b: Option<ticad_model::Rect>) -> Option<ticad_model::Rect> {
-    match (area, a, b) {
-        (Some(r), Some(a), Some(b)) => Some(r.union(&a).union(&b)),
-        _ => None,
-    }
+fn union_bounds(a: Option<ticad_model::Rect>, b: Option<ticad_model::Rect>) -> Option<ticad_model::Rect> {
+    Some(a?.union(&b?))
 }

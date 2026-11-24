@@ -107,34 +107,53 @@ fn item(kind: ItemKind, uuid: &str) -> ItemRef {
     ItemRef::new(kind, uuid)
 }
 
+/// The layers a change set touched (panics on a whole-board change).
+fn layers_of(c: &ChangeSet) -> HashSet<LayerId> {
+    c.layer_areas.as_ref().expect("not a whole-board change").keys().copied().collect()
+}
+
+fn layer(name: &str) -> LayerId {
+    LayerId::from_name(name).unwrap()
+}
+
 #[test]
 fn changeset_lists_items_nets_and_rects_for_each_op_kind() {
     let mut s = session("kinds");
     let rx = s.subscribe();
 
-    // Added track: its net and a non-empty area.
+    // Added track: its net, a non-empty area, and only its own layer.
     let t = track(&mut s, "t-1", "N1");
     let c = commit(&mut s, &rx, vec![Op::AddTrack(t)]);
     assert_eq!(c.added, vec![item(ItemKind::Track, "t-1")]);
     assert!(c.removed.is_empty() && c.modified.is_empty());
     assert!(c.nets.contains("N1"));
     assert!(!c.is_whole_board() && !c.area.unwrap().is_empty());
+    assert_eq!(layers_of(&c), HashSet::from([LayerId::F_CU]));
 
-    // Added via and graphic.
+    // Added via (F.Cu to B.Cu gives both) and graphic (F.Cu).
     let c = commit(&mut s, &rx, vec![Op::AddVia(via("v-1")), Op::Add(Item::Graphic(graphic("g-1")))]);
     assert_eq!(set(&c.added), set(&[item(ItemKind::Via, "v-1"), item(ItemKind::Graphic, "g-1")]));
+    assert_eq!(layers_of(&c), HashSet::from([LayerId::F_CU, LayerId::B_CU]));
 
     // Net change: modified track, both nets named.
     let c = commit(&mut s, &rx, vec![Op::SetNet { uuid: "t-1".into(), net: "N2".into() }]);
     assert_eq!(c.modified, vec![item(ItemKind::Track, "t-1")]);
     assert!(c.nets.contains("N1") && c.nets.contains("N2"));
+    assert_eq!(layers_of(&c), HashSet::from([LayerId::F_CU]));
 
-    // Footprint placement and pad net: modified footprint.
+    // Footprint placement: modified footprint, on the layers of its pads and graphics, and the
+    // nets of all its pads (R1's pad 1 is on N1).
     let c = commit(&mut s, &rx, vec![Op::PlaceFootprint { reference: "R1".into(), pos: Point::mm(20.0, 20.0), angle: 0.0 }]);
     assert_eq!(c.modified, vec![item(ItemKind::Footprint, "fp-1")]);
+    assert!(c.nets.contains("N1"));
+    // The graphics are the silk outline and the Reference/Value texts (F.SilkS, F.Fab).
+    assert_eq!(layers_of(&c), HashSet::from([LayerId::F_CU, layer("F.SilkS"), layer("F.Fab")]));
+
+    // Pad net: modified footprint, on the pad's layer.
     let c = commit(&mut s, &rx, vec![Op::SetPadNet { reference: "R1".into(), pad: "2".into(), net: "N1".into() }]);
     assert_eq!(c.modified, vec![item(ItemKind::Footprint, "fp-1")]);
     assert!(c.nets.contains("N1"));
+    assert_eq!(layers_of(&c), HashSet::from([LayerId::F_CU]));
 
     // Pad added to the footprint.
     let mut pad = s.board.footprints[0].pads[0].clone();
@@ -156,14 +175,21 @@ fn changeset_lists_items_nets_and_rects_for_each_op_kind() {
     assert_eq!(c.modified, vec![item(ItemKind::Zone, "z-1")]);
     assert!(c.nets.contains("N1"));
 
-    // Removals report the item and the net it carried.
+    // Removals report the item, the net it carried, and the area and layers it occupied.
     let c = commit(&mut s, &rx, vec![Op::Remove(item(ItemKind::Graphic, "g-1"))]);
     assert_eq!(c.removed, vec![item(ItemKind::Graphic, "g-1")]);
+    assert!(!c.area.unwrap().is_empty());
+    assert_eq!(layers_of(&c), HashSet::from([LayerId::F_CU]));
     let c = commit(&mut s, &rx, vec![Op::RemoveVia { uuid: "v-1".into() }]);
     assert_eq!(c.removed, vec![item(ItemKind::Via, "v-1")]);
+    assert!(c.nets.contains("N1"));
+    assert!(!c.area.unwrap().is_empty());
+    assert_eq!(layers_of(&c), HashSet::from([LayerId::F_CU, LayerId::B_CU]));
     let c = commit(&mut s, &rx, vec![Op::RemoveTrack { uuid: "t-1".into() }]);
     assert_eq!(c.removed, vec![item(ItemKind::Track, "t-1")]);
     assert!(c.nets.contains("N2"));
+    assert!(!c.area.unwrap().is_empty());
+    assert_eq!(layers_of(&c), HashSet::from([LayerId::F_CU]));
 
     // A design setting changes the whole board: explicit, not an empty rectangle.
     let c = commit(&mut s, &rx, vec![Op::SetSetting { path: "rules.clearance".into(), value: Value::Length(123_000) }]);
@@ -191,6 +217,7 @@ fn changeset_for_undo_is_the_inverse() {
     assert_eq!(set(&undone.modified), set(&applied.modified));
     assert_eq!(undone.nets, applied.nets);
     assert_eq!(undone.area, applied.area);
+    assert_eq!(undone.layer_areas, applied.layer_areas);
     assert_eq!(undone.rev, applied.rev + 1);
 
     // Redo publishes the forward change again.
