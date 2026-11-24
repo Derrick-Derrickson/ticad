@@ -215,3 +215,37 @@ fn req_rul_031_pair_table_round_trips_through_project_file() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// req: REQ_RUL_031
+#[test]
+fn req_rul_031_default_class_does_not_block_cell() {
+    let mut b = board();
+    set_cell(&mut b, "via", "track", 300_000);
+    let hv = b.intern_net("HV");
+    let sig = b.intern_net("SIG");
+    let class = |name: &str, clearance: Nm| NetClass {
+        name: name.into(),
+        clearance: Some(clearance),
+        track_width: None,
+        via_diameter: None,
+        via_drill: None,
+        diff_pair_gap: None,
+        microvia_diameter: None,
+        microvia_drill: None,
+        diff_pair_width: None,
+        diff_pair_via_gap: None,
+        priority: None,
+        patterns: Vec::new(),
+    };
+    // As in a KiCad project: a Default class with its own clearance, plus a non-Default HV class.
+    let rules = Arc::make_mut(&mut b.rules);
+    rules.netclasses_mut().push(class("Default", 200_000));
+    rules.netclasses_mut().push(class("HV", MM));
+    rules.net_to_class_mut().entry("HV".into()).or_default().push(1);
+    let res = Resolver::new(&b);
+    let l = Some(LayerId::F_CU);
+    // The Default class's clearance is the board default: the cell replaces it.
+    assert_eq!(res.clearance(&b, subj(ItemRef::Via(0), sig), subj(ItemRef::Track(0), sig), l), 300_000);
+    // A non-Default class keeps its own value.
+    assert_eq!(res.clearance(&b, subj(ItemRef::Via(0), hv), subj(ItemRef::Track(0), sig), l), MM);
+}

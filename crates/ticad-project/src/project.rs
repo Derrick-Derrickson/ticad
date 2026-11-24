@@ -212,7 +212,6 @@ impl Project {
     pub fn rules_text(&self) -> Option<&str> {
         self.rules_text.as_deref()
     }
-    /// Replace the custom rules text; marks it changed.
     /// Replace `board.design_settings.clearance_pairs` with `pairs` (the object-pair table).
     /// Every other key of the document is kept; [`Project::write`] saves the change.
     pub fn set_clearance_pairs(&mut self, pairs: &[crate::settings::ClearancePairSetting]) {
@@ -228,6 +227,7 @@ impl Project {
         self.pro_dirty = true;
     }
 
+    /// Replace the custom rules text; marks it changed.
     pub fn set_rules_text(&mut self, text: String) {
         self.rules_text = Some(text);
         self.rules_dirty = true;

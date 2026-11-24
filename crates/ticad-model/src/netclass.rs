@@ -67,7 +67,8 @@ pub fn pattern_matches(pat: &str, name: &str) -> bool {
 pub struct Effective<'a> {
     pub name: &'a str,
     pub clearance: Nm,
-    /// True when a class of the net sets its own clearance (not just the board default).
+    /// True when a non-Default class of the net sets its own clearance (the Default class's is
+    /// the board default).
     pub clearance_set: bool,
     pub track_width: Nm,
     pub via_diameter: Nm,
@@ -84,7 +85,7 @@ pub struct Effective<'a> {
 pub fn effective(b: &Board, net: NetId) -> Option<Effective<'_>> {
     let (best, v, clearance_set) = with_entry(b, net, |e| {
         let cs = b.rules.netclasses();
-        (e.order.first().copied(), e.values, e.order.iter().any(|&i| cs[i].clearance.is_some()))
+        (e.order.first().copied(), e.values, e.order.iter().any(|&i| cs[i].name != "Default" && cs[i].clearance.is_some()))
     });
     let best = best?;
     Some(Effective {
