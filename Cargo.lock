@@ -3496,11 +3496,13 @@ dependencies = [
 name = "ticad-rules"
 version = "0.2.0"
 dependencies = [
+ "serde",
  "serde_json",
  "ticad-geom",
  "ticad-model",
  "ticad-project",
  "ticad-sexpr",
+ "toml",
 ]
 
 [[package]]
