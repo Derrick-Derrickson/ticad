@@ -129,15 +129,18 @@ fn graphic(g: &mut Gerber, gr: &Graphic) {
                 g.polyline(&p, w);
             }
         }
-        GraphicGeom::Text { at, text, size, thickness, angle, mirror, justify, .. } => {
-            let (strokes, _) = ticad_model::text::stroke(*at, text, *size, *thickness, *angle, *mirror, justify);
-            for s in strokes {
-                if s.len() == 1 {
-                    g.flash_circle(s[0], *thickness);
-                } else {
-                    g.polyline(&s, *thickness);
-                }
-            }
+        GraphicGeom::Text { item, .. } => text(g, item, Point::ZERO, 0.0),
+    }
+}
+
+/// A text as the strokes of its model layout (a knockout is written as its ink for now).
+fn text(g: &mut Gerber, t: &ticad_model::annot::TextItem, parent_pos: Point, parent_angle: f64) {
+    let l = t.layout(parent_pos, parent_angle);
+    for s in l.strokes {
+        if s.len() == 1 {
+            g.flash_circle(s[0], l.pen);
+        } else {
+            g.polyline(&s, l.pen);
         }
     }
 }
@@ -198,6 +201,9 @@ pub fn gerber_layer(b: &Board, l: LayerId, name: &str) -> String {
     }
     for gr in b.graphics.iter().filter(|g| g.layer == l) {
         graphic(&mut g, gr);
+    }
+    for t in b.texts.iter().filter(|t| t.layer == l) {
+        text(&mut g, t, Point::ZERO, 0.0);
     }
     for f in &b.footprints {
         for gr in f.graphics.iter().filter(|g| g.layer == l) {

@@ -248,6 +248,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     }
     crate::layerdefs::read(&mut b, root);
     crate::stack::read(&mut b, root, general);
+    crate::variant::read(&mut b, root);
     let copper = b.copper_layers();
 
     if let Some(setup) = root.child("setup") {
@@ -319,6 +320,11 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
             Some("zone") => {
                 let z = read_zone(&mut ctx, item);
                 ctx.b.zones.push(z);
+            }
+            Some("gr_text") | Some("gr_text_box") => {
+                if let Some(t) = crate::annot::TextItem::from_node(item) {
+                    ctx.b.texts.push(t);
+                }
             }
             Some(h) if h.starts_with("gr_") => {
                 if let Some(g) = read_graphic(&mut ctx, item, None) {
@@ -399,48 +405,27 @@ fn read_graphic(ctx: &mut Ctx, e: &Sexpr, xf: Option<Xf>) -> Option<Graphic> {
             let pts = e.child("pts")?;
             GraphicGeom::Poly(read_pts(pts).into_iter().map(t).collect())
         }
-        "text" | "property" => {
-            let at = e.child("at")?;
-            // fp_text: (fp_text reference "R1" ...); property: (property "Reference" "R1" ...)
-            let is_two_arg = head == "fp_text" || head == "property";
+        "text" | "text_box" | "property" => {
+            // fp_text reference/value, user text and fields share one reader (TextItem::from_fp_node).
             if head == "property" && (e.child_str("hide") == Some("yes") || e.has_flag("hide")) {
                 return None;
             }
-            if e.child("layer").is_none() {
-                return None;
-            }
-            let txt = if is_two_arg { e.arg(1)?.as_str()?.to_owned() } else { e.arg(0)?.as_str()?.to_owned() };
-            if txt.is_empty() {
-                return None;
-            }
             let eff = e.child("effects");
-            let font = eff.and_then(|f| f.child("font"));
-            let size = font.and_then(|f| f.child("size")).map_or((1_000_000, 1_000_000), |s| (mm(s.arg(0)), mm(s.arg(1))));
-            let thickness = font.and_then(|f| f.child("thickness")).map_or(150_000, |s| mm(s.arg(0)));
-            let justify = eff.and_then(|f| f.child("justify"));
             if eff.is_some_and(|f| f.has_flag("hide")) || e.child_str("hide") == Some("yes") {
                 return None;
             }
-            let mut angle = at.arg(2).and_then(|a| a.as_f64()).unwrap_or(0.0);
-            // Footprint texts are kept upright unless (unlocked yes) (EDA_TEXT::GetDrawRotation).
-            if xf.is_some() && !(e.child_str("unlocked") == Some("yes")) {
-                let a = angle.rem_euclid(360.0);
-                if a > 90.0 && a <= 270.0 {
-                    angle = a - 180.0;
-                }
+            let mut item = crate::annot::TextItem::from_fp_node(e)?;
+            if item.text.is_empty() {
+                return None;
             }
-            GraphicGeom::Text {
-                at: t(pt(at)),
-                text: txt,
-                size,
-                thickness,
-                angle,
-                mirror: justify.is_some_and(|j| j.has_flag("mirror")),
-                face: font.and_then(|f| f.child_str("face")).map(str::to_owned),
-                justify: justify
-                    .map(|j| j.args().iter().filter_map(|a| a.as_str()).filter(|s| *s != "mirror").collect::<Vec<_>>().join(" "))
-                    .unwrap_or_default(),
+            // Footprint-local to board coordinates; the upright rule stays in the layout. KiCad
+            // writes the text angle as the absolute on-screen angle (the footprint's rotation is
+            // already included), so only the anchor moves.
+            if let Some(x) = xf {
+                item.at = x.apply(item.at);
             }
+            let font = eff.and_then(|f| f.child("font"));
+            GraphicGeom::Text { item, face: font.and_then(|f| f.child_str("face")).map(str::to_owned) }
         }
         _ => return None,
     };
@@ -524,6 +509,15 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             _ => {}
         }
     }
+    // A property's value by name (case-insensitive); empty and KiCad's "~" placeholder count as absent.
+    let prop_of = |name: &str| {
+        e.children("property")
+            .find(|p| p.arg(0).and_then(|a| a.as_str()).is_some_and(|n| n.eq_ignore_ascii_case(name)))
+            .and_then(|p| p.arg(1))
+            .and_then(|a| a.as_str())
+            .map(str::to_owned)
+            .filter(|s| !s.is_empty() && s != "~")
+    };
     Footprint {
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,
@@ -538,7 +532,10 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             .child("net_tie_pad_groups")
             .map(|g| g.args().iter().filter_map(|a| a.as_str()).map(|s| s.split(',').map(|x| x.trim().to_owned()).collect()).collect())
             .unwrap_or_default(),
-        attrs: e.child("attr").map(|a| a.args().iter().filter_map(|x| x.as_str()).map(str::to_owned).collect()).unwrap_or_default(),
+        attrs: e.child("attr").map(|a| crate::footprint::Attrs::from_words(a.args().iter().filter_map(|x| x.as_str()))).unwrap_or_default(),
+        description: e.child_str("descr").map(str::to_owned).or_else(|| prop_of("Description")).unwrap_or_default(),
+        keywords: e.child_str("tags").map(str::to_owned).unwrap_or_default(),
+        datasheet: prop_of("Datasheet").unwrap_or_default(),
         fields,
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
@@ -663,7 +660,7 @@ fn translate_graphic(g: &mut Graphic, d: Point) {
         }
         GraphicGeom::Simple(Shape::Circle { center, .. }) => *center = *center + d,
         GraphicGeom::Poly(pts) => pts.iter_mut().for_each(|p| *p = *p + d),
-        GraphicGeom::Text { at, .. } => *at = *at + d,
+        GraphicGeom::Text { item, .. } => item.at = item.at + d,
     }
 }
 

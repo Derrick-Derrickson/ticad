@@ -12,6 +12,8 @@ pub mod history;
 pub mod zone;
 pub mod route;
 
+pub mod query;
+
 /// The registry holding every released command.
 pub fn registry() -> Registry {
     let mut reg = Registry::new();
@@ -21,6 +23,7 @@ pub fn registry() -> Registry {
     zone::register(&mut reg).expect("zone command family");
     check::register(&mut reg).expect("check command family");
     route::register(&mut reg).expect("route command family");
+    query::register(&mut reg).expect("query family registers");
     reg
 }
 
