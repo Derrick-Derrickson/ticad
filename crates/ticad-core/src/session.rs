@@ -180,7 +180,7 @@ impl Session {
         if rev != self.rev || cur.rev != rev {
             return false;
         }
-        self.latest.store(Arc::new(cur.with_part(part)));
+        self.latest.store(Arc::new(cur.with_part(rev, part)));
         true
     }
 

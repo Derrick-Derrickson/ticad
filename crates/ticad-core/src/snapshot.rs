@@ -65,10 +65,12 @@ impl Snapshot {
         current(&self.violations, self.rev)
     }
 
-    /// This snapshot with `part` attached, tagged with this snapshot's revision.
-    pub fn with_part(&self, part: Part) -> Snapshot {
+    /// This snapshot with `part` attached, tagged with `rev`, the revision the part was computed
+    /// for. The accessors only return it while `rev` equals this snapshot's revision, so a part
+    /// tagged with another revision is kept out of sight. The session checks `rev` before it
+    /// publishes anything (see `Session::attach`).
+    pub fn with_part(&self, rev: u64, part: Part) -> Snapshot {
         let mut s = self.clone();
-        let rev = self.rev;
         match part {
             Part::Index(v) => s.index = Some(Tagged { rev, value: v }),
             Part::Connectivity(v) => s.connectivity = Some(Tagged { rev, value: v }),
@@ -97,8 +99,9 @@ impl Latest {
         self.cur.load_full()
     }
 
-    /// Publish `s` as the newest snapshot. Called by the session (the only writer).
-    pub fn store(&self, s: Arc<Snapshot>) {
+    /// Publish `s` as the newest snapshot. Only the session (the single writer) calls this, so
+    /// it is not visible outside the crate: readers get `Latest` only to call `load`.
+    pub(crate) fn store(&self, s: Arc<Snapshot>) {
         self.cur.store(s);
     }
 }

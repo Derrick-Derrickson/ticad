@@ -102,6 +102,20 @@ fn derived_part_tagged_with_its_revision() {
 }
 
 #[test]
+fn part_tag_must_match_the_snapshot_revision() {
+    let s = open();
+    let snap = s.snapshot();
+    let empty = || Part::Violations(Arc::new(Vec::new()));
+    // A part tagged with the snapshot's own revision is current.
+    assert!(snap.with_part(snap.rev, empty()).violations().is_some());
+    // A part tagged with any other revision is never returned as current.
+    assert!(snap.with_part(snap.rev + 1, empty()).violations().is_none());
+    assert!(snap.with_part(snap.rev.wrapping_sub(1), empty()).violations().is_none());
+    // The original snapshot is untouched by attaching.
+    assert!(snap.violations().is_none());
+}
+
+#[test]
 fn old_snapshot_freed_when_last_reader_drops_it() {
     let mut s = open();
     let old = s.snapshot();
