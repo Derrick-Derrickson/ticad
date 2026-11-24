@@ -22,6 +22,16 @@ const BAD_BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
   (via (at 30 0) (size 0.6) (drill 0.1) (layers "F.Cu" "B.Cu") (net 2) (uuid "v2")))
 "#;
 
+/// Items that meet the board's default limits (0.2 mm clearance, 0.3 mm drill, 0.1 mm ring): two
+/// 0.25 mm tracks 0.25 mm apart and a via with a 0.3 mm drill and a 0.15 mm ring.
+const MEETS_DEFAULTS: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+  (net 0 "") (net 1 "A") (net 2 "B")
+  (segment (start 0 0) (end 10 0) (width 0.25) (layer "F.Cu") (net 1) (uuid "t1"))
+  (segment (start 0 0.5) (end 10 0.5) (width 0.25) (layer "F.Cu") (net 2) (uuid "t2"))
+  (via (at 20 0) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "v1")))
+"#;
+
 /// The same items, each meeting the profile: 0.2 mm tracks 0.15 mm apart, a via with a 0.15 mm ring
 /// and a 0.3 mm drill.
 const GOOD_BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
@@ -79,26 +89,44 @@ fn profile_rules(text: &str) -> usize {
 // req: REQ_RUL_023
 #[test]
 fn req_rul_023_loaded_profile_limits_are_enforced_by_drc() {
-    let (mut e, dir) = open("bad", BAD_BOARD, None);
-    let profile = PathBuf::from(PROFILE);
-    let (text, err) = load(&mut e, &profile);
+    // A board that meets every default limit, loaded with a stricter profile it breaks.
+    let (mut e, dir) = open("strict", MEETS_DEFAULTS, None);
+    let strict = dir.join("strict.toml");
+    std::fs::write(
+        &strict,
+        "name = \"strict\"\n[limits]\nmin_track = \"0.3mm\"\nmin_space = \"0.3mm\"\nmin_drill = \"0.4mm\"\nmin_annular_ring = \"0.2mm\"\n",
+    )
+    .unwrap();
+    let kinds_checked = ["track_width", "clearance", "drill_out_of_range", "annular_width"];
+    let before = kinds(&mut e);
+    for not in kinds_checked {
+        assert!(!before.iter().any(|x| x == not), "{not} reported before the profile is loaded: {before:?}");
+    }
+    let (text, err) = load(&mut e, &strict);
+    assert!(!err, "{text}");
+
+    // Track width, space (clearance), drill and annular ring limits are each broken and reported
+    // only because of the profile.
+    let k = kinds(&mut e);
+    for want in kinds_checked {
+        assert!(k.iter().any(|x| x == want), "{want} not reported after the load: {k:?}");
+    }
+
+    // The generic profile loads on the bad board and its track limit is enforced.
+    let (mut b, _) = open("bad", BAD_BOARD, None);
+    let (text, err) = load(&mut b, &PathBuf::from(PROFILE));
     assert!(!err, "{text}");
     assert!(text.contains("generic-class2"), "{text}");
-
-    // Track width, space (clearance), drill and annular ring limits are each broken and reported.
-    let k = kinds(&mut e);
-    for want in ["track_width", "clearance", "drill_out_of_range", "annular_width"] {
-        assert!(k.iter().any(|x| x == want), "{want} not reported: {k:?}");
-    }
-    // Mask web and aspect ratio are loaded as rules, but DRC does not check them yet, so no
-    // violation of those kinds is reported here.
+    let k = kinds(&mut b);
+    assert!(k.iter().any(|x| x == "track_width"), "{k:?}");
+    // Mask web and aspect ratio are loaded as rules, but DRC does not check them yet.
     assert!(!k.iter().any(|x| x == "mask_web" || x == "aspect_ratio"), "{k:?}");
 
     // A board that meets every limit passes.
     let (mut g, _) = open("good", GOOD_BOARD, None);
-    assert!(!load(&mut g, &profile).1);
+    assert!(!load(&mut g, &PathBuf::from(PROFILE)).1);
     let k = kinds(&mut g);
-    for not in ["track_width", "clearance", "drill_out_of_range", "annular_width"] {
+    for not in kinds_checked {
         assert!(!k.iter().any(|x| x == not), "{not} reported on a board that meets the profile: {k:?}");
     }
     let _ = std::fs::remove_dir_all(dir);
