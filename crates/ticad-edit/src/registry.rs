@@ -20,6 +20,8 @@ pub struct CommandSpec {
     pub keywords: Vec<String>,
     /// Menu path, for example `Edit/Align`.
     pub menu: Option<String>,
+    /// Toolbar group, for example `file`; commands with one appear on the default toolbar.
+    pub toolbar: Option<String>,
     pub icon: Option<String>,
     /// Default key bindings, for example `Ctrl+Z`.
     pub bindings: Vec<String>,
@@ -30,6 +32,10 @@ pub struct CommandSpec {
     /// MCP tool name.
     pub mcp_name: Option<String>,
     pub example: Option<String>,
+    /// A long operation: the job system runs it off the calling thread with progress and cancel.
+    pub long: bool,
+    /// Where the command applies in context menus; `None` means never listed there.
+    pub context: Option<crate::context::ContextSpec>,
 }
 
 impl CommandSpec {

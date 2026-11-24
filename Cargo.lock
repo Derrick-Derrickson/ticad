@@ -3350,7 +3350,9 @@ dependencies = [
  "rmcp",
  "schemars",
  "serde",
+ "serde_json",
  "ticad-dsl",
+ "ticad-edit",
  "ticad-engine",
  "ticad-model",
  "ticad-render",
@@ -3416,8 +3418,10 @@ dependencies = [
 name = "ticad-rules"
 version = "0.2.0"
 dependencies = [
+ "serde_json",
  "ticad-geom",
  "ticad-model",
+ "ticad-project",
  "ticad-sexpr",
 ]
 

@@ -8,6 +8,7 @@
 
 pub mod file;
 pub mod model;
+pub mod netclass;
 pub mod resolver;
 pub mod scope;
 
