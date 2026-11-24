@@ -3,13 +3,18 @@
 //! ordinary design rules. A profile is user data; ticad ships only a generic example.
 //!
 //! Each limit is one rule whose name is `profile:<profile name>:<limit>`, so the rule carries
-//! its source. `apply_profile` replaces the rules of the same profile, so loading a profile
-//! twice does not duplicate them.
+//! its source. `merge_profile` writes the rules into the board's rule text (the text the resolver
+//! and DRC read) and replaces the rules of the same profile, so loading a profile twice does not
+//! duplicate them.
+//!
+//! Encoding: a length limit is written in mm. The aspect ratio is unitless; it is stored in the
+//! nanometre field in thousandths (`ASPECT_SCALE`), so 8.0 is stored as 8000 and written as
+//! `(max 0.008mm)`, and the reader gives back 8000.
 
 use serde::Deserialize;
 use ticad_model::*;
 
-use crate::file::parse_len;
+use crate::file::{parse_len, write_rules};
 use crate::model::{LayerSel, LayerValues, MinOptMax, Rule, RuleKind, RuleSet, Severity};
 
 /// Prefix of the name of every rule that came from a profile.
@@ -134,6 +139,7 @@ impl Profile {
                 kind,
                 condition: None,
                 values: LayerValues(vec![(LayerSel::Any, values)]),
+                choices: Vec::new(),
                 severity: Severity::Error,
                 enabled: true,
                 priority: i,
@@ -142,18 +148,42 @@ impl Profile {
     }
 }
 
-/// The profile a rule came from, if it came from one.
-pub fn source_of(rule: &Rule) -> Option<&str> {
-    rule.name.strip_prefix(SOURCE_PREFIX)?.split(':').next()
+/// The profile a rule name belongs to, if the name is one `Profile::to_rules` gives.
+pub fn source_of_name(name: &str) -> Option<&str> {
+    name.strip_prefix(SOURCE_PREFIX)?.split(':').next()
 }
 
-/// Replace the rules of `profile` in `set` with the profile's current limits, as appended
-/// rules after the existing ones (later rules win on a tie). Rules of other sources are kept.
-pub fn apply_profile(set: &mut RuleSet, profile: &Profile) {
-    set.0.retain(|r| source_of(r) != Some(profile.name.as_str()));
-    let base = set.0.iter().map(|r| r.priority + 1).max().unwrap_or(0);
-    for mut r in profile.to_rules() {
-        r.priority = base;
-        set.0.push(r);
+/// The profile a rule came from, if it came from one.
+pub fn source_of(rule: &Rule) -> Option<&str> {
+    source_of_name(&rule.name)
+}
+
+/// The rule text of a board after loading `profile`. Every top-level form of `text` that is a
+/// rule of the same profile is cut out, the profile's current rules are written after the rest,
+/// and everything else in `text` (the user's own rules, comments, layout) is kept byte for byte.
+/// So loading a profile twice gives the same text, and the user's rules come first unchanged.
+/// Errors if `text` is not a sequence of well-formed forms, or if a profile rule cannot be
+/// written (which does not happen for the rules `Profile::to_rules` gives).
+pub fn merge_profile(text: &str, profile: &Profile) -> Result<String, String> {
+    // The forms are split out of a wrapping list, as the rule file parser does; the head of the
+    // wrapper is its first element and is skipped.
+    const WRAP: &str = "(rules ";
+    let wrapped = format!("{WRAP}{text}\n)");
+    let forms = ticad_sexpr::split_top(&wrapped).ok_or("the board's custom rules are not a well-formed list of rules")?;
+    let mut out = text.to_owned();
+    for r in forms.into_iter().skip(1).rev() {
+        let (start, end) = (r.start - WRAP.len(), r.end - WRAP.len());
+        let form = ticad_sexpr::parse(&wrapped[r.clone()]).map_err(|e| e.to_string())?;
+        let ours = form.is("rule")
+            && form.arg(0).and_then(|a| a.as_str()).and_then(source_of_name) == Some(profile.name.as_str());
+        if ours {
+            let end = if text[end..].starts_with('\n') { end + 1 } else { end };
+            out.replace_range(start..end, "");
+        }
     }
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&write_rules(&RuleSet(profile.to_rules()))?);
+    Ok(out)
 }

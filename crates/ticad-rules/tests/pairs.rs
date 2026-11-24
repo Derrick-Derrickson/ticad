@@ -34,6 +34,7 @@ fn board() -> Board {
         keywords: String::new(),
         datasheet: String::new(),
         fields: Vec::new(),
+        component_class: vec![],
         uuid: String::new(),
     });
     b.zones.push(zone());

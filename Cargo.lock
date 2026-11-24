@@ -3388,6 +3388,7 @@ dependencies = [
  "ticad-project",
  "ticad-render",
  "ticad-route",
+ "ticad-rules",
  "ticad-sexpr",
  "ticad-zone",
  "wgpu",
