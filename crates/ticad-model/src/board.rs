@@ -146,7 +146,26 @@ pub struct Via {
     pub net: NetId,
     pub locked: bool,
     pub unused: UnusedLayers,
+    /// Per-layer pad size (normal mode: `size` on every layer).
+    pub padstack: crate::padstack::Padstack,
     pub uuid: String,
+}
+
+impl Via {
+    /// Size on the common case.
+    pub fn size(&self) -> Nm {
+        self.size
+    }
+
+    /// Pad diameter on `layer` (the larger side of the layer's size).
+    pub fn size_on(&self, layer: LayerId) -> Nm {
+        self.padstack.layer_shape(layer).map_or(self.size, |s| s.size.0.max(s.size.1))
+    }
+
+    /// Pad shape on `layer`.
+    pub fn shape_on(&self, layer: LayerId) -> PadShape {
+        self.padstack.layer_shape(layer).map_or(PadShape::Circle, |s| s.shape.clone())
+    }
 }
 
 impl HasUuid for Track {

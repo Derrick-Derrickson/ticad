@@ -305,6 +305,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
                     net: ctx.net(item),
                     locked: yes(item, "locked"),
                     unused: unused_layers(item),
+                    padstack: item.child("padstack").map(crate::padstack::Padstack::from_node).unwrap_or_default(),
                     uuid: item.child_str("uuid").unwrap_or("").to_owned(),
                 };
                 ctx.b.vias.push(v);
@@ -610,6 +611,7 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         clearance: e.child("clearance").map(|c| mm(c.arg(0))),
         mask_margin: e.child("solder_mask_margin").map(|c| mm(c.arg(0))),
         unused: unused_layers(e),
+        padstack: e.child("padstack").map(crate::padstack::Padstack::from_node).unwrap_or_default(),
         zone_connect: e.child("zone_connect").and_then(|z| z.arg(0)).and_then(|a| a.as_str()).and_then(|t| t.parse().ok()).map(ZoneConnection::from_pad_code),
         thermal_gap: e.child("thermal_gap").map(|c| mm(c.arg(0))),
         thermal_bridge_width: e.child("thermal_bridge_width").or_else(|| e.child("thermal_width")).map(|c| mm(c.arg(0))),
