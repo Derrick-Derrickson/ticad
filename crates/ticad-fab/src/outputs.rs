@@ -398,7 +398,9 @@ fn active_view(b: &Board) -> Vec<Footprint> {
             let mut g = f.clone();
             if let Some(r) = b.resolved(&f.uuid, active.as_deref()) {
                 g.attrs.dnp = !r.fitted;
-                g.value = r.fields.get("Value").cloned().unwrap_or_default();
+                if let Some(v) = r.fields.get("Value") {
+                    g.value = v.clone();
+                }
                 for (name, text) in r.fields.iter().filter(|(n, _)| *n != "Value" && *n != "Reference") {
                     match g.fields.iter_mut().find(|x| x.name == *name) {
                         Some(x) => x.text = text.clone(),
