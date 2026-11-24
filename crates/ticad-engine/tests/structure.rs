@@ -288,3 +288,52 @@ fn netclass_reassign_moves_the_net_and_also_adds() {
     let pro = std::fs::read_to_string(board.with_extension("kicad_pro")).unwrap();
     assert_eq!(pro.matches("\"GND\"").count(), 1, "{pro}");
 }
+
+// req: REQ_LIB_061
+#[test]
+fn board_only_footprints_are_kept_and_not_reported_as_extra() {
+    let d = scratch("boardonly");
+    let board = d.join("b.kicad_pcb");
+    let fp = |r: &str, attr: &str| {
+        format!(
+            "(footprint \"Lib:{r}\" (layer \"F.Cu\") (at 5 5) (uuid \"u-{r}\") {attr}\n(property \"Reference\" \"{r}\") (property \"Value\" \"v\")\n(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net 1 \"VCC\")))\n"
+        )
+    };
+    let text = BLANK.replacen("(net 0 \"\")", &format!("(net 0 \"\")\n(net 1 \"VCC\")\n{}{}{}", fp("R1", ""), fp("H1", "(attr board_only exclude_from_bom)"), fp("R9", "")), 1);
+    std::fs::write(&board, text).unwrap();
+    let net = r#"(export (version "E") (components (comp (ref "R1") (value "10k") (footprint "Lib:R1"))) (nets (net (code "1") (name "VCC") (node (ref "R1") (pin "1")))))"#;
+    std::fs::write(d.join("b.net"), net).unwrap();
+    let mut e = Engine::new();
+    e.open(&board).unwrap();
+    let r = e.import_netlist_with(&d.join("b.net"), &[]).unwrap();
+    let extra_line = r.lines().find(|l| l.contains("on the board but not in the netlist")).unwrap_or_else(|| panic!("{r}"));
+    assert!(extra_line.contains("R9") && !extra_line.contains("H1"), "{r}");
+    let b = e.board().unwrap();
+    let h1 = b.footprints.iter().find(|f| f.reference == "H1").expect("board-only footprint kept");
+    assert!(h1.is_board_only() && h1.pads.len() == 1);
+    assert_eq!(b.net_name(h1.pads[0].net), "VCC", "pads and nets untouched");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+// req: REQ_LIB_051
+#[test]
+fn footprint_attributes_survive_save_and_reload() {
+    let d = scratch("attrs");
+    let board = d.join("b.kicad_pcb");
+    let text = BLANK.replacen(
+        "(net 0 \"\")",
+        "(net 0 \"\")\n(footprint \"Lib:X\" (layer \"F.Cu\") (at 5 5) (uuid \"u1\") (attr smd board_only exclude_from_pos_files exclude_from_bom dnp allow_missing_courtyard allow_soldermask_bridges future_word)\n(property \"Reference\" \"H1\") (property \"Value\" \"v\"))\n",
+        1,
+    );
+    std::fs::write(&board, text).unwrap();
+    let mut e = Engine::new();
+    e.open(&board).unwrap();
+    let before = e.board().unwrap().footprints[0].attrs.clone();
+    assert_eq!(before.unknown, vec!["future_word".to_owned()]);
+    assert!(before.board_only && before.dnp && before.exclude_from_pos_files);
+    e.save(None).unwrap();
+    let mut e2 = Engine::new();
+    e2.open(&board).unwrap();
+    assert_eq!(e2.board().unwrap().footprints[0].attrs, before);
+    let _ = std::fs::remove_dir_all(&d);
+}
