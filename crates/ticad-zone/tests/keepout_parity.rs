@@ -21,7 +21,7 @@ fn zone(net: NetId, layers: LayerSet, name: &str, uuid: &str, outline: Vec<Vec<P
         name: name.into(),
         priority: 0,
         outline,
-        fills: vec![],
+        fills: Default::default(),
         clearance: 0,
         min_thickness: 0,
         thermal_gap: 0,

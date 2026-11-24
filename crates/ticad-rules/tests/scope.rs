@@ -19,9 +19,9 @@ fn net(b: &mut Board, name: &str) -> NetId {
     if let Some(n) = b.net(name) {
         return n;
     }
-    b.nets.push(name.to_owned());
+    std::sync::Arc::make_mut(&mut b.nets).push(name.to_owned());
     let id = NetId((b.nets.len() - 1) as u32);
-    b.net_index.insert(name.to_owned(), id);
+    std::sync::Arc::make_mut(&mut b.net_index).insert(name.to_owned(), id);
     id
 }
 
@@ -148,7 +148,7 @@ fn fixture() -> Fixture {
         name: "underDDR".into(),
         priority: 0,
         outline: vec![vec![at(2, 2), at(4, 2), at(4, 4), at(2, 4)]],
-        fills: vec![],
+        fills: Default::default(),
         clearance: 0,
         min_thickness: 0,
         thermal_gap: 0,

@@ -77,7 +77,7 @@ fn zone(uuid: &str) -> Zone {
         name: "z".into(),
         priority: 0,
         outline: vec![vec![Point::mm(0.0, 0.0), Point::mm(5.0, 0.0), Point::mm(5.0, 5.0)]],
-        fills: vec![],
+        fills: Default::default(),
         clearance: 200_000,
         min_thickness: 250_000,
         thermal_gap: 500_000,

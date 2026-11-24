@@ -102,7 +102,7 @@ const VIA_TEXT: &str = r#"(via (at 0 0) (size 0.8) (drill 0.3) (layers "F.Cu" "B
 
 fn inner_clearance_violations(stack: &str) -> usize {
     let mut b = board(&VIA_TEXT.replace("PADSTACK", stack));
-    b.rules.clearance = 200_000;
+    std::sync::Arc::make_mut(&mut b.rules).clearance = 200_000;
     let idx = ticad_geom::CopperIndex::build(&b);
     ticad_drc::copper_clearance(&b, &idx, &Default::default()).iter().filter(|v| v.kind == "clearance" && v.layer == Some(LayerId::inner(1))).count()
 }
@@ -119,7 +119,7 @@ fn req_rte_104_via_pad_size_per_layer() {
 fn annular_violations(stack: &str) -> usize {
     let b = board(&format!(r#"(via (at 0 0) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") {stack} (net 1) (uuid "v1"))"#));
     let mut b = b;
-    b.rules.min_annular_ring = 150_000;
+    std::sync::Arc::make_mut(&mut b.rules).min_annular_ring = 150_000;
     ticad_drc::sizes(&b).iter().filter(|v| v.kind == "annular_width").count()
 }
 

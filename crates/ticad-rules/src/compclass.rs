@@ -1,6 +1,7 @@
 //! Placement limits: the sides and rotations a component may take, read from the rules whose
 //! scope selects the component (REQ_BRD_156, REQ_BRD_158). Component classes are the footprint's
-//! `component_class` list, selected in scopes with `A.ComponentClass` (REQ_RUL_032).
+//! `component_classes` (KiCad 9), selected in scopes with `A.ComponentClass` or
+//! `A.hasComponentClass(...)` (REQ_RUL_032).
 //!
 //! The limits are rules like any other: the last enabled matching rule of a kind wins, and a
 //! rule of severity `ignore` lifts the limit. Nothing here moves or rejects a placement; the
@@ -68,12 +69,18 @@ fn same_angle(a: f64, b: f64) -> bool {
 
 impl Resolver {
     /// The placement limits of footprint `fp` (an index into `b.footprints`). The component is
-    /// the subject of the rule scopes through its first pad, so a scope may name its reference,
-    /// its net or its classes; a footprint without pads is not limited.
+    /// the subject of the rule scopes, so a scope may name its reference, its classes
+    /// (`A.ComponentClass`, `A.hasComponentClass('X')`) or its net. The subject is the footprint's
+    /// first pad, or the footprint itself when it has none (logos, mechanical parts). A rule whose
+    /// allowed list is empty sets no limit.
     pub fn placement_limits(&self, b: &Board, fp: u32) -> PlacementLimits {
         let mut out = PlacementLimits::default();
-        let Some(pad) = b.footprints.get(fp as usize).and_then(|f| f.pads.first()) else { return out };
-        let a = Subject { item: ItemRef::Pad { fp, pad: 0 }, net: pad.net, prims: &[] };
+        let Some(f) = b.footprints.nth(fp as usize) else { return out };
+        let (item, net) = match f.pads.first() {
+            Some(pad) => (ItemRef::Pad { fp, pad: 0 }, pad.net),
+            None => (ItemRef::FpGraphic { fp, idx: 0 }, NetId::NONE),
+        };
+        let a = Subject { item, net, prims: &[] };
         let ctx = Ctx { b, a, bb: None, layer: None, cache: None, maybe: None };
         for r in self.custom.iter() {
             if !r.enabled || !r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
@@ -81,12 +88,16 @@ impl Resolver {
             }
             match r.kind {
                 RuleKind::AllowedSide => {
-                    let allowed = r.choices.iter().filter_map(|w| Side::from_word(w)).collect();
-                    out.side = Some(Limit { allowed, severity: r.severity, rule: r.name.clone() });
+                    let allowed: Vec<Side> = r.choices.iter().filter_map(|w| Side::from_word(w)).collect();
+                    if !allowed.is_empty() {
+                        out.side = Some(Limit { allowed, severity: r.severity, rule: r.name.clone() });
+                    }
                 }
                 RuleKind::AllowedRotation => {
-                    let allowed = r.choices.iter().filter_map(|w| w.parse::<f64>().ok()).collect();
-                    out.rotation = Some(Limit { allowed, severity: r.severity, rule: r.name.clone() });
+                    let allowed: Vec<f64> = r.choices.iter().filter_map(|w| w.parse::<f64>().ok()).collect();
+                    if !allowed.is_empty() {
+                        out.rotation = Some(Limit { allowed, severity: r.severity, rule: r.name.clone() });
+                    }
                 }
                 _ => {}
             }
