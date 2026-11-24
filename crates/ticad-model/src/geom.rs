@@ -99,7 +99,8 @@ pub fn pad_polygon(p: &Pad, err: f64) -> Vec<Point> {
         PadShape::Circle => circle_pts(0.0, 0.0, w / 2.0, err),
         PadShape::Rect => rect_pts(w, h, 0.0),
         PadShape::Oval => rect_pts(w, h, w.min(h) / 2.0).into_iter().collect(),
-        PadShape::RoundRect { rratio } => rect_pts(w, h, w.min(h) * rratio),
+        PadShape::RoundRect { rratio } => rect_pts(w, h, w.min(h) * rratio.clamp(0.0, 0.5)),
+        PadShape::RoundRectAbs { radius } => rect_pts(w, h, (*radius as f64).clamp(0.0, w.min(h) / 2.0)),
         PadShape::ChamferedRect { rratio, chamfer_ratio, corners } => chamfer_pts(w, h, w.min(h) * rratio, w.min(h) * chamfer_ratio, *corners),
         PadShape::Trapezoid { delta } => {
             let (dx, dy) = (delta.x as f64 / 2.0, delta.y as f64 / 2.0);
