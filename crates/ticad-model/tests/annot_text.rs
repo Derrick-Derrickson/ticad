@@ -33,9 +33,27 @@ fn all_points(strokes: &[Vec<Point>]) -> Vec<Point> {
     strokes.iter().flatten().copied().collect()
 }
 
+/// Board file form: write a node, parse it back.
 fn reparse(t: &TextItem) -> TextItem {
     let src = to_compact(&t.to_node());
     TextItem::from_node(&parse(&src).unwrap()).unwrap()
+}
+
+/// Footprint file form: write a footprint text node, parse it back.
+fn reparse_fp(t: &TextItem) -> TextItem {
+    let src = to_compact(&t.to_fp_node());
+    TextItem::from_fp_node(&parse(&src).unwrap()).unwrap()
+}
+
+/// Asserts two point lists agree to within `tol` nm, point by point.
+fn assert_points_near(a: &[Vec<Point>], b: &[Vec<Point>], tol: i64) {
+    assert_eq!(a.len(), b.len());
+    for (sa, sb) in a.iter().zip(b) {
+        assert_eq!(sa.len(), sb.len());
+        for (pa, pb) in sa.iter().zip(sb) {
+            assert!((pa.x - pb.x).abs() <= tol && (pa.y - pb.y).abs() <= tol, "{pa:?} vs {pb:?}");
+        }
+    }
 }
 
 // req: REQ_LIB_049
@@ -53,9 +71,8 @@ fn req_lib_049_text_style_options() {
     assert_eq!(bold.pen, 200_000);
     assert!(bold.pen > base.pen);
     assert_eq!(bold.strokes.len(), base.strokes.len());
-    let bold_bb = bold.bbox;
     let base_w = base.bbox[1].x - base.bbox[0].x;
-    assert!(bold_bb[1].x - bold_bb[0].x > base_w);
+    assert!(bold.bbox[1].x - bold.bbox[0].x > base_w);
 
     // Italic: points shear to the right with height, so the extent widens.
     let italic = TextItem { style: TextStyle { italic: true, ..plain.style }, ..plain.clone() }.layout(Point::ZERO, 0.0);
@@ -64,32 +81,30 @@ fn req_lib_049_text_style_options() {
     assert!(it_ext.2 - it_ext.0 > base_ext.2 - base_ext.0);
     assert_eq!(italic.strokes.len(), base.strokes.len());
 
-    // Mirrored: the text is laid out on the other side of its anchor.
+    // Mirrored: the text is laid out on the other side of its anchor, glyphs in reverse order.
     let origin = TextItem { at: Point::ZERO, ..plain.clone() };
+    let ab = TextItem { at: Point::ZERO, ..text("AB") };
+    let ab_mirror = TextItem { style: TextStyle { mirrored: true, ..ab.style }, ..ab.clone() };
     let plain_0 = extent(&all_points(&origin.layout(Point::ZERO, 0.0).strokes));
     let mirrored = TextItem { style: TextStyle { mirrored: true, ..origin.style }, ..origin.clone() }.layout(Point::ZERO, 0.0);
     let m_ext = extent(&all_points(&mirrored.strokes));
     assert!(plain_0.0 > 0, "left-justified text starts right of its anchor");
     assert!(m_ext.2 < 0, "mirrored text ends left of its anchor");
+    // Glyph order: the first stroke belongs to the first glyph, the last stroke to the last.
+    let (ab_plain, ab_m) = (ab.layout(Point::ZERO, 0.0).strokes, ab_mirror.layout(Point::ZERO, 0.0).strokes);
+    let first = |s: &[Vec<Point>]| s[0][0].x;
+    let last = |s: &[Vec<Point>]| s[s.len() - 1][0].x;
+    assert!(last(&ab_plain) > first(&ab_plain), "plain text reads left to right");
+    assert!(last(&ab_m) < first(&ab_m), "mirrored text reads right to left");
 
-    // Knockout is reported for the caller; the strokes are unchanged.
+    // Knockout is reported for the renderer; the strokes are unchanged.
     let ko = TextItem { style: TextStyle { knockout: true, ..plain.style }, ..plain.clone() }.layout(Point::ZERO, 0.0);
     assert!(ko.knockout);
     assert_eq!(ko.strokes, base.strokes);
 
-    // Keep-upright: a footprint turned by 180 degrees keeps its text upright, while the stored
-    // angle stays 0 and the same text without the option is turned.
-    let at_origin = TextItem { at: Point::ZERO, ..plain.clone() };
-    let upright = TextItem { style: TextStyle { keep_upright: true, ..at_origin.style }, ..at_origin.clone() };
-    let turned = at_origin.layout(Point::ZERO, 180.0);
-    let kept = upright.layout(Point::ZERO, 180.0);
-    assert_eq!(kept.strokes, at_origin.layout(Point::ZERO, 0.0).strokes);
-    assert_ne!(turned.strokes, kept.strokes);
-    assert_eq!(upright.angle, 0.0);
-
     // Every option round-trips through the board file form.
     let all = TextItem {
-        style: TextStyle { bold: true, italic: true, mirrored: true, knockout: true, keep_upright: true },
+        style: TextStyle { bold: true, italic: true, mirrored: true, knockout: true, keep_upright: false },
         h: HAlign::Right,
         v: VAlign::Bottom,
         angle: 90.0,
@@ -97,6 +112,113 @@ fn req_lib_049_text_style_options() {
     };
     assert_eq!(reparse(&all), all);
     assert_eq!(reparse(&plain), plain);
+}
+
+// req: REQ_LIB_049
+#[test]
+fn req_lib_049_keep_upright_on_footprint_text() {
+    // Footprint text at (10, 20) mm in a footprint at (100, 50) mm turned 180 degrees: the anchor
+    // maps to (90, 30) and the text is turned back so it reads upright (the same strokes as an
+    // unrotated text at that anchor).
+    let fp_text = TextItem { at: Point::mm(10.0, 20.0), style: TextStyle { keep_upright: true, ..TextStyle::default() }, ..text("HI") };
+    let plain_at = TextItem { at: Point::mm(90.0, 30.0), ..text("HI") };
+    let kept = fp_text.layout(Point::mm(100.0, 50.0), 180.0);
+    assert_points_near(&kept.strokes, &plain_at.layout(Point::ZERO, 0.0).strokes, 2);
+    assert_eq!(fp_text.angle, 0.0, "the stored angle is not changed");
+
+    // Without the option the same text is turned with the footprint.
+    let turned = TextItem { style: TextStyle::default(), ..fp_text.clone() }.layout(Point::mm(100.0, 50.0), 180.0);
+    assert_ne!(turned.strokes, kept.strokes);
+
+    // A footprint at 90 degrees is not flipped (the text is already readable from the side).
+    let side = fp_text.layout(Point::mm(100.0, 50.0), 90.0);
+    let side_plain = TextItem { style: TextStyle::default(), ..fp_text.clone() }.layout(Point::mm(100.0, 50.0), 90.0);
+    assert_eq!(side.strokes, side_plain.strokes);
+}
+
+// req: REQ_LIB_049
+#[test]
+fn req_lib_049_keep_upright_turns_text_box_inside_its_frame() {
+    // A box with its start corner at (10, 20) mm, 20 mm by 8 mm, on a footprint at (100, 50) mm
+    // turned 180 degrees. The start corner maps to (90, 30) mm and the box covers x in [70, 90]
+    // and y in [22, 30] mm: the real rotation, not a flipped one.
+    let boxed = |keep: bool| TextItem {
+        at: Point::mm(10.0, 20.0),
+        h: HAlign::Left,
+        v: VAlign::Top,
+        frame: Some((20_000_000, 8_000_000)),
+        style: TextStyle { keep_upright: keep, ..TextStyle::default() },
+        ..text("SEE")
+    };
+    let parent = Point::mm(100.0, 50.0);
+    let normal = boxed(false).layout(parent, 180.0);
+    let kept = boxed(true).layout(parent, 180.0);
+    assert_eq!(normal.frame, kept.frame, "keep-upright does not move the frame");
+    let frame_pts: Vec<Point> = normal.frame.iter().flat_map(|(a, b)| [*a, *b]).collect();
+    assert_eq!(extent(&frame_pts), (70_000_000, 22_000_000, 90_000_000, 30_000_000));
+
+    // The kept text is the unkept text turned 180 degrees about the frame centre (80, 26) mm.
+    let centre = Point::mm(80.0, 26.0);
+    let turned_about_centre: Vec<Vec<Point>> = normal
+        .strokes
+        .iter()
+        .map(|s| s.iter().map(|p| Point::new(2 * centre.x - p.x, 2 * centre.y - p.y)).collect())
+        .collect();
+    assert_points_near(&kept.strokes, &turned_about_centre, 5);
+    assert_ne!(kept.strokes, normal.strokes);
+    assert_eq!(boxed(true).angle, 0.0);
+}
+
+// req: REQ_LIB_049
+#[test]
+fn req_lib_049_text_box_frame_follows_rotation_without_keep_upright() {
+    // Box at the origin on a footprint turned 90 degrees (KiCad's clockwise-on-screen sense):
+    // the width runs along -y and the height along +x, so x in [0, h] and y in [-w, 0].
+    let b = TextItem { at: Point::ZERO, frame: Some((20_000_000, 8_000_000)), ..text("X") };
+    let l = b.layout(Point::ZERO, 90.0);
+    let pts: Vec<Point> = l.frame.iter().flat_map(|(a, c)| [*a, *c]).collect();
+    assert_eq!(extent(&pts), (0, -20_000_000, 8_000_000, 0));
+}
+
+// req: REQ_BRD_230
+#[test]
+fn req_brd_230_knockout_text_is_a_knockout_polygon_input() {
+    let ko = TextItem { style: TextStyle { knockout: true, ..TextStyle::default() }, ..text("KO") };
+    let l = ko.layout(Point::ZERO, 0.0);
+    assert!(l.knockout);
+    assert!(!l.strokes.is_empty());
+}
+
+#[test]
+fn kicad_file_syntax_for_text_and_knockout() {
+    let knock = TextItem { style: TextStyle { knockout: true, bold: true, ..TextStyle::default() }, ..text("N") };
+    let src = to_compact(&knock.to_node());
+    assert!(src.starts_with("(gr_text \"N\""), "{src}");
+    assert!(src.contains("(layer \"F.SilkS\" knockout)"), "{src}");
+    assert!(src.contains("bold"), "{src}");
+    assert!(!src.contains("keep_upright") && !src.contains("box_size"), "{src}");
+
+    let boxed = TextItem { frame: Some((20_000_000, 8_000_000)), angle: 30.0, ..text("B") };
+    let src = to_compact(&boxed.to_node());
+    assert!(src.starts_with("(gr_text_box \"B\""), "{src}");
+    assert!(src.contains("(start 10 20)") && src.contains("(end 30 28)") && src.contains("(angle 30)"), "{src}");
+}
+
+#[test]
+fn footprint_text_keep_upright_round_trips_through_unlocked() {
+    // KiCad: footprint text is upright unless (unlocked yes). Our flag is the reverse.
+    let upright = TextItem { style: TextStyle { keep_upright: true, ..TextStyle::default() }, ..text("U") };
+    let free = TextItem { style: TextStyle { keep_upright: false, ..TextStyle::default() }, ..text("F") };
+    assert!(!to_compact(&upright.to_fp_node()).contains("unlocked"));
+    assert!(to_compact(&free.to_fp_node()).contains("(unlocked yes)"));
+    assert_eq!(reparse_fp(&upright), upright);
+    assert_eq!(reparse_fp(&free), free);
+    // A footprint property node (Reference, Value and user fields) reads the same way.
+    let field = parse("(property \"Reference\" \"R1\" (at 1 2 90) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))").unwrap();
+    let f = TextItem::from_fp_node(&field).unwrap();
+    assert_eq!(f.text, "R1");
+    assert!(f.style.keep_upright);
+    assert_eq!(f.angle, 90.0);
 }
 
 // req: REQ_BRD_230
