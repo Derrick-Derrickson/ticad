@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod lint;
 pub mod menu;
+pub mod palette;
 pub mod params;
 pub mod registry;
 pub mod units;
