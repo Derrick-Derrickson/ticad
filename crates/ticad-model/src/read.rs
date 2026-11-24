@@ -524,6 +524,15 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             _ => {}
         }
     }
+    // A property's value by name (case-insensitive); empty and KiCad's "~" placeholder count as absent.
+    let prop_of = |name: &str| {
+        e.children("property")
+            .find(|p| p.arg(0).and_then(|a| a.as_str()).is_some_and(|n| n.eq_ignore_ascii_case(name)))
+            .and_then(|p| p.arg(1))
+            .and_then(|a| a.as_str())
+            .map(str::to_owned)
+            .filter(|s| !s.is_empty() && s != "~")
+    };
     Footprint {
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,
@@ -538,7 +547,10 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             .child("net_tie_pad_groups")
             .map(|g| g.args().iter().filter_map(|a| a.as_str()).map(|s| s.split(',').map(|x| x.trim().to_owned()).collect()).collect())
             .unwrap_or_default(),
-        attrs: e.child("attr").map(|a| a.args().iter().filter_map(|x| x.as_str()).map(str::to_owned).collect()).unwrap_or_default(),
+        attrs: e.child("attr").map(|a| crate::footprint::Attrs::from_words(a.args().iter().filter_map(|x| x.as_str()))).unwrap_or_default(),
+        description: e.child_str("descr").map(str::to_owned).or_else(|| prop_of("Description")).unwrap_or_default(),
+        keywords: e.child_str("tags").map(str::to_owned).unwrap_or_default(),
+        datasheet: prop_of("Datasheet").unwrap_or_default(),
         fields,
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
