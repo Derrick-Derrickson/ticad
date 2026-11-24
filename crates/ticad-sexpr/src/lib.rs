@@ -127,6 +127,98 @@ pub fn parse(src: &str) -> Result<Sexpr, ParseError> {
     Ok(e)
 }
 
+/// Byte ranges of the elements of the top-level list of `src` (its head included), in order.
+///
+/// Used to parse a file's top-level elements independently: parsing each range with
+/// [`parse_range`] and collecting the results gives the tree [`parse`] builds. Returns `None`
+/// when `src` is not one well-formed list; the caller then uses [`parse`], which reports the error.
+pub fn split_top(src: &str) -> Option<Vec<std::ops::Range<usize>>> {
+    let s = src.as_bytes();
+    let mut i = skip_ws(s, 0);
+    if s.get(i) != Some(&b'(') {
+        return None;
+    }
+    i += 1;
+    let mut out = Vec::new();
+    loop {
+        i = skip_ws(s, i);
+        match *s.get(i)? {
+            b')' => {
+                i += 1;
+                break;
+            }
+            _ => {
+                let start = i;
+                i = skip_element(s, i)?;
+                out.push(start..i);
+            }
+        }
+    }
+    let end = skip_ws(s, i);
+    (end == s.len()).then_some(out)
+}
+
+/// Parse the element at `range` of `src`, as found by [`split_top`]. Error offsets are positions
+/// in `src`, not in the range.
+pub fn parse_range(src: &str, range: std::ops::Range<usize>) -> Result<Sexpr, ParseError> {
+    let mut p = Parser { s: &src.as_bytes()[..range.end], i: range.start };
+    let e = p.expr()?;
+    if p.i != range.end {
+        return Err(ParseError { offset: p.i, msg: "trailing data" });
+    }
+    Ok(e)
+}
+
+fn skip_ws(s: &[u8], mut i: usize) -> usize {
+    while i < s.len() && matches!(s[i], b' ' | b'\t' | b'\n' | b'\r') {
+        i += 1;
+    }
+    i
+}
+
+/// End (exclusive) of the list, string or atom that starts at `i`; `None` if it is unterminated.
+fn skip_element(s: &[u8], mut i: usize) -> Option<usize> {
+    if s[i] == b'"' {
+        return skip_string(s, i);
+    }
+    if s[i] != b'(' {
+        while i < s.len() && !matches!(s[i], b' ' | b'\t' | b'\n' | b'\r' | b'(' | b')' | b'"') {
+            i += 1;
+        }
+        return Some(i);
+    }
+    let mut depth = 0usize;
+    loop {
+        match *s.get(i)? {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            b'"' => {
+                i = skip_string(s, i)?;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
+/// End (exclusive) of the quoted string that starts at `i`.
+fn skip_string(s: &[u8], mut i: usize) -> Option<usize> {
+    i += 1;
+    loop {
+        match *s.get(i)? {
+            b'"' => return Some(i + 1),
+            b'\\' => i += 2,
+            _ => i += 1,
+        }
+    }
+}
+
 struct Parser<'a> {
     s: &'a [u8],
     i: usize,
