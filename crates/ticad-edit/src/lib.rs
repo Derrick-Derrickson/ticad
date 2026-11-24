@@ -1,5 +1,6 @@
 //! Editing commands: the command registry (stable IDs, specs as plain data, typed parameters).
 
+pub mod menu;
 pub mod params;
 pub mod registry;
 pub mod units;
