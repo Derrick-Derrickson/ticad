@@ -108,6 +108,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arc-swap"
+version = "1.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3285,6 +3294,7 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
+ "ticad-core",
  "ticad-dsl",
  "ticad-engine",
  "ticad-model",
@@ -3316,6 +3326,7 @@ dependencies = [
 name = "ticad-core"
 version = "0.2.0"
 dependencies = [
+ "arc-swap",
  "rayon",
  "ticad-conn",
  "ticad-drc",
@@ -3353,6 +3364,7 @@ dependencies = [
 name = "ticad-edit"
 version = "0.2.0"
 dependencies = [
+ "ticad-core",
  "ticad-engine",
  "ticad-model",
  "ticad-render",
@@ -3497,6 +3509,7 @@ name = "ticad-rules"
 version = "0.2.0"
 dependencies = [
  "serde_json",
+ "ticad-core",
  "ticad-geom",
  "ticad-model",
  "ticad-project",
@@ -3515,6 +3528,17 @@ dependencies = [
 [[package]]
 name = "ticad-sexpr"
 version = "0.2.0"
+
+[[package]]
+name = "ticad-testkit"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "ticad-dsl",
+ "ticad-edit",
+ "ticad-engine",
+ "ticad-mcp",
+]
 
 [[package]]
 name = "ticad-ui"

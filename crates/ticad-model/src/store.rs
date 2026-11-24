@@ -1,19 +1,21 @@
 //! Persistent chunked item store (ARCH_CORE_008, ARCH_MODEL_001).
 //!
-//! Items live in chunks of [`CHUNK`] slots behind `Arc`; the chunk list (the spine) is itself
-//! behind an `Arc`. Cloning a [`Store`] is therefore O(1) and shares everything. Mutating one
-//! item through [`Store::get_mut`] clones the spine (one pointer per chunk) and only the chunk
-//! that holds the item; every other chunk stays shared with older versions. There is no
-//! interior mutability: a version that is reachable by a reader never changes, and memory is
-//! freed when the last version holding a chunk drops.
+//! Items live in chunks of [`CHUNK`] slots; each item is itself behind an `Arc`, and the chunk
+//! list (the spine) is behind an `Arc`. Cloning a [`Store`] is therefore O(1) and shares
+//! everything. Mutating one item through [`Store::get_mut`] clones the spine (one pointer per
+//! chunk), the chunk that holds the item (one pointer per slot) and only that item, so a version
+//! costs a few kilobytes per changed item, however large its chunks. Every other chunk and item
+//! stays shared with older versions. There is no interior mutability: a version that is reachable
+//! by a reader never changes, and memory is freed when the last version holding it drops.
 //!
 //! Each item gets a dense [`ItemId`] (its slot number, in insertion order). Removing an item
 //! leaves an empty slot so the ids of the other items stay valid; iteration skips empty slots
 //! and visits items in insertion order, identically in every clone. A chunk whose items are all
 //! removed releases its allocation (the slot numbers stay reserved).
 //!
-//! The UUID index is persistent too: it is split into [`INDEX_SHARDS`] hash shards, each behind
-//! an `Arc`, so inserting or removing one UUID copies one shard (and a fixed-size pointer
+//! The UUID index and the secondary key index (a footprint's reference designator, see
+//! [`HasUuid::key`]) are persistent too: each is split into [`INDEX_SHARDS`] hash shards, each
+//! behind an `Arc`, so inserting or removing one key copies one shard (and a fixed-size pointer
 //! table), never the whole map.
 //!
 //! Positional indexing (`store[n]`) and `iter` agree: `n` counts live items only, so the `Vec`
@@ -23,10 +25,12 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::ops::Index;
+use std::ops::{Index, IndexMut};
 use std::sync::Arc;
 
-/// Items per chunk.
+/// Items per chunk. A chunk is copied as one array of pointers when it is written (see the module
+/// docs), so chunks of a few hundred slots keep the spine short on 200k-track boards while a copy
+/// costs about 2 kB.
 pub const CHUNK: usize = 256;
 
 /// Number of hash shards in the UUID index.
@@ -45,49 +49,76 @@ impl ItemId {
 /// Items that carry a UUID the store can index.
 pub trait HasUuid {
     fn uuid(&self) -> &str;
+
+    /// A second, non-unique-by-contract name the store indexes (a footprint's reference). Empty
+    /// means not indexed. The key may only change through [`Store::replace`] or
+    /// [`Store::restore`]-style whole-item writes, never through [`Store::get_mut`] or
+    /// [`Store::iter_mut`].
+    fn key(&self) -> &str {
+        ""
+    }
 }
 
 #[derive(Clone, Debug)]
 struct Chunk<T> {
     /// Slots of this chunk; empty (no allocation) once every item is removed, and possibly
     /// shorter than the slot range it covers (missing slots read as removed).
-    items: Vec<Option<T>>,
+    items: Vec<Option<Arc<T>>>,
     live: usize,
 }
 
 impl<T> Chunk<T> {
     fn get(&self, off: usize) -> Option<&T> {
-        self.items.get(off).and_then(|s| s.as_ref())
+        self.items.get(off).and_then(|s| s.as_deref())
     }
+}
+
+/// The item out of its `Arc`: moved when this version is its only holder, else cloned.
+fn unshare<T: Clone>(a: Arc<T>) -> T {
+    Arc::try_unwrap(a).unwrap_or_else(|a| T::clone(&a))
 }
 
 type ShardMap = HashMap<String, ItemId>;
 
-/// Persistent UUID index: a fixed table of shards, each behind an `Arc`.
+/// Persistent name index (UUID or key): a fixed table of shards, each behind an `Arc`.
 #[derive(Clone, Debug)]
-struct UuidIndex {
+struct NameIndex {
     shards: Arc<Vec<Arc<ShardMap>>>,
 }
 
-impl UuidIndex {
+impl NameIndex {
     fn new() -> Self {
         let empty = Arc::new(ShardMap::new());
-        UuidIndex { shards: Arc::new(vec![empty; INDEX_SHARDS]) }
+        NameIndex { shards: Arc::new(vec![empty; INDEX_SHARDS]) }
     }
 
-    fn shard_of(uuid: &str) -> usize {
+    fn shard_of(name: &str) -> usize {
         let mut h = DefaultHasher::new();
-        uuid.hash(&mut h);
+        name.hash(&mut h);
         (h.finish() as usize) % INDEX_SHARDS
     }
 
-    fn get(&self, uuid: &str) -> Option<ItemId> {
-        self.shards[Self::shard_of(uuid)].get(uuid).copied()
+    fn get(&self, name: &str) -> Option<ItemId> {
+        self.shards[Self::shard_of(name)].get(name).copied()
     }
 
-    fn shard_mut(&mut self, uuid: &str) -> &mut ShardMap {
+    fn shard_mut(&mut self, name: &str) -> &mut ShardMap {
         let shards = Arc::make_mut(&mut self.shards);
-        Arc::make_mut(&mut shards[Self::shard_of(uuid)])
+        Arc::make_mut(&mut shards[Self::shard_of(name)])
+    }
+
+    /// Points `name` at `id` unless it already has an entry (the first item keeps the name).
+    fn add(&mut self, name: &str, id: ItemId) {
+        if !name.is_empty() {
+            self.shard_mut(name).entry(name.to_string()).or_insert(id);
+        }
+    }
+
+    /// Drops `name` if it points at `id`.
+    fn remove(&mut self, name: &str, id: ItemId) {
+        if self.get(name) == Some(id) {
+            self.shard_mut(name).remove(name);
+        }
     }
 }
 
@@ -112,12 +143,13 @@ pub struct Store<T> {
     /// Number of slots used (live or removed).
     slots: usize,
     live: usize,
-    by_uuid: UuidIndex,
+    by_uuid: NameIndex,
+    by_key: NameIndex,
 }
 
 impl<T> Default for Store<T> {
     fn default() -> Self {
-        Store { spine: Arc::new(Vec::new()), slots: 0, live: 0, by_uuid: UuidIndex::new() }
+        Store { spine: Arc::new(Vec::new()), slots: 0, live: 0, by_uuid: NameIndex::new(), by_key: NameIndex::new() }
     }
 }
 
@@ -132,6 +164,11 @@ impl<T> Store<T> {
 
     pub fn is_empty(&self) -> bool {
         self.live == 0
+    }
+
+    /// Removes every item. Versions that share the old chunks are not affected.
+    pub fn clear(&mut self) {
+        *self = Self::default();
     }
 
     pub fn get(&self, id: ItemId) -> Option<&T> {
@@ -153,7 +190,7 @@ impl<T> Store<T> {
         let mut rest = n;
         for c in self.spine.iter() {
             if rest < c.live {
-                return c.items.iter().flatten().nth(rest);
+                return c.items.iter().flatten().nth(rest).map(|a| &**a);
             }
             rest -= c.live;
         }
@@ -191,7 +228,7 @@ impl<T> Store<T> {
     pub fn iter_ids(&self) -> impl Iterator<Item = (ItemId, &T)> {
         self.spine.iter().enumerate().flat_map(|(ci, c)| {
             c.items.iter().enumerate().filter_map(move |(o, s)| {
-                s.as_ref().map(|t| (ItemId(u32::try_from(ci * CHUNK + o).expect("slot fits u32")), t))
+                s.as_deref().map(|t| (ItemId(u32::try_from(ci * CHUNK + o).expect("slot fits u32")), t))
             })
         })
     }
@@ -225,9 +262,38 @@ impl<T: HasUuid> Store<T> {
     pub fn by_uuid(&self, uuid: &str) -> Option<ItemId> {
         self.by_uuid.get(uuid)
     }
+
+    /// The first live item whose [`HasUuid::key`] is `key` (O(1); see [`HasUuid::key`]).
+    pub fn by_key(&self, key: &str) -> Option<ItemId> {
+        self.by_key.get(key)
+    }
+
+    /// Positional index (among live items, as `store[n]`) of the item in slot `id`.
+    /// O(1) while no slot has been removed, otherwise O(chunks + CHUNK).
+    pub fn position_of(&self, id: ItemId) -> Option<usize> {
+        self.get(id)?;
+        let i = id.index();
+        if self.live == self.slots {
+            return Some(i);
+        }
+        let ci = i / CHUNK;
+        let before: usize = self.spine[..ci].iter().map(|c| c.live).sum();
+        let within = self.spine[ci].items.iter().take(i % CHUNK).filter(|s| s.is_some()).count();
+        Some(before + within)
+    }
 }
 
 impl<T: Clone + HasUuid> Store<T> {
+    fn index_add(&mut self, id: ItemId, item: &T) {
+        self.by_uuid.add(item.uuid(), id);
+        self.by_key.add(item.key(), id);
+    }
+
+    fn index_remove(&mut self, id: ItemId, item: &T) {
+        self.by_uuid.remove(item.uuid(), id);
+        self.by_key.remove(item.key(), id);
+    }
+
     /// Append an item; returns its id. Clones the spine, the last chunk and one index shard if
     /// shared. Panics if the store would need more than `u32::MAX` slots.
     ///
@@ -236,9 +302,7 @@ impl<T: Clone + HasUuid> Store<T> {
     /// duplicate leaves the first item's entry alone. Empty UUIDs are not indexed.
     pub fn push(&mut self, item: T) -> ItemId {
         let id = ItemId(u32::try_from(self.slots).expect("store is full: more than u32::MAX slots"));
-        if !item.uuid().is_empty() {
-            self.by_uuid.shard_mut(item.uuid()).entry(item.uuid().to_string()).or_insert(id);
-        }
+        self.index_add(id, &item);
         let spine = Arc::make_mut(&mut self.spine);
         let off = self.slots % CHUNK;
         if off == 0 {
@@ -250,40 +314,37 @@ impl<T: Clone + HasUuid> Store<T> {
             c.items.reserve_exact(CHUNK);
             c.items.resize_with(off, || None);
         }
-        c.items.push(Some(item));
+        c.items.push(Some(Arc::new(item)));
         c.live += 1;
         self.slots += 1;
         self.live += 1;
         id
     }
 
-    /// Mutable access to one item. Clones the spine and only the chunk holding the item.
-    /// The caller must not change the item's UUID (the index would go stale).
+    /// Mutable access to one item. Clones the spine, the chunk holding the item (pointers only)
+    /// and that item; nothing else. The caller must not change the item's UUID or key (the index
+    /// would go stale).
     pub fn get_mut(&mut self, id: ItemId) -> Option<&mut T> {
         self.get(id)?;
         let i = id.index();
         let spine = Arc::make_mut(&mut self.spine);
-        Arc::make_mut(&mut spine[i / CHUNK]).items[i % CHUNK].as_mut()
+        Arc::make_mut(&mut spine[i / CHUNK]).items[i % CHUNK].as_mut().map(|a| Arc::make_mut(a))
     }
 
     /// Replace the item in slot `id` in place (same id, same position in iteration order),
     /// updating the UUID index if the UUID changed. Returns the old item, or `None` (and drops
     /// `item`) if the slot is empty.
     pub fn replace(&mut self, id: ItemId, item: T) -> Option<T> {
-        let old_uuid = self.get(id)?.uuid().to_string();
-        let new_uuid = item.uuid().to_string();
-        if old_uuid != new_uuid {
-            if self.by_uuid.get(&old_uuid) == Some(id) {
-                self.by_uuid.shard_mut(&old_uuid).remove(&old_uuid);
-            }
-            if !new_uuid.is_empty() {
-                self.by_uuid.shard_mut(&new_uuid).entry(new_uuid.clone()).or_insert(id);
-            }
+        let old = self.get(id)?;
+        if old.uuid() != item.uuid() || old.key() != item.key() {
+            let old = old.clone();
+            self.index_remove(id, &old);
+            self.index_add(id, &item);
         }
         let i = id.index();
         let spine = Arc::make_mut(&mut self.spine);
         let slot = &mut Arc::make_mut(&mut spine[i / CHUNK]).items[i % CHUNK];
-        slot.replace(item)
+        slot.replace(Arc::new(item)).map(unshare)
     }
 
     /// Apply `f` to the chosen items only; clones just the chunks that hold them.
@@ -297,13 +358,15 @@ impl<T: Clone + HasUuid> Store<T> {
 
     /// Mutable iteration over every item. This clones every shared non-empty chunk (and the
     /// spine); use [`Store::for_each_mut`] to touch only chosen items. As with
-    /// [`Store::get_mut`], the caller must not change an item's UUID (the index would go stale).
+    /// [`Store::get_mut`], the caller must not change an item's UUID or key (the index would go
+    /// stale).
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
         Arc::make_mut(&mut self.spine)
             .iter_mut()
             .filter(|c| c.live > 0)
             .flat_map(|c| Arc::make_mut(c).items.iter_mut())
             .filter_map(|s| s.as_mut())
+            .map(|a| Arc::make_mut(a))
     }
 
     /// Remove an item, returning it. Other ids stay valid. A chunk that becomes empty releases
@@ -318,11 +381,9 @@ impl<T: Clone + HasUuid> Store<T> {
         if c.live == 0 {
             c.items = Vec::new();
         }
-        if self.by_uuid.get(item.uuid()) == Some(id) {
-            self.by_uuid.shard_mut(item.uuid()).remove(item.uuid());
-        }
+        self.index_remove(id, &item);
         self.live -= 1;
-        Some(item)
+        Some(unshare(item))
     }
 
     /// Put `item` back into the empty slot `id` (the inverse of [`Store::remove`]), so it keeps its
@@ -333,9 +394,7 @@ impl<T: Clone + HasUuid> Store<T> {
         if i >= self.slots || self.get(id).is_some() {
             return Err(item);
         }
-        if !item.uuid().is_empty() {
-            self.by_uuid.shard_mut(item.uuid()).entry(item.uuid().to_string()).or_insert(id);
-        }
+        self.index_add(id, &item);
         let spine = Arc::make_mut(&mut self.spine);
         let c = Arc::make_mut(&mut spine[i / CHUNK]);
         if c.items.len() <= i % CHUNK {
@@ -344,7 +403,7 @@ impl<T: Clone + HasUuid> Store<T> {
             c.items.reserve_exact(CHUNK);
             c.items.resize_with(len, || None);
         }
-        c.items[i % CHUNK] = Some(item);
+        c.items[i % CHUNK] = Some(Arc::new(item));
         c.live += 1;
         self.live += 1;
         Ok(())
@@ -410,10 +469,30 @@ impl<T> Index<usize> for Store<T> {
     }
 }
 
+/// Mutable positional access, as `Index<usize>`: clones only the chunk holding the item (see
+/// [`Store::get_mut`], whose UUID rule applies). Panics if `n >= len()`.
+impl<T: Clone + HasUuid> IndexMut<usize> for Store<T> {
+    fn index_mut(&mut self, n: usize) -> &mut T {
+        let id = self.id_at(n).expect("store index out of range");
+        self.get_mut(id).expect("live item")
+    }
+}
+
 /// Indexes by id. Panics on a removed or unknown id.
 impl<T> Index<ItemId> for Store<T> {
     type Output = T;
     fn index(&self, id: ItemId) -> &T {
         self.get(id).expect("no item with this id")
+    }
+}
+
+/// Collects the items in order into a new store (the ids are the positions).
+impl<T: Clone + HasUuid> FromIterator<T> for Store<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut s = Store::new();
+        for t in iter {
+            s.push(t);
+        }
+        s
     }
 }

@@ -835,7 +835,7 @@ impl Engine {
             .zones
             .iter()
             .zip(fills)
-            .filter(|(z, f)| z.keepout.is_none() && z.fills != *f)
+            .filter(|(z, f)| z.keepout.is_none() && *z.fills != *f)
             .map(|(z, f)| Op::SetZoneFills { uuid: z.uuid.clone(), fills: f })
             .collect();
         let n = ops.len();
