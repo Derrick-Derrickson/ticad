@@ -8,7 +8,9 @@
 //!
 //! The board thickness is not stored: [`LayerStack::total_thickness`] derives it. A board with no
 //! stackup node reads as a default stack whose dielectrics make up the `general` thickness; the
-//! file is rewritten only when the stack differs from what was read ([`changed`]).
+//! file is rewritten only when the stack differs from what was read ([`changed`]). Once it is
+//! rewritten, untouched layers may be reformatted (`4.50` becomes `4.5`, an explicit
+//! `(thickness 0)` is dropped); the values are unchanged.
 
 use crate::board::Board;
 use crate::ext::{self, Value};
@@ -160,15 +162,25 @@ impl LayerStack {
     pub fn default_for(copper: &[String], total: Nm) -> LayerStack {
         let n = copper.len().max(1);
         let gaps = (n - 1).max(1) as Nm;
-        let fill = (total - n as Nm * COPPER_NM - 2 * MASK_NM).max(0);
+        // A total below the copper and mask is met by scaling those down, so the derived
+        // thickness always equals `total`.
+        let want = n as Nm * COPPER_NM + 2 * MASK_NM;
+        let fill = (total - want).max(0);
+        let (copper_nm, mask_nm) = if total >= want || want == 0 {
+            (COPPER_NM, MASK_NM)
+        } else {
+            let k = total.max(0) as f64 / want as f64;
+            ((COPPER_NM as f64 * k) as Nm, (MASK_NM as f64 * k) as Nm)
+        };
+        let short = if total >= want { 0 } else { total.max(0) - (n as Nm * copper_nm + 2 * mask_nm) };
         let mk = |name: &str, kind, t, color: &str| {
             let mut l = StackLayer::new(name, kind, t);
             l.slab.color = color.to_owned();
             l
         };
-        let mut layers = vec![mk("F.SilkS", StackKind::Silkscreen, 0, "White"), mk("F.Paste", StackKind::Paste, 0, ""), mk("F.Mask", StackKind::SolderMask, MASK_NM, "Green")];
+        let mut layers = vec![mk("F.SilkS", StackKind::Silkscreen, 0, "White"), mk("F.Paste", StackKind::Paste, 0, ""), mk("F.Mask", StackKind::SolderMask, mask_nm, "Green")];
         for (i, name) in copper.iter().enumerate() {
-            layers.push(StackLayer::new(name, StackKind::Copper, COPPER_NM));
+            layers.push(StackLayer::new(name, StackKind::Copper, copper_nm + if i == 0 { short } else { 0 }));
             if i + 1 < n || n == 1 {
                 let mut d = StackLayer::new(&format!("dielectric {}", i + 1), StackKind::Dielectric, fill / gaps + if i == 0 { fill % gaps } else { 0 });
                 d.sub_type = if n <= 2 || i % 2 == 1 { "core" } else { "prepreg" }.to_owned();
@@ -178,7 +190,7 @@ impl LayerStack {
                 layers.push(d);
             }
         }
-        layers.extend([mk("B.Mask", StackKind::SolderMask, MASK_NM, "Green"), mk("B.Paste", StackKind::Paste, 0, ""), mk("B.SilkS", StackKind::Silkscreen, 0, "White")]);
+        layers.extend([mk("B.Mask", StackKind::SolderMask, mask_nm, "Green"), mk("B.Paste", StackKind::Paste, 0, ""), mk("B.SilkS", StackKind::Silkscreen, 0, "White")]);
         LayerStack { layers, via_plating: DEFAULT_PLATING_NM, copper_finish: "None".into(), dielectric_constraints: false }
     }
 
@@ -187,15 +199,19 @@ impl LayerStack {
         self.layers.iter().filter(|l| matches!(l.kind, StackKind::Copper | StackKind::Dielectric | StackKind::SolderMask)).map(StackLayer::thickness).sum()
     }
 
-    /// Make the board `total` thick by resizing the first dielectric (its sublayers are dropped).
-    /// Returns false, changing nothing, if there is no dielectric or `total` is below the rest.
+    /// Make the board `total` thick by resizing the main slab of the first dielectric; its
+    /// sublayers are kept, so resizing back to the old total restores the exact prior stack.
+    /// Returns false, changing nothing, if there is no dielectric, its thickness is locked, or
+    /// `total` is below everything else.
     pub fn set_total_thickness(&mut self, total: Nm) -> bool {
         let Some(i) = self.layers.iter().position(|l| l.kind == StackKind::Dielectric) else { return false };
-        let rest = self.total_thickness() - self.layers[i].thickness();
+        if self.layers[i].slab.thickness_locked {
+            return false;
+        }
+        let rest = self.total_thickness() - self.layers[i].slab.thickness;
         if total < rest {
             return false;
         }
-        self.layers[i].sublayers.clear();
         self.layers[i].slab.thickness = total - rest;
         true
     }
@@ -322,6 +338,9 @@ pub fn read(b: &mut Board, root: &Sexpr, general: Nm) {
                 if let Some(Value::Str(s)) = e.get("color") {
                     l.slab.color = s.clone();
                 }
+                l.slab.epsilon_r = getf(e, "epsilon_r");
+                l.slab.loss_tangent = getf(e, "loss_tangent");
+                l.slab.thickness_locked = matches!(e.get("locked"), Some(Value::Bool(true)));
                 st.layers.insert((*at).clamp(0, st.layers.len() as i64) as usize, l);
             }
         }
@@ -429,6 +448,15 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ext::ExtError> {
             e.insert("thickness".to_string(), Value::Length(l.slab.thickness));
             e.insert("material".to_string(), Value::Str(l.slab.material.clone()));
             e.insert("color".to_string(), Value::Str(l.slab.color.clone()));
+            if let Some(v) = l.slab.epsilon_r {
+                e.insert("epsilon_r".to_string(), fval(v));
+            }
+            if let Some(v) = l.slab.loss_tangent {
+                e.insert("loss_tangent".to_string(), fval(v));
+            }
+            if l.slab.thickness_locked {
+                e.insert("locked".to_string(), Value::Bool(true));
+            }
             Value::Map(e)
         })
         .collect();

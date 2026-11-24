@@ -59,10 +59,10 @@ fn reload(s: &mut Session, p: &Path) -> Board {
 
 /// A corpus board with a stackup; the corpus is not in git, so a worktree finds it in the
 /// checkout that holds it.
-fn corpus_board() -> Option<PathBuf> {
+fn corpus_board() -> PathBuf {
     let rel = "corpus/boards/jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb";
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    here.ancestors().map(|a| a.join(rel)).find(|p| p.exists())
+    here.ancestors().map(|a| a.join(rel)).find(|p| p.exists()).expect("corpus board missing: run scripts/make-corpus.sh")
 }
 
 // req: REQ_BRD_032
@@ -115,19 +115,35 @@ fn req_brd_032_stack_layers_with_material_properties() {
     let mut f = ticad_model::stack::StackLayer::new("ENIG gold", StackKind::SurfaceFinish, 80);
     f.slab.material = "Au".into();
     f.slab.color = "Gold".into();
+    f.slab.epsilon_r = Some(5.5);
+    f.slab.loss_tangent = Some(0.001);
+    f.slab.thickness_locked = true;
     st.layers.insert(4, f);
+    // Silkscreen and paste layers carry material properties too.
+    let silk = st.layer_mut("F.SilkS").unwrap();
+    silk.slab.material = "Epoxy ink".into();
+    silk.slab.epsilon_r = Some(3.7);
+    silk.slab.loss_tangent = Some(0.03);
+    silk.slab.thickness = 15_000;
+    let paste = st.layer_mut("B.Paste").unwrap();
+    paste.slab.material = "SAC305".into();
+    paste.slab.epsilon_r = Some(1.0);
+    paste.slab.loss_tangent = Some(0.0);
     let b = reload(&mut s, &p);
     assert_eq!(b.stack, s.board.stack);
     assert_eq!(b.stack.layers[4].kind, StackKind::SurfaceFinish);
+    let f = &b.stack.layers[4].slab;
+    assert_eq!((f.epsilon_r, f.loss_tangent, f.thickness_locked), (Some(5.5), Some(0.001), true));
+    let silk = &b.stack.layer("F.SilkS").unwrap().slab;
+    assert_eq!((silk.material.as_str(), silk.epsilon_r, silk.loss_tangent, silk.thickness), ("Epoxy ink", Some(3.7), Some(0.03), 15_000));
+    let paste = &b.stack.layer("B.Paste").unwrap().slab;
+    assert_eq!((paste.material.as_str(), paste.epsilon_r, paste.loss_tangent), ("SAC305", Some(1.0), Some(0.0)));
 }
 
 // req: REQ_BRD_032
 #[test]
 fn req_brd_032_corpus_stackup_edit_and_reload() {
-    let Some(src) = corpus_board() else {
-        eprintln!("corpus not found, skipping");
-        return;
-    };
+    let src = corpus_board();
     let p = tmp("032c");
     std::fs::copy(src, &p).unwrap();
     let mut s = Session::open(&p).unwrap();
@@ -194,7 +210,7 @@ fn stack_node_unchanged_saves_byte_identical() {
             assert!(!first.contains("ticad:stack"));
         }
     }
-    let Some(src) = corpus_board() else { return };
+    let src = corpus_board();
     let (s, _) = open("same-c", &std::fs::read_to_string(src).unwrap());
     let text = std::fs::read_to_string(tmp("same-c")).unwrap();
     assert_eq!(s.to_kicad_string(), text);
@@ -226,4 +242,31 @@ fn stack_total_thickness_is_derived() {
     assert_eq!(s.board.stack.layers.len(), n);
     assert!(s.undo());
     assert_eq!(s.board.thickness(), 1_200_000);
+}
+
+// infrastructure, no requirement (T1.038)
+#[test]
+fn board_thickness_undo_keeps_sublayers() {
+    let (mut s, _) = open("undo-sub", BOARD);
+    let orig = s.board.stack.clone();
+    let set = ticad_core::ops::Op::SetSetting { path: "board.thickness".into(), value: ticad_model::reflect::Value::Length(1_600_000) };
+    s.apply(vec![set]).unwrap();
+    assert_eq!(s.board.thickness(), 1_600_000);
+    assert_eq!(s.board.stack.layer("dielectric 1").unwrap().sublayers.len(), 1);
+    assert!(s.undo());
+    assert_eq!(s.board.stack, orig);
+    // Below the rest of the stack, and with a locked dielectric: refused, nothing changes.
+    let low = ticad_core::ops::Op::SetSetting { path: "board.thickness".into(), value: ticad_model::reflect::Value::Length(100_000) };
+    assert!(s.apply(vec![low]).is_err());
+    s.board.stack.layer_mut("dielectric 1").unwrap().slab.thickness_locked = true;
+    let locked = ticad_core::ops::Op::SetSetting { path: "board.thickness".into(), value: ticad_model::reflect::Value::Length(1_600_000) };
+    assert!(s.apply(vec![locked]).is_err());
+}
+
+// infrastructure, no requirement (T1.038)
+#[test]
+fn default_stack_thin_board_keeps_general_thickness() {
+    let text = PLAIN.replace("(thickness 1.2)", "(thickness 0.05)");
+    let (s, _) = open("thin", &text);
+    assert_eq!(s.board.thickness(), 50_000);
 }
