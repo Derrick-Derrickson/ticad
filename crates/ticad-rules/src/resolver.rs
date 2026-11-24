@@ -283,6 +283,8 @@ impl Resolver {
                 MinOptMax { min: Some(c), opt: Some(c), max: None }
             }
             RuleKind::HoleClearance => MinOptMax { min: Some(r.min_hole_clearance), ..Default::default() },
+            RuleKind::DiffPairWidth => MinOptMax { opt: nc.map(|c| c.diff_pair_width).filter(|v| *v > 0), ..Default::default() },
+            RuleKind::DiffPairGap => MinOptMax { opt: nc.map(|c| c.diff_pair_gap).filter(|v| *v > 0), ..Default::default() },
             _ => MinOptMax::default(),
         }
     }
@@ -332,6 +334,17 @@ impl Resolver {
         out
     }
 
+    /// The `MinOptMax` of a pair constraint (`diff_pair_width`, `diff_pair_gap`) on `layer` for
+    /// the differential pair the subjects `a` and `c` are the two nets of. The values resolve for
+    /// the pair as one object, so the order of the arguments does not matter: rules see side A as
+    /// the pair's positive net and side B as its negative net, and the default is the positive
+    /// net's class value. `None` when `a` and `c` are not the two nets of one pair.
+    pub fn pair_value(&self, b: &Board, kind: &RuleKind, a: Subject, c: Subject, layer: Option<LayerId>) -> Option<MinOptMax> {
+        let (pos, neg) = ordered_pair(b, a, c)?;
+        let ctx = Ctx { b, a: pos, bb: Some(neg), layer, cache: Some(&self.areas), maybe: None };
+        Some(self.overlay(&ctx, Self::default_value(b, kind, pos.net), kind, layer))
+    }
+
     /// The (min, max) limits DRC enforces for `kind` on `it`; the same resolution as `value`.
     pub fn item_limits(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> (Option<Nm>, Option<Nm>) {
         let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
@@ -343,5 +356,20 @@ impl Resolver {
     pub fn severity(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> Severity {
         let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
         self.limit_rule(&ctx, kind, layer).map_or(Severity::Error, |(_, s)| s)
+    }
+}
+
+/// The two subjects of a differential pair in a fixed order (positive, negative), or `None` when
+/// `a` and `c` are not the two nets of one pair.
+fn ordered_pair<'a>(b: &Board, a: Subject<'a>, c: Subject<'a>) -> Option<(Subject<'a>, Subject<'a>)> {
+    let (na, nc) = (b.net_name(a.net), b.net_name(c.net));
+    let pair = crate::diffpair::pair_of(b, na)?;
+    if pair.other(na)? != nc {
+        return None;
+    }
+    if pair.positive == na {
+        Some((a, c))
+    } else {
+        Some((c, a))
     }
 }

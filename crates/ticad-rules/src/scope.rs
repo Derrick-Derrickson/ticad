@@ -7,7 +7,7 @@ use ticad_model::*;
 
 /// Item-level properties that need board context (net and class tables, the stack); every other
 /// property name is read through the item's `Reflect` table.
-const BOARD_PROPS: [&str; 7] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint"];
+const BOARD_PROPS: [&str; 9] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint", "DiffPair", "DiffPairClass"];
 
 /// Is `name` a property a condition may read (board-aware or in some item's `Reflect` table)?
 fn is_property(name: &str) -> bool {
@@ -373,6 +373,10 @@ impl Ctx<'_> {
                 _ => Val::Null,
             },
             "Via_Type" => self.via_kind(s.item).map_or(Val::Null, |t| Val::S(t.into())),
+            // The differential pair of the net (its name, the positive net's name when inferred)
+            // and the pair class (the net class of the pair's nets); null when the net is in no pair.
+            "DiffPair" => crate::diffpair::pair_name_of(b, s.net).map_or(Val::Null, Val::S),
+            "DiffPairClass" => crate::diffpair::pair_class_of(b, s.net).map_or(Val::Null, Val::S),
             _ => self.reflected(s.item, name).map_or(Val::Null, |v| self.value(v)),
         }
     }

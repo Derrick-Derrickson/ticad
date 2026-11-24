@@ -12,6 +12,7 @@ pub mod history;
 pub mod object;
 pub mod zone;
 pub mod route;
+pub mod silk;
 
 pub mod query;
 
@@ -26,6 +27,7 @@ pub fn registry() -> Registry {
     check::register(&mut reg).expect("check command family");
     route::register(&mut reg).expect("route command family");
     query::register(&mut reg).expect("query family registers");
+    silk::register(&mut reg).expect("silk command family");
     reg
 }
 
