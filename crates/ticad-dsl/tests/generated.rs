@@ -121,3 +121,17 @@ fn tl_unknown_parameter_reports_command_usage() {
     assert!(err.contains("too many values"), "{err}");
     assert!(parse_line(&reg, "nothing here").unwrap().is_none());
 }
+
+#[test]
+fn full_registry_examples_round_trip_through_tl() {
+    let reg = ticad_edit::commands::registry();
+    for spec in reg.iter() {
+        let ex = spec.example.as_deref().unwrap_or_else(|| panic!("{} has no example", spec.id));
+        let (id, params) = parse_line(&reg, ex).unwrap().unwrap_or_else(|| panic!("{} not a tl command", spec.id));
+        assert_eq!(id, spec.id);
+        let line = format_line(&reg, &id, &typed(&reg, &id, &params)).unwrap();
+        let (id2, params2) = parse_line(&reg, &line).unwrap().unwrap();
+        assert_eq!(id2, id, "{line}");
+        assert_eq!(typed(&reg, &id2, &params2), typed(&reg, &id, &params), "{line}");
+    }
+}

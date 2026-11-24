@@ -32,6 +32,8 @@ pub struct CommandSpec {
     pub example: Option<String>,
     /// Declared read-only: the command makes no commit and never changes the board.
     pub read_only: bool,
+    /// Where the command applies in context menus; `None` means never listed there.
+    pub context: Option<crate::context::ContextSpec>,
 }
 
 impl CommandSpec {
