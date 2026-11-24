@@ -13,8 +13,7 @@ fn registry() -> Registry {
 /// The pic_programmer corpus board, copied into a scratch directory so the corpus is never written.
 fn scratch(tag: &str) -> PathBuf {
     let rel = "corpus/boards/pic_programmer";
-    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel);
-    let src = here;
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel);
     let d = std::env::temp_dir().join(format!("ticad_cmd_board_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -75,10 +74,12 @@ fn commands_board_replies_match_engine_methods() {
 
 const BLANK: &str = "(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n\t(general (thickness 1.6))\n\t(layers\n\t\t(0 \"F.Cu\" signal)\n\t\t(2 \"B.Cu\" signal)\n\t\t(25 \"Edge.Cuts\" user)\n\t\t(31 \"F.CrtYd\" user \"F.Courtyard\")\n\t\t(35 \"F.Fab\" user)\n\t\t(5 \"F.SilkS\" user \"F.Silkscreen\")\n\t)\n\t(setup (pad_to_mask_clearance 0))\n\t(net 0 \"\")\n)\n";
 
+const CUSTOM_FP: &str = "(footprint \"FP\"\n\t(layer \"F.Cu\")\n\t(pad \"1\" smd rect (at -0.8 0) (size 0.8 0.9) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\"))\n\t(pad \"2\" smd rect (at 0.8 0) (size 0.8 0.9) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\"))\n)\n";
+
 const NETLIST: &str = r#"(export (version "E")
   (components
-    (comp (ref "R1") (value "10k") (footprint "Resistor_SMD:R_0603_1608Metric"))
-    (comp (ref "R2") (value "1k") (footprint "Resistor_SMD:R_0603_1608Metric")))
+    (comp (ref "R1") (value "10k") (footprint "Custom:FP"))
+    (comp (ref "R2") (value "1k") (footprint "Custom:FP")))
   (nets
     (net (code "1") (name "MID") (node (ref "R1") (pin "2")) (node (ref "R2") (pin "1")))))
 "#;
@@ -92,16 +93,24 @@ fn netlist_import_success_matches_engine_with_libs() {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("b.kicad_pcb"), BLANK).unwrap();
         std::fs::write(d.join("b.net"), NETLIST).unwrap();
+        // The footprint exists only in the second `libs` entry, so the import succeeds only if
+        // the handler splits the comma list and trims the entries.
+        let lib = d.join("libB").join("Custom.pretty");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("FP.kicad_mod"), CUSTOM_FP).unwrap();
         d
     };
     let (d1, d2) = (mk("direct"), mk("via"));
     let mut direct = Engine::new();
     let mut via = Engine::new();
     direct.open(&d1.join("b.kicad_pcb")).unwrap();
-    reg.invoke(&mut via, "board.open", Params::new().text("path", &s(&d2.join("b.kicad_pcb"))));
-    let libs = [PathBuf::from("/nonexistent/libA"), PathBuf::from("/nonexistent/libB")];
+    let opened = reg.invoke(&mut via, "board.open", Params::new().text("path", &s(&d2.join("b.kicad_pcb"))));
+    assert!(!opened.is_error, "{}", opened.text);
+    let libs = [PathBuf::from("/nonexistent/libA"), d1.join("libB")];
     let want = direct.import_netlist_with(&d1.join("b.net"), &libs).unwrap();
-    let got = reg.invoke(&mut via, "netlist.import", Params::new().text("path", &s(&d2.join("b.net"))).text("libs", "/nonexistent/libA, /nonexistent/libB,"));
+    assert!(want.contains("added 2 footprint(s)") && !want.contains("not found"), "{want}");
+    let list = format!("/nonexistent/libA, {},", s(&d2.join("libB")));
+    let got = reg.invoke(&mut via, "netlist.import", Params::new().text("path", &s(&d2.join("b.net"))).text("libs", &list));
     assert!(!got.is_error, "{}", got.text);
     assert_eq!(got.text.replace(&s(&d2), &s(&d1)), want);
     let _ = std::fs::remove_dir_all(&d1);
