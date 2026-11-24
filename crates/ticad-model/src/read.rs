@@ -321,6 +321,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
                 let z = read_zone(&mut ctx, item);
                 ctx.b.zones.push(z);
             }
+            Some("group") => ctx.b.groups.push(crate::group::Group::from_node(item)),
             Some("gr_text") | Some("gr_text_box") => {
                 if let Some(t) = crate::annot::TextItem::from_node(item) {
                     ctx.b.texts.push(t);
