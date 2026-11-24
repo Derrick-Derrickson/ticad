@@ -30,6 +30,8 @@ pub struct CommandSpec {
     /// MCP tool name.
     pub mcp_name: Option<String>,
     pub example: Option<String>,
+    /// Declared read-only: the command makes no commit and never changes the board.
+    pub read_only: bool,
 }
 
 impl CommandSpec {
