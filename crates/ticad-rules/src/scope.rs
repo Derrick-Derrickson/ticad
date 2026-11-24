@@ -7,7 +7,7 @@ use ticad_model::*;
 
 /// Item-level properties that need board context (net and class tables, the stack); every other
 /// property name is read through the item's `Reflect` table.
-const BOARD_PROPS: [&str; 9] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint", "DiffPair", "DiffPairClass"];
+const BOARD_PROPS: [&str; 10] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint", "DiffPair", "DiffPairClass", "NetGroup"];
 
 /// Is `name` a property a condition may read (board-aware or in some item's `Reflect` table)?
 fn is_property(name: &str) -> bool {
@@ -285,7 +285,65 @@ pub fn area_names(e: &Expr, out: &mut Vec<String>) {
     }
 }
 
-fn wild_eq(pat: &str, s: &str) -> bool {
+/// The net groups (in file order) that hold `net`: as a net member, or through the differential
+/// pair the net is in. Pin pairs are not matched here (T1.074 gives them their own targets).
+fn net_groups_of(b: &Board, net: NetId) -> impl Iterator<Item = &ticad_model::netgroup::NetGroup> {
+    use ticad_model::netgroup::Member;
+    let pair = crate::diffpair::pair_name_of(b, net);
+    b.net_groups.groups.iter().filter(move |g| {
+        g.members.iter().any(|m| match m {
+            Member::Net(n) => b.net(n) == Some(net),
+            Member::DiffPair(n) => pair.as_deref() == Some(n.as_str()),
+            Member::PinPair { .. } => false,
+        })
+    })
+}
+
+/// Does the condition target the net group `group`? True when it names the group with
+/// `A.inNetGroup(pattern)` or `A.NetGroup == pattern`, or when one side of an `&&` does. Such a
+/// rule is a group rule: `Resolver::group_limits` reads it.
+pub fn targets_net_group(e: &Expr, group: &str) -> bool {
+    match e {
+        Expr::Call('A', n, args) if n == "inNetGroup" => matches!(args.first(), Some(Expr::Str(p)) if wild_eq(p, group)),
+        Expr::Bin(l, op, r) if op == "==" => match (&**l, &**r) {
+            (Expr::Prop('A', n), Expr::Str(p)) | (Expr::Str(p), Expr::Prop('A', n)) if n == "NetGroup" => wild_eq(p, group),
+            _ => false,
+        },
+        Expr::Bin(l, op, r) if op == "&&" => targets_net_group(l, group) || targets_net_group(r, group),
+        _ => false,
+    }
+}
+
+/// The net group names a condition refers to with `inNetGroup` or `NetGroup ==` and a literal.
+pub fn net_group_names(e: &Expr, out: &mut Vec<String>) {
+    match e {
+        Expr::Call(_, n, args) => {
+            if n == "inNetGroup" {
+                if let Some(Expr::Str(s)) = args.first() {
+                    out.push(s.clone());
+                }
+            }
+            for a in args {
+                net_group_names(a, out);
+            }
+        }
+        Expr::Bin(l, op, r) => {
+            if op == "==" {
+                if let (Expr::Prop('A', n), Expr::Str(s)) | (Expr::Str(s), Expr::Prop('A', n)) = (&**l, &**r) {
+                    if n == "NetGroup" {
+                        out.push(s.clone());
+                    }
+                }
+            }
+            net_group_names(l, out);
+            net_group_names(r, out);
+        }
+        Expr::Not(x) => net_group_names(x, out),
+        Expr::Str(_) | Expr::Num(_) | Expr::Prop(..) => {}
+    }
+}
+
+pub(crate) fn wild_eq(pat: &str, s: &str) -> bool {
     glob_match(&pat.to_lowercase(), &s.to_lowercase())
 }
 
@@ -377,6 +435,8 @@ impl Ctx<'_> {
             // and the pair class (the net class of the pair's nets); null when the net is in no pair.
             "DiffPair" => crate::diffpair::pair_name_of(b, s.net).map_or(Val::Null, Val::S),
             "DiffPairClass" => crate::diffpair::pair_class_of(b, s.net).map_or(Val::Null, Val::S),
+            // The first net group (in file order) that holds the net; null when none does.
+            "NetGroup" => net_groups_of(b, s.net).next().map_or(Val::Null, |g| Val::S(g.name.clone())),
             _ => self.reflected(s.item, name).map_or(Val::Null, |v| self.value(v)),
         }
     }
@@ -459,6 +519,11 @@ impl Ctx<'_> {
                 })
             }
             "isCoupledDiffPair" => Val::B(self.bb.is_some_and(|bb| b.is_coupled_pair(self.a.net, bb.net))),
+            // `A.inNetGroup('BUS')`: some group whose name matches the pattern holds the net.
+            "inNetGroup" => {
+                let pat = arg(0);
+                Val::B(net_groups_of(b, s.net).any(|g| wild_eq(&pat, &g.name)))
+            }
             "hasNetclass" | "hasExactNetclass" => {
                 let c = b.netclass_for(s.net).map_or("Default".to_owned(), |c| c.name.clone());
                 Val::B(if name == "hasNetclass" { wild_eq(&arg(0), &c) } else { arg(0) == c })

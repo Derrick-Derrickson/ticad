@@ -1,11 +1,14 @@
-//! Net groups, matched groups and group rules (REQ_RUL_038, REQ_RTE_069).
+//! Net groups and matched groups (REQ_RUL_038, REQ_RTE_069).
 //!
 //! A net group names members: nets, differential pairs (by pair name) or pin pairs (a net and
-//! two pads written `REF.PAD`). A group rule targets a group with a length, delay or skew value.
-//! A matched group holds its members within a tolerance of the longest member or of a set
-//! target; the tolerance is in nanometres for length and in picoseconds for delay, so all the
-//! arithmetic stays in integers. The definitions are stored with the design as one extension
-//! property and are read and written with the board file.
+//! two pads written `REF.PAD`). A matched group holds its members within a tolerance of the
+//! longest member or of a set target; the tolerance is in nanometres for length and in
+//! picoseconds for delay, so all the arithmetic stays in integers.
+//!
+//! Length, delay and skew rules that target a group are ordinary rules in the rules file, with a
+//! condition such as `A.inNetGroup('BUS')`; they are not kept here. The definitions of groups and
+//! matched groups are stored with the design as one extension property and are read and written
+//! with the board file.
 //!
 //! This module holds the data and the checks on it; resolution (`Resolver::group_limits`) and
 //! the tolerance test live in `ticad-rules`.
@@ -14,7 +17,7 @@ use std::collections::BTreeMap;
 
 use ticad_sexpr::Sexpr;
 
-use crate::board::Board;
+use crate::board::{Board, NetId};
 use crate::diffpair::all_pairs;
 use crate::ext::{self, Value};
 
@@ -62,32 +65,11 @@ pub struct MatchedGroup {
     pub tolerance: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GroupRuleKind {
-    /// Maximum length in nanometres.
-    Length,
-    /// Maximum delay in picoseconds.
-    Delay,
-    /// Maximum skew in picoseconds.
-    Skew,
-}
-
-/// A length, delay or skew rule whose scope is a group.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GroupRule {
-    pub name: String,
-    pub kind: GroupRuleKind,
-    pub group: String,
-    pub value: i64,
-}
-
-/// Every group definition of a board. Rules and matched groups refer to groups by name.
+/// Every group definition of a board. Matched groups refer to groups by name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NetGroups {
     pub groups: Vec<NetGroup>,
     pub matched: Vec<MatchedGroup>,
-    /// In file order; a later rule of the same kind for the same group wins.
-    pub rules: Vec<GroupRule>,
 }
 
 impl NetGroups {
@@ -101,16 +83,6 @@ impl Measure {
         match self {
             Measure::Length => "length",
             Measure::Delay => "delay",
-        }
-    }
-}
-
-impl GroupRuleKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            GroupRuleKind::Length => "length",
-            GroupRuleKind::Delay => "delay",
-            GroupRuleKind::Skew => "skew",
         }
     }
 }
@@ -170,12 +142,7 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ext::ExtError> {
             ])
         })
         .collect();
-    let rules = g
-        .rules
-        .iter()
-        .map(|r| map(&[("name", s(&r.name)), ("kind", s(r.kind.as_str())), ("group", s(&r.group)), ("value", Value::Int(r.value))]))
-        .collect();
-    let v = map(&[("groups", Value::List(groups)), ("matched", Value::List(matched)), ("rules", Value::List(rules))]);
+    let v = map(&[("groups", Value::List(groups)), ("matched", Value::List(matched))]);
     ext::set_value(root, KEY, &v)
 }
 
@@ -244,25 +211,16 @@ pub fn read(b: &mut Board, root: &Sexpr) {
         let Some(tolerance) = int(&m, "tolerance") else { continue };
         g.matched.push(MatchedGroup { group: group.to_owned(), measure, reference, tolerance });
     }
-    for r in items(&top, "rules") {
-        let (Some(name), Some(kind), Some(group), Some(value)) = (text(&r, "name"), text(&r, "kind"), text(&r, "group"), int(&r, "value")) else {
-            continue;
-        };
-        let kind = match kind {
-            "length" => GroupRuleKind::Length,
-            "delay" => GroupRuleKind::Delay,
-            "skew" => GroupRuleKind::Skew,
-            _ => continue,
-        };
-        g.rules.push(GroupRule { name: name.to_owned(), kind, group: group.to_owned(), value });
-    }
     b.net_groups = g;
 }
 
 /// Every member of every group that does not exist on the board: a net not in the net table, a
-/// differential pair no pair of the board has, or a pin pair whose net or pads are missing.
-/// Returns `(group, message)` pairs in group order.
+/// differential pair no pair of the board has, or a pin pair whose net is missing or whose pads
+/// are not pads of that net. Returns `(group, message)` pairs in group order.
 pub fn missing_members(b: &Board) -> Vec<(String, String)> {
+    if b.net_groups.groups.is_empty() {
+        return Vec::new();
+    }
     let pairs = all_pairs(b);
     let mut out = Vec::new();
     for grp in &b.net_groups.groups {
@@ -270,13 +228,10 @@ pub fn missing_members(b: &Board) -> Vec<(String, String)> {
             let problem = match m {
                 Member::Net(n) if b.net(n).is_none() => Some(format!("net `{n}` is not on the board")),
                 Member::DiffPair(n) if !pairs.iter().any(|p| &p.name == n) => Some(format!("differential pair `{n}` is not on the board")),
-                Member::PinPair { net, from, to } => {
-                    if b.net(net).is_none() {
-                        Some(format!("pin pair net `{net}` is not on the board"))
-                    } else {
-                        [from, to].iter().find(|p| !pad_exists(b, p)).map(|p| format!("pin pair pad `{p}` is not on the board"))
-                    }
-                }
+                Member::PinPair { net, from, to } => match b.net(net) {
+                    None => Some(format!("pin pair net `{net}` is not on the board")),
+                    Some(id) => [from, to].iter().find(|p| !pad_on_net(b, p, id)).map(|p| format!("pin pair pad `{p}` is not a pad of net `{net}`")),
+                },
                 _ => None,
             };
             if let Some(msg) = problem {
@@ -287,8 +242,34 @@ pub fn missing_members(b: &Board) -> Vec<(String, String)> {
     out
 }
 
-/// Does `REF.PAD` name a pad of a footprint on the board?
-fn pad_exists(b: &Board, r: &str) -> bool {
+/// Is `REF.PAD` a pad of a footprint on the board that is on net `net`? The pad is looked up by
+/// reference text; T1.074 (pin-pair targets, pads followed by UUID) replaces this lookup.
+fn pad_on_net(b: &Board, r: &str, net: NetId) -> bool {
     let Some((refd, pad)) = r.rsplit_once('.') else { return false };
-    b.footprints.iter().any(|f| f.reference == refd && f.pads.iter().any(|p| p.number == pad))
+    b.footprints.iter().any(|f| f.reference == refd && f.pads.iter().any(|p| p.number == pad && p.net == net))
+}
+
+/// Definitions that cannot be used as written, as `(group, message)` pairs: a group name defined
+/// twice, a matched group naming no defined group, two matched groups for one group, and a
+/// negative tolerance (every value would fail it). Reported by the integrity check.
+pub fn definition_problems(b: &Board) -> Vec<(String, String)> {
+    let g = &b.net_groups;
+    let mut out = Vec::new();
+    for (i, grp) in g.groups.iter().enumerate() {
+        if g.groups[..i].iter().any(|o| o.name == grp.name) {
+            out.push((grp.name.clone(), format!("group `{}` is defined more than once", grp.name)));
+        }
+    }
+    for (i, m) in g.matched.iter().enumerate() {
+        if g.group(&m.group).is_none() {
+            out.push((m.group.clone(), format!("matched group names group `{}`, which is not defined", m.group)));
+        }
+        if g.matched[..i].iter().any(|o| o.group == m.group) {
+            out.push((m.group.clone(), format!("group `{}` has more than one matched group", m.group)));
+        }
+        if m.tolerance < 0 {
+            out.push((m.group.clone(), format!("matched group `{}` has a negative tolerance ({})", m.group, m.tolerance)));
+        }
+    }
+    out
 }

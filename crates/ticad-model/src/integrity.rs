@@ -4,7 +4,8 @@
 //! Duplicate uuids are also repaired at load (`read::dedup_uuids`), which reports them as
 //! findings of the same kind.
 //!
-//! Net group members that do not exist (`Kind::GroupMemberMissing`) are checked from `netgroup`.
+//! Net group members that do not exist (`Kind::GroupMemberMissing`) and group definitions that
+//! cannot be used (`Kind::GroupDefinition`) are checked from `netgroup`.
 
 use crate::board::{Board, Footprint, NetId, PadKind};
 use crate::layer::{LayerId, LayerSet};
@@ -30,6 +31,9 @@ pub enum Kind {
     VariantOrphan,
     /// A net group member (net, differential pair or pin pair) that is not on the board.
     GroupMemberMissing,
+    /// A net group or matched group definition that cannot be used: a duplicate group name, a
+    /// matched group naming no group, a second matched group for one group, a negative tolerance.
+    GroupDefinition,
 }
 
 /// One problem found. `object` names what it is about: a uuid, a net name, a footprint pad.
@@ -190,6 +194,9 @@ pub fn check_integrity(board: &Board) -> Vec<Finding> {
     // the definition and reported here, with the group as the object.
     for (group, message) in crate::netgroup::missing_members(board) {
         out.push(Finding::new(Kind::GroupMemberMissing, group, message));
+    }
+    for (group, message) in crate::netgroup::definition_problems(board) {
+        out.push(Finding::new(Kind::GroupDefinition, group, message));
     }
 
     // Nets: an id past the table is undefined; a table entry nothing uses is unused.

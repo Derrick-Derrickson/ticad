@@ -1,52 +1,87 @@
-//! Group resolution: what a net group's rules and matched tolerance say (REQ_RUL_038, REQ_RTE_069).
+//! Group resolution: what the rules and the matched tolerance say about a net group (REQ_RUL_038,
+//! REQ_RTE_069).
 //!
-//! The definitions live on the board (`ticad_model::netgroup`); `Resolver::group_limits` gathers
-//! them for one group. Measuring lengths and delays against the limits belongs to the signal
-//! stage, so `within_tolerance` only answers for values that are given.
+//! The group definitions live on the board (`ticad_model::netgroup`). The length, delay and skew
+//! rules that target a group are ordinary rules in the rules file, with a condition such as
+//! `A.inNetGroup('BUS')`, so they take part in the same priority, enable and severity handling as
+//! every other rule. `Resolver::group_limits` gathers them for one group. Measuring lengths and
+//! delays against the limits belongs to the signal stage, so `within_tolerance` only answers for
+//! values that are given.
 
-use ticad_model::netgroup::{GroupRuleKind, MatchedGroup, Member, Reference};
+use ticad_model::netgroup::{MatchedGroup, Member, Reference};
 use ticad_model::Board;
 
+use crate::model::{MinOptMax, RuleKind, Severity};
 use crate::resolver::Resolver;
+use crate::scope::{net_group_names, targets_net_group};
 
-/// Everything the definitions say about one group. Members are kept as defined, including any
-/// that no longer exist (the integrity check reports those).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The limit a rule sets on a group, and the severity of that rule.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupLimit {
+    pub rule: String,
+    pub values: MinOptMax,
+    pub severity: Severity,
+}
+
+/// Everything the definitions and rules say about one group. Members are kept as defined, including
+/// any that no longer exist (the integrity check reports those).
+#[derive(Clone, Debug, PartialEq)]
 pub struct GroupLimits {
     pub group: String,
     pub members: Vec<Member>,
-    /// The matched group of this name, if one is defined.
+    /// The matched group of this name, if one is defined (the first, when there are several).
     pub matched: Option<MatchedGroup>,
-    /// The last length rule that targets the group, in nanometres.
-    pub length: Option<i64>,
-    /// The last delay rule that targets the group, in picoseconds.
-    pub delay: Option<i64>,
-    /// The last skew rule that targets the group, in picoseconds.
-    pub skew: Option<i64>,
+    /// The last enabled length rule that targets the group (nanometres).
+    pub length: Option<GroupLimit>,
+    /// The last enabled delay rule that targets the group (picoseconds).
+    pub delay: Option<GroupLimit>,
+    /// The last enabled skew rule that targets the group (length skew, nanometres).
+    pub skew: Option<GroupLimit>,
 }
 
 impl Resolver {
-    /// The limits the definitions give `group`, or `None` when the board has no such group.
+    /// The limits the definitions and rules give `group`, or `None` when the board has no such
+    /// group. Rules are read in priority order and the last enabled one that targets the group wins
+    /// for its kind, as for every other rule kind.
     pub fn group_limits(&self, b: &Board, group: &str) -> Option<GroupLimits> {
         let g = b.net_groups.group(group)?;
-        let mut out = GroupLimits {
+        let rule_for = |kind: RuleKind| {
+            let mut out = None;
+            for r in self.custom.iter().filter(|r| r.enabled && r.kind == kind) {
+                let Some(values) = r.constraint(&kind) else { continue };
+                if r.condition.as_ref().is_some_and(|c| targets_net_group(c, group)) {
+                    out = Some(GroupLimit { rule: r.name.clone(), values: values.clone(), severity: r.severity });
+                }
+            }
+            out
+        };
+        Some(GroupLimits {
             group: group.to_owned(),
             members: g.members.clone(),
             matched: b.net_groups.matched.iter().find(|m| m.group == group).cloned(),
-            length: None,
-            delay: None,
-            skew: None,
-        };
-        for r in b.net_groups.rules.iter().filter(|r| r.group == group) {
-            let slot = match r.kind {
-                GroupRuleKind::Length => &mut out.length,
-                GroupRuleKind::Delay => &mut out.delay,
-                GroupRuleKind::Skew => &mut out.skew,
-            };
-            *slot = Some(r.value);
-        }
-        Some(out)
+            length: rule_for(RuleKind::Length),
+            delay: rule_for(RuleKind::Delay),
+            skew: rule_for(RuleKind::Skew),
+        })
     }
+}
+
+/// Group rules (in the rules file) that name a group the board does not define, as `(rule name,
+/// group)` pairs. The integrity check cannot see the rules file, so the caller reports these.
+pub fn dangling_group_rules(b: &Board) -> Vec<(String, String)> {
+    let (rules, _) = crate::file::parse_rules_checked(&b.custom_rules);
+    let mut out = Vec::new();
+    for r in &rules {
+        let Some(c) = &r.condition else { continue };
+        let mut names = Vec::new();
+        net_group_names(c, &mut names);
+        for n in names {
+            if !b.net_groups.groups.iter().any(|g| crate::scope::wild_eq(&n, &g.name)) && !out.iter().any(|(rn, g): &(String, String)| rn == &r.name && g == &n) {
+                out.push((r.name.clone(), n));
+            }
+        }
+    }
+    out
 }
 
 /// For each value (one member's length or delay, in the matched group's unit), is it within the

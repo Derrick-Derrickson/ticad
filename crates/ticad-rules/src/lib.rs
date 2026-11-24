@@ -20,4 +20,4 @@ pub mod sets;
 pub use file::parse_rules;
 pub use model::{LayerSel, LayerValues, MinOptMax, Rule, RuleKind, RuleSet, Severity};
 pub use resolver::Resolver;
-pub use scope::{area_hit, area_names, AreaCache, Ctx, Expr, Subject};
+pub use scope::{area_hit, area_names, net_group_names, targets_net_group, AreaCache, Ctx, Expr, Subject};
