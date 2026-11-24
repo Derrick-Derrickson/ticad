@@ -3,7 +3,7 @@
 //!
 //! * `model`: `Rule`, `MinOptMax`, `LayerSel`.
 //! * `scope`: the condition-expression language and its evaluator.
-//! * `file`: the `.kicad_dru` parser.
+//! * `file`: the `.kicad_dru` reader and writer.
 //! * `diffpair`: differential pairs, inferred from names or defined by the user.
 //! * `pairs`: the clearance table by object-type pair (REQ_RUL_031).
 //! * `pinpair`: pin pairs, rule targets between two pads of one net.
@@ -28,7 +28,7 @@ pub mod sets;
 pub mod xnet;
 
 pub use compclass::{Limit, PlacementLimits, Side};
-pub use file::parse_rules;
-pub use model::{LayerSel, LayerValues, MinOptMax, Rule, RuleKind, RuleSet, Severity};
+pub use file::{parse_rules, write_rules};
+pub use model::{LayerSel, LayerValues, Layout, MinOptMax, Rule, RuleKind, RuleSet, Severity};
 pub use resolver::Resolver;
 pub use scope::{area_hit, area_names, net_group_names, targets_net_group, AreaCache, Ctx, Expr, Subject};
