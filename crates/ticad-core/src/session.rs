@@ -68,6 +68,13 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             _ => return None,
         },
         Op::SetSetting { .. } => return None,
+        Op::Group(ops) => {
+            let mut r = Rect::EMPTY;
+            for o in ops {
+                r = r.union(&op_bounds(b, o)?);
+            }
+            r
+        }
     })
 }
 
@@ -398,7 +405,7 @@ fn label(inv: &[Op]) -> String {
             Op::PlaceFootprint { reference, .. } => moved.push(reference),
             Op::SetZoneFills { .. } => fills += 1,
             Op::SetNet { .. } | Op::SetPadNet { .. } => nets += 1,
-            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } => other += 1,
+            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::Group(_) => other += 1,
         }
     }
     let mut parts = Vec::new();

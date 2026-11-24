@@ -16,6 +16,8 @@ pub enum ItemRef {
     /// Copper graphic (board-level or footprint-level).
     Graphic(u32),
     FpGraphic { fp: u32, idx: u32 },
+    /// Board-level text or text box (`Board::texts`), on a copper layer.
+    Text(u32),
 }
 
 /// Polygon with a y-slab edge index for fast containment and nearest-edge queries.
@@ -405,6 +407,20 @@ impl CopperIndex {
                 }
             }
         }
+        for (ti, t) in b.texts.iter().enumerate() {
+            if t.layer.is_copper() {
+                items.push(CopperItem {
+                    item: ItemRef::Text(ti as u32),
+                    net: NetId::NONE,
+                    layers: LayerSet::single(t.layer),
+                    prims: text_prims(t),
+                    fill: None,
+                    bbox: Rect::EMPTY,
+                    hole_only: false,
+                    alt_nets: Vec::new(),
+                });
+            }
+        }
         for (gi, g) in b.graphics.iter().enumerate() {
             if g.layer.is_copper() {
                 items.push(CopperItem {
@@ -724,19 +740,25 @@ pub fn graphic_prims(g: &Graphic) -> Vec<Prim> {
             }
             v
         }
-        GraphicGeom::Text { at, text, size, thickness, angle, mirror, justify, .. } => {
-            let (strokes, _) = ticad_model::text::stroke(*at, text, *size, *thickness, *angle, *mirror, justify);
-            let r = thickness / 2;
-            let mut v = Vec::new();
-            for pts in strokes {
-                if pts.len() == 1 {
-                    v.push(Prim::cap(pts[0], pts[0], r));
-                }
-                for w in pts.windows(2) {
-                    v.push(Prim::cap(w[0], w[1], r));
-                }
-            }
-            v
+        GraphicGeom::Text { item, .. } => text_prims(item),
+    }
+}
+
+/// The strokes of a text as capsules of the pen radius, plus a text box's frame edges.
+pub fn text_prims(t: &ticad_model::annot::TextItem) -> Vec<Prim> {
+    let l = t.layout(Point::ZERO, 0.0);
+    let r = l.pen / 2;
+    let mut v = Vec::new();
+    for pts in &l.strokes {
+        if pts.len() == 1 {
+            v.push(Prim::cap(pts[0], pts[0], r));
+        }
+        for w in pts.windows(2) {
+            v.push(Prim::cap(w[0], w[1], r));
         }
     }
+    for (a, b) in l.frame {
+        v.push(Prim::cap(a, b, r));
+    }
+    v
 }

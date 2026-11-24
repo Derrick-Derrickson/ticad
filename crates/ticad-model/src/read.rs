@@ -2,6 +2,7 @@
 
 use crate::board::*;
 use crate::footprint::{Field, FieldStyle};
+use crate::integrity::{Finding, Kind};
 use crate::layer::{LayerId, LayerSet};
 use crate::units::{parse_mm, Nm, Point};
 use std::path::Path;
@@ -38,7 +39,7 @@ pub fn load_with_notes(path: impl AsRef<Path>) -> Result<(Board, Sexpr, Vec<Stri
     let mut notes = Vec::new();
     let fixed = dedup_uuids(&mut tree);
     if !fixed.is_empty() {
-        let mut ex: Vec<String> = fixed.iter().take(3).cloned().collect();
+        let mut ex: Vec<String> = fixed.iter().take(3).map(|f| f.object.clone()).collect();
         if fixed.len() > 3 {
             ex.push("...".into());
         }
@@ -69,12 +70,39 @@ pub fn board_from_tree(tree: &Sexpr, path: Option<&Path>) -> Result<Board, ReadE
     Ok(b)
 }
 
+/// Read a footprint library file (`.kicad_mod`). Duplicate uuids are repaired as in a board
+/// (see [`dedup_uuids`]); the returned findings say which were repaired.
+pub fn read_footprint_file(src: &str) -> Result<(Footprint, Vec<Finding>), ReadError> {
+    let mut tree = ticad_sexpr::parse(src).map_err(ReadError::Parse)?;
+    if !tree.is("footprint") {
+        return Err(ReadError::Format("not a footprint file".into()));
+    }
+    let repaired = dedup_uuids(&mut tree);
+    // The footprint reader needs a board for its layer table; a library has no board, so the
+    // standard layers stand in for one.
+    let mut b = Board::new();
+    b.layers = crate::integrity::library_layers().into_iter().map(|id| LayerDef { id, kind: "signal".into(), user_name: None, function: None }).collect();
+    let copper = b.copper_layers();
+    let mut ctx = Ctx { b: &mut b, copper, legacy: Default::default() };
+    let fp = read_footprint(&mut ctx, &tree);
+    Ok((fp, repaired))
+}
+
 /// Give a fresh uuid to every top-level item (footprint, track, via, zone, drawing) whose
 /// uuid an earlier item already uses, and to ids inside a footprint that another footprint
 /// already uses (copies of one library footprint). Ids repeated within one footprint are left
-/// alone: KiCad writes stacked pads of the same number that way. Returns the duplicated ids.
-pub fn dedup_uuids(tree: &mut Sexpr) -> Vec<String> {
+/// alone: KiCad writes stacked pads of the same number that way. In a footprint library file
+/// the top-level items are the pads themselves, so pads of one number share an owner here too.
+/// Returns one `DuplicateUuid` finding per duplicated id.
+pub fn dedup_uuids(tree: &mut Sexpr) -> Vec<Finding> {
     use std::collections::{HashMap, HashSet};
+    /// `(pad "N" ...)` gives the number N.
+    fn pad_number(e: &Sexpr) -> Option<String> {
+        if e.head() != Some("pad") {
+            return None;
+        }
+        e.arg(0)?.as_str().map(str::to_owned)
+    }
     fn id_of(e: &Sexpr) -> Option<String> {
         let l = e.as_list()?;
         match (l.first(), l.get(1), l.len()) {
@@ -117,8 +145,15 @@ pub fn dedup_uuids(tree: &mut Sexpr) -> Vec<String> {
     }
     let Some(items) = tree.as_list_mut() else { return Vec::new() };
     let mut owner: HashMap<String, usize> = HashMap::new();
+    let mut by_number: HashMap<String, usize> = HashMap::new();
     let mut dups: Vec<String> = Vec::new();
     for (k, it) in items.iter_mut().enumerate().skip(1) {
+        // Stacked pads share the owner of the first pad with their number; anything else is
+        // its own owner.
+        let k = match pad_number(it) {
+            Some(n) => *by_number.entry(n).or_insert(k),
+            None => k,
+        };
         let mut ids = Vec::new();
         inner_ids(it, &mut ids);
         let mut map: HashMap<String, String> = HashMap::new();
@@ -145,7 +180,9 @@ pub fn dedup_uuids(tree: &mut Sexpr) -> Vec<String> {
             owner.insert(id, k);
         }
     }
-    dups
+    dups.into_iter()
+        .map(|id| Finding::new(Kind::DuplicateUuid, id, "repaired: a later copy got a fresh uuid"))
+        .collect()
 }
 
 
@@ -248,6 +285,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     }
     crate::layerdefs::read(&mut b, root);
     crate::stack::read(&mut b, root, general);
+    crate::variant::read(&mut b, root);
     let copper = b.copper_layers();
 
     if let Some(setup) = root.child("setup") {
@@ -320,6 +358,12 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
                 let z = read_zone(&mut ctx, item);
                 ctx.b.zones.push(z);
             }
+            Some("group") => ctx.b.groups.push(crate::group::Group::from_node(item)),
+            Some("gr_text") | Some("gr_text_box") => {
+                if let Some(t) = crate::annot::TextItem::from_node(item) {
+                    ctx.b.texts.push(t);
+                }
+            }
             Some(h) if h.starts_with("gr_") => {
                 if let Some(g) = read_graphic(&mut ctx, item, None) {
                     ctx.b.graphics.push(g);
@@ -328,6 +372,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
             _ => {}
         }
     }
+    crate::area::read(&mut b, root);
     Ok(b)
 }
 
@@ -399,48 +444,27 @@ fn read_graphic(ctx: &mut Ctx, e: &Sexpr, xf: Option<Xf>) -> Option<Graphic> {
             let pts = e.child("pts")?;
             GraphicGeom::Poly(read_pts(pts).into_iter().map(t).collect())
         }
-        "text" | "property" => {
-            let at = e.child("at")?;
-            // fp_text: (fp_text reference "R1" ...); property: (property "Reference" "R1" ...)
-            let is_two_arg = head == "fp_text" || head == "property";
+        "text" | "text_box" | "property" => {
+            // fp_text reference/value, user text and fields share one reader (TextItem::from_fp_node).
             if head == "property" && (e.child_str("hide") == Some("yes") || e.has_flag("hide")) {
                 return None;
             }
-            if e.child("layer").is_none() {
-                return None;
-            }
-            let txt = if is_two_arg { e.arg(1)?.as_str()?.to_owned() } else { e.arg(0)?.as_str()?.to_owned() };
-            if txt.is_empty() {
-                return None;
-            }
             let eff = e.child("effects");
-            let font = eff.and_then(|f| f.child("font"));
-            let size = font.and_then(|f| f.child("size")).map_or((1_000_000, 1_000_000), |s| (mm(s.arg(0)), mm(s.arg(1))));
-            let thickness = font.and_then(|f| f.child("thickness")).map_or(150_000, |s| mm(s.arg(0)));
-            let justify = eff.and_then(|f| f.child("justify"));
             if eff.is_some_and(|f| f.has_flag("hide")) || e.child_str("hide") == Some("yes") {
                 return None;
             }
-            let mut angle = at.arg(2).and_then(|a| a.as_f64()).unwrap_or(0.0);
-            // Footprint texts are kept upright unless (unlocked yes) (EDA_TEXT::GetDrawRotation).
-            if xf.is_some() && !(e.child_str("unlocked") == Some("yes")) {
-                let a = angle.rem_euclid(360.0);
-                if a > 90.0 && a <= 270.0 {
-                    angle = a - 180.0;
-                }
+            let mut item = crate::annot::TextItem::from_fp_node(e)?;
+            if item.text.is_empty() {
+                return None;
             }
-            GraphicGeom::Text {
-                at: t(pt(at)),
-                text: txt,
-                size,
-                thickness,
-                angle,
-                mirror: justify.is_some_and(|j| j.has_flag("mirror")),
-                face: font.and_then(|f| f.child_str("face")).map(str::to_owned),
-                justify: justify
-                    .map(|j| j.args().iter().filter_map(|a| a.as_str()).filter(|s| *s != "mirror").collect::<Vec<_>>().join(" "))
-                    .unwrap_or_default(),
+            // Footprint-local to board coordinates; the upright rule stays in the layout. KiCad
+            // writes the text angle as the absolute on-screen angle (the footprint's rotation is
+            // already included), so only the anchor moves.
+            if let Some(x) = xf {
+                item.at = x.apply(item.at);
             }
+            let font = eff.and_then(|f| f.child("font"));
+            GraphicGeom::Text { item, face: font.and_then(|f| f.child_str("face")).map(str::to_owned) }
         }
         _ => return None,
     };
@@ -524,6 +548,15 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             _ => {}
         }
     }
+    // A property's value by name (case-insensitive); empty and KiCad's "~" placeholder count as absent.
+    let prop_of = |name: &str| {
+        e.children("property")
+            .find(|p| p.arg(0).and_then(|a| a.as_str()).is_some_and(|n| n.eq_ignore_ascii_case(name)))
+            .and_then(|p| p.arg(1))
+            .and_then(|a| a.as_str())
+            .map(str::to_owned)
+            .filter(|s| !s.is_empty() && s != "~")
+    };
     Footprint {
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,
@@ -538,7 +571,10 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             .child("net_tie_pad_groups")
             .map(|g| g.args().iter().filter_map(|a| a.as_str()).map(|s| s.split(',').map(|x| x.trim().to_owned()).collect()).collect())
             .unwrap_or_default(),
-        attrs: e.child("attr").map(|a| a.args().iter().filter_map(|x| x.as_str()).map(str::to_owned).collect()).unwrap_or_default(),
+        attrs: e.child("attr").map(|a| crate::footprint::Attrs::from_words(a.args().iter().filter_map(|x| x.as_str()))).unwrap_or_default(),
+        description: e.child_str("descr").map(str::to_owned).or_else(|| prop_of("Description")).unwrap_or_default(),
+        keywords: e.child_str("tags").map(str::to_owned).unwrap_or_default(),
+        datasheet: prop_of("Datasheet").unwrap_or_default(),
         fields,
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
@@ -663,7 +699,7 @@ fn translate_graphic(g: &mut Graphic, d: Point) {
         }
         GraphicGeom::Simple(Shape::Circle { center, .. }) => *center = *center + d,
         GraphicGeom::Poly(pts) => pts.iter_mut().for_each(|p| *p = *p + d),
-        GraphicGeom::Text { at, .. } => *at = *at + d,
+        GraphicGeom::Text { item, .. } => item.at = item.at + d,
     }
 }
 
@@ -707,6 +743,7 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
             pads: !allowed("pads"),
             copperpour: !allowed("copperpour"),
             footprints: !allowed("footprints"),
+            keep_in: None,
         }
     });
     let cp = e.child("connect_pads");

@@ -103,6 +103,10 @@ impl Scene {
         for g in &b.graphics {
             s.add_graphic(g);
         }
+        for t in &b.texts {
+            let g = s.layer(SceneLayer::Board(t.layer));
+            crate::text::text_item(g, t, Point::ZERO, 0.0);
+        }
         for z in &b.zones {
             if z.keepout.is_some() {
                 continue;
@@ -194,9 +198,7 @@ impl Scene {
                     }
                 }
             }
-            GraphicGeom::Text { at, text, size, thickness, angle, mirror, justify, .. } => {
-                crate::text::stroke_text(g, *at, text, *size, *thickness, *angle, *mirror, justify);
-            }
+            GraphicGeom::Text { item, .. } => crate::text::text_item(g, item, Point::ZERO, 0.0),
         }
     }
 }
@@ -215,7 +217,7 @@ fn circle(c: Point, r: i64) -> Vec<Point> {
         .collect()
 }
 
-fn fill_poly(g: &mut LayerGeom, rings: &[&[Point]], net: NetId) {
+pub(crate) fn fill_poly(g: &mut LayerGeom, rings: &[&[Point]], net: NetId) {
     let mut pb = Path::builder();
     for ring in rings {
         if ring.len() < 3 {

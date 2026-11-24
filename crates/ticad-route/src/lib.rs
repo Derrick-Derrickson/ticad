@@ -186,9 +186,11 @@ impl Route {
     /// [`Route::check`] for a track (`is_via` false) or a via: a rule area forbids each
     /// separately ("no tracks" still lets a via through, as in KiCad).
     pub fn check_item(&self, b: &Board, idx: &CopperIndex, prim: &Prim, layers: &[LayerId], is_via: bool) -> Option<Blocker> {
-        let res = ticad_rules::Resolver::new(b);
+        let mut res = ticad_rules::Resolver::new(b);
         let max_clear = res.max_clearance(b) + 1_000_000;
         let bb = prim.bbox();
+        let cands: Vec<u32> = layers.iter().flat_map(|&l| idx.query_items(l, &bb.inflate(max_clear))).collect();
+        res.prime_items(b, idx, &cands);
         let mut worst: Option<(f64, Blocker)> = None;
         for &l in layers {
             for j in idx.query_items(l, &bb.inflate(max_clear)) {
@@ -259,10 +261,12 @@ impl Route {
     /// Every foreign item that blocks `prim` on the current layer (for shove decisions).
     /// Returns None if something unmovable (pad, via, zone, edge, keepout) blocks.
     pub fn movable_blockers(&self, b: &Board, idx: &CopperIndex, prim: &Prim) -> Option<Vec<u32>> {
-        let res = ticad_rules::Resolver::new(b);
+        let mut res = ticad_rules::Resolver::new(b);
         let l = self.layer;
         let mut out = Vec::new();
-        for j in idx.query_items(l, &prim.bbox().inflate(res.max_clearance(b).max(5_000_000))) {
+        let cands = idx.query_items(l, &prim.bbox().inflate(res.max_clearance(b).max(5_000_000)));
+        res.prime_items(b, idx, &cands);
+        for j in cands {
             let it = &idx.items[j as usize];
             if it.has_net(self.net) && !it.hole_only {
                 continue;

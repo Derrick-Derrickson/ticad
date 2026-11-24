@@ -931,6 +931,10 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   zone_fill_matches_previous_result_on_corpus; zone_strip_union_order_fixed.
 - Review focus: obstacles are gathered before the fan-out; scratch polygons come from the
   per-worker arena; no floating-point accumulation across strips.
+- Deviation (ARCH_CORE_009 rule 6, tracked): zone fill temporaries (Clipper polygon sets and
+  point vectors for outlines and smoothing) still use the global allocator. `Scratch` holds
+  integer `Point`s, bytes and ints; Clipper paths are `clipper2` values and cannot live there
+  until `Scratch` gains a polygon arena. The task closures take `_` for the scratch argument.
 
 #### T1.053 Fabrication output as one task per file [M]
 - Requirements: REQ_UI_293
