@@ -368,7 +368,7 @@ impl Ctx<'_> {
             "Reference" | "Component" | "Footprint" => match s.item {
                 ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => {
                     let key = if name == "Footprint" { "Library_Id" } else { "Reference" };
-                    b.footprints.get(fp as usize).and_then(|f| f.get(key).ok()).map_or(Val::Null, |v| self.value(v))
+                    b.footprints.nth(fp as usize).and_then(|f| f.get(key).ok()).map_or(Val::Null, |v| self.value(v))
                 }
                 _ => Val::Null,
             },
@@ -397,10 +397,10 @@ impl Ctx<'_> {
         match it {
             ItemRef::Track(i) => b.tracks.nth(i as usize)?.get(name).ok(),
             ItemRef::Via(i) => b.vias.nth(i as usize)?.get(name).ok(),
-            ItemRef::Pad { fp, pad } => b.footprints.get(fp as usize)?.pads.get(pad as usize)?.get(name).ok(),
-            ItemRef::FpGraphic { fp, idx } => b.footprints.get(fp as usize)?.graphics.get(idx as usize)?.get(name).ok(),
-            ItemRef::ZoneFill { zone, .. } => b.zones.get(zone as usize)?.get(name).ok(),
-            ItemRef::Graphic(i) => b.graphics.get(i as usize)?.get(name).ok(),
+            ItemRef::Pad { fp, pad } => b.footprints.nth(fp as usize)?.pads.get(pad as usize)?.get(name).ok(),
+            ItemRef::FpGraphic { fp, idx } => b.footprints.nth(fp as usize)?.graphics.get(idx as usize)?.get(name).ok(),
+            ItemRef::ZoneFill { zone, .. } => b.zones.nth(zone as usize)?.get(name).ok(),
+            ItemRef::Graphic(i) => b.graphics.nth(i as usize)?.get(name).ok(),
             // Board text has no `Reflect` table: only the board-aware properties apply to it.
             ItemRef::Text(_) => None,
         }

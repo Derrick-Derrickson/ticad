@@ -95,7 +95,7 @@ fn zone() -> Zone {
         name: "gnd".into(),
         priority: 2,
         outline: vec![],
-        fills: vec![],
+        fills: Default::default(),
         clearance: 200_000,
         min_thickness: 150_000,
         thermal_gap: 300_000,

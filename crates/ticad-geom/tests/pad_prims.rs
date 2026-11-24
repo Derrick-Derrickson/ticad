@@ -73,7 +73,7 @@ fn clearance_to_neighbour_matches_kicad() {
         ("trapezoid x", 0.9925, 0.7906),
     ];
     for (k, (name, up, down)) in kicad.iter().enumerate() {
-        let pads: Vec<&Pad> = b.footprints[3 * k..3 * k + 3].iter().map(|f| &f.pads[0]).collect();
+        let pads: Vec<&Pad> = (3 * k..3 * k + 3).map(|i| &b.footprints[i]).map(|f| &f.pads[0]).collect();
         let main = pad_prims(pads[0]);
         for (nb, want) in [(pads[1], up), (pads[2], down)] {
             let got = min_gap(&main, &pad_prims(nb)[0]) / 1e6;

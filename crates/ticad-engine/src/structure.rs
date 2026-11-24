@@ -455,7 +455,7 @@ impl Engine {
         let b = self.board()?;
         let mut updates: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         for c in &nl.comps {
-            let Some(f) = b.footprints.iter().find(|f| f.reference == c.reference) else { continue };
+            let Some(f) = b.footprint(&c.reference) else { continue };
             let ch: Vec<(String, String)> = c.props.iter().filter(|(k, v)| cfg.fields.carries(k) && f.prop(k) != Some(v.as_str())).cloned().collect();
             if !ch.is_empty() {
                 updates.insert(f.uuid.clone(), ch);
@@ -644,7 +644,7 @@ impl Engine {
         for (i, r) in rows.iter().enumerate().skip(has_header as usize) {
             let line = i + 1;
             let Some(reference) = r.get(cr).filter(|s| !s.is_empty()) else { continue };
-            let Some(f) = b.footprints.iter().find(|f| &f.reference == reference) else {
+            let Some(f) = b.footprint(reference) else {
                 problems.push(format!("row {line}: no footprint {reference}"));
                 continue;
             };
@@ -1095,7 +1095,7 @@ impl Engine {
         };
         let mut fill = if net.is_some() { format!("; {}", self.fill_zones()?) } else { String::new() };
         // The new zone is the last one in file order.
-        if let Some(zn) = self.board()?.zones.last() {
+        if let Some(zn) = self.board()?.zones.iter().last() {
             if net.is_some() && zn.fills.is_empty() {
                 fill.push_str(if zn.island_removal == 1 {
                     "\n  the fill is empty: nothing of the zone's area is left after clearances"
