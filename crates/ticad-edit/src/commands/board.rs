@@ -1,0 +1,153 @@
+//! Board and file family: open, save, info, new, outline, netlist import, rules reload.
+//! Handlers only convert parameters and call the `Engine` methods; replies are unchanged.
+
+use crate::params::{ParamSpec, ParamType};
+use crate::registry::{CommandSpec, Handler, Registry};
+use std::path::{Path, PathBuf};
+use ticad_engine::command::Value;
+use ticad_engine::{Engine, EngineError, Outline, Reply};
+
+fn reply(r: Result<String, EngineError>) -> Reply {
+    match r {
+        Ok(t) => Reply::text(t),
+        Err(e) => Reply::error(e.0),
+    }
+}
+
+fn nums(s: &str, sep: &[char]) -> Option<Vec<f64>> {
+    s.split(sep).filter(|x| !x.trim().is_empty()).map(|x| x.trim().parse().ok()).collect()
+}
+
+/// `X0,Y0,X1,Y1[,rR]` as used by `ticad new --outline`.
+fn rect_outline(s: &str) -> Result<Outline, String> {
+    let usage = || format!("outline '{s}': expected X0,Y0,X1,Y1[,rRADIUS] in mm");
+    let parts: Vec<&str> = s.split(',').collect();
+    if parts.len() < 4 || parts.len() > 5 {
+        return Err(usage());
+    }
+    let v = nums(&parts[..4].join(","), &[',']).filter(|v| v.len() == 4).ok_or_else(usage)?;
+    let r = match parts.get(4) {
+        Some(p) => p.trim().strip_prefix('r').and_then(|x| x.parse().ok()).ok_or_else(usage)?,
+        None => 0.0,
+    };
+    Ok(Outline::Rect { x0: v[0], y0: v[1], x1: v[2], y1: v[3], r })
+}
+
+fn text(name: &str) -> ParamSpec {
+    ParamSpec::optional(name, ParamType::Text, Value::Text(String::new()))
+}
+
+fn spec(id: &str, title: &str, description: &str) -> CommandSpec {
+    let mut s = CommandSpec::new(id, title);
+    s.description = description.into();
+    s
+}
+
+fn add(reg: &mut Registry, s: CommandSpec, h: Handler) -> Result<(), String> {
+    reg.register(s, h)
+}
+
+pub fn register(reg: &mut Registry) -> Result<(), String> {
+    let mut s = spec("board.open", "Open board", "Open a KiCad .kicad_pcb board. Returns a summary (outline, layers, rules, unrouted count).");
+    s.params = vec![ParamSpec::required("path", ParamType::Text)];
+    s.mcp_name = Some("board_open".into());
+    s.menu = Some("File/Open".into());
+    add(reg, s, Box::new(|e: &mut Engine, p| reply(e.open(&PathBuf::from(p.str("path").unwrap_or_default())))))?;
+
+    let mut s = spec("board.save", "Save board", "Save the board (KiCad format, lossless for untouched items). Empty path overwrites the opened file.");
+    s.params = vec![text("path")];
+    s.mcp_name = Some("board_save".into());
+    s.tl_short = Some("save".into());
+    s.menu = Some("File/Save".into());
+    add(
+        reg,
+        s,
+        Box::new(|e: &mut Engine, p| {
+            let path = p.str("path").filter(|x| !x.is_empty());
+            reply(e.save(path.map(Path::new)))
+        }),
+    )?;
+
+    let mut s = spec("board.info", "Board info", "Board summary: outline, copper stack, counts, design rules, netclasses, unrouted count.");
+    s.mcp_name = Some("board_info".into());
+    s.tl_short = Some("?i".into());
+    add(reg, s, Box::new(|e: &mut Engine, _| reply(e.info())))?;
+
+    let mut s = spec("board.new", "New board", "Create an empty board file (refuses to overwrite) and open it.");
+    s.params = vec![
+        ParamSpec::required("path", ParamType::Text),
+        ParamSpec::optional("layers", ParamType::Int, Value::Int(2)),
+        text("planes"),
+        text("outline"),
+    ];
+    s.example = Some("board.new path=new.kicad_pcb layers=4 planes=In1.Cu,In2.Cu outline=0,0,60,45,r2".into());
+    s.menu = Some("File/New".into());
+    add(
+        reg,
+        s,
+        Box::new(|e: &mut Engine, p| {
+            let layers = p.int("layers").unwrap_or(2).max(0) as usize;
+            let planes: Vec<String> = p.str("planes").unwrap_or_default().split(',').map(|x| x.trim().to_owned()).filter(|x| !x.is_empty()).collect();
+            let outline = match p.str("outline").filter(|x| !x.is_empty()).map(rect_outline).transpose() {
+                Ok(o) => o,
+                Err(m) => return Reply::error(m),
+            };
+            reply(e.new_board(Path::new(p.str("path").unwrap_or_default()), layers, &planes, outline))
+        }),
+    )?;
+
+    let mut s = spec(
+        "board.outline",
+        "Set board outline",
+        "Set the board outline (Edge.Cuts): a rectangle x0,y0,x1,y1 mm with optional corner radius, or a polygon of points. Replaces the old outline; clears undo history.",
+    );
+    s.params = vec![text("rect"), ParamSpec::optional("radius", ParamType::Num, Value::Num(0.0)).unit("mm"), text("points")];
+    s.mcp_name = Some("board_outline".into());
+    s.tl_short = Some("outline".into());
+    s.example = Some("board.outline rect=0,0,60,45 radius=2".into());
+    add(
+        reg,
+        s,
+        Box::new(|e: &mut Engine, p| {
+            let (rect, points) = (p.str("rect").unwrap_or_default(), p.str("points").unwrap_or_default());
+            let o = if !points.is_empty() {
+                // "x,y x,y ..." (whitespace between points)
+                let pts: Option<Vec<(f64, f64)>> =
+                    points.split_whitespace().map(|q| nums(q, &[',']).filter(|v| v.len() == 2).map(|v| (v[0], v[1]))).collect();
+                match pts {
+                    Some(v) => Outline::Poly(v),
+                    None => return Reply::error("points: expected 'x,y x,y ...' in mm"),
+                }
+            } else if !rect.is_empty() {
+                match nums(rect, &[',']).filter(|v| v.len() == 4) {
+                    Some(r) => Outline::Rect { x0: r[0], y0: r[1], x1: r[2], y1: r[3], r: p.num("radius").unwrap_or(0.0) },
+                    None => return Reply::error("rect: expected x0,y0,x1,y1 in mm"),
+                }
+            } else {
+                return Reply::error("give rect x0,y0,x1,y1 (with optional radius) or points x,y x,y ...");
+            };
+            reply(e.set_outline(o))
+        }),
+    )?;
+
+    let mut s = spec(
+        "netlist.import",
+        "Import netlist",
+        "Update the board from a KiCad-format netlist (.net): adds footprints the board lacks (from `libs`, the board's folder and KiCad's libraries), sets every pad net, and checks netlist pins against footprint pads.",
+    );
+    s.params = vec![ParamSpec::required("path", ParamType::Text), text("libs")];
+    s.mcp_name = Some("netlist_import".into());
+    s.tl_short = Some("netlist".into());
+    s.example = Some("netlist.import path=board.net libs=lib1,lib2".into());
+    add(
+        reg,
+        s,
+        Box::new(|e: &mut Engine, p| {
+            let libs: Vec<PathBuf> = p.str("libs").unwrap_or_default().split(',').map(str::trim).filter(|x| !x.is_empty()).map(PathBuf::from).collect();
+            reply(e.import_netlist_with(Path::new(p.str("path").unwrap_or_default()), &libs))
+        }),
+    )?;
+
+    let s = spec("rules.reload", "Reload rules", "Re-read the project rules (netclasses in .kicad_pro, custom rules in .kicad_dru).");
+    add(reg, s, Box::new(|e: &mut Engine, _| reply(e.reload_rules())))
+}
