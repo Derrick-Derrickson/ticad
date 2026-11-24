@@ -11,6 +11,7 @@ pub mod diffpair;
 pub mod file;
 pub mod model;
 pub mod netclass;
+pub mod precedence;
 pub mod resolver;
 pub mod scope;
 

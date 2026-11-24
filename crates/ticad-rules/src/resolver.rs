@@ -1,5 +1,6 @@
 //! Rule resolution: clearance, hole clearance, item limits and the GPU encoding.
 
+use crate::precedence::Level;
 use crate::{model::{MinOptMax, RuleKind, RuleSet, Severity}, scope::{area_hit, area_names, AreaCache, Ctx, Subject}};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, CopperItem, ItemRef};
@@ -103,10 +104,16 @@ impl Resolver {
 
     /// Required copper clearance between two items on `layer`. Pure: no memo, no lock.
     pub fn clearance(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>) -> Nm {
+        self.clearance_source(b, a, c, layer).0
+    }
+
+    /// The clearance and the precedence level that supplied it (see `precedence`). This is the
+    /// only place the clearance order is coded; `clearance` returns its value.
+    pub fn clearance_source(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>) -> (Nm, Level) {
         let min = b.rules.min_clearance;
         let (la, lc) = (Self::local(b, a.item), Self::local(b, c.item));
         if la.is_some() || lc.is_some() {
-            return la.unwrap_or(0).max(lc.unwrap_or(0)).max(min);
+            return (la.unwrap_or(0).max(lc.unwrap_or(0)).max(min), Level::PadOverride);
         }
         if self.has_custom_clearance {
             let ctx = Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas), maybe: None };
@@ -119,7 +126,7 @@ impl Resolver {
             }
             if let Some(v) = hit {
                 // Custom rules override the board minimum (only local overrides are clamped).
-                return v;
+                return (v, Level::CustomRule);
             }
         }
         let mut implicit = None;
@@ -128,14 +135,21 @@ impl Resolver {
             implicit = gap(a.net).or(gap(c.net));
         }
         let nc = |n: NetId| b.net_clearance(n);
-        let mut v = implicit.unwrap_or_else(|| nc(a.net).max(nc(c.net)));
+        let (mut v, mut level) = match implicit {
+            Some(g) => (g, Level::PairGap),
+            None => (nc(a.net).max(nc(c.net)), Level::NetClass),
+        };
         // Implicit results are max'ed with "classic" local clearances (zones) and the board min.
         for it in [a.item, c.item] {
             if let ItemRef::ZoneFill { zone, .. } = it {
                 v = v.max(b.zones[zone as usize].clearance);
             }
         }
-        v.max(min)
+        if v < min {
+            v = min;
+            level = Level::BoardMinimum;
+        }
+        (v, level)
     }
 
     /// Upper bound on the clearance item `a` can require against *any* other item (sound:
@@ -221,6 +235,34 @@ impl Resolver {
             }
         }
         v
+    }
+}
+
+/// Thermal relief of one pad in one zone: the pad's value where it sets one, else the zone's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thermal {
+    pub gap: Nm,
+    pub bridge_width: Nm,
+    /// Spoke angle in degrees (KiCad defaults: 45 for round pads, 90 otherwise).
+    pub bridge_angle: f64,
+}
+
+impl Resolver {
+    /// Solder mask expansion of pad `pad` of footprint `fp`: the pad's `mask_margin` in place of
+    /// the board's `pad_to_mask`.
+    pub fn mask_expansion(b: &Board, fp: u32, pad: u32) -> Nm {
+        b.footprints[fp as usize].pads[pad as usize].mask_margin.unwrap_or(b.rules.pad_to_mask)
+    }
+
+    /// Thermal relief of pad `pad` of footprint `fp` connected to `zone`.
+    pub fn thermal(b: &Board, fp: u32, pad: u32, zone: &Zone) -> Thermal {
+        let p = &b.footprints[fp as usize].pads[pad as usize];
+        let round = matches!(p.shape, PadShape::Circle);
+        Thermal {
+            gap: p.thermal_gap.unwrap_or(zone.thermal_gap),
+            bridge_width: p.thermal_bridge_width.unwrap_or(zone.thermal_bridge_width),
+            bridge_angle: p.thermal_bridge_angle.unwrap_or(if round { 45.0 } else { 90.0 }),
+        }
     }
 }
 
