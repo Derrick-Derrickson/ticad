@@ -430,6 +430,8 @@ pub struct Board {
     /// Differential pairs the user defined (REQ_RUL_035), stored with the design; inferred
     /// pairs are not stored (see `diffpair::all_pairs`).
     pub diff_pairs: Vec<crate::diffpair::DiffPair>,
+    /// Pin pairs the user defined (REQ_RUL_039, REQ_RTE_075), stored with the design.
+    pub pin_pairs: Vec<crate::pinpair::PinPair>,
     /// Per-net class membership and effective values, built once per state of the rules and
     /// net list (see `netclass::NetTable`).
     pub(crate) netclass_table: crate::netclass::TableCache,

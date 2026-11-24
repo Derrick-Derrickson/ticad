@@ -5,12 +5,14 @@
 //! * `scope`: the condition-expression language and its evaluator.
 //! * `file`: the `.kicad_dru` parser.
 //! * `diffpair`: differential pairs, inferred from names or defined by the user.
+//! * `pinpair`: pin pairs, rule targets between two pads of one net.
 //! * `resolver`: clearance, hole clearance, item limits and the GPU encoding.
 
 pub mod diffpair;
 pub mod file;
 pub mod model;
 pub mod netclass;
+pub mod pinpair;
 pub mod resolver;
 pub mod scope;
 
