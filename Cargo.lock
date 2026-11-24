@@ -3274,6 +3274,7 @@ dependencies = [
 name = "ticad-dsl"
 version = "0.2.0"
 dependencies = [
+ "ticad-edit",
  "ticad-engine",
  "ticad-model",
  "ticad-render",
