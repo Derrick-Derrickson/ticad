@@ -87,6 +87,8 @@ pub enum PadShape {
     Rect,
     Oval,
     RoundRect { rratio: f64 },
+    /// Rounded rectangle with the corner radius as an absolute length (saved to KiCad as a ratio).
+    RoundRectAbs { radius: Nm },
     Trapezoid { delta: Point },
     ChamferedRect { rratio: f64, chamfer_ratio: f64, corners: u8 },
     /// Custom: anchor shape + primitives (absolute board coords).

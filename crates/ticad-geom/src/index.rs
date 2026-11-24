@@ -646,6 +646,22 @@ pub fn pad_prims(p: &Pad) -> Vec<Prim> {
             let half = Point::new(w / 2 - r, h / 2 - r).rotated(p.angle);
             vec![Prim::cap(p.pos - half, p.pos + half, r)]
         }
+        PadShape::RoundRect { .. } | PadShape::RoundRectAbs { .. } => {
+            // Exact: two overlapping rectangles plus a disc on each corner centre.
+            let (w, h) = p.size;
+            let r = p.shape.corner_radius(p.size);
+            let l = |x: Nm, y: Nm| P::from(Point::new(x, y).rotated(p.angle) + p.pos);
+            let (hw, hh) = (w / 2, h / 2);
+            let mut v = vec![
+                Prim::Poly { pts: vec![l(-hw, -hh + r), l(hw, -hh + r), l(hw, hh - r), l(-hw, hh - r)] },
+                Prim::Poly { pts: vec![l(-hw + r, -hh), l(hw - r, -hh), l(hw - r, hh), l(-hw + r, hh)] },
+            ];
+            for (sx, sy) in [(-1, -1), (1, -1), (1, 1), (-1, 1)] {
+                let c = Point::new(sx * (hw - r), sy * (hh - r)).rotated(p.angle) + p.pos;
+                v.push(Prim::cap(c, c, r));
+            }
+            v
+        }
         PadShape::Custom { prims, .. } => {
             let mut v = vec![Prim::Poly { pts: pad_polygon(p, ARC_ERR).into_iter().map(P::from).collect() }];
             for g in prims {
