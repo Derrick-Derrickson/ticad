@@ -150,7 +150,7 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                     let mut n = if f.pos != o.pos || f.angle != o.angle { patch_footprint(it, f, f.angle - o.angle) } else { it.clone() };
                     let (ff, of) = (f.fields_for_save(), o.fields_for_save());
                     if ff != of {
-                        n = crate::save_fields::patch_fields(&n, &ff);
+                        n = crate::save_fields::patch_fields(&n, &ff, &of);
                     }
                     if f.pads.iter().zip(&o.pads).any(|(a, c)| a.net != c.net) {
                         n = patch_pad_nets(&n, b, f, &nf);

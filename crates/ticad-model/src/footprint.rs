@@ -50,7 +50,10 @@ impl Field {
             visible: false,
         }
     }
-    /// Reference and Value are the two fixed fields.
+    /// Reference and Value are the two fixed fields. Matched by exact name, like the reader and
+    /// `field()`; `prop()` is case-insensitive. A footprint whose reference comes only from a
+    /// legacy `fp_text reference` has no Reference field, so its `reference` is not written by
+    /// the field save path (follow-up).
     pub fn is_fixed(&self) -> bool {
         self.name == "Reference" || self.name == "Value"
     }

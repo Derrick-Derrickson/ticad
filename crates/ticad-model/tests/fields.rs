@@ -97,3 +97,119 @@ fn fields_carried_from_netlist_still_work() {
     assert_eq!((f.reference.as_str(), f.value.as_str()), ("R1", "1k"));
     assert_eq!(f.user_fields().count(), 2);
 }
+
+const BOARD2: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (35 "F.Fab" user))
+  (net 0 "")
+  (footprint "Lib:C" (layer "F.Cu") (uuid "22222222-2222-2222-2222-222222222221") (at 10 20)
+    (property "Reference" "C1" (at 0 -1.5 90) (layer "F.SilkS" knockout) (uuid "22222222-2222-2222-2222-222222222222")
+      (effects (font (face "Arial") (size 1 1) (color 255 0 0 1) (line_spacing 1.2)) (justify left)))
+    (property "Value" "1u" (at 0 0 0) (layer "F.Fab") (uuid "22222222-2222-2222-2222-222222222223")
+      (effects (font (size 1 1) (thickness 0.15))))
+    (property ki_fp_filters "CP_*")
+    (property "Legacy" "x" (at 0 0) (layer "F.Fab") hide (uuid "22222222-2222-2222-2222-222222222224")
+      (effects (font (size 1 1) (thickness 0.15))))
+    (property "MPN" "ABC" (at 1 2 90) (layer "F.Fab") (uuid "22222222-2222-2222-2222-222222222225")
+      (effects (font (size 1 1) (thickness 0.15)))))
+)
+"#;
+
+fn open2(name: &str) -> (Session, PathBuf) {
+    let d = std::env::temp_dir().join(format!("ticad-fields-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let p = d.join("b.kicad_pcb");
+    std::fs::write(&p, BOARD2).unwrap();
+    (Session::open(&p).unwrap(), p)
+}
+
+/// Whitespace-insensitive form (the writer pretty-prints).
+fn squash(txt: &str) -> String {
+    txt.split_whitespace().collect::<Vec<_>>().join(" ").replace("( ", "(").replace(" )", ")")
+}
+
+// req: REQ_LIB_046
+#[test]
+fn bare_property_and_unmodelled_children_survive_an_edit() {
+    let (mut s, p) = open2("bare");
+    assert!(s.board.footprints[0].field("Legacy").is_some_and(|f| !f.visible), "legacy hide atom");
+    s.board.footprints[0].set_prop("MPN", "XYZ");
+    s.board.footprints[0].reference = "C9".into();
+    s.save(Some(&p)).unwrap();
+    let txt = std::fs::read_to_string(&p).unwrap();
+    // Untouched nodes are byte-identical, including the bare one and the legacy hide atom.
+    let sq = squash(&txt);
+    assert!(sq.contains("(property ki_fp_filters \"CP_*\")"), "{txt}");
+    for want in [
+        "(property \"Value\" \"1u\" (at 0 0 0) (layer \"F.Fab\") (uuid \"22222222-2222-2222-2222-222222222223\") (effects (font (size 1 1) (thickness 0.15))))",
+        "(property \"Legacy\" \"x\" (at 0 0) (layer \"F.Fab\") hide (uuid \"22222222-2222-2222-2222-222222222224\") (effects (font (size 1 1) (thickness 0.15))))",
+    ] {
+        assert!(sq.contains(want), "missing {want}\n{txt}");
+    }
+    // Face, color, line spacing, knockout and justify survive on the edited reference.
+    for k in ["(face \"Arial\")", "(color 255 0 0 1)", "(line_spacing 1.2)", "(layer \"F.SilkS\" knockout)", "(justify left)", "(at 0 -1.5 90)"] {
+        assert!(sq.contains(k), "missing {k}\n{txt}");
+    }
+    let r = &sq[sq.find("(property \"Reference\"").unwrap()..sq.find("(property \"Value\"").unwrap()];
+    assert!(!r.contains("thickness"), "no thickness added to the reference: {r}");
+    let b = Session::open(&p).unwrap().board;
+    let f = &b.footprints[0];
+    assert_eq!(f.reference, "C9");
+    assert_eq!(f.prop("MPN"), Some("XYZ"));
+    assert_eq!(f.prop("ki_fp_filters"), Some("CP_*"));
+    assert_eq!(f.graphics.len(), s.board.footprints[0].graphics.len());
+    assert!(!f.field("Legacy").unwrap().visible);
+}
+
+// req: REQ_LIB_046
+#[test]
+fn rotation_with_field_edit_rotates_field_text_alike() {
+    let rot = |edit: bool, name: &str| {
+        let (mut s, p) = open2(name);
+        s.board.footprints[0].angle += 90.0;
+        if edit {
+            s.board.footprints[0].reference = "C2".into();
+        }
+        s.save(Some(&p)).unwrap();
+        let b = Session::open(&p).unwrap().board;
+        let f = &b.footprints[0];
+        (f.field("Reference").unwrap().style.angle, f.field("MPN").unwrap().style.angle)
+    };
+    assert_eq!(rot(false, "rot-a"), (180.0, 180.0));
+    assert_eq!(rot(true, "rot-b"), (180.0, 180.0));
+}
+
+// req: REQ_LIB_046
+#[test]
+fn corpus_board_field_edit_leaves_the_rest_alone() {
+    // The corpus is not checked out inside linked worktrees; look in the main checkout too.
+    let rel = "corpus/boards/ecc83/ecc83-pp.kicad_pcb";
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let Some(src) = [root.join("../..").join(rel), root.join("../../../../..").join(rel)].into_iter().find(|p| p.exists()) else {
+        eprintln!("corpus board not available, skipping");
+        return;
+    };
+    let d = std::env::temp_dir().join(format!("ticad-fields-{}-corpus", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let p = d.join("b.kicad_pcb");
+    std::fs::copy(&src, &p).unwrap();
+    let mut s = Session::open(&p).unwrap();
+    let before = s.board.clone();
+    for f in &mut s.board.footprints {
+        f.set_prop("ZZ", "1");
+    }
+    s.save(Some(&p)).unwrap();
+    let after = Session::open(&p).unwrap().board;
+    assert_eq!(before.footprints.len(), after.footprints.len());
+    for (b, a) in before.footprints.iter().zip(&after.footprints) {
+        assert_eq!(b.graphics, a.graphics, "{}", b.reference);
+        assert_eq!(b.pads.len(), a.pads.len());
+        assert_eq!(a.prop("ZZ"), Some("1"));
+        for f in &b.fields {
+            assert_eq!(a.field(&f.name), Some(f), "{} {}", b.reference, f.name);
+        }
+    }
+}
+
+// The netlist import path (ticad-engine `set_props` on the tree, read back via `prop()`) is
+// covered in ticad-engine; here only the model side is checked.
