@@ -20,6 +20,8 @@ pub struct CommandSpec {
     pub keywords: Vec<String>,
     /// Menu path, for example `Edit/Align`.
     pub menu: Option<String>,
+    /// Toolbar group, for example `file`; commands with one appear on the default toolbar.
+    pub toolbar: Option<String>,
     pub icon: Option<String>,
     /// Default key bindings, for example `Ctrl+Z`.
     pub bindings: Vec<String>,
