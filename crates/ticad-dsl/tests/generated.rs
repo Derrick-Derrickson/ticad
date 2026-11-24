@@ -32,6 +32,10 @@ fn registry() -> Registry {
     path.example = Some("file.open \"my dir/a#b=c.kicad_pcb\"".into());
     path.params = vec![ParamSpec::required("path", ParamType::Text)];
     r.register(path, h()).unwrap();
+    let mut exp = CommandSpec::new("file.export", "Export");
+    exp.example = Some("file.export path=\"my dir/a#b=c.gbr\" layer=B.Cu".into());
+    exp.params = vec![ParamSpec::optional("layer", ParamType::Text, Value::Text("F.Cu".into())), ParamSpec::required("path", ParamType::Text)];
+    r.register(exp, h()).unwrap();
     let mut bare = CommandSpec::new("edit.undo", "Undo");
     bare.example = Some("edit.undo".into());
     r.register(bare, h()).unwrap();
@@ -73,10 +77,38 @@ fn tl_positional_and_named_forms_equal() {
     let c = parse_line(&reg, "part.move U1 12.5 -3 90").unwrap().unwrap();
     assert_eq!(a, b);
     assert_eq!(a, c);
+    let r = parse_line(&reg, "part.move ref=\"U 1\" 1 2");
+    assert!(r.is_err(), "positional after name=value");
+    let u = parse_line(&reg, "part.move \"U 1\" 1 2").unwrap().unwrap();
+    let n = parse_line(&reg, "part.move y=2 ref=\"U 1\" x=1").unwrap().unwrap();
+    assert_eq!(u, n);
     // a quoted value containing '=' is a value, not a name=value pair
     let q = parse_line(&reg, "ec \"a=b\"").unwrap().unwrap();
     assert_eq!(q.1.str("text"), Some("a=b"));
     assert_eq!(format_line(&reg, "ec", &q.1).unwrap(), "test.echo \"a=b\"");
+}
+
+#[test]
+fn tl_named_quoted_value_round_trips() {
+    let reg = registry();
+    let mut p = Params::new();
+    p = p.text("path", "my dir/a#b=c.gbr");
+    let line = format_line(&reg, "file.export", &p).unwrap();
+    assert_eq!(line, "file.export path=\"my dir/a#b=c.gbr\"");
+    let (_, back) = parse_line(&reg, &line).unwrap().unwrap();
+    assert_eq!(back, p);
+    let (_, both) = parse_line(&reg, "file.export path=\"my dir/a.gbr\" layer=B.Cu").unwrap().unwrap();
+    assert_eq!(both.str("layer"), Some("B.Cu"));
+    assert_eq!(both.str("path"), Some("my dir/a.gbr"));
+}
+
+#[test]
+fn short_form_comment_strip_unchanged() {
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(registry()));
+    // an odd quote before '#' in a short form still has its comment stripped
+    let r = exec_line(&mut e, "?u 5\" # note");
+    assert_eq!(r.unwrap().line, "?u 5\"");
 }
 
 #[test]

@@ -41,8 +41,10 @@ pub fn quote(s: &str) -> String {
     o
 }
 
-/// Split a line into (text, was_quoted) tokens.
-fn tokenize(line: &str) -> Result<Vec<(String, bool)>, String> {
+/// Split a line into (text, quote_at) tokens, `quote_at` being the byte offset in `text` where the
+/// first quoted part starts. A `name=` prefix is only an `=` before that offset, so a token that
+/// begins with a quote is a pure value while `name="v"` is a pair.
+fn tokenize(line: &str) -> Result<Vec<(String, Option<usize>)>, String> {
     let mut out = Vec::new();
     let mut chars = line.chars().peekable();
     while let Some(&c) = chars.peek() {
@@ -50,14 +52,14 @@ fn tokenize(line: &str) -> Result<Vec<(String, bool)>, String> {
             chars.next();
             continue;
         }
-        let (mut tok, mut quoted) = (String::new(), false);
+        let (mut tok, mut quoted) = (String::new(), None);
         while let Some(&c) = chars.peek() {
             if c.is_whitespace() {
                 break;
             }
             chars.next();
             if c == '"' {
-                quoted = true;
+                quoted.get_or_insert(tok.len());
                 loop {
                     match chars.next() {
                         None => return Err("unterminated quote".into()),
@@ -98,7 +100,7 @@ pub fn usage(spec: &CommandSpec) -> String {
     for p in &spec.params {
         match &p.default {
             None => s.push_str(&format!(" <{}:{}>", p.name, type_label(p))),
-            Some(d) => s.push_str(&format!(" [{}:{}={}]", p.name, type_label(p), value_text(d))),
+            Some(d) => s.push_str(&format!(" [{}:{}={}]", p.name, type_label(p), quote(&value_text(d)))),
         }
     }
     s
@@ -108,14 +110,14 @@ pub fn usage(spec: &CommandSpec) -> String {
 /// by the registry). `Ok(None)` when the first word is not a registry ID or alias.
 pub fn parse_line(reg: &Registry, line: &str) -> Result<Option<(String, Params)>, String> {
     let line = strip_comment(line);
-    let Some(first) = line.split_whitespace().next() else { return Ok(None) };
-    let Some(spec) = reg.get(first) else { return Ok(None) };
     let toks = tokenize(line)?;
+    let Some((first, _)) = toks.first() else { return Ok(None) };
+    let Some(spec) = reg.get(first) else { return Ok(None) };
     let mut params = Params::new();
     let mut next = 0;
     let mut named_seen = false;
-    for (tok, quoted) in &toks[1..] {
-        let named = if *quoted { None } else { tok.split_once('=') };
+    for (tok, quote_at) in &toks[1..] {
+        let named = tok.split_once('=').filter(|(n, _)| n.len() < quote_at.unwrap_or(usize::MAX));
         let (p, val) = match named {
             Some((n, v)) => {
                 named_seen = true;

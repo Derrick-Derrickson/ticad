@@ -94,12 +94,12 @@ fn rp(r: Result<Reply, EngineError>) -> Reply {
 
 /// Execute one line of tl.
 pub fn exec_line(e: &mut Engine, line: &str) -> Option<LineResult> {
-    let l = generated::strip_comment(line).trim();
+    let l = line.split_once('#').map_or(line, |(a, _)| a).trim();
     if l.is_empty() {
         return None;
     }
     let toks: Vec<&str> = l.split_whitespace().collect();
-    let mut r = run(e, &toks, l);
+    let mut r = run(e, &toks, l, line);
     r.line = l.to_owned();
     Some(r)
 }
@@ -113,7 +113,9 @@ fn arg_xy(s: Option<&&str>) -> Result<(f64, f64), EngineError> {
     s.and_then(|s| parse_xy(s)).ok_or_else(|| EngineError("expected X,Y in mm".into()))
 }
 
-fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
+/// `raw` is the line without its comment (short forms); `full` is the original, for registry
+/// commands whose quoted values may contain `#`.
+fn run(e: &mut Engine, toks: &[&str], raw: &str, full: &str) -> LineResult {
     let cmd = toks[0];
     let rest = &toks[1..];
     // Route-step images are suppressed in the language: the model asks with ?v when it wants to look.
@@ -329,7 +331,7 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str) -> LineResult {
         "save" => quiet(t(e.save(rest.first().map(std::path::Path::new)))),
         // A sentence the model wrote among its commands: ignore it rather than cut the turn short.
         // Not a short form: a registry command by ID or alias, parsed from its spec.
-        _ => match generated::exec(e, raw) {
+        _ => match generated::exec(e, full) {
             Some(reply) => quiet(reply),
             None if is_prose(toks) => quiet(Reply::text("(note ignored)")),
             None => need(Reply::error(format!("unknown command '{raw}'"))),
