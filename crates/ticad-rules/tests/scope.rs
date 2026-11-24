@@ -129,6 +129,7 @@ fn fixture() -> Fixture {
         description: String::new(),
         keywords: String::new(),
         datasheet: String::new(),
+        component_class: vec![],
         fields: vec![Field {
             name: "MPN".into(),
             text: "RC0603".into(),

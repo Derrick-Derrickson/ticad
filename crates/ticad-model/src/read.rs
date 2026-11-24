@@ -700,6 +700,7 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
         keywords: e.child_str("tags").map(str::to_owned).unwrap_or_default(),
         datasheet: prop_of("Datasheet").unwrap_or_default(),
         fields,
+        component_class: e.children("component_class").flat_map(|c| c.args().iter().filter_map(|a| a.as_str().map(str::to_owned))).collect(),
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
 }

@@ -55,6 +55,7 @@ fn footprint() -> Footprint {
         keywords: String::new(),
         datasheet: String::new(),
         fields: vec![],
+        component_class: vec![],
         uuid: "f-1".into(),
     }
 }

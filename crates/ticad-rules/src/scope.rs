@@ -7,7 +7,7 @@ use ticad_model::*;
 
 /// Item-level properties that need board context (net and class tables, the stack); every other
 /// property name is read through the item's `Reflect` table.
-const BOARD_PROPS: [&str; 7] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint"];
+const BOARD_PROPS: [&str; 8] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint", "ComponentClass"];
 
 /// Is `name` a property a condition may read (board-aware or in some item's `Reflect` table)?
 fn is_property(name: &str) -> bool {
@@ -372,6 +372,14 @@ impl Ctx<'_> {
                 }
                 _ => Val::Null,
             },
+            // The footprint's component classes, joined with commas; `==` tests membership (see eval).
+            "ComponentClass" => match s.item {
+                ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => match b.footprints.get(fp as usize) {
+                    Some(f) if !f.component_class.is_empty() => Val::S(f.component_class.join(",")),
+                    _ => Val::Null,
+                },
+                _ => Val::Null,
+            },
             "Via_Type" => self.via_kind(s.item).map_or(Val::Null, |t| Val::S(t.into())),
             _ => self.reflected(s.item, name).map_or(Val::Null, |v| self.value(v)),
         }
@@ -519,6 +527,18 @@ impl Ctx<'_> {
                         ("||", Some(true), _) | ("||", _, Some(true)) => Val::B(true),
                         ("||", Some(false), Some(false)) => Val::B(false),
                         _ => Val::Unknown,
+                    };
+                }
+                // `A.ComponentClass == 'pattern'` holds when one of the classes matches.
+                if (op == "==" || op == "!=") && matches!(&**l, Expr::Prop(_, n) if n == "ComponentClass") {
+                    return match (self.eval(l), self.eval(r)) {
+                        (Val::Unknown, _) | (_, Val::Unknown) => Val::Unknown,
+                        (Val::S(list), Val::S(pat)) => {
+                            let hit = list.split(',').any(|c| wild_eq(&pat, c));
+                            Val::B(if op == "==" { hit } else { !hit })
+                        }
+                        // No classes: neither equal nor different (as for any missing property).
+                        _ => Val::B(false),
                     };
                 }
                 let (a, c) = (self.eval(l), self.eval(r));

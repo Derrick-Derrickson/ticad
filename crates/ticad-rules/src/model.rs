@@ -32,6 +32,10 @@ pub enum RuleKind {
     DiffPairUncoupled,
     Length,
     Skew,
+    /// Placement: the sides a component may take (`choices`: `top`, `bottom`).
+    AllowedSide,
+    /// Placement: the rotations in degrees a component may take (`choices`: angles).
+    AllowedRotation,
     Other(String),
 }
 
@@ -48,6 +52,8 @@ impl RuleKind {
             RuleKind::DiffPairUncoupled => "diff_pair_uncoupled",
             RuleKind::Length => "length",
             RuleKind::Skew => "skew",
+            RuleKind::AllowedSide => "allowed_side",
+            RuleKind::AllowedRotation => "allowed_rotation",
             RuleKind::Other(s) => s,
         }
     }
@@ -67,6 +73,8 @@ impl std::str::FromStr for RuleKind {
             "diff_pair_uncoupled" => RuleKind::DiffPairUncoupled,
             "length" => RuleKind::Length,
             "skew" => RuleKind::Skew,
+            "allowed_side" => RuleKind::AllowedSide,
+            "allowed_rotation" => RuleKind::AllowedRotation,
             o => RuleKind::Other(o.to_owned()),
         })
     }
@@ -123,6 +131,8 @@ pub struct Rule {
     pub kind: RuleKind,
     pub condition: Option<Expr>,
     pub values: LayerValues,
+    /// The words of a placement rule (`allowed_side`, `allowed_rotation`); empty for other kinds.
+    pub choices: Vec<String>,
     pub severity: Severity,
     pub enabled: bool,
     /// Position in the rule text; later rules win on a tie.

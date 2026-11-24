@@ -431,6 +431,7 @@ fn dummy() -> Footprint {
         keywords: String::new(),
         datasheet: String::new(),
         fields: Vec::new(),
+        component_class: Vec::new(),
         uuid: String::new(),
     }
 }

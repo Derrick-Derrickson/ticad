@@ -7,6 +7,7 @@
 //! * `diffpair`: differential pairs, inferred from names or defined by the user.
 //! * `resolver`: clearance, hole clearance, item limits and the GPU encoding.
 
+pub mod compclass;
 pub mod diffpair;
 pub mod file;
 pub mod model;
@@ -14,6 +15,7 @@ pub mod netclass;
 pub mod resolver;
 pub mod scope;
 
+pub use compclass::{Limit, PlacementLimits, Side};
 pub use file::parse_rules;
 pub use model::{LayerSel, LayerValues, MinOptMax, Rule, RuleKind, RuleSet, Severity};
 pub use resolver::Resolver;
