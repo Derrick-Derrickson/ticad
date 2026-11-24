@@ -154,3 +154,23 @@ columns = [["Ref", "{ref}"]]
     let (_, t) = render_output(&b, "pic", &s).unwrap();
     assert!(!t.lines().any(|l| l == "C1") && t.lines().any(|l| l == "C2"), "{t}");
 }
+
+#[test]
+fn value_renders_without_a_value_field_and_without_a_variant() {
+    // Legacy (fp_text value ...) footprints carry the value only on `value`, with no "Value" field.
+    let mut b = board();
+    let with = render_output(&b, "pic", &spec(BOM_VALUE)).unwrap().1;
+    for f in &mut b.footprints {
+        f.fields.retain(|x| x.name != "Value");
+    }
+    let without = render_output(&b, "pic", &spec(BOM_VALUE)).unwrap().1;
+    assert_eq!(with, without);
+    assert!(b.footprints.iter().any(|f| !f.value.is_empty()));
+    assert!(without.lines().skip(1).any(|l| !l.starts_with(",")), "{without}");
+}
+
+const BOM_VALUE: &str = r#"[[output]]
+file = "bom.csv"
+group_by = ["{value}", "{footprint}"]
+columns = [["Value", "{value}"], ["Refs", "{refs}"]]
+"#;
