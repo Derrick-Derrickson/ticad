@@ -44,13 +44,17 @@ fn spec(id: &str, title: &str, description: &str) -> CommandSpec {
 }
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
-    let mut s = spec("board.open", "Open board", "Open a KiCad .kicad_pcb board. Returns a summary (outline, layers, rules, unrouted count).");
+    let mut s = spec("board.open", "Open board", "Open a KiCad .kicad_pcb board and return a summary (outline, layers, rules, unrouted count).");
+    s.keywords = ["open", "load", "file", "board", "pcb"].iter().map(|k| k.to_string()).collect();
+    s.example = Some("board.open path=board.kicad_pcb".into());
     s.params = vec![ParamSpec::required("path", ParamType::Text)];
     s.mcp_name = Some("board_open".into());
     s.menu = Some("File/Open".into());
     reg.register(s, Box::new(|e: &mut Engine, p| reply(e.open(&PathBuf::from(p.str("path").unwrap_or_default())))))?;
 
-    let mut s = spec("board.save", "Save board", "Save the board (KiCad format, lossless for untouched items). Empty path overwrites the opened file.");
+    let mut s = spec("board.save", "Save board", "Save the board in KiCad format, losslessly for untouched items, overwriting the opened file when the path is empty.");
+    s.keywords = ["save", "write", "file", "board"].iter().map(|k| k.to_string()).collect();
+    s.example = Some("board.save path=copy.kicad_pcb".into());
     s.params = vec![text("path")];
     s.mcp_name = Some("board_save".into());
     s.tl_short = Some("save".into());
@@ -63,11 +67,15 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     )?;
 
     let mut s = spec("board.info", "Board info", "Board summary: outline, copper stack, counts, design rules, netclasses, unrouted count.");
+    s.keywords = ["info", "summary", "board", "stack", "rules"].iter().map(|k| k.to_string()).collect();
+    s.menu = Some("File/Board info".into());
+    s.example = Some("board.info".into());
     s.mcp_name = Some("board_info".into());
     s.tl_short = Some("?i".into());
     reg.register(s, Box::new(|e: &mut Engine, _| reply(e.info())))?;
 
     let mut s = spec("board.new", "New board", "Create an empty board file (refuses to overwrite) and open it.");
+    s.keywords = ["new", "create", "empty", "board", "file"].iter().map(|k| k.to_string()).collect();
     s.params = vec![
         ParamSpec::required("path", ParamType::Text),
         ParamSpec::optional("layers", ParamType::Int, Value::Int(2)),
@@ -94,8 +102,10 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = spec(
         "board.outline",
         "Set board outline",
-        "Set the board outline (Edge.Cuts): a rectangle x0,y0,x1,y1 mm with optional corner radius, or a polygon of points. Replaces the old outline; clears undo history.",
+        "Set the board outline (Edge.Cuts) from a rectangle x0,y0,x1,y1 in mm with optional corner radius or from a polygon of points, replacing the old outline and clearing undo history.",
     );
+    s.keywords = ["outline", "edge", "cuts", "shape", "board"].iter().map(|k| k.to_string()).collect();
+    s.menu = Some("File/Board outline".into());
     s.params = vec![text("rect"), ParamSpec::optional("radius", ParamType::Num, Value::Num(0.0)).unit("mm"), text("points")];
     s.mcp_name = Some("board_outline".into());
     s.tl_short = Some("outline".into());
@@ -128,6 +138,8 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         "Import netlist",
         "Update the board from a KiCad-format netlist (.net): adds footprints the board lacks (from `libs`, the board's folder and KiCad's libraries), sets every pad net, and checks netlist pins against footprint pads.",
     );
+    s.keywords = ["netlist", "import", "schematic", "footprints", "nets"].iter().map(|k| k.to_string()).collect();
+    s.menu = Some("File/Import netlist".into());
     s.params = vec![ParamSpec::required("path", ParamType::Text), text("libs")];
     s.mcp_name = Some("netlist_import".into());
     s.tl_short = Some("netlist".into());
@@ -139,6 +151,9 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let s = spec("rules.reload", "Reload rules", "Re-read the project rules (netclasses in .kicad_pro, custom rules in .kicad_dru).");
+    let mut s = spec("rules.reload", "Reload rules", "Re-read the project rules (netclasses in .kicad_pro, custom rules in .kicad_dru).");
+    s.keywords = ["rules", "reload", "netclass", "drc", "design"].iter().map(|k| k.to_string()).collect();
+    s.menu = Some("File/Reload rules".into());
+    s.example = Some("rules.reload".into());
     reg.register(s, Box::new(|e: &mut Engine, _| reply(e.reload_rules())))
 }
