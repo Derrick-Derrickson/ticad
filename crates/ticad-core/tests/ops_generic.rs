@@ -129,7 +129,7 @@ fn sample(b: &Board, kind: ItemKind, id: &str) -> (Item, Item) {
         ItemKind::Variant => same(Item::Variant(variant::Variant { uuid: id, ..Default::default() })),
         ItemKind::Group => same(Item::Group(group::Group { uuid: id, ..Default::default() })),
         ItemKind::FabNote => same(Item::FabNote(fab::FabNote { uuid: id })),
-        ItemKind::Region => same(Item::Region(region::Region { uuid: id })),
+        ItemKind::Region => same(Item::Region(region::BoardRegion { uuid: id, ..Default::default() })),
         ItemKind::Text => same(Item::Text(annot::TextItem { uuid: id, ..Default::default() })),
         ItemKind::Dimension => same(Item::Dimension(annot::Dimension { uuid: id })),
         ItemKind::Table => same(Item::Table(annot::Table { uuid: id })),

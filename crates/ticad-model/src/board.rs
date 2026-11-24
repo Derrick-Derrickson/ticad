@@ -417,7 +417,9 @@ pub struct Board {
     pub fab_notes: Vec<crate::fab::FabNote>,
     /// Board fabrication parameters (see [`crate::fab::FabParams`]).
     pub fab: crate::fab::FabParams,
-    pub regions: Vec<crate::region::Region>,
+    pub regions: Vec<crate::region::BoardRegion>,
+    /// Bend lines in flex regions (REQ_BRD_024); see [`crate::region`].
+    pub bend_lines: Vec<crate::region::BendLine>,
     pub texts: Vec<crate::annot::TextItem>,
     pub dimensions: Vec<crate::annot::Dimension>,
     pub tables: Vec<crate::annot::Table>,

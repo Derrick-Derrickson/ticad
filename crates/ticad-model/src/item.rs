@@ -7,7 +7,7 @@ use crate::fab::FabNote;
 use crate::group::Group;
 use crate::padshape::PadShapeDef;
 use crate::padstack::Padstack;
-use crate::region::Region;
+use crate::region::BoardRegion;
 use crate::stack::Stackup;
 use crate::variant::Variant;
 
@@ -116,7 +116,7 @@ pub enum Item {
     Variant(Variant),
     Group(Group),
     FabNote(FabNote),
-    Region(Region),
+    Region(BoardRegion),
     Text(TextItem),
     Dimension(Dimension),
     Table(Table),
