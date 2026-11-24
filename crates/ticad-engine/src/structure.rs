@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use ticad_core::Op;
 use ticad_model::*;
+use ticad_project::{PathVarError, PathVars, Project, read_user_vars, vars_from_table};
 use ticad_sexpr::Sexpr;
 
 fn at(s: &str) -> Sexpr {
@@ -116,37 +117,38 @@ pub fn read_netlist(path: &Path) -> R<Netlist> {
 }
 
 
-/// Expand `${VAR}` in a library-table URI.
-fn expand(uri: &str, board_dir: Option<&Path>) -> String {
-    let mut out = String::new();
-    let mut rest = uri;
-    while let Some(i) = rest.find("${") {
-        out.push_str(&rest[..i]);
-        let Some(j) = rest[i..].find('}') else { break };
-        let var = &rest[i + 2..i + j];
-        let val = if var == "KIPRJMOD" {
-            board_dir.map(|d| d.display().to_string())
-        } else {
-            std::env::var(var).ok().or_else(|| (var.starts_with("KICAD") && var.ends_with("_FOOTPRINT_DIR")).then(|| "/usr/share/kicad/footprints".to_string()))
-        };
-        out.push_str(&val.unwrap_or_default());
-        rest = &rest[i + j + 1..];
-    }
-    out.push_str(rest);
-    out
+/// The environment for path variables: KiCad's footprint directory variables default to the
+/// system's share directory when unset.
+fn kicad_env(name: &str) -> Option<String> {
+    std::env::var(name).ok().or_else(|| (name.starts_with("KICAD") && name.ends_with("_FOOTPRINT_DIR")).then(|| "/usr/share/kicad/footprints".to_string()))
 }
 
-/// Library name -> directory, from a KiCad `fp-lib-table`.
-fn lib_table(path: &Path, board_dir: Option<&Path>) -> Vec<(String, PathBuf)> {
+/// Library name -> directory, from a KiCad `fp-lib-table`. Entries whose URI uses an undefined
+/// path variable are left out and their names are added to `undefined`.
+fn lib_table(path: &Path, vars: &PathVars, undefined: &mut BTreeSet<String>) -> Vec<(String, PathBuf)> {
     let Ok(src) = std::fs::read_to_string(path) else { return Vec::new() };
     let Ok(t) = ticad_sexpr::parse(&src) else { return Vec::new() };
-    t.children("lib").filter_map(|lb| Some((lb.child_str("name")?.to_owned(), PathBuf::from(expand(lb.child_str("uri")?, board_dir))))).collect()
+    t.children("lib")
+        .filter_map(|lb| {
+            let name = lb.child_str("name")?.to_owned();
+            match vars.resolve_path_with_env(lb.child_str("uri")?, kicad_env) {
+                Ok(dir) => Some((name, dir)),
+                Err(PathVarError::Undefined { name: var, .. }) => {
+                    undefined.insert(var);
+                    None
+                }
+                Err(PathVarError::Cycle { .. }) => None,
+            }
+        })
+        .collect()
 }
 
 /// Where footprints are looked up, in order.
 pub struct FootprintLibs {
     dirs: Vec<PathBuf>,
     tables: Vec<(String, PathBuf)>,
+    /// Path variables used by a library table entry but defined nowhere.
+    undefined: Vec<String>,
 }
 
 impl FootprintLibs {
@@ -156,9 +158,14 @@ impl FootprintLibs {
         if let Some(d) = &board_dir {
             dirs.push(d.clone());
         }
+        // Path variables (REQ_UI_223): the design's own, then the user's configuration.
+        let user = ticad_platform::config_dir().map(|b| b.join("ticad").join("paths.toml")).and_then(|p| read_user_vars(&p).ok()).unwrap_or_default();
+        let project = board.and_then(|b| Project::open_lenient(b).ok()).map(|p| vars_from_table(p.config())).unwrap_or_default();
+        let vars = PathVars::new(board_dir.clone().unwrap_or_default(), project, user);
+        let mut undefined = BTreeSet::new();
         let mut tables = Vec::new();
         if let Some(d) = &board_dir {
-            tables.extend(lib_table(&d.join("fp-lib-table"), Some(d)));
+            tables.extend(lib_table(&d.join("fp-lib-table"), &vars, &mut undefined));
         }
         // The newest KiCad configuration's global table.
         if let Some(base) = ticad_platform::config_dir() {
@@ -169,10 +176,19 @@ impl FootprintLibs {
                 v(b).cmp(&v(a))
             });
             if let Some(v) = vers.first() {
-                tables.extend(lib_table(&v.join("fp-lib-table"), board_dir.as_deref()));
+                tables.extend(lib_table(&v.join("fp-lib-table"), &vars, &mut undefined));
             }
         }
-        FootprintLibs { dirs, tables }
+        FootprintLibs { dirs, tables, undefined: undefined.into_iter().collect() }
+    }
+
+    /// Text naming the undefined path variables that hid library entries, or empty.
+    pub fn undefined_note(&self) -> String {
+        if self.undefined.is_empty() {
+            return String::new();
+        }
+        let names: Vec<String> = self.undefined.iter().map(|n| format!("${{{n}}}")).collect();
+        format!("; undefined path variables {}", names.join(", "))
     }
 
     /// Find "Lib:Name" as a `.kicad_mod` file; on failure, the places searched.
@@ -361,7 +377,7 @@ impl Engine {
                 }
                 let m = cache.entry(c.footprint.clone()).or_insert_with(|| match fl.find(&c.footprint) {
                     Ok(p) => std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display())).and_then(|s| ticad_sexpr::parse(&s).map_err(|e| format!("{}: {e}", p.display()))),
-                    Err(tried) => Err(format!("not found (looked in {})", tried.iter().take(4).map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))),
+                    Err(tried) => Err(format!("not found (looked in {}){}", tried.iter().take(4).map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "), fl.undefined_note())),
                 });
                 match m {
                     Ok(m) => match footprint_node(m, c, (0.0, 0.0), &cfg.fields) {

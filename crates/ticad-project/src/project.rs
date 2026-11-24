@@ -179,6 +179,10 @@ impl Project {
         self.dir.join("ticad.toml")
     }
 
+    /// Directory holding the design's files.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
     /// Typed design settings read from `.kicad_pro`.
     pub fn settings(&self) -> Settings {
         settings_from_json(&self.pro)
