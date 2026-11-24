@@ -85,6 +85,8 @@ pub struct Engine {
     pub last_view: Option<View>,
     /// GPU compute for DRC (`TICAD_DRC=gpu|both`), created on first use.
     broadphase: Option<Arc<ticad_gpu::CapsuleBroadphase>>,
+    /// Render and compute devices, built once on first GPU compute use.
+    pool: Option<ticad_gpu::GpuPool>,
     /// Candidate routes from the last `route_variants` call.
     pub variants: Vec<Route>,
     /// Violations present when the board was opened, so `drc` can tell new ones from old.
@@ -219,7 +221,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, variants: Vec::new(), drc_baseline: None, drc_cache: None, dispatch: None }
+        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_cache: None, dispatch: None }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -1015,21 +1017,37 @@ impl Engine {
     /// otherwise it takes the compute device from the shared adapter selection.
     pub fn ensure_broadphase(&mut self) -> Option<Arc<ticad_gpu::CapsuleBroadphase>> {
         if self.broadphase.is_none() {
-            let shared = match (&self.gpu, std::env::var("TICAD_COMPUTE_GPU").ok().filter(|s| !s.trim().is_empty())) {
-                (Some(g), None) => Some((g.device.clone(), g.queue.clone())),
-                _ => ticad_gpu::compute_device().map(|(d, q, _)| (d, q)),
-            };
-            if let Some((d, q)) = shared {
-                self.broadphase = Some(Arc::new(ticad_gpu::CapsuleBroadphase::new(d, q)));
+            if self.pool.is_none() {
+                self.pool = self.build_pool();
+            }
+            if let Some(q) = self.pool.as_ref().and_then(|p| p.compute.first()) {
+                self.broadphase = Some(Arc::new(ticad_gpu::CapsuleBroadphase::with_queue(q.clone())));
             }
         }
         self.broadphase.clone()
+    }
+
+    /// The device pool. With a render device already set and no explicit `TICAD_COMPUTE_GPU`,
+    /// compute shares that device; with `TICAD_COMPUTE_GPU` it runs on that adapter; with
+    /// neither, the pool selects the render device and every other hardware GPU computes.
+    fn build_pool(&self) -> Option<ticad_gpu::GpuPool> {
+        use ticad_gpu::{device, GpuPool};
+        let want = std::env::var("TICAD_COMPUTE_GPU").ok().filter(|s| !s.trim().is_empty());
+        match (&self.gpu, want) {
+            (Some(g), None) => Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), Vec::new())),
+            (Some(g), Some(w)) => {
+                let other = device::open(Some(&w)).ok()?;
+                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), vec![other]))
+            }
+            (None, _) => GpuPool::open().ok(),
+        }
     }
 
     /// Use an existing GPU device (the UI shares its device with the engine).
     pub fn set_gpu(&mut self, gpu: Gpu) {
         self.gpu = Some(gpu);
         self.broadphase = None;
+        self.pool = None;
         self.scene = None;
     }
 

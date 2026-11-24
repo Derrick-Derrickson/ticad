@@ -143,6 +143,13 @@ impl CapsuleBroadphase {
     }
 
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+        Self::with_queue(ComputeQueue::for_device(&device, &queue))
+    }
+
+    /// A broadphase that submits through an existing compute queue (e.g. one from a [`GpuPool`]);
+    /// it runs on that queue's device.
+    pub fn with_queue(compute: Arc<ComputeQueue>) -> Self {
+        let device = compute.device().clone();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("broadphase"),
             source: wgpu::ShaderSource::Wgsl(include_str!("broadphase.wgsl").into()),
@@ -172,7 +179,7 @@ impl CapsuleBroadphase {
             margin: 0.002,
             rule_mins: std::sync::Mutex::new([0.0; 32]),
             last_ratio: Arc::new(AtomicU32::new(8)),
-            compute: ComputeQueue::for_device(&device, &queue),
+            compute,
             kernel: Kernel { pipeline, bgl },
         }
     }
