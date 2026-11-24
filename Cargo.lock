@@ -3386,6 +3386,7 @@ name = "ticad-fab"
 version = "0.2.0"
 dependencies = [
  "png 0.18.1",
+ "rayon",
  "serde",
  "ticad-geom",
  "ticad-model",
