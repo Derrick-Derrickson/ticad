@@ -34,21 +34,31 @@ impl ParamType {
     }
 }
 
-/// One declared parameter. Plain data; `default: None` means the parameter is required.
+/// One declared parameter. Plain data; `default: None` and `keep` unset means the parameter is
+/// required. `keep` marks an optional parameter with no default: left out, it is simply absent from
+/// the bound params (the handler keeps the current value) and front-ends publish no default.
 #[derive(Clone, Debug)]
 pub struct ParamSpec {
     pub name: String,
     pub ty: ParamType,
     pub unit: Option<String>,
     pub default: Option<Value>,
+    pub keep: bool,
 }
 
 impl ParamSpec {
     pub fn required(name: &str, ty: ParamType) -> ParamSpec {
-        ParamSpec { name: name.into(), ty, unit: None, default: None }
+        ParamSpec { name: name.into(), ty, unit: None, default: None, keep: false }
     }
     pub fn optional(name: &str, ty: ParamType, default: Value) -> ParamSpec {
-        ParamSpec { name: name.into(), ty, unit: None, default: Some(default) }
+        ParamSpec { name: name.into(), ty, unit: None, default: Some(default), keep: false }
+    }
+    /// Optional with no default: absent from the bound params when not given.
+    pub fn optional_keep(name: &str, ty: ParamType) -> ParamSpec {
+        ParamSpec { name: name.into(), ty, unit: None, default: None, keep: true }
+    }
+    pub fn is_required(&self) -> bool {
+        self.default.is_none() && !self.keep
     }
     pub fn unit(mut self, unit: &str) -> ParamSpec {
         self.unit = Some(unit.into());
@@ -139,6 +149,7 @@ pub fn bind(cmd: &str, specs: &[ParamSpec], given: &Params, units: &DisplayUnits
             Some(_) => return Err(format!("{cmd}: parameter '{}' expects {}, got a value of another type", s.name, s.ty.name())),
             None => match &s.default {
                 Some(d) => d.clone(),
+                None if s.keep => continue,
                 None => return Err(format!("{cmd}: missing required parameter '{}' ({})", s.name, s.ty.name())),
             },
         };

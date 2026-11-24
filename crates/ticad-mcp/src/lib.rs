@@ -6,6 +6,8 @@ use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabiliti
 use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler, ServiceExt};
 use schemars::JsonSchema;
 use serde::Deserialize;
+pub mod generated;
+
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use ticad_engine::{Engine, Reply};
@@ -18,9 +20,11 @@ pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 pub struct TicadServer {
     pub engine: Arc<Mutex<Engine>>,
     tool_router: rmcp::handler::server::router::tool::ToolRouter<Self>,
+    /// Commands served as generated tools next to the hand-written ones.
+    registry: Option<Arc<ticad_edit::Registry>>,
 }
 
-fn to_result(r: Result<Reply, ticad_engine::EngineError>) -> Result<CallToolResult, ErrorData> {
+pub(crate) fn to_result(r: Result<Reply, ticad_engine::EngineError>) -> Result<CallToolResult, ErrorData> {
     Ok(match r {
         Ok(rep) => {
             // Terse route steps carry only an image: no empty text block.
@@ -270,7 +274,31 @@ impl TicadServer {
         // Over MCP, accepted route steps answer with a tiny image only (route_options terse=false
         // restores the full text and the larger image).
         engine.lock().unwrap_or_else(|p| p.into_inner()).route_image.terse = true;
-        TicadServer { engine, tool_router: Self::tool_router() }
+        TicadServer { engine, tool_router: Self::tool_router(), registry: None }
+    }
+    /// Also serve every command of `registry` as a generated tool. A hand-written tool of the
+    /// same name keeps priority until the hand-written set is removed.
+    pub fn with_registry(mut self, registry: Arc<ticad_edit::Registry>) -> Self {
+        self.registry = Some(registry);
+        self
+    }
+    /// All tools, hand-written and generated, sorted by name with unique names.
+    pub fn tool_list(&self) -> Vec<rmcp::model::Tool> {
+        let mut tools = self.tool_router.list_all();
+        if let Some(r) = &self.registry {
+            tools.extend(generated::tools(r).into_iter().filter(|t| self.tool_router.get(&t.name).is_none()));
+        }
+        tools.sort_by(|a, b| a.name.cmp(&b.name));
+        tools
+    }
+    /// Call a generated tool: `Some(result)` when `name` is a registry-generated tool.
+    pub fn call_generated(&self, name: &str, args: Option<&rmcp::model::JsonObject>) -> Option<CallToolResult> {
+        if self.tool_router.get(name).is_some() {
+            return None;
+        }
+        let reg = self.registry.as_ref()?;
+        let mut e = self.e();
+        generated::call(reg, &mut e, name, args)
     }
     fn e(&self) -> std::sync::MutexGuard<'_, Engine> {
         self.engine.lock().unwrap_or_else(|p| p.into_inner())
@@ -370,7 +398,7 @@ impl TicadServer {
         };
         text(self.e().add_zone(a.net.as_deref(), &a.layers, shape, &z))
     }
-    #[tool(description = "Create or change a netclass in the project file and re-read the rules. `settings`: clearance=0.15 width=0.25 via=0.6/0.3 nets=GND,+3V3,/USB* (net patterns, * and ? wildcards).")]
+    #[tool(description = "Create or change a netclass in the project file and re-read the rules. `settings`: clearance=0.15 width=0.25 via=0.6/0.3 nets=GND,+3V3,/USB* also=/I2C_.* (net patterns: each tried as a * and ? wildcard and as a whole-name regular expression; nets= moves the matching nets into this class, also= adds them while they keep their other classes, the class priority deciding which values apply).")]
     async fn netclass_set(&self, Parameters(a): Parameters<NetclassArg>) -> Result<CallToolResult, ErrorData> {
         let words: Vec<&str> = a.settings.split_whitespace().collect();
         match ticad_engine::structure::NetclassSettings::parse(&words) {
@@ -579,6 +607,26 @@ fn fit_rect(e: &Engine, f: &str) -> Result<Rect, ticad_engine::EngineError> {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for TicadServer {
+    async fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListToolsResult, ErrorData> {
+        Ok(rmcp::model::ListToolsResult { result_type: Some(rmcp::model::ResultType::COMPLETE), tools: self.tool_list(), meta: None, next_cursor: None, ttl_ms: None, cache_scope: None })
+    }
+
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
+        if let Some(r) = self.call_generated(&request.name, request.arguments.as_ref()) {
+            return Ok(r.into());
+        }
+        let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        self.tool_router.call(tcc).await
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().build())
             .with_server_info(Implementation::new("ticad", env!("CARGO_PKG_VERSION")))

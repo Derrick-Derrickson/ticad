@@ -1,14 +1,19 @@
-//! Built-in command families. Each family registers its commands over the existing engine
-//! methods; `register_all` is the family list.
+//! The command families. `registry()` is the single place the full command set is built; the
+//! binary, `tl`, the MCP server and the registry lint all take their registry from here, and each
+//! family registers itself below as it lands.
 
 use crate::Registry;
 use ticad_engine::{EngineError, Reply};
 
+pub mod board;
 pub mod edit;
 
-/// Register every built-in family. Fails on the first duplicate ID or alias.
-pub fn register_all(r: &mut Registry) -> Result<(), String> {
-    edit::register(r)
+/// The registry holding every released command.
+pub fn registry() -> Registry {
+    let mut reg = Registry::new();
+    board::register(&mut reg).expect("board command family");
+    edit::register(&mut reg).expect("edit command family");
+    reg
 }
 
 /// An engine result as a command reply.

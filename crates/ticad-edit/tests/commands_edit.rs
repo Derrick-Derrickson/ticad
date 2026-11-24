@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use ticad_edit::commands::register_all;
+use ticad_edit::commands::edit;
 use ticad_edit::params::ParamType;
 use ticad_edit::Registry;
 use ticad_engine::command::Params;
@@ -15,7 +15,7 @@ fn corpus_board() -> PathBuf {
 
 fn registry() -> Registry {
     let mut r = Registry::new();
-    register_all(&mut r).unwrap();
+    edit::register(&mut r).unwrap();
     r
 }
 
@@ -78,6 +78,13 @@ fn commands_edit_boards_match_engine_methods() {
     let r = c.invoke("mv", Params::new().text("ref", "U3").text("x", "41").text("y", "36"));
     let w = d.place("U3", Some(41.0), Some(36.0), None);
     same(&mut c, &mut d, r, w);
+    // fractional and non-mm values go through nm -> mm -> nm
+    let r = c.invoke("place.move", Params::new().text("ref", "U3").text("x", "12.3456mm").text("y", "0.000001"));
+    let w = d.place("U3", Some(12.3456), Some(0.000001), None);
+    same(&mut c, &mut d, r, w);
+    let r = c.invoke("place.move", Params::new().text("ref", "U3").text("x", "1in").text("y", "0.0254mm"));
+    let w = d.place("U3", Some(25.4), Some(0.0254), None);
+    same(&mut c, &mut d, r, w);
     let r = c.invoke("place.move", Params::new().text("ref", "NOPE").text("x", "1"));
     let w = d.place("NOPE", Some(1.0), None, None);
     same(&mut c, &mut d, r, w);
@@ -137,8 +144,20 @@ fn commands_edit_specs_complete() {
             assert_eq!(p.unit.as_deref(), Some("mm"), "{id}.{}", p.name);
         }
     }
+    let problems = ticad_edit::lint::lint(&r);
+    assert!(problems.is_empty(), "{problems:?}");
     let mv = r.get("place.move").unwrap();
     let ty = |n: &str| mv.params.iter().find(|p| p.name == n).unwrap().ty;
     assert_eq!((ty("x"), ty("y"), ty("rotation")), (ParamType::Length, ParamType::Length, ParamType::Angle));
     assert_eq!(mv.params.iter().find(|p| p.name == "rotation").unwrap().unit.as_deref(), Some("deg"));
+}
+
+#[test]
+fn place_move_optionals_have_no_default() {
+    let r = registry();
+    let mv = r.get("place.move").unwrap();
+    for n in ["x", "y", "rotation"] {
+        let p = mv.params.iter().find(|p| p.name == n).unwrap();
+        assert!(p.default.is_none() && !p.is_required(), "{n}");
+    }
 }

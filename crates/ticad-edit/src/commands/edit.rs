@@ -5,22 +5,18 @@ use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::Value;
 use ticad_model::units::Point;
 
-/// Length default meaning "not given: keep the current value".
-pub const KEEP_LENGTH: i64 = i64::MIN;
-
 fn nm_to_mm(nm: i64) -> f64 {
     nm as f64 / 1_000_000.0
 }
 
 /// A coordinate parameter that may be left out.
 fn coord(name: &str) -> ParamSpec {
-    ParamSpec::optional(name, ParamType::Length, Value::Length(KEEP_LENGTH)).unit("mm")
+    ParamSpec::optional_keep(name, ParamType::Length).unit("mm")
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("place.move", "Move or rotate a footprint");
-    s.description = "Move and/or rotate a footprint (absolute position as lengths, bare numbers in the display unit, \
-absolute rotation in degrees). A left-out x, y or rotation keeps its current value."
+    s.description = "Move and/or rotate a footprint to an absolute position (lengths, bare numbers in the display unit) and rotation (degrees), keeping any of x, y or rotation that is left out."
         .into();
     s.keywords = vec!["move".into(), "rotate".into(), "place".into()];
     s.menu = Some("Place/Move".into());
@@ -32,13 +28,13 @@ absolute rotation in degrees). A left-out x, y or rotation keeps its current val
         ParamSpec::required("ref", ParamType::Text),
         coord("x"),
         coord("y"),
-        ParamSpec::optional("rotation", ParamType::Angle, Value::Angle(f64::NAN)).unit("deg"),
+        ParamSpec::optional_keep("rotation", ParamType::Angle).unit("deg"),
     ];
     r.register(
         s,
         Box::new(|e, p| {
-            let len = |n: &str| p.length(n).filter(|v| *v != KEEP_LENGTH).map(nm_to_mm);
-            let rot = p.num("rotation").filter(|v| !v.is_nan());
+            let len = |n: &str| p.length(n).map(nm_to_mm);
+            let rot = p.num("rotation");
             reply(e.place(p.str("ref").unwrap_or(""), len("x"), len("y"), rot))
         }),
     )?;
@@ -57,8 +53,7 @@ absolute rotation in degrees). A left-out x, y or rotation keeps its current val
     r.register(s, Box::new(|e, p| reply(e.place_table(std::path::Path::new(p.str("path").unwrap_or(""))))))?;
 
     let mut s = CommandSpec::new("edit.delete_at", "Delete tracks and vias at a point");
-    s.description = "Delete tracks/vias under a point. Give `layer` when copper of several layers or nets crosses \
-there (it refuses otherwise), or layer \"all\"."
+    s.description = "Delete tracks and vias under a point, where `layer` is needed when copper of several layers or nets crosses there (or \"all\")."
         .into();
     s.keywords = vec!["delete".into(), "track".into(), "via".into()];
     s.menu = Some("Edit/Delete at point".into());
