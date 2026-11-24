@@ -1,5 +1,6 @@
 //! Typed board model.
 
+use crate::area::RuleArea;
 use crate::store::{HasUuid, Store};
 use crate::layer::{LayerId, LayerSet};
 use crate::units::{Nm, Point, Rect};
@@ -237,6 +238,13 @@ impl ZoneConnection {
     }
 }
 
+impl Zone {
+    /// The keep-out flags, if this zone is a keep-out (rule area) rather than copper.
+    pub fn keepout(&self) -> Option<&Keepout> {
+        self.keepout.as_ref()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Keepout {
     pub tracks: bool,
@@ -244,6 +252,9 @@ pub struct Keepout {
     pub pads: bool,
     pub copperpour: bool,
     pub footprints: bool,
+    /// Keep-in: the zone is a keep-in area (placement or routing) rather than only forbidding
+    /// object types. Stored on the board's `ticad:keep_in` property, see [`crate::area`].
+    pub keep_in: Option<crate::area::KeepIn>,
 }
 
 /// Board-level design rule defaults (from setup + project file netclass "Default").
@@ -438,6 +449,11 @@ pub struct Board {
 }
 
 impl Board {
+    /// Every rule area: the zones flagged with `keepout`, keep-ins included.
+    pub fn rule_areas(&self) -> Vec<RuleArea> {
+        self.zones.iter().filter_map(RuleArea::from_zone).collect()
+    }
+
     pub fn new() -> Board {
         let mut b = Board::default();
         b.nets.push(String::new());
