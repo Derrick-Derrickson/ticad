@@ -55,10 +55,11 @@ pub enum Shape {
 pub enum GraphicGeom {
     Simple(Shape),
     Poly(Vec<Point>),
-    /// Text: anchor, string, height, stroke thickness, angle (deg), mirrored. Rendered with the
-    /// stroke font by the renderer; we keep just enough to place it.
+    /// A footprint's text (its Reference and Value, legacy `fp_text` and user text) in absolute
+    /// board coordinates; the keep-upright rule is applied by `TextItem::layout`. Board-level text
+    /// lives in `Board::texts`.
     /// `face`: an outline font (e.g. "FreeMono"); None = KiCad's stroke font.
-    Text { at: Point, text: String, size: (Nm, Nm), thickness: Nm, angle: f64, mirror: bool, justify: String, face: Option<String> },
+    Text { item: crate::annot::TextItem, face: Option<String> },
 }
 
 /// Board or footprint graphic, in *absolute* board coordinates.
@@ -543,6 +544,11 @@ impl Board {
         }
         for g in &self.graphics {
             r = r.union(&crate::geom::graphic_bbox(g));
+        }
+        for t in &self.texts {
+            for p in t.layout(Point::ZERO, 0.0).bbox {
+                r.add_point(p);
+            }
         }
         r
     }

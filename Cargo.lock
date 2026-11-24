@@ -3398,6 +3398,7 @@ dependencies = [
  "lyon_tessellation",
  "png 0.18.1",
  "pollster",
+ "ticad-geom",
  "ticad-gpu",
  "ticad-model",
  "wgpu",
