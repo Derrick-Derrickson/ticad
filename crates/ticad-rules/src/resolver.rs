@@ -253,6 +253,8 @@ impl Resolver {
                 MinOptMax { min: Some(c), opt: Some(c), max: None }
             }
             RuleKind::HoleClearance => MinOptMax { min: Some(r.min_hole_clearance), ..Default::default() },
+            RuleKind::DiffPairWidth => MinOptMax { opt: nc.map(|c| c.diff_pair_width).filter(|v| *v > 0), ..Default::default() },
+            RuleKind::DiffPairGap => MinOptMax { opt: nc.map(|c| c.diff_pair_gap).filter(|v| *v > 0), ..Default::default() },
             _ => MinOptMax::default(),
         }
     }
@@ -300,6 +302,15 @@ impl Resolver {
             }
         }
         out
+    }
+
+    /// The `MinOptMax` of a pair constraint (`diff_pair_width`, `diff_pair_gap`) on `layer` for
+    /// the pair whose positive and negative nets are `pos` and `neg`. The values resolve for the
+    /// pair as one object: rules see side A as `pos` and side B as `neg`, and the default is the
+    /// pair's net class value.
+    pub fn pair_value(&self, b: &Board, kind: &RuleKind, pos: Subject, neg: Subject, layer: Option<LayerId>) -> MinOptMax {
+        let ctx = Ctx { b, a: pos, bb: Some(neg), layer, cache: Some(&self.areas), maybe: None };
+        self.overlay(&ctx, Self::default_value(b, kind, pos.net), kind, layer)
     }
 
     /// The (min, max) limits DRC enforces for `kind` on `it`; the same resolution as `value`.
