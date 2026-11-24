@@ -11,6 +11,7 @@
 //! * `xnet`: extended nets, signal paths through two-pin series passives.
 //! * `sets`: named rule sets assigned by reference to nets and net classes (REQ_RUL_010).
 
+pub mod compclass;
 pub mod diffpair;
 pub mod groups;
 pub mod file;
@@ -24,6 +25,7 @@ pub mod scope;
 pub mod sets;
 pub mod xnet;
 
+pub use compclass::{Limit, PlacementLimits, Side};
 pub use file::parse_rules;
 pub use model::{LayerSel, LayerValues, MinOptMax, Rule, RuleKind, RuleSet, Severity};
 pub use resolver::Resolver;

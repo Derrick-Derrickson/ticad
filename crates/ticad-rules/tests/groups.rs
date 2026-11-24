@@ -63,6 +63,7 @@ fn footprint(reference: &str, a: NetId, b: NetId) -> Footprint {
         datasheet: String::new(),
         fields: vec![],
         uuid: format!("fp-{reference}"),
+        component_class: vec![],
     }
 }
 

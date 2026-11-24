@@ -61,6 +61,7 @@ fn footprint(b: &mut Board, p: Pad) {
         datasheet: String::new(),
         fields: vec![],
         uuid: "fp-u1".into(),
+        component_class: vec![],
     });
 }
 

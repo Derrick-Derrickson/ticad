@@ -393,6 +393,7 @@ fn new_item(kind: ItemKind, uuid: String) -> Option<Item> {
             datasheet: String::new(),
             fields: Vec::new(),
             uuid,
+            component_class: Vec::new(),
         }),
         ItemKind::Zone => Item::Zone(Zone {
             net: NetId::NONE,

@@ -69,6 +69,7 @@ fn footprint_n(n: usize) -> Footprint {
         datasheet: String::new(),
         fields: vec![],
         uuid: format!("f{n}"),
+        component_class: vec![],
     }
 }
 

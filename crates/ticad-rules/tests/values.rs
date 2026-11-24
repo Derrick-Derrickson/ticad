@@ -77,6 +77,7 @@ fn one_rule_holds_a_value_per_layer_selector() {
         kind: RuleKind::TrackWidth,
         condition: None,
         values: LayerValues(vec![(LayerSel::Any, v(200_000)), (LayerSel::Outer, v(100_000)), (LayerSel::One(LayerId::inner(2)), v(400_000))]),
+        choices: Vec::new(),
         severity: Severity::Error,
         enabled: true,
         priority: 0,
