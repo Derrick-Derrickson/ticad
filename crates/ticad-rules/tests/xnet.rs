@@ -171,3 +171,157 @@ fn chain_through_two_pin_net_and_derivation_is_deterministic() {
     assert_eq!(first.nets[0].series, vec![1, 2]);
     assert!(XNets::derive(&b, None, &[]).unwrap().nets.is_empty());
 }
+
+/// Every order of `v`.
+fn permutations(v: Vec<&'static str>) -> Vec<Vec<&'static str>> {
+    if v.len() <= 1 {
+        return vec![v];
+    }
+    let mut out = Vec::new();
+    for i in 0..v.len() {
+        let mut rest = v.clone();
+        let x = rest.remove(i);
+        for mut p in permutations(rest) {
+            p.insert(0, x);
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// A board whose nets are interned in `order` (so their ids follow it) with footprints given
+/// by reference and net names. Footprint order is fixed by `fps`.
+fn build(order: &[&str], fps: &[(&str, &[&str])], rules: &str) -> Board {
+    let mut b = board(order, rules);
+    for (reference, nets) in fps {
+        let ids: Vec<NetId> = nets.iter().map(|n| b.net(n).unwrap()).collect();
+        b.footprints.push(footprint(reference, &ids));
+    }
+    b
+}
+
+/// The derivation as net names, so that two boards with different net ids compare equal.
+fn named(b: &Board, xn: &XNets) -> Vec<(String, Vec<String>, Vec<usize>)> {
+    let mut out: Vec<_> = xn
+        .nets
+        .iter()
+        .map(|x| {
+            let mut names: Vec<String> = x.nets.iter().map(|&id| b.net_name(id).to_owned()).collect();
+            names.sort();
+            (x.name.clone(), names, x.series.clone())
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Derives over every net order of `nets` and checks that the named result is the same each
+/// time. Returns that result.
+fn derive_under_every_order(nets: &[&'static str], fps: &[(&str, &[&str])], rules: &str) -> Vec<(String, Vec<String>, Vec<usize>)> {
+    let mut first: Option<Vec<(String, Vec<String>, Vec<usize>)>> = None;
+    for order in permutations(nets.to_vec()) {
+        let b = build(&order, fps, rules);
+        let xn = XNets::derive(&b, Some(&r_rule()), &[]).unwrap();
+        let got = named(&b, &xn);
+        match &first {
+            None => first = Some(got),
+            Some(expected) => assert_eq!(&got, expected, "net order {order:?} changes the grouping"),
+        }
+    }
+    first.unwrap()
+}
+
+#[test]
+fn chain_grouping_is_the_same_under_every_net_order() {
+    let fps: &[(&str, &[&str])] = &[("U1", &["DRV"]), ("R1", &["DRV", "MID"]), ("R2", &["MID", "RCV"]), ("U2", &["RCV"])];
+    let got = derive_under_every_order(&["DRV", "MID", "RCV"], fps, "");
+    assert_eq!(got, vec![("DRV".to_owned(), vec!["DRV".into(), "MID".into(), "RCV".into()], vec![1, 2])]);
+}
+
+#[test]
+fn fan_out_is_the_same_under_every_net_order_and_shared_net_ends_each_path() {
+    // CLK drives RX1, RX2 and RX3 through R1, R2 and R3. CLK is shared by three paths, so no
+    // path through it is an extended net, whichever net has the lowest id.
+    let fps: &[(&str, &[&str])] = &[
+        ("U1", &["CLK"]),
+        ("R1", &["CLK", "RX1"]),
+        ("R2", &["CLK", "RX2"]),
+        ("R3", &["CLK", "RX3"]),
+        ("U2", &["RX1"]),
+        ("U3", &["RX2"]),
+        ("U4", &["RX3"]),
+    ];
+    let nets = ["CLK", "RX1", "RX2", "RX3"];
+    let got = derive_under_every_order(&nets, fps, "");
+    assert!(got.is_empty(), "shared CLK must end every path: {got:?}");
+}
+
+#[test]
+fn fan_out_with_shared_net_cuts_only_the_shared_paths() {
+    // A chain DRV-R1-MID-R2-RCV plus a separate pair DRV2-R3-RX that shares no net with it.
+    // The chain stays one extended net under every order; the second pair is its own.
+    let fps: &[(&str, &[&str])] = &[
+        ("U1", &["DRV"]),
+        ("R1", &["DRV", "MID"]),
+        ("R2", &["MID", "RCV"]),
+        ("U2", &["RCV"]),
+        ("U3", &["DRV2"]),
+        ("R3", &["DRV2", "RX"]),
+        ("U4", &["RX"]),
+    ];
+    let got = derive_under_every_order(&["DRV", "MID", "RCV", "DRV2", "RX"], fps, "");
+    assert_eq!(
+        got,
+        vec![
+            ("DRV".to_owned(), vec!["DRV".into(), "MID".into(), "RCV".into()], vec![1, 2]),
+            ("DRV2".to_owned(), vec!["DRV2".into(), "RX".into()], vec![5]),
+        ]
+    );
+}
+
+#[test]
+fn pull_ups_to_power_net_do_not_merge_signals_under_any_net_order() {
+    // R1 pulls SDA up to +3V3 and R2 pulls SCL up to +3V3. +3V3 also feeds U3, so it is not
+    // interior; SDA and SCL must not join each other through it, whichever net is first.
+    let fps: &[(&str, &[&str])] = &[
+        ("U1", &["SDA"]),
+        ("U2", &["SCL"]),
+        ("U3", &["+3V3"]),
+        ("R1", &["SDA", "+3V3"]),
+        ("R2", &["SCL", "+3V3"]),
+    ];
+    let got = derive_under_every_order(&["SDA", "SCL", "+3V3"], fps, "");
+    assert!(got.is_empty(), "pull-ups must not form extended nets: {got:?}");
+
+    // A length rule on SDA must not reach SCL or the power net, under any order.
+    let rules = "(rule len (constraint length (max 50mm)) (condition \"A.NetName == 'SDA'\"))";
+    for order in permutations(vec!["SDA", "SCL", "+3V3"]) {
+        let b = build(&order, fps, rules);
+        let xn = XNets::derive(&b, Some(&r_rule()), &[]).unwrap();
+        let mut res = Resolver::new(&b);
+        res.set_extended_nets(xn);
+        let limit = |name: &str| {
+            let net = b.net(name).unwrap();
+            res.value_extended(&b, &RuleKind::Length, subj(net), None).max
+        };
+        assert_eq!(limit("SDA"), Some(50 * MM), "order {order:?}");
+        assert_eq!(limit("SCL"), None, "order {order:?}");
+        assert_eq!(limit("+3V3"), None, "order {order:?}");
+    }
+}
+
+#[test]
+fn explicit_definition_is_not_changed_by_net_order() {
+    // The explicit pair DRV-RCV is kept whatever the net order, and the derivation does not
+    // add a path through it.
+    let fps: &[(&str, &[&str])] = &[("U1", &["DRV", "OTHER"]), ("R1", &["DRV", "RCV"]), ("U2", &["RCV"])];
+    for order in permutations(vec!["DRV", "RCV", "OTHER"]) {
+        let b = build(&order, fps, "");
+        let explicit = [ExplicitXNet { name: "bus".into(), nets: vec!["DRV".into(), "OTHER".into()] }];
+        let xn = XNets::derive(&b, Some(&r_rule()), &explicit).unwrap();
+        assert_eq!(xn.nets.len(), 1, "order {order:?}");
+        assert_eq!(xn.nets[0].name, "bus");
+        assert!(xn.nets[0].explicit);
+        assert!(xn.of_net(b.net("RCV").unwrap()).is_none());
+    }
+}
