@@ -76,6 +76,31 @@ pub fn via_node(b: &Board, v: &Via, nf: &NetFmtHandle) -> Sexpr {
     l(n)
 }
 
+/// A board-level graphic (`gr_line`, `gr_rect`, `gr_circle`, `gr_arc`, `gr_poly`) as KiCad writes
+/// it. `None` for a geometry this writer does not produce, so the caller keeps the loaded node.
+pub fn graphic_node(g: &Graphic) -> Option<Sexpr> {
+    let (head, mut v): (&str, Vec<Sexpr>) = match &g.geom {
+        GraphicGeom::Simple(Shape::Segment { a: s, b: e }) => ("gr_line", vec![xy("start", *s), xy("end", *e)]),
+        GraphicGeom::Simple(Shape::Rect { a: s, b: e }) => ("gr_rect", vec![xy("start", *s), xy("end", *e)]),
+        GraphicGeom::Simple(Shape::Circle { center, radius }) => {
+            ("gr_circle", vec![xy("center", *center), xy("end", Point::new(center.x + radius, center.y))])
+        }
+        GraphicGeom::Simple(Shape::Arc { start, mid, end }) => ("gr_arc", vec![xy("start", *start), xy("mid", *mid), xy("end", *end)]),
+        GraphicGeom::Poly(pts) => {
+            let mut p = vec![a("pts")];
+            p.extend(pts.iter().map(|q| xy("xy", *q)));
+            ("gr_poly", vec![l(p)])
+        }
+        GraphicGeom::Text { .. } => return None,
+    };
+    v.insert(0, a(head));
+    v.push(l(vec![a("stroke"), l(vec![a("width"), a(fmt_mm(g.width))]), l(vec![a("type"), a("default")])]));
+    v.push(l(vec![a("fill"), a(if g.filled { "solid" } else { "none" })]));
+    v.push(l(vec![a("layer"), st(g.layer.name())]));
+    v.push(l(vec![a("uuid"), st(&g.uuid)]));
+    Some(l(v))
+}
+
 pub struct NetFmtHandle(NetFmt);
 
 /// Produce the updated tree for `b`, starting from `orig` (the tree the board was loaded from).
@@ -114,6 +139,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let orig_groups: HashMap<&str, &ticad_model::group::Group> = orig_board.groups.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let cur_groups: HashMap<&str, &ticad_model::group::Group> = b.groups.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let mut seen_groups: HashSet<String> = HashSet::new();
+    let orig_graphics: HashMap<&str, &Graphic> = orig_board.graphics.iter().map(|g| (g.uuid.as_str(), g)).collect();
+    let cur_graphics: HashMap<&str, &Graphic> = b.graphics.iter().map(|g| (g.uuid.as_str(), g)).collect();
+    let mut seen_graphics: HashSet<String> = HashSet::new();
 
     let mut out = Vec::with_capacity(items.len() + 16);
     let mut seen: HashSet<String> = HashSet::new();
@@ -174,6 +202,7 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             },
             Some("zone") => match (cur_zones.get(uuid), orig_zones.get(uuid)) {
                 (Some(z), Some(o)) if z.fills != o.fills => out.push(patch_zone_fills(it, z)),
+                (None, Some(_)) => {} // removed
                 _ => out.push(it.clone()),
             },
             Some("footprint") => match (cur_fps.get(uuid), orig_fps.get(uuid)) {
@@ -188,7 +217,21 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                     }
                     out.push(n)
                 }
+                (None, Some(_)) => {} // removed
                 _ => out.push(it.clone()),
+            },
+            // Board graphics: a loaded graphic is kept unless it changed or was removed; a graphic
+            // this writer cannot produce keeps its loaded node.
+            Some(h) if h.starts_with("gr_") && orig_graphics.contains_key(uuid) => match cur_graphics.get(uuid) {
+                Some(g) => {
+                    seen_graphics.insert(uuid.to_owned());
+                    if orig_graphics.get(uuid).is_some_and(|o| *o == *g) {
+                        out.push(it.clone());
+                    } else {
+                        out.push(graphic_node(g).unwrap_or_else(|| it.clone()));
+                    }
+                }
+                None => {} // removed
             },
             _ => {
                 let _ = i;
@@ -219,6 +262,11 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     for t in &b.texts {
         if !seen.contains(&t.uuid) {
             out.push(t.to_node());
+        }
+    }
+    for g in &b.graphics {
+        if !seen_graphics.contains(&g.uuid) && !orig_graphics.contains_key(g.uuid.as_str()) {
+            out.extend(graphic_node(g));
         }
     }
     let mut root = Sexpr::List(out);
