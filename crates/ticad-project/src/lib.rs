@@ -2,6 +2,7 @@
 //! next to a board, `<name>.kicad_pro`, `<name>.kicad_dru` and `ticad.toml`. User preferences
 //! are never read or written here.
 
+pub mod materials;
 mod pathvars;
 mod project;
 mod settings;
