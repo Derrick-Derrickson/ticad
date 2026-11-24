@@ -7,12 +7,14 @@ use ticad_engine::{EngineError, Reply};
 
 pub mod board;
 pub mod edit;
+pub mod history;
 
 /// The registry holding every released command.
 pub fn registry() -> Registry {
     let mut reg = Registry::new();
     board::register(&mut reg).expect("board command family");
     edit::register(&mut reg).expect("edit command family");
+    history::register(&mut reg).expect("history command family");
     reg
 }
 
