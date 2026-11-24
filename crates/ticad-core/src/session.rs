@@ -1,6 +1,9 @@
 //! An editing session over one board.
 
 use crate::changes::ChangeSet;
+use crate::history::{EntryId, History};
+pub use crate::history::Entry;
+use crate::snapshot::{Latest, Part, Snapshot};
 use crate::ops::{self, Op, OpError};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,8 +18,9 @@ pub struct Session {
     orig_board: Board,
     tree: Sexpr,
     pub path: Option<PathBuf>,
-    undo: Vec<Vec<Op>>,
-    redo: Vec<Vec<Op>>,
+    hist: History,
+    /// User recorded on commits made from now on.
+    user: u32,
     checkpoints: BTreeMap<String, Board>,
     rev: u64,
     index: Option<(u64, Arc<CopperIndex>)>,
@@ -30,6 +34,8 @@ pub struct Session {
     saved_rev: u64,
     /// Change publication: one unbounded channel per subscriber, so sending never waits.
     subscribers: Vec<mpsc::Sender<Arc<ChangeSet>>>,
+    /// The newest snapshot, shared with readers; republished after every commit.
+    latest: Arc<Latest>,
 }
 
 /// Bounding box of the geometry an op refers to on board `b` (None = unknown or everywhere).
@@ -140,13 +146,14 @@ impl Session {
     pub fn open(path: impl AsRef<Path>) -> Result<Session, SessionError> {
         let path = path.as_ref();
         let (board, tree, notes) = ticad_model::read::load_with_notes(path).map_err(|e| SessionError(format!("{}: {e}", path.display())))?;
+        let latest = Arc::new(Latest::new(Arc::new(Snapshot::new(0, Arc::new(board.clone())))));
         Ok(Session {
             orig_board: board.clone(),
             board,
             tree,
             path: Some(path.to_owned()),
-            undo: Vec::new(),
-            redo: Vec::new(),
+            hist: History::new(),
+            user: 0,
             checkpoints: BTreeMap::new(),
             rev: 0,
             index: None,
@@ -155,7 +162,29 @@ impl Session {
             notes,
             saved_rev: 0,
             subscribers: Vec::new(),
+            latest,
         })
+    }
+
+    /// The latest snapshot for readers (threads that hold it see new commits without locking).
+    pub fn latest(&self) -> Arc<Latest> {
+        self.latest.clone()
+    }
+
+    /// The board as of the current revision, as an immutable snapshot.
+    pub fn snapshot(&self) -> Arc<Snapshot> {
+        self.latest.load()
+    }
+
+    /// Attach a derived part computed for revision `rev`. Refused (returns false) unless `rev`
+    /// is the current revision, so a stale part is never published as current.
+    pub fn attach(&mut self, rev: u64, part: Part) -> bool {
+        let cur = self.latest.load();
+        if rev != self.rev || cur.rev != rev {
+            return false;
+        }
+        self.latest.store(Arc::new(cur.with_part(rev, part)));
+        true
     }
 
     /// The board as a `.kicad_pcb` tree, with every edit so far applied.
@@ -170,8 +199,7 @@ impl Session {
         self.orig_board = board.clone();
         self.board = board;
         self.tree = tree;
-        self.undo.clear();
-        self.redo.clear();
+        self.hist.clear();
         self.checkpoints.clear();
         self.index = None;
         self.touch_whole_board();
@@ -209,8 +237,27 @@ impl Session {
         Ok(())
     }
 
-    /// Apply a group of ops atomically (all or nothing); one undo step.
+    /// Set the user recorded on commits made from now on.
+    pub fn set_user(&mut self, user: u32) {
+        self.user = user;
+    }
+
+    /// Keep at most `n` undo entries (the oldest are dropped now).
+    pub fn set_depth(&mut self, n: usize) {
+        self.hist.set_depth(n);
+    }
+
+    /// Apply a group of ops atomically (all or nothing); one undo step, titled by its operations.
     pub fn apply(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
+        self.commit(None, group)
+    }
+
+    /// Apply a group of ops atomically as one history entry with the given title (the command).
+    pub fn apply_named(&mut self, title: &str, group: Vec<Op>) -> Result<(), SessionError> {
+        self.commit(Some(title), group)
+    }
+
+    fn commit(&mut self, title: Option<&str>, group: Vec<Op>) -> Result<(), SessionError> {
         let mut inv = Vec::with_capacity(group.len());
         let mut changes = ChangeSet::new(self.rev + 1);
         for op in group {
@@ -232,8 +279,8 @@ impl Session {
             }
         }
         inv.reverse();
-        self.undo.push(inv);
-        self.redo.clear();
+        let title = title.map_or_else(|| label(&inv), str::to_owned);
+        self.hist.push(title, self.user, inv);
         self.touch(changes);
         Ok(())
     }
@@ -241,8 +288,7 @@ impl Session {
     /// Replace the whole board (e.g. accepting an agent's branch) as one revision.
     pub fn replace_board(&mut self, b: Board) {
         self.board = b;
-        self.undo.clear();
-        self.redo.clear();
+        self.hist.clear();
         self.touch_whole_board();
     }
 
@@ -283,18 +329,31 @@ impl Session {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(g) = self.undo.pop() else { return false };
+        let Some((i, g)) = self.hist.step_back() else { return false };
         let (inv, changes) = self.replay(g);
-        self.redo.push(inv);
+        self.hist.put(i, inv);
         self.touch(changes);
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(g) = self.redo.pop() else { return false };
+        let Some((i, g)) = self.hist.step_forward() else { return false };
         let (inv, changes) = self.replay(g);
-        self.undo.push(inv);
+        self.hist.put(i, inv);
         self.touch(changes);
+        true
+    }
+
+    /// Move the board to the state after entry `id` (undoing or redoing as many steps as needed).
+    /// Not a new entry. False if no such entry is kept.
+    pub fn jump_to(&mut self, id: EntryId) -> bool {
+        let Some(target) = self.hist.index_of(id).map(|i| i + 1) else { return false };
+        while self.hist.applied() > target {
+            self.undo();
+        }
+        while self.hist.applied() < target {
+            self.redo();
+        }
         true
     }
 
@@ -308,6 +367,7 @@ impl Session {
         self.rev += 1;
         changes.rev = self.rev;
         self.dirty.push((self.rev, changes.area));
+        self.latest.store(Arc::new(Snapshot::new(self.rev, Arc::new(self.board.clone()))));
         if self.dirty.len() > 4096 {
             let cut = self.dirty.len() - 2048;
             self.dirty_floor = self.dirty[cut - 1].0;
@@ -324,19 +384,24 @@ impl Session {
     pub fn restore(&mut self, name: &str) -> Result<(), SessionError> {
         let b = self.checkpoints.get(name).ok_or_else(|| SessionError(format!("no checkpoint '{name}'")))?.clone();
         self.board = b;
-        self.undo.clear();
-        self.redo.clear();
+        self.hist.clear();
         self.touch_whole_board();
         Ok(())
     }
 
-    /// Undo history, oldest first, as short labels ("+3 tracks +1 via", "move U3", ...).
+    /// Undo history, oldest first, as the titles of the applied entries ("+3 tracks +1 via",
+    /// "move U3", or the command's title). Undone entries are in [`Session::entries`].
     pub fn history(&self) -> Vec<String> {
-        self.undo.iter().map(|inv| label(inv)).collect()
+        self.entries().into_iter().filter(|e| e.applied).map(|e| e.title).collect()
+    }
+
+    /// Every entry of the history, oldest first, applied and undone alike, with stable IDs.
+    pub fn entries(&self) -> Vec<Entry> {
+        self.hist.entries()
     }
 
     pub fn redo_len(&self) -> usize {
-        self.redo.len()
+        self.hist.redo_len()
     }
 
     pub fn checkpoints(&self) -> impl Iterator<Item = &str> {
@@ -360,6 +425,7 @@ impl Session {
             None => CopperIndex::build(&self.board),
         });
         self.index = Some((self.rev, i.clone()));
+        self.attach(self.rev, Part::Index(i.clone()));
         i
     }
 
