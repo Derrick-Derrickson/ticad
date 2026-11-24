@@ -33,10 +33,10 @@ fn toolbar_add_remove_reorder_any_command() {
     let mut t = ToolbarModel::new(&r);
     assert_eq!(t.commands(), ["edit.redo", "edit.undo", "file.open", "file.save"]);
     assert!(t.tree().contains(&Node::Separator));
-    t.add("view.zoom", "", 0);
-    t.remove("edit.undo");
-    t.move_to("file.save", "", 1);
-    t.add("plugin.later", "", 2); // not registered yet
+    t.add("view.zoom", "", 0).unwrap();
+    t.remove("edit.undo").unwrap();
+    t.move_to("file.save", "", 1).unwrap();
+    t.add("plugin.later", "", 2).unwrap(); // not registered yet
     assert_eq!(t.commands(), ["view.zoom", "file.save", "plugin.later", "edit.redo", "file.open"]);
     assert_eq!(t.missing(&r), ["plugin.later"]);
     let text = t.to_text();
@@ -59,11 +59,11 @@ fn menu_add_remove_reorder_any_command() {
     let mut r = reg();
     let mut m = MenuModel::new(&r);
     assert_eq!(m.commands(), ["edit.redo", "edit.undo", "file.open", "file.save", "view.zoom"]);
-    m.remove("view.zoom");
-    m.add("edit.undo", "File/Recent", 0);
-    m.move_to("file.save", "File", 0);
-    m.add_separator("File", 1);
-    m.add("tool.gone", "Tools", 0);
+    m.remove("view.zoom").unwrap();
+    m.add("edit.undo", "File/Recent", 0).unwrap();
+    m.move_to("file.save", "File", 0).unwrap();
+    m.add_separator("File", 1).unwrap();
+    m.add("tool.gone", "Tools", 0).unwrap();
     assert_eq!(m.missing(&r), ["tool.gone"]);
     let text = m.to_text();
     let back = MenuModel::from_text(&r, &text).unwrap();
@@ -77,4 +77,64 @@ fn menu_add_remove_reorder_any_command() {
     assert!(!back.commands().contains(&"view.zoom".to_string()));
     back.reset(&r);
     assert_eq!(back.tree(), MenuModel::new(&r).tree());
+}
+
+// A customised (moved) registered command that later leaves the registry stays and is reported.
+fn without(skip: &str) -> Registry {
+    let mut r = Registry::new();
+    for (id, menu, tb) in [
+        ("file.open", "File", "file"),
+        ("file.save", "File", "file"),
+        ("edit.undo", "Edit", "edit"),
+        ("edit.redo", "Edit", "edit"),
+        ("view.zoom", "View", ""),
+    ] {
+        if id != skip {
+            add(&mut r, id, menu, tb);
+        }
+    }
+    r
+}
+
+#[test]
+fn toolbar_moved_command_that_leaves_registry_is_kept_and_reported() {
+    let r = reg();
+    let mut t = ToolbarModel::new(&r);
+    t.move_to("file.save", "", 0).unwrap();
+    let text = t.to_text();
+    let r2 = without("file.save");
+    let back = ToolbarModel::from_text(&r2, &text).unwrap();
+    assert!(back.commands().contains(&"file.save".to_string()));
+    assert_eq!(back.missing(&r2), ["file.save"]);
+    assert_eq!(back.commands()[0], "file.save");
+}
+
+#[test]
+fn menu_moved_command_that_leaves_registry_is_kept_and_reported() {
+    let r = reg();
+    let mut m = MenuModel::new(&r);
+    m.move_to("view.zoom", "Tools", 0).unwrap();
+    let text = m.to_text();
+    let r2 = without("view.zoom");
+    let mut back = MenuModel::from_text(&r2, &text).unwrap();
+    assert!(back.commands().contains(&"view.zoom".to_string()));
+    assert_eq!(back.missing(&r2), ["view.zoom"]);
+    back.refresh(&r2);
+    assert_eq!(back.missing(&r2), ["view.zoom"]);
+}
+
+#[test]
+fn remove_separator_does_not_create_menus_and_bad_text_is_rejected() {
+    let r = reg();
+    let mut m = MenuModel::new(&r);
+    let before = m.tree().to_vec();
+    m.remove_separator("Typo/Path", 0).unwrap();
+    assert_eq!(m.tree(), before);
+    assert!(m.add("a\tb", "File", 0).is_err());
+    assert!(m.add("a\nb", "File", 0).is_err());
+    assert!(m.add("", "File", 0).is_err());
+    assert!(m.add("x", "Fi\tle", 0).is_err());
+    assert!(m.move_to("x", "Fi\nle", 0).is_err());
+    assert!(m.add_separator("Fi\tle", 0).is_err());
+    assert!(!m.is_customised() || m.to_text().lines().count() == 2);
 }

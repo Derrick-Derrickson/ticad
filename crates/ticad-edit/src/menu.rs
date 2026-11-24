@@ -45,6 +45,34 @@ fn children<'a>(tree: &'a mut Vec<Node>, path: &[String]) -> &'a mut Vec<Node> {
     }
 }
 
+/// Like `children` but never creates a menu.
+fn find_children<'a>(tree: &'a mut Vec<Node>, path: &[String]) -> Option<&'a mut Vec<Node>> {
+    let Some((first, rest)) = path.split_first() else { return Some(tree) };
+    match tree.iter_mut().find(|n| matches!(n, Node::Menu { name, .. } if name == first)) {
+        Some(Node::Menu { children: c, .. }) => find_children(c, rest),
+        _ => None,
+    }
+}
+
+fn check_text(what: &str, s: &str) -> Result<(), String> {
+    if s.contains(['\t', '\n', '\r']) {
+        return Err(format!("{what} {s:?} contains a tab or line break"));
+    }
+    Ok(())
+}
+
+fn check_id(id: &str) -> Result<(), String> {
+    if id.is_empty() {
+        return Err("empty command ID".into());
+    }
+    check_text("command ID", id)
+}
+
+fn parse_path(p: &str) -> Result<Vec<String>, String> {
+    check_text("menu path", p)?;
+    Ok(split_path(p))
+}
+
 fn remove_id(tree: &mut Vec<Node>, id: &str) -> bool {
     let mut found = false;
     tree.retain(|n| {
@@ -77,12 +105,10 @@ fn split_path(p: &str) -> Vec<String> {
 impl Layout {
     fn apply(&mut self, op: &Op) {
         match op {
+            // A move of a command absent from the tree (for example a default placement whose
+            // command has left the registry) inserts it at the target, so it stays and is reported.
             Op::Add { id, path, index } | Op::Move { id, path, index } => {
-                let is_move = matches!(op, Op::Move { .. });
-                let existed = remove_id(&mut self.tree, id);
-                if is_move && !existed {
-                    return;
-                }
+                remove_id(&mut self.tree, id);
                 let c = children(&mut self.tree, path);
                 c.insert((*index).min(c.len()), Node::Command(id.clone()));
             }
@@ -94,9 +120,10 @@ impl Layout {
                 c.insert((*index).min(c.len()), Node::Separator);
             }
             Op::RemoveSeparator { path, index } => {
-                let c = children(&mut self.tree, path);
-                if matches!(c.get(*index), Some(Node::Separator)) {
-                    c.remove(*index);
+                if let Some(c) = find_children(&mut self.tree, path) {
+                    if matches!(c.get(*index), Some(Node::Separator)) {
+                        c.remove(*index);
+                    }
                 }
             }
         }
@@ -127,26 +154,38 @@ impl Layout {
     }
 
     /// Add a command (moving it if already present) at `path` (`Edit/Align`, empty for the
-    /// top level) and `index`. Any ID is accepted, including ones registered later.
-    pub fn add(&mut self, id: &str, path: &str, index: usize) {
-        self.record(Op::Add { id: id.into(), path: split_path(path), index });
+    /// top level) and `index`. Any ID is accepted, including ones registered later; an ID or
+    /// path containing a tab or line break (or an empty ID) is rejected.
+    pub fn add(&mut self, id: &str, path: &str, index: usize) -> Result<(), String> {
+        check_id(id)?;
+        self.record(Op::Add { id: id.into(), path: parse_path(path)?, index });
+        Ok(())
     }
 
-    pub fn remove(&mut self, id: &str) {
+    pub fn remove(&mut self, id: &str) -> Result<(), String> {
+        check_id(id)?;
         self.record(Op::Remove { id: id.into() });
+        Ok(())
     }
 
-    /// Move a present command to `path` and `index`; absent commands are ignored.
-    pub fn move_to(&mut self, id: &str, path: &str, index: usize) {
-        self.record(Op::Move { id: id.into(), path: split_path(path), index });
+    /// Move a command to `path` and `index`. An ID not in the tree is inserted there, so a
+    /// customised command that later leaves the registry is kept and reported by `missing`.
+    pub fn move_to(&mut self, id: &str, path: &str, index: usize) -> Result<(), String> {
+        check_id(id)?;
+        self.record(Op::Move { id: id.into(), path: parse_path(path)?, index });
+        Ok(())
     }
 
-    pub fn add_separator(&mut self, path: &str, index: usize) {
-        self.record(Op::AddSeparator { path: split_path(path), index });
+    pub fn add_separator(&mut self, path: &str, index: usize) -> Result<(), String> {
+        self.record(Op::AddSeparator { path: parse_path(path)?, index });
+        Ok(())
     }
 
-    pub fn remove_separator(&mut self, path: &str, index: usize) {
-        self.record(Op::RemoveSeparator { path: split_path(path), index });
+    /// Remove the separator at `index` of the menu at `path`; a no-op if there is none (an
+    /// unknown menu is not created).
+    pub fn remove_separator(&mut self, path: &str, index: usize) -> Result<(), String> {
+        self.record(Op::RemoveSeparator { path: parse_path(path)?, index });
+        Ok(())
     }
 
     /// Whether customisations exist.

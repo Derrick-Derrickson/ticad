@@ -32,6 +32,8 @@ pub struct CommandSpec {
     /// MCP tool name.
     pub mcp_name: Option<String>,
     pub example: Option<String>,
+    /// Where the command applies in context menus; `None` means never listed there.
+    pub context: Option<crate::context::ContextSpec>,
 }
 
 impl CommandSpec {

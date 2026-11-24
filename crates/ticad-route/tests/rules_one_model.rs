@@ -20,8 +20,8 @@ fn scene(clearance_mm: f64) -> Board {
     b.vias = Default::default();
     b.zones.clear();
     b.graphics.clear();
-    b.rules.netclasses.clear();
-    b.rules.net_to_class.clear();
+    b.rules.netclasses_mut().clear();
+    b.rules.net_to_class_mut().clear();
     b.rules.clearance = 100_000;
     b.rules.min_clearance = 0;
     b.rules.min_hole_clearance = 0;
