@@ -275,3 +275,27 @@ fn text_item_reflect_round_trips() {
     assert!(copy.style.bold);
     assert_eq!(copy.frame, Some((5_000_000, 2_000_000)));
 }
+
+// req: REQ_LIB_049
+#[test]
+fn req_lib_049_footprint_text_angle_is_the_absolute_file_angle() {
+    // KiCad writes a footprint text angle as the absolute on-screen angle: a footprint at 90 degrees
+    // with text at 270 shows the text vertical. The angle must not be turned a second time.
+    use ticad_model::annot::TextItem;
+    use ticad_model::read::board_from_tree;
+    use ticad_model::board::GraphicGeom;
+    let src = "(kicad_pcb (version 20260206) (generator \"pcbnew\") (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (5 \"F.SilkS\" user)) (net 0 \"\")\n(footprint \"Lib:X\" (layer \"F.Cu\") (at 100 50 90) (uuid \"u1\")\n(fp_text user \"ABCDEF\" (at 0 -8 270) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))))";
+    let b = board_from_tree(&parse(src).unwrap(), None).unwrap();
+    let item: &TextItem = b.footprints[0]
+        .graphics
+        .iter()
+        .find_map(|g| match &g.geom {
+            GraphicGeom::Text { item, .. } => Some(item),
+            _ => None,
+        })
+        .expect("text graphic");
+    assert_eq!(item.angle.rem_euclid(360.0), 270.0);
+    let l = item.layout(Point::ZERO, 0.0);
+    let (x0, y0, x1, y1) = extent(&all_points(&l.strokes));
+    assert!(y1 - y0 > x1 - x0, "text is vertical: {} wide, {} tall", x1 - x0, y1 - y0);
+}

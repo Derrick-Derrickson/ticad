@@ -417,10 +417,11 @@ fn read_graphic(ctx: &mut Ctx, e: &Sexpr, xf: Option<Xf>) -> Option<Graphic> {
             if item.text.is_empty() {
                 return None;
             }
-            // Footprint-local to board coordinates; the upright rule stays in the layout.
+            // Footprint-local to board coordinates; the upright rule stays in the layout. KiCad
+            // writes the text angle as the absolute on-screen angle (the footprint's rotation is
+            // already included), so only the anchor moves.
             if let Some(x) = xf {
                 item.at = x.apply(item.at);
-                item.angle += x.angle;
             }
             let font = eff.and_then(|f| f.child("font"));
             GraphicGeom::Text { item, face: font.and_then(|f| f.child_str("face")).map(str::to_owned) }
