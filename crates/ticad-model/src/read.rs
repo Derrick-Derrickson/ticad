@@ -737,32 +737,34 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
     if let Some(n) = m.resolved_spokes {
         b.rules.min_resolved_spokes = n;
     }
+    let nm = |v: Option<f64>| v.map(mm);
+    let classes = b.rules.netclasses_mut();
     for c in &s.net_classes {
-        b.rules.netclasses.push(NetClass {
+        classes.push(NetClass {
             name: c.name.clone(),
-            clearance: mm(c.clearance),
-            track_width: mm(c.track_width),
-            via_diameter: mm(c.via_diameter),
-            via_drill: mm(c.via_drill),
-            diff_pair_gap: mm(c.diff_pair_gap),
-            microvia_diameter: mm(c.microvia_diameter),
-            microvia_drill: mm(c.microvia_drill),
-            diff_pair_width: mm(c.diff_pair_width),
-            diff_pair_via_gap: mm(c.diff_pair_via_gap),
+            clearance: nm(c.clearance),
+            track_width: nm(c.track_width),
+            via_diameter: nm(c.via_diameter),
+            via_drill: nm(c.via_drill),
+            diff_pair_gap: nm(c.diff_pair_gap),
+            microvia_diameter: nm(c.microvia_diameter),
+            microvia_drill: nm(c.microvia_drill),
+            diff_pair_width: nm(c.diff_pair_width),
+            diff_pair_via_gap: nm(c.diff_pair_via_gap),
             priority: c.priority,
             patterns: c.patterns.clone(),
-            regexes: crate::netclass::compile_patterns(&c.patterns),
         });
     }
     for (net, cls) in &s.assignments {
-        if let Some(i) = b.rules.netclasses.iter().position(|c| c.name == *cls) {
-            b.rules.net_to_class.entry(net.clone()).or_default().push(i);
+        if let Some(i) = b.rules.netclasses().iter().position(|c| c.name == *cls) {
+            b.rules.net_to_class_mut().entry(net.clone()).or_default().push(i);
         }
     }
-    if let Some(d) = b.rules.netclasses.iter().find(|c| c.name == "Default") {
-        b.rules.clearance = d.clearance;
-        b.rules.track_width = d.track_width;
-        b.rules.via_size = d.via_diameter;
-        b.rules.via_drill = d.via_drill;
+    if let Some(d) = b.rules.netclasses().iter().find(|c| c.name == "Default").cloned() {
+        let r = &mut b.rules;
+        r.clearance = d.clearance.unwrap_or(r.clearance);
+        r.track_width = d.track_width.unwrap_or(r.track_width);
+        r.via_size = d.via_diameter.unwrap_or(r.via_size);
+        r.via_drill = d.via_drill.unwrap_or(r.via_drill);
     }
 }

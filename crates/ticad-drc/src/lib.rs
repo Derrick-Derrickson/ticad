@@ -482,9 +482,9 @@ fn copper_clearance_old(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<V
     let max_custom = res.custom.iter().filter_map(|r| r.constraint("clearance").and_then(|c| c.min)).max().unwrap_or(0);
     let max_clear = b
         .rules
-        .netclasses
+        .netclasses()
         .iter()
-        .map(|c| c.clearance)
+        .filter_map(|c| c.clearance)
         .chain([b.rules.clearance])
         .chain(b.zones.iter().map(|z| z.clearance))
         .chain(b.footprints.iter().flat_map(|f| f.pads.iter().filter_map(|p| p.clearance)))

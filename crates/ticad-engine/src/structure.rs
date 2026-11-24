@@ -1117,12 +1117,17 @@ pub struct NetclassSettings {
     pub track_width: Option<f64>,
     pub via_diameter: Option<f64>,
     pub via_drill: Option<f64>,
-    /// Net name patterns (`*` and `?` wildcards) assigned to the class.
+    /// Net name patterns assigned to the class (each tried as a `*`/`?` wildcard and as a
+    /// whole-name regular expression). They move here from any other class, as do explicit
+    /// assignments of the nets they match, so the class applies to those nets.
     pub patterns: Vec<String>,
+    /// Patterns added to the class while the nets stay in their other classes too (several
+    /// classes per net; the class priority decides which values apply).
+    pub also: Vec<String>,
 }
 
 impl NetclassSettings {
-    /// `clearance=0.15 width=0.25 via=0.6/0.3 nets=GND,+3V3,/USB*`
+    /// `clearance=0.15 width=0.25 via=0.6/0.3 nets=GND,+3V3,/USB* also=/I2C_.*`
     pub fn parse(words: &[&str]) -> Result<NetclassSettings, String> {
         let mut n = NetclassSettings::default();
         let num = |k: &str, v: &str| v.trim_end_matches("mm").parse::<f64>().map_err(|_| format!("{k}={v}: not a number"));
@@ -1137,7 +1142,8 @@ impl NetclassSettings {
                     n.via_drill = Some(num(k, h)?);
                 }
                 "nets" | "net" | "pattern" => n.patterns.extend(v.split(',').filter(|p| !p.is_empty()).map(str::to_owned)),
-                _ => return Err(format!("unknown netclass setting '{k}' (clearance= width= via=D/d nets=)")),
+                "also" => n.also.extend(v.split(',').filter(|p| !p.is_empty()).map(str::to_owned)),
+                _ => return Err(format!("unknown netclass setting '{k}' (clearance= width= via=D/d nets= also=)")),
             }
         }
         Ok(n)
@@ -1183,32 +1189,53 @@ impl Engine {
                 c[k] = mm(x);
             }
         }
-        if !n.patterns.is_empty() {
+        if !n.patterns.is_empty() || !n.also.is_empty() {
             let pats = ns.entry("netclass_patterns").or_insert_with(|| json!([])).as_array_mut().ok_or_else(|| EngineError("netclass_patterns is not a list".into()))?;
+            let field = |x: &Value, k: &str| x.get(k).and_then(|y| y.as_str()).map(str::to_owned);
             for p in &n.patterns {
-                // A net may be in several classes: only drop a duplicate of this very entry.
-                pats.retain(|x| !(x.get("pattern").and_then(|y| y.as_str()) == Some(p.as_str()) && x.get("netclass").and_then(|y| y.as_str()) == Some(name)));
+                // Move: the pattern leaves every other class, so this one applies to its nets.
+                pats.retain(|x| field(x, "pattern").as_deref() != Some(p.as_str()));
                 pats.push(json!({ "netclass": name, "pattern": p }));
             }
-            // Explicit per-net assignments (string or KiCad 9 array) are left untouched.
+            for p in &n.also {
+                // Add: other classes keep the pattern; only a duplicate of this entry is dropped.
+                pats.retain(|x| !(field(x, "pattern").as_deref() == Some(p.as_str()) && field(x, "netclass").as_deref() == Some(name)));
+                pats.push(json!({ "netclass": name, "pattern": p }));
+            }
+            // Explicit per-net assignments win over patterns: move the nets `nets=` matches.
+            if !n.patterns.is_empty() {
+                if let Some(asg) = ns.get_mut("netclass_assignments").and_then(|a| a.as_object_mut()) {
+                    for (net, cls) in asg.iter_mut() {
+                        if n.patterns.iter().any(|p| ticad_model::netclass::pattern_matches(p, net)) {
+                            *cls = json!(name);
+                        }
+                    }
+                }
+            }
         }
         let text = serde_json::to_string_pretty(&v).map_err(|e| EngineError(e.to_string()))?;
         std::fs::write(&pro, text + "\n").map_err(|e| EngineError(format!("{}: {e}", pro.display())))?;
         self.reload_rules()?;
         let b = self.board()?;
-        let cls = b.rules.netclasses.iter().find(|c| c.name == name);
-        let members = (1..b.nets.len()).filter(|&i| {
-            let idx = b.rules.netclasses.iter().position(|c| c.name == name);
-            idx.is_some_and(|k| ticad_model::netclass::classes_of(b, b.net_name(NetId(i as u32))).contains(&k))
-        }).count();
+        let idx = b.rules.netclasses().iter().position(|c| c.name == name);
+        let cls = idx.map(|k| &b.rules.netclasses()[k]);
+        // Nets in the class, and those for which it is the first class (its values apply).
+        let (mut members, mut first) = (0, 0);
+        if let Some(k) = idx {
+            for i in 1..b.nets.len() {
+                let order = ticad_model::netclass::classes_of_net(b, NetId(i as u32));
+                members += order.contains(&k) as usize;
+                first += (order.first() == Some(&k)) as usize;
+            }
+        }
         Ok(format!(
-            "{} netclass {name} in {}: clearance {} width {} via {}/{} | {members} net(s) in it",
+            "{} netclass {name} in {}: clearance {} width {} via {}/{} | {members} net(s) in it, {first} with it as their first class",
             if created { "created" } else { "updated" },
             pro.display(),
-            cls.map_or(0.0, |c| to_mm(c.clearance)),
-            cls.map_or(0.0, |c| to_mm(c.track_width)),
-            cls.map_or(0.0, |c| to_mm(c.via_diameter)),
-            cls.map_or(0.0, |c| to_mm(c.via_drill)),
+            crate::opt_mm(cls.and_then(|c| c.clearance)),
+            crate::opt_mm(cls.and_then(|c| c.track_width)),
+            crate::opt_mm(cls.and_then(|c| c.via_diameter)),
+            crate::opt_mm(cls.and_then(|c| c.via_drill)),
         ))
     }
 }

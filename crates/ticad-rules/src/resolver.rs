@@ -65,9 +65,9 @@ impl Resolver {
     pub fn max_clearance(&self, b: &Board) -> Nm {
         let max_custom = self.custom.iter().filter_map(|r| r.constraint("clearance").and_then(|c| c.min)).max().unwrap_or(0);
         b.rules
-            .netclasses
+            .netclasses()
             .iter()
-            .map(|c| c.clearance)
+            .filter_map(|c| c.clearance)
             .chain([b.rules.clearance, b.rules.min_clearance])
             .chain(b.zones.iter().map(|z| z.clearance))
             .chain(b.footprints.iter().flat_map(|f| f.pads.iter().filter_map(|p| p.clearance)))
@@ -158,7 +158,7 @@ impl Resolver {
     /// every custom rule that could match is included). Used to filter GPU candidates.
     pub fn clearance_bound(&self, b: &Board, a: Subject) -> Nm {
         let nc = |n: NetId| b.net_clearance(n);
-        let max_nc = b.rules.netclasses.iter().map(|k| k.clearance).chain([b.rules.clearance]).max().unwrap_or(0);
+        let max_nc = b.rules.netclasses().iter().filter_map(|k| k.clearance).chain([b.rules.clearance]).max().unwrap_or(0);
         let mut v = nc(a.net).max(b.rules.min_clearance).max(b.rules.min_hole_clearance);
         if let Some(l) = Self::local(b, a.item) {
             v = v.max(l);

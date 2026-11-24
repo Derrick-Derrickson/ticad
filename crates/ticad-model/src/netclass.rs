@@ -4,46 +4,60 @@
 //! Patterns follow KiCad's `netclass_patterns`: each is tried both as a wildcard and as a regular
 //! expression, anchored to the whole net name, with no prefix. The regular expression engine
 //! simulates the automaton state set, so match time is O(pattern x name) with no backtracking.
+//!
+//! Membership and effective values of every board net are resolved once per state of the
+//! rules and net list (`NetTable`), so the DRC and router lookups are an index.
 
 use crate::board::{glob_match, Board, NetClass};
 use crate::units::Nm;
 use crate::NetId;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
 
-/// Compile a class's patterns as whole-name regular expressions (`None`: not a valid one).
-/// Done once when the rules are built, so lookups during parallel work are read-only.
-pub(crate) fn compile_patterns(pats: &[String]) -> Vec<Option<Arc<Regex>>> {
-    pats.iter().map(|p| Regex::new_full(p).ok().map(Arc::new)).collect()
+/// Is `name` matched by any of the class's patterns (wildcard, or the compiled whole-name
+/// regular expression at the same index; `None` there: not a valid expression)?
+fn class_matches(c: &NetClass, regexes: &[Option<Regex>], name: &str) -> bool {
+    c.patterns.iter().zip(regexes).any(|(p, r)| glob_match(p, name) || r.as_ref().is_some_and(|r| r.is_match(name)))
 }
 
-/// Is `name` matched by any of the class's patterns (wildcard or regular expression)?
-fn class_matches(c: &NetClass, name: &str) -> bool {
-    c.patterns.iter().enumerate().any(|(k, p)| {
-        glob_match(p, name)
-            || match c.regexes.get(k) {
-                Some(r) => r.as_ref().is_some_and(|r| r.is_match(name)),
-                None => pattern_matches(p, name), // patterns edited after the rules were built
-            }
-    })
-}
-
-/// Indices into `board.rules.netclasses` of the classes `net` belongs to, best first: by
-/// priority (lower wins; unset ranks after set; ties by declaration order), Default last.
-/// Always deterministic. Empty only when the board has no classes.
-pub fn classes_of(b: &Board, net: &str) -> Vec<usize> {
-    let cs = &b.rules.netclasses;
-    let explicit = b.rules.net_to_class.get(net);
-    let mut hit: Vec<usize> = (0..cs.len())
-        .filter(|&i| cs[i].name == "Default" || explicit.is_some_and(|e| e.contains(&i)) || class_matches(&cs[i], net))
-        .collect();
+/// The classes `matches(i)` (plus explicit assignments and Default) put `name` in, best first.
+fn order(b: &Board, name: &str, matches: impl Fn(usize) -> bool) -> Vec<usize> {
+    let cs = b.rules.netclasses();
+    let explicit = b.rules.net_to_class().get(name);
+    let mut hit: Vec<usize> =
+        (0..cs.len()).filter(|&i| cs[i].name == "Default" || explicit.is_some_and(|e| e.contains(&i)) || matches(i)).collect();
     hit.sort_by_key(|&i| (cs[i].name == "Default", cs[i].priority.unwrap_or(i64::MAX), i));
     hit
+}
+
+fn compile(c: &NetClass) -> Vec<Option<Regex>> {
+    c.patterns.iter().map(|p| Regex::new_full(p).ok()).collect()
+}
+
+/// Indices into `board.rules.netclasses()` of the classes the net called `name` belongs to,
+/// best first: by priority (lower wins; unset ranks after set; ties by declaration order),
+/// Default last. Always deterministic. Empty only when the board has no classes.
+/// Works for any name (not only the board's nets) and compiles the patterns on every call;
+/// for a board net, [`classes_of_net`] reads the per-net table instead.
+pub fn classes_of(b: &Board, name: &str) -> Vec<usize> {
+    let compiled: Vec<Vec<Option<Regex>>> = b.rules.netclasses().iter().map(compile).collect();
+    order(b, name, |i| class_matches(&b.rules.netclasses()[i], &compiled[i], name))
+}
+
+/// [`classes_of`] for a board net, from the per-net table.
+pub fn classes_of_net(b: &Board, net: NetId) -> Vec<usize> {
+    with_entry(b, net, |e| e.order.clone())
+}
+
+/// The best class of a board net (see [`classes_of`]), from the per-net table.
+pub fn best_class(b: &Board, net: NetId) -> Option<usize> {
+    with_entry(b, net, |e| e.order.first().copied())
 }
 
 /// Does `pat` match the whole net name `name`? As in KiCad, every pattern is tried both as a
 /// regular expression and as a wildcard (`*`, `?`), each anchored to the whole name; there is
 /// no prefix. A pattern that is not a valid regular expression is still tried as a wildcard.
-/// Compiles the expression on every call: board lookups use the classes' precompiled copies.
+/// Compiles the expression on every call: board lookups use the per-net table.
 pub fn pattern_matches(pat: &str, name: &str) -> bool {
     glob_match(pat, name) || Regex::new_full(pat).is_ok_and(|r| r.is_match(name))
 }
@@ -64,23 +78,126 @@ pub struct Effective<'a> {
 }
 
 /// The class a net actually gets: for every parameter the value of the best class that sets
-/// it (a value of 0 is "not set" and falls through); the name is the best class's. Derived from [`classes_of`].
+/// it (0 when none does); the name is the best class's. O(1): read from the per-net table.
 pub fn effective(b: &Board, net: NetId) -> Option<Effective<'_>> {
-    let cs = &b.rules.netclasses;
-    let order = classes_of(b, b.net_name(net));
-    let first = |get: fn(&NetClass) -> Nm| order.iter().map(|&i| get(&cs[i])).find(|&v| v != 0).unwrap_or(0);
+    let (best, v) = with_entry(b, net, |e| (e.order.first().copied(), e.values));
+    let best = best?;
     Some(Effective {
-        name: cs[*order.first()?].name.as_str(),
-        clearance: first(|c| c.clearance),
-        track_width: first(|c| c.track_width),
-        via_diameter: first(|c| c.via_diameter),
-        via_drill: first(|c| c.via_drill),
-        microvia_diameter: first(|c| c.microvia_diameter),
-        microvia_drill: first(|c| c.microvia_drill),
-        diff_pair_width: first(|c| c.diff_pair_width),
-        diff_pair_gap: first(|c| c.diff_pair_gap),
-        diff_pair_via_gap: first(|c| c.diff_pair_via_gap),
+        name: b.rules.netclasses()[best].name.as_str(),
+        clearance: v[0],
+        track_width: v[1],
+        via_diameter: v[2],
+        via_drill: v[3],
+        microvia_diameter: v[4],
+        microvia_drill: v[5],
+        diff_pair_width: v[6],
+        diff_pair_gap: v[7],
+        diff_pair_via_gap: v[8],
     })
+}
+
+/// One distinct class membership: the class order and the effective values it gives.
+#[derive(Debug)]
+struct Entry {
+    order: Vec<usize>,
+    /// clearance, track width, via diameter and drill, microvia diameter and drill, diff
+    /// pair width, gap and via gap.
+    values: [Nm; 9],
+}
+
+impl Entry {
+    fn new(cs: &[NetClass], order: Vec<usize>) -> Entry {
+        let first = |get: fn(&NetClass) -> Option<Nm>| order.iter().find_map(|&i| get(&cs[i])).unwrap_or(0);
+        let values = [
+            first(|c| c.clearance),
+            first(|c| c.track_width),
+            first(|c| c.via_diameter),
+            first(|c| c.via_drill),
+            first(|c| c.microvia_diameter),
+            first(|c| c.microvia_drill),
+            first(|c| c.diff_pair_width),
+            first(|c| c.diff_pair_gap),
+            first(|c| c.diff_pair_via_gap),
+        ];
+        Entry { order, values }
+    }
+}
+
+/// Class membership of every board net, resolved once per state of the rules and net list:
+/// patterns are compiled and matched here, so lookups are an index.
+#[derive(Debug)]
+pub(crate) struct NetTable {
+    /// (rules generation, number of nets) the table was built for.
+    stamp: (u64, usize),
+    /// NetId -> index into `entries`.
+    by_net: Vec<u32>,
+    /// Distinct memberships (most boards have a handful).
+    entries: Vec<Entry>,
+}
+
+impl NetTable {
+    fn build(b: &Board, stamp: (u64, usize)) -> NetTable {
+        let cs = b.rules.netclasses();
+        let compiled: Vec<Vec<Option<Regex>>> = cs.iter().map(compile).collect();
+        let mut ids: HashMap<Vec<usize>, u32> = HashMap::new();
+        let mut entries = Vec::new();
+        let by_net = b
+            .nets
+            .iter()
+            .map(|name| {
+                let o = order(b, name, |i| class_matches(&cs[i], &compiled[i], name));
+                *ids.entry(o).or_insert_with_key(|o| {
+                    entries.push(Entry::new(cs, o.clone()));
+                    (entries.len() - 1) as u32
+                })
+            })
+            .collect();
+        NetTable { stamp, by_net, entries }
+    }
+}
+
+/// The board's cached [`NetTable`]; rebuilt when the rules (`Rules::netclasses_mut`,
+/// `net_to_class_mut`, or a whole new `Rules`) or the number of nets change.
+#[derive(Default)]
+pub(crate) struct TableCache(RwLock<Option<Arc<NetTable>>>);
+
+impl Clone for TableCache {
+    fn clone(&self) -> Self {
+        TableCache(RwLock::new(self.0.read().unwrap_or_else(|e| e.into_inner()).clone()))
+    }
+}
+
+impl std::fmt::Debug for TableCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TableCache")
+    }
+}
+
+/// Run `f` on the net's entry of the (current) per-net table, building it first if needed.
+/// A NetId outside the net list resolves as the unnamed net.
+fn with_entry<T>(b: &Board, net: NetId, f: impl FnOnce(&Entry) -> T) -> T {
+    fn pick(t: &NetTable, net: NetId) -> Option<&Entry> {
+        t.by_net.get(net.0 as usize).or(t.by_net.first()).map(|&k| &t.entries[k as usize])
+    }
+    let stamp = (b.rules.generation.0, b.nets.len());
+    {
+        let g = b.netclass_table.0.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = g.as_deref().filter(|t| t.stamp == stamp) {
+            if let Some(e) = pick(t, net) {
+                return f(e);
+            }
+        }
+    }
+    let mut g = b.netclass_table.0.write().unwrap_or_else(|e| e.into_inner());
+    if g.as_deref().is_none_or(|t| t.stamp != stamp) {
+        *g = Some(Arc::new(NetTable::build(b, stamp)));
+    }
+    let t = g.as_deref().expect("just built");
+    match pick(t, net) {
+        Some(e) => f(e),
+        // No nets at all (not even the unnamed one): resolve "" directly.
+        None => f(&Entry::new(b.rules.netclasses(), classes_of(b, ""))),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -17,19 +17,20 @@ pub struct Minimums {
     pub resolved_spokes: Option<u32>,
 }
 
-/// One net class with the net patterns assigned to it.
+/// One net class with the net patterns assigned to it. A parameter is `None` when its key is
+/// absent (KiCad 9 leaves unset values out; they come from the next class or Default).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NetClassSetting {
     pub name: String,
-    pub clearance: f64,
-    pub track_width: f64,
-    pub via_diameter: f64,
-    pub via_drill: f64,
-    pub diff_pair_gap: f64,
-    pub microvia_diameter: f64,
-    pub microvia_drill: f64,
-    pub diff_pair_width: f64,
-    pub diff_pair_via_gap: f64,
+    pub clearance: Option<f64>,
+    pub track_width: Option<f64>,
+    pub via_diameter: Option<f64>,
+    pub via_drill: Option<f64>,
+    pub diff_pair_gap: Option<f64>,
+    pub microvia_diameter: Option<f64>,
+    pub microvia_drill: Option<f64>,
+    pub diff_pair_width: Option<f64>,
+    pub diff_pair_via_gap: Option<f64>,
     /// KiCad's class priority: lower wins; `None` when the key is absent.
     pub priority: Option<i64>,
     pub patterns: Vec<String>,
@@ -38,18 +39,22 @@ pub struct NetClassSetting {
 impl NetClassSetting {
     /// The class as KiCad's `net_settings.classes` entry (patterns live in `netclass_patterns`).
     pub fn to_json(&self) -> Value {
-        let mut o = serde_json::json!({
-            "name": self.name,
-            "clearance": self.clearance,
-            "track_width": self.track_width,
-            "via_diameter": self.via_diameter,
-            "via_drill": self.via_drill,
-            "microvia_diameter": self.microvia_diameter,
-            "microvia_drill": self.microvia_drill,
-            "diff_pair_width": self.diff_pair_width,
-            "diff_pair_gap": self.diff_pair_gap,
-            "diff_pair_via_gap": self.diff_pair_via_gap,
-        });
+        let mut o = serde_json::json!({ "name": self.name });
+        for (k, v) in [
+            ("clearance", self.clearance),
+            ("track_width", self.track_width),
+            ("via_diameter", self.via_diameter),
+            ("via_drill", self.via_drill),
+            ("microvia_diameter", self.microvia_diameter),
+            ("microvia_drill", self.microvia_drill),
+            ("diff_pair_width", self.diff_pair_width),
+            ("diff_pair_gap", self.diff_pair_gap),
+            ("diff_pair_via_gap", self.diff_pair_via_gap),
+        ] {
+            if let Some(v) = v {
+                o[k] = Value::from(v);
+            }
+        }
         if let Some(p) = self.priority {
             o["priority"] = Value::from(p);
         }
@@ -106,7 +111,7 @@ pub fn settings_from_json(v: &Value) -> Settings {
     }
     if let Some(ns) = v.get("net_settings") {
         for c in ns.get("classes").and_then(Value::as_array).into_iter().flatten() {
-            let g = |k: &str| c.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            let g = |k: &str| c.get(k).and_then(Value::as_f64);
             s.net_classes.push(NetClassSetting {
                 name: c.get("name").and_then(Value::as_str).unwrap_or("").to_owned(),
                 clearance: g("clearance"),

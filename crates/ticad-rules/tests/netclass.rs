@@ -17,7 +17,7 @@ fn id(b: &Board, n: &str) -> NetId {
 }
 
 fn names(b: &Board, n: &str) -> Vec<String> {
-    classes_of(b, n).into_iter().map(|i| b.rules.netclasses[i].name.clone()).collect()
+    classes_of(b, n).into_iter().map(|i| b.rules.netclasses()[i].name.clone()).collect()
 }
 
 // req: REQ_RUL_027
@@ -35,10 +35,10 @@ fn req_rul_027_net_class_parameters_round_trip() {
     let again = settings_from_json(&json!({"net_settings": {"classes": [s.net_classes[0].to_json()]}}));
     assert_eq!(s, again);
     let b = board(&[], pro);
-    let c = &b.rules.netclasses[0];
+    let c = &b.rules.netclasses()[0];
     assert_eq!(
         [c.clearance, c.track_width, c.via_diameter, c.via_drill, c.microvia_diameter, c.microvia_drill, c.diff_pair_width, c.diff_pair_gap, c.diff_pair_via_gap],
-        [200_000, 250_000, 600_000, 300_000, 300_000, 100_000, 200_000, 250_000, 250_000]
+        [200_000, 250_000, 600_000, 300_000, 300_000, 100_000, 200_000, 250_000, 250_000].map(Some)
     );
 }
 
@@ -80,7 +80,7 @@ fn req_rul_028_net_in_two_classes_resolves_by_priority() {
     let vbus = id(&b, "VBUS");
     let r = Resolver::new(&b);
     let sub = |i| Subject { item: ItemRef::Track(i), net: vbus, prims: &[] };
-    assert_eq!(b.netclass_for(vbus).unwrap().clearance, 0);
+    assert_eq!(b.netclass_for(vbus).unwrap().clearance, None);
     assert_eq!(r.clearance(&b, sub(0), sub(1), None), 600_000);
 }
 
@@ -117,4 +117,37 @@ fn req_rul_029_pattern_assignment_wildcard_and_regex() {
     for _ in 0..3 {
         assert_eq!(names(&b, "/USB_SDA"), ["B", "A", "Default"]);
     }
+}
+
+/// An explicit 0 is a value (only an absent key falls through), and the per-net table follows
+/// edits of the rules and of the net list.
+#[test]
+fn explicit_zero_is_kept_and_the_net_table_follows_edits() {
+    let pro = json!({"net_settings": {
+        "classes": [{"name": "Default", "clearance": 0.2, "track_width": 0.25, "priority": 2147483647},
+                    {"name": "Tight", "clearance": 0.0, "priority": 0}],
+        "netclass_patterns": [{"netclass": "Tight", "pattern": "T*"}]}});
+    let s = settings_from_json(&pro);
+    assert_eq!((s.net_classes[1].clearance, s.net_classes[1].track_width), (Some(0.0), None));
+    let mut b = board(&["T1", "GND"], pro);
+    let t1 = id(&b, "T1");
+    assert_eq!(b.net_clearance(t1), 0);
+    assert_eq!(b.net_track_width(t1), 250_000);
+    assert_eq!(b.net_clearance(id(&b, "GND")), 200_000);
+    // A net added after the first lookup gets its classes.
+    let t2 = b.intern_net("T2");
+    assert_eq!(b.netclass_for(t2).unwrap().name, "Tight");
+    // Editing a class through the rules is seen by the next lookup (no stale table).
+    b.rules.netclasses_mut()[1].patterns[0] = "G*".into();
+    b.rules.netclasses_mut()[1].clearance = Some(100_000);
+    assert_eq!(b.net_clearance(t1), 200_000);
+    assert_eq!(b.net_clearance(id(&b, "GND")), 100_000);
+    b.rules.net_to_class_mut().insert("T1".into(), vec![1]);
+    assert_eq!(names(&b, "T1"), ["Tight", "Default"]);
+    assert_eq!(b.net_clearance(t1), 100_000);
+    // A clone resolves the same; whole new rules are picked up too.
+    let c = b.clone();
+    assert_eq!(c.net_clearance(t1), 100_000);
+    b.rules = Default::default();
+    assert_eq!(b.net_clearance(t1), b.rules.clearance);
 }
