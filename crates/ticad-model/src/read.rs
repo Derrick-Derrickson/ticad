@@ -4,6 +4,7 @@ use crate::board::*;
 use crate::footprint::{Field, FieldStyle};
 use crate::integrity::{Finding, Kind};
 use crate::layer::{LayerId, LayerSet};
+use crate::par::{par_items, NoCtx};
 use crate::units::{parse_mm, Nm, Point};
 use std::path::Path;
 use ticad_sexpr::Sexpr;
@@ -35,7 +36,7 @@ pub fn load(path: impl AsRef<Path>) -> Result<(Board, Sexpr), ReadError> {
 pub fn load_with_notes(path: impl AsRef<Path>) -> Result<(Board, Sexpr, Vec<String>), ReadError> {
     let path = path.as_ref();
     let src = std::fs::read_to_string(path).map_err(ReadError::Io)?;
-    let mut tree = ticad_sexpr::parse(&src).map_err(ReadError::Parse)?;
+    let mut tree = parse_parallel(&src).map_err(ReadError::Parse)?;
     let mut notes = Vec::new();
     let fixed = dedup_uuids(&mut tree);
     if !fixed.is_empty() {
@@ -52,6 +53,22 @@ pub fn load_with_notes(path: impl AsRef<Path>) -> Result<(Board, Sexpr, Vec<Stri
     }
     let b = board_from_tree(&tree, Some(path))?;
     Ok((b, tree, notes))
+}
+
+/// Parse a board file with its top-level elements parsed in parallel. The tree and the errors are
+/// those of [`ticad_sexpr::parse`]: a file that does not split cleanly, or any element that fails,
+/// is parsed again sequentially, so the reported error position is the whole-file position.
+pub fn parse_parallel(src: &str) -> Result<Sexpr, ticad_sexpr::ParseError> {
+    let Some(ranges) = ticad_sexpr::split_top(src) else { return ticad_sexpr::parse(src) };
+    let parts = par_items(&ranges, &NoCtx, |_, r, _| ticad_sexpr::parse_range(src, r.clone())).expect("NoCtx never cancels");
+    let mut items = Vec::with_capacity(parts.len());
+    for part in parts {
+        match part {
+            Ok(e) => items.push(e),
+            Err(_) => return ticad_sexpr::parse(src),
+        }
+    }
+    Ok(Sexpr::List(items))
 }
 
 /// Build a board from a tree, with the project rules (`.kicad_pro`, `.kicad_dru`) next to `path`.
@@ -83,9 +100,24 @@ pub fn read_footprint_file(src: &str) -> Result<(Footprint, Vec<Finding>), ReadE
     let mut b = Board::new();
     b.layers = crate::integrity::library_layers().into_iter().map(|id| LayerDef { id, kind: "signal".into(), user_name: None, function: None }).collect();
     let copper = b.copper_layers();
-    let mut ctx = Ctx { b: &mut b, copper, legacy: Default::default() };
-    let fp = read_footprint(&mut ctx, &tree);
+    let legacy = Default::default();
+    let mut ctx = Ctx::new(copper, &legacy);
+    let mut fp = read_footprint(&mut ctx, &tree);
+    let map: Vec<NetId> = ctx.nets.iter().map(|n| b.intern_net(n)).collect();
+    remap_footprint(&mut fp, &map);
     Ok((fp, repaired))
+}
+
+/// The uuid that replaces the repeated id `id` of top-level element `k`. It is derived from the
+/// position and the id, not drawn at random, so loading the same file always gives the same board
+/// and the same saved bytes (FNV-1a, 128 bit).
+fn repair_uuid(k: usize, id: &str) -> String {
+    let mut h: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    for byte in format!("{k}\u{0}{id}").bytes() {
+        h ^= u128::from(byte);
+        h = h.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
+    }
+    uuid::Uuid::from_u128(h).to_string()
 }
 
 /// Give a fresh uuid to every top-level item (footprint, track, via, zone, drawing) whose
@@ -162,7 +194,7 @@ pub fn dedup_uuids(tree: &mut Sexpr) -> Vec<Finding> {
             match owner.get(&id) {
                 Some(&o) if o != k => {
                     if !map.contains_key(&id) {
-                        map.insert(id.clone(), uuid::Uuid::new_v4().to_string());
+                        map.insert(id.clone(), repair_uuid(k, &id));
                         if !dups.contains(&id) {
                             dups.push(id);
                         }
@@ -227,21 +259,34 @@ fn yes(e: &Sexpr, head: &str) -> bool {
     }
 }
 
+/// Bit marking a [`NetId`] that names an entry of the reading task's own net list (see [`Ctx`]).
+const LOCAL_NET: u32 = 0x8000_0000;
+
+/// Reading state of one top-level element. A task never touches the board: net names are
+/// collected in the order the reader asks for them, and the caller interns them in file order.
 struct Ctx<'a> {
-    b: &'a mut Board,
     copper: LayerSet,
-    /// Legacy numbered nets: number -> NetId.
-    legacy: std::collections::HashMap<String, NetId>,
+    /// Legacy numbered nets: number -> NetId (interned before the fan-out).
+    legacy: &'a std::collections::HashMap<String, NetId>,
+    /// Net names asked for, in call order; `NetId(LOCAL_NET | k)` stands for entry `k`.
+    nets: Vec<String>,
 }
 
-impl Ctx<'_> {
+impl<'a> Ctx<'a> {
+    fn new(copper: LayerSet, legacy: &'a std::collections::HashMap<String, NetId>) -> Self {
+        Ctx { copper, legacy, nets: Vec::new() }
+    }
+    fn local_net(&mut self, name: &str) -> NetId {
+        self.nets.push(name.to_owned());
+        NetId(LOCAL_NET | (self.nets.len() as u32 - 1))
+    }
     fn net(&mut self, e: &Sexpr) -> NetId {
         let Some(n) = e.child("net") else { return NetId::NONE };
         match (n.arg(0), n.arg(1)) {
             // (net "name")  -- KiCad 10
-            (Some(Sexpr::Str(name)), None) => self.b.intern_net(name),
+            (Some(Sexpr::Str(name)), None) => self.local_net(name),
             // (net 3 "name") -- legacy, name inline
-            (Some(_), Some(name)) => self.b.intern_net(name.as_str().unwrap_or("")),
+            (Some(_), Some(name)) => self.local_net(name.as_str().unwrap_or("")),
             // (net 3) -- legacy, number only
             (Some(Sexpr::Atom(num)), None) => self.legacy.get(num).copied().unwrap_or(NetId::NONE),
             _ => NetId::NONE,
@@ -294,86 +339,163 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
         }
     }
 
-    let mut ctx = Ctx { b: &mut b, copper, legacy: Default::default() };
-
-    // Legacy top-level net table.
+    // Legacy top-level net table, interned before the fan-out.
+    let mut legacy: std::collections::HashMap<String, NetId> = Default::default();
     for n in root.children("net") {
         if let (Some(Sexpr::Atom(num)), Some(name)) = (n.arg(0), n.arg(1)) {
-            let id = ctx.b.intern_net(name.as_str().unwrap_or(""));
-            ctx.legacy.insert(num.clone(), id);
+            let id = b.intern_net(name.as_str().unwrap_or(""));
+            legacy.insert(num.clone(), id);
         }
     }
 
-    for item in root.args() {
-        match item.head() {
-            Some("segment") => {
-                let t = Track {
-                    geom: TrackGeom::Segment { a: child_pt(item, "start").unwrap_or_default(), b: child_pt(item, "end").unwrap_or_default() },
-                    width: mm(item.child("width").and_then(|w| w.arg(0))),
-                    layer: ctx.layer(item),
-                    net: ctx.net(item),
-                    locked: yes(item, "locked"),
-                    uuid: item.child_str("uuid").unwrap_or("").to_owned(),
-                };
-                ctx.b.tracks.push(t);
+    // Every top-level element is read by its own task; results come back in file order.
+    let pieces = par_items(root.args(), &NoCtx, |_, item, _| read_top(item, &legacy, copper)).expect("NoCtx never cancels");
+    for piece in pieces {
+        // Net names are interned in the order the reader asked for them, as a sequential read would.
+        let map: Vec<NetId> = piece.nets.iter().map(|n| b.intern_net(n)).collect();
+        match piece.item {
+            Some(TopItem::Track(mut t)) => {
+                remap_track(&mut t, &map);
+                b.tracks.push(t);
             }
-            Some("arc") => {
-                let t = Track {
-                    geom: TrackGeom::Arc {
-                        start: child_pt(item, "start").unwrap_or_default(),
-                        mid: child_pt(item, "mid").unwrap_or_default(),
-                        end: child_pt(item, "end").unwrap_or_default(),
-                    },
-                    width: mm(item.child("width").and_then(|w| w.arg(0))),
-                    layer: ctx.layer(item),
-                    net: ctx.net(item),
-                    locked: yes(item, "locked"),
-                    uuid: item.child_str("uuid").unwrap_or("").to_owned(),
-                };
-                ctx.b.tracks.push(t);
+            Some(TopItem::Via(mut v)) => {
+                remap_via(&mut v, &map);
+                b.vias.push(v);
             }
-            Some("via") => {
-                let ls: Vec<LayerId> = item
-                    .child("layers")
-                    .map(|l| l.args().iter().filter_map(|a| a.as_str().and_then(LayerId::from_name)).collect())
-                    .unwrap_or_default();
-                let v = Via {
-                    pos: child_pt(item, "at").unwrap_or_default(),
-                    size: mm(item.child("size").and_then(|w| w.arg(0))),
-                    drill: mm(item.child("drill").and_then(|w| w.arg(0))),
-                    layers: (*ls.first().unwrap_or(&LayerId::F_CU), *ls.get(1).unwrap_or(&LayerId::B_CU)),
-                    net: ctx.net(item),
-                    locked: yes(item, "locked"),
-                    unused: unused_layers(item),
-                    padstack: item.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &PadShape::Circle)).unwrap_or_default(),
-                    uuid: item.child_str("uuid").unwrap_or("").to_owned(),
-                };
-                ctx.b.vias.push(v);
+            Some(TopItem::Footprint(mut f)) => {
+                remap_footprint(&mut f, &map);
+                b.footprints.push(f);
             }
-            Some("footprint") => {
-                let f = read_footprint(&mut ctx, item);
-                ctx.b.footprints.push(f);
+            Some(TopItem::Zone(mut z)) => {
+                remap_zone(&mut z, &map);
+                b.zones.push(z);
             }
-            Some("zone") => {
-                let z = read_zone(&mut ctx, item);
-                ctx.b.zones.push(z);
+            Some(TopItem::Graphic(mut g)) => {
+                remap_graphic(&mut g, &map);
+                b.graphics.push(g);
             }
-            Some("group") => ctx.b.groups.push(crate::group::Group::from_node(item)),
-            Some("gr_text") | Some("gr_text_box") => {
-                if let Some(t) = crate::annot::TextItem::from_node(item) {
-                    ctx.b.texts.push(t);
-                }
-            }
-            Some(h) if h.starts_with("gr_") => {
-                if let Some(g) = read_graphic(&mut ctx, item, None) {
-                    ctx.b.graphics.push(g);
-                }
-            }
-            _ => {}
+            Some(TopItem::Group(g)) => b.groups.push(g),
+            Some(TopItem::Text(t)) => b.texts.push(t),
+            None => {}
         }
     }
     crate::area::read(&mut b, root);
     Ok(b)
+}
+
+/// One top-level element as read by its task, with the net names it asked for.
+struct Piece {
+    item: Option<TopItem>,
+    nets: Vec<String>,
+}
+
+enum TopItem {
+    Track(Track),
+    Via(Via),
+    Footprint(Footprint),
+    Zone(Zone),
+    Graphic(Graphic),
+    Group(crate::group::Group),
+    Text(crate::annot::TextItem),
+}
+
+fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, copper: LayerSet) -> Piece {
+    let mut ctx = Ctx::new(copper, legacy);
+    let built = match item.head() {
+        Some("segment") => Some(TopItem::Track(Track {
+            geom: TrackGeom::Segment { a: child_pt(item, "start").unwrap_or_default(), b: child_pt(item, "end").unwrap_or_default() },
+            width: mm(item.child("width").and_then(|w| w.arg(0))),
+            layer: ctx.layer(item),
+            net: ctx.net(item),
+            locked: yes(item, "locked"),
+            uuid: item.child_str("uuid").unwrap_or("").to_owned(),
+        })),
+        Some("arc") => Some(TopItem::Track(Track {
+            geom: TrackGeom::Arc {
+                start: child_pt(item, "start").unwrap_or_default(),
+                mid: child_pt(item, "mid").unwrap_or_default(),
+                end: child_pt(item, "end").unwrap_or_default(),
+            },
+            width: mm(item.child("width").and_then(|w| w.arg(0))),
+            layer: ctx.layer(item),
+            net: ctx.net(item),
+            locked: yes(item, "locked"),
+            uuid: item.child_str("uuid").unwrap_or("").to_owned(),
+        })),
+        Some("via") => {
+            let ls: Vec<LayerId> = item
+                .child("layers")
+                .map(|l| l.args().iter().filter_map(|a| a.as_str().and_then(LayerId::from_name)).collect())
+                .unwrap_or_default();
+            Some(TopItem::Via(Via {
+                pos: child_pt(item, "at").unwrap_or_default(),
+                size: mm(item.child("size").and_then(|w| w.arg(0))),
+                drill: mm(item.child("drill").and_then(|w| w.arg(0))),
+                layers: (*ls.first().unwrap_or(&LayerId::F_CU), *ls.get(1).unwrap_or(&LayerId::B_CU)),
+                net: ctx.net(item),
+                locked: yes(item, "locked"),
+                unused: unused_layers(item),
+                padstack: item.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &PadShape::Circle)).unwrap_or_default(),
+                uuid: item.child_str("uuid").unwrap_or("").to_owned(),
+            }))
+        }
+        Some("footprint") => Some(TopItem::Footprint(read_footprint(&mut ctx, item))),
+        Some("zone") => Some(TopItem::Zone(read_zone(&mut ctx, item))),
+        Some("group") => Some(TopItem::Group(crate::group::Group::from_node(item))),
+        Some("gr_text") | Some("gr_text_box") => crate::annot::TextItem::from_node(item).map(TopItem::Text),
+        Some(h) if h.starts_with("gr_") => read_graphic(&mut ctx, item, None).map(TopItem::Graphic),
+        _ => None,
+    };
+    Piece { item: built, nets: ctx.nets }
+}
+
+/// Replace the task-local net references of a read item by the board's ids.
+fn remap_net(n: &mut NetId, map: &[NetId]) {
+    if n.0 & LOCAL_NET != 0 {
+        *n = map[(n.0 & !LOCAL_NET) as usize];
+    }
+}
+
+fn remap_track(t: &mut Track, map: &[NetId]) {
+    remap_net(&mut t.net, map);
+}
+
+fn remap_via(v: &mut Via, map: &[NetId]) {
+    remap_net(&mut v.net, map);
+    remap_padstack(&mut v.padstack, map);
+}
+
+fn remap_zone(z: &mut Zone, map: &[NetId]) {
+    remap_net(&mut z.net, map);
+}
+
+fn remap_graphic(g: &mut Graphic, map: &[NetId]) {
+    remap_net(&mut g.net, map);
+}
+
+fn remap_shape(s: &mut PadShape, map: &[NetId]) {
+    if let PadShape::Custom { prims, .. } = s {
+        for g in prims {
+            remap_graphic(g, map);
+        }
+    }
+}
+
+fn remap_padstack(p: &mut crate::padstack::Padstack, map: &[NetId]) {
+    for (_, ls) in &mut p.layers {
+        remap_shape(&mut ls.shape, map);
+    }
+}
+
+fn remap_footprint(f: &mut Footprint, map: &[NetId]) {
+    for p in &mut f.pads {
+        remap_net(&mut p.net, map);
+        remap_shape(&mut p.shape, map);
+        remap_padstack(&mut p.padstack, map);
+    }
+    for g in &mut f.graphics {
+        remap_graphic(g, map);
+    }
 }
 
 /// Transform from footprint-local to board coordinates.
