@@ -67,8 +67,8 @@ fn a_column_that_differs_within_a_row_is_an_error() {
         v.truncate(2);
         (v[0], v[1])
     };
-    b.footprints[a].props.push(("mpn".into(), "AAA".into()));
-    b.footprints[c].props.push(("mpn".into(), "BBB".into()));
+    b.footprints[a].set_prop("mpn", "AAA");
+    b.footprints[c].set_prop("mpn", "BBB");
     let s = spec(
         r#"[[output]]
 file = "bom.csv"

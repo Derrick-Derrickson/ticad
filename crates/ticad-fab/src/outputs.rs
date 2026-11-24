@@ -396,7 +396,7 @@ fn dummy() -> Footprint {
         graphics: Vec::new(),
         net_tie_groups: Vec::new(),
         attrs: Vec::new(),
-        props: Vec::new(),
+        fields: Vec::new(),
         uuid: String::new(),
     }
 }

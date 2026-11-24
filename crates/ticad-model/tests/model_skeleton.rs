@@ -51,7 +51,7 @@ fn footprint() -> Footprint {
         graphics: vec![],
         net_tie_groups: vec![],
         attrs: vec![],
-        props: vec![],
+        fields: vec![],
         uuid: "f-1".into(),
     }
 }
