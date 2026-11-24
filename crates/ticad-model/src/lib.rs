@@ -16,6 +16,7 @@ pub mod layerdefs;
 pub mod pad;
 pub mod padshape;
 pub mod padstack;
+pub mod netclass;
 pub mod numeric;
 pub mod read;
 pub mod store;

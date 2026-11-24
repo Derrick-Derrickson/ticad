@@ -28,7 +28,7 @@ fn req_ui_220_design_settings_travel_with_design() {
     }
     let (a, _) = ticad_model::read::load(fixture_dir().join("ecc83-pp.kicad_pcb")).unwrap();
     let (b, _) = ticad_model::read::load(d.0.join("ecc83-pp.kicad_pcb")).unwrap();
-    assert!(!b.rules.netclasses.is_empty());
+    assert!(!b.rules.netclasses().is_empty());
     assert_eq!(format!("{:?}", a.rules), format!("{:?}", b.rules));
     assert_eq!(format!("{:?}", a.layers), format!("{:?}", b.layers));
     assert_eq!(a.custom_rules, b.custom_rules);
@@ -48,7 +48,7 @@ fn broken_project_files_fail_independently() {
     std::fs::write(d.0.join("ecc83-pp.kicad_dru"), "(version 1)\n").unwrap();
     let pcb = d.0.join("ecc83-pp.kicad_pcb");
     let (a, _) = ticad_model::read::load(&pcb).unwrap();
-    assert!(!a.rules.netclasses.is_empty());
+    assert!(!a.rules.netclasses().is_empty());
     // A broken ticad.toml changes nothing.
     std::fs::write(d.0.join("ticad.toml"), "= broken [").unwrap();
     let (b, _) = ticad_model::read::load(&pcb).unwrap();
