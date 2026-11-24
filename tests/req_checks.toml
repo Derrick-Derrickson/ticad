@@ -9,3 +9,10 @@
 #
 # [REQ_UI_293]
 # command = "target/release/ticad bench scale corpus/example.kicad_pcb --check"
+
+# The existing parity checks (scripts/parity-checks.sh replay|drc|pos) run as separate CI steps and
+# are deliberately NOT mapped here: each demonstrates only part of a stage 2 requirement
+# (REQ_RTE_004 push-and-shove, REQ_RUL_167 headless DRC command, REQ_OUT_066 pick-and-place export
+# formats), and the gate reports a requirement with a passing check and no tagged test as pass.
+# The stage 2 task that implements each requirement adds a tagged acceptance test or a check that
+# covers the whole statement.

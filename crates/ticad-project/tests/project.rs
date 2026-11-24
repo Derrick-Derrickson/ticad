@@ -106,14 +106,13 @@ fn copy_project(from: &Path, to: &Path, stem: &str) {
     }
 }
 
-// req: REQ_UI_220
-//
 // `Project` has no user-configuration input at all (it takes only the design's path), so a
 // design's settings cannot come from user preferences by construction; this test checks that
 // a design copied to a new directory reads back identically from its own files. Layer names
 // live in the `.kicad_pcb` and are checked by the ticad-model test of the same name.
+// req: REQ_UI_220
 #[test]
-fn req_ui_220_design_settings_travel_with_design() {
+fn req_ui_220_project_settings_travel_with_design() {
     // An empty user configuration directory: nothing outside the design may supply settings.
     let cfg = tmp("travel-empty-config");
     // SAFETY: no other test in this binary reads these variables.

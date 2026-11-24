@@ -15,7 +15,7 @@ fn structured() -> Value {
     Value::Map(m)
 }
 
-// req: none (infrastructure, T1.015)
+// infrastructure, no requirement (T1.015)
 #[test]
 fn ext_round_trip_structured_value() {
     let v = structured();
@@ -31,7 +31,7 @@ fn ext_round_trip_structured_value() {
     assert_eq!(ext::get(&node, "missing"), None);
 }
 
-// req: none (infrastructure, T1.015)
+// infrastructure, no requirement (T1.015)
 #[test]
 fn ext_set_is_idempotent_and_ordered() {
     let mut node = parse("(kicad_pcb (property \"other\" \"x\") (net 0 \"\"))").unwrap();
@@ -52,7 +52,7 @@ fn ext_set_is_idempotent_and_ordered() {
     assert_eq!(ext::get(&node, "a"), None);
 }
 
-// req: none (infrastructure, T1.015)
+// infrastructure, no requirement (T1.015)
 #[test]
 fn ext_properties_survive_sexpr_prettify() {
     let mut node = parse("(kicad_pcb (version 20240108) (net 0 \"\"))").unwrap();
@@ -65,7 +65,7 @@ fn ext_properties_survive_sexpr_prettify() {
     assert_eq!(prettify(&to_compact(&back), FormatMode::Normal), pretty);
 }
 
-// req: none (infrastructure, T1.015)
+// infrastructure, no requirement (T1.015)
 #[test]
 fn ext_set_refuses_unsupported_nodes() {
     for src in ["(segment (start 0 0) (end 1 1))", "(gr_line (layer \"F.Cu\"))", "(zone (net 1))"] {
@@ -77,7 +77,7 @@ fn ext_set_refuses_unsupported_nodes() {
     assert_eq!(ext::set(&mut atom, "k", "v"), Err(ext::ExtError::NotAList));
 }
 
-// req: none (infrastructure, T1.015)
+// infrastructure, no requirement (T1.015)
 #[test]
 fn ext_footprint_property_hidden_and_value_only_update() {
     let mut fp = parse("(footprint \"R\" (layer \"F.Cu\"))").unwrap();
@@ -94,7 +94,7 @@ fn ext_footprint_property_hidden_and_value_only_update() {
     assert_eq!(to_compact(&saved), before.replace("\"1\"", "\"2\""));
 }
 
-// req: none (infrastructure, T1.015)
+// infrastructure, no requirement (T1.015)
 #[test]
 fn ext_decode_rejects_non_canonical() {
     for bad in [
@@ -117,7 +117,7 @@ fn kicad_cli(args: &[&std::ffi::OsStr]) -> std::process::Output {
     std::process::Command::new("kicad-cli").args(args).output().unwrap()
 }
 
-// req: none (infrastructure, T1.015)
+// infrastructure, no requirement (T1.015)
 #[test]
 fn ext_kicad_opens_saves_and_hides_properties() {
     use std::ffi::OsStr;
