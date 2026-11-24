@@ -110,3 +110,28 @@ fn pathvars_undefined_is_reported() {
     let pv = PathVars::new(&*d, vars(&[("LOOP", "${LOOP}/x")]), BTreeMap::new());
     assert!(pv.resolve_path_with_env("${LOOP}", |_| None).is_err());
 }
+
+// req: REQ_UI_223
+#[test]
+fn unresolve_ignores_kiprjmod_and_hidden_entries_in_tables() {
+    let d = tmp("anchors");
+    make_project(&d, "KIPRJMOD = \"/libs\"\nX = \"/project/x\"\n");
+    let p = Project::open(&*d).unwrap();
+    // A user KIPRJMOD and a user X that the project's X hides: neither may become an anchor.
+    let user = vars(&[("KIPRJMOD", "/user/libs"), ("X", "/user/x")]);
+    let pv = PathVars::for_project(&p, user);
+    let no_env = |_: &str| None;
+    // Under the table's KIPRJMOD value, the path is saved absolute, and it resolves back to itself.
+    for path in [PathBuf::from("/libs/A.pretty"), PathBuf::from("/user/libs/A.pretty"), PathBuf::from("/user/x/F.pretty")] {
+        let saved = pv.unresolve_path(&path);
+        assert!(!saved.contains("${"), "{path:?} saved as {saved}");
+        assert_eq!(pv.resolve_path_with_env(&saved, no_env).unwrap(), path);
+    }
+    // The real project directory still anchors ${KIPRJMOD}.
+    let inside = d.join("A.pretty");
+    let saved = pv.unresolve_path(&inside);
+    assert_eq!(saved, "${KIPRJMOD}/A.pretty");
+    assert_eq!(pv.resolve_path_with_env(&saved, no_env).unwrap(), inside);
+    // The project's X is the one that counts.
+    assert_eq!(pv.unresolve_path(&PathBuf::from("/project/x/F.pretty")), "${X}/F.pretty");
+}
