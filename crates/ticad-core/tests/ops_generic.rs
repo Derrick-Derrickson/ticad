@@ -96,6 +96,7 @@ fn sample(b: &Board, kind: ItemKind, id: &str) -> (Item, Item) {
                 net: NetId(1),
                 locked: false,
                 unused: Default::default(),
+                padstack: Default::default(),
                 uuid: id,
             };
             (Item::Via(v.clone()), Item::Via(Via { pos: Point::mm(8.0, 8.0), ..v }))
@@ -122,7 +123,7 @@ fn sample(b: &Board, kind: ItemKind, id: &str) -> (Item, Item) {
             (Item::Graphic(g.clone()), Item::Graphic(Graphic { width: 200_000, ..g }))
         }
         ItemKind::Stackup => same(Item::Stackup(stack::Stackup { uuid: id })),
-        ItemKind::Padstack => same(Item::Padstack(padstack::Padstack { uuid: id })),
+        ItemKind::Padstack => same(Item::Padstack(padstack::Padstack { uuid: id, ..Default::default() })),
         ItemKind::PadShape => same(Item::PadShape(padshape::PadShapeDef { uuid: id })),
         ItemKind::Area => same(Item::Area(area::Area { uuid: id })),
         ItemKind::Variant => same(Item::Variant(variant::Variant { uuid: id })),
@@ -435,6 +436,6 @@ fn ops_dirty_rect_covers_old_and_new_bounds() {
 fn ops_dirty_area_is_unknown_for_kinds_without_bounds() {
     let mut s = session("dirty-unknown");
     let r = s.rev();
-    s.apply(vec![Op::Add(Item::Padstack(padstack::Padstack { uuid: "ps".into() }))]).unwrap();
+    s.apply(vec![Op::Add(Item::Padstack(padstack::Padstack { uuid: "ps".into(), ..Default::default() }))]).unwrap();
     assert!(s.dirty_since(r).is_none());
 }

@@ -25,7 +25,9 @@
 //! ?L [LAYER]                copper per layer (or per net on one layer)
 //! ref REF X,Y [rDEG] | ref REF hide|show   move/hide a reference designator
 //! refs auto [hide]          place references beside their parts (hide those with no room)
-//! netclass NAME [clearance= width= via=D/d nets=P1,P2]   create/change a netclass (.kicad_pro)
+//! netclass NAME [clearance= width= via=D/d nets=P1,P2 also=P3]   create/change a netclass (.kicad_pro);
+//!                           patterns are wildcards (* ?) or whole-name regular expressions;
+//!                           nets= moves matching nets here, also= adds them (several classes)
 //! fin [SECS] [norip] [on L1,L2]  auto-route every remaining connection, ripping up and
 //!                           re-routing other nets where needed (default 120 s)
 //! autolayers [F.Cu,B.Cu | all | default]   layers >>, ?alt and fin may put tracks on
@@ -276,7 +278,7 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str, full: &str) -> LineResult {
                 Ok(n) => report(t(e.set_netclass(name, &n))),
                 Err(m) => need(Reply::error(m)),
             },
-            None => need(Reply::error("netclass NAME [clearance=0.15] [width=0.25] [via=0.6/0.3] [nets=GND,+3V3,/USB*]")),
+            None => need(Reply::error("netclass NAME [clearance=0.15] [width=0.25] [via=0.6/0.3] [nets=GND,+3V3,/USB*] [also=/I2C_.*] (patterns: wildcard or whole-name regex)")),
         },
         "?L" => match rest.first().map(|l| e.layer(l)).transpose() {
             Ok(l) => need(t(e.layer_report(l))),

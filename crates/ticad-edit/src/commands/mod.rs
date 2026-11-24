@@ -3,12 +3,34 @@
 //! family registers itself below as it lands.
 
 use crate::Registry;
+use ticad_engine::{EngineError, Reply};
+
+pub mod board;
+pub mod check;
+pub mod edit;
+pub mod history;
+pub mod zone;
+pub mod route;
 
 pub mod query;
 
 /// The registry holding every released command.
 pub fn registry() -> Registry {
-    let mut r = Registry::new();
-    query::register(&mut r).expect("query family registers");
-    r
+    let mut reg = Registry::new();
+    board::register(&mut reg).expect("board command family");
+    edit::register(&mut reg).expect("edit command family");
+    history::register(&mut reg).expect("history command family");
+    zone::register(&mut reg).expect("zone command family");
+    check::register(&mut reg).expect("check command family");
+    route::register(&mut reg).expect("route command family");
+    query::register(&mut reg).expect("query family registers");
+    reg
+}
+
+/// An engine result as a command reply.
+pub(crate) fn reply(r: Result<String, EngineError>) -> Reply {
+    match r {
+        Ok(s) => Reply::text(s),
+        Err(e) => Reply::error(e.0),
+    }
 }

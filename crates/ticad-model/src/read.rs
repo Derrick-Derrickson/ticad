@@ -1,6 +1,7 @@
 //! Build a [`Board`] from a parsed `.kicad_pcb` tree (+ optional `.kicad_pro`).
 
 use crate::board::*;
+use crate::footprint::{Field, FieldStyle};
 use crate::layer::{LayerId, LayerSet};
 use crate::units::{parse_mm, Nm, Point};
 use std::path::Path;
@@ -233,7 +234,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     }
     let mut b = Board::new();
     b.version = root.child_str("version").and_then(|v| v.parse().ok()).unwrap_or(0);
-    b.thickness = root.child("general").map_or(1_600_000, |g| mm(g.child("thickness").and_then(|t| t.arg(0))));
+    let general = root.child("general").map_or(1_600_000, |g| mm(g.child("thickness").and_then(|t| t.arg(0))));
 
     if let Some(ls) = root.child("layers") {
         for l in ls.args() {
@@ -246,6 +247,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
         }
     }
     crate::layerdefs::read(&mut b, root);
+    crate::stack::read(&mut b, root, general);
     let copper = b.copper_layers();
 
     if let Some(setup) = root.child("setup") {
@@ -305,6 +307,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
                     net: ctx.net(item),
                     locked: yes(item, "locked"),
                     unused: unused_layers(item),
+                    padstack: item.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &PadShape::Circle)).unwrap_or_default(),
                     uuid: item.child_str("uuid").unwrap_or("").to_owned(),
                 };
                 ctx.b.vias.push(v);
@@ -444,6 +447,31 @@ fn read_graphic(ctx: &mut Ctx, e: &Sexpr, xf: Option<Xf>) -> Option<Graphic> {
     Some(Graphic { geom, layer: ctx.layer(e), width, filled, net: ctx.net(e), uuid: e.child_str("uuid").unwrap_or("").to_owned() })
 }
 
+/// A `(property "Name" "text" (at x y [rot]) (layer ..) [(hide yes)] (effects ...))` node.
+fn read_field(ctx: &Ctx, p: &Sexpr, name: &str, text: String) -> Field {
+    let at = p.child("at");
+    let eff = p.child("effects");
+    let font = eff.and_then(|f| f.child("font"));
+    let justify = eff.and_then(|f| f.child("justify"));
+    let flag = |n: &Sexpr, w: &str| n.has_flag(w) || n.child(w).is_some_and(|c| c.arg(0).and_then(|a| a.as_str()).map_or(true, |s| s == "yes"));
+    Field {
+        name: name.to_owned(),
+        text,
+        layer: ctx.layer(p),
+        position: at.map(pt).unwrap_or_default(),
+        size: font.and_then(|f| f.child("size")).map_or((1_000_000, 1_000_000), |s| (mm(s.arg(0)), mm(s.arg(1)))),
+        style: FieldStyle {
+            thickness: font.and_then(|f| f.child("thickness")).map_or(150_000, |s| mm(s.arg(0))),
+            bold: font.is_some_and(|f| flag(f, "bold")),
+            italic: font.is_some_and(|f| flag(f, "italic")),
+            mirror: justify.is_some_and(|j| j.has_flag("mirror")),
+            justify: justify.map(|j| j.args().iter().filter_map(|a| a.as_str()).filter(|s| *s != "mirror").collect::<Vec<_>>().join(" ")).unwrap_or_default(),
+            angle: at.and_then(|a| a.arg(2)).and_then(|a| a.as_f64()).unwrap_or(0.0),
+        },
+        visible: !(flag(p, "hide") || eff.is_some_and(|f| flag(f, "hide"))),
+    }
+}
+
 fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     let at = e.child("at");
     let pos = at.map(pt).unwrap_or_default();
@@ -451,14 +479,16 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     let xf = Xf { pos, angle };
     let mut reference = String::new();
     let mut value = String::new();
-    let mut props = Vec::new();
+    let mut fields = Vec::new();
     for p in e.children("property") {
-        match p.arg(0).and_then(|a| a.as_str()) {
-            Some("Reference") => reference = p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
-            Some("Value") => value = p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
-            Some(k) => props.push((k.to_owned(), p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned())),
-            None => {}
+        let Some(name) = p.arg(0).and_then(|a| a.as_str()).filter(|n| !n.starts_with("ticad:")) else { continue };
+        let text = p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned();
+        match name {
+            "Reference" => reference = text.clone(),
+            "Value" => value = text.clone(),
+            _ => {}
         }
+        fields.push(read_field(ctx, p, name, text));
     }
     // Legacy fp_text reference/value.
     for t in e.children("fp_text") {
@@ -509,7 +539,7 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             .map(|g| g.args().iter().filter_map(|a| a.as_str()).map(|s| s.split(',').map(|x| x.trim().to_owned()).collect()).collect())
             .unwrap_or_default(),
         attrs: e.child("attr").map(|a| a.args().iter().filter_map(|x| x.as_str()).map(str::to_owned).collect()).unwrap_or_default(),
-        props,
+        fields,
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
 }
@@ -597,6 +627,7 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         }
         d => (pos, d, shape),
     };
+    let padstack = e.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &shape)).unwrap_or_default();
     Pad {
         number: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         kind,
@@ -610,6 +641,7 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         clearance: e.child("clearance").map(|c| mm(c.arg(0))),
         mask_margin: e.child("solder_mask_margin").map(|c| mm(c.arg(0))),
         unused: unused_layers(e),
+        padstack,
         zone_connect: e.child("zone_connect").and_then(|z| z.arg(0)).and_then(|a| a.as_str()).and_then(|t| t.parse().ok()).map(ZoneConnection::from_pad_code),
         thermal_gap: e.child("thermal_gap").map(|c| mm(c.arg(0))),
         thermal_bridge_width: e.child("thermal_bridge_width").or_else(|| e.child("thermal_width")).map(|c| mm(c.arg(0))),
@@ -738,26 +770,34 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
     if let Some(n) = m.resolved_spokes {
         b.rules.min_resolved_spokes = n;
     }
+    let nm = |v: Option<f64>| v.map(mm);
+    let classes = b.rules.netclasses_mut();
     for c in &s.net_classes {
-        b.rules.netclasses.push(NetClass {
+        classes.push(NetClass {
             name: c.name.clone(),
-            clearance: mm(c.clearance),
-            track_width: mm(c.track_width),
-            via_diameter: mm(c.via_diameter),
-            via_drill: mm(c.via_drill),
-            diff_pair_gap: mm(c.diff_pair_gap),
+            clearance: nm(c.clearance),
+            track_width: nm(c.track_width),
+            via_diameter: nm(c.via_diameter),
+            via_drill: nm(c.via_drill),
+            diff_pair_gap: nm(c.diff_pair_gap),
+            microvia_diameter: nm(c.microvia_diameter),
+            microvia_drill: nm(c.microvia_drill),
+            diff_pair_width: nm(c.diff_pair_width),
+            diff_pair_via_gap: nm(c.diff_pair_via_gap),
+            priority: c.priority,
             patterns: c.patterns.clone(),
         });
     }
     for (net, cls) in &s.assignments {
-        if let Some(i) = b.rules.netclasses.iter().position(|c| c.name == *cls) {
-            b.rules.net_to_class.insert(net.clone(), i);
+        if let Some(i) = b.rules.netclasses().iter().position(|c| c.name == *cls) {
+            b.rules.net_to_class_mut().entry(net.clone()).or_default().push(i);
         }
     }
-    if let Some(d) = b.rules.netclasses.iter().find(|c| c.name == "Default") {
-        b.rules.clearance = d.clearance;
-        b.rules.track_width = d.track_width;
-        b.rules.via_size = d.via_diameter;
-        b.rules.via_drill = d.via_drill;
+    if let Some(d) = b.rules.netclasses().iter().find(|c| c.name == "Default").cloned() {
+        let r = &mut b.rules;
+        r.clearance = d.clearance.unwrap_or(r.clearance);
+        r.track_width = d.track_width.unwrap_or(r.track_width);
+        r.via_size = d.via_diameter.unwrap_or(r.via_size);
+        r.via_drill = d.via_drill.unwrap_or(r.via_drill);
     }
 }

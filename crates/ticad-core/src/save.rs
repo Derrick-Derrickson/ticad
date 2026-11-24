@@ -17,7 +17,7 @@ fn l(v: Vec<Sexpr>) -> Sexpr {
 fn xy(head: &str, p: Point) -> Sexpr {
     l(vec![a(head), a(fmt_mm(p.x)), a(fmt_mm(p.y))])
 }
-fn fmt_angle(x: f64) -> String {
+pub(crate) fn fmt_angle(x: f64) -> String {
     let r = (x * 1e6).round() / 1e6;
     let s = format!("{r}");
     if s == "-0" { "0".into() } else { s }
@@ -67,6 +67,7 @@ pub fn via_node(b: &Board, v: &Via, nf: &NetFmtHandle) -> Sexpr {
     n.push(l(vec![a("size"), a(fmt_mm(v.size))]));
     n.push(l(vec![a("drill"), a(fmt_mm(v.drill))]));
     n.push(l(vec![a("layers"), st(v.layers.0.name()), st(v.layers.1.name())]));
+    n.extend(v.padstack.to_via_node());
     if v.locked {
         n.push(l(vec![a("locked"), a("yes")]));
     }
@@ -148,6 +149,10 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             Some("footprint") => match (cur_fps.get(uuid), orig_fps.get(uuid)) {
                 (Some(f), Some(o)) => {
                     let mut n = if f.pos != o.pos || f.angle != o.angle { patch_footprint(it, f, f.angle - o.angle) } else { it.clone() };
+                    let (ff, of) = (f.fields_for_save(), o.fields_for_save());
+                    if ff != of {
+                        n = crate::save_fields::patch_fields(&n, &ff, &of);
+                    }
                     if f.pads.iter().zip(&o.pads).any(|(a, c)| a.net != c.net) {
                         n = patch_pad_nets(&n, b, f, &nf);
                     }
@@ -180,6 +185,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::layerdefs::changed(orig_board, b) {
         // Only fails on a non-list root, which `orig` never is.
         let _ = ticad_model::layerdefs::write(b, &mut root);
+    }
+    if ticad_model::stack::changed(orig_board, b) {
+        let _ = ticad_model::stack::write(b, &mut root);
     }
     root
 }

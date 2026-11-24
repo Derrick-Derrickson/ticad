@@ -29,6 +29,7 @@ fn pad() -> Pad {
         clearance: Some(150_000),
         mask_margin: None,
         unused: UnusedLayers::default(),
+        padstack: Default::default(),
         zone_connect: None,
         thermal_gap: Some(250_000),
         thermal_bridge_width: None,
@@ -50,7 +51,7 @@ fn footprint() -> Footprint {
         graphics: vec![],
         net_tie_groups: vec![],
         attrs: vec![],
-        props: vec![],
+        fields: vec![],
         uuid: "f-1".into(),
     }
 }
@@ -79,6 +80,7 @@ fn via() -> Via {
         net: NetId(1),
         locked: true,
         unused: UnusedLayers::default(),
+        padstack: Default::default(),
         uuid: "v-1".into(),
     }
 }

@@ -135,3 +135,11 @@ fn full_registry_examples_round_trip_through_tl() {
         assert_eq!(typed(&reg, &id2, &params2), typed(&reg, &id, &params), "{line}");
     }
 }
+
+#[test]
+fn keep_params_show_no_default_in_usage() {
+    let reg = ticad_edit::commands::registry();
+    let u = ticad_dsl::generated::usage(reg.get("place.move").unwrap());
+    assert!(u.contains("[x:length(mm)]") && u.contains("[rotation:angle(deg)]"), "{u}");
+    assert!(!u.contains("NaN") && !u.contains("9223372036854"), "{u}");
+}

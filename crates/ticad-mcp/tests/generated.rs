@@ -42,7 +42,7 @@ fn every_registry_id_is_an_mcp_tool() {
         let want: BTreeSet<&str> = spec.params.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, want, "{name}");
         let required: BTreeSet<&str> = t.input_schema["required"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
-        let want_req: BTreeSet<&str> = spec.params.iter().filter(|p| p.default.is_none()).map(|p| p.name.as_str()).collect();
+        let want_req: BTreeSet<&str> = spec.params.iter().filter(|p| p.is_required()).map(|p| p.name.as_str()).collect();
         assert_eq!(required, want_req, "{name}");
     }
     let echo = tools.iter().find(|t| t.name == "test_echo").unwrap();
@@ -83,4 +83,16 @@ fn mcp_tool_names_unique() {
     assert!(!plain.iter().any(|t| t.name == "test_echo"));
     // Deterministic across calls.
     assert_eq!(serde_json::to_string(&tools).unwrap(), serde_json::to_string(&server().tool_list()).unwrap());
+}
+
+#[test]
+fn keep_params_publish_no_default_or_required() {
+    let reg = ticad_edit::commands::registry();
+    let schema = ticad_mcp::generated::input_schema(reg.get("place.move").unwrap());
+    let props = schema["properties"].as_object().unwrap();
+    for n in ["x", "y", "rotation"] {
+        assert!(props[n].get("default").is_none(), "{n}: {}", props[n]);
+    }
+    let required: Vec<&str> = schema["required"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert_eq!(required, ["ref"]);
 }

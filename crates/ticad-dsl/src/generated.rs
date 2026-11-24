@@ -99,6 +99,9 @@ pub fn usage(spec: &CommandSpec) -> String {
     let mut s = spec.id.clone();
     for p in &spec.params {
         match &p.default {
+            None if p.keep => s.push_str(&format!(" [{}:{}]", p.name, type_label(p))),
+            Some(d) if p.rest => s.push_str(&format!(" [{}:{}...={}]", p.name, type_label(p), quote(&value_text(d)))),
+            None if p.rest => s.push_str(&format!(" <{}:{}...>", p.name, type_label(p))),
             None => s.push_str(&format!(" <{}:{}>", p.name, type_label(p))),
             Some(d) => s.push_str(&format!(" [{}:{}={}]", p.name, type_label(p), quote(&value_text(d)))),
         }
@@ -116,8 +119,19 @@ pub fn parse_line(reg: &Registry, line: &str) -> Result<Option<(String, Params)>
     let mut params = Params::new();
     let mut next = 0;
     let mut named_seen = false;
+    let rest_at = spec.params.iter().position(|p| p.rest);
+    let mut rest_words: Vec<String> = Vec::new();
     for (tok, quote_at) in &toks[1..] {
         let named = tok.split_once('=').filter(|(n, _)| n.len() < quote_at.unwrap_or(usize::MAX));
+        // Trailing-words parameter: a word naming no declared parameter, or a positional value once
+        // the positions before it are filled, joins it.
+        if let Some(ri) = rest_at {
+            let unknown = named.is_some_and(|(n, _)| !spec.params.iter().any(|p| p.name == n));
+            if unknown || (named.is_none() && next >= ri) {
+                rest_words.push(tok.clone());
+                continue;
+            }
+        }
         let (p, val) = match named {
             Some((n, v)) => {
                 named_seen = true;
@@ -137,6 +151,15 @@ pub fn parse_line(reg: &Registry, line: &str) -> Result<Option<(String, Params)>
             return Err(format!("{}: parameter '{}' given twice; usage: {}", spec.id, p.name, usage(spec)));
         }
         params = params.text(&p.name, val);
+    }
+    if let Some(ri) = rest_at {
+        let name = &spec.params[ri].name;
+        if !rest_words.is_empty() {
+            if params.get(name).is_some() {
+                return Err(format!("{}: parameter '{name}' given twice; usage: {}", spec.id, usage(spec)));
+            }
+            params = params.text(name, &rest_words.join(" "));
+        }
     }
     Ok(Some((spec.id.clone(), params)))
 }
