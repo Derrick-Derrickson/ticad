@@ -1,6 +1,7 @@
 //! ticad core: editing session (ops, undo/redo, checkpoints), lossless save.
 
 pub mod changes;
+pub mod history;
 pub mod jobs;
 pub mod ops;
 pub mod save;
