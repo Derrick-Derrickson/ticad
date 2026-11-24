@@ -208,12 +208,12 @@ fn resolve(b: &Board, t: &str) -> Result<Target, String> {
 }
 
 fn unknown_prop(cmd: &str, name: &str, kind: ItemKind) -> String {
-    let valid: Vec<&str> = kind_props(kind).iter().map(|p| p.name).collect();
+    let valid: Vec<String> = kind_props(kind).iter().map(|p| format!("{} [{}]", p.name, type_name(p.ty))).collect();
     format!("{cmd}: unknown property '{name}' for {} (valid: {})", kind.name(), valid.join(", "))
 }
 
 fn unknown_setting(cmd: &str, name: &str) -> String {
-    let valid: Vec<&str> = SETTINGS.iter().map(|(p, _)| *p).collect();
+    let valid: Vec<String> = SETTINGS.iter().map(|(p, ty)| format!("{p} [{}]", type_name(*ty))).collect();
     format!("{cmd}: unknown setting '{name}' (valid: {})", valid.join(", "))
 }
 
@@ -328,15 +328,27 @@ fn set_item_prop(e: &Engine, item: &mut Item, cmd: &str, name: &str, text: &str)
     reflected_set(item, name, v).map_err(|er| format!("{cmd}: {er}"))
 }
 
-/// `name=value` words, separated by spaces.
-fn pairs(props: &str) -> Result<Vec<(&str, &str)>, String> {
-    props
-        .split_whitespace()
-        .map(|w| match w.split_once('=') {
-            Some((k, v)) if !k.is_empty() => Ok((k, v)),
-            _ => Err(format!("expected name=value, got '{w}'")),
-        })
-        .collect()
+/// Whether a word starts a new `name=value` (a plain name before the first `=`).
+fn pair_start(w: &str) -> Option<(&str, &str)> {
+    let (k, v) = w.split_once('=')?;
+    (!k.is_empty() && k.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.')).then_some((k, v))
+}
+
+/// `name=value` groups. The words after a `=` up to the next `name=` belong to the value, so
+/// `Size=0.5mm 0.6mm` and `Value=my part` are one value each.
+fn pairs(props: &str) -> Result<Vec<(&str, String)>, String> {
+    let mut out: Vec<(&str, String)> = Vec::new();
+    for w in props.split_whitespace() {
+        if let Some((k, v)) = pair_start(w) {
+            out.push((k, v.to_owned()));
+        } else if let Some(last) = out.last_mut() {
+            last.1.push(' ');
+            last.1.push_str(w);
+        } else {
+            return Err(format!("expected name=value, got '{w}'"));
+        }
+    }
+    Ok(out)
 }
 
 /// A new item of a kind with default values. Pads belong to a footprint and have no default
@@ -430,14 +442,14 @@ fn add(e: &mut Engine, kind: &str, props: &str) -> Result<String, String> {
     let uuid = new_uuid();
     let mut item = new_item(kind, uuid.clone()).ok_or_else(|| format!("object.add: a {} belongs to a footprint and is not added alone", kind.name()))?;
     for (name, text) in pairs(props)? {
-        set_item_prop(e, &mut item, "object.add", name, text)?;
+        set_item_prop(e, &mut item, "object.add", name, &text)?;
     }
     e.apply(vec![Op::Add(item)]).map_err(|x| x.0)?;
     Ok(format!("added {} {uuid}", kind.name()))
 }
 
 /// The operations a `set` makes: one replacement per item, or one setting change per setting.
-fn plan_set(e: &Engine, target: &str, list: &[(&str, &str)]) -> Result<Vec<Op>, String> {
+fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>, String> {
     let b = board(e)?;
     match resolve(b, target)? {
         Target::Design => list

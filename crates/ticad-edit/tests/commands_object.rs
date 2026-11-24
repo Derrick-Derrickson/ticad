@@ -129,3 +129,34 @@ fn object_commands_are_single_undo_steps() {
     e.undo().unwrap();
     assert_eq!(saved(&mut e, "h"), before);
 }
+
+#[test]
+fn object_set_takes_points_and_sizes_and_reads_them_back() {
+    let mut e = engine();
+    let uuid = added_uuid(&call(&mut e, "object.add", &[("kind", "track"), ("props", "Start=1mm 2mm End=3mm 4mm Width=0.3mm")]));
+    let r = call(&mut e, "object.set", &[("target", &uuid), ("props", "Start=5mm 6mm")]);
+    assert!(!r.is_error, "{}", r.text);
+    let r = call(&mut e, "object.get", &[("target", &uuid), ("prop", "Start")]);
+    assert!(!r.is_error, "{}", r.text);
+    let shown = r.text.trim().rsplit('=').next().unwrap().trim().to_string();
+    let again = call(&mut e, "object.set", &[("target", &uuid), ("props", &format!("Start={shown}"))]);
+    assert!(!again.is_error, "a shown point must be settable: {}", again.text);
+    assert_eq!(call(&mut e, "object.get", &[("target", &uuid), ("prop", "Start")]).text, r.text);
+
+    let r = call(&mut e, "object.set", &[("target", "U3.1"), ("props", "Number=A1 Size=0.5mm 0.6mm")]);
+    assert!(!r.is_error, "{}", r.text);
+    let r = call(&mut e, "object.get", &[("target", "U3.A1"), ("prop", "Size")]);
+    assert!(r.text.contains("0.5") && r.text.contains("0.6"), "{}", r.text);
+    let r = call(&mut e, "object.get", &[("target", "U3.A1"), ("prop", "Number")]);
+    assert!(r.text.contains("A1"), "{}", r.text);
+}
+
+#[test]
+fn unknown_property_errors_list_types() {
+    let mut e = engine();
+    let uuid = added_uuid(&call(&mut e, "object.add", &[("kind", "track")]));
+    let r = call(&mut e, "object.set", &[("target", &uuid), ("props", "Bogus=1")]);
+    assert!(r.text.contains("Start [point"), "{}", r.text);
+    let r = call(&mut e, "object.set", &[("target", "design"), ("props", "Bogus=1")]);
+    assert!(r.is_error && r.text.contains("[length") , "{}", r.text);
+}
