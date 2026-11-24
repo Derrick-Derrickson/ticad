@@ -5,7 +5,7 @@
 //! gaps + spokes, then island removal and min-width opening; results are fractured into
 //! single outlines (KiCad's `filled_polygon` form).
 
-use rayon::prelude::*;
+use ticad_geom::par::{par_items, NoCtx};
 use ticad_rules::Resolver;
 use ticad_rules::Subject;
 use ticad_geom::poly::{self, End, Join, Polys, Rule};
@@ -54,6 +54,10 @@ fn prim_shape(p: &Prim, extra: f64) -> Polys {
         }
     }
 }
+
+/// Zones whose bounding box is taller than this are split into horizontal strips when their
+/// knockouts are merged (REQ_UI_293). Corpus zones are below it, so their results do not change.
+pub const STRIP_SPAN: i64 = 150_000_000;
 
 /// Outward margin on knockouts (KiCad: polygonisation error is placed outside clearances).
 fn knock_margin() -> f64 {
@@ -167,25 +171,22 @@ pub fn fill_all(b: &Board) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
     order.sort_by_key(|&i| std::cmp::Reverse(b.zones[i].priority));
     let mut out: Vec<Vec<(LayerId, Vec<Point>)>> = vec![Vec::new(); b.zones.len()];
     let mut stats = FillStats::default();
-    // Zones are filled priority level by priority level; within a level, in parallel.
+    // Zones are filled priority wave by priority wave. The unit of work is one (zone, layer)
+    // pair; a wave's pairs run in parallel and see only the fills of earlier waves.
     let mut done: Vec<(usize, LayerId, Polys)> = Vec::new();
     let mut k = 0;
     while k < order.len() {
         let pri = b.zones[order[k]].priority;
         let level: Vec<usize> = order[k..].iter().copied().take_while(|&i| b.zones[i].priority == pri).collect();
         k += level.len();
-        let results: Vec<(usize, LayerId, Polys)> = level
-            .par_iter()
-            .flat_map_iter(|&zi| {
-                let z = &b.zones[zi];
-                let layers: Vec<LayerId> = z.layers.copper().iter().collect();
-                let done = &done;
-                let board_inset = &board_inset;
-                let idx = &idx;
-                let res = &res;
-                layers.into_iter().map(move |l| (zi, l, fill_zone_layer(b, idx, res, zi, l, board_inset.as_ref(), done)))
-            })
-            .collect();
+        let mut units: Vec<(usize, LayerId)> = Vec::new();
+        for &zi in &level {
+            units.extend(b.zones[zi].layers.copper().iter().map(|l| (zi, l)));
+        }
+        let results: Vec<(usize, LayerId, Polys)> = par_items(&units, &NoCtx, |_, &(zi, l), _| {
+            (zi, l, fill_zone_layer(b, &idx, &res, zi, l, board_inset.as_ref(), &done))
+        })
+        .expect("NoCtx never cancels");
         done.extend(results);
     }
     for (zi, l, polys) in done {
@@ -332,7 +333,10 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
             knock.extend(poly::offset(polys.clone(), c, Join::Round));
         }
     }
-    let knock = poly::union_all(knock);
+    let knock = match strip_rects(zb, STRIP_SPAN) {
+        strips if strips.len() > 1 => union_in_strips(knock, &strips),
+        _ => poly::union_all(knock),
+    };
     let mut all = knock.clone();
     all.extend(gaps);
     let all = poly::union_all(all);
@@ -354,6 +358,42 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
         fill = remove_islands(b, idx, z, l, fill);
     }
     fill
+}
+
+/// The strips of `zb` in order: horizontal bands of height `span`, bottom to top. Adjacent strips
+/// share their edge, and the strips cover `zb` exactly. A zone no taller than `span` gives one strip.
+pub fn strip_rects(zb: Rect, span: i64) -> Vec<Rect> {
+    if zb.is_empty() || span <= 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut y = zb.min.y;
+    while y < zb.max.y {
+        let y1 = y.saturating_add(span).min(zb.max.y);
+        out.push(Rect { min: ticad_model::Point::new(zb.min.x, y), max: ticad_model::Point::new(zb.max.x, y1) });
+        y = y1;
+    }
+    out
+}
+
+/// Union of a knockout set, computed strip by strip: each strip clips the set on its own (in
+/// parallel), and the clipped pieces are unioned in strip order, so the result does not depend on
+/// task timing. Equal as a set to `union_all(knock)` when the strips cover the knockouts.
+pub fn union_in_strips(knock: Polys, strips: &[Rect]) -> Polys {
+    let pieces: Vec<Polys> = par_items(strips, &NoCtx, |_, r, _| {
+        let ring: Vec<P> = [
+            (r.min.x, r.min.y),
+            (r.max.x, r.min.y),
+            (r.max.x, r.max.y),
+            (r.min.x, r.max.y),
+        ]
+        .iter()
+        .map(|&(x, y)| P::new(x as f64, y as f64))
+        .collect();
+        poly::intersection(knock.clone(), Polys::ring(&ring), Rule::NonZero)
+    })
+    .expect("NoCtx never cancels");
+    pieces.into_iter().fold(Polys::new(), |acc, piece| poly::union(acc, piece, Rule::NonZero))
 }
 
 fn text_bbox(g: &Graphic) -> Option<Vec<P>> {
