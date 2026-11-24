@@ -161,6 +161,12 @@ fn effective_connection(z: &Zone, p: &Pad) -> ZoneConnection {
 
 /// Fill every (non-keepout) zone of the board; returns new fills per zone index.
 pub fn fill_all(b: &Board) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
+    fill_all_with_span(b, STRIP_SPAN)
+}
+
+/// `fill_all` with the strip span given: zones whose bounding box is taller than `span` merge
+/// their knockouts strip by strip. `i64::MAX` never splits, which is the unsplit reference.
+pub fn fill_all_with_span(b: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
     let idx = CopperIndex::build(&strip_fills(b));
     let res = Resolver::new(b);
     let board = board_region(b);
@@ -183,8 +189,10 @@ pub fn fill_all(b: &Board) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
         for &zi in &level {
             units.extend(b.zones[zi].layers.copper().iter().map(|l| (zi, l)));
         }
+        // Temporaries (Clipper paths, point vectors) use the global allocator, not the worker's
+        // `Scratch`: that holds integer points and bytes only (see T1.052 in the stage plan).
         let results: Vec<(usize, LayerId, Polys)> = par_items(&units, &NoCtx, |_, &(zi, l), _| {
-            (zi, l, fill_zone_layer(b, &idx, &res, zi, l, board_inset.as_ref(), &done))
+            (zi, l, fill_zone_layer(b, &idx, &res, zi, l, board_inset.as_ref(), &done, span))
         })
         .expect("NoCtx never cancels");
         done.extend(results);
@@ -212,7 +220,9 @@ fn zone_subject(zi: usize, z: &Zone) -> Subject<'static> {
     Subject { item: ItemRef::ZoneFill { zone: zi as u32, fill: 0 }, net: z.net, prims: &[] }
 }
 
-fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: LayerId, board: Option<&Polys>, done: &[(usize, LayerId, Polys)]) -> Polys {
+// Eight arguments: the inputs are the board snapshot, the index, the resolver and the wave state.
+#[allow(clippy::too_many_arguments)]
+fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: LayerId, board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64) -> Polys {
     let z = &b.zones[zi];
     if z.outline.is_empty() {
         return Polys::new();
@@ -334,10 +344,11 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
             knock.extend(poly::offset(polys.clone(), c, Join::Round));
         }
     }
-    let knock = match strip_rects(zb, STRIP_SPAN) {
-        strips if strips.len() > 1 => union_in_strips(knock, &strips),
-        _ => poly::union_all(knock),
-    };
+    // The strip path keeps only the part of the knockouts inside `zb`. That is enough: `region`
+    // (the fill's outline) lies inside `zb`, so the difference and the spoke clip below do not
+    // see the dropped part, and `remove_islands` does not use the knockouts.
+    let strips = strip_rects(zb, span);
+    let knock = if strips.len() > 1 { union_in_strips(knock, &strips) } else { poly::union_all(knock) };
     let mut all = knock.clone();
     all.extend(gaps);
     let all = poly::union_all(all);
@@ -377,24 +388,54 @@ pub fn strip_rects(zb: Rect, span: i64) -> Vec<Rect> {
     out
 }
 
-/// Union of a knockout set, computed strip by strip: each strip clips the set on its own (in
-/// parallel), and the clipped pieces are unioned in strip order, so the result does not depend on
-/// task timing. Equal as a set to `union_all(knock)` when the strips cover the knockouts.
+/// The four corners of `r` as a ring.
+fn rect_ring(r: Rect) -> Vec<P> {
+    vec![
+        P::new(r.min.x as f64, r.min.y as f64),
+        P::new(r.max.x as f64, r.min.y as f64),
+        P::new(r.max.x as f64, r.max.y as f64),
+        P::new(r.min.x as f64, r.max.y as f64),
+    ]
+}
+
+/// Union of a knockout set, computed strip by strip (REQ_UI_293). The result is the part of the
+/// knockouts inside the strips, so when the strips cover a zone's bounding box it equals
+/// `union_all(knock)` inside that box, and outside the box it is empty. Each strip clips only the
+/// rings whose vertical extent overlaps it, in parallel; the clipped pieces are concatenated in
+/// strip order and unioned once, so the result does not depend on task timing.
 pub fn union_in_strips(knock: Polys, strips: &[Rect]) -> Polys {
-    let pieces: Vec<Polys> = par_items(strips, &NoCtx, |_, r, _| {
-        let ring: Vec<P> = [
-            (r.min.x, r.min.y),
-            (r.max.x, r.min.y),
-            (r.max.x, r.max.y),
-            (r.min.x, r.max.y),
-        ]
-        .iter()
-        .map(|&(x, y)| P::new(x as f64, y as f64))
+    union_in_strips_counted(knock, strips).0
+}
+
+/// `union_in_strips`, and the number of knockout rings handed to the strips in total (the work
+/// count: each ring is handed to every strip its extent overlaps).
+pub fn union_in_strips_counted(knock: Polys, strips: &[Rect]) -> (Polys, usize) {
+    // Vertical extent of each ring, computed once before the fan-out.
+    let rings: Vec<(f64, f64, Vec<P>)> = knock
+        .rings()
+        .into_iter()
+        .map(|r| {
+            let (lo, hi) = r.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
+            (lo, hi, r)
+        })
         .collect();
-        poly::intersection(knock.clone(), Polys::ring(&ring), Rule::NonZero)
+    let parts: Vec<(Polys, usize)> = par_items(strips, &NoCtx, |_, s, _| {
+        let (y0, y1) = (s.min.y as f64, s.max.y as f64);
+        let near: Vec<Vec<P>> = rings.iter().filter(|(lo, hi, _)| *hi >= y0 && *lo <= y1).map(|(_, _, r)| r.clone()).collect();
+        if near.is_empty() {
+            return (Polys::new(), 0);
+        }
+        let n = near.len();
+        (poly::intersection(Polys::from(near), Polys::ring(&rect_ring(*s)), Rule::NonZero), n)
     })
     .expect("NoCtx never cancels");
-    pieces.into_iter().fold(Polys::new(), |acc, piece| poly::union(acc, piece, Rule::NonZero))
+    let mut joined = Polys::new();
+    let mut work = 0;
+    for (piece, n) in parts {
+        work += n;
+        joined.extend(piece);
+    }
+    (poly::union_all(joined), work)
 }
 
 fn text_bbox(g: &Graphic) -> Option<Vec<P>> {
