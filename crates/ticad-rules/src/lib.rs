@@ -13,6 +13,7 @@ pub mod groups;
 pub mod file;
 pub mod model;
 pub mod netclass;
+pub mod precedence;
 pub mod resolver;
 pub mod scope;
 pub mod sets;
