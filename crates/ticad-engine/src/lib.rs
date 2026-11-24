@@ -1034,7 +1034,15 @@ impl Engine {
         use ticad_gpu::{device, GpuPool};
         let want = std::env::var("TICAD_COMPUTE_GPU").ok().filter(|s| !s.trim().is_empty());
         match (&self.gpu, want) {
-            (Some(g), None) => Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), Vec::new())),
+            (Some(g), None) => {
+                // A device set from outside (the UI's) still leaves the other hardware GPUs to
+                // compute, as `GpuPool::open` does; with none, compute shares the render device.
+                let others = match (&g.adapter_info, g.kind()) {
+                    (Some(info), device::DeviceKind::Hardware) => device::open_other_hardware(info),
+                    _ => Vec::new(),
+                };
+                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), others))
+            }
             (Some(g), Some(w)) => {
                 let other = device::open(Some(&w)).ok()?;
                 Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), vec![other]))
