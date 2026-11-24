@@ -4,8 +4,10 @@
 //! * `model`: `Rule`, `MinOptMax`, `LayerSel`.
 //! * `scope`: the condition-expression language and its evaluator.
 //! * `file`: the `.kicad_dru` parser.
+//! * `diffpair`: differential pairs, inferred from names or defined by the user.
 //! * `resolver`: clearance, hole clearance, item limits and the GPU encoding.
 
+pub mod diffpair;
 pub mod file;
 pub mod model;
 pub mod netclass;
