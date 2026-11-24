@@ -93,8 +93,18 @@ fn runs(line: &str) -> Vec<(String, f64, f64, bool)> {
 
 /// Stroked text: polylines in board coordinates (each inner Vec is one pen-down stroke),
 /// plus the text's bounding box corners (4 points, rotated) including the stroke thickness.
+/// KiCad's italic shear: horizontal shift per unit of height above the baseline (about 7 degrees).
+pub const ITALIC_TILT: f64 = 0.125;
+
 #[allow(clippy::too_many_arguments)]
 pub fn stroke(at: Point, text: &str, size: (Nm, Nm), thickness: Nm, angle: f64, mirror: bool, justify: &str) -> (Vec<Vec<Point>>, [Point; 4]) {
+    stroke_styled(at, text, size, thickness, angle, mirror, justify, false)
+}
+
+/// [`stroke`] with the italic option: each glyph point is sheared by [`ITALIC_TILT`] about its
+/// line's baseline before mirroring and rotation.
+#[allow(clippy::too_many_arguments)]
+pub fn stroke_styled(at: Point, text: &str, size: (Nm, Nm), thickness: Nm, angle: f64, mirror: bool, justify: &str, italic: bool) -> (Vec<Vec<Point>>, [Point; 4]) {
     // KiCad writes (size HEIGHT WIDTH).
     let (sy, sx) = (size.0 as f64, size.1 as f64);
     let lines: Vec<&str> = text.split('\n').collect();
@@ -139,6 +149,7 @@ pub fn stroke(at: Point, text: &str, size: (Nm, Nm), thickness: Nm, angle: f64, 
                         .iter()
                         .map(|&(gx, gy)| {
                             let (px, py) = (x + gx * rsx, rbase + gy * rsy);
+                            let px = if italic { px - ITALIC_TILT * (py - base) } else { px };
                             lx = lx.min(px);
                             hx = hx.max(px);
                             ly = ly.min(py);
