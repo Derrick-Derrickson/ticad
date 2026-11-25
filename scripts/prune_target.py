@@ -51,6 +51,9 @@ def prune(target: Path) -> int:
                 for f in files:
                     freed += f.stat().st_size
                     f.unlink()
+                # Without its artefacts, cargo must not think this build is still fresh.
+                for fp in (target / "debug" / ".fingerprint").glob(f"*-{h}"):
+                    shutil.rmtree(fp, ignore_errors=True)
     return freed
 
 
