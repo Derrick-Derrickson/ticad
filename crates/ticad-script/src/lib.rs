@@ -12,6 +12,8 @@ mod interp;
 #[cfg(feature = "python")]
 mod board;
 #[cfg(feature = "python")]
+mod commit;
+#[cfg(feature = "python")]
 mod module;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,6 +32,20 @@ pub trait Host: Send + Sync + 'static {
     /// The committed board as a snapshot taken on the commit thread (`ticad.board` lists its
     /// objects from it). Hosts without a board refuse.
     fn board(&self) -> Result<Arc<Board>, String> {
+        Err("this host has no board".to_owned())
+    }
+    /// Opens a commit scope on the board (`with ticad.commit(title):`, see `Session::begin_scope`):
+    /// the commits made until the matching `end_commit` or `abort_commit` are one history entry.
+    /// Returns the mark that `abort_commit` takes. Scopes nest.
+    fn begin_commit(&self) -> Result<usize, String> {
+        Err("this host has no board".to_owned())
+    }
+    /// Closes the innermost commit scope, keeping its changes as one history entry titled `title`.
+    fn end_commit(&self, _title: &str) -> Result<(), String> {
+        Err("this host has no board".to_owned())
+    }
+    /// Closes the innermost commit scope by undoing its changes (no history entry).
+    fn abort_commit(&self, _mark: usize) -> Result<(), String> {
         Err("this host has no board".to_owned())
     }
 }
