@@ -798,9 +798,26 @@ fn patch_dimension_node(orig: &Sexpr, d: &annot::Dimension) -> Sexpr {
         None => remove_child(&mut n, "orientation"),
     }
     if annot::Dimension::from_node(orig).map(|o| o.kind) != Some(d.kind) {
-        match fresh.child("prefix") {
-            Some(v) => set_child(&mut n, "prefix", v.clone()),
-            None => remove_child(&mut n, "prefix"),
+        // KiCad keeps the prefix inside `(format ...)`; there is no top-level prefix.
+        remove_child(&mut n, "prefix");
+        let prefix = fresh.child("format").and_then(|f| f.child("prefix")).cloned();
+        if n.child("format").is_none() {
+            if let Some(p) = &prefix {
+                set_child(&mut n, "format", Sexpr::list(vec![Sexpr::atom("format"), p.clone()]));
+            }
+        } else {
+            match &prefix {
+                Some(p) => {
+                    if let Some(f) = n.child_mut("format") {
+                        set_child(f, "prefix", p.clone());
+                    }
+                }
+                None => {
+                    if let Some(f) = n.child_mut("format") {
+                        remove_child(f, "prefix");
+                    }
+                }
+            }
         }
     }
     n

@@ -9,7 +9,7 @@
 //! in [`crate::annot::dim_round`].
 //!
 //! The KiCad node is `(dimension (type aligned|orthogonal|radial|center) (layer ..) (uuid ..)
-//! (pts ..) (height ..) [(orientation 0|1)] [(prefix ..)])`, with exactly two `pts` in every case.
+//! (pts ..) (height ..) [(orientation 0|1)] [(format (prefix ..))])`, with exactly two `pts` in every case.
 //! The anchors are not in the node: KiCad has no place for them, so they go to the board's
 //! extension properties (see [`write`] and [`read`]). The kinds KiCad has no type for are written
 //! as follows, and their extension property carries the rest:
@@ -257,7 +257,7 @@ impl Dimension {
             v.push(node("orientation", vec![Sexpr::atom(o)]));
         }
         if let Some(p) = prefix_for(self.kind) {
-            v.push(node("prefix", vec![Sexpr::string(p)]));
+            v.push(node("format", vec![node("prefix", vec![Sexpr::string(p)])]));
         }
         Sexpr::list(v)
     }
@@ -280,7 +280,7 @@ impl Dimension {
         if !e.is("dimension") {
             return None;
         }
-        let prefix = e.child("prefix").and_then(|p| p.arg(0)).and_then(Sexpr::as_str).unwrap_or("");
+        let prefix = e.child("format").and_then(|f| f.child("prefix")).and_then(|p| p.arg(0)).and_then(Sexpr::as_str).unwrap_or("");
         let kind = match e.child("type")?.arg(0)?.as_str()? {
             "aligned" => DimKind::Aligned,
             "radial" if prefix.contains(DIAMETER_MARK) => DimKind::Diameter,
