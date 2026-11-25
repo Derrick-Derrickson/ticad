@@ -19,8 +19,9 @@ use ticad_sexpr::Sexpr;
 pub const PAD_KEY: &str = "padstack_extra";
 /// Board extension property: a map from via uuid to that via's `extra_to_value`.
 pub const VIA_KEY: &str = "via_padstack_extra";
-/// Board extension property: a map from pad or via uuid to that padstack's `drill_to_value`
-/// (back-drill and post-machining). Layers are named in the file and resolved by identity on read.
+/// Board extension property: a map from pad or via uuid to that padstack's `stub_to_value`
+/// (the stub back-drill cuts, the only drill KiCad cannot express). Back-drills with a stop layer
+/// and post-machining are KiCad nodes on the pad or via, read and written with it.
 pub const DRILL_KEY: &str = "padstack_drill";
 
 /// Load the per-layer shapes of the pads of footprint `f` (`e` is its node).
@@ -126,31 +127,53 @@ pub enum Face {
     Bottom,
 }
 
-/// Which face(s) a back-drill cuts from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BackDrillSide {
-    Top,
-    Bottom,
-    Both,
-}
-
 /// How far a back-drill goes from its face.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackDrillStop {
-    /// Down to the layer's depth. The stop layer keeps its copper; it is referenced by stack
-    /// identity, so it survives renaming and reordering of the other layers.
+    /// Down to the top face of this copper layer, which keeps its copper. The layer is referenced
+    /// by stack identity, so it survives renaming and reordering of the other layers.
     Layer(LayerUid),
-    /// Down to a depth that leaves a stub of this length (copper beyond the drill end, measured
-    /// from the far face) on the barrel.
+    /// Down to a depth that leaves a stub of this length on the barrel: the copper between the
+    /// drill end and the far face. KiCad has no node for a stub, so it is kept in the board
+    /// extension (see `stub_to_value`).
     Stub(Nm),
 }
 
-/// A back-drill of the barrel from one or both faces, with its own diameter.
+/// One back-drill cut from one face: how far it goes and its own diameter.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BackDrill {
-    pub side: BackDrillSide,
+pub struct BackDrillCut {
     pub stop: BackDrillStop,
     pub size: Nm,
+}
+
+/// The back-drills of a barrel: at most one cut from the top and one from the bottom. Each face
+/// has its own stop and diameter, so the two may differ (KiCad keeps them apart too).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BackDrill {
+    pub top: Option<BackDrillCut>,
+    pub bottom: Option<BackDrillCut>,
+}
+
+impl BackDrill {
+    pub fn is_empty(&self) -> bool {
+        self.top.is_none() && self.bottom.is_none()
+    }
+
+    /// Where the top cut ends and where the bottom cut starts, as depths from the top copper face
+    /// (see `copper_depths`). A cut whose stop layer is not a copper layer of `stack` has no end
+    /// here, so it cuts nothing; integrity reports it.
+    pub fn ends(&self, stack: &LayerStack) -> (Option<Nm>, Option<Nm>) {
+        let copper = copper_depths(stack);
+        let total = barrel_length(stack);
+        let end = |cut: &BackDrillCut, face: Face| match cut.stop {
+            BackDrillStop::Layer(uid) => copper.iter().find(|c| c.0 == uid).map(|c| c.2),
+            BackDrillStop::Stub(l) => Some(match face {
+                Face::Top => total - l,
+                Face::Bottom => l,
+            }),
+        };
+        (self.top.as_ref().and_then(|c| end(c, Face::Top)), self.bottom.as_ref().and_then(|c| end(c, Face::Bottom)))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,14 +198,16 @@ pub struct PostMachining {
 /// mode one entry per copper layer (a layer without an entry falls back to the owner's shape).
 /// `extra` is keyed by the actual copper layer and holds anti-pad, thermal and keep-out shapes;
 /// KiCad has no node for them, so they are stored as an extension value (see `extra_to_value`).
-/// `back_drill` and `post_machining` are stored with the board (see `drill_to_value`).
+/// `back_drill` is written as KiCad `backdrill` nodes for layer stops and as an extension value
+/// for stubs; `post_machining` is written as KiCad `front_post_machining` and
+/// `back_post_machining` nodes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Padstack {
     pub uuid: String,
     pub mode: PadstackMode,
     pub layers: Vec<(LayerId, LayerShape)>,
     pub extra: Vec<(LayerId, LayerExtra)>,
-    pub back_drill: Option<BackDrill>,
+    pub back_drill: BackDrill,
     pub post_machining: Vec<PostMachining>,
 }
 
@@ -298,53 +323,110 @@ impl Padstack {
         Padstack { uuid: String::new(), mode, layers, ..Default::default() }
     }
 
-    /// The copper layers that keep the barrel after the back-drill, top to bottom. Without a
-    /// back-drill that is every copper layer of `stack`. Depths are measured from the top face.
-    /// A layer stop names a layer whose identity is not in `stack` and cuts nothing.
+    /// The copper layers that keep the barrel after the back-drills, top to bottom. Without a
+    /// back-drill that is every copper layer of `stack`. Depths are measured from the outer copper
+    /// (solder mask is not counted; see `copper_depths`).
     pub fn copper_span_after_backdrill(&self, stack: &LayerStack) -> Vec<LayerId> {
-        let copper = copper_depths(stack);
-        let Some(bd) = &self.back_drill else { return copper.iter().map(|c| c.1).collect() };
-        let total = stack.total_thickness();
-        // Depth of the end of the cut from the top face, and from the bottom face.
-        let end = |uid: &LayerUid| copper.iter().find(|c| c.0 == *uid).map(|c| c.2);
-        let (from_top, from_bottom) = match (&bd.stop, bd.side) {
-            (BackDrillStop::Layer(uid), BackDrillSide::Top) => (end(uid), None),
-            (BackDrillStop::Layer(uid), BackDrillSide::Bottom) => (None, end(uid)),
-            (BackDrillStop::Layer(uid), BackDrillSide::Both) => (end(uid), end(uid)),
-            (BackDrillStop::Stub(l), BackDrillSide::Top) => (Some(total - l), None),
-            (BackDrillStop::Stub(l), BackDrillSide::Bottom) => (None, Some(*l)),
-            (BackDrillStop::Stub(l), BackDrillSide::Both) => (Some(total - l), Some(*l)),
-        };
-        // From the top, copper above the end goes; from the bottom, copper below the end goes.
-        copper
-            .iter()
-            .filter(|(_, _, d)| !(from_top.is_some_and(|e| *d < e) || from_bottom.is_some_and(|e| *d > e)))
-            .map(|c| c.1)
+        let (top, bottom) = self.back_drill.ends(stack);
+        // Copper above the top cut's end goes; copper below the bottom cut's start goes.
+        copper_depths(stack).into_iter().filter(|(_, _, d)| top.is_none_or(|e| *d >= e) && bottom.is_none_or(|e| *d <= e)).map(|c| c.1).collect()
+    }
+
+    /// Set the stub back-drill cuts from the board extension value `v` (see `stub_to_value`).
+    /// Parts that do not parse are dropped. A face the value does not name keeps its cut.
+    pub fn set_stub_from_value(&mut self, v: &Value) {
+        let Value::Map(m) = v else { return };
+        for (name, slot) in [("top", &mut self.back_drill.top), ("bottom", &mut self.back_drill.bottom)] {
+            let Some(Value::Map(c)) = m.get(name) else { continue };
+            if let (Some(Value::Length(size)), Some(Value::Length(stub))) = (c.get("size"), c.get("stub")) {
+                *slot = Some(BackDrillCut { stop: BackDrillStop::Stub(*stub), size: *size });
+            }
+        }
+    }
+
+    /// The board extension value holding the stub back-drill cuts, or `None` when there are none.
+    /// Layer-stop cuts are KiCad nodes (see `backdrill_nodes`) and are not repeated here.
+    pub fn stub_to_value(&self) -> Option<Value> {
+        let mut m = BTreeMap::new();
+        for (name, cut) in [("top", &self.back_drill.top), ("bottom", &self.back_drill.bottom)] {
+            if let Some(BackDrillCut { stop: BackDrillStop::Stub(stub), size }) = cut {
+                let c = BTreeMap::from([("size".to_owned(), Value::Length(*size)), ("stub".to_owned(), Value::Length(*stub))]);
+                m.insert(name.to_owned(), Value::Map(c));
+            }
+        }
+        (!m.is_empty()).then_some(Value::Map(m))
+    }
+
+    /// The KiCad `backdrill` nodes of a pad or via: one per cut with a layer stop, naming the
+    /// face's copper layer and the stop layer. A cut whose stop is not in `stack` has no node.
+    pub fn backdrill_nodes(&self, stack: &LayerStack) -> Vec<Sexpr> {
+        let a = |s: &str| Sexpr::Atom(s.to_owned());
+        let l = Sexpr::List;
+        let faces = [(&self.back_drill.top, LayerId::F_CU), (&self.back_drill.bottom, LayerId::B_CU)];
+        faces
+            .into_iter()
+            .filter_map(|(cut, face)| {
+                let cut = cut.as_ref()?;
+                let BackDrillStop::Layer(uid) = cut.stop else { return None };
+                let stop = stack.layer_by_uid(uid)?;
+                Some(l(vec![
+                    a("backdrill"),
+                    l(vec![a("size"), a(&fmt_mm(cut.size))]),
+                    l(vec![a("layers"), Sexpr::Str(face.name()), Sexpr::Str(stop.name.clone())]),
+                ]))
+            })
             .collect()
     }
 
-    /// Set the back-drill and post-machining from the board value `v` (see `drill_to_value`).
-    /// Parts that do not parse are dropped.
-    pub fn set_drill_from_value(&mut self, v: &Value, stack: &LayerStack) {
-        let Value::Map(m) = v else { return };
-        self.back_drill = m.get("back_drill").and_then(|x| back_drill_from_value(x, stack));
-        self.post_machining = match m.get("post_machining") {
-            Some(Value::List(items)) => items.iter().filter_map(post_machining_from_value).collect(),
-            _ => Vec::new(),
-        };
+    /// The KiCad `front_post_machining` and `back_post_machining` nodes of a pad or via, in the
+    /// order of `post_machining`.
+    pub fn post_machining_nodes(&self) -> Vec<Sexpr> {
+        let a = |s: &str| Sexpr::Atom(s.to_owned());
+        let l = Sexpr::List;
+        self.post_machining
+            .iter()
+            .map(|p| {
+                let head = match p.face {
+                    Face::Top => "front_post_machining",
+                    Face::Bottom => "back_post_machining",
+                };
+                let mode = match p.mode {
+                    PostMachiningMode::Counterbore => "counterbore",
+                    PostMachiningMode::Countersink => "countersink",
+                };
+                l(vec![
+                    a(head),
+                    l(vec![a("mode"), a(mode)]),
+                    l(vec![a("size"), a(&fmt_mm(p.size))]),
+                    l(vec![a("depth"), a(&fmt_mm(p.depth))]),
+                    l(vec![a("angle"), a(&fmt_f(p.angle))]),
+                ])
+            })
+            .collect()
     }
 
-    /// The board extension value holding the back-drill and post-machining, or `None` when
-    /// neither is set. Layers are written by name.
-    pub fn drill_to_value(&self, stack: &LayerStack) -> Option<Value> {
-        let mut m = BTreeMap::new();
-        if let Some(v) = self.back_drill.as_ref().and_then(|bd| back_drill_value(bd, stack)) {
-            m.insert("back_drill".to_owned(), v);
+    /// Read the KiCad `backdrill`, `front_post_machining` and `back_post_machining` children of a
+    /// pad or via node `e`, in file order. Layers are resolved against `stack`, so this needs the
+    /// stack read first (`LayerUid(0)` marks a stop name the stack does not have).
+    pub fn read_drill_nodes(&mut self, e: &Sexpr, stack: &LayerStack) {
+        for c in e.args() {
+            match c.head() {
+                Some("backdrill") => {
+                    if let Some((face, cut)) = backdrill_from_node(c, stack) {
+                        match face {
+                            Face::Top => self.back_drill.top = Some(cut),
+                            Face::Bottom => self.back_drill.bottom = Some(cut),
+                        }
+                    }
+                }
+                Some(h @ ("front_post_machining" | "back_post_machining")) => {
+                    if let Some(p) = post_machining_from_node(c, h) {
+                        self.post_machining.push(p);
+                    }
+                }
+                _ => {}
+            }
         }
-        if !self.post_machining.is_empty() {
-            m.insert("post_machining".to_owned(), Value::List(self.post_machining.iter().map(post_machining_value).collect()));
-        }
-        (!m.is_empty()).then_some(Value::Map(m))
     }
 
     /// The KiCad `(padstack ...)` node for a pad, or `None` in `Normal` mode (KiCad writes none).
@@ -444,7 +526,9 @@ fn shape_from_value(v: &Value) -> Option<LayerShape> {
     Some(LayerShape { shape, size })
 }
 
-/// The copper layers of `stack`, top to bottom, each with the depth of its top face.
+/// The copper layers of `stack`, top to bottom, each with the depth of its top face. Depths are
+/// measured from the outer copper: solder mask is not counted, so a stub is measured from the
+/// copper face, not from the outside of the mask.
 fn copper_depths(stack: &LayerStack) -> Vec<(LayerUid, LayerId, Nm)> {
     let mut depth = 0;
     let mut out = Vec::new();
@@ -454,121 +538,78 @@ fn copper_depths(stack: &LayerStack) -> Vec<(LayerUid, LayerId, Nm)> {
                 out.push((l.uid, id, depth));
             }
         }
-        if matches!(l.kind, StackKind::Copper | StackKind::Dielectric | StackKind::SolderMask) {
+        if matches!(l.kind, StackKind::Copper | StackKind::Dielectric) {
             depth += l.thickness();
         }
     }
     out
 }
 
-fn back_drill_value(bd: &BackDrill, stack: &LayerStack) -> Option<Value> {
-    let side = match bd.side {
-        BackDrillSide::Top => "top",
-        BackDrillSide::Bottom => "bottom",
-        BackDrillSide::Both => "both",
-    };
-    let mut m = BTreeMap::from([("side".to_owned(), Value::Str(side.to_owned())), ("size".to_owned(), Value::Length(bd.size))]);
-    match &bd.stop {
-        BackDrillStop::Layer(uid) => {
-            // An unknown identity is written as an empty name, which reads back as no layer.
-            let name = stack.layer_by_uid(*uid).map_or_else(String::new, |l| l.name.clone());
-            m.insert("stop".to_owned(), Value::Str(name));
-        }
-        BackDrillStop::Stub(l) => {
-            m.insert("stub".to_owned(), Value::Length(*l));
-        }
-    }
-    Some(Value::Map(m))
+/// The barrel length of `stack`: the copper and dielectric from the top copper face to the
+/// bottom one (solder mask excluded, as in `copper_depths`).
+pub fn barrel_length(stack: &LayerStack) -> Nm {
+    stack.layers.iter().filter(|l| matches!(l.kind, StackKind::Copper | StackKind::Dielectric)).map(|l| l.thickness()).sum()
 }
 
-fn back_drill_from_value(v: &Value, stack: &LayerStack) -> Option<BackDrill> {
-    let Value::Map(m) = v else { return None };
-    let side = match m.get("side") {
-        Some(Value::Str(s)) if s == "top" => BackDrillSide::Top,
-        Some(Value::Str(s)) if s == "bottom" => BackDrillSide::Bottom,
-        Some(Value::Str(s)) if s == "both" => BackDrillSide::Both,
+/// Read a KiCad `backdrill` node: the face is the copper layer among its two layers that is
+/// `F.Cu` or `B.Cu`, and the other one is the stop.
+fn backdrill_from_node(c: &Sexpr, stack: &LayerStack) -> Option<(Face, BackDrillCut)> {
+    let size = c.child("size").and_then(|s| s.arg(0)).and_then(|a| a.as_str()).and_then(parse_mm)?;
+    let names: Vec<&str> = c.child("layers")?.args().iter().filter_map(|a| a.as_str()).collect();
+    let (face, stop) = match names[..] {
+        [f, s] if f == "F.Cu" => (Face::Top, s),
+        [f, s] if f == "B.Cu" => (Face::Bottom, s),
+        [s, f] if f == "F.Cu" => (Face::Top, s),
+        [s, f] if f == "B.Cu" => (Face::Bottom, s),
         _ => return None,
     };
-    let Some(Value::Length(size)) = m.get("size") else { return None };
-    let stop = match (m.get("stop"), m.get("stub")) {
-        (Some(Value::Str(name)), _) => BackDrillStop::Layer(stack.layer(name).map_or(LayerUid(0), |l| l.uid)),
-        (None, Some(Value::Length(l))) => BackDrillStop::Stub(*l),
-        _ => return None,
-    };
-    Some(BackDrill { side, stop, size: *size })
+    let uid = stack.layer(stop).map_or(LayerUid(0), |l| l.uid);
+    Some((face, BackDrillCut { stop: BackDrillStop::Layer(uid), size }))
 }
 
-fn post_machining_value(p: &PostMachining) -> Value {
-    let face = match p.face {
-        Face::Top => "top",
-        Face::Bottom => "bottom",
+/// Read a KiCad `front_post_machining` or `back_post_machining` node.
+fn post_machining_from_node(c: &Sexpr, head: &str) -> Option<PostMachining> {
+    let face = if head == "front_post_machining" { Face::Top } else { Face::Bottom };
+    let mode = match c.child_str("mode")? {
+        "counterbore" => PostMachiningMode::Counterbore,
+        "countersink" => PostMachiningMode::Countersink,
+        _ => return None,
     };
-    let mode = match p.mode {
-        PostMachiningMode::Counterbore => "counterbore",
-        PostMachiningMode::Countersink => "countersink",
-    };
-    Value::Map(BTreeMap::from([
-        ("face".to_owned(), Value::Str(face.to_owned())),
-        ("mode".to_owned(), Value::Str(mode.to_owned())),
-        ("size".to_owned(), Value::Length(p.size)),
-        ("depth".to_owned(), Value::Length(p.depth)),
-        ("angle".to_owned(), Value::Str(p.angle.to_string())),
-    ]))
+    let length = |h: &str| c.child(h).and_then(|s| s.arg(0)).and_then(|a| a.as_str()).and_then(parse_mm);
+    Some(PostMachining { face, mode, size: length("size")?, depth: length("depth")?, angle: c.child_f64("angle").unwrap_or(0.0) })
 }
 
-fn post_machining_from_value(v: &Value) -> Option<PostMachining> {
-    let Value::Map(m) = v else { return None };
-    let face = match m.get("face") {
-        Some(Value::Str(s)) if s == "top" => Face::Top,
-        Some(Value::Str(s)) if s == "bottom" => Face::Bottom,
-        _ => return None,
-    };
-    let mode = match m.get("mode") {
-        Some(Value::Str(s)) if s == "counterbore" => PostMachiningMode::Counterbore,
-        Some(Value::Str(s)) if s == "countersink" => PostMachiningMode::Countersink,
-        _ => return None,
-    };
-    let (Some(Value::Length(size)), Some(Value::Length(depth))) = (m.get("size"), m.get("depth")) else { return None };
-    let angle = match m.get("angle") {
-        Some(Value::Str(s)) => s.parse::<f64>().ok()?,
-        _ => return None,
-    };
-    Some(PostMachining { face, mode, size: *size, depth: *depth, angle })
-}
-
-/// Load the back-drills and post-machining of the pads and vias of `b` from the board node
-/// `root`. Runs after the stack is read, so the stop layers resolve to their identities.
+/// Load the stub back-drill cuts of the pads and vias of `b` from the board node `root`.
 pub fn read_drills(b: &mut Board, root: &Sexpr) {
     let Some(Value::Map(m)) = ext::get_value(root, DRILL_KEY) else { return };
-    let stack = &b.stack;
     for f in b.footprints.iter_mut() {
         for p in f.pads.iter_mut() {
             if let Some(v) = m.get(&p.uuid) {
-                p.padstack.set_drill_from_value(v, stack);
+                p.padstack.set_stub_from_value(v);
             }
         }
     }
     for v in b.vias.iter_mut() {
         if let Some(x) = m.get(&v.uuid) {
-            v.padstack.set_drill_from_value(x, stack);
+            v.padstack.set_stub_from_value(x);
         }
     }
 }
 
-/// Write the back-drills and post-machining of the pads and vias of `b` into the board node
-/// `root`. The property is removed when none is set.
+/// Write the stub back-drill cuts of the pads and vias of `b` into the board node `root`. The
+/// property is removed when there is none. Layer-stop cuts and post-machining are KiCad nodes on
+/// the pad or via (see `Padstack::backdrill_nodes`).
 pub fn write_drills(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
-    let stack = &b.stack;
     let mut m: BTreeMap<String, Value> = BTreeMap::new();
     for f in b.footprints.iter() {
         for p in &f.pads {
-            if let Some(v) = p.padstack.drill_to_value(stack) {
+            if let Some(v) = p.padstack.stub_to_value() {
                 m.insert(p.uuid.clone(), v);
             }
         }
     }
     for v in b.vias.iter() {
-        if let Some(x) = v.padstack.drill_to_value(stack) {
+        if let Some(x) = v.padstack.stub_to_value() {
             m.insert(v.uuid.clone(), x);
         }
     }
@@ -579,11 +620,11 @@ pub fn write_drills(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
     ext::set_value(root, DRILL_KEY, &Value::Map(m))
 }
 
-/// True if the back-drill or post-machining of any pad or via differs between `a` and `b`.
+/// True if the back-drill of any pad or via differs between `a` and `b`.
 pub fn drills_changed(a: &Board, b: &Board) -> bool {
-    let drills = |x: &Board| -> Vec<(String, Option<BackDrill>, Vec<PostMachining>)> {
-        let pads = x.footprints.iter().flat_map(|f| f.pads.iter()).map(|p| (p.uuid.clone(), p.padstack.back_drill.clone(), p.padstack.post_machining.clone()));
-        let vias = x.vias.iter().map(|v| (v.uuid.clone(), v.padstack.back_drill.clone(), v.padstack.post_machining.clone()));
+    let drills = |x: &Board| -> Vec<(String, BackDrill)> {
+        let pads = x.footprints.iter().flat_map(|f| f.pads.iter()).map(|p| (p.uuid.clone(), p.padstack.back_drill.clone()));
+        let vias = x.vias.iter().map(|v| (v.uuid.clone(), v.padstack.back_drill.clone()));
         pads.chain(vias).collect()
     };
     drills(a) != drills(b)

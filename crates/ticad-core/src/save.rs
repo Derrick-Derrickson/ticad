@@ -77,6 +77,8 @@ pub fn via_node(b: &Board, v: &Via, nf: &NetFmtHandle) -> Sexpr {
     n.push(l(vec![a("drill"), a(fmt_mm(v.drill))]));
     n.push(l(vec![a("layers"), st(v.layers.0.name()), st(v.layers.1.name())]));
     n.extend(v.padstack.to_via_node());
+    n.extend(v.padstack.backdrill_nodes(&b.stack));
+    n.extend(v.padstack.post_machining_nodes());
     if v.locked {
         n.push(l(vec![a("locked"), a("yes")]));
     }
@@ -458,7 +460,7 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::padstack::vias_changed(orig_board, b) {
         let _ = ticad_model::padstack::write_board(b, &mut root);
     }
-    if ticad_model::padstack::drills_changed(orig_board, b) || ticad_model::stack::changed(orig_board, b) {
+    if ticad_model::padstack::drills_changed(orig_board, b) {
         let _ = ticad_model::padstack::write_drills(b, &mut root);
     }
     if ticad_model::netgroup::changed(orig_board, b) {
@@ -894,7 +896,7 @@ fn patch_pad_to_die(node: &Sexpr, f: &Footprint, o: &Footprint) -> Sexpr {
 
 // ---- pads ----
 
-const PAD_TAIL: [&str; 17] = [
+const PAD_TAIL: [&str; 20] = [
     "net",
     "pinfunction",
     "pintype",
@@ -907,6 +909,9 @@ const PAD_TAIL: [&str; 17] = [
     "thermal_bridge_angle",
     "zone_connect",
     "padstack",
+    "backdrill",
+    "front_post_machining",
+    "back_post_machining",
     "remove_unused_layers",
     "keep_end_layers",
     "zone_layer_connections",
@@ -1065,6 +1070,12 @@ fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: 
     if ch(&|o| o.padstack != p.padstack) {
         put(node, &["padstack"], p.padstack.to_node().into_iter().collect(), &PAD_TAIL[12..]);
     }
+    if ch(&|o| o.padstack.back_drill != p.padstack.back_drill) {
+        put(node, &["backdrill"], p.padstack.backdrill_nodes(&b.stack), &PAD_TAIL[13..]);
+    }
+    if ch(&|o| o.padstack.post_machining != p.padstack.post_machining) {
+        put(node, &["front_post_machining", "back_post_machining"], p.padstack.post_machining_nodes(), &PAD_TAIL[15..]);
+    }
     if ch(&|o| o.unused != p.unused) {
         // KiCad before 9 writes these flags bare.
         let flag = |head: &str, on: bool| match (on, b.version >= FILL_YESNO_SINCE) {
@@ -1072,14 +1083,14 @@ fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: 
             (true, true) => vec![yes_node(head)],
             (true, false) => vec![l(vec![a(head)])],
         };
-        put(node, &["remove_unused_layers"], flag("remove_unused_layers", p.unused.remove), &PAD_TAIL[13..]);
-        put(node, &["keep_end_layers"], flag("keep_end_layers", p.unused.keep_end_layers), &PAD_TAIL[14..]);
+        put(node, &["remove_unused_layers"], flag("remove_unused_layers", p.unused.remove), &PAD_TAIL[15..]);
+        put(node, &["keep_end_layers"], flag("keep_end_layers", p.unused.keep_end_layers), &PAD_TAIL[16..]);
         let zc = if p.unused.zone_connections.is_empty() {
             vec![]
         } else {
             vec![l([vec![a("zone_layer_connections")], p.unused.zone_connections.iter().map(|x| st(x.name())).collect()].concat())]
         };
-        put(node, &["zone_layer_connections"], zc, &PAD_TAIL[15..]);
+        put(node, &["zone_layer_connections"], zc, &PAD_TAIL[17..]);
     }
     if o.is_none() && !p.uuid.is_empty() {
         put(node, &["uuid"], vec![l(vec![a("uuid"), st(&p.uuid)])], &[]);
