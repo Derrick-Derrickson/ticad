@@ -175,8 +175,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             .keywords(&["footprint", "pads", "part", "details"])
             .menu("Tools/Query")
             .example("query.footprint U3")
-            .params(vec![ParamSpec::required("ref", T::Text)]),
-        Box::new(|e, p| text(e.footprint(p.str("ref").unwrap()))),
+            .params(vec![ParamSpec::required("reference", T::Text)]),
+        Box::new(|e, p| text(e.footprint(p.str("reference").unwrap()))),
     )?;
     add(
         Q::new("query.net", "Net details", "Show a net's class, rules, pads, tracks, vias and unrouted connections.")
@@ -186,8 +186,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             .keywords(&["net", "signal", "connections", "details"])
             .menu("Tools/Query")
             .example("query.net GND")
-            .params(vec![ParamSpec::required("name", T::Text)]),
-        Box::new(|e, p| text(e.net(p.str("name").unwrap()))),
+            .params(vec![ParamSpec::required("net", T::Text)]),
+        Box::new(|e, p| text(e.net(p.str("net").unwrap()))),
     )?;
     add(
         Q::new("query.unrouted", "Unrouted connections", "List unrouted connections (the ratsnest).")
