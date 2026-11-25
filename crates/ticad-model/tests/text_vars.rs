@@ -46,6 +46,7 @@ fn footprint(reference: &str, value: &str, fields: Vec<Field>) -> Footprint {
         fields,
         component_class: vec![],
         heights: Default::default(),
+        zones: vec![],
         uuid: format!("fp-{reference}"),
     }
 }

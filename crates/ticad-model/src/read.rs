@@ -336,7 +336,6 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::region::read(&mut b, root);
     crate::variant::read(&mut b, root);
     crate::annot::vars::read(&mut b, root);
-    crate::items::read(&mut b, root);
     let copper = b.copper_layers();
 
     if let Some(setup) = root.child("setup") {
@@ -386,9 +385,14 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
             Some(TopItem::Text(t)) => {
                 b.texts.push(t);
             }
+            Some(TopItem::Table(t)) => {
+                b.tables.push(t);
+            }
             None => {}
         }
     }
+    // After the table nodes are in: the items property restores each table's source.
+    crate::items::read(&mut b, root);
     crate::area::read(&mut b, root);
     crate::padstack::read_board(&mut b, root);
     crate::drill_info::read(&mut b, root);
@@ -411,6 +415,7 @@ enum TopItem {
     Graphic(Graphic),
     Group(crate::group::Group),
     Text(crate::annot::TextItem),
+    Table(crate::annot::Table),
 }
 
 fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, copper: LayerSet) -> Piece {
@@ -458,6 +463,7 @@ fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, cop
         Some("zone") => Some(TopItem::Zone(read_zone(&mut ctx, item))),
         Some("group") => Some(TopItem::Group(crate::group::Group::from_node(item))),
         Some("gr_text") | Some("gr_text_box") => crate::annot::TextItem::from_node(item).map(TopItem::Text),
+        Some("table") => crate::annot::Table::from_node(item).map(TopItem::Table),
         Some(h) if h.starts_with("gr_") => read_graphic(&mut ctx, item, None).map(TopItem::Graphic),
         _ => None,
     };

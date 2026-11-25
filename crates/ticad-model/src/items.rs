@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::annot::TableSource;
 use crate::board::Board;
 use crate::ext::{self, ExtError, Value};
 use crate::padstack::{Padstack, PadstackMode};
@@ -55,7 +56,15 @@ fn table(b: &Board) -> BTreeMap<String, Value> {
     put("areas", uuids(b.areas.iter(), |x| &x.uuid), b.areas.is_empty());
     put("fab_notes", uuids(b.fab_notes.iter(), |x| &x.uuid), b.fab_notes.is_empty());
     put("dimensions", uuids(b.dimensions.iter(), |x| &x.uuid), b.dimensions.is_empty());
-    put("tables", uuids(b.tables.iter(), |x| &x.uuid), b.tables.is_empty());
+    // A table's node is KiCad's `table` (read and written with the other board nodes); only its
+    // generated-table source, which KiCad has no node for, is kept here, by table uuid.
+    let sourced: Vec<Value> = b
+        .tables
+        .iter()
+        .filter(|t| t.source != TableSource::None)
+        .map(|t| Value::Map(BTreeMap::from([("uuid".to_owned(), Value::Str(t.uuid.clone())), ("source".to_owned(), Value::Str(t.source.name().to_owned()))])))
+        .collect();
+    put("tables", Value::List(sourced.clone()), sourced.is_empty());
     put("barcodes", uuids(b.barcodes.iter(), |x| &x.uuid), b.barcodes.is_empty());
     m
 }
@@ -77,7 +86,17 @@ pub fn read(b: &mut Board, root: &Sexpr) {
     b.areas = ids("areas").into_iter().map(|uuid| crate::area::Area { uuid }).collect();
     b.fab_notes = ids("fab_notes").into_iter().map(|uuid| crate::fab::FabNote { uuid }).collect();
     b.dimensions = ids("dimensions").into_iter().map(|uuid| crate::annot::Dimension { uuid }).collect();
-    b.tables = ids("tables").into_iter().map(|uuid| crate::annot::Table { uuid }).collect();
+    // The table nodes are read with the board; this only restores each table's source.
+    if let Some(Value::List(v)) = m.get("tables") {
+        for entry in v {
+            let Value::Map(e) = entry else { continue };
+            let (Some(Value::Str(uuid)), Some(Value::Str(src))) = (e.get("uuid"), e.get("source")) else { continue };
+            let (Some(id), Some(src)) = (b.tables.by_uuid(uuid), TableSource::from_name(src)) else { continue };
+            if let Some(t) = b.tables.get_mut(id) {
+                t.source = src;
+            }
+        }
+    }
     b.barcodes = ids("barcodes").into_iter().map(|uuid| crate::annot::Barcode { uuid }).collect();
 }
 

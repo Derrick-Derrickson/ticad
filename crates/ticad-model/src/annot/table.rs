@@ -4,6 +4,8 @@
 //! KiCad's `table`.
 
 use super::text::{HAlign, TextItem, TextLayout, TextStyle, VAlign};
+use super::vars::resolved_text;
+use crate::board::Board;
 use crate::item::ItemKind;
 use crate::layer::LayerId;
 use crate::reflect::{Property, Reflect, Unit, Value, ValueError, ValueType};
@@ -65,13 +67,21 @@ impl Default for Cell {
     }
 }
 
+/// Whether a table may sit on `l`: a mechanical or documentation layer, that is any layer that is
+/// neither copper nor a technical layer (mask, silkscreen, adhesive, paste). The setter of the
+/// `Layer` property enforces this. [`Table::from_node`] keeps the layer a file names, so a loaded
+/// table is never dropped for its layer.
+pub fn is_table_layer(l: LayerId) -> bool {
+    !l.is_copper() && !matches!(l, LayerId::F_MASK | LayerId::B_MASK | LayerId::F_SILKS | LayerId::B_SILKS | LayerId::F_ADHES | LayerId::B_ADHES | LayerId::F_PASTE | LayerId::B_PASTE)
+}
+
 /// Table annotation. `at` is the top-left corner; the cells are stored row by row, so the cell
 /// at (row, col) is `cells[row * columns() + col]`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Table {
     pub uuid: String,
     pub at: Point,
-    /// A mechanical or documentation layer.
+    /// A mechanical or documentation layer (see [`is_table_layer`]).
     pub layer: LayerId,
     pub column_widths: Vec<Nm>,
     pub row_heights: Vec<Nm>,
@@ -194,24 +204,25 @@ impl Table {
     }
 
     /// For every grid cell, the top-left cell of the merge that covers it (itself when plain).
+    /// Merges are taken in row-major order of their top-left cell, and a grid cell already claimed
+    /// by an earlier merge keeps that owner: a later cell that claims it (a covered cell written
+    /// as (1, 1), or with no span) cannot redraw the rules inside the earlier merge.
     fn owners(&self) -> Vec<(usize, usize)> {
         let (rows, cols) = (self.rows(), self.columns());
-        let mut own = vec![(0, 0); rows * cols];
-        for r in 0..rows {
-            for c in 0..cols {
-                own[r * cols + c] = (r, c);
-            }
-        }
+        let mut own: Vec<(usize, usize)> = (0..rows * cols).map(|i| (i / cols.max(1), i % cols.max(1))).collect();
+        let mut claimed = vec![false; rows * cols];
         for r in 0..rows {
             for c in 0..cols {
                 let Some(cell) = self.cells.get(r * cols + c) else { continue };
-                if cell.span.0 == 0 || cell.span.1 == 0 {
+                if cell.span.0 == 0 || cell.span.1 == 0 || claimed[r * cols + c] {
                     continue;
                 }
                 for dr in 0..cell.span.1 as usize {
                     for dc in 0..cell.span.0 as usize {
-                        if r + dr < rows && c + dc < cols {
-                            own[(r + dr) * cols + c + dc] = (r, c);
+                        let (rr, cc) = (r + dr, c + dc);
+                        if rr < rows && cc < cols && !claimed[rr * cols + cc] {
+                            claimed[rr * cols + cc] = true;
+                            own[rr * cols + cc] = (r, c);
                         }
                     }
                 }
@@ -222,7 +233,9 @@ impl Table {
 
     /// The table's rules and the laid-out text of its cells. A rule is drawn between two grid
     /// cells only when they belong to different merges, so a merged cell has no rule inside it.
-    pub fn layout(&self) -> TableLayout {
+    /// Each cell's text has its variables substituted against `board` (see
+    /// [`resolved_text`]); the table itself keeps the text as written.
+    pub fn layout(&self, board: &Board) -> TableLayout {
         let (rows, cols) = (self.rows(), self.columns());
         let xs = edges(self.at.x, &self.column_widths);
         let ys = edges(self.at.y, &self.row_heights);
@@ -271,7 +284,8 @@ impl Table {
         for r in 0..rows {
             for c in 0..cols {
                 let Some(cell) = self.cell(r, c) else { continue };
-                if cell.span.0 == 0 || cell.span.1 == 0 || cell.text.is_empty() {
+                // Only the owner of a merged block (or a plain cell) carries its text.
+                if cell.span.0 == 0 || cell.span.1 == 0 || cell.text.is_empty() || own[r * cols + c] != (r, c) {
                     continue;
                 }
                 let ec = (c + cell.span.0 as usize).min(cols);
@@ -290,6 +304,7 @@ impl Table {
                     style: TextStyle::default(),
                     frame: None,
                 };
+                let item = resolved_text(board, None, &item);
                 texts.push(item.layout(Point::ZERO, 0.0));
             }
         }
@@ -299,7 +314,8 @@ impl Table {
     /// The board file node, KiCad's `table`: column count, border and separator flags with their
     /// stroke, column widths, row heights, then one `table_cell` per grid cell in row order with
     /// its own position and size and its span. The table's layer and uuid follow. `source` is not
-    /// written here; the generated tables of T1.137 give it its node.
+    /// written here: KiCad has no node for it, so the board's `ticad:items` property keeps it (see
+    /// `items.rs`).
     pub fn to_node(&self) -> Sexpr {
         let (rows, cols) = (self.rows(), self.columns());
         let xs = edges(self.at.x, &self.column_widths);
@@ -346,7 +362,10 @@ impl Table {
 
     /// Reads a `table` node written by [`Table::to_node`] or by KiCad. None for another node, for
     /// missing column widths or row heights, or when the number of cells is not rows times
-    /// columns. The position is the first cell's corner.
+    /// columns. The position is the first cell's corner. The layer is kept as the file names it
+    /// (the layer rule of [`is_table_layer`] is enforced when a user sets it). A cell that a merge
+    /// covers keeps its own span, but [`Table::layout`] draws it as part of the merge.
+    /// `source` is `None` here; the board reader fills it in from `ticad:items`.
     pub fn from_node(e: &Sexpr) -> Option<Table> {
         if e.head() != Some("table") {
             return None;
@@ -432,10 +451,11 @@ impl Reflect for Table {
                 unit: Unit::None,
                 get: |t| Value::Layer(t.layer),
                 set: Some(|t, v| match v {
-                    Value::Layer(l) => {
+                    Value::Layer(l) if is_table_layer(l) => {
                         t.layer = l;
                         Ok(())
                     }
+                    Value::Layer(l) => Err(ValueError::Invalid { property: "Layer", got: l.name() }),
                     _ => Err(wrong("Layer", ValueType::Layer)),
                 }),
             },

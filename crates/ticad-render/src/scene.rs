@@ -109,6 +109,18 @@ impl Scene {
             let g = s.layer(SceneLayer::Board(t.layer));
             crate::text::text_item(g, &t, Point::ZERO, 0.0);
         }
+        // A table is its rules (one capsule each) and the laid-out text of its cells.
+        for tb in &b.tables {
+            let lay = tb.layout(b);
+            let r = (lay.line_width as f64 / 2e6) as f32;
+            let g = s.layer(SceneLayer::Board(tb.layer));
+            for (a, c) in &lay.lines {
+                g.caps.push(cap(*a, *c, r, NetId::NONE));
+            }
+            for t in &lay.texts {
+                crate::text::text_layout(g, t);
+            }
+        }
         for z in &b.zones {
             if z.keepout.is_some() {
                 continue;

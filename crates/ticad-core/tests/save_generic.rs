@@ -195,8 +195,8 @@ fn edit(kind: ItemKind, s: &mut Session, remove: bool) -> Edit {
             Edit::Settings { expect: "d-new", max: 6 }
         }
         (ItemKind::Table, false) => {
-            b.tables.push(Table { uuid: "t-new".into() });
-            Edit::Settings { expect: "t-new", max: 6 }
+            b.tables.push(Table { uuid: "t-new".into(), ..Default::default() });
+            Edit::Node { uuid: "t-new", expect: "t-new" }
         }
         (ItemKind::Barcode, false) => {
             b.barcodes.push(Barcode { uuid: "b-new".into() });
