@@ -21,6 +21,7 @@ pub mod handle;
 pub mod pipeline;
 pub mod silk;
 pub mod structure;
+pub mod variants;
 pub use structure::Outline;
 
 
