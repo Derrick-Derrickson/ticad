@@ -3919,6 +3919,8 @@ dependencies = [
  "ticad-edit",
  "ticad-engine",
  "ticad-mcp",
+ "ticad-model",
+ "ticad-rules",
 ]
 
 [[package]]

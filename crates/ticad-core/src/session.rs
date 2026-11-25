@@ -94,7 +94,7 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             (Some(a), Some(b)) => a.union(&b),
             _ => return None,
         },
-        Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetNetclasses { .. } => return None,
+        Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } => return None,
         Op::Group(ops) => {
             let mut r = Rect::EMPTY;
             for o in ops {
@@ -743,7 +743,7 @@ fn label(inv: &[Op]) -> String {
             Op::PlaceFootprint { reference, .. } | Op::FlipFootprint { reference, .. } => moved.push(reference),
             Op::SetZoneFills { .. } => fills += 1,
             Op::SetNet { .. } | Op::SetPadNet { .. } => nets += 1,
-            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::SetPadPin { .. } | Op::SetPadPinAt { .. } | Op::Group(_) | Op::SetNetGroups(_) | Op::SetNetclasses { .. } => other += 1,
+            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::SetPadPin { .. } | Op::SetPadPinAt { .. } | Op::Group(_) | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } => other += 1,
         }
     }
     let mut parts = Vec::new();

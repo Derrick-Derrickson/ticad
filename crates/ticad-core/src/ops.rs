@@ -57,6 +57,9 @@ pub enum Op {
     /// Replace every net group definition (groups and matched groups) of the board. Its inverse
     /// is the same op with the old definitions.
     SetNetGroups(ticad_model::netgroup::NetGroups),
+    /// Replace the board's explicit differential pairs and pin pairs as a whole (REQ_RUL_035,
+    /// REQ_RUL_039). Its inverse is the same op with the old lists.
+    SetPairs { diff_pairs: Vec<ticad_model::diffpair::DiffPair>, pin_pairs: Vec<ticad_model::pinpair::PinPair> },
     /// Replace the board's net classes (values, patterns, their order) and its explicit net ->
     /// class assignments, as a whole. Its inverse is the same op with the old values.
     SetNetclasses { classes: Vec<ticad_model::NetClass>, net_to_class: std::collections::HashMap<String, Vec<usize>> },
@@ -405,6 +408,11 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
         Op::SetNetGroups(groups) => {
             let old = std::mem::replace(&mut b.net_groups, groups);
             Ok(Op::SetNetGroups(old))
+        }
+        Op::SetPairs { diff_pairs, pin_pairs } => {
+            let old_d = std::mem::replace(&mut b.diff_pairs, diff_pairs);
+            let old_p = std::mem::replace(&mut b.pin_pairs, pin_pairs);
+            Ok(Op::SetPairs { diff_pairs: old_d, pin_pairs: old_p })
         }
         Op::SetNetclasses { classes, net_to_class } => {
             let rules = std::sync::Arc::make_mut(&mut b.rules);
