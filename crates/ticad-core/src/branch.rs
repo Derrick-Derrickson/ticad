@@ -101,6 +101,10 @@ impl Branch {
         }
         ticad_model::annot::dimension::refresh_all(&mut self.board);
         ticad_model::annot::leader::refresh_all(&mut self.board);
+        // The generated tables follow the stack and the copper of this branch, and are touched too.
+        for r in ticad_model::annot::table_gen::refresh_all(&mut self.board) {
+            self.touched.insert(ItemRef::new(ticad_model::ItemKind::Table, r.uuid));
+        }
         self.touched.extend(changes.added.into_iter().chain(changes.removed).chain(changes.modified));
         self.ops.extend(applied_ops);
         self.board_level = board_level;
