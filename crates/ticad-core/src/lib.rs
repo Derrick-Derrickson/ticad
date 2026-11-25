@@ -6,6 +6,7 @@ pub mod history;
 pub mod jobs;
 pub mod netfile;
 pub mod ops;
+pub mod pipeline;
 pub mod repair;
 pub mod save;
 mod save_fields;
