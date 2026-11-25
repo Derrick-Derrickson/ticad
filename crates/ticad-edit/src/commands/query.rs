@@ -2,9 +2,9 @@
 //! `query.probe`, `query.placement_score`, `query.layers` and `view.render`. All are read-only:
 //! they make no commit. Today's names are aliases; tl short forms and MCP names are recorded.
 //!
-//! Defaults where today's front-ends disagree: `query.footprints` limit is 200 (tl `?f`; MCP
-//! `footprints` uses 100) and `query.unrouted` limit is 50 (MCP; tl `?u` uses 30). The later
-//! re-basing of the hand-written forms must pass its old limit explicitly to keep its reply text.
+//! Defaults: `query.footprints` limit is 100 and `query.unrouted` limit is 50, as v0.2.0's MCP
+//! tools publish them. Where tl differs, the short form passes its own limit explicitly (`?f`
+//! sends 200, `?u` sends its count), so tl replies do not change.
 
 use crate::params::{ParamSpec, ParamType as T};
 use crate::registry::{CommandSpec, Handler, Registry};
@@ -164,7 +164,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             .keywords(&["footprints", "parts", "components", "list", "find"])
             .menu("Tools/Query")
             .example("query.footprints filter=U limit=20")
-            .params(vec![text_opt("filter"), ParamSpec::optional("limit", T::Int, Value::Int(200))]),
+            .params(vec![text_opt("filter"), ParamSpec::optional("limit", T::Int, Value::Int(100))]),
         Box::new(|e, p| text(e.footprints(opt(p.str("filter").unwrap()), p.int("limit").unwrap().max(0) as usize))),
     )?;
     add(
@@ -175,8 +175,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             .keywords(&["footprint", "pads", "part", "details"])
             .menu("Tools/Query")
             .example("query.footprint U3")
-            .params(vec![ParamSpec::required("ref", T::Text)]),
-        Box::new(|e, p| text(e.footprint(p.str("ref").unwrap()))),
+            .params(vec![ParamSpec::required("reference", T::Text)]),
+        Box::new(|e, p| text(e.footprint(p.str("reference").unwrap()))),
     )?;
     add(
         Q::new("query.net", "Net details", "Show a net's class, rules, pads, tracks, vias and unrouted connections.")
@@ -186,8 +186,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             .keywords(&["net", "signal", "connections", "details"])
             .menu("Tools/Query")
             .example("query.net GND")
-            .params(vec![ParamSpec::required("name", T::Text)]),
-        Box::new(|e, p| text(e.net(p.str("name").unwrap()))),
+            .params(vec![ParamSpec::required("net", T::Text)]),
+        Box::new(|e, p| text(e.net(p.str("net").unwrap()))),
     )?;
     add(
         Q::new("query.unrouted", "Unrouted connections", "List unrouted connections (the ratsnest).")
@@ -266,7 +266,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             ParamSpec::optional_keep("height", T::Length).unit("mm"),
             text_opt("fit"),
             ParamSpec::optional_keep("tokens", T::Int),
-            text_opt("layers"),
+            ParamSpec::optional("layers", T::Text, Value::Text("default".into())),
             text_opt("active"),
             text_opt("highlight_net"),
             ParamSpec::optional("grid", T::Bool, Value::Bool(true)),

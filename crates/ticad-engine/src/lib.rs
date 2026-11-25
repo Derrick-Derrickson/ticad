@@ -862,19 +862,26 @@ impl Engine {
 
     /// Refill all zones with the native filler (one undo step).
     pub fn fill_zones(&mut self) -> R<String> {
-        let b = self.board()?;
-        let t = std::time::Instant::now();
-        let (fills, st) = ticad_zone::fill_all(b);
-        let ops: Vec<Op> = b
-            .zones
-            .iter()
-            .zip(fills)
-            .filter(|(z, f)| z.keepout.is_none() && *z.fills != *f)
-            .map(|(z, f)| Op::SetZoneFills { uuid: z.uuid.clone(), fills: f })
-            .collect();
-        let n = ops.len();
+        let (ops, msg) = fill_ops(self.board()?);
         self.apply(ops)?;
-        Ok(format!("filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}", st.zones, st.polygons, n, t.elapsed()))
+        Ok(msg)
+    }
+
+    /// `ops` followed by the zone fills the board needs once they are applied, with the fill's
+    /// report line. The fills are worked out on a copy of the board with `ops` applied, so the
+    /// edit and its fills can be one commit. With `fill` false, `ops` are returned as they are.
+    pub(crate) fn with_zone_fills(&self, ops: Vec<Op>, fill: bool) -> R<(Vec<Op>, String)> {
+        if !fill {
+            return Ok((ops, String::new()));
+        }
+        let mut probe = self.board()?.clone();
+        for op in &ops {
+            ticad_core::ops::apply(&mut probe, op.clone()).map_err(|e| EngineError(e.0))?;
+        }
+        let (fills, msg) = fill_ops(&probe);
+        let mut all = ops;
+        all.extend(fills);
+        Ok((all, msg))
     }
 
     pub fn undo(&mut self) -> R<String> {
@@ -1988,4 +1995,19 @@ fn airwires(b: &Board) -> (f64, std::collections::HashMap<String, f64>, usize, u
 /// Ratsnest as line segments (for overlays).
 pub fn ratsnest_lines(b: &Board) -> Vec<(Point, Point)> {
     ticad_conn::ratsnest(b).into_iter().map(|e| (e.a, e.b)).collect()
+}
+
+/// The fill ops for the zones of `b` (the zones whose fill differs), and the fill's report line.
+fn fill_ops(b: &Board) -> (Vec<Op>, String) {
+    let t = std::time::Instant::now();
+    let (fills, st) = ticad_zone::fill_all(b);
+    let ops: Vec<Op> = b
+        .zones
+        .iter()
+        .zip(fills)
+        .filter(|(z, f)| z.keepout.is_none() && *z.fills != *f)
+        .map(|(z, f)| Op::SetZoneFills { uuid: z.uuid.clone(), fills: f })
+        .collect();
+    let msg = format!("filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}", st.zones, st.polygons, ops.len(), t.elapsed());
+    (ops, msg)
 }

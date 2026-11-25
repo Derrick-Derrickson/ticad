@@ -34,15 +34,6 @@ fn count(p: &Params, cmd: &str, name: &str) -> Result<usize, String> {
     let v = p.int(name).unwrap_or(0);
     usize::try_from(v).map_err(|_| format!("{cmd}: parameter '{name}' must not be negative, got {v}"))
 }
-/// An optional on/off setting; text so that "not given" can be told from false.
-fn flag(p: &Params, name: &str) -> Result<Option<bool>, String> {
-    match opt(p, name) {
-        None => Ok(None),
-        Some("true" | "yes" | "on" | "1") => Ok(Some(true)),
-        Some("false" | "no" | "off" | "0") => Ok(Some(false)),
-        Some(s) => Err(format!("route.options: parameter '{name}' expects bool, got '{s}'")),
-    }
-}
 
 fn spec(id: &str, title: &str, desc: &str, tl: &str, mcp: &str, aliases: &[&str], params: Vec<ParamSpec>, menu: &str, example: &str) -> CommandSpec {
     let mut s = CommandSpec::new(id, title);
@@ -105,11 +96,16 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         spec(
             "route.shove",
             "Route to, shoving",
-            "Extend the active route to a point, pushing aside or re-routing other nets' unlocked tracks in the way.",
+            "Extend the active route to a point, pushing aside or re-routing other nets' unlocked tracks in the way; the optional layer is accepted for v0.2.0 callers and ignored, as the shove stays on the head's layer.",
             ">!",
             "route_shove",
             &[">!"],
-            vec![ParamSpec::required("x", ParamType::Length).unit("mm"), ParamSpec::required("y", ParamType::Length).unit("mm")],
+            vec![
+                ParamSpec::required("x", ParamType::Length).unit("mm"),
+                ParamSpec::required("y", ParamType::Length).unit("mm"),
+                // Accepted for the v0.2.0 MCP tool, which took a layer and ignored it; the shove stays on the head's layer.
+                text("layer"),
+            ],
             "Route/To, shoving",
             "route.shove x=188.73 y=118",
         ),
@@ -215,10 +211,10 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             "route_options",
             &[],
             vec![
-                text("images"),
+                ParamSpec::optional_keep("images", ParamType::Bool),
                 ParamSpec::optional_keep("image_tokens", ParamType::Int),
                 ParamSpec::optional_keep("image_size", ParamType::Num).unit("mm"),
-                text("terse"),
+                ParamSpec::optional_keep("terse", ParamType::Bool),
                 ParamSpec::optional_keep("terse_px", ParamType::Int),
                 text("auto_layers"),
             ],
@@ -273,10 +269,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
 }
 
 fn options(e: &mut Engine, p: &Params) -> Reply {
-    let (images, terse) = match (flag(p, "images"), flag(p, "terse")) {
-        (Ok(i), Ok(t)) => (i, t),
-        (Err(m), _) | (_, Err(m)) => return Reply::error(m),
-    };
+    let (images, terse) = (p.bool("images"), p.bool("terse"));
     let (tokens, px) = (p.int("image_tokens"), p.int("terse_px"));
     if let Some(v) = [("image_tokens", tokens), ("terse_px", px)].into_iter().find_map(|(n, v)| v.filter(|v| *v < 0).map(|v| (n, v))) {
         return Reply::error(format!("route.options: parameter '{}' must not be negative, got {}", v.0, v.1));

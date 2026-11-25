@@ -54,6 +54,12 @@ pub enum Op {
     /// Several ops applied in order as one step; the inverse is the same ops reversed. Used when
     /// one edit touches more than one item (a footprint and its variant overlay entries).
     Group(Vec<Op>),
+    /// Replace every net group definition (groups and matched groups) of the board. Its inverse
+    /// is the same op with the old definitions.
+    SetNetGroups(ticad_model::netgroup::NetGroups),
+    /// Replace the board's net classes (values, patterns, their order) and its explicit net ->
+    /// class assignments, as a whole. Its inverse is the same op with the old values.
+    SetNetclasses { classes: Vec<ticad_model::NetClass>, net_to_class: std::collections::HashMap<String, Vec<usize>> },
 }
 
 /// The mirror a footprint flip applies, named as KiCad names its `FLIP_DIRECTION`.
@@ -395,6 +401,16 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             insert_item(b, Item::Pad(pad), Some(footprint), Pos::End)
         }
         Op::SetSetting { path, value } => set_setting(b, &path, value),
+        Op::SetNetGroups(groups) => {
+            let old = std::mem::replace(&mut b.net_groups, groups);
+            Ok(Op::SetNetGroups(old))
+        }
+        Op::SetNetclasses { classes, net_to_class } => {
+            let rules = std::sync::Arc::make_mut(&mut b.rules);
+            let old_classes = std::mem::replace(rules.netclasses_mut(), classes);
+            let old_map = std::mem::replace(rules.net_to_class_mut(), net_to_class);
+            Ok(Op::SetNetclasses { classes: old_classes, net_to_class: old_map })
+        }
         Op::Group(ops) => {
             let mut inv = Vec::with_capacity(ops.len());
             for op in ops {
@@ -641,9 +657,8 @@ fn restore_store_item(b: &mut Board, item: Item, slot: u32) -> Result<Op, OpErro
     if uuid.is_empty() {
         return Err(OpError(format!("a {} needs a uuid", kind.name())));
     }
-    if find_item(b, &ItemRef::new(kind, uuid.as_str())).is_some() {
-        return Err(dup(kind, &uuid));
-    }
+    // No duplicate check: this puts back the copy a removal took out, and undoing a repair that
+    // renamed copies of a uuid restores a copy while the others still hold that uuid.
     let bad = || OpError(format!("store slot {slot} for {} {uuid} is not free", kind.name()));
     macro_rules! restore_kind {
         ($($v:ident $f:ident),*) => {

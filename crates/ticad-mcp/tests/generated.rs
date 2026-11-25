@@ -94,5 +94,5 @@ fn keep_params_publish_no_default_or_required() {
         assert!(props[n].get("default").is_none(), "{n}: {}", props[n]);
     }
     let required: Vec<&str> = schema["required"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
-    assert_eq!(required, ["ref"]);
+    assert_eq!(required, ["reference"]);
 }

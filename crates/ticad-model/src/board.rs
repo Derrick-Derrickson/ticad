@@ -612,6 +612,19 @@ impl Board {
         b
     }
 
+    /// Drop the net names from index `len` on, undoing the interning of those names (the net
+    /// table is as it was when it had `len` entries).
+    pub fn truncate_nets(&mut self, len: usize) {
+        if len >= self.nets.len() {
+            return;
+        }
+        let nets = std::sync::Arc::make_mut(&mut self.nets);
+        let net_index = std::sync::Arc::make_mut(&mut self.net_index);
+        for name in nets.drain(len..) {
+            net_index.remove(&name);
+        }
+    }
+
     pub fn intern_net(&mut self, name: &str) -> NetId {
         if let Some(&id) = self.net_index.get(name) {
             return id;

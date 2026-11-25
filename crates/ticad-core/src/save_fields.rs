@@ -185,11 +185,23 @@ pub fn patch_fields(node: &Sexpr, fields: &[Field], origs: &[Field]) -> Sexpr {
         i += 1;
     }
     let mut at = last.or_else(|| v.iter().rposition(|x| x.is("at") || x.is("layer"))).map_or(v.len(), |p| p + 1);
-    for f in &fields[k..] {
-        let mut nd = l(vec![a("property"), st(""), st(""), l(vec![a("uuid"), st(crate::ops::new_uuid())])]);
+    let owner = node.child_str("uuid").unwrap_or("").to_owned();
+    for (j, f) in fields[k..].iter().enumerate() {
+        let mut nd = l(vec![a("property"), st(""), st(""), l(vec![a("uuid"), st(&derived_uuid(&owner, k + j))])]);
         patch_field_node(&mut nd, f, None);
         v.insert(at, nd);
         at += 1;
     }
     n
+}
+
+/// The uuid of a new field node: derived from its footprint and the field's index, not drawn at
+/// random, so that saving the same board twice gives the same bytes (FNV-1a, 128 bit).
+fn derived_uuid(owner: &str, index: usize) -> String {
+    let mut h: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    for byte in format!("{owner}\u{0}field {index}").bytes() {
+        h ^= u128::from(byte);
+        h = h.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
+    }
+    uuid::Uuid::from_u128(h).to_string()
 }

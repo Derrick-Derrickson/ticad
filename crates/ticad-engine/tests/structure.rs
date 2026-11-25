@@ -284,7 +284,9 @@ fn netclass_reassign_moves_the_net_and_also_adds() {
     assert!(r.contains("1 net(s) in it, 1 with it as their first class"), "{r}");
     let n = e.net("/I2C_SDA").unwrap();
     assert!(n.starts_with("net /I2C_SDA: class A, B, Default clearance 0.3"), "{n}");
-    // The project keeps both entries for the shared net, one for the moved one.
+    // The project keeps both entries for the shared net, one for the moved one. The project file
+    // is written by the save.
+    e.save(None).unwrap();
     let pro = std::fs::read_to_string(board.with_extension("kicad_pro")).unwrap();
     assert_eq!(pro.matches("\"GND\"").count(), 1, "{pro}");
 }

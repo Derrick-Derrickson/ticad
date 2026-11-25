@@ -27,6 +27,9 @@ pub(crate) struct Commit {
     pub(crate) entry: Entry,
     /// Operations that flip this entry (see the module comment).
     ops: Vec<Op>,
+    /// Net names the commit interned, in the order they got their ids: undoing the entry
+    /// removes them from the board's net table, redoing it interns them again.
+    nets: Vec<String>,
 }
 
 pub(crate) struct History {
@@ -43,11 +46,11 @@ impl History {
     }
 
     /// Record a new commit after the current position; undone entries are dropped.
-    pub(crate) fn push(&mut self, title: String, user: u32, inverse: Vec<Op>) -> EntryId {
+    pub(crate) fn push(&mut self, title: String, user: u32, inverse: Vec<Op>, nets: Vec<String>) -> EntryId {
         self.commits.truncate(self.applied);
         let id = self.next_id;
         self.next_id += 1;
-        self.commits.push_back(Commit { entry: Entry { id, title, user, applied: true }, ops: inverse });
+        self.commits.push_back(Commit { entry: Entry { id, title, user, applied: true }, ops: inverse, nets });
         self.applied += 1;
         self.enforce_depth();
         id
@@ -69,24 +72,24 @@ impl History {
     }
 
     /// Take the flip operations of the newest applied entry, moving the position back.
-    /// Returns its index, to be given back with [`History::put`].
-    pub(crate) fn step_back(&mut self) -> Option<(usize, Vec<Op>)> {
+    /// Returns its index, to be given back with [`History::put`], and the net names it interned.
+    pub(crate) fn step_back(&mut self) -> Option<(usize, Vec<Op>, Vec<String>)> {
         if self.applied == 0 {
             return None;
         }
         self.applied -= 1;
         let i = self.applied;
-        Some((i, std::mem::take(&mut self.commits[i].ops)))
+        Some((i, std::mem::take(&mut self.commits[i].ops), self.commits[i].nets.clone()))
     }
 
     /// Take the flip operations of the oldest undone entry, moving the position forward.
-    pub(crate) fn step_forward(&mut self) -> Option<(usize, Vec<Op>)> {
+    pub(crate) fn step_forward(&mut self) -> Option<(usize, Vec<Op>, Vec<String>)> {
         if self.applied == self.commits.len() {
             return None;
         }
         let i = self.applied;
         self.applied += 1;
-        Some((i, std::mem::take(&mut self.commits[i].ops)))
+        Some((i, std::mem::take(&mut self.commits[i].ops), self.commits[i].nets.clone()))
     }
 
     /// Store the flip operations of entry `i` after it was flipped.
