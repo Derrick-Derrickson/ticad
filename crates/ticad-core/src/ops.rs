@@ -14,6 +14,9 @@ pub enum Op {
     SetNet { uuid: String, net: String },
     /// Assign a pad's net ("U3", "7", net name).
     SetPadNet { reference: String, pad: String, net: String },
+    /// Set a pad's netlist pin function and electrical pin type ("U3", "7"). Applies to every pad
+    /// with that number; the inverse restores the values of the first one.
+    SetPadPin { reference: String, pad: String, function: Option<String>, pin_type: Option<String> },
     /// Replace a zone's filled polygons (by zone uuid).
     SetZoneFills { uuid: String, fills: Vec<(LayerId, Vec<Point>)> },
     /// Add an item of any kind (appended to its kind's list). The uuid must be set by the caller
@@ -151,6 +154,17 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             }
             let old = old.ok_or_else(|| OpError(format!("no pad {reference}.{pad}")))?;
             Ok(Op::SetPadNet { reference, pad, net: b.net_name(old).to_owned() })
+        }
+        Op::SetPadPin { reference, pad, function, pin_type } => {
+            let f = b.footprints.iter_mut().find(|f| f.reference == reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
+            let mut old = None;
+            for p in f.pads.iter_mut().filter(|p| p.number == pad) {
+                old.get_or_insert((p.pin_function.clone(), p.pin_type.clone()));
+                p.pin_function = function.clone();
+                p.pin_type = pin_type.clone();
+            }
+            let (old_function, old_type) = old.ok_or_else(|| OpError(format!("no pad {reference}.{pad}")))?;
+            Ok(Op::SetPadPin { reference, pad, function: old_function, pin_type: old_type })
         }
         Op::SetZoneFills { uuid, fills } => {
             let z = b.zones.iter_mut().find(|z| z.uuid == uuid).ok_or_else(|| OpError(format!("no zone {uuid}")))?;

@@ -54,6 +54,9 @@ pub struct Netlist {
     pub pins: BTreeMap<(String, String), String>,
     /// Pins each library part declares as deliberately unconnected (`libparts`, type no_connect).
     pub no_connect: BTreeMap<String, BTreeSet<String>>,
+    /// (ref, pin) -> (pin function name, electrical pin type), from each component's library
+    /// part. Covers unconnected pins too. `~` and empty names are left out.
+    pub pin_info: BTreeMap<(String, String), (Option<String>, Option<String>)>,
 }
 
 pub fn read_netlist(path: &Path) -> R<Netlist> {
@@ -113,7 +116,27 @@ pub fn read_netlist(path: &Path) -> R<Netlist> {
             }
         }
     }
-    Ok(Netlist { comps, pins, no_connect })
+    // Pin function and type: each component's libpart lists them per pin number.
+    let mut part_pins: BTreeMap<String, Vec<(String, Option<String>, Option<String>)>> = BTreeMap::new();
+    if let Some(lp) = tree.child("libparts") {
+        for part in lp.children("libpart") {
+            let Some(name) = part.child_str("part") else { continue };
+            let Some(ps) = part.child("pins") else { continue };
+            let list = ps.children("pin").filter_map(|pin| {
+                let num = pin.child_str("num")?.to_owned();
+                let clean = |v: Option<&str>| v.filter(|s| !s.is_empty() && *s != "~").map(str::to_owned);
+                Some((num, clean(pin.child_str("name")), clean(pin.child_str("type"))))
+            });
+            part_pins.insert(name.to_owned(), list.collect());
+        }
+    }
+    let mut pin_info = BTreeMap::new();
+    for c in &comps {
+        for (num, function, ty) in part_pins.get(&c.part).into_iter().flatten() {
+            pin_info.insert((c.reference.clone(), num.clone()), (function.clone(), ty.clone()));
+        }
+    }
+    Ok(Netlist { comps, pins, no_connect, pin_info })
 }
 
 
@@ -481,6 +504,14 @@ impl Engine {
         let b = self.board()?;
         let mut ops = Vec::new();
         let mut pins_without_pad: Vec<String> = Vec::new();
+        for ((r, p), (function, pin_type)) in &nl.pin_info {
+            if let Some((fi, pi)) = b.find_pad(&format!("{r}.{p}")) {
+                let pad = &b.footprints[fi].pads[pi];
+                if pad.pin_function != *function || pad.pin_type != *pin_type {
+                    ops.push(Op::SetPadPin { reference: r.clone(), pad: p.clone(), function: function.clone(), pin_type: pin_type.clone() });
+                }
+            }
+        }
         for ((r, p), net) in &nl.pins {
             match b.find_pad(&format!("{r}.{p}")) {
                 Some((fi, pi)) => {

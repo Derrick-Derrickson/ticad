@@ -87,7 +87,7 @@ impl ChangeSet {
                 }
             }
             Op::Replace(item) => self.modified.push(ItemRef::new(item.kind(), item.uuid())),
-            Op::PlaceFootprint { reference, .. } | Op::SetPadNet { reference, .. } => {
+            Op::PlaceFootprint { reference, .. } | Op::SetPadNet { reference, .. } | Op::SetPadPin { reference, .. } => {
                 if let Some(uuid) = footprint_uuid(b, reference) {
                     self.modified.push(ItemRef::new(ItemKind::Footprint, uuid));
                 }
@@ -178,7 +178,7 @@ fn op_nets(b: &Board, op: &Op, out: &mut BTreeSet<String>) {
         }
         Op::Add(item) | Op::Insert { item, .. } | Op::Replace(item) => item_nets(b, item, out),
         Op::Group(ops) => ops.iter().for_each(|o| op_nets(b, o, out)),
-        Op::RemoveTrack { .. } | Op::RemoveVia { .. } | Op::Remove(_) | Op::SetZoneFills { .. } | Op::SetSetting { .. } => {}
+        Op::RemoveTrack { .. } | Op::RemoveVia { .. } | Op::Remove(_) | Op::SetZoneFills { .. } | Op::SetSetting { .. } | Op::SetPadPin { .. } => {}
     }
 }
 
@@ -227,7 +227,7 @@ fn op_layers(b: &Board, op: &Op, out: &mut LayerSet) -> bool {
                 footprint_layers(f, out);
             }
         }
-        Op::SetPadNet { reference, pad, .. } => {
+        Op::SetPadNet { reference, pad, .. } | Op::SetPadPin { reference, pad, .. } => {
             if let Some(f) = footprint(b, reference) {
                 for p in f.pads.iter().filter(|p| p.number == *pad) {
                     *out = out.union(p.layers);

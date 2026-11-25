@@ -52,7 +52,7 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
         },
         Op::RemoveVia { uuid } => b.vias.by_uuid(uuid).and_then(|i| b.vias.get(i)).map_or(Rect::EMPTY, via),
         Op::PlaceFootprint { reference, .. } => b.footprints.iter().find(|f| f.reference == *reference).map_or(Rect::EMPTY, fp),
-        Op::SetPadNet { reference, pad, .. } => b
+        Op::SetPadNet { reference, pad, .. } | Op::SetPadPin { reference, pad, .. } => b
             .footprints
             .iter()
             .find(|f| f.reference == *reference)
@@ -400,7 +400,7 @@ fn label(inv: &[Op]) -> String {
             Op::PlaceFootprint { reference, .. } => moved.push(reference),
             Op::SetZoneFills { .. } => fills += 1,
             Op::SetNet { .. } | Op::SetPadNet { .. } => nets += 1,
-            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::Group(_) => other += 1,
+            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::SetPadPin { .. } | Op::Group(_) => other += 1,
         }
     }
     let mut parts = Vec::new();

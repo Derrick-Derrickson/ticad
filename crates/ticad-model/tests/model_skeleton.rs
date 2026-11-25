@@ -34,6 +34,9 @@ fn pad() -> Pad {
         thermal_gap: Some(250_000),
         thermal_bridge_width: None,
         thermal_bridge_angle: None,
+        pin_function: None,
+        pin_type: None,
+        pad_to_die: None,
         uuid: "p-1".into(),
     }
 }
