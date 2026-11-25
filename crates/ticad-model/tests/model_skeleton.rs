@@ -41,6 +41,7 @@ fn pad() -> Pad {
 
 fn footprint() -> Footprint {
     Footprint {
+        heights: Default::default(),
         lib_id: "R:0603".into(),
         reference: "R1".into(),
         value: "10k".into(),

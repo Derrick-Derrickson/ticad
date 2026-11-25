@@ -189,6 +189,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                     if f.pads.iter().zip(&o.pads).any(|(a, c)| a.padstack.extra != c.padstack.extra) {
                         let _ = ticad_model::padstack::write_footprint(&mut n, f);
                     }
+                    if f.heights != o.heights {
+                        let _ = ticad_model::footprint::write_heights(&mut n, f);
+                    }
                     out.push(n)
                 }
                 _ => out.push(it.clone()),
