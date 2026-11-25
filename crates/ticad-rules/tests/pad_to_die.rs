@@ -44,6 +44,7 @@ fn board(pad_to_die_a: Option<Nm>) -> (Board, NetId, NetId) {
     let a = b.intern_net("A");
     let c = b.intern_net("B");
     b.footprints.push(Footprint {
+        heights: Default::default(),
         lib_id: "Resistor_SMD:R_0603".into(),
         reference: "U1".into(),
         value: "chip".into(),
