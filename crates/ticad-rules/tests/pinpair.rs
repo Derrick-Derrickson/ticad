@@ -44,6 +44,7 @@ fn pad(number: &str, uuid: &str, net: NetId) -> Pad {
 
 fn footprint(reference: &str, uuid: &str, pads: Vec<Pad>) -> Footprint {
     Footprint {
+        heights: Default::default(),
         lib_id: "X:Y".into(),
         reference: reference.into(),
         value: String::new(),

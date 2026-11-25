@@ -635,6 +635,7 @@ fn read_field(ctx: &Ctx, p: &Sexpr, name: &str, text: String) -> Field {
 fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     let mut f = read_footprint_body(ctx, e);
     crate::padstack::read_footprint(e, &mut f);
+    crate::footprint::read_heights(e, &mut f);
     f
 }
 
@@ -707,6 +708,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
         };
     }
     Footprint {
+        heights: Default::default(),
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,
         value,

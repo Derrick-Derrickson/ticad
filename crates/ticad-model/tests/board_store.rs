@@ -34,6 +34,7 @@ fn board_clone_after_track_edit_shares_chunks() {
 
 fn footprint_n(n: usize) -> Footprint {
     Footprint {
+        heights: Default::default(),
         lib_id: "R:0603".into(),
         reference: format!("R{n}"),
         value: "10k".into(),

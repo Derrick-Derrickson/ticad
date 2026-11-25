@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 use ticad_core::{Op, Session};
+use ticad_geom::poly::{Join, Polys, Rule};
 use ticad_geom::prim::P;
 use ticad_geom::{ItemRef, Prim};
 use ticad_model::*;
@@ -520,19 +521,22 @@ impl Engine {
         self.apply(vec![Op::PlaceFootprint { reference: reference.to_owned(), pos, angle }])?;
         // Report courtyard overlaps as a heads-up.
         let b = self.board()?;
-        let cy = |f: &Footprint| {
-            let mut r = Rect::EMPTY;
-            for g in f.graphics.iter().filter(|g| g.layer == LayerId::F_CRTYD || g.layer == LayerId::B_CRTYD) {
-                r = r.union(&ticad_model::geom::graphic_bbox(g));
-            }
-            r
-        };
         let me = b.footprint(reference).unwrap();
-        let mr = cy(me);
-        let overlaps: Vec<&str> = b.footprints.iter().filter(|o| o.reference != reference && o.layer == me.layer && !mr.is_empty() && cy(o).intersects(&mr)).map(|o| o.reference.as_str()).collect();
+        let (mr, mp) = (courtyard(me), courtyard_polys(me));
+        let neighbours = || b.footprints.iter().filter(|o| o.reference != reference && o.layer == me.layer);
+        let overlaps: Vec<&str> = neighbours().filter(|o| overlap(&mr, &mp, &courtyard(o), &courtyard_polys(o))).map(|o| o.reference.as_str()).collect();
+        // An open outline is not checked: name it, with the neighbours whose box it may touch.
+        let mut open: Vec<&str> = Vec::new();
+        if courtyard_is_open(me) {
+            open.push(reference);
+        }
+        open.extend(neighbours().filter(|o| courtyard_is_open(o) && !mr.is_empty() && mr.intersects(&courtyard(o))).map(|o| o.reference.as_str()));
         let mut s = format!("placed {reference} @{} r{}", me.pos, me.angle);
         if !overlaps.is_empty() {
             let _ = write!(s, " (courtyard overlaps: {})", overlaps.join(", "));
+        }
+        if !open.is_empty() {
+            let _ = write!(s, " (courtyard open: {})", open.join(", "));
         }
         Ok(s)
     }
@@ -552,6 +556,15 @@ impl Engine {
         if !overlaps.is_empty() {
             let list: Vec<String> = overlaps.iter().take(12).map(|(a, c)| format!("{a}/{c}")).collect();
             let _ = write!(o, " ({})", list.join(", "));
+        }
+        let open = courtyard_open_refs(b);
+        if !open.is_empty() {
+            let _ = write!(o, " | open courtyard: {}", open.join(", "));
+        }
+        let missing = courtyard_missing_refs(b);
+        if !missing.is_empty() {
+            let shown: Vec<&str> = missing.iter().take(12).copied().collect();
+            let _ = write!(o, " | no courtyard: {} ({})", missing.len(), shown.join(", "));
         }
         o.push('\n');
         let mut v: Vec<(&String, &f64)> = per_fp.iter().collect();
@@ -1816,28 +1829,98 @@ fn draw_heat(img: &mut ticad_render::Image, v: &ticad_render::View, b: &Board) -
     format!("heat: {:.2} mm cells, colour = pads + airwire density (blue sparse, red crowded)", g.cell)
 }
 
-/// Courtyard bounding box of a footprint (empty if it has none).
+/// Courtyard bounding box of a footprint, for layout: the bounding box of its closed courtyard
+/// outlines on both sides, grown by half the widest courtyard line. An open outline falls back to
+/// the bounding box of its graphics; the overlap query leaves it out and `courtyard_open_refs`
+/// reports it.
 pub fn courtyard(f: &Footprint) -> Rect {
     let mut r = Rect::EMPTY;
-    for g in f.graphics.iter().filter(|g| g.layer == LayerId::F_CRTYD || g.layer == LayerId::B_CRTYD) {
-        r = r.union(&ticad_model::geom::graphic_bbox(g));
+    for side in [LayerId::F_CRTYD, LayerId::B_CRTYD] {
+        match f.courtyard(side) {
+            Some(outline) => {
+                let mut bb = Rect::EMPTY;
+                for pt in outline.rings.iter().flatten() {
+                    bb.add_point(*pt);
+                }
+                let w = f.graphics.iter().filter(|g| g.layer == side).map(|g| g.width).max().unwrap_or(0);
+                r = r.union(&bb.inflate(w / 2));
+            }
+            None => {
+                for g in f.graphics.iter().filter(|g| g.layer == side) {
+                    r = r.union(&ticad_model::geom::graphic_bbox(g));
+                }
+            }
+        }
     }
     r
 }
 
-/// Pairs of same-side footprints whose courtyards overlap.
+/// A footprint's closed courtyard as one area per side, each grown by half that side's widest
+/// courtyard line (the outline is drawn that far either side of its centre line). None when a
+/// side's outline is open; a footprint with no courtyard gives an empty list.
+fn courtyard_polys(f: &Footprint) -> Option<Vec<Polys>> {
+    let mut out = Vec::new();
+    for side in [LayerId::F_CRTYD, LayerId::B_CRTYD] {
+        if f.courtyard_open(side) {
+            return None;
+        }
+        let Some(outline) = f.courtyard(side) else { continue };
+        let mut p = Polys::new();
+        for ring in &outline.rings {
+            let pts: Vec<P> = ring.iter().map(|q| P::new(q.x as f64, q.y as f64)).collect();
+            p.push_ring(&pts);
+        }
+        let w = f.graphics.iter().filter(|g| g.layer == side).map(|g| g.width).max().unwrap_or(0);
+        out.push(if w > 0 { ticad_geom::poly::offset(p, w as f64 / 2.0, Join::Miter) } else { p });
+    }
+    Some(out)
+}
+
+/// Whether two closed courtyards overlap: some pair of their side areas meets. Touching outlines
+/// count, as the bounding-box test did.
+fn outlines_overlap(a: &[Polys], b: &[Polys]) -> bool {
+    a.iter().any(|p| {
+        let grown = ticad_geom::poly::offset(p.clone(), 1.0, Join::Miter);
+        b.iter().any(|q| !ticad_geom::poly::intersection(grown.clone(), q.clone(), Rule::NonZero).is_empty())
+    })
+}
+
+/// Overlap of two courtyards given their boxes and outlines. Needs both outlines closed.
+fn overlap(ra: &Rect, pa: &Option<Vec<Polys>>, rb: &Rect, pb: &Option<Vec<Polys>>) -> bool {
+    !ra.is_empty() && !rb.is_empty() && ra.intersects(rb) && matches!((pa, pb), (Some(p), Some(q)) if outlines_overlap(p, q))
+}
+
+/// Pairs of same-side footprints whose closed courtyard outlines overlap.
 pub fn courtyard_overlaps(b: &Board) -> Vec<(String, String)> {
     let cy: Vec<Rect> = b.footprints.iter().map(courtyard).collect();
+    let polys: Vec<Option<Vec<Polys>>> = b.footprints.iter().map(courtyard_polys).collect();
     let mut out = Vec::new();
     for i in 0..b.footprints.len() {
         for j in i + 1..b.footprints.len() {
             let (f, g) = (&b.footprints[i], &b.footprints[j]);
-            if f.layer == g.layer && !cy[i].is_empty() && !cy[j].is_empty() && cy[i].intersects(&cy[j]) {
+            if f.layer == g.layer && overlap(&cy[i], &polys[i], &cy[j], &polys[j]) {
                 out.push((f.reference.clone(), g.reference.clone()));
             }
         }
     }
     out
+}
+
+/// Whether a footprint has an open courtyard outline on either side.
+fn courtyard_is_open(f: &Footprint) -> bool {
+    f.courtyard_open(LayerId::F_CRTYD) || f.courtyard_open(LayerId::B_CRTYD)
+}
+
+/// References of footprints with an open courtyard outline on either side (outline graphics that
+/// do not close), which the overlap query cannot check.
+pub fn courtyard_open_refs(b: &Board) -> Vec<&str> {
+    b.footprints.iter().filter(|f| courtyard_is_open(f)).map(|f| f.reference.as_str()).collect()
+}
+
+/// References of footprints with no courtyard at all on either side, which the overlap query
+/// leaves out without a closed outline to test.
+pub fn courtyard_missing_refs(b: &Board) -> Vec<&str> {
+    b.footprints.iter().filter(|f| f.courtyard(LayerId::F_CRTYD).is_none() && f.courtyard(LayerId::B_CRTYD).is_none() && !courtyard_is_open(f)).map(|f| f.reference.as_str()).collect()
 }
 
 /// Airwires: per non-plane net, the minimum spanning tree over its pad centres.
