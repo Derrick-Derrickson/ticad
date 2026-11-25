@@ -2,7 +2,7 @@
 //! outline. These change the file's tree, so they rebuild the session (undo history and
 //! checkpoints are cleared; saving stays lossless).
 
-use crate::{unrouted_count, Engine, EngineError, R};
+use crate::{Engine, EngineError, R};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use ticad_core::ops::ItemRef;
@@ -681,7 +681,7 @@ impl Engine {
             let e: Vec<String> = extra.iter().map(|s| s.to_string()).collect();
             let _ = writeln_s(&mut o, format!("  on the board but not in the netlist ({}): {}", e.len(), list(&e)));
         }
-        o.push_str(&format!("  unrouted now: {}", unrouted_count(self.board()?)));
+        o.push_str(&format!("  unrouted now: {}", self.connectivity()?.ratsnest.len()));
         Ok(o)
     }
 

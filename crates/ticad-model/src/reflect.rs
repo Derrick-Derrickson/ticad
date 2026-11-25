@@ -3,10 +3,13 @@
 //! (`Layer`, `Reference`, `Pad_Type`); lengths are `Nm`, never floats.
 
 use crate::component;
-use crate::board::{FabProperty, Footprint, Graphic, NetId, Pad, PadKind, Track, TrackGeom, Via, Zone, ZoneConnection};
+use crate::board::{Drill, DrillInfo, FabProperty, Footprint, Graphic, NetId, Pad, PadKind, PadShape, Track, TrackGeom, Via, Zone, ZoneConnection};
 use crate::item::ItemKind;
 use crate::layer::{LayerId, LayerSet};
-use crate::units::{Nm, Point};
+use crate::numeric::{parse_length, LengthUnit};
+use crate::padstack::{BackDrillCut, BackDrillStop, Face, LayerShape, Padstack, PadstackMode, PostMachining, PostMachiningMode, TestPoint, TestPointKind};
+use crate::stack::LayerUid;
+use crate::units::{fmt_mm, Nm, Point};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -106,7 +109,7 @@ pub trait Reflect: Sized + 'static {
     }
 }
 
-// Deferred to later tasks (plain fields with no property yet): Pad `shape`, `drill`, `unused`;
+// Deferred to later tasks (plain fields with no property yet): Pad `shape`, `unused`;
 // Zone `teardrop`, `smoothing`, `keepout`; Footprint `attrs`, `props`, `net_tie_groups`, `jumper_groups`;
 // geometry-valued fields (outlines, fills, graphics).
 //
@@ -251,6 +254,246 @@ fn zone_conn_name(c: ZoneConnection) -> &'static str {
     ZONE_CONNS.iter().find(|(k, _)| *k == c).map_or("", |(_, n)| n)
 }
 
+/// A length parsed with the default unit millimetres; `property` names it in the error.
+fn len_parse(property: &'static str, s: &str) -> Result<Nm, ValueError> {
+    parse_length(s, LengthUnit::Mm).map_err(|_| invalid(property, s))
+}
+
+/// The padstack mode (REQ_LIB_005), read and written through `$f` (`padstack` on a pad or via).
+macro_rules! padstack_mode {
+    ($f:ident) => {
+        Property {
+            name: "Padstack_Mode",
+            ty: ValueType::Str,
+            unit: Unit::None,
+            get: |t| Value::Str(t.$f.mode.name().to_owned()),
+            set: Some(|t, v| {
+                let Value::Str(s) = v else { return Err(wrong("Padstack_Mode", ValueType::Str)) };
+                t.$f.mode = PadstackMode::from_name(&s).ok_or_else(|| invalid("Padstack_Mode", &s))?;
+                Ok(())
+            }),
+        }
+    };
+}
+
+/// Per-layer copper sizes as `F.Cu:0.6mm,In1.Cu:0.5x0.4` (REQ_RTE_104, REQ_LIB_005). A size is one
+/// length (round) or `WxH`. Needs a non-normal padstack mode, since normal ignores the layers.
+fn layer_sizes_get(ps: &Padstack) -> String {
+    let size = |s: &LayerShape| if s.size.0 == s.size.1 { fmt_mm(s.size.0) } else { format!("{}x{}", fmt_mm(s.size.0), fmt_mm(s.size.1)) };
+    ps.layers.iter().map(|(l, s)| format!("{}:{}", l.name(), size(s))).collect::<Vec<_>>().join(",")
+}
+
+/// `round` is set for a via, which is always round: a size with two sides is an error there, since
+/// the via form writes one size and would silently drop the other side.
+fn layer_sizes_set(ps: &mut Padstack, default: PadShape, round: bool, s: &str) -> Result<(), ValueError> {
+    const P: &str = "Layer_Size";
+    if s.is_empty() {
+        ps.layers.clear();
+        return Ok(());
+    }
+    if ps.mode == PadstackMode::Normal {
+        return Err(invalid(P, "needs Padstack_Mode front_inner_back or custom"));
+    }
+    // Parse every entry before changing anything, so a bad entry leaves the padstack as it was.
+    let mut parsed = Vec::new();
+    for part in s.split(',') {
+        let (name, size) = part.split_once(':').ok_or_else(|| invalid(P, s))?;
+        let layer = LayerId::from_name(name).filter(|l| l.is_copper()).ok_or_else(|| invalid(P, s))?;
+        // In front_inner_back mode only F.Cu, In1.Cu and B.Cu hold a size: every other inner layer
+        // uses In1.Cu's (see `Padstack::layer_shape`), so a size on them would never be used.
+        if ps.mode == PadstackMode::FrontInnerBack && !matches!(layer, LayerId::F_CU | LayerId::B_CU) && layer != LayerId::inner(1) {
+            return Err(invalid(P, s));
+        }
+        let dims = match size.split_once('x') {
+            Some((w, h)) => (len_parse(P, w)?, len_parse(P, h)?),
+            None => {
+                let d = len_parse(P, size)?;
+                (d, d)
+            }
+        };
+        if round && dims.0 != dims.1 {
+            return Err(invalid(P, s));
+        }
+        parsed.push((layer, dims));
+    }
+    for (layer, size) in parsed {
+        let shape = ps.layers.iter().find(|(l, _)| *l == layer).map_or(default.clone(), |(_, sh)| sh.shape.clone());
+        ps.layers.retain(|(l, _)| *l != layer);
+        ps.layers.push((layer, LayerShape { shape, size }));
+    }
+    Ok(())
+}
+
+/// A back-drill cut as `stub:0.5mm,size:0.4mm` or `layer:In2.Cu,size:0.4mm`; empty when the face
+/// has none (REQ_LIB_013). A layer stop is kept by stack identity, so the table reads it as
+/// `layer:#N`; the command layer turns `#N` into the layer's name with `back_drill_name`, and a
+/// name into `#N` on the way in with `back_drill_resolve`.
+fn cut_get(cut: Option<&BackDrillCut>) -> String {
+    match cut {
+        None => String::new(),
+        Some(c) => {
+            let stop = match &c.stop {
+                BackDrillStop::Stub(n) => format!("stub:{}", fmt_mm(*n)),
+                BackDrillStop::Layer(uid) => format!("layer:#{}", uid.0),
+            };
+            format!("{stop},size:{}", fmt_mm(c.size))
+        }
+    }
+}
+
+/// A stack identity as `#N`, the form a layer stop takes once a name has been resolved.
+fn stack_uid_parse(property: &'static str, s: &str) -> Result<LayerUid, ValueError> {
+    s.strip_prefix('#').and_then(|n| n.parse::<u32>().ok()).filter(|&n| n != 0).map(LayerUid).ok_or_else(|| invalid(property, s))
+}
+
+fn cut_set(property: &'static str, cut: &mut Option<BackDrillCut>, s: &str) -> Result<(), ValueError> {
+    if s.is_empty() {
+        *cut = None;
+        return Ok(());
+    }
+    let (mut stop, mut size) = (None, None);
+    for part in s.split(',') {
+        match part.split_once(':') {
+            Some(("stub", v)) => stop = Some(BackDrillStop::Stub(len_parse(property, v)?)),
+            Some(("layer", v)) => stop = Some(BackDrillStop::Layer(stack_uid_parse(property, v)?)),
+            Some(("size", v)) => size = Some(len_parse(property, v)?),
+            _ => return Err(invalid(property, s)),
+        }
+    }
+    let (Some(stop), Some(size)) = (stop, size) else { return Err(invalid(property, s)) };
+    *cut = Some(BackDrillCut { stop, size });
+    Ok(())
+}
+
+/// Rewrite the layer names in a back-drill value to stack identities (`layer:In2.Cu,size:0.4mm`
+/// becomes `layer:#7,size:0.4mm`), the form the table accepts. `uid_of` finds a copper layer by
+/// name; a name it does not know is an error. The board's stack is needed, so the command layer
+/// calls this before `object.set` (REQ_LIB_013).
+pub fn back_drill_resolve(property: &'static str, s: &str, uid_of: impl Fn(&str) -> Option<LayerUid>) -> Result<String, ValueError> {
+    let mut parts = Vec::new();
+    for part in s.split(',') {
+        match part.split_once(':') {
+            Some(("layer", name)) => {
+                let uid = uid_of(name).ok_or_else(|| invalid(property, s))?;
+                parts.push(format!("layer:#{}", uid.0));
+            }
+            _ => parts.push(part.to_owned()),
+        }
+    }
+    Ok(parts.join(","))
+}
+
+/// The reverse of `back_drill_resolve` for `Backdrill_*` text read from the table: a layer stop
+/// becomes its layer name. A stop whose identity `name_of` does not know stays as `#N`.
+pub fn back_drill_name(s: &str, name_of: impl Fn(LayerUid) -> Option<String>) -> String {
+    s.split(',')
+        .map(|part| match part.strip_prefix("layer:#").and_then(|n| n.parse::<u32>().ok()) {
+            Some(n) => name_of(LayerUid(n)).map_or_else(|| part.to_owned(), |name| format!("layer:{name}")),
+            None => part.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// A back-drill from one face (`Backdrill_Top`, `Backdrill_Bottom`), read and written through
+/// `$f.back_drill.$face` (REQ_LIB_013).
+macro_rules! backdrill {
+    ($name:literal, $f:ident, $face:ident) => {
+        Property {
+            name: $name,
+            ty: ValueType::Str,
+            unit: Unit::None,
+            get: |t| Value::Str(cut_get(t.$f.back_drill.$face.as_ref())),
+            set: Some(|t, v| {
+                let Value::Str(s) = v else { return Err(wrong($name, ValueType::Str)) };
+                cut_set($name, &mut t.$f.back_drill.$face, &s)
+            }),
+        }
+    };
+}
+
+/// A counterbore or countersink made from one face: `counterbore,size:1mm,depth:0.5mm,angle:0`
+/// (REQ_LIB_014). Angle is in degrees and optional (zero). Setting a face replaces its entry;
+/// an empty value removes it.
+fn post_get(ps: &Padstack, face: Face) -> String {
+    ps.post_machining.iter().find(|p| p.face == face).map_or(String::new(), |p| {
+        let mode = match p.mode {
+            PostMachiningMode::Counterbore => "counterbore",
+            PostMachiningMode::Countersink => "countersink",
+        };
+        format!("{mode},size:{},depth:{},angle:{}", fmt_mm(p.size), fmt_mm(p.depth), p.angle)
+    })
+}
+
+fn post_set(property: &'static str, ps: &mut Padstack, face: Face, s: &str) -> Result<(), ValueError> {
+    let entry = if s.is_empty() {
+        None
+    } else {
+        let mut parts = s.split(',');
+        let mode = match parts.next() {
+            Some("counterbore") => PostMachiningMode::Counterbore,
+            Some("countersink") => PostMachiningMode::Countersink,
+            _ => return Err(invalid(property, s)),
+        };
+        let (mut size, mut depth, mut angle) = (None, None, 0.0);
+        for part in parts {
+            match part.split_once(':') {
+                Some(("size", v)) => size = Some(len_parse(property, v)?),
+                Some(("depth", v)) => depth = Some(len_parse(property, v)?),
+                Some(("angle", v)) => angle = v.parse::<f64>().ok().filter(|a| a.is_finite()).ok_or_else(|| invalid(property, s))?,
+                _ => return Err(invalid(property, s)),
+            }
+        }
+        let (Some(size), Some(depth)) = (size, depth) else { return Err(invalid(property, s)) };
+        Some(PostMachining { face, mode, size, depth, angle })
+    };
+    ps.post_machining.retain(|p| p.face != face);
+    ps.post_machining.extend(entry);
+    Ok(())
+}
+
+/// A counterbore or countersink from one face, read and written through `$f` (REQ_LIB_014).
+macro_rules! post_machining {
+    ($name:literal, $f:ident, $face:expr) => {
+        Property {
+            name: $name,
+            ty: ValueType::Str,
+            unit: Unit::None,
+            get: |t| Value::Str(post_get(&t.$f, $face)),
+            set: Some(|t, v| {
+                let Value::Str(s) = v else { return Err(wrong($name, ValueType::Str)) };
+                post_set($name, &mut t.$f, $face, &s)
+            }),
+        }
+    };
+}
+
+/// A test point mark as `fabrication:F.Cu` or `assembly:B.Cu`; empty when there is none
+/// (REQ_LIB_019). The side is a copper side of the outer layers only.
+fn mark_text(m: Option<TestPoint>) -> String {
+    m.map_or(String::new(), |m| {
+        let kind = match m.kind {
+            TestPointKind::Fabrication => "fabrication",
+            TestPointKind::Assembly => "assembly",
+        };
+        format!("{kind}:{}", m.layer.name())
+    })
+}
+
+fn mark_parse(property: &'static str, s: &str) -> Result<Option<TestPoint>, ValueError> {
+    if s.is_empty() {
+        return Ok(None);
+    }
+    let (kind, side) = s.split_once(':').ok_or_else(|| invalid(property, s))?;
+    let kind = match kind {
+        "fabrication" => TestPointKind::Fabrication,
+        "assembly" => TestPointKind::Assembly,
+        _ => return Err(invalid(property, s)),
+    };
+    let layer = LayerId::from_name(side).filter(|l| *l == LayerId::F_CU || *l == LayerId::B_CU).ok_or_else(|| invalid(property, s))?;
+    Ok(Some(TestPoint { kind, layer }))
+}
+
 impl Reflect for Track {
     const KIND: ItemKind = ItemKind::Track;
     fn properties() -> &'static [Property<Track>] {
@@ -296,7 +539,7 @@ impl Reflect for Track {
 impl Reflect for Via {
     const KIND: ItemKind = ItemKind::Via;
     fn properties() -> &'static [Property<Via>] {
-        static P: [Property<Via>; 8] = [
+        static P: [Property<Via>; 15] = [
             rw!("Position", Point, Length, pos),
             rw!("Diameter", Length, Length, size),
             rw!("Drill", Length, Length, drill),
@@ -329,6 +572,32 @@ impl Reflect for Via {
             rw!("Net", Net, None, net),
             rw!("Locked", Bool, None, locked),
             ro_uuid!(),
+            padstack_mode!(padstack),
+            Property {
+                name: "Layer_Size",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(layer_sizes_get(&t.padstack)),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Layer_Size", ValueType::Str)) };
+                    layer_sizes_set(&mut t.padstack, PadShape::Circle, true, &s)
+                }),
+            },
+            backdrill!("Backdrill_Top", padstack, top),
+            backdrill!("Backdrill_Bottom", padstack, bottom),
+            post_machining!("Post_Machining_Top", padstack, Face::Top),
+            post_machining!("Post_Machining_Bottom", padstack, Face::Bottom),
+            Property {
+                name: "Test_Point",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(mark_text(t.padstack.test_point)),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Test_Point", ValueType::Str)) };
+                    t.padstack.test_point = mark_parse("Test_Point", &s)?;
+                    Ok(())
+                }),
+            },
         ];
         &P
     }
@@ -337,7 +606,7 @@ impl Reflect for Via {
 impl Reflect for Pad {
     const KIND: ItemKind = ItemKind::Pad;
     fn properties() -> &'static [Property<Pad>] {
-        static P: [Property<Pad>; 21] = [
+        static P: [Property<Pad>; 30] = [
             rw!("Number", Str, None, number),
             Property {
                 name: "Pad_Type",
@@ -406,6 +675,77 @@ impl Reflect for Pad {
                 }),
             },
             ro_uuid!(),
+            padstack_mode!(padstack),
+            Property {
+                name: "Layer_Size",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(layer_sizes_get(&t.padstack)),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Layer_Size", ValueType::Str)) };
+                    let default = t.shape.clone();
+                    layer_sizes_set(&mut t.padstack, default, false, &s)
+                }),
+            },
+            // The hole (REQ_LIB_011): its size (equal sides for a round hole, unequal for a slot)
+            // and its offset from the copper centre. Setting a size makes the hole when there is none.
+            Property {
+                name: "Drill_Size",
+                ty: ValueType::Size,
+                unit: Unit::Length,
+                get: |t| {
+                    let (x, y) = t.drill.as_ref().map_or((0, 0), |d| d.size);
+                    Value::Size(x, y)
+                },
+                set: Some(|t, v| match v {
+                    Value::Size(x, y) => {
+                        match &mut t.drill {
+                            Some(d) => d.size = (x, y),
+                            None if (x, y) == (0, 0) => {}
+                            None => t.drill = Some(Drill { size: (x, y), offset: Point::new(0, 0), info: DrillInfo::default() }),
+                        }
+                        Ok(())
+                    }
+                    _ => Err(wrong("Drill_Size", ValueType::Size)),
+                }),
+            },
+            Property {
+                name: "Drill_Offset",
+                ty: ValueType::Point,
+                unit: Unit::Length,
+                get: |t| Value::Point(t.drill.as_ref().map_or(Point::new(0, 0), |d| d.offset)),
+                set: Some(|t, v| {
+                    let Value::Point(p) = v else { return Err(wrong("Drill_Offset", ValueType::Point)) };
+                    if t.drill.is_none() && p == Point::new(0, 0) {
+                        return Ok(());
+                    }
+                    let d = t.drill.as_mut().ok_or_else(|| invalid("Drill_Offset", "the pad has no hole; set Drill_Size first"))?;
+                    d.offset = p;
+                    Ok(())
+                }),
+            },
+            backdrill!("Backdrill_Top", padstack, top),
+            backdrill!("Backdrill_Bottom", padstack, bottom),
+            post_machining!("Post_Machining_Top", padstack, Face::Top),
+            post_machining!("Post_Machining_Bottom", padstack, Face::Bottom),
+            // A pad's mark is its fab property (`test_point`); the padstack holds the side and kind.
+            Property {
+                name: "Test_Point",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(mark_text(t.test_point())),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Test_Point", ValueType::Str)) };
+                    let mark = mark_parse("Test_Point", &s)?;
+                    t.fab_property = match (&mark, t.fab_property) {
+                        (Some(_), _) => FabProperty::TestPoint,
+                        (None, FabProperty::TestPoint) => FabProperty::None,
+                        (None, other) => other,
+                    };
+                    t.padstack.test_point = mark;
+                    Ok(())
+                }),
+            },
         ];
         &P
     }
