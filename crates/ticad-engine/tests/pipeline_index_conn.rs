@@ -37,17 +37,17 @@ fn corpus_root() -> PathBuf {
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus"))
 }
 
-/// A copy of corpus board `name` in a fresh temp directory; returns the directory guard and the
-/// path of the copied `.kicad_pcb`. Nothing can write the corpus board.
-fn copy_board(name: &str, tag: &str) -> (TmpDir, PathBuf) {
+/// A copy of the board `stem` of corpus directory `name` in a fresh temp directory; returns the
+/// directory guard and the path of the copied `.kicad_pcb`. Nothing can write the corpus board.
+fn copy_board(name: &str, stem: &str, tag: &str) -> (TmpDir, PathBuf) {
     let src = corpus_root().join("boards").join(name);
     let dir = TmpDir(std::env::temp_dir().join(format!("ticad-pipe-idx-{tag}-{}", std::process::id())));
     fs::create_dir_all(&dir.0).unwrap();
-    let pcb = format!("{name}.kicad_pcb");
+    let pcb = format!("{stem}.kicad_pcb");
     fs::copy(src.join(&pcb), dir.0.join(&pcb)).unwrap();
-    let pro = src.join(format!("{name}.kicad_pro"));
+    let pro = src.join(format!("{stem}.kicad_pro"));
     if pro.exists() {
-        fs::copy(&pro, dir.0.join(format!("{name}.kicad_pro"))).unwrap();
+        fs::copy(&pro, dir.0.join(format!("{stem}.kicad_pro"))).unwrap();
     }
     let path = dir.0.join(pcb);
     (dir, path)
@@ -112,44 +112,98 @@ fn place(s: &mut Session, reference: &str, x: f64, y: f64) {
     s.apply(vec![Op::PlaceFootprint { reference: reference.to_owned(), pos: Point::mm(x, y), angle: 0.0 }]).unwrap();
 }
 
+/// The corpus boards the commit sequence runs on, as (directory, board file stem): a small board,
+/// a board with many graphics and one with many tracks, so that the index and connectivity paths
+/// see different shapes.
+const BOARDS: &[(&str, &str)] = &[("pic_programmer", "pic_programmer"), ("ecc83", "ecc83-pp"), ("stickhub", "StickHub")];
+
+/// Assert that the index and connectivity parts of `s`'s newest snapshot equal full rebuilds.
+fn check_current(s: &Session, p: &Pipeline, what: &str) {
+    until("pipeline idle", || p.is_current());
+    let (idx, conn) = parts(s);
+    let board = s.snapshot().board.clone();
+    let full = ItemIndex::build(&board);
+    assert_index_eq(&idx, &full, what);
+    assert_eq!(conn.ratsnest, ticad_conn::ratsnest(&board), "{what}: ratsnest differs from a full rebuild");
+    assert_eq!(conn.dangling, ticad_conn::compute(&board, full.copper()).dangling, "{what}: dangling differs");
+}
+
+/// The name of a net that has tracks on `b` and is not `not`.
+fn other_net(b: &Board, not: NetId) -> String {
+    let n = b.tracks.iter().map(|t| t.net).find(|&n| n != not && !b.net_name(n).is_empty()).expect("two nets with tracks");
+    b.net_name(n).to_owned()
+}
+
+/// Commit `ops` as one step and check the derived parts against full rebuilds.
+fn step(s: &mut Session, p: &Pipeline, what: &str, ops: Vec<Op>) {
+    s.apply(ops).unwrap();
+    check_current(s, p, what);
+}
+
+/// Every commit kind (move, add, net change, graphic edit, delete) and the undo and redo of each
+/// leaves the parts equal to full rebuilds of the board.
+/// Run the commit sequence on board file `name` (without extension) of corpus directory `dir`.
+fn each_commit_equals_full_rebuild(dir: &str, name: &str) {
+    let (_dir, path) = copy_board(dir, name, name);
+    let mut s = Session::open(&path).unwrap();
+    let p = Arc::new(Pipeline::new(Arc::new(Jobs::new(4)), s.latest(), stages()).unwrap());
+    s.set_pipeline(p.clone());
+    check_current(&s, &p, &format!("{name}: initial board"));
+    let reference = s.board.footprints[0].reference.clone();
+    let n_tracks = s.board.tracks.len();
+    assert!(n_tracks >= 2, "{name}: the board needs two tracks");
+    let first = s.board.tracks[0].clone();
+    let last = s.board.tracks[n_tracks - 1].clone();
+
+    // A footprint move (items move).
+    place(&mut s, &reference, 100.0, 80.0);
+    check_current(&s, &p, &format!("{name}: move"));
+    // A new track (items are added).
+    let t = Track {
+        geom: TrackGeom::Segment { a: Point::mm(50.0, 50.0), b: Point::mm(52.0, 50.0) },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: first.net,
+        locked: false,
+        uuid: String::new(),
+    };
+    step(&mut s, &p, &format!("{name}: add track"), vec![Op::AddTrack(t)]);
+    // A net change (the track keeps its place, its copper changes net).
+    let other = other_net(&s.board, first.net);
+    step(&mut s, &p, &format!("{name}: net change"), vec![Op::SetNet { uuid: first.uuid.clone(), net: other }]);
+    // A graphic edit (a non-copper item).
+    if let Some(g) = s.board.graphics.iter().next().cloned() {
+        let edited = Graphic { width: g.width + 100_000, ..g };
+        step(&mut s, &p, &format!("{name}: graphic edit"), vec![Op::Replace(Item::Graphic(edited))]);
+    }
+    // A delete: the items after the removed track are renumbered.
+    step(&mut s, &p, &format!("{name}: delete"), vec![Op::RemoveTrack { uuid: last.uuid.clone() }]);
+
+    // Undo every commit, then redo every commit; each intermediate board is checked.
+    let mut undone = 0;
+    while s.undo() {
+        undone += 1;
+        check_current(&s, &p, &format!("{name}: undo {undone}"));
+    }
+    assert!(undone >= 4, "{name}: expected the commits to be undone one by one");
+    let mut redone = 0;
+    while s.redo() {
+        redone += 1;
+        check_current(&s, &p, &format!("{name}: redo {redone}"));
+    }
+    assert_eq!(redone, undone, "{name}: redo does not restore every undone commit");
+}
+
 #[test]
 fn pipeline_index_and_conn_current_after_each_commit_on_corpus() {
-    let (_dir, path) = copy_board("pic_programmer", "each");
-    let mut s = Session::open(&path).unwrap();
-    let jobs = Arc::new(Jobs::new(4));
-    let p = Arc::new(Pipeline::new(jobs, s.latest(), stages()).unwrap());
-    s.set_pipeline(p.clone());
-    let reference = s.board.footprints[0].reference.clone();
-    let track_net = s.board.tracks[0].net;
-    for step in 0..6 {
-        // Alternate a footprint move (items move) with a new track (items are added).
-        if step % 2 == 0 {
-            place(&mut s, &reference, 100.0 + step as f64, 80.0);
-        } else {
-            let t = Track {
-                geom: TrackGeom::Segment { a: Point::mm(50.0, 50.0 + step as f64), b: Point::mm(52.0, 50.0 + step as f64) },
-                width: 250_000,
-                layer: LayerId::F_CU,
-                net: track_net,
-                locked: false,
-                uuid: String::new(),
-            };
-            s.apply(vec![Op::AddTrack(t)]).unwrap();
-        }
-        until("pipeline idle", || p.is_current());
-        let (idx, conn) = parts(&s);
-        let board = s.snapshot().board.clone();
-        let full = ItemIndex::build(&board);
-        assert_index_eq(&idx, &full, &format!("step {step}"));
-        let rn = ticad_conn::ratsnest(&board);
-        assert_eq!(conn.ratsnest, rn, "step {step}: ratsnest differs from a full rebuild");
-        assert_eq!(conn.dangling, ticad_conn::compute(&board, full.copper()).dangling, "step {step}: dangling differs");
+    for (dir, name) in BOARDS {
+        each_commit_equals_full_rebuild(dir, name);
     }
 }
 
 #[test]
 fn query_after_commit_sees_that_commit() {
-    let (_dir, path) = copy_board("pic_programmer", "query");
+    let (_dir, path) = copy_board("pic_programmer", "pic_programmer", "query");
     let mut e = Engine::new();
     e.open(&path).unwrap();
     let before = e.unrouted(0).unwrap();
@@ -165,7 +219,7 @@ fn query_after_commit_sees_that_commit() {
 
 #[test]
 fn drag_burst_supersedes_intermediate_connectivity() {
-    let (_dir, path) = copy_board("pic_programmer", "burst");
+    let (_dir, path) = copy_board("pic_programmer", "pic_programmer", "burst");
     let mut s = Session::open(&path).unwrap();
     let jobs = Arc::new(Jobs::new(4));
     let runs = Arc::new(AtomicUsize::new(0));
@@ -181,7 +235,9 @@ fn drag_burst_supersedes_intermediate_connectivity() {
     }
     until("pipeline idle after the burst", || p.is_current());
     let ran = runs.load(Ordering::SeqCst);
-    assert!(ran < 100, "{ran} connectivity runs for 100 commits: intermediate runs were not superseded");
+    // A run for a commit that is superseded before it finishes is cancelled, so the burst leaves
+    // one or two runs. The bound allows a few more when the machine is busy.
+    assert!(ran <= 10, "{ran} connectivity runs for 100 commits: intermediate runs were not superseded");
     let (_, conn) = parts(&s);
     assert_eq!(conn.ratsnest, ticad_conn::ratsnest(&s.snapshot().board), "final connectivity is not current");
 }
