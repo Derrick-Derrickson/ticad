@@ -13,6 +13,7 @@ pub mod object;
 pub mod zone;
 pub mod route;
 pub mod silk;
+pub mod units;
 
 pub mod query;
 
@@ -28,6 +29,7 @@ pub fn registry() -> Registry {
     route::register(&mut reg).expect("route command family");
     query::register(&mut reg).expect("query family registers");
     silk::register(&mut reg).expect("silk command family");
+    units::register(&mut reg).expect("units command family");
     reg
 }
 
