@@ -792,6 +792,22 @@ fn replace_item(b: &mut Board, item: Item) -> Result<Op, OpError> {
     if uuid.is_empty() {
         return Err(OpError(format!("a {} needs a uuid", kind.name())));
     }
+    if let Item::Table(t) = &item {
+        // A generated table's cells come from the board: an edit would be overwritten by the next
+        // refresh, so it is refused here rather than lost.
+        let id = b.tables.by_uuid(&uuid).ok_or_else(|| missing(kind, &uuid))?;
+        let old = b.tables.get(id).expect("indexed table is live");
+        // A replace that also changes the source (set, clear or switch it) may change the cells: that
+        // is how undo and redo restore hand cells over a regenerated table.
+        if old.source.is_generated() && old.source == t.source && old.cells != t.cells {
+            let source = old.source;
+            let name = match source {
+                ticad_model::annot::TableSource::LayerStack => "layer stack",
+                _ => "board characteristics",
+            };
+            return Err(OpError(format!("cells of a generated {name} table cannot be edited")));
+        }
+    }
     if let Item::Footprint(f) = &item {
         check_footprint_children(b, f)?;
     }
@@ -876,9 +892,23 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let n = u32::try_from(n).map_err(|_| bad("out of range"))?;
             Value::Int(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).min_resolved_spokes, n) as i64)
         }
+        p if stack_layer_setting(p).is_some() => {
+            let name = stack_layer_setting(p).unwrap_or_default();
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            let layer = b.stack.layer_mut(name).ok_or_else(|| bad("no such stack layer"))?;
+            if layer.slab.thickness_locked {
+                return Err(bad("the layer's thickness is locked"));
+            }
+            Value::Length(std::mem::replace(&mut layer.slab.thickness, n))
+        }
         _ => return Err(bad("unknown setting")),
     };
     Ok(Op::SetSetting { path: path.to_owned(), value: old })
+}
+
+/// The stack layer named by a `stack.<name>.thickness` setting path (the main slab's thickness).
+fn stack_layer_setting(path: &str) -> Option<&str> {
+    path.strip_prefix("stack.")?.strip_suffix(".thickness").filter(|n| !n.is_empty())
 }
 
 pub fn norm_angle(a: f64) -> f64 {

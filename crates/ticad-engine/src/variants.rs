@@ -8,8 +8,13 @@ use ticad_core::Op;
 use ticad_model::variant::Variant;
 use ticad_model::{Item, ItemKind};
 
-/// The name that selects the board without a variant.
+/// The name that selects the board without a variant (compared case-insensitively).
 pub const BASE: &str = "base";
+
+/// Whether `name` is the reserved name `base`, in any letter case.
+fn is_base(name: &str) -> bool {
+    name.eq_ignore_ascii_case(BASE)
+}
 
 impl Engine {
     /// Add a variant named `name` with no changes from the base board.
@@ -18,7 +23,7 @@ impl Engine {
         if name.is_empty() {
             return Err(EngineError("a variant needs a name".into()));
         }
-        if name == BASE {
+        if is_base(name) {
             return Err(EngineError("'base' names the board without a variant; choose another name".into()));
         }
         let b = self.board()?;
@@ -82,7 +87,7 @@ impl Engine {
     /// board without a variant. One commit that moves no geometry.
     pub fn variant_select(&mut self, name: &str) -> R<String> {
         let name = name.trim();
-        let id = if name.is_empty() || name == BASE { None } else { Some(self.variant_uuid(name)?) };
+        let id = if name.is_empty() || is_base(name) { None } else { Some(self.variant_uuid(name)?) };
         let ops: Vec<Op> = self
             .board()?
             .variants

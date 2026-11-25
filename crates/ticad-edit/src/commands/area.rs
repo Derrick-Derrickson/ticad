@@ -1,7 +1,7 @@
 //! Rule areas as one command, `area.add kind layers outline [k=v ...]`, for four kinds: keep-out
 //! (forbids object types, as `zone.keepout` does), keep-in (placement or routing stays inside),
 //! height (component height limits per side) and room (the footprints of a sheet, class or group).
-//! The outline takes the forms of `zone.add`. `zone.keepout` keeps its own behaviour.
+//! The outline takes the forms of `zone.add`. `zone.keepout` is the keep-out form, through `add_kind`.
 
 use super::reply;
 use super::zone::shape;
@@ -38,7 +38,13 @@ fn range(key: &str, v: &str) -> Result<HeightRange, String> {
 }
 
 fn add(e: &mut Engine, p: &Params) -> Reply {
-    let kind = p.str("kind").unwrap_or("").to_ascii_lowercase().replace('_', "-");
+    add_kind(e, p.str("kind").unwrap_or(""), p)
+}
+
+/// Add a rule area of `kind` (`keepout`, `keep-in`, `height` or `room`) with the other parameters
+/// of `area.add`. `zone.keepout` calls this with `keepout`, so both give the same area.
+pub(crate) fn add_kind(e: &mut Engine, kind: &str, p: &Params) -> Reply {
+    let kind = kind.to_ascii_lowercase().replace('_', "-");
     let layers: Vec<String> = p.str("layers").unwrap_or("").split(',').map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
     let all: Vec<&str> = p.str("settings").unwrap_or("").split_whitespace().collect();
     let (kv, bare): (Vec<&str>, Vec<&str>) = all.into_iter().partition(|w| w.contains('='));
@@ -132,7 +138,7 @@ fn kind_mark(kind: &str, z: &mut ZoneSettings, kv: &[&str]) -> Result<AreaMark, 
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("area.add", "Add rule area");
-    s.description = "Add a rule area on `layers` (comma-separated), bounded by `rect`, `points` or bare corner words as zone.add. `kind` is keepout (forbids tracks=no vias=no pads=yes pour=no footprints=yes), keep-in (keep=placement or keep=routing: parts or tracks must stay inside), height (top=MIN,MAX and/or bottom=MIN,MAX in mm, an empty end is no limit) or room (exactly one of sheet=/Ch1/, class=NAME, group=UUID, whose footprints the room selects); name=N names it; one undo step.".into();
+    s.description = "Add a rule area on `layers` (comma-separated), bounded by `rect`, `points` or bare corner words as zone.add. `kind` is keepout (also `zone.keepout`, which is this form with kind keepout) (forbids tracks=no vias=no pads=yes pour=no footprints=yes), keep-in (keep=placement or keep=routing: parts or tracks must stay inside), height (top=MIN,MAX and/or bottom=MIN,MAX in mm, an empty end is no limit) or room (exactly one of sheet=/Ch1/, class=NAME, group=UUID, whose footprints the room selects); name=N names it; one undo step.".into();
     s.keywords = vec!["rule area".into(), "keep out".into(), "keep in".into(), "height".into(), "room".into(), "placement".into()];
     s.menu = Some("Edit/Add area".into());
     s.params = vec![

@@ -70,6 +70,10 @@ pub fn format_line(reg: &Registry, id: &str, params: &Params) -> Result<String, 
             Some(v) => line.push_str(&format!(" {}={}", p.name, quote(&value_text(v)))),
             None => positional = false,
         }
+        // Trailing words swallow every later positional value, so what follows a rest parameter is named.
+        if p.rest {
+            positional = false;
+        }
     }
     Ok(line)
 }

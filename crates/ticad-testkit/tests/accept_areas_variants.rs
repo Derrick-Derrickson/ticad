@@ -161,6 +161,42 @@ fn req_brd_193_define_variant_by_command() {
     assert!(b.variants.iter().any(|v| v.name == "Production" && !v.active), "the variant exists and is not selected");
 }
 
+// req: REQ_BRD_193
+#[test]
+fn req_brd_193_set_fitted_state_by_command() {
+    let s = Scratch::new("193f");
+    let prepared = s.prepared(vec![("variant.add", Params::new().text("name", "A")), ("variant.add", Params::new().text("name", "B"))]);
+    let uuid = open(&prepared).board().unwrap().footprint("C1").expect("C1").uuid.clone();
+    let fitted = |b: &Board, variant: &str| {
+        let v = if variant.is_empty() { None } else { b.variants.iter().find(|v| v.name == variant).map(|v| v.uuid.as_str()) };
+        b.resolved(&uuid, v).expect("C1 resolves").fitted
+    };
+
+    // Named variant: fitted=no changes A only.
+    let bytes = parity(&prepared, "variant.set", Params::new().text("component", "C1").text("setting", "fitted=no").text("variant", "A"));
+    let e = s.reload(&bytes);
+    let b = e.board().unwrap();
+    assert!(fitted(b, "") && fitted(b, "B"), "the base board and the other variant still fit C1");
+    assert!(!fitted(b, "A"), "variant A does not fit C1");
+
+    // Active variant: with B selected, dnp (no variant= given) changes B.
+    let selected = s.prepared(vec![("variant.add", Params::new().text("name", "A")), ("variant.add", Params::new().text("name", "B")), ("variant.select", Params::new().text("name", "B"))]);
+    let bytes = parity(&selected, "variant.set", Params::new().text("component", "C1").text("setting", "dnp"));
+    let e = s.reload(&bytes);
+    let b = e.board().unwrap();
+    assert!(!fitted(b, "B"), "the active variant B does not fit C1");
+    assert!(fitted(b, "") && fitted(b, "A"), "the base board and variant A still fit C1");
+
+    // fitted=base drops the override, so A fits C1 again (the base state).
+    let overridden = s.0.join("overridden.kicad_pcb");
+    std::fs::write(&overridden, &bytes).expect("write saved board");
+    let bytes = parity(&overridden, "variant.set", Params::new().text("component", "C1").text("setting", "fitted=base").text("variant", "B"));
+    let e = s.reload(&bytes);
+    let b = e.board().unwrap();
+    assert!(fitted(b, "B"), "fitted=base drops the override for B");
+    assert!(fitted(b, "") && fitted(b, "A"), "the other boards are unchanged");
+}
+
 // req: REQ_BRD_194
 #[test]
 fn req_brd_194_override_field_per_variant_by_command() {
@@ -221,9 +257,15 @@ fn req_brd_199_flag_exclude_from_placement_by_command() {
 fn req_brd_144_scope_rule_to_area_by_command() {
     let s = Scratch::new("144");
     let board = s.prepared(vec![("area.add", area("room", "F.Cu", "2,2 8,8 name=Analog_room class=Analog"))]);
-    // A design rule for track width that applies only inside the room, imported as a rules file.
+    // Design rules for track width, clearance and via diameter that apply only inside the room, imported as a rules file.
     let rules = s.0.join("room.kicad_dru");
-    std::fs::write(&rules, "(rule room_width (condition \"A.enclosedByArea('Analog_room')\") (constraint track_width (min 0.4mm) (opt 0.5mm)))\n").expect("write rules file");
+    std::fs::write(
+        &rules,
+        "(rule room_width (condition \"A.enclosedByArea('Analog_room')\") (constraint track_width (min 0.4mm) (opt 0.5mm)))\n\
+         (rule room_clearance (condition \"A.enclosedByArea('Analog_room')\") (constraint clearance (min 0.25mm)))\n\
+         (rule room_via (condition \"A.enclosedByArea('Analog_room')\") (constraint via_diameter (min 0.7mm)))\n",
+    )
+    .expect("write rules file");
     let bytes = parity(&board, "rules.import", Params::new().text("file", rules.to_str().expect("utf-8 path")));
     let e = s.reload_with_rules(&bytes, &std::fs::read_to_string(&rules).expect("rules file"));
     let b = e.board().unwrap();
@@ -233,6 +275,20 @@ fn req_brd_144_scope_rule_to_area_by_command() {
         let subj = Subject { item: ItemRef::Track(0), net: NetId::NONE, prims: &prims };
         res.value(b, &RuleKind::TrackWidth, subj, Some(LayerId::F_CU)).min
     };
-    assert_eq!(track_min(2.5, 3.0, 3.5, 3.0), Some(400_000), "inside the room the scoped rule applies");
-    assert_ne!(track_min(10.0, 10.0, 11.0, 10.0), Some(400_000), "outside the room the scoped rule does not apply");
+    let clearance_min = |x0: f64, y0: f64, x1: f64, y1: f64| {
+        let prims = [Prim::Cap { a: P::new(x0 * MM, y0 * MM), b: P::new(x1 * MM, y1 * MM), r: 0.1 * MM }];
+        let subj = Subject { item: ItemRef::Track(0), net: NetId::NONE, prims: &prims };
+        res.value(b, &RuleKind::Clearance, subj, Some(LayerId::F_CU)).min
+    };
+    let via_min = |x: f64, y: f64| {
+        let prims = [Prim::Cap { a: P::new(x * MM, y * MM), b: P::new(x * MM, y * MM), r: 0.3 * MM }];
+        let subj = Subject { item: ItemRef::Via(0), net: NetId::NONE, prims: &prims };
+        res.value(b, &RuleKind::ViaDiameter, subj, None).min
+    };
+    assert_eq!(track_min(2.5, 3.0, 3.5, 3.0), Some(400_000), "inside the room the scoped track width applies");
+    assert_ne!(track_min(10.0, 10.0, 11.0, 10.0), Some(400_000), "outside the room the scoped track width does not apply");
+    assert_eq!(clearance_min(2.5, 3.0, 3.5, 3.0), Some(250_000), "inside the room the scoped clearance applies");
+    assert_ne!(clearance_min(10.0, 10.0, 11.0, 10.0), Some(250_000), "outside the room the scoped clearance does not apply");
+    assert_eq!(via_min(3.0, 3.0), Some(700_000), "inside the room the scoped via diameter applies");
+    assert_ne!(via_min(10.0, 10.0), Some(700_000), "outside the room the scoped via diameter does not apply");
 }

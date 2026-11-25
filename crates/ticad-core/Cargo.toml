@@ -15,3 +15,6 @@ serde_json = { version = "1", features = ["preserve_order"] }
 rayon = "1"
 arc-swap = "1"
 ticad-platform = { path = "../ticad-platform" }
+
+[dev-dependencies]
+ticad-fab = { path = "../ticad-fab" }
