@@ -3836,6 +3836,7 @@ dependencies = [
  "ticad-model",
  "ticad-sexpr",
  "toml",
+ "uuid",
 ]
 
 [[package]]
