@@ -45,6 +45,7 @@ fn pad(number: &str, uuid: &str, net: NetId) -> Pad {
 
 fn footprint(reference: &str, uuid: &str, pads: Vec<Pad>) -> Footprint {
     Footprint {
+        barcodes: Vec::new(),
         overrides: Default::default(),
         mask_paste: Default::default(),
         zones: Vec::new(),

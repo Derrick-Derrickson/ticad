@@ -114,6 +114,9 @@ pub struct Footprint {
     pub locked: bool,
     pub pads: Vec<Pad>,
     pub graphics: Vec<Graphic>,
+    /// Barcodes that belong to the footprint (REQ_LIB_050). Their layout is in the footprint's
+    /// frame: they follow its position and rotation and resolve its variables.
+    pub barcodes: Vec<crate::annot::Barcode>,
     /// Paste ratio and mask/paste switches of every pad, unless a pad sets its own (REQ_BRD_078). The
     /// margins are in `overrides`; `mask_paste.paste_margin` is unused here.
     pub mask_paste: crate::pad::MaskPaste,

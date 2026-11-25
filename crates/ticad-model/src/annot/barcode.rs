@@ -1,8 +1,8 @@
 //! Barcode and QR-code annotation (REQ_BRD_232, REQ_LIB_050, REQ_OUT_126). A barcode sits on
 //! silkscreen or copper. Its content is fixed text or text with `${...}` variables, resolved
-//! through the text-variable rules. `layout` gives the dark geometry as polygons, so DRC, fills
-//! and outputs treat a barcode as ordinary geometry. Module geometry is exact integers on the
-//! board grid; only the final placement rotates.
+//! through the text-variable rules. `layout` gives the dark geometry as polygons; wiring those
+//! polygons into the copper index (DRC, fills, outputs) is a follow-up. Module geometry is exact
+//! integers on the board grid; only the final placement rotates.
 
 use crate::annot::encode::{encode, EncodeError, Matrix};
 use crate::annot::vars::resolve_text;
@@ -57,6 +57,27 @@ pub enum QrEcc {
     M,
     Q,
     H,
+}
+
+impl QrEcc {
+    pub fn name(self) -> &'static str {
+        match self {
+            QrEcc::L => "L",
+            QrEcc::M => "M",
+            QrEcc::Q => "Q",
+            QrEcc::H => "H",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<QrEcc> {
+        Some(match s {
+            "L" => QrEcc::L,
+            "M" => QrEcc::M,
+            "Q" => QrEcc::Q,
+            "H" => QrEcc::H,
+            _ => return None,
+        })
+    }
 }
 
 /// Barcode annotation. `at` is the top-left corner of the symbol's quiet zone in the item's own
@@ -123,7 +144,8 @@ pub struct BarcodeLayout {
 }
 
 impl BarcodeLayout {
-    /// A barcode on copper takes part in clearance, fills and copper outputs.
+    /// True when the geometry is on a copper layer. Copper barcodes are not yet in the copper
+    /// index: DRC clearance, fills and copper outputs do not read them (T1.121 follow-up).
     pub fn is_copper(&self) -> bool {
         self.layer.is_copper()
     }
@@ -161,6 +183,17 @@ impl Barcode {
             ..TextItem::default()
         };
         resolve_text(board, &item, fp)
+    }
+
+    /// The dark geometry of the barcode as placed on the board (`fp` None) or in `fp`: the content
+    /// is resolved with the footprint's variables, and the layout follows the footprint's
+    /// position and rotation (REQ_LIB_050).
+    pub fn layout_in(&self, board: &Board, fp: Option<&Footprint>) -> Result<BarcodeLayout, BarcodeError> {
+        let text = self.resolved_content(board, fp);
+        match fp {
+            Some(f) => self.layout(&text, f.pos, f.angle),
+            None => self.layout(&text, Point::ZERO, 0.0),
+        }
     }
 
     /// The dark geometry for `content` (already resolved, see [`Barcode::resolved_content`]).

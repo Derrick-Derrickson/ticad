@@ -70,8 +70,18 @@ fn code39(content: &str) -> Result<Matrix, EncodeError> {
             return Err(EncodeError::Charset(c));
         }
     }
-    let sym = barcoders::sym::code39::Code39::new(content).map_err(|_| EncodeError::Charset('?'))?;
+    let sym = barcoders::sym::code39::Code39::new(content)
+        .map_err(|e| barcoder_error(content, e, |one| barcoders::sym::code39::Code39::new(one).is_ok()))?;
     Ok(linear(sym.encode()))
+}
+
+/// Maps a barcoders failure to the error it means: a length failure is `TooLong`; otherwise the
+/// first character that the encoder rejects on its own is named (`one` tests a single character).
+fn barcoder_error(content: &str, e: barcoders::error::Error, one: impl Fn(&str) -> bool) -> EncodeError {
+    match e {
+        barcoders::error::Error::Length => EncodeError::TooLong,
+        _ => EncodeError::Charset(content.chars().find(|c| !one(c.encode_utf8(&mut [0; 4]))).unwrap_or('?')),
+    }
 }
 
 fn code128(content: &str) -> Result<Matrix, EncodeError> {
@@ -82,7 +92,8 @@ fn code128(content: &str) -> Result<Matrix, EncodeError> {
         }
     }
     let data = format!("\u{0181}{content}");
-    let sym = barcoders::sym::code128::Code128::new(data).map_err(|_| EncodeError::TooLong)?;
+    let sym = barcoders::sym::code128::Code128::new(&data)
+        .map_err(|e| barcoder_error(content, e, |one| barcoders::sym::code128::Code128::new(format!("\u{0181}{one}")).is_ok()))?;
     Ok(linear(sym.encode()))
 }
 

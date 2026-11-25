@@ -383,6 +383,7 @@ fn new_item(kind: ItemKind, uuid: String, dim_defaults: &DimStyle) -> Option<Ite
         }),
         ItemKind::Pad => return None,
         ItemKind::Footprint => Item::Footprint(Footprint {
+            barcodes: Vec::new(),
         overrides: Default::default(),
         mask_paste: Default::default(),
             zones: Vec::new(),

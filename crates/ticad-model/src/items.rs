@@ -7,10 +7,12 @@
 
 use std::collections::BTreeMap;
 
-use crate::annot::TableSource;
+use crate::annot::{Barcode, BarcodeKind, QrEcc, TableSource};
 use crate::board::Board;
 use crate::ext::{self, ExtError, Value};
+use crate::layer::LayerId;
 use crate::padstack::{Padstack, PadstackMode};
+use crate::units::{Nm, Point};
 use ticad_sexpr::Sexpr;
 
 const KEY: &str = "items";
@@ -43,6 +45,54 @@ fn padstack_from(v: &Value) -> Option<Padstack> {
     Some(p)
 }
 
+/// A barcode with every field (REQ_LIB_050, REQ_OUT_126). The angle is kept as its shortest
+/// round-trip text, since the value model has no floating-point entry.
+fn barcode_value(x: &Barcode) -> Value {
+    let mut m = BTreeMap::new();
+    m.insert("uuid".to_owned(), Value::Str(x.uuid.clone()));
+    m.insert("kind".to_owned(), Value::Str(x.kind.name().to_owned()));
+    m.insert("content".to_owned(), Value::Str(x.content.clone()));
+    m.insert("at_x".to_owned(), Value::Length(x.at.x));
+    m.insert("at_y".to_owned(), Value::Length(x.at.y));
+    m.insert("angle".to_owned(), Value::Str(x.angle.to_string()));
+    m.insert("layer".to_owned(), Value::Str(x.layer.name()));
+    m.insert("module".to_owned(), Value::Length(x.module));
+    m.insert("height".to_owned(), Value::Length(x.height));
+    m.insert("quiet".to_owned(), Value::Length(x.quiet));
+    m.insert("ecc".to_owned(), Value::Str(x.ecc.name().to_owned()));
+    m.insert("inverted".to_owned(), Value::Bool(x.inverted));
+    Value::Map(m)
+}
+
+/// The barcode written by [`barcode_value`]. A field that is missing or unreadable takes its
+/// default; an entry without a uuid is dropped.
+fn barcode_from(v: &Value) -> Option<Barcode> {
+    let Value::Map(m) = v else { return None };
+    let Some(Value::Str(uuid)) = m.get("uuid") else { return None };
+    let d = Barcode::default();
+    let text = |k: &str| match m.get(k) {
+        Some(Value::Str(s)) => Some(s.as_str()),
+        _ => None,
+    };
+    let length = |k: &str, def: Nm| match m.get(k) {
+        Some(Value::Length(n)) => *n,
+        _ => def,
+    };
+    Some(Barcode {
+        uuid: uuid.clone(),
+        kind: text("kind").and_then(BarcodeKind::from_name).unwrap_or(d.kind),
+        content: text("content").unwrap_or_default().to_owned(),
+        at: Point::new(length("at_x", d.at.x), length("at_y", d.at.y)),
+        angle: text("angle").and_then(|s| s.parse().ok()).unwrap_or(d.angle),
+        layer: text("layer").and_then(LayerId::from_name).unwrap_or(d.layer),
+        module: length("module", d.module),
+        height: length("height", d.height),
+        quiet: length("quiet", d.quiet),
+        ecc: text("ecc").and_then(QrEcc::from_name).unwrap_or(d.ecc),
+        inverted: matches!(m.get("inverted"), Some(Value::Bool(true))),
+    })
+}
+
 fn table(b: &Board) -> BTreeMap<String, Value> {
     let mut m = BTreeMap::new();
     let mut put = |name: &str, v: Value, empty: bool| {
@@ -64,7 +114,18 @@ fn table(b: &Board) -> BTreeMap<String, Value> {
         .map(|t| Value::Map(BTreeMap::from([("uuid".to_owned(), Value::Str(t.uuid.clone())), ("source".to_owned(), Value::Str(t.source.name().to_owned()))])))
         .collect();
     put("tables", Value::List(sourced.clone()), sourced.is_empty());
-    put("barcodes", uuids(b.barcodes.iter(), |x| &x.uuid), b.barcodes.is_empty());
+    put("barcodes", Value::List(b.barcodes.iter().map(barcode_value).collect()), b.barcodes.is_empty());
+    // A footprint's barcodes, keyed by the footprint's uuid.
+    let in_fps: Vec<Value> = b
+        .footprints
+        .iter()
+        .filter(|f| !f.barcodes.is_empty() && !f.uuid.is_empty())
+        .map(|f| {
+            let list = Value::List(f.barcodes.iter().map(barcode_value).collect());
+            Value::Map(BTreeMap::from([("fp".to_owned(), Value::Str(f.uuid.clone())), ("barcodes".to_owned(), list)]))
+        })
+        .collect();
+    put("footprint_barcodes", Value::List(in_fps.clone()), in_fps.is_empty());
     m
 }
 
@@ -95,7 +156,20 @@ pub fn read(b: &mut Board, root: &Sexpr) {
             }
         }
     }
-    b.barcodes = ids("barcodes").into_iter().map(|uuid| crate::annot::Barcode { uuid, ..Default::default() }).collect();
+    if let Some(Value::List(v)) = m.get("barcodes") {
+        b.barcodes = v.iter().filter_map(barcode_from).collect();
+    }
+    // Footprint barcodes: the footprints are read before this; an entry naming no footprint is dropped.
+    if let Some(Value::List(v)) = m.get("footprint_barcodes") {
+        for entry in v {
+            let Value::Map(e) = entry else { continue };
+            let (Some(Value::Str(fp)), Some(Value::List(list))) = (e.get("fp"), e.get("barcodes")) else { continue };
+            let Some(id) = b.footprints.by_uuid(fp) else { continue };
+            if let Some(f) = b.footprints.get_mut(id) {
+                f.barcodes = list.iter().filter_map(barcode_from).collect();
+            }
+        }
+    }
 }
 
 /// Write the items into `root` (the `kicad_pcb` node). No items removes the property.
