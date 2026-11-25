@@ -723,6 +723,8 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             .child("component_classes")
             .map(|cc| cc.children("class").filter_map(|c| c.arg(0).and_then(|a| a.as_str()).map(str::to_owned)).collect())
             .unwrap_or_default(),
+        // Zones and rule areas stay in the footprint's frame (see `Footprint::zones`).
+        zones: e.children("zone").map(|z| read_zone(ctx, z)).collect(),
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
 }

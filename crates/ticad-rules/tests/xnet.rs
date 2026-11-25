@@ -48,6 +48,7 @@ fn pad(i: usize, net: NetId) -> Pad {
 
 fn footprint(reference: &str, pads: &[NetId]) -> Footprint {
     Footprint {
+        zones: Vec::new(),
         lib_id: "test:part".into(),
         reference: reference.into(),
         value: String::new(),

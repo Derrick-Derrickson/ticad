@@ -19,6 +19,7 @@ fn board() -> Board {
     Arc::make_mut(&mut b.rules).clearance = DEFAULT;
     Arc::make_mut(&mut b.rules).min_clearance = 0;
     b.footprints.push(Footprint {
+        zones: Vec::new(),
         lib_id: String::new(),
         reference: "U1".into(),
         value: String::new(),
