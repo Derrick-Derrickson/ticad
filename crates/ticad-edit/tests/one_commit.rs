@@ -58,7 +58,7 @@ fn state(e: &Engine) -> String {
 
 /// History commands act on the history itself, so they are not operations of their own.
 fn is_history_command(id: &str) -> bool {
-    id.starts_with("edit.undo") || id.starts_with("edit.redo") || id.starts_with("checkpoint.")
+    id.starts_with("edit.undo") || id.starts_with("edit.redo") || id.starts_with("checkpoint.") || id.starts_with("history.")
 }
 
 /// Nanometres as the mm text a command reads.
