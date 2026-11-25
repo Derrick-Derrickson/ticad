@@ -158,13 +158,28 @@ impl Registry {
         }
         // The command is one commit scope: its operations are one history entry titled with the
         // command, or none (rolled back) when it fails.
+        // The entry is titled with the command's title and its canonical tl line, so two runs of
+        // one command on different arguments are told apart in the history.
+        let line = crate::tl::format_line(self, &e.spec.id, &bound).unwrap_or_else(|_| e.spec.id.clone());
+        let title = format!("{}: {line}", e.spec.title);
         let mark = engine.session.as_mut().map(|s| s.begin_scope());
-        let reply = (e.handler)(engine, &bound);
+        // A handler that panics must not leave the scope open: the scope is rolled back and the
+        // panic continues to the caller.
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (e.handler)(engine, &bound)));
+        let reply = match run {
+            Ok(reply) => reply,
+            Err(panic) => {
+                if let (Some(mark), Some(s)) = (mark, engine.session.as_mut()) {
+                    s.abort_scope(mark);
+                }
+                std::panic::resume_unwind(panic);
+            }
+        };
         if let (Some(mark), Some(s)) = (mark, engine.session.as_mut()) {
             if reply.is_error {
                 s.abort_scope(mark);
             } else {
-                s.end_scope(&e.spec.title);
+                s.end_scope(&title);
             }
         }
         reply

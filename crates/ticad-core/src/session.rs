@@ -56,8 +56,6 @@ pub struct Session {
 struct ScopedCommit {
     inv: Vec<Op>,
     nets: Vec<String>,
-    /// The title the commit was made with, if it was named.
-    title: Option<String>,
 }
 
 /// Bounding box of the geometry an op refers to on board `b` (None = unknown or everywhere).
@@ -315,6 +313,7 @@ impl Session {
     }
 
     /// Apply a group of ops atomically as one history entry with the given title (the command).
+    /// Inside a commit scope the scope names the entry and this title is not used.
     pub fn apply_named(&mut self, title: &str, group: Vec<Op>) -> Result<(), SessionError> {
         self.commit(Some(title), group)
     }
@@ -349,7 +348,7 @@ impl Session {
         ticad_model::annot::dimension::refresh_all(&mut self.board);
         let nets = self.new_net_names();
         if self.scope_depth > 0 {
-            self.scope.push(ScopedCommit { inv, nets, title: title.map(str::to_owned) });
+            self.scope.push(ScopedCommit { inv, nets });
         } else {
             let title = title.map_or_else(|| label(&inv), str::to_owned);
             self.hist.push(title, self.user, inv, nets);
@@ -378,12 +377,6 @@ impl Session {
             return;
         }
         let commits = std::mem::take(&mut self.scope);
-        // A command whose one commit is already named keeps that name; otherwise the entry is
-        // the command's.
-        let title = match commits.as_slice() {
-            [only] => only.title.clone().unwrap_or_else(|| title.to_owned()),
-            _ => title.to_owned(),
-        };
         let mut inv = Vec::new();
         let mut nets = Vec::new();
         for c in &commits {
@@ -393,7 +386,7 @@ impl Session {
         for c in commits.into_iter().rev() {
             inv.extend(c.inv);
         }
-        self.hist.push(title, self.user, inv, nets);
+        self.hist.push(title.to_owned(), self.user, inv, nets);
     }
 
     /// Close a scope opened by [`Session::begin_scope`] whose command failed: the commits made
