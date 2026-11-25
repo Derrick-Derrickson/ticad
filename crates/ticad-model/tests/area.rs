@@ -61,7 +61,7 @@ fn keepout_zone_with(layers: LayerSet, k: Keepout, outline: Vec<Vec<Point>>) -> 
         name: "ko".into(),
         priority: 0,
         outline,
-        fills: vec![],
+        fills: Default::default(),
         clearance: 0,
         min_thickness: 0,
         thermal_gap: 0,

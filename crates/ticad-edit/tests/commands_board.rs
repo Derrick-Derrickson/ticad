@@ -122,7 +122,7 @@ fn commands_board_specs_complete() {
     let reg = registry();
     let mut ids: Vec<&str> = reg.iter().map(|c| c.id.as_str()).collect();
     ids.sort();
-    assert_eq!(ids, ["board.info", "board.new", "board.open", "board.outline", "board.save", "netlist.import", "rules.reload"]);
+    assert_eq!(ids, ["board.info", "board.new", "board.open", "board.outline", "board.save", "netlist.import", "rules.load_profile", "rules.reload"]);
     for (id, mcp, tl) in [
         ("board.open", Some("board_open"), None),
         ("board.save", Some("board_save"), Some("save")),

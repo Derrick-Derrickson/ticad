@@ -34,7 +34,7 @@ fn zone(net: NetId, layers: LayerSet, uuid: &str, pad_connection: ZoneConnection
         name: uuid.into(),
         priority: 0,
         outline: vec![square(0, 0, 10, 10)],
-        fills: vec![],
+        fills: Default::default(),
         clearance: 0,
         min_thickness: 0,
         thermal_gap: 500_000,
@@ -124,4 +124,12 @@ fn req_lib_007_thermal_shape_overrides_rule_relief() {
     let fills = fill_on(&b);
     assert!(!filled_at(&fills, LayerId::F_CU, (6.5, 5.0)), "the thermal shape cuts (6.5, 5.0) out");
     assert!(filled_at(&fills, LayerId::F_CU, (7.5, 5.0)), "outside the thermal shape the plane is filled");
+
+    // The spokes still join the pad to the plane: the round pad's spokes run at 45 degrees,
+    // along the diagonal of the 4 x 4 mm square whose corner is 2 sqrt(2) = 2.83 mm out. A point
+    // on the spoke just inside that corner (2.7 mm out, centre-line) is filled; the old reach
+    // (pad radius plus rule gap, 0.8 mm here) left it cut out.
+    let d = 2.7 / std::f64::consts::SQRT_2;
+    assert!(filled_at(&fills, LayerId::F_CU, (5.0 + d, 5.0 + d)), "the 45-degree spoke reaches the thermal shape's corner");
+    assert!(!filled_at(&fills, LayerId::F_CU, (6.9, 5.0)), "the spokes do not fill the cut-out between them");
 }

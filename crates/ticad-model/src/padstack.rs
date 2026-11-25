@@ -7,11 +7,64 @@
 
 use std::collections::BTreeMap;
 
-use crate::board::PadShape;
-use crate::ext::Value;
+use crate::board::{Board, PadShape};
+use crate::ext::{self, ExtError, Value};
+use crate::footprint::Footprint;
 use crate::layer::LayerId;
 use crate::units::{fmt_mm, parse_mm, Nm};
 use ticad_sexpr::Sexpr;
+
+/// Footprint extension property: a map from pad uuid to that pad's `extra_to_value`.
+pub const PAD_KEY: &str = "padstack_extra";
+/// Board extension property: a map from via uuid to that via's `extra_to_value`.
+pub const VIA_KEY: &str = "via_padstack_extra";
+
+/// Load the per-layer shapes of the pads of footprint `f` (`e` is its node).
+pub fn read_footprint(e: &Sexpr, f: &mut Footprint) {
+    let Some(Value::Map(m)) = ext::get_value(e, PAD_KEY) else { return };
+    for p in f.pads.iter_mut() {
+        if let Some(v) = m.get(&p.uuid) {
+            p.padstack.extra = Padstack::extra_from_value(v);
+        }
+    }
+}
+
+/// Write the per-layer shapes of the pads of `f` into its node `e`. Pads without shapes are
+/// left out, and the property is removed when no pad has one.
+pub fn write_footprint(e: &mut Sexpr, f: &Footprint) -> Result<(), ExtError> {
+    let m: BTreeMap<String, Value> = f.pads.iter().filter_map(|p| Some((p.uuid.clone(), p.padstack.extra_to_value()?))).collect();
+    if m.is_empty() {
+        ext::remove(e, PAD_KEY);
+        return Ok(());
+    }
+    ext::set_value(e, PAD_KEY, &Value::Map(m))
+}
+
+/// Load the per-layer shapes of the vias of `b` from the board node `root`.
+pub fn read_board(b: &mut Board, root: &Sexpr) {
+    let Some(Value::Map(m)) = ext::get_value(root, VIA_KEY) else { return };
+    for v in b.vias.iter_mut() {
+        if let Some(x) = m.get(&v.uuid) {
+            v.padstack.extra = Padstack::extra_from_value(x);
+        }
+    }
+}
+
+/// Write the per-layer shapes of the vias of `b` into the board node `root`.
+pub fn write_board(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
+    let m: BTreeMap<String, Value> = b.vias.iter().filter_map(|v| Some((v.uuid.clone(), v.padstack.extra_to_value()?))).collect();
+    if m.is_empty() {
+        ext::remove(root, VIA_KEY);
+        return Ok(());
+    }
+    ext::set_value(root, VIA_KEY, &Value::Map(m))
+}
+
+/// True if the shapes of the vias differ between `a` and `b`.
+pub fn vias_changed(a: &Board, b: &Board) -> bool {
+    let shapes = |x: &Board| -> BTreeMap<String, Option<Value>> { x.vias.iter().map(|v| (v.uuid.clone(), v.padstack.extra_to_value())).collect() };
+    shapes(a) != shapes(b)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PadstackMode {
@@ -244,9 +297,10 @@ fn shape_value(s: &LayerShape) -> Value {
         PadShape::RoundRect { rratio } => {
             m.insert("rratio".to_owned(), Value::Str(rratio.to_string()));
         }
-        PadShape::ChamferedRect { rratio, chamfer_ratio, .. } => {
+        PadShape::ChamferedRect { rratio, chamfer_ratio, corners } => {
             m.insert("rratio".to_owned(), Value::Str(rratio.to_string()));
             m.insert("chamfer_ratio".to_owned(), Value::Str(chamfer_ratio.to_string()));
+            m.insert("corners".to_owned(), Value::Int(i64::from(*corners)));
         }
         _ => {}
     }
@@ -270,7 +324,14 @@ fn shape_from_value(v: &Value) -> Option<LayerShape> {
         "oval" => PadShape::Oval,
         "rect" => PadShape::Rect,
         "roundrect" => PadShape::RoundRect { rratio: ratio("rratio")? },
-        "chamfered_rect" => PadShape::ChamferedRect { rratio: ratio("rratio")?, chamfer_ratio: ratio("chamfer_ratio")?, corners: 0 },
+        "chamfered_rect" => {
+            let corners = match m.get("corners") {
+                Some(Value::Int(c)) => u8::try_from(*c).ok()?,
+                None => 0,
+                _ => return None,
+            };
+            PadShape::ChamferedRect { rratio: ratio("rratio")?, chamfer_ratio: ratio("chamfer_ratio")?, corners }
+        }
         _ => return None,
     };
     Some(LayerShape { shape, size })

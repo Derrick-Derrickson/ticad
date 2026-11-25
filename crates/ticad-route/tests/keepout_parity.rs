@@ -18,7 +18,7 @@ fn zone(keepout: Keepout) -> Zone {
         name: "ko".into(),
         priority: 0,
         outline: vec![vec![p(0, 0), p(10, 0), p(10, 10), p(0, 10)]],
-        fills: vec![],
+        fills: Default::default(),
         clearance: 0,
         min_thickness: 0,
         thermal_gap: 0,

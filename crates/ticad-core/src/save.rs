@@ -91,7 +91,7 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let mut new_net_decls = Vec::new();
     if let Some(m) = &mut legacy {
         let mut next = m.values().copied().max().unwrap_or(0) + 1;
-        for name in &b.nets {
+        for name in b.nets.iter() {
             if !m.contains_key(name) {
                 m.insert(name.clone(), next);
                 new_net_decls.push(l(vec![a("net"), a(next.to_string()), st(name)]));
@@ -186,6 +186,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                     if f.pads.iter().zip(&o.pads).any(|(a, c)| a.net != c.net) {
                         n = patch_pad_nets(&n, b, f, &nf);
                     }
+                    if f.pads.iter().zip(&o.pads).any(|(a, c)| a.padstack.extra != c.padstack.extra) {
+                        let _ = ticad_model::padstack::write_footprint(&mut n, f);
+                    }
                     out.push(n)
                 }
                 _ => out.push(it.clone()),
@@ -241,6 +244,15 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::diffpair::changed(orig_board, b) {
         let _ = ticad_model::diffpair::write(b, &mut root);
     }
+    if ticad_model::pinpair::changed(orig_board, b) {
+        let _ = ticad_model::pinpair::write(b, &mut root);
+    }
+    if ticad_model::padstack::vias_changed(orig_board, b) {
+        let _ = ticad_model::padstack::write_board(b, &mut root);
+    }
+    if ticad_model::netgroup::changed(orig_board, b) {
+        let _ = ticad_model::netgroup::write(b, &mut root);
+    }
     root
 }
 
@@ -265,7 +277,7 @@ fn patch_pad_nets(node: &Sexpr, b: &Board, f: &Footprint, nf: &NetFmtHandle) -> 
 
 fn patch_zone_fills(node: &Sexpr, z: &Zone) -> Sexpr {
     let mut v: Vec<Sexpr> = node.as_list().unwrap().iter().filter(|c| !c.is("filled_polygon")).cloned().collect();
-    for (l, pts) in &z.fills {
+    for (l, pts) in z.fills.iter() {
         let mut p = vec![a("pts")];
         p.extend(pts.iter().map(|q| xy("xy", *q)));
         v.push(l_(vec![a("filled_polygon"), l_(vec![a("layer"), st(l.name())]), l_(p)]));

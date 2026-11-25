@@ -9,8 +9,10 @@ pub mod board;
 pub mod check;
 pub mod edit;
 pub mod history;
+pub mod object;
 pub mod zone;
 pub mod route;
+pub mod silk;
 
 pub mod query;
 
@@ -20,10 +22,12 @@ pub fn registry() -> Registry {
     board::register(&mut reg).expect("board command family");
     edit::register(&mut reg).expect("edit command family");
     history::register(&mut reg).expect("history command family");
+    object::register(&mut reg).expect("object command family");
     zone::register(&mut reg).expect("zone command family");
     check::register(&mut reg).expect("check command family");
     route::register(&mut reg).expect("route command family");
     query::register(&mut reg).expect("query family registers");
+    silk::register(&mut reg).expect("silk command family");
     reg
 }
 
