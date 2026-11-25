@@ -143,17 +143,19 @@ fn fill_stale_equals_fill_all_result() {
 fn drc_reply_warns_when_fills_are_stale() {
     let Some((mut e, _dir)) = open() else { return };
     let before = e.drc(None, 30).unwrap();
-    assert!(!before.starts_with("warning:"), "no warning on a fresh board");
+    assert_eq!(e.drc_warning().unwrap(), None, "no warning on a fresh board");
     let board = e.board().unwrap().clone();
     let zone0 = board.zones.iter().find(|z| z.keepout.is_none()).unwrap();
     let (a, c) = across(zone0);
     add_track(&mut e, LayerId::F_CU, a, c);
-    let warned = e.drc(None, 30).unwrap();
-    assert!(warned.starts_with("warning: "), "the reply leads with a warning: {warned}");
+    let warned = e.drc_warning().unwrap().expect("a warning once a zone is stale");
+    assert!(warned.starts_with("warning: "), "{warned}");
     assert!(warned.contains("zone.fill_stale"));
+    let reply = e.drc(None, 30).unwrap();
+    assert!(!reply.starts_with("warning:"), "the report text stays frozen: {reply}");
+    let _ = before;
     e.fill_stale_zones().unwrap();
-    let after = e.drc(None, 30).unwrap();
-    assert!(!after.starts_with("warning:"), "no warning once the fills are refilled");
+    assert_eq!(e.drc_warning().unwrap(), None, "no warning once the fills are refilled");
 }
 
 #[test]
