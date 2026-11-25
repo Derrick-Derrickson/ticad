@@ -127,6 +127,9 @@ fn commands_zone_check_match_engine_methods() {
     let got = c.invoke("netclass.set", Params::new().text("name", "Wide").text("settings", "clearance=0.2 width=0.3"));
     assert_eq!(norm(&want.clone().unwrap_or_else(|e| e).replace(dm.to_str().unwrap(), "<d>")), norm(&got.text.replace(dc.to_str().unwrap(), "<d>")));
     assert_eq!(want.is_err(), got.is_error);
+    // The project file is written by the save.
+    c.save(None).unwrap();
+    m.save(None).unwrap();
     let pro = |d: &Path| std::fs::read_to_string(d.join("ecc83-pp.kicad_pro")).unwrap();
     assert_eq!(pro(&dc), pro(&dm), "project files differ");
     assert!(pro(&dc).contains("Wide"));

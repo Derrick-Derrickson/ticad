@@ -71,6 +71,9 @@ fn tl_zone_and_netclass_lines_equal_direct_calls() {
     tl(&mut t, "netclass Power width=0.5");
     tl(&mut t, "netclass.set Power clearance=0.2");
     m.set_netclass("Power", &NetclassSettings::parse(&["clearance=0.2"]).unwrap()).unwrap();
+    // The project file is written by the save.
+    t.save(None).unwrap();
+    m.save(None).unwrap();
     let pro = |d: &Path| std::fs::read_to_string(d.join("ecc83-pp.kicad_pro")).unwrap();
     assert_eq!(pro(&dt), pro(&dm));
     assert!(pro(&dt).contains("Power"));
