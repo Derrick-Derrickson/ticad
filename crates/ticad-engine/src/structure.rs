@@ -889,6 +889,51 @@ impl Engine {
         }
         Ok(o)
     }
+
+    /// Create a board from a template project directory (REQ_BRD_082) or from the default
+    /// board with a saved rule file applied (REQ_RUL_022). `template` takes precedence; its
+    /// `${VAR}` parts resolve through the path variables with the new board's folder as the
+    /// project directory. Without a template, `copper`, `planes` and `outline` make the board.
+    pub fn new_board_from(&mut self, path: &Path, template: Option<&Path>, rules: Option<&Path>, copper: usize, planes: &[String], outline: Option<Outline>) -> R<String> {
+        if let Some(t) = template {
+            if path.exists() {
+                return Err(EngineError(format!("{} already exists", path.display())));
+            }
+            let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+            let vars = PathVars::new(dir, BTreeMap::new(), BTreeMap::new());
+            let src = vars.resolve_path(&t.to_string_lossy()).map_err(|e| EngineError(format!("template {}: {e}", t.display())))?;
+            ticad_project::new_from_template(&src, path).map_err(|e| EngineError(e.to_string()))?;
+            self.open(path)?;
+            return Ok(format!("created {} from template {}", path.display(), src.display()));
+        }
+        let o = self.new_board(path, copper, planes, outline)?;
+        match rules {
+            Some(r) => {
+                ticad_project::apply_rule_template(r, path).map_err(|e| EngineError(format!("rules {}: {e}", r.display())))?;
+                let re = self.reload_rules()?;
+                Ok(format!("{o}\n{re}"))
+            }
+            None => Ok(o),
+        }
+    }
+
+    /// Write the current board as a template named `name` in directory `dir` (REQ_BRD_082): the
+    /// board without components, nets and routing, with the design rules and project settings
+    /// of the open design copied beside it.
+    pub fn save_template(&self, dir: &Path, name: &str) -> R<String> {
+        let s = self.s()?;
+        let text = s.to_kicad_string();
+        ticad_project::save_template(&text, dir, name).map_err(|e| EngineError(e.to_string()))?;
+        if let Some(src) = &s.path {
+            for ext in ["kicad_pro", "kicad_dru"] {
+                let f = src.with_extension(ext);
+                if f.exists() {
+                    std::fs::copy(&f, dir.join(format!("{name}.{ext}"))).map_err(|e| EngineError(format!("{}: {e}", f.display())))?;
+                }
+            }
+        }
+        Ok(format!("saved template {name} to {}", dir.display()))
+    }
 }
 
 /// A board outline.
