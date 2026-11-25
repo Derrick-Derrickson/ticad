@@ -12,7 +12,7 @@
 //! parallel helpers. [`Connectivity::update`] (in `update.rs`) runs the same join over the nets a
 //! change touched and reuses the rest of the previous value.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, ItemRef, P};
 use ticad_model::{Board, LayerId, LayerSet, NetId, Point, TrackGeom};
@@ -293,7 +293,7 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
     // Every cluster with an anchor participates (KiCad also links stray track/via clusters).
     let mut labels = Vec::with_capacity(members.len());
     let mut dangling = Vec::new();
-    let mut clusters: std::collections::BTreeMap<u32, Vec<(Point, ItemRef)>> = std::collections::BTreeMap::new();
+    let mut clusters: BTreeMap<u32, Vec<(Point, ItemRef)>> = BTreeMap::new();
     for (li, &i) in members.iter().enumerate() {
         let root = j.roots[li];
         let (label, padded) = match tie.get(&root) {
@@ -381,7 +381,7 @@ pub(crate) fn run(b: &Board, idx: &CopperIndex, scope: &Scope) -> Joined {
     let net_ids: Vec<NetId> = nets.iter().map(|(n, _)| *n).collect();
     let dirs: &[Dir] = if scope.reverse { &[Dir::Forward, Dir::Reverse] } else { &[Dir::Forward] };
 
-    // Contact tasks: one per net, or one per (net, layer) for a net of at least `SPLIT_MIN_ITEMS` items.
+    // Contact tasks: one per net, or one per (net, layer) for a net of at least `scope.split_min` items.
     let mut units: Vec<Unit> = Vec::new();
     let mut net_units: Vec<std::ops::Range<usize>> = Vec::with_capacity(nets.len());
     for (k, (_, members)) in nets.iter().enumerate() {
@@ -389,7 +389,7 @@ pub(crate) fn run(b: &Board, idx: &CopperIndex, scope: &Scope) -> Joined {
         if members.len() < scope.split_min {
             units.push(Unit { net: k, filter: LayerSet(u128::MAX), lis: (0..members.len() as u32).collect() });
         } else {
-            let mut by_layer: std::collections::BTreeMap<u8, Vec<u32>> = std::collections::BTreeMap::new();
+            let mut by_layer: BTreeMap<u8, Vec<u32>> = BTreeMap::new();
             for (li, &i) in members.iter().enumerate() {
                 for l in idx.items[i as usize].layers.iter() {
                     by_layer.entry(l.0).or_default().push(li as u32);
@@ -509,7 +509,6 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
 /// [`compute`] with the item count from which a net is split by layer given explicitly. The
 /// result does not depend on the threshold; tests compare thresholds to check that.
 pub fn compute_with_split(b: &Board, idx: &CopperIndex, split_min: usize) -> Connectivity {
-
     let j = run(b, idx, &Scope { nets: None, reverse: false, netless: &[], split_min });
     let n = idx.items.len();
     let mut cluster: Vec<u32> = (0..n as u32).collect();

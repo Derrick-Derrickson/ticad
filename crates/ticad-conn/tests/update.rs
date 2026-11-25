@@ -119,40 +119,144 @@ impl Lcg {
     }
 }
 
-/// One random edit of a track: remove it, move one end, or move it to another net (a merge or a
-/// split of nets). Returns the nets of the item before and after, which the caller touches.
-fn random_edit(b: &mut Board, rng: &mut Lcg) -> Vec<NetId> {
-    let ids: Vec<ticad_model::store::ItemId> = b.tracks.iter_ids().map(|(id, _)| id).collect();
+/// The kinds of random edit, by number: track removal, track net change, track end move, track
+/// added, via added, via net change, via removal, pad removal, pad added, pad net change, zone
+/// fill change.
+const EDIT_KINDS: usize = 11;
+
+/// A random coordinate between -5 mm and 10 mm, in 0.1 mm steps.
+fn coord(rng: &mut Lcg) -> Nm {
+    (rng.next(150) as i64 - 50) * MM / 10
+}
+
+/// A random item of a store, or None when there is none.
+fn pick(ids: Vec<ticad_model::store::ItemId>, rng: &mut Lcg) -> Option<ticad_model::store::ItemId> {
     if ids.is_empty() {
-        return Vec::new();
+        None
+    } else {
+        Some(ids[rng.next(ids.len())])
     }
-    let id = ids[rng.next(ids.len())];
-    let old = b.tracks.get(id).unwrap().net;
+}
+
+/// One random edit of kind `kind` (see [`EDIT_KINDS`]). Returns the nets the edit may have
+/// altered, before and after, which the caller touches. Empty when the board has no such item.
+fn random_edit(b: &mut Board, rng: &mut Lcg, kind: usize, step: usize) -> Vec<NetId> {
     let net_count = b.nets.len().max(2);
-    match rng.next(3) {
-        0 => {
-            b.tracks.remove(id);
-            vec![old]
-        }
-        1 => {
-            let new = NetId(1 + rng.next(net_count - 1) as u32);
-            b.tracks.get_mut(id).unwrap().net = new;
-            vec![old, new]
-        }
-        _ => {
-            let dx = (rng.next(9) as i64 - 4) * MM / 10;
-            let dy = (rng.next(9) as i64 - 4) * MM / 10;
-            if let TrackGeom::Segment { a, b: end } = &mut b.tracks.get_mut(id).unwrap().geom {
-                if rng.next(2) == 0 {
-                    a.x += dx;
-                    a.y += dy;
-                } else {
-                    end.x += dx;
-                    end.y += dy;
-                }
+    let rand_net = |rng: &mut Lcg| NetId(1 + rng.next(net_count - 1) as u32);
+    let track_ids: Vec<_> = b.tracks.iter_ids().map(|(id, _)| id).collect();
+    let via_ids: Vec<_> = b.vias.iter_ids().map(|(id, _)| id).collect();
+    let zone_ids: Vec<_> = b.zones.iter_ids().map(|(id, _)| id).collect();
+    let fps_with_pads: Vec<_> = b.footprints.iter_ids().filter(|(_, f)| !f.pads.is_empty()).map(|(id, _)| id).collect();
+    match kind {
+        0 => match pick(track_ids, rng) {
+            Some(id) => vec![b.tracks.remove(id).expect("picked track").net],
+            None => Vec::new(),
+        },
+        1 => match pick(track_ids, rng) {
+            Some(id) => {
+                let old = b.tracks.get(id).unwrap().net;
+                let new = rand_net(rng);
+                b.tracks.get_mut(id).unwrap().net = new;
+                vec![old, new]
             }
-            vec![old]
+            None => Vec::new(),
+        },
+        2 => match pick(track_ids, rng) {
+            Some(id) => {
+                let (dx, dy) = ((rng.next(9) as i64 - 4) * MM / 10, (rng.next(9) as i64 - 4) * MM / 10);
+                let at_a = rng.next(2) == 0;
+                if let TrackGeom::Segment { a, b: end } = &mut b.tracks.get_mut(id).unwrap().geom {
+                    let p = if at_a { a } else { end };
+                    p.x += dx;
+                    p.y += dy;
+                }
+                vec![b.tracks.get(id).unwrap().net]
+            }
+            None => Vec::new(),
+        },
+        3 => {
+            let net = rand_net(rng);
+            let a = Point::new(coord(rng), coord(rng));
+            let end = Point::new(a.x + 2 * MM, a.y);
+            let layer = if rng.next(2) == 0 { LayerId::F_CU } else { LayerId::B_CU };
+            b.tracks.push(Track { geom: TrackGeom::Segment { a, b: end }, width: 250_000, layer, net, locked: false, uuid: format!("added-track-{step}") });
+            vec![net]
         }
+        4 => match via_ids.first() {
+            // A copy of an existing via, moved to a random place on a random net.
+            Some(&tpl) => {
+                let mut v = b.vias.get(tpl).unwrap().clone();
+                let net = rand_net(rng);
+                v.pos = Point::new(coord(rng), coord(rng));
+                v.net = net;
+                v.uuid = format!("added-via-{step}");
+                b.vias.push(v);
+                vec![net]
+            }
+            None => Vec::new(),
+        },
+        5 => match pick(via_ids, rng) {
+            Some(id) => {
+                let old = b.vias.get(id).unwrap().net;
+                let new = rand_net(rng);
+                b.vias.get_mut(id).unwrap().net = new;
+                vec![old, new]
+            }
+            None => Vec::new(),
+        },
+        6 => match pick(via_ids, rng) {
+            Some(id) => vec![b.vias.remove(id).expect("picked via").net],
+            None => Vec::new(),
+        },
+        7 => match pick(fps_with_pads, rng) {
+            // Removing a pad shifts the index of every later pad of the footprint.
+            Some(fid) => {
+                let f = b.footprints.get_mut(fid).unwrap();
+                let k = rng.next(f.pads.len());
+                vec![f.pads.remove(k).net]
+            }
+            None => Vec::new(),
+        },
+        8 => match pick(fps_with_pads, rng) {
+            Some(fid) => {
+                let net = rand_net(rng);
+                let f = b.footprints.get_mut(fid).unwrap();
+                let k = rng.next(f.pads.len());
+                let mut p = f.pads[k].clone();
+                p.uuid = format!("added-pad-{step}");
+                p.net = net;
+                p.pos = Point::new(p.pos.x + MM / 2, p.pos.y);
+                f.pads.push(p);
+                vec![net]
+            }
+            None => Vec::new(),
+        },
+        9 => match pick(fps_with_pads, rng) {
+            Some(fid) => {
+                let new = rand_net(rng);
+                let f = b.footprints.get_mut(fid).unwrap();
+                let k = rng.next(f.pads.len());
+                let old = std::mem::replace(&mut f.pads[k].net, new);
+                vec![old, new]
+            }
+            None => Vec::new(),
+        },
+        _ => match pick(zone_ids, rng) {
+            // A refill: the fills are replaced by a rectangle at a random place, or removed.
+            Some(zid) => {
+                let z = b.zones.get_mut(zid).unwrap();
+                let layer = z.fills.first().map_or(LayerId::F_CU, |f| f.0);
+                let fills = if rng.next(3) == 0 {
+                    Vec::new()
+                } else {
+                    let (x, y) = (coord(rng), coord(rng));
+                    vec![(layer, rect(x, y, x + 2 * MM, y + MM))]
+                };
+                z.fills = Arc::new(fills);
+                vec![z.net]
+            }
+            None => Vec::new(),
+        },
     }
 }
 
@@ -163,15 +267,19 @@ fn conn_update_equals_full_rebuild_after_random_edits() {
     let mut rng = Lcg(0x5eed);
     let mut idx = CopperIndex::build(&b);
     let mut prev = ticad_conn::compute(&b, &idx);
-    for step in 0..40 {
-        let touched: Vec<NetId> = random_edit(&mut b, &mut rng);
+    let mut kinds = [0usize; EDIT_KINDS];
+    for step in 0..120 {
+        let kind = rng.next(EDIT_KINDS);
+        kinds[kind] += 1;
+        let touched: Vec<NetId> = random_edit(&mut b, &mut rng, kind, step);
         let new_idx = idx.rebuild(&b);
         let updated = prev.update(&b, &new_idx, &touched);
         let full = ticad_conn::compute(&b, &new_idx);
-        assert_eq!(partition(&updated.cluster), partition(&full.cluster), "step {step}: clusters differ");
-        assert_eq!(updated.ratsnest, full.ratsnest, "step {step}: ratsnest differs");
-        assert_eq!(updated.dangling, full.dangling, "step {step}: dangling differs");
+        assert_eq!(partition(&updated.cluster), partition(&full.cluster), "step {step} (kind {kind}): clusters differ");
+        assert_eq!(updated.ratsnest, full.ratsnest, "step {step} (kind {kind}): ratsnest differs");
+        assert_eq!(updated.dangling, full.dangling, "step {step} (kind {kind}): dangling differs");
         idx = new_idx;
         prev = updated;
     }
+    assert!(kinds.iter().all(|&k| k > 0), "every kind of edit ran: {kinds:?}");
 }
