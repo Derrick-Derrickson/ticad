@@ -2,6 +2,8 @@
 
 use ticad_model::store::ItemId;
 use ticad_model::*;
+use ticad_model::layerdefs::LayerPairs;
+use ticad_model::padshape::{CORNER_BL, CORNER_BR, CORNER_TL, CORNER_TR};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -64,11 +66,20 @@ impl FlipAxis {
             FlipAxis::TopBottom => Point::new(p.x, 2 * origin.y - p.y),
         }
     }
-    /// The absolute angle after the mirror.
+    /// The absolute angle of a footprint or pad after the mirror.
     fn angle(self, a: f64) -> f64 {
         norm_angle(match self {
             FlipAxis::LeftRight => 180.0 - a,
             FlipAxis::TopBottom => -a,
+        })
+    }
+    /// The angle of a text (a footprint text or a field) after the mirror. KiCad flips texts with
+    /// its own rule, the reverse of the footprint's: left-right gives -a and top-bottom 180 - a.
+    /// KiCad stores a keep-upright text's angle modulo 180, so those compare modulo 180.
+    fn text_angle(self, a: f64) -> f64 {
+        norm_angle(match self {
+            FlipAxis::LeftRight => -a,
+            FlipAxis::TopBottom => 180.0 - a,
         })
     }
 }
@@ -79,17 +90,28 @@ fn flip_local(p: Point) -> Point {
     Point::new(p.x, -p.y)
 }
 
+/// Chamfer corners after the flip. The pad's own frame is mirrored top-bottom, so the top and
+/// bottom corners trade places: top_left and bottom_left, top_right and bottom_right.
+fn flip_corners(c: u8) -> u8 {
+    ((c & (CORNER_TL | CORNER_TR)) << 2) | ((c & (CORNER_BL | CORNER_BR)) >> 2)
+}
+
 /// The flip of a footprint: the mirror, the layer pairs (copied from the board, so the mapping
 /// reads the pairing data and no fixed front/back table) and the origin.
 struct FlipXf {
     axis: FlipAxis,
     origin: Point,
-    pairs: Vec<(LayerId, LayerId)>,
+    pairs: LayerPairs,
 }
 
 impl FlipXf {
     fn layer(&self, l: LayerId) -> LayerId {
-        self.pairs.iter().find_map(|&(a, b)| if a == l { Some(b) } else if b == l { Some(a) } else { None }).unwrap_or(l)
+        self.pairs.partner(l)
+    }
+    /// Whether the layer has a pair. Only side-specific layers mirror their texts when flipped:
+    /// KiCad keeps the mirror flag of a text or field on a layer without a pair (a user layer).
+    fn paired(&self, l: LayerId) -> bool {
+        self.layer(l) != l
     }
     fn layers(&self, set: LayerSet) -> LayerSet {
         let mut out = LayerSet::EMPTY;
@@ -119,16 +141,20 @@ impl FlipXf {
             GraphicGeom::Simple(Shape::Circle { center, .. }) => *center = self.point(*center),
             GraphicGeom::Poly(pts) => pts.iter_mut().for_each(|p| *p = self.point(*p)),
             GraphicGeom::Text { item, .. } => {
+                let paired = self.paired(item.layer);
                 item.at = self.point(item.at);
-                item.angle = self.axis.angle(item.angle);
+                item.angle = self.axis.text_angle(item.angle);
                 item.layer = self.layer(item.layer);
-                item.style.mirrored = !item.style.mirrored;
+                if paired {
+                    item.style.mirrored = !item.style.mirrored;
+                }
             }
         }
     }
     fn shape(&self, shape: &mut PadShape) {
         match shape {
             PadShape::Trapezoid { delta } => *delta = flip_local(*delta),
+            PadShape::ChamferedRect { corners, .. } => *corners = flip_corners(*corners),
             PadShape::Custom { prims, .. } => prims.iter_mut().for_each(|g| self.graphic(g)),
             _ => {}
         }
@@ -214,7 +240,7 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             if b.footprints[id].locked {
                 return Err(OpError(format!("{reference} is locked")));
             }
-            let xf = FlipXf { axis, origin: b.footprints[id].pos, pairs: b.layer_pairs.0.clone() };
+            let xf = FlipXf { axis, origin: b.footprints[id].pos, pairs: b.layer_pairs.clone() };
             let f = b.footprints.get_mut(id).expect("indexed footprint is live");
             for p in &mut f.pads {
                 p.pos = xf.point(p.pos);
@@ -228,8 +254,11 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
                     *l = xf.layer(*l);
                     xf.shape(&mut shape.shape);
                 }
-                for (l, _) in &mut p.padstack.extra {
+                for (l, extra) in &mut p.padstack.extra {
                     *l = xf.layer(*l);
+                    for s in [&mut extra.anti_pad, &mut extra.thermal, &mut extra.keepout].into_iter().flatten() {
+                        xf.shape(&mut s.shape);
+                    }
                 }
                 p.unused.zone_connections = xf.layers(p.unused.zone_connections);
             }
@@ -240,13 +269,15 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
                 *l = xf.layer(*l);
             }
             for fl in &mut f.fields {
+                // A field's angle is written as an absolute board angle and flipped with the text
+                // rule (see `FlipAxis::text_angle`); the mirror flag only changes on a paired layer.
+                let paired = xf.paired(fl.layer);
                 fl.layer = xf.layer(fl.layer);
                 fl.position = flip_local(fl.position);
-                // KiCad 10 writes a field's angle as an absolute board angle (15 on a footprint at
-                // 30 stays 15, and a left-right flip gives 165), so the stored angle takes the
-                // footprint's rule. The reader calls it relative; see T1.089 notes.
-                fl.style.angle = axis.angle(fl.style.angle);
-                fl.style.mirror = !fl.style.mirror;
+                fl.style.angle = axis.text_angle(fl.style.angle);
+                if paired {
+                    fl.style.mirror = !fl.style.mirror;
+                }
             }
             f.layer = xf.layer(f.layer);
             f.angle = axis.angle(f.angle);
