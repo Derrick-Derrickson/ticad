@@ -203,9 +203,11 @@ impl Footprint {
     pub fn prop(&self, name: &str) -> Option<&str> {
         self.user_fields().find(|f| f.name.eq_ignore_ascii_case(name)).map(|f| f.text.as_str())
     }
-    /// The user-defined fields, in file order.
+    /// The user-defined fields, in file order. The component's own records (a parameter's type
+    /// and the alternate parts, see `component`) are saved but are not user fields, so outputs
+    /// and `prop()` never list them.
     pub fn user_fields(&self) -> impl Iterator<Item = &Field> {
-        self.fields.iter().filter(|f| !f.is_fixed())
+        self.fields.iter().filter(|f| !f.is_fixed() && !crate::component::is_record_name(&f.name))
     }
     /// Set a user property's text, adding a hidden field if it does not exist.
     pub fn set_prop(&mut self, name: &str, text: &str) {

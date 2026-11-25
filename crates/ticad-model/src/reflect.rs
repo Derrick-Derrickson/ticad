@@ -2,6 +2,7 @@
 //! getter and setter. Property names follow the rule scope language where both exist
 //! (`Layer`, `Reference`, `Pad_Type`); lengths are `Nm`, never floats.
 
+use crate::component;
 use crate::board::{FabProperty, Footprint, Graphic, NetId, Pad, PadKind, Track, TrackGeom, Via, Zone, ZoneConnection};
 use crate::item::ItemKind;
 use crate::layer::{LayerId, LayerSet};
@@ -17,6 +18,8 @@ pub enum Value {
     OptLength(Option<Nm>),
     Angle(f64),
     OptAngle(Option<f64>),
+    /// A dimensionless number that may be absent (T1.099 tolerance).
+    OptFloat(Option<f64>),
     Point(Point),
     Size(Nm, Nm),
     Net(NetId),
@@ -34,6 +37,7 @@ pub enum ValueType {
     OptLength,
     Angle,
     OptAngle,
+    OptFloat,
     Point,
     Size,
     Net,
@@ -126,6 +130,23 @@ macro_rules! rw {
                     Ok(())
                 }
                 _ => Err(ValueError::Type { property: $name, expected: ValueType::$ty }),
+            }),
+        }
+    };
+}
+
+/// A text parameter of a footprint (T1.099), read and written through its field.
+macro_rules! text_param {
+    ($name:literal, $param:literal) => {
+        Property {
+            name: $name,
+            ty: ValueType::Str,
+            unit: Unit::None,
+            get: |t| Value::Str(component::reflect_text(t, $param)),
+            set: Some(|t, v| match v {
+                Value::Str(s) => component::set_param(t, $param, component::ParamValue::Text(s))
+                    .map_err(|e| ValueError::Invalid { property: $name, got: e.to_string() }),
+                _ => Err(wrong($name, ValueType::Str)),
             }),
         }
     };
@@ -313,7 +334,7 @@ impl Reflect for Pad {
 impl Reflect for Footprint {
     const KIND: ItemKind = ItemKind::Footprint;
     fn properties() -> &'static [Property<Footprint>] {
-        static P: [Property<Footprint>; 8] = [
+        static P: [Property<Footprint>; 12] = [
             rw!("Reference", Str, None, reference),
             rw!("Value", Str, None, value),
             rw!("Library_Id", Str, None, lib_id),
@@ -322,6 +343,21 @@ impl Reflect for Footprint {
             rw!("Layer", Layer, None, layer),
             rw!("Locked", Bool, None, locked),
             ro_uuid!(),
+            // Typed parameters (T1.099): views of the footprint's fields, not copies.
+            Property {
+                name: "Tolerance",
+                ty: ValueType::OptFloat,
+                unit: Unit::None,
+                get: |t| Value::OptFloat(component::reflect_number(t, "Tolerance")),
+                set: Some(|t, v| match v {
+                    Value::OptFloat(x) => component::reflect_set_number(t, "Tolerance", x)
+                        .map_err(|e| ValueError::Invalid { property: "Tolerance", got: e.to_string() }),
+                    _ => Err(wrong("Tolerance", ValueType::OptFloat)),
+                }),
+            },
+            text_param!("Rating", "Rating"),
+            text_param!("Manufacturer", "Manufacturer"),
+            text_param!("Manufacturer_Part_Number", "Manufacturer Part Number"),
         ];
         &P
     }

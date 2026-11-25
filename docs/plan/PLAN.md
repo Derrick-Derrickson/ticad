@@ -1033,6 +1033,10 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   zone_fill_matches_previous_result_on_corpus; zone_strip_union_order_fixed.
 - Review focus: obstacles are gathered before the fan-out; scratch polygons come from the
   per-worker arena; no floating-point accumulation across strips.
+- Deviation (ARCH_CORE_009 rule 6, tracked): zone fill temporaries (Clipper polygon sets and
+  point vectors for outlines and smoothing) still use the global allocator. `Scratch` holds
+  integer `Point`s, bytes and ints; Clipper paths are `clipper2` values and cannot live there
+  until `Scratch` gains a polygon arena. The task closures take `_` for the scratch argument.
 
 #### T1.053 Fabrication output as one task per file [M]
 - Requirements: REQ_UI_293
@@ -1272,22 +1276,6 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   unchanged; tl_has_no_direct_engine_calls (source lint).
 - Review focus: token-for-token compatibility of existing scripts; the deny list applies to IDs
   and to their aliases alike.
-
-#### T1.068 MCP dispatch through the registry [M]
-- Requirements: none (infrastructure)
-- Architecture: ARCH_API_003, ARCH_UI_003
-- Depends on: T1.027, T1.032, T1.033, T1.034, T1.035, T1.036, T1.037
-- Files: crates/ticad-mcp/src/lib.rs; crates/ticad-mcp/tests/compat.rs (new);
-  crates/ticad-mcp/tests/fixtures/tools_v0_2_0.json (new)
-- Do: Remove the hand-written tool functions and serve every tool from the registry; today's tool
-  names are the `mcp_name` of their commands and their argument names and defaults are
-  unchanged. Keep `exec` (a tl script) and the resources.
-  Groundwork for REQ_UI_277 (stage 5), whose acceptance test is written there.
-- Tests: existing_tools_keep_names_and_parameters (the generated list contains every
-  tool of the v0.2.0 fixture with the same parameter names, types and required flags);
-  mcp_call_results_unchanged_on_corpus.
-- Review focus: no tool remains that bypasses `invoke`; descriptions still tell an agent what it
-  needs (they are prompts); image replies are unchanged.
 
 #### T1.069 Named rule sets [S]
 - Requirements: REQ_RUL_010
@@ -1621,6 +1609,12 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   keep-out: zone fill avoids it; after `place.move` the fill avoids the new position; round trip).
 - Review focus: no duplicated storage (the board view is derived); UUIDs of footprint zones are
   stable across moves.
+- Limits (follow-ups): only footprint keep-outs act on the board. Copper (non-rule-area) zones in
+  a footprint are read and written back but not filled; their fills need a footprint-frame home
+  and a write-back in `ticad-zone`. The router's keep-out check (`ticad-route`) and the scene
+  renderer (`ticad-render`) still read `Board::zones` only; they move to `Board::areas()` or the
+  derived view in a follow-up. Adding or removing a footprint zone on save is not written yet
+  (only changes to existing ones).
 
 #### T1.091 Text variables [S]
 - Requirements: REQ_BRD_080, REQ_LIB_047, REQ_LIB_101
@@ -1868,27 +1862,25 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Review focus: entering a group is editor state, not a commit; dissolve of a nested group
   re-parents nothing unexpectedly.
 
-### Wave 4
-
-#### T1.107 Commit thread and engine handle [M]
+#### T1.152 Registry specs match the v0.2.0 MCP tools [M]
 - Requirements: none (infrastructure)
-- Architecture: ARCH_CORE_005, ARCH_API_001
-- Depends on: T1.061, T1.067, T1.068
-- Files: crates/ticad-engine/src/handle.rs (new); crates/ticad-engine/src/lib.rs (export);
-  crates/ticad-engine/tests/handle.rs (new)
-- Do: Add `EngineHandle::spawn(engine) -> EngineHandle`: the engine moves to a commit thread, one
-  per open board, which takes `Command { id, params }` messages from a lock-free queue, runs
-  `invoke`, and sends the `Reply` back on the caller's channel. `handle.invoke(id, params)` returns
-  a future-like receiver, `invoke_wait` blocks for headless callers, `handle.latest()` loads the
-  latest snapshot, and `handle.changes()` subscribes to change sets. Read-only commands (T1.033)
-  may be answered from a snapshot without entering the queue. `Engine` stays usable directly for
-  tests and for today's GUI until the stage 2 shell replaces it.
-- Tests: handle_commands_apply_in_send_order; handle_readers_never_block_writer (a reader holding
-  a snapshot for one second does not delay 1,000 commits); handle_reply_arrives_as_message;
-  handle_two_boards_two_commit_threads.
-- Review focus: the commit thread is the only writer; no lock is shared between thread kinds; a
-  panic in a handler is reported as an error reply and does not kill the thread or corrupt the
-  board.
+- Architecture: ARCH_API_003, ARCH_UI_003
+- Depends on: T1.027, T1.032, T1.033, T1.034, T1.035, T1.036, T1.037
+- Files: crates/ticad-mcp/tests/fixtures/tools_v0_2_0.json (new);
+  crates/ticad-edit/src/commands/*.rs (specs only); crates/ticad-edit/tests/mcp_names.rs (new)
+- Do: Generate the fixture from the hand-written tool list at tag v0.2.0 (tool names, parameter
+  names, JSON types, defaults, required flags; check it out in a temp worktree and dump it).
+  Then change the command specs so each v0.2.0 tool is the `mcp_name` of one command with the
+  same parameter names, types (including array-valued arguments), defaults and required flags.
+  Change specs only, not engine behaviour; tl names stay as they are. Split out from T1.068,
+  which then only switches dispatch. Added to wave 2 late (2026-11-25).
+- Tests: registry_covers_every_v0_2_0_tool (for every fixture tool, the registry's generated
+  MCP schema has the same name, parameter names, types and required flags).
+- Review focus: the fixture really is v0.2.0's list (not regenerated from the new code); no
+  command's tl behaviour changes; descriptions remain good prompts.
+- Done when: the named test passes and the stage's earlier tests still pass
+
+### Wave 4
 
 #### T1.108 Derived-data pipeline [M]
 - Requirements: none (infrastructure)
@@ -2287,43 +2279,22 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Review focus: no byte-index slicing of strings anywhere on these paths; no normalisation is
   applied to stored text.
 
-### Wave 5
-
-#### T1.132 tl server and MCP server on the engine handle [M]
+#### T1.068 MCP dispatch through the registry [M]
 - Requirements: none (infrastructure)
-- Architecture: ARCH_CORE_005, ARCH_API_002, ARCH_API_003
-- Depends on: T1.107
-- Files: crates/ticad-dsl/src/serve.rs; crates/ticad-dsl/src/lib.rs (`exec_line` over a handle);
-  crates/ticad-mcp/src/lib.rs (holds an `EngineHandle`); crates/ticad-mcp/tests/concurrent.rs (new)
-- Do: Make `ticad serve` and the MCP server hold an `EngineHandle` instead of a locked engine:
-  network I/O runs on service threads, commands go to the commit thread, and read-only tools are
-  answered from snapshots. Two clients of one board see each other's commits through the change
-  subscription. Long commands (`check.drc`, `zone.fill_all`, `fab.export`, `route.finish`) run
-  as foreground jobs and the reply arrives when they finish.
-- Tests: mcp_read_tools_answer_during_long_drc (a `board_info` call returns while a full DRC of
-  the reference board runs); serve_two_clients_see_one_history; existing tl, MCP and scripted
-  agent tests unchanged.
-- Review focus: no mutex around the engine remains in either server; replies are in request
-  order per client.
-
-#### T1.133 Agent harness on the registry and the engine handle [S]
-- Requirements: none (infrastructure)
-- Architecture: ARCH_API_006
-- Depends on: T1.107
-- Files: crates/ticad-agent/src/lib.rs; crates/ticad-agent/src/toolagent.rs;
-  crates/ticad-agent/tests/scripted.rs
-- Do: Make the harness an ordinary user of the registry: the tl it streams is executed through
-  the handle, the tool-calling variant takes its tool list from the generated MCP list, and the
-  deny list names command IDs. An agent run works on a branch (T1.109) and accepting it is one
-  commit. The agent has no command of its own and none is hidden from it.
+- Architecture: ARCH_API_003, ARCH_UI_003
+- Depends on: T1.027, T1.032, T1.033, T1.034, T1.035, T1.036, T1.037, T1.152
+- Files: crates/ticad-mcp/src/lib.rs; crates/ticad-mcp/tests/compat.rs (new)
+- Do: Remove the hand-written tool functions and serve every tool from the registry; today's tool
+  names are the `mcp_name` of their commands and their argument names and defaults are
+  unchanged. Keep `exec` (a tl script) and the resources.
   Groundwork for REQ_UI_277 (stage 5), whose acceptance test is written there.
-  Groundwork for REQ_UI_278 (stage 5), whose acceptance test is written there.
-- Tests: agent_tool_list_is_the_registry (the tool agent's tools equal the generated
-  list minus the deny list); agent_tl_runs_any_registry_command (the scripted model
-  issues long names, short forms and a plugin-style test command);
-  agent_run_accepts_as_one_undo_step; the existing scripted test unchanged.
-- Review focus: the system prompt's command summary is generated from registry descriptions, so
-  it cannot fall behind; no API key or network use in tests.
+- Tests: existing_tools_keep_names_and_parameters (the generated list contains every
+  tool of the v0.2.0 fixture with the same parameter names, types and required flags);
+  mcp_call_results_unchanged_on_corpus.
+- Review focus: no tool remains that bypasses `invoke`; descriptions still tell an agent what it
+  needs (they are prompts); image replies are unchanged.
+
+### Wave 5
 
 #### T1.134 Pipeline stages: index and connectivity [M]
 - Requirements: none (infrastructure)
@@ -2556,42 +2527,27 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   floating-point reduction; measurements were taken on an otherwise idle 8-physical-core
   machine with the thread limit at 1 and at 8.
 
-#### T1.146 Interactive response under load at the scheduler level [S]
+#### T1.107 Commit thread and engine handle [M]
 - Requirements: none (infrastructure)
-- Architecture: ARCH_CORE_004, ARCH_CORE_010
-- Depends on: T1.107, T1.011, T1.019
-- Files: crates/ticad-agent/src/scale.rs (`bench latency`); apps/ticad/src/main.rs;
-  crates/ticad-agent/tests/latency_under_load.rs (new)
-- Do: Add `ticad bench latency BOARD`: with a full DRC and a zone fill running as foreground jobs
-  and the pool saturated, issue a stream of read-only snapshot queries (probe, pick) from a thread
-  standing in for the UI thread and interactive-class jobs (a short route search), and record with
-  `LatencyProbe` the time to each answer. The timed run goes under the quiet-machine wait (T1.151),
-  so the only load is the one the bench itself creates. This is the headless half of the latency
-  under load check; the GUI half (frame presented within 5 ms) is stage 2 work on the same probe.
-- Tests: snapshot_queries_under_one_millisecond_while_drc_and_fill_run;
-  interactive_job_starts_within_one_task_under_load; report_uses_latency_format.
-- Review focus: UIG-107; the measuring thread is outside the pool; the maximum is reported.
+- Architecture: ARCH_CORE_005, ARCH_API_001
+- Depends on: T1.061, T1.067, T1.068
+- Files: crates/ticad-engine/src/handle.rs (new); crates/ticad-engine/src/lib.rs (export);
+  crates/ticad-engine/tests/handle.rs (new)
+- Do: Add `EngineHandle::spawn(engine) -> EngineHandle`: the engine moves to a commit thread, one
+  per open board, which takes `Command { id, params }` messages from a lock-free queue, runs
+  `invoke`, and sends the `Reply` back on the caller's channel. `handle.invoke(id, params)` returns
+  a future-like receiver, `invoke_wait` blocks for headless callers, `handle.latest()` loads the
+  latest snapshot, and `handle.changes()` subscribes to change sets. Read-only commands (T1.033)
+  may be answered from a snapshot without entering the queue. `Engine` stays usable directly for
+  tests and for today's GUI until the stage 2 shell replaces it.
+- Tests: handle_commands_apply_in_send_order; handle_readers_never_block_writer (a reader holding
+  a snapshot for one second does not delay 1,000 commits); handle_reply_arrives_as_message;
+  handle_two_boards_two_commit_threads.
+- Review focus: the commit thread is the only writer; no lock is shared between thread kinds; a
+  panic in a handler is reported as an error reply and does not kill the thread or corrupt the
+  board.
 
 ### Wave 6
-
-#### T1.147 Command parity sweep [S]
-- Requirements: REQ_UI_236
-- Architecture: ARCH_UI_003, ARCH_API_002, ARCH_API_003, ARCH_API_006
-- Depends on: T1.126, T1.132, T1.133, T1.138, T1.140, T1.142, T1.143, T1.144
-- Files: crates/ticad-testkit/tests/parity_sweep.rs (new); docs/commands/released_ids.txt
-- Do: Write the sweep over the complete registry as it stands at the end of the stage, including
-  a command registered by a test plugin: for every ID, run its declared example through the
-  parity kit. Add a source lint that no front-end crate (`ticad-dsl`, `ticad-mcp`, `ticad-agent`,
-  `apps/ticad`, `ticad-script`) calls a board-changing `Engine` method other than `invoke`.
-  Record the stage's command IDs in `released_ids.txt`.
-  Groundwork for REQ_UI_277 (stage 5), whose acceptance test is written there.
-  Groundwork for REQ_UI_278 (stage 5), whose acceptance test is written there.
-- Tests: every_command_has_an_mcp_tool_with_same_parameters_and_effect;
-  every_command_has_a_tl_form_with_same_parameters_and_effect (both: identical saved
-  boards and replies for every registry ID, and the count of IDs swept equals the registry's);
-  req_ui_236_every_command_has_a_stable_released_id; front_ends_only_invoke.
-- Review focus: UIG-063, UIG-065, UIG-139; no command is exempted from the sweep without a
-  written reason in the test; examples exercise non-default parameters.
 
 #### T1.148 Undo sweep [S]
 - Requirements: REQ_UI_174, REQ_UI_176
@@ -2623,6 +2579,79 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Review focus: the run was on 8 physical cores under the quiet-machine wait (T1.151), not void (the
   report records the load samples and core count); the one-core time is not inflated to flatter the
   ratio (it is compared with the pre-stage serial time in the report).
+
+#### T1.132 tl server and MCP server on the engine handle [M]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_CORE_005, ARCH_API_002, ARCH_API_003
+- Depends on: T1.107
+- Files: crates/ticad-dsl/src/serve.rs; crates/ticad-dsl/src/lib.rs (`exec_line` over a handle);
+  crates/ticad-mcp/src/lib.rs (holds an `EngineHandle`); crates/ticad-mcp/tests/concurrent.rs (new)
+- Do: Make `ticad serve` and the MCP server hold an `EngineHandle` instead of a locked engine:
+  network I/O runs on service threads, commands go to the commit thread, and read-only tools are
+  answered from snapshots. Two clients of one board see each other's commits through the change
+  subscription. Long commands (`check.drc`, `zone.fill_all`, `fab.export`, `route.finish`) run
+  as foreground jobs and the reply arrives when they finish.
+- Tests: mcp_read_tools_answer_during_long_drc (a `board_info` call returns while a full DRC of
+  the reference board runs); serve_two_clients_see_one_history; existing tl, MCP and scripted
+  agent tests unchanged.
+- Review focus: no mutex around the engine remains in either server; replies are in request
+  order per client.
+
+#### T1.133 Agent harness on the registry and the engine handle [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_API_006
+- Depends on: T1.107
+- Files: crates/ticad-agent/src/lib.rs; crates/ticad-agent/src/toolagent.rs;
+  crates/ticad-agent/tests/scripted.rs
+- Do: Make the harness an ordinary user of the registry: the tl it streams is executed through
+  the handle, the tool-calling variant takes its tool list from the generated MCP list, and the
+  deny list names command IDs. An agent run works on a branch (T1.109) and accepting it is one
+  commit. The agent has no command of its own and none is hidden from it.
+  Groundwork for REQ_UI_277 (stage 5), whose acceptance test is written there.
+  Groundwork for REQ_UI_278 (stage 5), whose acceptance test is written there.
+- Tests: agent_tool_list_is_the_registry (the tool agent's tools equal the generated
+  list minus the deny list); agent_tl_runs_any_registry_command (the scripted model
+  issues long names, short forms and a plugin-style test command);
+  agent_run_accepts_as_one_undo_step; the existing scripted test unchanged.
+- Review focus: the system prompt's command summary is generated from registry descriptions, so
+  it cannot fall behind; no API key or network use in tests.
+
+#### T1.146 Interactive response under load at the scheduler level [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_CORE_004, ARCH_CORE_010
+- Depends on: T1.107, T1.011, T1.019
+- Files: crates/ticad-agent/src/scale.rs (`bench latency`); apps/ticad/src/main.rs;
+  crates/ticad-agent/tests/latency_under_load.rs (new)
+- Do: Add `ticad bench latency BOARD`: with a full DRC and a zone fill running as foreground jobs
+  and the pool saturated, issue a stream of read-only snapshot queries (probe, pick) from a thread
+  standing in for the UI thread and interactive-class jobs (a short route search), and record with
+  `LatencyProbe` the time to each answer. The timed run goes under the quiet-machine wait (T1.151),
+  so the only load is the one the bench itself creates. This is the headless half of the latency
+  under load check; the GUI half (frame presented within 5 ms) is stage 2 work on the same probe.
+- Tests: snapshot_queries_under_one_millisecond_while_drc_and_fill_run;
+  interactive_job_starts_within_one_task_under_load; report_uses_latency_format.
+- Review focus: UIG-107; the measuring thread is outside the pool; the maximum is reported.
+
+### Wave 7
+
+#### T1.147 Command parity sweep [S]
+- Requirements: REQ_UI_236
+- Architecture: ARCH_UI_003, ARCH_API_002, ARCH_API_003, ARCH_API_006
+- Depends on: T1.126, T1.132, T1.133, T1.138, T1.140, T1.142, T1.143, T1.144
+- Files: crates/ticad-testkit/tests/parity_sweep.rs (new); docs/commands/released_ids.txt
+- Do: Write the sweep over the complete registry as it stands at the end of the stage, including
+  a command registered by a test plugin: for every ID, run its declared example through the
+  parity kit. Add a source lint that no front-end crate (`ticad-dsl`, `ticad-mcp`, `ticad-agent`,
+  `apps/ticad`, `ticad-script`) calls a board-changing `Engine` method other than `invoke`.
+  Record the stage's command IDs in `released_ids.txt`.
+  Groundwork for REQ_UI_277 (stage 5), whose acceptance test is written there.
+  Groundwork for REQ_UI_278 (stage 5), whose acceptance test is written there.
+- Tests: every_command_has_an_mcp_tool_with_same_parameters_and_effect;
+  every_command_has_a_tl_form_with_same_parameters_and_effect (both: identical saved
+  boards and replies for every registry ID, and the count of IDs swept equals the registry's);
+  req_ui_236_every_command_has_a_stable_released_id; front_ends_only_invoke.
+- Review focus: UIG-063, UIG-065, UIG-139; no command is exempted from the sweep without a
+  written reason in the test; examples exercise non-default parameters.
 
 #### T1.150 Stage 1 end-to-end scenario [S]
 - Requirements: none (infrastructure)

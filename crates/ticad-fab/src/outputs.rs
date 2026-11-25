@@ -388,8 +388,9 @@ pub fn render_output(b: &Board, board_name: &str, spec: &OutputSpec) -> Result<(
 }
 
 /// The footprints as the active variant resolves them, for rendering. The fitted state is the
-/// `dnp` attribute and the field values are the variant's overrides; with no variant active the
-/// copies equal the board's footprints. Geometry is never changed.
+/// `dnp` attribute, the exclusion flags are the component flags and the field values are the
+/// variant's overrides; with no variant active the copies equal the board's footprints. Geometry
+/// is never changed.
 fn active_view(b: &Board) -> Vec<Footprint> {
     let active = b.active_variant().map(|v| v.uuid.clone());
     b.footprints
@@ -398,6 +399,8 @@ fn active_view(b: &Board) -> Vec<Footprint> {
             let mut g = f.clone();
             if let Some(r) = b.resolved(&f.uuid, active.as_deref()) {
                 g.attrs.dnp = !r.fitted;
+                g.attrs.exclude_from_bom = r.exclude_from_bom;
+                g.attrs.exclude_from_pos_files = r.exclude_from_pos_files;
                 if let Some(v) = r.fields.get("Value") {
                     g.value = v.clone();
                 }

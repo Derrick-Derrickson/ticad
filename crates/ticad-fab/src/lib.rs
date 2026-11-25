@@ -533,7 +533,9 @@ pub(crate) fn natural_key(s: &str) -> Vec<(String, u64)> {
 /// `exclude_from_pos_files` are left out (KiCad keeps `board_only` ones).
 pub fn position_csv(b: &Board) -> String {
     let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-    let mut fps: Vec<&ticad_model::Footprint> = b.footprints.iter().filter(|f| !f.has_attr("exclude_from_pos_files")).collect();
+    let active = b.active_variant().map(|v| v.uuid.clone());
+    let placed = |f: &ticad_model::Footprint| b.resolved(&f.uuid, active.as_deref()).is_some_and(|r| !r.exclude_from_pos_files);
+    let mut fps: Vec<&ticad_model::Footprint> = b.footprints.iter().filter(|f| placed(f)).collect();
     fps.sort_by_key(|f| (f.layer != LayerId::B_CU, natural_key(&f.reference)));
     let mut s = String::from("Ref,Val,Package,PosX,PosY,Rot,Side\n");
     for f in fps {

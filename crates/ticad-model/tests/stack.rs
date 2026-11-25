@@ -158,6 +158,7 @@ fn req_brd_032_corpus_stackup_edit_and_reload() {
     d.slab.loss_tangent = Some(0.004);
     d.slab.color = "Yellow".into();
     let b = reload(&mut s, &p);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
     assert_eq!(b.stack, s.board.stack);
     assert_ne!(b.stack, before);
 }
@@ -212,7 +213,9 @@ fn stack_node_unchanged_saves_byte_identical() {
     }
     let src = corpus_board();
     let (s, _) = open("same-c", &std::fs::read_to_string(src).unwrap());
-    let text = std::fs::read_to_string(tmp("same-c")).unwrap();
+    let p = tmp("same-c");
+    let text = std::fs::read_to_string(&p).unwrap();
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
     assert_eq!(s.to_kicad_string(), text);
 }
 

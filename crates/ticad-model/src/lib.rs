@@ -4,6 +4,7 @@
 pub mod annot;
 pub mod area;
 pub mod board;
+pub mod component;
 pub mod expr;
 pub mod font;
 pub mod diffpair;
