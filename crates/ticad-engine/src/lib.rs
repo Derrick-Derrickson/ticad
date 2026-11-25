@@ -71,6 +71,10 @@ impl Default for RouteImage {
 
 pub struct Engine {
     pub session: Option<Session>,
+    /// The undo depth the user chose (`usize::MAX` when unlimited). It is a user-level value, so
+    /// it outlives the board: `open` applies it to each new session. Not saved in the board file.
+    // TODO(ARCH_UI_012): move this into the Prefs store (stage 2a) once it exists.
+    pub undo_depth: usize,
     gpu: Option<Gpu>,
     scene: Option<(u64, Arc<GpuScene>)>,
     pub route: Option<Route>,
@@ -224,7 +228,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_cache: None, dispatch: None, group_scope: Vec::new() }
+        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_cache: None, dispatch: None, group_scope: Vec::new(), undo_depth: usize::MAX }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -248,7 +252,8 @@ impl Engine {
 
     // ------------------------------------------------------------------ board
     pub fn open(&mut self, path: &Path) -> R<String> {
-        let s = Session::open(path).map_err(|e| EngineError(e.0))?;
+        let mut s = Session::open(path).map_err(|e| EngineError(e.0))?;
+        s.set_depth(self.undo_depth);
         self.session = Some(s);
         self.scene = None;
         self.route = None;
