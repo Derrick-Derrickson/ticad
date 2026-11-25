@@ -107,7 +107,7 @@ pub trait Reflect: Sized + 'static {
 }
 
 // Deferred to later tasks (plain fields with no property yet): Pad `shape`, `drill`, `unused`;
-// Zone `teardrop`, `smoothing`, `keepout`; Footprint `attrs`, `props`, `net_tie_groups`;
+// Zone `teardrop`, `smoothing`, `keepout`; Footprint `attrs`, `props`, `net_tie_groups`, `jumper_groups`;
 // geometry-valued fields (outlines, fills, graphics).
 //
 // The rule scope language also has NetName, NetClass, Type and Via_Type. They need board context
@@ -130,6 +130,44 @@ macro_rules! rw {
                     Ok(())
                 }
                 _ => Err(ValueError::Type { property: $name, expected: ValueType::$ty }),
+            }),
+        }
+    };
+}
+
+/// A paste margin or ratio (`mask_paste`, REQ_LIB_016), read and written through that field.
+macro_rules! paste_rw {
+    ($name:literal, $ty:ident, $unit:ident, $f:ident) => {
+        Property {
+            name: $name,
+            ty: ValueType::$ty,
+            unit: Unit::$unit,
+            get: |t| Value::$ty(t.mask_paste.$f.clone()),
+            set: Some(|t, v| match v {
+                Value::$ty(x) => {
+                    t.mask_paste.$f = x;
+                    Ok(())
+                }
+                _ => Err(ValueError::Type { property: $name, expected: ValueType::$ty }),
+            }),
+        }
+    };
+}
+
+/// A footprint-level margin (`overrides`), read and written through that field.
+macro_rules! override_rw {
+    ($name:literal, $f:ident) => {
+        Property {
+            name: $name,
+            ty: ValueType::OptLength,
+            unit: Unit::Length,
+            get: |t| Value::OptLength(t.overrides.$f),
+            set: Some(|t, v| match v {
+                Value::OptLength(x) => {
+                    t.overrides.$f = x;
+                    Ok(())
+                }
+                _ => Err(ValueError::Type { property: $name, expected: ValueType::OptLength }),
             }),
         }
     };
@@ -172,6 +210,42 @@ const ZONE_CONNS: [(ZoneConnection, &str); 4] = [
     (ZoneConnection::None, "none"),
     (ZoneConnection::ThtThermal, "tht_thermal"),
 ];
+
+/// A mask or paste side switch as text: empty when unset (the footprint's, then the board's, applies).
+fn side_text(v: Option<bool>) -> &'static str {
+    match v {
+        None => "",
+        Some(true) => "on",
+        Some(false) => "off",
+    }
+}
+
+fn side_parse(property: &'static str, s: &str) -> Result<Option<bool>, ValueError> {
+    match s {
+        "" => Ok(None),
+        "on" => Ok(Some(true)),
+        "off" => Ok(Some(false)),
+        _ => Err(invalid(property, s)),
+    }
+}
+
+/// A mask or paste side switch, read and written through `t.mask_paste` (REQ_LIB_016, REQ_BRD_078).
+/// Empty means unset; `on` and `off` override the footprint's and the board's value.
+macro_rules! side_param {
+    ($name:literal, $field:ident, $side:ident) => {
+        Property {
+            name: $name,
+            ty: ValueType::Str,
+            unit: Unit::None,
+            get: |t| Value::Str(side_text(t.mask_paste.$field.$side).to_owned()),
+            set: Some(|t, v| {
+                let Value::Str(s) = v else { return Err(wrong($name, ValueType::Str)) };
+                t.mask_paste.$field.$side = side_parse($name, &s)?;
+                Ok(())
+            }),
+        }
+    };
+}
 
 fn zone_conn_name(c: ZoneConnection) -> &'static str {
     ZONE_CONNS.iter().find(|(k, _)| *k == c).map_or("", |(_, n)| n)
@@ -263,7 +337,7 @@ impl Reflect for Via {
 impl Reflect for Pad {
     const KIND: ItemKind = ItemKind::Pad;
     fn properties() -> &'static [Property<Pad>] {
-        static P: [Property<Pad>; 15] = [
+        static P: [Property<Pad>; 21] = [
             rw!("Number", Str, None, number),
             Property {
                 name: "Pad_Type",
@@ -306,6 +380,12 @@ impl Reflect for Pad {
             rw!("Net", Net, None, net),
             rw!("Clearance", OptLength, Length, clearance),
             rw!("Mask_Margin", OptLength, Length, mask_margin),
+            paste_rw!("Paste_Margin", OptLength, Length, paste_margin),
+            paste_rw!("Paste_Ratio", OptFloat, None, paste_ratio),
+            side_param!("Mask_Front", mask_on, front),
+            side_param!("Mask_Back", mask_on, back),
+            side_param!("Paste_Front", paste_on, front),
+            side_param!("Paste_Back", paste_on, back),
             rw!("Thermal_Gap", OptLength, Length, thermal_gap),
             rw!("Thermal_Bridge_Width", OptLength, Length, thermal_bridge_width),
             rw!("Thermal_Bridge_Angle", OptAngle, Degrees, thermal_bridge_angle),
@@ -334,7 +414,7 @@ impl Reflect for Pad {
 impl Reflect for Footprint {
     const KIND: ItemKind = ItemKind::Footprint;
     fn properties() -> &'static [Property<Footprint>] {
-        static P: [Property<Footprint>; 12] = [
+        static P: [Property<Footprint>; 19] = [
             rw!("Reference", Str, None, reference),
             rw!("Value", Str, None, value),
             rw!("Library_Id", Str, None, lib_id),
@@ -343,6 +423,13 @@ impl Reflect for Footprint {
             rw!("Layer", Layer, None, layer),
             rw!("Locked", Bool, None, locked),
             ro_uuid!(),
+            override_rw!("Mask_Margin", mask_margin),
+            override_rw!("Paste_Margin", paste_margin),
+            paste_rw!("Paste_Ratio", OptFloat, None, paste_ratio),
+            side_param!("Mask_Front", mask_on, front),
+            side_param!("Mask_Back", mask_on, back),
+            side_param!("Paste_Front", paste_on, front),
+            side_param!("Paste_Back", paste_on, back),
             // Typed parameters (T1.099): views of the footprint's fields, not copies.
             Property {
                 name: "Tolerance",

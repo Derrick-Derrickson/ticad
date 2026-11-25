@@ -192,14 +192,15 @@ fn edit(kind: ItemKind, s: &mut Session, remove: bool) -> Edit {
         }
         (ItemKind::Dimension, false) => {
             b.dimensions.push(Dimension { uuid: "d-new".into(), ..Default::default() });
-            Edit::Settings { expect: "d-new", max: 10 }
+            // A new dimension now carries its KiCad format and style blocks too.
+            Edit::Settings { expect: "d-new", max: 20 }
         }
         (ItemKind::Table, false) => {
             b.tables.push(Table { uuid: "t-new".into(), ..Default::default() });
             Edit::Node { uuid: "t-new", expect: "t-new" }
         }
         (ItemKind::Barcode, false) => {
-            b.barcodes.push(Barcode { uuid: "b-new".into() });
+            b.barcodes.push(Barcode { uuid: "b-new".into(), ..Default::default() });
             Edit::Settings { expect: "b-new", max: 6 }
         }
         // Settings with their own writers: the variants, and the keep-in mark of a zone.

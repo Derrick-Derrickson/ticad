@@ -23,6 +23,7 @@ fn net(b: &mut Board, name: &str) -> NetId {
 
 fn pad(number: &str, net: NetId) -> Pad {
     Pad {
+        mask_paste: Default::default(),
         number: number.into(),
         kind: PadKind::Smd,
         shape: PadShape::Rect,
@@ -51,6 +52,9 @@ fn pad(number: &str, net: NetId) -> Pad {
 /// A footprint `reference` with pads numbered 1 and 2, on `a` and `b`.
 fn footprint(reference: &str, a: NetId, b: NetId) -> Footprint {
     Footprint {
+        barcodes: Vec::new(),
+        overrides: Default::default(),
+        mask_paste: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),
@@ -65,6 +69,7 @@ fn footprint(reference: &str, a: NetId, b: NetId) -> Footprint {
         graphics: vec![],
         private_layers: Vec::new(),
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Attrs::default(),
         description: String::new(),
         keywords: String::new(),
