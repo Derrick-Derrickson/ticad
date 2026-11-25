@@ -129,6 +129,7 @@ fn req_rul_021_export_subset_and_import_into_another_board() {
         &dst_rules,
         dst.board.rules.netclasses(),
         &groups_of(&dst),
+        &[],
         Mode::Merge,
     )
     .unwrap();
@@ -194,6 +195,7 @@ fn req_rul_021_import_never_overwrites_silently() {
         &dst_rules,
         dst.board.rules.netclasses(),
         &groups_of(&dst),
+        &[],
         Mode::Merge,
     )
     .unwrap();
@@ -207,6 +209,7 @@ fn req_rul_021_import_never_overwrites_silently() {
         &dst_rules,
         dst.board.rules.netclasses(),
         &groups_of(&dst),
+        &[],
         Mode::Merge,
     )
     .unwrap();
@@ -221,6 +224,7 @@ fn req_rul_021_import_never_overwrites_silently() {
         &dst_rules,
         dst.board.rules.netclasses(),
         &groups_of(&dst),
+        &[],
         Mode::Replace,
     )
     .unwrap();
@@ -248,8 +252,77 @@ fn req_rul_021_import_never_overwrites_silently() {
 fn req_rul_021_import_reports_references_the_target_lacks() {
     let text = "(version 1)\n\n(rule \"needs_group\"\n\t(constraint clearance (min 0.1mm) )\n\t(condition \"A.inNetGroup('Missing') && A.NetClass == 'Nowhere'\" )\n)\n";
     let target = RuleSet::default();
-    let plan = plan_import(text, &target, &[], &[], Mode::Merge).unwrap();
+    let plan = plan_import(text, &target, &[], &[], &[], Mode::Merge).unwrap();
     assert_eq!(plan.unresolved.len(), 2, "{:?}", plan.unresolved);
     assert!(plan.unresolved.iter().any(|m| m.contains("Nowhere")));
     assert!(plan.unresolved.iter().any(|m| m.contains("Missing")));
+}
+
+fn class(name: &str) -> NetClass {
+    NetClass {
+        name: name.into(),
+        clearance: None,
+        track_width: None,
+        via_diameter: None,
+        via_drill: None,
+        diff_pair_gap: None,
+        microvia_diameter: None,
+        microvia_drill: None,
+        diff_pair_width: None,
+        diff_pair_via_gap: None,
+        priority: None,
+        patterns: Vec::new(),
+    }
+}
+
+fn class_names(cs: &[NetClass]) -> Vec<String> {
+    cs.iter().map(|c| c.name.clone()).collect()
+}
+
+const B_SIDE_RULES: &str = "(version 1)\n\n(rule \"hv_lv\"\n\t(constraint clearance (min 0.5mm) )\n\t(condition \"A.NetClass == 'HV' && B.NetClass == 'LV'\" )\n)\n\n(rule \"zse\"\n\t(constraint clearance (min 0.2mm) )\n\t(condition \"A.hasNetclass('zse*')\" )\n)\n";
+
+// req: REQ_RUL_021
+#[test]
+fn req_rul_021_select_follows_b_side_and_functions_and_wildcards() {
+    let rs = RuleSet::parse(B_SIDE_RULES);
+    let classes = vec![class("HV"), class("LV"), class("zse_50r"), class("zse_20r"), class("Other")];
+
+    // `B.NetClass == 'LV'` brings the LV class with the HV one.
+    let sel = select(&rs, &classes, &["hv_lv"]);
+    assert!(sel.unmatched.is_empty(), "{:?}", sel.unmatched);
+    assert_eq!(class_names(&sel.classes), ["HV", "LV"]);
+
+    // `hasNetclass('zse*')` brings the classes the pattern matches, and no others.
+    let sel = select(&rs, &classes, &["zse"]);
+    assert_eq!(class_names(&sel.classes), ["zse_50r", "zse_20r"]);
+
+    // A wildcard term is matched against the class names, not taken as a literal name.
+    let sel = select(&rs, &classes, &["zse*"]);
+    assert!(sel.unmatched.is_empty(), "{:?}", sel.unmatched);
+    assert_eq!(class_names(&sel.classes), ["zse_50r", "zse_20r"]);
+    let sel = select(&rs, &classes, &["nothing*"]);
+    assert_eq!(sel.unmatched, ["nothing*"]);
+}
+
+// req: REQ_RUL_021
+#[test]
+fn req_rul_021_import_reports_component_classes_the_target_lacks() {
+    let rs = RuleSet::parse(
+        "(version 1)\n\n(rule \"power\"\n\t(constraint clearance (min 0.3mm) )\n\t(condition \"A.NetClass == 'HV' && B.ComponentClass == 'Power'\" )\n)\n",
+    );
+    let sel = select(&rs, &[], &["power"]);
+    let text = export_text(&Selection {
+        classes: vec![class("HV")],
+        ..sel.clone()
+    });
+    assert_eq!(sel.comps, ["Power"]);
+
+    let plan = plan_import(&text, &RuleSet::default(), &[], &[], &[], Mode::Merge).unwrap();
+    assert_eq!(plan.unresolved.len(), 1, "{:?}", plan.unresolved);
+    assert!(plan.unresolved[0].contains("component class Power"));
+
+    // A target with the class on a footprint has nothing to report.
+    let comps = vec!["Power".to_string()];
+    let plan = plan_import(&text, &RuleSet::default(), &[], &[], &comps, Mode::Merge).unwrap();
+    assert!(plan.unresolved.is_empty(), "{:?}", plan.unresolved);
 }

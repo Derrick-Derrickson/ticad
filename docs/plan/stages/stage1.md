@@ -2051,8 +2051,18 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   `rules.import FILE [replace|merge]` reading it into another board as one commit, reporting
   name clashes and references the target board cannot satisfy.
 - Tests: req_rul_021_export_subset_and_import_into_another_board (export two rules and a net
-  class from one corpus board, import into another; they resolve there; one undo removes them).
+  class from one corpus board, import into another; they resolve there; one undo removes them);
+  req_rul_021_export_and_import_commands_round_trip_one_undo (the same through the registry:
+  reply texts, unknown term, repeat import, one undo); req_rul_021_select_follows_b_side_and_
+  functions_and_wildcards (`B.NetClass`, `hasNetclass`, wildcard terms); req_rul_021_import_
+  reports_component_classes_the_target_lacks.
 - Review focus: import never silently overwrites; a subset is self-contained.
+- Limitation (deliberate): net groups and component classes are not written to the file. A rule
+  naming one carries only its text; `rules.export` reports the groups and component classes the
+  file does not carry, and `rules.import` reports each one the target lacks (group members are the
+  board's own nets, differential pairs and pin pairs, and pin pairs hold pad UUIDs that do not
+  travel). A group-scoped subset therefore
+  moves only with the groups defined on the target.
 
 #### T1.124 Board templates and rule templates [S]
 - Requirements: REQ_BRD_082, REQ_RUL_022

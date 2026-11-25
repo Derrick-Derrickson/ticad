@@ -8,7 +8,9 @@ use ticad_core::ops::Op;
 use ticad_engine::command::Value;
 use ticad_engine::{Engine, Reply};
 use ticad_model::reflect::Value as Reflect;
-use ticad_rules::exchange::{export_text, group_names, plan_import, select, Mode};
+use ticad_rules::exchange::{
+    comp_class_names, export_text, group_names, plan_import, select, Mode,
+};
 use ticad_rules::RuleSet;
 
 fn done(r: Result<String, String>) -> Reply {
@@ -45,6 +47,12 @@ fn export(e: &Engine, file: &str, select_terms: &str) -> Result<String, String> 
             sel.groups.join(", ")
         ));
     }
+    if !sel.comps.is_empty() {
+        msg.push_str(&format!(
+            "; the rules use component class(es) {} that the file does not carry",
+            sel.comps.join(", ")
+        ));
+    }
     Ok(msg)
 }
 
@@ -59,6 +67,7 @@ fn import(e: &mut Engine, file: &str, mode: &str) -> Result<String, String> {
             &rs,
             b.rules.netclasses(),
             &group_names(&b.net_groups),
+            &comp_class_names(b),
             mode,
         )?
     };
@@ -74,6 +83,8 @@ fn import(e: &mut Engine, file: &str, mode: &str) -> Result<String, String> {
                 net_to_class,
             },
         ];
+        // Inside the command's scope the entry takes the command's title ("Import rules:
+        // rules.import ...", which names the file), so the ops are applied without a name.
         e.apply(ops).map_err(|x| x.0)?;
     }
     let mut msg = format!(

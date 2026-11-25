@@ -3,18 +3,22 @@
 //!
 //! The file is an ordinary rules file (see `file`) followed by one comment line per net class the
 //! chosen rules depend on: `# ticad: netclass {json}`. KiCad ignores the comment. The JSON holds
-//! the class's name, its parameters in nanometres and its patterns. Net groups are not written:
-//! a rule that names a group the target lacks is reported on import.
+//! the class's name, its parameters in nanometres and its patterns.
+//!
+//! Net groups and component classes are not written. A rule that names a net group or a component
+//! class the target lacks is reported on import, and so is a net class the target lacks. Net
+//! groups hold nets and pads of the board they are defined on, so they are a limitation of the
+//! exchange, not a silent drop (see docs/plan/stages/stage1.md, T1.123).
 //!
 //! Import never overwrites silently. A rule or class that exists in the target with other values
 //! is kept in `Mode::Merge`, and replaced in `Mode::Replace`; either way it is listed as a clash.
 
 use crate::file::{parse_rules_checked, same_rule, write_rules};
 use crate::model::{Layout, Rule, RuleSet};
-use crate::scope::{net_group_names, Expr};
+use crate::scope::{net_group_names, wild_eq, Expr};
 use serde::{Deserialize, Serialize};
 use ticad_model::netgroup::NetGroups;
-use ticad_model::{NetClass, Nm};
+use ticad_model::{Board, NetClass, Nm};
 
 const TAG: &str = "# ticad: netclass ";
 
@@ -72,34 +76,74 @@ impl From<ClassFile> for NetClass {
     }
 }
 
-/// The net classes a condition names: `A.NetClass == 'x'` (either side of the comparison).
-pub fn class_refs(e: &Expr, out: &mut Vec<String>) {
+/// The strings a condition names for the property `prop` (`X.prop == 'p'` or `!=`, either side)
+/// or for one of the functions `funcs` (`X.func('p')`, the first argument).
+fn named_refs(e: &Expr, prop: &str, funcs: &[&str], out: &mut Vec<String>) {
     match e {
         Expr::Bin(l, op, r) => {
-            if let (Expr::Prop('A', n), Expr::Str(s)) | (Expr::Str(s), Expr::Prop('A', n)) =
-                (&**l, &**r)
-            {
-                if n == "NetClass" && op == "==" {
+            if op == "==" || op == "!=" {
+                if let (Expr::Prop(_, n), Expr::Str(s)) | (Expr::Str(s), Expr::Prop(_, n)) =
+                    (&**l, &**r)
+                {
+                    if n == prop {
+                        out.push(s.clone());
+                    }
+                }
+            }
+            named_refs(l, prop, funcs, out);
+            named_refs(r, prop, funcs, out);
+        }
+        Expr::Call(_, n, args) => {
+            if funcs.contains(&n.as_str()) {
+                if let Some(Expr::Str(s)) = args.first() {
                     out.push(s.clone());
                 }
             }
-            class_refs(l, out);
-            class_refs(r, out);
+            args.iter().for_each(|a| named_refs(a, prop, funcs, out));
         }
-        Expr::Call(_, _, args) => args.iter().for_each(|a| class_refs(a, out)),
-        Expr::Not(x) => class_refs(x, out),
+        Expr::Not(x) => named_refs(x, prop, funcs, out),
         _ => {}
     }
 }
 
-/// The net classes and net groups a rule's condition names.
-fn refs(r: &Rule) -> (Vec<String>, Vec<String>) {
-    let (mut classes, mut groups) = (Vec::new(), Vec::new());
+/// The net classes a condition names: `A.NetClass == 'x'` or `!=` on either side, `B.NetClass`
+/// too, and `hasNetclass('x')` / `hasExactNetclass('x')`. The strings are patterns.
+pub fn class_refs(e: &Expr, out: &mut Vec<String>) {
+    named_refs(e, "NetClass", &["hasNetclass", "hasExactNetclass"], out)
+}
+
+/// The component classes a condition names: `A.ComponentClass == 'x'` and `hasComponentClass`.
+fn comp_class_refs(e: &Expr, out: &mut Vec<String>) {
+    named_refs(e, "ComponentClass", &["hasComponentClass"], out)
+}
+
+/// The references one rule's condition makes. The strings are patterns (see `wild_eq`).
+#[derive(Default)]
+struct Refs {
+    classes: Vec<String>,
+    groups: Vec<String>,
+    comps: Vec<String>,
+}
+
+fn refs(r: &Rule) -> Refs {
+    let mut f = Refs::default();
     if let Some(e) = &r.condition {
-        class_refs(e, &mut classes);
-        net_group_names(e, &mut groups);
+        class_refs(e, &mut f.classes);
+        net_group_names(e, &mut f.groups);
+        comp_class_refs(e, &mut f.comps);
     }
-    (classes, groups)
+    f
+}
+
+/// The net classes of `classes` that a pattern matches.
+fn classes_of<'a>(pat: &str, classes: &'a [NetClass]) -> Vec<&'a NetClass> {
+    classes.iter().filter(|c| wild_eq(pat, &c.name)).collect()
+}
+
+/// Whether the target has the net class or classes a pattern names. The built-in `Default`
+/// class is always there: every net without a class of its own holds it.
+fn has_class(pat: &str, classes: &[NetClass]) -> bool {
+    !classes_of(pat, classes).is_empty() || wild_eq(pat, "Default")
 }
 
 /// The names of the net groups of a board.
@@ -107,71 +151,93 @@ pub fn group_names(ng: &NetGroups) -> Vec<String> {
     ng.groups.iter().map(|g| g.name.clone()).collect()
 }
 
-/// What a selection picks: the rules, the net classes they and the terms need, the net groups the
-/// rules use (not written; the target must have them), and the terms that match nothing.
+/// The names of the component classes of a board: the classes its footprints belong to (KiCad 9).
+pub fn comp_class_names(b: &Board) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for f in b.footprints.iter() {
+        for c in &f.component_class {
+            if !out.contains(c) {
+                out.push(c.clone());
+            }
+        }
+    }
+    out
+}
+
+fn push_unique(v: &mut Vec<String>, xs: Vec<String>) {
+    for x in xs {
+        if !v.contains(&x) {
+            v.push(x);
+        }
+    }
+}
+
+/// What a selection picks: the rules, the net classes they and the terms need, the net groups and
+/// component classes the rules use (not written; the target must have them), and the terms that
+/// match nothing.
 #[derive(Clone, Debug, Default)]
 pub struct Selection {
     pub rules: Vec<Rule>,
     pub classes: Vec<NetClass>,
     pub groups: Vec<String>,
+    pub comps: Vec<String>,
     pub unmatched: Vec<String>,
 }
 
+/// Whether a term picks a rule: by its name or kind, by a net class its condition names (a class
+/// the board has that the term matches, or the term itself), or by a net group it names.
+fn rule_hit(r: &Rule, term: &str, classes: &[NetClass]) -> bool {
+    let f = refs(r);
+    r.name == term
+        || r.kind.as_str() == term
+        || f.classes
+            .iter()
+            .any(|x| x == term || classes_of(x, classes).iter().any(|c| wild_eq(term, &c.name)))
+        || f.groups.iter().any(|x| x == term)
+}
+
 /// The rules and classes a selection picks. With no terms everything is picked. A term picks a
-/// rule by its name or its kind, and a net class or net group by its name (every rule whose
-/// condition names it). A selected rule brings in the net classes its condition names.
+/// rule by its name or its kind, a net group or net class it names, and a net class by its name
+/// or by a wildcard pattern (`zse*`) matched against the class names. A selected rule brings in
+/// the net classes its condition names.
 pub fn select(rs: &RuleSet, classes: &[NetClass], terms: &[&str]) -> Selection {
     let rules: Vec<Rule> = if terms.is_empty() {
         rs.0.clone()
     } else {
         rs.iter()
-            .filter(|r| {
-                let (c, g) = refs(r);
-                terms.iter().any(|t| {
-                    r.name == *t
-                        || r.kind.as_str() == *t
-                        || c.iter().any(|x| x == t)
-                        || g.iter().any(|x| x == t)
-                })
-            })
+            .filter(|r| terms.iter().any(|t| rule_hit(r, t, classes)))
             .cloned()
             .collect()
     };
-    let mut needed: Vec<String> = terms.iter().map(|t| t.to_string()).collect();
-    let mut groups: Vec<String> = Vec::new();
+    let (mut needed, mut groups, mut comps) = (Vec::new(), Vec::new(), Vec::new());
     for r in &rules {
-        let (c, g) = refs(r);
-        needed.extend(c);
-        for x in g {
-            if !groups.contains(&x) {
-                groups.push(x);
-            }
-        }
+        let f = refs(r);
+        needed.extend(f.classes);
+        push_unique(&mut groups, f.groups);
+        push_unique(&mut comps, f.comps);
     }
     let picked = classes
         .iter()
-        .filter(|c| terms.is_empty() || needed.contains(&c.name))
+        .filter(|c| {
+            terms.is_empty()
+                || terms.iter().any(|t| wild_eq(t, &c.name))
+                || needed.iter().any(|p| wild_eq(p, &c.name))
+        })
         .cloned()
         .collect();
-    let matched = |t: &str| {
-        classes.iter().any(|c| c.name == t)
-            || rs.iter().any(|r| {
-                let (c, g) = refs(r);
-                r.name == t
-                    || r.kind.as_str() == t
-                    || c.iter().any(|x| x == t)
-                    || g.iter().any(|x| x == t)
-            })
-    };
     let unmatched = terms
         .iter()
-        .filter(|t| !matched(t))
+        .filter(|t| {
+            !classes.iter().any(|c| wild_eq(t, &c.name))
+                && !rs.iter().any(|r| rule_hit(r, t, classes))
+        })
         .map(|t| t.to_string())
         .collect();
     Selection {
         rules,
         classes: picked,
         groups,
+        comps,
         unmatched,
     }
 }
@@ -233,19 +299,22 @@ pub struct Plan {
     pub added_classes: usize,
     /// One message per name that exists in the target with other values.
     pub clashes: Vec<String>,
-    /// One message per net class or net group a rule names that the target does not have.
+    /// One message per net class, net group or component class a rule names that the target does
+    /// not have.
     pub unresolved: Vec<String>,
     /// Whether the rules or the classes differ from the target's.
     pub changed: bool,
 }
 
 /// Plan the import of the exported file `src` into a target with rule set `target`, net classes
-/// `classes` and net groups `groups` (names). `Err` when the file does not parse.
+/// `classes`, net groups `groups` and component classes `comps` (names). `Err` when the file does
+/// not parse.
 pub fn plan_import(
     src: &str,
     target: &RuleSet,
     classes: &[NetClass],
     groups: &[String],
+    comps: &[String],
     mode: Mode,
 ) -> Result<Plan, String> {
     let (incoming, errors) = parse_rules_checked(src);
@@ -298,15 +367,23 @@ pub fn plan_import(
     }
     let mut unresolved: Vec<String> = Vec::new();
     for r in &incoming {
-        let (c, g) = refs(r);
-        let missing = c
+        let f = refs(r);
+        let missing = f
+            .classes
             .iter()
-            .filter(|x| !out_classes.iter().any(|k| &k.name == *x))
+            .filter(|x| !has_class(x, &out_classes))
             .map(|x| format!("rule {}: net class {x} is not in the target", r.name))
             .chain(
-                g.iter()
+                f.groups
+                    .iter()
                     .filter(|x| !groups.contains(x))
                     .map(|x| format!("rule {}: net group {x} is not in the target", r.name)),
+            )
+            .chain(
+                f.comps
+                    .iter()
+                    .filter(|x| !comps.iter().any(|c| wild_eq(x, c)))
+                    .map(|x| format!("rule {}: component class {x} is not in the target", r.name)),
             );
         for m in missing {
             if !unresolved.contains(&m) {
