@@ -172,7 +172,7 @@ fn changeset_lists_items_nets_and_rects_for_each_op_kind() {
     // Zone added, then its fills changed: the zone net is named.
     let c = commit(&mut s, &rx, vec![Op::Add(Item::Zone(zone("z-1")))]);
     assert_eq!(c.added, vec![item(ItemKind::Zone, "z-1")]);
-    let c = commit(&mut s, &rx, vec![Op::SetZoneFills { uuid: "z-1".into(), fills: vec![] }]);
+    let c = commit(&mut s, &rx, vec![Op::SetZoneFills { uuid: "z-1".into(), fills: Default::default() }]);
     assert_eq!(c.modified, vec![item(ItemKind::Zone, "z-1")]);
     assert!(c.nets.contains("N1"));
 

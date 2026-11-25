@@ -4,36 +4,33 @@
 //! marks such zones and publishes the set of marks in the snapshot under [`KEY`]. The marks are
 //! derived data: they are never saved, and a refill clears them.
 //!
-//! Rules, applied to the union of the changes since the stage's last published result:
-//! - a zone whose fills were replaced by a commit that touched it (a refill) is cleared;
-//! - a zone is marked when a changed area meets its outline, grown by its clearance, on one of
-//!   its layers;
-//! - a zone is marked when a net of it gained or lost an item (its membership changed);
-//! - when the whole board may have changed (no area), every zone is marked if a rule setting
-//!   changed or an item other than a zone was added, removed or modified, so a refill commit
-//!   (which only replaces zone fills) marks nothing.
+//! The stage replays the events of the changes since its last published result, in order (see
+//! `ticad_core::changes::Event`), so the marks do not depend on how commits are grouped into runs:
+//! - an area change on one of a zone's layers, within its outline grown by its clearance, marks it;
+//! - a change of a net's membership marks the zones of that net;
+//! - a whole-board change marks every zone;
+//! - a refill clears a mark, and an undo of a refill (it puts back the fills the refill replaced,
+//!   recognised by identity) marks the zone again.
 //!
 //! The automatic refill preference is not part of this stage.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use ticad_core::changes::ChangeSet;
+use ticad_core::changes::{ChangeSet, Event, Fills};
 use ticad_core::jobs::JobCtx;
 use ticad_core::pipeline::Stage;
 use ticad_core::snapshot::{Part, Snapshot};
-use ticad_model::{Board, ItemKind, LayerId, Point, Rect, Zone};
+use ticad_model::{Board, Rect, Zone};
 
 /// Key of this stage in the pipeline and in the snapshot.
 pub const KEY: &str = "zones.stale";
 
-type Fills = Arc<Vec<(LayerId, Vec<Point>)>>;
-
-/// The published result: the uuids of the zones whose fills are out of date, and the fills each
-/// zone had when the stage last looked (a changed fill means the zone was refilled).
+/// The published result: the uuids of the zones whose fills are out of date, and, for each zone
+/// whose mark a refill cleared, the stale fills that refill replaced.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stale {
     pub zones: BTreeSet<String>,
-    seen: BTreeMap<String, Fills>,
+    replaced: BTreeMap<String, Fills>,
 }
 
 /// The zone staleness stage.
@@ -63,48 +60,62 @@ impl Stage for ZoneStage {
     }
 }
 
-/// The stale state after `dirty` on `b`, given the state `prev` published before it.
+/// The state of one zone while the events are replayed.
+struct Track<'a> {
+    zone: &'a Zone,
+    /// The zone's outline grown by its clearance: a change within it can knock the fill back.
+    reach: Rect,
+    stale: bool,
+    replaced: Option<Fills>,
+}
+
+/// The stale state after the events of `dirty` on `b`, given the state `prev` published before them.
 fn update(b: &Board, dirty: &ChangeSet, prev: &Stale) -> Stale {
-    let whole = dirty.is_whole_board();
-    let other_items = dirty
-        .added
+    let mut zs: Vec<Track> = b
+        .zones
         .iter()
-        .chain(&dirty.removed)
-        .chain(&dirty.modified)
-        .any(|r| r.kind != ItemKind::Zone);
-    let membership = !dirty.added.is_empty() || !dirty.removed.is_empty();
-    let mut out = Stale::default();
-    for z in b.zones.iter().filter(|z| z.keepout.is_none()) {
-        let refilled = dirty.modified.iter().any(|r| r.kind == ItemKind::Zone && r.uuid == z.uuid)
-            && prev.seen.get(&z.uuid).is_some_and(|f| !Arc::ptr_eq(f, &z.fills));
-        let was_stale = prev.zones.contains(&z.uuid);
-        let mark = if refilled {
-            false
-        } else if whole {
-            !dirty.settings.is_empty() || other_items || was_stale
-        } else {
-            was_stale || meets(z, dirty) || (membership && dirty.nets.contains(b.net_name(z.net)))
-        };
-        if mark {
-            out.zones.insert(z.uuid.clone());
+        .filter(|z| z.keepout.is_none())
+        .map(|z| {
+            let mut outline = Rect::EMPTY;
+            for p in z.outline.iter().flatten() {
+                outline.add_point(*p);
+            }
+            Track {
+                zone: z,
+                reach: outline.inflate(z.clearance),
+                stale: prev.zones.contains(&z.uuid),
+                replaced: prev.replaced.get(&z.uuid).cloned(),
+            }
+        })
+        .collect();
+    for ev in &dirty.events {
+        match ev {
+            Event::Area { layer, area } => {
+                for t in zs.iter_mut().filter(|t| t.zone.layers.contains(*layer) && area.intersects(&t.reach)) {
+                    t.stale = true;
+                }
+            }
+            Event::Members(nets) => {
+                for t in zs.iter_mut().filter(|t| nets.contains(b.net_name(t.zone.net))) {
+                    t.stale = true;
+                }
+            }
+            Event::Whole => zs.iter_mut().for_each(|t| t.stale = true),
+            Event::Refill { uuid, old, new } => {
+                if let Some(t) = zs.iter_mut().find(|t| t.zone.uuid == *uuid) {
+                    // Undoing a refill that cleared a mark restores the stale fills: stale again.
+                    if t.replaced.as_ref().is_some_and(|r| Arc::ptr_eq(r, new)) {
+                        t.stale = true;
+                    } else if t.stale {
+                        t.replaced = Some(old.clone());
+                        t.stale = false;
+                    }
+                }
+            }
         }
-        out.seen.insert(z.uuid.clone(), z.fills.clone());
     }
-    out
-}
-
-/// True when a changed area on one of the zone's layers meets the zone's outline.
-fn meets(z: &Zone, dirty: &ChangeSet) -> bool {
-    let Some(areas) = &dirty.layer_areas else { return false };
-    // A change within the clearance of the outline can knock the fill back, so grow the outline.
-    let bbox = outline_box(z).inflate(z.clearance);
-    areas.iter().any(|(layer, r)| z.layers.contains(*layer) && r.intersects(&bbox))
-}
-
-fn outline_box(z: &Zone) -> Rect {
-    let mut r = Rect::EMPTY;
-    for p in z.outline.iter().flatten() {
-        r.add_point(*p);
+    Stale {
+        zones: zs.iter().filter(|t| t.stale).map(|t| t.zone.uuid.clone()).collect(),
+        replaced: zs.iter().filter_map(|t| Some((t.zone.uuid.clone(), t.replaced.clone()?))).collect(),
     }
-    r
 }

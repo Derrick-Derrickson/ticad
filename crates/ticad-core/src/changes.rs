@@ -6,7 +6,25 @@
 
 use crate::ops::{ItemRef, Op};
 use std::collections::{BTreeMap, BTreeSet};
-use ticad_model::{Board, Footprint, Item, ItemKind, LayerId, LayerSet, NetId, Rect, Via};
+use std::sync::Arc;
+use ticad_model::{Board, Footprint, Item, ItemKind, LayerId, LayerSet, NetId, Point, Rect, Via};
+
+/// A zone's fill polygons, shared: a refill and its undo hold the same `Arc`s.
+pub type Fills = Arc<Vec<(LayerId, Vec<Point>)>>;
+
+/// One step of a change, in the order the ops were applied. A consumer that replays the events
+/// of a run of commits gets the same result however those commits are grouped into runs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// Copper or rules changed on `layer` within `area` (the bounds of one op on that layer).
+    Area { layer: LayerId, area: Rect },
+    /// The nets whose membership changed: items added or removed, or moved from one net to another.
+    Members(BTreeSet<String>),
+    /// A zone's fills were replaced, from `old` to `new` (the `Arc`s the zone held on each side).
+    Refill { uuid: String, old: Fills, new: Fills },
+    /// The whole board may have changed.
+    Whole,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChangeSet {
@@ -27,6 +45,8 @@ pub struct ChangeSet {
     pub layer_areas: Option<BTreeMap<LayerId, Rect>>,
     /// Net names of every net a changed item or net assignment touched.
     pub nets: BTreeSet<String>,
+    /// The changes in the order the ops were applied (see [`Event`]).
+    pub events: Vec<Event>,
     /// Design setting paths changed (`rules.clearance`, ...).
     pub settings: BTreeSet<String>,
 }
@@ -42,6 +62,7 @@ impl ChangeSet {
             area: Some(Rect::EMPTY),
             layer_areas: Some(BTreeMap::new()),
             nets: BTreeSet::new(),
+            events: Vec::new(),
             settings: BTreeSet::new(),
         }
     }
@@ -75,6 +96,25 @@ impl ChangeSet {
             }
             return;
         }
+        // Membership: the nets of the items added or removed, and the nets an item left or joined.
+        let mut changed = BTreeSet::new();
+        match applied {
+            Op::AddTrack(_) | Op::AddVia(_) | Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::RemoveTrack { .. } | Op::RemoveVia { .. } | Op::Remove(_) => {
+                // A removed item is named by the inverse, which re-inserts it.
+                op_nets(b, applied, &mut changed);
+                op_nets(b, inv, &mut changed);
+            }
+            Op::SetNet { .. } | Op::SetPadNet { .. } | Op::Replace(_) => {
+                let (mut before, mut after) = (BTreeSet::new(), BTreeSet::new());
+                op_nets(b, inv, &mut before);
+                op_nets(b, applied, &mut after);
+                changed = before.symmetric_difference(&after).cloned().collect();
+            }
+            _ => {}
+        }
+        if !changed.is_empty() {
+            self.events.push(Event::Members(changed));
+        }
         match applied {
             Op::AddTrack(_) | Op::AddVia(_) | Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } => {
                 if let Some(r) = removal_ref(inv) {
@@ -104,8 +144,11 @@ impl ChangeSet {
                     self.modified.push(ItemRef::new(kind, uuid.as_str()));
                 }
             }
-            Op::SetZoneFills { uuid, .. } => {
+            Op::SetZoneFills { uuid, fills } => {
                 self.modified.push(ItemRef::new(ItemKind::Zone, uuid.as_str()));
+                if let Op::SetZoneFills { fills: old, .. } = inv {
+                    self.events.push(Event::Refill { uuid: uuid.clone(), old: old.clone(), new: fills.clone() });
+                }
                 if let Some(z) = b.zones.iter().find(|z| z.uuid == *uuid) {
                     insert_name(&mut self.nets, b.net_name(z.net));
                 }
@@ -127,7 +170,10 @@ impl ChangeSet {
         op_nets(b, inv, &mut self.nets);
         match bounds {
             Some(r) => self.add_bounds(b, applied, inv, r),
-            None => self.set_whole_board(),
+            None => {
+                self.set_whole_board();
+                self.events.push(Event::Whole);
+            }
         }
     }
 
@@ -140,7 +186,15 @@ impl ChangeSet {
         let known = op_layers(b, applied, &mut layers) && op_layers(b, inv, &mut layers);
         if !known {
             self.set_whole_board();
+            self.events.push(Event::Whole);
             return;
+        }
+        // A refill's own area is not an event: the fills follow from the copper, and a refill marks
+        // nothing by its own area (its dependants show in the copper the refill was made from).
+        if !r.is_empty() && !matches!(applied, Op::SetZoneFills { .. }) {
+            for l in layers.iter() {
+                self.events.push(Event::Area { layer: l, area: r });
+            }
         }
         if let Some(map) = self.layer_areas.as_mut() {
             for l in layers.iter() {
@@ -260,8 +314,14 @@ fn op_layers(b: &Board, op: &Op, out: &mut LayerSet) -> bool {
         }
         Op::Add(item) | Op::Insert { item, .. } | Op::Replace(item) => return item_layers(b, item, out),
         Op::Group(ops) => return ops.iter().all(|o| op_layers(b, o, out)),
-        // Zone fills and settings are not described per layer.
-        Op::SetZoneFills { .. } | Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetNetclasses { .. } => return false,
+        // A zone refill touches the layers its old and new fills are on.
+        Op::SetZoneFills { fills, .. } => {
+            for (l, _) in fills.iter() {
+                out.insert(*l);
+            }
+        }
+        // Settings are not described per layer.
+        Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetNetclasses { .. } => return false,
     }
     true
 }

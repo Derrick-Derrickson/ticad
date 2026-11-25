@@ -85,7 +85,15 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             .and_then(|f| f.pads.iter().find(|p| p.number == *pad))
             .map_or(Rect::EMPTY, pad_bbox),
         Op::SetPadPinAt { reference, index, .. } => b.footprint(reference).and_then(|f| f.pads.get(*index)).map_or(Rect::EMPTY, pad_bbox),
-        Op::SetZoneFills { .. } => return None,
+        // The area the fills were and are: the old fills (on the board before the op) and the new.
+        Op::SetZoneFills { uuid, fills } => {
+            let old = b.zones.by_uuid(uuid).and_then(|i| b.zones.get(i));
+            let mut r = Rect::EMPTY;
+            for p in fills.iter().flat_map(|(_, p)| p).chain(old.into_iter().flat_map(|z| z.fills.iter()).flat_map(|(_, p)| p)) {
+                r.add_point(*p);
+            }
+            r
+        }
         Op::Add(item) | Op::Insert { item, .. } => return item_bounds(item),
         Op::AddPad { pad, .. } => pad_bbox(pad),
         Op::Remove(_) => return existing.and_then(|i| item_bounds(&i)),
@@ -197,6 +205,11 @@ impl Session {
     /// The latest snapshot for readers (threads that hold it see new commits without locking).
     pub fn latest(&self) -> Arc<Latest> {
         self.latest.clone()
+    }
+
+    /// The derived-data pipeline of this session, if one is attached (see `set_pipeline`).
+    pub fn pipeline(&self) -> Option<&Arc<Pipeline>> {
+        self.pipeline.as_ref()
     }
 
     /// The board as of the current revision, as an immutable snapshot.
@@ -601,7 +614,9 @@ impl Session {
 
     /// A change that is not described per item: the whole board may have changed.
     fn touch_whole_board(&mut self) {
-        self.touch(ChangeSet::whole_board(self.rev + 1));
+        let mut c = ChangeSet::whole_board(self.rev + 1);
+        c.events.push(crate::changes::Event::Whole);
+        self.touch(c);
     }
 
     /// Record a new revision made of `changes` and publish it to every subscriber.

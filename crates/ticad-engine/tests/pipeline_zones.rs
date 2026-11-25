@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use ticad_core::ops::Op;
 use ticad_engine::Engine;
-use ticad_model::{Board, LayerId, NetId, Point, Rect, Track, TrackGeom, Zone};
+use ticad_model::geom::track_bbox;
+use ticad_model::{Board, Item, LayerId, NetId, Point, Rect, Track, TrackGeom, Zone};
 
 /// Removes the temporary board directory when the test ends.
 struct TempDir(PathBuf);
@@ -17,10 +18,17 @@ impl Drop for TempDir {
 }
 
 /// An engine with a copy of the stickhub corpus board open (five zones, two of them on F.Cu and
-/// B.Cu each), so nothing can write the corpus file.
-fn open() -> (Engine, TempDir) {
+/// B.Cu each), so nothing can write the corpus file. None when the corpus is not present (a
+/// worktree has no corpus/), in which case the test is skipped.
+fn open() -> Option<(Engine, TempDir)> {
     static N: AtomicUsize = AtomicUsize::new(0);
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/stickhub");
+    let rel = "corpus/boards/stickhub/StickHub.kicad_pcb";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let Some(pcb) = [root.join("../..").join(rel), root.join("../../../../..").join(rel)].into_iter().find(|p| p.exists()) else {
+        eprintln!("corpus board not available, skipping");
+        return None;
+    };
+    let src = pcb.parent().unwrap().to_owned();
     let dir = TempDir(std::env::temp_dir().join(format!(
         "ticad-zones-{}-{}",
         std::process::id(),
@@ -32,20 +40,28 @@ fn open() -> (Engine, TempDir) {
     }
     let mut e = Engine::new();
     e.open(&dir.0.join("StickHub.kicad_pcb")).unwrap();
-    (e, dir)
+    Some((e, dir))
 }
 
 /// A 0.25 mm track from `a` to `b` on `layer`, on no net (so no zone is joined to it).
 fn add_track(e: &mut Engine, layer: LayerId, a: Point, b: Point) {
-    let t = Track {
+    add_track_on(e, layer, a, b, NetId(0));
+}
+
+/// A 0.25 mm track from `a` to `b` on `layer` and `net`.
+fn track_on(layer: LayerId, a: Point, b: Point, net: NetId) -> Track {
+    Track {
         geom: TrackGeom::Segment { a, b },
         width: 250_000,
         layer,
-        net: NetId(0),
+        net,
         locked: false,
         uuid: String::new(),
-    };
-    e.s_mut().unwrap().apply(vec![Op::AddTrack(t)]).unwrap();
+    }
+}
+
+fn add_track_on(e: &mut Engine, layer: LayerId, a: Point, b: Point, net: NetId) {
+    e.s_mut().unwrap().apply(vec![Op::AddTrack(track_on(layer, a, b, net))]).unwrap();
 }
 
 /// The bounding box of a zone outline, as the test computes it.
@@ -77,7 +93,7 @@ fn across(z: &Zone) -> (Point, Point) {
 
 #[test]
 fn zones_marked_stale_only_where_dirty_rects_meet_them() {
-    let (mut e, _dir) = open();
+    let Some((mut e, _dir)) = open() else { return };
     assert!(e.stale_zones().unwrap().is_empty(), "a freshly opened board has no stale zone");
     let board = e.board().unwrap().clone();
     let zones: Vec<&Zone> = board.zones.iter().filter(|z| z.keepout.is_none()).collect();
@@ -102,8 +118,7 @@ fn zones_marked_stale_only_where_dirty_rects_meet_them() {
 
 #[test]
 fn fill_stale_equals_fill_all_result() {
-    let (mut one, _d1) = open();
-    let (mut all, _d2) = open();
+    let (Some((mut one, _d1)), Some((mut all, _d2))) = (open(), open()) else { return };
     // Both start from fills that match the filler, so only the edit below makes anything stale.
     one.fill_zones().unwrap();
     all.fill_zones().unwrap();
@@ -126,7 +141,7 @@ fn fill_stale_equals_fill_all_result() {
 
 #[test]
 fn drc_reply_warns_when_fills_are_stale() {
-    let (mut e, _dir) = open();
+    let Some((mut e, _dir)) = open() else { return };
     let before = e.drc(None, 30).unwrap();
     assert!(!before.starts_with("warning:"), "no warning on a fresh board");
     let board = e.board().unwrap().clone();
@@ -139,4 +154,66 @@ fn drc_reply_warns_when_fills_are_stale() {
     e.fill_stale_zones().unwrap();
     let after = e.drc(None, 30).unwrap();
     assert!(!after.starts_with("warning:"), "no warning once the fills are refilled");
+}
+
+#[test]
+fn fill_stale_undo_makes_zones_stale_again() {
+    let Some((mut e, _dir)) = open() else { return };
+    e.fill_zones().unwrap();
+    let board = e.board().unwrap().clone();
+    let zone0 = board.zones.iter().find(|z| z.keepout.is_none()).unwrap();
+    let (a, c) = across(zone0);
+    add_track(&mut e, LayerId::F_CU, a, c);
+    let marked = e.stale_zones().unwrap();
+    assert!(marked.contains(&zone0.uuid));
+
+    e.fill_stale_zones().unwrap();
+    assert!(e.stale_zones().unwrap().is_empty(), "the refill clears the marks");
+    e.undo().unwrap();
+    assert_eq!(e.stale_zones().unwrap(), marked, "undoing the refill restores the out-of-date fills and their marks");
+    e.redo().unwrap();
+    assert!(e.stale_zones().unwrap().is_empty(), "redoing the refill clears them again");
+}
+
+#[test]
+fn membership_change_marks_only_zones_of_its_net() {
+    let Some((mut e, _dir)) = open() else { return };
+    let board = e.board().unwrap().clone();
+    let zones: Vec<&Zone> = board.zones.iter().filter(|z| z.keepout.is_none()).collect();
+    let net = zones[0].net;
+    let bb = board.bbox();
+    let corner = Point { x: bb.min.x + 1_000, y: bb.min.y + 1_000 };
+    // A track on the first zone's net at a corner: its net's zones are marked (membership changed)
+    // and so are the zones the track meets; zones of other nets without a meeting stay clean.
+    let mut want = zones_meeting(&board, LayerId::F_CU, corner, corner);
+    want.extend(zones.iter().filter(|z| z.net == net).map(|z| z.uuid.clone()));
+    add_track_on(&mut e, LayerId::F_CU, corner, corner, net);
+    assert_eq!(e.stale_zones().unwrap(), want);
+}
+
+#[test]
+fn modifying_items_of_a_net_without_membership_change_marks_only_zones_they_meet() {
+    let Some((mut e, _dir)) = open() else { return };
+    let board = e.board().unwrap().clone();
+    let net = board.zones.iter().find(|z| z.keepout.is_none()).unwrap().net;
+    let Some(t) = board.tracks.iter().find(|t| t.net == net).cloned() else {
+        eprintln!("the corpus board has no track on the first zone's net, skipping");
+        return;
+    };
+    // The same track, wider, in the same commit as a track on no net far away: the net keeps its
+    // members, so only the zones this track meets (and the far track meets none) are marked.
+    let mut wider = t.clone();
+    wider.width += 50_000;
+    let bb = board.bbox();
+    let corner = Point { x: bb.min.x + 1_000, y: bb.min.y + 1_000 };
+    let far = track_on(LayerId::F_CU, corner, corner, NetId(0));
+    e.s_mut().unwrap().apply(vec![Op::Replace(Item::Track(wider.clone())), Op::AddTrack(far)]).unwrap();
+
+    let stale = e.stale_zones().unwrap();
+    let reach = track_bbox(&wider).inflate(1_000_000);
+    for z in board.zones.iter().filter(|z| z.keepout.is_none() && z.net == net) {
+        if !outline_box(z).inflate(z.clearance).intersects(&reach) {
+            assert!(!stale.contains(&z.uuid), "zone of net {net:?} the track does not meet is marked");
+        }
+    }
 }

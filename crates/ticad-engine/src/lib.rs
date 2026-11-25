@@ -78,6 +78,9 @@ pub struct Engine {
     // TODO(ARCH_UI_012): move this into the Prefs store (stage 2a) once it exists.
     pub undo_depth: usize,
     gpu: Option<Gpu>,
+    /// The job pool the session's derived-data stages run on. One for the engine, shared by every
+    /// board it opens, so the stages never add a pool of their own.
+    jobs: Arc<ticad_core::jobs::Jobs>,
     scene: Option<(u64, Arc<GpuScene>)>,
     pub route: Option<Route>,
     pub tokens: TokenModel,
@@ -230,7 +233,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_cache: None, dispatch: None, group_scope: Vec::new(), undo_depth: usize::MAX }
+        Engine { session: None, gpu: None, jobs: Arc::new(ticad_core::jobs::Jobs::new(2)), scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_cache: None, dispatch: None, group_scope: Vec::new(), undo_depth: usize::MAX }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -260,7 +263,7 @@ impl Engine {
     pub fn open(&mut self, path: &Path) -> R<String> {
         let mut s = Session::open(path).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
-        pipeline::install(&mut s, Arc::new(ticad_core::jobs::Jobs::new(2)));
+        pipeline::install(&mut s, self.jobs.clone());
         self.session = Some(s);
         self.scene = None;
         self.route = None;
@@ -830,7 +833,7 @@ impl Engine {
         ops.extend(f.removed_vias.iter().map(|u| Op::RemoveVia { uuid: u.clone() }));
         ops.extend(f.added_tracks.iter().cloned().map(Op::AddTrack));
         ops.extend(f.added_vias.iter().cloned().map(Op::AddVia));
-        ops.extend(f.zone_fills.iter().cloned().map(|(uuid, fills)| Op::SetZoneFills { uuid, fills }));
+        ops.extend(f.zone_fills.iter().cloned().map(|(uuid, fills)| Op::SetZoneFills { uuid, fills: Arc::new(fills) }));
         if !ops.is_empty() {
             self.apply(ops)?;
         }
@@ -894,21 +897,17 @@ impl Engine {
         Ok(msg)
     }
 
-    /// The zones whose fills are out of date at the current revision. Waits for the zone
-    /// staleness stage to finish for this revision (it only runs after commits, on jobs).
+    /// The zones whose fills are out of date at the current revision. Waits (without polling) for
+    /// the zone staleness stage to publish its result for this revision. An error means the
+    /// staleness is not known, which is not the same as no zone being stale.
     pub fn stale_zones(&self) -> R<std::collections::BTreeSet<String>> {
+        const UNKNOWN: &str = "zone staleness is not known yet";
         let s = self.s()?;
-        let latest = s.latest();
-        let t0 = std::time::Instant::now();
-        loop {
-            if let Some(z) = pipeline::zones::stale_in(&latest.load()) {
-                return Ok(z);
-            }
-            if t0.elapsed() > std::time::Duration::from_secs(10) {
-                return Err(EngineError("zone staleness is not known yet".into()));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+        let pipe = s.pipeline().ok_or_else(|| EngineError(UNKNOWN.into()))?;
+        if !pipe.wait_current(std::time::Duration::from_secs(10)) {
+            return Err(EngineError(UNKNOWN.into()));
         }
+        pipeline::zones::stale_in(&s.snapshot()).ok_or_else(|| EngineError(UNKNOWN.into()))
     }
 
     /// `ops` followed by the zone fills the board needs once they are applied, with the fill's
@@ -967,19 +966,35 @@ impl Engine {
     /// does not refill zones, so its result is correct for the copper as it is).
     pub fn drc(&mut self, region: Option<Rect>, limit: usize) -> R<String> {
         let report = self.drc_report(region, limit)?;
-        let stale = self.stale_zones().unwrap_or_default();
-        if stale.is_empty() {
-            return Ok(report);
-        }
+        let warning = match self.stale_zones() {
+            Ok(stale) => self.stale_warning(&stale)?,
+            // Not knowing is reported as such, never as "no zone is stale".
+            Err(_) => Some("warning: zone fill staleness is not known yet".to_owned()),
+        };
+        Ok(match warning {
+            Some(w) => format!("{w}\n{report}"),
+            None => report,
+        })
+    }
+
+    /// The warning line naming the stale zones. A zone without a name is listed as NET@LAYER for
+    /// each of its layers, the form the zone selectors accept.
+    fn stale_warning(&self, stale: &std::collections::BTreeSet<String>) -> R<Option<String>> {
         let b = self.board()?;
-        // A zone without a name is listed by its net.
-        let names: Vec<&str> = b
-            .zones
-            .iter()
-            .filter(|z| stale.contains(&z.uuid))
-            .map(|z| if z.name.is_empty() { b.net_name(z.net) } else { z.name.as_str() })
-            .collect();
-        Ok(format!("warning: {} zone fill(s) out of date: {}; run zone.fill_stale or zone.fill_all\n{report}", stale.len(), names.join(", ")))
+        let mut zones = 0;
+        let mut names: Vec<String> = Vec::new();
+        for z in b.zones.iter().filter(|z| z.keepout.is_none() && stale.contains(&z.uuid)) {
+            zones += 1;
+            if !z.name.is_empty() {
+                names.push(z.name.clone());
+            } else {
+                names.extend(z.layers.iter().map(|l| format!("{}@{}", b.net_name(z.net), l.name())));
+            }
+        }
+        if zones == 0 {
+            return Ok(None);
+        }
+        Ok(Some(format!("warning: {zones} zone fill(s) out of date: {}; run zone.fill_stale or zone.fill_all", names.join(", "))))
     }
 
     fn drc_report(&mut self, region: Option<Rect>, limit: usize) -> R<String> {
@@ -2079,7 +2094,7 @@ fn fill_ops(b: &Board, stale: &std::collections::BTreeSet<String>, only_stale: b
                 marked || *z.fills != *f
             }
         })
-        .map(|(z, f)| Op::SetZoneFills { uuid: z.uuid.clone(), fills: f })
+        .map(|(z, f)| Op::SetZoneFills { uuid: z.uuid.clone(), fills: Arc::new(f) })
         .collect();
     let msg = format!("filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}", st.zones, st.polygons, ops.len(), t.elapsed());
     (ops, msg)
