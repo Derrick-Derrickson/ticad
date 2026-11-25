@@ -54,7 +54,6 @@ fn table(b: &Board) -> BTreeMap<String, Value> {
     put("pad_shapes", uuids(b.pad_shapes.iter(), |x| &x.uuid), b.pad_shapes.is_empty());
     put("areas", uuids(b.areas.iter(), |x| &x.uuid), b.areas.is_empty());
     put("fab_notes", uuids(b.fab_notes.iter(), |x| &x.uuid), b.fab_notes.is_empty());
-    put("dimensions", uuids(b.dimensions.iter(), |x| &x.uuid), b.dimensions.is_empty());
     put("tables", uuids(b.tables.iter(), |x| &x.uuid), b.tables.is_empty());
     put("barcodes", uuids(b.barcodes.iter(), |x| &x.uuid), b.barcodes.is_empty());
     m
@@ -76,7 +75,6 @@ pub fn read(b: &mut Board, root: &Sexpr) {
     b.pad_shapes = ids("pad_shapes").into_iter().map(|uuid| crate::padshape::PadShapeDef { uuid }).collect();
     b.areas = ids("areas").into_iter().map(|uuid| crate::area::Area { uuid }).collect();
     b.fab_notes = ids("fab_notes").into_iter().map(|uuid| crate::fab::FabNote { uuid }).collect();
-    b.dimensions = ids("dimensions").into_iter().map(|uuid| crate::annot::Dimension { uuid }).collect();
     b.tables = ids("tables").into_iter().map(|uuid| crate::annot::Table { uuid }).collect();
     b.barcodes = ids("barcodes").into_iter().map(|uuid| crate::annot::Barcode { uuid }).collect();
 }

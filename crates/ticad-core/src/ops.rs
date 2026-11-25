@@ -205,6 +205,11 @@ pub fn new_uuid() -> String {
 
 /// Apply one op, returning its inverse.
 pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
+    // An op that removes or replaces an item may leave a dimension anchor unresolved. Store the
+    // anchors' current positions first, so the dimension keeps where it was last drawn.
+    if matches!(op, Op::Remove(_) | Op::RemoveTrack { .. } | Op::RemoveVia { .. } | Op::Replace(_)) {
+        ticad_model::annot::dimension::refresh_all(b);
+    }
     match op {
         Op::AddTrack(mut t) => {
             if t.uuid.is_empty() {

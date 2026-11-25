@@ -224,6 +224,17 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let orig_groups: HashMap<&str, &ticad_model::group::Group> = orig_board.groups.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let cur_groups: HashMap<&str, &ticad_model::group::Group> = b.groups.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let mut seen_groups: HashSet<String> = HashSet::new();
+    let orig_dims: HashMap<&str, &annot::Dimension> = orig_board.dimensions.iter().map(|d| (d.uuid.as_str(), d)).collect();
+    // Refreshed copies: a dimension whose anchors moved is rewritten with its new end points.
+    let cur_dims: HashMap<&str, annot::Dimension> = b
+        .dimensions
+        .iter()
+        .map(|d| {
+            let mut r = d.clone();
+            r.refresh(b);
+            (d.uuid.as_str(), r)
+        })
+        .collect();
     let orig_graphics: HashMap<&str, &Graphic> = orig_board.graphics.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let cur_graphics: HashMap<&str, &Graphic> = b.graphics.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let mut seen_graphics: HashSet<String> = HashSet::new();
@@ -283,6 +294,20 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                     }
                 }
                 None if orig_texts.contains_key(uuid) => {}
+                None => out.push(it.clone()),
+            },
+            // A dimension node is rewritten when its anchors moved its end points; a node this model
+            // does not read (leader, radial, centre) stays as it is.
+            Some("dimension") => match cur_dims.get(uuid) {
+                Some(d) => {
+                    seen.insert(uuid.to_owned());
+                    if orig_dims.get(uuid).is_some_and(|o| **o == *d) {
+                        out.push(it.clone());
+                    } else {
+                        out.push(patch_dimension_node(it, d));
+                    }
+                }
+                None if orig_dims.contains_key(uuid) => {}
                 None => out.push(it.clone()),
             },
             Some("zone") => match (cur_zones.get(uuid), orig_zones.get(uuid)) {
@@ -349,6 +374,13 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             new.push((t.uuid.clone(), t.to_node()));
         }
     }
+    for d in &b.dimensions {
+        if !seen.contains(&d.uuid) {
+            if let Some(r) = cur_dims.get(d.uuid.as_str()) {
+                new.push((d.uuid.clone(), r.to_node()));
+            }
+        }
+    }
     for g in &b.graphics {
         if !seen_graphics.contains(&g.uuid) && !orig_graphics.contains_key(g.uuid.as_str()) {
             if let Some(n) = graphic_node(b, &nf, g, None) {
@@ -358,6 +390,8 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     }
     place_new(&mut out, new);
     let mut root = Sexpr::List(out);
+    // Anchors live in the board's extension properties (see annot::dimension).
+    let _ = annot::dimension::write(b, &mut root);
     if ticad_model::layerdefs::changed(orig_board, b) {
         // Only fails on a non-list root, which `orig` never is.
         let _ = ticad_model::layerdefs::write(b, &mut root);
@@ -685,6 +719,25 @@ fn zone_node(b: &Board, nf: &NetFmtHandle, z: &Zone, loaded: Option<(&Sexpr, &Zo
     if ch(&|o| o.fills != z.fills) {
         let fills = z.fills.iter().map(|(ly, pts)| l(vec![a("filled_polygon"), l(vec![a("layer"), st(ly.name())]), pts_node(pts)])).collect();
         put(&mut n, &["filled_polygon"], fills, &[]);
+    }
+    n
+}
+
+/// A loaded dimension node with its `pts` and `height` replaced by the current end points. Every
+/// other child (`gr_text`, `format`, `style`, `locked`, ...) stays as loaded.
+fn patch_dimension_node(orig: &Sexpr, d: &annot::Dimension) -> Sexpr {
+    let fresh = d.to_node();
+    let mut n = orig.clone();
+    for name in ["pts", "height"] {
+        let Some(v) = fresh.child(name) else { continue };
+        match n.child_mut(name) {
+            Some(c) => *c = v.clone(),
+            None => {
+                if let Some(items) = n.as_list_mut() {
+                    items.push(v.clone());
+                }
+            }
+        }
     }
     n
 }

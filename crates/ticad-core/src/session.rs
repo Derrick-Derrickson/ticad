@@ -278,6 +278,7 @@ impl Session {
             }
         }
         inv.reverse();
+        ticad_model::annot::dimension::refresh_all(&mut self.board);
         let title = title.map_or_else(|| label(&inv), str::to_owned);
         self.hist.push(title, self.user, inv);
         self.touch(changes);
@@ -287,6 +288,7 @@ impl Session {
     /// Replace the whole board (e.g. accepting an agent's branch) as one revision.
     pub fn replace_board(&mut self, b: Board) {
         self.board = b;
+        ticad_model::annot::dimension::refresh_all(&mut self.board);
         self.hist.clear();
         self.touch_whole_board();
     }
@@ -324,6 +326,7 @@ impl Session {
             }
         }
         inv.reverse();
+        ticad_model::annot::dimension::refresh_all(&mut self.board);
         (inv, changes)
     }
 

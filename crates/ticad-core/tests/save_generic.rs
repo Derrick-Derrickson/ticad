@@ -191,8 +191,8 @@ fn edit(kind: ItemKind, s: &mut Session, remove: bool) -> Edit {
             Edit::Settings { expect: "r-new", max: 6 }
         }
         (ItemKind::Dimension, false) => {
-            b.dimensions.push(Dimension { uuid: "d-new".into() });
-            Edit::Settings { expect: "d-new", max: 6 }
+            b.dimensions.push(Dimension { uuid: "d-new".into(), ..Default::default() });
+            Edit::Settings { expect: "d-new", max: 10 }
         }
         (ItemKind::Table, false) => {
             b.tables.push(Table { uuid: "t-new".into() });

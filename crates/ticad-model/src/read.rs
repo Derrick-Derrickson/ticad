@@ -386,6 +386,9 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
             Some(TopItem::Text(t)) => {
                 b.texts.push(t);
             }
+            Some(TopItem::Dimension(d)) => {
+                b.dimensions.push(d);
+            }
             None => {}
         }
     }
@@ -394,6 +397,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::drill_info::read(&mut b, root);
     // After the nets are interned: a pin pair names its net, which must be on the board.
     crate::pinpair::read(&mut b, root);
+    crate::annot::dimension::read(&mut b, root);
     Ok(b)
 }
 
@@ -411,6 +415,7 @@ enum TopItem {
     Graphic(Graphic),
     Group(crate::group::Group),
     Text(crate::annot::TextItem),
+    Dimension(crate::annot::Dimension),
 }
 
 fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, copper: LayerSet) -> Piece {
@@ -458,6 +463,7 @@ fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, cop
         Some("zone") => Some(TopItem::Zone(read_zone(&mut ctx, item))),
         Some("group") => Some(TopItem::Group(crate::group::Group::from_node(item))),
         Some("gr_text") | Some("gr_text_box") => crate::annot::TextItem::from_node(item).map(TopItem::Text),
+        Some("dimension") => crate::annot::Dimension::from_node(item).map(TopItem::Dimension),
         Some(h) if h.starts_with("gr_") => read_graphic(&mut ctx, item, None).map(TopItem::Graphic),
         _ => None,
     };
