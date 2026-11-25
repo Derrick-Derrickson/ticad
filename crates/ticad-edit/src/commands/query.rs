@@ -157,25 +157,28 @@ fn view(e: &mut Engine, p: &Params) -> Result<Reply, EngineError> {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let mut add = |q: Q, h: Handler| r.register(q.0, h);
     add(
-        Q::new("query.footprints", "List footprints", "List footprints, optionally filtered by reference, value or library ID substring.")
+        Q::new("query.footprints", "List footprints", "List footprints (ref, value, position, rotation and side), optionally filtered by reference, value or library ID substring.")
             .alias("footprints")
             .tl("?f")
             .mcp("footprints")
             .keywords(&["footprints", "parts", "components", "list", "find"])
             .menu("Tools/Query")
             .example("query.footprints filter=U limit=20")
-            .params(vec![text_opt("filter"), ParamSpec::optional("limit", T::Int, Value::Int(100))]),
+            .params(vec![
+                text_opt("filter").doc("Substring of the reference, value or library ID to keep; omit to list every footprint."),
+                ParamSpec::optional("limit", T::Int, Value::Int(100)).doc("Most footprints listed (default 100)."),
+            ]),
         Box::new(|e, p| text(e.footprints(opt(p.str("filter").unwrap()), p.int("limit").unwrap().max(0) as usize))),
     )?;
     add(
-        Q::new("query.footprint", "Footprint details", "Show one footprint with its pads, positions and nets.")
+        Q::new("query.footprint", "Footprint details", "Show one footprint with every pad's absolute position, layers and net.")
             .alias("footprint")
             .tl("?fp")
             .mcp("footprint")
             .keywords(&["footprint", "pads", "part", "details"])
             .menu("Tools/Query")
             .example("query.footprint U3")
-            .params(vec![ParamSpec::required("reference", T::Text)]),
+            .params(vec![ParamSpec::required("reference", T::Text).doc("Reference designator, e.g. \"U3\".")]),
         Box::new(|e, p| text(e.footprint(p.str("reference").unwrap()))),
     )?;
     add(
@@ -186,18 +189,18 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             .keywords(&["net", "signal", "connections", "details"])
             .menu("Tools/Query")
             .example("query.net GND")
-            .params(vec![ParamSpec::required("net", T::Text)]),
+            .params(vec![ParamSpec::required("net", T::Text).doc("Net name exactly as on the board, e.g. \"GND\" or \"/CH1/OUT\".")]),
         Box::new(|e, p| text(e.net(p.str("net").unwrap()))),
     )?;
     add(
-        Q::new("query.unrouted", "Unrouted connections", "List unrouted connections (the ratsnest).")
+        Q::new("query.unrouted", "Unrouted connections", "List unrouted connections (the ratsnest), shortest first per net.")
             .alias("unrouted")
             .tl("?u")
             .mcp("unrouted")
             .keywords(&["unrouted", "ratsnest", "airwires", "connections"])
             .menu("Tools/Query")
             .example("query.unrouted limit=30")
-            .params(vec![ParamSpec::optional("limit", T::Int, Value::Int(50))]),
+            .params(vec![ParamSpec::optional("limit", T::Int, Value::Int(50)).doc("Most connections listed (default 50), shortest first per net.")]),
         Box::new(|e, p| text(e.unrouted(p.int("limit").unwrap().max(0) as usize))),
     )?;
     add(
@@ -209,10 +212,10 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             .menu("Tools/Query")
             .example("query.probe 50 50 layer=F.Cu")
             .params(vec![
-                ParamSpec::required("x", T::Length).unit("mm"),
-                ParamSpec::required("y", T::Length).unit("mm"),
-                text_opt("layer"),
-                ParamSpec::optional("radius", T::Length, Value::Length(0)).unit("mm"),
+                ParamSpec::required("x", T::Length).unit("mm").doc("X in mm."),
+                ParamSpec::required("y", T::Length).unit("mm").doc("Y in mm (down is positive)."),
+                text_opt("layer").doc("Layer such as \"F.Cu\", \"B.Cu\", \"In1.Cu\" or \"L1\"..\"Ln\"; omit for all copper."),
+                ParamSpec::optional("radius", T::Length, Value::Length(0)).unit("mm").doc("Search radius in mm (default 0)."),
             ]),
         Box::new(|e, p| match layer_param(e, "layer", p) {
             Ok(l) => text(e.probe(Point::new(p.length("x").unwrap(), p.length("y").unwrap()), l, p.length("radius").unwrap())),
@@ -223,7 +226,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         Q::new(
             "query.placement_score",
             "Placement score",
-            "Report placement quality: airwire length, unrouted ratsnest, courtyard overlaps and the footprints carrying the most airwire.",
+            "Report placement quality: airwire length (pad-to-pad spanning tree per net, ignoring tracks; plane nets excluded), unrouted ratsnest length, courtyard overlaps, and the footprints carrying the most airwire; lower airwire is a tighter placement.",
         )
         .alias("placement_score")
         .tl("?s")
@@ -231,7 +234,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         .keywords(&["placement", "score", "airwire", "quality", "overlap"])
         .menu("Tools/Query")
         .example("query.placement_score limit=5")
-        .params(vec![ParamSpec::optional("limit", T::Int, Value::Int(10))]),
+        .params(vec![ParamSpec::optional("limit", T::Int, Value::Int(10)).doc("Most footprints listed that carry the most airwire (default 10).")]),
         Box::new(|e, p| text(e.placement_score(p.int("limit").unwrap().max(0) as usize))),
     )?;
     add(
@@ -251,7 +254,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         Q::new(
             "view.render",
             "Render view",
-            "Render a region of the board as an image with a labelled mm grid, fitting the whole board when no region or fit is given.",
+            "Render a region of the board as an image with a labelled mm grid, fitting the whole board when no region or fit is given; you choose the region (centre and size, or fit) and the vision-token budget (1 token ~ 27x27 px; 16 tokens is a tiny probe, 1500 full detail), and the text reply gives the exact mm<->px transform.",
         )
         .alias("view")
         .tl("?v")
@@ -260,17 +263,17 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         .menu("View")
         .example("view.render fit=ref:U3 tokens=256")
         .params(vec![
-            ParamSpec::optional_keep("x", T::Length).unit("mm"),
-            ParamSpec::optional_keep("y", T::Length).unit("mm"),
-            ParamSpec::optional_keep("width", T::Length).unit("mm"),
-            ParamSpec::optional_keep("height", T::Length).unit("mm"),
-            text_opt("fit"),
-            ParamSpec::optional_keep("tokens", T::Int),
-            ParamSpec::optional("layers", T::Text, Value::Text("default".into())),
-            text_opt("active"),
-            text_opt("highlight_net"),
-            ParamSpec::optional("grid", T::Bool, Value::Bool(true)),
-            ParamSpec::optional("heat", T::Bool, Value::Bool(false)),
+            ParamSpec::optional_keep("x", T::Length).unit("mm").doc("Centre X in mm (omit with y, width and height to fit the whole board)."),
+            ParamSpec::optional_keep("y", T::Length).unit("mm").doc("Centre Y in mm (down is positive)."),
+            ParamSpec::optional_keep("width", T::Length).unit("mm").doc("Region width in mm."),
+            ParamSpec::optional_keep("height", T::Length).unit("mm").doc("Region height in mm (defaults to width)."),
+            text_opt("fit").doc("Fit target: \"board\", \"ref:U3\", \"net:GND\" or \"pad:U3.7\"; overrides x, y, width and height."),
+            ParamSpec::optional_keep("tokens", T::Int).doc("Vision-token budget for the image (1 token ~ 27x27 px). Default 1024; use 16-64 for quick local looks, 1500+ for whole-board overviews."),
+            ParamSpec::optional("layers", T::Text, Value::Text("default".into())).doc("\"default\" (copper, silk, courtyard and edges), \"copper\", \"all\", or a comma list such as \"F.Cu,Edge.Cuts\"."),
+            text_opt("active").doc("Layer drawn on top at full brightness (\"F.Cu\", \"B.Cu\", \"L2\", ...)."),
+            text_opt("highlight_net").doc("Net to highlight; the other nets are dimmed."),
+            ParamSpec::optional("grid", T::Bool, Value::Bool(true)).doc("Draw the labelled mm grid (default true)."),
+            ParamSpec::optional("heat", T::Bool, Value::Bool(false)).doc("Overlay a placement density heatmap of pads and airwires per cell (default false)."),
         ]),
         Box::new(|e, p| view(e, p).unwrap_or_else(|err| Reply::error(err.0))),
     )?;

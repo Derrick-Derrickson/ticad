@@ -184,7 +184,7 @@ pub struct GroupSlot {
 }
 
 /// Names one item by kind and uuid (never by index, so an op replays on any peer).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ItemRef {
     pub kind: ItemKind,
     pub uuid: String,

@@ -3,6 +3,7 @@
 use crate::changes::ChangeSet;
 use crate::ops::ItemRef;
 use crate::netfile;
+use crate::pipeline::Pipeline;
 use crate::history::{EntryId, History};
 pub use crate::history::Entry;
 use crate::snapshot::{Latest, Part, Snapshot};
@@ -23,7 +24,8 @@ pub struct Session {
     hist: History,
     /// User recorded on commits made from now on.
     user: u32,
-    checkpoints: BTreeMap<String, Board>,
+    /// Named versions of the board; each shares its storage with the board it was taken from.
+    checkpoints: BTreeMap<String, Arc<Board>>,
     rev: u64,
     index: Option<(u64, Arc<CopperIndex>)>,
     /// Areas touched by each revision (None = the whole board), for incremental checks.
@@ -38,6 +40,8 @@ pub struct Session {
     subscribers: Vec<mpsc::Sender<Arc<ChangeSet>>>,
     /// The newest snapshot, shared with readers; republished after every commit.
     latest: Arc<Latest>,
+    /// The derived-data stages run after every commit, if any (see `set_pipeline`).
+    pipeline: Option<Arc<Pipeline>>,
     /// The netclass state the project file was last written with (or read from): a save writes
     /// the project file when the board's netclasses differ from it.
     saved_netclasses: netfile::NetclassState,
@@ -173,6 +177,7 @@ impl Session {
             saved_rev: 0,
             subscribers: Vec::new(),
             latest,
+            pipeline: None,
             net_mark,
         })
     }
@@ -187,15 +192,21 @@ impl Session {
         self.latest.load()
     }
 
+    /// Run `p`'s stages after every commit from now on, starting with the current board.
+    pub fn set_pipeline(&mut self, p: Arc<Pipeline>) {
+        p.on_commit(Arc::new(ChangeSet::whole_board(self.rev)));
+        self.pipeline = Some(p);
+    }
+
     /// Attach a derived part computed for revision `rev`. Refused (returns false) unless `rev`
     /// is the current revision, so a stale part is never published as current.
+    /// The check and the publish are one atomic step on `Latest`, so a pipeline worker that
+    /// attaches another part at the same time cannot be overwritten by this one.
     pub fn attach(&mut self, rev: u64, part: Part) -> bool {
-        let cur = self.latest.load();
-        if rev != self.rev || cur.rev != rev {
+        if rev != self.rev {
             return false;
         }
-        self.latest.store(Arc::new(cur.with_part(rev, part)));
-        true
+        self.latest.attach_if_current(rev, part)
     }
 
     /// The board as a `.kicad_pcb` tree, with every edit so far applied.
@@ -478,16 +489,19 @@ impl Session {
             self.dirty.drain(..cut);
         }
         let changes = Arc::new(changes);
+        if let Some(p) = &self.pipeline {
+            p.on_commit(changes.clone());
+        }
         self.subscribers.retain(|tx| tx.send(changes.clone()).is_ok());
     }
 
     pub fn checkpoint(&mut self, name: &str) {
-        self.checkpoints.insert(name.to_owned(), self.board.clone());
+        self.checkpoints.insert(name.to_owned(), Arc::new(self.board.clone()));
     }
 
     pub fn restore(&mut self, name: &str) -> Result<(), SessionError> {
-        let b = self.checkpoints.get(name).ok_or_else(|| SessionError(format!("no checkpoint '{name}'")))?.clone();
-        self.board = b;
+        let b = self.checkpoints.get(name).ok_or_else(|| SessionError(format!("no checkpoint '{name}'")))?;
+        self.board = Board::clone(b);
         self.net_mark = self.board.nets.len();
         self.hist.clear();
         self.touch_whole_board();
@@ -514,7 +528,7 @@ impl Session {
     }
 
     pub fn checkpoint_board(&self, name: &str) -> Option<&Board> {
-        self.checkpoints.get(name)
+        self.checkpoints.get(name).map(|b| b.as_ref())
     }
 
     /// Copper index for the current revision (rebuilt lazily).
