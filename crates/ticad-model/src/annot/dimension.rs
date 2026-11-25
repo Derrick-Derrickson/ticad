@@ -331,8 +331,9 @@ fn kicad_units(u: LengthUnit) -> Option<f64> {
     }
 }
 
-/// The most decimals KiCad's precision takes.
-const KICAD_MAX_PRECISION: u32 = 8;
+/// The most decimals KiCad's precision takes as a plain count (its values 6-9 are unit-scaled
+/// modes, read here as 2-5 decimals).
+const KICAD_MAX_PRECISION: u32 = 5;
 
 /// The `format` block of a dimension: prefix, suffix, units and precision (the last two omitted
 /// when the style has no such value).
@@ -365,12 +366,12 @@ fn style_node(st: &DimStyle) -> Sexpr {
 /// Brings the `format` and `style` blocks of a loaded dimension node into line with the style
 /// `st` a dimension shows, so KiCad shows the ticad style. A node is left alone when it already
 /// says `st` (a dimension read from KiCad keeps KiCad's own values, such as an automatic unit),
-/// and when `st` is the default, which says nothing. KiCad's own children of the blocks stay; a
+/// (a default style on a node without blocks included). KiCad's own children of the blocks stay; a
 /// field `st` does not give (a unit micrometres has no KiCad code) is removed.
 pub fn patch_style(orig: &Sexpr, st: &DimStyle) -> Sexpr {
     /// The children of the two blocks that this model writes.
     const OWNED: [&str; 7] = ["prefix", "suffix", "units", "precision", "arrow_length", "extension_offset", "keep_text_aligned"];
-    if *st == DimStyle::default() || native_style(orig) == *st {
+    if native_style(orig) == *st {
         return orig.clone();
     }
     let mut n = orig.clone();
@@ -427,7 +428,10 @@ fn native_style(e: &Sexpr) -> DimStyle {
             Some(u) if u == 1.0 => LengthUnit::Mil,
             _ => LengthUnit::Mm,
         };
-        st.precision = f.child_f64("precision").map(|p| p.round().clamp(0.0, f64::from(KICAD_MAX_PRECISION)) as u32);
+        st.precision = f.child_f64("precision").map(|p| {
+            let p = p.round().clamp(0.0, 9.0) as u32;
+            if p > KICAD_MAX_PRECISION { p - 4 } else { p }
+        });
     }
     if let Some(s) = e.child("style") {
         if let Some(a) = s.child_f64("arrow_length") {
@@ -524,4 +528,28 @@ pub fn read(b: &mut Board, root: &Sexpr) {
         b.dim_defaults = st;
     }
     refresh_all(b);
+}
+
+#[cfg(test)]
+mod style_tests {
+    use super::*;
+
+    #[test]
+    fn reset_to_default_rewrites_stale_kicad_blocks() {
+        let src = r#"(dimension (format (units 0) (precision 4) (suffix "in")) (style (arrow_length 1.27)))"#;
+        let orig = ticad_sexpr::parse(src).unwrap();
+        let loaded = native_style(&orig);
+        assert_eq!(loaded.unit, LengthUnit::In);
+        assert_eq!(loaded.precision, Some(4));
+        let patched = patch_style(&orig, &DimStyle::default());
+        assert_eq!(native_style(&patched), DimStyle::default());
+    }
+
+    #[test]
+    fn precision_enum_maps_to_decimals() {
+        let n = ticad_sexpr::parse("(dimension (format (precision 7)))").unwrap();
+        assert_eq!(native_style(&n).precision, Some(3));
+        let st = DimStyle { precision: Some(8), ..DimStyle::default() };
+        assert_eq!(format_node(&st).child_f64("precision"), Some(5.0));
+    }
 }
