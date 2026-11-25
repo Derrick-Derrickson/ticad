@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use ticad_engine::{EngineError, Reply};
 
+pub mod area;
 pub mod board;
 pub mod check;
 pub mod edit;
@@ -18,6 +19,7 @@ pub mod route;
 pub mod script;
 pub mod silk;
 pub mod units;
+pub mod variant;
 pub mod zone;
 
 pub mod query;
@@ -44,6 +46,8 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     history::register(&mut reg).expect("history command family");
     object::register(&mut reg).expect("object command family");
     zone::register(&mut reg).expect("zone command family");
+    area::register(&mut reg).expect("area command family");
+    variant::register(&mut reg).expect("variant command family");
     check::register(&mut reg).expect("check command family");
     route::register(&mut reg).expect("route command family");
     query::register(&mut reg).expect("query family registers");

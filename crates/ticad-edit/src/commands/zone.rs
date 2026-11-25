@@ -38,7 +38,7 @@ fn poly(pts: &[&str]) -> Option<Outline> {
 
 /// The zone outline from `rect`, `points` or the bare shape words (`X0,Y0 X1,Y1` or
 /// `poly X,Y ...`); none given means the board outline. More than one source is an error.
-fn shape(p: &Params, bare: &[&str]) -> Result<Option<Outline>, String> {
+pub(crate) fn shape(p: &Params, bare: &[&str]) -> Result<Option<Outline>, String> {
     let (rect, points) = (p.str("rect").unwrap_or("").trim(), p.str("points").unwrap_or("").trim());
     if [!rect.is_empty(), !points.is_empty(), !bare.is_empty()].iter().filter(|b| **b).count() > 1 {
         return Err("give one outline: rect, points, or bare 'X0,Y0 X1,Y1' / 'poly X,Y ...'".into());

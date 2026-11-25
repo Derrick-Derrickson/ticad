@@ -414,7 +414,7 @@ impl Reflect for Pad {
 impl Reflect for Footprint {
     const KIND: ItemKind = ItemKind::Footprint;
     fn properties() -> &'static [Property<Footprint>] {
-        static P: [Property<Footprint>; 19] = [
+        static P: [Property<Footprint>; 21] = [
             rw!("Reference", Str, None, reference),
             rw!("Value", Str, None, value),
             rw!("Library_Id", Str, None, lib_id),
@@ -445,6 +445,34 @@ impl Reflect for Footprint {
             text_param!("Rating", "Rating"),
             text_param!("Manufacturer", "Manufacturer"),
             text_param!("Manufacturer_Part_Number", "Manufacturer Part Number"),
+            // The bill-of-materials and placement-file flags (REQ_BRD_198, REQ_BRD_199), views of
+            // the footprint's attributes; independent of the fitted state of every variant.
+            Property {
+                name: "Exclude_From_BOM",
+                ty: ValueType::Bool,
+                unit: Unit::None,
+                get: |t| Value::Bool(t.attrs.exclude_from_bom),
+                set: Some(|t, v| match v {
+                    Value::Bool(x) => {
+                        t.attrs.exclude_from_bom = x;
+                        Ok(())
+                    }
+                    _ => Err(wrong("Exclude_From_BOM", ValueType::Bool)),
+                }),
+            },
+            Property {
+                name: "Exclude_From_Pos_Files",
+                ty: ValueType::Bool,
+                unit: Unit::None,
+                get: |t| Value::Bool(t.attrs.exclude_from_pos_files),
+                set: Some(|t, v| match v {
+                    Value::Bool(x) => {
+                        t.attrs.exclude_from_pos_files = x;
+                        Ok(())
+                    }
+                    _ => Err(wrong("Exclude_From_Pos_Files", ValueType::Bool)),
+                }),
+            },
         ];
         &P
     }

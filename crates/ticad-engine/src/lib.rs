@@ -16,6 +16,7 @@ use ticad_route::{Outcome, Route, Start};
 pub mod command;
 pub mod silk;
 pub mod structure;
+pub mod variants;
 pub use structure::Outline;
 
 
