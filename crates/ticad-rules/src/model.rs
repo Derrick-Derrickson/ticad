@@ -39,6 +39,8 @@ pub enum RuleKind {
     AllowedSide,
     /// Placement: the rotations in degrees a component may take (`choices`: angles).
     AllowedRotation,
+    /// Placement: the height in nanometres a component may take (`max`), for example in a rule area.
+    Height,
     Other(String),
 }
 
@@ -59,6 +61,7 @@ impl RuleKind {
             RuleKind::Skew => "skew",
             RuleKind::AllowedSide => "allowed_side",
             RuleKind::AllowedRotation => "allowed_rotation",
+            RuleKind::Height => "height",
             RuleKind::Other(s) => s,
         }
     }
@@ -82,6 +85,7 @@ impl std::str::FromStr for RuleKind {
             "skew" => RuleKind::Skew,
             "allowed_side" => RuleKind::AllowedSide,
             "allowed_rotation" => RuleKind::AllowedRotation,
+            "height" => RuleKind::Height,
             o => RuleKind::Other(o.to_owned()),
         })
     }

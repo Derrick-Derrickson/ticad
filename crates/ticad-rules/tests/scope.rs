@@ -44,6 +44,9 @@ fn pad(net: NetId) -> Pad {
         thermal_gap: None,
         thermal_bridge_width: None,
         thermal_bridge_angle: None,
+        pin_function: None,
+        pin_type: None,
+        pad_to_die: None,
         fab_property: Default::default(),
         uuid: "p-1".into(),
     }
@@ -117,6 +120,9 @@ fn fixture() -> Fixture {
     let buried_via = ItemRef::Via(b.vias.push(via(sig, at(6, 6), (LayerId::inner(1), LayerId::inner(2)), "v-buried")).0);
 
     b.footprints.push(Footprint {
+        zones: Vec::new(),
+        heights: Default::default(),
+        sheet_path: String::new(),
         lib_id: "Resistor_SMD:R_0603".into(),
         reference: "R1".into(),
         value: "10k".into(),

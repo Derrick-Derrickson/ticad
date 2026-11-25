@@ -1,22 +1,28 @@
 //! Named area (rule area, room) and the rule areas of the board: keep-outs that forbid chosen
-//! object types on chosen layers, and keep-in areas that restrict placement or routing.
+//! object types on chosen layers, keep-in areas that restrict placement or routing, and height
+//! areas that limit component height per board side.
 //!
 //! Every rule area is a zone flagged with `Zone::keepout`: its object-type flags are the
-//! keep-out, and its `keep_in` mark makes it a placement or routing keep-in as well. A keep-in
-//! is therefore the same object as a keep-out, not a separate list. KiCad has no node for the
-//! keep-in mark, so it is stored on the board as the `ticad:keep_in` extension property, a map
-//! from zone uuid to `placement` or `routing` (see [`read`] and [`write`]).
+//! keep-out, its `keep_in` mark makes it a placement or routing keep-in as well, and its
+//! `height` makes it a height area. A keep-in or height area is therefore the same object as a
+//! keep-out, not a separate list. KiCad has no node for the keep-in mark or the height limits,
+//! so they are stored on the board as extension properties keyed by zone uuid: `ticad:keep_in`
+//! maps to `placement` or `routing`, and `ticad:height_limit` maps to the top and bottom
+//! ranges (see [`read`] and [`write`]). The zone's outline stays in the KiCad zone node.
 
 use std::collections::BTreeMap;
 
 use crate::board::{Board, Zone};
+use crate::footprint::Footprint;
 use crate::ext::{self, ExtError, Value};
 use crate::layer::{LayerId, LayerSet};
-use crate::units::Point;
+use crate::units::{Nm, Point};
 use ticad_sexpr::Sexpr;
 
 /// Board-level extension property holding the keep-in marks, keyed by zone uuid.
 pub const KEY: &str = "keep_in";
+/// Board-level extension property holding the height limits, keyed by zone uuid.
+pub const HEIGHT_KEY: &str = "height_limit";
 
 /// Named area (rule area, room). Empty for now; later tasks add the fields.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -92,6 +98,11 @@ pub struct RuleArea {
     pub layers: LayerSet,
     pub forbids: Forbids,
     pub keep_in: Option<KeepIn>,
+    /// Height limits per board side inside the outline; `None` when the area is not a height area.
+    pub height: Option<HeightLimit>,
+    /// The room binding, when the area is a room (REQ_BRD_140). Set from the board's bindings by
+    /// [`crate::board::Board::areas`]; `None` for an ordinary rule area.
+    pub room: Option<RoomBinding>,
 }
 
 impl RuleArea {
@@ -111,7 +122,29 @@ impl RuleArea {
                 footprint: k.footprints,
             },
             keep_in: k.keep_in,
+            height: k.height.clone(),
+            room: None,
         })
+    }
+
+    /// Uuids of the footprints this area's room binding selects on `b`, in board order; empty
+    /// when the area is not a room. Evaluated on every call, so parts added later belong to the room.
+    pub fn components(&self, b: &Board) -> Vec<String> {
+        let Some(binding) = &self.room else { return Vec::new() };
+        let select = |pred: &dyn Fn(&Footprint) -> bool| -> Vec<String> {
+            b.footprints.iter().filter(|f| pred(f)).map(|f| f.uuid.clone()).collect()
+        };
+        match binding {
+            RoomBinding::Sheet(path) => {
+                select(&|f| f.sheet_path().is_some_and(|p| p == *path))
+            }
+            RoomBinding::Class(class) => select(&|f| f.component_class.iter().any(|c| c == class)),
+            RoomBinding::Group(uuid) => {
+                let Some(gi) = b.groups.iter().position(|g| g.uuid == *uuid) else { return Vec::new() };
+                let members: std::collections::HashSet<String> = b.members_deep(gi).into_iter().collect();
+                select(&|f| members.contains(&f.uuid))
+            }
+        }
     }
 
     /// Whether an object of `kind` whose geometry is `shape` (a polygon, or a single point)
@@ -134,38 +167,237 @@ impl RuleArea {
     }
 }
 
+/// A board side, the side a height limit applies to. Limits are by side, not by copper layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardSide {
+    Top,
+    Bottom,
+}
+
+/// Minimum and maximum component height; `None` on either end is no limit on that end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HeightRange {
+    pub min: Option<Nm>,
+    pub max: Option<Nm>,
+}
+
+/// The height data of a height area: the limits per board side. The outline is the zone's, and
+/// the area's uuid and name are the zone's; only this data is stored in `ticad:height_limit`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HeightLimit {
+    pub top: HeightRange,
+    pub bottom: HeightRange,
+}
+
+impl Board {
+    /// The height limit that applies to a component at `p` on `side`: the largest minimum and
+    /// the smallest maximum of the height areas whose outline contains `p`. No limit is the
+    /// default.
+    pub fn height_limits_at(&self, p: Point, side: BoardSide) -> HeightRange {
+        let mut r = HeightRange::default();
+        for z in &self.zones {
+            let Some(a) = RuleArea::from_zone(z) else { continue };
+            let Some(h) = a.height else { continue };
+            if !outline_contains(&a.outline, p) {
+                continue;
+            }
+            let s = match side {
+                BoardSide::Top => h.top,
+                BoardSide::Bottom => h.bottom,
+            };
+            if let Some(min) = s.min {
+                r.min = Some(r.min.map_or(min, |m| m.max(min)));
+            }
+            if let Some(max) = s.max {
+                r.max = Some(r.max.map_or(max, |m| m.min(max)));
+            }
+        }
+        r
+    }
+}
+
+fn encode_range(r: &HeightRange) -> Value {
+    let mut m = BTreeMap::new();
+    if let Some(min) = r.min {
+        m.insert("min".to_string(), Value::Length(min));
+    }
+    if let Some(max) = r.max {
+        m.insert("max".to_string(), Value::Length(max));
+    }
+    Value::Map(m)
+}
+
+fn decode_range(v: &Value) -> Option<HeightRange> {
+    let Value::Map(m) = v else { return None };
+    let len = |k: &str| match m.get(k) {
+        None => Ok(None),
+        Some(Value::Length(n)) => Ok(Some(*n)),
+        Some(_) => Err(()),
+    };
+    Some(HeightRange { min: len("min").ok()?, max: len("max").ok()? })
+}
+
+fn encode_height(h: &HeightLimit) -> Value {
+    let mut m = BTreeMap::new();
+    m.insert("top".to_string(), encode_range(&h.top));
+    m.insert("bottom".to_string(), encode_range(&h.bottom));
+    Value::Map(m)
+}
+
+/// Height data from its stored form; `None` for malformed data, which is skipped.
+fn decode_height(m: &BTreeMap<String, Value>) -> Option<HeightLimit> {
+    Some(HeightLimit { top: decode_range(m.get("top")?)?, bottom: decode_range(m.get("bottom")?)? })
+}
+
+/// Extension property holding the room bindings, keyed by the uuid of the room's keep-out zone.
+pub const ROOMS_KEY: &str = "rooms";
+
+/// What a room's components are chosen by. The binding is what is stored; the components
+/// follow the board when they are asked for ([`RuleArea::components`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoomBinding {
+    /// Footprints on this hierarchical sheet path, written `/Ch1/`. The path is the
+    /// footprint's `(sheetname "/Ch1/")` token as KiCad 8 and later write it: the full
+    /// hierarchical path, so a nested sheet is `/Top/Ch1/`. Old files have only a `Sheetname`
+    /// property with the instance name; then the path is `/` plus that name plus `/`. Two
+    /// instances of one sheet file have different paths, so each instance is its own room.
+    Sheet(String),
+    /// Footprints that belong to this component class.
+    Class(String),
+    /// Members of the group with this uuid, nested groups included. The uuid is the key, not the
+    /// name, so renaming the group keeps the room and names need not be unique.
+    Group(String),
+}
+
+fn binding_parts(b: &RoomBinding) -> (&'static str, &str) {
+    match b {
+        RoomBinding::Sheet(s) => ("sheet", s),
+        RoomBinding::Class(s) => ("class", s),
+        RoomBinding::Group(s) => ("group", s),
+    }
+}
+
+fn binding_from(kind: &str, value: &str) -> Option<RoomBinding> {
+    match kind {
+        "sheet" => Some(RoomBinding::Sheet(value.to_owned())),
+        "class" => Some(RoomBinding::Class(value.to_owned())),
+        "group" => Some(RoomBinding::Group(value.to_owned())),
+        _ => None,
+    }
+}
+
+fn rooms_value(rooms: &BTreeMap<String, RoomBinding>) -> Value {
+    let s = |x: &str| Value::Str(x.to_owned());
+    Value::Map(
+        rooms
+            .iter()
+            .map(|(uuid, b)| {
+                let (kind, value) = binding_parts(b);
+                (uuid.clone(), Value::List(vec![s(kind), s(value)]))
+            })
+            .collect(),
+    )
+}
+
+fn rooms_from(v: &Value) -> BTreeMap<String, RoomBinding> {
+    let Value::Map(m) = v else { return BTreeMap::new() };
+    m.iter()
+        .filter_map(|(uuid, it)| {
+            let Value::List(f) = it else { return None };
+            let [Value::Str(kind), Value::Str(value)] = f.as_slice() else { return None };
+            Some((uuid.clone(), binding_from(kind, value)?))
+        })
+        .collect()
+}
+
+/// Height data of the board's zones, by zone uuid.
+fn heights(b: &Board) -> BTreeMap<String, HeightLimit> {
+    b.zones.iter().filter_map(|z| Some((z.uuid.clone(), z.keepout.as_ref()?.height?))).collect()
+}
+
 /// Keep-in marks of the board's zones, by zone uuid.
 fn marks(b: &Board) -> BTreeMap<String, KeepIn> {
     b.zones.iter().filter_map(|z| z.keepout.as_ref()?.keep_in.map(|k| (z.uuid.clone(), k))).collect()
 }
 
-/// Read the keep-in marks into the zones of `b`, which must already be read. Absent data
-/// leaves the zones as they are.
+/// Read the keep-in marks, the height data and the room bindings into the zones of `b`, which must
+/// already be read. A mark or height on a zone that has no keepout flags starts a keepout with no
+/// flags set, so it survives a save. Absent data leaves the zones and the rooms as they are.
 pub fn read(b: &mut Board, root: &Sexpr) {
-    let Some(Value::Map(m)) = ext::get_value(root, KEY) else { return };
+    read_marks(b, root);
+    read_heights(b, root);
+    if let Some(v) = ext::get_value(root, ROOMS_KEY) {
+        b.rooms = rooms_from(&v);
+    }
+}
+
+fn read_heights(b: &mut Board, root: &Sexpr) {
+    let Some(Value::Map(m)) = ext::get_value(root, HEIGHT_KEY) else { return };
     for z in b.zones.iter_mut() {
-        let Some(k) = z.keepout.as_mut() else { continue };
-        if let Some(Value::Str(s)) = m.get(&z.uuid) {
-            k.keep_in = KeepIn::parse(s);
+        let Some(Value::Map(h)) = m.get(&z.uuid) else { continue };
+        let Some(height) = decode_height(h) else { continue };
+        match z.keepout.as_mut() {
+            Some(k) => k.height = Some(height),
+            None => z.keepout = Some(crate::board::Keepout { height: Some(height), ..Default::default() }),
         }
     }
 }
 
-/// Write the keep-in marks into `root` (the `kicad_pcb` node). With no marks the property is
-/// removed, so a mark whose zone was deleted does not survive.
+fn read_marks(b: &mut Board, root: &Sexpr) {
+    let Some(Value::Map(m)) = ext::get_value(root, KEY) else { return };
+    for z in b.zones.iter_mut() {
+        let parsed = match m.get(&z.uuid) {
+            Some(Value::Str(s)) => KeepIn::parse(s),
+            _ => continue,
+        };
+        match (z.keepout.as_mut(), parsed) {
+            (Some(k), _) => k.keep_in = parsed,
+            (None, Some(_)) => z.keepout = Some(crate::board::Keepout { keep_in: parsed, ..Default::default() }),
+            (None, None) => {}
+        }
+    }
+}
+
+/// Write the keep-in marks, the height data and the room bindings into `root` (the `kicad_pcb`
+/// node). A room binding is written only for a keep-out zone of the board. With none of a kind the
+/// property is removed, so data whose zone was deleted does not survive.
 pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
+    write_marks(b, root)?;
+    let rule_zones: std::collections::HashSet<&str> =
+        b.zones.iter().filter(|z| z.keepout.is_some()).map(|z| z.uuid.as_str()).collect();
+    let rooms: BTreeMap<String, RoomBinding> = b
+        .rooms
+        .iter()
+        .filter(|(uuid, _)| rule_zones.contains(uuid.as_str()))
+        .map(|(uuid, r)| (uuid.clone(), r.clone()))
+        .collect();
+    if rooms.is_empty() {
+        ext::remove(root, ROOMS_KEY);
+        return Ok(());
+    }
+    ext::set_value(root, ROOMS_KEY, &rooms_value(&rooms))
+}
+
+fn write_marks(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
     let m = marks(b);
     if m.is_empty() {
         ext::remove(root, KEY);
+    } else {
+        let m = m.iter().map(|(u, k)| (u.clone(), Value::Str(k.as_str().to_string()))).collect();
+        ext::set_value(root, KEY, &Value::Map(m))?;
+    }
+    let h = heights(b);
+    if h.is_empty() {
+        ext::remove(root, HEIGHT_KEY);
         return Ok(());
     }
-    let m = m.iter().map(|(u, k)| (u.clone(), Value::Str(k.as_str().to_string()))).collect();
-    ext::set_value(root, KEY, &Value::Map(m))
+    let h = h.iter().map(|(u, d)| (u.clone(), encode_height(d))).collect();
+    ext::set_value(root, HEIGHT_KEY, &Value::Map(h))
 }
 
-/// True if the keep-in marks differ between `a` and `b`.
+/// True if the keep-in marks, the height data or the rooms differ between `a` and `b`.
 pub fn changed(a: &Board, b: &Board) -> bool {
-    marks(a) != marks(b)
+    marks(a) != marks(b) || heights(a) != heights(b) || a.rooms != b.rooms
 }
 
 // Integer geometry in i128, so coordinates in nanometres cannot overflow the products.

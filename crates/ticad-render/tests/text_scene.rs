@@ -18,6 +18,7 @@ fn text(knockout: bool) -> TextItem {
         v: VAlign::Top,
         style: TextStyle { knockout, ..TextStyle::default() },
         frame: None,
+        font: None,
     }
 }
 
@@ -26,14 +27,14 @@ fn text(knockout: bool) -> TextItem {
 fn req_lib_049_knockout_text_is_drawn_as_a_polygon_not_strokes() {
     let mut plain = Board::new();
     plain.texts.push(text(false));
-    let s_plain = Scene::build(&plain);
+    let s_plain = Scene::build(&plain, &ticad_model::font::FontDb::none());
     let lp = &s_plain.layers[&SceneLayer::Board(LayerId::F_SILKS)];
     assert!(!lp.caps.is_empty());
     assert!(lp.tris.is_empty());
 
     let mut ko = Board::new();
     ko.texts.push(text(true));
-    let s_ko = Scene::build(&ko);
+    let s_ko = Scene::build(&ko, &ticad_model::font::FontDb::none());
     let lk = &s_ko.layers[&SceneLayer::Board(LayerId::F_SILKS)];
     // The knockout is a filled background with holes: triangles, and no stroke capsules.
     assert!(!lk.tris.is_empty());
