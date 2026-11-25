@@ -110,8 +110,40 @@ pub struct Engine {
     drc_shared: Arc<pipeline::drc::DrcShared>,
     /// Command registry hook (see `command.rs`).
     dispatch: Option<Arc<dyn command::Dispatch>>,
+    /// Set by the commit thread while it runs a command: the command may answer later (see
+    /// `Deferred`) instead of holding the commit thread.
+    defer_ok: bool,
+    /// The later answer of the command that just ran, if it chose to give one.
+    deferred: Option<Deferred>,
     /// Groups entered for editing, outermost first (editor state, not part of the board).
     pub group_scope: Vec<String>,
+}
+
+/// A command's answer that is still being computed on a worker. `wait` blocks (on the handle's
+/// own thread, never the commit thread) until the work is done and returns the step that turns
+/// the result into the reply; the commit thread runs that step in queue order.
+pub struct Deferred {
+    pub(crate) wait: Box<dyn FnOnce() -> Finish + Send>,
+}
+
+/// The last step of a deferred command, run on the commit thread with the engine.
+pub type Finish = Box<dyn FnOnce(&mut Engine) -> Reply + Send>;
+
+/// How a DRC check of one snapshot stands.
+enum CheckStart {
+    Ready(Arc<pipeline::drc::DrcOut>, String),
+    Running(ticad_core::jobs::JobHandle<Option<(Arc<pipeline::drc::DrcOut>, String)>>),
+}
+
+impl Engine {
+    /// Allow (or not) the command about to run to answer later. Used by the commit thread.
+    pub fn set_defer_ok(&mut self, on: bool) {
+        self.defer_ok = on;
+    }
+    /// The later answer the command that just ran asked for, if any.
+    pub fn take_deferred(&mut self) -> Option<Deferred> {
+        self.deferred.take()
+    }
 }
 
 impl Default for Engine {
@@ -147,7 +179,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, group_scope: Vec::new(), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, deferred: None, group_scope: Vec::new(), undo_depth: usize::MAX }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -899,6 +931,45 @@ impl Engine {
         self.drc_at(&snap, region, limit)
     }
 
+    /// `check.drc` as a command reply. Under the commit thread the check runs as a foreground job
+    /// and the reply comes when it finishes, so commits go on meanwhile: a board that moved on
+    /// is then named in the reply. Without a commit thread the call waits for the check.
+    pub fn drc_reply(&mut self, region: Option<Rect>, limit: usize) -> Reply {
+        let r = (|| -> R<Option<Reply>> {
+            let snap = self.checked_snapshot()?;
+            let t = std::time::Instant::now();
+            let on = self.s()?.latest();
+            let handle = match self.check_begin(&snap, region, true)? {
+                CheckStart::Ready(out, note) => return Ok(Some(Reply::text(self.drc_report(&snap, region, limit, out, note, t.elapsed())?))),
+                CheckStart::Running(h) => h,
+            };
+            if !self.defer_ok {
+                let (out, note) = self.check_end(region, handle.recv())?;
+                return Ok(Some(Reply::text(self.drc_report(&snap, region, limit, out, note, t.elapsed())?)));
+            }
+            let finish = move |e: &mut Engine, r: Option<std::thread::Result<Option<(Arc<pipeline::drc::DrcOut>, String)>>>| -> Reply {
+                let same_board = e.s().is_ok_and(|s| Arc::ptr_eq(&s.latest(), &on));
+                if !same_board {
+                    return Reply::error("the board was replaced while the DRC check ran");
+                }
+                match e.check_end(region, r).and_then(|(out, note)| e.drc_report(&snap, region, limit, out, note, t.elapsed())) {
+                    Ok(s) => Reply::text(s),
+                    Err(x) => Reply::error(x.0),
+                }
+            };
+            self.deferred = Some(Deferred { wait: Box::new(move || -> Finish {
+                let r = handle.recv();
+                Box::new(move |e| finish(e, r))
+            }) });
+            Ok(None)
+        })();
+        match r {
+            Ok(Some(r)) => r,
+            Ok(None) => Reply::text(String::new()),
+            Err(e) => Reply::error(e.0),
+        }
+    }
+
     /// The newest snapshot of the open board.
     pub fn snapshot(&self) -> R<Arc<ticad_core::Snapshot>> {
         Ok(self.s()?.snapshot())
@@ -915,10 +986,14 @@ impl Engine {
     /// `check.drc` on snapshot `snap`. The check runs as a foreground job on a worker. The report
     /// names the revision it checked when the board has moved on since.
     pub fn drc_at(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, limit: usize) -> R<String> {
-        let prof = std::env::var_os("TICAD_PROF_DRC").is_some();
         let t = std::time::Instant::now();
         let (out, note) = self.check_snapshot(snap, region, true)?;
-        let dt = t.elapsed();
+        self.drc_report(snap, region, limit, out, note, t.elapsed())
+    }
+
+    /// The reply text of a check of `snap` that found `out` in `dt`.
+    fn drc_report(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, limit: usize, out: Arc<pipeline::drc::DrcOut>, note: String, dt: std::time::Duration) -> R<String> {
+        let prof = std::env::var_os("TICAD_PROF_DRC").is_some();
         if prof {
             eprintln!("drc: check {dt:?}");
         }
@@ -967,7 +1042,7 @@ impl Engine {
     /// The violations of `snap`'s board. An incremental check uses the result the pipeline
     /// published for `snap` when that is current; otherwise it re-checks the areas changed since
     /// the last cached result. A check of the whole board becomes the new cache.
-    fn check_snapshot(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, incremental: bool) -> R<(Arc<pipeline::drc::DrcOut>, String)> {
+    fn check_begin(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, incremental: bool) -> R<CheckStart> {
         // TICAD_DRC = cpu | gpu | both | auto (default: GPU for large boards).
         let mode = std::env::var("TICAD_DRC").unwrap_or_else(|_| "auto".into());
         let incremental = incremental && region.is_none() && mode != "both" && mode != "gpu";
@@ -984,7 +1059,7 @@ impl Engine {
         if incremental && !gpu_mode {
             if let Some(out) = self.drc_shared.online(snap) {
                 self.drc_shared.keep(out.clone());
-                return Ok((out, String::new()));
+                return Ok(CheckStart::Ready(out, String::new()));
             }
         }
         let full = from.is_none();
@@ -1002,7 +1077,12 @@ impl Engine {
         };
         let jobs = self.jobs.clone().ok_or_else(|| EngineError("no pipeline for the open board".into()))?;
         let handle = jobs.spawn(ticad_core::jobs::JobClass::Foreground, "check.drc", move |ctx| check.run(&|| ctx.cancelled()));
-        let (out, note) = match handle.recv() {
+        Ok(CheckStart::Running(handle))
+    }
+
+    /// The outcome of a check job: its result becomes the cache when it covered the whole board.
+    fn check_end(&mut self, region: Option<Rect>, r: Option<std::thread::Result<Option<(Arc<pipeline::drc::DrcOut>, String)>>>) -> R<(Arc<pipeline::drc::DrcOut>, String)> {
+        let (out, note) = match r {
             Some(Ok(Some(r))) => r,
             Some(Ok(None)) | None => return err("the DRC check was cancelled"),
             Some(Err(_)) => return err("the DRC check failed"),
@@ -1011,6 +1091,13 @@ impl Engine {
             self.drc_shared.keep(out.clone());
         }
         Ok((out, note))
+    }
+
+    fn check_snapshot(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, incremental: bool) -> R<(Arc<pipeline::drc::DrcOut>, String)> {
+        match self.check_begin(snap, region, incremental)? {
+            CheckStart::Ready(out, note) => Ok((out, note)),
+            CheckStart::Running(h) => self.check_end(region, h.recv()),
+        }
     }
 
     /// The DRC rules (or the zone fills) changed: forget the cached result, and run the online

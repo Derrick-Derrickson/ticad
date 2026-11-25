@@ -10,7 +10,7 @@
 //! latest-snapshot pointer, and change subscriptions move to the new session.
 
 use crate::command::Params;
-use crate::{Engine, Reply};
+use crate::{Engine, Finish, Reply};
 use arc_swap::ArcSwapOption;
 use std::any::Any;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -25,12 +25,17 @@ pub struct Command {
     pub params: Params,
     /// Where the reply goes; the caller holds the other end.
     reply: Sender<Reply>,
+    /// The queue, so a command that answers later can post its last step back. Held only while
+    /// the command is queued or running, so it does not keep the thread alive.
+    resume: Sender<Msg>,
 }
 
 enum Msg {
     Run(Command),
     /// Answered with None when no board is open.
     Subscribe(Sender<Option<Receiver<Arc<ChangeSet>>>>),
+    /// The last step of a command whose work ran on a worker, with the caller's reply channel.
+    Finish(Finish, Sender<Reply>),
 }
 
 /// The caller's end of one board's commit thread. Dropping the last handle stops the thread
@@ -60,7 +65,7 @@ impl EngineHandle {
     /// commit thread has stopped.
     pub fn invoke(&self, id: &str, params: Params) -> Receiver<Reply> {
         let (reply, rx) = mpsc::channel();
-        let cmd = Command { id: id.to_string(), params, reply };
+        let cmd = Command { id: id.to_string(), params, reply, resume: self.tx.clone() };
         // If the thread is gone the send fails and `rx` reports closed to the caller.
         let _ = self.tx.send(Msg::Run(cmd));
         rx
@@ -136,13 +141,33 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, slot: Arc<ArcSwapOption<Latest>>) 
     while let Ok(msg) = rx.recv() {
         match msg {
             Msg::Run(cmd) => {
-                let Command { id, params, reply } = cmd;
+                let Command { id, params, reply, resume } = cmd;
+                engine.set_defer_ok(true);
                 let out = match catch_unwind(AssertUnwindSafe(|| engine.invoke(&id, params))) {
                     Ok(r) => r,
                     Err(p) => Reply::error(format!("command '{id}' failed: {}", panic_text(&*p))),
                 };
+                engine.set_defer_ok(false);
+                // A command that answers later waits for its work off this thread; the commit
+                // thread goes on with the queue and runs the last step in its turn.
+                if let Some(d) = engine.take_deferred() {
+                    let wait = d.wait;
+                    thread::spawn(move || {
+                        let fin = wait();
+                        let _ = resume.send(Msg::Finish(fin, reply));
+                    });
+                    continue;
+                }
                 pump(&mut engine, &slot, &mut subs);
                 // The caller may have gone away; its reply is then dropped.
+                let _ = reply.send(out);
+            }
+            Msg::Finish(fin, reply) => {
+                let out = match catch_unwind(AssertUnwindSafe(|| fin(&mut engine))) {
+                    Ok(r) => r,
+                    Err(p) => Reply::error(format!("command failed: {}", panic_text(&*p))),
+                };
+                pump(&mut engine, &slot, &mut subs);
                 let _ = reply.send(out);
             }
             Msg::Subscribe(reply) => {
