@@ -77,7 +77,7 @@ fn add(e: &mut Engine, net: Option<&str>, p: &Params) -> Reply {
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("zone.add", "Add copper zone");
-    s.description = "Add a copper zone of `net` (without a net, a rule area) on `layers` (comma-separated), bounded by `rect` x0,y0,x1,y1 or `points` x,y x,y ... in mm or by the board outline, with `settings` as bare key=value words (clearance=0.2 min=0.25 priority=1 thermal=0.5,0.5 connect=thermal|solid|none islands=remove|keep|AREA name=N, for rule areas tracks=no vias=yes pads=yes pour=no footprints=yes), filled at once with the undo history cleared.".into();
+    s.description = "Add a copper zone of `net` (without a net, a rule area) on `layers` (comma-separated), bounded by `rect` x0,y0,x1,y1 or `points` x,y x,y ... in mm or by the board outline, with `settings` as bare key=value words (clearance=0.2 min=0.25 priority=1 thermal=0.5,0.5 connect=thermal|solid|none islands=remove|keep|AREA name=N, for rule areas tracks=no vias=yes pads=yes pour=no footprints=yes), filled at once; one undo step.".into();
     s.keywords = vec!["pour".into(), "copper".into(), "plane".into()];
     s.menu = Some("Edit/Add zone".into());
     s.aliases = vec!["zone".into()];

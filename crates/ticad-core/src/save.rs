@@ -169,11 +169,20 @@ fn kicad_rank(head: &str) -> Option<u8> {
     }
 }
 
+/// The node without its `(uuid ...)` children: what the item is, not its (random) identity.
+fn without_uuids(e: &Sexpr) -> Sexpr {
+    match e.as_list() {
+        Some(items) => Sexpr::List(items.iter().filter(|c| !c.is("uuid")).map(without_uuids).collect()),
+        None => e.clone(),
+    }
+}
+
 /// Insert the new nodes into `out` where KiCad would write them. Nodes of the same class are
-/// ordered by uuid, so the file does not depend on the order the edits were made in.
+/// ordered by their content, then by uuid, so the file does not depend on the order the edits
+/// were made in, nor on the uuids a run happened to draw.
 fn place_new(out: &mut Vec<Sexpr>, mut new: Vec<(String, Sexpr)>) {
     let rank = |n: &Sexpr| n.head().and_then(kicad_rank);
-    new.sort_by(|x, y| (rank(&x.1), &x.0).cmp(&(rank(&y.1), &y.0)));
+    new.sort_by_cached_key(|x| (rank(&x.1), ticad_sexpr::to_compact(&without_uuids(&x.1)), x.0.clone()));
     for (_, node) in new {
         let Some(r) = rank(&node) else {
             out.push(node);
@@ -535,15 +544,32 @@ fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String
             let moved_only = f.angle == o.angle;
             let texts = |x: &Footprint| x.graphics.iter().filter_map(|g| if let GraphicGeom::Text { item, .. } = &g.geom { Some(item.clone()) } else { None }).collect::<Vec<_>>();
             let (ot, ft) = (texts(o), texts(f));
-            if ot.len() != ft.len() {
-                return Err("a footprint text was added or removed; texts are written as fields".into());
-            }
-            for (ei, fi) in ot.iter().zip(&ft) {
+            // A visible field's text is written at its field position, so it may move on its own.
+            let fields = f.fields_for_save();
+            let is_field = |t: &ticad_model::annot::TextItem| fields.iter().any(|x| x.text == t.text);
+            // The texts to check one by one: all of them, or, when the count changed, the user texts.
+            // A field's text comes and goes with its visibility, which the field carries: the shown
+            // field texts are exactly the visible fields, and they are written from the fields.
+            let pairs: Vec<(&ticad_model::annot::TextItem, &ticad_model::annot::TextItem)> = if ot.len() == ft.len() {
+                ot.iter().zip(&ft).collect()
+            } else {
+                let user_o: Vec<&ticad_model::annot::TextItem> = ot.iter().filter(|t| !is_field(t)).collect();
+                let user_f: Vec<&ticad_model::annot::TextItem> = ft.iter().filter(|t| !is_field(t)).collect();
+                let shown = ft.iter().filter(|t| is_field(t)).count();
+                if user_o.len() != user_f.len() || shown != fields.iter().filter(|x| x.visible).count() {
+                    return Err("a footprint text was added or removed; texts are written as fields".into());
+                }
+                // The user texts are paired in order and checked as below (a move with the
+                // footprint and a rotation are fine), so an edit that also hides a field is allowed.
+                user_o.into_iter().zip(user_f).collect()
+            };
+            for (ei, fi) in pairs {
                 // The text is the same text; a move carries its position, and a rotation turns its
                 // angle (both are written by `patch_footprint`).
                 let mut same = ei.clone();
                 same.at = fi.at;
-                if moved_only {
+                let field = fields.iter().any(|x| x.visible && x.text == ei.text);
+                if moved_only && !field {
                     if fi.at != ei.at + d {
                         return Err("a footprint text moved out of step with the footprint".into());
                     }

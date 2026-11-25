@@ -384,7 +384,7 @@ impl TicadServer {
         let libs: Vec<std::path::PathBuf> = a.libs.unwrap_or_default().into_iter().map(Into::into).collect();
         text(self.e().import_netlist_with(std::path::Path::new(&a.path), &libs))
     }
-    #[tool(description = "Add a copper zone of `net` (or, without a net, a rule area/keepout) on `layers`, bounded by rect [x0,y0,x1,y1] or points [[x,y],...] (default: the board outline). `settings`: space-separated key=value: clearance=0.2 min=0.25 priority=1 thermal=0.5,0.5 connect=thermal|solid|none islands=remove|keep|AREA name=N; for rule areas tracks=no vias=yes pads=yes pour=no footprints=yes. Zones are filled at once; undo history is cleared.")]
+    #[tool(description = "Add a copper zone of `net` (or, without a net, a rule area/keepout) on `layers`, bounded by rect [x0,y0,x1,y1] or points [[x,y],...] (default: the board outline). `settings`: space-separated key=value: clearance=0.2 min=0.25 priority=1 thermal=0.5,0.5 connect=thermal|solid|none islands=remove|keep|AREA name=N; for rule areas tracks=no vias=yes pads=yes pour=no footprints=yes. Zones are filled at once; one undo step.")]
     async fn zone_add(&self, Parameters(a): Parameters<ZoneArg>) -> Result<CallToolResult, ErrorData> {
         let words: Vec<&str> = a.settings.as_deref().unwrap_or("").split_whitespace().collect();
         let z = match ticad_engine::structure::ZoneSettings::parse(&words) {

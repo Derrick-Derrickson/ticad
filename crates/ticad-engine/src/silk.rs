@@ -2,6 +2,7 @@
 //! beside their parts, clear of pads, other text and the board edge.
 
 use crate::{Engine, EngineError, R};
+use ticad_core::Op;
 use ticad_model::annot::vars::resolved_graphic;
 use ticad_model::*;
 use ticad_sexpr::Sexpr;
@@ -116,17 +117,21 @@ impl Engine {
     fn edit_refs(&mut self, edits: &[(String, RefEdit)]) -> R<()> {
         let b = self.board()?.clone();
         let s = self.s_mut()?;
+        let numbers = s.legacy_nets();
         let mut tree = s.current_tree();
+        let mut ops = Vec::new();
         if let Some(list) = tree.as_list_mut() {
             for n in list.iter_mut().filter(|x| x.is("footprint")) {
                 let Some(u) = n.child_str("uuid").map(str::to_owned) else { continue };
                 let Some(f) = b.footprints.iter().find(|f| f.uuid == u) else { continue };
                 if let Some((_, e)) = edits.iter().find(|(r, _)| *r == f.reference) {
                     edit_ref_node(n, f, e);
+                    let item = s.item_from_node(n, &numbers).ok_or_else(|| EngineError(format!("{}: cannot read the footprint back", f.reference)))?;
+                    ops.push(Op::Replace(item));
                 }
             }
         }
-        s.restructure(tree).map_err(|e| EngineError(e.0))?;
+        s.apply(ops).map_err(|e| EngineError(e.0))?;
         self.scene = None;
         self.route = None;
         self.drc_cache = None;
@@ -140,7 +145,7 @@ impl Engine {
         }
         self.edit_refs(&[(reference.to_owned(), e.clone())])?;
         Ok(format!(
-            "{reference}: reference {}{}{} (undo history cleared)",
+            "{reference}: reference {}{}{} (one undo step)",
             e.pos.map(|(x, y)| format!("at {x},{y} ")).unwrap_or_default(),
             e.angle.map(|a| format!("r{a} ")).unwrap_or_default(),
             match e.hidden {
@@ -237,7 +242,7 @@ impl Engine {
         if !hidden.is_empty() {
             o.push_str(&format!("; no clear spot for {} ({}): {}", hidden.len(), if hide { "hidden" } else { "left where they were" }, hidden.join(" ")));
         }
-        o.push_str(" (undo history cleared)");
+        o.push_str(" (one undo step)");
         Ok(o)
     }
 }

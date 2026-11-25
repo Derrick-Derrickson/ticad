@@ -1,6 +1,7 @@
 //! Build a [`Board`] from a parsed `.kicad_pcb` tree (+ optional `.kicad_pro`).
 
 use crate::board::*;
+use crate::item::Item;
 use crate::footprint::{Field, FieldStyle};
 use crate::integrity::{Finding, Kind};
 use crate::layer::{LayerId, LayerSet};
@@ -106,6 +107,42 @@ pub fn read_footprint_file(src: &str) -> Result<(Footprint, Vec<Finding>), ReadE
     let map: Vec<NetId> = ctx.nets.iter().map(|n| b.intern_net(n)).collect();
     remap_footprint(&mut fp, &map);
     Ok((fp, repaired))
+}
+
+/// Read one top-level board element (a `footprint`, `segment`, `arc`, `via`, `zone`, `gr_*`,
+/// group, text, dimension or table node) into an item of `b`. Its net names are interned in
+/// `b`, so the item can be added to that board as it is. `legacy` maps the net numbers a numbered-net
+/// file uses to the board's nets. None for a node that is not an item.
+pub fn item_from_node(b: &mut Board, node: &Sexpr, legacy: &std::collections::HashMap<String, NetId>) -> Option<Item> {
+    let copper = b.copper_layers();
+    let piece = read_top(node, legacy, copper);
+    let map: Vec<NetId> = piece.nets.iter().map(|n| b.intern_net(n)).collect();
+    Some(match piece.item? {
+        TopItem::Track(mut t) => {
+            remap_track(&mut t, &map);
+            Item::Track(t)
+        }
+        TopItem::Via(mut v) => {
+            remap_via(&mut v, &map);
+            Item::Via(v)
+        }
+        TopItem::Footprint(mut f) => {
+            remap_footprint(&mut f, &map);
+            Item::Footprint(f)
+        }
+        TopItem::Zone(mut z) => {
+            remap_zone(&mut z, &map);
+            Item::Zone(z)
+        }
+        TopItem::Graphic(mut g) => {
+            remap_graphic(&mut g, &map);
+            Item::Graphic(g)
+        }
+        TopItem::Group(g) => Item::Group(g),
+        TopItem::Text(t) => Item::Text(t),
+        TopItem::Dimension(d) => Item::Dimension(d),
+        TopItem::Table(t) => Item::Table(t),
+    })
 }
 
 /// The uuid that replaces the repeated id `id` of top-level element `k`. It is derived from the
