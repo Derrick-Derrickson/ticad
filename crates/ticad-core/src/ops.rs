@@ -247,29 +247,7 @@ impl std::fmt::Display for OpError {
 }
 impl std::error::Error for OpError {}
 
-thread_local! {
-    /// The seed and counter of the deterministic uuid sequence of this thread, when one is set.
-    static UUID_SEQUENCE: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
-}
-
-/// A fresh uuid: random, or, on a thread where [`set_uuid_sequence`] set a sequence, the next one of it.
-pub fn new_uuid() -> String {
-    UUID_SEQUENCE.with(|c| match c.get() {
-        Some((seed, n)) => {
-            c.set(Some((seed, n + 1)));
-            uuid::Uuid::from_u64_pair(seed, n).to_string()
-        }
-        None => uuid::Uuid::new_v4().to_string(),
-    })
-}
-
-/// Make [`new_uuid`] deterministic on the calling thread: from now on it returns the uuids of the
-/// sequence that starts at `(seed, 0)`. Two runs of one command from the same sequence give the
-/// same uuids, so their saved boards can be compared (the parity kit does this). `None` restores
-/// random uuids.
-pub fn set_uuid_sequence(seq: Option<(u64, u64)>) {
-    UUID_SEQUENCE.with(|c| c.set(seq));
-}
+pub use ticad_model::uuids::{new_uuid, set_uuid_sequence, uuid_sequence, with_uuid_sequence};
 
 /// Apply one op, returning its inverse.
 pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {

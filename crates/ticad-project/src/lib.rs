@@ -11,4 +11,4 @@ mod template;
 pub use pathvars::{PROJECT_DIR_VAR, PathVarError, PathVars, read_user_vars, vars_from_table};
 pub use project::{Project, ProjectError};
 pub use settings::{ClearancePairSetting, LayerPreset, Minimums, NetClassSetting, Settings, grid_choices, settings_from_json};
-pub use template::{TemplateError, apply_rule_template, fresh_uuids, new_from_template, rules_target, save_template, strip_for_template, uuids_in};
+pub use template::{TemplateError, apply_rule_template, fresh_uuids, fresh_uuids_with, new_from_template, new_from_template_with, rules_target, save_template, strip_for_template, uuids_in};

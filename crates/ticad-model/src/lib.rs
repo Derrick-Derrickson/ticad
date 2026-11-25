@@ -35,6 +35,7 @@ pub mod region;
 pub mod stack;
 pub mod text;
 pub mod units;
+pub mod uuids;
 pub mod variant;
 
 pub use board::*;

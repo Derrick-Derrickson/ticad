@@ -60,6 +60,8 @@ jobs:
         run: cargo build --release --workspace --all-targets --features ticad-script/python
       - name: Tests (with the python feature)
         run: cargo test --release --workspace --features ticad-script/python
+      - name: Stage 1 scenario (tl, MCP and Python at 1 and 8 threads give identical files)
+        run: scripts/stage1-scenario.sh
       - name: Tests without Python (scripting disabled says why)
         run: cargo test --release -p ticad-script --no-default-features
       - name: Route-mode replay of original routing (no false rejections)
