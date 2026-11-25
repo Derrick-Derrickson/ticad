@@ -388,6 +388,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
         }
     }
     crate::area::read(&mut b, root);
+    crate::padstack::read_board(&mut b, root);
     // After the nets are interned: a pin pair names its net, which must be on the board.
     crate::pinpair::read(&mut b, root);
     Ok(b)
@@ -629,6 +630,12 @@ fn read_field(ctx: &Ctx, p: &Sexpr, name: &str, text: String) -> Field {
 }
 
 fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
+    let mut f = read_footprint_body(ctx, e);
+    crate::padstack::read_footprint(e, &mut f);
+    f
+}
+
+fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     let at = e.child("at");
     let pos = at.map(pt).unwrap_or_default();
     let angle = at.and_then(|a| a.arg(2)).and_then(|a| a.as_f64()).unwrap_or(0.0);

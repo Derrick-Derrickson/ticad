@@ -186,6 +186,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                     if f.pads.iter().zip(&o.pads).any(|(a, c)| a.net != c.net) {
                         n = patch_pad_nets(&n, b, f, &nf);
                     }
+                    if f.pads.iter().zip(&o.pads).any(|(a, c)| a.padstack.extra != c.padstack.extra) {
+                        let _ = ticad_model::padstack::write_footprint(&mut n, f);
+                    }
                     out.push(n)
                 }
                 _ => out.push(it.clone()),
@@ -246,6 +249,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     }
     if ticad_model::pinpair::changed(orig_board, b) {
         let _ = ticad_model::pinpair::write(b, &mut root);
+    }
+    if ticad_model::padstack::vias_changed(orig_board, b) {
+        let _ = ticad_model::padstack::write_board(b, &mut root);
     }
     if ticad_model::netgroup::changed(orig_board, b) {
         let _ = ticad_model::netgroup::write(b, &mut root);
