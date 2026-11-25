@@ -14,6 +14,7 @@ use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View,
 use ticad_route::{Outcome, Route, Start};
 
 pub mod command;
+pub mod pipeline;
 pub mod silk;
 pub mod structure;
 pub use structure::Outline;
@@ -258,6 +259,7 @@ impl Engine {
     pub fn open(&mut self, path: &Path) -> R<String> {
         let mut s = Session::open(path).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
+        pipeline::install(&mut s, Arc::new(ticad_core::jobs::Jobs::new(2)));
         self.session = Some(s);
         self.scene = None;
         self.route = None;
@@ -871,11 +873,41 @@ impl Engine {
         Ok(o)
     }
 
-    /// Refill all zones with the native filler (one undo step).
+    /// Refill all zones with the native filler (one undo step). Zones marked out of date are
+    /// refilled too, even when their fill would not change, so the marks clear.
     pub fn fill_zones(&mut self) -> R<String> {
-        let (ops, msg) = fill_ops(self.board()?);
+        let stale = self.stale_zones()?;
+        let (ops, msg) = fill_ops(self.board()?, &stale, false);
         self.apply(ops)?;
         Ok(msg)
+    }
+
+    /// Refill only the zones marked out of date (one undo step; nothing when none is marked).
+    pub fn fill_stale_zones(&mut self) -> R<String> {
+        let stale = self.stale_zones()?;
+        if stale.is_empty() {
+            return Ok("no zone fill is out of date".into());
+        }
+        let (ops, msg) = fill_ops(self.board()?, &stale, true);
+        self.apply(ops)?;
+        Ok(msg)
+    }
+
+    /// The zones whose fills are out of date at the current revision. Waits for the zone
+    /// staleness stage to finish for this revision (it only runs after commits, on jobs).
+    pub fn stale_zones(&self) -> R<std::collections::BTreeSet<String>> {
+        let s = self.s()?;
+        let latest = s.latest();
+        let t0 = std::time::Instant::now();
+        loop {
+            if let Some(z) = pipeline::zones::stale_in(&latest.load()) {
+                return Ok(z);
+            }
+            if t0.elapsed() > std::time::Duration::from_secs(10) {
+                return Err(EngineError("zone staleness is not known yet".into()));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     /// `ops` followed by the zone fills the board needs once they are applied, with the fill's
@@ -889,7 +921,7 @@ impl Engine {
         for op in &ops {
             ticad_core::ops::apply(&mut probe, op.clone()).map_err(|e| EngineError(e.0))?;
         }
-        let (fills, msg) = fill_ops(&probe);
+        let (fills, msg) = fill_ops(&probe, &std::collections::BTreeSet::new(), false);
         let mut all = ops;
         all.extend(fills);
         Ok((all, msg))
@@ -930,7 +962,26 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ DRC
+    /// The DRC report, led by a warning line when zone fills are out of date (the check itself
+    /// does not refill zones, so its result is correct for the copper as it is).
     pub fn drc(&mut self, region: Option<Rect>, limit: usize) -> R<String> {
+        let report = self.drc_report(region, limit)?;
+        let stale = self.stale_zones().unwrap_or_default();
+        if stale.is_empty() {
+            return Ok(report);
+        }
+        let b = self.board()?;
+        // A zone without a name is listed by its net.
+        let names: Vec<&str> = b
+            .zones
+            .iter()
+            .filter(|z| stale.contains(&z.uuid))
+            .map(|z| if z.name.is_empty() { b.net_name(z.net) } else { z.name.as_str() })
+            .collect();
+        Ok(format!("warning: {} zone fill(s) out of date: {}; run zone.fill_stale or zone.fill_all\n{report}", stale.len(), names.join(", ")))
+    }
+
+    fn drc_report(&mut self, region: Option<Rect>, limit: usize) -> R<String> {
         let prof = std::env::var_os("TICAD_PROF_DRC").is_some();
         let t_all = std::time::Instant::now();
         let idx = self.s_mut()?.index();
@@ -2008,15 +2059,25 @@ pub fn ratsnest_lines(b: &Board) -> Vec<(Point, Point)> {
     ticad_conn::ratsnest(b).into_iter().map(|e| (e.a, e.b)).collect()
 }
 
-/// The fill ops for the zones of `b` (the zones whose fill differs), and the fill's report line.
-fn fill_ops(b: &Board) -> (Vec<Op>, String) {
+/// The fill ops for `b`'s zones: the zones whose fill differs, and the zones in `stale` (which
+/// are refilled even when unchanged, so their marks clear). With `only_stale`, only the zones in
+/// `stale` are refilled. Also the fill's report line.
+fn fill_ops(b: &Board, stale: &std::collections::BTreeSet<String>, only_stale: bool) -> (Vec<Op>, String) {
     let t = std::time::Instant::now();
     let (fills, st) = ticad_zone::fill_all(b);
     let ops: Vec<Op> = b
         .zones
         .iter()
         .zip(fills)
-        .filter(|(z, f)| z.keepout.is_none() && *z.fills != *f)
+        .filter(|(z, _)| z.keepout.is_none())
+        .filter(|(z, f)| {
+            let marked = stale.contains(&z.uuid);
+            if only_stale {
+                marked
+            } else {
+                marked || *z.fills != *f
+            }
+        })
         .map(|(z, f)| Op::SetZoneFills { uuid: z.uuid.clone(), fills: f })
         .collect();
     let msg = format!("filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}", st.zones, st.polygons, ops.len(), t.elapsed());
