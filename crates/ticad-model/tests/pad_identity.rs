@@ -11,8 +11,8 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
   (net 1 "N1")
   (footprint "L:X" (layer "F.Cu") (uuid "11111111-1111-1111-1111-111111111111") (at 0 0)
     (fp_text reference "U1" (at 0 0) (layer "F.SilkS"))
-    (property "ticad:pad_to_die.21111111-1111-1111-1111-111111111112" "1500000")
-    (property "ticad:pad_to_die.21111111-1111-1111-1111-111111111113" "500000")
+    (property "ticad:pad_to_die.21111111-1111-1111-1111-111111111112" "1500000nm")
+    (property "ticad:pad_to_die.21111111-1111-1111-1111-111111111113" "500000nm")
     (pad "A1" smd rect (at 0 0 0) (size 1 1) (layers "F.Cu") (net 1 "N1") (uuid "21111111-1111-1111-1111-111111111112"))
     (pad "A1" smd rect (at 2 0 0) (size 1 1) (layers "F.Cu") (net 1 "N1") (uuid "21111111-1111-1111-1111-111111111113"))
     (pad "B2" smd rect (at 4 0 0) (size 1 1) (layers "F.Cu") (uuid "21111111-1111-1111-1111-111111111114"))))"#;
@@ -35,9 +35,8 @@ fn req_lib_020_duplicate_alphanumeric_pad_numbers() {
     assert_eq!(b.find_pads("U1.B2"), vec![(0, 2)]);
 }
 
-// req: REQ_LIB_021
 #[test]
-fn pad_to_die_length_added_to_net_length() {
+fn net_pad_to_die_sums_pads_of_net() {
     let b = load();
     let pads = &b.footprints[0].pads;
     assert_eq!(pads[0].pad_to_die, Some(1_500_000));

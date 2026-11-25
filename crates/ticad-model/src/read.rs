@@ -700,7 +700,10 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     };
     // Pad-to-die lengths are footprint extension properties keyed by pad uuid (see pad.rs).
     for p in pads.iter_mut().filter(|p: &&mut Pad| !p.uuid.is_empty()) {
-        p.pad_to_die = crate::ext::get(e, &crate::pad::pad_to_die_key(&p.uuid)).and_then(|s| s.parse::<Nm>().ok());
+        p.pad_to_die = match crate::ext::get_value(e, &crate::pad::pad_to_die_key(&p.uuid)) {
+            Some(crate::ext::Value::Length(n)) => Some(n),
+            _ => None,
+        };
     }
     Footprint {
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),

@@ -62,6 +62,7 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             .footprint(reference)
             .and_then(|f| f.pads.iter().find(|p| p.number == *pad))
             .map_or(Rect::EMPTY, pad_bbox),
+        Op::SetPadPinAt { reference, index, .. } => b.footprint(reference).and_then(|f| f.pads.get(*index)).map_or(Rect::EMPTY, pad_bbox),
         Op::SetZoneFills { .. } => return None,
         Op::Add(item) | Op::Insert { item, .. } => return item_bounds(item),
         Op::AddPad { pad, .. } => pad_bbox(pad),
@@ -464,7 +465,7 @@ fn label(inv: &[Op]) -> String {
             Op::PlaceFootprint { reference, .. } => moved.push(reference),
             Op::SetZoneFills { .. } => fills += 1,
             Op::SetNet { .. } | Op::SetPadNet { .. } => nets += 1,
-            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::SetPadPin { .. } | Op::Group(_) => other += 1,
+            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::SetPadPin { .. } | Op::SetPadPinAt { .. } | Op::Group(_) => other += 1,
         }
     }
     let mut parts = Vec::new();

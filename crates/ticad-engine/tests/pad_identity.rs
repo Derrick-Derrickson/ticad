@@ -9,6 +9,7 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
   (net 0 "")
   (footprint "L:R" (layer "F.Cu") (uuid "11111111-1111-1111-1111-111111111111") (at 10 10)
     (fp_text reference "R1" (at 0 0) (layer "F.SilkS"))
+    (property "ticad:pad_to_die.21111111-1111-1111-1111-111111111112" "1500000nm")
     (pad "1" smd rect (at 0 0 0) (size 1 1) (layers "F.Cu") (uuid "21111111-1111-1111-1111-111111111112"))
     (pad "2" smd rect (at 2 0 0) (size 1 1) (layers "F.Cu") (uuid "21111111-1111-1111-1111-111111111113"))))"#;
 
@@ -52,19 +53,62 @@ fn req_lib_021_pin_function_and_type_from_netlist() {
         vec![(Some("VCC".to_owned()), Some("power_in".to_owned())), (None, Some("passive".to_owned()))]
     );
     // Re-import with a new function name: the function follows the netlist and the rest of the
-    // pad (position, size, uuid) stays as it was.
+    // pad (position, size, uuid, user-set pad-to-die length) stays as it was.
     let net2 = d.join("v2.net");
     std::fs::write(&net2, netlist("VDD_IN")).unwrap();
     e.import_netlist_with(&net2, &[]).unwrap();
     let after = e.board().unwrap().footprints[0].pads.clone();
     assert_eq!(pad_pins(&e)[0], (Some("VDD_IN".to_owned()), Some("power_in".to_owned())));
     for (a, b) in before.iter().zip(&after) {
-        assert_eq!((a.pos, a.size, &a.uuid, a.net), (b.pos, b.size, &b.uuid, b.net));
+        assert_eq!((a.pos, a.size, &a.uuid, a.net, a.pad_to_die), (b.pos, b.size, &b.uuid, b.net, b.pad_to_die));
     }
+    assert_eq!(after[0].pad_to_die, Some(1_500_000));
     // The pin data survives a save and reload.
     e.save(None).unwrap();
     let mut e2 = Engine::new();
     e2.open(&board).unwrap();
     assert_eq!(pad_pins(&e2)[0], (Some("VDD_IN".to_owned()), Some("power_in".to_owned())));
+    // The user-set pad-to-die length is still there after the save and reload.
+    assert_eq!(e2.board().unwrap().footprints[0].pads[0].pad_to_die, Some(1_500_000));
+    assert_eq!(e2.board().unwrap().footprints[0].pads[1].pad_to_die, None);
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Two libraries that both have a part "R": R1 is from `lib1` (pin 1 "A"), R2 from `lib2` (pin 1
+/// "K"). R3's node carries its own function and type, which win over its library part.
+const TWO_LIBS: &str = r#"(export (version "E")
+  (components
+    (comp (ref "R1") (value "10k") (footprint "L:R") (libsource (lib "lib1") (part "R")))
+    (comp (ref "R2") (value "10k") (footprint "L:R") (libsource (lib "lib2") (part "R")))
+    (comp (ref "R3") (value "10k") (footprint "L:R") (libsource (lib "lib1") (part "R"))))
+  (libparts
+    (libpart (lib "lib1") (part "R") (pins (pin (num "1") (name "A") (type passive)) (pin (num "2") (name "~") (type passive))))
+    (libpart (lib "lib2") (part "R") (pins (pin (num "1") (name "K") (type passive)) (pin (num "2") (name "~") (type no_connect)))))
+  (nets
+    (net (code 1) (name "N1") (node (ref "R1") (pin "1")) (node (ref "R2") (pin "1")))
+    (net (code 2) (name "N3") (node (ref "R3") (pin "1") (pinfunction "P") (pintype power_out))))
+)"#;
+
+// Library parts are keyed by (lib, part): the same part name in two libraries gives each its own
+// pin names and no-connect pins.
+#[test]
+fn libparts_with_the_same_part_name_in_two_libraries_stay_apart() {
+    let d = scratch("two-libs");
+    let net = d.join("two.net");
+    std::fs::write(&net, TWO_LIBS).unwrap();
+    let nl = ticad_engine::structure::read_netlist(&net).unwrap();
+    let pin = |r: &str, p: &str| nl.pin_info.get(&(r.to_owned(), p.to_owned())).cloned();
+    assert_eq!(pin("R1", "1"), Some((Some("A".to_owned()), Some("passive".to_owned()))));
+    assert_eq!(pin("R2", "1"), Some((Some("K".to_owned()), Some("passive".to_owned()))));
+    // The node's own values win over the library part (which names R3's pin "A").
+    assert_eq!(pin("R3", "1"), Some((Some("P".to_owned()), Some("power_out".to_owned()))));
+    // No-connect pins come from the library part of the component's own library.
+    let nc = |r: &str| nl.no_connect.get(&(lib_of(&nl, r), "R".to_owned())).is_some_and(|s| s.contains("2"));
+    assert!(!nc("R1"));
+    assert!(nc("R2"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+fn lib_of(nl: &ticad_engine::structure::Netlist, r: &str) -> String {
+    nl.comps.iter().find(|c| c.reference == r).map(|c| c.lib.clone()).unwrap_or_default()
 }

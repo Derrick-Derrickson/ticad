@@ -43,7 +43,9 @@ pub struct NetComp {
     pub footprint: String,
     /// Extra fields (mpn, manufacturer, ...), in file order.
     pub props: Vec<(String, String)>,
-    /// Library part name (`libsource part`), the key into the netlist's `libparts`.
+    /// Library and part name (`libsource lib` and `libsource part`): the key into the netlist's
+    /// `libparts`. A part name alone is not unique across libraries.
+    pub lib: String,
     pub part: String,
 }
 
@@ -52,10 +54,12 @@ pub struct Netlist {
     pub comps: Vec<NetComp>,
     /// (ref, pin) -> net name.
     pub pins: BTreeMap<(String, String), String>,
-    /// Pins each library part declares as deliberately unconnected (`libparts`, type no_connect).
-    pub no_connect: BTreeMap<String, BTreeSet<String>>,
-    /// (ref, pin) -> (pin function name, electrical pin type), from each component's library
-    /// part. Covers unconnected pins too. `~` and empty names are left out.
+    /// Pins each library part declares as deliberately unconnected (`libparts`, type no_connect),
+    /// keyed by (lib, part).
+    pub no_connect: BTreeMap<(String, String), BTreeSet<String>>,
+    /// (ref, pin) -> (pin function name, electrical pin type). Taken from the net node when the
+    /// netlist gives it there (KiCad 6+ writes `pinfunction` and `pintype` on each node), else from
+    /// the component's library part. Covers unconnected pins too. `~` and empty names are left out.
     pub pin_info: BTreeMap<(String, String), (Option<String>, Option<String>)>,
 }
 
@@ -81,59 +85,59 @@ pub fn read_netlist(path: &Path) -> R<Netlist> {
                     }
                 }
             }
+            let source = comp.child("libsource");
             comps.push(NetComp {
                 reference: r.to_owned(),
                 value: comp.child_str("value").unwrap_or("").to_owned(),
                 footprint: comp.child_str("footprint").unwrap_or("").to_owned(),
                 props,
-                part: comp.child("libsource").and_then(|l| l.child_str("part")).unwrap_or("").to_owned(),
+                lib: source.and_then(|l| l.child_str("lib")).unwrap_or("").to_owned(),
+                part: source.and_then(|l| l.child_str("part")).unwrap_or("").to_owned(),
             });
         }
     }
+    // A pin's function and type as the netlist gives them: `~` and empty names are no name.
+    let clean = |v: Option<&str>| v.filter(|s| !s.is_empty() && *s != "~").map(str::to_owned);
     let mut pins = BTreeMap::new();
+    let mut node_pin_info: BTreeMap<(String, String), (Option<String>, Option<String>)> = BTreeMap::new();
     if let Some(nets) = tree.child("nets") {
         for net in nets.children("net") {
             let name = net.child_str("name").unwrap_or("").to_owned();
             for node in net.children("node") {
                 if let (Some(r), Some(p)) = (node.child_str("ref"), node.child_str("pin")) {
                     pins.insert((r.to_owned(), p.to_owned()), name.clone());
-                }
-            }
-        }
-    }
-    let mut no_connect: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    if let Some(lp) = tree.child("libparts") {
-        for part in lp.children("libpart") {
-            let Some(name) = part.child_str("part") else { continue };
-            if let Some(ps) = part.child("pins") {
-                for pin in ps.children("pin") {
-                    if pin.child_str("type") == Some("no_connect") {
-                        if let Some(n) = pin.child_str("num") {
-                            no_connect.entry(name.to_owned()).or_default().insert(n.to_owned());
-                        }
+                    let (function, ty) = (clean(node.child_str("pinfunction")), clean(node.child_str("pintype")));
+                    if function.is_some() || ty.is_some() {
+                        node_pin_info.insert((r.to_owned(), p.to_owned()), (function, ty));
                     }
                 }
             }
         }
     }
-    // Pin function and type: each component's libpart lists them per pin number.
-    let mut part_pins: BTreeMap<String, Vec<(String, Option<String>, Option<String>)>> = BTreeMap::new();
+    // Library parts are identified by (lib, part): the same part name in two libraries is two parts.
+    let mut no_connect: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    let mut part_pins: BTreeMap<(String, String), Vec<(String, Option<String>, Option<String>)>> = BTreeMap::new();
     if let Some(lp) = tree.child("libparts") {
         for part in lp.children("libpart") {
             let Some(name) = part.child_str("part") else { continue };
+            let key = (part.child_str("lib").unwrap_or("").to_owned(), name.to_owned());
             let Some(ps) = part.child("pins") else { continue };
-            let list = ps.children("pin").filter_map(|pin| {
-                let num = pin.child_str("num")?.to_owned();
-                let clean = |v: Option<&str>| v.filter(|s| !s.is_empty() && *s != "~").map(str::to_owned);
-                Some((num, clean(pin.child_str("name")), clean(pin.child_str("type"))))
-            });
-            part_pins.insert(name.to_owned(), list.collect());
+            let mut list = Vec::new();
+            for pin in ps.children("pin") {
+                let Some(num) = pin.child_str("num") else { continue };
+                if pin.child_str("type") == Some("no_connect") {
+                    no_connect.entry(key.clone()).or_default().insert(num.to_owned());
+                }
+                list.push((num.to_owned(), clean(pin.child_str("name")), clean(pin.child_str("type"))));
+            }
+            part_pins.insert(key, list);
         }
     }
-    let mut pin_info = BTreeMap::new();
+    // Pin function and type: the net node's own values win; the library part fills the rest.
+    let mut pin_info = node_pin_info;
     for c in &comps {
-        for (num, function, ty) in part_pins.get(&c.part).into_iter().flatten() {
-            pin_info.insert((c.reference.clone(), num.clone()), (function.clone(), ty.clone()));
+        for (num, function, ty) in part_pins.get(&(c.lib.clone(), c.part.clone())).into_iter().flatten() {
+            pin_info.entry((c.reference.clone(), num.clone())).or_insert((function.clone(), ty.clone()));
         }
     }
     Ok(Netlist { comps, pins, no_connect, pin_info })
@@ -537,7 +541,7 @@ impl Engine {
                 if p.number.is_empty() || p.kind == PadKind::NpThruHole || !seen.insert(p.number.as_str()) {
                     continue;
                 }
-                let nc = nl.no_connect.get(&c.part).is_some_and(|s| s.contains(&p.number));
+                let nc = nl.no_connect.get(&(c.lib.clone(), c.part.clone())).is_some_and(|s| s.contains(&p.number));
                 if !nl.pins.contains_key(&(f.reference.clone(), p.number.clone())) && !nc && !p.number.starts_with("MP") {
                     unused_pads.push(format!("{}.{}", f.reference, p.number));
                 }

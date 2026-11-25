@@ -324,7 +324,7 @@ fn patch_pad_to_die(node: &Sexpr, f: &Footprint, o: &Footprint) -> Sexpr {
         let key = ticad_model::pad::pad_to_die_key(&p.uuid);
         match p.pad_to_die {
             Some(v) => {
-                let _ = ticad_model::ext::set(&mut n, &key, &v.to_string());
+                let _ = ticad_model::ext::set_value(&mut n, &key, &ticad_model::ext::Value::Length(v));
             }
             None => {
                 ticad_model::ext::remove(&mut n, &key);
