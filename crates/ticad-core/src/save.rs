@@ -81,6 +81,7 @@ pub fn via_node(b: &Board, v: &Via, nf: &NetFmtHandle) -> Sexpr {
     n.extend(v.padstack.to_via_node());
     n.extend(v.padstack.backdrill_nodes(&b.stack));
     n.extend(v.padstack.post_machining_nodes());
+    n.extend(v.padstack.protection.to_nodes());
     if v.locked {
         n.push(l(vec![a("locked"), a("yes")]));
     }
@@ -950,6 +951,30 @@ const PAD_TAIL: [&str; 20] = [
     "uuid",
 ];
 
+/// The KiCad children that carry a pad's protection (`tenting`, `covering`, ...).
+const PROTECTION_HEADS: [&str; 5] = ["tenting", "covering", "plugging", "capping", "filling"];
+
+/// Replace the protection children of pad node `node` with the nodes that express `p`.
+fn set_protection_nodes(node: &mut Sexpr, p: &ticad_model::padstack::Protection) {
+    if let Some(v) = node.as_list_mut() {
+        v.retain(|c| !c.head().is_some_and(|h| PROTECTION_HEADS.contains(&h)));
+    }
+    for n in p.to_nodes() {
+        let head = n.head().unwrap_or_default().to_owned();
+        put(node, &[head.as_str()], vec![n], &PAD_TAIL[12..]);
+    }
+}
+
+/// Set the fabrication property of pad node `node` (`(property pad_prop_*)`); none removes it.
+fn set_fab_property(node: &mut Sexpr, f: ticad_model::pad::FabProperty) {
+    if let Some(v) = node.as_list_mut() {
+        v.retain(|c| !(c.is("property") && c.arg(0).and_then(Sexpr::as_str).is_some_and(|s| s.starts_with("pad_prop_"))));
+    }
+    if let Some(tok) = f.kicad_token() {
+        put(node, &["property"], vec![l(vec![a("property"), a(tok)])], &PAD_TAIL[..]);
+    }
+}
+
 fn pad_kind_name(k: PadKind) -> &'static str {
     match k {
         PadKind::ThruHole => "thru_hole",
@@ -1113,6 +1138,12 @@ fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: 
     }
     if ch(&|o| o.padstack.post_machining != p.padstack.post_machining) {
         put(node, &["front_post_machining", "back_post_machining"], p.padstack.post_machining_nodes(), &PAD_TAIL[15..]);
+    }
+    if ch(&|o| o.padstack.protection != p.padstack.protection) {
+        set_protection_nodes(node, &p.padstack.protection);
+    }
+    if ch(&|o| o.fab_property != p.fab_property) {
+        set_fab_property(node, p.fab_property);
     }
     if ch(&|o| o.unused != p.unused) {
         // KiCad before 9 writes these flags bare.
@@ -1365,7 +1396,12 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
     }
     patch_footprint_graphics(&mut n, b, nf, f, o);
     patch_footprint_zones(&mut n, b, nf, f, o);
-    if f.pads.iter().zip(&o.pads).any(|(a, c)| a.padstack.extra != c.padstack.extra) {
+    if f.pads.iter().zip(&o.pads).any(|(a, c)| {
+        a.padstack.extra != c.padstack.extra
+            || a.padstack.protection != c.padstack.protection
+            || a.padstack.test_point != c.padstack.test_point
+            || a.fab_property != c.fab_property
+    }) {
         let _ = ticad_model::padstack::write_footprint(&mut n, f);
     }
     if f.overrides != o.overrides {

@@ -23,51 +23,82 @@ pub const VIA_KEY: &str = "via_padstack_extra";
 /// (the stub back-drill cuts, the only drill KiCad cannot express). Back-drills with a stop layer
 /// and post-machining are KiCad nodes on the pad or via, read and written with it.
 pub const DRILL_KEY: &str = "padstack_drill";
+/// Footprint extension property: a map from pad uuid to that pad's `protection_to_value`.
+pub const PAD_PROTECTION_KEY: &str = "padstack_protection";
+/// Board extension property: a map from via uuid to that via's `protection_to_value`.
+pub const VIA_PROTECTION_KEY: &str = "via_padstack_protection";
 
-/// Load the per-layer shapes of the pads of footprint `f` (`e` is its node).
+/// Load the per-layer shapes and the protection of the pads of footprint `f` (`e` is its node).
 pub fn read_footprint(e: &Sexpr, f: &mut Footprint) {
-    let Some(Value::Map(m)) = ext::get_value(e, PAD_KEY) else { return };
+    let shapes = match ext::get_value(e, PAD_KEY) {
+        Some(Value::Map(m)) => m,
+        _ => BTreeMap::new(),
+    };
+    let protection = match ext::get_value(e, PAD_PROTECTION_KEY) {
+        Some(Value::Map(m)) => m,
+        _ => BTreeMap::new(),
+    };
     for p in f.pads.iter_mut() {
-        if let Some(v) = m.get(&p.uuid) {
+        if let Some(v) = shapes.get(&p.uuid) {
             p.padstack.extra = Padstack::extra_from_value(v);
         }
-    }
-}
-
-/// Write the per-layer shapes of the pads of `f` into its node `e`. Pads without shapes are
-/// left out, and the property is removed when no pad has one.
-pub fn write_footprint(e: &mut Sexpr, f: &Footprint) -> Result<(), ExtError> {
-    let m: BTreeMap<String, Value> = f.pads.iter().filter_map(|p| Some((p.uuid.clone(), p.padstack.extra_to_value()?))).collect();
-    if m.is_empty() {
-        ext::remove(e, PAD_KEY);
-        return Ok(());
-    }
-    ext::set_value(e, PAD_KEY, &Value::Map(m))
-}
-
-/// Load the per-layer shapes of the vias of `b` from the board node `root`.
-pub fn read_board(b: &mut Board, root: &Sexpr) {
-    let Some(Value::Map(m)) = ext::get_value(root, VIA_KEY) else { return };
-    for v in b.vias.iter_mut() {
-        if let Some(x) = m.get(&v.uuid) {
-            v.padstack.extra = Padstack::extra_from_value(x);
+        if let Some(v) = protection.get(&p.uuid) {
+            p.padstack.set_protection_from_value(v);
         }
     }
 }
 
-/// Write the per-layer shapes of the vias of `b` into the board node `root`.
-pub fn write_board(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
-    let m: BTreeMap<String, Value> = b.vias.iter().filter_map(|v| Some((v.uuid.clone(), v.padstack.extra_to_value()?))).collect();
-    if m.is_empty() {
-        ext::remove(root, VIA_KEY);
-        return Ok(());
-    }
-    ext::set_value(root, VIA_KEY, &Value::Map(m))
+/// Write the per-layer shapes and the protection of the pads of `f` into its node `e`. Pads
+/// without them are left out, and a property is removed when no pad has one.
+pub fn write_footprint(e: &mut Sexpr, f: &Footprint) -> Result<(), ExtError> {
+    let shapes: BTreeMap<String, Value> = f.pads.iter().filter_map(|p| Some((p.uuid.clone(), p.padstack.extra_to_value()?))).collect();
+    write_map(e, PAD_KEY, shapes)?;
+    let protection: BTreeMap<String, Value> = f.pads.iter().filter_map(|p| Some((p.uuid.clone(), p.padstack.protection_to_value(p.stored_test_point())?))).collect();
+    write_map(e, PAD_PROTECTION_KEY, protection)
 }
 
-/// True if the shapes of the vias differ between `a` and `b`.
+/// Load the per-layer shapes and the protection of the vias of `b` from the board node `root`.
+pub fn read_board(b: &mut Board, root: &Sexpr) {
+    let shapes = match ext::get_value(root, VIA_KEY) {
+        Some(Value::Map(m)) => m,
+        _ => BTreeMap::new(),
+    };
+    let protection = match ext::get_value(root, VIA_PROTECTION_KEY) {
+        Some(Value::Map(m)) => m,
+        _ => BTreeMap::new(),
+    };
+    for v in b.vias.iter_mut() {
+        if let Some(x) = shapes.get(&v.uuid) {
+            v.padstack.extra = Padstack::extra_from_value(x);
+        }
+        if let Some(x) = protection.get(&v.uuid) {
+            v.padstack.set_protection_from_value(x);
+        }
+    }
+}
+
+/// Write the per-layer shapes and the protection of the vias of `b` into the board node `root`.
+pub fn write_board(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
+    let shapes: BTreeMap<String, Value> = b.vias.iter().filter_map(|v| Some((v.uuid.clone(), v.padstack.extra_to_value()?))).collect();
+    write_map(root, VIA_KEY, shapes)?;
+    let protection: BTreeMap<String, Value> = b.vias.iter().filter_map(|v| Some((v.uuid.clone(), v.padstack.protection_to_value(v.padstack.test_point)?))).collect();
+    write_map(root, VIA_PROTECTION_KEY, protection)
+}
+
+/// Set extension property `key` to `m`, or remove it when `m` is empty.
+fn write_map(e: &mut Sexpr, key: &str, m: BTreeMap<String, Value>) -> Result<(), ExtError> {
+    if m.is_empty() {
+        ext::remove(e, key);
+        return Ok(());
+    }
+    ext::set_value(e, key, &Value::Map(m))
+}
+
+/// True if the shapes, the protection or the test point of the vias differ between `a` and `b`.
 pub fn vias_changed(a: &Board, b: &Board) -> bool {
-    let shapes = |x: &Board| -> BTreeMap<String, Option<Value>> { x.vias.iter().map(|v| (v.uuid.clone(), v.padstack.extra_to_value())).collect() };
+    let shapes = |x: &Board| -> BTreeMap<String, (Option<Value>, Protection, Option<TestPoint>)> {
+        x.vias.iter().map(|v| (v.uuid.clone(), (v.padstack.extra_to_value(), v.padstack.protection, v.padstack.test_point))).collect()
+    };
     shapes(a) != shapes(b)
 }
 
@@ -193,6 +224,223 @@ pub struct PostMachining {
     pub angle: f64,
 }
 
+/// How one side of a via is protected. Each flag is one KiCad node: `open` is the solder mask
+/// opening over the via (unset is tenting), `covered` is KiCad's covering, `plugged` its
+/// plugging, `filled` and `capped` its fill and cap.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SideProtection {
+    pub open: bool,
+    pub covered: bool,
+    pub plugged: bool,
+    pub filled: bool,
+    pub capped: bool,
+}
+
+impl SideProtection {
+    /// The flag names in the extension value, in a fixed order.
+    fn flags(self) -> [(&'static str, bool); 5] {
+        [("open", self.open), ("covered", self.covered), ("plugged", self.plugged), ("filled", self.filled), ("capped", self.capped)]
+    }
+
+    /// The side as a list of the names of its set flags (an empty list is a tented side).
+    fn to_value(self) -> Value {
+        Value::List(self.flags().into_iter().filter(|(_, on)| *on).map(|(n, _)| Value::Str(n.to_owned())).collect())
+    }
+
+    fn from_value(v: &Value) -> Option<SideProtection> {
+        let Value::List(items) = v else { return None };
+        let mut s = SideProtection::default();
+        for it in items {
+            let Value::Str(n) = it else { return None };
+            match n.as_str() {
+                "open" => s.open = true,
+                "covered" => s.covered = true,
+                "plugged" => s.plugged = true,
+                "filled" => s.filled = true,
+                "capped" => s.capped = true,
+                _ => return None,
+            }
+        }
+        Some(s)
+    }
+}
+
+/// The protection of a via or pad on both sides. `None` on a side means it is not set there,
+/// so the via rule of the rules text decides (T1.077); the resolver reads it in one place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Protection {
+    pub top: Option<SideProtection>,
+    pub bottom: Option<SideProtection>,
+}
+
+impl Protection {
+    /// Read the KiCad protection nodes of a pad or via node `e`: `tenting`, `covering` and
+    /// `plugging` per side (`(front yes)`, `(back no)`, ...), and `capping` and `filling` with one
+    /// value for both sides. A value is `yes` or `no`; `none` leaves it unset. A side is set when
+    /// its tenting is `yes` or `no`, or its covering or plugging is `yes`. The capping and filling
+    /// apply to the set sides, and set both sides (tented) when no side is set.
+    pub fn from_node(e: &Sexpr) -> Protection {
+        let flag = |head: &str, side: Option<&str>| -> Option<bool> {
+            let c = e.child(head)?;
+            let v = match side {
+                Some(s) => c.child_str(s)?,
+                None => c.arg(0)?.as_str()?,
+            };
+            match v {
+                "yes" => Some(true),
+                "no" => Some(false),
+                _ => None,
+            }
+        };
+        let side = |s: &str| {
+            let tented = flag("tenting", Some(s));
+            let covered = flag("covering", Some(s)) == Some(true);
+            let plugged = flag("plugging", Some(s)) == Some(true);
+            (tented.is_some() || covered || plugged).then_some(SideProtection { open: tented == Some(false), covered, plugged, ..Default::default() })
+        };
+        let capped = flag("capping", None) == Some(true);
+        let filled = flag("filling", None) == Some(true);
+        let mut p = Protection { top: side("front"), bottom: side("back") };
+        if (capped || filled) && p.top.is_none() && p.bottom.is_none() {
+            p.top = Some(SideProtection::default());
+            p.bottom = Some(SideProtection::default());
+        }
+        for s in [&mut p.top, &mut p.bottom].into_iter().flatten() {
+            s.capped = capped;
+            s.filled = filled;
+        }
+        p
+    }
+
+    /// The KiCad protection nodes that express this protection, in the order KiCad writes them.
+    /// Empty when no side is set. `tenting`, `covering` and `plugging` are `yes`, `no` or `none`
+    /// per side; `capping` and `filling` are `yes` when any set side has them, else `no`.
+    pub fn to_nodes(&self) -> Vec<Sexpr> {
+        let sides = [self.top, self.bottom];
+        if sides.iter().all(Option::is_none) {
+            return Vec::new();
+        }
+        let a = |s: &str| Sexpr::Atom(s.to_owned());
+        let per_side = |head: &str, f: fn(&SideProtection) -> bool| {
+            let v = |s: &Option<SideProtection>| match s {
+                None => "none",
+                Some(x) if f(x) => "yes",
+                Some(_) => "no",
+            };
+            Sexpr::List(vec![
+                a(head),
+                Sexpr::List(vec![a("front"), a(v(&self.top))]),
+                Sexpr::List(vec![a("back"), a(v(&self.bottom))]),
+            ])
+        };
+        let whole = |head: &str, f: fn(&SideProtection) -> bool| {
+            let on = sides.iter().flatten().any(|x| f(x));
+            Sexpr::List(vec![a(head), a(if on { "yes" } else { "no" })])
+        };
+        vec![
+            per_side("tenting", |x| !x.open),
+            per_side("covering", |x| x.covered),
+            per_side("plugging", |x| x.plugged),
+            whole("capping", |x| x.capped),
+            whole("filling", |x| x.filled),
+        ]
+    }
+
+    /// Can KiCad's nodes express this protection exactly? When not, the extension value keeps it.
+    pub fn is_native(&self) -> bool {
+        let mut nodes = vec![Sexpr::Atom("pad".to_owned())];
+        nodes.extend(self.to_nodes());
+        Protection::from_node(&Sexpr::List(nodes)) == *self
+    }
+}
+
+/// The IPC-4761 via protection types. Each type is its two-sided form: the same protection on
+/// both sides, except type III (plugged on the top, tented on the bottom). The single-sided
+/// variants (Ia, IIa, IIIa, IVa, VIa) are not separate types here; a side is set on a `Protection`
+/// directly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IpcType {
+    /// Type I: tented on both sides.
+    I,
+    /// Type II: tented and covered on both sides.
+    II,
+    /// Type III: plugged on the top, tented on the bottom.
+    III,
+    /// Type IV: plugged and covered on both sides.
+    IV,
+    /// Type V: filled on both sides, not capped.
+    V,
+    /// Type VI: filled and covered on both sides, not capped.
+    VI,
+    /// Type VII: filled and capped on both sides.
+    VII,
+}
+
+impl IpcType {
+    pub const ALL: [IpcType; 7] = [IpcType::I, IpcType::II, IpcType::III, IpcType::IV, IpcType::V, IpcType::VI, IpcType::VII];
+
+    /// The protection of this type on both sides.
+    pub fn protection(self) -> Protection {
+        let tent = SideProtection::default();
+        let covered = SideProtection { covered: true, ..tent };
+        let plugged = SideProtection { plugged: true, ..tent };
+        let plug_covered = SideProtection { plugged: true, covered: true, ..tent };
+        let filled = SideProtection { filled: true, ..tent };
+        let filled_covered = SideProtection { covered: true, ..filled };
+        let capped = SideProtection { filled: true, capped: true, ..tent };
+        let (top, bottom) = match self {
+            IpcType::I => (tent, tent),
+            IpcType::II => (covered, covered),
+            IpcType::III => (plugged, tent),
+            IpcType::IV => (plug_covered, plug_covered),
+            IpcType::V => (filled, filled),
+            IpcType::VI => (filled_covered, filled_covered),
+            IpcType::VII => (capped, capped),
+        };
+        Protection { top: Some(top), bottom: Some(bottom) }
+    }
+}
+
+/// The fabrication or assembly test point mark of a pad or via, on one side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TestPointKind {
+    Fabrication,
+    Assembly,
+}
+
+/// A test point mark. On a pad the mark itself is the pad's `FabProperty::TestPoint`; this value
+/// holds only its details (kind and side), which KiCad has no node for. On a via it is the mark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TestPoint {
+    pub kind: TestPointKind,
+    /// The copper side the mark sits on: `F.Cu` or `B.Cu` only (`from_value` rejects others).
+    pub layer: LayerId,
+}
+
+impl TestPoint {
+    fn to_value(self) -> Value {
+        let kind = match self.kind {
+            TestPointKind::Fabrication => "fabrication",
+            TestPointKind::Assembly => "assembly",
+        };
+        Value::Map(BTreeMap::from([("kind".to_owned(), Value::Str(kind.to_owned())), ("layer".to_owned(), Value::Str(self.layer.name()))]))
+    }
+
+    fn from_value(v: &Value) -> Option<TestPoint> {
+        let Value::Map(m) = v else { return None };
+        let Some(Value::Str(kind)) = m.get("kind") else { return None };
+        let Some(Value::Str(layer)) = m.get("layer") else { return None };
+        let kind = match kind.as_str() {
+            "fabrication" => TestPointKind::Fabrication,
+            "assembly" => TestPointKind::Assembly,
+            _ => return None,
+        };
+        // A mark sits on a copper side only; any other layer name is rejected.
+        let layer = LayerId::from_name(layer).filter(|l| *l == LayerId::F_CU || *l == LayerId::B_CU)?;
+        Some(TestPoint { kind, layer })
+    }
+}
+
 /// Padstack definition. `layers` is empty in `Normal` mode; in `FrontInnerBack` mode it holds
 /// entries keyed `F.Cu`, `In1.Cu` (standing for every inner layer) and `B.Cu`; in `Custom`
 /// mode one entry per copper layer (a layer without an entry falls back to the owner's shape).
@@ -210,6 +458,11 @@ pub struct Padstack {
     pub extra: Vec<(LayerId, LayerExtra)>,
     pub back_drill: BackDrill,
     pub post_machining: Vec<PostMachining>,
+    /// Via protection per side (tenting, covering, plugging, filling, capping).
+    pub protection: Protection,
+    /// The test point details (kind and side). A via's mark is this value; a pad's mark is its
+    /// `FabProperty::TestPoint`, and this holds only the details (see `Pad::test_point`).
+    pub test_point: Option<TestPoint>,
 }
 
 impl Padstack {
@@ -284,6 +537,38 @@ impl Padstack {
                 Some((l, LayerExtra { anti_pad: get("anti_pad"), thermal: get("thermal"), keepout: get("keepout") }))
             })
             .collect()
+    }
+
+    /// The extension value holding what KiCad's nodes cannot express: the protection when it is
+    /// not `is_native` (a map with `top` and `bottom`, each the list of its set flags, absent when
+    /// unset), and `test_point` when given. `None` when neither is needed.
+    pub fn protection_to_value(&self, test_point: Option<TestPoint>) -> Option<Value> {
+        let mut m = BTreeMap::new();
+        if !self.protection.is_native() {
+            if let Some(s) = self.protection.top {
+                m.insert("top".to_owned(), s.to_value());
+            }
+            if let Some(s) = self.protection.bottom {
+                m.insert("bottom".to_owned(), s.to_value());
+            }
+        }
+        if let Some(t) = test_point {
+            m.insert("test_point".to_owned(), t.to_value());
+        }
+        (!m.is_empty()).then_some(Value::Map(m))
+    }
+
+    /// Set what the extension value of `protection_to_value` holds. Protection is replaced only
+    /// when the value has a side; the native nodes give it otherwise.
+    pub fn set_protection_from_value(&mut self, v: &Value) {
+        let Value::Map(m) = v else { return };
+        if m.contains_key("top") || m.contains_key("bottom") {
+            self.protection = Protection {
+                top: m.get("top").and_then(SideProtection::from_value),
+                bottom: m.get("bottom").and_then(SideProtection::from_value),
+            };
+        }
+        self.test_point = m.get("test_point").and_then(TestPoint::from_value);
     }
 
     /// Is this a non-normal padstack with entries (so the owner's own shape is not used on
