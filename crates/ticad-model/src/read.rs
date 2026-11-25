@@ -102,7 +102,8 @@ pub fn read_footprint_file(src: &str) -> Result<(Footprint, Vec<Finding>), ReadE
     b.layers = crate::integrity::library_layers().into_iter().map(|id| LayerDef { id, kind: "signal".into(), user_name: None, function: None }).collect();
     let copper = b.copper_layers();
     let legacy = Default::default();
-    let mut ctx = Ctx::new(copper, &legacy);
+    let stack = b.stack.clone();
+    let mut ctx = Ctx::new(copper, &legacy, &stack);
     let mut fp = read_footprint(&mut ctx, &tree);
     let map: Vec<NetId> = ctx.nets.iter().map(|n| b.intern_net(n)).collect();
     remap_footprint(&mut fp, &map);
@@ -115,7 +116,7 @@ pub fn read_footprint_file(src: &str) -> Result<(Footprint, Vec<Finding>), ReadE
 /// file uses to the board's nets. None for a node that is not an item.
 pub fn item_from_node(b: &mut Board, node: &Sexpr, legacy: &std::collections::HashMap<String, NetId>) -> Option<Item> {
     let copper = b.copper_layers();
-    let piece = read_top(node, legacy, copper);
+    let piece = read_top(node, legacy, copper, &b.stack);
     let map: Vec<NetId> = piece.nets.iter().map(|n| b.intern_net(n)).collect();
     Some(match piece.item? {
         TopItem::Track(mut t) => {
@@ -305,13 +306,15 @@ struct Ctx<'a> {
     copper: LayerSet,
     /// Legacy numbered nets: number -> NetId (interned before the fan-out).
     legacy: &'a std::collections::HashMap<String, NetId>,
+    /// The board's stack, read before the fan-out: back-drill stop layers resolve against it.
+    stack: &'a crate::stack::LayerStack,
     /// Net names asked for, in call order; `NetId(LOCAL_NET | k)` stands for entry `k`.
     nets: Vec<String>,
 }
 
 impl<'a> Ctx<'a> {
-    fn new(copper: LayerSet, legacy: &'a std::collections::HashMap<String, NetId>) -> Self {
-        Ctx { copper, legacy, nets: Vec::new() }
+    fn new(copper: LayerSet, legacy: &'a std::collections::HashMap<String, NetId>, stack: &'a crate::stack::LayerStack) -> Self {
+        Ctx { copper, legacy, stack, nets: Vec::new() }
     }
     fn local_net(&mut self, name: &str) -> NetId {
         self.nets.push(name.to_owned());
@@ -379,6 +382,12 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
         if let Some(v) = setup.child("pad_to_mask_clearance") {
             std::sync::Arc::make_mut(&mut b.rules).pad_to_mask = mm(v.arg(0));
         }
+        if let Some(v) = setup.child("pad_to_paste_clearance") {
+            std::sync::Arc::make_mut(&mut b.rules).pad_to_paste = mm(v.arg(0));
+        }
+        if let Some(r) = setup.child_f64("pad_to_paste_clearance_ratio") {
+            std::sync::Arc::make_mut(&mut b.rules).pad_to_paste_ratio = r;
+        }
     }
 
     // Legacy top-level net table, interned before the fan-out.
@@ -391,7 +400,8 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     }
 
     // Every top-level element is read by its own task; results come back in file order.
-    let pieces = par_items(root.args(), &NoCtx, |_, item, _| read_top(item, &legacy, copper)).expect("NoCtx never cancels");
+    let stack = &b.stack;
+    let pieces = par_items(root.args(), &NoCtx, |_, item, _| read_top(item, &legacy, copper, stack)).expect("NoCtx never cancels");
     for piece in pieces {
         // Net names are interned in the order the reader asked for them, as a sequential read would.
         let map: Vec<NetId> = piece.nets.iter().map(|n| b.intern_net(n)).collect();
@@ -435,6 +445,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::items::read(&mut b, root);
     crate::area::read(&mut b, root);
     crate::padstack::read_board(&mut b, root);
+    crate::padstack::read_drills(&mut b, root);
     crate::drill_info::read(&mut b, root);
     // After the nets are interned: a pin pair names its net, which must be on the board.
     crate::pinpair::read(&mut b, root);
@@ -460,8 +471,8 @@ enum TopItem {
     Table(crate::annot::Table),
 }
 
-fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, copper: LayerSet) -> Piece {
-    let mut ctx = Ctx::new(copper, legacy);
+fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, copper: LayerSet, stack: &crate::stack::LayerStack) -> Piece {
+    let mut ctx = Ctx::new(copper, legacy, stack);
     let built = match item.head() {
         Some("segment") => Some(TopItem::Track(Track {
             geom: TrackGeom::Segment { a: child_pt(item, "start").unwrap_or_default(), b: child_pt(item, "end").unwrap_or_default() },
@@ -496,7 +507,7 @@ fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, cop
                 net: ctx.net(item),
                 locked: yes(item, "locked"),
                 unused: unused_layers(item),
-                padstack: item.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &PadShape::Circle)).unwrap_or_default(),
+                padstack: via_padstack(item, ctx.stack),
                 uuid: item.child_str("uuid").unwrap_or("").to_owned(),
                 drill_info: DrillInfo::default(),
             }))
@@ -511,6 +522,14 @@ fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, cop
         _ => None,
     };
     Piece { item: built, nets: ctx.nets }
+}
+
+/// The padstack of a via node: its per-layer sizes and its back-drill and post-machining nodes.
+fn via_padstack(item: &Sexpr, stack: &crate::stack::LayerStack) -> crate::padstack::Padstack {
+    let mut p = item.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &PadShape::Circle)).unwrap_or_default();
+    p.read_drill_nodes(item, stack);
+    p.protection = crate::padstack::Protection::from_node(item);
+    p
 }
 
 /// Replace the task-local net references of a read item by the board's ids.
@@ -718,21 +737,11 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     }
     let mut graphics = Vec::new();
     let mut pads = Vec::new();
-    // Footprint-level clearance override applies to its pads (PAD::GetClearanceOverrides).
-    let fp_clearance = e.child("clearance").map(|c| mm(c.arg(0)));
-    let fp_zone_connect = e.child("zone_connect").and_then(|z| z.arg(0)).and_then(|a| a.as_str()).and_then(|t| t.parse().ok()).map(ZoneConnection::from_pad_code);
+    // Footprint-level overrides stay on the footprint and apply to its pads through
+    // `Pad::effective` (REQ_LIB_053); they are not copied onto the pads.
     for c in e.args() {
         match c.head() {
-            Some("pad") => {
-                let mut p = read_pad(ctx, c, xf);
-                if p.clearance.is_none() {
-                    p.clearance = fp_clearance;
-                }
-                if p.zone_connect.is_none() {
-                    p.zone_connect = fp_zone_connect;
-                }
-                pads.push(p)
-            }
+            Some("pad") => pads.push(read_pad(ctx, c, xf)),
             Some(h) if h.starts_with("fp_") || h == "property" => {
                 if let Some(g) = read_graphic(ctx, c, Some(xf)) {
                     graphics.push(g);
@@ -750,15 +759,37 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             .map(str::to_owned)
             .filter(|s| !s.is_empty() && s != "~")
     };
-    // Pad-to-die lengths are footprint extension properties keyed by pad uuid (see pad.rs).
+    // Pad-to-die lengths and per-side mask and paste switches are footprint extension properties
+    // keyed by pad uuid (see pad.rs).
     for p in pads.iter_mut().filter(|p: &&mut Pad| !p.uuid.is_empty()) {
         p.pad_to_die = match crate::ext::get_value(e, &crate::pad::pad_to_die_key(&p.uuid)) {
             Some(crate::ext::Value::Length(n)) => Some(n),
             _ => None,
         };
+        if let Some(v) = crate::ext::get_value(e, &crate::pad::pad_sides_key(&p.uuid)) {
+            (p.mask_paste.mask_on, p.mask_paste.paste_on) = crate::pad::sides_from_value(&v);
+        }
+    }
+    // The footprint's own margins (KiCad nodes) and switches (extension property).
+    let (fp_mask_on, fp_paste_on) = crate::ext::get_value(e, crate::pad::FOOTPRINT_SIDES_KEY)
+        .map(|v| crate::pad::sides_from_value(&v))
+        .unwrap_or_default();
+    // KiCad 9 jumper groups; `duplicate_pad_numbers_are_jumpers yes` adds one group per number
+    // that more than one pad carries.
+    let mut jumper_groups = crate::footprint::read_jumper_groups(e);
+    if yes(e, "duplicate_pad_numbers_are_jumpers") {
+        jumper_groups.extend(crate::footprint::duplicate_number_groups(&pads));
     }
     Footprint {
         heights: Default::default(),
+        jumper_groups,
+        overrides: crate::footprint::read_overrides(e),
+        mask_paste: crate::pad::MaskPaste {
+            paste_ratio: paste_ratio(e),
+            mask_on: fp_mask_on,
+            paste_on: fp_paste_on,
+            ..Default::default()
+        },
         sheet_path: e.child_str("sheetname").unwrap_or("").to_owned(),
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,
@@ -789,6 +820,12 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
         zones: e.children("zone").map(|z| zone_to_footprint_frame(read_zone(ctx, z), xf)).collect(),
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
+}
+
+/// A paste margin ratio (`solder_paste_margin_ratio`; KiCad's footprint-level `solder_paste_ratio`
+/// is read the same way).
+fn paste_ratio(e: &Sexpr) -> Option<f64> {
+    e.child_f64("solder_paste_margin_ratio").or_else(|| e.child_f64("solder_paste_ratio"))
 }
 
 fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
@@ -878,7 +915,9 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         }
         d => (pos, d, shape),
     };
-    let padstack = e.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &shape)).unwrap_or_default();
+    let mut padstack = e.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &shape)).unwrap_or_default();
+    padstack.read_drill_nodes(e, ctx.stack);
+    padstack.protection = crate::padstack::Protection::from_node(e);
     Pad {
         number: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         kind,
@@ -891,6 +930,11 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         net: ctx.net(e),
         clearance: e.child("clearance").map(|c| mm(c.arg(0))),
         mask_margin: e.child("solder_mask_margin").map(|c| mm(c.arg(0))),
+        mask_paste: crate::pad::MaskPaste {
+            paste_margin: e.child("solder_paste_margin").map(|c| mm(c.arg(0))),
+            paste_ratio: paste_ratio(e),
+            ..Default::default()
+        },
         unused: unused_layers(e),
         padstack,
         zone_connect: e.child("zone_connect").and_then(|z| z.arg(0)).and_then(|a| a.as_str()).and_then(|t| t.parse().ok()).map(ZoneConnection::from_pad_code),
@@ -1075,4 +1119,13 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
         r.via_size = d.via_diameter.unwrap_or(r.via_size);
         r.via_drill = d.via_drill.unwrap_or(r.via_drill);
     }
+}
+
+/// The padstack of a pad or via node `e`: its `(padstack ...)` node and its KiCad protection
+/// nodes (`tenting`, `covering`, ...). The extension values are applied later by the padstack
+/// module's `read_footprint` and `read_board`.
+fn read_padstack(e: &Sexpr, fallback: &PadShape) -> crate::padstack::Padstack {
+    let mut p = e.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, fallback)).unwrap_or_default();
+    p.protection = crate::padstack::Protection::from_node(e);
+    p
 }

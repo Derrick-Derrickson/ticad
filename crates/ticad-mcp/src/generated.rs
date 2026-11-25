@@ -50,10 +50,16 @@ fn param_schema(p: &ParamSpec) -> Json {
         (None, ParamType::Angle) => Some("deg"),
         _ => None,
     };
-    let mut desc = format!("{} parameter '{}'", p.ty.name(), p.name);
+    // The doc says what the parameter means; the type and unit follow in brackets.
+    let mut facts = vec![p.ty.name().to_string()];
     if let Some(u) = unit {
-        desc.push_str(&format!(", unit: {u}"));
+        facts.push(format!("unit: {u}"));
     }
+    let desc = if p.doc.is_empty() {
+        format!("{} parameter '{}' ({})", p.ty.name(), p.name, facts.join(", "))
+    } else {
+        format!("{} ({})", p.doc, facts.join(", "))
+    };
     let mut o = JsonObject::new();
     o.insert("type".into(), json_type(p.ty));
     if let Some(items) = items_json(p.ty) {

@@ -386,13 +386,24 @@ impl CopperIndex {
             for (gi, g) in f.board_graphics() {
                 if g.layer.is_copper() {
                     let prims = graphic_prims(&resolved_graphic(b, Some(f), g));
-                    // Net-tie footprints: a copper graphic joins the nets of the pads it touches.
+                    // Net-tie footprints: a copper graphic joins the nets of the pads it touches, but only
+                    // when every pad it touches is a member of one net-tie group of the footprint.
                     let mut nets: Vec<NetId> = Vec::new();
-                    let tie = !f.net_tie_groups.is_empty();
-                    for p in f.pads.iter().filter(|p| tie && p.layers.contains(g.layer) && !p.net.is_none()) {
-                        let pp = pad_prims(p);
-                        if prims.iter().any(|a| pp.iter().any(|b| crate::prim::gap(a, b) <= 1.0)) && !nets.contains(&p.net) {
-                            nets.push(p.net);
+                    let mut touched: Vec<&Pad> = Vec::new();
+                    if !f.net_tie_groups.is_empty() {
+                        for p in f.pads.iter().filter(|p| p.layers.contains(g.layer) && !p.net.is_none()) {
+                            let pp = pad_prims(p);
+                            if prims.iter().any(|a| pp.iter().any(|b| crate::prim::gap(a, b) <= 1.0)) {
+                                touched.push(p);
+                            }
+                        }
+                        let one_group = f.net_tie_groups.iter().any(|grp| touched.iter().all(|p| grp.contains(&p.number)));
+                        if one_group {
+                            for p in &touched {
+                                if !nets.contains(&p.net) {
+                                    nets.push(p.net);
+                                }
+                            }
                         }
                     }
                     let net = if g.net.is_none() { nets.first().copied().unwrap_or(NetId::NONE) } else { g.net };

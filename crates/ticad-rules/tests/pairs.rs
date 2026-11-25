@@ -19,6 +19,8 @@ fn board() -> Board {
     Arc::make_mut(&mut b.rules).clearance = DEFAULT;
     Arc::make_mut(&mut b.rules).min_clearance = 0;
     b.footprints.push(Footprint {
+        overrides: Default::default(),
+        mask_paste: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),
@@ -33,6 +35,7 @@ fn board() -> Board {
         graphics: Vec::new(),
         private_layers: Vec::new(),
         net_tie_groups: Vec::new(),
+        jumper_groups: Vec::new(),
         attrs: Default::default(),
         description: String::new(),
         keywords: String::new(),
@@ -47,6 +50,7 @@ fn board() -> Board {
 
 fn pad(kind: PadKind, drilled: bool) -> Pad {
     Pad {
+        mask_paste: Default::default(),
         number: "1".into(),
         kind,
         shape: PadShape::Rect,

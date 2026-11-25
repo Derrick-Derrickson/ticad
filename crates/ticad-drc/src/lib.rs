@@ -844,7 +844,7 @@ pub fn starved_thermals(b: &Board) -> Vec<Violation> {
                     if p.net != z.net || p.kind == PadKind::NpThruHole || p.kind.is_aperture_only() || !p.layers.contains(l) || !ticad_model::geom::pad_bbox(p).intersects(&zb) {
                         continue;
                     }
-                    let conn = match p.zone_connect.unwrap_or(z.pad_connection) {
+                    let conn = match p.effective(f).zone_connect.unwrap_or(z.pad_connection) {
                         ZoneConnection::ThtThermal if p.kind == PadKind::ThruHole => ZoneConnection::Thermal,
                         ZoneConnection::ThtThermal => ZoneConnection::Full,
                         c => c,
