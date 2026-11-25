@@ -1,6 +1,7 @@
 //! Pads.
 
-use crate::board::{Drill, NetId, PadKind, PadShape, UnusedLayers, ZoneConnection};
+use crate::board::{Board, Drill, NetId, PadKind, PadShape, UnusedLayers, ZoneConnection};
+use crate::footprint::Footprint;
 use crate::layer::{LayerId, LayerSet};
 use crate::padstack::Padstack;
 use crate::units::{Nm, Point};
@@ -68,6 +69,57 @@ impl FabProperty {
     }
 }
 
+/// A mask or paste switch per outer side: `None` is unset, and the footprint's, then the board's
+/// value applies (REQ_BRD_078). Index 0 is the front, 1 the back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SideSetting {
+    pub front: Option<bool>,
+    pub back: Option<bool>,
+}
+
+/// Mask and paste overrides of a pad or of a footprint (REQ_LIB_016, REQ_BRD_078). The solder
+/// mask expansion is `mask_margin` on the pad and footprint themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MaskPaste {
+    /// Paste expansion as an absolute margin (`solder_paste_margin`).
+    pub paste_margin: Option<Nm>,
+    /// Paste expansion as a ratio of the smaller pad side (`solder_paste_margin_ratio`).
+    pub paste_ratio: Option<f64>,
+    /// Solder mask opening on the front and back.
+    pub mask_on: SideSetting,
+    /// Paste opening on the front and back.
+    pub paste_on: SideSetting,
+}
+
+/// The mask and paste values a pad has after the pad, footprint and board levels are applied.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaskPasteValues {
+    pub mask_margin: Nm,
+    pub paste_margin: Nm,
+    pub paste_ratio: f64,
+    /// Mask opening on the front (index 0) and back (index 1).
+    pub mask_on: [bool; 2],
+    /// Paste opening on the front (index 0) and back (index 1).
+    pub paste_on: [bool; 2],
+}
+
+/// Resolves a pad's mask and paste values: the pad's own setting, else the footprint's, else the
+/// board's (`Rules::pad_to_mask`, `pad_to_paste`, `pad_to_paste_ratio`; switches default to on).
+/// The one resolution used by the Gerber output, the resolver and the overrides (REQ_RUL_007).
+pub fn resolve_mask_paste(b: &Board, fp: &Footprint, p: &Pad) -> MaskPasteValues {
+    let r = &b.rules;
+    let side = |own: SideSetting, from_fp: SideSetting| {
+        [own.front.or(from_fp.front).unwrap_or(true), own.back.or(from_fp.back).unwrap_or(true)]
+    };
+    MaskPasteValues {
+        mask_margin: p.mask_margin.or(fp.mask_margin).unwrap_or(r.pad_to_mask),
+        paste_margin: p.mask_paste.paste_margin.or(fp.mask_paste.paste_margin).unwrap_or(r.pad_to_paste),
+        paste_ratio: p.mask_paste.paste_ratio.or(fp.mask_paste.paste_ratio).unwrap_or(r.pad_to_paste_ratio),
+        mask_on: side(p.mask_paste.mask_on, fp.mask_paste.mask_on),
+        paste_on: side(p.mask_paste.paste_on, fp.mask_paste.paste_on),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pad {
     pub number: String,
@@ -84,6 +136,8 @@ pub struct Pad {
     pub clearance: Option<Nm>,
     /// Solder mask expansion of this pad (`solder_mask_margin`), overriding the board's.
     pub mask_margin: Option<Nm>,
+    /// Paste and the mask and paste switches per side (see [`MaskPaste`]).
+    pub mask_paste: MaskPaste,
     /// Unflashed-layer removal (KiCad "remove unused layers").
     pub unused: UnusedLayers,
     /// Per-layer shape and size (normal mode: the `shape` and `size` above on every layer).

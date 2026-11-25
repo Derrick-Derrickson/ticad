@@ -759,6 +759,8 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     }
     Footprint {
         heights: Default::default(),
+        mask_margin: None,
+        mask_paste: Default::default(),
         sheet_path: e.child_str("sheetname").unwrap_or("").to_owned(),
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,
@@ -891,6 +893,11 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         net: ctx.net(e),
         clearance: e.child("clearance").map(|c| mm(c.arg(0))),
         mask_margin: e.child("solder_mask_margin").map(|c| mm(c.arg(0))),
+        mask_paste: crate::pad::MaskPaste {
+            paste_margin: e.child("solder_paste_margin").map(|c| mm(c.arg(0))),
+            paste_ratio: e.child_f64("solder_paste_margin_ratio"),
+            ..Default::default()
+        },
         unused: unused_layers(e),
         padstack,
         zone_connect: e.child("zone_connect").and_then(|z| z.arg(0)).and_then(|a| a.as_str()).and_then(|t| t.parse().ok()).map(ZoneConnection::from_pad_code),

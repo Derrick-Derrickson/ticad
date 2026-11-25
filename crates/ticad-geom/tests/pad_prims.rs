@@ -6,6 +6,7 @@ use ticad_model::*;
 
 fn pad(shape: PadShape, angle: f64) -> Pad {
     Pad {
+        mask_paste: Default::default(),
         number: "1".into(),
         kind: PadKind::Smd,
         shape,

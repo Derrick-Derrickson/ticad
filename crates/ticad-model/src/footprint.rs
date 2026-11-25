@@ -103,6 +103,10 @@ pub struct Footprint {
     pub locked: bool,
     pub pads: Vec<Pad>,
     pub graphics: Vec<Graphic>,
+    /// Solder mask expansion of every pad of the footprint, unless a pad sets its own.
+    pub mask_margin: Option<Nm>,
+    /// Paste and mask/paste switches of every pad, unless a pad sets its own (REQ_BRD_078).
+    pub mask_paste: crate::pad::MaskPaste,
     /// Zones and rule areas (`zone` nodes), in the footprint's own frame: they move and rotate
     /// with the footprint. Board coordinates come from [`Footprint::zone_on_board`].
     pub zones: Vec<Zone>,

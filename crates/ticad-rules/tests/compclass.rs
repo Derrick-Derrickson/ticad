@@ -12,6 +12,7 @@ use ticad_rules::Resolver;
 
 fn pad(net: NetId) -> Pad {
     Pad {
+        mask_paste: Default::default(),
         number: "1".into(),
         kind: PadKind::Smd,
         shape: PadShape::Rect,
@@ -39,6 +40,8 @@ fn pad(net: NetId) -> Pad {
 
 fn footprint(reference: &str, classes: &[&str], net: NetId) -> Footprint {
     Footprint {
+        mask_margin: None,
+        mask_paste: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),

@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::geom::{arc_points, pad_polygon};
+use ticad_model::pad::{resolve_mask_paste, MaskPasteValues};
 use ticad_model::*;
 
 /// Drawing items per parallel chunk. A fixed count, so the split depends only on the board.
@@ -192,6 +193,15 @@ fn fab_function(f: FabProperty) -> Option<&'static str> {
     }
 }
 
+/// The pad grown by `d` on every side (a negative `d` shrinks it), or the pad itself when `d` is 0.
+fn grow_pad(p: &Pad, d: Nm) -> Cow<'_, Pad> {
+    if d == 0 {
+        return Cow::Borrowed(p);
+    }
+    let size = ((p.size.0 + 2 * d).max(0), (p.size.1 + 2 * d).max(0));
+    Cow::Owned(Pad { size, ..p.clone() })
+}
+
 fn pad(out: &mut Vec<Op>, p: &Pad) {
     match p.shape {
         PadShape::Circle => out.push(Op::Flash { c: p.pos, dia: p.size.0 }),
@@ -222,7 +232,8 @@ enum Work<'a> {
     /// Graphics and texts carry their variables resolved (`annot::vars`).
     Graphic(Cow<'a, Graphic>),
     Text(Cow<'a, ticad_model::annot::TextItem>, LayerId),
-    Pad(&'a Pad),
+    /// A pad with its resolved mask and paste values (see `resolve_mask_paste`).
+    Pad(&'a Pad, MaskPasteValues),
     Track(&'a Track),
     Via(&'a Via),
 }
@@ -242,7 +253,7 @@ fn work_items(b: &Board) -> Vec<Work<'_>> {
     }));
     for f in &b.footprints {
         w.extend(f.board_graphics().map(|(_, g)| Work::Graphic(resolved_graphic(b, Some(f), g))));
-        w.extend(f.pads.iter().map(Work::Pad));
+        w.extend(f.pads.iter().map(|p| Work::Pad(p, resolve_mask_paste(b, f, p))));
     }
     w.extend(b.tracks.iter().map(Work::Track));
     w.extend(b.vias.iter().map(Work::Via));
@@ -273,15 +284,25 @@ fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], out: &mut Vec<Op>) {
                 text(out, t, Point::ZERO, 0.0);
             }
         }
-        Work::Pad(p) => {
-            // Holes and aperture-only pads have no copper; an aperture still opens paste or mask.
+        Work::Pad(p, mp) => {
+            // Mask and paste openings follow the resolved values: the expansion grows the pad,
+            // and a switched-off side draws nothing.
+            let back = matches!(l, LayerId::B_MASK | LayerId::B_PASTE) as usize;
+            let p: Cow<Pad> = match l {
+                LayerId::F_MASK | LayerId::B_MASK if mp.mask_on[back] => grow_pad(p, mp.mask_margin),
+                LayerId::F_PASTE | LayerId::B_PASTE if mp.paste_on[back] => {
+                    grow_pad(p, mp.paste_margin + (mp.paste_ratio * p.size.0.min(p.size.1) as f64).round() as Nm)
+                }
+                LayerId::F_MASK | LayerId::B_MASK | LayerId::F_PASTE | LayerId::B_PASTE => return,
+                _ => Cow::Borrowed(p),
+            };
             if p.layers.contains(l) && !(l.is_copper() && (p.kind == PadKind::NpThruHole || p.kind.is_aperture_only())) {
                 // The pad functions are copper-layer aperture functions (as KiCad writes them).
                 let function = if l.is_copper() { fab_function(p.fab_property) } else { None };
                 if let Some(f) = function {
                     out.push(Op::Function(Some(f)));
                 }
-                pad(out, p);
+                pad(out, &p);
                 if function.is_some() {
                     out.push(Op::Function(None));
                 }

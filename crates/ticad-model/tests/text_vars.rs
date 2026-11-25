@@ -29,6 +29,8 @@ fn item(s: &str, layer: LayerId) -> TextItem {
 
 fn footprint(reference: &str, value: &str, fields: Vec<Field>) -> Footprint {
     Footprint {
+        mask_margin: None,
+        mask_paste: Default::default(),
         lib_id: "R:0603".into(),
         reference: reference.into(),
         value: value.into(),

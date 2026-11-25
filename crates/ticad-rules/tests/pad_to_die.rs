@@ -12,6 +12,7 @@ fn at(x: i64, y: i64) -> Point {
 
 fn pad(number: &str, net: NetId, pad_to_die: Option<Nm>) -> Pad {
     Pad {
+        mask_paste: Default::default(),
         number: number.into(),
         kind: PadKind::Smd,
         shape: PadShape::Rect,
@@ -44,6 +45,8 @@ fn board(pad_to_die_a: Option<Nm>) -> (Board, NetId, NetId) {
     let a = b.intern_net("A");
     let c = b.intern_net("B");
     b.footprints.push(Footprint {
+        mask_margin: None,
+        mask_paste: Default::default(),
         heights: Default::default(),
         sheet_path: String::new(),
         zones: vec![],

@@ -21,6 +21,7 @@ fn at(x: f64, y: f64) -> Point {
 
 fn pad(net: NetId, clearance: Option<Nm>, mask_margin: Option<Nm>) -> Pad {
     Pad {
+        mask_paste: Default::default(),
         number: "1".into(),
         kind: PadKind::Smd,
         shape: PadShape::Rect,
@@ -49,6 +50,8 @@ fn pad(net: NetId, clearance: Option<Nm>, mask_margin: Option<Nm>) -> Pad {
 /// A footprint with one pad on `net` (the pad's own clearance and mask margin given).
 fn footprint(b: &mut Board, p: Pad) {
     b.footprints.push(Footprint {
+        mask_margin: None,
+        mask_paste: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),

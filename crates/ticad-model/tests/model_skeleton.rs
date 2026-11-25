@@ -17,6 +17,7 @@ fn round_trip<T: Reflect + Clone + PartialEq + std::fmt::Debug>(item: &T) {
 
 fn pad() -> Pad {
     Pad {
+        mask_paste: Default::default(),
         number: "3".into(),
         kind: PadKind::Smd,
         shape: PadShape::Rect,
@@ -44,6 +45,8 @@ fn pad() -> Pad {
 
 fn footprint() -> Footprint {
     Footprint {
+        mask_margin: None,
+        mask_paste: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),

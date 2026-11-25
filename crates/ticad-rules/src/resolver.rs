@@ -304,7 +304,8 @@ impl Resolver {
     /// Solder mask expansion of pad `pad` of footprint `fp`: the pad's `mask_margin` in place of
     /// the board's `pad_to_mask`.
     pub fn mask_expansion(b: &Board, fp: u32, pad: u32) -> Nm {
-        b.footprints[fp as usize].pads[pad as usize].mask_margin.unwrap_or(b.rules.pad_to_mask)
+        let f = &b.footprints[fp as usize];
+        ticad_model::pad::resolve_mask_paste(b, f, &f.pads[pad as usize]).mask_margin
     }
 
     /// Thermal relief of pad `pad` of footprint `fp` connected to `zone`.

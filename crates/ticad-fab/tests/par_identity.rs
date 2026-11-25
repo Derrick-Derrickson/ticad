@@ -38,28 +38,31 @@ fn fnv(bytes: &[u8], mut h: u64) -> u64 {
 /// the generator before one task per file was introduced (re-recorded when the outline file gained
 /// its `G04 ticad fab` parameter comments; re-recorded for T1.085 review fixes, where the copper
 /// apertures of pads with a fabrication property (heatsink pads on RoyalBlue54L-Feather) carry
-/// their `AperFunction` as `%TA` attributes. Mask and paste output is unchanged by it).
+/// their `AperFunction` as `%TA` attributes. Re-recorded for T1.114: the mask and paste openings of pads with
+/// their own `solder_mask_margin` or `solder_paste_margin` (CM5_MINIMA_3, jetson-agx-thor-baseboard,
+/// One-Air-Max, RoyalBlue54L-Feather, StickHub, tinytapeout-demo, vme-wren) grow by them.
+/// Boards without such margins are unchanged.
 const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
-    ("CM5_MINIMA_3", "51666ce67a789bd4"),
+    ("CM5_MINIMA_3", "f7675c4e3fb1f3b1"),
     ("RoyalBlue54L-NFC-Antenna", "e064c22c01711662"),
-    ("RoyalBlue54L-Feather", "7702c83106c1e407"),
-    ("StickHub", "51e8062635c8a938"),
+    ("RoyalBlue54L-Feather", "bc01913898c07d2f"),
+    ("StickHub", "4238160ca077fa1c"),
     ("complex_hierarchy", "696fe5ed0947db2d"),
     ("ecc83-pp", "b7498db76585da4c"),
     ("ecc83-pp_v2", "84bc87c4f8154213"),
     ("interf_u", "3565e97387de362b"),
     // T1.091: the footprint text "${REFERENCE}" on F.Fab is plotted as the designator now.
-    ("jetson-agx-thor-baseboard", "957a2fcd65d3a1c1"),
+    ("jetson-agx-thor-baseboard", "0f90c56462ecb055"),
     ("kit-dev-coldfire-xilinx_5213", "f3ca8b945a6a2fca"),
     ("microwave", "b5ffa0dd7ea3673a"),
     ("multichannel_mixer-unrouted", "5e674c0ec8a56a7a"),
     ("multichannel_mixer", "c09fd6ea7a4b217a"),
-    ("One-Air-Max", "d82e06fe85ac806b"),
+    ("One-Air-Max", "327f31501c3dd0da"),
     ("pic_programmer", "b0a732712fab92ec"),
     ("sonde xilinx", "d280d1d911a2cb7d"),
-    ("tinytapeout-demo", "ce9f35e18c3450b4"),
+    ("tinytapeout-demo", "59fc12d9a1ca4512"),
     ("video", "63d0cc26eddfbd00"),
-    ("vme-wren", "e837f22c6fd0e92f"),
+    ("vme-wren", "4cfb56dbbcc89955"),
 ];
 
 // req: REQ_UI_293
