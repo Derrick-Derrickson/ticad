@@ -1871,7 +1871,7 @@ fn courtyard_polys(f: &Footprint) -> Option<Vec<Polys>> {
             p.push_ring(&pts);
         }
         let w = f.graphics.iter().filter(|g| g.layer == side).map(|g| g.width).max().unwrap_or(0);
-        out.push(if w > 0 { ticad_geom::poly::offset(p, w as f64 / 2.0, Join::Square) } else { p });
+        out.push(if w > 0 { ticad_geom::poly::offset(p, w as f64 / 2.0, Join::Miter) } else { p });
     }
     Some(out)
 }
@@ -1880,7 +1880,7 @@ fn courtyard_polys(f: &Footprint) -> Option<Vec<Polys>> {
 /// count, as the bounding-box test did.
 fn outlines_overlap(a: &[Polys], b: &[Polys]) -> bool {
     a.iter().any(|p| {
-        let grown = ticad_geom::poly::offset(p.clone(), 1.0, Join::Square);
+        let grown = ticad_geom::poly::offset(p.clone(), 1.0, Join::Miter);
         b.iter().any(|q| !ticad_geom::poly::intersection(grown.clone(), q.clone(), Rule::NonZero).is_empty())
     })
 }

@@ -60,13 +60,18 @@ fn req_lib_041_courtyard_overlap_uses_outline() {
 /// Two rectangular courtyards, `L1` at (0,0)-(1,1) and `R1` at (`x`,0)-(`x`+1,1), drawn as
 /// `fp_rect` with stroke `width` (mm) on F.CrtYd.
 fn rect_board_text(width: f64, x: f64) -> String {
-    let rect = |at: f64, uuid: &str| format!("(fp_rect (start {at} 0) (end {} 1) (stroke (width {width}) (type solid)) (fill none) (layer \"F.CrtYd\") (uuid \"{uuid}\"))", at + 1.0);
+    rect_board_text_xy(width, x, 0.0)
+}
+
+/// As `rect_board_text`, with `R1` also raised by `y` mm.
+fn rect_board_text_xy(width: f64, x: f64, y: f64) -> String {
+    let rect = |at: f64, up: f64, uuid: &str| format!("(fp_rect (start {at} {up}) (end {} {}) (stroke (width {width}) (type solid)) (fill none) (layer \"F.CrtYd\") (uuid \"{uuid}\"))", at + 1.0, up + 1.0);
     format!(
         "(kicad_pcb (version 20260206) (generator \"pcbnew\") (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (31 \"F.CrtYd\" user)) (net 0 \"\")\n\
          (footprint \"Lib:L\" (layer \"F.Cu\") (at 0 0) (uuid \"f1\") (property \"Reference\" \"L1\") (property \"Value\" \"v\")\n{}\n)\n\
          (footprint \"Lib:R\" (layer \"F.Cu\") (at 0 0) (uuid \"f2\") (property \"Reference\" \"R1\") (property \"Value\" \"v\")\n{}\n)\n)\n",
-        rect(0.0, "r1"),
-        rect(x, "r2")
+        rect(0.0, 0.0, "r1"),
+        rect(x, y, "r2")
     )
 }
 
@@ -93,6 +98,10 @@ fn req_lib_041_rect_courtyard_line_width_counts() {
     assert_eq!(count_for("w05-gap006", &rect_board_text(0.05, 1.06)), 0);
     // The same geometry with zero line width: the centre lines alone leave a 0.04 mm gap.
     assert_eq!(count_for("w0-gap004", &rect_board_text(0.0, 1.04)), 0);
+    // Diagonal neighbours meeting only at a corner: the grown boxes overlap by 0.01 mm at the
+    // corner, which needs the corners kept sharp.
+    assert_eq!(count_for("w05-diag004", &rect_board_text_xy(0.05, 1.04, 1.04)), 1);
+    assert_eq!(count_for("w05-diag006", &rect_board_text_xy(0.05, 1.06, 1.06)), 0);
 }
 
 /// `OPEN1` has a single courtyard segment (open outline), `R1` a closed 1 mm square, and `NOCY`
