@@ -211,6 +211,7 @@ fn item_ref(b: &Board, t: &str) -> Result<ItemRef, String> {
     match resolve(b, t)? {
         Target::Object(r) => Ok(r),
         Target::Design => Err("design: the design settings are not an object that rules apply to".into()),
+        Target::Layer(_) => Err("stack: a stack layer is not an object that rules apply to".into()),
     }
 }
 

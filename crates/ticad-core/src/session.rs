@@ -124,6 +124,7 @@ fn feeds_tables(op: &Op) -> bool {
         | Op::SetPadPin { .. }
         | Op::SetPadPinAt { .. }
         | Op::SetSetting { .. }
+        | Op::SetBoardPart(_)
         | Op::SetNetclasses { .. } => true,
         Op::Add(item) | Op::Insert { item, .. } | Op::Replace(item) => feeds_item(item),
         Op::Remove(r) => matches!(r.kind, ItemKind::Track | ItemKind::Via | ItemKind::Pad | ItemKind::Footprint | ItemKind::Stackup | ItemKind::Table | ItemKind::Graphic),

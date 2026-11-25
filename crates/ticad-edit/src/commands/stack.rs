@@ -1,8 +1,9 @@
 //! Layer stack, layer names, regions and bend lines (REQ_BRD_023, 024, 031, 032, 033, 040, 048,
 //! 055). Each command builds the new value of one board part and applies it as one
-//! `Op::SetBoardPart`, so one undo step restores the old part exactly. Stack settings other than
-//! these commands (copper weight and roughness, dielectric values, the copper finish) are
-//! `object.set design` properties in the `object` family.
+//! `Op::SetBoardPart`, so one undo step restores the old part exactly. The other stack settings
+//! are `object.set` in the `object` family: a layer's weight, roughness, thickness, colour and
+//! dielectric values as `object.set stack:<layer>`, and `stack.copper_finish` and
+//! `stack.via_plating` as `object.set design`.
 
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
@@ -65,13 +66,36 @@ fn span_message(e: SpanError) -> String {
     }
 }
 
-/// Number of tracks, vias, zones, graphics and pads on the board layer named `name`. A through
-/// via carries every copper layer, so it counts for each.
+/// Spans that `after` breaks and `before` does not, as one refusal naming them. A span that was
+/// already broken is not this edit's business, so it does not block the edit.
+fn broken_spans(before: &LayerStack, after: &LayerStack) -> Result<(), String> {
+    let was: Vec<&str> = before.invalid_spans().iter().map(|(s, _)| s.name.as_str()).collect();
+    let now: Vec<String> = after
+        .invalid_spans()
+        .into_iter()
+        .filter(|(s, _)| !was.contains(&s.name.as_str()))
+        .map(|(s, e)| format!("{} ({})", s.name, span_message(e)))
+        .collect();
+    if now.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("the edit would break via spans: {}; remove or change them first", now.join(", ")))
+    }
+}
+
+/// Number of tracks, vias, zones, graphics and pads on the board layer named `name`. A via
+/// counts on every copper layer from its first layer to its second in stack order, so a blind
+/// or buried via counts on the inner layers it passes through.
 fn objects_on(b: &Board, name: &str) -> usize {
     let Some(id) = b.layer_by_name(name) else { return 0 };
-    let through = |v: &ticad_model::board::Via| v.layers == (LayerId::F_CU, LayerId::B_CU);
+    let copper: Vec<LayerId> = b.stack.layers.iter().filter(|l| l.kind == StackKind::Copper).filter_map(|l| b.layer_by_name(&l.name)).collect();
+    let pos = |l: LayerId| copper.iter().position(|c| *c == l);
+    let through = |v: &ticad_model::board::Via| match (pos(v.layers.0), pos(v.layers.1), pos(id)) {
+        (Some(a), Some(c), Some(i)) => a.min(c) <= i && i <= a.max(c),
+        _ => v.layers.0 == id || v.layers.1 == id,
+    };
     b.tracks.iter().filter(|t| t.layer == id).count()
-        + b.vias.iter().filter(|v| v.layers.0 == id || v.layers.1 == id || through(v)).count()
+        + b.vias.iter().filter(|v| through(v)).count()
         + b.zones.iter().filter(|z| z.layers.contains(id)).count()
         + b.graphics.iter().filter(|g| g.layer == id).count()
         + b.footprints.iter().map(|f| f.pads.iter().filter(|p| p.layers.contains(id)).count() + f.graphics.iter().filter(|g| g.layer == id).count()).sum::<usize>()
@@ -92,6 +116,7 @@ fn insert_layer(e: &mut Engine, name: &str, kind: &str, thickness: Nm, at: i64) 
     }
     let at = usize::try_from(at.max(0)).unwrap_or(usize::MAX).min(s.layers.len());
     s.insert_layer(at, StackLayer::new(name, kind, thickness));
+    broken_spans(&b.stack, &s)?;
     apply(e, BoardPart::Stack(Box::new(s)))?;
     Ok(format!("inserted layer {name} at position {at}"))
 }
@@ -105,17 +130,20 @@ fn remove_layer(e: &mut Engine, name: &str) -> Result<String, String> {
         return Err(format!("layer {name} carries {n} object(s); remove or move them before removing the layer"));
     }
     s.layers.remove(i);
+    broken_spans(&b.stack, &s)?;
     apply(e, BoardPart::Stack(Box::new(s)))?;
     Ok(format!("removed layer {name}"))
 }
 
 fn move_layer(e: &mut Engine, name: &str, to: i64) -> Result<String, String> {
-    let mut s = board(e)?.stack.clone();
+    let b = board(e)?;
+    let mut s = b.stack.clone();
     let i = position(&s, name)?;
     let n = s.layers.len();
     let to = usize::try_from(to).ok().filter(|t| *t < n).ok_or_else(|| format!("position {to} is outside 0..{}", n - 1))?;
     let l = s.layers.remove(i);
     s.layers.insert(to, l);
+    broken_spans(&b.stack, &s)?;
     apply(e, BoardPart::Stack(Box::new(s)))?;
     Ok(format!("moved layer {name} to position {to}"))
 }
@@ -205,7 +233,7 @@ fn add_bend_line(e: &mut Engine, region_name: &str, line: &str, angle: f64, radi
     let sequence = u32::try_from(sequence).map_err(|_| "the sequence must be zero or more".to_string())?;
     let bl = BendLine { region: r.uuid.clone(), line: (Point::new(x0, y0), Point::new(x1, y1)), angle, radius, sequence };
     if let Some(problem) = region::bend_line_problem(b, &bl) {
-        return Err(problem.to_string());
+        return Err(format!("region {region_name}: {problem}"));
     }
     let mut lines = b.bend_lines.clone();
     lines.push(bl);

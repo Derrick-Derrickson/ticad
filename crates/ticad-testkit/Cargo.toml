@@ -9,4 +9,5 @@ ticad-edit = { path = "../ticad-edit" }
 ticad-engine = { path = "../ticad-engine" }
 ticad-dsl = { path = "../ticad-dsl" }
 ticad-mcp = { path = "../ticad-mcp" }
+ticad-model = { path = "../ticad-model" }
 serde_json = "1"
