@@ -1,7 +1,8 @@
 //! Condition expressions and their evaluator.
 
+use crate::areas::{membership, Membership};
 use crate::file::parse_len;
-use ticad_geom::prim::{gap, P};
+
 use ticad_geom::{ItemRef, Prim};
 use ticad_model::*;
 
@@ -250,16 +251,11 @@ pub struct Ctx<'a> {
 
 /// Area membership by (item, area name), filled before a parallel fan-out (`Resolver::prime_areas`)
 /// and only read during it. A miss is computed without being stored.
-pub type AreaCache = std::collections::HashMap<(ItemRef, String), bool>;
+pub type AreaCache = std::collections::HashMap<(ItemRef, String), Membership>;
 
 /// Whether any of `prims` touches a zone named `area` (wildcards allowed).
 pub fn area_hit(b: &Board, area: &str, prims: &[Prim]) -> bool {
-    b.zones.iter().filter(|z| wild_eq(area, &z.name)).any(|z| {
-        z.outline.iter().any(|ring| {
-            let poly = Prim::Poly { pts: ring.iter().map(|p| P::from(*p)).collect() };
-            prims.iter().any(|p| gap(p, &poly) <= 0.0)
-        })
-    })
+    membership(b, area, prims).intersects
 }
 
 /// The area names a condition tests with `intersectsArea`, `enclosedByArea` or `insideArea`
@@ -523,12 +519,13 @@ impl Ctx<'_> {
             "intersectsArea" | "enclosedByArea" | "insideArea" => {
                 let area = arg(0);
                 let cacheable = !s.prims.is_empty() && !matches!(s.item, ItemRef::Track(u32::MAX));
-                if let (true, Some(c)) = (cacheable, self.cache) {
-                    if let Some(v) = c.get(&(s.item, area.clone())) {
-                        return Val::B(*v);
-                    }
-                }
-                Val::B(area_hit(b, &area, s.prims))
+                let cached = match (cacheable, self.cache) {
+                    (true, Some(c)) => c.get(&(s.item, area.clone())).copied(),
+                    _ => None,
+                };
+                let m = cached.unwrap_or_else(|| membership(b, &area, s.prims));
+                // `intersectsArea` is any contact; `insideArea` and `enclosedByArea` need the whole item inside.
+                Val::B(if name == "intersectsArea" { m.intersects } else { m.inside })
             }
             // `A.hasComponentClass('X')`: KiCad's scope function; some class of the footprint matches.
             "hasComponentClass" => {

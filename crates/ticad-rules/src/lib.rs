@@ -3,6 +3,7 @@
 //!
 //! * `model`: `Rule`, `MinOptMax`, `LayerSel`.
 //! * `scope`: the condition-expression language and its evaluator.
+//! * `areas`: rule areas as scopes: item membership and the areas at a point.
 //! * `file`: the `.kicad_dru` reader and writer.
 //! * `diffpair`: differential pairs, inferred from names or defined by the user.
 //! * `profile`: capability profiles (named limits in a TOML file) as ordinary rules.
@@ -13,6 +14,7 @@
 //! * `xnet`: extended nets, signal paths through two-pin series passives.
 //! * `sets`: named rule sets assigned by reference to nets and net classes (REQ_RUL_010).
 
+pub mod areas;
 pub mod compclass;
 pub mod diffpair;
 pub mod groups;
@@ -29,6 +31,7 @@ pub mod stored;
 pub mod sets;
 pub mod xnet;
 
+pub use areas::{membership, BoardAreas, Membership};
 pub use compclass::{Limit, PlacementLimits, Side};
 pub use file::{parse_rules, write_rules};
 pub use model::{LayerSel, LayerValues, Layout, MinOptMax, Rule, RuleKind, RuleSet, Severity};
