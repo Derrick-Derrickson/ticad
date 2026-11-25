@@ -14,7 +14,9 @@ python = ["dep:pyo3"]
 
 [dependencies]
 ticad-engine = { path = "../ticad-engine" }
+ticad-model = { path = "../ticad-model" }
 pyo3 = { version = "0.29", features = ["auto-initialize"], optional = true }
 
 [dev-dependencies]
+ticad-core = { path = "../ticad-core" }
 ticad-edit = { path = "../ticad-edit" }
