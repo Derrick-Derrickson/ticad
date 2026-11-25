@@ -74,6 +74,23 @@ pub struct Settings {
     pub assignments: Vec<(String, String)>,
     /// Layer presets, in KiCad's stored shape (`board.layer_presets`).
     pub layer_presets: Vec<LayerPreset>,
+    /// Object-pair clearance cells (`board.design_settings.clearance_pairs`, REQ_RUL_031).
+    pub clearance_pairs: Vec<ClearancePairSetting>,
+}
+
+/// One cell of the object-pair clearance table: the two object-type names and the clearance in
+/// millimetres. The names are kept as written; the rules crate checks them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClearancePairSetting {
+    pub a: String,
+    pub b: String,
+    pub clearance: f64,
+}
+
+impl ClearancePairSetting {
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({ "a": self.a, "b": self.b, "clearance": self.clearance })
+    }
 }
 
 /// One layer preset as KiCad's `PARAM_LAYER_PRESET` stores it: `name`, `layers` (integer
@@ -144,6 +161,12 @@ pub fn settings_from_json(v: &Value) -> Settings {
                 s.assignments.push((net.clone(), cls.to_owned()));
             }
         }
+    }
+    for c in v.pointer("/board/design_settings/clearance_pairs").and_then(Value::as_array).into_iter().flatten() {
+        let (Some(a), Some(b), Some(clearance)) = (c.get("a").and_then(Value::as_str), c.get("b").and_then(Value::as_str), c.get("clearance").and_then(Value::as_f64)) else {
+            continue;
+        };
+        s.clearance_pairs.push(ClearancePairSetting { a: a.to_owned(), b: b.to_owned(), clearance });
     }
     for p in v.pointer("/board/layer_presets").and_then(Value::as_array).into_iter().flatten() {
         let Some(name) = p.get("name").and_then(Value::as_str) else { continue };

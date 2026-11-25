@@ -149,5 +149,12 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     s.keywords = ["rules", "reload", "netclass", "drc", "design"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("File/Reload rules".into());
     s.example = Some("rules.reload".into());
-    reg.register(s, Box::new(|e: &mut Engine, _| reply(e.reload_rules())))
+    reg.register(s, Box::new(|e: &mut Engine, _| reply(e.reload_rules())))?;
+
+    let mut s = spec("rules.load_profile", "Load capability profile", "Load a capability profile (a TOML file of named track, space, drill, annular ring, mask web and aspect ratio limits) as ordinary design rules, in one undoable commit that replaces the profile's earlier rules.");
+    s.keywords = ["rules", "profile", "limits", "fabricator", "capability", "drc"].iter().map(|k| k.to_string()).collect();
+    s.menu = Some("Edit/Load capability profile".into());
+    s.params = vec![ParamSpec::required("file", ParamType::Text)];
+    s.example = Some("rules.load_profile profiles/generic-class2.toml".into());
+    reg.register(s, Box::new(|e: &mut Engine, p| reply(e.load_profile(Path::new(p.str("file").unwrap_or_default())))))
 }
