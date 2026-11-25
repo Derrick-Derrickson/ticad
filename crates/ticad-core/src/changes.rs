@@ -63,6 +63,28 @@ impl ChangeSet {
         self.layer_areas = None;
     }
 
+    /// Add the changes of a later commit to this one (a commit scope's entry). The areas are
+    /// unioned, and the whole board stays whole.
+    pub(crate) fn absorb(&mut self, other: ChangeSet) {
+        self.added.extend(other.added);
+        self.removed.extend(other.removed);
+        self.modified.extend(other.modified);
+        self.nets.extend(other.nets);
+        self.settings.extend(other.settings);
+        match (self.area, other.area) {
+            (Some(a), Some(b)) => self.area = Some(a.union(&b)),
+            _ => self.set_whole_board(),
+        }
+        if other.layer_areas.is_none() {
+            self.set_whole_board();
+        } else if let (Some(theirs), Some(mine)) = (other.layer_areas, self.layer_areas.as_mut()) {
+            for (layer, r) in theirs {
+                let e = mine.entry(layer).or_insert(Rect::EMPTY);
+                *e = e.union(&r);
+            }
+        }
+    }
+
     /// Record one applied op. `applied` is the op as it was given, `inv` the inverse that
     /// `ops::apply` returned, `b` the board after the op, and `bounds` the area the op touched
     /// before and after it (`None` = the whole board).

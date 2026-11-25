@@ -43,6 +43,20 @@ pub struct Session {
     /// Length of the net table when history last moved (a commit, undo or redo): names past it
     /// were interned since, and belong to the next commit.
     net_mark: usize,
+    /// The open commit scope, if any (see [`Session::begin_scope`]).
+    scope: Option<Scope>,
+}
+
+/// A commit scope: the commits made while it is open are applied at once but recorded as one
+/// history entry, titled by the scope, when the outermost `end_scope` runs.
+struct Scope {
+    title: String,
+    /// The length of `inv` when each open (nested) scope began; empty when none is open.
+    marks: Vec<usize>,
+    /// The inverse of every operation applied so far, in application order.
+    inv: Vec<Op>,
+    /// What the applied operations changed, published when the entry is recorded.
+    changes: ChangeSet,
 }
 
 /// Bounding box of the geometry an op refers to on board `b` (None = unknown or everywhere).
@@ -173,6 +187,7 @@ impl Session {
             subscribers: Vec::new(),
             latest,
             net_mark,
+            scope: None,
         })
     }
 
@@ -321,6 +336,15 @@ impl Session {
                 }
             }
         }
+        // Inside a commit scope the change joins the scope's entry; the revision is published when
+        // the scope ends. The index is keyed by revision, so it is dropped now.
+        if let Some(scope) = self.scope.as_mut() {
+            scope.inv.extend(inv);
+            scope.changes.absorb(changes);
+            self.index = None;
+            ticad_model::annot::dimension::refresh_all(&mut self.board);
+            return Ok(());
+        }
         inv.reverse();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
         let title = title.map_or_else(|| label(&inv), str::to_owned);
@@ -328,6 +352,65 @@ impl Session {
         self.hist.push(title, self.user, inv, nets);
         self.touch(changes);
         Ok(())
+    }
+
+    /// Open a commit scope titled `title`: every commit made until the matching
+    /// [`end_scope`](Self::end_scope) is applied at once but recorded as one history entry (one
+    /// undo step) and one revision. Scopes nest: a nested begin joins the outermost scope, and
+    /// the outermost `end_scope` records the entry under the outer title.
+    pub fn begin_scope(&mut self, title: &str) {
+        match self.scope.as_mut() {
+            Some(scope) => {
+                let mark = scope.inv.len();
+                scope.marks.push(mark);
+            }
+            None => {
+                self.scope = Some(Scope {
+                    title: title.to_owned(),
+                    marks: vec![0],
+                    inv: Vec::new(),
+                    changes: ChangeSet::new(self.rev + 1),
+                });
+            }
+        }
+    }
+
+    /// Close the innermost scope, keeping its changes. The outermost close records the entry; a
+    /// scope that changed nothing records nothing. Does nothing when no scope is open.
+    pub fn end_scope(&mut self) {
+        let Some(scope) = self.scope.as_mut() else { return };
+        scope.marks.pop();
+        if scope.marks.is_empty() {
+            let Scope { title, mut inv, changes, .. } = self.scope.take().expect("scope is open");
+            // Nothing changed: no entry and no revision.
+            if inv.is_empty() {
+                return;
+            }
+            inv.reverse();
+            let nets = self.new_net_names();
+            self.hist.push(title, self.user, inv, nets);
+            self.touch(changes);
+        }
+    }
+
+    /// Close the innermost scope and undo every change made since it began, so the board is as it
+    /// was then. Closing the outermost scope this way leaves no entry and no revision. Does
+    /// nothing when no scope is open.
+    pub fn abort_scope(&mut self) {
+        let Some(scope) = self.scope.as_mut() else { return };
+        let mark = scope.marks.pop().unwrap_or(0);
+        let undo = scope.inv.split_off(mark);
+        let outermost = scope.marks.is_empty();
+        for op in undo.into_iter().rev() {
+            let r = ops::apply(&mut self.board, op);
+            debug_assert!(r.is_ok(), "scope rollback failed: {r:?}");
+        }
+        self.index = None;
+        if outermost {
+            self.scope = None;
+            // Names interned by the abandoned changes belong to no entry.
+            self.board.truncate_nets(self.net_mark);
+        }
     }
 
     /// Names interned since history last moved, which the commit being made takes over.
@@ -385,6 +468,9 @@ impl Session {
     }
 
     pub fn undo(&mut self) -> bool {
+        if self.scope.is_some() {
+            return false;
+        }
         let Some((i, g, nets)) = self.hist.step_back() else { return false };
         // Names interned since the last commit belong to no entry: drop them first.
         self.board.truncate_nets(self.net_mark);
@@ -398,6 +484,9 @@ impl Session {
     }
 
     pub fn redo(&mut self) -> bool {
+        if self.scope.is_some() {
+            return false;
+        }
         let Some((i, g, nets)) = self.hist.step_forward() else { return false };
         self.board.truncate_nets(self.net_mark);
         // The same names, in the same order, so they get the ids the commit's operations use.
