@@ -240,6 +240,36 @@ impl Session {
         })
     }
 
+    /// A read-only session over `snap`, for answering questions off the commit thread. It has no
+    /// history and no pipeline, and its snapshot is `snap` for good: it never sees later commits.
+    /// `path` is the file the board was opened from, as the live session reports it.
+    pub fn from_snapshot(snap: &Arc<Snapshot>, path: Option<PathBuf>) -> Session {
+        let board = (*snap.board).clone();
+        Session {
+            orig_board: board.clone(),
+            saved_netclasses: netclass_state(&board),
+            saved_rules: board.custom_rules.clone(),
+            net_mark: board.nets.len(),
+            board,
+            tree: Sexpr::List(Vec::new()),
+            path,
+            hist: History::new(),
+            user: 0,
+            checkpoints: BTreeMap::new(),
+            rev: snap.rev,
+            index: None,
+            dirty: Vec::new(),
+            dirty_floor: snap.rev,
+            notes: Vec::new(),
+            saved_rev: snap.rev,
+            subscribers: Vec::new(),
+            latest: Arc::new(Latest::new(snap.clone())),
+            pipeline: None,
+            scope_depth: 0,
+            scope: Vec::new(),
+        }
+    }
+
     /// The latest snapshot for readers (threads that hold it see new commits without locking).
     pub fn latest(&self) -> Arc<Latest> {
         self.latest.clone()

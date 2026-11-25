@@ -171,17 +171,16 @@ impl ServerHandler for TicadServer {
             return Err(ErrorData::resource_not_found(format!("no resource {uri}"), None));
         }
         let handle = self.handle.clone();
-        // Read on the commit thread, so the text is the board after the commands queued before it.
-        let read: Option<Result<String, EngineError>> = blocking(move || match uri.as_str() {
-            "ticad://board/summary" => handle.query(|e| e.info()),
-            "ticad://board/rules" => handle.query(|e| e.rules_text()),
-            _ => handle.query(|e| e.netlist_text()),
+        // Read from the newest snapshot, off the commit queue: a long command never holds it up.
+        let read: Result<String, EngineError> = blocking(move || {
+            handle.read(|e| match uri.as_str() {
+                "ticad://board/summary" => e.info(),
+                "ticad://board/rules" => e.rules_text(),
+                _ => e.netlist_text(),
+            })
         })
         .await?;
-        let text = match read {
-            Some(r) => r.map_err(|err| ErrorData::invalid_params(err.0, None))?,
-            None => return Err(ErrorData::internal_error("commit thread stopped", None)),
-        };
+        let text = read.map_err(|err| ErrorData::invalid_params(err.0, None))?;
         Ok(rmcp::model::ReadResourceResult::new(vec![rmcp::model::ResourceContents::text(text, request.uri.clone())]).into())
     }
 }

@@ -110,7 +110,9 @@ impl Tl for &EngineHandle {
         self.dispatcher()
     }
     fn tl_rev_path(&mut self) -> Option<(u64, String)> {
-        self.query(|e| e.session.as_ref().map(|s| (s.rev(), s.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default()))).flatten()
+        // From the newest snapshot: a look never waits behind a command that is running.
+        let path = EngineHandle::path(self);
+        self.latest().map(|s| (s.rev, path.map(|p| p.display().to_string()).unwrap_or_default()))
     }
     fn tl_board_text(&mut self) -> Option<String> {
         self.query(|e| e.session.as_ref().map(|s| s.to_kicad_string())).flatten()

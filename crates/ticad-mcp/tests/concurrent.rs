@@ -4,12 +4,14 @@
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::TryRecvError;
-use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use ticad_agent::refboard::{generate, RefSpec};
 use ticad_dsl::serve::{self, ServeState};
+use ticad_edit::commands::script::PluginState;
+use ticad_edit::registry::CommandSpec;
 use ticad_engine::command::Params;
 use ticad_engine::handle::EngineHandle;
 use ticad_engine::{Engine, Reply};
@@ -51,13 +53,87 @@ const SMALL: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
     (pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu") (uuid "pad-2"))))
 "#;
 
-/// An engine with `text` opened from a file in `dir`, on its commit thread.
-fn board_on_thread(dir: &Path, name: &str, text: &str) -> std::sync::Arc<EngineHandle> {
+/// Holds the commit thread on request. The command `test.block` says it has started and then
+/// does not return until the gate is released (or dropped), so while it runs the commit thread is
+/// busy for certain, whatever the machine's speed. Everything queued behind it waits.
+struct Gate {
+    started: Receiver<()>,
+    release: Sender<()>,
+    /// Receives when the engine (and with it the registry holding `test.block`) has been dropped.
+    gone: Receiver<()>,
+}
+
+/// Tells the gate that the engine is gone, when the registry that owns the handler drops it.
+struct Gone(Sender<()>);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        let _ = self.0.send(());
+    }
+}
+
+impl Gate {
+    /// Queue `test.block` and return once the commit thread is inside it.
+    fn hold(&self, h: &EngineHandle) -> Receiver<Reply> {
+        let held = h.invoke("test.block", Params::new());
+        self.started.recv_timeout(Duration::from_secs(60)).expect("the commit thread starts test.block");
+        held
+    }
+}
+
+impl Gate {
+    /// Wait until the commit thread has stopped and dropped the engine, which the caller has to
+    /// make happen first by dropping every handle. A test that ran the GPU DRC needs this: a
+    /// process that exits while the engine's GPU state is still being torn down can crash.
+    fn wait_engine_dropped(&self) {
+        self.gone.recv_timeout(Duration::from_secs(60)).expect("the engine is dropped once every handle is");
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        // Frees the commit thread even when a test fails while it is held.
+        let _ = self.release.send(());
+    }
+}
+
+/// An engine with `text` opened from a file in `dir`, on its commit thread, and the gate of its
+/// `test.block` command.
+fn board_on_thread(dir: &Path, name: &str, text: &str) -> (Arc<EngineHandle>, Gate) {
     let path = dir.join(name);
     std::fs::write(&path, text).expect("write board");
     let mut e = Engine::new();
     e.open(&path).unwrap_or_else(|err| panic!("open: {}", err.0));
-    spawn_engine(e)
+    let (started_tx, started) = mpsc::channel::<()>();
+    let (release, gate_rx) = mpsc::channel::<()>();
+    let (gone_tx, gone) = mpsc::channel::<()>();
+    let gone_guard = Gone(gone_tx);
+    let (started_tx, gate_rx) = (Mutex::new(started_tx), Mutex::new(gate_rx));
+    let mut reg = ticad_edit::commands::registry_with(PluginState::from_environment());
+    let mut spec = CommandSpec::new("test.block", "Block");
+    spec.description = "Test command: holds the commit thread until its gate is released.".into();
+    reg.register(
+        spec,
+        Box::new(move |_, _| {
+            let _ = &gone_guard;
+            let _ = started_tx.lock().expect("started lock").send(());
+            let _ = gate_rx.lock().expect("gate lock").recv();
+            Reply::text("released")
+        }),
+    )
+    .expect("register test.block");
+    e.set_dispatch(Arc::new(reg));
+    (spawn_engine(e), Gate { started, release, gone })
+}
+
+/// Run `f` on a thread and wait up to a minute for its result, so a call that is stuck behind
+/// the held commit thread fails the test instead of hanging it.
+fn answered<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(Duration::from_secs(60)).unwrap_or_else(|_| panic!("{what} was not answered while the commit thread was busy"))
 }
 
 /// One tl request from one client, through the same entry point as `ticad serve`.
@@ -69,33 +145,66 @@ fn client(h: &EngineHandle, st: &mut ServeState, text: &str) -> String {
 #[test]
 fn mcp_read_tools_answer_during_long_drc() {
     let dir = TempDir::new("drc");
-    let h = board_on_thread(&dir.0, "reference.kicad_pcb", &generate(&reference_spec()));
+    let (h, gate) = board_on_thread(&dir.0, "reference.kicad_pcb", &generate(&reference_spec()));
     let server = TicadServer::shared(h.clone());
-    // The full check is queued first. It runs as a foreground job, so the commit thread goes on.
+    // The commit thread is held, and the full check is queued behind the hold: the check cannot
+    // have answered, and a read that waited in the queue could not either.
+    let held = gate.hold(&h);
     let drc = h.invoke("check.drc", Params::new());
-    let info = server.call_generated("board_info", None).expect("board_info is a generated tool");
+    let s = server.clone();
+    let info = answered("board_info", move || s.call_generated("board_info", None).expect("board_info is a generated tool"));
     let text = tool_text(&info);
     assert!(text.contains("outline"), "board_info text: {text}");
-    // The read came back while the check was still running, so it did not wait for the check.
-    assert!(matches!(drc.try_recv(), Err(TryRecvError::Empty)), "the check finished before the read was answered");
+    let s = server.clone();
+    let args = serde_json::json!({ "limit": 3 });
+    let unrouted = answered("unrouted", move || s.call_generated("unrouted", args.as_object()).expect("unrouted is a generated tool"));
+    assert!(!tool_text(&unrouted).is_empty());
+    assert!(matches!(drc.try_recv(), Err(TryRecvError::Empty)), "the check answered before the commit thread was released");
+    let _ = gate.release.send(());
+    assert_eq!(held.recv_timeout(Duration::from_secs(60)).expect("test.block replies").text, "released");
     let r = drc.recv_timeout(Duration::from_secs(120)).expect("check.drc replies");
     assert!(!r.is_error, "{}", r.text);
     assert!(r.text.starts_with("DRC "), "{}", r.text);
+    drop(server);
+    drop(h);
+    gate.wait_engine_dropped();
 }
 
 #[test]
 fn mcp_read_tools_answer_during_zone_fill() {
     let dir = TempDir::new("fill");
-    let h = board_on_thread(&dir.0, "reference.kicad_pcb", &generate(&reference_spec()));
+    let (h, gate) = board_on_thread(&dir.0, "reference.kicad_pcb", &generate(&reference_spec()));
     let server = TicadServer::shared(h.clone());
-    // A zone fill is not a deferred check: it is a command that writes the board. Its work runs
-    // off the commit thread, so a read queued after it is answered before it finishes.
+    let held = gate.hold(&h);
     let fill = h.invoke("zone.fill_all", Params::new());
-    let info = server.call_generated("board_info", None).expect("board_info is a generated tool");
+    let s = server.clone();
+    let info = answered("board_info", move || s.call_generated("board_info", None).expect("board_info is a generated tool"));
     assert!(tool_text(&info).contains("outline"));
-    assert!(matches!(fill.try_recv(), Err(TryRecvError::Empty)), "the fill finished before the read was answered");
+    assert!(matches!(fill.try_recv(), Err(TryRecvError::Empty)), "the fill answered before the commit thread was released");
+    drop(gate);
+    held.recv_timeout(Duration::from_secs(60)).expect("test.block replies");
     let r = fill.recv_timeout(Duration::from_secs(120)).expect("zone.fill_all replies");
     assert!(!r.is_error, "{}", r.text);
+}
+
+#[test]
+fn mcp_resources_and_reads_come_from_the_snapshot_not_the_queue() {
+    let dir = TempDir::new("snapshot");
+    let (h, gate) = board_on_thread(&dir.0, "small.kicad_pcb", SMALL);
+    let held = gate.hold(&h);
+    // A command queued behind the hold changes the board; reads before it see the old board.
+    let mv = h.invoke("object.set", Params::new().with("target", ticad_engine::command::Value::Text("R1".into())).with("props", ticad_engine::command::Value::Text("Value=1k".into())));
+    let hh = h.clone();
+    let (summary, netlist) = answered("resources", move || (hh.read(|e| e.info()), hh.read(|e| e.netlist_text())));
+    assert!(summary.expect("summary").contains("1 footprints"));
+    assert!(netlist.expect("netlist").contains("R1"));
+    let hh = h.clone();
+    let r = answered("query.net", move || hh.invoke_read("query.net", Params::new().with("net", ticad_engine::command::Value::Text("N1".into()))));
+    assert!(!r.is_error, "{}", r.text);
+    assert!(matches!(mv.try_recv(), Err(TryRecvError::Empty)), "the queued command ran while the commit thread was held");
+    drop(gate);
+    held.recv_timeout(Duration::from_secs(60)).expect("test.block replies");
+    mv.recv_timeout(Duration::from_secs(60)).expect("queued command replies");
 }
 
 /// The text of a tool result, as the client receives it.
@@ -113,7 +222,7 @@ fn free_port() -> String {
 #[test]
 fn serve_answers_a_second_client_while_a_drc_runs() {
     let dir = TempDir::new("serve-drc");
-    let h = board_on_thread(&dir.0, "reference.kicad_pcb", &generate(&reference_spec()));
+    let (h, gate) = board_on_thread(&dir.0, "reference.kicad_pcb", &generate(&reference_spec()));
     let port = free_port();
     let st = Arc::new(ServeState::new("serve-drc-test"));
     let (hh, ss, p) = (h.clone(), st.clone(), port.clone());
@@ -123,21 +232,26 @@ fn serve_answers_a_second_client_while_a_drc_runs() {
             serve::handle(&mut target, &ss, &text)
         });
     });
-    // The first client's request is a full check. Its connection has its own thread.
+    // The first look subscribes to the board's changes, which the commit thread answers; it is
+    // made before the thread is held.
+    let first = (0..200)
+        .find_map(|_| serve::request(&port, "@@rev").ok().or_else(|| {
+            thread::sleep(Duration::from_millis(10));
+            None
+        }))
+        .expect("serve answers");
+    assert!(first.split_whitespace().next().and_then(|g| g.parse::<u64>().ok()).is_some(), "{first}");
+    let held = gate.hold(&h);
+    // The first client's request is a full check; it queues behind the held commit thread and
+    // cannot finish until the gate opens. Its connection has its own thread.
     let drc_port = port.clone();
     let drc = thread::spawn(move || serve::request(&drc_port, "drc\n"));
     // The second client's look is answered while the check runs: no request waits for another.
-    let look = (0..200)
-        .find_map(|_| match serve::request(&port, "@@rev") {
-            Ok(s) => Some(s),
-            Err(_) => {
-                thread::sleep(Duration::from_millis(10));
-                None
-            }
-        })
-        .expect("serve answers");
+    let look = answered("the second client's look", move || serve::request(&port, "@@rev").expect("serve answers"));
     assert!(look.split_whitespace().next().and_then(|g| g.parse::<u64>().ok()).is_some(), "{look}");
-    assert!(!drc.is_finished(), "the second client waited for the check");
+    assert!(!drc.is_finished(), "the check answered while the commit thread was held");
+    drop(gate);
+    held.recv_timeout(Duration::from_secs(60)).expect("test.block replies");
     let reply = drc.join().expect("drc thread").expect("drc reply");
     assert!(!reply.contains("error"), "{reply}");
 }
@@ -145,7 +259,7 @@ fn serve_answers_a_second_client_while_a_drc_runs() {
 #[test]
 fn serve_two_clients_see_one_history() {
     let dir = TempDir::new("serve");
-    let h = board_on_thread(&dir.0, "small.kicad_pcb", SMALL);
+    let (h, _gate) = board_on_thread(&dir.0, "small.kicad_pcb", SMALL);
     let mut a = ServeState::new("client-a");
     let mut b = ServeState::new("client-b");
 
@@ -174,7 +288,7 @@ fn serve_two_clients_see_one_history() {
 #[test]
 fn query_text_is_the_board_after_the_commands_queued_before_it() {
     let dir = TempDir::new("query");
-    let h = board_on_thread(&dir.0, "small.kicad_pcb", SMALL);
+    let (h, _gate) = board_on_thread(&dir.0, "small.kicad_pcb", SMALL);
     let _ = h.invoke("board.info", Params::new());
     let r: Reply = h.invoke_wait("board.info", Params::new());
     assert!(!r.is_error, "{}", r.text);

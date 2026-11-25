@@ -438,7 +438,9 @@ impl Engine {
     /// `STAGE_WAIT`, and then reports the stall as an error.
     fn stage_part<T: std::any::Any + Send + Sync>(&self, key: &str) -> R<Arc<T>> {
         let s = self.s()?;
-        let p = self.pipeline.as_ref().ok_or_else(|| EngineError("no pipeline for the open board".into()))?;
+        let Some(p) = self.pipeline.as_ref() else {
+            return self.stage_part_frozen(key, &s.snapshot());
+        };
         let t0 = std::time::Instant::now();
         loop {
             if let Some(v) = pipeline::current::<T>(&s.snapshot(), key) {
@@ -453,6 +455,34 @@ impl Engine {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
+    }
+
+    /// Stage `key` of a frozen snapshot (a reader engine has no pipeline): the part the pipeline
+    /// attached to it, or else the part worked out here from the snapshot's board. Only the
+    /// index and connectivity stages can be worked out this way.
+    fn stage_part_frozen<T: std::any::Any + Send + Sync>(&self, key: &str, snap: &ticad_core::Snapshot) -> R<Arc<T>> {
+        if let Some(v) = pipeline::current::<T>(snap, key) {
+            return Ok(v);
+        }
+        let made: Arc<dyn std::any::Any + Send + Sync> = if key == pipeline::index::KEY {
+            Arc::new(ticad_geom::ItemIndex::build(&snap.board))
+        } else if key == pipeline::conn::KEY {
+            let idx = self.stage_part_frozen::<ticad_geom::ItemIndex>(pipeline::index::KEY, snap)?;
+            Arc::new(ticad_conn::compute(&snap.board, idx.copper()))
+        } else {
+            return err(format!("stage '{key}' is not available on a snapshot reader"));
+        };
+        made.downcast::<T>().map_err(|_| EngineError(format!("stage '{key}' has another type")))
+    }
+
+    /// A read-only engine over `snap`, for answering questions off the commit thread. It holds a
+    /// copy of the board as of `snap`, no pipeline and no jobs, and starts no thread. Commands
+    /// that change state must not be run on it.
+    pub fn reader(snap: Option<&Arc<ticad_core::Snapshot>>, path: Option<std::path::PathBuf>, dispatch: Option<Arc<dyn command::Dispatch>>) -> Engine {
+        let mut e = Engine::new();
+        e.session = snap.map(|s| Session::from_snapshot(s, path));
+        e.dispatch = dispatch;
+        e
     }
 
     pub fn net(&self, name: &str) -> R<String> {
@@ -953,8 +983,8 @@ impl Engine {
     }
 
     /// `zone.fill_all` as a command reply. The fill is worked out off the commit thread; if the
-    /// board moved on meanwhile it is worked out again on the commit thread, so it is never applied
-    /// to a board it was not made for.
+    /// board moved on meanwhile the command fails and changes nothing (as `route.finish` does), so
+    /// the fill is never applied to a board it was not made for and never runs on the commit thread.
     pub fn fill_all_reply(&mut self) -> Reply {
         let r = (|| -> R<Reply> {
             let stale = self.stale_zones()?;
@@ -966,7 +996,7 @@ impl Engine {
                     if e.s().is_ok_and(|s| s.rev() == rev) {
                         text_reply(e.apply(ops).map(|()| msg))
                     } else {
-                        text_reply(e.fill_zones())
+                        Reply::error("the board changed while zone.fill_all ran, so nothing was changed: run zone.fill_all again")
                     }
                 },
             ))

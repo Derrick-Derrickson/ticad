@@ -62,12 +62,14 @@ struct Published {
     /// The command registry, as installed on the engine now (None: no registry). ArcSwap needs a
     /// sized pointer, so the registry's `Arc` is itself boxed in an `Arc`.
     dispatch: ArcSwapOption<Arc<dyn Dispatch>>,
+    /// The file of the current board (None: no board, or one that has no file).
+    path: ArcSwapOption<std::path::PathBuf>,
 }
 
 impl EngineHandle {
     /// Move `engine` onto a new commit thread and return a handle to it.
     pub fn spawn(engine: Engine) -> EngineHandle {
-        let published = Arc::new(Published { latest: ArcSwapOption::new(current(&engine)), dispatch: ArcSwapOption::new(engine.dispatcher().map(Arc::new)) });
+        let published = Arc::new(Published { latest: ArcSwapOption::new(current(&engine)), dispatch: ArcSwapOption::new(engine.dispatcher().map(Arc::new)), path: ArcSwapOption::new(engine.board_path().map(Arc::new)) });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
         thread::Builder::new()
@@ -114,6 +116,30 @@ impl EngineHandle {
         out.downcast::<T>().ok().map(|b| *b)
     }
 
+    /// Answer `f` from the newest snapshot, on the calling thread: it never enters the commit
+    /// queue, so it is not delayed by a command that is running or queued. `f` gets a read-only
+    /// engine over that snapshot (see `Engine::reader`); with no board open the engine has none.
+    pub fn read<T>(&self, f: impl FnOnce(&Engine) -> T) -> T {
+        // The path is loaded before the snapshot: a board opened in between gives a path that is
+        // older, never one for a board the snapshot is not of.
+        let path = self.published.path.load_full().map(|p| (*p).clone());
+        let snap = self.latest();
+        f(&Engine::reader(snap.as_ref(), path, self.dispatcher()))
+    }
+
+    /// Run the read-only command `id` against the newest snapshot on the calling thread, without
+    /// entering the commit queue. The caller must know the command only reads (its spec says
+    /// `read_only`) and needs nothing of the live engine but the board.
+    pub fn invoke_read(&self, id: &str, params: Params) -> Reply {
+        let path = self.published.path.load_full().map(|p| (*p).clone());
+        let snap = self.latest();
+        let mut e = Engine::reader(snap.as_ref(), path, self.dispatcher());
+        match catch_unwind(AssertUnwindSafe(|| e.invoke(id, params))) {
+            Ok(r) => r,
+            Err(p) => Reply::error(format!("command '{id}' failed: {}", panic_text(&*p))),
+        }
+    }
+
     /// Run `id` and block until its reply arrives (for headless callers).
     pub fn invoke_wait(&self, id: &str, params: Params) -> Reply {
         match self.invoke(id, params).recv() {
@@ -127,6 +153,12 @@ impl EngineHandle {
     /// new board's snapshot once that command has been answered.
     pub fn latest(&self) -> Option<Arc<Snapshot>> {
         self.published.latest.load_full().map(|l| l.load())
+    }
+
+    /// The file of the current board, as of the last answered command. Takes no lock and does not
+    /// wait for the commit thread.
+    pub fn path(&self) -> Option<std::path::PathBuf> {
+        self.published.path.load_full().map(|p| (*p).clone())
     }
 
     /// Subscribe to the change sets of every later revision, in revision order. The commit
@@ -160,6 +192,7 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
     let now = current(engine);
     published.latest.store(now.clone());
     published.dispatch.store(engine.dispatcher().map(Arc::new));
+    published.path.store(engine.board_path().map(Arc::new));
     subs.retain_mut(|sub| {
         while let Ok(cs) = sub.feed.try_recv() {
             if sub.out.send(cs).is_err() {
