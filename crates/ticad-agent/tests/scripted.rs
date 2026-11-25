@@ -242,3 +242,42 @@ fn tool_calls_are_transcribed_as_replayable_tl() {
     assert_eq!(ticad_agent::toolagent::tool_tl(&reg, &name, &serde_json::json!({})).as_deref(), Some("test.ping"));
     assert_eq!(ticad_agent::toolagent::tool_tl(&reg, "no_such_tool", &serde_json::json!({})), None);
 }
+
+fn run_turns(e: &mut Engine, turns: &[&str]) -> RunStats {
+    let turns = turns.iter().map(|t| t.to_string()).collect();
+    let mut agent = Agent::new(Scripted { turns, requests: vec![] }, AgentConfig { verbose: false, ..Default::default() }, e, "test");
+    agent.run(e, &mut |_| {})
+}
+
+#[test]
+fn checkpoint_restore_inside_a_run_does_not_land_the_rolled_back_work() {
+    let mut reference = multichannel();
+    let st = run_turns(&mut reference, &["@IC1.5\n> @R2.2\n.\ndone\n"]);
+    assert!(st.accepted, "{st:?}");
+    let want = reference.board().unwrap().tracks.len();
+
+    let mut e = multichannel();
+    let before = e.board().unwrap().tracks.len();
+    let entries = e.s().unwrap().history().len();
+    // Experiment on one connection, roll it back, then do the real one.
+    let st = run_turns(&mut e, &["ck a\n@RV3.2\n> @C10.1\n.\nrs a\n@IC1.5\n> @R2.2\n.\ndone\n"]);
+    assert!(st.finished && st.accepted && st.rejects == 0, "{st:?}");
+    let got = e.board().unwrap().tracks.len();
+    assert!(got > before);
+    assert_eq!(got, want, "the rolled-back experiment must not land");
+    assert_eq!(e.s().unwrap().history().len(), entries + 1);
+    e.undo().unwrap();
+    assert_eq!(e.board().unwrap().tracks.len(), before);
+}
+
+#[test]
+fn users_checkpoint_is_reachable_in_a_run_but_is_not_landed_as_operations() {
+    let mut e = multichannel();
+    e.s_mut().unwrap().checkpoint("mine");
+    let tracks = e.board().unwrap().tracks.len();
+    let st = run_turns(&mut e, &["rs mine\ndone\n"]);
+    assert!(st.finished && st.rejects == 0, "{st:?}");
+    assert!(!st.accepted, "{st:?}");
+    assert!(st.stop.contains("checkpoint"), "{st:?}");
+    assert_eq!(e.board().unwrap().tracks.len(), tracks);
+}

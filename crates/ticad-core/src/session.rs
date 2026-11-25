@@ -58,6 +58,11 @@ pub struct Session {
     /// Every operation this session has applied, in order (undo and redo included), when the
     /// session is a working copy (see [`Session::working_copy`]). None on an ordinary session.
     log: Option<Vec<Op>>,
+    /// On a working copy: the log as it stood when each checkpoint was taken, so a restore can cut
+    /// the log back to match. None for a checkpoint the copy inherited: no operations lead to it.
+    ck_logs: BTreeMap<String, Option<Vec<Op>>>,
+    /// A working copy was restored to an inherited checkpoint, so its log no longer describes it.
+    log_foreign: bool,
 }
 
 /// One commit made inside a scope: its inverse operations and the net names it interned.
@@ -241,6 +246,8 @@ impl Session {
             scope_depth: 0,
             scope: Vec::new(),
             log: None,
+            ck_logs: BTreeMap::new(),
+            log_foreign: false,
         })
     }
 
@@ -261,7 +268,7 @@ impl Session {
             path: None,
             hist,
             user: self.user,
-            checkpoints: BTreeMap::new(),
+            checkpoints: self.checkpoints.clone(),
             rev: 0,
             index: None,
             dirty: Vec::new(),
@@ -276,6 +283,8 @@ impl Session {
             scope_depth: 0,
             scope: Vec::new(),
             log: Some(Vec::new()),
+            ck_logs: self.checkpoints.keys().map(|k| (k.clone(), None)).collect(),
+            log_foreign: false,
         }
     }
 
@@ -284,6 +293,13 @@ impl Session {
     /// ordinary session.
     pub fn take_log(&mut self) -> Vec<Op> {
         self.log.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Does the log of a working copy still describe its board? False after a restore of a
+    /// checkpoint that was taken before the copy was made: the board is then not the original
+    /// plus the log, and the log must not be applied to the original.
+    pub fn log_complete(&self) -> bool {
+        !self.log_foreign
     }
 
     /// The latest snapshot for readers (threads that hold it see new commits without locking).
@@ -378,6 +394,9 @@ impl Session {
 
     /// Re-read the project rules (`.kicad_pro` netclasses, `.kicad_dru`) next to the board.
     pub fn reload_rules(&mut self) -> Result<(), SessionError> {
+        if self.log.is_some() {
+            return Err(SessionError("the project rules cannot be re-read on a working copy".into()));
+        }
         let Some(path) = self.path.clone() else { return Ok(()) };
         let fresh = ticad_model::read::board_from_tree(&self.tree, Some(&path)).map_err(|e| SessionError(e.to_string()))?;
         self.board.rules = fresh.rules.clone();
@@ -758,11 +777,24 @@ impl Session {
 
     pub fn checkpoint(&mut self, name: &str) {
         self.checkpoints.insert(name.to_owned(), Arc::new(self.board.clone()));
+        if let Some(log) = &self.log {
+            self.ck_logs.insert(name.to_owned(), if self.log_foreign { None } else { Some(log.clone()) });
+        }
     }
 
     pub fn restore(&mut self, name: &str) -> Result<(), SessionError> {
         let b = self.checkpoints.get(name).ok_or_else(|| SessionError(format!("no checkpoint '{name}'")))?;
         self.scope.clear();
+        if self.log.is_some() {
+            // The operations after the checkpoint are rolled back, as undo does.
+            match self.ck_logs.get(name).cloned().flatten() {
+                Some(l) => {
+                    self.log = Some(l);
+                    self.log_foreign = false;
+                }
+                None => self.log_foreign = true,
+            }
+        }
         self.board = Board::clone(b);
         self.net_mark = self.board.nets.len();
         self.hist.clear();
