@@ -244,6 +244,9 @@ fn reflect_round_trip_existing_kinds() {
     f.locked = false;
     // The source carries the typed parameters (T1.099) so each one differs from the destination.
     let mut src = footprint();
+    // The BOM and placement-file flags (REQ_BRD_198, REQ_BRD_199) differ from the destination too.
+    src.attrs.exclude_from_bom = true;
+    src.attrs.exclude_from_pos_files = true;
     src.overrides.mask_margin = Some(4);
     src.overrides.paste_margin = Some(-2);
     src.mask_paste = ticad_model::pad::MaskPaste {

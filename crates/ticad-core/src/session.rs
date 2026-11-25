@@ -94,7 +94,7 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             (Some(a), Some(b)) => a.union(&b),
             _ => return None,
         },
-        Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetNetclasses { .. } | Op::SetBoardPart(_) => return None,
+        Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) => return None,
         Op::Group(ops) => {
             let mut r = Rect::EMPTY;
             for o in ops {
@@ -112,7 +112,7 @@ fn feeds_tables(op: &Op) -> bool {
     let feeds_item = |i: &Item| matches!(i, Item::Track(_) | Item::Via(_) | Item::Pad(_) | Item::Footprint(_) | Item::Stackup(_) | Item::Table(_) | Item::Graphic(_));
     match op {
         Op::Group(ops) => ops.iter().any(feeds_tables),
-        Op::SetZoneFills { .. } | Op::SetNet { .. } | Op::SetNetGroups(_) => false,
+        Op::SetZoneFills { .. } | Op::SetNet { .. } | Op::SetNetGroups(_) | Op::SetRooms(_) => false,
         Op::AddTrack(_)
         | Op::RemoveTrack { .. }
         | Op::AddVia(_)
@@ -794,7 +794,7 @@ fn label(inv: &[Op]) -> String {
             Op::PlaceFootprint { reference, .. } | Op::FlipFootprint { reference, .. } => moved.push(reference),
             Op::SetZoneFills { .. } => fills += 1,
             Op::SetNet { .. } | Op::SetPadNet { .. } => nets += 1,
-            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::SetPadPin { .. } | Op::SetPadPinAt { .. } | Op::Group(_) | Op::SetNetGroups(_) | Op::SetNetclasses { .. } | Op::SetBoardPart(_) => other += 1,
+            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::SetPadPin { .. } | Op::SetPadPinAt { .. } | Op::Group(_) | Op::SetNetGroups(_) | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) => other += 1,
         }
     }
     let mut parts = Vec::new();

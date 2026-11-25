@@ -35,7 +35,7 @@ license = "GPL-3.0-or-later"
 # Keep debug builds small: line tables for our crates (backtraces keep file:line),
 # no debug info for dependencies.
 [profile.dev]
-debug = "line-tables-only"
+debug = false
 
 [profile.dev.package."*"]
 debug = false

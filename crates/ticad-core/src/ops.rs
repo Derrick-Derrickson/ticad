@@ -63,6 +63,9 @@ pub enum Op {
     /// Replace one board-level part as a whole (the layer stack, the fabrication parameters, the
     /// layer definitions or the bend lines). Its inverse is the same op with the old value.
     SetBoardPart(BoardPart),
+    /// Replace the room bindings of the board (REQ_BRD_140), keyed by the uuid of the room's
+    /// keep-out zone, as a whole. Its inverse is the same op with the old bindings.
+    SetRooms(std::collections::BTreeMap<String, ticad_model::area::RoomBinding>),
 }
 
 /// A board-level part that a stack, layer or region command replaces whole (REQ_BRD_031 to
@@ -239,8 +242,28 @@ impl std::fmt::Display for OpError {
 }
 impl std::error::Error for OpError {}
 
+thread_local! {
+    /// The seed and counter of the deterministic uuid sequence of this thread, when one is set.
+    static UUID_SEQUENCE: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// A fresh uuid: random, or, on a thread where [`set_uuid_sequence`] set a sequence, the next one of it.
 pub fn new_uuid() -> String {
-    uuid::Uuid::new_v4().to_string()
+    UUID_SEQUENCE.with(|c| match c.get() {
+        Some((seed, n)) => {
+            c.set(Some((seed, n + 1)));
+            uuid::Uuid::from_u64_pair(seed, n).to_string()
+        }
+        None => uuid::Uuid::new_v4().to_string(),
+    })
+}
+
+/// Make [`new_uuid`] deterministic on the calling thread: from now on it returns the uuids of the
+/// sequence that starts at `(seed, 0)`. Two runs of one command from the same sequence give the
+/// same uuids, so their saved boards can be compared (the parity kit does this). `None` restores
+/// random uuids.
+pub fn set_uuid_sequence(seq: Option<(u64, u64)>) {
+    UUID_SEQUENCE.with(|c| c.set(seq));
 }
 
 /// Apply one op, returning its inverse.
@@ -439,6 +462,10 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
         Op::SetNetGroups(groups) => {
             let old = std::mem::replace(&mut b.net_groups, groups);
             Ok(Op::SetNetGroups(old))
+        }
+        Op::SetRooms(rooms) => {
+            let old = std::mem::replace(&mut b.rooms, rooms);
+            Ok(Op::SetRooms(old))
         }
         Op::SetNetclasses { classes, net_to_class } => {
             let rules = std::sync::Arc::make_mut(&mut b.rules);
