@@ -45,6 +45,17 @@ pub fn data_dir() -> Option<PathBuf> {
     }
 }
 
+/// System-wide data directories of the platform, most specific first (not checked for existence).
+pub fn system_data_dirs() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        env_dir("PROGRAMDATA").into_iter().collect()
+    } else if cfg!(target_os = "macos") {
+        vec!["/Library/Application Support".into()]
+    } else {
+        vec!["/usr/local/share".into(), "/usr/share".into()]
+    }
+}
+
 /// Directories searched for system fonts, existing ones only.
 pub fn system_font_dirs() -> Vec<PathBuf> {
     let mut c: Vec<PathBuf> = Vec::new();

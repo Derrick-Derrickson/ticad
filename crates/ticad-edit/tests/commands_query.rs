@@ -121,6 +121,8 @@ fn commands_query_make_no_commit() {
         ("object.props", Params::new().text("kind", "track")),
         ("view.units", Params::new().text("unit", "mm")),
         ("view.toggle_units", Params::new()),
+        ("plugin.list", Params::new()),
+        ("plugin.reload", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

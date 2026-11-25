@@ -76,8 +76,7 @@ fn save_or_exit(e: &mut Engine, out: Option<&str>) -> String {
 }
 
 fn open(path: &str) -> Engine {
-    let mut e = Engine::new();
-    e.set_dispatch(std::sync::Arc::new(ticad_edit::commands::registry()));
+    let mut e = ticad_dsl::front_end_engine();
     if let Err(err) = e.open(&PathBuf::from(path)) {
         eprintln!("ticad: {err}");
         std::process::exit(1);
@@ -108,7 +107,7 @@ fn main() {
                 }
                 v
             };
-            let mut e = Engine::new();
+            let mut e = ticad_dsl::front_end_engine();
             if let Some(p) = args.get(1) {
                 if let Err(err) = e.open(&PathBuf::from(p)) {
                     eprintln!("ticad: {err}");
@@ -242,7 +241,7 @@ fn main() {
                     std::process::exit(2);
                 })
             });
-            let mut e = Engine::new();
+            let mut e = ticad_dsl::front_end_engine();
             match e.new_board(std::path::Path::new(&args[1]), layers, &planes, outline) {
                 Ok(m) => sayln!("{m}"),
                 Err(err) => {

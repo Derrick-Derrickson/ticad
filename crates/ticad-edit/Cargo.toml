@@ -9,6 +9,9 @@ ticad-core = { path = "../ticad-core" }
 ticad-engine = { path = "../ticad-engine" }
 ticad-model = { path = "../ticad-model" }
 ticad-render = { path = "../ticad-render" }
+ticad-script = { path = "../ticad-script" }
+ticad-platform = { path = "../ticad-platform" }
+serde_json = "1"
 ticad-rules = { path = "../ticad-rules" }
 
 [dev-dependencies]
