@@ -27,7 +27,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("place".into());
     s.example = Some("place.move U1 x=12.5 y=30 rotation=90".into());
     s.params = vec![
-        ParamSpec::required("ref", ParamType::Text),
+        ParamSpec::required("reference", ParamType::Text),
         coord("x"),
         coord("y"),
         ParamSpec::optional_keep("rotation", ParamType::Angle).unit("deg"),
@@ -37,7 +37,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         Box::new(|e, p| {
             let len = |n: &str| p.length(n).map(nm_to_mm);
             let rot = p.num("rotation");
-            reply(e.place(p.str("ref").unwrap_or(""), len("x"), len("y"), rot))
+            reply(e.place(p.str("reference").unwrap_or(""), len("x"), len("y"), rot))
         }),
     )?;
 

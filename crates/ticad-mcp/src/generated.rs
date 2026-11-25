@@ -18,6 +18,17 @@ fn json_type(ty: ParamType) -> Json {
         ParamType::Num | ParamType::Angle => json!("number"),
         ParamType::Bool => json!("boolean"),
         ParamType::Length => json!(["number", "string"]),
+        ParamType::TextList | ParamType::NumList | ParamType::PointList => json!("array"),
+    }
+}
+
+/// The JSON item schema of a list parameter.
+fn items_json(ty: ParamType) -> Option<Json> {
+    match ty {
+        ParamType::TextList => Some(json!({"type": "string"})),
+        ParamType::NumList => Some(json!({"type": "number"})),
+        ParamType::PointList => Some(json!({"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2})),
+        _ => None,
     }
 }
 
@@ -45,6 +56,9 @@ fn param_schema(p: &ParamSpec) -> Json {
     }
     let mut o = JsonObject::new();
     o.insert("type".into(), json_type(p.ty));
+    if let Some(items) = items_json(p.ty) {
+        o.insert("items".into(), items);
+    }
     o.insert("description".into(), json!(desc));
     if let Some(d) = &p.default {
         o.insert("default".into(), default_json(d));
@@ -73,12 +87,35 @@ pub fn tools(reg: &Registry) -> Vec<Tool> {
     v
 }
 
+/// A JSON array as the text the handler splits: `a,b` for text and numbers, `x,y x,y` for points.
+fn list_text(ty: ParamType, items: &[Json]) -> Option<String> {
+    let num = |j: &Json| j.as_f64().map(|n| n.to_string());
+    match ty {
+        ParamType::TextList => items.iter().map(|j| j.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>().map(|v| v.join(",")),
+        ParamType::NumList => items.iter().map(num).collect::<Option<Vec<_>>>().map(|v| v.join(",")),
+        ParamType::PointList => items
+            .iter()
+            .map(|j| match j.as_array().map(Vec::as_slice) {
+                Some([x, y]) => Some(format!("{},{}", num(x)?, num(y)?)),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(|v| v.join(" ")),
+        _ => None,
+    }
+}
+
 fn to_params(spec: &CommandSpec, args: Option<&JsonObject>) -> Result<Params, String> {
     let mut p = Params::new();
     for (k, v) in args.into_iter().flatten() {
-        let is_length = spec.params.iter().any(|ps| &ps.name == k && ps.ty == ParamType::Length);
+        let ty = spec.params.iter().find(|ps| &ps.name == k).map(|ps| ps.ty);
+        let is_length = ty == Some(ParamType::Length);
         let val = match v {
             Json::String(s) => Value::Text(s.clone()),
+            Json::Array(items) => match ty.and_then(|t| list_text(t, items)) {
+                Some(s) => Value::Text(s),
+                None => return Err(format!("argument '{k}' must be a list of the right kind")),
+            },
             Json::Bool(b) => Value::Bool(*b),
             // A JSON number for a length is millimetres, which the registry parses from text.
             Json::Number(n) if is_length => Value::Text(n.to_string()),

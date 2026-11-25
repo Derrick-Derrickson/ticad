@@ -16,6 +16,11 @@ fn text_or(name: &str) -> ParamSpec {
     ParamSpec::optional(name, ParamType::Text, Value::Text(String::new()))
 }
 
+/// An optional list parameter with no default: over MCP a JSON array, in tl comma- or space-separated text.
+fn list(name: &str, ty: ParamType) -> ParamSpec {
+    ParamSpec::optional_keep(name, ty)
+}
+
 fn words(s: &str) -> Vec<&str> {
     s.split_whitespace().collect()
 }
@@ -78,7 +83,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.aliases = vec!["zone".into()];
     s.tl_short = Some("zone".into());
     s.mcp_name = Some("zone_add".into());
-    s.params = vec![text_or("net"), ParamSpec::required("layers", ParamType::Text), text_or("settings").rest(), text_or("rect"), text_or("points")];
+    s.params = vec![text_or("net"), ParamSpec::required("layers", ParamType::TextList), text_or("settings").rest(), list("rect", ParamType::NumList), list("points", ParamType::PointList)];
     s.example = Some("zone GND F.Cu 100,100 110,110 clearance=0.3".into());
     r.register(s, Box::new(|e, p| add(e, Some(p.str("net").unwrap_or("")).filter(|n| !n.is_empty()), p)))?;
 

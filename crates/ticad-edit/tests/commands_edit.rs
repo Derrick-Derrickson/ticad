@@ -69,23 +69,23 @@ fn commands_edit_boards_match_engine_methods() {
     let before = state(&mut c);
 
     // move: position and rotation, via the name and via aliases
-    let r = c.invoke("place.move", Params::new().text("ref", "U3").text("x", "40mm").text("y", "35").text("rotation", "90"));
+    let r = c.invoke("place.move", Params::new().text("reference", "U3").text("x", "40mm").text("y", "35").text("rotation", "90"));
     let w = d.place("U3", Some(40.0), Some(35.0), Some(90.0));
     same(&mut c, &mut d, r, w);
-    let r = c.invoke("rot", Params::new().text("ref", "U3").text("rotation", "180"));
+    let r = c.invoke("rot", Params::new().text("reference", "U3").text("rotation", "180"));
     let w = d.place("U3", None, None, Some(180.0));
     same(&mut c, &mut d, r, w);
-    let r = c.invoke("mv", Params::new().text("ref", "U3").text("x", "41").text("y", "36"));
+    let r = c.invoke("mv", Params::new().text("reference", "U3").text("x", "41").text("y", "36"));
     let w = d.place("U3", Some(41.0), Some(36.0), None);
     same(&mut c, &mut d, r, w);
     // fractional and non-mm values go through nm -> mm -> nm
-    let r = c.invoke("place.move", Params::new().text("ref", "U3").text("x", "12.3456mm").text("y", "0.000001"));
+    let r = c.invoke("place.move", Params::new().text("reference", "U3").text("x", "12.3456mm").text("y", "0.000001"));
     let w = d.place("U3", Some(12.3456), Some(0.000001), None);
     same(&mut c, &mut d, r, w);
-    let r = c.invoke("place.move", Params::new().text("ref", "U3").text("x", "1in").text("y", "0.0254mm"));
+    let r = c.invoke("place.move", Params::new().text("reference", "U3").text("x", "1in").text("y", "0.0254mm"));
     let w = d.place("U3", Some(25.4), Some(0.0254), None);
     same(&mut c, &mut d, r, w);
-    let r = c.invoke("place.move", Params::new().text("ref", "NOPE").text("x", "1"));
+    let r = c.invoke("place.move", Params::new().text("reference", "NOPE").text("x", "1"));
     let w = d.place("NOPE", Some(1.0), None, None);
     same(&mut c, &mut d, r, w);
     assert_ne!(state(&mut c), before);

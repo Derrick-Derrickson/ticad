@@ -19,7 +19,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.tl_short = Some("drc".into());
     s.mcp_name = Some("drc".into());
     s.long = true;
-    s.params = vec![ParamSpec::optional("region", ParamType::Text, Value::Text(String::new())), ParamSpec::optional("limit", ParamType::Int, Value::Int(30))];
+    s.params = vec![ParamSpec::optional_keep("region", ParamType::NumList), ParamSpec::optional("limit", ParamType::Int, Value::Int(30))];
     s.example = Some("drc".into());
     r.register(
         s,
