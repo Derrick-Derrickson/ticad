@@ -251,6 +251,17 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             (d.uuid.as_str(), r)
         })
         .collect();
+    // Leaders, as the dimensions: refreshed copies, so a leader whose target moved is rewritten.
+    let orig_leaders: HashMap<&str, &annot::Leader> = orig_board.leaders.iter().map(|l| (l.uuid.as_str(), l)).collect();
+    let cur_leaders: HashMap<&str, annot::Leader> = b
+        .leaders
+        .iter()
+        .map(|l| {
+            let mut r = l.clone();
+            r.refresh(b);
+            (l.uuid.as_str(), r)
+        })
+        .collect();
     let orig_graphics: HashMap<&str, &Graphic> = orig_board.graphics.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let cur_graphics: HashMap<&str, &Graphic> = b.graphics.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let mut seen_graphics: HashSet<String> = HashSet::new();
@@ -312,10 +323,19 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 None if orig_texts.contains_key(uuid) => {}
                 None => out.push(it.clone()),
             },
+            // A leader node is rewritten when the leader changed; a removed leader is dropped.
             // A dimension node is rewritten when its anchors moved its end points; a node this model
-            // does not read (leader, radial, centre) stays as it is.
-            Some("dimension") => match cur_dims.get(uuid) {
-                Some(d) => {
+            // does not read (radial, centre) stays as it is.
+            Some("dimension") => match (cur_leaders.get(uuid), cur_dims.get(uuid)) {
+                (Some(l), _) => {
+                    seen.insert(uuid.to_owned());
+                    if orig_leaders.get(uuid).is_some_and(|o| **o == *l) {
+                        out.push(it.clone());
+                    } else {
+                        out.push(l.to_node());
+                    }
+                }
+                (None, Some(d)) => {
                     seen.insert(uuid.to_owned());
                     if orig_dims.get(uuid).is_some_and(|o| **o == *d) {
                         out.push(annot::dimension::patch_style(it, &d.style));
@@ -323,8 +343,8 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                         out.push(patch_dimension_node(it, d));
                     }
                 }
-                None if orig_dims.contains_key(uuid) => {}
-                None => out.push(it.clone()),
+                (None, None) if orig_leaders.contains_key(uuid) || orig_dims.contains_key(uuid) => {}
+                (None, None) => out.push(it.clone()),
             },
             // Tables: as for board text. A loaded table is kept unless it changed or was removed.
             Some("table") => match cur_tables.get(uuid) {
@@ -410,6 +430,13 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             }
         }
     }
+    for l in b.leaders.iter() {
+        if !seen.contains(&l.uuid) {
+            if let Some(r) = cur_leaders.get(l.uuid.as_str()) {
+                new.push((l.uuid.clone(), r.to_node()));
+            }
+        }
+    }
     for t in &b.tables {
         if !seen.contains(&t.uuid) && !orig_tables.contains_key(t.uuid.as_str()) {
             new.push((t.uuid.clone(), t.to_node()));
@@ -426,6 +453,7 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let mut root = Sexpr::List(out);
     // Anchors live in the board's extension properties (see annot::dimension).
     let _ = annot::dimension::write(b, &mut root);
+    let _ = annot::leader::write(b, &mut root);
     if ticad_model::layerdefs::changed(orig_board, b) {
         // Only fails on a non-list root, which `orig` never is.
         let _ = ticad_model::layerdefs::write(b, &mut root);

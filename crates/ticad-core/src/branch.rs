@@ -100,6 +100,7 @@ impl Branch {
             }
         }
         ticad_model::annot::dimension::refresh_all(&mut self.board);
+        ticad_model::annot::leader::refresh_all(&mut self.board);
         self.touched.extend(changes.added.into_iter().chain(changes.removed).chain(changes.modified));
         self.ops.extend(applied_ops);
         self.board_level = board_level;

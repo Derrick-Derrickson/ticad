@@ -368,6 +368,7 @@ impl Session {
         }
         inv.reverse();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
+        ticad_model::annot::leader::refresh_all(&mut self.board);
         Ok((inv, changes))
     }
 
@@ -505,6 +506,7 @@ impl Session {
         self.board = b;
         self.net_mark = self.board.nets.len();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
+        ticad_model::annot::leader::refresh_all(&mut self.board);
         self.hist.clear();
         self.touch_whole_board();
     }
@@ -543,6 +545,7 @@ impl Session {
         }
         inv.reverse();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
+        ticad_model::annot::leader::refresh_all(&mut self.board);
         (inv, changes)
     }
 

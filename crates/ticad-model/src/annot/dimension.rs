@@ -1,4 +1,5 @@
-//! Linear dimensions: aligned, horizontal and vertical, each measured between two anchors.
+//! Linear dimensions: aligned, horizontal and vertical, each measured between two anchors; and
+//! ordinate dimensions, the signed distance of a feature from a datum along one axis.
 //!
 //! A baseline dimension is a dimension whose first anchor is the datum shared with its sibling
 //! dimensions: moving the datum moves every one of them. The measured value is the integer
@@ -6,9 +7,11 @@
 //! drawn with rounded coordinates; the value never comes from the layout.
 //!
 //! The KiCad node is `(dimension (type aligned|orthogonal) (layer ..) (uuid ..) (pts ..)
-//! (height ..) [(orientation 0|1)] (format ..) (style ..))`. The anchors are not in the node: KiCad
-//! has no place for them, so they go to the board's extension properties (see [`write`] and
-//! [`read`]).
+//! (height ..) [(orientation 0|1)] (format ..) (style ..))`. An ordinate has no KiCad kind of its own,
+//! so it is written as an orthogonal node (orientation 0 for X, 1 for Y), and the extension key
+//! `ticad:dim.ord.<uuid>` (`x` or `y`) says which ordinate it is. The anchors are not in the node:
+//! KiCad has no place for them, so they go to the board's extension properties (see [`write`] and
+//! [`read`]). Leader nodes are read by [`crate::annot::leader`].
 //!
 //! KiCad does have places for part of the style: the `format` block (prefix, suffix, units,
 //! precision) and the `style` block (arrow length, extension offset, text kept aligned). Those
@@ -26,7 +29,7 @@ use crate::numeric::LengthUnit;
 use crate::units::{fmt_mm, mm_f64, Nm, Point};
 use ticad_sexpr::Sexpr;
 
-/// The three linear kinds.
+/// The linear kinds (aligned, horizontal, vertical) and the two ordinate kinds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DimKind {
     /// Measures the straight distance between the anchors.
@@ -36,6 +39,12 @@ pub enum DimKind {
     Horizontal,
     /// Measures the vertical distance (the change in y).
     Vertical,
+    /// Ordinate along X: the signed x of the second anchor from the datum (the first anchor).
+    /// Drawn as a horizontal line at `height` from the datum's y, with one arrow at the feature.
+    OrdinateX,
+    /// Ordinate along Y: the signed y of the second anchor from the datum. Drawn as a vertical
+    /// line at `height` from the datum's x, with one arrow at the feature.
+    OrdinateY,
 }
 
 /// Linear dimension annotation.
@@ -139,18 +148,20 @@ impl Dimension {
             // KiCad's orthogonal rule (PCB_DIM_ORTHOGONAL::updateGeometry): the crossbar sits at the
             // first anchor's coordinate plus `height` on the perpendicular axis, so the two anchors
             // need not share it.
-            DimKind::Horizontal => {
+            DimKind::Horizontal | DimKind::OrdinateX => {
                 let y = p.y + self.height;
                 (Point::new(p.x, y), Point::new(q.x, y))
             }
-            DimKind::Vertical => {
+            DimKind::Vertical | DimKind::OrdinateY => {
                 let x = p.x + self.height;
                 (Point::new(x, p.y), Point::new(x, q.y))
             }
         };
         let st = &self.style;
+        let ordinate = ordinate_axis(self.kind).is_some();
         let mut lines = Vec::new();
-        for (m, d) in [(p, p2), (q, q2)] {
+        // An ordinate has no extension line at its datum: the datum is the origin of the value.
+        for (m, d) in if ordinate { vec![(q, q2)] } else { vec![(p, p2), (q, q2)] } {
             if m != d {
                 lines.push((extension_start(m, d, st.ext_offset as f64), d));
             }
@@ -161,7 +172,9 @@ impl Dimension {
             let len = st.arrow_size as f64;
             match st.arrow {
                 ArrowKind::Closed => {
-                    lines.extend(arrowhead(p2, (ux, uy), len));
+                    if !ordinate {
+                        lines.extend(arrowhead(p2, (ux, uy), len));
+                    }
                     lines.extend(arrowhead(q2, (-ux, -uy), len));
                 }
                 ArrowKind::Tick => {
@@ -197,8 +210,8 @@ impl Dimension {
         ];
         match self.kind {
             DimKind::Aligned => {}
-            DimKind::Horizontal => v.push(node("orientation", vec![Sexpr::atom("0")])),
-            DimKind::Vertical => v.push(node("orientation", vec![Sexpr::atom("1")])),
+            DimKind::Horizontal | DimKind::OrdinateX => v.push(node("orientation", vec![Sexpr::atom("0")])),
+            DimKind::Vertical | DimKind::OrdinateY => v.push(node("orientation", vec![Sexpr::atom("1")])),
         }
         v.push(format_node(&self.style));
         v.push(style_node(&self.style));
@@ -206,7 +219,8 @@ impl Dimension {
     }
 
     /// Reads a `dimension` node of an aligned or orthogonal kind. None for other dimension kinds
-    /// (leader, radial, centre), which this model does not hold. The anchors are not read here.
+    /// (leader, which [`crate::annot::Leader::from_node`] reads, and radial or centre), which this
+    /// model does not hold here. The anchors are not read here.
     pub fn from_node(e: &Sexpr) -> Option<Dimension> {
         if !e.is("dimension") {
             return None;
@@ -252,13 +266,25 @@ pub fn refresh_all(b: &mut Board) {
     }
 }
 
-/// Measured value of a kind between two points, in nm.
+/// Measured value of a kind between two points, in nm. Ordinates are signed, from `p` (the
+/// datum) to `q`.
 fn value(kind: DimKind, p: Point, q: Point) -> Nm {
     let (dx, dy) = ((q.x - p.x) as i128, (q.y - p.y) as i128);
     match kind {
         DimKind::Aligned => isqrt(dx * dx + dy * dy) as Nm,
         DimKind::Horizontal => dx.unsigned_abs() as Nm,
         DimKind::Vertical => dy.unsigned_abs() as Nm,
+        DimKind::OrdinateX => dx as Nm,
+        DimKind::OrdinateY => dy as Nm,
+    }
+}
+
+/// The axis of an ordinate kind (`"x"` or `"y"`), None for the other kinds.
+fn ordinate_axis(kind: DimKind) -> Option<&'static str> {
+    match kind {
+        DimKind::OrdinateX => Some("x"),
+        DimKind::OrdinateY => Some("y"),
+        _ => None,
     }
 }
 
@@ -304,7 +330,7 @@ fn extension_start(m: Point, d: Point, gap: f64) -> Point {
 
 /// The two wings of an arrowhead of length `len` whose tip is `tip` and whose direction (from the
 /// tip into the dimension line) is `u`.
-fn arrowhead(tip: Point, (ux, uy): (f64, f64), len: f64) -> [(Point, Point); 2] {
+pub(crate) fn arrowhead(tip: Point, (ux, uy): (f64, f64), len: f64) -> [(Point, Point); 2] {
     let wing = |s: f64| {
         let (c, sn) = ((ARROW_HALF_ANGLE * s).cos(), (ARROW_HALF_ANGLE * s).sin());
         let (wx, wy) = (ux * c - uy * sn, ux * sn + uy * c);
@@ -477,6 +503,13 @@ fn style_key(uuid: &str) -> String {
     format!("{STYLE_KEY}{uuid}")
 }
 
+/// Extension-property key of the ordinate axis (`ticad:dim.ord.<uuid>` = `x` or `y`). KiCad
+/// has no ordinate dimension, so the node is written as an orthogonal one and this key says
+/// which ordinate it is.
+fn ord_key(uuid: &str) -> String {
+    format!("{KEY}ord.{uuid}")
+}
+
 /// Writes the anchors of every dimension into the `kicad_pcb` node `root` as extension
 /// properties, `dim.<uuid> = "<a>|<b>"`, and the styles that differ from the default as
 /// `dimstyle.<uuid>` and the board defaults as `dimstyle.default`. Entries of dimensions that are
@@ -484,6 +517,11 @@ fn style_key(uuid: &str) -> String {
 pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
     let mut wanted = Vec::new();
     for d in b.dimensions.iter() {
+        if let Some(axis) = ordinate_axis(d.kind) {
+            let k = ord_key(&d.uuid);
+            ext::set(root, &k, axis)?;
+            wanted.push(k);
+        }
         let enc = |a: &Option<Anchor>| a.as_ref().map(Anchor::encode).unwrap_or_default();
         let (a, c) = (enc(&d.a), enc(&d.b));
         if !(a.is_empty() && c.is_empty()) {
@@ -526,6 +564,13 @@ pub fn read(b: &mut Board, root: &Sexpr) {
     }
     if let Some(st) = ext::get_value(root, DEFAULTS_KEY).and_then(|v| DimStyle::from_value(&v)) {
         b.dim_defaults = st;
+    }
+    for d in b.dimensions.iter_mut() {
+        match ext::get(root, &ord_key(&d.uuid)).as_deref() {
+            Some("x") => d.kind = DimKind::OrdinateX,
+            Some("y") => d.kind = DimKind::OrdinateY,
+            _ => {}
+        }
     }
     refresh_all(b);
 }
