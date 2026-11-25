@@ -59,6 +59,8 @@ fn corpus_group_edit_save_reload_keeps_uuid_form() {
         return;
     };
     let work = tmp("stickhub.kicad_pcb");
+    // A copy of a corpus board keeps the corpus file's read-only mode, so a copy left by an earlier run is removed first.
+    let _ = std::fs::remove_file(&work);
     std::fs::copy(&src, &work).unwrap();
     let mut s = open_at(&work);
     let before = s.board.groups.clone();
@@ -80,6 +82,6 @@ fn corpus_group_edit_save_reload_keeps_uuid_form() {
     assert_eq!(back.board.groups.len(), before.len());
     assert_eq!(back.board.groups[0].members, members);
     assert!(!back.board.groups[0].members.contains(&dropped));
-    assert_eq!(back.board.groups[1..], before[1..]);
+    assert!(back.board.groups.iter().skip(1).eq(before.iter().skip(1)));
     assert_eq!(back.board.check_groups(), Ok(()));
 }

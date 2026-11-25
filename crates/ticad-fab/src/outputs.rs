@@ -425,12 +425,14 @@ fn dummy() -> Footprint {
         locked: false,
         pads: Vec::new(),
         graphics: Vec::new(),
+        private_layers: Vec::new(),
         net_tie_groups: Vec::new(),
         attrs: Default::default(),
         description: String::new(),
         keywords: String::new(),
         datasheet: String::new(),
         fields: Vec::new(),
+        component_class: Vec::new(),
         uuid: String::new(),
     }
 }

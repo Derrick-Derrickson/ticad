@@ -5,10 +5,66 @@
 //! stack lists the top, one shared inner and the bottom layer. In `custom` mode every copper
 //! layer is listed. One definition serves pads and vias.
 
-use crate::board::PadShape;
+use std::collections::BTreeMap;
+
+use crate::board::{Board, PadShape};
+use crate::ext::{self, ExtError, Value};
+use crate::footprint::Footprint;
 use crate::layer::LayerId;
 use crate::units::{fmt_mm, parse_mm, Nm};
 use ticad_sexpr::Sexpr;
+
+/// Footprint extension property: a map from pad uuid to that pad's `extra_to_value`.
+pub const PAD_KEY: &str = "padstack_extra";
+/// Board extension property: a map from via uuid to that via's `extra_to_value`.
+pub const VIA_KEY: &str = "via_padstack_extra";
+
+/// Load the per-layer shapes of the pads of footprint `f` (`e` is its node).
+pub fn read_footprint(e: &Sexpr, f: &mut Footprint) {
+    let Some(Value::Map(m)) = ext::get_value(e, PAD_KEY) else { return };
+    for p in f.pads.iter_mut() {
+        if let Some(v) = m.get(&p.uuid) {
+            p.padstack.extra = Padstack::extra_from_value(v);
+        }
+    }
+}
+
+/// Write the per-layer shapes of the pads of `f` into its node `e`. Pads without shapes are
+/// left out, and the property is removed when no pad has one.
+pub fn write_footprint(e: &mut Sexpr, f: &Footprint) -> Result<(), ExtError> {
+    let m: BTreeMap<String, Value> = f.pads.iter().filter_map(|p| Some((p.uuid.clone(), p.padstack.extra_to_value()?))).collect();
+    if m.is_empty() {
+        ext::remove(e, PAD_KEY);
+        return Ok(());
+    }
+    ext::set_value(e, PAD_KEY, &Value::Map(m))
+}
+
+/// Load the per-layer shapes of the vias of `b` from the board node `root`.
+pub fn read_board(b: &mut Board, root: &Sexpr) {
+    let Some(Value::Map(m)) = ext::get_value(root, VIA_KEY) else { return };
+    for v in b.vias.iter_mut() {
+        if let Some(x) = m.get(&v.uuid) {
+            v.padstack.extra = Padstack::extra_from_value(x);
+        }
+    }
+}
+
+/// Write the per-layer shapes of the vias of `b` into the board node `root`.
+pub fn write_board(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
+    let m: BTreeMap<String, Value> = b.vias.iter().filter_map(|v| Some((v.uuid.clone(), v.padstack.extra_to_value()?))).collect();
+    if m.is_empty() {
+        ext::remove(root, VIA_KEY);
+        return Ok(());
+    }
+    ext::set_value(root, VIA_KEY, &Value::Map(m))
+}
+
+/// True if the shapes of the vias differ between `a` and `b`.
+pub fn vias_changed(a: &Board, b: &Board) -> bool {
+    let shapes = |x: &Board| -> BTreeMap<String, Option<Value>> { x.vias.iter().map(|v| (v.uuid.clone(), v.padstack.extra_to_value())).collect() };
+    shapes(a) != shapes(b)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PadstackMode {
@@ -46,14 +102,30 @@ pub struct LayerShape {
     pub size: (Nm, Nm),
 }
 
+/// Shapes on one copper layer beyond the copper itself. Each one overrides the value the rules
+/// would derive when it is set.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LayerExtra {
+    /// The clearance cut out of a plane of another net around this pad or via.
+    pub anti_pad: Option<LayerShape>,
+    /// The cut-out around this pad where it joins a plane of its own net (replaces the
+    /// rule-derived thermal gap ring; the spokes are unchanged).
+    pub thermal: Option<LayerShape>,
+    /// Where the router may not put copper on this layer.
+    pub keepout: Option<LayerShape>,
+}
+
 /// Padstack definition. `layers` is empty in `Normal` mode; in `FrontInnerBack` mode it holds
 /// entries keyed `F.Cu`, `In1.Cu` (standing for every inner layer) and `B.Cu`; in `Custom`
 /// mode one entry per copper layer (a layer without an entry falls back to the owner's shape).
+/// `extra` is keyed by the actual copper layer and holds anti-pad, thermal and keep-out shapes;
+/// KiCad has no node for them, so they are stored as an extension value (see `extra_to_value`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Padstack {
     pub uuid: String,
     pub mode: PadstackMode,
     pub layers: Vec<(LayerId, LayerShape)>,
+    pub extra: Vec<(LayerId, LayerExtra)>,
 }
 
 impl Padstack {
@@ -71,6 +143,63 @@ impl Padstack {
             }
         };
         self.layers.iter().find(|(l, _)| *l == key).map(|(_, s)| s)
+    }
+
+    fn extra_on(&self, layer: LayerId) -> Option<&LayerExtra> {
+        self.extra.iter().find(|(l, _)| *l == layer).map(|(_, e)| e)
+    }
+
+    /// The anti-pad shape on `layer`, when set.
+    pub fn anti_pad_on(&self, layer: LayerId) -> Option<&LayerShape> {
+        self.extra_on(layer).and_then(|e| e.anti_pad.as_ref())
+    }
+
+    /// The thermal relief shape on `layer`, when set.
+    pub fn thermal_on(&self, layer: LayerId) -> Option<&LayerShape> {
+        self.extra_on(layer).and_then(|e| e.thermal.as_ref())
+    }
+
+    /// The route keep-out shape on `layer`, when set.
+    pub fn keepout_on(&self, layer: LayerId) -> Option<&LayerShape> {
+        self.extra_on(layer).and_then(|e| e.keepout.as_ref())
+    }
+
+    /// The extension value holding `extra`: a list with one map per layer that has a shape,
+    /// keys `layer`, `anti_pad`, `thermal` and `keepout`. `None` when no layer has a shape.
+    /// Shapes other than circle, oval, rect, roundrect and chamfered rect are stored as their
+    /// bounding rectangle.
+    pub fn extra_to_value(&self) -> Option<Value> {
+        let items: Vec<Value> = self
+            .extra
+            .iter()
+            .filter(|(_, e)| *e != LayerExtra::default())
+            .map(|(l, e)| {
+                let mut m = BTreeMap::from([("layer".to_owned(), Value::Str(l.name()))]);
+                for (k, s) in [("anti_pad", &e.anti_pad), ("thermal", &e.thermal), ("keepout", &e.keepout)] {
+                    if let Some(s) = s {
+                        m.insert(k.to_owned(), shape_value(s));
+                    }
+                }
+                Value::Map(m)
+            })
+            .collect();
+        (!items.is_empty()).then_some(Value::List(items))
+    }
+
+    /// The per-layer shapes of an extension value written by `extra_to_value`. Entries that do
+    /// not parse are skipped.
+    pub fn extra_from_value(v: &Value) -> Vec<(LayerId, LayerExtra)> {
+        let Value::List(items) = v else { return Vec::new() };
+        items
+            .iter()
+            .filter_map(|it| {
+                let Value::Map(m) = it else { return None };
+                let Some(Value::Str(name)) = m.get("layer") else { return None };
+                let l = LayerId::from_name(name)?;
+                let get = |k: &str| m.get(k).and_then(shape_from_value);
+                Some((l, LayerExtra { anti_pad: get("anti_pad"), thermal: get("thermal"), keepout: get("keepout") }))
+            })
+            .collect()
     }
 
     /// Is this a non-normal padstack with entries (so the owner's own shape is not used on
@@ -108,7 +237,7 @@ impl Padstack {
             };
             layers.push((l, LayerShape { shape, size }));
         }
-        Padstack { uuid: String::new(), mode, layers }
+        Padstack { uuid: String::new(), mode, layers, extra: Vec::new() }
     }
 
     /// The KiCad `(padstack ...)` node for a pad, or `None` in `Normal` mode (KiCad writes none).
@@ -150,6 +279,62 @@ impl Padstack {
         }
         Some(l(v))
     }
+}
+
+fn shape_value(s: &LayerShape) -> Value {
+    let name = match &s.shape {
+        PadShape::Circle => "circle",
+        PadShape::Oval => "oval",
+        PadShape::RoundRect { .. } => "roundrect",
+        PadShape::ChamferedRect { .. } => "chamfered_rect",
+        _ => "rect",
+    };
+    let mut m = BTreeMap::from([
+        ("shape".to_owned(), Value::Str(name.to_owned())),
+        ("size".to_owned(), Value::List(vec![Value::Length(s.size.0), Value::Length(s.size.1)])),
+    ]);
+    match &s.shape {
+        PadShape::RoundRect { rratio } => {
+            m.insert("rratio".to_owned(), Value::Str(rratio.to_string()));
+        }
+        PadShape::ChamferedRect { rratio, chamfer_ratio, corners } => {
+            m.insert("rratio".to_owned(), Value::Str(rratio.to_string()));
+            m.insert("chamfer_ratio".to_owned(), Value::Str(chamfer_ratio.to_string()));
+            m.insert("corners".to_owned(), Value::Int(i64::from(*corners)));
+        }
+        _ => {}
+    }
+    Value::Map(m)
+}
+
+fn shape_from_value(v: &Value) -> Option<LayerShape> {
+    let Value::Map(m) = v else { return None };
+    let Some(Value::Str(name)) = m.get("shape") else { return None };
+    let Some(Value::List(sz)) = m.get("size") else { return None };
+    let size = match sz.as_slice() {
+        [Value::Length(x), Value::Length(y)] => (*x, *y),
+        _ => return None,
+    };
+    let ratio = |k: &str| match m.get(k) {
+        Some(Value::Str(s)) => s.parse::<f64>().ok(),
+        _ => None,
+    };
+    let shape = match name.as_str() {
+        "circle" => PadShape::Circle,
+        "oval" => PadShape::Oval,
+        "rect" => PadShape::Rect,
+        "roundrect" => PadShape::RoundRect { rratio: ratio("rratio")? },
+        "chamfered_rect" => {
+            let corners = match m.get("corners") {
+                Some(Value::Int(c)) => u8::try_from(*c).ok()?,
+                None => 0,
+                _ => return None,
+            };
+            PadShape::ChamferedRect { rratio: ratio("rratio")?, chamfer_ratio: ratio("chamfer_ratio")?, corners }
+        }
+        _ => return None,
+    };
+    Some(LayerShape { shape, size })
 }
 
 /// A ratio the way KiCad writes it: up to six decimals, trailing zeros trimmed.

@@ -173,7 +173,7 @@ fn fills_key(b: &Board) -> u64 {
             continue;
         }
         (zi, z.net.0, z.fills.len()).hash(&mut h);
-        for (l, pts) in &z.fills {
+        for (l, pts) in z.fills.iter() {
             (l.0, pts.len()).hash(&mut h);
             for p in pts {
                 h.write_i64(p.x);
@@ -336,7 +336,7 @@ impl CopperIndex {
         for (fi, f) in b.footprints.iter().enumerate() {
             for (pi, p) in f.pads.iter().enumerate() {
                 let layers = p.layers.intersect(copper);
-                if layers.is_empty() || p.kind == PadKind::NpThruHole {
+                if layers.is_empty() || p.kind == PadKind::NpThruHole || p.kind.is_aperture_only() {
                     continue;
                 }
                 let ends_pair = (stack[0], *stack.last().unwrap());
@@ -381,7 +381,7 @@ impl CopperIndex {
                     });
                 }
             }
-            for (gi, g) in f.graphics.iter().enumerate() {
+            for (gi, g) in f.board_graphics() {
                 if g.layer.is_copper() {
                     let prims = graphic_prims(g);
                     // Net-tie footprints: a copper graphic joins the nets of the pads it touches.

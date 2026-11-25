@@ -34,6 +34,7 @@ fn pad() -> Pad {
         thermal_gap: Some(250_000),
         thermal_bridge_width: None,
         thermal_bridge_angle: None,
+        fab_property: Default::default(),
         uuid: "p-1".into(),
     }
 }
@@ -49,12 +50,14 @@ fn footprint() -> Footprint {
         locked: true,
         pads: vec![pad()],
         graphics: vec![],
+        private_layers: vec![],
         net_tie_groups: vec![],
         attrs: Default::default(),
         description: String::new(),
         keywords: String::new(),
         datasheet: String::new(),
         fields: vec![],
+        component_class: vec![],
         uuid: "f-1".into(),
     }
 }
@@ -85,6 +88,7 @@ fn via() -> Via {
         unused: UnusedLayers::default(),
         padstack: Default::default(),
         uuid: "v-1".into(),
+        drill_info: Default::default(),
     }
 }
 
@@ -95,7 +99,7 @@ fn zone() -> Zone {
         name: "gnd".into(),
         priority: 2,
         outline: vec![],
-        fills: vec![],
+        fills: Default::default(),
         clearance: 200_000,
         min_thickness: 150_000,
         thermal_gap: 300_000,
@@ -184,6 +188,7 @@ fn reflect_round_trip_existing_kinds() {
     p.thermal_bridge_width = Some(7);
     p.thermal_bridge_angle = Some(30.0);
     p.zone_connect = Some(ZoneConnection::Full);
+    p.fab_property = FabProperty::Castellated;
     transfer(&pad(), &p);
     transfer(&p, &pad());
 

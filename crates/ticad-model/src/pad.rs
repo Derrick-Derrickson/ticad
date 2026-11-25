@@ -5,6 +5,69 @@ use crate::layer::{LayerId, LayerSet};
 use crate::padstack::Padstack;
 use crate::units::{Nm, Point};
 
+/// The fabrication property of a pad (KiCad `PAD_PROP`); one per pad, `None` by default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FabProperty {
+    #[default]
+    None,
+    Bga,
+    GlobalFiducial,
+    LocalFiducial,
+    TestPoint,
+    Heatsink,
+    Castellated,
+    Mechanical,
+    PressFit,
+}
+
+impl FabProperty {
+    pub const ALL: [FabProperty; 9] = [
+        FabProperty::None,
+        FabProperty::Bga,
+        FabProperty::GlobalFiducial,
+        FabProperty::LocalFiducial,
+        FabProperty::TestPoint,
+        FabProperty::Heatsink,
+        FabProperty::Castellated,
+        FabProperty::Mechanical,
+        FabProperty::PressFit,
+    ];
+
+    /// The name used in the board file (KiCad's `pad_prop_*` token; `none` is the absence of one).
+    pub fn label(self) -> &'static str {
+        match self {
+            FabProperty::None => "none",
+            FabProperty::Bga => "bga",
+            FabProperty::GlobalFiducial => "global_fiducial",
+            FabProperty::LocalFiducial => "local_fiducial",
+            FabProperty::TestPoint => "test_point",
+            FabProperty::Heatsink => "heatsink",
+            FabProperty::Castellated => "castellated",
+            FabProperty::Mechanical => "mechanical",
+            FabProperty::PressFit => "press_fit",
+        }
+    }
+
+    pub fn from_label(s: &str) -> Option<FabProperty> {
+        FabProperty::ALL.into_iter().find(|p| p.label() == s)
+    }
+
+    /// Reads KiCad's `(property pad_prop_*)` token.
+    pub fn from_kicad(token: &str) -> Option<FabProperty> {
+        Some(match token {
+            "pad_prop_bga" => FabProperty::Bga,
+            "pad_prop_fiducial_glob" => FabProperty::GlobalFiducial,
+            "pad_prop_fiducial_loc" => FabProperty::LocalFiducial,
+            "pad_prop_testpoint" => FabProperty::TestPoint,
+            "pad_prop_heatsink" => FabProperty::Heatsink,
+            "pad_prop_castellated" => FabProperty::Castellated,
+            "pad_prop_mechanical" => FabProperty::Mechanical,
+            "pad_prop_pressfit" => FabProperty::PressFit,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pad {
     pub number: String,
@@ -31,10 +94,17 @@ pub struct Pad {
     pub thermal_bridge_width: Option<Nm>,
     /// Spoke angle in degrees (KiCad defaults: 45 for round pads, 90 otherwise).
     pub thermal_bridge_angle: Option<f64>,
+    /// Fabrication property (one per pad); checks and the Gerber output honour it.
+    pub fab_property: FabProperty,
     pub uuid: String,
 }
 
 impl Pad {
+    /// Is the hole plated? A pad's plating is its kind: every kind but `np_thru_hole` is plated.
+    pub fn is_plated(&self) -> bool {
+        self.kind != PadKind::NpThruHole
+    }
+
     /// Size on the common case (the owner's own size).
     pub fn size(&self) -> (Nm, Nm) {
         self.size

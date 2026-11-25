@@ -743,6 +743,25 @@ impl Engine {
         Ok(format!("project rules re-read: {n} netclass(es); {}", t.lines().next().unwrap_or("")))
     }
 
+    /// Load a capability profile (REQ_RUL_023): its limits become ordinary rules in the board's
+    /// custom design rules, which the resolver and DRC read. The load is one undoable commit;
+    /// loading the same profile again replaces its rules, so the board never holds two copies.
+    pub fn load_profile(&mut self, path: &Path) -> R<String> {
+        let at = path.display();
+        let text = std::fs::read_to_string(path).map_err(|e| EngineError(format!("{at}: {e}")))?;
+        let profile = ticad_rules::profile::Profile::parse(&text).map_err(|e| EngineError(format!("{at}: {e}")))?;
+        let before = self.board()?.custom_rules.clone();
+        let merged = ticad_rules::profile::merge_profile(&before, &profile).map_err(|e| EngineError(format!("profile {}: {e}", profile.name)))?;
+        let n = profile.to_rules().len();
+        let same = merged == before;
+        if !same {
+            let op = Op::SetSetting { path: "rules.custom_text".into(), value: ticad_model::reflect::Value::Str(merged) };
+            self.s_mut()?.apply_named(&format!("load profile {}", profile.name), vec![op]).map_err(|e| EngineError(e.0))?;
+        }
+        self.drc_cache = None;
+        Ok(format!("profile {} from {at}: {n} rule(s){}", profile.name, if same { " (already loaded, unchanged)" } else { "" }))
+    }
+
     /// Set (or with `None`, reset) the copper layers auto-routing may put tracks on.
     pub fn set_auto_layers(&mut self, spec: Option<&str>) -> R<String> {
         match spec.map(str::trim) {
@@ -835,7 +854,7 @@ impl Engine {
             .zones
             .iter()
             .zip(fills)
-            .filter(|(z, f)| z.keepout.is_none() && z.fills != *f)
+            .filter(|(z, f)| z.keepout.is_none() && *z.fills != *f)
             .map(|(z, f)| Op::SetZoneFills { uuid: z.uuid.clone(), fills: f })
             .collect();
         let n = ops.len();
@@ -1827,7 +1846,8 @@ pub fn courtyard_overlaps(b: &Board) -> Vec<(String, String)> {
 pub fn airwire_edges(b: &Board) -> (Vec<(Point, Point, usize, usize)>, usize, usize) {
     let mut by_net: std::collections::HashMap<NetId, Vec<(Point, usize)>> = Default::default();
     for (fi, f) in b.footprints.iter().enumerate() {
-        for p in f.pads.iter().filter(|p| p.net.0 != 0 && p.kind != PadKind::NpThruHole) {
+        // Aperture-only pads have no copper, so they take no part in a ratsnest (as CopperIndex).
+        for p in f.pads.iter().filter(|p| p.net.0 != 0 && p.kind != PadKind::NpThruHole && !p.kind.is_aperture_only()) {
             by_net.entry(p.net).or_default().push((p.pos, fi));
         }
     }

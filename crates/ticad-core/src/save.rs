@@ -201,7 +201,7 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let mut new_net_decls = Vec::new();
     if let Some(m) = &mut legacy {
         let mut next = m.values().copied().max().unwrap_or(0) + 1;
-        for name in &b.nets {
+        for name in b.nets.iter() {
             if !m.contains_key(name) {
                 m.insert(name.clone(), next);
                 new_net_decls.push(l(vec![a("net"), a(next.to_string()), st(name)]));
@@ -374,11 +374,26 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::fab::changed(orig_board, b) {
         let _ = ticad_model::fab::write(b, &mut root);
     }
+    if ticad_model::region::changed(orig_board, b) {
+        let _ = ticad_model::region::write(b, &mut root);
+    }
     if ticad_model::diffpair::changed(orig_board, b) {
         let _ = ticad_model::diffpair::write(b, &mut root);
     }
     if ticad_model::items::changed(orig_board, b) {
         let _ = ticad_model::items::write(b, &mut root);
+    }
+    if ticad_model::drill_info::changed(orig_board, b) {
+        let _ = ticad_model::drill_info::write(b, &mut root);
+    }
+    if ticad_model::pinpair::changed(orig_board, b) {
+        let _ = ticad_model::pinpair::write(b, &mut root);
+    }
+    if ticad_model::padstack::vias_changed(orig_board, b) {
+        let _ = ticad_model::padstack::write_board(b, &mut root);
+    }
+    if ticad_model::netgroup::changed(orig_board, b) {
+        let _ = ticad_model::netgroup::write(b, &mut root);
     }
     root
 }
@@ -393,14 +408,14 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
 pub fn unwritable(orig: &Board, b: &Board) -> Vec<String> {
     let mut out = Vec::new();
     let orig_graphics: HashMap<&str, &Graphic> = orig.graphics.iter().map(|g| (g.uuid.as_str(), g)).collect();
-    fn group<'a, T>(items: &'a [T], uuid: impl Fn(&T) -> &str) -> HashMap<&'a str, Vec<&'a T>> {
+    fn group<'a, T: 'a>(items: impl Iterator<Item = &'a T>, uuid: impl Fn(&T) -> &str) -> HashMap<&'a str, Vec<&'a T>> {
         let mut m: HashMap<&str, Vec<&T>> = HashMap::new();
         for x in items {
             m.entry(uuid(x)).or_default().push(x);
         }
         m
     }
-    let (ofp, bfp) = (group(&orig.footprints, |f| &f.uuid), group(&b.footprints, |f| &f.uuid));
+    let (ofp, bfp) = (group(orig.footprints.iter(), |f| &f.uuid), group(b.footprints.iter(), |f| &f.uuid));
     for (uuid, now) in &bfp {
         let was = ofp.get(uuid).map_or(&[][..], Vec::as_slice);
         if now.len() > 1 || was.len() > 1 {
@@ -424,7 +439,7 @@ pub fn unwritable(orig: &Board, b: &Board) -> Vec<String> {
             }
         }
     }
-    let (oz, bz) = (group(&orig.zones, |z| &z.uuid), group(&b.zones, |z| &z.uuid));
+    let (oz, bz) = (group(orig.zones.iter(), |z| &z.uuid), group(b.zones.iter(), |z| &z.uuid));
     for (uuid, now) in &bz {
         let was = oz.get(uuid).map_or(&[][..], Vec::as_slice);
         if (now.len() > 1 || was.len() > 1) && (now.len() != was.len() || now.iter().zip(was).any(|(x, y)| x != y)) {
@@ -749,6 +764,8 @@ fn pad_kind_name(k: PadKind) -> &'static str {
         PadKind::Smd => "smd",
         PadKind::Connect => "connect",
         PadKind::NpThruHole => "np_thru_hole",
+        // An aperture has no copper layer; the reader takes an SMD pad without copper as one.
+        PadKind::Aperture => "smd",
     }
 }
 
@@ -1029,6 +1046,7 @@ fn footprint_node(b: &Board, nf: &NetFmtHandle, f: &Footprint) -> Sexpr {
     for p in &f.pads {
         n.as_list_mut().unwrap().push(pad_node(b, nf, f, p));
     }
+    let _ = ticad_model::padstack::write_footprint(&mut n, f);
     n
 }
 
@@ -1070,8 +1088,17 @@ fn patch_footprint_attrs(n: &mut Sexpr, f: &Footprint, o: Option<&Footprint>) {
 }
 
 /// Rewrite a loaded footprint node for the changes from `o` to `f`: pose, fields, settings, pads
-/// and drawings. Everything else in the node stays as loaded.
+/// and drawings. Everything else in the node stays as loaded. A node whose pad or drawing count
+/// differs from the loaded model (the reader skips a malformed one) cannot be matched child by
+/// child, so the footprint is written whole.
 fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint, o: &Footprint) -> Sexpr {
+    let children = it.as_list().unwrap_or(&[]);
+    let node_pads = children.iter().filter(|c| c.is("pad")).count();
+    let node_drawings = children.iter().filter(|c| c.head().is_some_and(|h| FP_GRAPHICS.contains(&h))).count();
+    let loaded_drawings = o.graphics.iter().filter(|g| !is_text(g)).count();
+    if node_pads != o.pads.len() || node_drawings != loaded_drawings {
+        return footprint_node(b, nf, f);
+    }
     let mut n = if f.pos != o.pos || f.angle != o.angle { patch_footprint(it, f, f.angle - o.angle) } else { it.clone() };
     let (mut ff, of) = (f.fields_for_save(), o.fields_for_save());
     if f.datasheet != o.datasheet {
@@ -1086,6 +1113,9 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
     patch_footprint_attrs(&mut n, f, Some(o));
     patch_footprint_pads(&mut n, b, nf, f, o);
     patch_footprint_graphics(&mut n, b, nf, f, o);
+    if f.pads.iter().zip(&o.pads).any(|(a, c)| a.padstack.extra != c.padstack.extra) {
+        let _ = ticad_model::padstack::write_footprint(&mut n, f);
+    }
     n
 }
 
@@ -1097,7 +1127,7 @@ fn patch_footprint_pads(n: &mut Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footpri
     let v = n.as_list_mut().unwrap();
     let nodes: Vec<usize> = (1..v.len()).filter(|&i| v[i].is("pad")).collect();
     if nodes.len() != o.pads.len() {
-        return; // `unwritable` refuses this footprint
+        return; // `patch_footprint_node` has checked that the counts agree
     }
     let mut drop = vec![true; o.pads.len()];
     let mut added = Vec::new();
@@ -1139,7 +1169,7 @@ fn patch_footprint_graphics(n: &mut Sexpr, b: &Board, nf: &NetFmtHandle, f: &Foo
     let v = n.as_list_mut().unwrap();
     let nodes: Vec<usize> = (1..v.len()).filter(|&i| v[i].head().is_some_and(|h| FP_GRAPHICS.contains(&h))).collect();
     if nodes.len() != og.len() {
-        return; // `unwritable` refuses this footprint
+        return; // `patch_footprint_node` has checked that the counts agree
     }
     let mut drop = vec![true; og.len()];
     let mut added = Vec::new();

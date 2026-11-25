@@ -224,7 +224,7 @@ fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out:
     }
     let hole = it.hole_only || jt.hole_only;
     for l in it.layers.intersect(jt.layers).iter() {
-        let req = if hole { res.hole_clearance(b, subj(it), subj(jt), Some(l)) } else { res.clearance(b, subj(it), subj(jt), Some(l)) };
+        let req = if hole { res.hole_clearance(b, subj(it), it.hole_only, subj(jt), jt.hole_only, Some(l)) } else { res.clearance(b, subj(it), subj(jt), Some(l)) };
         if !it.bbox.inflate(req).intersects(&jt.bbox) {
             continue;
         }
@@ -415,7 +415,7 @@ fn judge_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, g: f
     }
     let hole = it.hole_only || jt.hole_only;
     for l in it.layers.intersect(jt.layers).iter() {
-        let req = if hole { res.hole_clearance(b, subj(it), subj(jt), Some(l)) } else { res.clearance(b, subj(it), subj(jt), Some(l)) };
+        let req = if hole { res.hole_clearance(b, subj(it), it.hole_only, subj(jt), jt.hole_only, Some(l)) } else { res.clearance(b, subj(it), subj(jt), Some(l)) };
         if g < req as f64 - DRC_EPSILON {
             let short = !hole && g <= 0.0 && is_short(b, it, jt);
             out.push(Violation {
@@ -656,7 +656,7 @@ pub fn edge_prims(b: &Board) -> Vec<Prim> {
         add(g);
     }
     for f in &b.footprints {
-        for g in f.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS) {
+        for (_, g) in f.board_graphics().filter(|(_, g)| g.layer == LayerId::EDGE_CUTS) {
             add(g);
         }
     }
@@ -665,12 +665,15 @@ pub fn edge_prims(b: &Board) -> Vec<Prim> {
 
 pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
     let edges = edge_prims(b);
-    let req = b.rules.min_copper_edge_clearance;
     if edges.is_empty() {
         return Vec::new();
     }
+    // The required clearance is per item (the board-outline cell of its type, else the board
+    // minimum); the bounding-box prefilter uses the largest of them.
+    let res = Resolver::new(b);
+    let reach = res.max_edge_clearance(b);
     // With a zero edge clearance KiCad still flags copper touching/crossing the edge.
-    let violates = |g: f64| if req > 0 { g < req as f64 - DRC_EPSILON } else { g <= 0.0 };
+    let violates = |g: f64, req: Nm| if req > 0 { g < req as f64 - DRC_EPSILON } else { g <= 0.0 };
     let ebox: Vec<Rect> = edges.iter().map(|e| e.bbox()).collect();
     // Zone fills against the edge: KiCad checks them too (fills are normally inset already).
     // Fills only change on a refill, which is always a whole-board check: a region check
@@ -680,9 +683,10 @@ pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Vio
                 return None;
             }
             let f = it.fill.as_ref().unwrap();
+            let req = res.edge_clearance(b, it.item, false);
             let mut best = f64::INFINITY;
             for (e, eb) in edges.iter().zip(&ebox) {
-                if !eb.inflate(req).intersects(&it.bbox) {
+                if !eb.inflate(reach).intersects(&it.bbox) {
                     continue;
                 }
                 for k in 0..f.pts.len() as u32 {
@@ -690,7 +694,7 @@ pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Vio
                     best = best.min(ticad_geom::gap(&Prim::Cap { a, b: c, r: 0.0 }, e));
                 }
             }
-            violates(best).then(|| Violation {
+            violates(best, req).then(|| Violation {
                 kind: "copper_edge_clearance",
                 items: vec![it.item],
                 pos: Point::new(f.pts[0].x as i64, f.pts[0].y as i64),
@@ -703,16 +707,17 @@ pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Vio
             if it.fill.is_some() || !opt.region.is_none_or(|r| r.intersects(&it.bbox)) {
                 return None;
             }
+            let req = res.edge_clearance(b, it.item, it.hole_only);
             let mut best = f64::INFINITY;
             for (e, eb) in edges.iter().zip(&ebox) {
-                if !eb.inflate(req).intersects(&it.bbox) {
+                if !eb.inflate(reach).intersects(&it.bbox) {
                     continue;
                 }
                 for p in &it.prims {
                     best = best.min(ticad_geom::gap(p, e));
                 }
             }
-            violates(best).then(|| Violation {
+            violates(best, req).then(|| Violation {
                 kind: "copper_edge_clearance",
                 items: vec![it.item],
                 pos: anchor(&it.prims),
@@ -835,7 +840,7 @@ pub fn starved_thermals(b: &Board) -> Vec<Violation> {
             let zb = layer_fills.iter().fold(Rect::EMPTY, |r, f| r.union(&f.3));
             for (fi, f) in b.footprints.iter().enumerate() {
                 for (pi, p) in f.pads.iter().enumerate() {
-                    if p.net != z.net || p.kind == PadKind::NpThruHole || !p.layers.contains(l) || !ticad_model::geom::pad_bbox(p).intersects(&zb) {
+                    if p.net != z.net || p.kind == PadKind::NpThruHole || p.kind.is_aperture_only() || !p.layers.contains(l) || !ticad_model::geom::pad_bbox(p).intersects(&zb) {
                         continue;
                     }
                     let conn = match p.zone_connect.unwrap_or(z.pad_connection) {
@@ -1050,10 +1055,10 @@ pub fn item_uuid(b: &Board, it: ItemRef) -> Option<String> {
     Some(match it {
         ItemRef::Track(i) => b.tracks.nth(i as usize)?.uuid.clone(),
         ItemRef::Via(i) => b.vias.nth(i as usize)?.uuid.clone(),
-        ItemRef::Pad { fp, pad } => b.footprints.get(fp as usize)?.pads.get(pad as usize)?.uuid.clone(),
-        ItemRef::ZoneFill { zone, .. } => b.zones.get(zone as usize)?.uuid.clone(),
-        ItemRef::Graphic(i) => b.graphics.get(i as usize)?.uuid.clone(),
-        ItemRef::FpGraphic { fp, idx } => b.footprints.get(fp as usize)?.graphics.get(idx as usize)?.uuid.clone(),
-        ItemRef::Text(t) => b.texts.get(t as usize)?.uuid.clone(),
+        ItemRef::Pad { fp, pad } => b.footprints.nth(fp as usize)?.pads.get(pad as usize)?.uuid.clone(),
+        ItemRef::ZoneFill { zone, .. } => b.zones.nth(zone as usize)?.uuid.clone(),
+        ItemRef::Graphic(i) => b.graphics.nth(i as usize)?.uuid.clone(),
+        ItemRef::FpGraphic { fp, idx } => b.footprints.nth(fp as usize)?.graphics.get(idx as usize)?.uuid.clone(),
+        ItemRef::Text(t) => b.texts.nth(t as usize)?.uuid.clone(),
     })
 }

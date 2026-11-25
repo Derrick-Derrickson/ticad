@@ -136,7 +136,7 @@ pub fn run_task<M: Model>(model: M, mode: Mode, task: &Task, cfg: &AgentConfig, 
     let mut e = Engine::new();
     e.open(&board).expect("open");
     let original = Quality::of(e.board().unwrap(), &task.nets);
-    for n in &task.nets {
+    for n in task.nets.iter() {
         let _ = e.rip_net(n);
     }
     let before = ticad_engine::unrouted_count(e.board().unwrap());

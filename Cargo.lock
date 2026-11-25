@@ -3294,6 +3294,7 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
+ "ticad-core",
  "ticad-dsl",
  "ticad-engine",
  "ticad-model",
@@ -3387,6 +3388,7 @@ dependencies = [
  "ticad-project",
  "ticad-render",
  "ticad-route",
+ "ticad-rules",
  "ticad-sexpr",
  "ticad-zone",
  "wgpu",
@@ -3447,6 +3449,7 @@ dependencies = [
 name = "ticad-model"
 version = "0.2.0"
 dependencies = [
+ "clipper2",
  "rayon",
  "serde_json",
  "ticad-core",
@@ -3470,6 +3473,7 @@ name = "ticad-project"
 version = "0.2.0"
 dependencies = [
  "serde_json",
+ "ticad-model",
  "toml",
 ]
 
@@ -3500,6 +3504,7 @@ dependencies = [
  "ticad-geom",
  "ticad-model",
  "ticad-rules",
+ "ticad-sexpr",
  "ticad-zone",
 ]
 
@@ -3507,11 +3512,14 @@ dependencies = [
 name = "ticad-rules"
 version = "0.2.0"
 dependencies = [
+ "serde",
  "serde_json",
+ "ticad-core",
  "ticad-geom",
  "ticad-model",
  "ticad-project",
  "ticad-sexpr",
+ "toml",
 ]
 
 [[package]]
@@ -3567,6 +3575,7 @@ dependencies = [
  "ticad-model",
  "ticad-render",
  "ticad-rules",
+ "ticad-sexpr",
 ]
 
 [[package]]

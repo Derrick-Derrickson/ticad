@@ -53,7 +53,7 @@ fn zone(uuid: &str) -> Zone {
         name: "z".into(),
         priority: 0,
         outline: vec![vec![Point::mm(0.0, 0.0), Point::mm(5.0, 0.0), Point::mm(5.0, 5.0)]],
-        fills: vec![],
+        fills: Default::default(),
         clearance: 200_000,
         min_thickness: 250_000,
         thermal_gap: 500_000,
@@ -98,6 +98,7 @@ fn sample(b: &Board, kind: ItemKind, id: &str) -> (Item, Item) {
                 unused: Default::default(),
                 padstack: Default::default(),
                 uuid: id,
+                drill_info: Default::default(),
             };
             (Item::Via(v.clone()), Item::Via(Via { pos: Point::mm(8.0, 8.0), ..v }))
         }
@@ -129,7 +130,7 @@ fn sample(b: &Board, kind: ItemKind, id: &str) -> (Item, Item) {
         ItemKind::Variant => same(Item::Variant(variant::Variant { uuid: id, ..Default::default() })),
         ItemKind::Group => same(Item::Group(group::Group { uuid: id, ..Default::default() })),
         ItemKind::FabNote => same(Item::FabNote(fab::FabNote { uuid: id })),
-        ItemKind::Region => same(Item::Region(region::Region { uuid: id })),
+        ItemKind::Region => same(Item::Region(region::BoardRegion { uuid: id, ..Default::default() })),
         ItemKind::Text => same(Item::Text(annot::TextItem { uuid: id, ..Default::default() })),
         ItemKind::Dimension => same(Item::Dimension(annot::Dimension { uuid: id })),
         ItemKind::Table => same(Item::Table(annot::Table { uuid: id })),
@@ -146,7 +147,7 @@ fn same(i: Item) -> (Item, Item) {
 /// that is fully determined by `nets`, so it is left out).
 fn snap(b: &Board) -> String {
     let mut b = b.clone();
-    b.net_index.clear();
+    std::sync::Arc::make_mut(&mut b.net_index).clear();
     format!("{b:?}")
 }
 

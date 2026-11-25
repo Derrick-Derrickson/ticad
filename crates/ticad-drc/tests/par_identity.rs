@@ -45,7 +45,7 @@ fn dump(v: &[Violation]) -> String {
 /// loaded here and changed in memory.
 fn load_with_area_rule(name: &str) -> Board {
     let mut b = load(name);
-    let zone = b.zones.first_mut().expect("a corpus board with a zone");
+    let zone = &mut b.zones[0];
     zone.name = "zz_area".to_owned();
     b.custom_rules = "(rule \"area_clearance\" (constraint clearance (min 0.5mm)) (condition \"A.intersectsArea('zz_area') || B.intersectsArea('zz_area')\"))".to_owned();
     b

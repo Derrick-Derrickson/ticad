@@ -10,7 +10,7 @@ use ticad_model::group::Group;
 use ticad_model::layer::LayerId;
 use ticad_model::padshape::PadShapeDef;
 use ticad_model::padstack::Padstack;
-use ticad_model::region::Region;
+use ticad_model::region::BoardRegion;
 use ticad_model::variant::Variant;
 use ticad_model::*;
 use ticad_sexpr::Sexpr;
@@ -133,7 +133,7 @@ fn edit(kind: ItemKind, s: &mut Session, remove: bool) -> Edit {
             Edit::Node { uuid: "fp1", expect: "" }
         }
         (ItemKind::Zone, false) => {
-            b.zones[0].fills.push((LayerId::F_CU, vec![Point::mm(0.0, 0.0), Point::mm(1.0, 0.0), Point::mm(1.0, 1.0)]));
+            std::sync::Arc::make_mut(&mut b.zones[0].fills).push((LayerId::F_CU, vec![Point::mm(0.0, 0.0), Point::mm(1.0, 0.0), Point::mm(1.0, 1.0)]));
             Edit::Node { uuid: "z1", expect: "filled_polygon" }
         }
         (ItemKind::Zone, true) => {
@@ -187,7 +187,7 @@ fn edit(kind: ItemKind, s: &mut Session, remove: bool) -> Edit {
             Edit::Settings { expect: "fn-new", max: 6 }
         }
         (ItemKind::Region, false) => {
-            b.regions.push(Region { uuid: "r-new".into() });
+            b.regions.push(BoardRegion { uuid: "r-new".into(), ..Default::default() });
             Edit::Settings { expect: "r-new", max: 6 }
         }
         (ItemKind::Dimension, false) => {
@@ -437,7 +437,7 @@ fn save_writes_added_footprint_and_zone_where_kicad_does() {
     z.uuid = "z-new".into();
     z.net = gnd;
     z.priority = 2;
-    z.fills.clear();
+    std::sync::Arc::make_mut(&mut z.fills).clear();
     z.outline = vec![vec![Point::mm(0.0, 0.0), Point::mm(5.0, 0.0), Point::mm(5.0, 5.0)]];
     s.board.zones.push(z);
     let (out, text) = save_text(&mut s, "add_fz_out.kicad_pcb");
@@ -558,6 +558,50 @@ fn save_writes_graphic_in_kicad_syntax_and_keeps_what_it_does_not_model() {
     assert!(!node.contains("(fill"), "a line has no fill child:\n{node}");
     assert!(node.contains("(type dash)"), "the stroke type is kept:\n{node}");
     assert!(node.contains("(locked yes)"), "an unknown child is kept:\n{node}");
+}
+
+/// Removes a temporary directory when the test ends, whether or not it passed.
+struct RemoveDir(PathBuf);
+
+impl Drop for RemoveDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Every item kind, one edit each (an added item, or a changed or removed one), then one save and
+/// one reload: the reloaded board equals the edited one, kind by kind.
+#[test]
+fn save_then_load_gives_equal_board_for_each_kind() {
+    let dir = std::env::temp_dir().join(format!("ticad_roundtrip_{}", std::process::id()));
+    let _guard = RemoveDir(dir.clone());
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("roundtrip_in.kicad_pcb");
+    std::fs::write(&src, BOARD).unwrap();
+    let out = dir.join("roundtrip_out.kicad_pcb");
+    let mut s = Session::open(&src).unwrap();
+    for kind in ItemKind::ALL {
+        edit(kind, &mut s, false);
+    }
+    s.save(Some(&out)).unwrap();
+    let back = Session::open(&out).unwrap();
+    let (a, b) = (&s.board, &back.board);
+    assert_eq!(a.tracks, b.tracks, "tracks");
+    assert_eq!(a.vias, b.vias, "vias");
+    assert_eq!(a.footprints, b.footprints, "footprints");
+    assert_eq!(a.zones, b.zones, "zones");
+    assert_eq!(a.graphics, b.graphics, "graphics");
+    assert_eq!(a.texts, b.texts, "texts");
+    assert_eq!(a.groups, b.groups, "groups");
+    assert_eq!(a.stackups, b.stackups, "stackups");
+    assert_eq!(a.padstacks, b.padstacks, "padstacks");
+    assert_eq!(a.pad_shapes, b.pad_shapes, "pad shapes");
+    assert_eq!(a.areas, b.areas, "areas");
+    assert_eq!(a.fab_notes, b.fab_notes, "fab notes");
+    assert_eq!(a.regions, b.regions, "regions");
+    assert_eq!(a.dimensions, b.dimensions, "dimensions");
+    assert_eq!(a.tables, b.tables, "tables");
+    assert_eq!(a.barcodes, b.barcodes, "barcodes");
 }
 
 fn corpus_boards() -> Vec<PathBuf> {
