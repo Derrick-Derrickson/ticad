@@ -224,7 +224,8 @@ enum Work<'a> {
     Text(Cow<'a, ticad_model::annot::TextItem>, LayerId),
     Pad(&'a Pad),
     Track(&'a Track),
-    Via(&'a Via),
+    /// A via and its position in `Board::vias`, which indexes the per-mask-layer openings.
+    Via(&'a Via, usize),
 }
 
 fn work_items(b: &Board) -> Vec<Work<'_>> {
@@ -245,8 +246,25 @@ fn work_items(b: &Board) -> Vec<Work<'_>> {
         w.extend(f.pads.iter().map(Work::Pad));
     }
     w.extend(b.tracks.iter().map(Work::Track));
-    w.extend(b.vias.iter().map(Work::Via));
+    w.extend(b.vias.iter().enumerate().map(|(i, v)| Work::Via(v, i)));
     w
+}
+
+/// The solder mask opening diameter of each via of `b` on mask layer `l`, indexed as
+/// `Board::vias`; `None` where the via is tented or does not reach that side. An opening is
+/// the via's size plus the board's mask expansion on each side.
+fn via_mask_openings(b: &Board, l: LayerId) -> Vec<Option<Nm>> {
+    let stored = ticad_rules::stored::stored_rules(b);
+    let expansion = 2 * b.rules.pad_to_mask;
+    b.vias
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let reaches = if l == LayerId::F_MASK { v.layers.0 == LayerId::F_CU } else { v.layers.1 == LayerId::B_CU };
+            let open = reaches && ticad_rules::Resolver::via_mask_open(b, &stored, i as u32, l);
+            open.then(|| v.size() + expansion)
+        })
+        .collect()
 }
 
 /// Whether a via's layer span includes `l`.
@@ -256,7 +274,9 @@ fn via_spans(v: &Via, l: LayerId, stack: &[LayerId]) -> bool {
     stack[i0.min(i1)..=i0.max(i1)].contains(&l)
 }
 
-fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], out: &mut Vec<Op>) {
+/// Drawing operations of one work item on layer `l`. `openings` holds the mask openings of the
+/// vias of a mask layer (see `via_mask_openings`; empty on other layers).
+fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], openings: &[Option<Nm>], out: &mut Vec<Op>) {
     match w {
         Work::Zone(zl, pts) => {
             if *zl == l {
@@ -295,9 +315,13 @@ fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], out: &mut Vec<Op>) {
                 }
             }
         }
-        Work::Via(v) => {
-            if l.is_copper() && via_spans(v, l, stack) {
-                out.push(Op::Flash { c: v.pos, dia: v.size });
+        Work::Via(v, i) => {
+            if l.is_copper() {
+                if via_spans(v, l, stack) {
+                    out.push(Op::Flash { c: v.pos, dia: v.size });
+                }
+            } else if let Some(Some(dia)) = openings.get(*i) {
+                out.push(Op::Flash { c: v.pos, dia: *dia });
             }
         }
     }
@@ -371,10 +395,11 @@ fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> String {
 
     // 1. Each chunk of items becomes its drawing operations (in parallel, in chunk order).
     let chunks: Vec<&[Work]> = work.chunks(CHUNK).collect();
+    let openings = if matches!(l, LayerId::F_MASK | LayerId::B_MASK) { via_mask_openings(b, l) } else { Vec::new() };
     let ops: Vec<Vec<Op>> = par_items(&chunks, &NoCtx, |_, c, _| {
         let mut out = Vec::new();
         for w in c.iter() {
-            work_ops(w, l, &stack, &mut out);
+            work_ops(w, l, &stack, &openings, &mut out);
         }
         out
     })

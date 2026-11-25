@@ -1,6 +1,7 @@
 //! Rule resolution: clearance, hole clearance, item limits and the GPU encoding.
 
 use crate::precedence::Level;
+use crate::stored::{via_protection, StoredRule, ViaProtection};
 use crate::{areas::{AreaIndex, Membership}, model::{MinOptMax, RuleKind, RuleSet, Severity}, pairs::{object_type, ObjectType, PairTable}, scope::{area_names, AreaCache, Ctx, Subject}, xnet::{ExtendedNet, XNets}};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, CopperItem, ItemRef};
@@ -305,6 +306,19 @@ impl Resolver {
     /// the board's `pad_to_mask`.
     pub fn mask_expansion(b: &Board, fp: u32, pad: u32) -> Nm {
         b.footprints[fp as usize].pads[pad as usize].mask_margin.unwrap_or(b.rules.pad_to_mask)
+    }
+
+    /// Whether the solder mask is open over via `via` (its position in `Board::vias`) on the
+    /// mask layer `mask`. The via's padstack value on that side decides when it is set; when it
+    /// is unset the stored via rule decides (`stored` is `stored_rules(b)`); with neither the
+    /// via is tented.
+    pub fn via_mask_open(b: &Board, stored: &[StoredRule], via: u32, mask: LayerId) -> bool {
+        let Some(v) = b.vias.nth(via as usize) else { return false };
+        let set = if mask == LayerId::F_MASK { v.padstack.protection.top } else { v.padstack.protection.bottom };
+        match set {
+            Some(s) => s.open,
+            None => via_protection(stored, b, via) == Some(ViaProtection::Open),
+        }
     }
 
     /// Thermal relief of pad `pad` of footprint `fp` connected to `zone`.

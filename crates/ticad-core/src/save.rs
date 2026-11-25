@@ -1297,7 +1297,9 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
     }
     patch_footprint_graphics(&mut n, b, nf, f, o);
     patch_footprint_zones(&mut n, b, nf, f, o);
-    if f.pads.iter().zip(&o.pads).any(|(a, c)| a.padstack.extra != c.padstack.extra) {
+    if f.pads.iter().zip(&o.pads).any(|(a, c)| {
+        a.padstack.extra != c.padstack.extra || a.padstack.protection != c.padstack.protection || a.padstack.test_point != c.padstack.test_point
+    }) {
         let _ = ticad_model::padstack::write_footprint(&mut n, f);
     }
     if f.heights != o.heights {

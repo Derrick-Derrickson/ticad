@@ -3411,6 +3411,7 @@ dependencies = [
  "serde",
  "ticad-geom",
  "ticad-model",
+ "ticad-rules",
  "tiny-skia",
  "toml",
 ]

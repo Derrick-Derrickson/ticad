@@ -2,7 +2,7 @@
 
 use crate::board::{Drill, NetId, PadKind, PadShape, UnusedLayers, ZoneConnection};
 use crate::layer::{LayerId, LayerSet};
-use crate::padstack::Padstack;
+use crate::padstack::{Padstack, TestPoint};
 use crate::units::{Nm, Point};
 
 /// The fabrication property of a pad (KiCad `PAD_PROP`); one per pad, `None` by default.
@@ -134,6 +134,11 @@ impl Pad {
     /// Copper shape on `layer`.
     pub fn shape_on(&self, layer: LayerId) -> &PadShape {
         self.padstack.layer_shape(layer).map_or(&self.shape, |s| &s.shape)
+    }
+
+    /// The fabrication or assembly test point mark of this pad, if any (kept on its padstack).
+    pub fn test_point(&self) -> Option<TestPoint> {
+        self.padstack.test_point
     }
 
     /// The pad as it appears on `layer`: the shape and size of that layer.
