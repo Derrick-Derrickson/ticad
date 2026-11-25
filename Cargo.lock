@@ -3364,8 +3364,10 @@ dependencies = [
 name = "ticad-edit"
 version = "0.2.0"
 dependencies = [
+ "serde_json",
  "ticad-core",
  "ticad-engine",
+ "ticad-mcp",
  "ticad-model",
  "ticad-render",
 ]
@@ -3533,8 +3535,10 @@ name = "ticad-script"
 version = "0.2.0"
 dependencies = [
  "pyo3",
+ "ticad-core",
  "ticad-edit",
  "ticad-engine",
+ "ticad-model",
 ]
 
 [[package]]

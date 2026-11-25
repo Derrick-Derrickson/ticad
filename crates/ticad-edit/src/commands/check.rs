@@ -2,9 +2,11 @@
 
 use crate::commands::reply;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
+use ticad_core::repair::{repair, MissingLayer};
 use ticad_engine::command::Value;
-use ticad_engine::Reply;
-use ticad_model::{Point, Rect};
+use ticad_engine::{Engine, EngineError, Reply};
+use ticad_model::integrity::{check_integrity, Finding, Kind};
+use ticad_model::{LayerId, Point, Rect};
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("check.drc", "Run DRC");
@@ -17,7 +19,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.tl_short = Some("drc".into());
     s.mcp_name = Some("drc".into());
     s.long = true;
-    s.params = vec![ParamSpec::optional("region", ParamType::Text, Value::Text(String::new())), ParamSpec::optional("limit", ParamType::Int, Value::Int(30))];
+    s.params = vec![ParamSpec::optional_keep("region", ParamType::NumList), ParamSpec::optional("limit", ParamType::Int, Value::Int(30))];
     s.example = Some("drc".into());
     r.register(
         s,
@@ -45,5 +47,77 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.long = true;
     s.params = vec![ParamSpec::required("path", ParamType::Text)];
     s.example = Some("fab.export out".into());
-    r.register(s, Box::new(|e, p| reply(e.fab_export(std::path::Path::new(p.str("path").unwrap_or(""))))))
+    r.register(s, Box::new(|e, p| reply(e.fab_export(std::path::Path::new(p.str("path").unwrap_or(""))))))?;
+
+    let mut s = CommandSpec::new("check.integrity", "Check board integrity");
+    s.description = "List the board's integrity findings (duplicate uuids, items on layers the board does not define, orphaned nets, variant entries and net groups that name missing things), numbered for `check.repair`.".into();
+    s.keywords = vec!["integrity".into(), "check".into(), "orphan".into(), "duplicate".into()];
+    s.menu = Some("Tools/Check integrity".into());
+    s.mcp_name = Some("integrity".into());
+    s.example = Some("check.integrity".into());
+    r.register(s, Box::new(|e, _| reply(integrity_list(e))))?;
+
+    let mut s = CommandSpec::new("check.repair", "Repair integrity findings");
+    s.description = "Repair the integrity findings numbered by `check.integrity` (all when `findings` is empty) as one commit that one undo reverses, with `layer=<name>` moving items on a missing layer there or `layer=remove` deleting them, and report every change and any finding left unrepaired.".into();
+    s.keywords = vec!["integrity".into(), "repair".into(), "fix".into()];
+    s.menu = Some("Tools/Repair integrity".into());
+    s.mcp_name = Some("repair_integrity".into());
+    s.long = true;
+    s.params = vec![ParamSpec::optional("findings", ParamType::Text, Value::Text(String::new())), ParamSpec::optional("layer", ParamType::Text, Value::Text(String::new()))];
+    s.example = Some("check.repair 1,2".into());
+    r.register(s, Box::new(|e, p| reply(integrity_repair(e, p.str("findings").unwrap_or(""), p.str("layer").unwrap_or("")))))
+}
+
+/// The integrity findings of the open board, in the order `check.integrity` numbers them.
+fn integrity_list(e: &mut Engine) -> Result<String, EngineError> {
+    let all = check_integrity(e.board()?);
+    if all.is_empty() {
+        return Ok("no integrity findings\n".into());
+    }
+    Ok(all.iter().enumerate().map(|(i, f)| format!("{}. {:?} {}: {}\n", i + 1, f.kind, f.object, f.message)).collect())
+}
+
+/// Repair the chosen findings (`pick`: numbers from `check.integrity`, empty for all) as one
+/// named commit. `layer` says what happens to items on a missing layer.
+fn integrity_repair(e: &mut Engine, pick: &str, layer: &str) -> Result<String, EngineError> {
+    let all = check_integrity(e.board()?);
+    let picked: Vec<Finding> = if pick.trim().is_empty() || pick.trim() == "all" {
+        all
+    } else {
+        let mut v = Vec::new();
+        for tok in pick.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()) {
+            let n = tok.parse::<usize>().ok().filter(|n| (1..=all.len()).contains(n)).ok_or_else(|| EngineError(format!("finding {tok}: no such finding (check.integrity lists 1 to {})", all.len())))?;
+            v.push(all[n - 1].clone());
+        }
+        v
+    };
+    if picked.is_empty() {
+        return Ok("no integrity findings to repair\n".into());
+    }
+    let missing = match layer.trim() {
+        "" if picked.iter().any(|f| f.kind == Kind::ItemLayerMissing) => {
+            return Err(EngineError("an item is on a layer the board does not define: give layer=<name> to move it there, or layer=remove to delete it".into()));
+        }
+        "" | "remove" => MissingLayer::Remove,
+        name => {
+            let board = e.board()?;
+            let l = LayerId::from_name(name).filter(|l| board.layers.iter().any(|d| d.id == *l)).ok_or_else(|| EngineError(format!("layer {name} is not on the board")))?;
+            MissingLayer::Move(l)
+        }
+    };
+    let rep = repair(e.board()?, &picked, missing);
+    let mut out = String::new();
+    for a in &rep.actions {
+        out.push_str(a);
+        out.push('\n');
+    }
+    for f in &rep.skipped {
+        out.push_str(&format!("not repaired ({:?} {}): no automatic repair\n", f.kind, f.object));
+    }
+    if rep.ops.is_empty() {
+        return Ok(out + "nothing repaired\n");
+    }
+    e.s_mut()?.apply_named("repair integrity", rep.ops).map_err(|x| EngineError(x.0))?;
+    out.push_str(&format!("{} change(s) made as one commit; one undo reverses them\n", rep.actions.len()));
+    Ok(out)
 }

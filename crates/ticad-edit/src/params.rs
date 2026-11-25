@@ -19,6 +19,12 @@ pub enum ParamType {
     Length,
     /// Degrees, optional `deg` suffix.
     Angle,
+    /// Comma-separated text values (a JSON array over MCP), e.g. `F.Cu,B.Cu`.
+    TextList,
+    /// Comma-separated numbers in mm (a JSON array over MCP), e.g. `x0,y0,x1,y1`.
+    NumList,
+    /// Whitespace-separated `x,y` points in mm (a JSON array of pairs over MCP).
+    PointList,
 }
 
 impl ParamType {
@@ -30,6 +36,9 @@ impl ParamType {
             ParamType::Bool => "bool",
             ParamType::Length => "length",
             ParamType::Angle => "angle",
+            ParamType::TextList => "list of text",
+            ParamType::NumList => "list of numbers",
+            ParamType::PointList => "list of points",
         }
     }
 }
@@ -87,7 +96,8 @@ fn parse_text(cmd: &str, p: &ParamSpec, s: &str, units: &DisplayUnits) -> Result
     let bad = || format!("{cmd}: parameter '{}' expects {}, got '{s}'", p.name, p.ty.name());
     let t = s.trim();
     match p.ty {
-        ParamType::Text => Ok(Value::Text(s.to_string())),
+        // Lists stay text here; the handler splits them as it always has.
+        ParamType::Text | ParamType::TextList | ParamType::NumList | ParamType::PointList => Ok(Value::Text(s.to_string())),
         // Dimensionless arithmetic (`2*3`, `(1+2)/2`) via the shared evaluator; an Int must come out
         // integral.
         ParamType::Int => {
@@ -127,7 +137,7 @@ fn parse_text(cmd: &str, p: &ParamSpec, s: &str, units: &DisplayUnits) -> Result
 fn matches_type(ty: ParamType, v: &Value) -> bool {
     matches!(
         (ty, v),
-        (ParamType::Text, Value::Text(_))
+        (ParamType::Text | ParamType::TextList | ParamType::NumList | ParamType::PointList, Value::Text(_))
             | (ParamType::Int, Value::Int(_))
             | (ParamType::Num, Value::Num(_) | Value::Int(_))
             | (ParamType::Bool, Value::Bool(_))

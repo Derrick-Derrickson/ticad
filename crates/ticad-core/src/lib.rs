@@ -4,6 +4,7 @@ pub mod changes;
 pub mod history;
 pub mod jobs;
 pub mod ops;
+pub mod repair;
 pub mod save;
 mod save_fields;
 pub mod session;
