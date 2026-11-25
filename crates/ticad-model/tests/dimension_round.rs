@@ -142,7 +142,8 @@ fn kicad_nodes_have_two_points_and_round_trip() {
     let d = dim(&b, "d-circ").to_node();
     assert!(d.child("prefix").is_none());
     assert_eq!(d.child("format").unwrap().child("prefix").unwrap().arg(0).and_then(|a| a.as_str()), Some("∅"));
-    assert_eq!(dim(&b, "c-circ").to_node().child("format").unwrap().child("prefix").unwrap().arg(0).and_then(|a| a.as_str()), Some("R"));
+    // A centre mark has no value text, so no prefix.
+    assert!(dim(&b, "c-circ").to_node().child("format").and_then(|f| f.child("prefix")).is_none());
     let loaded = parse(r#"(dimension (type radial) (layer "Dwgs.User") (uuid "k-d") (pts (xy 20 20) (xy 25 20)) (leader_length 5.25) (format (prefix "4x ∅") (suffix "") (units 3) (units_format 1) (precision 4) (override_value "3.50±0.20")) (style (thickness 0.1)))"#).unwrap();
     assert_eq!(Dimension::from_node(&loaded).unwrap().kind, DimKind::Diameter);
     let loaded_r = parse(r#"(dimension (type radial) (layer "Dwgs.User") (uuid "k-r") (pts (xy 20 20) (xy 25 20)) (format (prefix "R") (suffix "")))"#).unwrap();
