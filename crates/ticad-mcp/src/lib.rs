@@ -12,7 +12,6 @@ pub mod generated;
 
 use std::sync::Arc;
 use ticad_edit::Registry;
-use ticad_engine::command::Dispatch;
 use ticad_engine::handle::EngineHandle;
 use ticad_engine::{Engine, EngineError, Reply};
 
@@ -39,8 +38,6 @@ pub fn spawn_engine(mut engine: Engine) -> Arc<EngineHandle> {
 pub struct TicadServer {
     /// The board's commit thread. The server never locks the engine.
     pub handle: Arc<EngineHandle>,
-    /// The registry the engine dispatches to: the tools are its commands.
-    registry: Option<Arc<dyn Dispatch>>,
     tool_router: rmcp::handler::server::router::tool::ToolRouter<Self>,
 }
 
@@ -76,13 +73,13 @@ impl TicadServer {
     /// A server over a board on its commit thread, shared with other connections (HTTP: one server
     /// per session). The registry is the one the engine dispatches to.
     pub fn shared(handle: Arc<EngineHandle>) -> Self {
-        let registry = handle.dispatcher();
-        TicadServer { handle, registry, tool_router: Self::tool_router() }
+        TicadServer { handle, tool_router: Self::tool_router() }
     }
     /// All tools, generated from the registry and `exec`, sorted by name with unique names.
     pub fn tool_list(&self) -> Vec<rmcp::model::Tool> {
         let mut tools = self.tool_router.list_all();
-        if let Some(d) = &self.registry {
+        // The registry is read from the handle on every call, so a reload shows its tools at once.
+        if let Some(d) = self.handle.dispatcher() {
             if let Some(r) = d.as_any().downcast_ref::<Registry>() {
                 tools.extend(generated::tools(r).into_iter().filter(|t| self.tool_router.get(&t.name).is_none()));
             }
@@ -96,7 +93,7 @@ impl TicadServer {
         if self.tool_router.get(name).is_some() {
             return None;
         }
-        let d = self.registry.as_ref()?;
+        let d = self.handle.dispatcher()?;
         let reg = d.as_any().downcast_ref::<Registry>()?;
         generated::call(reg, &self.handle, name, args)
     }

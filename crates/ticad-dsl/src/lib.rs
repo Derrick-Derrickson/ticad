@@ -47,6 +47,7 @@ pub mod short;
 use std::sync::Arc;
 use ticad_engine::command::{Dispatch, Params};
 use ticad_engine::handle::EngineHandle;
+use ticad_core::ChangeSet;
 use ticad_engine::{parse_xy, Engine, Reply};
 
 /// Where tl runs its commands: an engine on this thread, or the commit thread behind an
@@ -60,6 +61,16 @@ pub trait Tl {
     fn tl_rev_path(&mut self) -> Option<(u64, String)>;
     /// The open board as `.kicad_pcb` text.
     fn tl_board_text(&mut self) -> Option<String>;
+    /// The revision, path and text of the open board, read together so they agree.
+    fn tl_board(&mut self) -> Option<(u64, String, String)> {
+        let (rev, path) = self.tl_rev_path()?;
+        let text = self.tl_board_text()?;
+        Some((rev, path, text))
+    }
+    /// A change subscription for one client: every later change set arrives on it.
+    fn tl_changes(&mut self) -> Option<std::sync::mpsc::Receiver<Arc<ChangeSet>>> {
+        None
+    }
 }
 
 impl Tl for Engine {
@@ -83,6 +94,9 @@ impl Tl for Engine {
     fn tl_board_text(&mut self) -> Option<String> {
         self.session.as_ref().map(|s| s.to_kicad_string())
     }
+    fn tl_changes(&mut self) -> Option<std::sync::mpsc::Receiver<Arc<ChangeSet>>> {
+        self.session.as_mut().map(|s| s.subscribe())
+    }
 }
 
 impl Tl for &EngineHandle {
@@ -100,6 +114,12 @@ impl Tl for &EngineHandle {
     }
     fn tl_board_text(&mut self) -> Option<String> {
         self.query(|e| e.session.as_ref().map(|s| s.to_kicad_string())).flatten()
+    }
+    fn tl_board(&mut self) -> Option<(u64, String, String)> {
+        self.query(|e| e.session.as_ref().map(|s| (s.rev(), s.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default(), s.to_kicad_string()))).flatten()
+    }
+    fn tl_changes(&mut self) -> Option<std::sync::mpsc::Receiver<Arc<ChangeSet>>> {
+        EngineHandle::changes(self)
     }
 }
 

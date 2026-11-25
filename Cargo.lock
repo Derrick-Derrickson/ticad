@@ -3705,6 +3705,7 @@ dependencies = [
 name = "ticad-dsl"
 version = "0.2.0"
 dependencies = [
+ "ticad-core",
  "ticad-edit",
  "ticad-engine",
  "ticad-model",
@@ -3800,6 +3801,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "ticad-agent",
  "ticad-dsl",
  "ticad-edit",
  "ticad-engine",

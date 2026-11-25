@@ -51,7 +51,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.long = true;
     s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Directory to write the fabrication outputs into (created if missing).")];
     s.example = Some("fab.export out".into());
-    r.register(s, Box::new(|e, p| reply(e.fab_export(std::path::Path::new(p.str("path").unwrap_or(""))))))?;
+    r.register(s, Box::new(|e, p| e.fab_export_reply(std::path::PathBuf::from(p.str("path").unwrap_or("")))))?;
 
     let mut s = CommandSpec::new("check.integrity", "Check board integrity");
     s.description = "List the board's integrity findings (duplicate uuids, items on layers the board does not define, orphaned nets, variant entries and net groups that name missing things), numbered for `check.repair`.".into();

@@ -6,17 +6,33 @@
 //!
 //! - `@@rev` → `GEN PATH`: a number that changes whenever the board changes;
 //! - `@@board` → `GEN` on the first line, then the board as `.kicad_pcb` text.
+//!
+//! Each connection is answered on its own service thread, so a request that waits for the commit
+//! thread (a DRC, a fill) does not hold up the other clients.
 
 use crate::{LineResult, Tl};
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, MutexGuard};
+use ticad_core::ChangeSet;
 
-/// Per-server bookkeeping.
+/// Per-client bookkeeping: the generation a client last saw, and the change subscription that
+/// tells it when the board moved. Shared by the connections of one server, behind a small lock
+/// that is never held while the engine answers.
 #[derive(Default)]
 pub struct ServeState {
     pub tag: String,
-    images: usize,
+    images: AtomicUsize,
+    seen: Mutex<Seen>,
+}
+
+#[derive(Default)]
+struct Seen {
     generation: u64,
     last: Option<(u64, String)>,
+    /// The change subscription, taken on the first look.
+    feed: Option<Receiver<Arc<ChangeSet>>>,
 }
 
 impl ServeState {
@@ -24,29 +40,44 @@ impl ServeState {
         ServeState { tag: tag.to_owned(), ..Default::default() }
     }
 
-    /// Bump the generation if the board (its revision and path) changed since the last look.
-    pub fn observe(&mut self, sig: Option<(u64, String)>) -> u64 {
-        if sig != self.last {
-            self.generation += 1;
-            self.last = sig;
+    fn seen(&self) -> MutexGuard<'_, Seen> {
+        self.seen.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Bump the generation when the board (its revision and path) changed since the last look, or
+    /// when a change set arrived on this client's subscription. `subscribe` is called on the first
+    /// look that finds no subscription (it may wait for the engine, so it runs without the lock).
+    pub fn observe(&self, sig: Option<(u64, String)>, subscribe: impl FnOnce() -> Option<Receiver<Arc<ChangeSet>>>) -> u64 {
+        let wanted = self.seen().feed.is_none();
+        let fresh = if wanted { subscribe() } else { None };
+        let mut seen = self.seen();
+        if seen.feed.is_none() {
+            seen.feed = fresh;
         }
-        self.generation
+        let moved = seen.feed.as_ref().is_some_and(|f| f.try_iter().count() > 0);
+        if sig != seen.last || moved {
+            seen.generation += 1;
+            seen.last = sig;
+        }
+        seen.generation
     }
 }
 
 /// Handle one request and return the reply text.
-pub fn handle<X: Tl + ?Sized>(e: &mut X, st: &mut ServeState, text: &str) -> String {
+pub fn handle<X: Tl + ?Sized>(e: &mut X, st: &ServeState, text: &str) -> String {
     match text.trim() {
         "@@rev" => {
             let sig = e.tl_rev_path();
             let path = sig.as_ref().map(|s| s.1.clone()).unwrap_or_default();
-            let g = st.observe(sig);
+            let g = st.observe(sig, || e.tl_changes());
             return format!("{g} {path}\n");
         }
         "@@board" => {
-            let g = st.observe(e.tl_rev_path());
-            return match e.tl_board_text() {
-                Some(text) => format!("{g}\n{text}"),
+            // One read for the revision, path and text, so the generation matches the board text.
+            let board = e.tl_board();
+            let g = st.observe(board.as_ref().map(|b| (b.0, b.1.clone())), || e.tl_changes());
+            return match board {
+                Some((_, _, text)) => format!("{g}\n{text}"),
                 None => format!("{g}\n"),
             };
         }
@@ -65,8 +96,8 @@ pub fn handle<X: Tl + ?Sized>(e: &mut X, st: &mut ServeState, text: &str) -> Str
     let mut out = crate::summarize(&results);
     for r in &results {
         if let Some(png) = &r.reply.png {
-            st.images += 1;
-            let p = std::env::temp_dir().join(format!("ticad-view-{}-{}.png", st.tag, st.images));
+            let n = st.images.fetch_add(1, Ordering::Relaxed) + 1;
+            let p = std::env::temp_dir().join(format!("ticad-view-{}-{}.png", st.tag, n));
             std::fs::write(&p, png).ok();
             out.push_str(&format!("[image saved: {}]\n", p.display()));
         }
@@ -76,21 +107,26 @@ pub fn handle<X: Tl + ?Sized>(e: &mut X, st: &mut ServeState, text: &str) -> Str
     if executed < total {
         out.push_str(&format!("[stopped after {executed} of {total} lines; the rest were not run]\n"));
     }
-    st.observe(e.tl_rev_path());
+    st.observe(e.tl_rev_path(), || e.tl_changes());
     out
 }
 
-/// Accept requests on 127.0.0.1:`port` forever, answering each with `answer(text)`.
-pub fn listen(port: &str, mut answer: impl FnMut(String) -> String) -> std::io::Result<()> {
+/// Accept requests on 127.0.0.1:`port` forever. Each connection is read and answered with
+/// `answer(text)` on a thread of its own.
+pub fn listen(port: &str, answer: impl Fn(String) -> String + Send + Sync + 'static) -> std::io::Result<()> {
     let listener = std::net::TcpListener::bind(format!("127.0.0.1:{port}"))?;
+    let answer = Arc::new(answer);
     for stream in listener.incoming() {
         let Ok(mut s) = stream else { continue };
-        let mut text = String::new();
-        if s.read_to_string(&mut text).is_err() {
-            continue;
-        }
-        let out = answer(text);
-        let _ = s.write_all(out.as_bytes());
+        let answer = answer.clone();
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            if s.read_to_string(&mut text).is_err() {
+                return;
+            }
+            let out = answer(text);
+            let _ = s.write_all(out.as_bytes());
+        });
     }
     Ok(())
 }

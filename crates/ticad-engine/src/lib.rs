@@ -150,6 +150,25 @@ impl Engine {
     pub fn take_deferred(&mut self) -> Option<Deferred> {
         self.deferred.take()
     }
+
+    /// Run `work` and then `done` with its result. `work` only reads its inputs (a copy of the
+    /// board, options), never the engine. Under the commit thread the work is handed to a helper
+    /// thread, `done` runs on the commit thread when it finishes, and the reply comes then, so
+    /// commits and reads go on meanwhile. Otherwise both run here.
+    fn run_or_defer<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
+        if !self.defer_ok {
+            let out = work();
+            return done(self, out);
+        }
+        self.deferred = Some(Deferred {
+            wait: Box::new(move || -> Finish {
+                let out = work();
+                Box::new(move |e: &mut Engine| done(e, out))
+            }),
+        });
+        // The commit thread discards this placeholder: the deferred answer replaces it.
+        Reply::text(String::new())
+    }
 }
 
 impl Default for Engine {
@@ -821,9 +840,42 @@ impl Engine {
             return Err(EngineError("a route is active: commit (.) or abort (x) it first".into()));
         }
         let b = self.board()?.clone();
-        let o = ticad_route::finish::FinishOptions { budget: std::time::Duration::from_secs_f64(secs.max(1.0)), rip, layers: self.auto_layers.clone(), ..Default::default() };
+        let o = finish_options(secs, rip, self.auto_layers.clone());
         let t = std::time::Instant::now();
         let f = ticad_route::finish::finish(&b, &o);
+        self.finish_apply(f, t.elapsed())
+    }
+
+    /// `route.finish` as a command reply. The routing runs off the commit thread on a copy of the
+    /// board, and its result is applied on the commit thread when it finishes. If the board moved
+    /// on meanwhile nothing is applied: the routes were made for another board.
+    pub fn finish_reply(&mut self, secs: f64, rip: bool) -> Reply {
+        if self.route.is_some() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let (board, rev) = match self.s() {
+            Ok(s) => (s.board.clone(), s.rev()),
+            Err(e) => return Reply::error(e.0),
+        };
+        let o = finish_options(secs, rip, self.auto_layers.clone());
+        self.run_or_defer(
+            move || {
+                let t = std::time::Instant::now();
+                let f = ticad_route::finish::finish(&board, &o);
+                (f, t.elapsed())
+            },
+            move |e, (f, took)| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev);
+                if !same_board || e.route.is_some() {
+                    return Reply::error("the board changed while route.finish ran, so nothing was changed: run route.finish again");
+                }
+                text_reply(e.finish_apply(f, took))
+            },
+        )
+    }
+
+    /// Apply the connections `finish` routed, as one undoable change, and report them.
+    fn finish_apply(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
         let mut ops: Vec<Op> = f.removed_tracks.iter().map(|u| Op::RemoveTrack { uuid: u.clone() }).collect();
         ops.extend(f.removed_vias.iter().map(|u| Op::RemoveVia { uuid: u.clone() }));
         ops.extend(f.added_tracks.iter().cloned().map(Op::AddTrack));
@@ -834,7 +886,7 @@ impl Engine {
         }
         let mut o = format!(
             "FINISH in {:.1?}: unrouted {} -> {} ({} routed directly, {} by ripping up and re-routing others; {} tracks and {} vias removed, {} and {} added; zones refilled). Run drc to check.\n",
-            t.elapsed(),
+            took,
             f.before,
             f.after,
             f.routed,
@@ -860,16 +912,35 @@ impl Engine {
 
     /// Write Gerber X2 + Excellon fabrication files into `dir`.
     pub fn fab_export(&self, dir: &Path) -> R<String> {
+        let (board, name, cfg, from) = self.fab_parts()?;
+        let files = ticad_fab::write_fab_with(&board, dir, &name, &cfg.outputs).map_err(EngineError)?;
+        Ok(fab_message(files.as_slice(), dir, from.as_deref(), cfg.outputs.len()))
+    }
+
+    /// `fab.export` as a command reply. The files are written off the commit thread.
+    pub fn fab_export_reply(&mut self, dir: std::path::PathBuf) -> Reply {
+        let (board, name, cfg, from) = match self.fab_parts() {
+            Ok(p) => p,
+            Err(e) => return Reply::error(e.0),
+        };
+        let n = cfg.outputs.len();
+        let shown = dir.clone();
+        self.run_or_defer(
+            move || ticad_fab::write_fab_with(&board, &dir, &name, &cfg.outputs),
+            move |_e, out| match out {
+                Ok(files) => Reply::text(fab_message(files.as_slice(), &shown, from.as_deref(), n)),
+                Err(err) => Reply::error(err),
+            },
+        )
+    }
+
+    /// What a fabrication export reads: a copy of the board, the file base name, the project
+    /// configuration and the file it came from.
+    fn fab_parts(&self) -> R<(Board, String, ticad_fab::outputs::Config, Option<std::path::PathBuf>)> {
         let s = self.s()?;
         let name = s.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "board".into());
         let (cfg, from) = self.project_config()?;
-        let files = ticad_fab::write_fab_with(&s.board, dir, &name, &cfg.outputs).map_err(EngineError)?;
-        let mut o = format!("wrote {} files to {} (Gerbers, drills, position file", files.len(), dir.display());
-        match (&from, cfg.outputs.len()) {
-            (Some(p), n) if n > 0 => o.push_str(&format!(", and {n} output(s) from {}: {})", p.display(), files.iter().rev().take(n).rev().filter_map(|f| f.file_name()).map(|f| f.to_string_lossy().into_owned()).collect::<Vec<_>>().join(", "))),
-            _ => o.push_str("; BOMs and other outputs are defined by [[output]] templates in ticad.toml next to the board)"),
-        }
-        Ok(o)
+        Ok((s.board.clone(), name, cfg, from))
     }
 
     /// Refill all zones with the native filler (one undo step). Zones marked out of date are
@@ -879,6 +950,28 @@ impl Engine {
         let (ops, msg) = fill_ops(self.board()?, &stale, false);
         self.apply(ops)?;
         Ok(msg)
+    }
+
+    /// `zone.fill_all` as a command reply. The fill is worked out off the commit thread; if the
+    /// board moved on meanwhile it is worked out again on the commit thread, so it is never applied
+    /// to a board it was not made for.
+    pub fn fill_all_reply(&mut self) -> Reply {
+        let r = (|| -> R<Reply> {
+            let stale = self.stale_zones()?;
+            let s = self.s()?;
+            let (board, rev) = (s.board.clone(), s.rev());
+            Ok(self.run_or_defer(
+                move || fill_ops(&board, &stale, false),
+                move |e, (ops, msg)| {
+                    if e.s().is_ok_and(|s| s.rev() == rev) {
+                        text_reply(e.apply(ops).map(|()| msg))
+                    } else {
+                        text_reply(e.fill_zones())
+                    }
+                },
+            ))
+        })();
+        r.unwrap_or_else(|e| Reply::error(e.0))
     }
 
     /// Refill only the zones marked out of date (one undo step; nothing when none is marked).
@@ -2159,6 +2252,29 @@ pub fn ratsnest_lines(b: &Board) -> Vec<(Point, Point)> {
 /// The fill ops for `b`'s zones: the zones whose fill differs, and the zones in `stale` (which
 /// are refilled even when unchanged, so their marks clear). With `only_stale`, only the zones in
 /// `stale` are refilled. Also the fill's report line.
+/// A command's text result as a reply.
+fn text_reply(r: R<String>) -> Reply {
+    match r {
+        Ok(s) => Reply::text(s),
+        Err(e) => Reply::error(e.0),
+    }
+}
+
+/// The routing options `route.finish` runs with.
+fn finish_options(secs: f64, rip: bool, layers: Option<Vec<LayerId>>) -> ticad_route::finish::FinishOptions {
+    ticad_route::finish::FinishOptions { budget: std::time::Duration::from_secs_f64(secs.max(1.0)), rip, layers, ..Default::default() }
+}
+
+/// The report of a fabrication export: where the files went and which came from templates.
+fn fab_message<P: AsRef<Path>>(files: &[P], dir: &Path, from: Option<&Path>, outputs: usize) -> String {
+    let mut o = format!("wrote {} files to {} (Gerbers, drills, position file", files.len(), dir.display());
+    match (from, outputs) {
+        (Some(p), n) if n > 0 => o.push_str(&format!(", and {n} output(s) from {}: {})", p.display(), files.iter().rev().take(n).rev().filter_map(|f| f.as_ref().file_name()).map(|f| f.to_string_lossy().into_owned()).collect::<Vec<_>>().join(", "))),
+        _ => o.push_str("; BOMs and other outputs are defined by [[output]] templates in ticad.toml next to the board)"),
+    }
+    o
+}
+
 fn fill_ops(b: &Board, stale: &std::collections::BTreeSet<String>, only_stale: bool) -> (Vec<Op>, String) {
     let t = std::time::Instant::now();
     let (fills, st) = ticad_zone::fill_all(b);

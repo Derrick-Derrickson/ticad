@@ -133,7 +133,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.aliases = vec!["zones_fill".into()];
     s.mcp_name = Some("zones_fill".into());
     s.example = Some("zone.fill_all".into());
-    r.register(s, Box::new(|e, _| reply(e.fill_zones())))?;
+    r.register(s, Box::new(|e, _| e.fill_all_reply()))?;
 
     let mut s = CommandSpec::new("zone.fill_stale", "Refill out-of-date zones");
     s.description = "Refill only the zones that are out of date (listed in the DRC warning), leaving the others as they are in one undo step.".into();
