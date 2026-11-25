@@ -1,6 +1,7 @@
 //! ticad command-line entry point.
 
 use std::path::PathBuf;
+use ticad_engine::command::Params;
 use ticad_engine::Engine;
 
 const USAGE: &str = "\
@@ -12,7 +13,12 @@ USAGE:
   ticad drc BOARD                   run native DRC
   ticad view BOARD OUT.png [TOKENS] [X Y W H]
                                     render a view
-  ticad exec BOARD SCRIPT [OUT]     run a ticad-language script (- = stdin), optionally save
+  ticad exec BOARD SCRIPT [OUT]     run a ticad-language script (- = stdin), optionally save;
+                                    exit 1 when a command in it fails (REQ_UI_235)
+  ticad run BOARD COMMAND_ID [name=value ...] [--save]
+                                    run any registry command without a window; --save writes the
+                                    board back on success; exit 1 when the command fails
+  --threads N                       (before the command) worker threads for the whole run
   ticad agent BOARD [--goal TEXT]   run the native Claude harness on BOARD
   ticad bench [ARGS]                AI layout benchmark; --wait-quiet [S] waits for an idle machine first
   ticad bench wait-quiet [ARGS]     wait until CPU and GPUs are idle (exit 3 = not measured)
@@ -70,6 +76,7 @@ fn save_or_exit(e: &mut Engine, out: Option<&str>) -> String {
 
 fn open(path: &str) -> Engine {
     let mut e = Engine::new();
+    e.set_dispatch(std::sync::Arc::new(ticad_edit::commands::registry()));
     if let Err(err) = e.open(&PathBuf::from(path)) {
         eprintln!("ticad: {err}");
         std::process::exit(1);
@@ -81,7 +88,14 @@ fn open(path: &str) -> Engine {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(n) = take_threads(&mut args) {
+        // Before any work: the global pool is built once, with the first parallel call.
+        if let Err(err) = rayon::ThreadPoolBuilder::new().num_threads(n).build_global() {
+            eprintln!("ticad: --threads: {err}");
+            std::process::exit(1);
+        }
+    }
     let cmd = args.first().map(String::as_str);
     match cmd {
         Some("mcp") => {
@@ -144,7 +158,12 @@ fn main() {
             if let Some(m) = saved {
                 sayln!("{m}");
             }
+            if res.iter().any(|r| r.reply.is_error) {
+                eprintln!("ticad exec: a command failed");
+                std::process::exit(1);
+            }
         }
+        Some("run") if args.len() >= 3 => run_command(&args),
         Some("agent") if args.len() >= 2 => {
             let mut e = open(&args[1]);
             let goal = flag(&args, "--goal").unwrap_or_else(|| "Route all unrouted connections without design-rule violations.".into());
@@ -221,12 +240,13 @@ fn main() {
         }
         Some("place") if args.len() >= 3 => {
             let mut e = open(&args[1]);
-            let r = e.place_table(std::path::Path::new(&args[2])).unwrap_or_else(|x| {
-                eprintln!("ticad place: {x}");
+            let r = e.invoke("place.table", Params::new().text("path", &args[2]));
+            if r.is_error {
+                eprintln!("ticad place: {}", r.text);
                 std::process::exit(1);
-            });
+            }
             let saved = save_or_exit(&mut e, args.get(3).map(String::as_str));
-            sayln!("{r}\n{saved}");
+            sayln!("{}\n{saved}", r.text);
         }
         Some("outline") if args.len() >= 4 => {
             // ticad outline BOARD X0,Y0 X1,Y1 [rR] [OUT]   |   ticad outline BOARD poly X,Y ... [--out OUT]
@@ -248,13 +268,12 @@ fn main() {
             // ticad fab BOARD DIR [--config ticad.toml]
             let mut e = open(&args[1]);
             e.config_path = flag(&args, "--config").map(PathBuf::from);
-            match e.fab_export(std::path::Path::new(&args[2])) {
-                Ok(m) => sayln!("{m}"),
-                Err(err) => {
-                    eprintln!("ticad fab: {err}");
-                    std::process::exit(1);
-                }
+            let r = e.invoke("fab.export", Params::new().text("path", &args[2]));
+            if r.is_error {
+                eprintln!("ticad fab: {}", r.text);
+                std::process::exit(1);
             }
+            sayln!("{}", r.text);
         }
         Some("gui") if args.iter().any(|a| a == "--snapshot") => {
             // ticad gui BOARD --snapshot OUT.png [--tl "cmd;cmd"]
@@ -279,6 +298,48 @@ fn main() {
             }
         }
         _ => say!("{USAGE}"),
+    }
+}
+
+/// The global `--threads N` option, removed from the arguments wherever it stands. A value that
+/// is not a positive integer is a usage error.
+fn take_threads(args: &mut Vec<String>) -> Option<usize> {
+    let i = args.iter().position(|a| a == "--threads")?;
+    let n = args.get(i + 1).and_then(|v| v.parse::<usize>().ok()).filter(|&n| n >= 1);
+    let Some(n) = n else {
+        eprintln!("ticad: --threads needs a positive number of threads");
+        std::process::exit(2)
+    };
+    args.drain(i..i + 2);
+    Some(n)
+}
+
+/// ticad run BOARD COMMAND_ID [name=value ...] [--save] (REQ_UI_235): any registry command, by ID
+/// or alias, without a window. The board is saved only when the command succeeds.
+fn run_command(args: &[String]) {
+    let save = args.iter().skip(3).any(|a| a == "--save");
+    let mut params = Params::new();
+    for a in args.iter().skip(3).map(String::as_str).filter(|a| *a != "--save") {
+        match a.split_once('=') {
+            Some((name, value)) if !name.is_empty() => params = params.text(name, value),
+            _ => {
+                eprintln!("ticad run: `{a}` is not name=value");
+                std::process::exit(2)
+            }
+        }
+    }
+    let mut e = open(&args[1]);
+    let r = e.invoke(&args[2], params);
+    if r.is_error {
+        eprintln!("ticad run: {}", r.text);
+        std::process::exit(1);
+    }
+    if !r.text.is_empty() {
+        sayln!("{}", r.text);
+    }
+    if save {
+        let saved = save_or_exit(&mut e, None);
+        sayln!("{saved}");
     }
 }
 

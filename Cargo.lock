@@ -3277,9 +3277,11 @@ dependencies = [
 name = "ticad"
 version = "0.2.0"
 dependencies = [
+ "rayon",
  "serde_json",
  "ticad-agent",
  "ticad-dsl",
+ "ticad-edit",
  "ticad-engine",
  "ticad-mcp",
  "ticad-model",
