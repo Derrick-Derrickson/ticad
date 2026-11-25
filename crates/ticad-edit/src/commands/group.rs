@@ -7,7 +7,7 @@ use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_core::new_uuid;
 use ticad_core::ops::{find_item, ItemRef, Op};
 use ticad_engine::{Engine, Reply};
-use ticad_model::board::{Board, Track, TrackGeom};
+use ticad_model::board::{Board, PadShape, Track, TrackGeom};
 use ticad_model::group::Group;
 use ticad_model::item::{Item, ItemKind};
 use ticad_model::read::translate_graphic;
@@ -32,21 +32,32 @@ fn group_by_uuid<'a>(b: &'a Board, uuid: &str) -> Option<&'a Group> {
     b.groups.iter().find(|g| g.uuid == uuid)
 }
 
-/// Whether an item of any kind has this UUID.
-fn item_exists(b: &Board, uuid: &str) -> bool {
-    ItemKind::ALL.iter().any(|k| find_item(b, &ItemRef::new(*k, uuid)).is_some())
+/// The kinds of top-level object a group may hold (ARCH_MODEL_007): components, tracks, vias,
+/// zones, texts and other groups. Board-level graphics are the other kind a group may hold; the
+/// graphics of a footprint are not, because they belong to the footprint.
+const MEMBER_KINDS: [ItemKind; 6] = [ItemKind::Footprint, ItemKind::Track, ItemKind::Via, ItemKind::Zone, ItemKind::Text, ItemKind::Group];
+
+/// Whether the object `uuid` may be a group member: `Err` names why it may not.
+fn check_member(b: &Board, uuid: &str) -> Result<(), String> {
+    if MEMBER_KINDS.iter().any(|k| find_item(b, &ItemRef::new(*k, uuid)).is_some()) || b.graphics.iter().any(|g| g.uuid == uuid) {
+        return Ok(());
+    }
+    match ItemKind::ALL.iter().find(|k| find_item(b, &ItemRef::new(**k, uuid)).is_some()) {
+        Some(k) => Err(format!("{uuid} is a {} and a group cannot hold it (groups hold components, tracks, vias, zones, board graphics, texts and groups)", k.name())),
+        None => Err(format!("no object {uuid}")),
+    }
 }
 
-/// The whitespace-separated UUIDs in `text`, each of an object on the board.
+/// The whitespace-separated UUIDs in `text`, each of an object a group may hold.
 fn items_arg(b: &Board, text: &str) -> Result<Vec<String>, String> {
     let v: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
     if v.is_empty() {
         return Err("give at least one object UUID".into());
     }
-    match v.iter().find(|u| !item_exists(b, u)) {
-        Some(u) => Err(format!("no object {u}")),
-        None => Ok(v),
+    for u in &v {
+        check_member(b, u)?;
     }
+    Ok(v)
 }
 
 fn create(e: &mut Engine, name: &str, items: &str) -> Result<String, String> {
@@ -122,13 +133,27 @@ fn shift_track(t: &mut Track, d: Point) {
 
 /// The operation that moves one plain item by `d`. Kinds that cannot move yet are refused, so a
 /// group move either applies to every member or to none.
+///
+/// Zones, texts, dimensions and the other drawing kinds cannot be moved here yet (no operation
+/// moves them), so a group holding one cannot be moved as a whole (open gap, see stage1.md T1.106).
 fn move_op(item: Item, d: Point) -> Result<Op, String> {
     Ok(match item {
-        Item::Footprint(f) => {
-            if f.reference.is_empty() {
-                return Err(format!("footprint {} has no reference to move it by", f.uuid));
+        Item::Footprint(mut f) => {
+            // Moved by UUID with a whole-footprint replace, not by reference: several footprints
+            // may share a reference (unannotated parts, REF** mounting holes), and the reference
+            // lookup would reach only the first.
+            if f.locked {
+                return Err(format!("footprint {} is locked", f.uuid));
             }
-            Op::PlaceFootprint { reference: f.reference.clone(), pos: f.pos + d, angle: f.angle }
+            f.pos = f.pos + d;
+            for p in &mut f.pads {
+                p.pos = p.pos + d;
+                if let PadShape::Custom { prims, .. } = &mut p.shape {
+                    prims.iter_mut().for_each(|g| translate_graphic(g, d));
+                }
+            }
+            f.graphics.iter_mut().for_each(|g| translate_graphic(g, d));
+            Op::Replace(Item::Footprint(f))
         }
         Item::Track(mut t) => {
             if t.locked {

@@ -4,8 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use ticad_edit::commands::registry;
+use ticad_core::new_uuid;
+use ticad_core::ops::Op;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
+use ticad_model::item::Item;
 use ticad_model::units::Point;
 
 fn corpus_board() -> PathBuf {
@@ -149,4 +152,75 @@ fn req_brd_161_entering_a_group_is_not_a_commit() {
     assert_eq!(members_of(&e, "pair"), None);
     assert_eq!(pos_of(&e, &a), fp[0].1);
     assert_eq!(pos_of(&e, &b), fp[1].1);
+}
+
+/// Adds a second footprint with the reference of the footprint `of` (in memory; nothing is saved).
+/// Returns its UUID.
+fn add_twin(e: &mut Engine, of: &str) -> String {
+    let mut f = e.board().unwrap().footprints.iter().find(|f| f.uuid == of).expect("footprint").clone();
+    f.uuid = new_uuid();
+    f.pads.iter_mut().filter(|p| !p.uuid.is_empty()).for_each(|p| p.uuid = new_uuid());
+    f.graphics.iter_mut().filter(|g| !g.uuid.is_empty()).for_each(|g| g.uuid = new_uuid());
+    let uuid = f.uuid.clone();
+    e.apply(vec![Op::Add(Item::Footprint(f))]).expect("add the twin");
+    uuid
+}
+
+// req: REQ_UI_171
+#[test]
+fn req_ui_171_group_move_moves_the_named_footprint_when_references_repeat() {
+    let mut e = engine();
+    let fp = footprints(&e, 1);
+    let first = fp[0].0.clone();
+    let twin = add_twin(&mut e, &first);
+    let d = Point::new(MM, 2 * MM);
+
+    // Only the twin is grouped: it moves, and the first footprint with the same reference stays.
+    ok(&call(&mut e, "group.create", &[("name", "solo"), ("items", &twin)]));
+    ok(&call(&mut e, "group.move", &[("target", "solo"), ("dx", "1"), ("dy", "2")]));
+    assert_eq!(pos_of(&e, &twin), fp[0].1 + d);
+    assert_eq!(pos_of(&e, &first), fp[0].1, "the other footprint with the same reference stays");
+
+    // Both grouped: each moves once, by the same step.
+    ok(&call(&mut e, "edit.undo", &[]));
+    ok(&call(&mut e, "group.dissolve", &[("group", "solo")]));
+    ok(&call(&mut e, "group.create", &[("name", "both"), ("items", &format!("{first} {twin}"))]));
+    ok(&call(&mut e, "group.move", &[("target", "both"), ("dx", "1"), ("dy", "2")]));
+    assert_eq!(pos_of(&e, &first), fp[0].1 + d);
+    assert_eq!(pos_of(&e, &twin), fp[0].1 + d);
+}
+
+// req: REQ_UI_171
+#[test]
+fn req_ui_171_group_refuses_objects_it_cannot_hold() {
+    let mut e = engine();
+    let fp = footprints(&e, 1);
+    let pad = e.board().unwrap().footprints.iter().flat_map(|f| f.pads.iter()).map(|p| p.uuid.clone()).find(|u| !u.is_empty()).expect("a pad with a uuid");
+
+    // A pad is a part of a footprint, not a member kind: create and add both refuse it.
+    let r = call(&mut e, "group.create", &[("name", "bad"), ("items", &pad)]);
+    assert!(r.is_error, "{}", r.text);
+    assert!(r.text.contains("pad"), "{}", r.text);
+    assert_eq!(members_of(&e, "bad"), None, "no group was written");
+
+    ok(&call(&mut e, "group.create", &[("name", "ok"), ("items", &fp[0].0)]));
+    let r = call(&mut e, "group.add", &[("group", "ok"), ("items", &pad)]);
+    assert!(r.is_error, "{}", r.text);
+    assert_eq!(members_of(&e, "ok"), Some(vec![fp[0].0.clone()]), "the group is unchanged");
+}
+
+// req: REQ_BRD_161
+#[test]
+fn req_brd_161_opening_a_board_clears_the_group_stack() {
+    let mut e = engine();
+    let fp = footprints(&e, 2);
+    let (a, b) = (fp[0].0.clone(), fp[1].0.clone());
+    ok(&call(&mut e, "group.create", &[("name", "pair"), ("items", &format!("{a} {b}"))]));
+    ok(&call(&mut e, "group.enter", &[("group", "pair")]));
+
+    // Opening a board (here the same one again, read only) ends the editor's group stack: the
+    // UUIDs on it belonged to the board that was open before.
+    e.open(&corpus_board()).expect("open the board again");
+    let r = call(&mut e, "group.leave", &[]);
+    assert!(r.is_error, "{}", r.text);
 }

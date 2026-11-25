@@ -254,6 +254,8 @@ impl Engine {
         self.route = None;
         self.drc_baseline = None;
         self.drc_cache = None;
+        // The group stack holds UUIDs of the board that was open; they mean nothing here.
+        self.group_scope.clear();
         // Snapshot existing violations (skipped on very large boards, where it is slow).
         let idx = self.s_mut()?.index();
         if idx.items.len() <= 20_000 {
