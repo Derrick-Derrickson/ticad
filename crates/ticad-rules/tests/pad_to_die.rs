@@ -63,7 +63,6 @@ fn board(pad_to_die_a: Option<Nm>) -> (Board, NetId, NetId) {
         fields: vec![],
         uuid: "fp-U1".into(),
         component_class: vec![],
-        heights: Default::default(),
         private_layers: vec![],
     });
     b.net_groups.groups.push(NetGroup { name: "BUS".into(), members: vec![Member::Net("A".into()), Member::Net("B".into())] });

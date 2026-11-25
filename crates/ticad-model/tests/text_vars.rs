@@ -37,6 +37,7 @@ fn footprint(reference: &str, value: &str, fields: Vec<Field>) -> Footprint {
         locked: false,
         pads: vec![],
         graphics: vec![],
+        zones: vec![],
         private_layers: vec![],
         net_tie_groups: vec![],
         attrs: Default::default(),
