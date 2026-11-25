@@ -22,7 +22,8 @@ pub struct Session {
     hist: History,
     /// User recorded on commits made from now on.
     user: u32,
-    checkpoints: BTreeMap<String, Board>,
+    /// Named versions of the board; each shares its storage with the board it was taken from.
+    checkpoints: BTreeMap<String, Arc<Board>>,
     rev: u64,
     index: Option<(u64, Arc<CopperIndex>)>,
     /// Areas touched by each revision (None = the whole board), for incremental checks.
@@ -445,12 +446,12 @@ impl Session {
     }
 
     pub fn checkpoint(&mut self, name: &str) {
-        self.checkpoints.insert(name.to_owned(), self.board.clone());
+        self.checkpoints.insert(name.to_owned(), Arc::new(self.board.clone()));
     }
 
     pub fn restore(&mut self, name: &str) -> Result<(), SessionError> {
-        let b = self.checkpoints.get(name).ok_or_else(|| SessionError(format!("no checkpoint '{name}'")))?.clone();
-        self.board = b;
+        let b = self.checkpoints.get(name).ok_or_else(|| SessionError(format!("no checkpoint '{name}'")))?;
+        self.board = Board::clone(b);
         self.net_mark = self.board.nets.len();
         self.hist.clear();
         self.touch_whole_board();
@@ -477,7 +478,7 @@ impl Session {
     }
 
     pub fn checkpoint_board(&self, name: &str) -> Option<&Board> {
-        self.checkpoints.get(name)
+        self.checkpoints.get(name).map(|b| b.as_ref())
     }
 
     /// Copper index for the current revision (rebuilt lazily).
