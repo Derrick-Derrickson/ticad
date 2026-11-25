@@ -25,6 +25,7 @@ pub mod file;
 pub mod model;
 pub mod netclass;
 pub mod profile;
+pub mod reflect;
 pub mod precedence;
 pub mod pairs;
 pub mod pinpair;

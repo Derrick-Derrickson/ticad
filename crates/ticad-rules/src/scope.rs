@@ -79,7 +79,7 @@ fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
                 j += 1;
             }
             let t: String = c[i..j].iter().collect();
-            let v = parse_len(&t).map(|n| n as f64).or_else(|| t.parse().ok()).ok_or("bad number")?;
+            let v = parse_len(&t).map(|n| n as f64).or_else(|| t.parse().ok()).ok_or_else(|| format!("bad number '{t}' at position {i}"))?;
             out.push(Tok::Num(v));
             i = j;
         } else if ch.is_alphabetic() || ch == '_' {
@@ -98,7 +98,7 @@ fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
                 out.push(Tok::Op(ch.to_string()));
                 i += 1;
             } else {
-                return Err(format!("unexpected '{ch}'"));
+                return Err(format!("unexpected '{ch}' at position {i}"));
             }
         }
         pos.resize(out.len(), start);
@@ -110,9 +110,20 @@ struct Parser {
     t: Vec<Tok>,
     pos: Vec<usize>,
     i: usize,
+    /// Length of the input in characters: the position of the end of the text.
+    end: usize,
 }
 
 impl Parser {
+    /// `msg` with the character position of the token the parser is at (the end of the text when
+    /// it has run out), so every syntax error says where in the expression it is.
+    fn err(&self, msg: &str) -> String {
+        format!("{msg} at position {}", self.here())
+    }
+    /// The character position of the next token (the end of the text when there is none).
+    fn here(&self) -> usize {
+        self.pos.get(self.i).copied().unwrap_or(self.end)
+    }
     fn peek(&self) -> Option<&Tok> {
         self.t.get(self.i)
     }
@@ -148,13 +159,14 @@ impl Parser {
         Ok(l)
     }
     fn unary(&mut self) -> Result<Expr, String> {
-        let at = self.pos.get(self.i).copied().unwrap_or(0);
+        let at = self.here();
         match self.next() {
             Some(Tok::Op(o)) if o == "!" => Ok(Expr::Not(Box::new(self.unary()?))),
             Some(Tok::LParen) => {
                 let e = self.or()?;
+                let at = self.here();
                 if self.next() != Some(Tok::RParen) {
-                    return Err("expected )".into());
+                    return Err(format!("expected ) at position {at}"));
                 }
                 Ok(e)
             }
@@ -178,8 +190,9 @@ impl Parser {
                             break;
                         }
                     }
+                    let at = self.here();
                     if self.next() != Some(Tok::RParen) {
-                        return Err("expected ) after args".into());
+                        return Err(format!("expected ) after args at position {at}"));
                     }
                     Ok(Expr::Call(target, name, args))
                 } else if is_property(&name) {
@@ -188,7 +201,7 @@ impl Parser {
                     Err(format!("unknown property '{id}' at position {at}"))
                 }
             }
-            t => Err(format!("unexpected token {t:?}")),
+            t => Err(format!("unexpected token {t:?} at position {at}")),
         }
     }
 }
@@ -196,10 +209,11 @@ impl Parser {
 impl Expr {
     pub fn parse(s: &str) -> Result<Expr, String> {
         let (t, pos) = lex(s)?;
-        let mut p = Parser { t, pos, i: 0 };
+        let end = s.chars().count();
+        let mut p = Parser { t, pos, i: 0, end };
         let e = p.or()?;
         if p.i < p.t.len() {
-            return Err("trailing tokens".into());
+            return Err(p.err("trailing tokens"));
         }
         Ok(e)
     }
