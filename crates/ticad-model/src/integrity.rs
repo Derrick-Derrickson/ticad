@@ -7,12 +7,16 @@
 //! Net group members that do not exist (`Kind::GroupMemberMissing`) and group definitions that
 //! cannot be used (`Kind::GroupDefinition`) are checked from `netgroup`. Board regions that
 //! overlap (`Kind::RegionOverlap`) and bend lines that no flex region holds (`Kind::BendLine`)
-//! are checked from `region`.
+//! are checked from `region`. Back-drills and post-machining that cannot be made
+//! (`Kind::BackDrillImpossible`, `Kind::PostMachiningImpossible`) are checked by `check_drills`.
 
 use crate::board::{Board, Footprint, NetId, PadKind};
 use crate::layer::{LayerId, LayerSet};
+use crate::padstack::{self, BackDrillStop, Face, Padstack};
 use crate::read::ReadError;
 use crate::region;
+use crate::stack::StackKind;
+use crate::units::Nm;
 use std::collections::{BTreeMap, HashMap};
 
 /// What a finding is about.
@@ -41,6 +45,13 @@ pub enum Kind {
     RegionOverlap,
     /// A bend line whose region is missing, rigid, or does not hold the line.
     BendLine,
+    /// A back-drill that cannot be made: a stub that is not positive or is longer than the
+    /// barrel, a stop layer the stack does not have or that is not copper, cuts from both faces
+    /// that leave no copper in the barrel, or a diameter not larger than the finished drill.
+    BackDrillImpossible,
+    /// A counterbore or countersink that cannot be made: a diameter or depth not positive, a
+    /// depth deeper than the board, or a second one on the same face.
+    PostMachiningImpossible,
 }
 
 /// One problem found. `object` names what it is about: a uuid, a net name, a footprint pad.
@@ -209,6 +220,8 @@ pub fn check_integrity(board: &Board) -> Vec<Finding> {
         out.push(Finding::new(Kind::GroupDefinition, group, message));
     }
 
+    out.extend(check_drills(board));
+
     // Regions partition the board: two regions that share area give a point two stacks. The
     // finding names the first region by uuid.
     let regions: Vec<&region::BoardRegion> = board.regions.iter().collect();
@@ -247,6 +260,70 @@ pub fn check_integrity(board: &Board) -> Vec<Finding> {
         }
     }
     out.sort();
+    out
+}
+
+/// Check the back-drills and post-machining of the pads and vias of `board` against its stack and
+/// their finished drills. The object is the pad or via.
+fn check_drills(board: &Board) -> Vec<Finding> {
+    let stack = &board.stack;
+    let total = padstack::barrel_length(stack);
+    // Each pad or via with its finished drill, if it has one.
+    let mut items: Vec<(String, &Padstack, Option<Nm>)> = Vec::new();
+    for fp in &board.footprints {
+        for p in &fp.pads {
+            let drill = p.drill.as_ref().map(|d| d.size.0.max(d.size.1));
+            items.push((format!("{} pad {}", label(fp), p.number), &p.padstack, drill));
+        }
+    }
+    for v in &board.vias {
+        items.push((format!("via {}", v.uuid), &v.padstack, Some(v.drill)));
+    }
+
+    let mut out = Vec::new();
+    for (object, ps, drill) in items {
+        for (side, cut) in [("top", &ps.back_drill.top), ("bottom", &ps.back_drill.bottom)] {
+            let Some(cut) = cut else { continue };
+            let bad = |m: String| Finding::new(Kind::BackDrillImpossible, &object, format!("{side} back-drill {m}"));
+            match drill {
+                None => out.push(bad("is cut in a pad with no hole".to_owned())),
+                Some(d) if cut.size <= d => out.push(bad(format!("of {} nm is not larger than the finished drill of {d} nm", cut.size))),
+                _ => {}
+            }
+            match cut.stop {
+                BackDrillStop::Stub(l) if l <= 0 => out.push(bad(format!("has a stub of {l} nm, which is not positive"))),
+                BackDrillStop::Stub(l) if l > total => out.push(bad(format!("has a stub of {l} nm, longer than the board's barrel of {total} nm"))),
+                BackDrillStop::Layer(uid) => match stack.layer_by_uid(uid) {
+                    None => out.push(bad("stops at a layer the stack does not have".to_owned())),
+                    Some(l) if l.kind != StackKind::Copper => out.push(bad(format!("stops at {}, which is not a copper layer", l.name))),
+                    _ => {}
+                },
+                BackDrillStop::Stub(_) => {}
+            }
+        }
+        if !ps.back_drill.is_empty() && ps.copper_span_after_backdrill(stack).is_empty() {
+            out.push(Finding::new(Kind::BackDrillImpossible, &object, "the back-drills leave no copper in the barrel"));
+        }
+
+        for (i, p) in ps.post_machining.iter().enumerate() {
+            let side = match p.face {
+                Face::Top => "top",
+                Face::Bottom => "bottom",
+            };
+            let bad = |m: String| Finding::new(Kind::PostMachiningImpossible, &object, format!("{side} post-machining {m}"));
+            if p.size <= 0 {
+                out.push(bad(format!("has a diameter of {} nm, which is not positive", p.size)));
+            }
+            if p.depth <= 0 {
+                out.push(bad(format!("has a depth of {} nm, which is not positive", p.depth)));
+            } else if p.depth > total {
+                out.push(bad(format!("has a depth of {} nm, deeper than the board's barrel of {total} nm", p.depth)));
+            }
+            if ps.post_machining[..i].iter().any(|q| q.face == p.face) {
+                out.push(bad("is a second one on this face".to_owned()));
+            }
+        }
+    }
     out
 }
 

@@ -1993,6 +1993,12 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Tests: req_out_111_leader_points_to_board_object_and_follows_it; req_brd_226_leader_with_callout_text;
   req_out_114_ordinate_dimensions_from_datum (moving the datum updates every value).
 - Review focus: the datum is an anchor like any other; leader text uses the common text layout.
+- Review fixes: leaders are stored on the board (`Board::leaders`), read and written as KiCad
+  `dimension (type leader)` nodes with the callout text, and saved; the callout (frame included)
+  and the tip anchor go to the `ticad:leader.<uuid>` extension property, and tips are refreshed on
+  load. Not done here, left to the planner to assign: an `Item` kind for leaders (the generic
+  object commands, undo of a removal; T1.143's `leader.add` needs it), and drawing leaders in the
+  renderer, the silkscreen checks and the outputs.
 
 #### T1.121 Barcodes and QR codes [M]
 - Requirements: REQ_BRD_232, REQ_LIB_050, REQ_OUT_126
@@ -2012,6 +2018,9 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   decoder used only by the test).
 - Review focus: module geometry is exact integers on a grid; no network or external tool is
   used; the encoder crates are licence-compatible with GPL-3.0-or-later.
+- Scope note: barcodes on copper are not yet in `ticad-geom`'s copper index, so DRC clearance,
+  fills and copper outputs ignore them. Follow-up (T1.121b): add a copper-barcode item kind to
+  the copper index (inverted symbols need holes) and show a clearance violation against a track.
 
 #### T1.122 Rule resolution trace [M]
 - Requirements: REQ_UI_142, REQ_UI_143, REQ_RUL_173, REQ_RUL_174

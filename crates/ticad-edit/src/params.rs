@@ -57,18 +57,21 @@ pub struct ParamSpec {
     /// words that name no declared parameter are appended to it, space-separated, so bare `k=v`
     /// settings keep working. MCP and `Params` callers pass it as one string.
     pub rest: bool,
+    /// What the parameter means and the formats it takes (`.doc(..)`). Served as the parameter's
+    /// description to MCP agents, so it names the accepted values and the defaults.
+    pub doc: String,
 }
 
 impl ParamSpec {
     pub fn required(name: &str, ty: ParamType) -> ParamSpec {
-        ParamSpec { name: name.into(), ty, unit: None, default: None, keep: false, rest: false }
+        ParamSpec { name: name.into(), ty, unit: None, default: None, keep: false, rest: false, doc: String::new() }
     }
     pub fn optional(name: &str, ty: ParamType, default: Value) -> ParamSpec {
-        ParamSpec { name: name.into(), ty, unit: None, default: Some(default), keep: false, rest: false }
+        ParamSpec { name: name.into(), ty, unit: None, default: Some(default), keep: false, rest: false, doc: String::new() }
     }
     /// Optional with no default: absent from the bound params when not given.
     pub fn optional_keep(name: &str, ty: ParamType) -> ParamSpec {
-        ParamSpec { name: name.into(), ty, unit: None, default: None, keep: true, rest: false }
+        ParamSpec { name: name.into(), ty, unit: None, default: None, keep: true, rest: false, doc: String::new() }
     }
     pub fn is_required(&self) -> bool {
         self.default.is_none() && !self.keep
@@ -80,6 +83,11 @@ impl ParamSpec {
     }
     pub fn unit(mut self, unit: &str) -> ParamSpec {
         self.unit = Some(unit.into());
+        self
+    }
+    /// Set the description (see `doc`).
+    pub fn doc(mut self, doc: &str) -> ParamSpec {
+        self.doc = doc.into();
         self
     }
 }
