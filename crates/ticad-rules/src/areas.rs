@@ -14,8 +14,8 @@
 //! Known limit: `ticad_geom` reports zero gap both for a polygon item that touches an edge and for
 //! one that crosses it, so for polygon items only the vertices decide. Capsules and arcs are exact.
 //!
-//! The geometry of each named area is built once (`shapes_named`) and shared by every subject.
-//! A bounding-box reject skips the zones an item cannot reach. `Resolver::prime_areas` fills the
+//! The geometry of every zone is built once in an `AreaIndex`, a grid over the areas' bounding
+//! boxes, shared by every subject; queries read only the cells they touch. `Resolver::prime_areas` fills the
 //! membership table once per board version before a parallel fan-out.
 
 use crate::scope::wild_eq;
@@ -79,13 +79,18 @@ pub fn shapes_named(b: &Board, area: &str) -> Vec<AreaShape> {
 }
 
 /// Membership of an item with geometry `prims` in the zones named `area` (wildcards allowed).
-/// An item without geometry is in no area.
+/// An item without geometry is in no area. Builds the shapes of the name on each call; a caller
+/// asking about many items builds an [`AreaIndex`] once instead.
 pub fn membership(b: &Board, area: &str, prims: &[Prim]) -> Membership {
     membership_in(&shapes_named(b, area), prims)
 }
 
 /// Membership of an item with geometry `prims` in the given area shapes.
 pub fn membership_in(shapes: &[AreaShape], prims: &[Prim]) -> Membership {
+    membership_of(shapes.iter(), prims)
+}
+
+fn membership_of<'a>(shapes: impl Iterator<Item = &'a AreaShape>, prims: &[Prim]) -> Membership {
     let mut m = Membership::default();
     if prims.is_empty() {
         return m;
@@ -113,9 +118,111 @@ pub fn membership_in(shapes: &[AreaShape], prims: &[Prim]) -> Membership {
     m
 }
 
+/// Number of grid cells along the longer side of the board's areas.
+const GRID: f64 = 32.0;
+
+/// The spatial index of the board's areas: every zone's shape is built once and listed in each
+/// cell of a uniform grid its bounding box overlaps. Point and item queries read only the cells
+/// they touch, so a query costs the zones near it, not every zone of the board. Immutable once
+/// built, so one index serves a parallel fan-out.
+pub struct AreaIndex {
+    entries: Vec<(usize, AreaShape)>,
+    origin: P,
+    cell: P,
+    nx: usize,
+    ny: usize,
+    cells: Vec<Vec<u32>>,
+}
+
+impl AreaIndex {
+    /// Indexes every zone of `b` that has an outline.
+    pub fn new(b: &Board) -> AreaIndex {
+        let entries: Vec<(usize, AreaShape)> =
+            b.zones.iter().enumerate().map(|(i, z)| (i, shape_of(z))).filter(|(_, s)| s.lo.x <= s.hi.x).collect();
+        let mut lo = P::new(f64::INFINITY, f64::INFINITY);
+        let mut hi = P::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for (_, s) in &entries {
+            lo = P::new(lo.x.min(s.lo.x), lo.y.min(s.lo.y));
+            hi = P::new(hi.x.max(s.hi.x), hi.y.max(s.hi.y));
+        }
+        if entries.is_empty() {
+            return AreaIndex { entries, origin: P::new(0.0, 0.0), cell: P::new(1.0, 1.0), nx: 0, ny: 0, cells: Vec::new() };
+        }
+        let side = ((hi.x - lo.x).max(hi.y - lo.y) / GRID).max(1.0);
+        let nx = (((hi.x - lo.x) / side).floor() as usize) + 1;
+        let ny = (((hi.y - lo.y) / side).floor() as usize) + 1;
+        let mut ix = AreaIndex { entries, origin: lo, cell: P::new(side, side), nx, ny, cells: vec![Vec::new(); nx * ny] };
+        for i in 0..ix.entries.len() {
+            let (x0, y0, x1, y1) = ix.span(ix.entries[i].1.lo, ix.entries[i].1.hi);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    ix.cells[y * nx + x].push(i as u32);
+                }
+            }
+        }
+        ix
+    }
+
+    /// The inclusive cell range a box covers, clamped to the grid.
+    fn span(&self, lo: P, hi: P) -> (usize, usize, usize, usize) {
+        let cx = |v: f64, o: f64, c: f64, n: usize| (((v - o) / c).floor().max(0.0) as usize).min(n - 1);
+        (
+            cx(lo.x, self.origin.x, self.cell.x, self.nx),
+            cx(lo.y, self.origin.y, self.cell.y, self.ny),
+            cx(hi.x, self.origin.x, self.cell.x, self.nx),
+            cx(hi.y, self.origin.y, self.cell.y, self.ny),
+        )
+    }
+
+    /// Entries whose cells the box overlaps, each once, in entry order.
+    fn candidates(&self, lo: P, hi: P) -> Vec<usize> {
+        if self.entries.is_empty() {
+            return Vec::new();
+        }
+        let (x0, y0, x1, y1) = self.span(lo, hi);
+        let mut out: Vec<usize> = Vec::new();
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                out.extend(self.cells[y * self.nx + x].iter().map(|&i| i as usize));
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// Membership of an item with geometry `prims` in the zones named `area` (wildcards allowed).
+    pub fn membership(&self, b: &Board, area: &str, prims: &[Prim]) -> Membership {
+        if prims.is_empty() {
+            return Membership::default();
+        }
+        let (mut lo, mut hi) = (P::new(f64::INFINITY, f64::INFINITY), P::new(f64::NEG_INFINITY, f64::NEG_INFINITY));
+        for (l, h) in prims.iter().map(bounds) {
+            lo = P::new(lo.x.min(l.x), lo.y.min(l.y));
+            hi = P::new(hi.x.max(h.x), hi.y.max(h.y));
+        }
+        let near = self.candidates(lo, hi);
+        membership_of(near.into_iter().map(|i| &self.entries[i]).filter(|(z, _)| wild_eq(area, &b.zones[*z].name)).map(|(_, s)| s), prims)
+    }
+
+    /// The areas covering `p` on `layer`, in zone order: the zone's layer set holds `layer` and
+    /// `p` lies inside its outline, holes excluded.
+    pub fn areas_at<'b>(&self, b: &'b Board, p: Point, layer: LayerId) -> Vec<&'b Zone> {
+        let q = P::from(p);
+        self.candidates(q, q)
+            .into_iter()
+            .filter(|&i| {
+                let s = &self.entries[i].1;
+                s.layers.contains(layer) && contains(s.lo, s.hi, q) && inside_rings(q, &s.rings)
+            })
+            .map(|i| &b.zones[self.entries[i].0])
+            .collect()
+    }
+}
+
 /// The areas (zones) covering `p` on `layer`: the zone's layer set holds `layer` and `p` lies
-/// inside its outline, holes excluded. A linear scan with a bounding-box reject: boards have few
-/// areas.
+/// inside its outline, holes excluded. For one-off queries: each zone is rejected by its bounding
+/// box, computed without building rings. A caller with many queries builds an [`AreaIndex`].
 pub trait BoardAreas {
     fn areas_at(&self, p: Point, layer: LayerId) -> Vec<&Zone>;
 }
@@ -127,11 +234,32 @@ impl BoardAreas for Board {
             .iter()
             .filter(|z| z.layers.contains(layer))
             .filter(|z| {
-                let s = shape_of(z);
-                q.x >= s.lo.x && q.x <= s.hi.x && q.y >= s.lo.y && q.y <= s.hi.y && inside_rings(q, &s.rings)
+                let pts = || z.outline.iter().flatten();
+                let (x0, x1) = pts().fold((i64::MAX, i64::MIN), |(a, b), v| (a.min(v.x), b.max(v.x)));
+                let (y0, y1) = pts().fold((i64::MAX, i64::MIN), |(a, b), v| (a.min(v.y), b.max(v.y)));
+                if q.x < x0 as f64 || q.x > x1 as f64 || q.y < y0 as f64 || q.y > y1 as f64 {
+                    return false;
+                }
+                let rings: Vec<Vec<P>> = z.outline.iter().map(|r| r.iter().map(|v| P::from(*v)).collect()).collect();
+                inside_rings(q, &rings)
             })
             .collect()
     }
+}
+
+fn contains(lo: P, hi: P, q: P) -> bool {
+    q.x >= lo.x && q.x <= hi.x && q.y >= lo.y && q.y <= hi.y
+}
+
+/// The outline of footprint `fp`'s courtyard on `side` (graphics are held in board coordinates), as one polygon item
+/// per ring: the geometry of the footprint as a component subject. Membership of a polygon item
+/// is decided by its vertices. Empty when the footprint has no closed courtyard on `side`.
+pub fn courtyard_prims(fp: &Footprint, side: LayerId) -> Vec<Prim> {
+    let Some(poly) = fp.courtyard(side) else { return Vec::new() };
+    poly.rings
+        .iter()
+        .map(|r| Prim::Poly { pts: r.iter().map(|p| P::from(*p)).collect() })
+        .collect()
 }
 
 /// Whether an item with bounds (`lo`, `hi`) can reach a shape with bounds (`slo`, `shi`).

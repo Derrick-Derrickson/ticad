@@ -31,7 +31,7 @@ pub mod stored;
 pub mod sets;
 pub mod xnet;
 
-pub use areas::{membership, membership_in, shapes_named, AreaShape, BoardAreas, Membership};
+pub use areas::{courtyard_prims, membership, membership_in, shapes_named, AreaIndex, AreaShape, BoardAreas, Membership};
 pub use compclass::{Limit, PlacementLimits, Side};
 pub use file::{parse_rules, write_rules};
 pub use model::{LayerSel, LayerValues, Layout, MinOptMax, Rule, RuleKind, RuleSet, Severity};
