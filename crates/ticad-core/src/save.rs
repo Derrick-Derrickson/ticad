@@ -458,6 +458,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::padstack::vias_changed(orig_board, b) {
         let _ = ticad_model::padstack::write_board(b, &mut root);
     }
+    if ticad_model::padstack::drills_changed(orig_board, b) || ticad_model::stack::changed(orig_board, b) {
+        let _ = ticad_model::padstack::write_drills(b, &mut root);
+    }
     if ticad_model::netgroup::changed(orig_board, b) {
         let _ = ticad_model::netgroup::write(b, &mut root);
     }

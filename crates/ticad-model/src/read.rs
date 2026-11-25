@@ -435,6 +435,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::items::read(&mut b, root);
     crate::area::read(&mut b, root);
     crate::padstack::read_board(&mut b, root);
+    crate::padstack::read_drills(&mut b, root);
     crate::drill_info::read(&mut b, root);
     // After the nets are interned: a pin pair names its net, which must be on the board.
     crate::pinpair::read(&mut b, root);
