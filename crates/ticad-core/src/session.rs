@@ -198,13 +198,13 @@ impl Session {
 
     /// Attach a derived part computed for revision `rev`. Refused (returns false) unless `rev`
     /// is the current revision, so a stale part is never published as current.
+    /// The check and the publish are one atomic step on `Latest`, so a pipeline worker that
+    /// attaches another part at the same time cannot be overwritten by this one.
     pub fn attach(&mut self, rev: u64, part: Part) -> bool {
-        let cur = self.latest.load();
-        if rev != self.rev || cur.rev != rev {
+        if rev != self.rev {
             return false;
         }
-        self.latest.store(Arc::new(cur.with_part(rev, part)));
-        true
+        self.latest.attach_if_current(rev, part)
     }
 
     /// The board as a `.kicad_pcb` tree, with every edit so far applied.

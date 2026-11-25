@@ -203,6 +203,10 @@ fn pipeline_independent_stages_overlap_in_time() {
 #[derive(Clone, Default)]
 struct Hold(Arc<AtomicBool>);
 
+/// Output of the test stage in the restart test: (revision run for, dirty area, revision of the
+/// result handed in as `previous`).
+type SOut = (u64, Option<Rect>, Option<u64>);
+
 #[test]
 fn pipeline_superseded_stage_restarts_from_union_of_dirty() {
     let jobs = Arc::new(Jobs::new(4));
@@ -214,12 +218,18 @@ fn pipeline_superseded_stage_restarts_from_union_of_dirty() {
     let p = pipeline(
         &s,
         &jobs,
-        vec![stage("S", &[], move |_ctx, _snap, dirty, _prev| {
+        vec![stage("S", &[], move |_ctx, snap, dirty, prev| {
             st.fetch_add(1, Ordering::SeqCst);
             if h.0.load(Ordering::SeqCst) {
                 g.wait();
             }
-            Part::Stage("S", Arc::new(dirty.area))
+            // Output: the revision this run was for, the dirty area, and the revision of the
+            // result it was handed as `previous`.
+            let prev_rev = prev.and_then(|p| match p {
+                Part::Stage(_, v) => v.downcast_ref::<SOut>().map(|o| o.0),
+                _ => None,
+            });
+            Part::Stage("S", Arc::new((snap.rev, dirty.area, prev_rev)))
         })],
     );
     // The first run covers the whole board (nothing published yet).
@@ -235,9 +245,14 @@ fn pipeline_superseded_stage_restarts_from_union_of_dirty() {
     idle(&p);
     let snap = s.snapshot();
     assert_eq!(snap.rev, s.rev());
-    let area = value::<Option<Rect>>(&snap, "S")
-        .expect("S published")
-        .expect("bounded area");
+    let (run_rev, area, prev_rev) = value::<SOut>(&snap, "S").expect("S published");
+    assert_eq!(run_rev, s.rev());
+    assert_eq!(
+        prev_rev,
+        Some(0),
+        "the restarted run must get the last published result (rev 0) as previous"
+    );
+    let area = area.expect("bounded area");
     assert!(
         area.min.x <= Point::mm(10.0, 0.0).x,
         "union misses the first commit"
@@ -313,5 +328,37 @@ fn pipeline_idle_after_last_commit_has_all_parts_current() {
     assert_eq!(
         value::<(u64, Option<u64>)>(&snap, "B"),
         Some((rev, Some(rev)))
+    );
+}
+
+#[test]
+fn session_index_while_stages_publish_keeps_every_part_current() {
+    let jobs = Arc::new(Jobs::new(4));
+    let (mut s, _dir) = open();
+    // Slow enough that stage results land while the session thread is inside `index()`.
+    let p = pipeline(
+        &s,
+        &jobs,
+        vec![stage("S", &[], |_ctx, snap, _dirty, _prev| {
+            std::thread::sleep(Duration::from_millis(1));
+            Part::Stage("S", Arc::new(snap.rev))
+        })],
+    );
+    s.set_pipeline(p.clone());
+    for i in 0..12 {
+        add_track(&mut s, 10.0 + i as f64);
+        // The session attaches the copper index for the current revision on this thread, while
+        // the pipeline workers attach stage results to the same latest snapshot.
+        let _ = s.index();
+    }
+    idle(&p);
+    let snap = s.snapshot();
+    let rev = s.rev();
+    assert_eq!(snap.rev, rev);
+    assert!(snap.index().is_some(), "index for the last revision was lost");
+    assert_eq!(
+        value::<u64>(&snap, "S"),
+        Some(rev),
+        "pipeline is idle but its stage result was lost"
     );
 }

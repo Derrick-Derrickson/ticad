@@ -224,21 +224,23 @@ impl Shared {
 
     /// The body of a stage job, on a worker thread.
     fn run_stage(self: &Arc<Self>, ctx: &JobCtx, idx: usize, rev: u64) {
-        let (dirty, previous) = {
+        // Only the Arcs are copied under the lock; the union (which can be large for a whole-board
+        // change) is built after it is released, so `on_commit` never waits for it.
+        let (changes, previous) = {
             let st = self.lock();
             if st.rev != Some(rev) || ctx.cancelled() {
                 return;
             }
             let base = st.done[idx].as_ref().map(|d| d.0);
-            let dirty = union(
-                st.log
-                    .iter()
-                    .filter(|c| base.is_none_or(|b| c.rev > b))
-                    .map(|c| c.as_ref()),
-                rev,
-            );
-            (dirty, st.done[idx].as_ref().map(|d| d.1.clone()))
+            let changes: Vec<Arc<ChangeSet>> = st
+                .log
+                .iter()
+                .filter(|c| base.is_none_or(|b| c.rev > b))
+                .cloned()
+                .collect();
+            (changes, st.done[idx].as_ref().map(|d| d.1.clone()))
         };
+        let dirty = union(changes.iter().map(|c| c.as_ref()), rev);
         // Dependencies were attached before this job was started, so the newest snapshot has them.
         let snap = self.latest.load();
         if snap.rev != rev {
