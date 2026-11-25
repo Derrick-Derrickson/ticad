@@ -330,6 +330,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     }
     crate::layerdefs::read(&mut b, root);
     crate::diffpair::read(&mut b, root);
+    crate::netgroup::read(&mut b, root);
     crate::stack::read(&mut b, root, general);
     crate::fab::read(&mut b, root);
     crate::region::read(&mut b, root);
@@ -338,7 +339,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
 
     if let Some(setup) = root.child("setup") {
         if let Some(v) = setup.child("pad_to_mask_clearance") {
-            b.rules.pad_to_mask = mm(v.arg(0));
+            std::sync::Arc::make_mut(&mut b.rules).pad_to_mask = mm(v.arg(0));
         }
     }
 
@@ -377,12 +378,18 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
                 remap_graphic(&mut g, &map);
                 b.graphics.push(g);
             }
-            Some(TopItem::Group(g)) => b.groups.push(g),
-            Some(TopItem::Text(t)) => b.texts.push(t),
+            Some(TopItem::Group(g)) => {
+                b.groups.push(g);
+            }
+            Some(TopItem::Text(t)) => {
+                b.texts.push(t);
+            }
             None => {}
         }
     }
     crate::area::read(&mut b, root);
+    // After the nets are interned: a pin pair names its net, which must be on the board.
+    crate::pinpair::read(&mut b, root);
     Ok(b)
 }
 
@@ -496,7 +503,7 @@ fn remap_footprint(f: &mut Footprint, map: &[NetId]) {
         remap_shape(&mut p.shape, map);
         remap_padstack(&mut p.padstack, map);
     }
-    for g in &mut f.graphics {
+    for g in f.graphics.iter_mut() {
         remap_graphic(g, map);
     }
 }
@@ -701,6 +708,11 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
         keywords: e.child_str("tags").map(str::to_owned).unwrap_or_default(),
         datasheet: prop_of("Datasheet").unwrap_or_default(),
         fields,
+        // KiCad 9: `(component_classes (class "X") (class "Y"))`; the name is the first argument.
+        component_class: e
+            .child("component_classes")
+            .map(|cc| cc.children("class").filter_map(|c| c.arg(0).and_then(|a| a.as_str()).map(str::to_owned)).collect())
+            .unwrap_or_default(),
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
 }
@@ -858,7 +870,8 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
             let l = fp.child_str("layer").and_then(LayerId::from_name)?;
             Some((l, read_pts(fp.child("pts")?)))
         })
-        .collect();
+        .collect::<Vec<_>>()
+        .into();
     let fill = e.child("fill");
     let keepout = e.child("keepout").map(|k| {
         let allowed = |h: &str| k.child_str(h) == Some("allowed");
@@ -913,27 +926,28 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
 /// `ticad-project`, which owns the project files).
 pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
     let mm = crate::units::mm_f64;
-    b.rules.ignored = s.ignored_checks.iter().cloned().collect();
+    std::sync::Arc::make_mut(&mut b.rules).ignored = s.ignored_checks.iter().cloned().collect();
     let m = &s.minimums;
     let set = |dst: &mut Nm, v: Option<f64>| {
         if let Some(n) = v {
             *dst = mm(n);
         }
     };
-    set(&mut b.rules.min_clearance, m.clearance);
-    set(&mut b.rules.min_track_width, m.track_width);
-    set(&mut b.rules.min_via_diameter, m.via_diameter);
-    set(&mut b.rules.min_through_hole, m.through_hole);
-    set(&mut b.rules.min_hole_clearance, m.hole_clearance);
-    set(&mut b.rules.min_copper_edge_clearance, m.copper_edge_clearance);
-    set(&mut b.rules.min_hole_to_hole, m.hole_to_hole);
-    set(&mut b.rules.min_annular_ring, m.annular_ring);
-    set(&mut b.rules.min_silk_clearance, m.silk_clearance);
+    set(&mut std::sync::Arc::make_mut(&mut b.rules).min_clearance, m.clearance);
+    set(&mut std::sync::Arc::make_mut(&mut b.rules).min_track_width, m.track_width);
+    set(&mut std::sync::Arc::make_mut(&mut b.rules).min_via_diameter, m.via_diameter);
+    set(&mut std::sync::Arc::make_mut(&mut b.rules).min_through_hole, m.through_hole);
+    set(&mut std::sync::Arc::make_mut(&mut b.rules).min_hole_clearance, m.hole_clearance);
+    set(&mut std::sync::Arc::make_mut(&mut b.rules).min_copper_edge_clearance, m.copper_edge_clearance);
+    set(&mut std::sync::Arc::make_mut(&mut b.rules).min_hole_to_hole, m.hole_to_hole);
+    set(&mut std::sync::Arc::make_mut(&mut b.rules).min_annular_ring, m.annular_ring);
+    set(&mut std::sync::Arc::make_mut(&mut b.rules).min_silk_clearance, m.silk_clearance);
     if let Some(n) = m.resolved_spokes {
-        b.rules.min_resolved_spokes = n;
+        std::sync::Arc::make_mut(&mut b.rules).min_resolved_spokes = n;
     }
+    std::sync::Arc::make_mut(&mut b.rules).clearance_pairs = s.clearance_pairs.iter().map(|c| (c.a.clone(), c.b.clone(), mm(c.clearance))).collect();
     let nm = |v: Option<f64>| v.map(mm);
-    let classes = b.rules.netclasses_mut();
+    let classes = std::sync::Arc::make_mut(&mut b.rules).netclasses_mut();
     for c in &s.net_classes {
         classes.push(NetClass {
             name: c.name.clone(),
@@ -952,11 +966,11 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
     }
     for (net, cls) in &s.assignments {
         if let Some(i) = b.rules.netclasses().iter().position(|c| c.name == *cls) {
-            b.rules.net_to_class_mut().entry(net.clone()).or_default().push(i);
+            std::sync::Arc::make_mut(&mut b.rules).net_to_class_mut().entry(net.clone()).or_default().push(i);
         }
     }
     if let Some(d) = b.rules.netclasses().iter().find(|c| c.name == "Default").cloned() {
-        let r = &mut b.rules;
+        let r = std::sync::Arc::make_mut(&mut b.rules);
         r.clearance = d.clearance.unwrap_or(r.clearance);
         r.track_width = d.track_width.unwrap_or(r.track_width);
         r.via_size = d.via_diameter.unwrap_or(r.via_size);

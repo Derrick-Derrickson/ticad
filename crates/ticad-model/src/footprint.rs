@@ -85,6 +85,9 @@ pub struct Footprint {
     /// Reference and Value lives in `reference` and `value` (which win on save); these entries
     /// carry their layer, position, size, style and visibility.
     pub fields: Vec<Field>,
+    /// Component classes the footprint belongs to (`component_class` nodes, KiCad 9 and later);
+    /// design-rule scopes select them with `A.ComponentClass` (REQ_LIB_055, REQ_RUL_032).
+    pub component_class: Vec<String>,
     pub uuid: String,
 }
 

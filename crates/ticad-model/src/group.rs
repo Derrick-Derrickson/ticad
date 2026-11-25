@@ -144,12 +144,22 @@ impl Generated {
     }
 }
 
+/// A group as the checks see it: borrowed, so validating a change copies nothing.
+struct View<'a> {
+    uuid: &'a str,
+    members: &'a [String],
+}
+
+fn view(g: &Group) -> View<'_> {
+    View { uuid: &g.uuid, members: &g.members }
+}
+
 /// Checks the whole group list: no member listed twice or in two groups, and no cycle.
-fn validate(groups: &[Group]) -> Result<(), GroupError> {
+fn validate(groups: &[View<'_>]) -> Result<(), GroupError> {
     let mut owner: HashSet<&str> = HashSet::new();
     for g in groups {
         let mut here: HashSet<&str> = HashSet::new();
-        for m in &g.members {
+        for m in g.members {
             if !here.insert(m.as_str()) {
                 return Err(GroupError::Duplicate { member: m.clone() });
             }
@@ -159,17 +169,17 @@ fn validate(groups: &[Group]) -> Result<(), GroupError> {
         }
     }
     // Depth-first search over "group i contains group j" edges.
-    let by_uuid: HashMap<&str, usize> = groups.iter().enumerate().map(|(i, g)| (g.uuid.as_str(), i)).collect();
+    let by_uuid: HashMap<&str, usize> = groups.iter().enumerate().map(|(i, g)| (g.uuid, i)).collect();
     // 0 = unvisited, 1 = on the current path, 2 = done.
     let mut state = vec![0u8; groups.len()];
-    fn visit(i: usize, groups: &[Group], by_uuid: &HashMap<&str, usize>, state: &mut [u8]) -> Result<(), GroupError> {
+    fn visit(i: usize, groups: &[View<'_>], by_uuid: &HashMap<&str, usize>, state: &mut [u8]) -> Result<(), GroupError> {
         match state[i] {
-            1 => return Err(GroupError::Cycle { group: groups[i].uuid.clone() }),
+            1 => return Err(GroupError::Cycle { group: groups[i].uuid.to_owned() }),
             2 => return Ok(()),
             _ => {}
         }
         state[i] = 1;
-        for m in &groups[i].members {
+        for m in groups[i].members {
             if let Some(&j) = by_uuid.get(m.as_str()) {
                 visit(j, groups, by_uuid, state)?;
             }
@@ -240,27 +250,30 @@ impl Board {
         if group.uuid.is_empty() {
             group.uuid = uuid::Uuid::new_v4().to_string();
         }
-        let mut next = self.groups.clone();
-        next.push(group);
-        validate(&next)?;
-        self.groups = next;
+        {
+            let mut views: Vec<View<'_>> = self.groups.iter().map(view).collect();
+            views.push(view(&group));
+            validate(&views)?;
+        }
+        self.groups.push(group);
         Ok(self.groups.len() - 1)
     }
 
     /// Replaces the members of group `index`, with the same checks as [`Board::add_group`].
     pub fn set_group_members(&mut self, index: usize, members: Vec<String>) -> Result<(), GroupError> {
-        if index >= self.groups.len() {
-            return Err(GroupError::Unknown(index));
+        let id = self.groups.id_at(index).ok_or(GroupError::Unknown(index))?;
+        {
+            let mut views: Vec<View<'_>> = self.groups.iter().map(view).collect();
+            views[index].members = &members;
+            validate(&views)?;
         }
-        let mut next = self.groups.clone();
-        next[index].members = members;
-        validate(&next)?;
-        self.groups = next;
+        self.groups.get_mut(id).expect("indexed group is live").members = members;
         Ok(())
     }
 
     /// Checks the groups as they are (for a board read from a file).
     pub fn check_groups(&self) -> Result<(), GroupError> {
-        validate(&self.groups)
+        let views: Vec<View<'_>> = self.groups.iter().map(view).collect();
+        validate(&views)
     }
 }

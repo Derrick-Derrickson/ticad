@@ -29,6 +29,16 @@ pub enum RegionKind {
     Flex,
 }
 
+impl RegionKind {
+    /// Stable name of the kind in the file and in the fabrication header.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RegionKind::Rigid => "rigid",
+            RegionKind::Flex => "flex",
+        }
+    }
+}
+
 /// A named region of the board with its own layer stack. `outline` is one closed ring.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardRegion {
@@ -128,16 +138,44 @@ impl Board {
     /// Add a bend line. It is refused unless its region exists, is flex, and holds both ends
     /// of the line.
     pub fn add_bend_line(&mut self, bl: BendLine) -> Result<(), RegionError> {
-        let r = self.regions.iter().find(|r| r.uuid == bl.region).ok_or(RegionError::NoRegion)?;
-        if r.kind != RegionKind::Flex {
-            return Err(RegionError::NotFlex);
-        }
-        if !area::within(std::slice::from_ref(&r.outline), &[bl.line.0, bl.line.1]) {
-            return Err(RegionError::OutsideRegion);
+        if let Some(e) = bend_line_problem(self, &bl) {
+            return Err(e);
         }
         self.bend_lines.push(bl);
         Ok(())
     }
+}
+
+/// Why `bl` may not stand on `b` as it is: its region is missing, is rigid, or does not hold
+/// the line. `None` when the bend line is valid. A file is not refused on load; integrity
+/// reports the bend lines this returns for.
+pub fn bend_line_problem(b: &Board, bl: &BendLine) -> Option<RegionError> {
+    let Some(r) = b.regions.iter().find(|r| r.uuid == bl.region) else {
+        return Some(RegionError::NoRegion);
+    };
+    if r.kind != RegionKind::Flex {
+        return Some(RegionError::NotFlex);
+    }
+    if !area::within(std::slice::from_ref(&r.outline), &[bl.line.0, bl.line.1]) {
+        return Some(RegionError::OutsideRegion);
+    }
+    None
+}
+
+/// True if two region outlines (single closed rings) share some area. Outlines that only touch
+/// along an edge or at a point do not overlap.
+pub fn outlines_overlap(a: &[Point], b: &[Point]) -> bool {
+    let ring = |pts: &[Point]| -> clipper2::Path<clipper2::One> { pts.iter().map(|p| clipper2::Point::<clipper2::One>::from((p.x as f64, p.y as f64))).collect() };
+    let (pa, pb) = (clipper2::Paths::<clipper2::One>::new(vec![ring(a)]), clipper2::Paths::<clipper2::One>::new(vec![ring(b)]));
+    let Ok(common) = clipper2::intersect::<clipper2::One>(pa, pb, clipper2::FillRule::NonZero) else {
+        return false;
+    };
+    // Clipper returns integer vertices; the shoelace sum is exact in i128.
+    common.into_iter().any(|path| {
+        let v: Vec<(i128, i128)> = path.iter().map(|q| (q.x() as i128, q.y() as i128)).collect();
+        let n = v.len();
+        (0..n).map(|i| v[i].0 * v[(i + 1) % n].1 - v[(i + 1) % n].0 * v[i].1).sum::<i128>() != 0
+    })
 }
 
 fn map_items(vs: &[Value]) -> Option<Vec<&BTreeMap<String, Value>>> {
@@ -278,11 +316,7 @@ fn region_value(r: &BoardRegion) -> Value {
     let mut m = BTreeMap::new();
     put(&mut m, "uuid", Value::Str(r.uuid.clone()));
     put(&mut m, "name", Value::Str(r.name.clone()));
-    let kind = match r.kind {
-        RegionKind::Rigid => "rigid",
-        RegionKind::Flex => "flex",
-    };
-    put(&mut m, "kind", Value::Str(kind.into()));
+    put(&mut m, "kind", Value::Str(r.kind.as_str().into()));
     put(&mut m, "outline", Value::List(r.outline.iter().copied().map(point_value).collect()));
     put(&mut m, "stack", stack_value(&r.stack));
     Value::Map(m)
@@ -326,7 +360,8 @@ fn bend_of(m: &BTreeMap<String, Value>) -> Option<BendLine> {
 }
 
 /// Read the regions and bend lines of `root` (the `kicad_pcb` node) into `b`. An entry that
-/// does not decode is skipped.
+/// does not decode is skipped. Bend lines are loaded as written, whether or not they are valid
+/// (see [`bend_line_problem`]).
 pub fn read(b: &mut Board, root: &Sexpr) {
     if let Some(Value::List(rs)) = ext::get_value(root, KEY_REGIONS) {
         b.regions = rs.iter().filter_map(|v| if let Value::Map(m) = v { region_of(m) } else { None }).collect();

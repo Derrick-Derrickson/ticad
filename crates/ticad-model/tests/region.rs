@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use ticad_core::session::Session;
+use ticad_model::integrity::{check_integrity, Finding, Kind};
 use ticad_model::layer::LayerId;
 use ticad_model::region::{BendLine, BoardRegion, RegionError, RegionKind};
 use ticad_model::stack::{LayerStack, StackKind, StackLayer};
@@ -74,6 +75,15 @@ fn flex_stack() -> LayerStack {
     }
 }
 
+/// The regions of a board, as a list in order.
+fn regions_of(b: &Board) -> Vec<BoardRegion> {
+    b.regions.iter().cloned().collect()
+}
+
+fn findings_of(b: &Board, kind: Kind) -> Vec<Finding> {
+    check_integrity(b).into_iter().filter(|f| f.kind == kind).collect()
+}
+
 fn flex_region() -> BoardRegion {
     BoardRegion { uuid: "r-flex".into(), name: "tail".into(), outline: square(10, 0, 20, 10), stack: flex_stack(), kind: RegionKind::Flex }
 }
@@ -83,7 +93,7 @@ fn flex_region() -> BoardRegion {
 fn req_brd_023_named_regions_with_own_stacks() {
     let (mut s, p) = open("023", BOARD);
     let (rigid, flex) = (rigid_region(), flex_region());
-    s.board.regions = vec![rigid.clone(), flex.clone()];
+    s.board.regions = [rigid.clone(), flex.clone()].into_iter().collect();
     // Each point answers with the stack of the region that holds it; a point in no region
     // gets the board's own stack.
     assert_eq!(s.board.stack_at(pt(5, 5)), &rigid.stack);
@@ -91,9 +101,10 @@ fn req_brd_023_named_regions_with_own_stacks() {
     assert_eq!(s.board.stack_at(pt(30, 30)), &s.board.stack);
     // Names, kinds, outlines and stacks survive a save and a reload.
     let b = reload(&mut s, &p);
-    assert_eq!(b.regions, vec![rigid.clone(), flex.clone()]);
+    assert_eq!(regions_of(&b), vec![rigid.clone(), flex.clone()]);
     assert_eq!(b.regions[1].name, "tail");
     assert_eq!(b.regions[1].kind, RegionKind::Flex);
+    assert!(findings_of(&b, Kind::RegionOverlap).is_empty());
     assert_eq!(b.stack_at(pt(15, 5)), &flex.stack);
     assert_eq!(b.stack_at(pt(5, 5)), &rigid.stack);
 }
@@ -102,7 +113,7 @@ fn req_brd_023_named_regions_with_own_stacks() {
 #[test]
 fn req_brd_024_bend_lines_with_angle_radius_sequence() {
     let (mut s, p) = open("024", BOARD);
-    s.board.regions = vec![rigid_region(), flex_region()];
+    s.board.regions = [rigid_region(), flex_region()].into_iter().collect();
     let first = BendLine { region: "r-flex".into(), line: (pt(12, 0), pt(12, 10)), angle: 90.0, radius: 1_000_000, sequence: 1 };
     let second = BendLine { region: "r-flex".into(), line: (pt(16, 0), pt(16, 10)), angle: 180.0, radius: 2_500_000, sequence: 2 };
     s.board.add_bend_line(first.clone()).unwrap();
@@ -127,9 +138,74 @@ fn req_brd_024_bend_lines_with_angle_radius_sequence() {
 #[test]
 fn flex_layer_types_per_region_in_fab_output() {
     let (mut s, _p) = open("fab", BOARD);
-    s.board.regions = vec![rigid_region(), flex_region()];
+    s.board.regions = [rigid_region(), flex_region()].into_iter().collect();
     // The outline file header lists each region and the flex layer types in its stack.
     let g = ticad_fab::gerber_layer(&s.board, LayerId::EDGE_CUTS, "board");
     assert!(g.contains("G04 ticad region core kind=rigid*\n"), "{g}");
     assert!(g.contains("G04 ticad region tail kind=flex flex_layers=coverlay,stiffener,adhesive,bend_area,psa*\n"), "{g}");
+}
+
+// req: REQ_BRD_023
+#[test]
+fn req_brd_023_overlapping_regions_are_integrity_findings() {
+    let (mut s, p) = open("overlap", BOARD);
+    // Regions that share an edge do not overlap; the flex region at x 10..20 touches the rigid one.
+    s.board.regions = [rigid_region(), flex_region()].into_iter().collect();
+    assert!(findings_of(&s.board, Kind::RegionOverlap).is_empty());
+    // A tail that reaches into the core (x 5..15) shares the area x 5..10 with it.
+    let mut tail = flex_region();
+    tail.outline = square(5, 0, 15, 10);
+    s.board.regions = [rigid_region(), tail].into_iter().collect();
+    let f = findings_of(&s.board, Kind::RegionOverlap);
+    assert_eq!(f.len(), 1, "{f:#?}");
+    assert_eq!(f[0].object, "r-rigid");
+    assert!(f[0].message.contains("tail") && f[0].message.contains("r-flex"), "{}", f[0].message);
+    // The overlap survives a save and a reload, and is reported for the loaded board too.
+    let b = reload(&mut s, &p);
+    assert_eq!(findings_of(&b, Kind::RegionOverlap).len(), 1);
+}
+
+// req: REQ_BRD_024
+#[test]
+fn req_brd_024_bend_lines_not_held_by_a_flex_region_are_integrity_findings() {
+    let (mut s, p) = open("bend-integrity", BOARD);
+    s.board.regions = [rigid_region(), flex_region()].into_iter().collect();
+    let good = BendLine { region: "r-flex".into(), line: (pt(12, 0), pt(12, 10)), angle: 90.0, radius: 1_000_000, sequence: 1 };
+    s.board.add_bend_line(good.clone()).unwrap();
+    assert!(findings_of(&s.board, Kind::BendLine).is_empty());
+    // A file can hold lines that add_bend_line would refuse; they load and are reported.
+    let outside = BendLine { line: (pt(25, 0), pt(25, 10)), ..good.clone() };
+    let rigid = BendLine { region: "r-rigid".into(), line: (pt(5, 0), pt(5, 10)), ..good.clone() };
+    let orphan = BendLine { region: "nope".into(), ..good.clone() };
+    s.board.bend_lines.extend([outside, rigid, orphan]);
+    let b = reload(&mut s, &p);
+    assert_eq!(b.bend_lines.len(), 4);
+    let f = findings_of(&b, Kind::BendLine);
+    assert_eq!(f.len(), 3, "{f:#?}");
+    assert!(f.iter().any(|x| x.object == "r-flex" && x.message.contains("outside")), "{f:#?}");
+    assert!(f.iter().any(|x| x.object == "r-rigid" && x.message.contains("only allowed in flex")), "{f:#?}");
+    assert!(f.iter().any(|x| x.object == "nope" && x.message.contains("no region")), "{f:#?}");
+}
+
+// req: REQ_BRD_024
+#[test]
+fn req_brd_024_bend_line_orphaned_by_region_change_or_removal() {
+    let (mut s, p) = open("bend-orphan", BOARD);
+    s.board.regions = [flex_region()].into_iter().collect();
+    let line = BendLine { region: "r-flex".into(), line: (pt(12, 0), pt(12, 10)), angle: 90.0, radius: 1_000_000, sequence: 1 };
+    s.board.add_bend_line(line).unwrap();
+    // The region is changed to rigid: its bend line is reported.
+    let mut rigid = flex_region();
+    rigid.kind = RegionKind::Rigid;
+    s.board.regions = [rigid].into_iter().collect();
+    let b = reload(&mut s, &p);
+    let f = findings_of(&b, Kind::BendLine);
+    assert_eq!(f.len(), 1, "{f:#?}");
+    assert!(f[0].message.contains("only allowed in flex"), "{}", f[0].message);
+    // The region is removed: the line is an orphan.
+    s.board.regions = Default::default();
+    let b = reload(&mut s, &p);
+    let f = findings_of(&b, Kind::BendLine);
+    assert_eq!(f.len(), 1, "{f:#?}");
+    assert!(f[0].message.contains("no region"), "{}", f[0].message);
 }

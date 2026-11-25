@@ -168,11 +168,12 @@ impl Route {
         })
     }
 
-    fn clearance_for(&self, b: &Board, res: &ticad_rules::Resolver, prim: &Prim, other: &ticad_geom::CopperItem, layer: LayerId) -> Nm {
-        let me = ticad_rules::Subject { item: ItemRef::Track(u32::MAX), net: self.net, prims: std::slice::from_ref(prim) };
+    /// Required clearance between the new `prim` (an item of kind `me`: a via or a track) and `other`.
+    fn clearance_for(&self, b: &Board, res: &ticad_rules::Resolver, me: ItemRef, prim: &Prim, other: &ticad_geom::CopperItem, layer: LayerId) -> Nm {
+        let me = ticad_rules::Subject { item: me, net: self.net, prims: std::slice::from_ref(prim) };
         let them = ticad_rules::Subject { item: other.item, net: other.net, prims: &other.prims };
         if other.hole_only {
-            res.hole_clearance(b, me, them, Some(layer))
+            res.hole_clearance(b, me, false, them, true, Some(layer))
         } else {
             res.clearance(b, me, them, Some(layer))
         }
@@ -191,6 +192,7 @@ impl Route {
         let bb = prim.bbox();
         let cands: Vec<u32> = layers.iter().flat_map(|&l| idx.query_items(l, &bb.inflate(max_clear))).collect();
         res.prime_items(b, idx, &cands);
+        let me_item = if is_via { ItemRef::Via(u32::MAX) } else { ItemRef::Track(u32::MAX) };
         let mut worst: Option<(f64, Blocker)> = None;
         for &l in layers {
             for j in idx.query_items(l, &bb.inflate(max_clear)) {
@@ -201,7 +203,7 @@ impl Route {
                 if it.fill.is_some() && !self.opts.zones_are_obstacles {
                     continue;
                 }
-                let req = self.clearance_for(b, &res, prim, it, l);
+                let req = self.clearance_for(b, &res, me_item, prim, it, l);
                 let g = idx.gap_prims_item(std::slice::from_ref(prim), l, j, req as f64);
                 if g < req as f64 - ticad_drc::DRC_EPSILON {
                     let deficit = req as f64 - g;
@@ -235,7 +237,7 @@ impl Route {
             }
         }
         if self.opts.check_edges {
-            let req = b.rules.min_copper_edge_clearance;
+            let req = res.edge_clearance(b, me_item, false);
             for e in self.edges.iter() {
                 let g = gap(prim, e);
                 if g < req as f64 - ticad_drc::DRC_EPSILON {
@@ -274,7 +276,7 @@ impl Route {
             if it.fill.is_some() && !self.opts.zones_are_obstacles {
                 continue;
             }
-            let req = self.clearance_for(b, &res, prim, it, l);
+            let req = self.clearance_for(b, &res, ItemRef::Track(u32::MAX), prim, it, l);
             let g = idx.gap_prims_item(std::slice::from_ref(prim), l, j, req as f64);
             if g < req as f64 - ticad_drc::DRC_EPSILON {
                 match it.item {

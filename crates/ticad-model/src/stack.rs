@@ -16,6 +16,7 @@ use crate::board::Board;
 use crate::ext::{self, Value};
 use crate::units::{fmt_mm, parse_mm, Nm};
 use std::collections::BTreeMap;
+use ticad_project::materials::{MaterialKind, Selection};
 use ticad_sexpr::Sexpr;
 
 /// Layer stackup item kind. Empty for now; the stack itself is [`LayerStack`] on the board.
@@ -126,6 +127,18 @@ impl StackLayer {
     /// Copper weight in oz/ft^2: the set value, else derived from the thickness.
     pub fn weight_oz(&self) -> f64 {
         self.weight.unwrap_or(self.slab.thickness as f64 / OZ_NM)
+    }
+
+    /// Copies a material chosen from the library into this layer (REQ_BRD_033): the name and the
+    /// nominal `epsilon_r` and `loss_tangent`. A copper selection sets `weight` from its
+    /// `weight_oz`; any other selection leaves the weight alone.
+    pub fn apply_material(&mut self, sel: &Selection) {
+        self.slab.material = sel.name.clone();
+        self.slab.epsilon_r = sel.values.get("epsilon_r").copied();
+        self.slab.loss_tangent = sel.values.get("loss_tangent").copied();
+        if sel.kind == MaterialKind::Copper {
+            self.weight = sel.values.get("weight_oz").copied();
+        }
     }
 
     fn kicad_type(&self) -> String {
