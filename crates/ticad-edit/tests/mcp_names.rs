@@ -11,6 +11,24 @@ use ticad_mcp::generated::{input_schema, tool_name};
 /// depends on this crate, so no registry handler can run it; the MCP server serves it itself.
 const SERVED_BY_SERVER: [&str; 1] = ["exec"];
 
+/// v0.2.0 defaults that the registry deliberately does not publish in its schema, as
+/// `mcp_tool.param`. Each is an `optional_keep` parameter, because an absent argument must leave the
+/// setting alone (or, for the view, select the same default the handler already applies):
+/// - `route.options` changes only the settings it is given. Its absent values are the engine's
+///   current route-image state, which starts at the v0.2.0 values for `images`, `image_tokens`,
+///   `image_size` and `terse_px` (`RouteImage::default`). `terse` starts false in the engine, but
+///   the MCP server sets it to true at startup (v0.2.0 and today), so the fixture value is right
+///   for MCP sessions.
+/// - `view`: an absent `tokens` reaches `unwrap_or(1024)` in ticad-render's `view.rs`.
+const UNPUBLISHED_DEFAULTS: [&str; 6] = [
+    "route_options.images",
+    "route_options.image_tokens",
+    "route_options.image_size",
+    "route_options.terse",
+    "route_options.terse_px",
+    "view.tokens",
+];
+
 fn fixture() -> J {
     serde_json::from_str(include_str!("../../ticad-mcp/tests/fixtures/tools_v0_2_0.json")).expect("fixture is JSON")
 }
@@ -38,6 +56,7 @@ fn registry_covers_every_v0_2_0_tool() {
     let tools = fixture["tools"].as_array().expect("fixture lists tools");
     assert_eq!(tools.len(), 40, "the v0.2.0 fixture lists 40 tools");
     let mut served = 0;
+    let mut unpublished: BTreeSet<String> = BTreeSet::new();
     for tool in tools {
         let name = tool["name"].as_str().expect("tool name");
         if SERVED_BY_SERVER.contains(&name) {
@@ -57,6 +76,18 @@ fn registry_covers_every_v0_2_0_tool() {
             let prop = props.get(pname).unwrap_or_else(|| panic!("{name}: no parameter '{pname}'"));
             assert!(accepts(prop, p), "{name}.{pname}: registry type {prop} does not accept v0.2.0 type {p}");
             assert_eq!(required.contains(pname), p["required"].as_bool().unwrap(), "{name}.{pname}: required flag differs");
+            if let Some(want_default) = p.get("default") {
+                match prop.get("default") {
+                    Some(got) => {
+                        assert_eq!(got, want_default, "{name}.{pname}: default differs from v0.2.0");
+                    }
+                    None => {
+                        let key = format!("{name}.{pname}");
+                        assert!(UNPUBLISHED_DEFAULTS.contains(&key.as_str()), "{key}: v0.2.0 default {want_default} is not published by the registry");
+                        unpublished.insert(key);
+                    }
+                }
+            }
         }
         // Parameters the registry adds beyond v0.2.0 must be optional, so an agent that does not
         // know them can still make the v0.2.0 call.
@@ -65,4 +96,6 @@ fn registry_covers_every_v0_2_0_tool() {
         }
     }
     assert_eq!(served, SERVED_BY_SERVER.len(), "every exempt tool is in the fixture");
+    let expected: BTreeSet<String> = UNPUBLISHED_DEFAULTS.iter().map(|s| s.to_string()).collect();
+    assert_eq!(unpublished, expected, "every exception in UNPUBLISHED_DEFAULTS is still a v0.2.0 default the registry does not publish");
 }

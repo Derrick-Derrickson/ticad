@@ -96,7 +96,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         spec(
             "route.shove",
             "Route to, shoving",
-            "Extend the active route to a point, pushing aside or re-routing other nets' unlocked tracks in the way.",
+            "Extend the active route to a point, pushing aside or re-routing other nets' unlocked tracks in the way; the optional layer is accepted for v0.2.0 callers and ignored, as the shove stays on the head's layer.",
             ">!",
             "route_shove",
             &[">!"],
