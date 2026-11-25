@@ -82,12 +82,29 @@ pub fn via_node(b: &Board, v: &Via, nf: &NetFmtHandle) -> Sexpr {
     n.extend(v.padstack.backdrill_nodes(&b.stack));
     n.extend(v.padstack.post_machining_nodes());
     n.extend(v.padstack.protection.to_nodes());
+    n.extend(via_unused_nodes(b, &v.unused));
     if v.locked {
         n.push(l(vec![a("locked"), a("yes")]));
     }
     n.push(nf.0.node(b.net_name(v.net)));
     n.push(l(vec![a("uuid"), st(&v.uuid)]));
     l(n)
+}
+
+/// A via's remove-unused-layers and keep-end-layers flags and zone layer connections, written as
+/// the pad writer writes them (KiCad before 9 writes the flags bare). Nothing when none is set.
+fn via_unused_nodes(b: &Board, u: &ticad_model::board::UnusedLayers) -> Vec<Sexpr> {
+    let flag = |head: &str, on: bool| match (on, b.version >= FILL_YESNO_SINCE) {
+        (false, _) => vec![],
+        (true, true) => vec![yes_node(head)],
+        (true, false) => vec![l(vec![a(head)])],
+    };
+    let mut out = flag("remove_unused_layers", u.remove);
+    out.extend(flag("keep_end_layers", u.keep_end_layers));
+    if !u.zone_connections.is_empty() {
+        out.push(l([vec![a("zone_layer_connections")], u.zone_connections.iter().map(|x| st(x.name())).collect()].concat()));
+    }
+    out
 }
 
 /// Children of a loaded graphic node that the writer generates itself. Any other child (for
@@ -495,6 +512,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::padstack::drills_changed(orig_board, b) {
         let _ = ticad_model::padstack::write_drills(b, &mut root);
     }
+    if ticad_model::rule_sets::changed(orig_board, b) {
+        let _ = ticad_model::rule_sets::write(b, &mut root);
+    }
     if ticad_model::netgroup::changed(orig_board, b) {
         let _ = ticad_model::netgroup::write(b, &mut root);
     }
@@ -723,11 +743,11 @@ fn layer_names(set: LayerSet, copper: LayerSet) -> Vec<Sexpr> {
 
 const ZONE_TAIL: [&str; 2] = ["polygon", "filled_polygon"];
 
-/// The keepout node a zone is written with: its flags, or none for a copper zone. A height area
-/// with no flags still needs the node, or KiCad would fill it as copper. The keep-in and height
-/// marks themselves are stored on the board (see `ticad_model::area`).
-fn zone_flags(k: Option<&Keepout>) -> Option<Keepout> {
-    k.filter(|k| k.tracks || k.vias || k.pads || k.copperpour || k.footprints || k.height.is_some())
+/// The keepout node a zone is written with: its flags, or none for a copper zone. A height area or
+/// a room with no flags still needs the node, or KiCad would fill it as copper. The keep-in and
+/// height marks themselves are stored on the board (see `ticad_model::area`).
+fn zone_flags(k: Option<&Keepout>, room: bool) -> Option<Keepout> {
+    k.filter(|k| k.tracks || k.vias || k.pads || k.copperpour || k.footprints || k.height.is_some() || room)
         .map(|k| Keepout { keep_in: None, height: None, ..k.clone() })
 }
 
@@ -777,8 +797,9 @@ fn zone_node(b: &Board, nf: &NetFmtHandle, z: &Zone, loaded: Option<(&Sexpr, &Zo
     if ch(&|o| o.min_thickness != z.min_thickness) {
         put(&mut n, &["min_thickness"], vec![l(vec![a("min_thickness"), a(fmt_mm(z.min_thickness))])], &ZONE_TAIL);
     }
-    if ch(&|o| zone_flags(o.keepout.as_ref()) != zone_flags(z.keepout.as_ref())) {
-        let v = match zone_flags(z.keepout.as_ref()) {
+    let room = b.rooms.contains_key(&z.uuid);
+    if ch(&|o| zone_flags(o.keepout.as_ref(), room) != zone_flags(z.keepout.as_ref(), room)) {
+        let v = match zone_flags(z.keepout.as_ref(), room) {
             Some(k) => {
                 let allow = |on: bool| a(if on { "not_allowed" } else { "allowed" });
                 vec![l(vec![

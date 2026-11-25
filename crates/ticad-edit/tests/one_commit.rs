@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use ticad_core::Op;
 use ticad_edit::{CommandSpec, Registry};
-use ticad_engine::command::Params;
+use ticad_engine::command::{Params, Value as EValue};
 use ticad_engine::{Engine, Reply};
 use ticad_model::Point;
 
@@ -112,6 +112,19 @@ fn write_inputs(dir: &Path) {
 
 /// Runs whatever state a command needs before it is measured (its group, its zone, its inputs),
 /// and returns its arguments. A command with no arguments here runs with none.
+/// The names of the first nets of the board (net 0 is the unconnected net).
+fn nets_of(e: &Engine) -> Vec<String> {
+    let b = e.board().unwrap();
+    (1..b.nets.len()).map(|i| b.net_name(ticad_model::NetId(i as u32)).to_string()).collect()
+}
+
+/// Two or more pads (reference, number) with a UUID on net `net`.
+fn pads_on(e: &Engine, net: &str) -> Vec<(String, String)> {
+    let b = e.board().unwrap();
+    let id = b.net(net).unwrap();
+    b.footprints.iter().flat_map(|f| f.pads.iter().filter(move |p| p.net == id && !p.uuid.is_empty()).map(move |p| (f.reference.clone(), p.number.clone()))).collect()
+}
+
 fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     let t = first_track(e);
     write_inputs(dir);
@@ -166,16 +179,97 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             std::fs::write(dir.join("in.kicad_dru"), "(version 1)\n\n(rule \"wf_imported\"\n\t(constraint clearance (min 0.2mm) )\n\t(condition \"A.NetClass == 'Default'\" )\n)\n").unwrap();
             Params::new().text("file", dir.join("in.kicad_dru").to_str().unwrap())
         }
+        "rule.add" => Params::new().text("name", "wf_clear").text("kind", "clearance").text("values", "min=0.2"),
+        "rule.remove" | "rule.enable" => {
+            let r = e.invoke("rule.add", Params::new().text("name", "wf_clear").text("kind", "clearance").text("values", "min=0.2"));
+            assert!(!r.is_error, "setup rule.add: {}", r.text);
+            if id == "rule.remove" {
+                Params::new().text("name", "wf_clear")
+            } else {
+                Params::new().text("name", "wf_clear").text("state", "off")
+            }
+        }
+        "netclass.assign" => Params::new().text("pattern", &t.net).text("class", "Wide"),
+        "ruleset.define" => Params::new().text("name", "wf_set").text("values", "clearance=0.2"),
+        "ruleset.assign" => {
+            let r = e.invoke("ruleset.define", Params::new().text("name", "wf_set").text("values", "clearance=0.2"));
+            assert!(!r.is_error, "setup ruleset.define: {}", r.text);
+            Params::new().text("set", "wf_set").text("target", &format!("net:{}", t.net))
+        }
+        "diffpair.define" => {
+            let nets = nets_of(e);
+            Params::new().text("name", "wf_pair").text("positive", &nets[0]).text("negative", &nets[1])
+        }
+        "netgroup.define" => {
+            let nets = nets_of(e);
+            Params::new().text("name", "wf_group").text("members", &format!("{},{}", nets[0], nets[1]))
+        }
+        "pinpair.define" => {
+            let pads = pads_on(e, &t.net);
+            assert!(pads.len() >= 2, "the first track's net has two pads");
+            let from = format!("{}.{}", pads[0].0, pads[0].1);
+            let to = format!("{}.{}", pads[1].0, pads[1].1);
+            Params::new().text("name", "wf_pin").text("net", &t.net).text("from", &from).text("to", &to)
+        }
         "zone.add" => Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110"),
         "zone.keepout" => Params::new().text("layers", "F.Cu").text("settings", "tracks=no"),
+        "area.add" => Params::new().text("kind", "keepout").text("layers", "F.Cu").text("settings", "tracks=no"),
+        "variant.add" => Params::new().text("name", "Production"),
+        "variant.remove" | "variant.select" => {
+            let r = e.invoke("variant.add", Params::new().text("name", "Production"));
+            assert!(!r.is_error, "setup variant.add: {}", r.text);
+            Params::new().text("name", "Production")
+        }
+        "variant.set" => {
+            let r = e.invoke("variant.add", Params::new().text("name", "Production"));
+            assert!(!r.is_error, "setup variant.add: {}", r.text);
+            let r = e.invoke("variant.select", Params::new().text("name", "Production"));
+            assert!(!r.is_error, "setup variant.select: {}", r.text);
+            Params::new().text("component", "U3").text("setting", "fitted=no")
+        }
         "zone.set" => {
             let r = e.invoke("zone.add", Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110"));
             assert!(!r.is_error, "setup zone.add: {}", r.text);
             Params::new().text("select", &t.net).text("settings", "clearance=0.4")
         }
         "route.begin" => Params::new().text("from", &at_text(t.at)).text("layer", &t.layer).text("net", &t.net),
+        "stack.insert_layer" => core_layer_params(),
+        "stack.move_layer" | "stack.remove_layer" | "stack.set_material" => {
+            let r = e.invoke("stack.insert_layer", core_layer_params());
+            assert!(!r.is_error, "setup stack.insert_layer: {}", r.text);
+            match id {
+                "stack.move_layer" => Params::new().text("name", "Core 1").with("to", EValue::Int(0)),
+                "stack.remove_layer" => Params::new().text("name", "Core 1"),
+                _ => Params::new().text("name", "Core 1").text("material", "Generic FR-4").text("library", &generic_library()),
+            }
+        }
+        "stack.add_span" => Params::new().text("name", "thru").text("kind", "through").text("from", "F.Cu").text("to", "B.Cu"),
+        "layer.rename" => Params::new().text("layer", "F.Cu").text("name", "Top"),
+        "layer.add_user" => Params::new().text("name", "Courtyard").text("function", "courtyard"),
+        "region.add" => Params::new().text("name", "tail").text("kind", "flex").text("rect", "10,10,40,30"),
+        "region.bend_line" => {
+            let r = e.invoke("region.add", Params::new().text("name", "tail").text("kind", "flex").text("rect", "10,10,40,30"));
+            assert!(!r.is_error, "setup region.add: {}", r.text);
+            Params::new().text("region", "tail").text("line", "20,10,20,30").with("angle", EValue::Angle(90.0)).with("radius", EValue::Length(1_000_000)).with("sequence", EValue::Int(1))
+        }
+        "text.add" => Params::new().text("text", "REV A"),
+        "table.add" => Params::new().text("rows", "2").text("cols", "2"),
+        "table.add_generated" => Params::new().text("source", "stack"),
+        "barcode.add" => Params::new().text("kind", "qrcode").text("content", "REV-1"),
+        "dimension.add" => Params::new().text("kind", "aligned").text("from", &format!("{}.start", t.uuids[0])).text("to", &format!("{}.end", t.uuids[0])),
+        "leader.add" => Params::new().text("target", &format!("{}.start", t.uuids[0])).text("text", "NOTE").text("x", "5").text("y", "5"),
+        "dimension.centre_mark" => Params::new().text("centre", "U3.1"),
         _ => Params::new(),
     }
+}
+
+/// A dielectric layer insertion, the setup of the stack commands that act on an existing layer.
+fn core_layer_params() -> Params {
+    Params::new().text("name", "Core 1").text("kind", "dielectric").with("thickness", EValue::Length(200_000)).with("at", EValue::Int(1))
+}
+
+fn generic_library() -> String {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/materials/generic.toml").display().to_string()
 }
 
 /// Route commands that cannot run alone: the first five need an open route, and `route.variants`

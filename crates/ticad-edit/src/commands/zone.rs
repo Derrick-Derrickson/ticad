@@ -38,7 +38,7 @@ fn poly(pts: &[&str]) -> Option<Outline> {
 
 /// The zone outline from `rect`, `points` or the bare shape words (`X0,Y0 X1,Y1` or
 /// `poly X,Y ...`); none given means the board outline. More than one source is an error.
-fn shape(p: &Params, bare: &[&str]) -> Result<Option<Outline>, String> {
+pub(crate) fn shape(p: &Params, bare: &[&str]) -> Result<Option<Outline>, String> {
     let (rect, points) = (p.str("rect").unwrap_or("").trim(), p.str("points").unwrap_or("").trim());
     if [!rect.is_empty(), !points.is_empty(), !bare.is_empty()].iter().filter(|b| **b).count() > 1 {
         return Err("give one outline: rect, points, or bare 'X0,Y0 X1,Y1' / 'poly X,Y ...'".into());
@@ -88,14 +88,14 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(s, Box::new(|e, p| add(e, Some(p.str("net").unwrap_or("")).filter(|n| !n.is_empty()), p)))?;
 
     let mut s = CommandSpec::new("zone.keepout", "Add rule area");
-    s.description = "Add a rule area (keepout) on `layers`, bounded by `rect`, `points` or the board outline, with `settings` as bare key=value words (tracks=no vias=yes pads=yes pour=no footprints=yes name=N).".into();
+    s.description = "Add a rule area (keepout) on `layers`, bounded by `rect`, `points` or the board outline, with `settings` as bare key=value words (tracks=no vias=yes pads=yes pour=no footprints=yes name=N), the same form as `area.add keepout` with the same parameters.".into();
     s.keywords = vec!["rule area".into(), "keep out".into()];
     s.menu = Some("Edit/Add rule area".into());
     s.aliases = vec!["keepout".into()];
     s.tl_short = Some("keepout".into());
     s.params = vec![ParamSpec::required("layers", ParamType::Text), text_or("settings").rest(), text_or("rect"), text_or("points")];
     s.example = Some("keepout F.Cu tracks=no".into());
-    r.register(s, Box::new(|e, p| add(e, None, p)))?;
+    r.register(s, Box::new(|e, p| super::area::add_kind(e, "keepout", p)))?;
 
     let mut s = CommandSpec::new("zone.set", "Change zone settings");
     s.description = "Change settings of zones and rule areas selected by name, NET, NET@LAYER or uuid prefix (see zone_list), given as bare key=value words as for zone_add, then refill.".into();

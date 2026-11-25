@@ -7,7 +7,7 @@ Usage: prune_target.py [--tmp] TARGET_DIR [...]
 (names starting "ticad") older than two hours; /tmp is a small RAM disk here.
 
 Cargo never removes old builds of a crate. For each TARGET/debug/deps, keep only the
-newest artefact set (by mtime) of each crate name, plus any built in the last 90 minutes,
+newest artefact set (by mtime) of each crate name, plus any built in the last 30 minutes,
 and delete older hashes. Also deletes
 TARGET/debug/incremental. Safe: anything removed is rebuilt on the next build.
 """
@@ -21,7 +21,7 @@ from pathlib import Path
 PAT = re.compile(r"^(.+)-([0-9a-f]{16})(\..*)?$")
 
 
-KEEP_MINUTES = 90
+KEEP_MINUTES = 30
 RECENT = time.time() - KEEP_MINUTES * 60
 
 

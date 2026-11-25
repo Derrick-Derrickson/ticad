@@ -7,6 +7,8 @@ use std::path::Path;
 use std::sync::Arc;
 use ticad_engine::{EngineError, Reply};
 
+pub mod area;
+pub mod annot;
 pub mod board;
 pub mod check;
 pub mod edit;
@@ -17,7 +19,9 @@ pub mod rules;
 pub mod route;
 pub mod script;
 pub mod silk;
+pub mod stack;
 pub mod units;
+pub mod variant;
 pub mod zone;
 
 pub mod query;
@@ -40,16 +44,20 @@ pub fn registry_with(plugins: Arc<script::PluginState>) -> Registry {
 pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option<&Path>) -> Registry {
     let mut reg = Registry::new();
     board::register(&mut reg).expect("board command family");
+    annot::register(&mut reg).expect("annotation command family");
     edit::register(&mut reg).expect("edit command family");
     history::register(&mut reg).expect("history command family");
     object::register(&mut reg).expect("object command family");
     zone::register(&mut reg).expect("zone command family");
+    area::register(&mut reg).expect("area command family");
+    variant::register(&mut reg).expect("variant command family");
     check::register(&mut reg).expect("check command family");
     route::register(&mut reg).expect("route command family");
     query::register(&mut reg).expect("query family registers");
     group::register(&mut reg).expect("group command family");
     silk::register(&mut reg).expect("silk command family");
     units::register(&mut reg).expect("units command family");
+    stack::register(&mut reg).expect("stack command family");
     rules::register(&mut reg).expect("rules exchange command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
     script::register_plugins(plugins, &mut reg, project);

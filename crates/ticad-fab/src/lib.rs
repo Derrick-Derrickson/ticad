@@ -759,13 +759,21 @@ pub fn write_fab_with(b: &Board, dir: &Path, name: &str, outputs: &[outputs::Out
 
 fn write_fab_core(b: &Board, dir: &Path, name: &str) -> std::io::Result<Vec<PathBuf>> {
     std::fs::create_dir_all(dir)?;
-    let mut out = Vec::new();
-    for f in fab_files(b, name) {
-        let p = dir.join(&f.name);
-        write_if_changed(&p, f.text.as_bytes())?;
-        out.push(p);
+    // Each file is written by its own task; the paths come back in file order, and the first
+    // write error in file order is the one reported.
+    let files = fab_files(b, name);
+    // The concurrent writes below are only race-free when every file name is distinct: two tasks
+    // writing one path would make the result depend on thread timing. Refuse rather than race.
+    let mut seen = std::collections::HashSet::new();
+    if let Some(dup) = files.iter().find(|f| !seen.insert(f.name.as_str())) {
+        return Err(std::io::Error::other(format!("duplicate fabrication file name {}", dup.name)));
     }
-    Ok(out)
+    let written = par_items(&files, &NoCtx, |_, f, _| {
+        let p = dir.join(&f.name);
+        write_if_changed(&p, f.text.as_bytes()).map(|()| p)
+    })
+    .expect("no cancellation");
+    written.into_iter().collect()
 }
 
 /// Writes `bytes` unless the file already holds exactly those bytes, so an unchanged output keeps
