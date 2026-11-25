@@ -1,14 +1,16 @@
 //! Generated tables (REQ_BRD_052, REQ_BRD_053). A table whose [`TableSource`] is the layer stack
 //! or the board characteristics has its cells filled from the board: one row per stack layer
-//! with a total row, or one row per characteristic. [`refresh_all`] runs inside every commit (and
-//! every undo or redo), so the table joins the commit that changed what it shows. It reads only
-//! the board, never the tables, so one refresh reaches a fixed point and never loops.
+//! with a total row, or one row per characteristic. The session runs [`refresh_all`] as part of
+//! a commit (and of an undo or redo) that can change what a table shows, so the table joins that
+//! commit. It reads only the board, never the tables, so one refresh reaches a fixed point and
+//! never loops.
 
 use super::table::{Cell, Table, TableSource};
 use crate::board::Board;
 use crate::fab;
 use crate::stack::StackKind;
-use crate::units::{fmt_mm, Nm};
+use crate::layer::LayerId;
+use crate::units::{fmt_mm, Nm, Point, Rect};
 
 /// Width of a column and height of a row that a refresh gives a new row or column.
 const NEW_COLUMN_WIDTH: Nm = 30_000_000;
@@ -88,6 +90,14 @@ fn characteristics_rows(b: &Board) -> Vec<Vec<String>> {
     ]
 }
 
+/// The area a table covers on its layer: from its top-left corner over its column widths and row
+/// heights.
+pub fn table_bounds(t: &Table) -> Rect {
+    let w: Nm = t.column_widths.iter().sum();
+    let h: Nm = t.row_heights.iter().sum();
+    Rect::from_points(t.at, Point::new(t.at.x + w, t.at.y + h))
+}
+
 /// Brings `t`'s cells up to date with `b`. Returns whether anything changed. A table without a
 /// generated source is left alone. Generated cells are plain: a merge of a generated table is
 /// dropped when it is refreshed.
@@ -107,15 +117,30 @@ pub fn refresh_table(b: &Board, t: &mut Table) -> bool {
     true
 }
 
-/// Refreshes every generated table of `b`. Called after each commit, undo and redo.
-pub fn refresh_all(b: &mut Board) {
-    if !b.tables.iter().any(|t| t.source != TableSource::None) {
-        return;
+/// A generated table that a refresh changed: its uuid, its layer, and the area it covered before
+/// and after the change (so a change set can report the whole of it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Refreshed {
+    pub uuid: String,
+    pub layer: LayerId,
+    pub bounds: Rect,
+}
+
+/// Refreshes every generated table of `b` and returns the ones whose cells changed.
+pub fn refresh_all(b: &mut Board) -> Vec<Refreshed> {
+    if !b.tables.iter().any(|t| t.source.is_generated()) {
+        return Vec::new();
     }
+    let mut changed = Vec::new();
     let mut updates = Vec::new();
     for (id, t) in b.tables.iter_ids() {
+        if !t.source.is_generated() {
+            continue;
+        }
         let mut next = t.clone();
         if refresh_table(b, &mut next) {
+            let bounds = table_bounds(t).union(&table_bounds(&next));
+            changed.push(Refreshed { uuid: t.uuid.clone(), layer: t.layer, bounds });
             updates.push((id, next));
         }
     }
@@ -124,4 +149,5 @@ pub fn refresh_all(b: &mut Board) {
             *t = next;
         }
     }
+    changed
 }

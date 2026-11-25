@@ -6,12 +6,12 @@ use crate::pipeline::Pipeline;
 use crate::history::{EntryId, History, Kind, Touched};
 pub use crate::history::Entry;
 use crate::snapshot::{Latest, Part, Snapshot};
-use crate::ops::{self, Op, OpError};
+use crate::ops::{self, ItemRef, Op, OpError};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use ticad_geom::CopperIndex;
-use ticad_model::Board;
+use ticad_model::{Board, Item, ItemKind};
 use ticad_sexpr::Sexpr;
 
 pub struct Session {
@@ -105,6 +105,31 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
     })
 }
 
+/// Whether an op can change what a generated table shows: the stack and the design settings, the
+/// rules, the copper and holes the characteristics read, or a table itself. Ops on other things
+/// (graphics, zone fills, net names) leave every generated table as it is.
+fn feeds_tables(op: &Op) -> bool {
+    let feeds_item = |i: &Item| matches!(i, Item::Track(_) | Item::Via(_) | Item::Pad(_) | Item::Footprint(_) | Item::Stackup(_) | Item::Table(_));
+    match op {
+        Op::Group(ops) => ops.iter().any(feeds_tables),
+        Op::SetZoneFills { .. } | Op::SetNet { .. } | Op::SetNetGroups(_) => false,
+        Op::AddTrack(_)
+        | Op::RemoveTrack { .. }
+        | Op::AddVia(_)
+        | Op::RemoveVia { .. }
+        | Op::AddPad { .. }
+        | Op::PlaceFootprint { .. }
+        | Op::FlipFootprint { .. }
+        | Op::SetPadNet { .. }
+        | Op::SetPadPin { .. }
+        | Op::SetPadPinAt { .. }
+        | Op::SetSetting { .. }
+        | Op::SetNetclasses { .. } => true,
+        Op::Add(item) | Op::Insert { item, .. } | Op::Replace(item) => feeds_item(item),
+        Op::Remove(r) => matches!(r.kind, ItemKind::Track | ItemKind::Via | ItemKind::Pad | ItemKind::Footprint | ItemKind::Stackup | ItemKind::Table),
+    }
+}
+
 /// Bounds of one item on its layers (None = affects the whole board; empty = no geometry).
 fn item_bounds(item: &ticad_model::Item) -> Option<ticad_model::Rect> {
     use ticad_model::geom::{graphic_bbox, pad_bbox, track_bbox};
@@ -166,12 +191,16 @@ impl From<OpError> for SessionError {
 impl Session {
     pub fn open(path: impl AsRef<Path>) -> Result<Session, SessionError> {
         let path = path.as_ref();
-        let (board, tree, notes) = ticad_model::read::load_with_notes(path).map_err(|e| SessionError(format!("{}: {e}", path.display())))?;
+        let (mut board, tree, notes) = ticad_model::read::load_with_notes(path).map_err(|e| SessionError(format!("{}: {e}", path.display())))?;
+        // The file's generated tables may be stale (the file was written by another tool, or
+        // before the stack changed): regenerate them now, from the board as it is.
+        let orig_board = board.clone();
+        ticad_model::annot::table_gen::refresh_all(&mut board);
         let latest = Arc::new(Latest::new(Arc::new(Snapshot::new(0, Arc::new(board.clone())))));
         let net_mark = board.nets.len();
         let saved_netclasses = netclass_state(&board);
         Ok(Session {
-            orig_board: board.clone(),
+            orig_board,
             saved_netclasses,
             board,
             tree,
@@ -347,12 +376,14 @@ impl Session {
     fn apply_group(&mut self, group: Vec<Op>) -> Result<(Vec<Op>, ChangeSet), SessionError> {
         let mut inv = Vec::with_capacity(group.len());
         let mut changes = ChangeSet::new(self.rev + 1);
+        let mut feeds = false;
         for op in group {
             let before = op_bounds(&self.board, &op);
             let applied = op.clone();
             match ops::apply(&mut self.board, op) {
                 Ok(i) => {
                     let after = op_bounds(&self.board, &i);
+                    feeds |= feeds_tables(&applied);
                     changes.record(&self.board, &applied, &i, union_bounds(before, after));
                     inv.push(i);
                 }
@@ -369,7 +400,7 @@ impl Session {
         inv.reverse();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
         ticad_model::annot::leader::refresh_all(&mut self.board);
-        ticad_model::annot::table_gen::refresh_all(&mut self.board);
+        self.refresh_tables(feeds, &mut changes);
         Ok((inv, changes))
     }
 
@@ -508,6 +539,7 @@ impl Session {
         self.net_mark = self.board.nets.len();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
         ticad_model::annot::leader::refresh_all(&mut self.board);
+        ticad_model::annot::table_gen::refresh_all(&mut self.board);
         self.hist.clear();
         self.touch_whole_board();
     }
@@ -533,6 +565,7 @@ impl Session {
     fn replay(&mut self, g: Vec<Op>) -> (Vec<Op>, ChangeSet) {
         let mut inv = Vec::new();
         let mut changes = ChangeSet::new(self.rev + 1);
+        let mut feeds = false;
         for op in g {
             let before = op_bounds(&self.board, &op);
             let applied = op.clone();
@@ -540,6 +573,7 @@ impl Session {
             debug_assert!(r.is_ok(), "replay failed: {r:?}");
             if let Ok(i) = r {
                 let after = op_bounds(&self.board, &i);
+                feeds |= feeds_tables(&applied);
                 changes.record(&self.board, &applied, &i, union_bounds(before, after));
                 inv.push(i);
             }
@@ -547,8 +581,22 @@ impl Session {
         inv.reverse();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
         ticad_model::annot::leader::refresh_all(&mut self.board);
-        ticad_model::annot::table_gen::refresh_all(&mut self.board);
+        self.refresh_tables(feeds, &mut changes);
         (inv, changes)
+    }
+
+    /// Regenerate the generated tables when the ops of this commit (`feeds`, see [`feeds_tables`])
+    /// can have changed what they show. Each table that changed is recorded in `changes` as a
+    /// modified item, with its area, so subscribers and the pipeline see it. It joins the commit:
+    /// it adds no history entry of its own.
+    fn refresh_tables(&mut self, feeds: bool, changes: &mut ChangeSet) {
+        if !feeds {
+            return;
+        }
+        for r in ticad_model::annot::table_gen::refresh_all(&mut self.board) {
+            changes.modified.push(ItemRef::new(ItemKind::Table, r.uuid));
+            changes.touch_area(r.layer, r.bounds);
+        }
     }
 
     pub fn undo(&mut self) -> bool {
