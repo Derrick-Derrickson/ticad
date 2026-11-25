@@ -5,7 +5,7 @@
 //! invocation that changes the board is one commit, so one undo step.
 
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
-use ticad_core::ops::{find_item, ItemRef};
+use ticad_core::ops::{find_item, BoardPart, ItemRef};
 use ticad_core::{new_uuid, Op};
 use ticad_engine::command::Value as EValue;
 use ticad_engine::{Engine, Reply};
@@ -104,7 +104,7 @@ fn kind_props(kind: ItemKind) -> Vec<PropInfo> {
 }
 
 /// The design settings reachable as `object.set design path=value`, with their types.
-const SETTINGS: [(&str, ValueType); 16] = [
+const SETTINGS: [(&str, ValueType); 20] = [
     ("rules.clearance", ValueType::Length),
     ("rules.track_width", ValueType::Length),
     ("rules.via_size", ValueType::Length),
@@ -121,6 +121,10 @@ const SETTINGS: [(&str, ValueType); 16] = [
     ("rules.min_silk_clearance", ValueType::Length),
     ("board.thickness", ValueType::Length),
     ("rules.min_resolved_spokes", ValueType::Int),
+    ("stack.copper_finish", ValueType::Str),
+    ("fab.plated_edge", ValueType::Bool),
+    ("fab.castellation", ValueType::Bool),
+    ("fab.press_fit", ValueType::Bool),
 ];
 
 fn setting_type(path: &str) -> Option<ValueType> {
@@ -129,7 +133,15 @@ fn setting_type(path: &str) -> Option<ValueType> {
 
 fn setting_get(b: &Board, path: &str) -> Option<Value> {
     let r = &b.rules;
+    // Fabrication flags are unset (None) until a value is given, and an unset one is not shown.
+    match path {
+        "fab.plated_edge" => return b.fab.plated_edge.map(Value::Bool),
+        "fab.castellation" => return b.fab.castellation.map(Value::Bool),
+        "fab.press_fit" => return b.fab.press_fit.map(Value::Bool),
+        _ => {}
+    }
     Some(match path {
+        "stack.copper_finish" => Value::Str(b.stack.copper_finish.clone()),
         "rules.clearance" => Value::Length(r.clearance),
         "rules.track_width" => Value::Length(r.track_width),
         "rules.via_size" => Value::Length(r.via_size),
@@ -469,14 +481,27 @@ fn add(e: &mut Engine, kind: &str, props: &str) -> Result<String, String> {
 fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>, String> {
     let b = board(e)?;
     match resolve(b, target)? {
-        Target::Design => list
-            .iter()
-            .map(|(name, text)| {
+        Target::Design => {
+            // Fabrication flags are whole-part edits: each one is a new `FabParams` (the flags the
+            // list has already set are kept), so one undo restores them all.
+            let mut fab = b.fab.clone();
+            let mut ops = Vec::new();
+            for (name, text) in list {
                 let ty = setting_type(name).ok_or_else(|| unknown_setting("object.set", name))?;
                 let value = parse_value(e, ty, text).map_err(|m| format!("object.set: {name}: {m}"))?;
-                Ok(Op::SetSetting { path: (*name).to_owned(), value })
-            })
-            .collect(),
+                match (*name, &value) {
+                    ("fab.plated_edge", Value::Bool(v)) => fab.plated_edge = Some(*v),
+                    ("fab.castellation", Value::Bool(v)) => fab.castellation = Some(*v),
+                    ("fab.press_fit", Value::Bool(v)) => fab.press_fit = Some(*v),
+                    _ => {
+                        ops.push(Op::SetSetting { path: (*name).to_owned(), value });
+                        continue;
+                    }
+                }
+                ops.push(Op::SetBoardPart(BoardPart::Fab(fab.clone())));
+            }
+            Ok(ops)
+        }
         Target::Object(r) => {
             let mut item = find_item(b, &r).ok_or_else(|| format!("no {} {}", r.kind.name(), r.uuid))?;
             for (name, text) in list {

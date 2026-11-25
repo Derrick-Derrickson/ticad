@@ -60,6 +60,40 @@ pub enum Op {
     /// Replace the board's net classes (values, patterns, their order) and its explicit net ->
     /// class assignments, as a whole. Its inverse is the same op with the old values.
     SetNetclasses { classes: Vec<ticad_model::NetClass>, net_to_class: std::collections::HashMap<String, Vec<usize>> },
+    /// Replace one board-level part as a whole (the layer stack, the fabrication parameters, the
+    /// layer definitions or the bend lines). Its inverse is the same op with the old value.
+    SetBoardPart(BoardPart),
+}
+
+/// A board-level part that a stack, layer or region command replaces whole (REQ_BRD_031 to
+/// REQ_BRD_055, REQ_OUT_181). The whole value is kept so the inverse restores it exactly.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BoardPart {
+    Stack(Box<ticad_model::stack::LayerStack>),
+    Fab(ticad_model::fab::FabParams),
+    Layers(Vec<ticad_model::board::LayerDef>),
+    BendLines(Vec<ticad_model::region::BendLine>),
+}
+
+impl BoardPart {
+    /// The name the part is recorded under in a change set.
+    pub fn name(&self) -> &'static str {
+        match self {
+            BoardPart::Stack(_) => "stack",
+            BoardPart::Fab(_) => "fab",
+            BoardPart::Layers(_) => "layers",
+            BoardPart::BendLines(_) => "bend_lines",
+        }
+    }
+}
+
+fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
+    match part {
+        BoardPart::Stack(s) => BoardPart::Stack(Box::new(std::mem::replace(&mut b.stack, *s))),
+        BoardPart::Fab(f) => BoardPart::Fab(std::mem::replace(&mut b.fab, f)),
+        BoardPart::Layers(l) => BoardPart::Layers(std::mem::replace(&mut b.layers, l)),
+        BoardPart::BendLines(v) => BoardPart::BendLines(std::mem::replace(&mut b.bend_lines, v)),
+    }
 }
 
 /// The mirror a footprint flip applies, named as KiCad names its `FLIP_DIRECTION`.
@@ -412,6 +446,7 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             let old_map = std::mem::replace(rules.net_to_class_mut(), net_to_class);
             Ok(Op::SetNetclasses { classes: old_classes, net_to_class: old_map })
         }
+        Op::SetBoardPart(part) => Ok(Op::SetBoardPart(swap_board_part(b, part))),
         Op::Group(ops) => {
             let mut inv = Vec::with_capacity(ops.len());
             for op in ops {
@@ -838,6 +873,10 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
                 return Err(bad("the layer stack cannot be made that thick"));
             }
             Value::Length(old)
+        }
+        "stack.copper_finish" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.stack.copper_finish, text))
         }
         // The board's custom design rules (`.kicad_dru` text), replaced as a whole.
         "rules.custom_text" => {
