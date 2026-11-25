@@ -174,6 +174,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("select", &t.net).text("settings", "clearance=0.4")
         }
         "route.begin" => Params::new().text("from", &at_text(t.at)).text("layer", &t.layer).text("net", &t.net),
+        "text.add" => Params::new().text("text", "REV A"),
+        "table.add" => Params::new().text("rows", "2").text("cols", "2"),
+        "table.add_generated" => Params::new().text("source", "stack"),
+        "barcode.add" => Params::new().text("kind", "qrcode").text("content", "REV-1"),
+        "dimension.add" => Params::new().text("kind", "aligned").text("from", &format!("{}.start", t.uuids[0])).text("to", &format!("{}.end", t.uuids[0])),
+        "dimension.centre_mark" => Params::new().text("centre", "U3.1"),
         _ => Params::new(),
     }
 }

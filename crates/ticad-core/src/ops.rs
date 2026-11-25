@@ -849,6 +849,26 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let n = u32::try_from(n).map_err(|_| bad("out of range"))?;
             Value::Int(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).min_resolved_spokes, n) as i64)
         }
+        // The board's default dimension style (REQ_OUT_106), copied into each new dimension.
+        "dimension.unit" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            let u = ticad_model::annot::dimension::unit_from_name(&s).ok_or_else(|| bad("unknown unit"))?;
+            let old = std::mem::replace(&mut b.dim_defaults.unit, u);
+            Value::Str(ticad_model::annot::dimension::unit_name(old).to_owned())
+        }
+        "dimension.precision" => {
+            let Value::Int(n) = value else { return Err(bad("expected an integer")) };
+            let p = ticad_model::annot::dimension::precision_from_int(n).ok_or_else(|| bad("out of range"))?;
+            Value::Int(ticad_model::annot::dimension::precision_int(std::mem::replace(&mut b.dim_defaults.precision, p)))
+        }
+        "dimension.prefix" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.dim_defaults.prefix, s))
+        }
+        "dimension.suffix" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.dim_defaults.suffix, s))
+        }
         _ => return Err(bad("unknown setting")),
     };
     Ok(Op::SetSetting { path: path.to_owned(), value: old })

@@ -104,7 +104,7 @@ fn kind_props(kind: ItemKind) -> Vec<PropInfo> {
 }
 
 /// The design settings reachable as `object.set design path=value`, with their types.
-const SETTINGS: [(&str, ValueType); 16] = [
+const SETTINGS: [(&str, ValueType); 20] = [
     ("rules.clearance", ValueType::Length),
     ("rules.track_width", ValueType::Length),
     ("rules.via_size", ValueType::Length),
@@ -121,6 +121,10 @@ const SETTINGS: [(&str, ValueType); 16] = [
     ("rules.min_silk_clearance", ValueType::Length),
     ("board.thickness", ValueType::Length),
     ("rules.min_resolved_spokes", ValueType::Int),
+    ("dimension.unit", ValueType::Str),
+    ("dimension.precision", ValueType::Int),
+    ("dimension.prefix", ValueType::Str),
+    ("dimension.suffix", ValueType::Str),
 ];
 
 fn setting_type(path: &str) -> Option<ValueType> {
@@ -146,6 +150,10 @@ fn setting_get(b: &Board, path: &str) -> Option<Value> {
         "rules.min_silk_clearance" => Value::Length(r.min_silk_clearance),
         "board.thickness" => Value::Length(b.stack.total_thickness()),
         "rules.min_resolved_spokes" => Value::Int(i64::from(r.min_resolved_spokes)),
+        "dimension.unit" => Value::Str(ticad_model::annot::dimension::unit_name(b.dim_defaults.unit).to_owned()),
+        "dimension.precision" => Value::Int(ticad_model::annot::dimension::precision_int(b.dim_defaults.precision)),
+        "dimension.prefix" => Value::Str(b.dim_defaults.prefix.clone()),
+        "dimension.suffix" => Value::Str(b.dim_defaults.suffix.clone()),
         _ => return None,
     })
 }
