@@ -12,6 +12,7 @@ pub mod group;
 pub mod history;
 pub mod object;
 pub mod zone;
+pub mod rules;
 pub mod route;
 pub mod silk;
 pub mod units;
@@ -32,6 +33,7 @@ pub fn registry() -> Registry {
     group::register(&mut reg).expect("group command family");
     silk::register(&mut reg).expect("silk command family");
     units::register(&mut reg).expect("units command family");
+    rules::register(&mut reg).expect("rules exchange command family");
     reg
 }
 
