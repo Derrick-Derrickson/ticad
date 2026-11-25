@@ -1,0 +1,384 @@
+//! One command, one commit (UIG-065, REQ_UI_176): a command's operations form one history entry,
+//! and a failed command leaves none.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use ticad_core::Op;
+use ticad_edit::{CommandSpec, Registry};
+use ticad_engine::command::Params;
+use ticad_engine::{Engine, Reply};
+use ticad_model::Point;
+
+/// A directory under the system temp dir, removed on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!("ticad_one_commit_{}_{tag}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Copy of the corpus board (and the files beside it) in a temp dir: commands may save, so the
+/// corpus itself is never opened for editing.
+fn board_copy(tag: &str) -> (TempDir, PathBuf) {
+    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().map(|a| a.join("corpus/boards/pic_programmer")).find(|p| p.is_dir()).expect("corpus board not found");
+    let dir = TempDir::new(tag);
+    for entry in std::fs::read_dir(&src_dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::copy(entry.path(), dir.0.join(entry.file_name())).unwrap();
+        }
+    }
+    let board = dir.0.join("pic_programmer.kicad_pcb");
+    (dir, board)
+}
+
+fn engine_with(reg: Registry, tag: &str) -> (TempDir, Engine) {
+    let (dir, board) = board_copy(tag);
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(reg));
+    e.open(&board).unwrap();
+    (dir, e)
+}
+
+/// The board as the KiCad text a save writes: equal strings mean equal boards. The board is read
+/// in memory: a save can refuse a board the engine cannot yet write, and a project file is
+/// re-written in its own format.
+fn state(e: &Engine) -> String {
+    e.s().unwrap().to_kicad_string()
+}
+
+/// History commands act on the history itself, so they are not operations of their own.
+fn is_history_command(id: &str) -> bool {
+    id.starts_with("edit.undo") || id.starts_with("edit.redo") || id.starts_with("checkpoint.") || id.starts_with("history.")
+}
+
+/// Nanometres as the mm text a command reads.
+fn mm(nm: i64) -> String {
+    format!("{}mm", nm as f64 / 1e6)
+}
+
+/// A point as the `x,y` mm text a route command reads.
+fn at_text(p: Point) -> String {
+    format!("{},{}", p.x as f64 / 1e6, p.y as f64 / 1e6)
+}
+
+/// The first track of the corpus board: its end points, its layer, its net and the IDs of the
+/// first three tracks.
+struct FirstTrack {
+    at: Point,
+    end: Point,
+    layer: String,
+    net: String,
+    uuids: Vec<String>,
+}
+
+fn first_track(e: &Engine) -> FirstTrack {
+    let b = e.board().unwrap();
+    let t = b.tracks.iter().next().unwrap();
+    let uuids = b.tracks.iter().take(3).map(|t| t.uuid.clone()).collect();
+    let (at, end) = t.endpoints();
+    FirstTrack { at, end, layer: t.layer.to_string(), net: b.net_name(t.net).to_string(), uuids }
+}
+
+const CUSTOM_FP: &str = "(footprint \"FP\"\n\t(layer \"F.Cu\")\n\t(pad \"1\" smd rect (at -0.8 0) (size 0.8 0.9) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\"))\n\t(pad \"2\" smd rect (at 0.8 0) (size 0.8 0.9) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\"))\n)\n";
+
+const NETLIST: &str = r#"(export (version "E")
+  (components
+    (comp (ref "R1") (value "10k") (footprint "Custom:FP"))
+    (comp (ref "R2") (value "1k") (footprint "Custom:FP")))
+  (nets
+    (net (code "1") (name "MID") (node (ref "R1") (pin "2")) (node (ref "R2") (pin "1")))))
+"#;
+
+/// Writes the files the commands read (a netlist with its footprint library, a placement table, a
+/// rules profile) into `dir`, the temp dir of the board copy.
+fn write_inputs(dir: &Path) {
+    let lib = dir.join("libB").join("Custom.pretty");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("FP.kicad_mod"), CUSTOM_FP).unwrap();
+    std::fs::write(dir.join("wf.net"), NETLIST).unwrap();
+    std::fs::write(dir.join("wf.csv"), "ref,x,y,rot\nU3,50,30,270\n").unwrap();
+    std::fs::write(dir.join("wf.toml"), "name = \"wf\"\n[limits]\nmin_track = \"0.15mm\"\n").unwrap();
+}
+
+/// Runs whatever state a command needs before it is measured (its group, its zone, its inputs),
+/// and returns its arguments. A command with no arguments here runs with none.
+fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
+    let t = first_track(e);
+    write_inputs(dir);
+    let group = |e: &mut Engine| {
+        let r = e.invoke("group.create", Params::new().text("name", "pair").text("items", &t.uuids[..2].join(" ")));
+        assert!(!r.is_error, "setup group.create: {}", r.text);
+    };
+    match id {
+        "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "place.flip" => Params::new().text("ref", "U3"),
+        "place.table" => Params::new().text("path", dir.join("wf.csv").to_str().unwrap()),
+        "script.run" => {
+            // Two operations of one script: still one history entry.
+            let file = dir.join("edits.py");
+            std::fs::write(&file, "import ticad\nticad.invoke(\"silk.refs_auto\", hide=True)\nticad.invoke(\"silk.refs_auto\", hide=False)\n").unwrap();
+            Params::new().text("FILE", file.to_str().unwrap())
+        }
+        "silk.ref" => Params::new().text("ref", "U3").text("x", "5").text("y", "5"),
+        "object.add" => Params::new().text("kind", "track").text("props", "Width=0.3mm Layer=B.Cu"),
+        "object.set" => Params::new().text("target", &t.uuids[0]).text("props", "Width=0.4mm"),
+        "object.remove" => Params::new().text("target", &t.uuids[0]),
+        "edit.delete_at" => Params::new().text("x", &mm(t.at.x)).text("y", &mm(t.at.y)).text("layer", &t.layer),
+        "edit.rip_net" => Params::new().text("net", &t.net),
+        "group.create" => Params::new().text("name", "pair").text("items", &t.uuids[..2].join(" ")),
+        "group.add" => {
+            group(e);
+            Params::new().text("group", "pair").text("items", &t.uuids[2])
+        }
+        "group.remove" => {
+            group(e);
+            Params::new().text("group", "pair").text("items", &t.uuids[1])
+        }
+        "group.dissolve" | "group.enter" => {
+            group(e);
+            Params::new().text("group", "pair")
+        }
+        "group.leave" => {
+            group(e);
+            let r = e.invoke("group.enter", Params::new().text("group", "pair"));
+            assert!(!r.is_error, "setup group.enter: {}", r.text);
+            Params::new()
+        }
+        "group.move" => {
+            group(e);
+            Params::new().text("target", "pair").text("dx", "1").text("dy", "2")
+        }
+        "netclass.set" => Params::new().text("name", "Wide").text("settings", "clearance=0.2 width=0.3"),
+        "netlist.import" => Params::new().text("path", dir.join("wf.net").to_str().unwrap()).text("libs", dir.join("libB").to_str().unwrap()),
+        "rules.load_profile" => Params::new().text("file", dir.join("wf.toml").to_str().unwrap()),
+        "rules.export" => Params::new().text("file", dir.join("all.kicad_dru").to_str().unwrap()),
+        "rules.import" => {
+            std::fs::write(dir.join("in.kicad_dru"), "(version 1)\n\n(rule \"wf_imported\"\n\t(constraint clearance (min 0.2mm) )\n\t(condition \"A.NetClass == 'Default'\" )\n)\n").unwrap();
+            Params::new().text("file", dir.join("in.kicad_dru").to_str().unwrap())
+        }
+        "zone.add" => Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110"),
+        "zone.keepout" => Params::new().text("layers", "F.Cu").text("settings", "tracks=no"),
+        "zone.set" => {
+            let r = e.invoke("zone.add", Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110"));
+            assert!(!r.is_error, "setup zone.add: {}", r.text);
+            Params::new().text("select", &t.net).text("settings", "clearance=0.4")
+        }
+        "route.begin" => Params::new().text("from", &at_text(t.at)).text("layer", &t.layer).text("net", &t.net),
+        _ => Params::new(),
+    }
+}
+
+/// Route commands that cannot run alone: the first five need an open route, and `route.variants`
+/// needs the pads of an unrouted connection. The interactive route test runs the open-route
+/// commands in sequence, and `commands_route.rs` runs them and `route.variants` against the
+/// engine's own methods.
+const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "route.pick", "route.shove", "route.to", "route.undo", "route.variants", "route.via"];
+
+// req: REQ_UI_176
+#[test]
+fn req_ui_176_each_operation_is_one_undo_step() {
+    // Commands that write output files are not board edits checked here.
+    let mut edited = Vec::new();
+    let mut failures = Vec::new();
+    for spec in ticad_edit::commands::registry().iter() {
+        let id = spec.id.as_str();
+        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") {
+            continue;
+        }
+        let (dir, mut e) = engine_with(ticad_edit::commands::registry(), &id.replace('.', "_"));
+        let args = prepare(id, &mut e, &dir.0);
+        let before = state(&e);
+        let before_len = e.s().unwrap().history().len();
+        let r = e.invoke(id, args);
+        if r.is_error {
+            // A build without the python feature cannot run scripts; the script case is then not checked.
+            if id == "script.run" && r.text.contains("scripting is disabled") {
+                continue;
+            }
+            if !NEEDS_ROUTE.contains(&id) {
+                failures.push(format!("{id}: {}", r.text));
+            }
+            continue;
+        }
+        let len = e.s().unwrap().history().len();
+        if len == before_len {
+            assert!(state(&e) == before, "{id} changed the board without a history entry");
+            continue;
+        }
+        assert_eq!(len, before_len + 1, "{id} made {} history entries", len - before_len);
+        let last = e.s().unwrap().history().last().cloned().unwrap_or_default();
+        assert!(last.starts_with(&spec.title) && last.contains(id), "{id}: history entry is {last:?}");
+        e.undo().unwrap();
+        assert!(state(&e) == before, "one undo did not restore the board after {id}");
+        edited.push(id.to_string());
+    }
+    assert!(failures.is_empty(), "editing commands failed with their arguments:\n{}", failures.join("\n"));
+    for id in ["object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref"] {
+        assert!(edited.iter().any(|e| e == id), "{id} did not edit the board: {edited:?}");
+    }
+}
+
+/// An interactive route is one history entry, made at `route.commit`; its steps are not entries.
+/// The route retraces the first track of the board after its net is ripped up, which is known to
+/// be clear, so the steps are legal.
+// req: REQ_UI_176
+#[test]
+fn req_ui_176_interactive_route_is_one_step_at_commit() {
+    let (_dir, mut e) = engine_with(ticad_edit::commands::registry(), "route_commit");
+    let t = first_track(&e);
+    let r = e.invoke("edit.rip_net", Params::new().text("net", &t.net));
+    assert!(!r.is_error, "{}", r.text);
+    let before = state(&e);
+    let before_len = e.s().unwrap().history().len();
+    let mid = Point { x: (t.at.x + t.end.x) / 2, y: (t.at.y + t.end.y) / 2 };
+    let begin = e.invoke("route.begin", Params::new().text("from", &at_text(t.at)).text("layer", &t.layer).text("net", &t.net));
+    assert!(!begin.is_error, "{}", begin.text);
+    for p in [mid, t.end] {
+        let r = e.invoke("route.to", Params::new().text("x", &mm(p.x)).text("y", &mm(p.y)));
+        assert!(!r.is_error, "{}", r.text);
+    }
+    assert_eq!(e.s().unwrap().history().len(), before_len, "a route step made a history entry before route.commit");
+    let commit = e.invoke("route.commit", Params::new());
+    assert!(!commit.is_error, "{}", commit.text);
+    assert_eq!(e.s().unwrap().history().len(), before_len + 1, "the route is not one history entry");
+    assert!(state(&e) != before, "the route did not change the board");
+    assert!(e.s().unwrap().history().last().unwrap().contains("route.commit"));
+    e.undo().unwrap();
+    assert!(state(&e) == before, "one undo did not restore the board after the route");
+}
+
+/// Auto-routing everything is one step.
+// req: REQ_UI_176
+#[test]
+fn req_ui_176_route_finish_is_one_step() {
+    let (_dir, mut e) = engine_with(ticad_edit::commands::registry(), "route_finish");
+    // Rip up a net first, so that there are connections for route.finish to make.
+    let net = first_track(&e).net;
+    let r = e.invoke("edit.rip_net", Params::new().text("net", &net));
+    assert!(!r.is_error, "{}", r.text);
+    let before = state(&e);
+    let before_len = e.s().unwrap().history().len();
+    let r = e.invoke("route.finish", Params::new().text("seconds", "5"));
+    assert!(!r.is_error, "{}", r.text);
+    assert!(state(&e) != before, "route.finish made no connection");
+    assert_eq!(e.s().unwrap().history().len(), before_len + 1, "route.finish is not one history entry");
+    e.undo().unwrap();
+    assert!(state(&e) == before, "one undo did not restore the board after route.finish");
+}
+
+/// The title of an entry is the command's title and its tl line, so moves of different
+/// footprints are told apart.
+// req: REQ_UI_176
+#[test]
+fn req_ui_176_entry_title_carries_the_tl_line() {
+    let (_dir, mut e) = engine_with(ticad_edit::commands::registry(), "title");
+    let r = e.invoke("place.move", Params::new().text("reference", "U3").text("x", "140").text("y", "60"));
+    assert!(!r.is_error, "{}", r.text);
+    let r = e.invoke("place.move", Params::new().text("reference", "U1").text("x", "141").text("y", "61"));
+    assert!(!r.is_error, "{}", r.text);
+    let h = e.s().unwrap().history();
+    let (a, b) = (&h[h.len() - 2], &h[h.len() - 1]);
+    let title = ticad_edit::commands::registry().get("place.move").unwrap().title.clone();
+    assert!(a.starts_with(&title) && a.contains("place.move") && a.contains("U3"), "{a}");
+    assert!(b.starts_with(&title) && b.contains("U1"), "{b}");
+    assert_ne!(a, b, "two moves of different footprints have one title");
+}
+
+/// Two operations in one command, then a failing one; the failed command must leave nothing.
+fn failing_registry() -> Registry {
+    let mut r = Registry::new();
+    r.register(
+        CommandSpec::new("test.partial", "Partial edit"),
+        Box::new(|e: &mut Engine, _| {
+            let s = match e.s_mut() {
+                Ok(s) => s,
+                Err(x) => return Reply::error(x.0),
+            };
+            let moved = Op::PlaceFootprint { reference: "U3".into(), pos: Point::mm(140.0, 60.0), angle: 0.0 };
+            if let Err(x) = s.apply(vec![moved]) {
+                return Reply::error(x.0);
+            }
+            let missing = Op::PlaceFootprint { reference: "U999".into(), pos: Point::mm(10.0, 10.0), angle: 0.0 };
+            match s.apply(vec![missing]) {
+                Ok(()) => Reply::text("unexpected"),
+                Err(x) => Reply::error(x.0),
+            }
+        }),
+    )
+    .unwrap();
+    r
+}
+
+// req: REQ_UI_176
+#[test]
+fn failed_command_leaves_no_history_entry() {
+    let (_dir, mut e) = engine_with(failing_registry(), "failed_command");
+    let before = state(&e);
+    let before_len = e.s().unwrap().history().len();
+    let r = e.invoke("test.partial", Params::new());
+    assert!(r.is_error, "{}", r.text);
+    assert_eq!(e.s().unwrap().history().len(), before_len, "a failed command added a history entry");
+    assert!(state(&e) == before, "a failed command left its operations applied");
+    assert!(!e.s_mut().unwrap().undo(), "a failed command left an undo step");
+}
+
+/// A handler that applies an operation and then panics.
+fn panicking_registry() -> Registry {
+    let mut r = Registry::new();
+    r.register(
+        CommandSpec::new("test.panic", "Panicking edit"),
+        Box::new(|e: &mut Engine, _| {
+            let s = match e.s_mut() {
+                Ok(s) => s,
+                Err(x) => return Reply::error(x.0),
+            };
+            let moved = Op::PlaceFootprint { reference: "U3".into(), pos: Point::mm(140.0, 60.0), angle: 0.0 };
+            let _ = s.apply(vec![moved]);
+            panic!("handler failed");
+        }),
+    )
+    .unwrap();
+    r.register(
+        CommandSpec::new("test.move", "Move U3"),
+        Box::new(|e: &mut Engine, _| {
+            let s = match e.s_mut() {
+                Ok(s) => s,
+                Err(x) => return Reply::error(x.0),
+            };
+            match s.apply(vec![Op::PlaceFootprint { reference: "U3".into(), pos: Point::mm(140.0, 60.0), angle: 0.0 }]) {
+                Ok(()) => Reply::text("moved"),
+                Err(x) => Reply::error(x.0),
+            }
+        }),
+    )
+    .unwrap();
+    r
+}
+
+// req: REQ_UI_176
+#[test]
+fn panicking_command_leaves_the_session_usable() {
+    let (_dir, mut e) = engine_with(panicking_registry(), "panic");
+    let before = state(&e);
+    let before_len = e.s().unwrap().history().len();
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| e.invoke("test.panic", Params::new())));
+    assert!(panicked.is_err(), "the handler did not panic");
+    assert!(state(&e) == before, "a panicked command left its operation applied");
+    assert_eq!(e.s().unwrap().history().len(), before_len, "a panicked command added a history entry");
+    // Later commands reach the history and undo works again.
+    let r = e.invoke("test.move", Params::new());
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(e.s().unwrap().history().len(), before_len + 1, "a command after a panic did not reach the history");
+    e.undo().unwrap();
+    assert!(state(&e) == before, "undo did not restore the board after a panic");
+}

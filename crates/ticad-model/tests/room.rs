@@ -33,6 +33,9 @@ impl Drop for TmpDir {
 /// A footprint with the given uuid, sheet file, sheet name (instance) and component classes.
 fn footprint(uuid: &str, sheet_file: &str, sheet_name: &str, classes: &[&str]) -> Footprint {
     Footprint {
+        barcodes: Vec::new(),
+        overrides: Default::default(),
+        mask_paste: Default::default(),
         lib_id: "R:0603".into(),
         reference: uuid.into(),
         value: "10k".into(),
@@ -45,6 +48,7 @@ fn footprint(uuid: &str, sheet_file: &str, sheet_name: &str, classes: &[&str]) -
         zones: vec![],
         private_layers: vec![],
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Default::default(),
         description: String::new(),
         keywords: String::new(),

@@ -1,6 +1,7 @@
 //! Plugins (ARCH_API_005): a plugin is a directory on the plugin path holding `plugin.py`. Loading
 //! it runs the file once; each `@ticad.command(...)` decorator records a command's metadata and
-//! keeps the Python function in the interpreter, where a later call finds it by its ID.
+//! keeps the Python function in the interpreter under its scan, plugin and ID, so that a later
+//! call reaches the function its own scan loaded, whatever a later scan loaded since.
 //!
 //! [`run_serving`] runs a script (a plugin command or a `script.run` file) and hands every request
 //! the script makes of the board to the calling thread, which is the only thread that may touch
@@ -26,6 +27,8 @@ import json
 
 _plugin_funcs = {}
 _pending = []
+_scan = 0
+_plugin = ""
 _PARAM_TYPES = ("text", "int", "num", "bool", "length", "angle")
 
 def command(id, title, description="", icon=None, shortcut=None, toolbar=None, menu=None, params=()):
@@ -39,13 +42,15 @@ def command(id, title, description="", icon=None, shortcut=None, toolbar=None, m
     def deco(fn):
         _pending.append({"id": full, "title": title, "description": description, "icon": icon,
                          "shortcut": shortcut, "toolbar": toolbar, "menu": menu, "params": specs})
-        _plugin_funcs[full] = fn
+        _plugin_funcs[(_scan, _plugin, full)] = fn
         return fn
     return deco
 
-def _load_plugin(path, name):
-    global _pending
+def _load_plugin(path, name, scan):
+    global _pending, _scan, _plugin
     _pending = []
+    _scan = scan
+    _plugin = name
     with open(path, encoding="utf-8") as f:
         source = f.read()
     exec(compile(source, path, "exec"), {"__name__": name, "__file__": path})
@@ -114,8 +119,9 @@ pub struct PluginInfo {
 }
 
 /// Finds the plugins in `dirs` (each sub-directory holding `plugin.py`) and loads them, sorted
-/// by name. A name seen twice is kept once and the second copy reported.
-pub fn scan(dirs: &[PathBuf]) -> Vec<PluginInfo> {
+/// by name. A name seen twice is kept once and the second copy reported. `scan` is the number of
+/// this scan: the functions it loads are kept under it (see [`call_source`]).
+pub fn scan(dirs: &[PathBuf], generation: u64) -> Vec<PluginInfo> {
     let mut found: Vec<(String, PathBuf)> = Vec::new();
     for d in dirs {
         let Ok(entries) = fs::read_dir(d) else { continue };
@@ -131,7 +137,7 @@ pub fn scan(dirs: &[PathBuf]) -> Vec<PluginInfo> {
     let mut out = Vec::new();
     for (name, dir) in found {
         if seen.insert(name.clone()) {
-            out.push(load(&name, &dir));
+            out.push(load(&name, &dir, generation));
         } else {
             let errors = vec![format!("another plugin named '{name}' is earlier on the plugin path")];
             out.push(PluginInfo { name, dir, commands: vec![], errors });
@@ -140,12 +146,13 @@ pub fn scan(dirs: &[PathBuf]) -> Vec<PluginInfo> {
     out
 }
 
-/// Loads one plugin directory: runs its `plugin.py` and reads the commands it declares.
-pub fn load(name: &str, dir: &Path) -> PluginInfo {
+/// Loads one plugin directory: runs its `plugin.py` and reads the commands it declares. The
+/// functions it registers are kept under the scan number `scan`.
+pub fn load(name: &str, dir: &Path, scan: u64) -> PluginInfo {
     // The decorators record into one list in the shared interpreter, so loads take turns.
     static LOADING: Mutex<()> = Mutex::new(());
     let main = dir.join(MAIN_FILE);
-    let source = format!("import ticad\nprint(ticad._load_plugin({}, {}))\n", py_str(&main.to_string_lossy()), py_str(name));
+    let source = format!("import ticad\nprint(ticad._load_plugin({}, {}, {scan}))\n", py_str(&main.to_string_lossy()), py_str(name));
     let guard = LOADING.lock().unwrap_or_else(|p| p.into_inner());
     let result = Scripts::new(Arc::new(NoHost)).run(&source).wait();
     drop(guard);
@@ -200,10 +207,12 @@ fn parse_command(v: &Json) -> Result<PluginCommand, String> {
     })
 }
 
-/// The script that calls a plugin command. `kwargs` are (name, Python literal) pairs.
-pub fn call_source(id: &str, kwargs: &[(&str, String)]) -> String {
+/// The script that calls a plugin command: the function of plugin `plugin` as loaded by scan
+/// `scan`, with ID `id`. `kwargs` are (name, Python literal) pairs.
+pub fn call_source(scan: u64, plugin: &str, id: &str, kwargs: &[(&str, String)]) -> String {
     let items: Vec<String> = kwargs.iter().map(|(k, v)| format!("{}: {v}", py_str(k))).collect();
-    format!("import ticad\nprint(ticad._call_plugin({}, {{{}}}))\n", py_str(id), items.join(", "))
+    let key = format!("({scan}, {}, {})", py_str(plugin), py_str(id));
+    format!("import ticad\nprint(ticad._call_plugin({key}, {{{}}}))\n", items.join(", "))
 }
 
 /// A request a script makes of the host, to be answered on the calling thread.

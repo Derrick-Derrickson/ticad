@@ -5,17 +5,23 @@
 //! thread) serves the script's requests, so a script never touches the board directly.
 //! Reloading rebuilds the registry from the core families and the plugins found now, and installs
 //! it as the engine's dispatcher: commands of removed or changed plugins leave with the old one.
+//! Each scan has a number, and the functions it loads are kept under it, so a registry built by
+//! an earlier scan still runs the code it registered.
 
-use crate::commands::registry_with;
+use crate::commands::build_registry;
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Handler, Registry};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
 use ticad_script::plugin::{self, PluginCommand, PluginInfo, PluginParam};
 use ticad_script::{run_serving, Request, ScriptResult};
+
+/// Number of the next scan; numbers are never reused, so no two scans share a function.
+static NEXT_SCAN: AtomicU64 = AtomicU64::new(1);
 
 /// The plugin path and the result of the last scan.
 pub struct PluginState {
@@ -24,26 +30,27 @@ pub struct PluginState {
 }
 
 impl PluginState {
+    /// A state that searches exactly `dirs` (plus the project directory, when a board is open).
     pub fn new(dirs: Vec<PathBuf>) -> Arc<PluginState> {
         Arc::new(PluginState { dirs, last: Mutex::new(Vec::new()) })
     }
 
-    /// The directories in `TICAD_PLUGIN_PATH` (colon separated), then the user's plugin directory.
+    /// The plugin path of this user on this platform: the directories in `TICAD_PLUGIN_PATH`
+    /// (colon separated on Unix), then `ticad/plugins` in the platform's user data directory and
+    /// in its system data directories. A directory that does not exist is skipped by the scan.
     pub fn from_environment() -> Arc<PluginState> {
         let mut dirs: Vec<PathBuf> = std::env::var_os("TICAD_PLUGIN_PATH").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default();
-        if let Some(d) = user_plugin_dir() {
-            dirs.push(d);
-        }
+        dirs.extend(ticad_platform::data_dir().map(|d| d.join("ticad/plugins")));
+        dirs.extend(ticad_platform::system_data_dirs().into_iter().map(|d| d.join("ticad/plugins")));
         PluginState::new(dirs)
     }
-}
 
-fn user_plugin_dir() -> Option<PathBuf> {
-    let data = match std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-        Some(x) => PathBuf::from(x),
-        None => PathBuf::from(std::env::var_os("HOME")?).join(".local/share"),
-    };
-    Some(data.join("ticad/plugins"))
+    /// The directories a scan searches: the plugin path, then `plugins` beside the open board.
+    fn search_dirs(&self, project: Option<&Path>) -> Vec<PathBuf> {
+        let mut dirs = self.dirs.clone();
+        dirs.extend(project.map(|p| p.join("plugins")));
+        dirs
+    }
 }
 
 fn param_type(kind: &str) -> Result<ParamType, String> {
@@ -131,28 +138,31 @@ fn serve(engine: &mut Engine, req: Request) {
     }
 }
 
-fn plugin_handler(id: String) -> Handler {
+/// The handler of a plugin command: the function `id` that plugin `plugin` loaded in scan `scan`.
+fn plugin_handler(scan: u64, plugin: String, id: String) -> Handler {
     Box::new(move |engine, params: &Params| {
         let kwargs: Vec<(&str, String)> = params.0.iter().map(|(k, v)| (k.as_str(), py_value(v))).collect();
-        let source = plugin::call_source(&id, &kwargs);
+        let source = plugin::call_source(scan, &plugin, &id, &kwargs);
         run_on_engine(engine, &source)
     })
 }
 
-/// Registers the plugins found on the plugin path and records the scan. A command that cannot
-/// be registered (its ID is a core command's or its shortcut is taken) is left out and reported
-/// in its plugin's errors; the rest of the plugin still loads.
-pub fn register_plugins(state: &PluginState, reg: &mut Registry) {
-    let mut infos = plugin::scan(&state.dirs);
+/// Registers the plugins found on the plugin path (and in the `plugins` directory of `project`,
+/// the directory of the open board) and records the scan. A command that cannot be registered
+/// (its ID is a core command's or its shortcut is taken) is left out and reported in its plugin's
+/// errors; the rest of the plugin still loads.
+pub fn register_plugins(state: &PluginState, reg: &mut Registry, project: Option<&Path>) {
+    let generation = NEXT_SCAN.fetch_add(1, Ordering::Relaxed);
+    let mut infos = plugin::scan(&state.search_dirs(project), generation);
     for info in &mut infos {
-        let PluginInfo { commands, errors, .. } = info;
+        let PluginInfo { name, commands, errors, .. } = info;
         for c in commands.iter() {
             let taken: BTreeSet<String> = reg.iter().flat_map(|s| s.bindings.clone()).collect();
             let attempt = command_spec(c).and_then(|spec| {
                 if let Some(key) = spec.bindings.iter().find(|b| taken.contains(*b)) {
                     return Err(format!("shortcut '{key}' is already bound"));
                 }
-                reg.register(spec, plugin_handler(c.id.clone()))
+                reg.register(spec, plugin_handler(generation, name.clone(), c.id.clone()))
             });
             if let Err(e) = attempt {
                 errors.push(format!("{}: {e}", c.id));
@@ -202,7 +212,8 @@ pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String>
     r.register(
         reload,
         Box::new(move |engine, _| {
-            let reg = registry_with(reload_state.clone());
+            let project = engine.board_path().and_then(|p| p.parent().map(Path::to_path_buf));
+            let reg = build_registry(&reload_state, project.as_deref());
             let commands = reg.iter().filter(|s| s.id.starts_with("plugin.")).count();
             engine.set_dispatch(Arc::new(reg));
             Reply::text(format!("plugins reloaded; {commands} plugin command(s) registered\n{}", list_text(&reload_state)))
