@@ -32,6 +32,11 @@ mod imp {
                 return Outcome::Cancelled;
             }
             let result = exec(py, &code);
+            // A script that ends inside a commit block (an interrupt landed in the block's exit)
+            // leaves its scope open: abort it, so no partial commit is recorded.
+            if let Ok(host) = module::current_host() {
+                crate::commit::close_open(host.as_ref());
+            }
             shared.state.lock().unwrap().thread = None;
             match result {
                 Ok(()) => Outcome::Done,

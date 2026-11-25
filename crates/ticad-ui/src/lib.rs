@@ -114,7 +114,7 @@ impl App {
         // The system font index is scanned here, off the UI thread, so the first text in an
         // outline font does not pay for it in a preview.
         std::thread::spawn(|| ticad_model::font::FontDb::system().prepare());
-        let mut engine = Engine::new();
+        let mut engine = ticad_dsl::front_end_engine();
         let mut log = vec!["ticad — wheel: zoom, drag: pan, click: inspect. R: route tool, Esc: select.".to_string()];
         let has_board = board.is_some();
         if let Some(p) = board {
@@ -741,7 +741,7 @@ impl Ui {
         self.agent_ctl = Some(ctl.clone());
         self.agent_view = None;
         std::thread::spawn(move || {
-            let mut e = Engine::new();
+            let mut e = ticad_dsl::front_end_engine();
             if let Err(err) = e.open(&tmp) {
                 let _ = tx.send(AgentMsg::Log(format!("agent open: {err}")));
                 return;

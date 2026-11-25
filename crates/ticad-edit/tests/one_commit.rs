@@ -123,6 +123,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
         "place.flip" => Params::new().text("ref", "U3"),
         "place.table" => Params::new().text("path", dir.join("wf.csv").to_str().unwrap()),
+        "script.run" => {
+            // Two operations of one script: still one history entry.
+            let file = dir.join("edits.py");
+            std::fs::write(&file, "import ticad\nticad.invoke(\"silk.refs_auto\", hide=True)\nticad.invoke(\"silk.refs_auto\", hide=False)\n").unwrap();
+            Params::new().text("FILE", file.to_str().unwrap())
+        }
         "silk.ref" => Params::new().text("ref", "U3").text("x", "5").text("y", "5"),
         "object.add" => Params::new().text("kind", "track").text("props", "Width=0.3mm Layer=B.Cu"),
         "object.set" => Params::new().text("target", &t.uuids[0]).text("props", "Width=0.4mm"),
@@ -195,6 +201,10 @@ fn req_ui_176_each_operation_is_one_undo_step() {
         let before_len = e.s().unwrap().history().len();
         let r = e.invoke(id, args);
         if r.is_error {
+            // A build without the python feature cannot run scripts; the script case is then not checked.
+            if id == "script.run" && r.text.contains("scripting is disabled") {
+                continue;
+            }
             if !NEEDS_ROUTE.contains(&id) {
                 failures.push(format!("{id}: {}", r.text));
             }
