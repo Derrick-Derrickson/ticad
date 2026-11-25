@@ -222,7 +222,7 @@ fn abort(_: &str, _: &[&str]) -> Result<String, String> {
 fn mv(_: &str, rest: &[&str]) -> Result<String, String> {
     const USAGE: &str = "mv REF X,Y [rDEG]";
     let (Some(r), Some((x, y))) = (rest.first(), rest.get(1).and_then(|p| parse_xy(p))) else { return Err(USAGE.into()) };
-    let c = call("place.move").arg("ref", r).mm("x", x).mm("y", y);
+    let c = call("place.move").arg("reference", r).mm("x", x).mm("y", y);
     let rot = rest.get(2).and_then(|s| s.strip_prefix('r')).and_then(|s| s.parse::<f64>().ok());
     let c = match rot {
         Some(d) => c.arg("rotation", &d.to_string()),
@@ -235,7 +235,7 @@ fn rot(_: &str, rest: &[&str]) -> Result<String, String> {
     let (Some(r), Some(d)) = (rest.first(), rest.get(1).and_then(|s| s.parse::<f64>().ok())) else {
         return Err("rot REF DEG".into());
     };
-    call("place.move").arg("ref", r).arg("rotation", &d.to_string()).done()
+    call("place.move").arg("reference", r).arg("rotation", &d.to_string()).done()
 }
 
 fn del(_: &str, rest: &[&str]) -> Result<String, String> {
@@ -349,7 +349,7 @@ fn probe(_: &str, rest: &[&str]) -> Result<String, String> {
 
 fn net(_: &str, rest: &[&str]) -> Result<String, String> {
     match rest.first() {
-        Some(n) => call("query.net").arg("name", n).done(),
+        Some(n) => call("query.net").arg("net", n).done(),
         None => Err("?n NET".into()),
     }
 }
@@ -365,7 +365,7 @@ fn footprints(_: &str, rest: &[&str]) -> Result<String, String> {
 
 fn footprint(_: &str, rest: &[&str]) -> Result<String, String> {
     match rest.first() {
-        Some(r) => call("query.footprint").arg("ref", r).done(),
+        Some(r) => call("query.footprint").arg("reference", r).done(),
         None => Err("?fp REF".into()),
     }
 }

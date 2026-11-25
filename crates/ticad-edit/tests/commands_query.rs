@@ -23,10 +23,10 @@ fn commands_query_replies_match_engine_methods() {
     let want = e.footprints(None, 3).unwrap();
     assert_eq!(r.invoke(&mut e, "footprints", Params::new().text("limit", "3")).text, want);
     let want = e.footprint("U3").unwrap();
-    assert_eq!(r.invoke(&mut e, "query.footprint", Params::new().text("ref", "U3")).text, want);
+    assert_eq!(r.invoke(&mut e, "query.footprint", Params::new().text("reference", "U3")).text, want);
     let net = e.board().unwrap().nets[1].clone();
     let want = e.net(&net).unwrap();
-    assert_eq!(r.invoke(&mut e, "query.net", Params::new().text("name", &net)).text, want);
+    assert_eq!(r.invoke(&mut e, "query.net", Params::new().text("net", &net)).text, want);
     let want = e.unrouted(50).unwrap();
     assert_eq!(r.invoke(&mut e, "query.unrouted", Params::new()).text, want);
     let want = e.placement_score(10).unwrap();
@@ -39,9 +39,9 @@ fn commands_query_replies_match_engine_methods() {
     let got = r.invoke(&mut e, "query.probe", Params::new().text("x", "50").text("y", "50").text("layer", "F.Cu"));
     assert_eq!(got.text, want);
     let want = e.footprint("U3").unwrap();
-    assert_eq!(r.invoke(&mut e, "footprint", Params::new().text("ref", "U3")).text, want);
+    assert_eq!(r.invoke(&mut e, "footprint", Params::new().text("reference", "U3")).text, want);
     let want = e.net(&net).unwrap();
-    assert_eq!(r.invoke(&mut e, "net", Params::new().text("name", &net)).text, want);
+    assert_eq!(r.invoke(&mut e, "net", Params::new().text("net", &net)).text, want);
     let want = e.unrouted(5).unwrap();
     assert_eq!(r.invoke(&mut e, "unrouted", Params::new().text("limit", "5")).text, want);
     let want = e.placement_score(3).unwrap();
@@ -49,7 +49,7 @@ fn commands_query_replies_match_engine_methods() {
     let want = e.probe(Point::mm(50.0, 50.0), None, 0).unwrap();
     assert_eq!(r.invoke(&mut e, "probe", Params::new().text("x", "50").text("y", "50")).text, want);
     // errors come through as errors
-    assert!(r.invoke(&mut e, "query.footprint", Params::new().text("ref", "NOPE")).is_error);
+    assert!(r.invoke(&mut e, "query.footprint", Params::new().text("reference", "NOPE")).is_error);
     // view.render returns the image through Reply, the same as the direct call
     let direct = e.view_simple(Some((50.0, 50.0)), Some((20.0, 20.0)), Some(64), ticad_render::LayerFilter::Default, None).unwrap();
     let got = r.invoke(&mut e, "view.render", Params::new().text("x", "50").text("y", "50").text("width", "20").text("tokens", "64"));
@@ -109,8 +109,8 @@ fn commands_query_make_no_commit() {
     let net = e.board().unwrap().nets[1].clone();
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
-        ("query.footprint", Params::new().text("ref", "U3")),
-        ("query.net", Params::new().text("name", &net)),
+        ("query.footprint", Params::new().text("reference", "U3")),
+        ("query.net", Params::new().text("net", &net)),
         ("query.unrouted", Params::new()),
         ("query.probe", Params::new().text("x", "50").text("y", "50")),
         ("query.placement_score", Params::new()),
@@ -119,6 +119,8 @@ fn commands_query_make_no_commit() {
         ("object.get", Params::new().text("target", "U3")),
         ("object.kinds", Params::new()),
         ("object.props", Params::new().text("kind", "track")),
+        ("view.units", Params::new().text("unit", "mm")),
+        ("view.toggle_units", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
