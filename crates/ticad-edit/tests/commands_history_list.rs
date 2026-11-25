@@ -135,6 +135,22 @@ fn req_ui_175_history_depth_command() {
     assert_eq!(e.invoke("history.depth", Params::new()).text.trim(), "10");
     // a depth below one is refused
     assert!(e.invoke("history.depth", int("n", 0)).is_error);
+    // the depth is a user setting, not a board setting: it survives opening the board again...
+    let before = state(&mut e, &t);
+    assert!(!e.invoke("history.depth", int("n", 4)).is_error);
+    // ...and setting it writes nothing into the board file
+    assert!(state(&mut e, &t) == before, "setting the depth changed the saved board");
+    e.open(&t.pcb).unwrap();
+    assert_eq!(e.invoke("history.depth", Params::new()).text.trim(), "4");
+    for n in 20..=25 {
+        commit(&mut e, n);
+    }
+    assert_eq!(e.s().unwrap().entries().len(), 4);
+    let mut undone = 0;
+    while e.invoke("edit.undo", Params::new()).text == "undone" {
+        undone += 1;
+    }
+    assert_eq!(undone, 4);
 }
 
 #[test]
@@ -144,8 +160,7 @@ fn history_list_command() {
     for n in 1..=5 {
         commit(&mut e, n);
     }
-    // newest first, with IDs; no position marker is needed while every entry is applied
-    // (the marker sits at the top of the list when nothing is undone)
+    // newest first, with IDs; with every entry applied the position marker sits at the top
     let text = e.invoke("history.list", Params::new()).text;
     let order = ["Step 5", "Step 4", "Step 3", "Step 2", "Step 1"].map(|s| line_of(&text, s));
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{text}");
@@ -162,10 +177,20 @@ fn history_list_command() {
     let text = e.invoke("history.list", Params::new()).text;
     assert!(line_of(&text, "current") < line_of(&text, "Step 2"), "{text}");
     assert!(line_of(&text, "Step 3") < line_of(&text, "current"), "{text}");
-    // a limit shows only the newest entries; the marker is kept when it falls inside them
+    // a limit shows only the newest entries; the marker is placed from the full list, so it is
+    // dropped when it falls below the shown rows (3 undone: it sits under Step 3)
     let text = e.invoke("history.list", int("limit", 2)).text;
     assert!(line_of(&text, "Step 5") < line_of(&text, "Step 4"));
     assert!(!text.contains("Step 3"), "{text}");
+    assert!(!text.contains("current position"), "{text}");
+    // a limit that ends right above the marker's row puts it at the bottom
+    let text = e.invoke("history.list", int("limit", 3)).text;
+    assert_eq!(text.lines().last(), Some("---- current position ----"), "{text}");
+    assert!(line_of(&text, "Step 4") < line_of(&text, "current"), "{text}");
+    // a limit that reaches past the marker puts it above the first row below it
+    let text = e.invoke("history.list", int("limit", 4)).text;
+    assert!(line_of(&text, "Step 3") < line_of(&text, "current"), "{text}");
+    assert!(line_of(&text, "current") < line_of(&text, "Step 2"), "{text}");
     // the structured rows carry the same order and the applied flag
     let rows = history::rows(e.s().unwrap(), None);
     assert_eq!(rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Step 5", "Step 4", "Step 3", "Step 2", "Step 1"]);

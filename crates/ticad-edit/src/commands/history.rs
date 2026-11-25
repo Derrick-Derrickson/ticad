@@ -28,22 +28,22 @@ pub fn rows(s: &Session, limit: Option<usize>) -> Vec<HistoryRow> {
     v
 }
 
-/// The list as text: one line per entry, and a line marking the current position.
-fn list_text(rows: &[HistoryRow]) -> String {
-    if rows.is_empty() {
+/// The list as text: one line per shown entry, and a line marking the current position. `position`
+/// is where the marker goes in the full newest-first list (before entry `position`); it is
+/// printed only when that falls among the shown rows, or right below the last of them.
+fn list_text(shown: &[HistoryRow], position: usize) -> String {
+    if shown.is_empty() {
         return "history is empty".into();
     }
     let mut out = Vec::new();
-    let mut marked = false;
-    for r in rows {
-        if r.applied && !marked {
+    for (i, r) in shown.iter().enumerate() {
+        if i == position {
             out.push("---- current position ----".to_string());
-            marked = true;
         }
         let state = if r.applied { "" } else { " (undone)" };
         out.push(format!("{:>6}  {}  (user {}){state}", r.id, r.title, r.user));
     }
-    if !marked {
+    if position == shown.len() {
         out.push("---- current position ----".to_string());
     }
     out.join("\n")
@@ -55,7 +55,11 @@ fn list(e: &mut Engine, p: &Params) -> R<String> {
         Some(_) => return Err(EngineError("history.list limit must be at least 1".into())),
         None => None,
     };
-    Ok(list_text(&rows(e.s()?, limit)))
+    // The marker is located in the full list, before the limit cuts it.
+    let all = rows(e.s()?, None);
+    let position = all.iter().position(|r| r.applied).unwrap_or(all.len());
+    let shown = &all[..limit.map_or(all.len(), |n| n.min(all.len()))];
+    Ok(list_text(shown, position))
 }
 
 fn jump(e: &mut Engine, p: &Params) -> R<String> {
@@ -71,14 +75,18 @@ fn jump(e: &mut Engine, p: &Params) -> R<String> {
 }
 
 fn depth(e: &mut Engine, p: &Params) -> R<String> {
-    let s = e.s_mut()?;
     match p.int("n") {
-        None => Ok(match s.depth() {
+        None => Ok(match e.undo_depth {
             usize::MAX => "unlimited".into(),
             n => n.to_string(),
         }),
         Some(n) if n >= 1 => {
-            s.set_depth(n as usize);
+            // The value is kept on the engine so it survives opening another board; the open
+            // board (if any) is trimmed now.
+            e.undo_depth = n as usize;
+            if let Some(s) = e.session.as_mut() {
+                s.set_depth(n as usize);
+            }
             Ok(format!("history depth {n}"))
         }
         Some(_) => Err(EngineError("history depth must be at least 1".into())),
