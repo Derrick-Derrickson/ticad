@@ -3,6 +3,7 @@
 pub mod anchor;
 pub mod barcode;
 pub mod dimension;
+pub mod leader;
 pub mod table;
 pub mod text;
 pub mod vars;
@@ -10,5 +11,6 @@ pub mod vars;
 pub use anchor::Anchor;
 pub use barcode::Barcode;
 pub use dimension::{DimKind, DimLayout, Dimension};
+pub use leader::{Leader, LeaderLayout};
 pub use table::{Cell, Table, TableLayout, TableSource};
 pub use text::{HAlign, TextItem, TextLayout, TextStyle, VAlign};
