@@ -35,6 +35,7 @@ fn board() -> Board {
         datasheet: String::new(),
         fields: Vec::new(),
         component_class: vec![],
+        private_layers: vec![],
         uuid: String::new(),
     });
     b.zones.push(zone());
@@ -63,6 +64,7 @@ fn pad(kind: PadKind, drilled: bool) -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        fab_property: Default::default(),
         uuid: String::new(),
     }
 }

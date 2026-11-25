@@ -656,7 +656,7 @@ pub fn edge_prims(b: &Board) -> Vec<Prim> {
         add(g);
     }
     for f in &b.footprints {
-        for g in f.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS) {
+        for (_, g) in f.board_graphics().filter(|(_, g)| g.layer == LayerId::EDGE_CUTS) {
             add(g);
         }
     }
@@ -840,7 +840,7 @@ pub fn starved_thermals(b: &Board) -> Vec<Violation> {
             let zb = layer_fills.iter().fold(Rect::EMPTY, |r, f| r.union(&f.3));
             for (fi, f) in b.footprints.iter().enumerate() {
                 for (pi, p) in f.pads.iter().enumerate() {
-                    if p.net != z.net || p.kind == PadKind::NpThruHole || !p.layers.contains(l) || !ticad_model::geom::pad_bbox(p).intersects(&zb) {
+                    if p.net != z.net || p.kind == PadKind::NpThruHole || p.kind.is_aperture_only() || !p.layers.contains(l) || !ticad_model::geom::pad_bbox(p).intersects(&zb) {
                         continue;
                     }
                     let conn = match p.zone_connect.unwrap_or(z.pad_connection) {

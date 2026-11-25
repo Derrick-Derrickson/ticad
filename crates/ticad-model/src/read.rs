@@ -715,6 +715,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
         locked: yes(e, "locked"),
         pads,
         graphics,
+        private_layers: e.child("private_layers").map(|l| l.args().iter().filter_map(|a| a.as_str()).filter_map(LayerId::from_name).collect()).unwrap_or_default(),
         net_tie_groups: e
             .child("net_tie_pad_groups")
             .map(|g| g.args().iter().filter_map(|a| a.as_str()).map(|s| s.split(',').map(|x| x.trim().to_owned()).collect()).collect())
@@ -738,12 +739,16 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
     let local = at.map(pt).unwrap_or_default();
     let angle = at.and_then(|a| a.arg(2)).and_then(|a| a.as_f64()).unwrap_or(0.0);
     let pos = fp.apply(local);
+    let layers = ctx.layers(e);
     let kind = match e.arg(1).and_then(|a| a.as_str()) {
         Some("thru_hole") => PadKind::ThruHole,
         Some("np_thru_hole") => PadKind::NpThruHole,
         Some("connect") => PadKind::Connect,
+        // An SMD pad with no copper layer is an aperture (paste or mask opening only).
+        _ if !layers.is_empty() && layers.copper().is_empty() => PadKind::Aperture,
         _ => PadKind::Smd,
     };
+    let fab_property = e.child("property").and_then(|p| p.arg(0)).and_then(|a| a.as_str()).and_then(FabProperty::from_kicad).unwrap_or_default();
     let rratio = e.child_f64("roundrect_rratio").unwrap_or(0.25);
     let shape = match e.arg(2).and_then(|a| a.as_str()) {
         Some("circle") => PadShape::Circle,
@@ -825,7 +830,7 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         angle,
         size,
         drill,
-        layers: ctx.layers(e),
+        layers,
         net: ctx.net(e),
         clearance: e.child("clearance").map(|c| mm(c.arg(0))),
         mask_margin: e.child("solder_mask_margin").map(|c| mm(c.arg(0))),
@@ -838,6 +843,7 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         pin_function: e.child_str("pinfunction").map(str::to_owned),
         pin_type: e.child_str("pintype").map(str::to_owned),
         pad_to_die: None,
+        fab_property,
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
 }

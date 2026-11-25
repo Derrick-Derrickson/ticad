@@ -44,6 +44,7 @@ fn pad(i: usize, net: NetId) -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        fab_property: Default::default(),
         uuid: format!("p-{i}"),
     }
 }
@@ -62,6 +63,7 @@ fn footprint(reference: &str, pads: &[NetId]) -> Footprint {
         net_tie_groups: vec![],
         attrs: Attrs { mount: MountType::Smd, ..Default::default() },
         component_class: Vec::new(),
+        private_layers: vec![],
         description: String::new(),
         keywords: String::new(),
         datasheet: String::new(),

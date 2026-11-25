@@ -21,8 +21,12 @@ use ticad_model::*;
 /// Drawing items per parallel chunk. A fixed count, so the split depends only on the board.
 const CHUNK: usize = 4096;
 
-/// One drawing operation of a layer, in drawing order. An aperture is named by its diameter
-/// until the layer is written; D codes are given out in order of first use.
+/// An aperture of a layer: its diameter and the `.AperFunction` it is defined with (none for an
+/// untagged aperture). Two apertures of the same size with different functions are distinct.
+type Aper = (Nm, Option<&'static str>);
+
+/// One drawing operation of a layer, in drawing order. An aperture is named by its size and
+/// function until the layer is written; D codes are given out in order of first use.
 enum Op {
     /// Stroke from `a` to `b` with aperture `w`.
     Line { a: Point, b: Point, w: Nm },
@@ -32,6 +36,9 @@ enum Op {
     Flash { c: Point, dia: Nm },
     /// Filled region (at least three points); selects no aperture.
     Region { pts: Vec<Point> },
+    /// Aperture attribute `.AperFunction` for the apertures and regions that follow: `Some(function)`
+    /// sets it, `None` deletes it. Selects no aperture itself.
+    Function(Option<&'static str>),
 }
 
 impl Op {
@@ -40,7 +47,7 @@ impl Op {
         match self {
             Op::Line { w, .. } | Op::Polyline { w, .. } => Some((*w).max(1)),
             Op::Flash { dia, .. } => Some((*dia).max(1)),
-            Op::Region { .. } => None,
+            Op::Region { .. } | Op::Function(_) => None,
         }
     }
 }
@@ -49,10 +56,15 @@ fn xy(p: Point) -> String {
     format!("X{}Y{}", p.x, -p.y)
 }
 
-/// Writes one operation. `cur` is the D code selected so far in the file.
-fn emit(op: &Op, codes: &BTreeMap<Nm, u32>, cur: &mut Option<u32>, s: &mut String) {
+/// Writes one operation. `cur` is the D code selected so far in the file and `func` the
+/// `.AperFunction` in force.
+fn emit(op: &Op, codes: &BTreeMap<Aper, u32>, cur: &mut Option<u32>, func: &mut Option<&'static str>, s: &mut String) {
+    if let Op::Function(f) = op {
+        *func = *f;
+        return;
+    }
     if let Some(d) = op.aperture() {
-        let c = codes[&d];
+        let c = codes[&(d, *func)];
         if *cur != Some(c) {
             let _ = writeln!(s, "D{c}*");
             *cur = Some(c);
@@ -72,12 +84,19 @@ fn emit(op: &Op, codes: &BTreeMap<Nm, u32>, cur: &mut Option<u32>, s: &mut Strin
             let _ = writeln!(s, "{}D03*", xy(*c));
         }
         Op::Region { pts } => {
+            if let Some(f) = func {
+                let _ = writeln!(s, "%TA.AperFunction,{f}*%");
+            }
             let _ = writeln!(s, "G36*\n{}D02*", xy(pts[0]));
             for p in &pts[1..] {
                 let _ = writeln!(s, "{}D01*", xy(*p));
             }
             let _ = writeln!(s, "{}D01*\nG37*", xy(pts[0]));
+            if func.is_some() {
+                s.push_str("%TD.AperFunction*%\n");
+            }
         }
+        Op::Function(_) => {}
     }
 }
 
@@ -157,6 +176,20 @@ fn text(out: &mut Vec<Op>, t: &ticad_model::annot::TextItem, parent_pos: Point, 
     }
 }
 
+/// The X2 `AperFunction` value of a pad's fabrication property (none for `None`, and for the
+/// properties the Gerber specification has no value for).
+fn fab_function(f: FabProperty) -> Option<&'static str> {
+    match f {
+        FabProperty::None | FabProperty::Mechanical | FabProperty::PressFit => None,
+        FabProperty::Bga => Some("BGAPad,CuDef"),
+        FabProperty::GlobalFiducial => Some("FiducialPad,Global"),
+        FabProperty::LocalFiducial => Some("FiducialPad,Local"),
+        FabProperty::TestPoint => Some("TestPad"),
+        FabProperty::Heatsink => Some("HeatsinkPad"),
+        FabProperty::Castellated => Some("CastellatedPad"),
+    }
+}
+
 fn pad(out: &mut Vec<Op>, p: &Pad) {
     match p.shape {
         PadShape::Circle => out.push(Op::Flash { c: p.pos, dia: p.size.0 }),
@@ -202,7 +235,7 @@ fn work_items(b: &Board) -> Vec<Work<'_>> {
     w.extend(b.graphics.iter().map(Work::Graphic));
     w.extend(b.texts.iter().map(|t| Work::Text(t, t.layer)));
     for f in &b.footprints {
-        w.extend(f.graphics.iter().map(Work::Graphic));
+        w.extend(f.board_graphics().map(|(_, g)| Work::Graphic(g)));
         w.extend(f.pads.iter().map(Work::Pad));
     }
     w.extend(b.tracks.iter().map(Work::Track));
@@ -235,8 +268,17 @@ fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], out: &mut Vec<Op>) {
             }
         }
         Work::Pad(p) => {
-            if p.layers.contains(l) && !(l.is_copper() && p.kind == PadKind::NpThruHole) {
+            // Holes and aperture-only pads have no copper; an aperture still opens paste or mask.
+            if p.layers.contains(l) && !(l.is_copper() && (p.kind == PadKind::NpThruHole || p.kind.is_aperture_only())) {
+                // The pad functions are copper-layer aperture functions (as KiCad writes them).
+                let function = if l.is_copper() { fab_function(p.fab_property) } else { None };
+                if let Some(f) = function {
+                    out.push(Op::Function(Some(f)));
+                }
                 pad(out, p);
+                if function.is_some() {
+                    out.push(Op::Function(None));
+                }
             }
         }
         Work::Track(t) => {
@@ -332,25 +374,32 @@ fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> String {
     })
     .expect("no cancellation");
 
-    // 2. Apertures get D codes in order of first use over the whole layer (serial, cheap).
-    let mut codes: BTreeMap<Nm, u32> = BTreeMap::new();
+    // 2. Apertures get D codes in order of first use over the whole layer (serial, cheap). An
+    // aperture is keyed by its size and the `.AperFunction` in force when it is selected.
+    let mut codes: BTreeMap<Aper, u32> = BTreeMap::new();
     let mut next_d = 10u32;
+    let mut func: Option<&'static str> = None;
     for op in ops.iter().flatten() {
-        if let Some(d) = op.aperture() {
-            if !codes.contains_key(&d) {
-                codes.insert(d, next_d);
+        if let Op::Function(f) = op {
+            func = *f;
+        } else if let Some(d) = op.aperture() {
+            if !codes.contains_key(&(d, func)) {
+                codes.insert((d, func), next_d);
                 next_d += 1;
             }
         }
     }
-    // The aperture a chunk starts with is the last one selected before it.
+    // The aperture and function a chunk starts with are the last ones in force before it.
     let mut entry = Vec::with_capacity(ops.len());
     let mut cur: Option<u32> = None;
+    let mut func: Option<&'static str> = None;
     for chunk in &ops {
-        entry.push(cur);
+        entry.push((cur, func));
         for op in chunk {
-            if let Some(d) = op.aperture() {
-                cur = Some(codes[&d]);
+            if let Op::Function(f) = op {
+                func = *f;
+            } else if let Some(d) = op.aperture() {
+                cur = Some(codes[&(d, func)]);
             }
         }
     }
@@ -358,10 +407,10 @@ fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> String {
     // 3. Each chunk is serialised to text in parallel; the texts are joined in chunk order.
     let idx: Vec<usize> = (0..ops.len()).collect();
     let bodies: Vec<String> = par_items(&idx, &NoCtx, |_, &i, _| {
-        let mut cur = entry[i];
+        let (mut cur, mut func) = entry[i];
         let mut s = String::new();
         for op in &ops[i] {
-            emit(op, &codes, &mut cur, &mut s);
+            emit(op, &codes, &mut cur, &mut func, &mut s);
         }
         s
     })
@@ -371,8 +420,16 @@ fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> String {
     if l == LayerId::EDGE_CUTS {
         s.push_str(&fab_attributes(b));
     }
-    for (dia, d) in &codes {
+    // An aperture with a function is defined between `%TA` and `%TD`, which set the attribute
+    // of that definition only.
+    for ((dia, f), d) in &codes {
+        if let Some(f) = f {
+            let _ = writeln!(s, "%TA.AperFunction,{f}*%");
+        }
         let _ = writeln!(s, "%ADD{d}C,{}*%", fmt_mm(*dia));
+        if f.is_some() {
+            s.push_str("%TD.AperFunction*%\n");
+        }
     }
     for body in &bodies {
         s.push_str(body);

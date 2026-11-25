@@ -43,6 +43,7 @@ fn pad(number: &str, net: NetId) -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        fab_property: Default::default(),
         uuid: format!("p-{number}"),
     }
 }
@@ -67,6 +68,7 @@ fn footprint(reference: &str, a: NetId, b: NetId) -> Footprint {
         fields: vec![],
         uuid: format!("fp-{reference}"),
         component_class: vec![],
+        private_layers: vec![],
     }
 }
 

@@ -508,11 +508,13 @@ impl Engine {
         let b = self.board()?;
         let mut ops = Vec::new();
         let mut pins_without_pad: Vec<String> = Vec::new();
+        // Pin function and type: every pad sharing a number is compared with the netlist, not only
+        // the first, and each differing pad is set by its index so that no other pad is touched.
         for ((r, p), (function, pin_type)) in &nl.pin_info {
-            if let Some((fi, pi)) = b.find_pad(&format!("{r}.{p}")) {
+            for (fi, pi) in b.find_pads(&format!("{r}.{p}")) {
                 let pad = &b.footprints[fi].pads[pi];
                 if pad.pin_function != *function || pad.pin_type != *pin_type {
-                    ops.push(Op::SetPadPin { reference: r.clone(), pad: p.clone(), function: function.clone(), pin_type: pin_type.clone() });
+                    ops.push(Op::SetPadPinAt { reference: r.clone(), index: pi, function: function.clone(), pin_type: pin_type.clone() });
                 }
             }
         }
@@ -547,6 +549,21 @@ impl Engine {
                 }
             }
         }
+        // Pads of a netlisted footprint whose pin data the netlist no longer gives lose their
+        // function and type, as their net is cleared below.
+        for f in &b.footprints {
+            if !netlisted.contains_key(f.reference.as_str()) {
+                continue;
+            }
+            for (pi, p) in f.pads.iter().enumerate() {
+                if p.number.is_empty() || (p.pin_function.is_none() && p.pin_type.is_none()) {
+                    continue;
+                }
+                if !nl.pin_info.contains_key(&(f.reference.clone(), p.number.clone())) {
+                    ops.push(Op::SetPadPinAt { reference: f.reference.clone(), index: pi, function: None, pin_type: None });
+                }
+            }
+        }
         // Pads the netlist no longer connects lose their old net (as KiCad's update does).
         let mut cleared: Vec<String> = Vec::new();
         for f in &b.footprints {
@@ -564,13 +581,18 @@ impl Engine {
                 }
             }
         }
-        let n = ops.len();
+        // Net changes and pin-data changes are counted apart; both are in one undo step.
+        let n = ops.iter().filter(|o| matches!(o, Op::SetPadNet { .. })).count();
+        let n_pins = ops.iter().filter(|o| matches!(o, Op::SetPadPinAt { .. })).count();
         self.apply(ops)?;
         let comps: BTreeSet<&str> = nl.comps.iter().map(|c| c.reference.as_str()).collect();
         let b = self.board()?;
         // Board-only footprints (mounting holes, logos, ...) are not netlist parts: kept, not reported.
         let extra: Vec<&str> = b.footprints.iter().filter(|f| !f.is_board_only()).map(|f| f.reference.as_str()).filter(|r| !comps.contains(r) && !r.starts_with('#') && !r.is_empty()).collect();
         let _ = writeln_s(&mut o, format!("netlist: {} components, {} pin assignments; {} pad nets changed", nl.comps.len(), nl.pins.len(), n));
+        if n_pins > 0 {
+            let _ = writeln_s(&mut o, format!("  {n_pins} pad pin function/type value(s) changed"));
+        }
         if !dup_refs.is_empty() {
             let _ = writeln_s(&mut o, format!("  WARNING: the netlist gives several components the same reference: {}. Only one footprint per reference is placed; fix the schematic.", dup_refs.join(", ")));
         }

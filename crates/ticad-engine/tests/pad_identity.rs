@@ -112,3 +112,105 @@ fn libparts_with_the_same_part_name_in_two_libraries_stay_apart() {
 fn lib_of(nl: &ticad_engine::structure::Netlist, r: &str) -> String {
     nl.comps.iter().find(|c| c.reference == r).map(|c| c.lib.clone()).unwrap_or_default()
 }
+
+/// Removes its directory when dropped, also when a test panics.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn guarded(tag: &str) -> Scratch {
+    Scratch(scratch(tag))
+}
+
+/// R1 whose two pads share the number "1". The first already holds the netlist's pin data; the
+/// second holds an old value.
+const SHARED_NUMBER: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+  (net 0 "")
+  (footprint "L:R" (layer "F.Cu") (uuid "11111111-1111-1111-1111-111111111111") (at 10 10)
+    (fp_text reference "R1" (at 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0 0) (size 1 1) (layers "F.Cu") (pinfunction "VCC") (pintype "power_in") (uuid "21111111-1111-1111-1111-111111111112"))
+    (pad "1" smd rect (at 2 0 0) (size 1 1) (layers "F.Cu") (pinfunction "OLD") (pintype "passive") (uuid "21111111-1111-1111-1111-111111111113"))))"#;
+
+/// R1 with pin 1 "VCC" (power_in) and pin 2 "GONE" (passive). The netlist gives pin 2 no data.
+const CLEARED_PIN: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+  (net 0 "")
+  (footprint "L:R" (layer "F.Cu") (uuid "11111111-1111-1111-1111-111111111111") (at 10 10)
+    (fp_text reference "R1" (at 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0 0) (size 1 1) (layers "F.Cu") (pinfunction "VCC") (pintype "power_in") (uuid "21111111-1111-1111-1111-111111111112"))
+    (pad "2" smd rect (at 2 0 0) (size 1 1) (layers "F.Cu") (pinfunction "GONE") (pintype "passive") (uuid "21111111-1111-1111-1111-111111111113"))))"#;
+
+const PIN_ONLY_NETLIST: &str = r#"(export (version "E")
+  (components (comp (ref "R1") (value "10k") (footprint "L:R") (libsource (lib "lib") (part "PART"))))
+  (libparts (libpart (lib "lib") (part "PART")
+    (pins (pin (num "1") (name "VCC") (type power_in))))))"#;
+
+// Every pad sharing a number is compared with the netlist, not only the first one.
+#[test]
+fn pin_data_set_on_every_pad_that_shares_a_number() {
+    let g = guarded("shared");
+    let board = g.0.join("b.kicad_pcb");
+    std::fs::write(&board, SHARED_NUMBER).unwrap();
+    let net = g.0.join("s.net");
+    std::fs::write(&net, PIN_ONLY_NETLIST).unwrap();
+
+    let mut e = Engine::new();
+    e.open(&board).unwrap();
+    e.import_netlist_with(&net, &[]).unwrap();
+    assert_eq!(
+        pad_pins(&e),
+        vec![(Some("VCC".to_owned()), Some("power_in".to_owned())), (Some("VCC".to_owned()), Some("power_in".to_owned()))]
+    );
+}
+
+// A pad whose pin data the netlist no longer gives loses its old function and type.
+#[test]
+fn pin_data_cleared_when_netlist_no_longer_gives_it() {
+    let g = guarded("cleared");
+    let board = g.0.join("c.kicad_pcb");
+    std::fs::write(&board, CLEARED_PIN).unwrap();
+    let net = g.0.join("c.net");
+    std::fs::write(&net, PIN_ONLY_NETLIST).unwrap();
+
+    let mut e = Engine::new();
+    e.open(&board).unwrap();
+    e.import_netlist_with(&net, &[]).unwrap();
+    assert_eq!(pad_pins(&e), vec![(Some("VCC".to_owned()), Some("power_in".to_owned())), (None, None)]);
+}
+
+// The report counts net changes and pin-data changes on separate lines.
+#[test]
+fn report_counts_net_and_pin_changes_separately() {
+    let g = guarded("report");
+    let board = g.0.join("r.kicad_pcb");
+    std::fs::write(&board, BOARD_NO_PIN_DATA).unwrap();
+    let net = g.0.join("r.net");
+    std::fs::write(
+        &net,
+        r#"(export (version "E")
+  (components (comp (ref "R1") (value "10k") (footprint "L:R") (libsource (lib "lib") (part "PART"))))
+  (libparts (libpart (lib "lib") (part "PART")
+    (pins (pin (num "1") (name "VCC") (type power_in)) (pin (num "2") (name "~") (type passive)))))
+  (nets (net (code 1) (name "VDD") (node (ref "R1") (pin "1")))))"#,
+    )
+    .unwrap();
+
+    let mut e = Engine::new();
+    e.open(&board).unwrap();
+    let report = e.import_netlist_with(&net, &[]).unwrap();
+    assert!(report.contains("; 1 pad nets changed"), "{report}");
+    assert!(report.contains("2 pad pin function/type value(s) changed"), "{report}");
+}
+
+const BOARD_NO_PIN_DATA: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+  (net 0 "")
+  (footprint "L:R" (layer "F.Cu") (uuid "11111111-1111-1111-1111-111111111111") (at 10 10)
+    (fp_text reference "R1" (at 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0 0) (size 1 1) (layers "F.Cu") (uuid "21111111-1111-1111-1111-111111111112"))
+    (pad "2" smd rect (at 2 0 0) (size 1 1) (layers "F.Cu") (uuid "21111111-1111-1111-1111-111111111113"))))"#;

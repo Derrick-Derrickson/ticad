@@ -7,7 +7,7 @@ use crate::units::{Nm, Point, Rect};
 use std::collections::HashMap;
 
 pub use crate::footprint::{Attrs, Field, FieldStyle, Footprint, MountType};
-pub use crate::pad::Pad;
+pub use crate::pad::{FabProperty, Pad};
 
 /// Index into `Board::nets`. `NetId(0)` is always the unconnected net "".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -77,10 +77,37 @@ pub struct Graphic {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PadKind {
+    /// Plated through-hole.
     ThruHole,
     Smd,
+    /// Edge connector.
     Connect,
+    /// Non-plated hole (mechanical).
     NpThruHole,
+    /// Aperture only: a paste or mask opening with no copper (and so no net or connectivity).
+    Aperture,
+}
+
+impl PadKind {
+    /// Every pad kind, in the order of the rule scope language.
+    pub const ALL: [PadKind; 5] = [PadKind::ThruHole, PadKind::Smd, PadKind::Connect, PadKind::NpThruHole, PadKind::Aperture];
+
+    /// The value of the `Pad_Type` property (rule scope language). This is the one string table
+    /// of pad kinds: the query and rule property access reads and parses it.
+    pub fn label(self) -> &'static str {
+        match self {
+            PadKind::ThruHole => "Through-hole",
+            PadKind::Smd => "SMD",
+            PadKind::Connect => "Edge connector",
+            PadKind::NpThruHole => "NPTH, mechanical",
+            PadKind::Aperture => "Aperture only",
+        }
+    }
+
+    /// Whether the pad has no copper at all (it only opens paste or mask).
+    pub fn is_aperture_only(self) -> bool {
+        self == PadKind::Aperture
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

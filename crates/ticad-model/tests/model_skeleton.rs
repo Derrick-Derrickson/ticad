@@ -37,6 +37,7 @@ fn pad() -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        fab_property: Default::default(),
         uuid: "p-1".into(),
     }
 }
@@ -52,6 +53,7 @@ fn footprint() -> Footprint {
         locked: true,
         pads: vec![pad()],
         graphics: vec![],
+        private_layers: vec![],
         net_tie_groups: vec![],
         attrs: Default::default(),
         description: String::new(),
@@ -189,6 +191,7 @@ fn reflect_round_trip_existing_kinds() {
     p.thermal_bridge_width = Some(7);
     p.thermal_bridge_angle = Some(30.0);
     p.zone_connect = Some(ZoneConnection::Full);
+    p.fab_property = FabProperty::Castellated;
     transfer(&pad(), &p);
     transfer(&p, &pad());
 

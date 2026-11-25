@@ -1846,7 +1846,8 @@ pub fn courtyard_overlaps(b: &Board) -> Vec<(String, String)> {
 pub fn airwire_edges(b: &Board) -> (Vec<(Point, Point, usize, usize)>, usize, usize) {
     let mut by_net: std::collections::HashMap<NetId, Vec<(Point, usize)>> = Default::default();
     for (fi, f) in b.footprints.iter().enumerate() {
-        for p in f.pads.iter().filter(|p| p.net.0 != 0 && p.kind != PadKind::NpThruHole) {
+        // Aperture-only pads have no copper, so they take no part in a ratsnest (as CopperIndex).
+        for p in f.pads.iter().filter(|p| p.net.0 != 0 && p.kind != PadKind::NpThruHole && !p.kind.is_aperture_only()) {
             by_net.entry(p.net).or_default().push((p.pos, fi));
         }
     }

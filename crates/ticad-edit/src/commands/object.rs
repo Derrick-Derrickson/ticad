@@ -395,6 +395,7 @@ fn new_item(kind: ItemKind, uuid: String) -> Option<Item> {
             fields: Vec::new(),
             uuid,
             component_class: Vec::new(),
+            private_layers: vec![],
         }),
         ItemKind::Zone => Item::Zone(Zone {
             net: NetId::NONE,

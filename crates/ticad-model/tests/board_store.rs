@@ -62,6 +62,7 @@ fn footprint_n(n: usize) -> Footprint {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+            fab_property: FabProperty::None,
             uuid: format!("p{n}"),
         }],
         graphics: vec![],
@@ -73,6 +74,7 @@ fn footprint_n(n: usize) -> Footprint {
         fields: vec![],
         uuid: format!("f{n}"),
         component_class: vec![],
+        private_layers: vec![],
     }
 }
 

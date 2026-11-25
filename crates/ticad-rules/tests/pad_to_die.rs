@@ -32,6 +32,7 @@ fn pad(number: &str, net: NetId, pad_to_die: Option<Nm>) -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die,
+        fab_property: Default::default(),
         uuid: format!("p-{number}"),
     }
 }
@@ -60,6 +61,7 @@ fn board(pad_to_die_a: Option<Nm>) -> (Board, NetId, NetId) {
         fields: vec![],
         uuid: "fp-U1".into(),
         component_class: vec![],
+        private_layers: vec![],
     });
     b.net_groups.groups.push(NetGroup { name: "BUS".into(), members: vec![Member::Net("A".into()), Member::Net("B".into())] });
     b.net_groups.matched.push(MatchedGroup { group: "BUS".into(), measure: Measure::Length, reference: Reference::Longest, tolerance: 100_000 });

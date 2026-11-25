@@ -26,6 +26,7 @@ fn pad(uuid: &str, function: Option<&str>, pin_type: Option<&str>, x: i64) -> Pa
         pin_function: function.map(str::to_owned),
         pin_type: pin_type.map(str::to_owned),
         pad_to_die: None,
+        fab_property: Default::default(),
         uuid: uuid.into(),
     }
 }
@@ -51,6 +52,7 @@ fn board() -> Board {
         fields: vec![],
         uuid: "fp-U1".into(),
         component_class: vec![],
+        private_layers: vec![],
     });
     b
 }

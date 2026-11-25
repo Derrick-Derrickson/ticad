@@ -41,6 +41,7 @@ fn pad(net: NetId, clearance: Option<Nm>, mask_margin: Option<Nm>) -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        fab_property: Default::default(),
         uuid: "p-1".into(),
     }
 }
@@ -65,6 +66,7 @@ fn footprint(b: &mut Board, p: Pad) {
         fields: vec![],
         uuid: "fp-u1".into(),
         component_class: vec![],
+        private_layers: vec![],
     });
 }
 
