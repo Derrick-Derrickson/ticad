@@ -5,6 +5,8 @@
 
 use std::collections::{HashMap, HashSet};
 use ticad_model::*;
+use ticad_model::padstack::Padstack;
+use ticad_model::stack::LayerStack;
 use ticad_sexpr::Sexpr;
 
 fn a(s: impl Into<String>) -> Sexpr {
@@ -276,7 +278,7 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             Some("via") => match cur_vias.get(uuid) {
                 Some(v) => {
                     seen.insert(uuid.to_owned());
-                    if orig_vias.get(uuid).is_some_and(|o| *o == *v) {
+                    if orig_vias.get(uuid).is_some_and(|o| *o == *v && !drills_stale(&orig_board.stack, &b.stack, &v.padstack)) {
                         out.push(it.clone());
                     } else {
                         out.push(via_node(b, v, &nf));
@@ -342,8 +344,8 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 _ => out.push(it.clone()),
             },
             Some("footprint") => match (cur_fps.get(uuid), orig_fps.get(uuid)) {
-                (Some(f), Some(o)) if f == o => out.push(it.clone()),
-                (Some(f), Some(o)) => out.push(patch_footprint_node(it, b, &nf, f, o)),
+                (Some(f), Some(o)) if f == o && !f.pads.iter().any(|p| drills_stale(&orig_board.stack, &b.stack, &p.padstack)) => out.push(it.clone()),
+                (Some(f), Some(o)) => out.push(patch_footprint_node(it, b, &nf, f, o, &orig_board.stack)),
                 (None, Some(_)) => {} // removed
                 _ => out.push(it.clone()),
             },
@@ -977,8 +979,8 @@ fn angle_differs(x: f64, y: f64) -> bool {
 /// Write pad `p` into `node`. With `o` (the footprint and pad as loaded) only what changed is
 /// written; without it every attribute is. A footprint turn has already rotated the pad's angle
 /// (`patch_footprint`), so the angle is compared against that.
-fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: Option<(&Footprint, &Pad)>, p: &Pad) {
-    let ch = |f: &dyn Fn(&Pad) -> bool| o.is_none_or(|(_, op)| f(op));
+fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: Option<(&Footprint, &Pad, &LayerStack)>, p: &Pad) {
+    let ch = |f: &dyn Fn(&Pad) -> bool| o.is_none_or(|(_, op, _)| f(op));
     {
         let v = node.as_list_mut().unwrap();
         while v.len() < 4 {
@@ -999,7 +1001,7 @@ fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: 
         None => {
             set_at(node, Some(local), Some(p.angle));
         }
-        Some((ofp, op)) => {
+        Some((ofp, op, _)) => {
             let moved = local.dist(pad_local(ofp, op)) > 2.0;
             let turned = angle_differs(p.angle, op.angle + (fp.angle - ofp.angle));
             if moved || turned {
@@ -1070,7 +1072,7 @@ fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: 
     if ch(&|o| o.padstack != p.padstack) {
         put(node, &["padstack"], p.padstack.to_node().into_iter().collect(), &PAD_TAIL[12..]);
     }
-    if ch(&|o| o.padstack.back_drill != p.padstack.back_drill) {
+    if o.is_none_or(|(_, op, os)| op.padstack.back_drill != p.padstack.back_drill || drills_stale(os, &b.stack, &p.padstack)) {
         put(node, &["backdrill"], p.padstack.backdrill_nodes(&b.stack), &PAD_TAIL[13..]);
     }
     if ch(&|o| o.padstack.post_machining != p.padstack.post_machining) {
@@ -1283,7 +1285,13 @@ fn patch_footprint_attrs(n: &mut Sexpr, f: &Footprint, o: Option<&Footprint>) {
 /// and drawings. Everything else in the node stays as loaded. A node whose pad or drawing count
 /// differs from the loaded model (the reader skips a malformed one) cannot be matched child by
 /// child, so the footprint is written whole.
-fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint, o: &Footprint) -> Sexpr {
+/// True if the `backdrill` nodes of `ps` differ between the stack as loaded and the current one
+/// (a renamed or moved stop layer), so the nodes loaded with the owner are out of date.
+fn drills_stale(orig: &LayerStack, now: &LayerStack, ps: &Padstack) -> bool {
+    orig != now && ps.backdrill_nodes(orig) != ps.backdrill_nodes(now)
+}
+
+fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint, o: &Footprint, os: &LayerStack) -> Sexpr {
     let children = it.as_list().unwrap_or(&[]);
     let node_pads = children.iter().filter(|c| c.is("pad")).count();
     let node_drawings = children.iter().filter(|c| c.head().is_some_and(|h| FP_GRAPHICS.contains(&h))).count();
@@ -1303,7 +1311,7 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
         n = crate::save_fields::patch_fields(&n, &ff, &of);
     }
     patch_footprint_attrs(&mut n, f, Some(o));
-    patch_footprint_pads(&mut n, b, nf, f, o);
+    patch_footprint_pads(&mut n, b, nf, f, o, os);
     if f.pads.iter().zip(&o.pads).any(|(a, c)| a.pin_function != c.pin_function || a.pin_type != c.pin_type) {
         n = patch_pad_pins(&n, f);
     }
@@ -1324,8 +1332,8 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
     n
 }
 
-fn patch_footprint_pads(n: &mut Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint, o: &Footprint) {
-    if f.pads == o.pads && f.pos == o.pos && f.angle == o.angle {
+fn patch_footprint_pads(n: &mut Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint, o: &Footprint, os: &LayerStack) {
+    if f.pads == o.pads && f.pos == o.pos && f.angle == o.angle && !f.pads.iter().any(|p| drills_stale(os, &b.stack, &p.padstack)) {
         return;
     }
     let m = match_by_uuid(&o.pads, &f.pads, |p| &p.uuid);
@@ -1340,8 +1348,8 @@ fn patch_footprint_pads(n: &mut Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footpri
         match mi {
             Some(i) => {
                 drop[*i] = false;
-                if o.pads[*i] != *p || f.pos != o.pos || f.angle != o.angle {
-                    patch_pad(&mut v[nodes[*i]], b, nf, f, Some((o, &o.pads[*i])), p);
+                if o.pads[*i] != *p || f.pos != o.pos || f.angle != o.angle || drills_stale(os, &b.stack, &p.padstack) {
+                    patch_pad(&mut v[nodes[*i]], b, nf, f, Some((o, &o.pads[*i], os)), p);
                 }
             }
             None => added.push(pad_node(b, nf, f, p)),

@@ -200,7 +200,8 @@ pub struct PostMachining {
 /// KiCad has no node for them, so they are stored as an extension value (see `extra_to_value`).
 /// `back_drill` is written as KiCad `backdrill` nodes for layer stops and as an extension value
 /// for stubs; `post_machining` is written as KiCad `front_post_machining` and
-/// `back_post_machining` nodes.
+/// `back_post_machining` nodes. A `backdrill` node names the last layer cut (KiCad's "must-cut"
+/// layer); `BackDrillStop::Layer` is the layer next to it that keeps its copper.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Padstack {
     pub uuid: String,
@@ -368,7 +369,12 @@ impl Padstack {
             .filter_map(|(cut, face)| {
                 let cut = cut.as_ref()?;
                 let BackDrillStop::Layer(uid) = cut.stop else { return None };
-                let stop = stack.layer_by_uid(uid)?;
+                // KiCad names the last layer the drill cuts; the stop layer keeps its copper, so
+                // the named layer is the copper layer next to it on the face's side.
+                let copper = copper_depths(stack);
+                let i = copper.iter().position(|c| c.0 == uid)?;
+                let named = if face == LayerId::F_CU { i.checked_sub(1)? } else { i + 1 };
+                let stop = stack.layer_by_uid(copper.get(named)?.0)?;
                 Some(l(vec![
                     a("backdrill"),
                     l(vec![a("size"), a(&fmt_mm(cut.size))]),
@@ -394,13 +400,13 @@ impl Padstack {
                     PostMachiningMode::Counterbore => "counterbore",
                     PostMachiningMode::Countersink => "countersink",
                 };
-                l(vec![
-                    a(head),
-                    l(vec![a("mode"), a(mode)]),
-                    l(vec![a("size"), a(&fmt_mm(p.size))]),
-                    l(vec![a("depth"), a(&fmt_mm(p.depth))]),
-                    l(vec![a("angle"), a(&fmt_f(p.angle))]),
-                ])
+                // KiCad 10: `(front_post_machining counterbore (size X) (depth Y))`; the angle is
+                // only there for a countersink.
+                let mut v = vec![a(head), a(mode), l(vec![a("size"), a(&fmt_mm(p.size))]), l(vec![a("depth"), a(&fmt_mm(p.depth))])];
+                if p.mode == PostMachiningMode::Countersink {
+                    v.push(l(vec![a("angle"), a(&fmt_f(p.angle))]));
+                }
+                l(v)
             })
             .collect()
     }
@@ -563,14 +569,23 @@ fn backdrill_from_node(c: &Sexpr, stack: &LayerStack) -> Option<(Face, BackDrill
         [s, f] if f == "B.Cu" => (Face::Bottom, s),
         _ => return None,
     };
-    let uid = stack.layer(stop).map_or(LayerUid(0), |l| l.uid);
+    // KiCad's layer is the last one cut; the stop keeps its copper, one copper layer further in.
+    let copper = copper_depths(stack);
+    let uid = copper
+        .iter()
+        .position(|c| c.1.name() == stop)
+        .and_then(|i| match face {
+            Face::Top => copper.get(i + 1),
+            Face::Bottom => i.checked_sub(1).and_then(|j| copper.get(j)),
+        })
+        .map_or(LayerUid(0), |c| c.0);
     Some((face, BackDrillCut { stop: BackDrillStop::Layer(uid), size }))
 }
 
 /// Read a KiCad `front_post_machining` or `back_post_machining` node.
 fn post_machining_from_node(c: &Sexpr, head: &str) -> Option<PostMachining> {
     let face = if head == "front_post_machining" { Face::Top } else { Face::Bottom };
-    let mode = match c.child_str("mode")? {
+    let mode = match c.arg(0).and_then(|a| a.as_str())? {
         "counterbore" => PostMachiningMode::Counterbore,
         "countersink" => PostMachiningMode::Countersink,
         _ => return None,

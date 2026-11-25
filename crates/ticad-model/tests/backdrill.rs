@@ -113,41 +113,62 @@ fn req_lib_013_back_drill_from_either_side_to_layer_or_stub() {
 }
 
 // The KiCad 10 nodes are read as the padstack's back-drill and post-machining, and written back
-// as nodes when the definition changes.
+// as nodes when the definition changes. KiCad names the last layer a back-drill cuts; ticad's
+// stop is the layer next to it that keeps its copper.
 #[test]
 fn kicad_nodes_read_and_write_back_as_nodes() {
     let body = r#"(footprint "F" (layer "F.Cu") (at 5 5) (uuid "f1")
   (pad "1" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu") (uuid "p1")
     (backdrill (size 1) (layers "F.Cu" "In1.Cu"))
-    (front_post_machining (mode counterbore) (size 2) (depth 1) (angle 0))
-    (back_post_machining (mode countersink) (size 1.2) (depth 0.5) (angle 90))))
+    (front_post_machining counterbore (size 2) (depth 1))
+    (back_post_machining countersink (size 1.2) (depth 0.5) (angle 90))))
   (via (at 5 5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "v1")
-    (backdrill (size 0.5) (layers "B.Cu" "In1.Cu")))"#;
-    let src = format!("{HEAD}{body})\n");
+    (backdrill (size 0.5) (layers "B.Cu" "In2.Cu")))"#;
+    let src = format!("{HEAD_2_INNER}{body})\n");
     let orig = board_from_tree(&parse(&src).unwrap(), None).unwrap();
     let in1 = layer_uid(&orig, "In1.Cu");
+    let in2 = layer_uid(&orig, "In2.Cu");
 
     let pad = &orig.footprints[0].pads[0].padstack;
-    assert_eq!(pad.back_drill.top, cut(BackDrillStop::Layer(in1), MM));
+    // The cut ends after In1, so In2 is the first layer kept.
+    assert_eq!(pad.back_drill.top, cut(BackDrillStop::Layer(in2), MM));
     assert_eq!(pad.back_drill.bottom, None);
     let cb = PostMachining { face: Face::Top, mode: PostMachiningMode::Counterbore, size: 2 * MM, depth: MM, angle: 0.0 };
     let cs = PostMachining { face: Face::Bottom, mode: PostMachiningMode::Countersink, size: 1_200_000, depth: 500_000, angle: 90.0 };
     assert_eq!(pad.post_machining, vec![cb.clone(), cs.clone()]);
     assert_eq!(orig.vias[0].padstack.back_drill.bottom, cut(BackDrillStop::Layer(in1), 500_000));
-    assert_eq!(span(pad, &orig), ["In1.Cu", "B.Cu"]);
+    assert_eq!(span(pad, &orig), ["In2.Cu", "B.Cu"]);
     assert!(findings(&orig, &DRILL_KINDS).is_empty(), "the KiCad board's drills are valid");
 
-    // Change the pad's top back-drill diameter: the nodes are written again, and nothing is
-    // written to the extension.
+    // Change the pad's top back-drill diameter: the nodes are written again in KiCad's shape.
     let mut b = orig.clone();
-    b.footprints[0].pads[0].padstack.back_drill.top = cut(BackDrillStop::Layer(in1), 1_200_000);
+    b.footprints[0].pads[0].padstack.back_drill.top = cut(BackDrillStop::Layer(in2), 1_200_000);
     let (text, back) = saved_from(&src, &orig, &b);
     assert!(text.contains("(backdrill") && text.contains("(size 1.2)"), "the pad back-drill is a node: {text}");
-    assert!(text.contains("(front_post_machining"), "post-machining stays a node");
-    assert!(text.contains("(back_post_machining"), "post-machining stays a node");
+    assert!(text.contains("(layers \"F.Cu\" \"In1.Cu\")"), "the named layer is the last one cut: {text}");
+    assert!(text.contains("(front_post_machining counterbore"), "{text}");
+    assert!(text.contains("(back_post_machining countersink"), "{text}");
+    assert!(!text.contains("(mode"), "no made-up mode child: {text}");
     assert!(!text.contains("padstack_drill"), "no extension is written for layer stops");
-    assert_eq!(back.footprints[0].pads[0].padstack.back_drill.top, cut(BackDrillStop::Layer(in1), 1_200_000));
+    assert_eq!(back.footprints[0].pads[0].padstack.back_drill.top, cut(BackDrillStop::Layer(in2), 1_200_000));
     assert_eq!(back.footprints[0].pads[0].padstack.post_machining, vec![cb, cs]);
+}
+
+// Renaming a stack layer rewrites the stop names of back-drills that did not change.
+#[test]
+fn renaming_a_stack_layer_follows_into_backdrill_nodes() {
+    let body = r#"(footprint "F" (layer "F.Cu") (at 5 5) (uuid "f1")
+  (pad "1" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu") (uuid "p1")
+    (backdrill (size 1) (layers "F.Cu" "In1.Cu"))))
+  (via (at 5 5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "v1")
+    (backdrill (size 0.5) (layers "B.Cu" "In1.Cu")))"#;
+    let src = format!("{HEAD_2_INNER}{body})\n");
+    let orig = board_from_tree(&parse(&src).unwrap(), None).unwrap();
+    let mut b = orig.clone();
+    b.stack.layers.iter_mut().find(|l| l.name == "In1.Cu").unwrap().name = "In3.Cu".to_owned();
+    let (text, _) = saved_from(&src, &orig, &b);
+    assert!(text.contains("\"In3.Cu\""), "the renamed layer is written: {text}");
+    assert!(!text.contains("(layers \"F.Cu\" \"In1.Cu\")") && !text.contains("(layers \"B.Cu\" \"In1.Cu\")"), "{text}");
 }
 
 // req: REQ_LIB_013
