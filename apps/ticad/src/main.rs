@@ -16,6 +16,10 @@ USAGE:
   ticad agent BOARD [--goal TEXT]   run the native Claude harness on BOARD
   ticad bench [ARGS]                AI layout benchmark; --wait-quiet [S] waits for an idle machine first
   ticad bench wait-quiet [ARGS]     wait until CPU and GPUs are idle (exit 3 = not measured)
+  ticad bench scale BOARD [--threads 1,2,4,8] [--check] [--min-speedup 5] [--identity-only]
+                                    time DRC, zone fill, connectivity and fab output per worker
+                                    count; results must match the one-thread run (timed runs wait
+                                    for a quiet machine; exit 3 = not measured)
   ticad exittest views|route [ARGS] live plan exit tests (Phase 2 vision, Phase 3 full re-route)
   ticad serve PORT BOARD            persistent engine on 127.0.0.1:PORT (tl over TCP)
   ticad send PORT < script.tl       run tl on a serve'd engine; views saved as PNG files
@@ -316,6 +320,59 @@ fn bench_refboard(args: &[String]) {
 
 /// A numeric flag: absent is `Ok(None)`; a missing or unparseable value is an error, because the
 /// thresholds are recorded settings.
+/// ticad bench scale BOARD [--threads 1,2,4,8] [--check] [--min-speedup 5] [--identity-only] [--wait-quiet [S]]
+/// Timed runs wait for a quiet machine and repeat a void run (see `with_quiet`); identity-only
+/// runs never wait.
+fn bench_scale(args: &[String]) {
+    let Some(board) = args.first().filter(|a| !a.starts_with("--")) else {
+        eprintln!("usage: ticad bench scale BOARD [--threads 1,2,4,8] [--check] [--min-speedup 5] [--identity-only]");
+        std::process::exit(2)
+    };
+    let threads: Vec<usize> = match flag(args, "--threads") {
+        None => vec![1, 2, 4, 8],
+        Some(list) => list
+            .split(',')
+            .map(|v| v.trim().parse::<usize>().ok().filter(|&n| n >= 1))
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_else(|| {
+                eprintln!("ticad bench scale: --threads: not a list of thread counts: {list}");
+                std::process::exit(2)
+            }),
+    };
+    let min_speedup = num_flag(args, "--min-speedup").unwrap_or_else(|e| {
+        eprintln!("ticad bench scale: {e}");
+        std::process::exit(2)
+    });
+    let min_speedup = min_speedup.unwrap_or(5.0);
+    let timed = !args.iter().any(|a| a == "--identity-only");
+    let check = args.iter().any(|a| a == "--check");
+    let mut wait_args = args.to_vec();
+    if timed && !wait_args.iter().any(|a| a == "--wait-quiet") {
+        wait_args.push("--wait-quiet".into());
+    }
+    let result = std::cell::RefCell::new(None);
+    let measure = || match ticad_agent::scale::measure(std::path::Path::new(board), &threads, timed) {
+        Ok(r) => *result.borrow_mut() = Some(r),
+        Err(e) => {
+            eprintln!("ticad bench scale: {e}");
+            std::process::exit(1)
+        }
+    };
+    if timed {
+        with_quiet(&wait_args, measure);
+    } else {
+        measure();
+    }
+    let Some(report) = result.into_inner() else { std::process::exit(1) };
+    say!("{}", report.to_text());
+    if check {
+        if let Err(e) = report.check(min_speedup) {
+            eprintln!("ticad bench scale: {e}");
+            std::process::exit(1)
+        }
+    }
+}
+
 fn num_flag(args: &[String], name: &str) -> Result<Option<f64>, String> {
     let Some(i) = args.iter().position(|a| a == name) else { return Ok(None) };
     match args.get(i + 1).map(|v| v.parse::<f64>()) {
@@ -441,6 +498,10 @@ fn with_quiet(args: &[String], f: impl Fn()) {
 fn bench(args: &[String]) {
     if args.get(1).map(String::as_str) == Some("wait-quiet") {
         return bench_wait_quiet(args);
+    }
+    // Scale runs take their own quiet-machine wait (only when timed).
+    if args.get(1).map(String::as_str) == Some("scale") {
+        return bench_scale(&args[2..]);
     }
     with_quiet(args, || bench_run(args))
 }
