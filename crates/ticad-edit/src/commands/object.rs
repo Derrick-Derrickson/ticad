@@ -378,6 +378,7 @@ fn new_item(kind: ItemKind, uuid: String) -> Option<Item> {
         }),
         ItemKind::Pad => return None,
         ItemKind::Footprint => Item::Footprint(Footprint {
+            heights: Default::default(),
             lib_id: String::new(),
             reference: String::new(),
             value: String::new(),
