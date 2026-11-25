@@ -139,3 +139,106 @@ fn agent_run_accepts_as_one_undo_step() {
     e.undo().unwrap();
     assert_eq!(ticad_engine::unrouted_count(e.board().unwrap()), before);
 }
+
+fn multichannel() -> Engine {
+    let mut e = Engine::new();
+    e.open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/multichannel/multichannel_mixer-unrouted.kicad_pcb")).unwrap();
+    e
+}
+
+#[test]
+fn agent_run_can_be_discarded() {
+    let mut e = multichannel();
+    let before = ticad_engine::unrouted_count(e.board().unwrap());
+    let entries = e.s().unwrap().history().len();
+    let file_before = e.s().unwrap().to_kicad_string();
+    let turns = vec!["@RV3.2\n> @C10.1\n.\n".to_string(), "done\n".to_string()];
+    let mut agent = Agent::new(Scripted { turns, requests: vec![] }, AgentConfig { verbose: false, ..Default::default() }, &e, "route a net");
+    let st = agent.run_then(&mut e, &mut |_| {}, false);
+    assert!(st.finished && !st.accepted, "{st:?}");
+    assert_eq!(st.rejects, 0, "{st:?}");
+    // The run did route on its copy, and none of that reached the board.
+    assert_eq!(st.lines, 4, "{st:?}");
+    assert_eq!(ticad_engine::unrouted_count(e.board().unwrap()), before);
+    assert_eq!(e.s().unwrap().history().len(), entries);
+    assert_eq!(e.s().unwrap().to_kicad_string(), file_before);
+}
+
+#[test]
+fn undo_before_the_run_commits_anything_leaves_the_users_history_alone() {
+    let mut e = multichannel();
+    let before = ticad_engine::unrouted_count(e.board().unwrap());
+    // The user's own edit: rip up a routed net, one history entry.
+    let net = {
+        let b = e.board().unwrap();
+        let t = b.tracks.iter().next().expect("the board has a track");
+        b.nets[t.net.0 as usize].clone()
+    };
+    e.rip_net(&net).unwrap();
+    let entries = e.s().unwrap().history().len();
+    let ripped = ticad_engine::unrouted_count(e.board().unwrap());
+    assert!(ripped > before);
+    let turns = vec!["undo\ndone\n".to_string()];
+    let mut agent = Agent::new(Scripted { turns, requests: vec![] }, AgentConfig { verbose: true, ..Default::default() }, &e, "undo");
+    let mut logs = Vec::new();
+    let st = agent.run(&mut e, &mut |s| logs.push(s.to_owned()));
+    assert!(st.finished, "{st:?}");
+    assert!(logs.join("\n").contains("nothing to undo"), "{logs:?}");
+    assert_eq!(ticad_engine::unrouted_count(e.board().unwrap()), ripped);
+    assert_eq!(e.s().unwrap().history().len(), entries, "the run added no undo step");
+    // The user's own undo still works.
+    e.undo().unwrap();
+    assert_eq!(ticad_engine::unrouted_count(e.board().unwrap()), before);
+}
+
+#[test]
+fn undo_inside_a_run_undoes_the_runs_own_commit() {
+    let mut e = multichannel();
+    let before = ticad_engine::unrouted_count(e.board().unwrap());
+    let entries = e.s().unwrap().history().len();
+    // Route, undo that route, then route for real: the run is still one undo step.
+    let turns = vec!["@RV3.2\n> @C10.1\n.\nundo\n".to_string(), "@RV3.2\n> @C10.1\n.\ndone\n".to_string()];
+    let mut agent = Agent::new(Scripted { turns, requests: vec![] }, AgentConfig { verbose: false, ..Default::default() }, &e, "route, undo, route");
+    let st = agent.run(&mut e, &mut |_| {});
+    assert!(st.finished && st.accepted, "{st:?}");
+    assert_eq!(st.rejects, 0, "{st:?}");
+    assert!(agent.messages[2]["content"][0]["text"].as_str().unwrap().contains("undone"));
+    assert!(ticad_engine::unrouted_count(e.board().unwrap()) < before);
+    assert_eq!(e.s().unwrap().history().len(), entries + 1);
+    e.undo().unwrap();
+    assert_eq!(ticad_engine::unrouted_count(e.board().unwrap()), before);
+}
+
+#[test]
+fn system_prompt_lists_every_registry_command_but_the_denied_ones() {
+    let mut e = multichannel();
+    e.set_dispatch(std::sync::Arc::new(ping_registry()));
+    let reg = ping_registry();
+    let deny = vec!["check.drc".to_string()];
+    let cfg = AgentConfig { verbose: false, deny: deny.clone(), ..Default::default() };
+    let agent = Agent::new(Scripted { turns: vec![], requests: vec![] }, cfg, &e, "list");
+    let p = agent.system_prompt();
+    let listed = |spec: &ticad_edit::CommandSpec| p.contains(&format!("{}  ", ticad_edit::tl::usage(spec)));
+    for spec in reg.iter() {
+        if deny.contains(&spec.id) {
+            assert!(!listed(spec), "denied {} is listed", spec.id);
+        } else {
+            assert!(listed(spec), "{} is missing from the prompt", spec.id);
+        }
+    }
+    assert!(p.contains("test.ping"), "a plugin-style command is listed");
+    assert!(!p.contains("{{COMMANDS}}"));
+    // Manual mode leaves the auto-routing commands out, by ID and by short form.
+    let manual = Agent::new(Scripted { turns: vec![], requests: vec![] }, AgentConfig { verbose: false, manual: true, ..Default::default() }, &e, "list");
+    let m = manual.system_prompt();
+    assert!(!m.lines().any(|l| l.starts_with("route.auto ") || l.starts_with("route.finish ")), "auto commands listed in manual mode");
+    assert!(!m.contains(">> @R12.1"));
+}
+
+#[test]
+fn tool_calls_are_transcribed_as_replayable_tl() {
+    let reg = ping_registry();
+    let name = ticad_mcp::generated::tool_name(reg.get("test.ping").unwrap());
+    assert_eq!(ticad_agent::toolagent::tool_tl(&reg, &name, &serde_json::json!({})).as_deref(), Some("test.ping"));
+    assert_eq!(ticad_agent::toolagent::tool_tl(&reg, "no_such_tool", &serde_json::json!({})), None);
+}

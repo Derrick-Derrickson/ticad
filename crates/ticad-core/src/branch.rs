@@ -40,10 +40,12 @@ pub struct Branch {
 
 /// Give every add in `op` the uuid that applying it would otherwise assign, so the op recorded
 /// for replay names the same item the branch holds.
-fn fix_new_uuids(op: &mut Op) {
+pub(crate) fn fix_new_uuids(op: &mut Op) {
     match op {
         Op::AddTrack(t) if t.uuid.is_empty() => t.uuid = ops::new_uuid(),
         Op::AddVia(v) if v.uuid.is_empty() => v.uuid = ops::new_uuid(),
+        Op::Insert { item: ticad_model::Item::Track(t), .. } if t.uuid.is_empty() => t.uuid = ops::new_uuid(),
+        Op::Insert { item: ticad_model::Item::Via(v), .. } if v.uuid.is_empty() => v.uuid = ops::new_uuid(),
         Op::Group(ops) => ops.iter_mut().for_each(fix_new_uuids),
         _ => {}
     }
@@ -110,6 +112,17 @@ impl Branch {
         self.board_level = board_level;
         self.net_mark = self.board.nets.len();
         Ok(())
+    }
+
+    /// Apply a group of operations, after taking on the net names a run interned past the
+    /// branch's table (in order). The names come from a working copy (see
+    /// [`Session::working_copy`]) whose operations name nets by index.
+    pub fn apply_run(&mut self, nets: &[String], group: Vec<Op>) -> Result<(), SessionError> {
+        for n in nets {
+            self.board.intern_net(n);
+        }
+        self.net_mark = self.board.nets.len();
+        self.apply(group)
     }
 
     /// Drop the branch. The session is not affected.

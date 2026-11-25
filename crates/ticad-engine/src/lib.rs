@@ -215,19 +215,7 @@ impl Engine {
     pub fn open(&mut self, path: &Path) -> R<String> {
         let mut s = Session::open(path).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
-        let jobs = self.jobs.get_or_insert_with(|| Arc::new(ticad_core::jobs::Jobs::with_default_threads())).clone();
-        // The online DRC stage runs after the index and connectivity stages, on the same workers.
-        self.drc_shared = Arc::new(pipeline::drc::DrcShared::default());
-        let stages = pipeline::engine_stages(self.drc_shared.clone());
-        let p = Arc::new(ticad_core::pipeline::Pipeline::new(jobs, s.latest(), stages).map_err(|e| EngineError(e.0))?);
-        s.set_pipeline(p.clone());
-        self.pipeline = Some(p);
-        self.session = Some(s);
-        self.scene = None;
-        self.route = None;
-        self.drc_baseline = None;
-        // The group stack holds UUIDs of the board that was open; they mean nothing here.
-        self.group_scope.clear();
+        self.install(s)?;
         // Snapshot existing violations (skipped on very large boards, where it is slow).
         let ix = self.item_index()?;
         let idx = ix.copper();
@@ -258,6 +246,42 @@ impl Engine {
     pub fn save(&mut self, path: Option<&Path>) -> R<String> {
         let p = self.s_mut()?.save(path).map_err(|e| EngineError(e.0))?;
         Ok(format!("saved {}", p.display()))
+    }
+
+    /// Make `s` the open board: its derived-data pipeline starts, and the per-board state is reset.
+    fn install(&mut self, mut s: Session) -> R<()> {
+        let jobs = self.jobs.get_or_insert_with(|| Arc::new(ticad_core::jobs::Jobs::with_default_threads())).clone();
+        // The online DRC stage runs after the index and connectivity stages, on the same workers.
+        self.drc_shared = Arc::new(pipeline::drc::DrcShared::default());
+        let stages = pipeline::engine_stages(self.drc_shared.clone());
+        let p = Arc::new(ticad_core::pipeline::Pipeline::new(jobs, s.latest(), stages).map_err(|e| EngineError(e.0))?);
+        s.set_pipeline(p.clone());
+        self.pipeline = Some(p);
+        self.session = Some(s);
+        self.scene = None;
+        self.route = None;
+        self.drc_baseline = None;
+        // The group stack holds UUIDs of the board that was open; they mean nothing here.
+        self.group_scope.clear();
+        Ok(())
+    }
+
+    /// A private engine on a copy of the open board, for a run that is not accepted yet (an agent
+    /// run on a branch, T1.109). Its commits, undo included, touch only the copy and its own
+    /// history; the board of this engine changes only through `Session::accept` of a branch that
+    /// holds the copy's operations (see `Session::take_log`). Dispatch, settings, the DRC
+    /// baseline and the job threads are shared with this engine.
+    pub fn fork(&self) -> R<Engine> {
+        let s = self.s()?.working_copy();
+        let mut e = Engine::new();
+        e.undo_depth = self.undo_depth;
+        e.auto_layers = self.auto_layers.clone();
+        e.config_path = self.config_path.clone();
+        e.dispatch = self.dispatch.clone();
+        e.jobs = self.jobs.clone();
+        e.install(s)?;
+        e.drc_baseline = self.drc_baseline.clone();
+        Ok(e)
     }
 
     pub fn info(&self) -> R<String> {

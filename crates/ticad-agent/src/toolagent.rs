@@ -2,24 +2,19 @@
 //! Used by `ticad bench` to measure what the streaming tl harness saves. The tools are the
 //! generated MCP list of the command registry, so every command is a tool and the deny list
 //! names command IDs.
+//!
+//! The run works on a branch of the board, as the tl harness does (see `on_branch`). Its
+//! transcript is tl: each call is written as the canonical line of the command it ran, so it
+//! replays. A reply with no tool call ends the run (`stop` is "end_turn"), so the bench counts
+//! such a run as finished even without `done`, which the tool list does not have.
 
 use crate::model::{Event, Model};
-use crate::{AgentConfig, RunStats};
+use crate::{on_branch, AgentConfig, RunStats};
 use serde_json::{json, Value};
-use std::sync::Arc;
 use ticad_edit::Registry;
-use ticad_engine::command::Dispatch;
 use ticad_engine::Engine;
 
 pub const SYSTEM: &str = "You are laying out a printed circuit board in ticad using tools. Coordinates are mm, +x right, +y DOWN. Layers F.Cu/B.Cu/In1.Cu or L1..Ln. Route one connection at a time: route_begin at a pad, route_to points (each checked against clearance rules; a rejection names the blocker and the furthest legal point), route_via to change layers, route_to with a pad to finish, then route_commit. Use net/footprint for exact pad positions and view (choose a vision-token budget) to look. drc checks the design rules, zones_fill refills copper zones (do this after routing, before drc), rip_net rips up a net. Stop calling tools when the goal is met.";
-
-/// The registry the engine dispatches to; the standard one is installed when none is set.
-fn dispatch(e: &mut Engine) -> Option<Arc<dyn Dispatch>> {
-    if e.dispatcher().is_none() {
-        e.set_dispatch(Arc::new(ticad_edit::commands::registry()));
-    }
-    e.dispatcher()
-}
 
 /// Whether the tool `name` is a command the session refused (its ID is in `deny`).
 fn denied(reg: &Registry, deny: &[String], name: &str) -> bool {
@@ -65,25 +60,28 @@ fn call(e: &mut Engine, reg: &Registry, deny: &[String], name: &str, a: &Value) 
     (content, v["isError"].as_bool().unwrap_or(false))
 }
 
-/// The run is one commit scope, so it is one undo step however many commands it ran.
+/// The tl line of a tool call: the canonical line of the command it runs (the line the registry
+/// titles its history entry with). None when the call names no command or its arguments do not
+/// convert to the command's parameters.
+pub fn tool_tl(reg: &Registry, name: &str, input: &Value) -> Option<String> {
+    let spec = reg.iter().find(|s| ticad_mcp::generated::tool_name(s) == name)?;
+    let params = ticad_mcp::generated::to_params(spec, input.as_object()).ok()?;
+    ticad_edit::tl::format_line(reg, &spec.id, &params).ok()
+}
+
+/// Run the goal on a branch of the board (see `on_branch`): accepted as one undo step, or
+/// nothing if the run did not land.
 pub fn run<M: Model>(model: &mut M, cfg: &AgentConfig, e: &mut Engine, goal: &str, log: &mut dyn FnMut(&str)) -> RunStats {
-    let Some(d) = dispatch(e) else {
-        return RunStats { stop: "no command registry".into(), ..Default::default() };
-    };
-    let Some(reg) = d.as_any().downcast_ref::<Registry>() else {
-        return RunStats { stop: "no command registry".into(), ..Default::default() };
-    };
-    let scoped = e.s_mut().is_ok_and(|s| {
-        s.begin_scope();
-        true
-    });
-    let st = run_turns(model, cfg, e, reg, goal, log);
-    if scoped {
-        if let Ok(s) = e.s_mut() {
-            s.end_scope(&format!("Agent run: {goal}"));
-        }
-    }
-    st
+    let title = format!("Agent run: {goal}");
+    on_branch(e, &title, true, |work| {
+        let Some(d) = work.dispatcher() else {
+            return RunStats { stop: "no command registry".into(), ..Default::default() };
+        };
+        let Some(reg) = d.as_any().downcast_ref::<Registry>() else {
+            return RunStats { stop: "no command registry".into(), ..Default::default() };
+        };
+        run_turns(model, cfg, work, reg, goal, log)
+    })
 }
 
 fn run_turns<M: Model>(model: &mut M, cfg: &AgentConfig, e: &mut Engine, reg: &Registry, goal: &str, log: &mut dyn FnMut(&str)) -> RunStats {
@@ -157,7 +155,11 @@ fn run_turns<M: Model>(model: &mut M, cfg: &AgentConfig, e: &mut Engine, reg: &R
                     Ok(input) => {
                         b["input"] = input.clone();
                         let name = b["name"].as_str().unwrap_or("").to_owned();
-                        tl.push_str(&format!("{name} {input}\n"));
+                        // A denied or unconvertible call is kept as a comment, so the transcript still replays.
+                        match tool_tl(reg, &name, &input).filter(|_| !denied(reg, &cfg.deny, &name)) {
+                            Some(line) => tl.push_str(&format!("{line}\n")),
+                            None => tl.push_str(&format!("# {name} {input}\n")),
+                        }
                         let (content, is_error) = call(e, reg, &cfg.deny, &name, &input);
                         st.lines += 1;
                         if is_error {
