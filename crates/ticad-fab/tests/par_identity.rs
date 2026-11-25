@@ -36,12 +36,13 @@ fn fnv(bytes: &[u8], mut h: u64) -> u64 {
 
 /// FNV-1a over (file name, file bytes) of every file of the set, in output order, as written by
 /// the generator before one task per file was introduced (re-recorded when the outline file gained
-/// its `G04 ticad fab` parameter comments; re-recorded for T1.085, where the Gerber writer tags
-/// pads with a fabrication property (heatsink pads on RoyalBlue54L-Feather) with `AperFunction`).
+/// its `G04 ticad fab` parameter comments; re-recorded for T1.085 review fixes, where the copper
+/// apertures of pads with a fabrication property (heatsink pads on RoyalBlue54L-Feather) carry
+/// their `AperFunction` as `%TA` attributes. Mask and paste output is unchanged by it).
 const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
     ("CM5_MINIMA_3", "51666ce67a789bd4"),
     ("RoyalBlue54L-NFC-Antenna", "e064c22c01711662"),
-    ("RoyalBlue54L-Feather", "0bb697f55d40f514"),
+    ("RoyalBlue54L-Feather", "7702c83106c1e407"),
     ("StickHub", "51e8062635c8a938"),
     ("complex_hierarchy", "696fe5ed0947db2d"),
     ("ecc83-pp", "b7498db76585da4c"),

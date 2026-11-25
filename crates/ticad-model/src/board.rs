@@ -89,7 +89,11 @@ pub enum PadKind {
 }
 
 impl PadKind {
-    /// The value of the `Pad_Type` property (rule scope language).
+    /// Every pad kind, in the order of the rule scope language.
+    pub const ALL: [PadKind; 5] = [PadKind::ThruHole, PadKind::Smd, PadKind::Connect, PadKind::NpThruHole, PadKind::Aperture];
+
+    /// The value of the `Pad_Type` property (rule scope language). This is the one string table
+    /// of pad kinds: the query and rule property access reads and parses it.
     pub fn label(self) -> &'static str {
         match self {
             PadKind::ThruHole => "Through-hole",

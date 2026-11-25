@@ -145,16 +145,6 @@ fn wrong(property: &'static str, expected: ValueType) -> ValueError {
     ValueError::Type { property, expected }
 }
 
-/// Value strings are those of the rule scope language (`A.Pad_Type == 'SMD'`), which shares this
-/// property table with the query language.
-const PAD_KINDS: [(PadKind, &str); 5] = [
-    (PadKind::ThruHole, "Through-hole"),
-    (PadKind::Smd, "SMD"),
-    (PadKind::Connect, "Edge connector"),
-    (PadKind::NpThruHole, "NPTH, mechanical"),
-    (PadKind::Aperture, "Aperture only"),
-];
-
 const ZONE_CONNS: [(ZoneConnection, &str); 4] = [
     (ZoneConnection::Thermal, "thermal"),
     (ZoneConnection::Full, "full"),
@@ -258,10 +248,10 @@ impl Reflect for Pad {
                 name: "Pad_Type",
                 ty: ValueType::Str,
                 unit: Unit::None,
-                get: |t| Value::Str(PAD_KINDS.iter().find(|(k, _)| *k == t.kind).map_or("", |(_, n)| n).to_owned()),
+                get: |t| Value::Str(t.kind.label().to_owned()),
                 set: Some(|t, v| {
                     let Value::Str(s) = v else { return Err(wrong("Pad_Type", ValueType::Str)) };
-                    t.kind = PAD_KINDS.iter().find(|(_, n)| *n == s).ok_or_else(|| invalid("Pad_Type", &s))?.0;
+                    t.kind = PadKind::ALL.into_iter().find(|k| k.label() == s).ok_or_else(|| invalid("Pad_Type", &s))?;
                     Ok(())
                 }),
             },

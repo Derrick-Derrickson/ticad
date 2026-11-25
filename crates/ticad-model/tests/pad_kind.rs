@@ -79,14 +79,41 @@ fn req_lib_018_one_fabrication_property_per_pad() {
 // req: REQ_LIB_018
 #[test]
 fn castellated_pad_attribute_in_fab_output() {
+    // Two circular pads of the same size: one castellated, one with no property.
     let b = board(
-        r#"(pad "1" smd rect (at 0 0) (size 1 2) (layers "F.Cu" "F.Mask") (property pad_prop_castellated))
-           (pad "2" smd rect (at 2 0) (size 1 2) (layers "F.Cu" "F.Mask"))"#,
+        r#"(pad "1" smd circle (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask") (property pad_prop_castellated))
+           (pad "2" smd circle (at 2 0) (size 1 1) (layers "F.Cu" "F.Mask"))"#,
     );
     let gbr = ticad_fab::gerber_layer(&b, LayerId::F_CU, "t");
-    assert_eq!(gbr.matches("%TO.AperFunction,CastellatedPad*%").count(), 1);
+    // The function is an aperture attribute (%TA) on the aperture definition, and it is cleared
+    // again after that definition. No object attribute (%TO) is written.
+    assert_eq!(gbr.matches("%TA.AperFunction,CastellatedPad*%").count(), 1);
     assert_eq!(gbr.matches("%TD.AperFunction*%").count(), 1);
+    assert!(!gbr.contains("%TO."));
+    let lines: Vec<&str> = gbr.lines().collect();
+    let ta = lines.iter().position(|l| *l == "%TA.AperFunction,CastellatedPad*%").unwrap();
+    let def = lines[ta + 1];
+    assert!(def.starts_with("%ADD"), "the attribute must precede the aperture definition: {def}");
+    assert_eq!(lines[ta + 2], "%TD.AperFunction*%");
+    let tagged_d = def["%ADD".len()..].split('C').next().unwrap().to_owned();
+    // The castellated pad flashes the tagged aperture, and the untagged pad a different one.
+    let selected_before = |at: usize| -> String {
+        lines[..at].iter().rev().find(|l| l.starts_with('D') && l.ends_with('*')).unwrap().to_string()
+    };
+    let flash1 = lines.iter().position(|l| *l == "X0Y0D03*").unwrap();
+    let flash2 = lines.iter().position(|l| *l == "X2000000Y0D03*").unwrap();
+    assert_eq!(selected_before(flash1), format!("D{tagged_d}*"));
+    let plain_d = selected_before(flash2);
+    assert_ne!(plain_d, format!("D{tagged_d}*"));
+    // The untagged aperture is defined with no attribute in front of it.
+    let plain_def = lines.iter().position(|l| l.starts_with(&format!("%ADD{}C,", &plain_d[1..plain_d.len() - 1]))).unwrap();
+    assert_ne!(lines[plain_def - 1], "%TA.AperFunction,CastellatedPad*%");
+    assert!(!lines[plain_def - 1].starts_with("%TA."));
+    assert_eq!(gbr.matches("%ADD").count(), 2);
+    // The mask layer carries no pad function: it is not a copper-layer aperture function.
+    let mask = ticad_fab::gerber_layer(&b, LayerId::F_MASK, "t");
+    assert!(!mask.contains("AperFunction"));
     // A pad with no property adds no attribute, so the output of an unmarked board is unchanged.
-    let plain = board(r#"(pad "2" smd rect (at 2 0) (size 1 2) (layers "F.Cu" "F.Mask"))"#);
+    let plain = board(r#"(pad "2" smd circle (at 2 0) (size 1 1) (layers "F.Cu" "F.Mask"))"#);
     assert!(!ticad_fab::gerber_layer(&plain, LayerId::F_CU, "t").contains("AperFunction"));
 }

@@ -59,6 +59,7 @@ fn footprint_n(n: usize) -> Footprint {
             thermal_gap: None,
             thermal_bridge_width: None,
             thermal_bridge_angle: None,
+            fab_property: FabProperty::None,
             uuid: format!("p{n}"),
         }],
         graphics: vec![],
