@@ -41,6 +41,7 @@ fn footprint(reference: &str, classes: &[&str], net: NetId) -> Footprint {
     Footprint {
         zones: Vec::new(),
         heights: Default::default(),
+        sheet_path: String::new(),
         lib_id: "Resistor_SMD:R_0603".into(),
         reference: reference.into(),
         value: "10k".into(),

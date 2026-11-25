@@ -128,7 +128,7 @@ impl RuleArea {
         };
         match binding {
             RoomBinding::Sheet(path) => {
-                select(&|f| f.prop("Sheetname").is_some_and(|n| format!("/{n}/") == *path))
+                select(&|f| f.sheet_path().is_some_and(|p| p == *path))
             }
             RoomBinding::Class(class) => select(&|f| f.component_class.iter().any(|c| c == class)),
             RoomBinding::Group(uuid) => {
@@ -166,10 +166,11 @@ pub const ROOMS_KEY: &str = "rooms";
 /// follow the board when they are asked for ([`RuleArea::components`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RoomBinding {
-    /// Footprints on this hierarchical sheet path, written `/Ch1/`. The path is `/` plus the
-    /// footprint's `Sheetname` property (the name of its sheet instance) plus `/`. Two instances of
-    /// one sheet file have different names, so each instance is its own room. KiCad stores only
-    /// the leaf sheet name here, so a sheet nested under another is matched by its own name.
+    /// Footprints on this hierarchical sheet path, written `/Ch1/`. The path is the
+    /// footprint's `(sheetname "/Ch1/")` token as KiCad 8 and later write it: the full
+    /// hierarchical path, so a nested sheet is `/Top/Ch1/`. Old files have only a `Sheetname`
+    /// property with the instance name; then the path is `/` plus that name plus `/`. Two
+    /// instances of one sheet file have different paths, so each instance is its own room.
     Sheet(String),
     /// Footprints that belong to this component class.
     Class(String),

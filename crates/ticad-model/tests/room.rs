@@ -52,6 +52,7 @@ fn footprint(uuid: &str, sheet_file: &str, sheet_name: &str, classes: &[&str]) -
         fields: vec![Field::user("Sheetfile", sheet_file), Field::user("Sheetname", sheet_name)],
         component_class: classes.iter().map(|c| c.to_string()).collect(),
         heights: Default::default(),
+        sheet_path: String::new(),
         uuid: uuid.into(),
     }
 }
@@ -197,4 +198,35 @@ fn rule_area_without_binding_is_not_a_room() {
     b.footprints.push(footprint("fp-a", "x.kicad_sch", "X", &["rf"]));
     let area = RuleArea { uuid: "r".into(), ..Default::default() };
     assert!(area.components(&b).is_empty());
+}
+
+// KiCad 8 and later write the full sheet path in a `(sheetname ..)` token and no `Sheetname`
+// property. The path is used as is, nested sheets included.
+#[test]
+fn room_sheet_binding_reads_sheetname_token() {
+    let dir = TmpDir::new("token");
+    let board = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+	(general (thickness 1.6))
+	(layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+	(net 0 "")
+	(footprint "R:0603" (layer "F.Cu") (uuid "fp-a") (at 1 2)
+		(property "Reference" "R1") (property "Value" "x")
+		(sheetname "/Ch1/") (sheetfile "channel.kicad_sch"))
+	(footprint "R:0603" (layer "F.Cu") (uuid "fp-b") (at 3 4)
+		(property "Reference" "R2") (property "Value" "x")
+		(sheetname "/Ch2/") (sheetfile "channel.kicad_sch"))
+	(footprint "R:0603" (layer "F.Cu") (uuid "fp-n") (at 5 6)
+		(property "Reference" "R3") (property "Value" "x")
+		(sheetname "/Top/Ch1/") (sheetfile "channel.kicad_sch"))
+)
+"#;
+    std::fs::write(dir.board_path(), board).unwrap();
+    let mut s = Session::open(&dir.board_path()).unwrap();
+    for (z, path) in [("z1", "/Ch1/"), ("z2", "/Ch2/"), ("z3", "/Top/Ch1/")] {
+        s.board.zones.push(room_zone(z));
+        s.board.rooms.insert(z.into(), RoomBinding::Sheet(path.into()));
+    }
+    assert_eq!(area(&s.board, "z1").components(&s.board), vec!["fp-a"]);
+    assert_eq!(area(&s.board, "z2").components(&s.board), vec!["fp-b"]);
+    assert_eq!(area(&s.board, "z3").components(&s.board), vec!["fp-n"]);
 }

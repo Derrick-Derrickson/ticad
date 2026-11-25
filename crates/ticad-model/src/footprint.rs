@@ -128,6 +128,10 @@ pub struct Footprint {
     pub component_class: Vec<String>,
     /// Component heights (`ticad:heights` extension property), see `read_heights`.
     pub heights: Heights,
+    /// Hierarchical sheet path the footprint belongs to, as KiCad 8 and later write it in the
+    /// `(sheetname "/Ch1/")` token (full path, slashes included). Empty when the file has no
+    /// such token; see [`Footprint::sheet_path`] for the path with the old-file fallback.
+    pub sheet_path: String,
     pub uuid: String,
 }
 
@@ -185,6 +189,15 @@ impl Footprint {
     /// `graphics` (the index an `ItemRef` refers to). The one place private layers are excluded.
     pub fn board_graphics(&self) -> impl Iterator<Item = (usize, &Graphic)> {
         self.graphics.iter().enumerate().filter(|(_, g)| !self.is_private(g.layer))
+    }
+    /// The hierarchical sheet path, `/Ch1/`. The `sheetname` token holds it whole in KiCad 8 and
+    /// later and is used as is. Older files have only a `Sheetname` property with the instance
+    /// name, so the path is `/` + the property + `/`. None when neither is present.
+    pub fn sheet_path(&self) -> Option<String> {
+        if !self.sheet_path.is_empty() {
+            return Some(self.sheet_path.clone());
+        }
+        self.prop("Sheetname").filter(|n| !n.is_empty()).map(|n| format!("/{n}/"))
     }
     /// A user property by name (case-insensitive); Reference and Value are not user properties.
     pub fn prop(&self, name: &str) -> Option<&str> {

@@ -46,6 +46,7 @@ fn footprint() -> Footprint {
     Footprint {
         zones: Vec::new(),
         heights: Default::default(),
+        sheet_path: String::new(),
         lib_id: "R:0603".into(),
         reference: "R1".into(),
         value: "10k".into(),
