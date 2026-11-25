@@ -318,7 +318,7 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 Some(d) => {
                     seen.insert(uuid.to_owned());
                     if orig_dims.get(uuid).is_some_and(|o| **o == *d) {
-                        out.push(it.clone());
+                        out.push(annot::dimension::patch_style(it, &d.style));
                     } else {
                         out.push(patch_dimension_node(it, d));
                     }
@@ -781,8 +781,9 @@ fn zone_node(b: &Board, nf: &NetFmtHandle, z: &Zone, loaded: Option<(&Sexpr, &Zo
     n
 }
 
-/// A loaded dimension node with its `pts` and `height` replaced by the current end points. Every
-/// other child (`gr_text`, `format`, `style`, `locked`, ...) stays as loaded.
+/// A loaded dimension node with its `pts` and `height` replaced by the current end points and
+/// its style fields brought into line (see [`annot::dimension::patch_style`]). Every other child
+/// (`gr_text`, `locked`, ...) stays as loaded.
 fn patch_dimension_node(orig: &Sexpr, d: &annot::Dimension) -> Sexpr {
     let fresh = d.to_node();
     let mut n = orig.clone();
@@ -797,7 +798,7 @@ fn patch_dimension_node(orig: &Sexpr, d: &annot::Dimension) -> Sexpr {
             }
         }
     }
-    n
+    annot::dimension::patch_style(&n, &d.style)
 }
 
 /// The `(fill ...)` node: its flag, thermal values, smoothing and island settings, each written

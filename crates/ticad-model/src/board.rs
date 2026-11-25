@@ -548,6 +548,8 @@ pub struct Board {
     pub bend_lines: Vec<crate::region::BendLine>,
     pub texts: Store<crate::annot::TextItem>,
     pub dimensions: Store<crate::annot::Dimension>,
+    /// Default text and arrow styles for new dimensions (T1.118); a design setting.
+    pub dim_defaults: crate::annot::DimStyle,
     pub tables: Store<crate::annot::Table>,
     pub barcodes: Store<crate::annot::Barcode>,
     /// Title, revision, date and user project variables for text (REQ_BRD_080).
