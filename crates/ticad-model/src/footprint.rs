@@ -71,6 +71,9 @@ pub struct Footprint {
     pub locked: bool,
     pub pads: Vec<Pad>,
     pub graphics: Vec<Graphic>,
+    /// Private layers (`private_layers`): their graphics stay in the model and the file but are
+    /// not part of the board's scene, checks or outputs; see `board_graphics`.
+    pub private_layers: Vec<LayerId>,
     /// Net-tie pad groups (`net_tie_pad_groups`): copper graphics may join these pads' nets.
     pub net_tie_groups: Vec<Vec<String>>,
     /// Footprint attributes (`(attr smd exclude_from_pos_files dnp ...)`).
@@ -96,6 +99,15 @@ impl Footprint {
     /// place in the netlist and is kept when a netlist is imported.
     pub fn is_board_only(&self) -> bool {
         self.attrs.board_only
+    }
+    /// Whether the layer is one of this footprint's private layers.
+    pub fn is_private(&self, l: LayerId) -> bool {
+        self.private_layers.contains(&l)
+    }
+    /// The graphics that belong to the board (scene, checks, outputs), each with its index in
+    /// `graphics` (the index an `ItemRef` refers to). The one place private layers are excluded.
+    pub fn board_graphics(&self) -> impl Iterator<Item = (usize, &Graphic)> {
+        self.graphics.iter().enumerate().filter(|(_, g)| !self.is_private(g.layer))
     }
     /// A user property by name (case-insensitive); Reference and Value are not user properties.
     pub fn prop(&self, name: &str) -> Option<&str> {

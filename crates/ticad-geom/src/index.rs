@@ -381,7 +381,7 @@ impl CopperIndex {
                     });
                 }
             }
-            for (gi, g) in f.graphics.iter().enumerate() {
+            for (gi, g) in f.board_graphics() {
                 if g.layer.is_copper() {
                     let prims = graphic_prims(g);
                     // Net-tie footprints: a copper graphic joins the nets of the pads it touches.

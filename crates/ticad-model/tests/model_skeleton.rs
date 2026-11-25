@@ -49,6 +49,7 @@ fn footprint() -> Footprint {
         locked: true,
         pads: vec![pad()],
         graphics: vec![],
+        private_layers: vec![],
         net_tie_groups: vec![],
         attrs: Default::default(),
         description: String::new(),

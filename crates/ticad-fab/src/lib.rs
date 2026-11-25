@@ -202,7 +202,7 @@ fn work_items(b: &Board) -> Vec<Work<'_>> {
     w.extend(b.graphics.iter().map(Work::Graphic));
     w.extend(b.texts.iter().map(|t| Work::Text(t, t.layer)));
     for f in &b.footprints {
-        w.extend(f.graphics.iter().map(Work::Graphic));
+        w.extend(f.board_graphics().map(|(_, g)| Work::Graphic(g)));
         w.extend(f.pads.iter().map(Work::Pad));
     }
     w.extend(b.tracks.iter().map(Work::Track));

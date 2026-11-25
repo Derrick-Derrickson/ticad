@@ -34,7 +34,7 @@ fn silk_items(b: &Board) -> Vec<SilkItem> {
         v.push(SilkItem { item: ItemRef::Text(ti as u32), layer: t.layer, bbox: bbox_of(&prims), prims });
     }
     for (fi, f) in b.footprints.iter().enumerate() {
-        for (gi, g) in f.graphics.iter().enumerate().filter(|(_, g)| silk(g.layer) && !outline_font(g)) {
+        for (gi, g) in f.board_graphics().filter(|(_, g)| silk(g.layer) && !outline_font(g)) {
             let prims = ticad_geom::index::graphic_prims(g);
             v.push(SilkItem { item: ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 }, layer: g.layer, bbox: bbox_of(&prims), prims });
         }
@@ -56,7 +56,7 @@ fn edges(b: &Board) -> Vec<(ItemRef, Vec<Prim>)> {
         v.push((ItemRef::Graphic(i as u32), prims(g)));
     }
     for (fi, f) in b.footprints.iter().enumerate() {
-        for (gi, g) in f.graphics.iter().enumerate().filter(|(_, g)| edge(g.layer)) {
+        for (gi, g) in f.board_graphics().filter(|(_, g)| edge(g.layer)) {
             v.push((ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 }, prims(g)));
         }
     }
@@ -162,7 +162,7 @@ pub fn silk_over_copper(b: &Board) -> Vec<Violation> {
         }
     }
     for (fi, f) in b.footprints.iter().enumerate() {
-        for (gi, g) in f.graphics.iter().enumerate() {
+        for (gi, g) in f.board_graphics() {
             if let Some(side) = mask_side(g.layer) {
                 let prims = ticad_geom::index::graphic_prims(g);
                 if !prims.is_empty() {
