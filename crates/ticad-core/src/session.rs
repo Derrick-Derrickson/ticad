@@ -57,7 +57,7 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             _ => Rect::EMPTY,
         },
         Op::RemoveVia { uuid } => b.vias.by_uuid(uuid).and_then(|i| b.vias.get(i)).map_or(Rect::EMPTY, via),
-        Op::PlaceFootprint { reference, .. } => b.footprint(reference).map_or(Rect::EMPTY, fp),
+        Op::PlaceFootprint { reference, .. } | Op::FlipFootprint { reference, .. } => b.footprint(reference).map_or(Rect::EMPTY, fp),
         Op::SetPadNet { reference, pad, .. } => b
             .footprint(reference)
             .and_then(|f| f.pads.iter().find(|p| p.number == *pad))
@@ -461,7 +461,7 @@ fn label(inv: &[Op]) -> String {
             Op::AddTrack(_) => rt += 1,
             Op::RemoveVia { .. } => av += 1,
             Op::AddVia(_) => rv += 1,
-            Op::PlaceFootprint { reference, .. } => moved.push(reference),
+            Op::PlaceFootprint { reference, .. } | Op::FlipFootprint { reference, .. } => moved.push(reference),
             Op::SetZoneFills { .. } => fills += 1,
             Op::SetNet { .. } | Op::SetPadNet { .. } => nets += 1,
             Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::Group(_) => other += 1,
