@@ -181,7 +181,8 @@ fn violation_key(b: &Board, v: &Violation) -> ViolationKey {
 
 /// Sorts violations by `violation_key`. The sort is stable, so equal keys keep their merge order.
 fn sort_violations(b: &Board, v: &mut Vec<Violation>) {
-    let keys: Vec<ViolationKey> = v.iter().map(|x| violation_key(b, x)).collect();
+    // The keys are pure reads of the board, so they are built one task per violation (in order).
+    let keys: Vec<ViolationKey> = par_items(v.as_slice(), &NoCtx, |_, x, _| violation_key(b, x)).expect("no cancellation");
     let mut order: Vec<usize> = (0..v.len()).collect();
     order.sort_by(|&i, &j| keys[i].cmp(&keys[j]));
     let mut taken: Vec<Option<Violation>> = std::mem::take(v).into_iter().map(Some).collect();

@@ -2463,6 +2463,24 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   floating-point reduction; measurements were taken on an otherwise idle 8-physical-core
   machine with the thread limit at 1 and at 8.
 
+#### T1.153 Finish the serial-stretch work of T1.145 on a quiet machine [M]
+- Requirements: REQ_UI_293
+- Architecture: ARCH_CORE_009, ARCH_CORE_010
+- Depends on: T1.145, T1.151
+- Files: crates/ticad-zone/src/lib.rs (obstacle gathering), crates/ticad-conn/src/lib.rs (index
+  neighbour pass), crates/ticad-drc/src/lib.rs (preparation, final sort), crates/ticad-fab/src/lib.rs
+  (aperture table); bench/scale-report.txt; crates/ticad-agent/tests/scale.rs (remove the ignore)
+- Do: T1.145 could not take a timed report because the machine was never quiet (see
+  bench/scale-report.txt). On a quiet 8-physical-core machine run `ticad bench scale REF --threads
+  1,8` before and after, profile each operation, and parallelise or remove the serial part the
+  profile shows in the four kernels above, inside the rules of ARCH_CORE_009. Replace
+  bench/scale-report.txt with the timed before and after reports and the measurement conditions,
+  with a `remains <op>: ...` line for any operation still under 5 times. Remove the `#[ignore]` on
+  scale_serial_fraction_recorded.
+- Tests: scale_identity_on_corpus_board_1_2_8 still passing; scale_serial_fraction_recorded
+  passing on the timed report; all parity checks unchanged.
+- Review focus: as T1.145; the report is a timed, non-void run.
+
 #### T1.107 Commit thread and engine handle [M]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_CORE_005, ARCH_API_001
