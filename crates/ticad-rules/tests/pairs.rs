@@ -28,6 +28,7 @@ fn board() -> Board {
         locked: false,
         pads: vec![pad(PadKind::Smd, false), pad(PadKind::ThruHole, true), pad(PadKind::NpThruHole, true)],
         graphics: Vec::new(),
+        private_layers: Vec::new(),
         net_tie_groups: Vec::new(),
         attrs: Default::default(),
         description: String::new(),
@@ -60,6 +61,7 @@ fn pad(kind: PadKind, drilled: bool) -> Pad {
         thermal_gap: None,
         thermal_bridge_width: None,
         thermal_bridge_angle: None,
+        fab_property: Default::default(),
         uuid: String::new(),
     }
 }

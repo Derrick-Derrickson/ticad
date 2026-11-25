@@ -40,6 +40,7 @@ fn pad(number: &str, net: NetId) -> Pad {
         thermal_gap: None,
         thermal_bridge_width: None,
         thermal_bridge_angle: None,
+        fab_property: Default::default(),
         uuid: format!("p-{number}"),
     }
 }
@@ -56,6 +57,7 @@ fn footprint(reference: &str, a: NetId, b: NetId) -> Footprint {
         locked: false,
         pads: vec![pad("1", a), pad("2", b)],
         graphics: vec![],
+        private_layers: Vec::new(),
         net_tie_groups: vec![],
         attrs: Attrs::default(),
         description: String::new(),

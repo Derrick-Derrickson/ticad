@@ -63,6 +63,7 @@ fn footprint_n(n: usize) -> Footprint {
             uuid: format!("p{n}"),
         }],
         graphics: vec![],
+        private_layers: Vec::new(),
         net_tie_groups: vec![],
         attrs: Default::default(),
         description: String::new(),

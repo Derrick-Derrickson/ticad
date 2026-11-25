@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Delete stale build artefacts from Cargo target directories.
 
-Usage: prune_target.py TARGET_DIR [...]
+Usage: prune_target.py [--tmp] TARGET_DIR [...]
+
+--tmp also deletes this user's ticad test leftovers in the system temp directory
+(names starting "ticad") older than two hours; /tmp is a small RAM disk here.
 
 Cargo never removes old builds of a crate. For each TARGET/debug/deps, keep only the
 newest artefact set (by mtime) of each crate name and delete older hashes. Also deletes
@@ -42,6 +45,32 @@ def prune(target: Path) -> int:
     return freed
 
 
+def prune_tmp() -> int:
+    import os
+    import tempfile
+    import time
+    freed, cutoff, uid = 0, time.time() - 2 * 3600, os.getuid()
+    for p in Path(tempfile.gettempdir()).glob("ticad*"):
+        try:
+            st = p.lstat()
+            if st.st_uid != uid or st.st_mtime > cutoff:
+                continue
+            if p.is_dir() and not p.is_symlink():
+                freed += sum(f.stat().st_size for f in p.rglob("*") if f.is_file() and not f.is_symlink())
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                freed += st.st_size
+                p.unlink()
+        except OSError:
+            pass
+    return freed
+
+
 if __name__ == "__main__":
-    total = sum(prune(Path(a)) for a in sys.argv[1:])
+    args = sys.argv[1:]
+    total = 0
+    if args[:1] == ["--tmp"]:
+        total += prune_tmp()
+        args = args[1:]
+    total += sum(prune(Path(a)) for a in args)
     print(f"freed {total / 2**30:.1f} GiB")

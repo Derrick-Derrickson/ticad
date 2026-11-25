@@ -41,6 +41,7 @@ fn pad(i: usize, net: NetId) -> Pad {
         thermal_gap: None,
         thermal_bridge_width: None,
         thermal_bridge_angle: None,
+        fab_property: Default::default(),
         uuid: format!("p-{i}"),
     }
 }
@@ -56,6 +57,7 @@ fn footprint(reference: &str, pads: &[NetId]) -> Footprint {
         locked: false,
         pads: pads.iter().enumerate().map(|(i, &n)| pad(i, n)).collect(),
         graphics: vec![],
+        private_layers: Vec::new(),
         net_tie_groups: vec![],
         attrs: Attrs { mount: MountType::Smd, ..Default::default() },
         component_class: Vec::new(),
