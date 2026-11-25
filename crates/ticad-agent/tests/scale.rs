@@ -169,3 +169,44 @@ fn scale_check_fails_on_injected_difference() {
     let untimed = Scale { timed: false, ..timed };
     assert!(untimed.check(5.0).is_ok());
 }
+
+/// One data row of a committed `ticad bench scale` report: operation, threads, speed-up, identity.
+fn report_row(line: &str) -> Option<(String, usize, f64, bool)> {
+    let f: Vec<&str> = line.split_whitespace().collect();
+    if f.len() != 6 || !ticad_agent::scale::OPS.contains(&f[0]) {
+        return None;
+    }
+    let threads: usize = f[1].parse().ok()?;
+    let speedup: f64 = f[3].strip_suffix('x')?.parse().ok()?;
+    Some((f[0].to_string(), threads, speedup, f[5] == "same"))
+}
+
+// req: REQ_UI_293
+#[test]
+fn scale_serial_fraction_recorded() {
+    // The committed before/after report of the stage 1 serial-stretch work (T1.145), written by
+    // `ticad bench scale BOARD --threads 1,8` on the 8-core machine. Each of the four operations
+    // must be at least 5 times faster on 8 workers than on 1, or the report must name what remains
+    // for that operation on a `remains <op>: ...` line.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/scale-report.txt");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines.first().is_some_and(|l| l.contains("(timed)")), "the report must be a timed run: {:?}", lines.first());
+    let bound = lines.iter().find(|l| l.starts_with("speed-up bound applies at ")).expect("no speed-up bound line");
+    let nums: Vec<usize> = bound.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
+    assert_eq!(nums.first().copied(), Some(8), "the bound must be taken at 8 threads: {bound}");
+    assert!(nums.get(1).is_some_and(|&c| c >= 8), "the report must come from a machine with 8 cores: {bound}");
+    let rows: Vec<(String, usize, f64, bool)> = lines.iter().filter_map(|l| report_row(l)).collect();
+    assert!(rows.iter().all(|r| r.3), "a row differs from the one-thread result: {rows:?}");
+    let remains: Vec<&str> = lines.iter().filter_map(|l| l.strip_prefix("remains ")).collect();
+    for op in ticad_agent::scale::OPS {
+        let (_, _, speedup, _) = rows.iter().find(|r| r.0 == op && r.1 == 8).unwrap_or_else(|| panic!("no 8-thread row for {op}"));
+        if *speedup >= 5.0 {
+            continue;
+        }
+        assert!(
+            remains.iter().any(|r| r.starts_with(&format!("{op}:"))),
+            "{op} is {speedup:.2}x on 8 threads (below 5) and the report does not name what remains"
+        );
+    }
+}
