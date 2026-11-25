@@ -14,6 +14,7 @@ use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View,
 use ticad_route::{Outcome, Route, Start};
 
 pub mod command;
+pub mod pipeline;
 pub mod silk;
 pub mod structure;
 pub use structure::Outline;
@@ -71,6 +72,10 @@ impl Default for RouteImage {
 
 pub struct Engine {
     pub session: Option<Session>,
+    /// The derived-data pipeline of `session` (index and connectivity), started when a board opens.
+    pipeline: Option<Arc<ticad_core::pipeline::Pipeline>>,
+    /// Worker threads of the pipeline's jobs.
+    jobs: Arc<ticad_core::jobs::Jobs>,
     /// The undo depth the user chose (`usize::MAX` when unlimited). It is a user-level value, so
     /// it outlives the board: `open` applies it to each new session. Not saved in the board file.
     // TODO(ARCH_UI_012): move this into the Prefs store (stage 2a) once it exists.
@@ -228,7 +233,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_cache: None, dispatch: None, group_scope: Vec::new(), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: Arc::new(ticad_core::jobs::Jobs::with_default_threads()), gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_cache: None, dispatch: None, group_scope: Vec::new(), undo_depth: usize::MAX }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -258,6 +263,9 @@ impl Engine {
     pub fn open(&mut self, path: &Path) -> R<String> {
         let mut s = Session::open(path).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
+        let p = Arc::new(ticad_core::pipeline::Pipeline::new(self.jobs.clone(), s.latest(), pipeline::stages()).map_err(|e| EngineError(e.0))?);
+        s.set_pipeline(p.clone());
+        self.pipeline = Some(p);
         self.session = Some(s);
         self.scene = None;
         self.route = None;
@@ -331,8 +339,8 @@ impl Engine {
         for c in r.netclasses() {
             let _ = writeln!(o, "  netclass {}: clearance {} track {} via {}/{} patterns {:?}", c.name, opt_mm(c.clearance), opt_mm(c.track_width), opt_mm(c.via_diameter), opt_mm(c.via_drill), c.patterns);
         }
-        let rn = ticad_conn::ratsnest(b);
-        let _ = writeln!(o, "unrouted connections: {}", rn.len());
+        let rn = self.connectivity()?;
+        let _ = writeln!(o, "unrouted connections: {}", rn.ratsnest.len());
         Ok(o)
     }
 
@@ -439,6 +447,27 @@ impl Engine {
         Ok(o)
     }
 
+    /// The connectivity of the newest revision, read from the pipeline (ARCH_CONN_001). The
+    /// connectivity stage is waited for only when it is not current yet. The wait is bounded; if
+    /// the stage still has no result, the answer is computed here for this call only.
+    pub fn connectivity(&self) -> R<Arc<ticad_conn::Connectivity>> {
+        let s = self.s()?;
+        let snap = s.snapshot();
+        if let Some(c) = pipeline::current::<ticad_conn::Connectivity>(&snap, pipeline::conn::KEY) {
+            return Ok(c);
+        }
+        if let Some(p) = &self.pipeline {
+            p.wait_stage(pipeline::conn::KEY, std::time::Duration::from_secs(30));
+            let snap = s.snapshot();
+            if let Some(c) = pipeline::current::<ticad_conn::Connectivity>(&snap, pipeline::conn::KEY) {
+                return Ok(c);
+            }
+        }
+        let snap = s.snapshot();
+        let idx = ticad_geom::ItemIndex::build(&snap.board);
+        Ok(Arc::new(ticad_conn::compute(&snap.board, idx.copper())))
+    }
+
     pub fn net(&self, name: &str) -> R<String> {
         let b = self.board()?;
         let id = b.net(name).ok_or_else(|| EngineError(format!("no net '{name}'")))?;
@@ -449,7 +478,8 @@ impl Engine {
         let tracks = b.tracks.iter().filter(|t| t.net == id).count();
         let vias = b.vias.iter().filter(|v| v.net == id).count();
         let _ = writeln!(o, "tracks: {tracks}, vias: {vias}");
-        let rn: Vec<_> = ticad_conn::ratsnest(b).into_iter().filter(|e| e.net == id).collect();
+        let conn = self.connectivity()?;
+        let rn: Vec<_> = conn.ratsnest.iter().filter(|e| e.net == id).collect();
         let _ = writeln!(o, "unrouted: {}", rn.len());
         for e in rn {
             let _ = writeln!(o, "  {} -> {} ({:.2} mm)", self.anchor_name(b, e.a_item, e.a), self.anchor_name(b, e.b_item, e.b), e.length / 1e6);
@@ -471,7 +501,8 @@ impl Engine {
 
     pub fn unrouted(&self, limit: usize) -> R<String> {
         let b = self.board()?;
-        let rn = ticad_conn::ratsnest(b);
+        let conn = self.connectivity()?;
+        let rn = &conn.ratsnest;
         let mut o = format!("{} unrouted connections\n", rn.len());
         for e in rn.iter().take(limit) {
             let _ = writeln!(o, "[{}] {} -> {} ({:.2} mm)", b.net_name(e.net), self.anchor_name(b, e.a_item, e.a), self.anchor_name(b, e.b_item, e.b), e.length / 1e6);
