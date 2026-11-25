@@ -1,12 +1,12 @@
-//! T1.096: rooms bound to components (a sheet, a component class or a group).
+//! T1.096: rooms are rule areas bound to components by a sheet path, a component class or a
+//! group. Only the binding is stored; the components are resolved from the board when asked for.
 use std::path::PathBuf;
 
 use ticad_core::session::Session;
-use ticad_model::area::{Room, RoomBinding};
-use ticad_model::board::Board;
-use ticad_model::footprint::Footprint;
-use ticad_model::group::Group;
-use ticad_model::layer::LayerId;
+use ticad_model::area::{RoomBinding, RuleArea};
+use ticad_model::board::{Board, Keepout, NetId, Zone, ZoneConnection};
+use ticad_model::footprint::{Field, Footprint};
+use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::units::Point;
 
 /// Removes its directory when dropped, so no temp files outlive the test.
@@ -30,8 +30,8 @@ impl Drop for TmpDir {
     }
 }
 
-/// A footprint with the given uuid, sheet file and component classes.
-fn footprint(uuid: &str, sheet: &str, classes: &[&str]) -> Footprint {
+/// A footprint with the given uuid, sheet file, sheet name (instance) and component classes.
+fn footprint(uuid: &str, sheet_file: &str, sheet_name: &str, classes: &[&str]) -> Footprint {
     Footprint {
         lib_id: "R:0603".into(),
         reference: uuid.into(),
@@ -42,40 +42,76 @@ fn footprint(uuid: &str, sheet: &str, classes: &[&str]) -> Footprint {
         locked: false,
         pads: vec![],
         graphics: vec![],
+        zones: vec![],
         private_layers: vec![],
         net_tie_groups: vec![],
         attrs: Default::default(),
         description: String::new(),
         keywords: String::new(),
         datasheet: String::new(),
-        fields: vec![ticad_model::footprint::Field::user("Sheetfile", sheet)],
+        fields: vec![Field::user("Sheetfile", sheet_file), Field::user("Sheetname", sheet_name)],
         component_class: classes.iter().map(|c| c.to_string()).collect(),
+        heights: Default::default(),
         uuid: uuid.into(),
     }
 }
 
-fn uuids(room: &Room, b: &Board) -> Vec<String> {
-    room.components(b)
+/// A keep-out zone (a rule area) with the given uuid, outline 10 mm square at the origin.
+fn room_zone(uuid: &str) -> Zone {
+    let mm = |v: i64| Point { x: v * 1_000_000, y: 0 };
+    let outline = vec![vec![
+        mm(0),
+        Point { x: 10_000_000, y: 0 },
+        Point { x: 10_000_000, y: 10_000_000 },
+        Point { x: 0, y: 10_000_000 },
+    ]];
+    Zone {
+        net: NetId::NONE,
+        layers: LayerSet::default(),
+        name: uuid.into(),
+        priority: 0,
+        outline,
+        fills: Default::default(),
+        clearance: 0,
+        min_thickness: 0,
+        thermal_gap: 0,
+        thermal_bridge_width: 0,
+        keepout: Some(Keepout { footprints: true, ..Default::default() }),
+        pad_connection: ZoneConnection::Full,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: uuid.into(),
+    }
 }
 
-// Board file with three footprints: U1 and R1 on power.kicad_sch (U1 in class "rf"), C1 on
-// the top sheet in class "rf" too. Group "grp" holds U1 and C1.
+/// The rule area of the board with the given zone uuid.
+fn area(b: &Board, uuid: &str) -> RuleArea {
+    b.rule_areas().into_iter().find(|a| a.uuid == uuid).unwrap()
+}
+
+// Three footprints. U1 and R1 are two instances of channel.kicad_sch (sheet names Ch1 and Ch2),
+// U1 and C1 are in class "rf", and C1 is on top.kicad_sch. Group "grp" holds U1 and C1, and a
+// second group with the same name, "grp", holds R1.
 const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
 	(general (thickness 1.6))
 	(layers (0 "F.Cu" signal) (31 "B.Cu" signal))
 	(net 0 "")
 	(footprint "R:0603" (layer "F.Cu") (uuid "fp-u1") (at 1 2)
 		(property "Reference" "U1") (property "Value" "x")
-		(property "Sheetfile" "power.kicad_sch")
+		(property "Sheetfile" "channel.kicad_sch") (property "Sheetname" "Ch1")
 		(component_classes (class "rf")))
 	(footprint "R:0603" (layer "F.Cu") (uuid "fp-r1") (at 3 4)
 		(property "Reference" "R1") (property "Value" "x")
-		(property "Sheetfile" "power.kicad_sch"))
+		(property "Sheetfile" "channel.kicad_sch") (property "Sheetname" "Ch2"))
 	(footprint "R:0603" (layer "F.Cu") (uuid "fp-c1") (at 5 6)
 		(property "Reference" "C1") (property "Value" "x")
-		(property "Sheetfile" "top.kicad_sch")
+		(property "Sheetfile" "top.kicad_sch") (property "Sheetname" "Top")
 		(component_classes (class "rf")))
 	(group "grp" (uuid "g-1") (members "fp-u1" "fp-c1"))
+	(group "grp" (uuid "g-2") (members "fp-r1"))
 )
 "#;
 
@@ -86,71 +122,79 @@ fn req_brd_140_room_bound_to_sheet_class_or_group() {
     std::fs::write(dir.board_path(), BOARD).unwrap();
     let mut s = Session::open(&dir.board_path()).unwrap();
 
-    // One room of each binding.
-    s.board.rooms = vec![
-        Room {
-            uuid: "r-sheet".into(),
-            name: "sheet".into(),
-            binding: RoomBinding::Sheet("power.kicad_sch".into()),
-        },
-        Room {
-            uuid: "r-class".into(),
-            name: "class".into(),
-            binding: RoomBinding::Class("rf".into()),
-        },
-        Room {
-            uuid: "r-group".into(),
-            name: "group".into(),
-            binding: RoomBinding::Group("grp".into()),
-        },
-    ];
-    let sheet = s.board.rooms[0].clone();
-    let class = s.board.rooms[1].clone();
-    let group = s.board.rooms[2].clone();
-    assert_eq!(uuids(&sheet, &s.board), vec!["fp-u1", "fp-r1"]);
-    assert_eq!(uuids(&class, &s.board), vec!["fp-u1", "fp-c1"]);
-    assert_eq!(uuids(&group, &s.board), vec!["fp-u1", "fp-c1"]);
+    // One room per binding: two sheet instances of the same sheet file, a class and a group.
+    for uuid in ["z-ch1", "z-ch2", "z-class", "z-group"] {
+        s.board.zones.push(room_zone(uuid));
+    }
+    s.board.rooms.insert("z-ch1".into(), RoomBinding::Sheet("/Ch1/".into()));
+    s.board.rooms.insert("z-ch2".into(), RoomBinding::Sheet("/Ch2/".into()));
+    s.board.rooms.insert("z-class".into(), RoomBinding::Class("rf".into()));
+    s.board.rooms.insert("z-group".into(), RoomBinding::Group("g-1".into()));
+    assert_eq!(area(&s.board, "z-ch1").components(&s.board), vec!["fp-u1"]);
+    assert_eq!(area(&s.board, "z-ch2").components(&s.board), vec!["fp-r1"]);
+    assert_eq!(area(&s.board, "z-class").components(&s.board), vec!["fp-u1", "fp-c1"]);
+    assert_eq!(area(&s.board, "z-group").components(&s.board), vec!["fp-u1", "fp-c1"]);
 
-    // Membership follows a netlist change: a part added on the sheet and in the class later
-    // belongs to the room without the room being touched.
-    s.board
-        .footprints
-        .push(footprint("fp-new", "power.kicad_sch", &["rf"]));
-    assert_eq!(uuids(&sheet, &s.board), vec!["fp-u1", "fp-r1", "fp-new"]);
-    assert_eq!(uuids(&class, &s.board), vec!["fp-u1", "fp-c1", "fp-new"]);
-    assert_eq!(uuids(&group, &s.board), vec!["fp-u1", "fp-c1"]);
+    // Membership follows a netlist change: a part added on Ch1 and in the class later belongs to
+    // those rooms without the rooms being touched.
+    s.board.footprints.push(footprint("fp-new", "channel.kicad_sch", "Ch1", &["rf"]));
+    assert_eq!(area(&s.board, "z-ch1").components(&s.board), vec!["fp-u1", "fp-new"]);
+    assert_eq!(area(&s.board, "z-class").components(&s.board), vec!["fp-u1", "fp-c1", "fp-new"]);
+    assert_eq!(area(&s.board, "z-group").components(&s.board), vec!["fp-u1", "fp-c1"]);
 
     // Round trip: the binding is stored, not the resolved list, and survives save and reload.
     s.save(Some(dir.board_path().as_path())).unwrap();
     let text = std::fs::read_to_string(dir.board_path()).unwrap();
-    assert!(text.contains(r#"(property "ticad:rooms""#));
-    assert!(
-        !text.contains("fp-r1\" \"fp-u1"),
-        "resolved member list must not be stored"
-    );
+    let stored = text
+        .lines()
+        .find(|l| l.contains("ticad:rooms"))
+        .expect("the rooms property is written");
+    assert!(stored.contains("Ch1"), "the binding itself is stored: {stored}");
+    for uuid in ["fp-u1", "fp-r1", "fp-c1", "fp-new"] {
+        assert!(!stored.contains(uuid), "no footprint uuid may be stored in the rooms property: {stored}");
+    }
     let back = Session::open(&dir.board_path()).unwrap().board;
     assert_eq!(back.rooms, s.board.rooms);
-    let back_sheet = back.rooms[0].clone();
-    assert_eq!(uuids(&back_sheet, &back), vec!["fp-u1", "fp-r1"]);
+    assert_eq!(area(&back, "z-ch1").components(&back), vec!["fp-u1", "fp-new"]);
     let mut again = Session::open(&dir.board_path()).unwrap();
     again.save(Some(dir.board_path().as_path())).unwrap();
     assert_eq!(std::fs::read_to_string(dir.board_path()).unwrap(), text);
+}
+
+// A group binding is by uuid: renaming the group keeps the room, and of two groups with the same
+// name each room picks its own group.
+#[test]
+fn room_group_binding_is_by_uuid() {
+    let dir = TmpDir::new("group");
+    let renamed = BOARD.replacen(r#"(group "grp" (uuid "g-1")"#, r#"(group "renamed" (uuid "g-1")"#, 1);
+    std::fs::write(dir.board_path(), renamed).unwrap();
+    let mut s = Session::open(&dir.board_path()).unwrap();
+    s.board.zones.push(room_zone("z-g1"));
+    s.board.zones.push(room_zone("z-g2"));
+    s.board.rooms.insert("z-g1".into(), RoomBinding::Group("g-1".into()));
+    s.board.rooms.insert("z-g2".into(), RoomBinding::Group("g-2".into()));
+    assert_eq!(area(&s.board, "z-g1").components(&s.board), vec!["fp-u1", "fp-c1"]);
+    assert_eq!(area(&s.board, "z-g2").components(&s.board), vec!["fp-r1"]);
 }
 
 // A group binding names no group on the board: the room has no components.
 #[test]
 fn room_with_unknown_group_has_no_components() {
     let mut b = Board::new();
-    b.footprints.push(footprint("fp-a", "x.kicad_sch", &[]));
-    b.groups.push(Group {
-        name: "other".into(),
-        uuid: "g".into(),
-        members: vec!["fp-a".into()],
-    });
-    let room = Room {
+    b.footprints.push(footprint("fp-a", "x.kicad_sch", "X", &[]));
+    let room = RuleArea {
         uuid: "r".into(),
-        name: "r".into(),
-        binding: RoomBinding::Group("missing".into()),
+        room: Some(RoomBinding::Group("missing".into())),
+        ..Default::default()
     };
     assert!(room.components(&b).is_empty());
+}
+
+// A rule area that is not a room has no components.
+#[test]
+fn rule_area_without_binding_is_not_a_room() {
+    let mut b = Board::new();
+    b.footprints.push(footprint("fp-a", "x.kicad_sch", "X", &["rf"]));
+    let area = RuleArea { uuid: "r".into(), ..Default::default() };
+    assert!(area.components(&b).is_empty());
 }

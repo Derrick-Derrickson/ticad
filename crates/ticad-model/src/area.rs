@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 
 use crate::board::{Board, Zone};
+use crate::footprint::Footprint;
 use crate::ext::{self, ExtError, Value};
 use crate::layer::{LayerId, LayerSet};
 use crate::units::Point;
@@ -92,6 +93,9 @@ pub struct RuleArea {
     pub layers: LayerSet,
     pub forbids: Forbids,
     pub keep_in: Option<KeepIn>,
+    /// The room binding, when the area is a room (REQ_BRD_140). Set from the board's bindings by
+    /// [`crate::board::Board::areas`]; `None` for an ordinary rule area.
+    pub room: Option<RoomBinding>,
 }
 
 impl RuleArea {
@@ -111,7 +115,28 @@ impl RuleArea {
                 footprint: k.footprints,
             },
             keep_in: k.keep_in,
+            room: None,
         })
+    }
+
+    /// Uuids of the footprints this area's room binding selects on `b`, in board order; empty
+    /// when the area is not a room. Evaluated on every call, so parts added later belong to the room.
+    pub fn components(&self, b: &Board) -> Vec<String> {
+        let Some(binding) = &self.room else { return Vec::new() };
+        let select = |pred: &dyn Fn(&Footprint) -> bool| -> Vec<String> {
+            b.footprints.iter().filter(|f| pred(f)).map(|f| f.uuid.clone()).collect()
+        };
+        match binding {
+            RoomBinding::Sheet(path) => {
+                select(&|f| f.prop("Sheetname").is_some_and(|n| format!("/{n}/") == *path))
+            }
+            RoomBinding::Class(class) => select(&|f| f.component_class.iter().any(|c| c == class)),
+            RoomBinding::Group(uuid) => {
+                let Some(gi) = b.groups.iter().position(|g| g.uuid == *uuid) else { return Vec::new() };
+                let members: std::collections::HashSet<String> = b.members_deep(gi).into_iter().collect();
+                select(&|f| members.contains(&f.uuid))
+            }
+        }
     }
 
     /// Whether an object of `kind` whose geometry is `shape` (a polygon, or a single point)
@@ -134,46 +159,23 @@ impl RuleArea {
     }
 }
 
-/// Board-level extension property holding the rooms, in board order.
+/// Extension property holding the room bindings, keyed by the uuid of the room's keep-out zone.
 pub const ROOMS_KEY: &str = "rooms";
 
 /// What a room's components are chosen by. The binding is what is stored; the components
-/// follow the board when they are asked for ([`Room::components`]).
+/// follow the board when they are asked for ([`RuleArea::components`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RoomBinding {
-    /// Footprints whose `Sheetfile` property names this schematic sheet file.
+    /// Footprints on this hierarchical sheet path, written `/Ch1/`. The path is `/` plus the
+    /// footprint's `Sheetname` property (the name of its sheet instance) plus `/`. Two instances of
+    /// one sheet file have different names, so each instance is its own room. KiCad stores only
+    /// the leaf sheet name here, so a sheet nested under another is matched by its own name.
     Sheet(String),
     /// Footprints that belong to this component class.
     Class(String),
-    /// Members of the group with this name, nested groups included.
+    /// Members of the group with this uuid, nested groups included. The uuid is the key, not the
+    /// name, so renaming the group keeps the room and names need not be unique.
     Group(String),
-}
-
-/// A room: a named area bound to a set of components (REQ_BRD_140).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Room {
-    pub uuid: String,
-    pub name: String,
-    pub binding: RoomBinding,
-}
-
-impl Room {
-    /// The uuids of the footprints the binding selects on `b`, in board order. Evaluated on
-    /// every call, so parts added to the sheet, the class or the group later belong to the room.
-    pub fn components(&self, b: &Board) -> Vec<String> {
-        let select = |pred: &dyn Fn(&crate::footprint::Footprint) -> bool| -> Vec<String> {
-            b.footprints.iter().filter(|f| pred(f)).map(|f| f.uuid.clone()).collect()
-        };
-        match &self.binding {
-            RoomBinding::Sheet(file) => select(&|f| f.prop("Sheetfile") == Some(file.as_str())),
-            RoomBinding::Class(class) => select(&|f| f.component_class.iter().any(|c| c == class)),
-            RoomBinding::Group(name) => {
-                let Some(gi) = b.groups.iter().position(|g| g.name == *name) else { return Vec::new() };
-                let members: std::collections::HashSet<String> = b.members_deep(gi).into_iter().collect();
-                select(&|f| members.contains(&f.uuid))
-            }
-        }
-    }
 }
 
 fn binding_parts(b: &RoomBinding) -> (&'static str, &str) {
@@ -193,29 +195,26 @@ fn binding_from(kind: &str, value: &str) -> Option<RoomBinding> {
     }
 }
 
-fn rooms_value(rooms: &[Room]) -> Value {
+fn rooms_value(rooms: &BTreeMap<String, RoomBinding>) -> Value {
     let s = |x: &str| Value::Str(x.to_owned());
-    Value::List(
+    Value::Map(
         rooms
             .iter()
-            .map(|r| {
-                let (kind, value) = binding_parts(&r.binding);
-                Value::List(vec![s(&r.uuid), s(&r.name), s(kind), s(value)])
+            .map(|(uuid, b)| {
+                let (kind, value) = binding_parts(b);
+                (uuid.clone(), Value::List(vec![s(kind), s(value)]))
             })
             .collect(),
     )
 }
 
-fn rooms_from(v: &Value) -> Option<Vec<Room>> {
-    let Value::List(items) = v else { return None };
-    items
-        .iter()
-        .map(|it| {
+fn rooms_from(v: &Value) -> BTreeMap<String, RoomBinding> {
+    let Value::Map(m) = v else { return BTreeMap::new() };
+    m.iter()
+        .filter_map(|(uuid, it)| {
             let Value::List(f) = it else { return None };
-            let [Value::Str(uuid), Value::Str(name), Value::Str(kind), Value::Str(value)] = f.as_slice() else {
-                return None;
-            };
-            Some(Room { uuid: uuid.clone(), name: name.clone(), binding: binding_from(kind, value)? })
+            let [Value::Str(kind), Value::Str(value)] = f.as_slice() else { return None };
+            Some((uuid.clone(), binding_from(kind, value)?))
         })
         .collect()
 }
@@ -225,34 +224,49 @@ fn marks(b: &Board) -> BTreeMap<String, KeepIn> {
     b.zones.iter().filter_map(|z| z.keepout.as_ref()?.keep_in.map(|k| (z.uuid.clone(), k))).collect()
 }
 
-/// Read the keep-in marks into the zones of `b`, which must already be read, and the rooms.
-/// Absent data leaves the zones and the rooms as they are.
+/// Read the keep-in marks into the zones of `b`, which must already be read, and the room
+/// bindings. A mark on a zone that has no keepout flags starts a keepout with no flags set, so the
+/// mark survives a save. Absent data leaves the zones and the rooms as they are.
 pub fn read(b: &mut Board, root: &Sexpr) {
     read_marks(b, root);
-    if let Some(rooms) = ext::get_value(root, ROOMS_KEY).as_ref().and_then(rooms_from) {
-        b.rooms = rooms;
+    if let Some(v) = ext::get_value(root, ROOMS_KEY) {
+        b.rooms = rooms_from(&v);
     }
 }
 
 fn read_marks(b: &mut Board, root: &Sexpr) {
     let Some(Value::Map(m)) = ext::get_value(root, KEY) else { return };
     for z in b.zones.iter_mut() {
-        let Some(k) = z.keepout.as_mut() else { continue };
-        if let Some(Value::Str(s)) = m.get(&z.uuid) {
-            k.keep_in = KeepIn::parse(s);
+        let parsed = match m.get(&z.uuid) {
+            Some(Value::Str(s)) => KeepIn::parse(s),
+            _ => continue,
+        };
+        match (z.keepout.as_mut(), parsed) {
+            (Some(k), _) => k.keep_in = parsed,
+            (None, Some(_)) => z.keepout = Some(crate::board::Keepout { keep_in: parsed, ..Default::default() }),
+            (None, None) => {}
         }
     }
 }
 
-/// Write the keep-in marks and the rooms into `root` (the `kicad_pcb` node). With no marks, or
-/// no rooms, the property is removed, so a mark whose zone was deleted does not survive.
+/// Write the keep-in marks and the room bindings into `root` (the `kicad_pcb` node). A binding
+/// is written only for a keep-out zone of the board, so a room whose zone was deleted does not
+/// survive. With no marks, or no rooms, the property is removed.
 pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
     write_marks(b, root)?;
-    if b.rooms.is_empty() {
+    let rule_zones: std::collections::HashSet<&str> =
+        b.zones.iter().filter(|z| z.keepout.is_some()).map(|z| z.uuid.as_str()).collect();
+    let rooms: BTreeMap<String, RoomBinding> = b
+        .rooms
+        .iter()
+        .filter(|(uuid, _)| rule_zones.contains(uuid.as_str()))
+        .map(|(uuid, r)| (uuid.clone(), r.clone()))
+        .collect();
+    if rooms.is_empty() {
         ext::remove(root, ROOMS_KEY);
         return Ok(());
     }
-    ext::set_value(root, ROOMS_KEY, &rooms_value(&b.rooms))
+    ext::set_value(root, ROOMS_KEY, &rooms_value(&rooms))
 }
 
 fn write_marks(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {

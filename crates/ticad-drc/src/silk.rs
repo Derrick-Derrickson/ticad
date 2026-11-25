@@ -1,6 +1,7 @@
 //! Silkscreen checks, after KiCad: silk clipped by the board edge (`silk_edge_clearance`) and
 //! silk over a solder mask opening (`silk_over_copper`).
 
+use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use crate::{fan_some, fan_vecs, Violation};
 use ticad_geom::prim::{gap, pt_in_poly, Prim, P};
 use ticad_geom::ItemRef;
@@ -26,16 +27,16 @@ fn silk_items(b: &Board) -> Vec<SilkItem> {
     let silk = |l: LayerId| l == LayerId::F_SILKS || l == LayerId::B_SILKS;
     let mut v = Vec::new();
     for (i, g) in b.graphics.iter().enumerate().filter(|(_, g)| silk(g.layer) && !outline_font(g)) {
-        let prims = ticad_geom::index::graphic_prims(g);
+        let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, None, g));
         v.push(SilkItem { item: ItemRef::Graphic(i as u32), layer: g.layer, bbox: bbox_of(&prims), prims });
     }
     for (ti, t) in b.texts.iter().enumerate().filter(|(_, t)| silk(t.layer)) {
-        let prims = ticad_geom::index::text_prims(t);
+        let prims = ticad_geom::index::text_prims(&resolved_text(b, None, t));
         v.push(SilkItem { item: ItemRef::Text(ti as u32), layer: t.layer, bbox: bbox_of(&prims), prims });
     }
     for (fi, f) in b.footprints.iter().enumerate() {
         for (gi, g) in f.board_graphics().filter(|(_, g)| silk(g.layer) && !outline_font(g)) {
-            let prims = ticad_geom::index::graphic_prims(g);
+            let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, Some(f), g));
             v.push(SilkItem { item: ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 }, layer: g.layer, bbox: bbox_of(&prims), prims });
         }
     }
@@ -53,11 +54,11 @@ fn edges(b: &Board) -> Vec<(ItemRef, Vec<Prim>)> {
     };
     let mut v = Vec::new();
     for (i, g) in b.graphics.iter().enumerate().filter(|(_, g)| edge(g.layer)) {
-        v.push((ItemRef::Graphic(i as u32), prims(g)));
+        v.push((ItemRef::Graphic(i as u32), prims(&resolved_graphic(b, None, g))));
     }
     for (fi, f) in b.footprints.iter().enumerate() {
         for (gi, g) in f.board_graphics().filter(|(_, g)| edge(g.layer)) {
-            v.push((ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 }, prims(g)));
+            v.push((ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 }, prims(&resolved_graphic(b, Some(f), g))));
         }
     }
     v
@@ -147,7 +148,7 @@ pub fn silk_over_copper(b: &Board) -> Vec<Violation> {
     };
     for (i, g) in b.graphics.iter().enumerate() {
         if let Some(side) = mask_side(g.layer) {
-            let prims = ticad_geom::index::graphic_prims(g);
+            let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, None, g));
             if !prims.is_empty() {
                 openings.push((ItemRef::Graphic(i as u32), side, prims.clone(), bbox_of(&prims)));
             }
@@ -155,7 +156,7 @@ pub fn silk_over_copper(b: &Board) -> Vec<Violation> {
     }
     for (ti, t) in b.texts.iter().enumerate() {
         if let Some(side) = mask_side(t.layer) {
-            let prims = ticad_geom::index::text_prims(t);
+            let prims = ticad_geom::index::text_prims(&resolved_text(b, None, t));
             if !prims.is_empty() {
                 openings.push((ItemRef::Text(ti as u32), side, prims.clone(), bbox_of(&prims)));
             }
@@ -164,7 +165,7 @@ pub fn silk_over_copper(b: &Board) -> Vec<Violation> {
     for (fi, f) in b.footprints.iter().enumerate() {
         for (gi, g) in f.board_graphics() {
             if let Some(side) = mask_side(g.layer) {
-                let prims = ticad_geom::index::graphic_prims(g);
+                let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, Some(f), g));
                 if !prims.is_empty() {
                     openings.push((ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 }, side, prims.clone(), bbox_of(&prims)));
                 }

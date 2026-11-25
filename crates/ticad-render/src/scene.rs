@@ -9,6 +9,7 @@ use lyon_tessellation::geom::point;
 use lyon_tessellation::path::Path;
 use lyon_tessellation::{BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, VertexBuffers};
 use ticad_model::geom::{arc_points, pad_polygon};
+use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::{Board, Graphic, GraphicGeom, LayerId, NetId, PadKind, PadShape, Point, Shape, TrackGeom};
 
 #[repr(C)]
@@ -52,7 +53,7 @@ fn mm(p: Point) -> [f32; 2] {
 const ARC_ERR: f64 = 2_000.0;
 
 impl Scene {
-    pub fn build(b: &Board) -> Scene {
+    pub fn build(b: &Board, fonts: &ticad_model::font::FontDb) -> Scene {
         let mut s = Scene::default();
         let bb = b.bbox();
         let (lo, hi) = (mm(bb.min), mm(bb.max));
@@ -83,14 +84,14 @@ impl Scene {
         }
         for f in &b.footprints {
             for (_, g) in f.board_graphics() {
-                s.add_graphic(g);
+                s.add_graphic(&resolved_graphic(b, Some(f), g), fonts);
             }
             for p in &f.pads {
                 for l in p.layers.iter() {
                     if (p.kind == PadKind::NpThruHole || p.kind.is_aperture_only()) && l.is_copper() {
                         continue;
                     }
-                    s.add_pad(p, l);
+                    s.add_pad(p, l, fonts);
                 }
                 if let Some(d) = &p.drill {
                     let c = p.pos + d.offset.rotated(p.angle);
@@ -101,11 +102,12 @@ impl Scene {
             }
         }
         for g in &b.graphics {
-            s.add_graphic(g);
+            s.add_graphic(&resolved_graphic(b, None, g), fonts);
         }
         for t in &b.texts {
+            let t = resolved_text(b, None, t);
             let g = s.layer(SceneLayer::Board(t.layer));
-            crate::text::text_item(g, t, Point::ZERO, 0.0);
+            crate::text::text_item(fonts, g, &t, Point::ZERO, 0.0);
         }
         for z in &b.zones {
             if z.keepout.is_some() {
@@ -123,7 +125,7 @@ impl Scene {
         self.layers.entry(l).or_default()
     }
 
-    fn add_pad(&mut self, p: &ticad_model::Pad, l: LayerId) {
+    fn add_pad(&mut self, p: &ticad_model::Pad, l: LayerId, fonts: &ticad_model::font::FontDb) {
         let owned;
         let p = if p.padstack.is_per_layer() {
             owned = p.on_layer(l);
@@ -149,14 +151,14 @@ impl Scene {
                     if matches!(prim.geom, GraphicGeom::Poly(_)) {
                         prim.filled = true;
                     }
-                    self.add_graphic(&prim);
+                    self.add_graphic(&prim, fonts);
                 }
             }
             _ => fill_poly(g, &[pad_polygon(p, ARC_ERR).as_slice()], p.net),
         }
     }
 
-    fn add_graphic(&mut self, gr: &Graphic) {
+    fn add_graphic(&mut self, gr: &Graphic, fonts: &ticad_model::font::FontDb) {
         let r = (gr.width as f64 / 2e6) as f32;
         let net = gr.net;
         let g = self.layer(SceneLayer::Board(gr.layer));
@@ -198,7 +200,7 @@ impl Scene {
                     }
                 }
             }
-            GraphicGeom::Text { item, .. } => crate::text::text_item(g, item, Point::ZERO, 0.0),
+            GraphicGeom::Text { item, .. } => crate::text::text_item(fonts, g, item, Point::ZERO, 0.0),
         }
     }
 }

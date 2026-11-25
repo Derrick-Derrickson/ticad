@@ -3450,14 +3450,18 @@ name = "ticad-model"
 version = "0.2.0"
 dependencies = [
  "clipper2",
+ "harfrust",
  "rayon",
  "serde_json",
  "ticad-core",
  "ticad-drc",
  "ticad-fab",
  "ticad-geom",
+ "ticad-platform",
  "ticad-project",
  "ticad-sexpr",
+ "ticad-zone",
+ "ttf-parser",
  "uuid",
 ]
 

@@ -57,11 +57,12 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             _ => Rect::EMPTY,
         },
         Op::RemoveVia { uuid } => b.vias.by_uuid(uuid).and_then(|i| b.vias.get(i)).map_or(Rect::EMPTY, via),
-        Op::PlaceFootprint { reference, .. } => b.footprint(reference).map_or(Rect::EMPTY, fp),
-        Op::SetPadNet { reference, pad, .. } => b
+        Op::PlaceFootprint { reference, .. } | Op::FlipFootprint { reference, .. } => b.footprint(reference).map_or(Rect::EMPTY, fp),
+        Op::SetPadNet { reference, pad, .. } | Op::SetPadPin { reference, pad, .. } => b
             .footprint(reference)
             .and_then(|f| f.pads.iter().find(|p| p.number == *pad))
             .map_or(Rect::EMPTY, pad_bbox),
+        Op::SetPadPinAt { reference, index, .. } => b.footprint(reference).and_then(|f| f.pads.get(*index)).map_or(Rect::EMPTY, pad_bbox),
         Op::SetZoneFills { .. } => return None,
         Op::Add(item) | Op::Insert { item, .. } => return item_bounds(item),
         Op::AddPad { pad, .. } => pad_bbox(pad),
@@ -277,6 +278,7 @@ impl Session {
             }
         }
         inv.reverse();
+        ticad_model::annot::dimension::refresh_all(&mut self.board);
         let title = title.map_or_else(|| label(&inv), str::to_owned);
         self.hist.push(title, self.user, inv);
         self.touch(changes);
@@ -286,6 +288,7 @@ impl Session {
     /// Replace the whole board (e.g. accepting an agent's branch) as one revision.
     pub fn replace_board(&mut self, b: Board) {
         self.board = b;
+        ticad_model::annot::dimension::refresh_all(&mut self.board);
         self.hist.clear();
         self.touch_whole_board();
     }
@@ -323,6 +326,7 @@ impl Session {
             }
         }
         inv.reverse();
+        ticad_model::annot::dimension::refresh_all(&mut self.board);
         (inv, changes)
     }
 
@@ -434,6 +438,10 @@ impl Session {
 
     pub fn save(&mut self, path: Option<&Path>) -> Result<PathBuf, SessionError> {
         let p = path.map(Path::to_owned).or_else(|| self.path.clone()).ok_or_else(|| SessionError("no path".into()))?;
+        let refused = crate::save::unwritable(&self.orig_board, &self.board);
+        if !refused.is_empty() {
+            return Err(SessionError(format!("not saved, the board has changes this save cannot write:\n{}", refused.join("\n"))));
+        }
         let s = self.to_kicad_string();
         std::fs::write(&p, s).map_err(|e| SessionError(format!("write {}: {e}", p.display())))?;
         if Some(&p) == self.path.as_ref() {
@@ -461,10 +469,10 @@ fn label(inv: &[Op]) -> String {
             Op::AddTrack(_) => rt += 1,
             Op::RemoveVia { .. } => av += 1,
             Op::AddVia(_) => rv += 1,
-            Op::PlaceFootprint { reference, .. } => moved.push(reference),
+            Op::PlaceFootprint { reference, .. } | Op::FlipFootprint { reference, .. } => moved.push(reference),
             Op::SetZoneFills { .. } => fills += 1,
             Op::SetNet { .. } | Op::SetPadNet { .. } => nets += 1,
-            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::Group(_) => other += 1,
+            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::SetPadPin { .. } | Op::SetPadPinAt { .. } | Op::Group(_) => other += 1,
         }
     }
     let mut parts = Vec::new();
