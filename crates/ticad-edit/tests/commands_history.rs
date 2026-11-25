@@ -77,7 +77,7 @@ fn commands_history_specs_complete() {
     let mut r = ticad_edit::Registry::new();
     history::register(&mut r).unwrap();
     let ids: Vec<_> = r.iter().map(|s| s.id.as_str()).collect();
-    assert_eq!(ids, ["checkpoint.diff", "checkpoint.restore", "checkpoint.save", "edit.redo", "edit.undo"]);
+    assert_eq!(ids, ["checkpoint.diff", "checkpoint.restore", "checkpoint.save", "edit.redo", "edit.undo", "history.depth", "history.jump", "history.list"]);
     for s in r.iter() {
         assert!(!s.title.is_empty() && !s.description.is_empty(), "{}", s.id);
         assert!(s.tl_short.is_some() && s.mcp_name.is_some(), "{}", s.id);

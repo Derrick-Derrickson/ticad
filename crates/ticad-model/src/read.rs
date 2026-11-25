@@ -102,7 +102,8 @@ pub fn read_footprint_file(src: &str) -> Result<(Footprint, Vec<Finding>), ReadE
     b.layers = crate::integrity::library_layers().into_iter().map(|id| LayerDef { id, kind: "signal".into(), user_name: None, function: None }).collect();
     let copper = b.copper_layers();
     let legacy = Default::default();
-    let mut ctx = Ctx::new(copper, &legacy);
+    let stack = b.stack.clone();
+    let mut ctx = Ctx::new(copper, &legacy, &stack);
     let mut fp = read_footprint(&mut ctx, &tree);
     let map: Vec<NetId> = ctx.nets.iter().map(|n| b.intern_net(n)).collect();
     remap_footprint(&mut fp, &map);
@@ -115,7 +116,7 @@ pub fn read_footprint_file(src: &str) -> Result<(Footprint, Vec<Finding>), ReadE
 /// file uses to the board's nets. None for a node that is not an item.
 pub fn item_from_node(b: &mut Board, node: &Sexpr, legacy: &std::collections::HashMap<String, NetId>) -> Option<Item> {
     let copper = b.copper_layers();
-    let piece = read_top(node, legacy, copper);
+    let piece = read_top(node, legacy, copper, &b.stack);
     let map: Vec<NetId> = piece.nets.iter().map(|n| b.intern_net(n)).collect();
     Some(match piece.item? {
         TopItem::Track(mut t) => {
@@ -305,13 +306,15 @@ struct Ctx<'a> {
     copper: LayerSet,
     /// Legacy numbered nets: number -> NetId (interned before the fan-out).
     legacy: &'a std::collections::HashMap<String, NetId>,
+    /// The board's stack, read before the fan-out: back-drill stop layers resolve against it.
+    stack: &'a crate::stack::LayerStack,
     /// Net names asked for, in call order; `NetId(LOCAL_NET | k)` stands for entry `k`.
     nets: Vec<String>,
 }
 
 impl<'a> Ctx<'a> {
-    fn new(copper: LayerSet, legacy: &'a std::collections::HashMap<String, NetId>) -> Self {
-        Ctx { copper, legacy, nets: Vec::new() }
+    fn new(copper: LayerSet, legacy: &'a std::collections::HashMap<String, NetId>, stack: &'a crate::stack::LayerStack) -> Self {
+        Ctx { copper, legacy, stack, nets: Vec::new() }
     }
     fn local_net(&mut self, name: &str) -> NetId {
         self.nets.push(name.to_owned());
@@ -391,7 +394,8 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     }
 
     // Every top-level element is read by its own task; results come back in file order.
-    let pieces = par_items(root.args(), &NoCtx, |_, item, _| read_top(item, &legacy, copper)).expect("NoCtx never cancels");
+    let stack = &b.stack;
+    let pieces = par_items(root.args(), &NoCtx, |_, item, _| read_top(item, &legacy, copper, stack)).expect("NoCtx never cancels");
     for piece in pieces {
         // Net names are interned in the order the reader asked for them, as a sequential read would.
         let map: Vec<NetId> = piece.nets.iter().map(|n| b.intern_net(n)).collect();
@@ -435,6 +439,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::items::read(&mut b, root);
     crate::area::read(&mut b, root);
     crate::padstack::read_board(&mut b, root);
+    crate::padstack::read_drills(&mut b, root);
     crate::drill_info::read(&mut b, root);
     // After the nets are interned: a pin pair names its net, which must be on the board.
     crate::pinpair::read(&mut b, root);
@@ -460,8 +465,8 @@ enum TopItem {
     Table(crate::annot::Table),
 }
 
-fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, copper: LayerSet) -> Piece {
-    let mut ctx = Ctx::new(copper, legacy);
+fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, copper: LayerSet, stack: &crate::stack::LayerStack) -> Piece {
+    let mut ctx = Ctx::new(copper, legacy, stack);
     let built = match item.head() {
         Some("segment") => Some(TopItem::Track(Track {
             geom: TrackGeom::Segment { a: child_pt(item, "start").unwrap_or_default(), b: child_pt(item, "end").unwrap_or_default() },
@@ -496,7 +501,7 @@ fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, cop
                 net: ctx.net(item),
                 locked: yes(item, "locked"),
                 unused: unused_layers(item),
-                padstack: item.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &PadShape::Circle)).unwrap_or_default(),
+                padstack: via_padstack(item, ctx.stack),
                 uuid: item.child_str("uuid").unwrap_or("").to_owned(),
                 drill_info: DrillInfo::default(),
             }))
@@ -511,6 +516,13 @@ fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, cop
         _ => None,
     };
     Piece { item: built, nets: ctx.nets }
+}
+
+/// The padstack of a via node: its per-layer sizes and its back-drill and post-machining nodes.
+fn via_padstack(item: &Sexpr, stack: &crate::stack::LayerStack) -> crate::padstack::Padstack {
+    let mut p = item.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &PadShape::Circle)).unwrap_or_default();
+    p.read_drill_nodes(item, stack);
+    p
 }
 
 /// Replace the task-local net references of a read item by the board's ids.
@@ -718,21 +730,11 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     }
     let mut graphics = Vec::new();
     let mut pads = Vec::new();
-    // Footprint-level clearance override applies to its pads (PAD::GetClearanceOverrides).
-    let fp_clearance = e.child("clearance").map(|c| mm(c.arg(0)));
-    let fp_zone_connect = e.child("zone_connect").and_then(|z| z.arg(0)).and_then(|a| a.as_str()).and_then(|t| t.parse().ok()).map(ZoneConnection::from_pad_code);
+    // Footprint-level overrides stay on the footprint and apply to its pads through
+    // `Pad::effective` (REQ_LIB_053); they are not copied onto the pads.
     for c in e.args() {
         match c.head() {
-            Some("pad") => {
-                let mut p = read_pad(ctx, c, xf);
-                if p.clearance.is_none() {
-                    p.clearance = fp_clearance;
-                }
-                if p.zone_connect.is_none() {
-                    p.zone_connect = fp_zone_connect;
-                }
-                pads.push(p)
-            }
+            Some("pad") => pads.push(read_pad(ctx, c, xf)),
             Some(h) if h.starts_with("fp_") || h == "property" => {
                 if let Some(g) = read_graphic(ctx, c, Some(xf)) {
                     graphics.push(g);
@@ -759,6 +761,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     }
     Footprint {
         heights: Default::default(),
+        overrides: crate::footprint::read_overrides(e),
         sheet_path: e.child_str("sheetname").unwrap_or("").to_owned(),
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,
@@ -878,7 +881,8 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         }
         d => (pos, d, shape),
     };
-    let padstack = e.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &shape)).unwrap_or_default();
+    let mut padstack = e.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &shape)).unwrap_or_default();
+    padstack.read_drill_nodes(e, ctx.stack);
     Pad {
         number: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         kind,

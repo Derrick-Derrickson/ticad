@@ -83,7 +83,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.aliases = vec!["zone".into()];
     s.tl_short = Some("zone".into());
     s.mcp_name = Some("zone_add".into());
-    s.params = vec![text_or("net"), ParamSpec::required("layers", ParamType::TextList), text_or("settings").rest(), list("rect", ParamType::NumList), list("points", ParamType::PointList)];
+    s.params = vec![text_or("net").doc("Net of the zone; omit for a rule area (keepout)."), ParamSpec::required("layers", ParamType::TextList).doc("Layers, e.g. [\"In1.Cu\"] or \"F.Cu,B.Cu\"."), text_or("settings").rest().doc("key=value settings, space-separated: clearance=0.2 min=0.25 priority=1 thermal=0.5,0.5 connect=thermal|solid|none islands=remove|keep|AREA name=N; for rule areas tracks=no vias=yes pads=yes pour=no footprints=yes."), list("rect", ParamType::NumList).doc("Rectangle [x0, y0, x1, y1] in mm (default: the board outline)."), list("points", ParamType::PointList).doc("Or a polygon [[x, y], ...] in mm.")];
     s.example = Some("zone GND F.Cu 100,100 110,110 clearance=0.3".into());
     r.register(s, Box::new(|e, p| add(e, Some(p.str("net").unwrap_or("")).filter(|n| !n.is_empty()), p)))?;
 
@@ -98,13 +98,16 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(s, Box::new(|e, p| add(e, None, p)))?;
 
     let mut s = CommandSpec::new("zone.set", "Change zone settings");
-    s.description = "Change settings of zones and rule areas selected by name, NET, NET@LAYER or uuid prefix (see zone.list), given as bare key=value words as for zone.add, then refill.".into();
+    s.description = "Change settings of zones and rule areas selected by name, NET, NET@LAYER or uuid prefix (see zone_list), given as bare key=value words as for zone_add, then refill.".into();
     s.keywords = vec!["zone".into(), "clearance".into(), "priority".into()];
     s.menu = Some("Edit/Zone settings".into());
     s.aliases = vec!["zoneset".into()];
     s.tl_short = Some("zoneset".into());
     s.mcp_name = Some("zone_set".into());
-    s.params = vec![ParamSpec::required("select", ParamType::Text), ParamSpec::required("settings", ParamType::Text).rest()];
+    s.params = vec![
+        ParamSpec::required("select", ParamType::Text).doc("Zone name, NET, NET@LAYER, or uuid prefix."),
+        ParamSpec::required("settings", ParamType::Text).rest().doc("key=value settings, space-separated, as for zone_add."),
+    ];
     s.example = Some("zoneset GND clearance=0.25".into());
     r.register(
         s,
@@ -139,7 +142,10 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.aliases = vec!["netclass".into()];
     s.tl_short = Some("netclass".into());
     s.mcp_name = Some("netclass_set".into());
-    s.params = vec![ParamSpec::required("name", ParamType::Text), ParamSpec::required("settings", ParamType::Text).rest()];
+    s.params = vec![
+        ParamSpec::required("name", ParamType::Text).doc("Netclass name; created when it does not exist yet."),
+        ParamSpec::required("settings", ParamType::Text).rest().doc("key=value settings, space-separated: clearance=0.15 width=0.25 via=0.6/0.3 nets=GND,+3V3,/USB* (net patterns, * and ? wildcards)."),
+    ];
     s.example = Some("netclass Power width=0.5".into());
     r.register(
         s,

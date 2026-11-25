@@ -1,6 +1,7 @@
 //! Pads.
 
 use crate::board::{Drill, NetId, PadKind, PadShape, UnusedLayers, ZoneConnection};
+use crate::footprint::Footprint;
 use crate::layer::{LayerId, LayerSet};
 use crate::padstack::Padstack;
 use crate::units::{Nm, Point};
@@ -112,7 +113,28 @@ pub fn pad_to_die_key(uuid: &str) -> String {
     format!("pad_to_die.{uuid}")
 }
 
+/// The clearance, mask, paste and zone connection a pad resolves to on its footprint (REQ_LIB_053).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EffectiveOverrides {
+    pub clearance: Option<Nm>,
+    pub mask_margin: Option<Nm>,
+    pub paste_margin: Option<Nm>,
+    pub zone_connect: Option<ZoneConnection>,
+}
+
 impl Pad {
+    /// The overrides this pad resolves to on `fp`: its own value where it sets one, else the
+    /// footprint's. Paste margin is footprint-level until pads carry their own (T1.114).
+    pub fn effective(&self, fp: &Footprint) -> EffectiveOverrides {
+        let o = &fp.overrides;
+        EffectiveOverrides {
+            clearance: self.clearance.or(o.clearance),
+            mask_margin: self.mask_margin.or(o.mask_margin),
+            paste_margin: o.paste_margin,
+            zone_connect: self.zone_connect.or(o.zone_connect),
+        }
+    }
+
     /// Is the hole plated? A pad's plating is its kind: every kind but `np_thru_hole` is plated.
     pub fn is_plated(&self) -> bool {
         self.kind != PadKind::NpThruHole
