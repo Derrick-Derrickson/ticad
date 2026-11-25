@@ -1,5 +1,7 @@
 //! Lossless save: the original s-expression tree is kept; only nodes for edited items are
-//! regenerated, so everything ticad does not model yet survives byte-for-byte.
+//! regenerated, so everything ticad does not model yet survives byte-for-byte. A change the
+//! writers cannot express is reported by [`unwritable`] and refused by the session's save, never
+//! dropped from the file.
 
 use std::collections::{HashMap, HashSet};
 use ticad_model::*;
@@ -22,6 +24,13 @@ pub(crate) fn fmt_angle(x: f64) -> String {
     let s = format!("{r}");
     if s == "-0" { "0".into() } else { s }
 }
+
+/// First file version whose graphic items carry `(fill yes|no)` (KiCad 9). Older files write
+/// `(fill solid|none)`.
+const FILL_YESNO_SINCE: u32 = 20241229;
+/// First file version whose graphic items carry `(stroke (width ..) (type ..))`. Older files write
+/// `(width ..)` directly. Used only for a graphic that has no loaded node to copy the form from.
+const STROKE_SINCE: u32 = 20221018;
 
 struct NetFmt {
     legacy: Option<HashMap<String, u32>>,
@@ -76,9 +85,110 @@ pub fn via_node(b: &Board, v: &Via, nf: &NetFmtHandle) -> Sexpr {
     l(n)
 }
 
+/// Children of a loaded graphic node that the writer generates itself. Any other child (for
+/// example `(locked yes)`) is carried over from the loaded node.
+const GRAPHIC_GENERATED: [&str; 11] = ["start", "end", "mid", "center", "pts", "stroke", "width", "fill", "layer", "net", "uuid"];
+
+/// A board-level graphic (`gr_line`, `gr_rect`, `gr_circle`, `gr_arc`, `gr_poly`) as KiCad writes
+/// it, in the file version's syntax. `loaded` is the node the graphic was read from, if any: its
+/// stroke type and unknown children are kept, and its stroke form (`(width ..)` or `(stroke ..)`)
+/// is kept. `None` for a geometry this writer does not produce (text), so the caller keeps the
+/// loaded node, and [`unwritable`] refuses the change.
+pub fn graphic_node(b: &Board, nf: &NetFmtHandle, g: &Graphic, loaded: Option<&Sexpr>) -> Option<Sexpr> {
+    graphic_node_as("gr_", b, nf, g, loaded)
+}
+
+/// [`graphic_node`] with the node-name prefix: `gr_` on the board, `fp_` in a footprint (whose
+/// graphic must already be in the footprint's own coordinates).
+fn graphic_node_as(prefix: &str, b: &Board, nf: &NetFmtHandle, g: &Graphic, loaded: Option<&Sexpr>) -> Option<Sexpr> {
+    // KiCad writes `fill` only for these; a line or an arc has no fill.
+    let (head, geom, fillable): (&str, Vec<Sexpr>, bool) = match &g.geom {
+        GraphicGeom::Simple(Shape::Segment { a: s, b: e }) => ("gr_line", vec![xy("start", *s), xy("end", *e)], false),
+        GraphicGeom::Simple(Shape::Rect { a: s, b: e }) => ("gr_rect", vec![xy("start", *s), xy("end", *e)], true),
+        GraphicGeom::Simple(Shape::Circle { center, radius }) => {
+            ("gr_circle", vec![xy("center", *center), xy("end", Point::new(center.x + radius, center.y))], true)
+        }
+        GraphicGeom::Simple(Shape::Arc { start, mid, end }) => ("gr_arc", vec![xy("start", *start), xy("mid", *mid), xy("end", *end)], false),
+        GraphicGeom::Poly(pts) => {
+            let mut p = vec![a("pts")];
+            p.extend(pts.iter().map(|q| xy("xy", *q)));
+            ("gr_poly", vec![l(p)], true)
+        }
+        GraphicGeom::Text { .. } => return None,
+    };
+    let old_form = match loaded {
+        Some(n) => n.child("stroke").is_none() && n.child("width").is_some(),
+        None => b.version != 0 && b.version < STROKE_SINCE,
+    };
+    let mut v = vec![a(head.replacen("gr_", prefix, 1))];
+    v.extend(geom);
+    let width = a(fmt_mm(g.width));
+    if old_form {
+        v.push(l(vec![a("width"), width]));
+    } else {
+        let stroke_type = loaded.and_then(|n| n.child("stroke")).and_then(|s| s.child_str("type")).unwrap_or("default");
+        v.push(l(vec![a("stroke"), l(vec![a("width"), width]), l(vec![a("type"), a(stroke_type)])]));
+    }
+    if fillable {
+        let fill = match (b.version >= FILL_YESNO_SINCE, g.filled) {
+            (true, true) => "yes",
+            (true, false) => "no",
+            (false, true) => "solid",
+            (false, false) => "none",
+        };
+        v.push(l(vec![a("fill"), a(fill)]));
+    }
+    v.push(l(vec![a("layer"), st(g.layer.name())]));
+    if !g.net.is_none() {
+        v.push(nf.0.node(b.net_name(g.net)));
+    }
+    if let Some(n) = loaded {
+        for c in n.as_list().unwrap_or(&[]).iter().skip(1) {
+            if !c.head().is_some_and(|h| GRAPHIC_GENERATED.contains(&h)) {
+                v.push(c.clone());
+            }
+        }
+    }
+    v.push(l(vec![a("uuid"), st(&g.uuid)]));
+    Some(l(v))
+}
+
 pub struct NetFmtHandle(NetFmt);
 
+/// KiCad's order of the top-level nodes of a board file: a new node goes after the last existing
+/// node of its own class or an earlier one, so footprints precede drawings, drawings precede
+/// tracks and vias, and those precede zones and groups.
+fn kicad_rank(head: &str) -> Option<u8> {
+    match head {
+        "footprint" => Some(1),
+        h if h.starts_with("gr_") => Some(2),
+        "segment" | "arc" | "via" => Some(3),
+        "zone" => Some(4),
+        "group" => Some(5),
+        _ => None,
+    }
+}
+
+/// Insert the new nodes into `out` where KiCad would write them. Nodes of the same class are
+/// ordered by uuid, so the file does not depend on the order the edits were made in.
+fn place_new(out: &mut Vec<Sexpr>, mut new: Vec<(String, Sexpr)>) {
+    let rank = |n: &Sexpr| n.head().and_then(kicad_rank);
+    new.sort_by(|x, y| (rank(&x.1), &x.0).cmp(&(rank(&y.1), &y.0)));
+    for (_, node) in new {
+        let Some(r) = rank(&node) else {
+            out.push(node);
+            continue;
+        };
+        let idx = match out.iter().rposition(|n| rank(n).is_some_and(|k| k <= r)) {
+            Some(i) => i + 1,
+            None => out.iter().position(|n| rank(n).is_some_and(|k| k > r)).unwrap_or(out.len()),
+        };
+        out.insert(idx, node);
+    }
+}
+
 /// Produce the updated tree for `b`, starting from `orig` (the tree the board was loaded from).
+/// Call [`unwritable`] first: a change it reports is not written here.
 pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let items = orig.as_list().unwrap_or(&[]);
     // Legacy numbered nets?
@@ -114,11 +224,14 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let orig_groups: HashMap<&str, &ticad_model::group::Group> = orig_board.groups.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let cur_groups: HashMap<&str, &ticad_model::group::Group> = b.groups.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let mut seen_groups: HashSet<String> = HashSet::new();
+    let orig_graphics: HashMap<&str, &Graphic> = orig_board.graphics.iter().map(|g| (g.uuid.as_str(), g)).collect();
+    let cur_graphics: HashMap<&str, &Graphic> = b.graphics.iter().map(|g| (g.uuid.as_str(), g)).collect();
+    let mut seen_graphics: HashSet<String> = HashSet::new();
 
     let mut out = Vec::with_capacity(items.len() + 16);
     let mut seen: HashSet<String> = HashSet::new();
     let mut last_net_decl = None;
-    for (i, it) in items.iter().enumerate() {
+    for it in items.iter() {
         let uuid = it.child_str("uuid").unwrap_or("");
         match it.head() {
             Some("net") => {
@@ -148,7 +261,7 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 None => {}
             },
             // A group node is kept as loaded unless that group changed; a removed group is dropped.
-            // Groups added since the load are appended after the loop.
+            // Groups added since the load are placed after the loop.
             Some("group") => {
                 let guuid = ticad_model::group::Group::from_node(it).uuid;
                 match (cur_groups.get(guuid.as_str()), orig_groups.get(guuid.as_str())) {
@@ -173,30 +286,30 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 None => out.push(it.clone()),
             },
             Some("zone") => match (cur_zones.get(uuid), orig_zones.get(uuid)) {
-                (Some(z), Some(o)) if z.fills != o.fills => out.push(patch_zone_fills(it, z)),
+                (Some(z), Some(o)) if z != o => out.push(zone_node(b, &nf, z, Some((it, o)))),
+                (None, Some(_)) => {} // removed
                 _ => out.push(it.clone()),
             },
             Some("footprint") => match (cur_fps.get(uuid), orig_fps.get(uuid)) {
-                (Some(f), Some(o)) => {
-                    let mut n = if f.pos != o.pos || f.angle != o.angle { patch_footprint(it, f, f.angle - o.angle) } else { it.clone() };
-                    let (ff, of) = (f.fields_for_save(), o.fields_for_save());
-                    if ff != of {
-                        n = crate::save_fields::patch_fields(&n, &ff, &of);
-                    }
-                    if f.pads.iter().zip(&o.pads).any(|(a, c)| a.net != c.net) {
-                        n = patch_pad_nets(&n, b, f, &nf);
-                    }
-                    if f.pads.iter().zip(&o.pads).any(|(a, c)| a.padstack.extra != c.padstack.extra) {
-                        let _ = ticad_model::padstack::write_footprint(&mut n, f);
-                    }
-                    out.push(n)
-                }
+                (Some(f), Some(o)) if f == o => out.push(it.clone()),
+                (Some(f), Some(o)) => out.push(patch_footprint_node(it, b, &nf, f, o)),
+                (None, Some(_)) => {} // removed
                 _ => out.push(it.clone()),
             },
-            _ => {
-                let _ = i;
-                out.push(it.clone());
-            }
+            // Board graphics: a loaded graphic is kept unless it changed or was removed; a graphic
+            // this writer cannot produce keeps its loaded node.
+            Some(h) if h.starts_with("gr_") && orig_graphics.contains_key(uuid) => match cur_graphics.get(uuid) {
+                Some(g) => {
+                    seen_graphics.insert(uuid.to_owned());
+                    if orig_graphics.get(uuid).is_some_and(|o| *o == *g) {
+                        out.push(it.clone());
+                    } else {
+                        out.push(graphic_node(b, &nf, g, Some(it)).unwrap_or_else(|| it.clone()));
+                    }
+                }
+                None => {} // removed
+            },
+            _ => out.push(it.clone()),
         }
     }
     if let Some(p) = last_net_decl {
@@ -204,26 +317,46 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             out.insert(p + k, d);
         }
     }
+    // Items added since the load, each as its own node.
+    let mut new: Vec<(String, Sexpr)> = Vec::new();
+    for f in &b.footprints {
+        if !orig_fps.contains_key(f.uuid.as_str()) {
+            new.push((f.uuid.clone(), footprint_node(b, &nf, f)));
+        }
+    }
+    for z in &b.zones {
+        if !orig_zones.contains_key(z.uuid.as_str()) {
+            new.push((z.uuid.clone(), zone_node(b, &nf, z, None)));
+        }
+    }
     for t in &b.tracks {
         if !seen.contains(&t.uuid) {
-            out.push(track_node(b, t, &nf));
+            new.push((t.uuid.clone(), track_node(b, t, &nf)));
         }
     }
     for v in &b.vias {
         if !seen.contains(&v.uuid) {
-            out.push(via_node(b, v, &nf));
+            new.push((v.uuid.clone(), via_node(b, v, &nf)));
         }
     }
     for g in &b.groups {
         if !seen_groups.contains(&g.uuid) {
-            out.push(g.to_node_for(b.version));
+            new.push((g.uuid.clone(), g.to_node_for(b.version)));
         }
     }
     for t in &b.texts {
         if !seen.contains(&t.uuid) {
-            out.push(t.to_node());
+            new.push((t.uuid.clone(), t.to_node()));
         }
     }
+    for g in &b.graphics {
+        if !seen_graphics.contains(&g.uuid) && !orig_graphics.contains_key(g.uuid.as_str()) {
+            if let Some(n) = graphic_node(b, &nf, g, None) {
+                new.push((g.uuid.clone(), n));
+            }
+        }
+    }
+    place_new(&mut out, new);
     let mut root = Sexpr::List(out);
     if ticad_model::layerdefs::changed(orig_board, b) {
         // Only fails on a non-list root, which `orig` never is.
@@ -241,11 +374,17 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::fab::changed(orig_board, b) {
         let _ = ticad_model::fab::write(b, &mut root);
     }
+    if ticad_model::annot::vars::changed(orig_board, b) {
+        let _ = ticad_model::annot::vars::write(b, &mut root);
+    }
     if ticad_model::region::changed(orig_board, b) {
         let _ = ticad_model::region::write(b, &mut root);
     }
     if ticad_model::diffpair::changed(orig_board, b) {
         let _ = ticad_model::diffpair::write(b, &mut root);
+    }
+    if ticad_model::items::changed(orig_board, b) {
+        let _ = ticad_model::items::write(b, &mut root);
     }
     if ticad_model::drill_info::changed(orig_board, b) {
         let _ = ticad_model::drill_info::write(b, &mut root);
@@ -262,7 +401,346 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     root
 }
 
-fn patch_pad_nets(node: &Sexpr, b: &Board, f: &Footprint, nf: &NetFmtHandle) -> Sexpr {
+/// The changes in `b` against `orig` that the writers cannot express, one message each.
+/// A save refuses to write when this is not empty, so nothing is silently dropped from the file.
+///
+/// Written: every item kind, added, changed or removed, and the settings. Refused: an edit of a
+/// board graphic that is text, a custom pad shape's primitives, a footprint text that is not a
+/// field, and a change to items that share one uuid (the node of the changed one cannot be told
+/// apart).
+pub fn unwritable(orig: &Board, b: &Board) -> Vec<String> {
+    let mut out = Vec::new();
+    let orig_graphics: HashMap<&str, &Graphic> = orig.graphics.iter().map(|g| (g.uuid.as_str(), g)).collect();
+    fn group<'a, T: 'a>(items: impl Iterator<Item = &'a T>, uuid: impl Fn(&T) -> &str) -> HashMap<&'a str, Vec<&'a T>> {
+        let mut m: HashMap<&str, Vec<&T>> = HashMap::new();
+        for x in items {
+            m.entry(uuid(x)).or_default().push(x);
+        }
+        m
+    }
+    let (ofp, bfp) = (group(orig.footprints.iter(), |f| &f.uuid), group(b.footprints.iter(), |f| &f.uuid));
+    for (uuid, now) in &bfp {
+        let was = ofp.get(uuid).map_or(&[][..], Vec::as_slice);
+        if now.len() > 1 || was.len() > 1 {
+            if now.len() != was.len() || now.iter().zip(was).any(|(x, y)| x != y) {
+                out.push(format!("footprints share the uuid \"{uuid}\" and one of them changed; it cannot be told which"));
+            }
+            continue;
+        }
+        let f = now[0];
+        match was.first() {
+            None => {
+                if let Err(why) = footprint_writable(None, f) {
+                    out.push(format!("footprint {}: {why}", f.uuid));
+                }
+            }
+            Some(o) if *o == f => {}
+            Some(o) => {
+                if let Err(why) = footprint_writable(Some(o), f) {
+                    out.push(format!("footprint {}: {why}", f.uuid));
+                }
+            }
+        }
+    }
+    let (oz, bz) = (group(orig.zones.iter(), |z| &z.uuid), group(b.zones.iter(), |z| &z.uuid));
+    for (uuid, now) in &bz {
+        let was = oz.get(uuid).map_or(&[][..], Vec::as_slice);
+        if (now.len() > 1 || was.len() > 1) && (now.len() != was.len() || now.iter().zip(was).any(|(x, y)| x != y)) {
+            out.push(format!("zones share the uuid \"{uuid}\" and one of them changed; it cannot be told which"));
+        }
+    }
+    for g in &b.graphics {
+        if matches!(g.geom, GraphicGeom::Text { .. }) && orig_graphics.get(g.uuid.as_str()).is_none_or(|o| *o != g) {
+            out.push(format!("graphic {}: a text graphic cannot be written", g.uuid));
+        }
+    }
+    out
+}
+
+/// Whether the footprint `f`, as changed from `o` (`None` for a new one), can be written. Pads,
+/// drawings, fields, settings and the pose are all written. A text is written as a field, so the
+/// text graphics must be the same texts (a move carries them, a rotation turns them), and the
+/// primitives of a custom pad shape are not written.
+fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String> {
+    let custom = |p: &Pad| matches!(p.shape, PadShape::Custom { .. });
+    match o {
+        None => {
+            if let Some(p) = f.pads.iter().find(|p| custom(p)) {
+                return Err(format!("pad {}: a custom pad shape cannot be written", p.number));
+            }
+            return Ok(());
+        }
+        Some(o) => {
+            let m = match_by_uuid(&o.pads, &f.pads, |p| &p.uuid);
+            for (p, mi) in f.pads.iter().zip(&m) {
+                if custom(p) && mi.is_none_or(|i| o.pads[i].shape != p.shape) {
+                    return Err(format!("pad {}: a custom pad shape cannot be written", p.number));
+                }
+            }
+            let d = f.pos - o.pos;
+            let moved_only = f.angle == o.angle;
+            let texts = |x: &Footprint| x.graphics.iter().filter_map(|g| if let GraphicGeom::Text { item, .. } = &g.geom { Some(item.clone()) } else { None }).collect::<Vec<_>>();
+            let (ot, ft) = (texts(o), texts(f));
+            if ot.len() != ft.len() {
+                return Err("a footprint text was added or removed; texts are written as fields".into());
+            }
+            for (ei, fi) in ot.iter().zip(&ft) {
+                // The text is the same text; a move carries its position, and a rotation turns its
+                // angle (both are written by `patch_footprint`).
+                let mut same = ei.clone();
+                same.at = fi.at;
+                if moved_only {
+                    if fi.at != ei.at + d {
+                        return Err("a footprint text moved out of step with the footprint".into());
+                    }
+                } else {
+                    same.angle = fi.angle;
+                }
+                if same != *fi {
+                    return Err("a footprint text changed; its text cannot be written yet".into());
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+// ---- node editing helpers ----
+
+/// True when `h` is one of `heads`; an entry ending in `_` matches by prefix.
+fn head_in(h: &str, heads: &[&str]) -> bool {
+    heads.iter().any(|t| if t.ends_with('_') { h.starts_with(t) } else { h == *t })
+}
+
+/// Set the children of `node` named `heads` to `new`: the first existing one is replaced by all of
+/// `new` and the others are dropped. With none present `new` goes before the first child named in
+/// `tail`, or last. An empty `new` removes the children.
+fn put(node: &mut Sexpr, heads: &[&str], new: Vec<Sexpr>, tail: &[&str]) {
+    let Some(v) = node.as_list_mut() else { return };
+    let is = |c: &Sexpr| c.head().is_some_and(|h| heads.contains(&h));
+    let at = match (1..v.len()).find(|&i| is(&v[i])) {
+        Some(i) => {
+            let mut k = i;
+            while k < v.len() {
+                if is(&v[k]) {
+                    v.remove(k);
+                } else {
+                    k += 1;
+                }
+            }
+            i
+        }
+        None => (1..v.len()).find(|&i| v[i].head().is_some_and(|h| head_in(h, tail))).unwrap_or(v.len()),
+    };
+    v.splice(at..at, new);
+}
+
+fn yes_node(head: &str) -> Sexpr {
+    l(vec![a(head), a("yes")])
+}
+
+/// Set the position and/or the angle of an `(at x y [angle])` child, keeping the rest. A zero
+/// angle is not written.
+fn set_at(node: &mut Sexpr, pos: Option<Point>, angle: Option<f64>) {
+    if node.child("at").is_none() {
+        put(node, &["at"], vec![l(vec![a("at"), a("0"), a("0")])], &[]);
+    }
+    let list = node.child_mut("at").and_then(Sexpr::as_list_mut).unwrap();
+    while list.len() < 3 {
+        list.push(a("0"));
+    }
+    if let Some(p) = pos {
+        list[1] = a(fmt_mm(p.x));
+        list[2] = a(fmt_mm(p.y));
+    }
+    if let Some(r) = angle {
+        list.truncate(3);
+        if r != 0.0 {
+            list.push(a(fmt_angle(r)));
+        }
+    }
+}
+
+/// A float the way KiCad writes a ratio: up to six decimals, trailing zeros trimmed.
+fn fmt_ratio(x: f64) -> String {
+    let s = format!("{x:.6}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() || s == "-0" { "0".to_owned() } else { s.to_owned() }
+}
+
+fn pts_node(pts: &[Point]) -> Sexpr {
+    let mut p = vec![a("pts")];
+    p.extend(pts.iter().map(|q| xy("xy", *q)));
+    l(p)
+}
+
+/// The names of a layer set as `(layers ...)` holds them: wildcards where the set has both sides.
+fn layer_names(set: LayerSet, copper: LayerSet) -> Vec<Sexpr> {
+    let mut rest = set;
+    let mut out = Vec::new();
+    if !copper.is_empty() && set.intersect(copper) == copper {
+        out.push(st("*.Cu"));
+        for c in copper.iter() {
+            rest.remove(c);
+        }
+    }
+    for (f, bk, wild) in [
+        (LayerId::F_MASK, LayerId::B_MASK, "*.Mask"),
+        (LayerId::F_PASTE, LayerId::B_PASTE, "*.Paste"),
+        (LayerId::F_SILKS, LayerId::B_SILKS, "*.SilkS"),
+        (LayerId::F_ADHES, LayerId::B_ADHES, "*.Adhes"),
+        (LayerId::F_CRTYD, LayerId::B_CRTYD, "*.CrtYd"),
+        (LayerId::F_FAB, LayerId::B_FAB, "*.Fab"),
+    ] {
+        if rest.contains(f) && rest.contains(bk) {
+            out.push(st(wild));
+            rest.remove(f);
+            rest.remove(bk);
+        }
+    }
+    out.extend(rest.iter().map(|x| st(x.name())));
+    out
+}
+
+// ---- zones ----
+
+const ZONE_TAIL: [&str; 2] = ["polygon", "filled_polygon"];
+
+fn zone_flags(k: Option<&Keepout>) -> Option<Keepout> {
+    k.filter(|k| k.tracks || k.vias || k.pads || k.copperpour || k.footprints).map(|k| Keepout { keep_in: None, ..k.clone() })
+}
+
+/// The zone node for `z`. With `loaded` (the node and the zone it was read as) only what changed
+/// is rewritten and every other child, including ones this model does not read, stays; without it
+/// the whole node is written in KiCad's order.
+fn zone_node(b: &Board, nf: &NetFmtHandle, z: &Zone, loaded: Option<(&Sexpr, &Zone)>) -> Sexpr {
+    let (mut n, o) = match loaded {
+        Some((n, o)) => (n.clone(), Some(o)),
+        None => (l(vec![a("zone")]), None),
+    };
+    let ch = |f: &dyn Fn(&Zone) -> bool| o.is_none_or(f);
+    let name = b.net_name(z.net);
+    if ch(&|o| o.net != z.net) {
+        put(&mut n, &["net"], vec![nf.0.node(name)], &ZONE_TAIL);
+        put(&mut n, &["net_name"], vec![l(vec![a("net_name"), st(name)])], &ZONE_TAIL);
+    }
+    if ch(&|o| o.layers != z.layers) {
+        let mut names = layer_names(z.layers, LayerSet::EMPTY);
+        let node = if names.len() == 1 { l(vec![a("layer"), names.remove(0)]) } else { l([vec![a("layers")], names].concat()) };
+        put(&mut n, &["layer", "layers"], vec![node], &ZONE_TAIL);
+    }
+    if o.is_none() {
+        put(&mut n, &["uuid"], vec![l(vec![a("uuid"), st(&z.uuid)])], &ZONE_TAIL);
+    }
+    if ch(&|o| o.name != z.name) {
+        put(&mut n, &["name"], vec![l(vec![a("name"), st(&z.name)])], &ZONE_TAIL);
+    }
+    if o.is_none() {
+        put(&mut n, &["hatch"], vec![l(vec![a("hatch"), a("edge"), a("0.5")])], &ZONE_TAIL);
+    }
+    if ch(&|o| o.priority != z.priority) {
+        let v = if z.priority > 0 { vec![l(vec![a("priority"), a(z.priority.to_string())])] } else { vec![] };
+        put(&mut n, &["priority"], v, &ZONE_TAIL);
+    }
+    if ch(&|o| o.pad_connection != z.pad_connection || o.clearance != z.clearance) {
+        let mut cp = vec![a("connect_pads")];
+        match z.pad_connection {
+            ZoneConnection::Full => cp.push(a("yes")),
+            ZoneConnection::None => cp.push(a("no")),
+            ZoneConnection::ThtThermal => cp.push(a("thru_hole_only")),
+            ZoneConnection::Thermal => {}
+        }
+        cp.push(l(vec![a("clearance"), a(fmt_mm(z.clearance))]));
+        put(&mut n, &["connect_pads"], vec![l(cp)], &ZONE_TAIL);
+    }
+    if ch(&|o| o.min_thickness != z.min_thickness) {
+        put(&mut n, &["min_thickness"], vec![l(vec![a("min_thickness"), a(fmt_mm(z.min_thickness))])], &ZONE_TAIL);
+    }
+    if ch(&|o| zone_flags(o.keepout.as_ref()) != zone_flags(z.keepout.as_ref())) {
+        let v = match zone_flags(z.keepout.as_ref()) {
+            Some(k) => {
+                let allow = |on: bool| a(if on { "not_allowed" } else { "allowed" });
+                vec![l(vec![
+                    a("keepout"),
+                    l(vec![a("tracks"), allow(k.tracks)]),
+                    l(vec![a("vias"), allow(k.vias)]),
+                    l(vec![a("pads"), allow(k.pads)]),
+                    l(vec![a("copperpour"), allow(k.copperpour)]),
+                    l(vec![a("footprints"), allow(k.footprints)]),
+                ])]
+            }
+            None => vec![],
+        };
+        put(&mut n, &["keepout"], v, &ZONE_TAIL);
+    }
+    patch_zone_fill(&mut n, z, o);
+    if ch(&|o| o.teardrop != z.teardrop) {
+        let v = if z.teardrop { vec![l(vec![a("attr"), l(vec![a("teardrop"), l(vec![a("type"), a("padvia")])])])] } else { vec![] };
+        put(&mut n, &["attr"], v, &ZONE_TAIL);
+    }
+    if ch(&|o| o.outline != z.outline) {
+        let rings = z.outline.iter().map(|r| l(vec![a("polygon"), pts_node(r)])).collect();
+        put(&mut n, &["polygon"], rings, &["filled_polygon"]);
+    }
+    if ch(&|o| o.fills != z.fills) {
+        let fills = z.fills.iter().map(|(ly, pts)| l(vec![a("filled_polygon"), l(vec![a("layer"), st(ly.name())]), pts_node(pts)])).collect();
+        put(&mut n, &["filled_polygon"], fills, &[]);
+    }
+    n
+}
+
+/// The `(fill ...)` node: its flag, thermal values, smoothing and island settings, each written
+/// only when changed. Other children of a loaded node (`mode`, `hatch_*`) stay.
+fn patch_zone_fill(n: &mut Sexpr, z: &Zone, o: Option<&Zone>) {
+    let ch = |f: &dyn Fn(&Zone) -> bool| o.is_none_or(f);
+    if !ch(&|o| {
+        o.filled != z.filled
+            || o.thermal_gap != z.thermal_gap
+            || o.thermal_bridge_width != z.thermal_bridge_width
+            || o.smoothing != z.smoothing
+            || o.island_removal != z.island_removal
+            || o.min_island_area != z.min_island_area
+    }) {
+        return;
+    }
+    if n.child("fill").is_none() {
+        put(n, &["fill"], vec![l(vec![a("fill")])], &ZONE_TAIL);
+    }
+    let f = n.child_mut("fill").unwrap();
+    if ch(&|o| o.filled != z.filled) {
+        let items = f.as_list_mut().unwrap();
+        items.retain(|x| !matches!(x.as_str(), Some("yes" | "no")));
+        if z.filled {
+            items.insert(1, a("yes"));
+        }
+    }
+    let num = |head: &str, v: Nm| vec![l(vec![a(head), a(fmt_mm(v))])];
+    if ch(&|o| o.thermal_gap != z.thermal_gap) {
+        put(f, &["thermal_gap"], num("thermal_gap", z.thermal_gap), &[]);
+    }
+    if ch(&|o| o.thermal_bridge_width != z.thermal_bridge_width) {
+        put(f, &["thermal_bridge_width"], num("thermal_bridge_width", z.thermal_bridge_width), &[]);
+    }
+    if ch(&|o| o.smoothing != z.smoothing) {
+        let (sm, rad) = match &z.smoothing {
+            Some((k, r)) => (vec![l(vec![a("smoothing"), a(k)])], num("radius", *r)),
+            None => (vec![], vec![]),
+        };
+        put(f, &["smoothing"], sm, &[]);
+        put(f, &["radius"], rad, &[]);
+    }
+    if ch(&|o| o.island_removal != z.island_removal) {
+        let v = if z.island_removal != 0 { vec![l(vec![a("island_removal_mode"), a(z.island_removal.to_string())])] } else { vec![] };
+        put(f, &["island_removal_mode"], v, &[]);
+    }
+    if ch(&|o| o.island_removal != z.island_removal || o.min_island_area != z.min_island_area) {
+        let v = if z.island_removal == 2 || z.min_island_area != 10.0 { vec![l(vec![a("island_area_min"), a(fmt_angle(z.min_island_area))])] } else { vec![] };
+        put(f, &["island_area_min"], v, &[]);
+    }
+}
+
+/// Writes `(pinfunction ..)` and `(pintype ..)` of each pad, in KiCad's field order (before uuid).
+fn patch_pad_pins(node: &Sexpr, f: &Footprint) -> Sexpr {
     let mut n = node.clone();
     let mut pads = f.pads.iter();
     for c in n.as_list_mut().unwrap().iter_mut().skip(1) {
@@ -271,28 +749,540 @@ fn patch_pad_nets(node: &Sexpr, b: &Board, f: &Footprint, nf: &NetFmtHandle) -> 
         }
         let Some(p) = pads.next() else { break };
         let list = c.as_list_mut().unwrap();
-        list.retain(|x| !x.is("net"));
-        if !p.net.is_none() {
-            // Insert before (pinfunction|pintype|uuid) to keep KiCad's field order.
-            let pos = list.iter().position(|x| x.is("pinfunction") || x.is("pintype") || x.is("uuid")).unwrap_or(list.len());
-            list.insert(pos, nf.0.pad_node(b.net_name(p.net)));
+        list.retain(|x| !x.is("pinfunction") && !x.is("pintype"));
+        let mut fields = Vec::new();
+        if let Some(func) = &p.pin_function {
+            fields.push(l(vec![a("pinfunction"), st(func)]));
+        }
+        if let Some(ty) = &p.pin_type {
+            fields.push(l(vec![a("pintype"), st(ty)]));
+        }
+        let pos = list.iter().position(|x| x.is("uuid")).unwrap_or(list.len());
+        for (i, field) in fields.into_iter().enumerate() {
+            list.insert(pos + i, field);
         }
     }
     n
 }
 
-fn patch_zone_fills(node: &Sexpr, z: &Zone) -> Sexpr {
-    let mut v: Vec<Sexpr> = node.as_list().unwrap().iter().filter(|c| !c.is("filled_polygon")).cloned().collect();
-    for (l, pts) in z.fills.iter() {
-        let mut p = vec![a("pts")];
-        p.extend(pts.iter().map(|q| xy("xy", *q)));
-        v.push(l_(vec![a("filled_polygon"), l_(vec![a("layer"), st(l.name())]), l_(p)]));
+/// Pad-to-die lengths have no KiCad node: they are footprint extension properties keyed by the
+/// pad's uuid. Only pads whose length changed are written.
+fn patch_pad_to_die(node: &Sexpr, f: &Footprint, o: &Footprint) -> Sexpr {
+    let mut n = node.clone();
+    for (p, old) in f.pads.iter().zip(&o.pads) {
+        if p.pad_to_die == old.pad_to_die || p.uuid.is_empty() {
+            continue;
+        }
+        let key = ticad_model::pad::pad_to_die_key(&p.uuid);
+        match p.pad_to_die {
+            Some(v) => {
+                let _ = ticad_model::ext::set_value(&mut n, &key, &ticad_model::ext::Value::Length(v));
+            }
+            None => {
+                ticad_model::ext::remove(&mut n, &key);
+            }
+        }
     }
-    Sexpr::List(v)
+    n
 }
 
-fn l_(v: Vec<Sexpr>) -> Sexpr {
-    Sexpr::List(v)
+// ---- pads ----
+
+const PAD_TAIL: [&str; 17] = [
+    "net",
+    "pinfunction",
+    "pintype",
+    "clearance",
+    "solder_mask_margin",
+    "solder_paste_margin",
+    "thermal_bridge_width",
+    "thermal_width",
+    "thermal_gap",
+    "thermal_bridge_angle",
+    "zone_connect",
+    "padstack",
+    "remove_unused_layers",
+    "keep_end_layers",
+    "zone_layer_connections",
+    "primitives",
+    "uuid",
+];
+
+fn pad_kind_name(k: PadKind) -> &'static str {
+    match k {
+        PadKind::ThruHole => "thru_hole",
+        PadKind::Smd => "smd",
+        PadKind::Connect => "connect",
+        PadKind::NpThruHole => "np_thru_hole",
+        // An aperture has no copper layer; the reader takes an SMD pad without copper as one.
+        PadKind::Aperture => "smd",
+    }
+}
+
+/// The shape word of a pad and the children that carry its parameters. A chamfered rectangle with
+/// corners is written the way KiCad does, as a `roundrect` with `chamfer` corners.
+fn pad_shape_nodes(s: &PadShape, size: (Nm, Nm)) -> (&'static str, Vec<Sexpr>) {
+    let ratio = |r: f64| l(vec![a("roundrect_rratio"), a(fmt_ratio(r))]);
+    match s {
+        PadShape::Circle => ("circle", vec![]),
+        PadShape::Rect => ("rect", vec![]),
+        PadShape::Oval => ("oval", vec![]),
+        PadShape::RoundRect { rratio } => ("roundrect", vec![ratio(*rratio)]),
+        PadShape::RoundRectAbs { radius } => {
+            let short = size.0.min(size.1).max(1) as f64;
+            ("roundrect", vec![ratio(*radius as f64 / short)])
+        }
+        PadShape::Trapezoid { delta } => ("trapezoid", vec![xy("rect_delta", *delta)]),
+        PadShape::ChamferedRect { rratio, chamfer_ratio, corners } => {
+            let mut v = vec![ratio(*rratio), l(vec![a("chamfer_ratio"), a(fmt_ratio(*chamfer_ratio))])];
+            if *corners == 0 {
+                return ("chamfered_rect", v);
+            }
+            let mut c = vec![a("chamfer")];
+            for (bit, name) in [(1u8, "top_left"), (2, "top_right"), (4, "bottom_left"), (8, "bottom_right")] {
+                if corners & bit != 0 {
+                    c.push(a(name));
+                }
+            }
+            v.push(l(c));
+            ("roundrect", v)
+        }
+        PadShape::Custom { .. } => ("custom", vec![]),
+    }
+}
+
+/// The pad's position in its footprint's own frame, as the file holds it: the copper centre moved
+/// back by the drill offset (see the reader), then out of the footprint's pose.
+fn pad_local(fp: &Footprint, p: &Pad) -> Point {
+    let shift = p.drill.as_ref().filter(|d| d.offset != Point::ZERO).map_or(Point::ZERO, |d| (-d.offset).rotated(p.angle));
+    (p.pos - shift - fp.pos).rotated(-fp.angle)
+}
+
+fn angle_differs(x: f64, y: f64) -> bool {
+    let d = (x - y).rem_euclid(360.0);
+    d > 1e-6 && d < 360.0 - 1e-6
+}
+
+/// Write pad `p` into `node`. With `o` (the footprint and pad as loaded) only what changed is
+/// written; without it every attribute is. A footprint turn has already rotated the pad's angle
+/// (`patch_footprint`), so the angle is compared against that.
+fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: Option<(&Footprint, &Pad)>, p: &Pad) {
+    let ch = |f: &dyn Fn(&Pad) -> bool| o.is_none_or(|(_, op)| f(op));
+    {
+        let v = node.as_list_mut().unwrap();
+        while v.len() < 4 {
+            v.push(a(""));
+        }
+        if ch(&|o| o.number != p.number) {
+            v[1] = st(&p.number);
+        }
+        if ch(&|o| o.kind != p.kind) {
+            v[2] = a(pad_kind_name(p.kind));
+        }
+        if ch(&|o| o.shape != p.shape || o.size != p.size) {
+            v[3] = a(pad_shape_nodes(&p.shape, p.size).0);
+        }
+    }
+    let local = pad_local(fp, p);
+    match o {
+        None => {
+            set_at(node, Some(local), Some(p.angle));
+        }
+        Some((ofp, op)) => {
+            let moved = local.dist(pad_local(ofp, op)) > 2.0;
+            let turned = angle_differs(p.angle, op.angle + (fp.angle - ofp.angle));
+            if moved || turned {
+                set_at(node, moved.then_some(local), turned.then_some(p.angle));
+            }
+        }
+    }
+    if ch(&|o| o.size != p.size) {
+        put(node, &["size"], vec![l(vec![a("size"), a(fmt_mm(p.size.0)), a(fmt_mm(p.size.1))])], &PAD_TAIL);
+    }
+    if ch(&|o| o.drill != p.drill) {
+        let v = match &p.drill {
+            Some(d) => {
+                let mut dn = vec![a("drill")];
+                if d.size.0 != d.size.1 {
+                    dn.push(a("oval"));
+                    dn.push(a(fmt_mm(d.size.0)));
+                    dn.push(a(fmt_mm(d.size.1)));
+                } else {
+                    dn.push(a(fmt_mm(d.size.0)));
+                }
+                if d.offset != Point::ZERO {
+                    dn.push(xy("offset", -d.offset));
+                }
+                vec![l(dn)]
+            }
+            None => vec![],
+        };
+        put(node, &["drill"], v, &PAD_TAIL);
+    }
+    if ch(&|o| o.layers != p.layers) {
+        put(node, &["layers"], vec![l([vec![a("layers")], layer_names(p.layers, b.copper_layers())].concat())], &PAD_TAIL);
+    }
+    if ch(&|o| o.shape != p.shape || o.size != p.size) {
+        put(node, &["roundrect_rratio", "chamfer_ratio", "chamfer", "rect_delta"], pad_shape_nodes(&p.shape, p.size).1, &PAD_TAIL);
+    }
+    if ch(&|o| o.net != p.net) {
+        let v = if p.net.is_none() { vec![] } else { vec![nf.0.pad_node(b.net_name(p.net))] };
+        put(node, &["net"], v, &PAD_TAIL[1..]);
+    }
+    let length = |head: &str, v: Option<Nm>| v.map(|x| l(vec![a(head), a(fmt_mm(x))])).into_iter().collect::<Vec<_>>();
+    if ch(&|o| o.clearance != p.clearance) {
+        put(node, &["clearance"], length("clearance", p.clearance), &PAD_TAIL[4..]);
+    }
+    if ch(&|o| o.mask_margin != p.mask_margin) {
+        put(node, &["solder_mask_margin"], length("solder_mask_margin", p.mask_margin), &PAD_TAIL[5..]);
+    }
+    if ch(&|o| o.thermal_bridge_width != p.thermal_bridge_width) {
+        put(node, &["thermal_bridge_width", "thermal_width"], length("thermal_bridge_width", p.thermal_bridge_width), &PAD_TAIL[7..]);
+    }
+    if ch(&|o| o.thermal_gap != p.thermal_gap) {
+        put(node, &["thermal_gap"], length("thermal_gap", p.thermal_gap), &PAD_TAIL[9..]);
+    }
+    if ch(&|o| o.thermal_bridge_angle != p.thermal_bridge_angle) {
+        let v = p.thermal_bridge_angle.map(|x| l(vec![a("thermal_bridge_angle"), a(fmt_angle(x))])).into_iter().collect();
+        put(node, &["thermal_bridge_angle"], v, &PAD_TAIL[10..]);
+    }
+    if ch(&|o| o.zone_connect != p.zone_connect) {
+        let code = |z: ZoneConnection| match z {
+            ZoneConnection::None => "0",
+            ZoneConnection::Thermal => "1",
+            ZoneConnection::Full => "2",
+            ZoneConnection::ThtThermal => "3",
+        };
+        let v = p.zone_connect.map(|z| l(vec![a("zone_connect"), a(code(z))])).into_iter().collect();
+        put(node, &["zone_connect"], v, &PAD_TAIL[11..]);
+    }
+    if ch(&|o| o.padstack != p.padstack) {
+        put(node, &["padstack"], p.padstack.to_node().into_iter().collect(), &PAD_TAIL[12..]);
+    }
+    if ch(&|o| o.unused != p.unused) {
+        // KiCad before 9 writes these flags bare.
+        let flag = |head: &str, on: bool| match (on, b.version >= FILL_YESNO_SINCE) {
+            (false, _) => vec![],
+            (true, true) => vec![yes_node(head)],
+            (true, false) => vec![l(vec![a(head)])],
+        };
+        put(node, &["remove_unused_layers"], flag("remove_unused_layers", p.unused.remove), &PAD_TAIL[13..]);
+        put(node, &["keep_end_layers"], flag("keep_end_layers", p.unused.keep_end_layers), &PAD_TAIL[14..]);
+        let zc = if p.unused.zone_connections.is_empty() {
+            vec![]
+        } else {
+            vec![l([vec![a("zone_layer_connections")], p.unused.zone_connections.iter().map(|x| st(x.name())).collect()].concat())]
+        };
+        put(node, &["zone_layer_connections"], zc, &PAD_TAIL[15..]);
+    }
+    if o.is_none() && !p.uuid.is_empty() {
+        put(node, &["uuid"], vec![l(vec![a("uuid"), st(&p.uuid)])], &[]);
+    }
+}
+
+fn pad_node(b: &Board, nf: &NetFmtHandle, fp: &Footprint, p: &Pad) -> Sexpr {
+    let mut n = l(vec![a("pad"), st(&p.number), a(pad_kind_name(p.kind)), a("rect")]);
+    patch_pad(&mut n, b, nf, fp, None, p);
+    n
+}
+
+// ---- footprints ----
+
+const FP_TAIL: [&str; 10] = ["tags", "property", "path", "attr", "net_tie_pad_groups", "fp_", "pad", "model", "zone", "group"];
+const FP_GRAPHICS: [&str; 5] = ["fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly"];
+
+/// `g` in the frame of a footprint at `pos` turned by `angle`: the inverse of the reader.
+fn localize(g: &Graphic, pos: Point, angle: f64) -> Graphic {
+    let t = |p: Point| (p - pos).rotated(-angle);
+    let geom = match &g.geom {
+        GraphicGeom::Simple(Shape::Segment { a, b }) => GraphicGeom::Simple(Shape::Segment { a: t(*a), b: t(*b) }),
+        GraphicGeom::Simple(Shape::Rect { a, b }) => GraphicGeom::Simple(Shape::Rect { a: t(*a), b: t(*b) }),
+        GraphicGeom::Simple(Shape::Circle { center, radius }) => GraphicGeom::Simple(Shape::Circle { center: t(*center), radius: *radius }),
+        GraphicGeom::Simple(Shape::Arc { start, mid, end }) => GraphicGeom::Simple(Shape::Arc { start: t(*start), mid: t(*mid), end: t(*end) }),
+        GraphicGeom::Poly(pts) => GraphicGeom::Poly(pts.iter().map(|p| t(*p)).collect()),
+        GraphicGeom::Text { item, face } => {
+            let mut item = item.clone();
+            item.at = t(item.at);
+            GraphicGeom::Text { item, face: face.clone() }
+        }
+    };
+    Graphic { geom, ..g.clone() }
+}
+
+/// The points that define a graphic's geometry, and its kind, for a comparison that tolerates the
+/// nanometre of rounding a move and its inverse leave.
+fn geom_key(g: &GraphicGeom) -> Option<(u8, Vec<Point>, Nm)> {
+    Some(match g {
+        GraphicGeom::Simple(Shape::Segment { a, b }) => (0, vec![*a, *b], 0),
+        GraphicGeom::Simple(Shape::Rect { a, b }) => (1, vec![*a, *b], 0),
+        GraphicGeom::Simple(Shape::Circle { center, radius }) => (2, vec![*center], *radius),
+        GraphicGeom::Simple(Shape::Arc { start, mid, end }) => (3, vec![*start, *mid, *end], 0),
+        GraphicGeom::Poly(p) => (4, p.clone(), 0),
+        GraphicGeom::Text { .. } => return None,
+    })
+}
+
+/// Whether two graphics in a footprint's own frame are the same drawing.
+fn same_local(x: &Graphic, y: &Graphic) -> bool {
+    let (Some(kx), Some(ky)) = (geom_key(&x.geom), geom_key(&y.geom)) else { return false };
+    x.layer == y.layer
+        && x.width == y.width
+        && x.filled == y.filled
+        && x.net == y.net
+        && kx.0 == ky.0
+        && (kx.2 - ky.2).abs() <= 2
+        && kx.1.len() == ky.1.len()
+        && kx.1.iter().zip(&ky.1).all(|(p, q)| p.dist(*q) <= 2.0)
+}
+
+fn is_text(g: &Graphic) -> bool {
+    matches!(g.geom, GraphicGeom::Text { .. })
+}
+
+/// For each item of `new`, the index of the item of `old` it replaces: matched by uuid, or in
+/// order among the items with no uuid.
+fn match_by_uuid<'a, T>(old: &'a [T], new: &'a [T], uuid: impl Fn(&T) -> &str) -> Vec<Option<usize>> {
+    let mut bare = (0..old.len()).filter(|&i| uuid(&old[i]).is_empty());
+    new.iter()
+        .map(|n| {
+            if uuid(n).is_empty() {
+                bare.next()
+            } else {
+                old.iter().position(|o| uuid(o) == uuid(n))
+            }
+        })
+        .collect()
+}
+
+/// A footprint written from scratch, in KiCad's order.
+fn footprint_node(b: &Board, nf: &NetFmtHandle, f: &Footprint) -> Sexpr {
+    let mut n = l(vec![a("footprint"), st(&f.lib_id)]);
+    put(&mut n, &["layer"], vec![l(vec![a("layer"), st(f.layer.name())])], &[]);
+    if f.locked {
+        put(&mut n, &["locked"], vec![yes_node("locked")], &[]);
+    }
+    put(&mut n, &["uuid"], vec![l(vec![a("uuid"), st(&f.uuid)])], &[]);
+    set_at(&mut n, Some(f.pos), Some(f.angle));
+    if !f.description.is_empty() {
+        put(&mut n, &["descr"], vec![l(vec![a("descr"), st(&f.description)])], &[]);
+    }
+    if !f.keywords.is_empty() {
+        put(&mut n, &["tags"], vec![l(vec![a("tags"), st(&f.keywords)])], &[]);
+    }
+    let mut fields = f.fields_for_save();
+    if !f.datasheet.is_empty() && f.field("Datasheet").is_none() {
+        fields.push(Field::user("Datasheet", &f.datasheet));
+    }
+    n = crate::save_fields::patch_fields(&n, &fields, &[]);
+    patch_footprint_attrs(&mut n, f, None);
+    for g in &f.graphics {
+        let local = localize(g, f.pos, f.angle);
+        match &g.geom {
+            // A visible field is written as its property; any other text is a user text.
+            GraphicGeom::Text { item, .. } => {
+                if !fields.iter().any(|x| x.visible && x.text == item.text && x.layer == g.layer) {
+                    if let GraphicGeom::Text { item, .. } = &local.geom {
+                        n.as_list_mut().unwrap().push(item.to_fp_node());
+                    }
+                }
+            }
+            _ => {
+                if let Some(gn) = graphic_node_as("fp_", b, nf, &local, None) {
+                    n.as_list_mut().unwrap().push(gn);
+                }
+            }
+        }
+    }
+    for p in &f.pads {
+        n.as_list_mut().unwrap().push(pad_node(b, nf, f, p));
+    }
+    // Zones are written in board coordinates, as KiCad reads them.
+    for z in &f.zones {
+        n.as_list_mut().unwrap().push(zone_node(b, nf, &f.zone_on_board(z), None));
+    }
+    let _ = ticad_model::padstack::write_footprint(&mut n, f);
+    n
+}
+
+/// Re-emit the footprint's zone nodes whose board-frame outline or fills changed (the footprint
+/// moved or rotated, or the zone changed). The file holds zone points in board coordinates.
+fn patch_footprint_zones(n: &mut Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint, o: &Footprint) {
+    if f.zones == o.zones && f.pos == o.pos && f.angle == o.angle {
+        return;
+    }
+    let Some(v) = n.as_list_mut() else { return };
+    for c in v.iter_mut().skip(1) {
+        if !c.is("zone") {
+            continue;
+        }
+        let Some(uuid) = c.child_str("uuid") else { continue };
+        let (Some(z), Some(oz)) = (f.zones.iter().find(|z| z.uuid == uuid), o.zones.iter().find(|z| z.uuid == uuid)) else { continue };
+        let (cur, orig) = (f.zone_on_board(z), o.zone_on_board(oz));
+        if cur != orig {
+            *c = zone_node(b, nf, &cur, Some((&*c, &orig)));
+        }
+    }
+}
+
+/// The footprint-level settings: layer, lock, library id, attributes, net ties and texts.
+fn patch_footprint_attrs(n: &mut Sexpr, f: &Footprint, o: Option<&Footprint>) {
+    let ch = |g: &dyn Fn(&Footprint) -> bool| o.is_none_or(g);
+    if o.is_some() && ch(&|o| o.lib_id != f.lib_id) {
+        n.as_list_mut().unwrap()[1] = st(&f.lib_id);
+    }
+    if o.is_some() && ch(&|o| o.layer != f.layer) {
+        put(n, &["layer"], vec![l(vec![a("layer"), st(f.layer.name())])], &FP_TAIL);
+    }
+    if o.is_some() && ch(&|o| o.locked != f.locked) {
+        put(n, &["locked"], if f.locked { vec![yes_node("locked")] } else { vec![] }, &FP_TAIL);
+    }
+    if o.is_some() {
+        if ch(&|o| o.description != f.description) {
+            let v = if f.description.is_empty() { vec![] } else { vec![l(vec![a("descr"), st(&f.description)])] };
+            put(n, &["descr"], v, &FP_TAIL);
+        }
+        if ch(&|o| o.keywords != f.keywords) {
+            let v = if f.keywords.is_empty() { vec![] } else { vec![l(vec![a("tags"), st(&f.keywords)])] };
+            put(n, &["tags"], v, &FP_TAIL[1..]);
+        }
+    }
+    if ch(&|o| o.attrs != f.attrs) {
+        let words = f.attrs.to_words();
+        let v = if words.is_empty() { vec![] } else { vec![l([vec![a("attr")], words.into_iter().map(a).collect()].concat())] };
+        put(n, &["attr"], v, &FP_TAIL[4..]);
+    }
+    if ch(&|o| o.net_tie_groups != f.net_tie_groups) {
+        let v = if f.net_tie_groups.is_empty() {
+            vec![]
+        } else {
+            vec![l([vec![a("net_tie_pad_groups")], f.net_tie_groups.iter().map(|g| st(g.join(", "))).collect()].concat())]
+        };
+        put(n, &["net_tie_pad_groups"], v, &FP_TAIL[5..]);
+    }
+}
+
+/// Rewrite a loaded footprint node for the changes from `o` to `f`: pose, fields, settings, pads
+/// and drawings. Everything else in the node stays as loaded. A node whose pad or drawing count
+/// differs from the loaded model (the reader skips a malformed one) cannot be matched child by
+/// child, so the footprint is written whole.
+fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint, o: &Footprint) -> Sexpr {
+    let children = it.as_list().unwrap_or(&[]);
+    let node_pads = children.iter().filter(|c| c.is("pad")).count();
+    let node_drawings = children.iter().filter(|c| c.head().is_some_and(|h| FP_GRAPHICS.contains(&h))).count();
+    let loaded_drawings = o.graphics.iter().filter(|g| !is_text(g)).count();
+    if node_pads != o.pads.len() || node_drawings != loaded_drawings {
+        return footprint_node(b, nf, f);
+    }
+    let mut n = if f.pos != o.pos || f.angle != o.angle { patch_footprint(it, f, f.angle - o.angle) } else { it.clone() };
+    let (mut ff, of) = (f.fields_for_save(), o.fields_for_save());
+    if f.datasheet != o.datasheet {
+        match ff.iter_mut().find(|x| x.name == "Datasheet") {
+            Some(x) => x.text = f.datasheet.clone(),
+            None => ff.push(Field::user("Datasheet", &f.datasheet)),
+        }
+    }
+    if ff != of {
+        n = crate::save_fields::patch_fields(&n, &ff, &of);
+    }
+    patch_footprint_attrs(&mut n, f, Some(o));
+    patch_footprint_pads(&mut n, b, nf, f, o);
+    if f.pads.iter().zip(&o.pads).any(|(a, c)| a.pin_function != c.pin_function || a.pin_type != c.pin_type) {
+        n = patch_pad_pins(&n, f);
+    }
+    if f.pads.iter().zip(&o.pads).any(|(a, c)| a.pad_to_die != c.pad_to_die) {
+        n = patch_pad_to_die(&n, f, o);
+    }
+    patch_footprint_graphics(&mut n, b, nf, f, o);
+    patch_footprint_zones(&mut n, b, nf, f, o);
+    if f.pads.iter().zip(&o.pads).any(|(a, c)| a.padstack.extra != c.padstack.extra) {
+        let _ = ticad_model::padstack::write_footprint(&mut n, f);
+    }
+    if f.heights != o.heights {
+        let _ = ticad_model::footprint::write_heights(&mut n, f);
+    }
+    n
+}
+
+fn patch_footprint_pads(n: &mut Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint, o: &Footprint) {
+    if f.pads == o.pads && f.pos == o.pos && f.angle == o.angle {
+        return;
+    }
+    let m = match_by_uuid(&o.pads, &f.pads, |p| &p.uuid);
+    let v = n.as_list_mut().unwrap();
+    let nodes: Vec<usize> = (1..v.len()).filter(|&i| v[i].is("pad")).collect();
+    if nodes.len() != o.pads.len() {
+        return; // `patch_footprint_node` has checked that the counts agree
+    }
+    let mut drop = vec![true; o.pads.len()];
+    let mut added = Vec::new();
+    for (p, mi) in f.pads.iter().zip(&m) {
+        match mi {
+            Some(i) => {
+                drop[*i] = false;
+                if o.pads[*i] != *p || f.pos != o.pos || f.angle != o.angle {
+                    patch_pad(&mut v[nodes[*i]], b, nf, f, Some((o, &o.pads[*i])), p);
+                }
+            }
+            None => added.push(pad_node(b, nf, f, p)),
+        }
+    }
+    let after = nodes.last().map(|i| i + 1);
+    for (k, i) in nodes.iter().enumerate().rev() {
+        if drop[k] {
+            v.remove(*i);
+        }
+    }
+    let at = match after {
+        Some(i) => i - drop.iter().filter(|d| **d).count(),
+        None => (1..v.len()).find(|&i| v[i].head().is_some_and(|h| head_in(h, &["model", "zone", "group"]))).unwrap_or(v.len()),
+    };
+    v.splice(at..at, added);
+}
+
+fn patch_footprint_graphics(n: &mut Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint, o: &Footprint) {
+    let (og, fg): (Vec<&Graphic>, Vec<&Graphic>) = (o.graphics.iter().filter(|g| !is_text(g)).collect(), f.graphics.iter().filter(|g| !is_text(g)).collect());
+    let same = og.len() == fg.len() && og.iter().zip(&fg).all(|(x, y)| same_local(&localize(x, o.pos, o.angle), &localize(y, f.pos, f.angle)));
+    if same {
+        return;
+    }
+    let m = {
+        let old: Vec<Graphic> = og.iter().map(|g| (*g).clone()).collect();
+        let new: Vec<Graphic> = fg.iter().map(|g| (*g).clone()).collect();
+        match_by_uuid(&old, &new, |g| &g.uuid)
+    };
+    let v = n.as_list_mut().unwrap();
+    let nodes: Vec<usize> = (1..v.len()).filter(|&i| v[i].head().is_some_and(|h| FP_GRAPHICS.contains(&h))).collect();
+    if nodes.len() != og.len() {
+        return; // `patch_footprint_node` has checked that the counts agree
+    }
+    let mut drop = vec![true; og.len()];
+    let mut added = Vec::new();
+    for (g, mi) in fg.iter().zip(&m) {
+        let local = localize(g, f.pos, f.angle);
+        match mi {
+            Some(i) => {
+                drop[*i] = false;
+                if !same_local(&localize(og[*i], o.pos, o.angle), &local) {
+                    let old = v[nodes[*i]].clone();
+                    if let Some(gn) = graphic_node_as("fp_", b, nf, &local, Some(&old)) {
+                        v[nodes[*i]] = gn;
+                    }
+                }
+            }
+            None => added.extend(graphic_node_as("fp_", b, nf, &local, None)),
+        }
+    }
+    let after = nodes.last().map(|i| i + 1);
+    for (k, i) in nodes.iter().enumerate().rev() {
+        if drop[k] {
+            v.remove(*i);
+        }
+    }
+    let at = match after {
+        Some(i) => i - drop.iter().filter(|d| **d).count(),
+        None => (1..v.len()).find(|&i| v[i].is("pad") || v[i].head().is_some_and(|h| head_in(h, &["model", "zone", "group"]))).unwrap_or(v.len()),
+    };
+    v.splice(at..at, added);
 }
 
 fn patch_footprint(node: &Sexpr, f: &Footprint, delta: f64) -> Sexpr {

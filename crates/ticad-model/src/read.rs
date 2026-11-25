@@ -335,6 +335,8 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::fab::read(&mut b, root);
     crate::region::read(&mut b, root);
     crate::variant::read(&mut b, root);
+    crate::annot::vars::read(&mut b, root);
+    crate::items::read(&mut b, root);
     let copper = b.copper_layers();
 
     if let Some(setup) = root.child("setup") {
@@ -634,6 +636,7 @@ fn read_field(ctx: &Ctx, p: &Sexpr, name: &str, text: String) -> Field {
 fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     let mut f = read_footprint_body(ctx, e);
     crate::padstack::read_footprint(e, &mut f);
+    crate::footprint::read_heights(e, &mut f);
     f
 }
 
@@ -698,7 +701,15 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             .map(str::to_owned)
             .filter(|s| !s.is_empty() && s != "~")
     };
+    // Pad-to-die lengths are footprint extension properties keyed by pad uuid (see pad.rs).
+    for p in pads.iter_mut().filter(|p: &&mut Pad| !p.uuid.is_empty()) {
+        p.pad_to_die = match crate::ext::get_value(e, &crate::pad::pad_to_die_key(&p.uuid)) {
+            Some(crate::ext::Value::Length(n)) => Some(n),
+            _ => None,
+        };
+    }
     Footprint {
+        heights: Default::default(),
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,
         value,
@@ -723,6 +734,9 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             .child("component_classes")
             .map(|cc| cc.children("class").filter_map(|c| c.arg(0).and_then(|a| a.as_str()).map(str::to_owned)).collect())
             .unwrap_or_default(),
+        // Zones and rule areas are stored in the footprint's frame (see `Footprint::zones`); the
+        // file holds them in board coordinates, as KiCad writes them.
+        zones: e.children("zone").map(|z| zone_to_footprint_frame(read_zone(ctx, z), xf)).collect(),
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
 }
@@ -833,12 +847,15 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         thermal_gap: e.child("thermal_gap").map(|c| mm(c.arg(0))),
         thermal_bridge_width: e.child("thermal_bridge_width").or_else(|| e.child("thermal_width")).map(|c| mm(c.arg(0))),
         thermal_bridge_angle: e.child_f64("thermal_bridge_angle"),
+        pin_function: e.child_str("pinfunction").map(str::to_owned),
+        pin_type: e.child_str("pintype").map(str::to_owned),
+        pad_to_die: None,
         fab_property,
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
 }
 
-fn translate_graphic(g: &mut Graphic, d: Point) {
+pub fn translate_graphic(g: &mut Graphic, d: Point) {
     match &mut g.geom {
         GraphicGeom::Simple(Shape::Segment { a, b }) | GraphicGeom::Simple(Shape::Rect { a, b }) => {
             *a = *a + d;
@@ -865,6 +882,22 @@ fn unused_layers(e: &Sexpr) -> UnusedLayers {
         }
     }
     UnusedLayers { remove: yes(e, "remove_unused_layers"), keep_end_layers: yes(e, "keep_end_layers"), zone_connections: zc }
+}
+
+/// A zone read from a footprint node, with its board-coordinate outline and fills mapped into
+/// the footprint's frame (the inverse of `Footprint::zone_on_board`). A `.kicad_mod` footprint
+/// sits at the origin, so the mapping is the identity there.
+fn zone_to_footprint_frame(mut z: Zone, xf: Xf) -> Zone {
+    let inv = |p: Point| (p - xf.pos).rotated(-xf.angle);
+    for ring in &mut z.outline {
+        for p in ring.iter_mut() {
+            *p = inv(*p);
+        }
+    }
+    if !z.fills.is_empty() {
+        z.fills = std::sync::Arc::new(z.fills.iter().map(|(l, r)| (*l, r.iter().map(|&p| inv(p)).collect())).collect());
+    }
+    z
 }
 
 fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
