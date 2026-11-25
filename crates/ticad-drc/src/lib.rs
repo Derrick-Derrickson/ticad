@@ -10,6 +10,7 @@ pub mod rules;
 pub use ticad_rules::Resolver;
 pub mod silk;
 
+use ticad_model::annot::vars::resolved_graphic;
 use ticad_geom::par::{par_items, par_tiles, NoCtx};
 use ticad_geom::prim::{gap, seg_seg, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
@@ -653,11 +654,11 @@ pub fn edge_prims(b: &Board) -> Vec<Prim> {
         v.extend(ticad_geom::index::graphic_prims(&g).into_iter().filter(|p| !matches!(p, Prim::Poly { .. })));
     };
     for g in b.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS) {
-        add(g);
+        add(&resolved_graphic(b, None, g));
     }
     for f in &b.footprints {
         for (_, g) in f.board_graphics().filter(|(_, g)| g.layer == LayerId::EDGE_CUTS) {
-            add(g);
+            add(&resolved_graphic(b, Some(f), g));
         }
     }
     v

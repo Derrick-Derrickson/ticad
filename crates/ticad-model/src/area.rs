@@ -1,11 +1,14 @@
 //! Named area (rule area, room) and the rule areas of the board: keep-outs that forbid chosen
-//! object types on chosen layers, and keep-in areas that restrict placement or routing.
+//! object types on chosen layers, keep-in areas that restrict placement or routing, and height
+//! areas that limit component height per board side.
 //!
 //! Every rule area is a zone flagged with `Zone::keepout`: its object-type flags are the
-//! keep-out, and its `keep_in` mark makes it a placement or routing keep-in as well. A keep-in
-//! is therefore the same object as a keep-out, not a separate list. KiCad has no node for the
-//! keep-in mark, so it is stored on the board as the `ticad:keep_in` extension property, a map
-//! from zone uuid to `placement` or `routing` (see [`read`] and [`write`]).
+//! keep-out, its `keep_in` mark makes it a placement or routing keep-in as well, and its
+//! `height` makes it a height area. A keep-in or height area is therefore the same object as a
+//! keep-out, not a separate list. KiCad has no node for the keep-in mark or the height limits,
+//! so they are stored on the board as extension properties keyed by zone uuid: `ticad:keep_in`
+//! maps to `placement` or `routing`, and `ticad:height_limit` maps to the top and bottom
+//! ranges (see [`read`] and [`write`]). The zone's outline stays in the KiCad zone node.
 
 use std::collections::BTreeMap;
 
@@ -17,6 +20,8 @@ use ticad_sexpr::Sexpr;
 
 /// Board-level extension property holding the keep-in marks, keyed by zone uuid.
 pub const KEY: &str = "keep_in";
+/// Board-level extension property holding the height limits, keyed by zone uuid.
+pub const HEIGHT_KEY: &str = "height_limit";
 
 /// Named area (rule area, room). Empty for now; later tasks add the fields.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -92,6 +97,8 @@ pub struct RuleArea {
     pub layers: LayerSet,
     pub forbids: Forbids,
     pub keep_in: Option<KeepIn>,
+    /// Height limits per board side inside the outline; `None` when the area is not a height area.
+    pub height: Option<HeightLimit>,
 }
 
 impl RuleArea {
@@ -111,6 +118,7 @@ impl RuleArea {
                 footprint: k.footprints,
             },
             keep_in: k.keep_in,
+            height: k.height.clone(),
         })
     }
 
@@ -134,9 +142,6 @@ impl RuleArea {
     }
 }
 
-/// Board-level extension property holding the height-restricted areas.
-pub const HEIGHT_KEY: &str = "height_limit";
-
 /// A board side, the side a height limit applies to. Limits are by side, not by copper layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoardSide {
@@ -151,30 +156,29 @@ pub struct HeightRange {
     pub max: Option<Nm>,
 }
 
-/// The height variant of a rule area: an outline inside which components on each side are
-/// limited to a height range. Stored outside the zones, since KiCad has no node for it.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// The height data of a height area: the limits per board side. The outline is the zone's, and
+/// the area's uuid and name are the zone's; only this data is stored in `ticad:height_limit`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HeightLimit {
-    pub uuid: String,
-    pub name: String,
-    /// Outline rings: the first is the boundary, the others are holes.
-    pub outline: Vec<Vec<Point>>,
     pub top: HeightRange,
     pub bottom: HeightRange,
 }
 
 impl Board {
     /// The height limit that applies to a component at `p` on `side`: the largest minimum and
-    /// the smallest maximum of the areas whose outline contains `p`. No limit is the default.
+    /// the smallest maximum of the height areas whose outline contains `p`. No limit is the
+    /// default.
     pub fn height_limits_at(&self, p: Point, side: BoardSide) -> HeightRange {
         let mut r = HeightRange::default();
-        for a in &self.height_limits {
+        for z in &self.zones {
+            let Some(a) = RuleArea::from_zone(z) else { continue };
+            let Some(h) = a.height else { continue };
             if !outline_contains(&a.outline, p) {
                 continue;
             }
             let s = match side {
-                BoardSide::Top => a.top,
-                BoardSide::Bottom => a.bottom,
+                BoardSide::Top => h.top,
+                BoardSide::Bottom => h.bottom,
             };
             if let Some(min) = s.min {
                 r.min = Some(r.min.map_or(min, |m| m.max(min)));
@@ -208,49 +212,16 @@ fn decode_range(v: &Value) -> Option<HeightRange> {
     Some(HeightRange { min: len("min").ok()?, max: len("max").ok()? })
 }
 
-fn encode_point(p: &Point) -> Value {
-    Value::List(vec![Value::Length(p.x), Value::Length(p.y)])
-}
-
-fn decode_point(v: &Value) -> Option<Point> {
-    let Value::List(xy) = v else { return None };
-    match xy.as_slice() {
-        [Value::Length(x), Value::Length(y)] => Some(Point { x: *x, y: *y }),
-        _ => None,
-    }
-}
-
 fn encode_height(h: &HeightLimit) -> Value {
-    let outline = h.outline.iter().map(|r| Value::List(r.iter().map(encode_point).collect())).collect();
     let mut m = BTreeMap::new();
-    m.insert("uuid".to_string(), Value::Str(h.uuid.clone()));
-    m.insert("name".to_string(), Value::Str(h.name.clone()));
-    m.insert("outline".to_string(), Value::List(outline));
     m.insert("top".to_string(), encode_range(&h.top));
     m.insert("bottom".to_string(), encode_range(&h.bottom));
     Value::Map(m)
 }
 
-/// A height area from its stored form; `None` for malformed data, which is skipped.
-fn decode_height(v: &Value) -> Option<HeightLimit> {
-    let Value::Map(m) = v else { return None };
-    let Some(Value::Str(uuid)) = m.get("uuid") else { return None };
-    let Some(Value::Str(name)) = m.get("name") else { return None };
-    let Some(Value::List(rings)) = m.get("outline") else { return None };
-    let outline = rings
-        .iter()
-        .map(|r| match r {
-            Value::List(pts) => pts.iter().map(decode_point).collect::<Option<Vec<_>>>(),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(HeightLimit {
-        uuid: uuid.clone(),
-        name: name.clone(),
-        outline,
-        top: decode_range(m.get("top")?)?,
-        bottom: decode_range(m.get("bottom")?)?,
-    })
+/// Height data from its stored form; `None` for malformed data, which is skipped.
+fn decode_height(m: &BTreeMap<String, Value>) -> Option<HeightLimit> {
+    Some(HeightLimit { top: decode_range(m.get("top")?)?, bottom: decode_range(m.get("bottom")?)? })
 }
 
 /// Keep-in marks of the board's zones, by zone uuid.
@@ -258,24 +229,42 @@ fn marks(b: &Board) -> BTreeMap<String, KeepIn> {
     b.zones.iter().filter_map(|z| z.keepout.as_ref()?.keep_in.map(|k| (z.uuid.clone(), k))).collect()
 }
 
-/// Read the keep-in marks into the zones of `b`, which must already be read, and the height
-/// areas into `b`. Absent data leaves the zones as they are.
+/// Height data of the board's zones, by zone uuid.
+fn heights(b: &Board) -> BTreeMap<String, HeightLimit> {
+    b.zones.iter().filter_map(|z| Some((z.uuid.clone(), z.keepout.as_ref()?.height?))).collect()
+}
+
+/// Read the keep-in marks and the height data into the zones of `b`, which must already be read.
+/// A mark or height on a zone that has no keepout flags starts a keepout with no flags set, so
+/// it survives a save. Absent data leaves the zones as they are.
 pub fn read(b: &mut Board, root: &Sexpr) {
     if let Some(Value::Map(m)) = ext::get_value(root, KEY) {
         for z in b.zones.iter_mut() {
-            let Some(k) = z.keepout.as_mut() else { continue };
-            if let Some(Value::Str(s)) = m.get(&z.uuid) {
-                k.keep_in = KeepIn::parse(s);
+            let parsed = match m.get(&z.uuid) {
+                Some(Value::Str(s)) => KeepIn::parse(s),
+                _ => continue,
+            };
+            match (z.keepout.as_mut(), parsed) {
+                (Some(k), _) => k.keep_in = parsed,
+                (None, Some(_)) => z.keepout = Some(crate::board::Keepout { keep_in: parsed, ..Default::default() }),
+                (None, None) => {}
             }
         }
     }
-    if let Some(Value::List(items)) = ext::get_value(root, HEIGHT_KEY) {
-        b.height_limits = items.iter().filter_map(decode_height).collect();
+    if let Some(Value::Map(m)) = ext::get_value(root, HEIGHT_KEY) {
+        for z in b.zones.iter_mut() {
+            let Some(Value::Map(h)) = m.get(&z.uuid) else { continue };
+            let Some(height) = decode_height(h) else { continue };
+            match z.keepout.as_mut() {
+                Some(k) => k.height = Some(height),
+                None => z.keepout = Some(crate::board::Keepout { height: Some(height), ..Default::default() }),
+            }
+        }
     }
 }
 
-/// Write the keep-in marks and the height areas into `root` (the `kicad_pcb` node). With none
-/// of a kind the property is removed, so a mark whose zone was deleted does not survive.
+/// Write the keep-in marks and the height data into `root` (the `kicad_pcb` node). With none
+/// of a kind the property is removed, so a mark or height whose zone was deleted does not survive.
 pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
     let m = marks(b);
     if m.is_empty() {
@@ -284,17 +273,18 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
         let m = m.iter().map(|(u, k)| (u.clone(), Value::Str(k.as_str().to_string()))).collect();
         ext::set_value(root, KEY, &Value::Map(m))?;
     }
-    if b.height_limits.is_empty() {
+    let h = heights(b);
+    if h.is_empty() {
         ext::remove(root, HEIGHT_KEY);
         return Ok(());
     }
-    let items = b.height_limits.iter().map(encode_height).collect();
-    ext::set_value(root, HEIGHT_KEY, &Value::List(items))
+    let h = h.iter().map(|(u, d)| (u.clone(), encode_height(d))).collect();
+    ext::set_value(root, HEIGHT_KEY, &Value::Map(h))
 }
 
-/// True if the keep-in marks or the height areas differ between `a` and `b`.
+/// True if the keep-in marks or the height data differ between `a` and `b`.
 pub fn changed(a: &Board, b: &Board) -> bool {
-    marks(a) != marks(b) || a.height_limits != b.height_limits
+    marks(a) != marks(b) || heights(a) != heights(b)
 }
 
 // Integer geometry in i128, so coordinates in nanometres cannot overflow the products.

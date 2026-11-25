@@ -48,7 +48,8 @@ const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
     ("ecc83-pp", "b7498db76585da4c"),
     ("ecc83-pp_v2", "84bc87c4f8154213"),
     ("interf_u", "3565e97387de362b"),
-    ("jetson-agx-thor-baseboard", "4e2746cca0979e63"),
+    // T1.091: the footprint text "${REFERENCE}" on F.Fab is plotted as the designator now.
+    ("jetson-agx-thor-baseboard", "957a2fcd65d3a1c1"),
     ("kit-dev-coldfire-xilinx_5213", "f3ca8b945a6a2fca"),
     ("microwave", "b5ffa0dd7ea3673a"),
     ("multichannel_mixer-unrouted", "5e674c0ec8a56a7a"),
@@ -83,6 +84,7 @@ fn fab_identical_at_1_2_8_threads() {
 fn fab_matches_previous_output_on_corpus() {
     let boards = corpus_boards();
     assert_eq!(boards.len(), PREVIOUS_OUTPUT.len(), "every corpus board has a recorded output");
+    let mut mismatches = Vec::new();
     for (path, name) in boards {
         let (b, _) = ticad_model::load(&path).unwrap();
         let dir = scratch(&name);
@@ -93,9 +95,12 @@ fn fab_matches_previous_output_on_corpus() {
             h = fnv(&std::fs::read(f).unwrap(), h);
         }
         let want = PREVIOUS_OUTPUT.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("no record for {name}")).1;
-        assert_eq!(format!("{h:016x}"), want, "{name}: output differs from the previous output");
+        if format!("{h:016x}") != want {
+            mismatches.push(format!("{name}: {h:016x} (recorded {want})"));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
+    assert!(mismatches.is_empty(), "output differs from the previous output:\n{}", mismatches.join("\n"));
 }
 
 // req: REQ_UI_293

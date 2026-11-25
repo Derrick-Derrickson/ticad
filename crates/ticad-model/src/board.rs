@@ -365,6 +365,9 @@ pub struct Keepout {
     /// Keep-in: the zone is a keep-in area (placement or routing) rather than only forbidding
     /// object types. Stored on the board's `ticad:keep_in` property, see [`crate::area`].
     pub keep_in: Option<crate::area::KeepIn>,
+    /// Height limits per board side: the zone is a height area (REQ_BRD_148). Stored on the
+    /// board's `ticad:height_limit` property, see [`crate::area`].
+    pub height: Option<crate::area::HeightLimit>,
 }
 
 /// Board-level design rule defaults (from setup + project file netclass "Default").
@@ -539,6 +542,8 @@ pub struct Board {
     pub dimensions: Store<crate::annot::Dimension>,
     pub tables: Store<crate::annot::Table>,
     pub barcodes: Store<crate::annot::Barcode>,
+    /// Title, revision, date and user project variables for text (REQ_BRD_080).
+    pub vars: crate::annot::vars::BoardVars,
     /// Layer stack; the board thickness is derived from it ([`Board::thickness`]).
     pub stack: crate::stack::LayerStack,
     pub rules: std::sync::Arc<Rules>,
@@ -549,9 +554,6 @@ pub struct Board {
     pub diff_pairs: Vec<crate::diffpair::DiffPair>,
     /// Pin pairs the user defined (REQ_RUL_039, REQ_RTE_075), stored with the design.
     pub pin_pairs: Vec<crate::pinpair::PinPair>,
-    /// Height-restricted areas (REQ_BRD_148), stored on the board's `ticad:height_limit`
-    /// property, see [`crate::area`].
-    pub height_limits: Vec<crate::area::HeightLimit>,
     /// Net groups, matched groups and group rules the user defined (REQ_RUL_038, REQ_RTE_069).
     pub net_groups: crate::netgroup::NetGroups,
     /// Per-net class membership and effective values, built once per state of the rules and
@@ -560,9 +562,41 @@ pub struct Board {
 }
 
 impl Board {
-    /// Every rule area: the zones flagged with `keepout`, keep-ins included.
+    /// Every rule area: the zones flagged with `keepout`, keep-ins included, board zones first
+    /// and then those of the footprints in board coordinates.
+    pub fn areas(&self) -> Vec<RuleArea> {
+        let mut v: Vec<RuleArea> = self.zones.iter().filter_map(RuleArea::from_zone).collect();
+        v.extend(self.footprint_zones().iter().filter_map(RuleArea::from_zone));
+        v
+    }
+
+    /// Every rule area; see [`Board::areas`].
     pub fn rule_areas(&self) -> Vec<RuleArea> {
-        self.zones.iter().filter_map(RuleArea::from_zone).collect()
+        self.areas()
+    }
+
+    /// The zones of all footprints in board coordinates. They are stored in each footprint's
+    /// own frame, so they are derived here and never stored twice.
+    pub fn footprint_zones(&self) -> Vec<Zone> {
+        self.footprints.iter().flat_map(|f| f.zones.iter().map(|z| f.zone_on_board(z))).collect()
+    }
+
+    /// The board as the zone filler and the keep-out index see it: the footprint keep-outs are
+    /// appended to the board zones (as zones with their board-frame outlines). Borrowed when
+    /// no footprint has a keep-out, so the common case copies nothing.
+    /// Follow-up: only the filler and the resolver see footprint keep-outs through this view. The
+    /// router's keep-out check (ticad-route `lib.rs`) and the scene renderer (ticad-render
+    /// `scene.rs`) still read `Board::zones` alone and should move to `Board::areas()` or this view.
+    pub fn with_footprint_keepouts(&self) -> std::borrow::Cow<'_, Board> {
+        let extra: Vec<Zone> = self.footprint_zones().into_iter().filter(|z| z.keepout.is_some()).collect();
+        if extra.is_empty() {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut b = self.clone();
+        for z in extra {
+            b.zones.push(z);
+        }
+        std::borrow::Cow::Owned(b)
     }
 
     pub fn new() -> Board {
@@ -647,6 +681,12 @@ impl Board {
         f.pads.iter().enumerate().filter(|(_, p)| p.number == n).map(|(pi, _)| (fi, pi)).collect()
     }
 
+    /// Total pad-to-die length of the pads on `net` (zero when none has one). Net length used in
+    /// matching adds this to the routed length.
+    pub fn net_pad_to_die(&self, net: NetId) -> Nm {
+        self.footprints.iter().flat_map(|f| f.pads.iter()).filter(|p| p.net == net).filter_map(|p| p.pad_to_die).sum()
+    }
+
     /// Board outline bounding box (Edge.Cuts), or the bbox of everything if there is no outline.
     pub fn bbox(&self) -> Rect {
         let mut r = Rect::EMPTY;
@@ -676,7 +716,7 @@ impl Board {
             r = r.union(&crate::geom::graphic_bbox(g));
         }
         for t in &self.texts {
-            for p in t.layout(Point::ZERO, 0.0).bbox {
+            for p in crate::annot::vars::resolved_text(self, None, t).layout(Point::ZERO, 0.0).bbox {
                 r.add_point(p);
             }
         }

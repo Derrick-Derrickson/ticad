@@ -143,7 +143,9 @@ every other component uses. Nothing here depends on a GPU, a window or a file fo
    named reference points.
 
    **Interfaces.** ``Text``, ``Dimension``, ``Table``, ``Barcode``, ``RefPoint`` items;
-   ``resolve_text(board, item)`` for variable substitution; an *anchor* type that ties a
+   ``resolve_text(board, item, footprint)`` for variable substitution (``footprint`` is the
+   owning footprint for footprint text, else None; ``resolved_text`` and ``resolved_graphic``
+   give the resolved copy that rendering, checks and outputs lay out); an *anchor* type that ties a
    dimension end to an item feature so it follows the geometry.
 
    **Design.** Stroke-font text exists (``ticad-model::text``) and is used by rendering and

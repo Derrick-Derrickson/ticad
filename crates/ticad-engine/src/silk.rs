@@ -2,6 +2,7 @@
 //! beside their parts, clear of pads, other text and the board edge.
 
 use crate::{Engine, EngineError, R};
+use ticad_model::annot::vars::resolved_graphic;
 use ticad_model::*;
 use ticad_sexpr::Sexpr;
 
@@ -79,15 +80,24 @@ fn edit_ref_node(node: &mut Sexpr, f: &Footprint, e: &RefEdit) {
     }
 }
 
+/// True if `g` is the footprint's reference text: a text whose resolved string is the
+/// reference, so `${REFERENCE}` counts as well as the literal designator.
+fn is_ref_text(b: &Board, f: &Footprint, g: &Graphic) -> bool {
+    matches!(&resolved_graphic(b, Some(f), g).geom, GraphicGeom::Text { item, .. } if item.text == f.reference)
+}
+
 /// Size (w, h in nm) and font of a footprint's reference text.
-fn ref_box(f: &Footprint) -> (Nm, Nm) {
+fn ref_box(b: &Board, f: &Footprint) -> (Nm, Nm) {
     // The visible reference is a Text graphic; hidden ones fall back to a 1 mm font.
     let (size, thick) = f
         .graphics
         .iter()
-        .find_map(|g| match &g.geom {
-            GraphicGeom::Text { item, .. } if item.text == f.reference => Some((item.size, item.thickness)),
-            _ => None,
+        .find_map(|g| {
+            let r = resolved_graphic(b, Some(f), g);
+            match &r.geom {
+                GraphicGeom::Text { item, .. } if item.text == f.reference => Some((item.size, item.thickness)),
+                _ => None,
+            }
         })
         .unwrap_or(((1_000_000, 1_000_000), 150_000));
     let reference = ticad_model::annot::TextItem { text: f.reference.clone(), size, thickness: thick, ..Default::default() };
@@ -155,8 +165,8 @@ impl Engine {
                 obstacles.push(ticad_model::geom::pad_bbox(p).inflate(150_000));
             }
             for g in &f.graphics {
-                if (g.layer == LayerId::F_SILKS || g.layer == LayerId::B_SILKS) && !matches!(&g.geom, GraphicGeom::Text { item, .. } if item.text == f.reference) {
-                    obstacles.push(ticad_model::geom::graphic_bbox(g).inflate(100_000));
+                if (g.layer == LayerId::F_SILKS || g.layer == LayerId::B_SILKS) && !is_ref_text(b, f, g) {
+                    obstacles.push(ticad_model::geom::graphic_bbox(&resolved_graphic(b, Some(f), g)).inflate(100_000));
                 }
             }
         }
@@ -178,7 +188,7 @@ impl Engine {
         let mut order: Vec<&Footprint> = b.footprints.iter().filter(|f| !f.reference.is_empty() && !f.reference.starts_with('#')).collect();
         order.sort_by_key(|f| std::cmp::Reverse(crate::courtyard(f).width() * crate::courtyard(f).height()));
         for f in order {
-            let visible = f.graphics.iter().any(|g| matches!(&g.geom, GraphicGeom::Text { item, .. } if item.text == f.reference));
+            let visible = f.graphics.iter().any(|g| is_ref_text(b, f, g));
             if !visible {
                 continue;
             }
@@ -186,7 +196,7 @@ impl Engine {
             if c.is_empty() {
                 c = f.pads.iter().fold(Rect::EMPTY, |r, p| r.union(&ticad_model::geom::pad_bbox(p)));
             }
-            let (w, h) = ref_box(f);
+            let (w, h) = ref_box(b, f);
             let gap = 200_000;
             let cx = (c.min.x + c.max.x) / 2;
             let cy = (c.min.y + c.max.y) / 2;

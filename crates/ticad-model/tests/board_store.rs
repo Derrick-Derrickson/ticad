@@ -34,6 +34,8 @@ fn board_clone_after_track_edit_shares_chunks() {
 
 fn footprint_n(n: usize) -> Footprint {
     Footprint {
+        zones: Vec::new(),
+        heights: Default::default(),
         lib_id: "R:0603".into(),
         reference: format!("R{n}"),
         value: "10k".into(),
@@ -59,6 +61,9 @@ fn footprint_n(n: usize) -> Footprint {
             thermal_gap: None,
             thermal_bridge_width: None,
             thermal_bridge_angle: None,
+        pin_function: None,
+        pin_type: None,
+        pad_to_die: None,
             fab_property: FabProperty::None,
             uuid: format!("p{n}"),
         }],

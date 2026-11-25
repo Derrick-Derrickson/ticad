@@ -89,6 +89,9 @@ pub struct TextItem {
     pub v: VAlign,
     pub style: TextStyle,
     pub frame: Option<(Nm, Nm)>,
+    /// Family name of an outline font (system or listed file); None draws the stroke font. The
+    /// name is the only font data a board holds (see `crate::font`).
+    pub font: Option<String>,
 }
 
 impl Default for TextItem {
@@ -105,6 +108,7 @@ impl Default for TextItem {
             v: VAlign::Center,
             style: TextStyle::default(),
             frame: None,
+            font: None,
         }
     }
 }
@@ -201,7 +205,11 @@ impl TextItem {
             (true, false) => "fp_text",
             (true, true) => "fp_text_box",
         };
-        let mut font = vec![node("size", vec![num(self.size.0), num(self.size.1)]), node("thickness", vec![num(self.thickness)])];
+        let mut font = Vec::new();
+        if let Some(face) = &self.font {
+            font.push(node("face", vec![Sexpr::string(face.clone())]));
+        }
+        font.extend([node("size", vec![num(self.size.0), num(self.size.1)]), node("thickness", vec![num(self.thickness)])]);
         if self.style.bold {
             font.push(Sexpr::atom("bold"));
         }
@@ -310,6 +318,7 @@ fn read_item(e: &Sexpr, text: String) -> Option<TextItem> {
             keep_upright: false,
         },
         frame,
+        font: font.and_then(|f| f.child_str("face")).map(str::to_owned),
     })
 }
 
