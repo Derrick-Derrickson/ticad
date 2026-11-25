@@ -1124,7 +1124,7 @@ impl Engine {
                 b.vias.push(v);
             });
         }
-        let s = Arc::new(gpu.upload(&Scene::build(&b)));
+        let s = Arc::new(gpu.upload(&Scene::build(&b, ticad_model::font::FontDb::system())));
         if self.route.is_none() {
             self.scene = Some((rev, s.clone()));
         }

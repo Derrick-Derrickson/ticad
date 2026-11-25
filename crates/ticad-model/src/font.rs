@@ -1,86 +1,201 @@
 //! Outline fonts (REQ_LIB_048): the faces of the platform font directories and of listed files,
-//! found by family name; text shaped with harfrust; glyph outlines flattened to polygons within
-//! [`FLATTEN_ERR`]; and the tessellation of each (face, string, size) cached. A text item holds
-//! only the family name, never a file path. A family that is not found falls back to the stroke
-//! font with a note.
+//! found by family name and style; text shaped with harfrust; glyph outlines flattened to polygons
+//! within [`FLATTEN_ERR`]; and the tessellation of each (face, string, size) cached.
+//!
+//! A text item holds only the family name, never a file path. A family that is not found, and a
+//! knocked-out text, fall back to the stroke font with a note.
+//!
+//! Determinism: the index is sorted by (family, path), so the face chosen for a family and style
+//! does not depend on directory order. Threading: the caches live in the [`FontDb`] the caller
+//! owns, not in a global. They are locked for short periods and must not be used from inside a
+//! rayon task (ARCH_CORE_009 rule 2): tessellate before a fan-out, or on a worker thread.
+//! [`FontDb::prepare`] scans the directories ahead of the first lookup.
 
 use crate::annot::text::{HAlign, TextItem, VAlign};
 use crate::units::{Nm, Point};
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Chord tolerance for flattened curves, nm (the arc tolerance of ticad-geom).
 pub const FLATTEN_ERR: f64 = 1_000.0;
 
+/// Faces kept parsed at once, and tessellations kept at once (least recently used go first).
+const FACE_CACHE: usize = 16;
+const OUTLINE_CACHE: usize = 256;
+
 /// The bytes of one font file and its identity.
 pub struct FontFace {
     /// The first family name of the face.
     pub family: String,
     id: u64,
+    weight: u16,
+    italic: bool,
     data: Vec<u8>,
 }
 
 impl FontFace {
     fn parse(data: Vec<u8>) -> Option<FontFace> {
-        let family = {
+        let (family, weight, italic) = {
             let face = ttf_parser::Face::parse(&data, 0).ok()?;
-            family_names(&face).into_iter().next()?
+            (family_names(&face).into_iter().next()?, face.weight().to_number(), face.is_italic())
         };
         let id = fnv(&data);
-        Some(FontFace { family, id, data })
+        Some(FontFace { family, id, weight, italic, data })
+    }
+
+    /// The OS/2 weight class (400 regular, 700 bold).
+    pub fn weight(&self) -> u16 {
+        self.weight
+    }
+
+    /// Whether the face is an italic (slanted design) rather than upright.
+    pub fn is_italic(&self) -> bool {
+        self.italic
     }
 }
 
+/// One face in the index: its family name (lower case), file and style from the OS/2 table.
+struct Entry {
+    family: String,
+    path: PathBuf,
+    weight: u16,
+    italic: bool,
+}
+
+/// The parsed faces and the tessellations, both bounded.
+struct Cache {
+    faces: Lru<PathBuf, Arc<FontFace>>,
+    outlines: Lru<(u64, String, Nm), Arc<Outline>>,
+}
+
 /// The fonts searched by name: files and directories (scanned recursively, four levels deep).
-/// The file index is built on the first lookup.
+/// The file index is built on the first lookup, or by [`FontDb::prepare`].
 pub struct FontDb {
     sources: Vec<PathBuf>,
-    index: OnceLock<Vec<(String, PathBuf)>>,
-    loaded: Mutex<HashMap<PathBuf, Arc<FontFace>>>,
+    index: OnceLock<Vec<Entry>>,
+    cache: Mutex<Cache>,
 }
 
 impl FontDb {
     pub fn new(sources: Vec<PathBuf>) -> FontDb {
-        FontDb { sources, index: OnceLock::new(), loaded: Mutex::new(HashMap::new()) }
+        let cache = Cache { faces: Lru::new(FACE_CACHE), outlines: Lru::new(OUTLINE_CACHE) };
+        FontDb { sources, index: OnceLock::new(), cache: Mutex::new(cache) }
     }
 
-    /// The fonts of the platform's font directories.
+    /// A database with no fonts: every outline request falls back to the stroke font.
+    pub fn none() -> FontDb {
+        FontDb::new(Vec::new())
+    }
+
+    /// The fonts of the platform's font directories. The first use scans them, so call
+    /// [`FontDb::prepare`] on a worker thread at start-up.
     pub fn system() -> &'static FontDb {
         static DB: OnceLock<FontDb> = OnceLock::new();
         DB.get_or_init(|| FontDb::new(ticad_platform::system_font_dirs()))
     }
 
-    fn index(&self) -> &[(String, PathBuf)] {
+    /// Scans the sources now, so that a later lookup on the UI thread does not.
+    pub fn prepare(&self) {
+        self.index();
+    }
+
+    fn index(&self) -> &[Entry] {
         self.index.get_or_init(|| {
             let mut files = Vec::new();
             for s in &self.sources {
                 collect(s, 0, &mut files);
             }
+            files.sort();
+            files.dedup();
             let mut out = Vec::new();
             for f in files {
                 let Ok(data) = std::fs::read(&f) else { continue };
-                if let Ok(face) = ttf_parser::Face::parse(&data, 0) {
-                    for name in family_names(&face) {
-                        out.push((name.to_lowercase(), f.clone()));
-                    }
+                let Ok(face) = ttf_parser::Face::parse(&data, 0) else { continue };
+                let (weight, italic) = (face.weight().to_number(), face.is_italic());
+                for family in family_names(&face) {
+                    out.push(Entry { family: family.to_lowercase(), path: f.clone(), weight, italic });
                 }
             }
+            out.sort_by(|a, b| (&a.family, &a.path).cmp(&(&b.family, &b.path)));
             out
         })
     }
 
-    /// The face of a family name (case-insensitive), or None when no source has it.
-    pub fn find(&self, family: &str) -> Option<Arc<FontFace>> {
+    /// The face of a family name (case-insensitive) for a bold and/or italic style. Among the
+    /// faces of the family the one with the matching italic flag is preferred, then the nearest
+    /// OS/2 weight (400 for upright text, 700 for bold), then the first file by path. No slant is
+    /// synthesised when the family has no italic face. None when no source has the family.
+    pub fn find(&self, family: &str, bold: bool, italic: bool) -> Option<Arc<FontFace>> {
         let key = family.trim().to_lowercase();
-        let path = self.index().iter().find(|(n, _)| *n == key)?.1.clone();
-        let mut loaded = self.loaded.lock().ok()?;
-        if let Some(f) = loaded.get(&path) {
-            return Some(f.clone());
+        let want = if bold { 700 } else { 400 };
+        let path = self
+            .index()
+            .iter()
+            .filter(|e| e.family == key)
+            .min_by_key(|e| (e.italic != italic, e.weight.abs_diff(want), e.path.clone()))?
+            .path
+            .clone();
+        if let Some(f) = self.cache.lock().ok()?.faces.get(&path) {
+            return Some(f);
         }
         let face = Arc::new(FontFace::parse(std::fs::read(&path).ok()?)?);
-        loaded.insert(path, face.clone());
+        self.cache.lock().ok()?.faces.put(path, face.clone());
         Some(face)
+    }
+
+    /// The tessellation of `text` in `face` at `em` nm, computed once per (face, string, size)
+    /// while it stays in the bounded cache.
+    pub fn tessellate(&self, face: &FontFace, text: &str, em: Nm) -> Option<Arc<Outline>> {
+        let key = (face.id, text.to_owned(), em);
+        if let Some(o) = self.cache.lock().ok()?.outlines.get(&key) {
+            return Some(o);
+        }
+        let o = Arc::new(shape_outline(face, text, em)?);
+        self.cache.lock().ok()?.outlines.put(key, o.clone());
+        Some(o)
+    }
+
+    /// The number of tessellations held, for tests of the bound.
+    pub fn cached_outlines(&self) -> usize {
+        self.cache.lock().map(|c| c.outlines.len()).unwrap_or(0)
+    }
+}
+
+/// A least-recently-used map of at most `cap` entries.
+struct Lru<K, V> {
+    cap: usize,
+    tick: u64,
+    map: HashMap<K, (u64, V)>,
+}
+
+impl<K: Hash + Eq + Clone, V: Clone> Lru<K, V> {
+    fn new(cap: usize) -> Self {
+        Lru { cap, tick: 0, map: HashMap::new() }
+    }
+
+    fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    fn get(&mut self, k: &K) -> Option<V> {
+        self.tick += 1;
+        let t = self.tick;
+        let e = self.map.get_mut(k)?;
+        e.0 = t;
+        Some(e.1.clone())
+    }
+
+    fn put(&mut self, k: K, v: V) {
+        self.tick += 1;
+        if !self.map.contains_key(&k) && self.map.len() >= self.cap {
+            let oldest = self.map.iter().min_by_key(|(_, (t, _))| *t).map(|(k, _)| k.clone());
+            if let Some(old) = oldest {
+                self.map.remove(&old);
+            }
+        }
+        self.map.insert(k, (self.tick, v));
     }
 }
 
@@ -121,24 +236,6 @@ pub struct Outline {
     pub advance: Nm,
     pub ascent: Nm,
     pub descent: Nm,
-}
-
-type CacheKey = (u64, String, Nm);
-
-fn cache() -> &'static Mutex<HashMap<CacheKey, Arc<Outline>>> {
-    static C: OnceLock<Mutex<HashMap<CacheKey, Arc<Outline>>>> = OnceLock::new();
-    C.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// The tessellation of `text` in `face` at `em` nm, computed once per (face, string, size).
-pub fn tessellate(face: &FontFace, text: &str, em: Nm) -> Option<Arc<Outline>> {
-    let key = (face.id, text.to_owned(), em);
-    if let Some(o) = cache().lock().ok()?.get(&key) {
-        return Some(o.clone());
-    }
-    let o = Arc::new(shape_outline(face, text, em)?);
-    cache().lock().ok()?.insert(key, o.clone());
-    Some(o)
 }
 
 fn shape_outline(face: &FontFace, text: &str, em: Nm) -> Option<Outline> {
@@ -260,15 +357,21 @@ pub enum TextOutline {
 }
 
 /// The drawing of a text item: its outline font when it names one that exists, otherwise the
-/// stroke font. `parent_pos` and `parent_angle` place the item as [`TextItem::layout`] does.
+/// stroke font. The bold and italic options choose the face. A knocked-out text is drawn in the
+/// stroke font, since the knockout is built from the stroke layout. `parent_pos` and
+/// `parent_angle` place the item as [`TextItem::layout`] does.
 pub fn outline_for(db: &FontDb, t: &TextItem, parent_pos: Point, parent_angle: f64) -> TextOutline {
     let Some(family) = t.font.as_deref() else {
         return TextOutline::Stroke { note: None };
     };
-    let Some(face) = db.find(family) else {
+    if t.style.knockout {
+        return TextOutline::Stroke { note: Some("a knocked-out text is drawn in the stroke font; outline fonts do not knock out".into()) };
+    }
+    let Some(face) = db.find(family, t.style.bold, t.style.italic) else {
         return TextOutline::Stroke { note: Some(format!("font \"{family}\" not found; drawn in the stroke font")) };
     };
-    match tessellate(&face, &t.text, t.size.0.max(1)) {
+    // KiCad writes (size HEIGHT WIDTH); the em is the height, as in the stroke font.
+    match db.tessellate(&face, &t.text, t.size.0.max(1)) {
         Some(o) => TextOutline::Outline(place(&o, t, parent_pos, parent_angle)),
         None => TextOutline::Stroke { note: Some(format!("font \"{family}\" could not be read; drawn in the stroke font")) },
     }

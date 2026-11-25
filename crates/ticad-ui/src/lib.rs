@@ -111,6 +111,9 @@ impl App {
     }
 
     pub fn with_live(board: Option<PathBuf>, live: Live) -> App {
+        // The system font index is scanned here, off the UI thread, so the first text in an
+        // outline font does not pay for it in a preview.
+        std::thread::spawn(|| ticad_model::font::FontDb::system().prepare());
         let mut engine = Engine::new();
         let mut log = vec!["ticad — wheel: zoom, drag: pan, click: inspect. R: route tool, Esc: select.".to_string()];
         let has_board = board.is_some();
@@ -815,7 +818,7 @@ impl Ui {
 
     fn show_preview(&mut self, b: Board) {
         if let Ok(gpu) = self.engine.gpu() {
-            let s = Arc::new(gpu.upload(&Scene::build(&b)));
+            let s = Arc::new(gpu.upload(&Scene::build(&b, ticad_model::font::FontDb::system())));
             self.preview = Some((b, s));
         }
     }
