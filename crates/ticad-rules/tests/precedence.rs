@@ -66,6 +66,7 @@ fn footprint(b: &mut Board, p: Pad) {
         graphics: vec![],
         private_layers: Vec::new(),
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Attrs { mount: MountType::Smd, ..Default::default() },
         description: String::new(),
         keywords: String::new(),

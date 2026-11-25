@@ -125,6 +125,9 @@ pub struct Footprint {
     pub private_layers: Vec<LayerId>,
     /// Net-tie pad groups (`net_tie_pad_groups`): copper graphics may join these pads' nets.
     pub net_tie_groups: Vec<Vec<String>>,
+    /// Jumper pad groups (`ticad:jumper_groups`, see `read_jumper`): the pads of a group are
+    /// connected inside the part; connectivity joins the members that share a net (T1.117).
+    pub jumper_groups: Vec<Vec<String>>,
     /// Footprint attributes (`(attr smd exclude_from_pos_files dnp ...)`).
     pub attrs: Attrs,
     /// Free-text description (`descr`, or the `Description` property).
@@ -369,6 +372,24 @@ fn join_pieces(mut pieces: Vec<Vec<Point>>) -> Option<Vec<Vec<Point>>> {
         }
     }
     Some(rings)
+}
+
+/// KiCad 9 `(jumper_pad_groups ("1" "2") ...)`: each group is a list of pad numbers whose pads are
+/// connected inside the part.
+pub fn read_jumper_groups(e: &Sexpr) -> Vec<Vec<String>> {
+    e.child("jumper_pad_groups")
+        .map(|j| j.args().iter().filter_map(|g| g.as_list().map(|v| v.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())).collect())
+        .unwrap_or_default()
+}
+
+/// The implicit groups of `duplicate_pad_numbers_are_jumpers yes`: each pad number that more than
+/// one pad carries is a group of its own (every pad with that number is a member).
+pub fn duplicate_number_groups(pads: &[Pad]) -> Vec<Vec<String>> {
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for p in pads.iter().filter(|p| !p.number.is_empty()) {
+        *count.entry(p.number.as_str()).or_default() += 1;
+    }
+    count.into_iter().filter(|(_, n)| *n > 1).map(|(num, _)| vec![num.to_owned()]).collect()
 }
 
 /// Read the `ticad:heights` property of footprint node `e` into `f`.

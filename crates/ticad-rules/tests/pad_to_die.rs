@@ -60,6 +60,7 @@ fn board(pad_to_die_a: Option<Nm>) -> (Board, NetId, NetId) {
         pads: vec![pad("1", a, pad_to_die_a), pad("2", c, None)],
         graphics: vec![],
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Attrs::default(),
         description: String::new(),
         keywords: String::new(),

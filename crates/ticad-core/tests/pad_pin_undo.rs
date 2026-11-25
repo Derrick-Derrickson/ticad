@@ -51,6 +51,7 @@ fn board() -> Board {
         pads: vec![pad("p-a", Some("VCC"), Some("power_in"), 0), pad("p-b", None, Some("passive"), 2)],
         graphics: vec![],
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Attrs::default(),
         description: String::new(),
         keywords: String::new(),

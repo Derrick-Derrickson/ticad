@@ -61,6 +61,7 @@ fn footprint() -> Footprint {
         graphics: vec![],
         private_layers: vec![],
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Default::default(),
         description: String::new(),
         keywords: String::new(),

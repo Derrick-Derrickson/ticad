@@ -774,8 +774,15 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     let (fp_mask_on, fp_paste_on) = crate::ext::get_value(e, crate::pad::FOOTPRINT_SIDES_KEY)
         .map(|v| crate::pad::sides_from_value(&v))
         .unwrap_or_default();
+    // KiCad 9 jumper groups; `duplicate_pad_numbers_are_jumpers yes` adds one group per number
+    // that more than one pad carries.
+    let mut jumper_groups = crate::footprint::read_jumper_groups(e);
+    if yes(e, "duplicate_pad_numbers_are_jumpers") {
+        jumper_groups.extend(crate::footprint::duplicate_number_groups(&pads));
+    }
     Footprint {
         heights: Default::default(),
+        jumper_groups,
         overrides: crate::footprint::read_overrides(e),
         mask_paste: crate::pad::MaskPaste {
             paste_ratio: paste_ratio(e),

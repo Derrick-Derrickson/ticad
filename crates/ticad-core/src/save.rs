@@ -1352,6 +1352,14 @@ fn patch_footprint_attrs(n: &mut Sexpr, f: &Footprint, o: Option<&Footprint>) {
         };
         put(n, &["net_tie_pad_groups"], v, &FP_TAIL[5..]);
     }
+    if ch(&|o| o.jumper_groups != f.jumper_groups) {
+        let v = if f.jumper_groups.is_empty() {
+            vec![]
+        } else {
+            vec![l([vec![a("jumper_pad_groups")], f.jumper_groups.iter().map(|g| l(g.iter().map(|p| st(p)).collect())).collect()].concat())]
+        };
+        put(n, &["jumper_pad_groups"], v, &FP_TAIL[5..]);
+    }
 }
 
 /// Rewrite a loaded footprint node for the changes from `o` to `f`: pose, fields, settings, pads

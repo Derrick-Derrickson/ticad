@@ -68,6 +68,7 @@ fn footprint(reference: &str, a: NetId, b: NetId) -> Footprint {
         graphics: vec![],
         private_layers: Vec::new(),
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Attrs::default(),
         description: String::new(),
         keywords: String::new(),

@@ -550,6 +550,28 @@ impl Engine {
         }
         // Pads the netlist never mentions, and footprints that differ from the netlist's.
         let netlisted: BTreeMap<&str, &NetComp> = nl.comps.iter().map(|c| (c.reference.as_str(), c)).collect();
+        // Jumper groups (REQ_LIB_024): a pad the netlist does not mention but whose group has a
+        // netlisted member is internally connected to it, so it takes that member's net. It is
+        // neither unused nor cleared.
+        let mut jumper_fill: BTreeMap<(String, String), String> = BTreeMap::new();
+        for f in &b.footprints {
+            if !netlisted.contains_key(f.reference.as_str()) {
+                continue;
+            }
+            for group in &f.jumper_groups {
+                let Some(net) = group.iter().find_map(|num| nl.pins.get(&(f.reference.clone(), num.clone()))) else { continue };
+                for p in f.pads.iter().filter(|p| group.contains(&p.number) && !nl.pins.contains_key(&(f.reference.clone(), p.number.clone()))) {
+                    jumper_fill.insert((f.reference.clone(), p.number.clone()), net.clone());
+                }
+            }
+        }
+        for ((r, p), net) in &jumper_fill {
+            for (fi, pi) in b.find_pads(&format!("{r}.{p}")) {
+                if b.net_name(b.footprints[fi].pads[pi].net) != net {
+                    ops.push(Op::SetPadNet { reference: r.clone(), pad: p.clone(), net: net.clone() });
+                }
+            }
+        }
         let mut unused_pads: Vec<String> = Vec::new();
         let mut fp_mismatch: Vec<String> = Vec::new();
         for f in &b.footprints {
@@ -563,7 +585,7 @@ impl Engine {
                     continue;
                 }
                 let nc = nl.no_connect.get(&(c.lib.clone(), c.part.clone())).is_some_and(|s| s.contains(&p.number));
-                if !nl.pins.contains_key(&(f.reference.clone(), p.number.clone())) && !nc && !p.number.starts_with("MP") {
+                if !nl.pins.contains_key(&(f.reference.clone(), p.number.clone())) && !nc && !p.number.starts_with("MP") && !jumper_fill.contains_key(&(f.reference.clone(), p.number.clone())) {
                     unused_pads.push(format!("{}.{}", f.reference, p.number));
                 }
             }
@@ -594,7 +616,7 @@ impl Engine {
                 if p.number.is_empty() || p.net.is_none() || !done.insert(p.number.as_str()) {
                     continue;
                 }
-                if !nl.pins.contains_key(&(f.reference.clone(), p.number.clone())) {
+                if !nl.pins.contains_key(&(f.reference.clone(), p.number.clone())) && !jumper_fill.contains_key(&(f.reference.clone(), p.number.clone())) {
                     ops.push(Op::SetPadNet { reference: f.reference.clone(), pad: p.number.clone(), net: String::new() });
                     cleared.push(format!("{}.{} (was {})", f.reference, p.number, b.net_name(p.net)));
                 }

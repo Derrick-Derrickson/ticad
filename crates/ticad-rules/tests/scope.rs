@@ -137,6 +137,7 @@ fn fixture() -> Fixture {
         graphics: vec![],
         private_layers: vec![],
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Attrs { mount: MountType::Smd, ..Default::default() },
         description: String::new(),
         keywords: String::new(),

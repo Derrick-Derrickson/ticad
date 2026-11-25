@@ -74,6 +74,7 @@ fn footprint_n(n: usize) -> Footprint {
         graphics: vec![],
         private_layers: Vec::new(),
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Default::default(),
         description: String::new(),
         keywords: String::new(),
