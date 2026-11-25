@@ -123,6 +123,9 @@ fn commands_query_make_no_commit() {
         ("view.toggle_units", Params::new()),
         ("plugin.list", Params::new()),
         ("plugin.reload", Params::new()),
+        ("rules.explain_clearance", Params::new().text("a", "U3.1").text("b", "U3.2")),
+        ("rules.explain_item", Params::new().text("target", "U3.1")),
+        ("rules.precedence", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

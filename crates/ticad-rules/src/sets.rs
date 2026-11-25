@@ -143,6 +143,21 @@ impl RuleSets {
         own.into_iter().chain(by_class).find_map(|set| self.get(set).and_then(|s| s.values.get(p)))
     }
 
+    /// The sets a board stores (see `ticad_model::rule_sets`); none when the text is empty or not
+    /// a rule-set document.
+    pub fn of_board(b: &ticad_model::Board) -> RuleSets {
+        serde_json::from_str::<Value>(&b.rule_sets).ok().and_then(|v| RuleSets::from_json(&v).ok()).unwrap_or_default()
+    }
+
+    /// The text a board stores for these sets: empty when there are none.
+    pub fn to_text(&self) -> String {
+        if self.sets.is_empty() {
+            String::new()
+        } else {
+            self.to_json().to_string()
+        }
+    }
+
     /// The `rule_sets` array of the design settings: each set with its values in mm and the
     /// nets and classes that use it.
     pub fn to_json(&self) -> Value {

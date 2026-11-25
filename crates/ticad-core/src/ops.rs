@@ -57,9 +57,49 @@ pub enum Op {
     /// Replace every net group definition (groups and matched groups) of the board. Its inverse
     /// is the same op with the old definitions.
     SetNetGroups(ticad_model::netgroup::NetGroups),
+    /// Replace the board's explicit differential pairs and pin pairs as a whole (REQ_RUL_035,
+    /// REQ_RUL_039). Its inverse is the same op with the old lists.
+    SetPairs { diff_pairs: Vec<ticad_model::diffpair::DiffPair>, pin_pairs: Vec<ticad_model::pinpair::PinPair> },
     /// Replace the board's net classes (values, patterns, their order) and its explicit net ->
     /// class assignments, as a whole. Its inverse is the same op with the old values.
     SetNetclasses { classes: Vec<ticad_model::NetClass>, net_to_class: std::collections::HashMap<String, Vec<usize>> },
+    /// Replace one board-level part as a whole (the layer stack, the fabrication parameters, the
+    /// layer definitions or the bend lines). Its inverse is the same op with the old value.
+    SetBoardPart(BoardPart),
+    /// Replace the room bindings of the board (REQ_BRD_140), keyed by the uuid of the room's
+    /// keep-out zone, as a whole. Its inverse is the same op with the old bindings.
+    SetRooms(std::collections::BTreeMap<String, ticad_model::area::RoomBinding>),
+}
+
+/// A board-level part that a stack, layer or region command replaces whole (REQ_BRD_031 to
+/// REQ_BRD_055, REQ_OUT_181). The whole value is kept so the inverse restores it exactly.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BoardPart {
+    Stack(Box<ticad_model::stack::LayerStack>),
+    Fab(ticad_model::fab::FabParams),
+    Layers(Vec<ticad_model::board::LayerDef>),
+    BendLines(Vec<ticad_model::region::BendLine>),
+}
+
+impl BoardPart {
+    /// The name the part is recorded under in a change set.
+    pub fn name(&self) -> &'static str {
+        match self {
+            BoardPart::Stack(_) => "stack",
+            BoardPart::Fab(_) => "fab",
+            BoardPart::Layers(_) => "layers",
+            BoardPart::BendLines(_) => "bend_lines",
+        }
+    }
+}
+
+fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
+    match part {
+        BoardPart::Stack(s) => BoardPart::Stack(Box::new(std::mem::replace(&mut b.stack, *s))),
+        BoardPart::Fab(f) => BoardPart::Fab(std::mem::replace(&mut b.fab, f)),
+        BoardPart::Layers(l) => BoardPart::Layers(std::mem::replace(&mut b.layers, l)),
+        BoardPart::BendLines(v) => BoardPart::BendLines(std::mem::replace(&mut b.bend_lines, v)),
+    }
 }
 
 /// The mirror a footprint flip applies, named as KiCad names its `FLIP_DIRECTION`.
@@ -205,8 +245,28 @@ impl std::fmt::Display for OpError {
 }
 impl std::error::Error for OpError {}
 
+thread_local! {
+    /// The seed and counter of the deterministic uuid sequence of this thread, when one is set.
+    static UUID_SEQUENCE: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// A fresh uuid: random, or, on a thread where [`set_uuid_sequence`] set a sequence, the next one of it.
 pub fn new_uuid() -> String {
-    uuid::Uuid::new_v4().to_string()
+    UUID_SEQUENCE.with(|c| match c.get() {
+        Some((seed, n)) => {
+            c.set(Some((seed, n + 1)));
+            uuid::Uuid::from_u64_pair(seed, n).to_string()
+        }
+        None => uuid::Uuid::new_v4().to_string(),
+    })
+}
+
+/// Make [`new_uuid`] deterministic on the calling thread: from now on it returns the uuids of the
+/// sequence that starts at `(seed, 0)`. Two runs of one command from the same sequence give the
+/// same uuids, so their saved boards can be compared (the parity kit does this). `None` restores
+/// random uuids.
+pub fn set_uuid_sequence(seq: Option<(u64, u64)>) {
+    UUID_SEQUENCE.with(|c| c.set(seq));
 }
 
 /// Apply one op, returning its inverse.
@@ -406,12 +466,22 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             let old = std::mem::replace(&mut b.net_groups, groups);
             Ok(Op::SetNetGroups(old))
         }
+        Op::SetPairs { diff_pairs, pin_pairs } => {
+            let old_d = std::mem::replace(&mut b.diff_pairs, diff_pairs);
+            let old_p = std::mem::replace(&mut b.pin_pairs, pin_pairs);
+            Ok(Op::SetPairs { diff_pairs: old_d, pin_pairs: old_p })
+        }
+        Op::SetRooms(rooms) => {
+            let old = std::mem::replace(&mut b.rooms, rooms);
+            Ok(Op::SetRooms(old))
+        }
         Op::SetNetclasses { classes, net_to_class } => {
             let rules = std::sync::Arc::make_mut(&mut b.rules);
             let old_classes = std::mem::replace(rules.netclasses_mut(), classes);
             let old_map = std::mem::replace(rules.net_to_class_mut(), net_to_class);
             Ok(Op::SetNetclasses { classes: old_classes, net_to_class: old_map })
         }
+        Op::SetBoardPart(part) => Ok(Op::SetBoardPart(swap_board_part(b, part))),
         Op::Group(ops) => {
             let mut inv = Vec::with_capacity(ops.len());
             for op in ops {
@@ -449,7 +519,7 @@ macro_rules! item_vecs {
         $m! {
             Track tracks, Via vias, Footprint footprints, Zone zones, Stackup stackups, Padstack padstacks,
             PadShape pad_shapes, Area areas, Variant variants, Group groups, FabNote fab_notes, Region regions,
-            Text texts, Dimension dimensions, Table tables, Barcode barcodes
+            Text texts, Dimension dimensions, Table tables, Barcode barcodes, Leader leaders
         }
     };
 }
@@ -596,6 +666,9 @@ fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> R
                 Item::Via(x) => {
                     b.vias.push(x);
                 }
+                Item::Leader(x) => {
+                    b.leaders.push(x);
+                }
                 Item::Graphic(x) => match &parent {
                     None => {
                         b.graphics.push(x);
@@ -671,7 +744,7 @@ fn restore_store_item(b: &mut Board, item: Item, slot: u32) -> Result<Op, OpErro
     }
     restore_kind!(Track tracks, Via vias, Footprint footprints, Zone zones, Stackup stackups, Padstack padstacks,
         PadShape pad_shapes, Area areas, Variant variants, Group groups, FabNote fab_notes, Region regions,
-        Text texts, Dimension dimensions, Table tables, Barcode barcodes, Graphic graphics);
+        Text texts, Dimension dimensions, Table tables, Barcode barcodes, Leader leaders, Graphic graphics);
     Ok(Op::Remove(ItemRef::new(kind, uuid)))
 }
 
@@ -732,6 +805,11 @@ fn remove_unlinked(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
                     let id = b.vias.by_uuid(&r.uuid).ok_or_else(|| missing(r.kind, &r.uuid))?;
                     let v = b.vias.remove(id).expect("indexed via exists");
                     Ok(Op::Insert { item: Item::Via(v), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0), group: None })
+                }
+                ItemKind::Leader => {
+                    let id = b.leaders.by_uuid(&r.uuid).ok_or_else(|| missing(r.kind, &r.uuid))?;
+                    let l = b.leaders.remove(id).expect("indexed leader exists");
+                    Ok(Op::Insert { item: Item::Leader(l), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0), group: None })
                 }
                 ItemKind::Pad => {
                     let fid = footprint_where(b, |f| f.pads.iter().any(|p| p.uuid == r.uuid)).ok_or_else(|| missing(r.kind, &r.uuid))?;
@@ -855,16 +933,61 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             }
             Value::Length(old)
         }
+        "stack.copper_finish" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.stack.copper_finish, text))
+        }
+        "stack.via_plating" => length!(b.stack.via_plating),
         // The board's custom design rules (`.kicad_dru` text), replaced as a whole.
         "rules.custom_text" => {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
             Value::Str(std::mem::replace(&mut b.custom_rules, text))
+        }
+        // The named rule sets and their assignments, as JSON text, replaced as a whole.
+        "rules.sets" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.rule_sets, text))
         }
         "rules.min_resolved_spokes" => {
             let Value::Int(n) = value else { return Err(bad("expected an integer")) };
             let n = u32::try_from(n).map_err(|_| bad("out of range"))?;
             Value::Int(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).min_resolved_spokes, n) as i64)
         }
+        // The board's default dimension style (REQ_OUT_106), copied into each new dimension.
+        "dimension.unit" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            let u = ticad_model::annot::dimension::unit_from_name(&s).ok_or_else(|| bad("unknown unit"))?;
+            let old = std::mem::replace(&mut b.dim_defaults.unit, u);
+            Value::Str(ticad_model::annot::dimension::unit_name(old).to_owned())
+        }
+        "dimension.precision" => {
+            let Value::Int(n) = value else { return Err(bad("expected an integer")) };
+            let p = ticad_model::annot::dimension::precision_from_int(n).ok_or_else(|| bad("out of range"))?;
+            Value::Int(ticad_model::annot::dimension::precision_int(std::mem::replace(&mut b.dim_defaults.precision, p)))
+        }
+        "dimension.prefix" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.dim_defaults.prefix, s))
+        }
+        "dimension.suffix" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.dim_defaults.suffix, s))
+        }
+        "dimension.arrow" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            let k = ticad_model::annot::dimstyle::arrow_from_name(&s).ok_or_else(|| bad("unknown arrow (closed, tick or none)"))?;
+            let old = std::mem::replace(&mut b.dim_defaults.arrow, k);
+            Value::Str(ticad_model::annot::dimstyle::arrow_name(old).to_owned())
+        }
+        "dimension.text_orientation" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            let o = ticad_model::annot::dimstyle::orientation_from_name(&s).ok_or_else(|| bad("unknown orientation (aligned or horizontal)"))?;
+            let old = std::mem::replace(&mut b.dim_defaults.text_orientation, o);
+            Value::Str(ticad_model::annot::dimstyle::orientation_name(old).to_owned())
+        }
+        "dimension.arrow_size" => length!(b.dim_defaults.arrow_size),
+        "dimension.text_size" => length!(b.dim_defaults.text_size),
+        "dimension.text_offset" => length!(b.dim_defaults.text_offset),
         p if stack_layer_setting(p).is_some() => {
             let name = stack_layer_setting(p).unwrap_or_default();
             let Value::Length(n) = value else { return Err(bad("expected a length")) };

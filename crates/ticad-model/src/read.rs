@@ -143,7 +143,8 @@ pub fn item_from_node(b: &mut Board, node: &Sexpr, legacy: &std::collections::Ha
         TopItem::Text(t) => Item::Text(t),
         TopItem::Dimension(d) => Item::Dimension(d),
         TopItem::Table(t) => Item::Table(t),
-        // No `Item` kind for leaders yet (see the object commands of T1.143); the node is not an item.
+        // A leader's target lives in the board's extension properties, not in its node, so a
+        // leader node is not read as an item here (leaders are placed by `leader.add`).
         TopItem::Leader(_) => return None,
     })
 }
@@ -454,6 +455,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::drill_info::read(&mut b, root);
     // After the nets are interned: a pin pair names its net, which must be on the board.
     crate::pinpair::read(&mut b, root);
+    crate::rule_sets::read(&mut b, root);
     crate::annot::dimension::read(&mut b, root);
     crate::annot::leader::read(&mut b, root);
     Ok(b)

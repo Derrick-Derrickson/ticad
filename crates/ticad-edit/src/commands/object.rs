@@ -5,14 +5,14 @@
 //! invocation that changes the board is one commit, so one undo step.
 
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
-use ticad_core::ops::{find_item, ItemRef};
+use ticad_core::ops::{find_item, BoardPart, ItemRef};
 use ticad_core::{new_uuid, Op};
 use ticad_engine::command::Value as EValue;
 use ticad_engine::{Engine, Reply};
-use ticad_model::annot::{Barcode, DimStyle, Dimension, Table, TextItem};
+use ticad_model::annot::{Barcode, DimStyle, Dimension, Leader, Table, TextItem};
 use ticad_model::area::Area;
 use ticad_model::board::{Board, Footprint, Graphic, GraphicGeom, NetId, Pad, Shape, Track, TrackGeom, UnusedLayers, Via, Zone, ZoneConnection};
-use ticad_model::fab::FabNote;
+use ticad_model::fab::{EdgeConnector, FabNote};
 use ticad_model::footprint::Attrs;
 use ticad_model::group::Group;
 use ticad_model::item::{Item, ItemKind};
@@ -22,9 +22,13 @@ use ticad_model::padshape::PadShapeDef;
 use ticad_model::padstack::Padstack;
 use ticad_model::reflect::{Reflect, Unit, Value, ValueError, ValueType};
 use ticad_model::region::BoardRegion;
-use ticad_model::stack::Stackup;
+use ticad_model::reflect::{back_drill_name, back_drill_resolve};
+use ticad_model::stack::{RoughnessModel, StackKind, StackLayer, Stackup};
 use ticad_model::units::{Nm, Point};
 use ticad_model::variant::Variant;
+use ticad_rules::reflect::RuleReflect;
+use ticad_rules::sets::RuleSets;
+use ticad_rules::RuleSet;
 
 fn done(r: Result<String, String>) -> Reply {
     match r {
@@ -105,7 +109,7 @@ fn kind_props(kind: ItemKind) -> Vec<PropInfo> {
 }
 
 /// The design settings reachable as `object.set design path=value`, with their types.
-const SETTINGS: [(&str, ValueType); 16] = [
+const SETTINGS: [(&str, ValueType); 32] = [
     ("rules.clearance", ValueType::Length),
     ("rules.track_width", ValueType::Length),
     ("rules.via_size", ValueType::Length),
@@ -122,7 +126,108 @@ const SETTINGS: [(&str, ValueType); 16] = [
     ("rules.min_silk_clearance", ValueType::Length),
     ("board.thickness", ValueType::Length),
     ("rules.min_resolved_spokes", ValueType::Int),
+    ("stack.copper_finish", ValueType::Str),
+    ("stack.via_plating", ValueType::Length),
+    ("fab.plated_edge", ValueType::Bool),
+    ("fab.castellation", ValueType::Bool),
+    ("fab.press_fit", ValueType::Bool),
+    ("fab.edge_connector", ValueType::Str),
+    ("fab.edge_bevel_deg", ValueType::OptAngle),
+    ("dimension.unit", ValueType::Str),
+    ("dimension.precision", ValueType::Int),
+    ("dimension.prefix", ValueType::Str),
+    ("dimension.suffix", ValueType::Str),
+    ("dimension.arrow", ValueType::Str),
+    ("dimension.arrow_size", ValueType::Length),
+    ("dimension.text_size", ValueType::Length),
+    ("dimension.text_offset", ValueType::Length),
+    ("dimension.text_orientation", ValueType::Str),
 ];
+
+/// The properties of one stack layer, reached as `object.set stack:<layer> name=value`.
+const LAYER_SETTINGS: [(&str, ValueType); 7] = [
+    ("weight", ValueType::OptFloat),
+    ("roughness_model", ValueType::Str),
+    ("roughness", ValueType::Float),
+    ("thickness", ValueType::Length),
+    ("color", ValueType::Str),
+    ("epsilon_r", ValueType::OptFloat),
+    ("loss_tangent", ValueType::OptFloat),
+];
+
+fn layer_setting_type(name: &str) -> Option<ValueType> {
+    LAYER_SETTINGS.iter().find(|(p, _)| *p == name).map(|(_, t)| *t)
+}
+
+/// The edge connector as its setting text.
+fn connector_text(c: &EdgeConnector) -> &'static str {
+    match c {
+        EdgeConnector::Plain => "plain",
+        EdgeConnector::Bevelled { .. } => "bevelled",
+    }
+}
+
+/// The edge connector a setting text names. Bevelled keeps the angle the connector had.
+fn connector_from(text: &str, current: Option<&EdgeConnector>) -> Result<Option<EdgeConnector>, String> {
+    Ok(match text {
+        "none" => None,
+        "plain" => Some(EdgeConnector::Plain),
+        "bevelled" => Some(EdgeConnector::Bevelled {
+            angle_deg: match current {
+                Some(EdgeConnector::Bevelled { angle_deg }) => *angle_deg,
+                _ => None,
+            },
+        }),
+        _ => return Err(format!("object.set: fab.edge_connector: expected none, plain or bevelled, got '{text}'")),
+    })
+}
+
+/// The value of one stack layer property, as `object.get stack:<layer> name` shows it.
+fn layer_get(l: &StackLayer, name: &str) -> Option<Value> {
+    Some(match name {
+        "weight" => Value::OptFloat(l.weight),
+        "roughness_model" => Value::Str(l.roughness.model.as_str().to_owned()),
+        "roughness" => Value::Float(l.roughness.factor),
+        "thickness" => Value::Length(l.slab.thickness),
+        "color" => Value::Str(l.slab.color.clone()),
+        "epsilon_r" => Value::OptFloat(l.slab.epsilon_r),
+        "loss_tangent" => Value::OptFloat(l.slab.loss_tangent),
+        _ => return None,
+    })
+}
+
+/// Set one stack layer property to a parsed value, checking its range and the layer's locks.
+fn layer_set(l: &mut StackLayer, name: &str, v: Value) -> Result<(), String> {
+    let bad = |what: &str| format!("object.set: {name}: {what}");
+    match (name, v) {
+        ("weight", Value::OptFloat(w)) => {
+            if w.is_some_and(|x| x <= 0.0) {
+                return Err(bad("the copper weight must be positive"));
+            }
+            l.weight = w;
+        }
+        ("roughness_model", Value::Str(m)) => {
+            l.roughness.model = RoughnessModel::parse(&m).ok_or_else(|| bad(&format!("unknown model '{m}' (none, hammerstad, huray, groiss)")))?;
+        }
+        ("roughness", Value::Float(f)) => {
+            if f < 0.0 {
+                return Err(bad("the roughness cannot be negative"));
+            }
+            l.roughness.factor = f;
+        }
+        ("thickness", Value::Length(n)) => {
+            if l.slab.thickness_locked {
+                return Err(bad("the layer's thickness is locked"));
+            }
+            l.slab.thickness = n;
+        }
+        ("color", Value::Str(c)) => l.slab.color = c,
+        ("epsilon_r", Value::OptFloat(x)) => l.slab.epsilon_r = x,
+        ("loss_tangent", Value::OptFloat(x)) => l.slab.loss_tangent = x,
+        _ => return Err(bad("unknown property")),
+    }
+    Ok(())
+}
 
 fn setting_type(path: &str) -> Option<ValueType> {
     SETTINGS.iter().find(|(p, _)| *p == path).map(|(_, t)| *t)
@@ -130,7 +235,23 @@ fn setting_type(path: &str) -> Option<ValueType> {
 
 fn setting_get(b: &Board, path: &str) -> Option<Value> {
     let r = &b.rules;
+    // Fabrication flags are unset (None) until a value is given, and an unset one is not shown.
+    match path {
+        "fab.plated_edge" => return b.fab.plated_edge.map(Value::Bool),
+        "fab.castellation" => return b.fab.castellation.map(Value::Bool),
+        "fab.press_fit" => return b.fab.press_fit.map(Value::Bool),
+        "fab.edge_connector" => return b.fab.edge_connector.as_ref().map(|c| Value::Str(connector_text(c).to_owned())),
+        "fab.edge_bevel_deg" => {
+            return match &b.fab.edge_connector {
+                Some(EdgeConnector::Bevelled { angle_deg: Some(a) }) => Some(Value::OptAngle(Some(*a as f64))),
+                _ => None,
+            }
+        }
+        _ => {}
+    }
     Some(match path {
+        "stack.copper_finish" => Value::Str(b.stack.copper_finish.clone()),
+        "stack.via_plating" => Value::Length(b.stack.via_plating),
         "rules.clearance" => Value::Length(r.clearance),
         "rules.track_width" => Value::Length(r.track_width),
         "rules.via_size" => Value::Length(r.via_size),
@@ -147,14 +268,146 @@ fn setting_get(b: &Board, path: &str) -> Option<Value> {
         "rules.min_silk_clearance" => Value::Length(r.min_silk_clearance),
         "board.thickness" => Value::Length(b.stack.total_thickness()),
         "rules.min_resolved_spokes" => Value::Int(i64::from(r.min_resolved_spokes)),
+        "dimension.unit" => Value::Str(ticad_model::annot::dimension::unit_name(b.dim_defaults.unit).to_owned()),
+        "dimension.precision" => Value::Int(ticad_model::annot::dimension::precision_int(b.dim_defaults.precision)),
+        "dimension.prefix" => Value::Str(b.dim_defaults.prefix.clone()),
+        "dimension.suffix" => Value::Str(b.dim_defaults.suffix.clone()),
+        "dimension.arrow" => Value::Str(ticad_model::annot::dimstyle::arrow_name(b.dim_defaults.arrow).to_owned()),
+        "dimension.arrow_size" => Value::Length(b.dim_defaults.arrow_size),
+        "dimension.text_size" => Value::Length(b.dim_defaults.text_size),
+        "dimension.text_offset" => Value::Length(b.dim_defaults.text_offset),
+        "dimension.text_orientation" => Value::Str(ticad_model::annot::dimstyle::orientation_name(b.dim_defaults.text_orientation).to_owned()),
         _ => return None,
     })
 }
 
-/// A target after resolution: the design settings, or one item by kind and UUID.
-enum Target {
+/// A target after resolution: the design settings, one stack layer, one item by kind and UUID, or a rule object.
+pub(crate) enum Target {
     Design,
+    Layer(String),
     Object(ItemRef),
+    Rule(RuleRef),
+}
+
+/// A rule object by its kind (`rule`, `netclass`, `diffpair`, `netgroup`, `pinpair` or `ruleset`) and name.
+/// Its properties are the `RuleReflect` tables of ticad-rules.
+pub(crate) struct RuleRef {
+    kind: &'static str,
+    name: String,
+}
+
+/// The rule object a `kind:name` target names (`rule:fine_pitch`, `netclass:Bus`, `diffpair:usb1`,
+/// `netgroup:dq`, `pinpair:gnd_pair`, `ruleset:fine`). None when the target has no such prefix, so an item name
+/// that contains a colon still resolves as an item; a known prefix with no object of that name
+/// is an error.
+fn rule_object(b: &Board, t: &str) -> Result<Option<RuleRef>, String> {
+    let Some((kind, name)) = t.split_once(':') else { return Ok(None) };
+    let (kind, found) = match kind {
+        "rule" => ("rule", RuleSet::parse(&b.custom_rules).iter().any(|r| r.name == name)),
+        "netclass" => ("netclass", b.rules.netclasses().iter().any(|c| c.name == name)),
+        "diffpair" => ("diffpair", b.diff_pairs.iter().any(|p| p.name == name)),
+        "netgroup" => ("netgroup", b.net_groups.group(name).is_some()),
+        "pinpair" => ("pinpair", ticad_rules::pinpair::find(b, name).is_some()),
+        "ruleset" => ("ruleset", RuleSets::of_board(b).get(name).is_some()),
+        _ => return Ok(None),
+    };
+    if !found {
+        return Err(format!("no {kind} named {name}"));
+    }
+    Ok(Some(RuleRef { kind, name: name.to_owned() }))
+}
+
+/// The text of a rule object's properties: one named property, or every one as `name=value`.
+fn rule_read<T: RuleReflect>(b: &Board, obj: &T, prop: Option<&str>) -> Result<String, String> {
+    let read = |name: &str| obj.get(name).map(|v| show(b, &v)).map_err(|x| format!("object.get: {x}"));
+    match prop {
+        Some(p) => read(p),
+        None => {
+            let mut lines = Vec::new();
+            for p in T::properties() {
+                lines.push(format!("{}={}", p.name, read(p.name)?));
+            }
+            Ok(lines.join("\n"))
+        }
+    }
+}
+
+fn read_rule_object(b: &Board, r: &RuleRef, prop: Option<&str>) -> Result<String, String> {
+    let name = r.name.as_str();
+    match r.kind {
+        "rule" => {
+            let rs = RuleSet::parse(&b.custom_rules);
+            rule_read(b, rs.iter().find(|x| x.name == name).ok_or_else(|| format!("no rule named {name}"))?, prop)
+        }
+        "netclass" => rule_read(b, b.rules.netclasses().iter().find(|c| c.name == name).ok_or_else(|| format!("no netclass named {name}"))?, prop),
+        "diffpair" => rule_read(b, b.diff_pairs.iter().find(|p| p.name == name).ok_or_else(|| format!("no diffpair named {name}"))?, prop),
+        "netgroup" => rule_read(b, b.net_groups.group(name).ok_or_else(|| format!("no netgroup named {name}"))?, prop),
+        "ruleset" => rule_read(b, RuleSets::of_board(b).get(name).ok_or_else(|| format!("no ruleset named {name}"))?, prop),
+        _ => rule_read(b, ticad_rules::pinpair::find(b, name).ok_or_else(|| format!("no pinpair named {name}"))?, prop),
+    }
+}
+
+/// Set the properties `list` of one rule object: each value is parsed for the property's type and
+/// written through the table's setter (a read-only property is refused).
+fn apply_props<T: RuleReflect>(e: &Engine, obj: &mut T, list: &[(&str, String)]) -> Result<(), String> {
+    for (name, text) in list {
+        let Some(p) = T::property(name) else {
+            let valid: Vec<&str> = T::properties().iter().map(|p| p.name).collect();
+            return Err(format!("object.set: unknown property '{name}' for {} (valid: {})", T::KIND, valid.join(", ")));
+        };
+        let v = parse_value(e, p.ty, text).map_err(|m| format!("object.set: {name}: {m}"))?;
+        obj.set(name, v).map_err(|x| format!("object.set: {x}"))?;
+    }
+    Ok(())
+}
+
+/// The operations a `set` on a rule object makes. Each object lives in a list the board keeps as
+/// a whole (the rule text, the net classes, the pair and group lists), so the change replaces that
+/// list: one commit, one undo step.
+fn rule_ops(e: &Engine, r: &RuleRef, list: &[(&str, String)]) -> Result<Vec<Op>, String> {
+    let b = board(e)?;
+    let name = r.name.as_str();
+    match r.kind {
+        "rule" => {
+            let mut rs = RuleSet::parse(&b.custom_rules);
+            let k = rs.iter().position(|x| x.name == name).ok_or_else(|| format!("no rule named {name}"))?;
+            let mut o = rs.0[k].clone();
+            apply_props(e, &mut o, list)?;
+            rs.0[k] = o;
+            Ok(vec![Op::SetSetting { path: "rules.custom_text".into(), value: Value::Str(ticad_rules::write_rules(&rs)) }])
+        }
+        "netclass" => {
+            let mut classes = b.rules.netclasses().to_vec();
+            let k = classes.iter().position(|c| c.name == name).ok_or_else(|| format!("no netclass named {name}"))?;
+            apply_props(e, &mut classes[k], list)?;
+            Ok(vec![Op::SetNetclasses { classes, net_to_class: b.rules.net_to_class().clone() }])
+        }
+        "diffpair" => {
+            let mut pairs = b.diff_pairs.clone();
+            let k = pairs.iter().position(|p| p.name == name).ok_or_else(|| format!("no diffpair named {name}"))?;
+            apply_props(e, &mut pairs[k], list)?;
+            Ok(vec![Op::SetPairs { diff_pairs: pairs, pin_pairs: b.pin_pairs.clone() }])
+        }
+        "ruleset" => {
+            let mut sets = RuleSets::of_board(b);
+            let mut o = sets.get(name).cloned().ok_or_else(|| format!("no ruleset named {name}"))?;
+            apply_props(e, &mut o, list)?;
+            sets.edit(name, |v| *v = o.values).map_err(|x| format!("object.set: {x:?}"))?;
+            Ok(vec![Op::SetSetting { path: "rules.sets".into(), value: Value::Str(sets.to_text()) }])
+        }
+        "netgroup" => {
+            let mut groups = b.net_groups.clone();
+            let k = groups.groups.iter().position(|g| g.name == name).ok_or_else(|| format!("no netgroup named {name}"))?;
+            apply_props(e, &mut groups.groups[k], list)?;
+            Ok(vec![Op::SetNetGroups(groups)])
+        }
+        _ => {
+            let mut pins = b.pin_pairs.clone();
+            let k = pins.iter().position(|p| p.name == name).ok_or_else(|| format!("no pinpair named {name}"))?;
+            apply_props(e, &mut pins[k], list)?;
+            Ok(vec![Op::SetPairs { diff_pairs: b.diff_pairs.clone(), pin_pairs: pins }])
+        }
+    }
 }
 
 fn board(e: &Engine) -> Result<&Board, String> {
@@ -173,10 +426,20 @@ fn kind_named(s: &str) -> Result<ItemKind, String> {
         .ok_or_else(|| format!("object: unknown kind '{s}' (kinds: {})", kind_names().join(", ")))
 }
 
-/// Resolve a target: `design`, a UUID, a footprint reference (`U3`), a pad (`U3.7`) or a name.
-fn resolve(b: &Board, t: &str) -> Result<Target, String> {
+/// Resolve a target: `design`, `stack:<layer>`, a UUID, a footprint reference (`U3`), a pad
+/// (`U3.7`) or a name.
+pub(crate) fn resolve(b: &Board, t: &str) -> Result<Target, String> {
     if t == "design" {
         return Ok(Target::Design);
+    }
+    if let Some(r) = rule_object(b, t)? {
+        return Ok(Target::Rule(r));
+    }
+    if let Some(layer) = t.strip_prefix("stack:") {
+        return match b.stack.layer(layer) {
+            Some(_) => Ok(Target::Layer(layer.to_owned())),
+            None => Err(format!("no stack layer named {layer}")),
+        };
     }
     for kind in ItemKind::ALL {
         if find_item(b, &ItemRef::new(kind, t)).is_some() {
@@ -206,7 +469,7 @@ fn resolve(b: &Board, t: &str) -> Result<Target, String> {
             }
         }
     }
-    Err(format!("no object '{t}' (give a UUID, a reference such as U3 or U3.7, a name, or 'design')"))
+    Err(format!("no object '{t}' (give a UUID, a reference such as U3 or U3.7, a name, 'design' or 'stack:<layer>')"))
 }
 
 fn unknown_prop(cmd: &str, name: &str, kind: ItemKind) -> String {
@@ -317,11 +580,20 @@ fn show(b: &Board, v: &Value) -> String {
 }
 
 /// The value of one property of an item (UUID included).
-fn prop_value(item: &Item, name: &str) -> Result<Value, String> {
+fn prop_value(b: &Board, item: &Item, name: &str) -> Result<Value, String> {
     if name == "UUID" {
         return Ok(Value::Str(item.uuid().to_owned()));
     }
-    reflected_get(item, name).map_err(|_| unknown_prop("object.get", name, item.kind()))
+    let v = reflected_get(item, name).map_err(|_| unknown_prop("object.get", name, item.kind()))?;
+    Ok(match v {
+        Value::Str(s) if is_back_drill(name) => Value::Str(back_drill_name(&s, |uid| b.stack.layer_by_uid(uid).map(|l| l.name.clone()))),
+        v => v,
+    })
+}
+
+/// The back-drill properties, whose text can name a stop layer (REQ_LIB_013).
+fn is_back_drill(name: &str) -> bool {
+    matches!(name, "Backdrill_Top" | "Backdrill_Bottom")
 }
 
 /// Set one property of an item from its text, checking the name, the writability and the type.
@@ -331,6 +603,17 @@ fn set_item_prop(e: &Engine, item: &mut Item, cmd: &str, name: &str, text: &str)
     if !info.writable {
         return Err(format!("{cmd}: {name} is read-only"));
     }
+    // A back-drill stop named by its layer is turned into the layer's identity here, since only the
+    // board's stack knows the names (REQ_LIB_013).
+    let resolved;
+    let text = if is_back_drill(name) {
+        let b = board(e)?;
+        resolved = back_drill_resolve(info.name, text, |n| b.stack.layers.iter().find(|l| l.name == n && l.kind == StackKind::Copper).map(|l| l.uid))
+            .map_err(|er| format!("{cmd}: {er}"))?;
+        resolved.as_str()
+    } else {
+        text
+    };
     let v = parse_value(e, info.ty, text).map_err(|m| format!("{cmd}: {name}: {m}"))?;
     reflected_set(item, name, v).map_err(|er| format!("{cmd}: {er}"))
 }
@@ -451,6 +734,7 @@ fn new_item(kind: ItemKind, uuid: String, dim_defaults: &DimStyle) -> Option<Ite
         ItemKind::Dimension => Item::Dimension(Dimension { uuid, style: dim_defaults.clone(), ..Default::default() }),
         ItemKind::Table => Item::Table(Table { uuid, ..Default::default() }),
         ItemKind::Barcode => Item::Barcode(Barcode { uuid, ..Default::default() }),
+        ItemKind::Leader => Item::Leader(Leader { uuid, target: None, callout: TextItem::default(), last: Point::ZERO }),
     })
 }
 
@@ -466,18 +750,63 @@ fn add(e: &mut Engine, kind: &str, props: &str) -> Result<String, String> {
     Ok(format!("added {} {uuid}", kind.name()))
 }
 
-/// The operations a `set` makes: one replacement per item, or one setting change per setting.
+/// The operations a `set` makes: one replacement per item, one setting change per setting, or
+/// one whole stack part for a stack layer.
 fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>, String> {
     let b = board(e)?;
     match resolve(b, target)? {
-        Target::Design => list
-            .iter()
-            .map(|(name, text)| {
+        Target::Design => {
+            // Fabrication parameters are whole-part edits: each one is a new `FabParams` (the
+            // values the list has already set are kept), so one undo restores them all.
+            let mut fab = b.fab.clone();
+            let mut fab_touched = false;
+            let mut bevel: Option<Option<f64>> = None;
+            let mut ops = Vec::new();
+            for (name, text) in list {
                 let ty = setting_type(name).ok_or_else(|| unknown_setting("object.set", name))?;
                 let value = parse_value(e, ty, text).map_err(|m| format!("object.set: {name}: {m}"))?;
-                Ok(Op::SetSetting { path: (*name).to_owned(), value })
-            })
-            .collect(),
+                match (*name, &value) {
+                    ("fab.plated_edge", Value::Bool(v)) => fab.plated_edge = Some(*v),
+                    ("fab.castellation", Value::Bool(v)) => fab.castellation = Some(*v),
+                    ("fab.press_fit", Value::Bool(v)) => fab.press_fit = Some(*v),
+                    ("fab.edge_connector", Value::Str(t)) => fab.edge_connector = connector_from(t, fab.edge_connector.as_ref())?,
+                    // The bevel angle is applied after the whole list, so the order of the
+                    // words does not matter.
+                    ("fab.edge_bevel_deg", Value::OptAngle(a)) => bevel = Some(*a),
+                    _ => {
+                        ops.push(Op::SetSetting { path: (*name).to_owned(), value });
+                        continue;
+                    }
+                }
+                fab_touched = true;
+            }
+            if let Some(angle) = bevel {
+                let Some(EdgeConnector::Bevelled { angle_deg }) = fab.edge_connector.as_mut() else {
+                    return Err("object.set: fab.edge_bevel_deg needs fab.edge_connector=bevelled".into());
+                };
+                *angle_deg = match angle {
+                    None => None,
+                    Some(a) if a.fract() == 0.0 && (0.0..=90.0).contains(&a) => Some(a as i64),
+                    Some(_) => return Err("object.set: fab.edge_bevel_deg: the bevel angle is whole degrees from 0 to 90".into()),
+                };
+                fab_touched = true;
+            }
+            if fab_touched {
+                ops.push(Op::SetBoardPart(BoardPart::Fab(fab)));
+            }
+            Ok(ops)
+        }
+        Target::Layer(name) => {
+            // One new stack per command: every property of the layer is one whole-stack edit.
+            let mut stack = b.stack.clone();
+            let layer = stack.layer_mut(&name).ok_or_else(|| format!("no stack layer named {name}"))?;
+            for (prop, text) in list {
+                let ty = layer_setting_type(prop).ok_or_else(|| unknown_layer_setting(&name, prop))?;
+                let value = parse_value(e, ty, text).map_err(|m| format!("object.set: {prop}: {m}"))?;
+                layer_set(layer, prop, value)?;
+            }
+            Ok(vec![Op::SetBoardPart(BoardPart::Stack(Box::new(stack)))])
+        }
         Target::Object(r) => {
             let mut item = find_item(b, &r).ok_or_else(|| format!("no {} {}", r.kind.name(), r.uuid))?;
             for (name, text) in list {
@@ -485,7 +814,13 @@ fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>
             }
             Ok(vec![Op::Replace(item)])
         }
+        Target::Rule(r) => rule_ops(e, &r, list),
     }
+}
+
+fn unknown_layer_setting(layer: &str, name: &str) -> String {
+    let valid: Vec<String> = LAYER_SETTINGS.iter().map(|(p, ty)| format!("{p} [{}]", type_name(*ty))).collect();
+    format!("object.set: unknown property '{name}' for stack:{layer} (valid: {})", valid.join(", "))
 }
 
 fn set(e: &mut Engine, target: &str, props: &str) -> Result<String, String> {
@@ -513,14 +848,25 @@ fn get(e: &Engine, target: &str, prop: Option<&str>) -> Result<String, String> {
                 .collect::<Vec<_>>()
                 .join("\n")),
         },
+        Target::Rule(r) => read_rule_object(b, &r, prop),
+        Target::Layer(name) => {
+            let l = b.stack.layer(&name).ok_or_else(|| format!("no stack layer named {name}"))?;
+            match prop {
+                Some(p) => {
+                    let v = layer_get(l, p).ok_or_else(|| unknown_layer_setting(&name, p))?;
+                    Ok(show(b, &v))
+                }
+                None => Ok(LAYER_SETTINGS.iter().filter_map(|(p, _)| layer_get(l, p).map(|v| format!("{p}={}", show(b, &v)))).collect::<Vec<_>>().join("\n")),
+            }
+        }
         Target::Object(r) => {
             let item = find_item(b, &r).ok_or_else(|| format!("no {} {}", r.kind.name(), r.uuid))?;
             match prop {
-                Some(p) => Ok(show(b, &prop_value(&item, p)?)),
+                Some(p) => Ok(show(b, &prop_value(b, &item, p)?)),
                 None => {
                     let mut lines = Vec::new();
                     for p in kind_props(item.kind()) {
-                        lines.push(format!("{}={}", p.name, show(b, &prop_value(&item, p.name)?)));
+                        lines.push(format!("{}={}", p.name, show(b, &prop_value(b, &item, p.name)?)));
                     }
                     Ok(lines.join("\n"))
                 }
@@ -532,6 +878,8 @@ fn get(e: &Engine, target: &str, prop: Option<&str>) -> Result<String, String> {
 fn remove(e: &mut Engine, target: &str) -> Result<String, String> {
     let r = match resolve(board(e)?, target)? {
         Target::Design => return Err("object.remove: the design settings cannot be removed".into()),
+        Target::Rule(r) => return Err(format!("object.remove: {} {} is not removed by object.remove (use rule.remove for a rule)", r.kind, r.name)),
+        Target::Layer(_) => return Err("object.remove: a stack layer is removed with stack.remove_layer".into()),
         Target::Object(r) => r,
     };
     e.apply(vec![Op::Remove(r.clone())]).map_err(|x| x.0)?;
@@ -566,7 +914,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(s, Box::new(|e, p| done(add(e, p.str("kind").unwrap_or(""), p.str("props").unwrap_or("")))))?;
 
     let mut s = CommandSpec::new("object.set", "Set properties of an object");
-    s.description = "Set one or more properties of an object, or of the design settings with the target design.".into();
+    s.description = "Set one or more properties of an object, of the design settings with the target design, or of a stack layer with the target stack:<layer> (weight, roughness_model, roughness, thickness, color, epsilon_r, loss_tangent).".into();
     s.menu = Some("Edit/Objects/Set properties".into());
     s.keywords = vec!["set".into(), "object".into(), "property".into(), "change".into()];
     s.example = Some("object.set U3.7 Number=A1 Size=0.5mm 0.6mm".into());

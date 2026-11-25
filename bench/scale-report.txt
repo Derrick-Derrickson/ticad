@@ -1,0 +1,49 @@
+T1.145 scaling report: NOT MEASURED (no valid timed run was possible)
+
+Why: `ticad bench scale` (timed) waits for a quiet machine (T1.151: cpu busy <= 10 per cent,
+run queue <= 2, settle 60 s). The 12-thread performance machine ran other heavy jobs for the
+whole of this task (load average 7 to 16, two processes at 500 to 650 per cent CPU). Two timed
+attempts (20 s and 540 s wait) both ended "machine not quiet within the timeout: NOT MEASURED".
+Those jobs are not ours and were not touched. No timed report is committed, because a timed
+number taken on a loaded machine would be a false scaling figure.
+
+What was run instead: identity-only runs (valid anywhere) at thread limits 1 and 8 on the
+reference board (`ticad bench refboard`: 20000 components, 200000 tracks, 32 layers, seed 1),
+release build, once each, machine NOT quiet. The times below are indicative only and are not
+a scaling measure; they must not be read as the speed-up of the operations.
+
+Every result at 8 threads is identical to the one-thread result, before and after.
+
+before (main, drc and fab as before this task), threads 1,8:
+operation     threads   time (s)   speed-up  serial frac  identity
+drc                 1      8.057      1.00x            -  same
+zone_fill           1     16.773      1.00x            -  same
+connectivity        1      4.376      1.00x            -  same
+fab_output          1      5.172      1.00x            -  same
+drc                 8      6.603      1.22x        0.794  same
+zone_fill           8      4.779      3.51x        0.183  same
+connectivity        8      4.948      0.88x        1.150  same
+fab_output          8      3.321      1.56x        0.591  same
+
+after (this branch), threads 1,8:
+operation     threads   time (s)   speed-up  serial frac  identity
+drc                 1      5.216      1.00x            -  same
+zone_fill           1     14.217      1.00x            -  same
+connectivity        1      2.856      1.00x            -  same
+fab_output          1      2.949      1.00x            -  same
+drc                 8      3.790      1.38x        0.687  same
+zone_fill           8      3.918      3.63x        0.172  same
+connectivity        8      3.161      0.90x        1.122  same
+fab_output          8      1.786      1.65x        0.549  same
+
+What this task changed: DRC preparation (crates/ticad-drc/src/lib.rs) and fabrication file
+writing (crates/ticad-fab/src/lib.rs: parallel writes, duplicate file names rejected up front).
+Zone obstacle gathering (crates/ticad-zone/src/lib.rs), the connectivity index neighbour pass
+(crates/ticad-conn/src/lib.rs) and the fab aperture table are unchanged: without a quiet-machine
+profile there is no basis to say which serial stretch dominates, and the loaded runs above show
+connectivity not scaling at all (0.9x) and DRC and fab well short of 5x.
+
+remains drc: serial fraction still high under load; preparation and final sort to be profiled on a quiet machine (T1.153)
+remains zone_fill: obstacle gathering is serial (T1.153)
+remains connectivity: index neighbour pass is serial (T1.153)
+remains fab_output: aperture table construction is serial (T1.153)
