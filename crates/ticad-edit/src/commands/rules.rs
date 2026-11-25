@@ -446,7 +446,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.menu = Some("Edit/Rules/Add rule".into());
     s.keywords = ["rule", "add", "clearance", "constraint"].iter().map(|k| k.to_string()).collect();
     s.params = vec![req("name"), req("kind"), opt("scope_a", "-"), opt("scope_b", "-"), req("values")];
-    s.example = Some("rule.add fine_pitch clearance A.NetClass=='fine' - min=0.1".into());
+    s.example = Some("rule.add fine_pitch clearance \"A.NetClass=='fine'\" - \"min=0.1\"".into());
     // Placement kinds: `rule.add top_only allowed_side Reference=='U1' - top` (or `- 0 90 180 270`).
     reg.register(s, Box::new(|e: &mut Engine, p| done(rule_add(e, &arg(p, "name"), &arg(p, "kind"), p.str("scope_a").unwrap_or("-"), p.str("scope_b").unwrap_or("-"), &arg(p, "values")))))?;
 
@@ -495,7 +495,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.menu = Some("Edit/Rules/Define rule set".into());
     s.keywords = ["rule", "set", "ruleset", "define"].iter().map(|k| k.to_string()).collect();
     s.params = vec![req("name"), req("values")];
-    s.example = Some("ruleset.define fine clearance=0.15 track_width=0.15".into());
+    s.example = Some("ruleset.define fine \"clearance=0.15 track_width=0.15\"".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(ruleset_define(e, &arg(p, "name"), &arg(p, "values")))))?;
 
     let mut s = CommandSpec::new("ruleset.assign", "Assign a rule set to a net or net class");

@@ -407,7 +407,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         "Add a centre mark",
         "Place a centre mark at the centre of an arc, a circle or a pad.",
         "Place/Centre mark",
-        "dimension.centre_mark centre=<uuid>.centre",
+        "dimension.centre_mark U1.1",
         &["centre", "mark", "arc", "circle"],
     );
     s.params = vec![

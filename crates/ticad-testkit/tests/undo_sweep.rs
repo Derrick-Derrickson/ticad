@@ -1,0 +1,555 @@
+//! Undo sweep (T1.148): every registry command that changes the board or the design settings is run
+//! through its example (or the case's line, see `CASES`) on the all-kinds fixture and on a 4-layer
+//! corpus board. Each change is undone once (the saved board and the rules state must be those of
+//! before the command) and redone (they must be those of after it). After the undo and after the
+//! redo, the engine's derived data (connectivity, ratsnest, item index) must equal the same data of
+//! a fresh engine opened from the saved board text. A fixed-seed random sequence of commands is then
+//! undone to the start and redone to the end, with the same derived-data check at both ends. Every
+//! board is opened from a copy in a temp dir that a guard removes; corpus boards are never written.
+
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use ticad_edit::Registry;
+use ticad_engine::Engine;
+use ticad_testkit::{corpus, rules_state};
+
+/// The corpus board the sweep runs on: a 4-layer board, so the stack commands have inner layers.
+const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
+
+/// The materials library the stack.set_material example reads.
+const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
+
+/// Length of the random sequence.
+const SEQUENCE_LEN: usize = 200;
+
+/// The seed of the random sequence.
+const SEED: u64 = 0x7469_6361_6474_3134;
+
+/// Draws allowed without a change before a sequence gives up on finding a command to run.
+const DRAW_LIMIT: usize = 200;
+
+/// Commands the sweep does not run, each with its reason. A dotted entry covers every ID under it.
+const NOT_SWEPT: &[(&str, &str)] = &[
+    ("board.open", "opens a board: it is not an edit of one"),
+    ("board.new", "replaces the open board with a new file"),
+    ("board.save", "writes a file outside the board"),
+    ("board.save_template", "writes a template directory"),
+    ("fab.", "writes fabrication output files"),
+    ("rules.export", "writes a rule file"),
+    ("script.", "runs a script file"),
+    ("plugin.", "loads code from plugin files"),
+    ("rules.reload", "re-reads the project files from disk: it adopts an outside edit, not a ticad change"),
+    ("edit.undo", "history command: it moves through the history"),
+    ("edit.redo", "history command: it moves through the history"),
+    ("checkpoint.", "history command: it names a point in the history"),
+    ("history.", "history command: it lists or jumps through the history"),
+    ("route.begin", "starts an interactive route, which the history does not hold: the sweep does not leave a route open"),
+];
+
+/// Commands the sweep cannot run: their line is refused on both boards, because it names an object,
+/// net, layer, file or active route that neither board has (the sweep does not start routes). Each
+/// entry gives the reason. The sweep checks that the list is exactly the swept commands refused on
+/// both boards, so a command that becomes runnable leaves it.
+const NOT_EXERCISED: &[(&str, &str)] = &[
+    ("check.repair", "its finding does not exist: check.integrity lists none on either board"),
+    ("edit.delete_at", "no track or via lies at the example's point on either board"),
+    ("netlist.import", "reads board.net from the working directory, which does not exist"),
+    ("place.table", "reads positions.csv from the working directory, which does not exist"),
+    ("region.bend_line", "names the region flex_tail, which neither board has"),
+    ("route.auto", "needs an active route, or the pad R12.1 which neither board has"),
+    ("route.commit", "needs a route with segments, or an active route"),
+    ("route.pick", "needs a route with variants"),
+    ("route.undo", "needs an active route, which the sweep does not start (route.begin is not swept)"),
+    ("route.shove", "needs an active route, which the sweep does not start (route.begin is not swept)"),
+    ("route.to", "needs an active route, which the sweep does not start (route.begin is not swept)"),
+    ("route.variants", "names pads that neither board has, or a route neither board can make"),
+    ("route.via", "needs an active route, which the sweep does not start (route.begin is not swept)"),
+    ("rules.import", "reads /tmp/zse.kicad_dru, which does not exist"),
+    ("rules.load_profile", "reads profiles/generic-class2.toml, which does not exist here"),
+];
+
+/// The setup of a group: the group `pair` of the first two footprints (the fixture has one).
+const GROUP: &str = "group.create pair {U0} {U1}";
+/// The rule `fine_pitch`, which the rule commands act on.
+const RULE: &str = "rule.add fine_pitch clearance \"A.NetClass=='fine'\" - \"min=0.1\"";
+/// The rule set `fine`, which ruleset.assign assigns.
+const RULE_SET: &str = "ruleset.define fine \"clearance=0.15 track_width=0.15\"";
+/// The variant `Production`, which the variant commands act on.
+const VARIANT: &str = "variant.add Production";
+
+/// A swept command whose line needs a precondition or names the board's own objects. `setup`
+/// lines run first, in order, and are undone after the command; `line` is the command's line.
+/// The placeholders in both are filled in per board by `words`: `{U0}` and `{U1}` are the UUIDs of
+/// the first two footprints, `{R0}` the reference of the first, `{N0}` and `{N1}` the first two
+/// named nets, `{NP}` a net with two pads and `{P0}` and `{P1}` those pads (REF.PAD), and
+/// `{MATERIALS}` the materials library. A swept command without a case runs its registry example.
+struct Case {
+    id: &'static str,
+    setup: &'static [&'static str],
+    line: &'static str,
+}
+
+const CASES: &[Case] = &[
+    Case { id: "dimension.centre_mark", setup: &[], line: "dimension.centre_mark {R0}.1" },
+    Case { id: "diffpair.define", setup: &[], line: "diffpair.define USB {N0} {N1}" },
+    Case { id: "group.create", setup: &[], line: "group.create pair {U0} {U1}" },
+    Case { id: "silk.ref", setup: &[], line: "silk.ref {R0} x=12mm y=30mm rotation=90" },
+    Case { id: "dimension.add", setup: &[], line: "dimension.add kind=aligned from={R0}.1 to={R0}.2" },
+    Case { id: "leader.add", setup: &[], line: "leader.add target={R0}.1 text=\"Pin 1\" x=10mm y=5mm" },
+    Case { id: "place.flip", setup: &[], line: "place.flip {R0} axis=left-right" },
+    Case { id: "place.move", setup: &[], line: "place.move {R0} x=12.5 y=30 rotation=90" },
+    Case { id: "group.add", setup: &["group.create pair {U0}"], line: "group.add pair {U1}" },
+    Case { id: "group.dissolve", setup: &[GROUP], line: "group.dissolve pair" },
+    Case { id: "group.enter", setup: &[GROUP], line: "group.enter pair" },
+    Case { id: "group.leave", setup: &[GROUP, "group.enter pair"], line: "group.leave" },
+    Case { id: "group.move", setup: &[GROUP], line: "group.move pair 1 2" },
+    Case { id: "group.remove", setup: &[GROUP], line: "group.remove pair {U1}" },
+    Case { id: "netgroup.define", setup: &[], line: "netgroup.define DDR_DQ {N0},{N1}" },
+    Case { id: "object.remove", setup: &[], line: "object.remove {U0}" },
+    Case { id: "object.set", setup: &[], line: "object.set {R0}.1 Number=A1 Size=0.5mm 0.6mm" },
+    Case { id: "pinpair.define", setup: &[], line: "pinpair.define clk_pads {NP} {P0} {P1}" },
+    Case { id: "rule.enable", setup: &[RULE], line: "rule.enable fine_pitch off" },
+    Case { id: "rule.remove", setup: &[RULE], line: "rule.remove fine_pitch" },
+    Case { id: "ruleset.assign", setup: &[RULE_SET, "netclass.assign * Default"], line: "ruleset.assign fine class:Default" },
+    Case { id: "stack.remove_layer", setup: &["stack.insert_layer In3.Cu copper 0.035mm 2"], line: "stack.remove_layer In3.Cu" },
+    Case { id: "stack.set_material", setup: &[], line: "stack.set_material \"dielectric 1\" \"Generic FR-4\" {MATERIALS}" },
+    Case { id: "variant.remove", setup: &[VARIANT], line: "variant.remove Production" },
+    Case { id: "variant.select", setup: &[VARIANT], line: "variant.select Production" },
+    Case { id: "variant.set", setup: &[VARIANT, "variant.select Production"], line: "variant.set {R0} fitted=no" },
+];
+
+/// A directory under the system temp dir, removed on drop.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("ticad_t148_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        Scratch(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Opens `board` with the registry as its dispatch.
+fn open(board: &Path, reg: &Arc<Registry>) -> Engine {
+    let mut e = Engine::new();
+    e.open(board).unwrap_or_else(|err| panic!("open {}: {}", board.display(), err.0));
+    e.set_dispatch(reg.clone());
+    e
+}
+
+/// The all-kinds fixture, copied into `dir`. The file lives with the ticad-core tests, which hold
+/// the fixture's generator.
+fn open_fixture(dir: &Scratch, reg: &Arc<Registry>) -> Engine {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ticad-core/tests/fixtures/all_kinds.kicad_pcb");
+    let board = dir.0.join("all_kinds.kicad_pcb");
+    std::fs::copy(&src, &board).expect("copy the all-kinds fixture");
+    open(&board, reg)
+}
+
+/// The corpus board, copied with the files beside it into `dir`.
+fn open_corpus(dir: &Scratch, reg: &Arc<Registry>) -> Engine {
+    let src = corpus(CORPUS_BOARD);
+    for entry in std::fs::read_dir(src.parent().expect("board directory")).expect("read corpus board") {
+        let p = entry.expect("corpus entry").path();
+        if p.is_file() {
+            std::fs::copy(&p, dir.0.join(p.file_name().expect("file name"))).expect("copy corpus file");
+        }
+    }
+    open(&dir.0.join(src.file_name().expect("board file name")), reg)
+}
+
+/// The board as the text a save writes. A save refuses a board it cannot yet write, so the sweep
+/// compares the text itself: equal text means equal saved bytes.
+fn saved_board(e: &Engine) -> String {
+    e.s().expect("a board is open").to_kicad_string()
+}
+
+fn history_len(e: &Engine) -> i64 {
+    e.s().map(|s| s.history().len() as i64).unwrap_or(0)
+}
+
+/// Whether the sweep runs `id`.
+fn is_swept(id: &str) -> bool {
+    !NOT_SWEPT.iter().any(|(p, _)| if p.ends_with('.') { id.starts_with(p) } else { id == *p })
+}
+
+/// The (ID, example) pairs of the commands the sweep runs: those that can change the board or the
+/// design settings (not read-only) and are not excluded.
+fn swept_examples(reg: &Registry) -> Vec<(String, String)> {
+    reg.iter()
+        .filter(|s| !s.read_only && is_swept(&s.id))
+        .map(|s| (s.id.clone(), s.example.clone().expect("lint requires an example")))
+        .collect()
+}
+
+/// The names a board offers for the placeholders of `Case`.
+struct Words {
+    uuids: [String; 2],
+    r0: String,
+    nets: [String; 2],
+    np: String,
+    pads: [String; 2],
+}
+
+/// The names of `e`'s board: the first two footprint UUIDs (the second is empty on a one-footprint
+/// board), the first footprint's reference, the first two named nets, and the first two pads of
+/// the first net that has two.
+fn words(e: &Engine) -> Words {
+    let b = e.board().expect("a board is open");
+    let uuid = |i: usize| b.footprints.iter().nth(i).map_or(String::new(), |f| f.uuid.clone());
+    let named: Vec<String> = b.nets.iter().filter(|n| !n.is_empty()).cloned().collect();
+    let mut pads: Vec<(String, String)> = b
+        .footprints
+        .iter()
+        .flat_map(|f| f.pads.iter().map(move |p| (p.net, format!("{}.{}", f.reference, p.number))))
+        .filter(|(n, _)| !b.net_name(*n).is_empty())
+        .map(|(n, p)| (b.net_name(n).to_owned(), p))
+        .collect();
+    pads.sort();
+    pads.dedup();
+    let np = pads.iter().map(|(n, _)| n.clone()).find(|n| pads.iter().filter(|(m, _)| m == n).count() >= 2).unwrap_or_default();
+    let on: Vec<String> = pads.iter().filter(|(n, _)| *n == np).map(|(_, p)| p.clone()).collect();
+    let pad = |i: usize| on.get(i).cloned().unwrap_or_default();
+    Words {
+        uuids: [uuid(0), uuid(1)],
+        r0: b.footprints.iter().next().map_or(String::new(), |f| f.reference.clone()),
+        nets: [named.first().cloned().unwrap_or_default(), named.get(1).cloned().unwrap_or_default()],
+        np,
+        pads: [pad(0), pad(1)],
+    }
+}
+
+/// `text` with the placeholders of `Case` filled in from `w`.
+fn fill(text: &str, w: &Words) -> String {
+    text.replace("{U0}", &w.uuids[0])
+        .replace("{U1}", &w.uuids[1])
+        .replace("{R0}", &w.r0)
+        .replace("{N0}", &w.nets[0])
+        .replace("{N1}", &w.nets[1])
+        .replace("{NP}", &w.np)
+        .replace("{P0}", &w.pads[0])
+        .replace("{P1}", &w.pads[1])
+        .replace("{MATERIALS}", MATERIALS)
+}
+
+/// A swept command ready to run on one board: its setup lines and its line.
+struct Step {
+    id: String,
+    setup: Vec<String>,
+    line: String,
+}
+
+/// The steps of the swept commands on `e`'s board: each case's lines, or the registry example.
+fn steps(reg: &Registry, e: &Engine) -> Vec<Step> {
+    let w = words(e);
+    swept_examples(reg)
+        .into_iter()
+        .map(|(id, example)| match CASES.iter().find(|c| c.id == id.as_str()) {
+            Some(c) => Step { setup: c.setup.iter().map(|l| fill(l, &w)).collect(), line: fill(c.line, &w), id },
+            None => Step { setup: Vec::new(), line: fill(&example, &w), id },
+        })
+        .collect()
+}
+
+/// What one command did on a board.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Outcome {
+    /// It made one history entry, which was undone and redone.
+    Changed,
+    /// It ran and left the board and the rules as they were.
+    Unchanged,
+    /// It was refused, and left the board and the rules as they were.
+    Refused,
+}
+
+/// Runs `line` as command `id` on `e`. Returns whether the reply is an error, and its text.
+fn exec(e: &mut Engine, id: &str, line: &str) -> (bool, String) {
+    let reply = ticad_dsl::exec_line(e, line).unwrap_or_else(|| panic!("{id}: no command in '{line}'")).reply;
+    (reply.is_error, reply.text)
+}
+
+/// The derived data of an engine, field by field. Item ids are positions in the board's lists,
+/// which an undo or a redo may order differently from a fresh read of the saved text, so the items
+/// are described by what they are (kind without its index, box and layers), never by their id:
+/// clusters, dangling items and index tiles are compared as sorted lists of those descriptions.
+/// The ratsnest is compared as the sorted lines of `unrouted`, which name the pads and nets.
+fn derived(e: &Engine) -> Vec<(&'static str, String)> {
+    let conn = e.connectivity().unwrap_or_else(|err| panic!("connectivity: {}", err.0));
+    let idx = e.item_index().unwrap_or_else(|err| panic!("item index: {}", err.0));
+    let describe = |i: u32| {
+        // Indices are digits in the kind's debug text, and only the kind carries them.
+        let kind: String = format!("{:?}", idx.kind(i)).chars().filter(|c| !c.is_ascii_digit()).collect();
+        format!("{kind} {:?} {:?}", idx.bbox(i), idx.layers(i))
+    };
+    let mut clusters: HashMap<u32, Vec<String>> = HashMap::new();
+    for (i, c) in conn.cluster.iter().enumerate() {
+        clusters.entry(*c).or_default().push(describe(i as u32));
+    }
+    let mut clusters: Vec<Vec<String>> = clusters.into_values().map(|mut v| {
+        v.sort();
+        v
+    }).collect();
+    clusters.sort();
+    let mut dangling: Vec<String> = conn.dangling.iter().map(|i| describe(*i)).collect();
+    dangling.sort();
+    let mut ratsnest: Vec<String> = e.unrouted(usize::MAX).unwrap_or_else(|err| panic!("unrouted: {}", err.0)).lines().map(str::to_owned).collect();
+    ratsnest.sort();
+    let mut items: Vec<String> = (0..idx.len() as u32).map(describe).collect();
+    items.sort();
+    let mut tiles: Vec<(u8, i64, i64, Vec<String>)> = idx
+        .tile_contents()
+        .into_iter()
+        .map(|(layer, x, y, ids)| {
+            let mut d: Vec<String> = ids.into_iter().map(describe).collect();
+            d.sort();
+            (layer, x, y, d)
+        })
+        .collect();
+    tiles.sort();
+    vec![
+        ("clusters", format!("{clusters:?}")),
+        ("dangling", format!("{dangling:?}")),
+        ("ratsnest", format!("{ratsnest:?}")),
+        ("items", format!("{items:?}")),
+        ("tiles", format!("{tiles:?}")),
+    ]
+}
+
+/// A fresh engine opened on the board text that `e` saves: a copy of the directory of `e`'s board,
+/// with the board file replaced by that text. The copy is removed with `dir`.
+fn fresh(e: &Engine, dir: &Scratch) -> Engine {
+    let live = e.board_path().expect("the open board has a file");
+    let copy = dir.0.join("fresh");
+    let _ = std::fs::remove_dir_all(&copy);
+    std::fs::create_dir_all(&copy).expect("fresh directory");
+    for entry in std::fs::read_dir(live.parent().expect("board directory")).expect("read the board directory") {
+        let p = entry.expect("directory entry").path();
+        if p.is_file() {
+            std::fs::copy(&p, copy.join(p.file_name().expect("file name"))).expect("copy a board file");
+        }
+    }
+    let board = copy.join(live.file_name().expect("board file name"));
+    std::fs::write(&board, saved_board(e)).expect("write the board text");
+    let mut f = Engine::new();
+    f.open(&board).unwrap_or_else(|err| panic!("open a fresh copy: {}", err.0));
+    f
+}
+
+/// Checks that the derived data of `e` equals that of a fresh engine on the same board text.
+fn check_derived(e: &Engine, dir: &Scratch, label: &str) {
+    let f = fresh(e, dir);
+    for ((name, live), (_, new)) in derived(e).into_iter().zip(derived(&f)) {
+        assert!(live == new, "{label}: the {name} differ from those of a fresh engine on the same board");
+    }
+}
+
+/// Runs one step's line on `e` and checks its undo and redo. The engine is left as it was before
+/// the line (every change is undone).
+fn run_step(e: &mut Engine, dir: &Scratch, label: &str, step: &Step) -> Outcome {
+    let id = step.id.as_str();
+    let before = saved_board(e);
+    let before_rules = rules_state(e);
+    let steps = history_len(e);
+    let (is_error, _) = exec(e, id, &step.line);
+    let grew = history_len(e) - steps;
+    if is_error {
+        assert_eq!(history_len(e), steps, "{id} on {label}: refused but the history changed");
+        assert!(saved_board(e) == before && rules_state(e) == before_rules, "{id} on {label}: refused but the board or rules changed");
+        return Outcome::Refused;
+    }
+    if grew == 0 {
+        assert!(saved_board(e) == before && rules_state(e) == before_rules, "{id} on {label}: changed the board or rules without a history entry");
+        return Outcome::Unchanged;
+    }
+    assert_eq!(grew, 1, "{id} on {label}: one command made {grew} history entries");
+    let edited = saved_board(e);
+    let edited_rules = rules_state(e);
+    assert_eq!(e.undo().unwrap_or_else(|err| panic!("{id} on {label}: undo: {}", err.0)), "undone", "{id} on {label}: undo");
+    assert!(saved_board(e) == before, "{id} on {label}: undo did not restore the saved board");
+    assert!(rules_state(e) == before_rules, "{id} on {label}: undo did not restore the rules state");
+    check_derived(e, dir, &format!("{id} on {label} after undo"));
+    assert_eq!(e.redo().unwrap_or_else(|err| panic!("{id} on {label}: redo: {}", err.0)), "redone", "{id} on {label}: redo");
+    assert!(saved_board(e) == edited, "{id} on {label}: redo did not restore the edited board");
+    assert!(rules_state(e) == edited_rules, "{id} on {label}: redo did not restore the edited rules state");
+    check_derived(e, dir, &format!("{id} on {label} after redo"));
+    assert_eq!(e.undo().unwrap_or_else(|err| panic!("{id} on {label}: undo: {}", err.0)), "undone", "{id} on {label}: second undo");
+    assert!(saved_board(e) == before, "{id} on {label}: second undo did not restore the saved board");
+    assert_eq!(history_len(e), steps, "{id} on {label}: history not back to its length");
+    Outcome::Changed
+}
+
+/// Runs each step on `e`: its setup lines, then the line with its undo and redo, then the setup
+/// is undone so that the next step starts from the same board. Returns what each step did.
+fn sweep(e: &mut Engine, dir: &Scratch, label: &str, steps: &[Step]) -> Vec<(String, Outcome)> {
+    let mut outcomes = Vec::new();
+    for step in steps {
+        let origin_steps = history_len(e);
+        let origin_board = saved_board(e);
+        let origin_rules = rules_state(e);
+        for line in &step.setup {
+            let (is_error, text) = exec(e, &step.id, line);
+            assert!(!is_error, "{} on {label}: setup '{line}' refused: {text}", step.id);
+        }
+        let outcome = run_step(e, dir, label, step);
+        while history_len(e) > origin_steps {
+            e.undo().unwrap_or_else(|err| panic!("{} on {label}: undo of its setup: {}", step.id, err.0));
+        }
+        assert!(saved_board(e) == origin_board && rules_state(e) == origin_rules, "{} on {label}: its setup is not undone", step.id);
+        outcomes.push((step.id.clone(), outcome));
+    }
+    outcomes
+}
+
+/// The commands the random sequence draws from: the steps' lines, without the ones the sweep
+/// cannot run. A draw that is refused or changes nothing is skipped, so a command whose
+/// precondition the sequence has not made yet is drawn again later.
+fn sequence_pool(steps: &[Step]) -> Vec<(String, String)> {
+    steps.iter().filter(|s| !NOT_EXERCISED.iter().any(|(x, _)| *x == s.id)).map(|s| (s.id.clone(), s.line.clone())).collect()
+}
+
+/// A 64-bit xorshift generator: the sequence depends only on its seed.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// The fingerprint of the state an engine is in: the saved board and the rules state.
+fn fingerprint(e: &Engine) -> u64 {
+    let mut h = DefaultHasher::new();
+    saved_board(e).hash(&mut h);
+    rules_state(e).hash(&mut h);
+    h.finish()
+}
+
+/// Runs `SEQUENCE_LEN` commands drawn from `examples` with `seed`. Each step is a command that
+/// makes exactly one history entry; draws that are refused or change nothing are skipped. The
+/// sequence is then undone to the start and redone to the end, and every state along the way must
+/// match the one it had. The derived data is checked at the start and at the end. Returns the
+/// number of steps and the number of draws skipped.
+fn run_sequence(e: &mut Engine, dir: &Scratch, examples: &[(String, String)], seed: u64) -> (usize, usize) {
+    let mut rng = Rng(seed);
+    let start_board = saved_board(e);
+    let start = fingerprint(e);
+    assert_eq!(history_len(e), 0, "a fresh engine has an empty history");
+    let mut states = vec![start];
+    let mut ids = Vec::new();
+    let mut skipped = 0;
+    while ids.len() < SEQUENCE_LEN {
+        let mut draws = 0;
+        let id = loop {
+            let (id, line) = &examples[rng.below(examples.len())];
+            let before = fingerprint(e);
+            let steps = history_len(e);
+            let (is_error, text) = exec(e, id, line);
+            if !is_error && history_len(e) == steps + 1 {
+                break id.clone();
+            }
+            assert!(is_error || history_len(e) == steps, "{id}: no history entry but the history changed ({text})");
+            assert!(fingerprint(e) == before, "{id}: changed the board without a history entry");
+            skipped += 1;
+            draws += 1;
+            assert!(draws < DRAW_LIMIT, "no command in the pool made a step after {DRAW_LIMIT} draws");
+        };
+        assert_eq!(history_len(e), ids.len() as i64 + 1, "{id}: a command rises the history by one entry");
+        ids.push(id);
+        states.push(fingerprint(e));
+    }
+    let n = ids.len();
+    for i in (1..=n).rev() {
+        assert_eq!(e.undo().unwrap_or_else(|err| panic!("undo of step {i} ({}): {}", ids[i - 1], err.0)), "undone", "undo of step {i} ({})", ids[i - 1]);
+        assert_eq!(history_len(e), i as i64 - 1, "undo of step {i} leaves the history one shorter");
+        assert!(fingerprint(e) == states[i - 1], "undo of step {i} ({}) does not restore the state before it", ids[i - 1]);
+    }
+    assert!(saved_board(e) == start_board, "undo to the start does not restore the saved board");
+    check_derived(e, dir, "the start of the sequence");
+    for i in 1..=n {
+        assert_eq!(e.redo().unwrap_or_else(|err| panic!("redo of step {i} ({}): {}", ids[i - 1], err.0)), "redone", "redo of step {i} ({})", ids[i - 1]);
+        assert_eq!(history_len(e), i as i64, "redo of step {i} leaves the history one longer");
+        assert!(fingerprint(e) == states[i], "redo of step {i} ({}) does not restore the state after it", ids[i - 1]);
+    }
+    check_derived(e, dir, "the end of the sequence");
+    (n, skipped)
+}
+
+/// Every swept command must have run on at least one board. A command refused on both boards
+/// must be listed in NOT_EXERCISED, and a listed command must be refused on both.
+fn check_coverage(fixture: &[(String, Outcome)], corpus: &[(String, Outcome)]) {
+    let outcome = |list: &[(String, Outcome)], id: &str| list.iter().find(|(x, _)| x == id).map(|(_, o)| *o);
+    let mut problems = Vec::new();
+    for (id, _) in fixture {
+        let both_refused = [fixture, corpus].iter().all(|l| outcome(l, id) == Some(Outcome::Refused));
+        let listed = NOT_EXERCISED.iter().any(|(x, _)| x == id);
+        if both_refused != listed {
+            problems.push(format!("{id}: refused on both boards = {both_refused}, but NOT_EXERCISED lists it = {listed}"));
+        }
+    }
+    for (id, _) in NOT_EXERCISED {
+        if !fixture.iter().any(|(x, _)| x == id) {
+            problems.push(format!("{id} in NOT_EXERCISED is not a swept command"));
+        }
+    }
+    assert!(problems.is_empty(), "coverage:\n{}", problems.join("\n"));
+}
+
+// req: REQ_UI_174
+#[test]
+fn req_ui_174_every_design_change_undoes_and_redoes() {
+    let reg = Arc::new(ticad_edit::commands::registry());
+
+    let fixture_dir = Scratch::new("sweep_fixture");
+    let mut fixture = open_fixture(&fixture_dir, &reg);
+    let fixture_steps = steps(&reg, &fixture);
+    let on_fixture = sweep(&mut fixture, &fixture_dir, "the fixture", &fixture_steps);
+
+    let corpus_dir = Scratch::new("sweep_corpus");
+    let mut board = open_corpus(&corpus_dir, &reg);
+    let corpus_steps = steps(&reg, &board);
+    let on_corpus = sweep(&mut board, &corpus_dir, CORPUS_BOARD, &corpus_steps);
+
+    check_coverage(&on_fixture, &on_corpus);
+    let changed = |l: &[(String, Outcome)]| l.iter().filter(|(_, o)| *o == Outcome::Changed).count();
+    assert!(changed(&on_fixture) > 0 && changed(&on_corpus) > 0, "the sweep changed nothing");
+}
+
+// req: REQ_UI_174
+#[test]
+fn req_ui_174_random_sequence_undoes_and_redoes() {
+    let reg = Arc::new(ticad_edit::commands::registry());
+    let dir = Scratch::new("sequence_174");
+    let mut e = open_corpus(&dir, &reg);
+    let pool = sequence_pool(&steps(&reg, &e));
+    let (steps_run, _) = run_sequence(&mut e, &dir, &pool, SEED);
+    assert_eq!(steps_run, SEQUENCE_LEN);
+}
+
+// req: REQ_UI_176
+#[test]
+fn req_ui_176_every_command_is_exactly_one_step() {
+    let reg = Arc::new(ticad_edit::commands::registry());
+    let dir = Scratch::new("sequence_176");
+    let mut e = open_corpus(&dir, &reg);
+    let pool = sequence_pool(&steps(&reg, &e));
+    let (steps_run, _) = run_sequence(&mut e, &dir, &pool, SEED ^ 0x176);
+    assert_eq!(steps_run, SEQUENCE_LEN);
+}
