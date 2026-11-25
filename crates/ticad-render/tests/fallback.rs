@@ -25,7 +25,7 @@ fn req_ui_002_software_renderer_draws_board() {
     };
     assert_eq!(gpu.kind(), ticad_gpu::device::DeviceKind::Software);
     let (board, _) = ticad_model::load(BOARD).expect("load board");
-    let scene = Scene::build(&board);
+    let scene = Scene::build(&board, &ticad_model::font::FontDb::none());
     let gs = gpu.upload(&scene);
     let view = ViewRequest { tokens: Some(400), ..Default::default() }.resolve(&board, &TokenModel::default());
     let img = gpu.render(&gs, &view);

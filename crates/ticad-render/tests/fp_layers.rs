@@ -45,7 +45,7 @@ fn load_text(name: &str, text: &str) -> Board {
 #[test]
 fn req_lib_039_footprint_graphics_render_on_every_layer() {
     let b = load_text("render", &board_text("", ""));
-    let s = Scene::build(&b);
+    let s = Scene::build(&b, &ticad_model::font::FontDb::none());
     for l in ["F.Cu", "F.SilkS", "F.Fab", "F.CrtYd", "F.Mask", "F.Paste", "F.Adhes", "User.1"] {
         let id = LayerId::from_name(l).unwrap();
         let g = s.layers.get(&SceneLayer::Board(id)).unwrap_or_else(|| panic!("no scene layer for {l}"));
@@ -59,10 +59,10 @@ fn private_layer_graphics_not_on_board_scene() {
     let priv_gfx = r#"(fp_line (start 0 0) (end 9 9) (stroke (width 0.1) (type solid)) (layer "User.9") (uuid "33333333-3333-3333-3333-333333333309"))"#;
     let with = load_text("priv", &board_text(r#"(private_layers "User.9")"#, priv_gfx));
     assert_eq!(with.footprints[0].private_layers, vec![LayerId::user(9)]);
-    let s = Scene::build(&with);
+    let s = Scene::build(&with, &ticad_model::font::FontDb::none());
     assert!(s.layers.get(&SceneLayer::Board(LayerId::user(9))).is_none(), "private graphic not in the scene");
     // The same board without the private graphic has the same scene for every visible layer.
-    let without = Scene::build(&load_text("priv-none", &board_text("", "")));
+    let without = Scene::build(&load_text("priv-none", &board_text("", "")), &ticad_model::font::FontDb::none());
     for (k, v) in &without.layers {
         assert_eq!(s.layers.get(k).map(|g| g.caps.len()), Some(v.caps.len()), "{k:?} unchanged");
     }

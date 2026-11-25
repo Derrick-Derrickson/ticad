@@ -11,6 +11,7 @@ use ticad_rules::Subject;
 use ticad_geom::poly::{self, End, Join, Polys, Rule};
 use ticad_geom::prim::P;
 use ticad_geom::{CopperIndex, ItemRef, Prim};
+use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::padstack::LayerShape;
 use ticad_model::*;
 
@@ -202,7 +203,13 @@ pub fn fill_all(b: &Board) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
 
 /// `fill_all` with the strip span given: zones whose bounding box is taller than `span` merge
 /// their knockouts strip by strip. `i64::MAX` never splits, which is the unsplit reference.
-pub fn fill_all_with_span(b: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
+pub fn fill_all_with_span(orig: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
+    // Footprint keep-outs take part as zones of a board view (REQ_LIB_045); the view's extra
+    // entries have no fill of their own here, so the output is cut back to the board's zones.
+    // Limitation (follow-up): copper zones inside a footprint are read and kept but not filled;
+    // their fills would need a footprint-frame home and write-back here. Only keep-outs act.
+    let view = orig.with_footprint_keepouts();
+    let b: &Board = &view;
     let idx = CopperIndex::build(&strip_fills(b));
     let mut res = Resolver::new(b);
     // Every obstacle is a candidate of some zone: the whole table is primed before the fills.
@@ -242,6 +249,7 @@ pub fn fill_all_with_span(b: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Point>
             out[zi].push((l, outline.into_iter().map(|p| Point::new(p.x.round() as i64, p.y.round() as i64)).collect()));
         }
     }
+    out.truncate(orig.zones.len());
     (out, stats)
 }
 
@@ -356,9 +364,12 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
         }
         // KiCad knocks text out of zones as its bounding box (+ clearance), not glyph by glyph.
         let text_box = match it.item {
-            ItemRef::Graphic(gi) => text_bbox(&b.graphics[gi as usize]),
-            ItemRef::FpGraphic { fp, idx } => text_bbox(&b.footprints[fp as usize].graphics[idx as usize]),
-            ItemRef::Text(ti) => Some(layout_bbox(&b.texts[ti as usize])),
+            ItemRef::Graphic(gi) => text_bbox(&resolved_graphic(b, None, &b.graphics[gi as usize])),
+            ItemRef::FpGraphic { fp, idx } => {
+                let f = &b.footprints[fp as usize];
+                text_bbox(&resolved_graphic(b, Some(f), &f.graphics[idx as usize]))
+            }
+            ItemRef::Text(ti) => Some(layout_bbox(&resolved_text(b, None, &b.texts[ti as usize]))),
             _ => None,
         };
         if let Some(bx) = text_box {

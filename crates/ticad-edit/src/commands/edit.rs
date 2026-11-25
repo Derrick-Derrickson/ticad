@@ -1,8 +1,10 @@
-//! Placement and edit family: `place.move`, `place.table`, `edit.delete_at`, `edit.rip_net`.
+//! Placement and edit family: `place.move`, `place.flip`, `place.table`, `edit.delete_at`, `edit.rip_net`.
 
 use super::reply;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
+use ticad_core::ops::{FlipAxis, Op};
 use ticad_engine::command::Value;
+use ticad_engine::EngineError;
 use ticad_model::units::Point;
 
 fn nm_to_mm(nm: i64) -> f64 {
@@ -36,6 +38,34 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             let len = |n: &str| p.length(n).map(nm_to_mm);
             let rot = p.num("rotation");
             reply(e.place(p.str("ref").unwrap_or(""), len("x"), len("y"), rot))
+        }),
+    )?;
+
+    let mut s = CommandSpec::new("place.flip", "Flip a footprint to the other side");
+    s.description = "Flip a footprint to the other side, moving its pads, graphics, texts and fields to the paired layers and mirroring \
+them about the footprint origin, with `axis` top-bottom (mirror y, the angle becomes minus the angle; the default) or left-right \
+(mirror x, the angle becomes 180 minus the angle)."
+        .into();
+    s.keywords = vec!["flip".into(), "back".into(), "side".into(), "place".into()];
+    s.menu = Some("Place/Flip".into());
+    s.aliases = vec!["flip".into()];
+    s.tl_short = Some("flip".into());
+    s.mcp_name = Some("place_flip".into());
+    s.example = Some("place.flip U1 axis=left-right".into());
+    s.params = vec![
+        ParamSpec::required("ref", ParamType::Text),
+        ParamSpec::optional("axis", ParamType::Text, Value::Text("top-bottom".into())),
+    ];
+    r.register(
+        s,
+        Box::new(|e, p| {
+            let axis = match p.str("axis").unwrap_or("top-bottom") {
+                "top-bottom" | "tb" => FlipAxis::TopBottom,
+                "left-right" | "lr" => FlipAxis::LeftRight,
+                other => return reply(Err(EngineError(format!("axis must be top-bottom or left-right, not {other}")))),
+            };
+            let reference = p.str("ref").unwrap_or("").to_owned();
+            reply(e.apply(vec![Op::FlipFootprint { reference: reference.clone(), axis }]).map(|()| format!("flipped {reference}")))
         }),
     )?;
 
