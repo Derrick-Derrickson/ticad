@@ -9,6 +9,7 @@ use lyon_tessellation::geom::point;
 use lyon_tessellation::path::Path;
 use lyon_tessellation::{BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, VertexBuffers};
 use ticad_model::geom::{arc_points, pad_polygon};
+use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::{Board, Graphic, GraphicGeom, LayerId, NetId, PadKind, PadShape, Point, Shape, TrackGeom};
 
 #[repr(C)]
@@ -83,7 +84,7 @@ impl Scene {
         }
         for f in &b.footprints {
             for (_, g) in f.board_graphics() {
-                s.add_graphic(g);
+                s.add_graphic(&resolved_graphic(b, Some(f), g));
             }
             for p in &f.pads {
                 for l in p.layers.iter() {
@@ -101,11 +102,12 @@ impl Scene {
             }
         }
         for g in &b.graphics {
-            s.add_graphic(g);
+            s.add_graphic(&resolved_graphic(b, None, g));
         }
         for t in &b.texts {
+            let t = resolved_text(b, None, t);
             let g = s.layer(SceneLayer::Board(t.layer));
-            crate::text::text_item(g, t, Point::ZERO, 0.0);
+            crate::text::text_item(g, &t, Point::ZERO, 0.0);
         }
         for z in &b.zones {
             if z.keepout.is_some() {

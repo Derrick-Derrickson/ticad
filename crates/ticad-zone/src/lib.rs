@@ -11,6 +11,7 @@ use ticad_rules::Subject;
 use ticad_geom::poly::{self, End, Join, Polys, Rule};
 use ticad_geom::prim::P;
 use ticad_geom::{CopperIndex, ItemRef, Prim};
+use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::padstack::LayerShape;
 use ticad_model::*;
 
@@ -363,9 +364,12 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
         }
         // KiCad knocks text out of zones as its bounding box (+ clearance), not glyph by glyph.
         let text_box = match it.item {
-            ItemRef::Graphic(gi) => text_bbox(&b.graphics[gi as usize]),
-            ItemRef::FpGraphic { fp, idx } => text_bbox(&b.footprints[fp as usize].graphics[idx as usize]),
-            ItemRef::Text(ti) => Some(layout_bbox(&b.texts[ti as usize])),
+            ItemRef::Graphic(gi) => text_bbox(&resolved_graphic(b, None, &b.graphics[gi as usize])),
+            ItemRef::FpGraphic { fp, idx } => {
+                let f = &b.footprints[fp as usize];
+                text_bbox(&resolved_graphic(b, Some(f), &f.graphics[idx as usize]))
+            }
+            ItemRef::Text(ti) => Some(layout_bbox(&resolved_text(b, None, &b.texts[ti as usize]))),
             _ => None,
         };
         if let Some(bx) = text_box {

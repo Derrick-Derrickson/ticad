@@ -539,6 +539,8 @@ pub struct Board {
     pub dimensions: Store<crate::annot::Dimension>,
     pub tables: Store<crate::annot::Table>,
     pub barcodes: Store<crate::annot::Barcode>,
+    /// Title, revision, date and user project variables for text (REQ_BRD_080).
+    pub vars: crate::annot::vars::BoardVars,
     /// Layer stack; the board thickness is derived from it ([`Board::thickness`]).
     pub stack: crate::stack::LayerStack,
     pub rules: std::sync::Arc<Rules>,
@@ -711,7 +713,7 @@ impl Board {
             r = r.union(&crate::geom::graphic_bbox(g));
         }
         for t in &self.texts {
-            for p in t.layout(Point::ZERO, 0.0).bbox {
+            for p in crate::annot::vars::resolved_text(self, None, t).layout(Point::ZERO, 0.0).bbox {
                 r.add_point(p);
             }
         }
