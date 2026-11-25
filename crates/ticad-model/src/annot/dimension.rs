@@ -6,14 +6,23 @@
 //! drawn with rounded coordinates; the value never comes from the layout.
 //!
 //! The KiCad node is `(dimension (type aligned|orthogonal) (layer ..) (uuid ..) (pts ..)
-//! (height ..) [(orientation 0|1)])`. The anchors are not in the node: KiCad has no place for
-//! them, so they go to the board's extension properties (see [`write`] and [`read`]).
+//! (height ..) [(orientation 0|1)] (format ..) (style ..))`. The anchors are not in the node: KiCad
+//! has no place for them, so they go to the board's extension properties (see [`write`] and
+//! [`read`]).
+//!
+//! KiCad does have places for part of the style: the `format` block (prefix, suffix, units,
+//! precision) and the `style` block (arrow length, extension offset, text kept aligned). Those
+//! fields are written from the dimension's style and read back on load, so a board opened in
+//! KiCad shows the ticad style. Where an extension property holds the style, it wins on load.
+//! Tolerances, second units and tick arrows have no KiCad field and stay in the extension
+//! properties. Text size is not written here (it belongs to the dimension's text).
 
 use crate::annot::anchor::Anchor;
 use crate::annot::dimstyle::{ArrowKind, DimStyle, TextOrientation};
 use crate::board::Board;
 use crate::ext::{self, ExtError};
 use crate::layer::LayerId;
+use crate::numeric::LengthUnit;
 use crate::units::{fmt_mm, mm_f64, Nm, Point};
 use ticad_sexpr::Sexpr;
 
@@ -191,6 +200,8 @@ impl Dimension {
             DimKind::Horizontal => v.push(node("orientation", vec![Sexpr::atom("0")])),
             DimKind::Vertical => v.push(node("orientation", vec![Sexpr::atom("1")])),
         }
+        v.push(format_node(&self.style));
+        v.push(style_node(&self.style));
         Sexpr::list(v)
     }
 
@@ -224,6 +235,7 @@ impl Dimension {
             layer,
             height: e.child("height").and_then(|h| h.arg(0)).and_then(Sexpr::as_f64).map(mm_f64).unwrap_or(0),
             last,
+            style: native_style(e),
             ..Default::default()
         })
     }
@@ -308,6 +320,129 @@ fn tick(tip: Point, (ux, uy): (f64, f64), len: f64) -> (Point, Point) {
     (shift(tip, (-dx, -dy)), shift(tip, (dx, dy)))
 }
 
+/// KiCad's unit codes in a `format` block: 0 inches, 1 mils, 2 millimetres. Automatic (3) and
+/// micrometres have no code here.
+fn kicad_units(u: LengthUnit) -> Option<f64> {
+    match u {
+        LengthUnit::In => Some(0.0),
+        LengthUnit::Mil => Some(1.0),
+        LengthUnit::Mm => Some(2.0),
+        LengthUnit::Um => None,
+    }
+}
+
+/// The most decimals KiCad's precision takes.
+const KICAD_MAX_PRECISION: u32 = 8;
+
+/// The `format` block of a dimension: prefix, suffix, units and precision (the last two omitted
+/// when the style has no such value).
+fn format_node(st: &DimStyle) -> Sexpr {
+    let mut v = vec![
+        Sexpr::atom("format"),
+        node("prefix", vec![Sexpr::string(st.prefix.clone())]),
+        node("suffix", vec![Sexpr::string(st.suffix.clone())]),
+    ];
+    if let Some(u) = kicad_units(st.unit) {
+        v.push(node("units", vec![num_f64(u)]));
+    }
+    if let Some(p) = st.precision {
+        v.push(node("precision", vec![num_f64(f64::from(p.min(KICAD_MAX_PRECISION)))]));
+    }
+    Sexpr::list(v)
+}
+
+/// The `style` block of a dimension: arrow length, extension offset and whether the text is kept
+/// aligned with the dimension line.
+fn style_node(st: &DimStyle) -> Sexpr {
+    Sexpr::list(vec![
+        Sexpr::atom("style"),
+        node("arrow_length", vec![num(st.arrow_size)]),
+        node("extension_offset", vec![num(st.ext_offset)]),
+        node("keep_text_aligned", vec![Sexpr::atom(if st.text_orientation == TextOrientation::Aligned { "yes" } else { "no" })]),
+    ])
+}
+
+/// Brings the `format` and `style` blocks of a loaded dimension node into line with the style
+/// `st` a dimension shows, so KiCad shows the ticad style. A node is left alone when it already
+/// says `st` (a dimension read from KiCad keeps KiCad's own values, such as an automatic unit),
+/// and when `st` is the default, which says nothing. KiCad's own children of the blocks stay; a
+/// field `st` does not give (a unit micrometres has no KiCad code) is removed.
+pub fn patch_style(orig: &Sexpr, st: &DimStyle) -> Sexpr {
+    /// The children of the two blocks that this model writes.
+    const OWNED: [&str; 7] = ["prefix", "suffix", "units", "precision", "arrow_length", "extension_offset", "keep_text_aligned"];
+    if *st == DimStyle::default() || native_style(orig) == *st {
+        return orig.clone();
+    }
+    let mut n = orig.clone();
+    for fresh in [format_node(st), style_node(st)] {
+        let Some(parent) = fresh.head().map(str::to_owned) else { continue };
+        match n.child_mut(&parent) {
+            Some(block) => merge_owned(block, &fresh, &OWNED),
+            None => {
+                if let Some(items) = n.as_list_mut() {
+                    items.push(fresh);
+                }
+            }
+        }
+    }
+    n
+}
+
+/// Sets, adds or removes the `owned` children of `block` so that they match `fresh`; the other
+/// children stay.
+fn merge_owned(block: &mut Sexpr, fresh: &Sexpr, owned: &[&str]) {
+    let Some(items) = block.as_list_mut() else { return };
+    for name in owned {
+        match (fresh.child(name), items.iter().position(|c| c.is(name))) {
+            (Some(v), Some(i)) => {
+                if items[i] != *v {
+                    items[i] = v.clone();
+                }
+            }
+            (Some(v), None) => items.push(v.clone()),
+            (None, Some(i)) => {
+                items.remove(i);
+            }
+            (None, None) => {}
+        }
+    }
+}
+
+/// The style that the KiCad `format` and `style` blocks of `st` read back as. A style equal to
+/// it needs no extension property: KiCad's fields hold all of it. Anything else (tolerances, a
+/// second unit, tick arrows, text size, a micrometre unit) is kept in the extension property.
+fn kicad_fields_only(st: &DimStyle) -> DimStyle {
+    native_style(&Sexpr::list(vec![Sexpr::atom("dimension"), format_node(st), style_node(st)]))
+}
+
+/// The style a dimension node's `format` and `style` blocks give. Anything missing keeps the
+/// default; an automatic unit reads as millimetres, the board's own unit.
+fn native_style(e: &Sexpr) -> DimStyle {
+    let mut st = DimStyle::default();
+    if let Some(f) = e.child("format") {
+        st.prefix = f.child_str("prefix").unwrap_or("").to_owned();
+        st.suffix = f.child_str("suffix").unwrap_or("").to_owned();
+        st.unit = match f.child_f64("units") {
+            Some(u) if u == 0.0 => LengthUnit::In,
+            Some(u) if u == 1.0 => LengthUnit::Mil,
+            _ => LengthUnit::Mm,
+        };
+        st.precision = f.child_f64("precision").map(|p| p.round().clamp(0.0, f64::from(KICAD_MAX_PRECISION)) as u32);
+    }
+    if let Some(s) = e.child("style") {
+        if let Some(a) = s.child_f64("arrow_length") {
+            st.arrow_size = mm_f64(a);
+        }
+        if let Some(o) = s.child_f64("extension_offset") {
+            st.ext_offset = mm_f64(o);
+        }
+        if s.child_str("keep_text_aligned") == Some("no") {
+            st.text_orientation = TextOrientation::Horizontal;
+        }
+    }
+    st
+}
+
 fn node(name: &str, args: Vec<Sexpr>) -> Sexpr {
     let mut v = vec![Sexpr::atom(name)];
     v.extend(args);
@@ -316,6 +451,10 @@ fn node(name: &str, args: Vec<Sexpr>) -> Sexpr {
 
 fn num(nm: Nm) -> Sexpr {
     Sexpr::atom(fmt_mm(nm))
+}
+
+fn num_f64(x: f64) -> Sexpr {
+    Sexpr::atom(format!("{x}"))
 }
 
 /// Extension-property key prefix of the anchors (`ticad:dim.<uuid>`).
@@ -348,7 +487,7 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
             ext::set(root, &k, &format!("{a}|{c}"))?;
             wanted.push(k);
         }
-        if d.style != DimStyle::default() {
+        if d.style != kicad_fields_only(&d.style) {
             let k = style_key(&d.uuid);
             ext::set_value(root, &k, &d.style.to_value())?;
             wanted.push(k);

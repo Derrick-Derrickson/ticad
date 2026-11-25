@@ -1,7 +1,8 @@
 //! T1.118: dimension units, precision, affixes, tolerances, dual units and text and arrow styles.
 
-use ticad_model::annot::{dimension, Anchor, ArrowKind, DimKind, DimStyle, Dimension, Tolerance};
+use ticad_model::annot::{dimension, Anchor, ArrowKind, Cell, DimKind, DimStyle, Dimension, Table, TextOrientation, Tolerance};
 use ticad_model::board::Board;
+use ticad_model::ext::Value;
 use ticad_model::numeric::LengthUnit;
 use ticad_model::read;
 use ticad_sexpr::parse;
@@ -78,9 +79,14 @@ fn req_out_104_symmetric_and_asymmetric_tolerances() {
 fn req_out_105_dimension_and_table_in_two_units() {
     let b = board();
     let style = DimStyle { precision: Some(2), second_unit: Some(LengthUnit::In), ..DimStyle::default() };
-    assert_eq!(text_of(&b, &dim_with(&b, "d", style.clone())), "10.00 [0.39in]");
-    // Table length cells use the same formatter as dimensions (the table holds plain text).
-    assert_eq!(style.length_text(10_000_000), "10.00 [0.39in]");
+    // The second unit has its own precision (3 decimals for inches), not the primary's 2.
+    assert_eq!(text_of(&b, &dim_with(&b, "d", style.clone())), "10.00 [0.394in]");
+    // A table length cell holds the same text as a dimension (plain text, no affixes). The table
+    // layout that draws cells is the generated-table task's; here the cell content is checked.
+    let mut t = Table { column_widths: vec![2_000_000, 2_000_000], row_heights: vec![1_000_000], ..Default::default() };
+    t.cells = vec![Cell::new("length"), Cell::new(style.length_text(10_000_000))];
+    assert_eq!(t.cell(0, 1).unwrap().text, "10.00 [0.394in]");
+    assert_eq!(t.cell(0, 0).unwrap().text, "length");
 }
 
 // req: REQ_OUT_106
@@ -120,4 +126,49 @@ fn req_out_106_default_text_and_arrow_styles_apply_to_new_dimensions() {
     assert_eq!(back.dim_defaults, b.dim_defaults);
     let read_back = back.dimensions.iter().find(|d| d.uuid == "d1").unwrap();
     assert_eq!(read_back.style, d1.style);
+}
+
+// req: REQ_OUT_103 (KiCad's own fields)
+#[test]
+fn kicad_format_and_style_blocks_follow_the_style() {
+    let b = board();
+    let style = DimStyle {
+        unit: LengthUnit::In,
+        precision: Some(3),
+        prefix: "R".into(),
+        suffix: " typ".into(),
+        arrow_size: 2_000_000,
+        ext_offset: 500_000,
+        text_orientation: TextOrientation::Horizontal,
+        ..DimStyle::default()
+    };
+    let node = dim_with(&b, "d", style.clone()).to_node();
+    // The node carries the style in KiCad's blocks, so KiCad shows it.
+    let f = node.child("format").unwrap();
+    assert_eq!(f.child_str("prefix"), Some("R"));
+    assert_eq!(f.child_str("suffix"), Some(" typ"));
+    assert_eq!(f.child_f64("units"), Some(0.0));
+    assert_eq!(f.child_f64("precision"), Some(3.0));
+    let s = node.child("style").unwrap();
+    assert_eq!(s.child_f64("arrow_length"), Some(2.0));
+    assert_eq!(s.child_f64("extension_offset"), Some(0.5));
+    assert_eq!(s.child_str("keep_text_aligned"), Some("no"));
+    // A node read back without an extension property takes the style from those blocks.
+    let back = Dimension::from_node(&node).unwrap();
+    assert_eq!(back.style.unit, LengthUnit::In);
+    assert_eq!(back.style.precision, Some(3));
+    assert_eq!(back.style.prefix, "R");
+    assert_eq!(back.style.suffix, " typ");
+    assert_eq!(back.style.arrow_size, 2_000_000);
+    assert_eq!(back.style.ext_offset, 500_000);
+    assert_eq!(back.style.text_orientation, TextOrientation::Horizontal);
+}
+
+// req: REQ_OUT_103 (a loaded precision is clamped, not truncated)
+#[test]
+fn style_value_precision_is_clamped_to_nine() {
+    let Value::Map(mut m) = DimStyle::default().to_value() else { panic!("style is a map") };
+    m.insert("precision".to_owned(), Value::Int(12));
+    let st = DimStyle::from_value(&Value::Map(m)).unwrap();
+    assert_eq!(st.precision, Some(9));
 }

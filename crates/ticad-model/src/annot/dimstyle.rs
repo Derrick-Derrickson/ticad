@@ -85,6 +85,17 @@ impl Default for DimStyle {
     }
 }
 
+/// Decimals of a second unit's value. Chosen per unit, so that a value in inches or mils keeps
+/// the resolution a reader needs (10 mm is `0.394in`, not `0.39in`) whatever the primary precision.
+pub fn second_precision(unit: LengthUnit) -> u32 {
+    match unit {
+        LengthUnit::Mm => 2,
+        LengthUnit::Mil => 1,
+        LengthUnit::In => 3,
+        LengthUnit::Um => 0,
+    }
+}
+
 /// The number of `nm` in `unit`, without the unit suffix.
 pub fn value_text(nm: Nm, unit: LengthUnit, precision: Option<u32>) -> String {
     match precision {
@@ -125,10 +136,11 @@ impl DimStyle {
         format!("{}{}{}{}{}", self.prefix, v(nm), tol, self.second_text(nm), self.suffix)
     }
 
-    /// " [value unit]" for the second unit, or nothing.
+    /// " [value unit]" for the second unit, or nothing. The second unit has its own precision
+    /// (see [`second_precision`]), not the primary unit's.
     fn second_text(&self, nm: Nm) -> String {
         match self.second_unit {
-            Some(u) => format!(" [{}]", format_length(nm, u, self.precision.unwrap_or(2))),
+            Some(u) => format!(" [{}]", format_length(nm, u, second_precision(u))),
             None => String::new(),
         }
     }
@@ -196,7 +208,8 @@ impl DimStyle {
             _ => Tolerance::None,
         };
         let precision = match m.get("precision") {
-            Some(Value::Int(p)) if *p >= 0 => Some(*p as u32),
+            // Clamped to the most decimals format_length shows (9), not truncated.
+            Some(Value::Int(p)) if *p >= 0 => Some((*p).min(9) as u32),
             Some(Value::Int(_)) => None,
             _ => return None,
         };
