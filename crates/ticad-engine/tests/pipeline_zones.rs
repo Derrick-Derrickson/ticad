@@ -1,5 +1,5 @@
 //! The zone staleness stage: which zone fills are marked out of date after a commit, that a
-//! refill clears the marks, and that the DRC reply warns about stale fills.
+//! refill clears the marks. (The DRC reply warning is tested in ticad-edit, which has the registry.)
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -137,25 +137,6 @@ fn fill_stale_equals_fill_all_result() {
         e.board().unwrap().zones.iter().map(|z| (z.uuid.clone(), z.fills.to_vec())).collect()
     };
     assert_eq!(fills(&one), fills(&all));
-}
-
-#[test]
-fn drc_reply_warns_when_fills_are_stale() {
-    let Some((mut e, _dir)) = open() else { return };
-    let before = e.drc(None, 30).unwrap();
-    assert_eq!(e.drc_warning().unwrap(), None, "no warning on a fresh board");
-    let board = e.board().unwrap().clone();
-    let zone0 = board.zones.iter().find(|z| z.keepout.is_none()).unwrap();
-    let (a, c) = across(zone0);
-    add_track(&mut e, LayerId::F_CU, a, c);
-    let warned = e.drc_warning().unwrap().expect("a warning once a zone is stale");
-    assert!(warned.starts_with("warning: "), "{warned}");
-    assert!(warned.contains("zone.fill_stale"));
-    let reply = e.drc(None, 30).unwrap();
-    assert!(!reply.starts_with("warning:"), "the report text stays frozen: {reply}");
-    let _ = before;
-    e.fill_stale_zones().unwrap();
-    assert_eq!(e.drc_warning().unwrap(), None, "no warning once the fills are refilled");
 }
 
 #[test]

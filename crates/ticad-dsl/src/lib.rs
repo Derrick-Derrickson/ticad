@@ -272,6 +272,10 @@ pub fn summarize(results: &[LineResult]) -> String {
     for r in results {
         let body = if r.needs_attention || r.reply.is_error || r.full { r.reply.text.trim_end().to_owned() } else { ack(&r.reply.text) };
         s.push_str(&format!("{} => {}\n", r.line, body));
+        if let Some(w) = &r.reply.warning {
+            s.push_str(w.trim_end());
+            s.push('\n');
+        }
     }
     s
 }
