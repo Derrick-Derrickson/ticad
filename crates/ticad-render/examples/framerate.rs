@@ -10,7 +10,7 @@ fn main() {
     let (w, h): (u32, u32) = (a.get(2).and_then(|s| s.parse().ok()).unwrap_or(1600), a.get(3).and_then(|s| s.parse().ok()).unwrap_or(1000));
     let frames: usize = a.get(4).and_then(|s| s.parse().ok()).unwrap_or(600);
     let gpu = Gpu::new(std::env::var("TICAD_GPU").ok().as_deref()).expect("gpu");
-    let scene = Scene::build(&board);
+    let scene = Scene::build(&board, ticad_model::font::FontDb::system());
     let gs = gpu.upload(&scene);
     let target = gpu.target(w, h);
     let bb = board.bbox();

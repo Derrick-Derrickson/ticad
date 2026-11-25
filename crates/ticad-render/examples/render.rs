@@ -5,7 +5,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let (board, _) = ticad_model::load(&a[1]).expect("load");
     let t0 = std::time::Instant::now();
-    let scene = Scene::build(&board);
+    let scene = Scene::build(&board, ticad_model::font::FontDb::system());
     let t1 = t0.elapsed();
     let gpu = Gpu::new(None).expect("gpu");
     let gs = gpu.upload(&scene);
