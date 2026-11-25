@@ -53,6 +53,7 @@ fn footprint(reference: &str, pads: &[NetId]) -> Footprint {
     Footprint {
         zones: Vec::new(),
         heights: Default::default(),
+        sheet_path: String::new(),
         lib_id: "test:part".into(),
         reference: reference.into(),
         value: String::new(),

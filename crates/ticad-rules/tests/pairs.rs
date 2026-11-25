@@ -21,6 +21,7 @@ fn board() -> Board {
     b.footprints.push(Footprint {
         zones: Vec::new(),
         heights: Default::default(),
+        sheet_path: String::new(),
         lib_id: String::new(),
         reference: "U1".into(),
         value: String::new(),

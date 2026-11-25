@@ -122,6 +122,7 @@ fn fixture() -> Fixture {
     b.footprints.push(Footprint {
         zones: Vec::new(),
         heights: Default::default(),
+        sheet_path: String::new(),
         lib_id: "Resistor_SMD:R_0603".into(),
         reference: "R1".into(),
         value: "10k".into(),

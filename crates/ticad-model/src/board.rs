@@ -529,6 +529,9 @@ pub struct Board {
     pub padstacks: Store<crate::padstack::Padstack>,
     pub pad_shapes: Store<crate::padshape::PadShapeDef>,
     pub areas: Store<crate::area::Area>,
+    /// Room bindings (REQ_BRD_140), keyed by the uuid of the keep-out zone that is the room; see
+    /// [`crate::area`]. A room is a rule area with a binding, so the binding is stored with the zone.
+    pub rooms: std::collections::BTreeMap<String, crate::area::RoomBinding>,
     pub variants: Store<crate::variant::Variant>,
     pub groups: Store<crate::group::Group>,
     pub fab_notes: Store<crate::fab::FabNote>,
@@ -566,6 +569,9 @@ impl Board {
     /// and then those of the footprints in board coordinates.
     pub fn areas(&self) -> Vec<RuleArea> {
         let mut v: Vec<RuleArea> = self.zones.iter().filter_map(RuleArea::from_zone).collect();
+        for a in v.iter_mut() {
+            a.room = self.rooms.get(&a.uuid).cloned();
+        }
         v.extend(self.footprint_zones().iter().filter_map(RuleArea::from_zone));
         v
     }

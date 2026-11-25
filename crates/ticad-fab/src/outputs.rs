@@ -418,6 +418,7 @@ fn dummy() -> Footprint {
     Footprint {
         zones: Vec::new(),
         heights: Default::default(),
+        sheet_path: String::new(),
         lib_id: String::new(),
         reference: String::new(),
         value: String::new(),

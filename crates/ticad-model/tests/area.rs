@@ -37,6 +37,7 @@ fn keep_in_area(outline: Vec<Vec<Point>>, keep_in: KeepIn) -> RuleArea {
         forbids: Forbids::default(),
         keep_in: Some(keep_in),
         height: None,
+        room: None,
     }
 }
 
@@ -148,6 +149,7 @@ fn req_brd_146_placement_keep_in() {
         forbids: Forbids::default(),
         keep_in: Some(KeepIn::Placement),
         height: None,
+        room: None,
     };
     // A footprint fully inside is permitted; one outside, or straddling the edge, is not.
     let inside = square(2, 2, 6, 6);
@@ -197,6 +199,7 @@ fn req_brd_147_routing_keep_in() {
         forbids: Forbids::default(),
         keep_in: Some(KeepIn::Routing),
         height: None,
+        room: None,
     };
     let inside = [pt(mm(10), mm(10))];
     let outside = [pt(mm(30), mm(10))];
