@@ -95,7 +95,7 @@ pub fn read(b: &mut Board, root: &Sexpr) {
             }
         }
     }
-    b.barcodes = ids("barcodes").into_iter().map(|uuid| crate::annot::Barcode { uuid }).collect();
+    b.barcodes = ids("barcodes").into_iter().map(|uuid| crate::annot::Barcode { uuid, ..Default::default() }).collect();
 }
 
 /// Write the items into `root` (the `kicad_pcb` node). No items removes the property.

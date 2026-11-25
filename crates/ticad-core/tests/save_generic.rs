@@ -199,7 +199,7 @@ fn edit(kind: ItemKind, s: &mut Session, remove: bool) -> Edit {
             Edit::Node { uuid: "t-new", expect: "t-new" }
         }
         (ItemKind::Barcode, false) => {
-            b.barcodes.push(Barcode { uuid: "b-new".into() });
+            b.barcodes.push(Barcode { uuid: "b-new".into(), ..Default::default() });
             Edit::Settings { expect: "b-new", max: 6 }
         }
         // Settings with their own writers: the variants, and the keep-in mark of a zone.
