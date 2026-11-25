@@ -20,7 +20,7 @@ use ticad_model::{Board, LayerId, LayerSet, NetId, Point, TrackGeom};
 mod dynamic;
 mod update;
 
-pub use dynamic::{dynamic_ratsnest, DYNAMIC_REACH};
+pub use dynamic::{dynamic_ratsnest, DynamicRatsnest, DYNAMIC_REACH};
 
 /// Nets with at least this many items run one contact task per layer instead of one per net.
 pub const SPLIT_MIN_ITEMS: usize = 2048;

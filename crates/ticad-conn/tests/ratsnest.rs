@@ -7,12 +7,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use ticad_conn::{dynamic_ratsnest, Connectivity, UnionFind, DYNAMIC_REACH};
+use ticad_conn::{Connectivity, DynamicRatsnest, UnionFind, DYNAMIC_REACH};
 use ticad_geom::{CopperIndex, ItemRef};
 use ticad_model::{Board, NetId, Point};
 
 /// Corpus boards (read only); each test changes its own in-memory copy.
 const BOARDS: [&str; 3] = ["ecc83/ecc83-pp.kicad_pcb", "pic_programmer/pic_programmer.kicad_pcb", "cm5_minima/CM5_MINIMA_3.kicad_pcb"];
+
+/// Boards whose densest footprint is timed. The largest corpus board (jetson) stands in for the
+/// reference board, as in the model load test; the other two are dense boards too.
+const TIMED_BOARDS: [&str; 3] = ["cm5_minima/CM5_MINIMA_3.kicad_pcb", "video/video.kicad_pcb", "jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb"];
 
 fn load(name: &str) -> Board {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards");
@@ -144,70 +148,123 @@ fn ratsnest_is_shortest_total_length_per_net() {
     assert!(with_three_or_more > 0, "no net with 3 to 6 clusters on the boards tried");
 }
 
-/// A footprint whose netted pads are on pairwise different nets (so no two moving pads share a net).
-fn movable_footprint(b: &Board) -> Option<usize> {
-    b.footprints.iter().position(|f| {
-        let mut nets: Vec<NetId> = f.pads.iter().filter(|p| !p.net.is_none()).map(|p| p.net).collect();
-        let n = nets.len();
-        nets.sort();
-        nets.dedup();
-        n >= 2 && nets.len() == n
-    })
+/// Corpus boards with their tracks and zone fills removed in memory: most nets are unrouted, so
+/// the pads are alone in their clusters and every offset contributes checks.
+fn load_unrouted(name: &str) -> Board {
+    let mut b = load(name);
+    b.tracks = Default::default();
+    for z in b.zones.iter_mut() {
+        std::sync::Arc::make_mut(&mut z.fills).clear();
+    }
+    b
 }
+
+/// Number of netted pads of footprint `fi`.
+fn netted_pads(b: &Board, fi: usize) -> usize {
+    b.footprints[fi].pads.iter().filter(|p| !p.net.is_none()).count()
+}
+
+/// The footprint of `b` with the most netted pads (the first one on ties), if it has two or more.
+fn movable_footprint(b: &Board) -> Option<usize> {
+    let fi = densest_footprint(b)?;
+    (netted_pads(b, fi) >= 2).then_some(fi)
+}
+
+/// Offsets of the moved footprint; each one is a commit tried on its own.
+const OFFSETS: [Point; 6] =
+    [Point::new(0, 0), Point::new(300_000, 0), Point::new(300_000, 200_000), Point::new(-1_200_000, 700_000), Point::new(2_500_000, -1_000_000), Point::new(6_000_000, 4_000_000)];
+
+/// Pads that must be checked against a full recomputation over all boards and offsets. The
+/// check is only meaningful when it covers many pads, not a handful at the larger offsets.
+const MIN_CHECKED: usize = 250;
 
 // Infrastructure task (no requirement): ARCH_CONN_001.
 #[test]
 fn ratsnest_follows_component_during_move() {
-    let offsets = [Point::new(0, 0), Point::new(300_000, 0), Point::new(300_000, 200_000), Point::new(-1_200_000, 700_000), Point::new(2_500_000, -1_000_000), Point::new(6_000_000, 4_000_000)];
     let mut checked = 0;
     let mut found_board = false;
     for name in BOARDS {
-        let base = load(name);
-        let Some(fi) = movable_footprint(&base) else { continue };
-        found_board = true;
-        // The snapshot stays as it is during the move; each offset is a commit tried on its own.
-        let (bidx, _) = connectivity(&base);
-        for o in offsets {
-            let dynamic = dynamic_ratsnest(&base, &bidx, &[fi as u32], o);
-            let mut m = base.clone();
-            translate_fp(&mut m, fi, o);
-            let (midx, c) = connectivity(&m);
-            for (pi, pad) in m.footprints[fi].pads.iter().enumerate() {
-                if pad.net.is_none() {
-                    continue;
-                }
-                let item = ItemRef::Pad { fp: fi as u32, pad: pi as u32 };
-                let Some(ii) = midx.items.iter().position(|it| !it.hole_only && it.item == item) else { continue };
-                let label = c.cluster[ii];
-                if c.cluster.iter().filter(|&&x| x == label).count() != 1 {
-                    // Not alone in its cluster: copper of its own net touches it after the move.
-                    continue;
-                }
-                let nearest = c.ratsnest.iter().filter(|e| e.a_item == item || e.b_item == item).min_by(|x, y| x.length.total_cmp(&y.length));
-                let line = dynamic.iter().find(|e| e.a_item == item);
-                match nearest {
-                    Some(w) if w.length <= DYNAMIC_REACH as f64 => {
-                        let g = line.unwrap_or_else(|| panic!("{name}: pad {pi} has no dynamic line at offset {o:?}"));
-                        assert!((g.length - w.length).abs() < 1e-6, "{name}: pad {pi} at {o:?}: dynamic {} vs full {}", g.length, w.length);
-                        let other = if w.a_item == item { w.b } else { w.a };
-                        assert_eq!(g.b, other, "{name}: pad {pi} at {o:?} attaches to another anchor");
-                        checked += 1;
+        for unrouted in [false, true] {
+            let base = if unrouted { load_unrouted(name) } else { load(name) };
+            let what = if unrouted { format!("{name} (unrouted)") } else { name.to_string() };
+            let Some(fi) = movable_footprint(&base) else { continue };
+            found_board = true;
+            // The snapshot stays as it is during the move: one index, one dynamic index.
+            let (bidx, _) = connectivity(&base);
+            let dyn_index = DynamicRatsnest::new(&base, &bidx);
+            let before = checked;
+            for o in OFFSETS {
+                let dynamic = dyn_index.lines(&base, &[fi as u32], o);
+                let mut m = base.clone();
+                translate_fp(&mut m, fi, o);
+                let (midx, c) = connectivity(&m);
+                for (pi, pad) in m.footprints[fi].pads.iter().enumerate() {
+                    // Two pads of the moved footprint on one net: a full recomputation may join
+                    // the nearest anchor to the sibling pad, which is moving too. Not compared.
+                    let sibling = m.footprints[fi].pads.iter().enumerate().any(|(j, q)| j != pi && q.net == pad.net);
+                    if pad.net.is_none() || sibling {
+                        continue;
                     }
-                    _ => assert!(line.is_none(), "{name}: pad {pi} at {o:?} has a dynamic line but no line within reach"),
+                    let item = ItemRef::Pad { fp: fi as u32, pad: pi as u32 };
+                    let Some(ii) = midx.items.iter().position(|it| !it.hole_only && it.item == item) else { continue };
+                    let label = c.cluster[ii];
+                    if c.cluster.iter().filter(|&&x| x == label).count() != 1 {
+                        // Not alone in its cluster: copper of its own net touches it after the move.
+                        continue;
+                    }
+                    let nearest = c.ratsnest.iter().filter(|e| e.a_item == item || e.b_item == item).min_by(|x, y| x.length.total_cmp(&y.length));
+                    let line = dynamic.iter().find(|e| e.a_item == item);
+                    match nearest {
+                        Some(w) if w.length <= DYNAMIC_REACH as f64 => {
+                            let g = line.unwrap_or_else(|| panic!("{what}: pad {pi} has no dynamic line at offset {o:?}"));
+                            assert!((g.length - w.length).abs() < 1e-6, "{what}: pad {pi} at {o:?}: dynamic {} vs full {}", g.length, w.length);
+                            let other = if w.a_item == item { w.b } else { w.a };
+                            assert_eq!(g.b, other, "{what}: pad {pi} at {o:?} attaches to another anchor");
+                            checked += 1;
+                        }
+                        _ => assert!(line.is_none(), "{what}: pad {pi} at {o:?} has a dynamic line but no line within reach"),
+                    }
                 }
             }
-        }
-        // Timing: the reference board, a call per offset (best of five, to ride out a busy machine).
-        for o in offsets {
-            let mut best = Duration::MAX;
-            for _ in 0..5 {
-                let t = Instant::now();
-                let _ = dynamic_ratsnest(&base, &bidx, &[fi as u32], o);
-                best = best.min(t.elapsed());
-            }
-            assert!(best < Duration::from_millis(1), "{name}: dynamic ratsnest took {best:?} at {o:?}");
+            eprintln!("{what}: footprint {fi}, {} pads checked", checked - before);
         }
     }
     assert!(found_board, "no board with a footprint of two netted pads on different nets");
-    assert!(checked > 0, "no pad alone in its cluster was checked during a move");
+    eprintln!("ratsnest_follows_component_during_move: {checked} pads checked");
+    assert!(checked >= MIN_CHECKED, "only {checked} pads checked during a move, expected at least {MIN_CHECKED}");
+}
+
+/// The footprint of `b` with the most netted pads (the first one on ties).
+fn densest_footprint(b: &Board) -> Option<usize> {
+    (0..b.footprints.len()).max_by_key(|&fi| (netted_pads(b, fi), std::cmp::Reverse(fi)))
+}
+
+// Infrastructure task (no requirement): ARCH_CONN_001 and UIG-107 (1 ms per call on the largest
+// reference board). The densest footprint of each board is timed, so the largest per-call work
+// is measured. Release builds are held to 1 ms; debug builds to 20 ms (the same split as the
+// palette budget test), because debug timings say little about the release code.
+#[test]
+fn dynamic_ratsnest_call_time_on_densest_footprint() {
+    let budget = if cfg!(debug_assertions) { Duration::from_millis(20) } else { Duration::from_millis(1) };
+    for name in TIMED_BOARDS {
+        let base = load(name);
+        let fi = densest_footprint(&base).expect("a footprint");
+        let pads = netted_pads(&base, fi);
+        let bidx = CopperIndex::build(&base);
+        let dyn_index = DynamicRatsnest::new(&base, &bidx);
+        let mut worst = Duration::ZERO;
+        for o in OFFSETS {
+            // Best of five, to ride out a busy machine.
+            let mut best = Duration::MAX;
+            for _ in 0..5 {
+                let t = Instant::now();
+                let lines = dyn_index.lines(&base, &[fi as u32], o);
+                best = best.min(t.elapsed());
+                std::hint::black_box(lines);
+            }
+            worst = worst.max(best);
+        }
+        eprintln!("{name}: footprint {fi} with {pads} netted pads, worst call {worst:?}");
+        assert!(worst < budget, "{name}: footprint {fi} with {pads} netted pads took {worst:?} per call, budget {budget:?}");
+    }
 }

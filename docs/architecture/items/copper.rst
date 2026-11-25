@@ -14,15 +14,21 @@ The engines that create and reason about copper.
    ratsnest), the unrouted list, and a live ratsnest for items being moved.
 
    **Interfaces.** ``Connectivity::compute(board, index)``; ``ratsnest(board) ->
-   Vec<RatsnestEdge>``; to add: ``update(change_set)`` and ``dynamic_ratsnest(moved items,
-   offset)``.
+   Vec<RatsnestEdge>``; ``Connectivity::update(change_set)``; ``DynamicRatsnest::new(board,
+   index)`` once per move, then ``lines(board, moved footprints, offset)`` per event.
 
    **Design.** Exists: union-find over index neighbours, then a minimum spanning tree over
    the clusters of each net, parallel per net. It is recomputed in full; the target updates
    only the nets a commit touched. *Parallelism:* nets are independent, so the unit of work
    is a net (large nets such as ground are split by layer and joined at vias in a fixed
    order); a full rebuild is every net at once. The dynamic ratsnest during a move is the bounded case:
-   nearest same-net anchor for each moved pad, computed on the UI side from the snapshot.
+   nearest same-net anchor for each moved pad, computed from the snapshot. The anchor grid of
+   the snapshot is built once when the move starts; each event reads only the cells the pad's
+   net occupies, within a fixed reach. The reach is ``DYNAMIC_REACH`` (16 mm): a pad with no
+   same-net anchor that near gets no line during the move (the ratsnest after the commit is exact
+   and has no such limit). Only footprints
+   can move (tracks, vias and zones are fixed), and a moved footprint's own pads are never
+   anchors.
    A free via inside a zone takes the zone's net at commit time.
 
 .. arch:: Zone fill engine
