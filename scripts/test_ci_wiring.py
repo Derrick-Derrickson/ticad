@@ -61,6 +61,48 @@ class CiWiring(unittest.TestCase):
         for k in ("replay", "drc", "pos"):
             self.assertIn(f"scripts/parity-checks.sh {k}", text)
 
+    def test_scale_jobs_present_in_workflows(self):
+        # Identity job: every push and pull request, hosted runner, no timing, never waits.
+        jobs = workflow()["jobs"]
+        ident = [j for j in jobs.values()
+                 if any("--identity-only" in s.get("run", "") for s in j.get("steps", []))]
+        self.assertEqual(len(ident), 1, "exactly one identity job in ci.yml")
+        ident_run = "\n".join(s.get("run", "") for s in ident[0]["steps"])
+        self.assertIn("bench refboard", ident_run)
+        self.assertIn("bench scale", ident_run)
+        self.assertIn("--identity-only --threads 1,2,8 --check", ident_run)
+        self.assertNotIn("--wait-quiet", ident_run)
+        self.assertNotIn("--min-speedup", ident_run)
+        self.assertNotIn("self-hosted", str(ident[0].get("runs-on")))
+
+        # Scaling workflow: main and on request only, on the performance machine.
+        scale_text = (ROOT / ".github/workflows/scale.yml").read_text()
+        scale = yaml.safe_load(scale_text)
+        on = scale.get("on", scale.get(True))
+        self.assertIn("workflow_dispatch", on)
+        self.assertEqual(on["push"]["branches"], ["main"])
+        self.assertNotIn("pull_request", on)
+        self.assertNotIn("paths", on["push"])
+        job = scale["jobs"]["scaling"]
+        self.assertIn("self-hosted", job["runs-on"])
+        self.assertGreater(job["timeout-minutes"], 12 * 60,
+                           "the job limit must outlast the default 12 h quiet-machine wait")
+        self.assertTrue(job.get("continue-on-error"), "reports without failing until T1.149")
+        scale_run = "\n".join(s.get("run", "") for s in job["steps"])
+        self.assertIn("scripts/scale_check.sh", scale_run)
+        script = (ROOT / "scripts/scale_check.sh").read_text()
+        self.assertIn("--threads 1,2,4,8 --check --min-speedup 5 --wait-quiet", script)
+        self.assertIn("77", script, "exit 3 (not quiet in time) maps to not measured")
+        for word in ("pkill", "killall", "kill "):
+            self.assertNotIn(word, script + scale_text, "the job signals no process")
+
+        # The reference board is generated outside the repository and never committed.
+        self.assertIn("${{ runner.temp }}/refboard.kicad_pcb", ident_run)
+        self.assertIn("${{ runner.temp }}/refboard.kicad_pcb", scale_run)
+        checks = tomllib.loads((ROOT / "tests/req_checks.toml").read_text())
+        self.assertIn("REQ_UI_293", checks)
+        self.assertIn("scripts/scale_check.sh", checks["REQ_UI_293"]["command"])
+
 
 if __name__ == "__main__":
     unittest.main()

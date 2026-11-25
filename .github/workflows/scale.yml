@@ -1,0 +1,38 @@
+name: scale
+
+# Scaling of full DRC, zone fill, connectivity rebuild and fabrication output on 8 cores (REQ_UI_293,
+# T1.130). Runs on main and on request only, on the performance machine (a self-hosted runner; it is
+# not a dedicated machine). The check waits for a quiet machine (T1.151) before timing; when the
+# machine does not become quiet in time it reports "not measured" and never a failure.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  scaling:
+    # The job's limit is longer than the default 12 h quiet-machine wait plus the measurement.
+    runs-on: [self-hosted, linux, perf-8core]
+    timeout-minutes: 780
+    # Reports without failing until T1.149 enforces the bound; then remove this line.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the ticad binary
+        run: cargo build --release -p ticad
+      - name: Reference board (generated, not committed)
+        run: |
+          if [ ! -f "${{ runner.temp }}/refboard.kicad_pcb" ]; then
+            target/release/ticad bench refboard "${{ runner.temp }}/refboard.kicad_pcb"
+          fi
+      - name: Scaling on a quiet machine
+        run: scripts/scale_check.sh "${{ runner.temp }}/refboard.kicad_pcb" scale-report
+      - name: Upload the scaling report and load samples
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scale-report-${{ github.sha }}
+          path: scale-report
+          if-no-files-found: warn
+          retention-days: 30
