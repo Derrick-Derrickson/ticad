@@ -3,6 +3,7 @@
 use ticad_geom::index::CopperIndex;
 use ticad_model::pad::{resolve_mask_paste, SideSetting};
 use ticad_model::read::board_from_tree;
+use ticad_model::reflect::{Reflect, Value};
 use ticad_model::*;
 use ticad_sexpr::parse;
 
@@ -15,9 +16,17 @@ const HEAD: &str = r#"(kicad_pcb (version 20240108) (generator "test")
 "#;
 
 fn board(pads: &str) -> Board {
-    let src = format!("{HEAD}(footprint \"X\" (layer \"F.Cu\") (at 0 0) (uuid \"f\") {pads}))\n");
+    board_src("", &format!("(footprint \"X\" (layer \"F.Cu\") (at 0 0) (uuid \"f\") {pads})"))
+}
+
+/// A board from `setup` nodes and footprint nodes, after the layer and net table.
+fn board_src(setup: &str, footprints: &str) -> Board {
+    let src = format!("{HEAD}{setup}\n{footprints}\n)\n");
     board_from_tree(&parse(&src).unwrap(), None).unwrap()
 }
+
+/// One 1 mm square SMD pad on the front copper, mask and paste.
+const SQUARE: &str = r#"(pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste") (net "A"))"#;
 
 /// The G36 region count of a Gerber layer: one per filled pad outline.
 fn regions(b: &Board, l: LayerId) -> usize {
@@ -27,13 +36,17 @@ fn regions(b: &Board, l: LayerId) -> usize {
 // req: REQ_LIB_016
 #[test]
 fn req_lib_016_mask_and_paste_settings_per_pad_with_defaults() {
-    let mut b = board(r#"(pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste") (net "A"))"#);
-    // Board level: unset pad, unset footprint, so the board's values apply.
-    std::sync::Arc::make_mut(&mut b.rules).pad_to_mask = 0;
+    let mut b = board(SQUARE);
+    // Board level: unset pad, unset footprint, so the board's values apply. They are not zero,
+    // so a fall-through to zero would show.
+    let rules = std::sync::Arc::make_mut(&mut b.rules);
+    rules.pad_to_mask = MM / 100;
+    rules.pad_to_paste = MM / 50;
+    rules.pad_to_paste_ratio = 0.25;
     let fp = &b.footprints[0];
     let v = resolve_mask_paste(&b, fp, &fp.pads[0]);
-    assert_eq!(v.mask_margin, 0);
-    assert_eq!((v.paste_margin, v.paste_ratio), (0, 0.0));
+    assert_eq!(v.mask_margin, MM / 100);
+    assert_eq!((v.paste_margin, v.paste_ratio), (MM / 50, 0.25));
     assert_eq!(v.mask_on, [true, true]);
     assert_eq!(v.paste_on, [true, true]);
 
@@ -52,14 +65,83 @@ fn req_lib_016_mask_and_paste_settings_per_pad_with_defaults() {
     b2.footprints[0].pads[0].mask_paste.paste_ratio = Some(0.1);
     let fp = &b2.footprints[0];
     let v = resolve_mask_paste(&b2, fp, &fp.pads[0]);
-    assert_eq!(v.paste_margin, 0);
-    assert!((v.paste_ratio - 0.1).abs() < 1e-12, "ratio paste is kept");
+    assert_eq!(v.paste_margin, MM / 50, "unset absolute margin falls back to the board's");
+    assert!((v.paste_ratio - 0.1).abs() < 1e-12, "the pad's ratio overrides the board's 0.25");
 
     // The pad-level mask switch reaches the Gerber output: the back mask is not drawn.
     let mut b3 = board(r#"(pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu" "B.Mask") (net "A"))"#);
     assert_eq!(regions(&b3, LayerId::B_MASK), 1);
     b3.footprints[0].pads[0].mask_paste.mask_on = SideSetting { front: None, back: Some(false) };
     assert_eq!(regions(&b3, LayerId::B_MASK), 0);
+}
+
+// req: REQ_LIB_016
+#[test]
+fn req_lib_016_paste_ratio_reaches_the_gerber_output() {
+    // A 1 mm pad: a ratio of 0.25 is a 0.25 mm expansion of its short side, the same as an
+    // absolute margin of 0.25 mm, whether the ratio is the pad's or the board's.
+    let plain = board(SQUARE);
+    let mut by_pad = board(SQUARE);
+    by_pad.footprints[0].pads[0].mask_paste.paste_ratio = Some(0.25);
+    let mut by_board = board(SQUARE);
+    std::sync::Arc::make_mut(&mut by_board.rules).pad_to_paste_ratio = 0.25;
+    let mut by_margin = board(SQUARE);
+    by_margin.footprints[0].pads[0].mask_paste.paste_margin = Some(MM / 4);
+    let paste = |b: &Board| ticad_fab::gerber_layer(b, LayerId::F_PASTE, "p");
+    assert_ne!(paste(&by_pad), paste(&plain), "the ratio enlarges the paste opening");
+    assert_eq!(paste(&by_pad), paste(&by_margin));
+    assert_eq!(paste(&by_board), paste(&by_margin));
+}
+
+// req: REQ_LIB_016
+#[test]
+fn req_lib_016_paste_and_side_settings_are_edit_properties() {
+    let mut b = board(SQUARE);
+    let p = &mut b.footprints[0].pads[0];
+    p.set("Paste_Ratio", Value::OptFloat(Some(0.1))).unwrap();
+    p.set("Paste_Margin", Value::OptLength(Some(MM / 20))).unwrap();
+    p.set("Mask_Back", Value::Str("off".into())).unwrap();
+    p.set("Paste_Front", Value::Str("on".into())).unwrap();
+    assert_eq!(p.mask_paste.paste_ratio, Some(0.1));
+    assert_eq!(p.mask_paste.paste_margin, Some(MM / 20));
+    assert_eq!(p.get("Mask_Back").unwrap(), Value::Str("off".into()));
+    assert_eq!(p.get("Mask_Front").unwrap(), Value::Str(String::new()), "empty is unset");
+    assert_eq!(p.get("Paste_Front").unwrap(), Value::Str("on".into()));
+    assert!(p.set("Mask_Back", Value::Str("maybe".into())).is_err());
+    let f = &mut b.footprints[0];
+    f.set("Mask_Margin", Value::OptLength(Some(MM / 5))).unwrap();
+    f.set("Paste_Ratio", Value::OptFloat(Some(-0.125))).unwrap();
+    f.set("Paste_Back", Value::Str("off".into())).unwrap();
+    assert_eq!(f.mask_margin, Some(MM / 5));
+    assert_eq!(f.mask_paste.paste_ratio, Some(-0.125));
+    assert_eq!(f.mask_paste.paste_on.back, Some(false));
+}
+
+// req: REQ_BRD_078
+#[test]
+fn req_brd_078_kicad_footprint_and_board_margins_are_read() {
+    // Footprint X sets its own mask and paste margins; its second pad overrides two of them. The
+    // footprint Y sets nothing, so the board's values apply to it.
+    let b = board_src(
+        r#"(setup (pad_to_mask_clearance 0.01) (pad_to_paste_clearance 0.03) (pad_to_paste_clearance_ratio 0.1))"#,
+        r#"(footprint "X" (layer "F.Cu") (at 0 0) (uuid "f") (solder_mask_margin 0.05) (solder_paste_margin -0.02) (solder_paste_margin_ratio -0.125)
+             (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste") (net "A"))
+             (pad "2" smd rect (at 2 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste") (net "A") (solder_mask_margin 0) (solder_paste_margin_ratio 0.2)))
+           (footprint "Y" (layer "F.Cu") (at 5 0) (uuid "g")
+             (pad "3" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste") (net "A")))"#,
+    );
+    let (x, y) = (&b.footprints[0], &b.footprints[1]);
+    assert_eq!(x.mask_margin, Some(50_000));
+    assert_eq!(x.mask_paste.paste_margin, Some(-20_000));
+    assert_eq!(x.mask_paste.paste_ratio, Some(-0.125));
+    let v = resolve_mask_paste(&b, x, &x.pads[0]);
+    assert_eq!((v.mask_margin, v.paste_margin, v.paste_ratio), (50_000, -20_000, -0.125), "footprint level");
+    let v = resolve_mask_paste(&b, x, &x.pads[1]);
+    assert_eq!((v.mask_margin, v.paste_margin, v.paste_ratio), (0, -20_000, 0.2), "pad level over footprint");
+    let v = resolve_mask_paste(&b, y, &y.pads[0]);
+    assert_eq!((v.mask_margin, v.paste_margin, v.paste_ratio), (10_000, 30_000, 0.1), "board level");
+    assert_eq!(b.rules.pad_to_paste, 30_000);
+    assert_eq!(b.rules.pad_to_paste_ratio, 0.1);
 }
 
 // req: REQ_BRD_078

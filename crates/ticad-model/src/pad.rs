@@ -70,7 +70,7 @@ impl FabProperty {
 }
 
 /// A mask or paste switch per outer side: `None` is unset, and the footprint's, then the board's
-/// value applies (REQ_BRD_078). Index 0 is the front, 1 the back.
+/// value applies (REQ_BRD_078). `front` and `back` are the two outer sides.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SideSetting {
     pub front: Option<bool>,
@@ -164,6 +164,40 @@ pub struct Pad {
 /// Extension-property key holding a pad's `pad_to_die` length on its footprint node.
 pub fn pad_to_die_key(uuid: &str) -> String {
     format!("pad_to_die.{uuid}")
+}
+
+/// Extension-property key of a footprint's own mask and paste switches (no KiCad node).
+pub const FOOTPRINT_SIDES_KEY: &str = "mask_paste";
+
+/// Extension-property key holding a pad's mask and paste switches on its footprint node.
+pub fn pad_sides_key(uuid: &str) -> String {
+    format!("mask_paste.{uuid}")
+}
+
+/// The per-side switches as an extension value, `None` when every side is unset.
+pub fn sides_value(mp: &MaskPaste) -> Option<crate::ext::Value> {
+    let mut m = std::collections::BTreeMap::new();
+    for (name, s) in [("mask", mp.mask_on), ("paste", mp.paste_on)] {
+        for (side, v) in [("front", s.front), ("back", s.back)] {
+            if let Some(x) = v {
+                m.insert(format!("{name}_{side}"), crate::ext::Value::Bool(x));
+            }
+        }
+    }
+    (!m.is_empty()).then_some(crate::ext::Value::Map(m))
+}
+
+/// The (mask, paste) switches read back from [`sides_value`].
+pub fn sides_from_value(v: &crate::ext::Value) -> (SideSetting, SideSetting) {
+    let crate::ext::Value::Map(m) = v else { return Default::default() };
+    let get = |k: &str| match m.get(k) {
+        Some(crate::ext::Value::Bool(b)) => Some(*b),
+        _ => None,
+    };
+    (
+        SideSetting { front: get("mask_front"), back: get("mask_back") },
+        SideSetting { front: get("paste_front"), back: get("paste_back") },
+    )
 }
 
 impl Pad {

@@ -193,6 +193,12 @@ fn reflect_round_trip_existing_kinds() {
     p.net = NetId(9);
     p.clearance = None;
     p.mask_margin = Some(5);
+    p.mask_paste = ticad_model::pad::MaskPaste {
+        paste_margin: Some(3),
+        paste_ratio: Some(0.25),
+        mask_on: ticad_model::pad::SideSetting { front: Some(false), back: Some(true) },
+        paste_on: ticad_model::pad::SideSetting { front: Some(true), back: Some(false) },
+    };
     p.thermal_gap = None;
     p.thermal_bridge_width = Some(7);
     p.thermal_bridge_angle = Some(30.0);
@@ -211,6 +217,13 @@ fn reflect_round_trip_existing_kinds() {
     f.locked = false;
     // The source carries the typed parameters (T1.099) so each one differs from the destination.
     let mut src = footprint();
+    src.mask_margin = Some(4);
+    src.mask_paste = ticad_model::pad::MaskPaste {
+        paste_margin: Some(-2),
+        paste_ratio: Some(-0.125),
+        mask_on: ticad_model::pad::SideSetting { front: Some(true), back: Some(false) },
+        paste_on: ticad_model::pad::SideSetting { front: Some(false), back: Some(true) },
+    };
     component::set_param(&mut src, "Tolerance", component::ParamValue::Number(1.0)).unwrap();
     component::set_param(&mut src, "Rating", component::ParamValue::Text("0.1 W".into())).unwrap();
     component::set_param(&mut src, "Manufacturer", component::ParamValue::Text("ACME".into())).unwrap();
