@@ -3294,11 +3294,16 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
+ "ticad-conn",
  "ticad-core",
+ "ticad-drc",
  "ticad-dsl",
  "ticad-engine",
+ "ticad-fab",
+ "ticad-geom",
  "ticad-model",
  "ticad-render",
+ "ticad-zone",
  "ureq",
 ]
 
