@@ -2129,6 +2129,14 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   change and save the board; a failing command gives a non-zero status); cli_threads_option_sets_limit.
 - Review focus: output formats of existing subcommands are unchanged (scripts and CI parse
   them); no window system library is initialised on the headless path.
+- Registry calls (review fixes): `info` is a thin call of `board.info` (same text, tested). `place`
+  and `fab` were converted before. `outline`, `netlist`, `new` and `view` keep their direct engine
+  calls because their command-line syntax and reply shapes are not the registry parameters:
+  `outline` takes positional corners and a `poly` form, `netlist` takes `--lib` and `--config`,
+  `new` takes `--outline X0,Y0,X1,Y1[,rR]` and `view` writes the reply's PNG bytes to a file. Each
+  would need a translation layer for identical output, so they are left as they are.
+- `--threads` is read only before the command; `ticad exec` saves OUT only when every command
+  succeeds (as `ticad run`), and a failed exec saves nothing.
 
 #### T1.128 Incremental index update from dirty rectangles [M]
 - Requirements: none (infrastructure)

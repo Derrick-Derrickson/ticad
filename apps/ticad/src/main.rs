@@ -13,8 +13,9 @@ USAGE:
   ticad drc BOARD                   run native DRC
   ticad view BOARD OUT.png [TOKENS] [X Y W H]
                                     render a view
-  ticad exec BOARD SCRIPT [OUT]     run a ticad-language script (- = stdin), optionally save;
-                                    exit 1 when a command in it fails (REQ_UI_235)
+  ticad exec BOARD SCRIPT [OUT]     run a ticad-language script (- = stdin), optionally save OUT;
+                                    exit 1 when a command in it fails, and then nothing is saved
+                                    (REQ_UI_235)
   ticad run BOARD COMMAND_ID [name=value ...] [--save]
                                     run any registry command without a window; --save writes the
                                     board back on success; exit 1 when the command fails
@@ -124,7 +125,16 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        Some("info") if args.len() >= 2 => say!("{}", open(&args[1]).info().unwrap()),
+        Some("info") if args.len() >= 2 => {
+            let r = open(&args[1]).invoke("board.info", Params::new());
+            if r.is_error {
+                eprintln!("ticad: {}", r.text);
+                std::process::exit(1);
+            }
+            say!("{}", r.text);
+        }
+        // Test hook, not in USAGE: the worker-thread count of the global pool (`--threads N`).
+        Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", rayon::current_num_threads()),
         Some("drc") if args.len() >= 2 => say!("{}", open(&args[1]).drc(None, 1000).unwrap()),
         Some("view") if args.len() >= 3 => {
             let mut e = open(&args[1]);
@@ -152,15 +162,18 @@ fn main() {
                 std::fs::read_to_string(&args[2]).expect("script")
             };
             let res = ticad_dsl::exec_script(&mut e, &script, true);
+            // As `run`: OUT is written only when every command succeeded, so a failed script never
+            // leaves partial edits behind. The summary still prints.
+            if res.iter().any(|r| r.reply.is_error) {
+                say!("{}", ticad_dsl::summarize(&res));
+                eprintln!("ticad exec: a command failed; nothing saved");
+                std::process::exit(1);
+            }
             // Save before printing anything, so a closed stdout can never lose the work.
             let saved = args.get(3).map(|out| save_or_exit(&mut e, Some(out)));
             say!("{}", ticad_dsl::summarize(&res));
             if let Some(m) = saved {
                 sayln!("{m}");
-            }
-            if res.iter().any(|r| r.reply.is_error) {
-                eprintln!("ticad exec: a command failed");
-                std::process::exit(1);
             }
         }
         Some("run") if args.len() >= 3 => run_command(&args),
@@ -301,16 +314,19 @@ fn main() {
     }
 }
 
-/// The global `--threads N` option, removed from the arguments wherever it stands. A value that
-/// is not a positive integer is a usage error.
+/// The global `--threads N` option: it stands before the command and is removed from the arguments.
+/// Only a leading `--threads` is ours; later ones belong to the command (`bench scale --threads
+/// 1,2,4,8` is its own list). A value that is not a positive integer is a usage error.
 fn take_threads(args: &mut Vec<String>) -> Option<usize> {
-    let i = args.iter().position(|a| a == "--threads")?;
-    let n = args.get(i + 1).and_then(|v| v.parse::<usize>().ok()).filter(|&n| n >= 1);
+    if args.first().map(String::as_str) != Some("--threads") {
+        return None;
+    }
+    let n = args.get(1).and_then(|v| v.parse::<usize>().ok()).filter(|&n| n >= 1);
     let Some(n) = n else {
         eprintln!("ticad: --threads needs a positive number of threads");
         std::process::exit(2)
     };
-    args.drain(i..i + 2);
+    args.drain(0..2);
     Some(n)
 }
 
