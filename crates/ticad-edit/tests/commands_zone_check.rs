@@ -26,7 +26,8 @@ fn open(tag: &str) -> (Engine, PathBuf) {
 
 /// Reply text with elapsed-time words ("21ms", "1.2s") blanked.
 fn norm(s: &str) -> String {
-    let timing = |w: &str| w.len() > 1 && (w.ends_with("ms") || w.ends_with('s')) && w.trim_end_matches("ms").trim_end_matches('s').parse::<f64>().is_ok();
+    // A `{:.0?}` duration: 12ms, 340µs, 7ns or 1.5s.
+    let timing = |w: &str| ["ms", "µs", "ns", "s"].iter().find_map(|u| w.strip_suffix(u)).is_some_and(|n| !n.is_empty() && n.parse::<f64>().is_ok());
     s.split_inclusive([' ', '\n']).map(|w| if timing(w.trim_end().trim_end_matches(['.', ',', ':'])) { "<t> " } else { w }).collect()
 }
 

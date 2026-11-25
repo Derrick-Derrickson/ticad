@@ -12,15 +12,13 @@ use ticad_geom::{ItemRef, Prim};
 use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
 use ticad_route::{Outcome, Route, Start};
-use ticad_core::jobs::Jobs;
-use ticad_core::pipeline::{Pipeline, Stage};
-use pipeline::drc::{self, Found};
 
-mod pipeline {
-    pub(crate) mod drc;
-}
+/// How long a query waits for a pipeline stage before it reports a stall.
+const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub mod command;
+pub mod handle;
+pub mod pipeline;
 pub mod silk;
 pub mod structure;
 pub use structure::Outline;
@@ -78,6 +76,11 @@ impl Default for RouteImage {
 
 pub struct Engine {
     pub session: Option<Session>,
+    /// The derived-data pipeline of `session` (index and connectivity), started when a board opens.
+    pipeline: Option<Arc<ticad_core::pipeline::Pipeline>>,
+    /// Worker threads of the pipeline's jobs. Created by the first `open`, so an engine that never
+    /// opens a board starts no threads.
+    jobs: Option<Arc<ticad_core::jobs::Jobs>>,
     /// The undo depth the user chose (`usize::MAX` when unlimited). It is a user-level value, so
     /// it outlives the board: `open` applies it to each new session. Not saved in the board file.
     // TODO(ARCH_UI_012): move this into the Prefs store (stage 2a) once it exists.
@@ -104,7 +107,7 @@ pub struct Engine {
     /// Violations present when the board was opened, so `drc` can tell new ones from old.
     drc_baseline: Option<std::collections::HashSet<String>>,
     /// The DRC stage's cache and rules epoch (see `pipeline::drc`).
-    drc_shared: Arc<drc::DrcShared>,
+    drc_shared: Arc<pipeline::drc::DrcShared>,
     /// Command registry hook (see `command.rs`).
     dispatch: Option<Arc<dyn command::Dispatch>>,
     /// Groups entered for editing, outermost first (editor state, not part of the board).
@@ -144,7 +147,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(drc::DrcShared::default()), dispatch: None, group_scope: Vec::new(), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, group_scope: Vec::new(), undo_depth: usize::MAX }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -174,11 +177,13 @@ impl Engine {
     pub fn open(&mut self, path: &Path) -> R<String> {
         let mut s = Session::open(path).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
-        // The online DRC stage runs after every commit on the pipeline's own workers (ARCH_CORE_003).
-        self.drc_shared = Arc::new(drc::DrcShared::default());
-        let stages: Vec<Arc<dyn Stage>> = vec![Arc::new(drc::DrcStage { shared: self.drc_shared.clone() })];
-        let pipeline = Pipeline::new(Arc::new(Jobs::new(2)), s.latest(), stages).map_err(|e| EngineError(e.0))?;
-        s.set_pipeline(Arc::new(pipeline));
+        let jobs = self.jobs.get_or_insert_with(|| Arc::new(ticad_core::jobs::Jobs::with_default_threads())).clone();
+        // The online DRC stage runs after the index and connectivity stages, on the same workers.
+        self.drc_shared = Arc::new(pipeline::drc::DrcShared::default());
+        let stages = pipeline::engine_stages(self.drc_shared.clone());
+        let p = Arc::new(ticad_core::pipeline::Pipeline::new(jobs, s.latest(), stages).map_err(|e| EngineError(e.0))?);
+        s.set_pipeline(p.clone());
+        self.pipeline = Some(p);
         self.session = Some(s);
         self.scene = None;
         self.route = None;
@@ -186,7 +191,8 @@ impl Engine {
         // The group stack holds UUIDs of the board that was open; they mean nothing here.
         self.group_scope.clear();
         // Snapshot existing violations (skipped on very large boards, where it is slow).
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         if idx.items.len() <= 20_000 {
             let b = &self.session.as_ref().unwrap().board;
             let v = ticad_drc::run_with(b, &idx, &ticad_drc::DrcOptions::default(), None);
@@ -251,8 +257,8 @@ impl Engine {
         for c in r.netclasses() {
             let _ = writeln!(o, "  netclass {}: clearance {} track {} via {}/{} patterns {:?}", c.name, opt_mm(c.clearance), opt_mm(c.track_width), opt_mm(c.via_diameter), opt_mm(c.via_drill), c.patterns);
         }
-        let rn = ticad_conn::ratsnest(b);
-        let _ = writeln!(o, "unrouted connections: {}", rn.len());
+        let rn = self.connectivity()?;
+        let _ = writeln!(o, "unrouted connections: {}", rn.ratsnest.len());
         Ok(o)
     }
 
@@ -359,6 +365,39 @@ impl Engine {
         Ok(o)
     }
 
+    /// The connectivity of the newest revision, read from the pipeline (ARCH_CONN_001).
+    pub fn connectivity(&self) -> R<Arc<ticad_conn::Connectivity>> {
+        self.stage_part(pipeline::conn::KEY)
+    }
+
+    /// The item index (and its copper index) of the newest revision, read from the pipeline
+    /// (ARCH_GEOM_002). Like `connectivity`, it never computes the index on this thread.
+    pub fn item_index(&self) -> R<Arc<ticad_geom::ItemIndex>> {
+        self.stage_part(pipeline::index::KEY)
+    }
+
+    /// Stage `key`'s result for the newest revision. The snapshot is read first, so a result that
+    /// is already current costs nothing; otherwise the call waits for the stage, for at most
+    /// `STAGE_WAIT`, and then reports the stall as an error.
+    fn stage_part<T: std::any::Any + Send + Sync>(&self, key: &str) -> R<Arc<T>> {
+        let s = self.s()?;
+        let p = self.pipeline.as_ref().ok_or_else(|| EngineError("no pipeline for the open board".into()))?;
+        let t0 = std::time::Instant::now();
+        loop {
+            if let Some(v) = pipeline::current::<T>(&s.snapshot(), key) {
+                return Ok(v);
+            }
+            let left = STAGE_WAIT.checked_sub(t0.elapsed()).filter(|d| !d.is_zero()).ok_or_else(|| {
+                EngineError(format!("pipeline stage '{key}' has no result for the current board after {}s: the pipeline is stalled", STAGE_WAIT.as_secs()))
+            })?;
+            if p.wait_stage(key, left) {
+                // The stage is done for the newest commit, but the snapshot read above may be older:
+                // give the publish a moment rather than spin.
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+
     pub fn net(&self, name: &str) -> R<String> {
         let b = self.board()?;
         let id = b.net(name).ok_or_else(|| EngineError(format!("no net '{name}'")))?;
@@ -369,7 +408,8 @@ impl Engine {
         let tracks = b.tracks.iter().filter(|t| t.net == id).count();
         let vias = b.vias.iter().filter(|v| v.net == id).count();
         let _ = writeln!(o, "tracks: {tracks}, vias: {vias}");
-        let rn: Vec<_> = ticad_conn::ratsnest(b).into_iter().filter(|e| e.net == id).collect();
+        let conn = self.connectivity()?;
+        let rn: Vec<_> = conn.ratsnest.iter().filter(|e| e.net == id).collect();
         let _ = writeln!(o, "unrouted: {}", rn.len());
         for e in rn {
             let _ = writeln!(o, "  {} -> {} ({:.2} mm)", self.anchor_name(b, e.a_item, e.a), self.anchor_name(b, e.b_item, e.b), e.length / 1e6);
@@ -391,7 +431,8 @@ impl Engine {
 
     pub fn unrouted(&self, limit: usize) -> R<String> {
         let b = self.board()?;
-        let rn = ticad_conn::ratsnest(b);
+        let conn = self.connectivity()?;
+        let rn = &conn.ratsnest;
         let mut o = format!("{} unrouted connections\n", rn.len());
         for e in rn.iter().take(limit) {
             let _ = writeln!(o, "[{}] {} -> {} ({:.2} mm)", b.net_name(e.net), self.anchor_name(b, e.a_item, e.a), self.anchor_name(b, e.b_item, e.b), e.length / 1e6);
@@ -404,7 +445,8 @@ impl Engine {
 
     /// Items touching a point (or within `radius` mm) on any or one layer.
     pub fn probe(&mut self, at: Point, layer: Option<LayerId>, radius: Nm) -> R<String> {
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         let b = self.board()?;
         let pp = P::from(at);
         let probe = Prim::Cap { a: pp, b: pp, r: radius as f64 };
@@ -480,7 +522,8 @@ impl Engine {
     pub fn placement_score(&self, top: usize) -> R<String> {
         let b = self.board()?;
         let (total, per_fp, nets, planes) = airwires(b);
-        let unrouted: f64 = ratsnest_lines(b).iter().map(|(a, c)| a.dist(*c) / 1e6).sum::<f64>().abs();
+        let conn = self.connectivity()?;
+        let unrouted: f64 = conn.ratsnest.iter().map(|e| e.a.dist(e.b) / 1e6).sum::<f64>().abs();
         let overlaps = courtyard_overlaps(b);
         let mut o = format!(
             "placement: airwire {total:.1} mm over {nets} nets ({planes} plane nets excluded) | unrouted ratsnest {unrouted:.1} mm | courtyard overlaps {}",
@@ -683,7 +726,7 @@ impl Engine {
     /// Re-read the project rules (netclasses in `.kicad_pro`, custom rules in `.kicad_dru`).
     pub fn reload_rules(&mut self) -> R<String> {
         self.s_mut()?.reload_rules().map_err(|e| EngineError(e.0))?;
-        self.drc_shared.invalidate();
+        self.invalidate_drc();
         let n = self.board()?.rules.netclasses().len();
         let t = self.rules_text()?;
         Ok(format!("project rules re-read: {n} netclass(es); {}", t.lines().next().unwrap_or("")))
@@ -704,7 +747,7 @@ impl Engine {
             let op = Op::SetSetting { path: "rules.custom_text".into(), value: ticad_model::reflect::Value::Str(merged) };
             self.s_mut()?.apply_named(&format!("load profile {}", profile.name), vec![op]).map_err(|e| EngineError(e.0))?;
         }
-        self.drc_shared.invalidate();
+        self.invalidate_drc();
         Ok(format!("profile {} from {at}: {n} rule(s){}", profile.name, if same { " (already loaded, unchanged)" } else { "" }))
     }
 
@@ -845,49 +888,48 @@ impl Engine {
             b.vias.len(),
             moved,
             ticad_conn::ratsnest(a).len(),
-            ticad_conn::ratsnest(b).len()
+            self.connectivity()?.ratsnest.len()
         ))
     }
 
     // ------------------------------------------------------------------ DRC
     /// `check.drc`: the violations of the current board.
     pub fn drc(&mut self, region: Option<Rect>, limit: usize) -> R<String> {
-        let snap = self.snapshot()?;
+        let snap = self.checked_snapshot()?;
         self.drc_at(&snap, region, limit)
     }
 
-    /// The current board as a snapshot, for a check that runs on it.
+    /// The newest snapshot of the open board.
     pub fn snapshot(&self) -> R<Arc<ticad_core::Snapshot>> {
         Ok(self.s()?.snapshot())
     }
 
-    /// `check.drc` on snapshot `snap`. The report names the revision it checked, which is older
-    /// than the board's current revision when the board moved on meanwhile.
-    pub fn drc_at(&mut self, snap: &ticad_core::Snapshot, region: Option<Rect>, limit: usize) -> R<String> {
+    /// The newest snapshot, once the index and connectivity stages have their results for it. The
+    /// checks read those from the snapshot, so they never compute them on this thread.
+    fn checked_snapshot(&self) -> R<Arc<ticad_core::Snapshot>> {
+        self.item_index()?;
+        self.connectivity()?;
+        Ok(self.s()?.snapshot())
+    }
+
+    /// `check.drc` on snapshot `snap`. The check runs as a foreground job on a worker. The report
+    /// names the revision it checked when the board has moved on since.
+    pub fn drc_at(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, limit: usize) -> R<String> {
+        let prof = std::env::var_os("TICAD_PROF_DRC").is_some();
         let t = std::time::Instant::now();
-        // TICAD_DRC = cpu | gpu | both | auto (default: GPU for large boards).
-        let mode = std::env::var("TICAD_DRC").unwrap_or_else(|_| "auto".into());
-        let incremental = region.is_none() && mode != "both" && mode != "gpu";
-        let (out, mut note) = self.check_snapshot(snap, region, incremental)?;
-        if mode == "both" {
-            if let Some(bp) = self.broadphase.clone() {
-                let idx = drc::index_of(snap);
-                let bbox = drc::bbox_map(&idx);
-                let opts = ticad_drc::DrcOptions { region, skip_unconnected: false };
-                let g = ticad_drc::copper_clearance_gpu(&snap.board, &idx, &bp, &opts);
-                let cpu: std::collections::BTreeSet<String> = out.local.iter().filter(|x| matches!(x.kind, "clearance" | "shorting_items" | "hole_clearance")).map(|f| f.key()).collect();
-                let gpu: std::collections::BTreeSet<String> = g.into_iter().map(|v| Found::new(&snap.board, &bbox, v).key()).collect();
-                note = format!(" | gpu differential: {} cpu-only, {} gpu-only", cpu.difference(&gpu).count(), gpu.difference(&cpu).count());
-            }
-        }
+        let (out, note) = self.check_snapshot(snap, region, true)?;
         let dt = t.elapsed();
-        let mut v: Vec<Found> = out.all.clone();
+        if prof {
+            eprintln!("drc: check {dt:?}");
+        }
+        let mut v: Vec<&pipeline::drc::Found> = out.all.iter().collect();
         let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
         for x in &v {
             *counts.entry(x.kind).or_default() += 1;
         }
-        // New violations first; ones already present when the board was opened are marked.
-        let old = |x: &Found| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&x.key()));
+        // New violations first; ones already present when the board was opened are marked. The
+        // sort is stable, so each group keeps the stable key order of the check.
+        let old = |x: &pipeline::drc::Found| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&x.key()));
         v.sort_by_key(|x| old(x));
         let n_old = v.iter().filter(|x| old(x)).count();
         let split = if self.drc_baseline.is_some() {
@@ -901,7 +943,7 @@ impl Engine {
         // Footprints whose library cannot be found (KiCad's lib_footprint_issues), listed apart:
         // the result depends on this machine's library tables.
         let lib_note = if region.is_none() { self.library_issues() } else { String::new() };
-        let mut o = format!("DRC {} violations in {}ms{moved}: {counts:?}{split}{note}\n{lib_note}", v.len(), dt.as_millis());
+        let mut o = format!("DRC {} violations in {:.0?}{moved}: {:?}{split}{note}\n{lib_note}", v.len(), dt, counts);
         for (i, x) in v.iter().filter(|x| x.kind != "unconnected_items").take(limit).enumerate() {
             let _ = writeln!(
                 o,
@@ -923,60 +965,68 @@ impl Engine {
     }
 
     /// The violations of `snap`'s board. An incremental check uses the result the pipeline
-    /// published for `snap` when that is current; otherwise it re-checks the area changed since
-    /// the last cached result. An incremental check of the whole board becomes the new cache.
-    fn check_snapshot(&mut self, snap: &ticad_core::Snapshot, region: Option<Rect>, incremental: bool) -> R<(Arc<drc::DrcOut>, String)> {
+    /// published for `snap` when that is current; otherwise it re-checks the areas changed since
+    /// the last cached result. A check of the whole board becomes the new cache.
+    fn check_snapshot(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, incremental: bool) -> R<(Arc<pipeline::drc::DrcOut>, String)> {
+        // TICAD_DRC = cpu | gpu | both | auto (default: GPU for large boards).
         let mode = std::env::var("TICAD_DRC").unwrap_or_else(|_| "auto".into());
-        let idx = drc::index_of(snap);
-        let bbox = drc::bbox_map(&idx);
-        let large = idx.items.len() > 20_000 && region.is_none();
-        // The cached result, if it is for a revision no newer than `snap`, and the areas changed since.
-        let prev = if incremental { self.drc_shared.last().filter(|p| p.rev <= snap.rev) } else { None };
-        let rects = match &prev {
-            Some(p) => self.s()?.dirty_since(p.rev),
-            None => None,
-        };
-        let scope = match (&prev, rects) {
-            (Some(p), Some(r)) => drc::Scope::incremental(p, r),
-            _ => match region {
-                Some(r) => drc::Scope::Region(r),
-                None => drc::Scope::Board,
-            },
-        };
-        // The note says what an incremental check did, whether the result came from the stage or not.
-        let note = match &scope {
-            drc::Scope::Incremental(p, r) => format!(" | incremental: {} areas re-checked, {} cached", r.len(), drc::untouched(p, r).count()),
-            _ => String::new(),
+        let incremental = incremental && region.is_none() && mode != "both" && mode != "gpu";
+        let large = pipeline::drc::index_of(snap).copper().items.len() > 20_000 && region.is_none();
+        let gpu_mode = mode == "gpu" || (mode == "auto" && large);
+        // The newest cached result, if it is for a revision no newer than `snap`, and the areas
+        // changed since it.
+        let from = match self.drc_shared.last().filter(|p| p.rev <= snap.rev) {
+            Some(p) if incremental => self.s()?.dirty_since(p.rev).map(|r| (p, r)),
+            _ => None,
         };
         // The stage's result, when it is current, is the same list a check would give (ARCH_DRC_001).
         // A GPU copper search is not reused: its note depends on the device.
-        let gpu_mode = mode == "gpu" || (mode == "auto" && large);
         if incremental && !gpu_mode {
             if let Some(out) = self.drc_shared.online(snap) {
                 self.drc_shared.keep(out.clone());
-                return Ok((out, note));
+                return Ok((out, String::new()));
             }
         }
-        let full = !matches!(scope, drc::Scope::Incremental(..));
+        let full = from.is_none();
         // Copper search on the GPU for a whole-board check of a large board, or when asked for.
         if full && (mode == "gpu" || mode == "both" || (mode == "auto" && large)) {
             self.ensure_broadphase();
         }
-        let gpu = if full && gpu_mode { self.broadphase.clone() } else { None };
-        let note = if gpu.is_some() { " | copper search on GPU".into() } else { note };
-        let local = drc::local_violations(&snap.board, &idx, &bbox, scope, gpu.as_deref());
-        let out = Arc::new(drc::finish(&snap.board, &idx, &bbox, snap.rev, self.drc_shared.epoch(), local));
-        if incremental {
+        let check = pipeline::drc::Check {
+            snap: snap.clone(),
+            region,
+            from,
+            epoch: self.drc_shared.epoch(),
+            search: if full && gpu_mode { self.broadphase.clone() } else { None },
+            diff: if mode == "both" { self.broadphase.clone() } else { None },
+        };
+        let jobs = self.jobs.clone().ok_or_else(|| EngineError("no pipeline for the open board".into()))?;
+        let handle = jobs.spawn(ticad_core::jobs::JobClass::Foreground, "check.drc", move |ctx| check.run(&|| ctx.cancelled()));
+        let (out, note) = match handle.recv() {
+            Some(Ok(Some(r))) => r,
+            Some(Ok(None)) | None => return err("the DRC check was cancelled"),
+            Some(Err(_)) => return err("the DRC check failed"),
+        };
+        if region.is_none() {
             self.drc_shared.keep(out.clone());
         }
         Ok((out, note))
     }
 
+    /// The DRC rules (or the zone fills) changed: forget the cached result, and run the online
+    /// check again on the newest revision, since a result it published before this may be for the
+    /// old rules.
+    pub(crate) fn invalidate_drc(&self) {
+        self.drc_shared.invalidate();
+        if let Some(p) = &self.pipeline {
+            p.rerun(pipeline::drc::KEY);
+        }
+    }
+
     /// Keys of every violation a full-board check reports now (for tests and differential runs).
-    /// `incremental` runs the cached, incremental check; otherwise a full check that leaves the
-    /// cache alone.
+    /// `incremental` runs the cached, incremental check; otherwise a full check.
     pub fn drc_keys(&mut self, incremental: bool) -> R<std::collections::BTreeSet<String>> {
-        let snap = self.snapshot()?;
+        let snap = self.checked_snapshot()?;
         let (out, _) = self.check_snapshot(&snap, None, incremental)?;
         Ok(out.all.iter().map(|f| f.key()).collect())
     }
@@ -1135,7 +1185,8 @@ impl Engine {
             Some(l) => Some(self.layer(l)?),
             None => None,
         };
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         let b = self.board()?;
         let start = if let Some((x, y)) = parse_xy(from) {
             Start::Point { at: Point::mm(x, y), layer: layer.unwrap_or(LayerId::F_CU), net }
@@ -1150,7 +1201,7 @@ impl Engine {
                 let (fi, pi) = b.find_pad(&spec).unwrap();
                 let start_layers = b.footprints[fi].pads[pi].layers.copper();
                 let mut best: Option<(f64, LayerId)> = None;
-                for e in ticad_conn::ratsnest(b).iter().filter(|e| e.net == r.net) {
+                for e in self.connectivity()?.ratsnest.iter().filter(|e| e.net == r.net) {
                     for (pt, it) in [(e.a, e.a_item), (e.b, e.b_item)] {
                         if pt == r.start {
                             continue;
@@ -1179,16 +1230,17 @@ impl Engine {
             mm(r.width),
             mm(r.via_size),
             mm(r.via_drill),
-            self.route_targets(b, &r)
+            self.route_targets(b, &r)?
         );
         self.route = Some(r);
         self.route_reply(msg, false)
     }
 
-    fn route_targets(&self, b: &Board, r: &Route) -> String {
+    fn route_targets(&self, b: &Board, r: &Route) -> R<String> {
         // Nearest unrouted targets on this net.
-        let rn = ticad_conn::ratsnest(b);
-        let mut t: Vec<(f64, String)> = rn
+        let conn = self.connectivity()?;
+        let mut t: Vec<(f64, String)> = conn
+            .ratsnest
             .iter()
             .filter(|e| e.net == r.net)
             .flat_map(|e| [(e.a, e.a_item), (e.b, e.b_item)])
@@ -1198,9 +1250,9 @@ impl Engine {
         t.sort_by(|a, b| a.0.total_cmp(&b.0));
         t.dedup_by(|a, b| a.1 == b.1);
         if t.is_empty() {
-            return " | net fully connected".into();
+            return Ok(" | net fully connected".into());
         }
-        format!(" | targets: {}", t.iter().take(4).map(|(d, n)| format!("{n} ({:.2}mm)", d / 1e6)).collect::<Vec<_>>().join(", "))
+        Ok(format!(" | targets: {}", t.iter().take(4).map(|(d, n)| format!("{n} ({:.2}mm)", d / 1e6)).collect::<Vec<_>>().join(", ")))
     }
 
     fn route_reply(&mut self, msg: String, is_error: bool) -> R<Reply> {
@@ -1267,7 +1319,8 @@ impl Engine {
     }
 
     pub fn route_to_pt(&mut self, p: Point) -> R<Reply> {
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         let s = self.session.as_ref().unwrap();
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route (route_begin first)".into()))?;
         let out = r.to(&s.board, &idx, p);
@@ -1279,7 +1332,8 @@ impl Engine {
     /// everything as one undo step (or reject if any repair fails).
     pub fn route_to_shove(&mut self, x: f64, y: f64) -> R<Reply> {
         let target = Point::mm(x, y);
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         let b = self.session.as_ref().unwrap().board.clone();
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
         let first = r.to(&b, &idx, target);
@@ -1297,7 +1351,8 @@ impl Engine {
                 ops.extend(p.added.iter().cloned().map(Op::AddTrack));
                 ops.extend(p.added_vias.iter().cloned().map(Op::AddVia));
                 self.apply(ops)?;
-                let idx2 = self.s_mut()?.index();
+                let ix2 = self.item_index()?;
+                let idx2 = ix2.copper();
                 let b2 = self.session.as_ref().unwrap().board.clone();
                 let r = self.route.as_mut().unwrap();
                 let o = r.to(&b2, &idx2, target);
@@ -1352,7 +1407,7 @@ impl Engine {
         }
         // Repair the connections the rip-up broke, with our route as an obstacle.
         let nets: std::collections::BTreeSet<NetId> = removed.iter().map(|t| t.net).collect();
-        let before: usize = ticad_conn::ratsnest(&b).iter().filter(|e| nets.contains(&e.net)).count();
+        let before: usize = self.connectivity()?.ratsnest.iter().filter(|e| nets.contains(&e.net)).count();
         let mut b3 = b2.clone();
         for t in &r2.tracks {
             b3.tracks.push(t.clone());
@@ -1421,7 +1476,8 @@ impl Engine {
 
     pub fn route_via(&mut self, layer: &str) -> R<Reply> {
         let l = self.layer(layer)?;
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         let s = self.session.as_ref().unwrap();
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
         let out = r.via(&s.board, &idx, l);
@@ -1453,7 +1509,8 @@ impl Engine {
 
     /// Auto-route (walkaround A*) from the head to a pad ("R12.1") or point ("x,y").
     pub fn route_auto(&mut self, target: &str) -> R<Reply> {
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         let b = &self.session.as_ref().unwrap().board;
         let (pt, layers) = match parse_xy(target) {
             Some((x, y)) => {
@@ -1493,7 +1550,8 @@ impl Engine {
     pub fn route_variants(&mut self, from: &str, to: &str, count: usize) -> R<Reply> {
         use rayon::prelude::*;
         use ticad_route::auto::AutoOptions;
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         let b = &self.session.as_ref().unwrap().board;
         let (tf, tp) = b.find_pad(to.trim_start_matches('@')).ok_or_else(|| EngineError(format!("no pad '{to}'")))?;
         let target = &b.footprints[tf].pads[tp];
@@ -1601,9 +1659,10 @@ impl Engine {
             self.route = Some(r);
             return Err(e);
         }
+        let conn = self.connectivity()?;
+        let rem = conn.ratsnest.iter().filter(|e| e.net == net).count();
+        let total = conn.ratsnest.len();
         let b = self.board()?;
-        let rem = ticad_conn::ratsnest(b).iter().filter(|e| e.net == net).count();
-        let total = ticad_conn::ratsnest(b).len();
         Ok(format!("committed {n} step(s) on [{}]; net unrouted: {rem}; board unrouted: {total}", b.net_name(net)))
     }
 

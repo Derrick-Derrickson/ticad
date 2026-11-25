@@ -139,13 +139,30 @@ fn online_drc_equals_full_drc_after_random_edits() {
     let (mut e, _dir) = open_copy("pic_programmer");
     let mut rng = Lcg(7);
     for step in 0..30 {
-        let what = random_edit(&mut e, &mut rng);
+        // A burst of commits before the wait: the stage's run for the first ones is superseded
+        // (its changes join the next run, and the tiles that did not change are kept).
+        let mut what = Vec::new();
+        for _ in 0..1 + rng.pick(4) {
+            what.push(random_edit(&mut e, &mut rng));
+        }
         let full = e.drc_keys(false).unwrap();
         let online = wait_online(&e);
         let only_online: Vec<_> = online.difference(&full).take(3).collect();
         let only_full: Vec<_> = full.difference(&online).take(3).collect();
-        assert!(only_online.is_empty() && only_full.is_empty(), "step {step} after {what}: online-only {only_online:?}, full-only {only_full:?}");
+        assert!(only_online.is_empty() && only_full.is_empty(), "step {step} after {what:?}: online-only {only_online:?}, full-only {only_full:?}");
     }
+}
+
+/// A rules re-read changes no board revision, but the online result must still be republished for
+/// the new rules (rather than staying "not current" until the next edit).
+#[test]
+fn online_drc_is_republished_after_rules_reload_without_a_commit() {
+    let (mut e, _dir) = open_copy("pic_programmer");
+    let _ = random_edit(&mut e, &mut Lcg(11));
+    let _ = wait_online(&e);
+    let _ = e.reload_rules().unwrap();
+    let full = e.drc_keys(false).unwrap();
+    assert_eq!(wait_online(&e), full);
 }
 
 #[test]

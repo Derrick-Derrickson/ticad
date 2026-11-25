@@ -1,24 +1,31 @@
 //! The online DRC stage (ARCH_CORE_003, ARCH_DRC_001) and the check that the foreground
 //! `check.drc` shares with it.
 //!
-//! The stage runs after every commit on the derived-data pipeline. It re-checks the rectangle a
-//! commit touched and keeps the cached violations elsewhere, then publishes the whole violation
-//! list into the snapshot. `check.drc` reuses that list when it is current for its revision;
-//! otherwise it runs the same checks itself, incrementally from the last cached result when it can.
-//! A violation is identified by [`Found::key`], so results compare equal however they were reached.
+//! The stage runs after every commit on the derived-data pipeline, once the index and connectivity
+//! stages have published their results for the commit. It re-checks the rectangles a commit
+//! touched and keeps the cached violations elsewhere, then publishes the whole violation list
+//! into the snapshot. `check.drc` reuses that list when it is current for its revision; otherwise
+//! it runs the same checks ([`Check`]) on a worker, incrementally from the last cached result when
+//! it can. Violations are listed in the order of [`Found::key`] (then position), so the result is
+//! the same however it was reached.
 
-use std::collections::{HashMap, HashSet};
+use super::{conn, current, index, value};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use ticad_conn::Connectivity;
 use ticad_core::jobs::JobCtx;
 use ticad_core::pipeline::{Stage, StageKey};
 use ticad_core::snapshot::{Part, Snapshot};
 use ticad_core::ChangeSet;
-use ticad_geom::{CopperIndex, ItemRef};
+use ticad_geom::{ItemIndex, ItemRef};
+use ticad_gpu::CapsuleBroadphase;
 use ticad_model::{Board, Nm, Point, Rect};
 
 /// The key of the DRC stage, under which its result is published in the snapshot.
 pub(crate) const KEY: StageKey = "drc";
+
+const AFTER: &[StageKey] = &[index::KEY, conn::KEY];
 
 /// A violation with its items already described, so it stays valid after edits elsewhere
 /// (item indices shift; descriptions and positions do not).
@@ -56,7 +63,8 @@ impl Found {
     }
 }
 
-/// The result of one DRC run on a board revision.
+/// The result of one DRC run on a board revision. Both lists are sorted by [`Found::key`], then
+/// by position.
 pub(crate) struct DrcOut {
     /// Revision of the board that was checked.
     pub(crate) rev: u64,
@@ -77,7 +85,8 @@ pub(crate) struct DrcShared {
 }
 
 impl DrcShared {
-    /// The rules changed without a commit: forget the cached result, so the next run checks all.
+    /// The rules changed: forget the cached result, and let runs that started before this call
+    /// know they are stale (their results carry the old epoch and are never reused).
     pub(crate) fn invalidate(&self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
         *self.last.lock().unwrap() = None;
@@ -122,28 +131,30 @@ impl Stage for DrcStage {
     }
 
     fn after(&self) -> &[StageKey] {
-        &[]
+        AFTER
     }
 
-    fn run(&self, _ctx: &JobCtx, snap: &Snapshot, dirty: &ChangeSet, previous: Option<&Part>) -> Part {
+    fn run(&self, ctx: &JobCtx, snap: &Snapshot, dirty: &ChangeSet, previous: Option<&Part>) -> Part {
         let epoch = self.shared.epoch();
-        let prev = match previous {
-            Some(Part::Stage(_, v)) => v.clone().downcast::<DrcOut>().ok(),
-            _ => None,
-        }
-        .filter(|o| o.epoch == epoch);
+        // A result of an older rules epoch is never a base for an incremental run.
+        let prev = previous.and_then(value::<DrcOut>).filter(|o| o.epoch == epoch);
         // A rules setting in the change set may change any check: then nothing is kept.
         let rects = if dirty.settings.is_empty() { dirty_rects(dirty) } else { None };
-        let idx = index_of(snap);
-        let bbox = bbox_map(&idx);
+        let ix = index_of(snap);
+        let conn = conn_of(snap, &ix);
+        let bbox = bbox_map(ix.copper());
         let scope = match (&prev, rects) {
             (Some(p), Some(r)) => Scope::incremental(p, r),
             _ => Scope::Board,
         };
-        let local = local_violations(&snap.board, &idx, &bbox, scope, None);
-        // The stage's result goes to the snapshot only: the foreground cache (`DrcShared::last`)
-        // is set by foreground checks, so an invalidated cache stays empty until one runs.
-        Part::Stage(KEY, Arc::new(finish(&snap.board, &idx, &bbox, snap.rev, epoch, local)))
+        let stop = || ctx.cancelled();
+        let out = local_violations(&snap.board, ix.copper(), &bbox, scope, None, &stop).and_then(|local| finish(&snap.board, &conn, &bbox, snap.rev, epoch, local, &stop));
+        match out {
+            Some(out) => Part::Stage(KEY, Arc::new(out)),
+            // A superseded run. The pipeline discards its part (see `run_stage`), so this only
+            // has to be some part: the previous result, or an empty marker.
+            None => previous.cloned().unwrap_or(Part::Stage(KEY, Arc::new(()))),
+        }
     }
 }
 
@@ -169,13 +180,18 @@ pub(crate) fn untouched<'a>(prev: &'a DrcOut, rects: &'a [Rect]) -> impl Iterato
     prev.local.iter().filter(move |f| !rects.iter().any(|r| f.boxes.iter().any(|x| r.intersects(x))))
 }
 
-/// The index of `snap`: the one attached to it, or a fresh build.
-pub(crate) fn index_of(snap: &Snapshot) -> Arc<CopperIndex> {
-    snap.index().cloned().unwrap_or_else(|| Arc::new(CopperIndex::build(&snap.board)))
+/// The copper index of `snap`: the one the index stage published for it, or a fresh build.
+pub(crate) fn index_of(snap: &Snapshot) -> Arc<ItemIndex> {
+    current::<ItemIndex>(snap, index::KEY).unwrap_or_else(|| Arc::new(ItemIndex::build(&snap.board)))
+}
+
+/// The connectivity of `snap`: the one the connectivity stage published for it, or a fresh one.
+fn conn_of(snap: &Snapshot, ix: &ItemIndex) -> Arc<Connectivity> {
+    current::<Connectivity>(snap, conn::KEY).unwrap_or_else(|| Arc::new(ticad_conn::compute(&snap.board, ix.copper())))
 }
 
 /// The bounding box of every item (union over its parts), for [`Found::new`].
-pub(crate) fn bbox_map(idx: &CopperIndex) -> HashMap<ItemRef, Rect> {
+pub(crate) fn bbox_map(idx: &ticad_geom::CopperIndex) -> HashMap<ItemRef, Rect> {
     let mut m: HashMap<ItemRef, Rect> = HashMap::new();
     for it in &idx.items {
         m.entry(it.item).and_modify(|x| *x = x.union(&it.bbox)).or_insert(it.bbox);
@@ -192,20 +208,28 @@ fn dirty_rects(dirty: &ChangeSet) -> Option<Vec<Rect>> {
     }
 }
 
-/// Copper and edge violations of `b` in `scope`. An incremental scope keeps every cached
-/// violation that touches none of its rectangles and re-checks the rectangles; `gpu` (a whole-board
-/// copper search on the GPU) applies to the whole board only.
-/// Copper and edge violations of `b` in `scope`. An incremental scope keeps the cached violations
-/// that touch none of its rectangles and re-checks the rectangles; `gpu` (a copper search on the
-/// GPU) applies to the whole board and to a region.
-pub(crate) fn local_violations(b: &Board, idx: &CopperIndex, bbox: &HashMap<ItemRef, Rect>, scope: Scope, gpu: Option<&ticad_gpu::CapsuleBroadphase>) -> Vec<Found> {
+/// Copper and edge violations of `b` in `scope`, or `None` when `stop` says the run was superseded
+/// (checked before each rectangle). An incremental scope keeps the cached violations that touch
+/// none of its rectangles and re-checks the rectangles. `gpu` (a copper search on the GPU) applies
+/// to a board or region check, never to an incremental one.
+pub(crate) fn local_violations(b: &Board, idx: &ticad_geom::CopperIndex, bbox: &HashMap<ItemRef, Rect>, scope: Scope, gpu: Option<&CapsuleBroadphase>, stop: &dyn Fn() -> bool) -> Option<Vec<Found>> {
+    let full = |region: Option<Rect>| {
+        if stop() {
+            return None;
+        }
+        let opt = ticad_drc::DrcOptions { region, skip_unconnected: false };
+        Some(local_checks(b, idx, &opt, gpu).into_iter().map(|v| Found::new(b, bbox, v)).collect())
+    };
     match scope {
-        Scope::Board => local_checks(b, idx, &ticad_drc::DrcOptions { region: None, skip_unconnected: false }, gpu).into_iter().map(|v| Found::new(b, bbox, v)).collect(),
-        Scope::Region(r) => local_checks(b, idx, &ticad_drc::DrcOptions { region: Some(r), skip_unconnected: false }, gpu).into_iter().map(|v| Found::new(b, bbox, v)).collect(),
+        Scope::Board => full(None),
+        Scope::Region(r) => full(Some(r)),
         Scope::Incremental(prev, rects) => {
             let mut out: Vec<Found> = untouched(prev, &rects).cloned().collect();
             let mut seen: HashSet<String> = out.iter().map(Found::key).collect();
             for r in &rects {
+                if stop() {
+                    return None;
+                }
                 let o = ticad_drc::DrcOptions { region: Some(*r), skip_unconnected: true };
                 for v in local_checks(b, idx, &o, None) {
                     let f = Found::new(b, bbox, v);
@@ -214,22 +238,33 @@ pub(crate) fn local_violations(b: &Board, idx: &CopperIndex, bbox: &HashMap<Item
                     }
                 }
             }
-            out
+            Some(out)
         }
     }
 }
 
-/// Add the whole-board checks to `local`, giving the complete result for `rev`.
-pub(crate) fn finish(b: &Board, idx: &CopperIndex, bbox: &HashMap<ItemRef, Rect>, rev: u64, epoch: u64, local: Vec<Found>) -> DrcOut {
-    let mut all = local.clone();
+/// Add the whole-board checks to `local`, giving the complete result for `rev`. Both lists are
+/// sorted into the stable order. `None` when `stop` says the run was superseded.
+pub(crate) fn finish(b: &Board, conn: &Connectivity, bbox: &HashMap<ItemRef, Rect>, rev: u64, epoch: u64, mut local: Vec<Found>, stop: &dyn Fn() -> bool) -> Option<DrcOut> {
+    if stop() {
+        return None;
+    }
     // Per-item and connectivity checks are global and cheap: always run in full.
-    all.extend(global_checks(b, idx).into_iter().map(|v| Found::new(b, bbox, v)));
-    DrcOut { rev, epoch, local, all }
+    let mut all = local.clone();
+    all.extend(global_checks(b, conn).into_iter().map(|v| Found::new(b, bbox, v)));
+    sort_stable(&mut local);
+    sort_stable(&mut all);
+    Some(DrcOut { rev, epoch, local, all })
+}
+
+/// The stable listing order: by [`Found::key`], then by position.
+fn sort_stable(v: &mut [Found]) {
+    v.sort_by_cached_key(|f| (f.key(), f.pos.x, f.pos.y));
 }
 
 /// Copper clearance (each item pair once, as KiCad reports it) and copper-to-edge checks:
 /// the region-restricted part of DRC.
-fn local_checks(b: &Board, idx: &CopperIndex, opt: &ticad_drc::DrcOptions, gpu: Option<&ticad_gpu::CapsuleBroadphase>) -> Vec<ticad_drc::Violation> {
+fn local_checks(b: &Board, idx: &ticad_geom::CopperIndex, opt: &ticad_drc::DrcOptions, gpu: Option<&CapsuleBroadphase>) -> Vec<ticad_drc::Violation> {
     let mut out = match gpu {
         Some(bp) => ticad_drc::copper_clearance_gpu(b, idx, bp, opt),
         None => ticad_drc::copper_clearance(b, idx, opt),
@@ -246,13 +281,13 @@ fn local_checks(b: &Board, idx: &CopperIndex, opt: &ticad_drc::DrcOptions, gpu: 
 }
 
 /// Per-item sizes, hole-to-hole and unconnected items: whole-board, cheap.
-pub(crate) fn global_checks(b: &Board, idx: &CopperIndex) -> Vec<ticad_drc::Violation> {
+fn global_checks(b: &Board, conn: &Connectivity) -> Vec<ticad_drc::Violation> {
     let mut out = ticad_drc::sizes(b);
     out.extend(ticad_drc::hole_to_hole(b));
     out.extend(ticad_drc::starved_thermals(b));
     out.extend(ticad_drc::silk::silk_edge_clearance(b));
     out.extend(ticad_drc::silk::silk_over_copper(b));
-    for e in ticad_conn::compute(b, idx).ratsnest {
+    for e in &conn.ratsnest {
         out.push(ticad_drc::Violation { kind: "unconnected_items", items: vec![e.a_item, e.b_item], pos: e.a, layer: None, required: None, actual: Some(e.length as Nm) });
     }
     out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
@@ -281,4 +316,58 @@ pub(crate) fn merge_rects(mut rs: Vec<Rect>, max: usize) -> Vec<Rect> {
         rs = vec![u];
     }
     rs
+}
+
+/// A foreground check, prepared on the engine's thread: everything it reads is captured here, so
+/// it runs on a worker with no access to the engine.
+pub(crate) struct Check {
+    pub(crate) snap: Arc<Snapshot>,
+    pub(crate) region: Option<Rect>,
+    /// The cached result to start from, and the rectangles changed since it (incremental runs).
+    pub(crate) from: Option<(Arc<DrcOut>, Vec<Rect>)>,
+    /// The rules epoch at capture time; the result is only cached while it is still current.
+    pub(crate) epoch: u64,
+    /// Copper search on the GPU (a full check on a large board, or when asked for).
+    pub(crate) search: Option<Arc<CapsuleBroadphase>>,
+    /// The GPU differential of `TICAD_DRC=both`: the GPU copper search, to compare with the CPU's.
+    pub(crate) diff: Option<Arc<CapsuleBroadphase>>,
+}
+
+impl Check {
+    /// Run the check; `None` when `stop` says it was cancelled. Returns the result and the note
+    /// the reply shows about how it was computed.
+    pub(crate) fn run(&self, stop: &dyn Fn() -> bool) -> Option<(Arc<DrcOut>, String)> {
+        let snap = &*self.snap;
+        let b = &snap.board;
+        let ix = index_of(snap);
+        let idx = ix.copper();
+        let conn = conn_of(snap, &ix);
+        let bbox = bbox_map(idx);
+        let scope = match &self.from {
+            Some((p, r)) => Scope::incremental(p, r.clone()),
+            None => match self.region {
+                Some(r) => Scope::Region(r),
+                None => Scope::Board,
+            },
+        };
+        let mut note = match &scope {
+            Scope::Incremental(p, r) => format!(" | incremental: {} areas re-checked, {} cached", r.len(), untouched(p, r).count()),
+            _ => String::new(),
+        };
+        let incremental = matches!(scope, Scope::Incremental(..));
+        let searching = !incremental && self.search.is_some();
+        if searching {
+            note = " | copper search on GPU".into();
+        }
+        let gpu = if incremental { None } else { self.search.as_deref() };
+        let local = local_violations(b, idx, &bbox, scope, gpu, stop)?;
+        if let Some(bp) = &self.diff {
+            let opts = ticad_drc::DrcOptions { region: self.region, skip_unconnected: false };
+            let cpu: BTreeSet<String> = local.iter().filter(|x| matches!(x.kind, "clearance" | "shorting_items" | "hole_clearance")).map(Found::key).collect();
+            let g: BTreeSet<String> = ticad_drc::copper_clearance_gpu(b, idx, bp, &opts).into_iter().map(|v| Found::new(b, &bbox, v).key()).collect();
+            note = format!(" | gpu differential: {} cpu-only, {} gpu-only", cpu.difference(&g).count(), g.difference(&cpu).count());
+        }
+        let out = Arc::new(finish(b, &conn, &bbox, snap.rev, self.epoch, local, stop)?);
+        Some((out, note))
+    }
 }
