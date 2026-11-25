@@ -41,8 +41,37 @@ pub fn saved_bytes(e: &mut Engine) -> Vec<u8> {
     let p = std::env::temp_dir().join(format!("ticad_testkit_{}_{}.kicad_pcb", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     e.save(Some(&p)).unwrap_or_else(|err| panic!("save failed: {}", err.0));
     let bytes = std::fs::read(&p).expect("saved board readable");
-    std::fs::remove_file(&p).ok();
+    // A save also writes the project files next to the board when they changed; they are
+    // scratch files too, so they go with it.
+    for ext in ["kicad_pcb", "kicad_pro", "kicad_prl", "kicad_dru"] {
+        std::fs::remove_file(p.with_extension(ext)).ok();
+    }
     bytes
+}
+
+/// What a registry run left in the open board, besides its saved bytes: the rule file text, the
+/// net classes, the pair and group lists and the clearance pair table. These are saved in the
+/// project files (`.kicad_dru`, `.kicad_pro`), not in the board bytes, so [`parity`] compares
+/// them across the front-ends too.
+pub fn rules_state(e: &Engine) -> String {
+    let b = e.board().expect("board");
+    format!(
+        "rules:\n{}\nnetclasses: {:?}\ndiff pairs: {:?}\npin pairs: {:?}\nnet groups: {:?}\nclearance pairs: {:?}",
+        b.custom_rules,
+        b.rules.netclasses(),
+        b.diff_pairs,
+        b.pin_pairs,
+        b.net_groups,
+        b.rules.clearance_pairs
+    )
+}
+
+/// The result of a parity run: the saved board bytes and the rules state (see [`rules_state`])
+/// of the registry front-end's engine, which the other front-ends were checked against.
+#[derive(Debug)]
+pub struct Outcome {
+    pub bytes: Vec<u8>,
+    pub rules: String,
 }
 
 /// Run `id` with `params` through all three front-ends on fresh engines opened from `board`, and
@@ -54,23 +83,35 @@ pub fn saved_bytes(e: &mut Engine) -> Vec<u8> {
 /// does not serve the generated tool; the helper then prints a warning to stderr and checks the
 /// generated tool directly, so that leg does not exercise the path clients reach for that name.
 pub fn parity(board: &Path, id: &str, params: Params) -> Vec<u8> {
+    parity_outcome(board, id, params).bytes
+}
+
+/// As [`parity`], and also returns the rules state of the registry engine (see [`Outcome`]).
+pub fn parity_outcome(board: &Path, id: &str, params: Params) -> Outcome {
     let line = {
         let reg = ticad_edit::commands::registry();
         format_line(&reg, id, &params).unwrap_or_else(|m| panic!("format_line: {m}"))
     };
-    parity_with_tl(board, id, params, move |_, _| line)
+    parity_outcome_with_tl(board, id, params, move |_, _| line)
 }
 
 /// As [`parity`], with the tl line produced by `tl` instead of `format_line`. A deliberately
 /// wrong line makes the tl front-end save a different board, which the helper reports.
 pub fn parity_with_tl(board: &Path, id: &str, params: Params, tl: impl FnOnce(&Registry, &Params) -> String) -> Vec<u8> {
+    parity_outcome_with_tl(board, id, params, tl).bytes
+}
+
+/// As [`parity_with_tl`], and also returns the rules state of the registry engine.
+pub fn parity_outcome_with_tl(board: &Path, id: &str, params: Params, tl: impl FnOnce(&Registry, &Params) -> String) -> Outcome {
     let reg = Arc::new(ticad_edit::commands::registry());
 
     let registry_leg = {
         let mut e = open(board, &reg);
         let before = history_len(&e);
         let reply = reg.invoke(&mut e, id, params.clone());
-        Leg::new("registry", reply.is_error, reply.text, history_len(&e) - before, saved_bytes(&mut e))
+        let steps = history_len(&e) - before;
+        let rules = rules_state(&e);
+        Leg::new("registry", reply.is_error, reply.text, steps, saved_bytes(&mut e), rules)
     };
 
     let line = tl(&reg, &params);
@@ -78,7 +119,9 @@ pub fn parity_with_tl(board: &Path, id: &str, params: Params, tl: impl FnOnce(&R
         let mut e = open(board, &reg);
         let before = history_len(&e);
         let res = ticad_dsl::exec_line(&mut e, &line).unwrap_or_else(|| panic!("tl: no command in '{line}'"));
-        Leg::new("tl", res.reply.is_error, res.reply.text, history_len(&e) - before, saved_bytes(&mut e))
+        let steps = history_len(&e) - before;
+        let rules = rules_state(&e);
+        Leg::new("tl", res.reply.is_error, res.reply.text, steps, saved_bytes(&mut e), rules)
     };
 
     let mcp_leg = {
@@ -94,18 +137,21 @@ pub fn parity_with_tl(board: &Path, id: &str, params: Params, tl: impl FnOnce(&R
         let v = serde_json::to_value(&result).expect("tool result serialises");
         let text = v["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
         let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
-        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, history_len(&e) - before, saved_bytes(&mut e))
+        let steps = history_len(&e) - before;
+        let rules = rules_state(&e);
+        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, steps, saved_bytes(&mut e), rules)
     };
 
     for leg in [&tl_leg, &mcp_leg] {
         assert!(!leg.is_error, "{}: refused '{id}': {}", leg.name, leg.text);
         assert!(leg.bytes == registry_leg.bytes, "{}: saved board differs from the registry's", leg.name);
+        assert!(leg.rules == registry_leg.rules, "{}: rule file, net classes, pairs or groups differ from the registry's:\n{}\n--- registry:\n{}", leg.name, leg.rules, registry_leg.rules);
         assert!(leg.text == registry_leg.text, "{}: reply differs from the registry's: {:?} vs {:?}", leg.name, leg.text, registry_leg.text);
         assert_eq!(leg.history, 1, "{}: undo history grew by {} entries, expected 1", leg.name, leg.history);
     }
     assert!(!registry_leg.is_error, "registry refused '{id}': {}", registry_leg.text);
     assert_eq!(registry_leg.history, 1, "registry: undo history grew by {} entries, expected 1", registry_leg.history);
-    registry_leg.bytes
+    Outcome { bytes: registry_leg.bytes, rules: registry_leg.rules }
 }
 
 /// As [`parity`] for a read-only command (one that makes no commit): the three front-ends must
@@ -119,13 +165,13 @@ pub fn parity_reply(board: &Path, id: &str, params: Params) -> String {
         let before = saved_bytes(&mut e);
         let reply = reg.invoke(&mut e, id, params.clone());
         let history = history_len(&e);
-        Leg::new("registry", reply.is_error, reply.text, history, before)
+        Leg::new("registry", reply.is_error, reply.text, history, before, String::new())
     };
     let tl_leg = {
         let mut e = open(board, &reg);
         let res = ticad_dsl::exec_line(&mut e, &line).unwrap_or_else(|| panic!("tl: no command in '{line}'"));
         let history = history_len(&e);
-        Leg::new("tl", res.reply.is_error, res.reply.text, history, saved_bytes(&mut e))
+        Leg::new("tl", res.reply.is_error, res.reply.text, history, saved_bytes(&mut e), String::new())
     };
     let mcp_leg = {
         let name = mcp_name(&reg, id);
@@ -139,7 +185,7 @@ pub fn parity_reply(board: &Path, id: &str, params: Params) -> String {
         let text = v["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
         let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
         let history = history_len(&e);
-        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, history, saved_bytes(&mut e))
+        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, history, saved_bytes(&mut e), String::new())
     };
     assert!(!registry_leg.is_error, "registry refused '{id}': {}", registry_leg.text);
     for leg in [&tl_leg, &mcp_leg] {
@@ -158,11 +204,12 @@ struct Leg {
     text: String,
     history: i64,
     bytes: Vec<u8>,
+    rules: String,
 }
 
 impl Leg {
-    fn new(name: &'static str, is_error: bool, text: String, history: i64, bytes: Vec<u8>) -> Leg {
-        Leg { name, is_error, text, history, bytes }
+    fn new(name: &'static str, is_error: bool, text: String, history: i64, bytes: Vec<u8>, rules: String) -> Leg {
+        Leg { name, is_error, text, history, bytes, rules }
     }
 }
 

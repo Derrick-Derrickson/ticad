@@ -44,6 +44,10 @@ pub struct Session {
     /// The netclass state the project file was last written with (or read from): a save writes
     /// the project file when the board's netclasses differ from it.
     saved_netclasses: netfile::NetclassState,
+    /// The rule file text (`custom_rules`) the `.kicad_dru` file was last written with (or read
+    /// from): a save writes the rule file when the board's rule text differs from it, so a rule
+    /// edit reaches the file the user edits.
+    saved_rules: String,
     /// Length of the net table when history last moved (a commit, undo or redo): names past it
     /// were interned since, and belong to the next commit.
     net_mark: usize,
@@ -200,9 +204,11 @@ impl Session {
         let latest = Arc::new(Latest::new(Arc::new(Snapshot::new(0, Arc::new(board.clone())))));
         let net_mark = board.nets.len();
         let saved_netclasses = netclass_state(&board);
+        let saved_rules = board.custom_rules.clone();
         Ok(Session {
             orig_board,
             saved_netclasses,
+            saved_rules,
             board,
             tree,
             path: Some(path.to_owned()),
@@ -319,6 +325,7 @@ impl Session {
         self.orig_board.custom_rules = fresh.custom_rules;
         self.index = None;
         self.saved_netclasses = netclass_state(&self.board);
+        self.saved_rules = self.board.custom_rules.clone();
         self.touch_whole_board();
         Ok(())
     }
@@ -762,6 +769,18 @@ impl Session {
             }
         } else if let Some(sp) = sp.filter(|sp| *sp != dp && sp.exists() && !dp.exists()) {
             let _ = std::fs::copy(sp, dp);
+        }
+        // The rule file (`.kicad_dru`) is written when the rule text changed since it was last
+        // written; otherwise it is copied alongside when saving elsewhere, as the project is.
+        let rules_now = self.board.custom_rules.clone();
+        let (sd, dd) = (self.path.as_ref().map(|s| s.with_extension("kicad_dru")), p.with_extension("kicad_dru"));
+        if rules_now != self.saved_rules {
+            std::fs::write(&dd, &rules_now).map_err(|e| SessionError(format!("write {}: {e}", dd.display())))?;
+            if own {
+                self.saved_rules = rules_now;
+            }
+        } else if let Some(sd) = sd.filter(|sd| *sd != dd && sd.exists() && !dd.exists()) {
+            let _ = std::fs::copy(sd, dd);
         }
         if own {
             self.saved_rev = self.rev;

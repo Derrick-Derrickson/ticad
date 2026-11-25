@@ -120,16 +120,42 @@ fn kind_named(name: &str) -> Result<RuleKind, String> {
     }
 }
 
-/// The condition of a rule: the two scopes joined with `&&`, each checked by the scope parser so
-/// that a bad expression is refused here rather than dropped when the file is read back. `-`
-/// stands for an empty scope.
+/// The condition of a rule: the two scopes joined with `&&`. Each scope is parsed on its own, so
+/// a bad one is refused with its argument name (`scope_a` or `scope_b`) and its position in the
+/// text the user typed, and the rejection does not depend on the joined text. `-` stands for an
+/// empty scope.
 fn condition_of(scope_a: &str, scope_b: &str) -> Result<Option<Expr>, String> {
-    let parts: Vec<&str> = [scope_a, scope_b].into_iter().filter(|s| !s.is_empty() && *s != "-").collect();
+    let mut parts = Vec::new();
+    for (arg, scope) in [("scope_a", scope_a), ("scope_b", scope_b)] {
+        if scope.is_empty() || scope == "-" {
+            continue;
+        }
+        Expr::parse(scope).map_err(|m| format!("rule.add: {arg}: {m}"))?;
+        parts.push(format!("({scope})"));
+    }
     if parts.is_empty() {
         return Ok(None);
     }
-    let text = parts.iter().map(|p| format!("({p})")).collect::<Vec<_>>().join(" && ");
-    Expr::parse(&text).map(Some).map_err(|m| format!("rule.add: scope: {m}"))
+    Expr::parse(&parts.join(" && ")).map(Some).map_err(|m| format!("rule.add: scope: {m}"))
+}
+
+/// The choices of a placement rule (`allowed_side`: top or bottom; `allowed_rotation`: angles in
+/// degrees), from words separated by spaces or commas.
+fn choices_of(kind: &RuleKind, words: &str) -> Result<Vec<String>, String> {
+    let list: Vec<String> = words.split(|c: char| c == ',' || c.is_whitespace()).filter(|w| !w.is_empty()).map(str::to_owned).collect();
+    if list.is_empty() {
+        return Err(format!("rule.add: {} needs at least one choice", kind.as_str()));
+    }
+    for w in &list {
+        let ok = match kind {
+            RuleKind::AllowedSide => w == "top" || w == "bottom",
+            _ => w.parse::<f64>().is_ok(),
+        };
+        if !ok {
+            return Err(format!("rule.add: {w} is not a choice for {}", kind.as_str()));
+        }
+    }
+    Ok(list)
 }
 
 /// The values of a rule from words `min=0.2 opt=0.3 max=0.5` (mm); a bare number is the minimum.
@@ -169,7 +195,11 @@ fn rule_index(rs: &RuleSet, name: &str) -> Result<usize, String> {
 fn rule_add(e: &mut Engine, name: &str, kind: &str, scope_a: &str, scope_b: &str, values: &str) -> Result<String, String> {
     let kind = kind_named(kind)?;
     let condition = condition_of(scope_a, scope_b)?;
-    let values = values_of(values)?;
+    // Placement kinds take their allowed sides or rotations as the choices; the others take values.
+    let (layer_values, choices) = match kind {
+        RuleKind::AllowedSide | RuleKind::AllowedRotation => (LayerValues(Vec::new()), choices_of(&kind, values)?),
+        _ => (LayerValues(vec![(LayerSel::Any, values_of(values)?)]), Vec::new()),
+    };
     let mut rs = rules_of(e)?;
     if rs.iter().any(|r| r.name == name) {
         return Err(format!("rule.add: a rule named {name} exists"));
@@ -179,8 +209,8 @@ fn rule_add(e: &mut Engine, name: &str, kind: &str, scope_a: &str, scope_b: &str
         name: name.to_owned(),
         kind,
         condition,
-        values: LayerValues(vec![(LayerSel::Any, values)]),
-        choices: Vec::new(),
+        values: layer_values,
+        choices,
         severity: Severity::Error,
         enabled: true,
         priority,
@@ -373,6 +403,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.keywords = ["rule", "add", "clearance", "constraint"].iter().map(|k| k.to_string()).collect();
     s.params = vec![req("name"), req("kind"), opt("scope_a", "-"), opt("scope_b", "-"), req("values")];
     s.example = Some("rule.add fine_pitch clearance A.NetClass=='fine' - min=0.1".into());
+    // Placement kinds: `rule.add top_only allowed_side Reference=='U1' - top` (or `- 0 90 180 270`).
     reg.register(s, Box::new(|e: &mut Engine, p| done(rule_add(e, &arg(p, "name"), &arg(p, "kind"), p.str("scope_a").unwrap_or("-"), p.str("scope_b").unwrap_or("-"), &arg(p, "values")))))?;
 
     let mut s = CommandSpec::new("rule.remove", "Remove a rule");
@@ -438,6 +469,7 @@ fn item_ref(b: &Board, t: &str) -> Result<ItemRef, String> {
     match resolve(b, t)? {
         Target::Object(r) => Ok(r),
         Target::Design => Err("design: the design settings are not an object that rules apply to".into()),
+        Target::Rule(_) => Err(format!("{t}: a rule object is not an item that rules apply to")),
     }
 }
 

@@ -26,6 +26,8 @@ use ticad_model::reflect::{back_drill_name, back_drill_resolve};
 use ticad_model::stack::{StackKind, Stackup};
 use ticad_model::units::{Nm, Point};
 use ticad_model::variant::Variant;
+use ticad_rules::reflect::RuleReflect;
+use ticad_rules::RuleSet;
 
 fn done(r: Result<String, String>) -> Reply {
     match r {
@@ -152,10 +154,123 @@ fn setting_get(b: &Board, path: &str) -> Option<Value> {
     })
 }
 
-/// A target after resolution: the design settings, or one item by kind and UUID.
+/// A target after resolution: the design settings, one item by kind and UUID, or a rule object.
 pub(crate) enum Target {
     Design,
     Object(ItemRef),
+    Rule(RuleRef),
+}
+
+/// A rule object by its kind (`rule`, `netclass`, `diffpair`, `netgroup` or `pinpair`) and name.
+/// Its properties are the `RuleReflect` tables of ticad-rules.
+pub(crate) struct RuleRef {
+    kind: &'static str,
+    name: String,
+}
+
+/// The rule object a `kind:name` target names (`rule:fine_pitch`, `netclass:Bus`, `diffpair:usb1`,
+/// `netgroup:dq`, `pinpair:gnd_pair`). None when the target has no such prefix, so an item name
+/// that contains a colon still resolves as an item; a known prefix with no object of that name
+/// is an error.
+fn rule_object(b: &Board, t: &str) -> Result<Option<RuleRef>, String> {
+    let Some((kind, name)) = t.split_once(':') else { return Ok(None) };
+    let (kind, found) = match kind {
+        "rule" => ("rule", RuleSet::parse(&b.custom_rules).iter().any(|r| r.name == name)),
+        "netclass" => ("netclass", b.rules.netclasses().iter().any(|c| c.name == name)),
+        "diffpair" => ("diffpair", b.diff_pairs.iter().any(|p| p.name == name)),
+        "netgroup" => ("netgroup", b.net_groups.group(name).is_some()),
+        "pinpair" => ("pinpair", ticad_rules::pinpair::find(b, name).is_some()),
+        _ => return Ok(None),
+    };
+    if !found {
+        return Err(format!("no {kind} named {name}"));
+    }
+    Ok(Some(RuleRef { kind, name: name.to_owned() }))
+}
+
+/// The text of a rule object's properties: one named property, or every one as `name=value`.
+fn rule_read<T: RuleReflect>(b: &Board, obj: &T, prop: Option<&str>) -> Result<String, String> {
+    let read = |name: &str| obj.get(name).map(|v| show(b, &v)).map_err(|x| format!("object.get: {x}"));
+    match prop {
+        Some(p) => read(p),
+        None => {
+            let mut lines = Vec::new();
+            for p in T::properties() {
+                lines.push(format!("{}={}", p.name, read(p.name)?));
+            }
+            Ok(lines.join("\n"))
+        }
+    }
+}
+
+fn read_rule_object(b: &Board, r: &RuleRef, prop: Option<&str>) -> Result<String, String> {
+    let name = r.name.as_str();
+    match r.kind {
+        "rule" => {
+            let rs = RuleSet::parse(&b.custom_rules);
+            rule_read(b, rs.iter().find(|x| x.name == name).ok_or_else(|| format!("no rule named {name}"))?, prop)
+        }
+        "netclass" => rule_read(b, b.rules.netclasses().iter().find(|c| c.name == name).ok_or_else(|| format!("no netclass named {name}"))?, prop),
+        "diffpair" => rule_read(b, b.diff_pairs.iter().find(|p| p.name == name).ok_or_else(|| format!("no diffpair named {name}"))?, prop),
+        "netgroup" => rule_read(b, b.net_groups.group(name).ok_or_else(|| format!("no netgroup named {name}"))?, prop),
+        _ => rule_read(b, ticad_rules::pinpair::find(b, name).ok_or_else(|| format!("no pinpair named {name}"))?, prop),
+    }
+}
+
+/// Set the properties `list` of one rule object: each value is parsed for the property's type and
+/// written through the table's setter (a read-only property is refused).
+fn apply_props<T: RuleReflect>(e: &Engine, obj: &mut T, list: &[(&str, String)]) -> Result<(), String> {
+    for (name, text) in list {
+        let Some(p) = T::property(name) else {
+            let valid: Vec<&str> = T::properties().iter().map(|p| p.name).collect();
+            return Err(format!("object.set: unknown property '{name}' for {} (valid: {})", T::KIND, valid.join(", ")));
+        };
+        let v = parse_value(e, p.ty, text).map_err(|m| format!("object.set: {name}: {m}"))?;
+        obj.set(name, v).map_err(|x| format!("object.set: {x}"))?;
+    }
+    Ok(())
+}
+
+/// The operations a `set` on a rule object makes. Each object lives in a list the board keeps as
+/// a whole (the rule text, the net classes, the pair and group lists), so the change replaces that
+/// list: one commit, one undo step.
+fn rule_ops(e: &Engine, r: &RuleRef, list: &[(&str, String)]) -> Result<Vec<Op>, String> {
+    let b = board(e)?;
+    let name = r.name.as_str();
+    match r.kind {
+        "rule" => {
+            let mut rs = RuleSet::parse(&b.custom_rules);
+            let k = rs.iter().position(|x| x.name == name).ok_or_else(|| format!("no rule named {name}"))?;
+            let mut o = rs.0[k].clone();
+            apply_props(e, &mut o, list)?;
+            rs.0[k] = o;
+            Ok(vec![Op::SetSetting { path: "rules.custom_text".into(), value: Value::Str(ticad_rules::write_rules(&rs)) }])
+        }
+        "netclass" => {
+            let mut classes = b.rules.netclasses().to_vec();
+            let k = classes.iter().position(|c| c.name == name).ok_or_else(|| format!("no netclass named {name}"))?;
+            apply_props(e, &mut classes[k], list)?;
+            Ok(vec![Op::SetNetclasses { classes, net_to_class: b.rules.net_to_class().clone() }])
+        }
+        "diffpair" => {
+            let mut pairs = b.diff_pairs.clone();
+            let k = pairs.iter().position(|p| p.name == name).ok_or_else(|| format!("no diffpair named {name}"))?;
+            apply_props(e, &mut pairs[k], list)?;
+            Ok(vec![Op::SetPairs { diff_pairs: pairs, pin_pairs: b.pin_pairs.clone() }])
+        }
+        "netgroup" => {
+            let mut groups = b.net_groups.clone();
+            let k = groups.groups.iter().position(|g| g.name == name).ok_or_else(|| format!("no netgroup named {name}"))?;
+            apply_props(e, &mut groups.groups[k], list)?;
+            Ok(vec![Op::SetNetGroups(groups)])
+        }
+        _ => {
+            let mut pins = b.pin_pairs.clone();
+            let k = pins.iter().position(|p| p.name == name).ok_or_else(|| format!("no pinpair named {name}"))?;
+            apply_props(e, &mut pins[k], list)?;
+            Ok(vec![Op::SetPairs { diff_pairs: b.diff_pairs.clone(), pin_pairs: pins }])
+        }
+    }
 }
 
 fn board(e: &Engine) -> Result<&Board, String> {
@@ -178,6 +293,9 @@ fn kind_named(s: &str) -> Result<ItemKind, String> {
 pub(crate) fn resolve(b: &Board, t: &str) -> Result<Target, String> {
     if t == "design" {
         return Ok(Target::Design);
+    }
+    if let Some(r) = rule_object(b, t)? {
+        return Ok(Target::Rule(r));
     }
     for kind in ItemKind::ALL {
         if find_item(b, &ItemRef::new(kind, t)).is_some() {
@@ -506,6 +624,7 @@ fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>
             }
             Ok(vec![Op::Replace(item)])
         }
+        Target::Rule(r) => rule_ops(e, &r, list),
     }
 }
 
@@ -534,6 +653,7 @@ fn get(e: &Engine, target: &str, prop: Option<&str>) -> Result<String, String> {
                 .collect::<Vec<_>>()
                 .join("\n")),
         },
+        Target::Rule(r) => read_rule_object(b, &r, prop),
         Target::Object(r) => {
             let item = find_item(b, &r).ok_or_else(|| format!("no {} {}", r.kind.name(), r.uuid))?;
             match prop {
@@ -553,6 +673,7 @@ fn get(e: &Engine, target: &str, prop: Option<&str>) -> Result<String, String> {
 fn remove(e: &mut Engine, target: &str) -> Result<String, String> {
     let r = match resolve(board(e)?, target)? {
         Target::Design => return Err("object.remove: the design settings cannot be removed".into()),
+        Target::Rule(r) => return Err(format!("object.remove: {} {} is not removed by object.remove (use rule.remove for a rule)", r.kind, r.name)),
         Target::Object(r) => r,
     };
     e.apply(vec![Op::Remove(r.clone())]).map_err(|x| x.0)?;
