@@ -180,3 +180,40 @@ fn req_out_114_ordinate_kind_survives_save_and_reload() {
     assert_eq!(dim(&back, "oy-2"), dim(&b, "oy-2"));
     assert_eq!(value(&back, "oy-2"), 3_000_000);
 }
+
+// req: REQ_BRD_226
+#[test]
+fn req_brd_226_kicad_format_leader_node_loads_callout_and_frame() {
+    let n = parse(
+        r#"(dimension (type leader) (layer "Cmts.User") (uuid "bd89")
+  (pts (xy 152.9 67.3) (xy 156.2 63.9))
+  (format (prefix "") (suffix "") (units 0) (units_format 0) (precision 4) (override_value "0.3mm Thickness"))
+  (style (thickness 0.1) (arrow_length 1.27) (text_position_mode 0) (text_frame 1) (extension_offset 0.5))
+  (gr_text "0.3mm Thickness" (at 168.99 63.96 0) (layer "Cmts.User") (uuid "bd89")
+    (effects (font (size 1 1) (thickness 0.15)))))"#,
+    )
+    .unwrap();
+    let l = Leader::from_node(&n).unwrap();
+    assert_eq!(l.callout.text, "0.3mm Thickness");
+    assert_eq!(l.callout.at, Point::new(168_990_000, 63_960_000));
+    assert!(l.callout.frame.is_some());
+    assert_eq!(l.last, Point::new(152_900_000, 67_300_000));
+
+    // Without gr_text the override value is the text; text_frame 0 means no frame.
+    let n2 = parse(
+        r#"(dimension (type leader) (layer "Cmts.User") (uuid "x")
+  (pts (xy 1 2) (xy 3 4)) (format (override_value "abc")) (style (text_frame 0)))"#,
+    )
+    .unwrap();
+    let l2 = Leader::from_node(&n2).unwrap();
+    assert_eq!(l2.callout.text, "abc");
+    assert_eq!(l2.callout.frame, None);
+
+    // The written node uses only KiCad's children.
+    let out = l.to_node();
+    for c in out.args() {
+        let h = c.head().unwrap_or("");
+        assert!(["type", "layer", "uuid", "pts", "format", "style", "gr_text"].contains(&h), "unexpected {h}");
+    }
+    assert_eq!(Leader::from_node(&out).unwrap().callout.text, "0.3mm Thickness");
+}

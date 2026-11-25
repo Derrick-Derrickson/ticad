@@ -7,8 +7,9 @@
 //! point (`TextItem::at`) to the tip. When the target does not resolve, the arrow is drawn to the
 //! last known tip and the layout reports `anchored: false`.
 //!
-//! KiCad node: `(dimension (type leader) (layer ..) (uuid ..) (pts (xy tip) (xy at)) (height 0)
-//! (text "callout"))`, where `tip` is the last known tip and `at` the callout's anchor point. The
+//! KiCad node: `(dimension (type leader) (layer ..) (uuid ..) (pts (xy tip) (xy elbow))
+//! (format (override_value "callout")) (style (text_frame N)) (gr_text "callout" ..))`, where
+//! `tip` is the last known tip; the callout's anchor point is the `gr_text` position. The
 //! full callout (frame, size, alignment, font) and the tip anchor are kept in the extension
 //! property `ticad:leader.<uuid>`, a map with `callout` (the callout's `gr_text` node) and
 //! `anchor` (the target, see [`write`] and [`read`]).
@@ -96,41 +97,89 @@ impl Leader {
         LeaderLayout { lines, text: resolved.layout(Point::ZERO, 0.0), anchored }
     }
 
-    /// The KiCad leader node, with the last known tip and the callout's anchor point as `pts`.
-    /// The callout text is written as KiCad's `text` child; the rest is in the extension property.
+    /// The KiCad leader node, in the format KiCad itself writes: `pts` holds the last known tip
+    /// and the callout's anchor point, `format` the override value, `style` the frame kind
+    /// (`text_frame` 1 for a framed callout) and `gr_text` the callout. KiCad's dimension parser
+    /// rejects any other child. The full callout (frame size, alignment, font) is in the extension
+    /// property, as a text box cannot be a child of a dimension.
     pub fn to_node(&self) -> Sexpr {
+        let mut plain = self.callout.clone();
+        plain.frame = None;
+        plain.uuid = self.uuid.clone();
+        let frame = if self.callout.frame.is_some() { "1" } else { "0" };
         Sexpr::list(vec![
             Sexpr::atom("dimension"),
             node("type", vec![Sexpr::atom("leader")]),
             node("layer", vec![Sexpr::string(self.callout.layer.name())]),
             node("uuid", vec![Sexpr::string(self.uuid.clone())]),
             node("pts", vec![xy(self.last), xy(self.callout.at)]),
-            node("height", vec![Sexpr::atom("0")]),
-            node("text", vec![Sexpr::string(self.callout.text.clone())]),
+            node(
+                "format",
+                vec![
+                    node("prefix", vec![Sexpr::string("")]),
+                    node("suffix", vec![Sexpr::string("")]),
+                    node("units", vec![Sexpr::atom("0")]),
+                    node("units_format", vec![Sexpr::atom("0")]),
+                    node("precision", vec![Sexpr::atom("4")]),
+                    node("override_value", vec![Sexpr::string(self.callout.text.clone())]),
+                ],
+            ),
+            node(
+                "style",
+                vec![
+                    node("thickness", vec![Sexpr::atom("0.1")]),
+                    node("arrow_length", vec![Sexpr::atom("1.27")]),
+                    node("text_position_mode", vec![Sexpr::atom("0")]),
+                    node("text_frame", vec![Sexpr::atom(frame)]),
+                    node("extension_offset", vec![Sexpr::atom("0.5")]),
+                ],
+            ),
+            plain.to_node(),
         ])
     }
 
-    /// Reads a leader node. None for any other dimension kind. The target and the full callout
-    /// are not in the node: [`read`] restores them from the extension property.
+    /// Reads a leader node written by KiCad or by [`Leader::to_node`]. None for any other
+    /// dimension kind. The callout is the `gr_text` child (its position is the callout's anchor
+    /// point; the second `pts` point is only the elbow), with `format`'s `override_value` as the
+    /// text when there is no `gr_text`, and `style`'s `text_frame` giving the frame. The target
+    /// and the full callout are restored by [`read`] from the extension property.
     pub fn from_node(e: &Sexpr) -> Option<Leader> {
         if !e.is("dimension") || e.child("type")?.arg(0)?.as_str()? != "leader" {
             return None;
         }
         let mut last = Point::ZERO;
-        let mut at = Point::ZERO;
+        let mut elbow = Point::ZERO;
         if let Some(pts) = e.child("pts") {
             let xys: Vec<Point> = pts.children("xy").filter_map(point_of).collect();
             if let Some(p) = xys.first() {
                 last = *p;
             }
             if let Some(p) = xys.get(1) {
-                at = *p;
+                elbow = *p;
             }
         }
         let uuid = e.child_str("uuid").unwrap_or("").to_owned();
-        let text = e.child("text").and_then(|t| t.arg(0)).and_then(Sexpr::as_str).unwrap_or("").to_owned();
-        let layer = e.child("layer").and_then(|l| l.arg(0)).and_then(Sexpr::as_str).and_then(crate::layer::LayerId::from_name);
-        let callout = TextItem { uuid: uuid.clone(), text, at, layer: layer.unwrap_or(crate::layer::LayerId::DWGS_USER), ..Default::default() };
+        let layer = e
+            .child("layer")
+            .and_then(|l| l.arg(0))
+            .and_then(Sexpr::as_str)
+            .and_then(crate::layer::LayerId::from_name)
+            .unwrap_or(crate::layer::LayerId::DWGS_USER);
+        let over = e.child("format").and_then(|f| f.child_str("override_value")).map(str::to_owned);
+        let mut callout = match e.child("gr_text").and_then(TextItem::from_node) {
+            Some(t) => t,
+            None => TextItem { text: over.unwrap_or_default(), at: elbow, layer, ..Default::default() },
+        };
+        if callout.uuid.is_empty() {
+            callout.uuid = uuid.clone();
+        }
+        let framed = e.child("style").and_then(|s| s.child_str("text_frame")).and_then(|f| f.parse::<i32>().ok()).unwrap_or(0) > 0;
+        if framed && callout.frame.is_none() {
+            // A rough box around the text: the exact size is in the extension property.
+            let (h, w) = callout.size;
+            let n = callout.text.chars().count() as i64;
+            callout.frame = Some((n * w * 3 / 5 + w, h * 3 / 2));
+        }
         Some(Leader { uuid, target: None, callout, last })
     }
 }
