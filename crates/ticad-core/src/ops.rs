@@ -449,7 +449,7 @@ macro_rules! item_vecs {
         $m! {
             Track tracks, Via vias, Footprint footprints, Zone zones, Stackup stackups, Padstack padstacks,
             PadShape pad_shapes, Area areas, Variant variants, Group groups, FabNote fab_notes, Region regions,
-            Text texts, Dimension dimensions, Table tables, Barcode barcodes
+            Text texts, Dimension dimensions, Table tables, Barcode barcodes, Leader leaders
         }
     };
 }
@@ -596,6 +596,9 @@ fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> R
                 Item::Via(x) => {
                     b.vias.push(x);
                 }
+                Item::Leader(x) => {
+                    b.leaders.push(x);
+                }
                 Item::Graphic(x) => match &parent {
                     None => {
                         b.graphics.push(x);
@@ -671,7 +674,7 @@ fn restore_store_item(b: &mut Board, item: Item, slot: u32) -> Result<Op, OpErro
     }
     restore_kind!(Track tracks, Via vias, Footprint footprints, Zone zones, Stackup stackups, Padstack padstacks,
         PadShape pad_shapes, Area areas, Variant variants, Group groups, FabNote fab_notes, Region regions,
-        Text texts, Dimension dimensions, Table tables, Barcode barcodes, Graphic graphics);
+        Text texts, Dimension dimensions, Table tables, Barcode barcodes, Leader leaders, Graphic graphics);
     Ok(Op::Remove(ItemRef::new(kind, uuid)))
 }
 
@@ -732,6 +735,11 @@ fn remove_unlinked(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
                     let id = b.vias.by_uuid(&r.uuid).ok_or_else(|| missing(r.kind, &r.uuid))?;
                     let v = b.vias.remove(id).expect("indexed via exists");
                     Ok(Op::Insert { item: Item::Via(v), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0), group: None })
+                }
+                ItemKind::Leader => {
+                    let id = b.leaders.by_uuid(&r.uuid).ok_or_else(|| missing(r.kind, &r.uuid))?;
+                    let l = b.leaders.remove(id).expect("indexed leader exists");
+                    Ok(Op::Insert { item: Item::Leader(l), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0), group: None })
                 }
                 ItemKind::Pad => {
                     let fid = footprint_where(b, |f| f.pads.iter().any(|p| p.uuid == r.uuid)).ok_or_else(|| missing(r.kind, &r.uuid))?;
@@ -885,6 +893,21 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let Value::Str(s) = value else { return Err(bad("expected text")) };
             Value::Str(std::mem::replace(&mut b.dim_defaults.suffix, s))
         }
+        "dimension.arrow" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            let k = ticad_model::annot::dimstyle::arrow_from_name(&s).ok_or_else(|| bad("unknown arrow (closed, tick or none)"))?;
+            let old = std::mem::replace(&mut b.dim_defaults.arrow, k);
+            Value::Str(ticad_model::annot::dimstyle::arrow_name(old).to_owned())
+        }
+        "dimension.text_orientation" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            let o = ticad_model::annot::dimstyle::orientation_from_name(&s).ok_or_else(|| bad("unknown orientation (aligned or horizontal)"))?;
+            let old = std::mem::replace(&mut b.dim_defaults.text_orientation, o);
+            Value::Str(ticad_model::annot::dimstyle::orientation_name(old).to_owned())
+        }
+        "dimension.arrow_size" => length!(b.dim_defaults.arrow_size),
+        "dimension.text_size" => length!(b.dim_defaults.text_size),
+        "dimension.text_offset" => length!(b.dim_defaults.text_offset),
         p if stack_layer_setting(p).is_some() => {
             let name = stack_layer_setting(p).unwrap_or_default();
             let Value::Length(n) = value else { return Err(bad("expected a length")) };

@@ -160,7 +160,8 @@ fn item_bounds(item: &ticad_model::Item) -> Option<ticad_model::Rect> {
         | Item::Text(_)
         | Item::Dimension(_)
         | Item::Table(_)
-        | Item::Barcode(_) => return None,
+        | Item::Barcode(_)
+        | Item::Leader(_) => return None,
     })
 }
 

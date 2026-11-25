@@ -328,6 +328,12 @@ fn item_enum_covers_every_board_field() {
     b.dimensions.push(Default::default());
     b.tables.push(Default::default());
     b.barcodes.push(Default::default());
+    b.leaders.push(ticad_model::annot::Leader {
+        uuid: String::new(),
+        target: None,
+        callout: Default::default(),
+        last: Default::default(),
+    });
     let mut seen = std::collections::HashSet::new();
     for kind in ItemKind::ALL {
         let ids = b.item_ids(kind);

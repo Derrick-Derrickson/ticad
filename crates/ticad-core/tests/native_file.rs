@@ -14,7 +14,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ticad_core::*;
-use ticad_model::annot::{Barcode, Dimension, Table, TextItem};
+use ticad_model::annot::{Barcode, Dimension, Leader, Table, TextItem};
 use ticad_model::area::Area;
 use ticad_model::board::{
     Drill, DrillInfo, Graphic, GraphicGeom, Keepout, NetId, PadKind, PadShape, UnusedLayers, Zone, ZoneConnection,
@@ -158,6 +158,7 @@ fn count(b: &Board, kind: ItemKind) -> usize {
         ItemKind::Dimension => b.dimensions.len(),
         ItemKind::Table => b.tables.len(),
         ItemKind::Barcode => b.barcodes.len(),
+        ItemKind::Leader => b.leaders.len(),
     }
 }
 
@@ -505,6 +506,12 @@ fn build_fixture(dir: &TempDir) -> PathBuf {
             uuid: "bc1".into(),
             content: "TICAD".into(),
             ..Default::default()
+        })),
+        Op::Add(Item::Leader(Leader {
+            uuid: "ld1".into(),
+            target: None,
+            callout: TextItem::default(),
+            last: Point::mm(1.0, 1.0),
         })),
         Op::Replace(Item::Footprint(fp)),
         Op::Replace(Item::Via(via)),

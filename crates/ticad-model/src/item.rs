@@ -1,6 +1,6 @@
 //! Item kinds, item ids and the `Item` enum: one variant per kind of thing a board holds.
 
-use crate::annot::{Barcode, Dimension, Table, TextItem};
+use crate::annot::{Barcode, Dimension, Leader, Table, TextItem};
 use crate::area::Area;
 use crate::board::{Board, Footprint, Graphic, Pad, Track, Via, Zone};
 use crate::fab::FabNote;
@@ -32,10 +32,11 @@ pub enum ItemKind {
     Dimension,
     Table,
     Barcode,
+    Leader,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 18] = [
+    pub const ALL: [ItemKind; 19] = [
         ItemKind::Track,
         ItemKind::Via,
         ItemKind::Pad,
@@ -54,6 +55,7 @@ impl ItemKind {
         ItemKind::Dimension,
         ItemKind::Table,
         ItemKind::Barcode,
+        ItemKind::Leader,
     ];
 
     pub fn name(self) -> &'static str {
@@ -76,6 +78,7 @@ impl ItemKind {
             ItemKind::Dimension => "dimension",
             ItemKind::Table => "table",
             ItemKind::Barcode => "barcode",
+            ItemKind::Leader => "leader",
         }
     }
 }
@@ -121,6 +124,7 @@ pub enum Item {
     Dimension(Dimension),
     Table(Table),
     Barcode(Barcode),
+    Leader(Leader),
 }
 
 impl Item {
@@ -144,6 +148,7 @@ impl Item {
             Item::Dimension(_) => ItemKind::Dimension,
             Item::Table(_) => ItemKind::Table,
             Item::Barcode(_) => ItemKind::Barcode,
+            Item::Leader(_) => ItemKind::Leader,
         }
     }
 
@@ -167,6 +172,7 @@ impl Item {
             Item::Dimension(x) => &x.uuid,
             Item::Table(x) => &x.uuid,
             Item::Barcode(x) => &x.uuid,
+            Item::Leader(x) => &x.uuid,
         }
     }
 }
@@ -199,6 +205,7 @@ impl Board {
             ItemKind::Dimension => n(self.dimensions.len()),
             ItemKind::Table => n(self.tables.len()),
             ItemKind::Barcode => n(self.barcodes.len()),
+            ItemKind::Leader => n(self.leaders.len()),
         }
     }
 
@@ -224,6 +231,7 @@ impl Board {
             ItemKind::Dimension => Item::Dimension(self.dimensions.nth(i)?.clone()),
             ItemKind::Table => Item::Table(self.tables.nth(i)?.clone()),
             ItemKind::Barcode => Item::Barcode(self.barcodes.nth(i)?.clone()),
+            ItemKind::Leader => Item::Leader(self.leaders.nth(i)?.clone()),
         })
     }
 }

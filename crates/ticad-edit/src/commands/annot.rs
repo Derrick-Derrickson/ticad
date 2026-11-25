@@ -1,17 +1,15 @@
 //! Placement commands whose parameters are more than properties (T1.143): `text.add`, `table.add`,
-//! `table.add_generated`, `barcode.add`, `dimension.add` and `dimension.centre_mark`. Each builds
-//! one item and applies it as one commit, so it is one undo step. The uuid is derived from the
-//! command, its arguments and the history length, so one command on one board writes the same
-//! file through the registry, tl and MCP.
+//! `table.add_generated`, `barcode.add`, `dimension.add`, `dimension.centre_mark` and `leader.add`.
+//! Each builds one item and applies it as one commit, so it is one undo step. The uuid is derived
+//! from the command, its arguments and the history length, so one command on one board writes the
+//! same file through the registry, tl and MCP.
 
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use ticad_core::Op;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
 use ticad_model::annot::{
-    Anchor, Barcode, BarcodeKind, Cell, DimKind, Dimension, Table, TableSource, TextItem,
+    Anchor, Barcode, BarcodeKind, Cell, DimKind, Dimension, Leader, Table, TableSource, TextItem,
 };
 use ticad_model::board::Board;
 use ticad_model::item::Item;
@@ -24,18 +22,40 @@ fn done(r: Result<String, String>) -> Reply {
     }
 }
 
-/// A uuid that depends only on the command, its arguments and the history length.
+/// 64-bit FNV-1a over `bytes` from the offset basis. The algorithm is fixed here, unlike the
+/// std hashers, so a uuid does not change with the Rust toolchain.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    bytes.iter().fold(OFFSET, |h, b| (h ^ u64::from(*b)).wrapping_mul(PRIME))
+}
+
+/// A fixed text form of a parameter value; floats by their bit pattern.
+fn canonical(v: &Value) -> String {
+    match v {
+        Value::Text(s) => format!("text:{s}"),
+        Value::Int(n) => format!("int:{n}"),
+        Value::Num(x) => format!("num:{:016x}", x.to_bits()),
+        Value::Bool(b) => format!("bool:{b}"),
+        Value::Length(n) => format!("length:{n}"),
+        Value::Angle(a) => format!("angle:{:016x}", a.to_bits()),
+    }
+}
+
+/// A uuid that depends only on the command, its arguments and the history length. The arguments
+/// are in name order (`Params` is a `BTreeMap`), so the text hashed is the same on every run.
 fn derived_uuid(e: &Engine, id: &str, p: &Params) -> String {
     let len = e.s().map(|s| s.history().len()).unwrap_or(0);
-    let mut h = DefaultHasher::new();
-    (id, len).hash(&mut h);
+    let mut text = format!("{id}\u{1}{len}");
     for (k, v) in &p.0 {
-        format!("{k}={v:?}").hash(&mut h);
+        text.push('\u{1}');
+        text.push_str(k);
+        text.push('=');
+        text.push_str(&canonical(v));
     }
-    let first = h.finish();
-    let mut h2 = DefaultHasher::new();
-    (first, id).hash(&mut h2);
-    let s = format!("{first:016x}{:016x}", h2.finish());
+    let first = fnv1a(text.as_bytes());
+    let second = fnv1a(format!("{first:016x}{id}").as_bytes());
+    let s = format!("{first:016x}{second:016x}");
     format!(
         "{}-{}-{}-{}-{}",
         &s[0..8],
@@ -207,7 +227,7 @@ fn dimension_add(e: &mut Engine, id: &str, p: &Params) -> Result<String, String>
             } else {
                 Some(parse_anchor(b, id, to)?)
             };
-            Dimension::radial(&uuid, kind, a, rim, height)
+            Dimension::radial_in(b, &uuid, kind, a, rim, height)
         } else {
             if to.is_empty() {
                 return Err(format!("{id}: a {name} dimension needs two ends"));
@@ -222,12 +242,35 @@ fn dimension_add(e: &mut Engine, id: &str, p: &Params) -> Result<String, String>
     Ok(format!("added dimension {uuid}"))
 }
 
+/// A leader: an arrow from the callout text at `x`, `y` to the target anchor, one commit.
+fn leader_add(e: &mut Engine, id: &str, p: &Params) -> Result<String, String> {
+    let uuid = derived_uuid(e, id, p);
+    let layer = layer_of(e, p)?;
+    let size = nm(p, "size");
+    let item = {
+        let b = e.board().map_err(|x| x.0)?;
+        let target = parse_anchor(b, id, p.str("target").unwrap_or(""))?;
+        let callout = TextItem {
+            uuid: uuid.clone(),
+            text: p.str("text").unwrap_or("").to_owned(),
+            at: Point::new(nm(p, "x"), nm(p, "y")),
+            layer,
+            size: (size, size),
+            thickness: size / 8,
+            ..Default::default()
+        };
+        Item::Leader(Leader::new(&uuid, target, callout, b))
+    };
+    e.apply(vec![Op::Add(item)]).map_err(|x| x.0)?;
+    Ok(format!("added leader {uuid}"))
+}
+
 fn centre_mark_add(e: &mut Engine, id: &str, p: &Params) -> Result<String, String> {
     let uuid = derived_uuid(e, id, p);
     let item = {
         let b = e.board().map_err(|x| x.0)?;
         let centre = parse_anchor(b, id, p.str("centre").unwrap_or(""))?;
-        let mut d = Dimension::radial(&uuid, DimKind::CentreMark, centre, None, nm(p, "arm"));
+        let mut d = Dimension::radial_in(b, &uuid, DimKind::CentreMark, centre, None, nm(p, "arm"));
         d.refresh(b);
         Item::Dimension(d)
     };
@@ -375,5 +418,24 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         s,
         Box::new(|e, p| done(centre_mark_add(e, "dimension.centre_mark", &p))),
     )?;
+
+    let mut s = spec(
+        "leader.add",
+        "Add a leader",
+        "Place a leader: an arrow from the callout text at x, y to a board object, a pad, a track end, a graphic vertex or an arc centre, with a callout that may contain text variables.",
+        "Place/Leader",
+        "leader.add target=U1.1 text=\"Pin 1\" x=10mm y=5mm",
+        &["leader", "callout", "arrow", "pointer"],
+    );
+    s.params = vec![
+        ParamSpec::required("target", ParamType::Text)
+            .doc("REF.PAD, UUID.start, UUID.end, UUID.centre or UUID.N"),
+        ParamSpec::required("text", ParamType::Text),
+        length("x", 0),
+        length("y", 0),
+        layer(),
+        length("size", 1_000_000),
+    ];
+    r.register(s, Box::new(|e, p| done(leader_add(e, "leader.add", &p))))?;
     Ok(())
 }

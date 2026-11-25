@@ -2408,6 +2408,13 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   req_out_103_set_dimension_units_by_command; req_out_106_set_default_dimension_style_by_command;
   req_brd_232_place_barcode_by_command; req_out_126_place_qr_code_with_variable_by_command;
   table_add_generated_creates_table_with_source.
+- Review fixes: `leader.add target text x y [layer size]` places a leader (an `Item` kind for
+  leaders, `ItemKind::Leader`, so it has undo and the object commands). Deviation recorded: the
+  third end of `dimension.add` is `height` (the offset of the dimension line from the measured
+  line, the model's own parameter) rather than `at`, and ends are anchors only: free points are
+  not accepted yet (an anchor must name a board feature), a follow-up for the canvas stage.
+  Radial dimensions and centre marks take the board's dimension defaults; the default arrow,
+  arrow size, text size, text offset and text orientation are design settings.
 - Review focus: anchors named in a command are validated at invocation; every command has an
   example the lint accepts.
 

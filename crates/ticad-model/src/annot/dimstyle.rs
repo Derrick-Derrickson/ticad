@@ -37,6 +37,42 @@ pub enum ArrowKind {
     None,
 }
 
+/// The name of an arrow kind in commands and settings.
+pub fn arrow_name(k: ArrowKind) -> &'static str {
+    match k {
+        ArrowKind::Closed => "closed",
+        ArrowKind::Tick => "tick",
+        ArrowKind::None => "none",
+    }
+}
+
+/// The arrow kind a name stands for (see [`arrow_name`]).
+pub fn arrow_from_name(s: &str) -> Option<ArrowKind> {
+    Some(match s {
+        "closed" => ArrowKind::Closed,
+        "tick" => ArrowKind::Tick,
+        "none" => ArrowKind::None,
+        _ => return None,
+    })
+}
+
+/// The name of a text orientation in commands and settings.
+pub fn orientation_name(o: TextOrientation) -> &'static str {
+    match o {
+        TextOrientation::Aligned => "aligned",
+        TextOrientation::Horizontal => "horizontal",
+    }
+}
+
+/// The text orientation a name stands for (see [`orientation_name`]).
+pub fn orientation_from_name(s: &str) -> Option<TextOrientation> {
+    Some(match s {
+        "aligned" => TextOrientation::Aligned,
+        "horizontal" => TextOrientation::Horizontal,
+        _ => return None,
+    })
+}
+
 /// Whether the text follows the dimension line or is drawn horizontally.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TextOrientation {

@@ -179,6 +179,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "table.add_generated" => Params::new().text("source", "stack"),
         "barcode.add" => Params::new().text("kind", "qrcode").text("content", "REV-1"),
         "dimension.add" => Params::new().text("kind", "aligned").text("from", &format!("{}.start", t.uuids[0])).text("to", &format!("{}.end", t.uuids[0])),
+        "leader.add" => Params::new().text("target", &format!("{}.start", t.uuids[0])).text("text", "NOTE").text("x", "5").text("y", "5"),
         "dimension.centre_mark" => Params::new().text("centre", "U3.1"),
         _ => Params::new(),
     }

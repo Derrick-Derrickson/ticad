@@ -5,9 +5,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use ticad_core::Op;
 use ticad_edit::commands::registry;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::Engine;
+use ticad_model::annot::{Anchor, ArrowKind, DimKind, TextOrientation};
+use ticad_model::board::Board;
+use ticad_model::units::Point;
 use ticad_testkit::{corpus, parity};
 
 /// A temporary directory, removed with its contents when the guard drops.
@@ -70,6 +74,40 @@ fn two_pads(e: &Engine) -> (String, String, String) {
         f.pads[0].number.clone(),
         f.pads[1].number.clone(),
     )
+}
+
+/// Two footprints with different references, each with a pad: (reference, pad number) of each.
+fn two_footprints(e: &Engine) -> (String, String, String, String) {
+    let b = e.board().expect("board open");
+    let mut found: Vec<(String, String)> = Vec::new();
+    for f in b.footprints.iter() {
+        if let Some(p) = f.pads.first() {
+            if !found.iter().any(|(r, _)| *r == f.reference) {
+                found.push((f.reference.clone(), p.number.clone()));
+            }
+        }
+        if found.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(found.len(), 2, "two footprints with pads");
+    let (r1, n1) = found[0].clone();
+    let (r2, n2) = found[1].clone();
+    (r1, n1, r2, n2)
+}
+
+/// The position of pad `number` of the footprint `reference`.
+fn pad_pos(b: &Board, reference: &str, number: &str) -> Point {
+    let f = b
+        .footprints
+        .iter()
+        .find(|f| f.reference == reference)
+        .expect("the footprint");
+    f.pads
+        .iter()
+        .find(|p| p.number == number)
+        .expect("the pad")
+        .pos
 }
 
 /// The uuid of the first board graphic on Edge.Cuts (a line, whose vertex 0 is an outline corner).
@@ -144,23 +182,60 @@ fn req_brd_230_place_text_and_table_by_command() {
 fn req_out_101_place_linear_dimension_by_command() {
     let dir = TempDir::new();
     let path = copy_board(&dir, "pic_programmer", "");
-    let (reference, a, c) = two_pads(&open(&path));
-    let p = Params::new()
-        .with("kind", text("aligned"))
-        .with("from", text(&format!("{reference}.{a}")))
-        .with("to", text(&format!("{reference}.{c}")))
-        .with("height", mm(2.0));
-    parity(&path, "dimension.add", p.clone());
+    let (ref1, n1, ref2, n2) = two_footprints(&open(&path));
+    for kind in ["aligned", "horizontal", "vertical"] {
+        let p = Params::new()
+            .with("kind", text(kind))
+            .with("from", text(&format!("{ref1}.{n1}")))
+            .with("to", text(&format!("{ref2}.{n2}")))
+            .with("height", mm(2.0));
+        parity(&path, "dimension.add", p.clone());
 
-    let mut e = open(&path);
-    invoke_ok(&mut e, "dimension.add", p);
-    let b = e.board().expect("board open");
-    let d = b.dimensions.iter().next().expect("the added dimension");
-    assert_eq!(d.kind, ticad_model::annot::DimKind::Aligned);
-    assert!(
-        d.measure(b).expect("both ends resolve") > 0,
-        "the dimension measures its ends"
-    );
+        let mut e = open(&path);
+        invoke_ok(&mut e, "dimension.add", p);
+        let (before, moved_to) = {
+            let b = e.board().expect("board open");
+            let d = b.dimensions.iter().next().expect("the added dimension");
+            assert_eq!(d.kind, kind_of(kind), "{kind}: the requested kind");
+            assert!(d.layout(b).anchored, "{kind}: both ends resolve");
+            let fp = b.footprints.iter().find(|f| f.reference == ref2).expect("second footprint");
+            (
+                check_measure(b, kind, &ref1, &n1, &ref2, &n2),
+                (fp.pos, fp.angle),
+            )
+        };
+        // Move the second footprint by 1 mm in x and 2 mm in y: the dimension follows its pad.
+        let (pos, angle) = moved_to;
+        let new_pos = Point::new(pos.x + 1_000_000, pos.y + 2_000_000);
+        e.apply(vec![Op::PlaceFootprint { reference: ref2.clone(), pos: new_pos, angle }])
+            .expect("the footprint moves");
+        let b = e.board().expect("board open");
+        let after = check_measure(b, kind, &ref1, &n1, &ref2, &n2);
+        assert_ne!(before, after, "{kind}: the measurement follows the moved pad");
+    }
+}
+
+fn kind_of(name: &str) -> DimKind {
+    match name {
+        "aligned" => DimKind::Aligned,
+        "horizontal" => DimKind::Horizontal,
+        _ => DimKind::Vertical,
+    }
+}
+
+/// The value the dimension shows now, checked against the pad positions it measures.
+fn check_measure(b: &Board, kind: &str, r1: &str, n1: &str, r2: &str, n2: &str) -> i64 {
+    let d = b.dimensions.iter().next().expect("the dimension");
+    let m = d.measure(b).expect("both ends resolve");
+    let (p1, p2) = (pad_pos(b, r1, n1), pad_pos(b, r2, n2));
+    let (dx, dy) = ((p2.x - p1.x).abs(), (p2.y - p1.y).abs());
+    let want = match kind {
+        "horizontal" => dx,
+        "vertical" => dy,
+        _ => ((dx as f64).hypot(dy as f64)).round() as i64,
+    };
+    assert!((m - want).abs() <= 1, "{kind} measures {m} nm, the pads are {want} nm apart");
+    m
 }
 
 // req: REQ_BRD_223
@@ -179,6 +254,31 @@ fn req_brd_223_place_radius_dimension_by_command() {
     let d = b.dimensions.iter().next().expect("the added dimension");
     assert_eq!(d.kind, ticad_model::annot::DimKind::Radius);
     assert!(d.layout(b).anchored, "the radius follows its circle");
+}
+
+// req: REQ_BRD_223
+#[test]
+fn req_brd_223_place_diameter_dimension_by_command() {
+    let dir = TempDir::new();
+    let path = copy_board(&dir, "pic_programmer", &circle());
+    let p = Params::new()
+        .with("kind", text("diameter"))
+        .with("from", text(&format!("{CIRCLE_UUID}.centre")));
+    parity(&path, "dimension.add", p.clone());
+
+    let mut e = open(&path);
+    invoke_ok(&mut e, "dimension.add", p);
+    let b = e.board().expect("board open");
+    let d = b.dimensions.iter().next().expect("the added dimension");
+    assert_eq!(d.kind, DimKind::Diameter);
+    // The circle has a 5 mm radius; the default rim lies on it, so the diameter is 10 mm to
+    // within a micrometre.
+    let m = d.measure(b).expect("the diameter measures");
+    assert!(
+        (m - 10_000_000).abs() <= 1_000,
+        "diameter {m} nm is 10 mm"
+    );
+    assert!(d.layout(b).anchored, "the diameter follows its circle");
 }
 
 // req: REQ_OUT_110
@@ -201,26 +301,33 @@ fn req_out_110_place_centre_mark_by_command() {
 fn req_out_114_place_ordinate_dimensions_by_command() {
     let dir = TempDir::new();
     let path = copy_board(&dir, "pic_programmer", "");
-    let (datum, pad) = {
+    let (datum, reference, a) = {
         let e = open(&path);
-        (outline_uuid(&e), two_pads(&e))
+        let (reference, a, _) = two_pads(&e);
+        (outline_uuid(&e), reference, a)
     };
-    let (reference, a, _) = pad;
-    let p = Params::new()
-        .with("kind", text("ordinate_x"))
-        .with("from", text(&format!("{datum}.0")))
-        .with("to", text(&format!("{reference}.{a}")));
-    parity(&path, "dimension.add", p.clone());
+    for kind in ["ordinate_x", "ordinate_y"] {
+        let p = Params::new()
+            .with("kind", text(kind))
+            .with("from", text(&format!("{datum}.0")))
+            .with("to", text(&format!("{reference}.{a}")));
+        parity(&path, "dimension.add", p.clone());
 
-    let mut e = open(&path);
-    invoke_ok(&mut e, "dimension.add", p);
-    let b = e.board().expect("board open");
-    assert!(
-        b.dimensions
-            .iter()
-            .any(|d| d.kind == ticad_model::annot::DimKind::OrdinateX),
-        "an ordinate dimension was added"
-    );
+        let mut e = open(&path);
+        invoke_ok(&mut e, "dimension.add", p);
+        let b = e.board().expect("board open");
+        let d = b.dimensions.iter().next().expect("the ordinate dimension");
+        let want_kind = if kind == "ordinate_x" { DimKind::OrdinateX } else { DimKind::OrdinateY };
+        assert_eq!(d.kind, want_kind, "{kind}: the requested kind");
+        // The value is the pad's distance from the datum (the outline corner), signed, on the
+        // chosen axis.
+        let origin = Anchor::Vertex { uuid: datum.clone(), index: 0 }
+            .resolve(b)
+            .expect("the datum corner");
+        let pad = pad_pos(b, &reference, &a);
+        let want = if kind == "ordinate_x" { pad.x - origin.x } else { pad.y - origin.y };
+        assert_eq!(d.measure(b), Some(want), "{kind} measures from the datum");
+    }
 }
 
 // req: REQ_OUT_103
@@ -322,13 +429,13 @@ fn req_out_106_set_default_dimension_style_by_command() {
     let path = copy_board(&dir, "pic_programmer", "");
     let set = Params::new().with("target", text("design")).with(
         "props",
-        text("dimension.unit=mil dimension.precision=3 dimension.prefix=R"),
+        text("dimension.unit=mil dimension.precision=3 dimension.prefix=R dimension.arrow=tick dimension.arrow_size=2mm dimension.text_size=3mm dimension.text_offset=0.5mm dimension.text_orientation=horizontal"),
     );
     parity(&path, "object.set", set.clone());
 
     let mut e = open(&path);
     invoke_ok(&mut e, "object.set", set);
-    // A dimension added afterwards takes the new defaults.
+    // A dimension added afterwards takes the new defaults, text and arrow included.
     let added = invoke_ok(
         &mut e,
         "object.add",
@@ -344,6 +451,63 @@ fn req_out_106_set_default_dimension_style_by_command() {
     assert_eq!(d.style.unit, ticad_model::numeric::LengthUnit::Mil);
     assert_eq!(d.style.precision, Some(3));
     assert_eq!(d.style.prefix, "R");
+    assert_eq!(d.style.arrow, ArrowKind::Tick, "the arrow kind");
+    assert_eq!(d.style.arrow_size, 2_000_000, "the arrow size");
+    assert_eq!(d.style.text_size, 3_000_000, "the text size");
+    assert_eq!(d.style.text_offset, 500_000, "the text offset");
+    assert_eq!(d.style.text_orientation, TextOrientation::Horizontal, "the text orientation");
+}
+
+// req: REQ_OUT_106
+#[test]
+fn req_out_106_radial_and_centre_mark_take_default_style() {
+    let dir = TempDir::new();
+    let path = copy_board(&dir, "pic_programmer", &circle());
+    let set = Params::new()
+        .with("target", text("design"))
+        .with("props", text("dimension.unit=mil dimension.arrow=tick"));
+    let radius = Params::new()
+        .with("kind", text("radius"))
+        .with("from", text(&format!("{CIRCLE_UUID}.centre")));
+    let mark = Params::new().with("centre", text(&format!("{CIRCLE_UUID}.centre")));
+    let mut e = open(&path);
+    invoke_ok(&mut e, "object.set", set);
+    invoke_ok(&mut e, "dimension.add", radius);
+    invoke_ok(&mut e, "dimension.centre_mark", mark);
+    let b = e.board().expect("board open");
+    assert_eq!(b.dimensions.iter().count(), 2, "the radius and the centre mark");
+    for d in b.dimensions.iter() {
+        assert_eq!(d.style.unit, ticad_model::numeric::LengthUnit::Mil, "{:?} takes the unit", d.kind);
+        assert_eq!(d.style.arrow, ArrowKind::Tick, "{:?} takes the arrow", d.kind);
+    }
+}
+
+// req: REQ_BRD_226
+#[test]
+fn req_brd_226_place_leader_by_command() {
+    let dir = TempDir::new();
+    let path = copy_board(&dir, "pic_programmer", "");
+    let (reference, a, _) = two_pads(&open(&path));
+    let p = Params::new()
+        .with("target", text(&format!("{reference}.{a}")))
+        .with("text", text("Pin 1"))
+        .with("x", mm(30.0))
+        .with("y", mm(30.0));
+    parity(&path, "leader.add", p.clone());
+
+    let mut e = open(&path);
+    invoke_ok(&mut e, "leader.add", p);
+    let b = e.board().expect("board open");
+    let l = b.leaders.iter().next().expect("the added leader");
+    assert_eq!(l.callout_text(b), "Pin 1", "the callout text");
+    let lay = l.layout(b);
+    assert!(lay.anchored, "the arrow is anchored to the pad");
+    assert!(!lay.lines.is_empty(), "the arrow is drawn");
+    assert_eq!(
+        l.target.as_ref().and_then(|t| t.resolve(b)),
+        Some(pad_pos(b, &reference, &a)),
+        "the arrow tip is the pad centre"
+    );
 }
 
 #[test]

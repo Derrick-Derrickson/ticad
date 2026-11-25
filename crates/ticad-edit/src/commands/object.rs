@@ -9,7 +9,7 @@ use ticad_core::ops::{find_item, ItemRef};
 use ticad_core::{new_uuid, Op};
 use ticad_engine::command::Value as EValue;
 use ticad_engine::{Engine, Reply};
-use ticad_model::annot::{Barcode, DimStyle, Dimension, Table, TextItem};
+use ticad_model::annot::{Barcode, DimStyle, Dimension, Leader, Table, TextItem};
 use ticad_model::area::Area;
 use ticad_model::board::{Board, Footprint, Graphic, GraphicGeom, NetId, Pad, Shape, Track, TrackGeom, UnusedLayers, Via, Zone, ZoneConnection};
 use ticad_model::fab::FabNote;
@@ -106,7 +106,7 @@ fn kind_props(kind: ItemKind) -> Vec<PropInfo> {
 }
 
 /// The design settings reachable as `object.set design path=value`, with their types.
-const SETTINGS: [(&str, ValueType); 20] = [
+const SETTINGS: [(&str, ValueType); 25] = [
     ("rules.clearance", ValueType::Length),
     ("rules.track_width", ValueType::Length),
     ("rules.via_size", ValueType::Length),
@@ -127,6 +127,11 @@ const SETTINGS: [(&str, ValueType); 20] = [
     ("dimension.precision", ValueType::Int),
     ("dimension.prefix", ValueType::Str),
     ("dimension.suffix", ValueType::Str),
+    ("dimension.arrow", ValueType::Str),
+    ("dimension.arrow_size", ValueType::Length),
+    ("dimension.text_size", ValueType::Length),
+    ("dimension.text_offset", ValueType::Length),
+    ("dimension.text_orientation", ValueType::Str),
 ];
 
 fn setting_type(path: &str) -> Option<ValueType> {
@@ -156,6 +161,11 @@ fn setting_get(b: &Board, path: &str) -> Option<Value> {
         "dimension.precision" => Value::Int(ticad_model::annot::dimension::precision_int(b.dim_defaults.precision)),
         "dimension.prefix" => Value::Str(b.dim_defaults.prefix.clone()),
         "dimension.suffix" => Value::Str(b.dim_defaults.suffix.clone()),
+        "dimension.arrow" => Value::Str(ticad_model::annot::dimstyle::arrow_name(b.dim_defaults.arrow).to_owned()),
+        "dimension.arrow_size" => Value::Length(b.dim_defaults.arrow_size),
+        "dimension.text_size" => Value::Length(b.dim_defaults.text_size),
+        "dimension.text_offset" => Value::Length(b.dim_defaults.text_offset),
+        "dimension.text_orientation" => Value::Str(ticad_model::annot::dimstyle::orientation_name(b.dim_defaults.text_orientation).to_owned()),
         _ => return None,
     })
 }
@@ -480,6 +490,7 @@ fn new_item(kind: ItemKind, uuid: String, dim_defaults: &DimStyle) -> Option<Ite
         ItemKind::Dimension => Item::Dimension(Dimension { uuid, style: dim_defaults.clone(), ..Default::default() }),
         ItemKind::Table => Item::Table(Table { uuid, ..Default::default() }),
         ItemKind::Barcode => Item::Barcode(Barcode { uuid, ..Default::default() }),
+        ItemKind::Leader => Item::Leader(Leader { uuid, target: None, callout: TextItem::default(), last: Point::ZERO }),
     })
 }
 

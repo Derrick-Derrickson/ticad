@@ -167,6 +167,12 @@ impl Dimension {
         Dimension { uuid: uuid.to_owned(), kind, a: Some(centre), b: rim, height, ..Default::default() }
     }
 
+    /// A radial kind (see [`Dimension::radial`]) that takes the board's default styles (T1.118),
+    /// not yet refreshed.
+    pub fn radial_in(board: &Board, uuid: &str, kind: DimKind, centre: Anchor, rim: Option<Anchor>, height: Nm) -> Dimension {
+        Dimension { style: board.dim_defaults.clone(), ..Dimension::radial(uuid, kind, centre, rim, height) }
+    }
+
     /// The anchor points, in the order of the kind: linear `[a, b]`; angular `[a, apex, c]`;
     /// radial kinds `[centre, rim]`. Unused slots are zero. None if an anchor does not resolve.
     pub fn anchored_points(&self, b: &Board) -> Option<[Point; 3]> {
