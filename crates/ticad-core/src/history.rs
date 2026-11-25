@@ -6,7 +6,7 @@
 //! so undo, redo and jumps share one mechanism.
 
 use crate::ops::{ItemRef, Op};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 /// Stable identity of a commit for the life of the session (never reused).
 pub type EntryId = u64;
@@ -23,6 +23,40 @@ pub struct Entry {
     pub applied: bool,
 }
 
+/// What a commit is, for the per-user undo and redo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// An edit made by a user.
+    Change,
+    /// A per-user undo of the entry with this ID (see `Session::undo_for`).
+    Undo(EntryId),
+    /// A per-user redo of the undo entry with this ID (see `Session::redo_for`).
+    Redo(EntryId),
+}
+
+/// What a commit changed, for the conflict check of a per-user undo or redo: the objects it
+/// added, removed or changed, and the design settings it changed by path.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Touched {
+    pub(crate) items: Vec<ItemRef>,
+    pub(crate) settings: BTreeSet<String>,
+}
+
+impl Touched {
+    /// What this and `later` both changed, as `kind uuid` for objects and `setting path` for
+    /// settings. Empty when they do not clash.
+    pub(crate) fn clashes(&self, later: &Touched) -> Vec<String> {
+        let mut out: BTreeSet<String> = self
+            .items
+            .iter()
+            .filter(|r| later.items.contains(r))
+            .map(|r| format!("{} {}", r.kind.name(), r.uuid))
+            .collect();
+        out.extend(self.settings.intersection(&later.settings).map(|p| format!("setting {p}")));
+        out.into_iter().collect()
+    }
+}
+
 pub(crate) struct Commit {
     pub(crate) entry: Entry,
     /// Operations that flip this entry (see the module comment).
@@ -30,11 +64,11 @@ pub(crate) struct Commit {
     /// Net names the commit interned, in the order they got their ids: undoing the entry
     /// removes them from the board's net table, redoing it interns them again.
     nets: Vec<String>,
-    /// Objects the commit added, removed or changed (by kind and UUID): a per-user undo is
-    /// refused when another user has since changed one of them.
-    pub(crate) touched: Vec<ItemRef>,
-    /// The entry this commit undoes, when it is a per-user undo (see `Session::undo_for`).
-    pub(crate) reverts: Option<EntryId>,
+    /// What the commit changed: a per-user undo or redo is refused when another user has since
+    /// changed one of these objects or settings.
+    pub(crate) touched: Touched,
+    /// What the commit is (an edit, or a per-user undo or redo of an entry).
+    pub(crate) kind: Kind,
 }
 
 pub(crate) struct History {
@@ -51,11 +85,11 @@ impl History {
     }
 
     /// Record a new commit after the current position; undone entries are dropped.
-    pub(crate) fn push(&mut self, title: String, user: u32, inverse: Vec<Op>, nets: Vec<String>, touched: Vec<ItemRef>, reverts: Option<EntryId>) -> EntryId {
+    pub(crate) fn push(&mut self, title: String, user: u32, inverse: Vec<Op>, nets: Vec<String>, touched: Touched, kind: Kind) -> EntryId {
         self.commits.truncate(self.applied);
         let id = self.next_id;
         self.next_id += 1;
-        self.commits.push_back(Commit { entry: Entry { id, title, user, applied: true }, ops: inverse, nets, touched, reverts });
+        self.commits.push_back(Commit { entry: Entry { id, title, user, applied: true }, ops: inverse, nets, touched, kind });
         self.applied += 1;
         self.enforce_depth();
         id
@@ -124,18 +158,31 @@ impl History {
             .collect()
     }
 
-    /// Index of the newest applied entry of `user` that is not an undo and has not been undone
-    /// by a per-user undo, if any.
+    /// Index of the newest applied edit of `user` that is not reverted by an applied undo, if any.
     pub(crate) fn undo_candidate(&self, user: u32) -> Option<usize> {
         (0..self.applied).rev().find(|&i| {
             let c = &self.commits[i];
-            c.entry.user == user && c.reverts.is_none() && !self.is_reverted(c.entry.id)
+            c.entry.user == user && c.kind == Kind::Change && !self.is_reverted(c.entry.id)
         })
     }
 
-    /// True when an applied undo entry reverts entry `id`.
+    /// Index of the newest applied undo of `user` that is not redone, if any: its redo is the
+    /// next per-user redo of that user.
+    pub(crate) fn redo_candidate(&self, user: u32) -> Option<usize> {
+        (0..self.applied).rev().find(|&i| {
+            let c = &self.commits[i];
+            c.entry.user == user && matches!(c.kind, Kind::Undo(_)) && !self.is_redone(c.entry.id)
+        })
+    }
+
+    /// True when an applied undo reverts entry `id` and no applied redo has redone that undo.
     fn is_reverted(&self, id: EntryId) -> bool {
-        self.commits.iter().take(self.applied).any(|c| c.reverts == Some(id))
+        self.commits.iter().take(self.applied).any(|c| c.kind == Kind::Undo(id) && !self.is_redone(c.entry.id))
+    }
+
+    /// True when an applied redo has redone the undo entry `id`.
+    fn is_redone(&self, id: EntryId) -> bool {
+        self.commits.iter().take(self.applied).any(|c| c.kind == Kind::Redo(id))
     }
 
     pub(crate) fn commit(&self, i: usize) -> &Commit {
