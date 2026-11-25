@@ -205,6 +205,8 @@ pub fn fill_all(b: &Board) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
 pub fn fill_all_with_span(orig: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
     // Footprint keep-outs take part as zones of a board view (REQ_LIB_045); the view's extra
     // entries have no fill of their own here, so the output is cut back to the board's zones.
+    // Limitation (follow-up): copper zones inside a footprint are read and kept but not filled;
+    // their fills would need a footprint-frame home and write-back here. Only keep-outs act.
     let view = orig.with_footprint_keepouts();
     let b: &Board = &view;
     let idx = CopperIndex::build(&strip_fills(b));

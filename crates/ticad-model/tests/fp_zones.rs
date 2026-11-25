@@ -10,7 +10,8 @@ use ticad_model::units::Point;
 const MM: i64 = 1_000_000;
 
 /// A copper pour 40 x 40 mm, and footprint K1 at (5, 5) whose zone is a 4 x 4 mm keep-out that
-/// forbids copper pours (zone nodes inside a footprint, KiCad style, in footprint coordinates).
+/// forbids copper pours. As KiCad writes it, the keep-out's points are in board coordinates
+/// (5, 5)..(9, 9), not relative to the footprint.
 const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
 	(general (thickness 1.6))
 	(layers (0 "F.Cu" signal) (31 "B.Cu" signal))
@@ -25,7 +26,7 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
 		(attr smd)
 		(zone (net 0) (net_name "") (layer "F.Cu") (uuid "22222222-aaaa-4bbb-8ccc-000000000003") (name "ko") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)
 			(keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))
-			(polygon (pts (xy 0 0) (xy 4 0) (xy 4 4) (xy 0 4)))
+			(polygon (pts (xy 5 5) (xy 9 5) (xy 9 9) (xy 5 9)))
 		)
 	)
 )
@@ -107,15 +108,22 @@ fn req_lib_045_footprint_keepout_moves_with_footprint_and_acts_on_board() {
     assert_eq!(ko.outline, vec![vec![mm_pt(30, 5), mm_pt(34, 5), mm_pt(34, 9), mm_pt(30, 9)]]);
 
     // Round trip: the zone node stays in the footprint with its uuid, the footprint's position
-    // is saved, and the reloaded board has the keep-out at the new place.
+    // is saved, the zone's polygon is saved in board coordinates at the new place, and the
+    // reloaded board has the keep-out there.
     s.save(Some(p.as_path())).unwrap();
     let text = std::fs::read_to_string(&p).unwrap();
     assert!(text.contains(&format!(r#"(uuid "{KEEPOUT}")"#)), "footprint zone keeps its uuid");
     assert!(text.contains("(at 30 5)"), "footprint position saved");
+    // The writer's spacing is not part of the contract: compare the tokens with no space before ')'.
+    let squeezed: String = text.split_whitespace().collect::<Vec<_>>().join(" ").replace(" )", ")");
+    assert!(squeezed.contains("(polygon (pts (xy 30 5) (xy 34 5) (xy 34 9) (xy 30 9)))"), "saved keep-out polygon at (30,5)..(34,9)");
+    assert!(!squeezed.contains("(xy 5 5) (xy 9 5)"), "the old polygon is gone");
     let back = Session::open(&p).unwrap().board;
     let fp = back.footprints.iter().next().unwrap();
     assert_eq!(fp.zones.len(), 1);
     assert_eq!(fp.zones[0].uuid, KEEPOUT);
+    // Stored in the footprint's frame: the board corner (30, 5) is the footprint's origin.
+    assert_eq!(fp.zones[0].outline, vec![vec![mm_pt(0, 0), mm_pt(4, 0), mm_pt(4, 4), mm_pt(0, 4)]]);
     let areas = back.areas();
     let ko = areas.iter().find(|a| a.uuid == KEEPOUT).expect("reloaded keep-out");
     assert_eq!(ko.outline, vec![vec![mm_pt(30, 5), mm_pt(34, 5), mm_pt(34, 9), mm_pt(30, 9)]]);

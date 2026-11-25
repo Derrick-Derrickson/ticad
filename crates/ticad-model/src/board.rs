@@ -579,6 +579,9 @@ impl Board {
     /// The board as the zone filler and the keep-out index see it: the footprint keep-outs are
     /// appended to the board zones (as zones with their board-frame outlines). Borrowed when
     /// no footprint has a keep-out, so the common case copies nothing.
+    /// Follow-up: only the filler and the resolver see footprint keep-outs through this view. The
+    /// router's keep-out check (ticad-route `lib.rs`) and the scene renderer (ticad-render
+    /// `scene.rs`) still read `Board::zones` alone and should move to `Board::areas()` or this view.
     pub fn with_footprint_keepouts(&self) -> std::borrow::Cow<'_, Board> {
         let extra: Vec<Zone> = self.footprint_zones().into_iter().filter(|z| z.keepout.is_some()).collect();
         if extra.is_empty() {
