@@ -53,7 +53,7 @@ enum AgentMsg {
     Done(Board, String),
 }
 
-pub mod latency;
+pub use ticad_core::latency;
 mod live;
 pub use live::Live;
 

@@ -4,6 +4,7 @@ pub mod branch;
 pub mod changes;
 pub mod history;
 pub mod jobs;
+pub mod latency;
 pub mod netfile;
 pub mod ops;
 pub mod pipeline;

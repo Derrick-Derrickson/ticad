@@ -27,6 +27,10 @@ USAGE:
                                     time DRC, zone fill, connectivity and fab output per worker
                                     count; results must match the one-thread run (timed runs wait
                                     for a quiet machine; exit 3 = not measured)
+  ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--wait-quiet [S]]
+                                    snapshot answers (probe, pick) and interactive job start while
+                                    DRC and zone fill saturate the pool; the report is the maximum
+                                    (timed runs wait for a quiet machine; exit 3 = not measured)
   ticad exittest views|route [ARGS] live plan exit tests (Phase 2 vision, Phase 3 full re-route)
   ticad serve PORT BOARD            persistent engine on 127.0.0.1:PORT (tl over TCP)
   ticad send PORT < script.tl       run tl on a serve'd engine; views saved as PNG files
@@ -447,6 +451,52 @@ fn bench_scale(args: &[String]) {
     }
 }
 
+/// ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--wait-quiet [S]]
+/// Always timed: waits for a quiet machine and repeats a void run (see `with_quiet`). The report
+/// (`ticad-report 1 latency`) goes to FILE, or to stdout; the summary goes to stdout after it.
+fn bench_latency(args: &[String]) {
+    let Some(board) = args.first().filter(|a| !a.starts_with("--")) else {
+        eprintln!("usage: ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--wait-quiet [S]]");
+        std::process::exit(2)
+    };
+    let count = |name: &str, default: usize| -> usize {
+        num_flag(args, name)
+            .unwrap_or_else(|e| {
+                eprintln!("ticad bench latency: {e}");
+                std::process::exit(2)
+            })
+            .map_or(default, |v| (v as usize).max(1))
+    };
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = count("--threads", cores);
+    let queries = count("--queries", 200);
+    let mut wait_args = args.to_vec();
+    if !wait_args.iter().any(|a| a == "--wait-quiet") {
+        wait_args.push("--wait-quiet".into());
+    }
+    let result = std::cell::RefCell::new(None);
+    let measure = || match ticad_agent::scale::measure_latency(std::path::Path::new(board), threads, queries) {
+        Ok(r) => *result.borrow_mut() = Some(r),
+        Err(e) => {
+            eprintln!("ticad bench latency: {e}");
+            std::process::exit(1)
+        }
+    };
+    with_quiet(&wait_args, measure);
+    let Some(run) = result.into_inner() else { std::process::exit(1) };
+    let text = run.loaded.to_text();
+    match flag(args, "--report") {
+        Some(out) => {
+            if let Err(e) = std::fs::write(&out, &text) {
+                eprintln!("ticad bench latency: {out}: {e}");
+                std::process::exit(1)
+            }
+        }
+        None => say!("{text}"),
+    }
+    say!("{}", run.summary());
+}
+
 /// A numeric flag: absent is `Ok(None)`; a missing or unparseable value is an error, because the
 /// thresholds are recorded settings.
 fn num_flag(args: &[String], name: &str) -> Result<Option<f64>, String> {
@@ -495,7 +545,7 @@ fn quiet_spec_or_exit(args: &[String]) -> ticad_agent::quiet::QuietSpec {
 /// Writes `quiet.json` in `--out` (when given). A write error is an error, not ignored. With no
 /// `--out` the report goes to stderr so the samples are never lost.
 fn write_quiet(args: &[String], report: &ticad_agent::quiet::Json) {
-    match flag(args, "--out") {
+    match flag(args, "--report") {
         Some(d) => {
             let res = std::fs::create_dir_all(&d).and_then(|_| std::fs::write(PathBuf::from(&d).join("quiet.json"), report.to_string()));
             if let Err(e) = res {
@@ -578,6 +628,9 @@ fn bench(args: &[String]) {
     // Scale runs take their own quiet-machine wait (only when timed).
     if args.get(1).map(String::as_str) == Some("scale") {
         return bench_scale(&args[2..]);
+    }
+    if args.get(1).map(String::as_str) == Some("latency") {
+        return bench_latency(&args[2..]);
     }
     with_quiet(args, || bench_run(args))
 }
