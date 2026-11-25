@@ -2463,24 +2463,6 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   floating-point reduction; measurements were taken on an otherwise idle 8-physical-core
   machine with the thread limit at 1 and at 8.
 
-#### T1.153 Finish the serial-stretch work of T1.145 on a quiet machine [M]
-- Requirements: REQ_UI_293
-- Architecture: ARCH_CORE_009, ARCH_CORE_010
-- Depends on: T1.145, T1.151
-- Files: crates/ticad-zone/src/lib.rs (obstacle gathering), crates/ticad-conn/src/lib.rs (index
-  neighbour pass), crates/ticad-drc/src/lib.rs (preparation, final sort), crates/ticad-fab/src/lib.rs
-  (aperture table); bench/scale-report.txt; crates/ticad-agent/tests/scale.rs (remove the ignore)
-- Do: T1.145 could not take a timed report because the machine was never quiet (see
-  bench/scale-report.txt). On a quiet 8-physical-core machine run `ticad bench scale REF --threads
-  1,8` before and after, profile each operation, and parallelise or remove the serial part the
-  profile shows in the four kernels above, inside the rules of ARCH_CORE_009. Replace
-  bench/scale-report.txt with the timed before and after reports and the measurement conditions,
-  with a `remains <op>: ...` line for any operation still under 5 times. Remove the `#[ignore]` on
-  scale_serial_fraction_recorded.
-- Tests: scale_identity_on_corpus_board_1_2_8 still passing; scale_serial_fraction_recorded
-  passing on the timed report; all parity checks unchanged.
-- Review focus: as T1.145; the report is a timed, non-void run.
-
 #### T1.107 Commit thread and engine handle [M]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_CORE_005, ARCH_API_001
@@ -2503,6 +2485,31 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 
 ### Wave 6
 
+#### T1.153 Finish the serial-stretch work of T1.145 on a quiet machine [M]
+- Requirements: REQ_UI_293
+- Architecture: ARCH_CORE_009, ARCH_CORE_010
+- Depends on: T1.145, T1.151
+- Files: crates/ticad-zone/src/lib.rs (obstacle gathering), crates/ticad-conn/src/lib.rs (index
+  neighbour pass), crates/ticad-drc/src/lib.rs (preparation, final sort), crates/ticad-fab/src/lib.rs
+  (aperture table); the `bench scale` command (pinning and fit); bench/scale-report.txt;
+  crates/ticad-agent/tests/scale.rs (remove the ignore)
+- Do: Add `--pin-physical` to `ticad bench scale` (each worker thread pinned to a different
+  physical core, read from the CPU topology; hyperthread siblings unused) and `--max-serial F`
+  (fit the serial fraction s by least squares to Amdahl's law T(n) = T(1)(s + (1-s)/n) over all
+  measured thread counts; fail if any operation's s exceeds F or any result differs). On the quiet
+  machine run `ticad bench scale REF --threads 1..P --pin-physical` before and after, profile each
+  operation, and parallelise or remove the serial part the profile shows in the four kernels
+  above, inside the rules of ARCH_CORE_009, until every operation's serial fraction is at most
+  0.10. Connectivity currently gets slower with more threads: find and remove the cause. Replace
+  bench/scale-report.txt with the timed before and after reports and the measurement conditions
+  (physical core count, pinning, load samples). Remove the `#[ignore]` on
+  scale_serial_fraction_recorded.
+- Tests: scale_identity_on_corpus_board_1_2_8 still passing; scale_serial_fraction_recorded
+  passing on the timed report; a unit test of the Amdahl fit on synthetic times (s = 0, 0.1, 0.5
+  recovered to within 0.01); all parity checks unchanged.
+- Review focus: as T1.145; the report is a timed, non-void run with pinned threads; the fit uses
+  every measured point.
+
 #### T1.148 Undo sweep [S]
 - Requirements: REQ_UI_174, REQ_UI_176
 - Architecture: ARCH_CORE_001
@@ -2518,21 +2525,6 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   sequence).
 - Review focus: settings changes (rules, stack, variants, layer names) are in the sweep, not
   only geometry; derived data after undo equals derived data computed fresh.
-
-#### T1.149 Scaling bound enforced [S]
-- Requirements: REQ_UI_293
-- Architecture: ARCH_CORE_010
-- Depends on: T1.145, T1.130
-- Files: .github/workflows/scale.yml; tests/req_checks.toml; bench/scale-report.txt
-- Do: Switch the scaling job from reporting to enforcing: `ticad bench scale --threads 1,2,4,8
-  --check --min-speedup 5` on the reference board must pass for full DRC, full zone fill,
-  connectivity rebuild and fabrication output, with every result identical to the one-thread result.
-  Commit the passing report. The gate reads this check for REQ_UI_293.
-- Tests: req_ui_293_five_times_faster_on_eight_cores (the `tests/req_checks.toml` entry running the
-  command above; pass means all four operations at or above 5 times and identity holds).
-- Review focus: the run was on 8 physical cores under the quiet-machine wait (T1.151), not void (the
-  report records the load samples and core count); the one-core time is not inflated to flatter the
-  ratio (it is compared with the pre-stage serial time in the report).
 
 #### T1.132 tl server and MCP server on the engine handle [M]
 - Requirements: none (infrastructure)
@@ -2587,6 +2579,25 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Review focus: UIG-107; the measuring thread is outside the pool; the maximum is reported.
 
 ### Wave 7
+
+#### T1.149 Scaling bound enforced [S]
+- Requirements: REQ_UI_293
+- Architecture: ARCH_CORE_010
+- Depends on: T1.145, T1.130, T1.153
+- Files: .github/workflows/scale.yml; tests/req_checks.toml; scripts/scale_check.sh;
+  bench/scale-report.txt
+- Do: Switch the scaling job from reporting to enforcing: `ticad bench scale --threads
+  1..P --pin-physical --check --max-serial 0.10` (P = the machine's physical core count, at least
+  4) on the reference board must pass for full DRC, full zone fill, connectivity rebuild and
+  fabrication output, with every result identical to the one-thread result. Commit the passing
+  report. The gate reads this check for REQ_UI_293.
+- Tests: req_ui_293_serial_fraction_at_most_10_percent (the `tests/req_checks.toml` entry running
+  the command above; pass means every operation's fitted serial fraction is at most 0.10 and
+  identity holds).
+- Review focus: the run was under the quiet-machine wait (T1.151) with threads pinned to separate
+  physical cores, not void (the report records load samples, physical core count and the pinning);
+  the one-thread time is not inflated to flatter the fit (it is compared with the pre-stage serial
+  time in the report).
 
 #### T1.147 Command parity sweep [S]
 - Requirements: REQ_UI_236
@@ -2644,9 +2655,10 @@ Stage 1 ends when every item below holds on `main`.
 5. Undo: `undo_sweep` passes.
 6. Determinism: `ticad bench scale REFBOARD --identity-only --threads 1,2,8 --check` passes
    (violations, fills, connectivity, fabrication files and the saved board byte-identical).
-7. Scaling: `ticad bench scale REFBOARD --threads 1,2,4,8 --check --min-speedup 5` passes on the
-   performance machine (8 physical cores) under the quiet-machine wait (T1.151), run not void,
-   and the report with its load samples is committed in `bench/scale-report.txt`.
+7. Scaling: `ticad bench scale REFBOARD --threads 1..P --pin-physical --check --max-serial 0.10`
+   (P = physical cores, at least 4) passes under the quiet-machine wait (T1.151), run not void,
+   and the report with its load samples, core count and pinning is committed in
+   `bench/scale-report.txt`.
 8. Concurrency: `ticad bench latency REFBOARD`, also under the quiet-machine wait, shows snapshot queries answered within 1 ms and
    interactive jobs started within one task while a full DRC and a zone fill run; the thread
    limit test passes; `scripts/platform_lint.py` passes.

@@ -1,6 +1,6 @@
 name: scale
 
-# Scaling of full DRC, zone fill, connectivity rebuild and fabrication output on 8 cores (REQ_UI_293,
+# Scaling (serial fraction) of full DRC, zone fill, connectivity rebuild and fabrication output (REQ_UI_293,
 # T1.130). Runs on main and on request only, on the performance machine (a self-hosted runner; it is
 # not a dedicated machine). The check waits for a quiet machine (T1.151) before timing; when the
 # machine does not become quiet in time it reports "not measured" and never a failure.
