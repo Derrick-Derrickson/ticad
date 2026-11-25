@@ -451,12 +451,13 @@ fn bench_scale(args: &[String]) {
     }
 }
 
-/// ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--wait-quiet [S]]
+/// ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--out DIR] [--wait-quiet [S]]
 /// Always timed: waits for a quiet machine and repeats a void run (see `with_quiet`). The report
 /// (`ticad-report 1 latency`) goes to FILE, or to stdout; the summary goes to stdout after it.
+/// `--out DIR` receives `quiet.json`; without it the samples go to stderr.
 fn bench_latency(args: &[String]) {
     let Some(board) = args.first().filter(|a| !a.starts_with("--")) else {
-        eprintln!("usage: ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--wait-quiet [S]]");
+        eprintln!("usage: ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--out DIR] [--wait-quiet [S]]");
         std::process::exit(2)
     };
     let count = |name: &str, default: usize| -> usize {
@@ -470,7 +471,18 @@ fn bench_latency(args: &[String]) {
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let threads = count("--threads", cores);
     let queries = count("--queries", 200);
-    let mut wait_args = args.to_vec();
+    // `--report FILE` is the latency report, not the quiet-run directory: keep it out of the
+    // quiet-wait arguments so `write_quiet` never reads it.
+    let mut wait_args = vec![];
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--report" {
+            i += 2;
+            continue;
+        }
+        wait_args.push(args[i].clone());
+        i += 1;
+    }
     if !wait_args.iter().any(|a| a == "--wait-quiet") {
         wait_args.push("--wait-quiet".into());
     }
@@ -545,7 +557,7 @@ fn quiet_spec_or_exit(args: &[String]) -> ticad_agent::quiet::QuietSpec {
 /// Writes `quiet.json` in `--out` (when given). A write error is an error, not ignored. With no
 /// `--out` the report goes to stderr so the samples are never lost.
 fn write_quiet(args: &[String], report: &ticad_agent::quiet::Json) {
-    match flag(args, "--report") {
+    match flag(args, "--out") {
         Some(d) => {
             let res = std::fs::create_dir_all(&d).and_then(|_| std::fs::write(PathBuf::from(&d).join("quiet.json"), report.to_string()));
             if let Err(e) = res {

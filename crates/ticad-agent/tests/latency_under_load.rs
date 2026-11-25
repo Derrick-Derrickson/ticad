@@ -37,8 +37,10 @@ fn board(name: &str) -> (TempDir, PathBuf) {
 /// Slack for scheduler and OS jitter on a loaded machine, on top of the relative bound.
 const JITTER_NS: u64 = 50_000_000;
 
-// The 1 ms target is checked relative to the idle baseline of the same run: the bound is one
-// millisecond plus ten times the idle maximum, so a busy machine raises both sides alike.
+// This test guarantees a relative bound, not the UIG-107 target of answers under one millisecond:
+// the bound is one millisecond plus ten times the idle maximum of the same run, so a busy machine
+// raises both sides alike. The absolute maximum is what `ticad bench latency` reports, and it is
+// judged there, on a quiet machine, not asserted here (the machine is shared with other jobs).
 #[test]
 fn snapshot_queries_under_one_millisecond_while_drc_and_fill_run() {
     let (_dir, path) = board("queries");

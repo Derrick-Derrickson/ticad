@@ -333,7 +333,7 @@ pub struct LatencyRun {
     /// Cores the machine offers (`available_parallelism`) when measured.
     pub cores: usize,
     /// Snapshot answers while DRC, zone fill and interactive jobs run on the pool. This is the
-    /// report written by `ticad bench latency --out`.
+    /// report written by `ticad bench latency --report FILE`.
     pub loaded: LatencyReport,
     /// Each answer's latency in the loaded run, in order.
     pub loaded_latencies: Vec<u64>,
@@ -385,8 +385,12 @@ fn query_points(b: &Board) -> Vec<Point> {
     pts
 }
 
-/// One read-only snapshot query: `probe` (the copper items within 0.5 mm of a point, as
-/// `Engine::probe` lists them) and `pick` (the fill containing the point). Reads only.
+/// One read-only snapshot query: `probe` (the copper items within 0.5 mm of a point) and `pick`
+/// (the fill containing the point). Reads only.
+///
+/// This is a bench stand-in, not `Engine::probe`. It asks the index captured once before the run
+/// (`idx`), against the board of each snapshot, rather than each snapshot's own index, and it does
+/// not build the `Engine::probe` reply. The cost it times is the index query and the fill lookup.
 fn answer(b: &Board, idx: &CopperIndex, at: Point) -> usize {
     let window = Rect::from_points(at, at).inflate(500_000);
     let pp = P::from(at);
