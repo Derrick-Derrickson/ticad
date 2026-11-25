@@ -1,13 +1,12 @@
 //! Fixed-size tiles of the item index, one set per layer (ARCH_GEOM_002).
 //!
 //! The tile grid is anchored at the board origin and its size is fixed in board units, so a
-//! tile's contents depend only on the items, never on the thread count (ARCH_CORE_009). Tiles
-//! are built by [`par_tiles`]: each task reads the layer's candidate list and writes only its
-//! own output, and the outputs are stored in tile order.
-use std::collections::{BTreeMap, HashMap};
+//! tile's contents depend only on the items, never on the thread count (ARCH_CORE_009). An item
+//! is in a tile when its box meets the tile's grid cell. A full build and an incremental update
+//! ([`update_layer`]) use the same membership rule, so they give equal tiles.
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
-use ticad_model::par::{par_tiles, NoCtx};
-use ticad_model::{LayerSet, Nm, Point, Rect};
+use ticad_model::{LayerId, LayerSet, Nm, Point, Rect};
 
 /// Tile edge length in board units (nanometres): 10 mm.
 pub const TILE_NM: Nm = 10_000_000;
@@ -27,35 +26,64 @@ pub fn tile_of(p: Point, tile: Nm) -> TileKey {
     (p.x.div_euclid(tile), p.y.div_euclid(tile))
 }
 
+/// The tile cells that the box `bb` meets, row by row. `bb` must not be empty.
+pub fn tile_cells(bb: &Rect, tile: Nm) -> impl Iterator<Item = TileKey> {
+    let (c0, c1) = (tile_of(bb.min, tile), tile_of(bb.max, tile));
+    (c0.1..=c1.1).flat_map(move |y| (c0.0..=c1.0).map(move |x| (x, y)))
+}
+
 /// Build the per-layer tiles of `meta`, one `(bounding box, layers)` pair per item, numbered by
-/// its position in `meta`. Items with an empty box or no layer are in no tile. Each layer is
-/// built from its own candidate list, in item order, so every tile lists its items in ascending
-/// id order.
+/// its position in `meta`. Items with an empty box or no layer are in no tile. Every tile lists
+/// its items in ascending id order.
 pub fn build_layers(meta: &[(Rect, LayerSet)], tile: Nm) -> BTreeMap<u8, LayerTiles> {
-    let region = meta.iter().filter(|(b, _)| !b.is_empty()).fold(Rect::EMPTY, |r, (b, _)| r.union(b));
-    let mut cand: BTreeMap<u8, Vec<(u32, Rect)>> = BTreeMap::new();
+    let mut out: BTreeMap<u8, LayerTiles> = BTreeMap::new();
     for (id, (bb, ls)) in meta.iter().enumerate() {
         if bb.is_empty() {
             continue;
         }
         for l in ls.iter() {
-            cand.entry(l.0).or_default().push((id as u32, *bb));
-        }
-    }
-    let mut out = BTreeMap::new();
-    for (layer, c) in &cand {
-        let tiles = par_tiles(region, tile, &NoCtx, |_, t, _| {
-            let ids: Vec<u32> = c.iter().filter(|(_, bb)| bb.intersects(&t)).map(|(id, _)| *id).collect();
-            (tile_of(t.min, tile), ids)
-        })
-        .expect("no job context, so nothing cancels the build");
-        let mut lt = LayerTiles::default();
-        for (key, ids) in tiles {
-            if !ids.is_empty() {
-                lt.tiles.insert(key, Arc::new(ids));
+            let lt = out.entry(l.0).or_default();
+            for key in tile_cells(bb, tile) {
+                Arc::make_mut(lt.tiles.entry(key).or_default()).push(id as u32);
             }
         }
-        out.insert(*layer, lt);
     }
     out
+}
+
+/// Recompute the tiles `keys` of one layer, in place, from `meta` (the new items). Every other
+/// tile keeps its `Arc`. `changed` lists the ids whose box or layers differ from the previous
+/// index, and `lt` must hold the previous index's tiles with the same numbering.
+///
+/// An item that did not change is in a tile exactly when it was before, so the candidates for a
+/// recomputed tile are its old contents plus the changed items.
+pub fn update_layer(lt: &mut LayerTiles, meta: &[(Rect, LayerSet)], layer: LayerId, keys: &BTreeSet<TileKey>, changed: &[u32], tile: Nm) {
+    let mut cand: BTreeSet<u32> = changed.iter().copied().collect();
+    for k in keys {
+        if let Some(v) = lt.tiles.get(k) {
+            cand.extend(v.iter().copied());
+        }
+    }
+    let mut fresh: HashMap<TileKey, Vec<u32>> = keys.iter().map(|k| (*k, Vec::new())).collect();
+    for id in cand {
+        let (bb, ls) = meta[id as usize];
+        if bb.is_empty() || !ls.contains(layer) {
+            continue;
+        }
+        for k in tile_cells(&bb, tile) {
+            if let Some(v) = fresh.get_mut(&k) {
+                v.push(id);
+            }
+        }
+    }
+    for k in keys {
+        match fresh.remove(k) {
+            Some(v) if !v.is_empty() => {
+                lt.tiles.insert(*k, Arc::new(v));
+            }
+            _ => {
+                lt.tiles.remove(k);
+            }
+        }
+    }
 }
