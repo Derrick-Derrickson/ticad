@@ -13,8 +13,12 @@ use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
 use ticad_route::{Outcome, Route, Start};
 
+/// How long a query waits for a pipeline stage before it reports a stall.
+const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub mod command;
 pub mod handle;
+pub mod pipeline;
 pub mod silk;
 pub mod structure;
 pub use structure::Outline;
@@ -72,6 +76,11 @@ impl Default for RouteImage {
 
 pub struct Engine {
     pub session: Option<Session>,
+    /// The derived-data pipeline of `session` (index and connectivity), started when a board opens.
+    pipeline: Option<Arc<ticad_core::pipeline::Pipeline>>,
+    /// Worker threads of the pipeline's jobs. Created by the first `open`, so an engine that never
+    /// opens a board starts no threads.
+    jobs: Option<Arc<ticad_core::jobs::Jobs>>,
     /// The undo depth the user chose (`usize::MAX` when unlimited). It is a user-level value, so
     /// it outlives the board: `open` applies it to each new session. Not saved in the board file.
     // TODO(ARCH_UI_012): move this into the Prefs store (stage 2a) once it exists.
@@ -165,13 +174,13 @@ fn local_checks(b: &Board, idx: &ticad_geom::CopperIndex, opt: &ticad_drc::DrcOp
 }
 
 /// Per-item sizes, hole-to-hole and unconnected items: whole-board, cheap.
-fn global_checks(b: &Board, idx: &ticad_geom::CopperIndex) -> Vec<ticad_drc::Violation> {
+fn global_checks(b: &Board, conn: &ticad_conn::Connectivity) -> Vec<ticad_drc::Violation> {
     let mut out = ticad_drc::sizes(b);
     out.extend(ticad_drc::hole_to_hole(b));
     out.extend(ticad_drc::starved_thermals(b));
     out.extend(ticad_drc::silk::silk_edge_clearance(b));
     out.extend(ticad_drc::silk::silk_over_copper(b));
-    for e in ticad_conn::compute(b, idx).ratsnest {
+    for e in &conn.ratsnest {
         out.push(ticad_drc::Violation { kind: "unconnected_items", items: vec![e.a_item, e.b_item], pos: e.a, layer: None, required: None, actual: Some(e.length as Nm) });
     }
     out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
@@ -229,7 +238,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_cache: None, dispatch: None, group_scope: Vec::new(), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_cache: None, dispatch: None, group_scope: Vec::new(), undo_depth: usize::MAX }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -259,6 +268,10 @@ impl Engine {
     pub fn open(&mut self, path: &Path) -> R<String> {
         let mut s = Session::open(path).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
+        let jobs = self.jobs.get_or_insert_with(|| Arc::new(ticad_core::jobs::Jobs::with_default_threads())).clone();
+        let p = Arc::new(ticad_core::pipeline::Pipeline::new(jobs, s.latest(), pipeline::stages()).map_err(|e| EngineError(e.0))?);
+        s.set_pipeline(p.clone());
+        self.pipeline = Some(p);
         self.session = Some(s);
         self.scene = None;
         self.route = None;
@@ -267,7 +280,8 @@ impl Engine {
         // The group stack holds UUIDs of the board that was open; they mean nothing here.
         self.group_scope.clear();
         // Snapshot existing violations (skipped on very large boards, where it is slow).
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         if idx.items.len() <= 20_000 {
             let b = &self.session.as_ref().unwrap().board;
             let v = ticad_drc::run_with(b, &idx, &ticad_drc::DrcOptions::default(), None);
@@ -332,8 +346,8 @@ impl Engine {
         for c in r.netclasses() {
             let _ = writeln!(o, "  netclass {}: clearance {} track {} via {}/{} patterns {:?}", c.name, opt_mm(c.clearance), opt_mm(c.track_width), opt_mm(c.via_diameter), opt_mm(c.via_drill), c.patterns);
         }
-        let rn = ticad_conn::ratsnest(b);
-        let _ = writeln!(o, "unrouted connections: {}", rn.len());
+        let rn = self.connectivity()?;
+        let _ = writeln!(o, "unrouted connections: {}", rn.ratsnest.len());
         Ok(o)
     }
 
@@ -440,6 +454,39 @@ impl Engine {
         Ok(o)
     }
 
+    /// The connectivity of the newest revision, read from the pipeline (ARCH_CONN_001).
+    pub fn connectivity(&self) -> R<Arc<ticad_conn::Connectivity>> {
+        self.stage_part(pipeline::conn::KEY)
+    }
+
+    /// The item index (and its copper index) of the newest revision, read from the pipeline
+    /// (ARCH_GEOM_002). Like `connectivity`, it never computes the index on this thread.
+    pub fn item_index(&self) -> R<Arc<ticad_geom::ItemIndex>> {
+        self.stage_part(pipeline::index::KEY)
+    }
+
+    /// Stage `key`'s result for the newest revision. The snapshot is read first, so a result that
+    /// is already current costs nothing; otherwise the call waits for the stage, for at most
+    /// `STAGE_WAIT`, and then reports the stall as an error.
+    fn stage_part<T: std::any::Any + Send + Sync>(&self, key: &str) -> R<Arc<T>> {
+        let s = self.s()?;
+        let p = self.pipeline.as_ref().ok_or_else(|| EngineError("no pipeline for the open board".into()))?;
+        let t0 = std::time::Instant::now();
+        loop {
+            if let Some(v) = pipeline::current::<T>(&s.snapshot(), key) {
+                return Ok(v);
+            }
+            let left = STAGE_WAIT.checked_sub(t0.elapsed()).filter(|d| !d.is_zero()).ok_or_else(|| {
+                EngineError(format!("pipeline stage '{key}' has no result for the current board after {}s: the pipeline is stalled", STAGE_WAIT.as_secs()))
+            })?;
+            if p.wait_stage(key, left) {
+                // The stage is done for the newest commit, but the snapshot read above may be older:
+                // give the publish a moment rather than spin.
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+
     pub fn net(&self, name: &str) -> R<String> {
         let b = self.board()?;
         let id = b.net(name).ok_or_else(|| EngineError(format!("no net '{name}'")))?;
@@ -450,7 +497,8 @@ impl Engine {
         let tracks = b.tracks.iter().filter(|t| t.net == id).count();
         let vias = b.vias.iter().filter(|v| v.net == id).count();
         let _ = writeln!(o, "tracks: {tracks}, vias: {vias}");
-        let rn: Vec<_> = ticad_conn::ratsnest(b).into_iter().filter(|e| e.net == id).collect();
+        let conn = self.connectivity()?;
+        let rn: Vec<_> = conn.ratsnest.iter().filter(|e| e.net == id).collect();
         let _ = writeln!(o, "unrouted: {}", rn.len());
         for e in rn {
             let _ = writeln!(o, "  {} -> {} ({:.2} mm)", self.anchor_name(b, e.a_item, e.a), self.anchor_name(b, e.b_item, e.b), e.length / 1e6);
@@ -472,7 +520,8 @@ impl Engine {
 
     pub fn unrouted(&self, limit: usize) -> R<String> {
         let b = self.board()?;
-        let rn = ticad_conn::ratsnest(b);
+        let conn = self.connectivity()?;
+        let rn = &conn.ratsnest;
         let mut o = format!("{} unrouted connections\n", rn.len());
         for e in rn.iter().take(limit) {
             let _ = writeln!(o, "[{}] {} -> {} ({:.2} mm)", b.net_name(e.net), self.anchor_name(b, e.a_item, e.a), self.anchor_name(b, e.b_item, e.b), e.length / 1e6);
@@ -485,7 +534,8 @@ impl Engine {
 
     /// Items touching a point (or within `radius` mm) on any or one layer.
     pub fn probe(&mut self, at: Point, layer: Option<LayerId>, radius: Nm) -> R<String> {
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         let b = self.board()?;
         let pp = P::from(at);
         let probe = Prim::Cap { a: pp, b: pp, r: radius as f64 };
@@ -561,7 +611,8 @@ impl Engine {
     pub fn placement_score(&self, top: usize) -> R<String> {
         let b = self.board()?;
         let (total, per_fp, nets, planes) = airwires(b);
-        let unrouted: f64 = ratsnest_lines(b).iter().map(|(a, c)| a.dist(*c) / 1e6).sum::<f64>().abs();
+        let conn = self.connectivity()?;
+        let unrouted: f64 = conn.ratsnest.iter().map(|e| e.a.dist(e.b) / 1e6).sum::<f64>().abs();
         let overlaps = courtyard_overlaps(b);
         let mut o = format!(
             "placement: airwire {total:.1} mm over {nets} nets ({planes} plane nets excluded) | unrouted ratsnest {unrouted:.1} mm | courtyard overlaps {}",
@@ -926,7 +977,7 @@ impl Engine {
             b.vias.len(),
             moved,
             ticad_conn::ratsnest(a).len(),
-            ticad_conn::ratsnest(b).len()
+            self.connectivity()?.ratsnest.len()
         ))
     }
 
@@ -934,10 +985,12 @@ impl Engine {
     pub fn drc(&mut self, region: Option<Rect>, limit: usize) -> R<String> {
         let prof = std::env::var_os("TICAD_PROF_DRC").is_some();
         let t_all = std::time::Instant::now();
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         if prof {
             eprintln!("drc: index {:?}", t_all.elapsed());
         }
+        let conn = self.connectivity()?;
         let rev = self.s()?.rev();
         // TICAD_DRC = cpu | gpu | both | auto (default: GPU for large boards).
         let mode = std::env::var("TICAD_DRC").unwrap_or_else(|_| "auto".into());
@@ -1003,7 +1056,7 @@ impl Engine {
         }
         // Per-item and connectivity checks are global and cheap: always run in full.
         let mut v: Vec<Found> = local.clone();
-        v.extend(global_checks(b, &idx).into_iter().map(found));
+        v.extend(global_checks(b, &conn).into_iter().map(found));
         if prof {
             eprintln!("drc: global {:?}", t_all.elapsed());
         }
@@ -1052,12 +1105,12 @@ impl Engine {
     pub fn drc_keys(&mut self, incremental: bool) -> R<std::collections::BTreeSet<String>> {
         // A full check leaves the incremental cache as it was.
         let saved = if incremental { None } else { Some(self.drc_cache.take()) };
-        let idx = self.s_mut()?.index();
         let _ = self.drc(None, 0)?;
+        let conn = self.connectivity()?;
         let b = &self.session.as_ref().unwrap().board;
         let mut keys: std::collections::BTreeSet<String> = self.drc_cache.as_ref().unwrap().1.iter().map(|f| f.key()).collect();
         let bbox_of = std::collections::HashMap::new();
-        keys.extend(global_checks(b, &idx).into_iter().map(|v| Found::new(b, &bbox_of, v).key()));
+        keys.extend(global_checks(b, &conn).into_iter().map(|v| Found::new(b, &bbox_of, v).key()));
         if let Some(c) = saved {
             self.drc_cache = c;
         }
@@ -1210,7 +1263,8 @@ impl Engine {
             Some(l) => Some(self.layer(l)?),
             None => None,
         };
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         let b = self.board()?;
         let start = if let Some((x, y)) = parse_xy(from) {
             Start::Point { at: Point::mm(x, y), layer: layer.unwrap_or(LayerId::F_CU), net }
@@ -1225,7 +1279,7 @@ impl Engine {
                 let (fi, pi) = b.find_pad(&spec).unwrap();
                 let start_layers = b.footprints[fi].pads[pi].layers.copper();
                 let mut best: Option<(f64, LayerId)> = None;
-                for e in ticad_conn::ratsnest(b).iter().filter(|e| e.net == r.net) {
+                for e in self.connectivity()?.ratsnest.iter().filter(|e| e.net == r.net) {
                     for (pt, it) in [(e.a, e.a_item), (e.b, e.b_item)] {
                         if pt == r.start {
                             continue;
@@ -1254,16 +1308,17 @@ impl Engine {
             mm(r.width),
             mm(r.via_size),
             mm(r.via_drill),
-            self.route_targets(b, &r)
+            self.route_targets(b, &r)?
         );
         self.route = Some(r);
         self.route_reply(msg, false)
     }
 
-    fn route_targets(&self, b: &Board, r: &Route) -> String {
+    fn route_targets(&self, b: &Board, r: &Route) -> R<String> {
         // Nearest unrouted targets on this net.
-        let rn = ticad_conn::ratsnest(b);
-        let mut t: Vec<(f64, String)> = rn
+        let conn = self.connectivity()?;
+        let mut t: Vec<(f64, String)> = conn
+            .ratsnest
             .iter()
             .filter(|e| e.net == r.net)
             .flat_map(|e| [(e.a, e.a_item), (e.b, e.b_item)])
@@ -1273,9 +1328,9 @@ impl Engine {
         t.sort_by(|a, b| a.0.total_cmp(&b.0));
         t.dedup_by(|a, b| a.1 == b.1);
         if t.is_empty() {
-            return " | net fully connected".into();
+            return Ok(" | net fully connected".into());
         }
-        format!(" | targets: {}", t.iter().take(4).map(|(d, n)| format!("{n} ({:.2}mm)", d / 1e6)).collect::<Vec<_>>().join(", "))
+        Ok(format!(" | targets: {}", t.iter().take(4).map(|(d, n)| format!("{n} ({:.2}mm)", d / 1e6)).collect::<Vec<_>>().join(", ")))
     }
 
     fn route_reply(&mut self, msg: String, is_error: bool) -> R<Reply> {
@@ -1342,7 +1397,8 @@ impl Engine {
     }
 
     pub fn route_to_pt(&mut self, p: Point) -> R<Reply> {
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         let s = self.session.as_ref().unwrap();
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route (route_begin first)".into()))?;
         let out = r.to(&s.board, &idx, p);
@@ -1354,7 +1410,8 @@ impl Engine {
     /// everything as one undo step (or reject if any repair fails).
     pub fn route_to_shove(&mut self, x: f64, y: f64) -> R<Reply> {
         let target = Point::mm(x, y);
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         let b = self.session.as_ref().unwrap().board.clone();
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
         let first = r.to(&b, &idx, target);
@@ -1372,7 +1429,8 @@ impl Engine {
                 ops.extend(p.added.iter().cloned().map(Op::AddTrack));
                 ops.extend(p.added_vias.iter().cloned().map(Op::AddVia));
                 self.apply(ops)?;
-                let idx2 = self.s_mut()?.index();
+                let ix2 = self.item_index()?;
+                let idx2 = ix2.copper();
                 let b2 = self.session.as_ref().unwrap().board.clone();
                 let r = self.route.as_mut().unwrap();
                 let o = r.to(&b2, &idx2, target);
@@ -1427,7 +1485,7 @@ impl Engine {
         }
         // Repair the connections the rip-up broke, with our route as an obstacle.
         let nets: std::collections::BTreeSet<NetId> = removed.iter().map(|t| t.net).collect();
-        let before: usize = ticad_conn::ratsnest(&b).iter().filter(|e| nets.contains(&e.net)).count();
+        let before: usize = self.connectivity()?.ratsnest.iter().filter(|e| nets.contains(&e.net)).count();
         let mut b3 = b2.clone();
         for t in &r2.tracks {
             b3.tracks.push(t.clone());
@@ -1496,7 +1554,8 @@ impl Engine {
 
     pub fn route_via(&mut self, layer: &str) -> R<Reply> {
         let l = self.layer(layer)?;
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         let s = self.session.as_ref().unwrap();
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
         let out = r.via(&s.board, &idx, l);
@@ -1528,7 +1587,8 @@ impl Engine {
 
     /// Auto-route (walkaround A*) from the head to a pad ("R12.1") or point ("x,y").
     pub fn route_auto(&mut self, target: &str) -> R<Reply> {
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         let b = &self.session.as_ref().unwrap().board;
         let (pt, layers) = match parse_xy(target) {
             Some((x, y)) => {
@@ -1568,7 +1628,8 @@ impl Engine {
     pub fn route_variants(&mut self, from: &str, to: &str, count: usize) -> R<Reply> {
         use rayon::prelude::*;
         use ticad_route::auto::AutoOptions;
-        let idx = self.s_mut()?.index();
+        let ix = self.item_index()?;
+        let idx = ix.copper();
         let b = &self.session.as_ref().unwrap().board;
         let (tf, tp) = b.find_pad(to.trim_start_matches('@')).ok_or_else(|| EngineError(format!("no pad '{to}'")))?;
         let target = &b.footprints[tf].pads[tp];
@@ -1676,9 +1737,10 @@ impl Engine {
             self.route = Some(r);
             return Err(e);
         }
+        let conn = self.connectivity()?;
+        let rem = conn.ratsnest.iter().filter(|e| e.net == net).count();
+        let total = conn.ratsnest.len();
         let b = self.board()?;
-        let rem = ticad_conn::ratsnest(b).iter().filter(|e| e.net == net).count();
-        let total = ticad_conn::ratsnest(b).len();
         Ok(format!("committed {n} step(s) on [{}]; net unrouted: {rem}; board unrouted: {total}", b.net_name(net)))
     }
 
