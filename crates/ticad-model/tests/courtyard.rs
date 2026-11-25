@@ -125,3 +125,22 @@ fn req_lib_043_heights_for_footprint_and_regions() {
     let again = Session::open(&path).unwrap();
     assert_eq!(again.board.footprints[0].heights, heights);
 }
+
+// req: REQ_LIB_041
+#[test]
+fn req_lib_041_rect_courtyard_keeps_centre_line_with_width() {
+    // A rectangular courtyard drawn with a real 0.05 mm line. The outline stays on the centre line
+    // (the line width is applied when the overlap is tested, not here), so its corners are the
+    // drawn rectangle's corners, and the footprint's own origin still offsets them.
+    let body = "(fp_rect (start 0 0) (end 2 1) (stroke (width 0.05) (type solid)) (fill none) (layer \"F.CrtYd\") (uuid \"rw\"))";
+    let b = board(body);
+    let f = &b.footprints[0];
+    let outline = f.courtyard(LayerId::F_CRTYD).expect("closed rectangle outline");
+    assert_eq!(outline.rings.len(), 1);
+    let ring = &outline.rings[0];
+    assert_eq!(ring.len(), 4);
+    for (x, y) in [(1.0, 2.0), (3.0, 2.0), (3.0, 3.0), (1.0, 3.0)] {
+        assert!(ring.contains(&Point::mm(x, y)), "corner ({x}, {y}) missing from {ring:?}");
+    }
+    assert!(!f.courtyard_open(LayerId::F_CRTYD));
+}

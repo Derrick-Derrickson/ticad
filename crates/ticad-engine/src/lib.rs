@@ -523,10 +523,20 @@ impl Engine {
         let b = self.board()?;
         let me = b.footprint(reference).unwrap();
         let (mr, mp) = (courtyard(me), courtyard_polys(me));
-        let overlaps: Vec<&str> = b.footprints.iter().filter(|o| o.reference != reference && o.layer == me.layer && overlap(&mr, &mp, &courtyard(o), &courtyard_polys(o))).map(|o| o.reference.as_str()).collect();
+        let neighbours = || b.footprints.iter().filter(|o| o.reference != reference && o.layer == me.layer);
+        let overlaps: Vec<&str> = neighbours().filter(|o| overlap(&mr, &mp, &courtyard(o), &courtyard_polys(o))).map(|o| o.reference.as_str()).collect();
+        // An open outline is not checked: name it, with the neighbours whose box it may touch.
+        let mut open: Vec<&str> = Vec::new();
+        if courtyard_is_open(me) {
+            open.push(reference);
+        }
+        open.extend(neighbours().filter(|o| courtyard_is_open(o) && !mr.is_empty() && mr.intersects(&courtyard(o))).map(|o| o.reference.as_str()));
         let mut s = format!("placed {reference} @{} r{}", me.pos, me.angle);
         if !overlaps.is_empty() {
             let _ = write!(s, " (courtyard overlaps: {})", overlaps.join(", "));
+        }
+        if !open.is_empty() {
+            let _ = write!(s, " (courtyard open: {})", open.join(", "));
         }
         Ok(s)
     }
@@ -550,6 +560,11 @@ impl Engine {
         let open = courtyard_open_refs(b);
         if !open.is_empty() {
             let _ = write!(o, " | open courtyard: {}", open.join(", "));
+        }
+        let missing = courtyard_missing_refs(b);
+        if !missing.is_empty() {
+            let shown: Vec<&str> = missing.iter().take(12).copied().collect();
+            let _ = write!(o, " | no courtyard: {} ({})", missing.len(), shown.join(", "));
         }
         o.push('\n');
         let mut v: Vec<(&String, &f64)> = per_fp.iter().collect();
@@ -1840,37 +1855,45 @@ pub fn courtyard(f: &Footprint) -> Rect {
     r
 }
 
-/// A footprint's closed courtyard (both sides) as polygons for the overlap query; None when a
-/// courtyard is open or there is none.
-fn courtyard_polys(f: &Footprint) -> Option<Polys> {
-    let mut p = Polys::new();
+/// A footprint's closed courtyard as one area per side, each grown by half that side's widest
+/// courtyard line (the outline is drawn that far either side of its centre line). None when a
+/// side's outline is open; a footprint with no courtyard gives an empty list.
+fn courtyard_polys(f: &Footprint) -> Option<Vec<Polys>> {
+    let mut out = Vec::new();
     for side in [LayerId::F_CRTYD, LayerId::B_CRTYD] {
         if f.courtyard_open(side) {
             return None;
         }
-        for ring in f.courtyard(side).iter().flat_map(|o| o.rings.iter()) {
+        let Some(outline) = f.courtyard(side) else { continue };
+        let mut p = Polys::new();
+        for ring in &outline.rings {
             let pts: Vec<P> = ring.iter().map(|q| P::new(q.x as f64, q.y as f64)).collect();
             p.push_ring(&pts);
         }
+        let w = f.graphics.iter().filter(|g| g.layer == side).map(|g| g.width).max().unwrap_or(0);
+        out.push(if w > 0 { ticad_geom::poly::offset(p, w as f64 / 2.0, Join::Square) } else { p });
     }
-    (!p.is_empty()).then_some(p)
+    Some(out)
 }
 
-/// Whether two closed courtyards overlap. Touching outlines count, as the bounding-box test did.
-fn outlines_overlap(a: &Polys, b: &Polys) -> bool {
-    let grown = ticad_geom::poly::offset(a.clone(), 1.0, Join::Square);
-    !ticad_geom::poly::intersection(grown, b.clone(), Rule::NonZero).is_empty()
+/// Whether two closed courtyards overlap: some pair of their side areas meets. Touching outlines
+/// count, as the bounding-box test did.
+fn outlines_overlap(a: &[Polys], b: &[Polys]) -> bool {
+    a.iter().any(|p| {
+        let grown = ticad_geom::poly::offset(p.clone(), 1.0, Join::Square);
+        b.iter().any(|q| !ticad_geom::poly::intersection(grown.clone(), q.clone(), Rule::NonZero).is_empty())
+    })
 }
 
 /// Overlap of two courtyards given their boxes and outlines. Needs both outlines closed.
-fn overlap(ra: &Rect, pa: &Option<Polys>, rb: &Rect, pb: &Option<Polys>) -> bool {
+fn overlap(ra: &Rect, pa: &Option<Vec<Polys>>, rb: &Rect, pb: &Option<Vec<Polys>>) -> bool {
     !ra.is_empty() && !rb.is_empty() && ra.intersects(rb) && matches!((pa, pb), (Some(p), Some(q)) if outlines_overlap(p, q))
 }
 
 /// Pairs of same-side footprints whose closed courtyard outlines overlap.
 pub fn courtyard_overlaps(b: &Board) -> Vec<(String, String)> {
     let cy: Vec<Rect> = b.footprints.iter().map(courtyard).collect();
-    let polys: Vec<Option<Polys>> = b.footprints.iter().map(courtyard_polys).collect();
+    let polys: Vec<Option<Vec<Polys>>> = b.footprints.iter().map(courtyard_polys).collect();
     let mut out = Vec::new();
     for i in 0..b.footprints.len() {
         for j in i + 1..b.footprints.len() {
@@ -1883,10 +1906,21 @@ pub fn courtyard_overlaps(b: &Board) -> Vec<(String, String)> {
     out
 }
 
+/// Whether a footprint has an open courtyard outline on either side.
+fn courtyard_is_open(f: &Footprint) -> bool {
+    f.courtyard_open(LayerId::F_CRTYD) || f.courtyard_open(LayerId::B_CRTYD)
+}
+
 /// References of footprints with an open courtyard outline on either side (outline graphics that
 /// do not close), which the overlap query cannot check.
 pub fn courtyard_open_refs(b: &Board) -> Vec<&str> {
-    b.footprints.iter().filter(|f| f.courtyard_open(LayerId::F_CRTYD) || f.courtyard_open(LayerId::B_CRTYD)).map(|f| f.reference.as_str()).collect()
+    b.footprints.iter().filter(|f| courtyard_is_open(f)).map(|f| f.reference.as_str()).collect()
+}
+
+/// References of footprints with no courtyard at all on either side, which the overlap query
+/// leaves out without a closed outline to test.
+pub fn courtyard_missing_refs(b: &Board) -> Vec<&str> {
+    b.footprints.iter().filter(|f| f.courtyard(LayerId::F_CRTYD).is_none() && f.courtyard(LayerId::B_CRTYD).is_none() && !courtyard_is_open(f)).map(|f| f.reference.as_str()).collect()
 }
 
 /// Airwires: per non-plane net, the minimum spanning tree over its pad centres.
