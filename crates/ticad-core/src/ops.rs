@@ -770,8 +770,10 @@ fn replace_item(b: &mut Board, item: Item) -> Result<Op, OpError> {
         // refresh, so it is refused here rather than lost.
         let id = b.tables.by_uuid(&uuid).ok_or_else(|| missing(kind, &uuid))?;
         let old = b.tables.get(id).expect("indexed table is live");
-        if (old.source.is_generated() || t.source.is_generated()) && old.cells != t.cells {
-            let source = if old.source.is_generated() { old.source } else { t.source };
+        // A replace that also changes the source (set, clear or switch it) may change the cells: that
+        // is how undo and redo restore hand cells over a regenerated table.
+        if old.source.is_generated() && old.source == t.source && old.cells != t.cells {
+            let source = old.source;
             let name = match source {
                 ticad_model::annot::TableSource::LayerStack => "layer stack",
                 _ => "board characteristics",

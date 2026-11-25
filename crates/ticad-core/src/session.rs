@@ -109,7 +109,7 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
 /// rules, the copper and holes the characteristics read, or a table itself. Ops on other things
 /// (graphics, zone fills, net names) leave every generated table as it is.
 fn feeds_tables(op: &Op) -> bool {
-    let feeds_item = |i: &Item| matches!(i, Item::Track(_) | Item::Via(_) | Item::Pad(_) | Item::Footprint(_) | Item::Stackup(_) | Item::Table(_));
+    let feeds_item = |i: &Item| matches!(i, Item::Track(_) | Item::Via(_) | Item::Pad(_) | Item::Footprint(_) | Item::Stackup(_) | Item::Table(_) | Item::Graphic(_));
     match op {
         Op::Group(ops) => ops.iter().any(feeds_tables),
         Op::SetZoneFills { .. } | Op::SetNet { .. } | Op::SetNetGroups(_) => false,
@@ -126,7 +126,7 @@ fn feeds_tables(op: &Op) -> bool {
         | Op::SetSetting { .. }
         | Op::SetNetclasses { .. } => true,
         Op::Add(item) | Op::Insert { item, .. } | Op::Replace(item) => feeds_item(item),
-        Op::Remove(r) => matches!(r.kind, ItemKind::Track | ItemKind::Via | ItemKind::Pad | ItemKind::Footprint | ItemKind::Stackup | ItemKind::Table),
+        Op::Remove(r) => matches!(r.kind, ItemKind::Track | ItemKind::Via | ItemKind::Pad | ItemKind::Footprint | ItemKind::Stackup | ItemKind::Table | ItemKind::Graphic),
     }
 }
 

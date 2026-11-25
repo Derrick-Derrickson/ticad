@@ -196,3 +196,51 @@ fn source_is_a_writable_property_of_tables() {
     let r = call(&mut e, "object.set", &[("target", uuid.as_str()), ("props", "Source=bogus")]);
     assert!(r.is_error, "an unknown source is refused");
 }
+
+#[test]
+// req: REQ_BRD_052
+fn setting_source_on_hand_cells_undoes_and_redoes() {
+    let (_dir, mut e) = engine_on_copy("source_undo");
+    let uuid = add_table(&mut e, "Position=150mm 20mm");
+    let mut hand = table(&e, &uuid);
+    assert_eq!(hand.source, TableSource::None);
+    hand.column_widths = vec![20_000_000];
+    hand.row_heights = vec![5_000_000];
+    hand.cells = vec![Cell::new("hand written")];
+    e.apply(vec![Op::Replace(Item::Table(hand.clone()))]).unwrap();
+    let hand = table(&e, &uuid);
+
+    let r = call(&mut e, "object.set", &[("target", uuid.as_str()), ("props", "Source=layer_stack")]);
+    assert!(!r.is_error, "{}", r.text);
+    let generated = table(&e, &uuid);
+    assert_eq!(generated.source, TableSource::LayerStack);
+    assert_ne!(generated.cells, hand.cells);
+
+    e.undo().unwrap();
+    assert_eq!(table(&e, &uuid), hand, "undo restores the hand cells and no source");
+    e.redo().unwrap();
+    assert_eq!(table(&e, &uuid), generated, "redo regenerates the table");
+    e.undo().unwrap();
+    assert_eq!(table(&e, &uuid), hand);
+}
+
+#[test]
+// req: REQ_BRD_053
+fn characteristics_table_follows_the_board_outline() {
+    use ticad_model::{Graphic, GraphicGeom, Shape};
+    let (_dir, mut e) = engine_on_copy("outline");
+    let uuid = add_table(&mut e, "Source=board_characteristics Position=150mm 60mm");
+    let before = table(&e, &uuid);
+    let row = row_named(&before, "Board size (mm)");
+    let seg = Graphic {
+        geom: GraphicGeom::Simple(Shape::Segment { a: Point::mm(500.0, 500.0), b: Point::mm(510.0, 500.0) }),
+        layer: LayerId::EDGE_CUTS,
+        width: 100_000,
+        filled: false,
+        net: Default::default(),
+        uuid: "00000000-0000-4000-8000-0000000000e1".to_owned(),
+    };
+    e.apply(vec![Op::Add(Item::Graphic(seg))]).unwrap();
+    let after = table(&e, &uuid);
+    assert_ne!(cell(&after, row, 1), cell(&before, row, 1), "the board size follows the outline");
+}
