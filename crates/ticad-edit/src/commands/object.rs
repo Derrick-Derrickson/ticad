@@ -151,7 +151,7 @@ fn setting_get(b: &Board, path: &str) -> Option<Value> {
 }
 
 /// A target after resolution: the design settings, or one item by kind and UUID.
-enum Target {
+pub(crate) enum Target {
     Design,
     Object(ItemRef),
 }
@@ -173,7 +173,7 @@ fn kind_named(s: &str) -> Result<ItemKind, String> {
 }
 
 /// Resolve a target: `design`, a UUID, a footprint reference (`U3`), a pad (`U3.7`) or a name.
-fn resolve(b: &Board, t: &str) -> Result<Target, String> {
+pub(crate) fn resolve(b: &Board, t: &str) -> Result<Target, String> {
     if t == "design" {
         return Ok(Target::Design);
     }
