@@ -66,6 +66,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     s.example = Some("board.info".into());
     s.mcp_name = Some("board_info".into());
     s.tl_short = Some("?i".into());
+    s.read_only = true;
     reg.register(s, Box::new(|e: &mut Engine, _| reply(e.info())))?;
 
     let mut s = spec("board.new", "New board", "Create an empty board file (refuses to overwrite) and open it.");

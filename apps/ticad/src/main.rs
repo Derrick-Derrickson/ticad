@@ -747,10 +747,14 @@ fn exittest(args: &[String]) {
 /// Persistent engine: each connection sends tl text (until EOF); lines run in order and stop at
 /// the first line needing attention, like the streaming harness. Views are written to PNG files.
 fn serve(port: &str, board: &str) {
-    let mut e = open(board);
-    let mut st = ticad_dsl::serve::ServeState::new(port);
+    // The board lives on its commit thread; each request is answered through the handle.
+    let h = std::sync::Arc::new(ticad_engine::handle::EngineHandle::spawn(open(board)));
+    let st = std::sync::Arc::new(ticad_dsl::serve::ServeState::new(port));
     eprintln!("ticad serve: {board} on 127.0.0.1:{port}  (watch it live: ticad gui --attach {port})");
-    if let Err(err) = ticad_dsl::serve::listen(port, |text| ticad_dsl::serve::handle(&mut e, &mut st, &text)) {
+    if let Err(err) = ticad_dsl::serve::listen(port, move |text| {
+        let mut target: &ticad_engine::handle::EngineHandle = &h;
+        ticad_dsl::serve::handle(&mut target, &st, &text)
+    }) {
         eprintln!("ticad serve: 127.0.0.1:{port}: {err}");
         std::process::exit(1);
     }

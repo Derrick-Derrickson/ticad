@@ -278,14 +278,15 @@ fn req_ui_232_registry_keeps_the_functions_of_its_own_scan() {
 fn req_ui_232_mcp_tools_follow_a_reload() {
     let s = Scratch::new("ui232_mcp");
     s.write("alpha", &titled("first", "First"));
-    let engine = Arc::new(Mutex::new(engine_with(&s)));
-    let server = TicadServer::shared(engine.clone());
+    let handle = ticad_mcp::spawn_engine(engine_with(&s));
+    let server = TicadServer::shared(handle.clone());
     let names = |srv: &TicadServer| srv.tool_list().iter().map(|t| t.name.to_string()).collect::<Vec<_>>();
     assert!(names(&server).contains(&"plugin_first".to_string()), "the tool is listed at first");
 
     s.remove("alpha");
     s.write("beta", &titled("second", "Second"));
-    reload(&mut engine.lock().unwrap_or_else(|p| p.into_inner()));
+    let r = handle.invoke_wait("plugin.reload", Params::new());
+    assert!(!r.is_error, "plugin.reload failed: {}", r.text);
     let tools = names(&server);
     assert!(!tools.contains(&"plugin_first".to_string()), "a removed plugin's tool leaves: {tools:?}");
     assert!(tools.contains(&"plugin_second".to_string()), "a new plugin's tool appears: {tools:?}");

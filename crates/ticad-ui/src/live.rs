@@ -30,7 +30,7 @@ impl Remote {
         let (tx, rx) = channel::<(String, Sender<String>)>();
         let p = port.to_owned();
         std::thread::spawn(move || {
-            let res = serve::listen(&p, |text| {
+            let res = serve::listen(&p, move |text| {
                 let (rtx, rrx) = channel();
                 if tx.send((text, rtx)).is_err() {
                     return "the GUI has closed\n".into();

@@ -257,9 +257,9 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                     return Reply::error(err.0);
                 }
             }
-            let r = e.finish(p.num("seconds").unwrap(), p.bool("rip").unwrap());
+            let r = e.finish_reply(p.num("seconds").unwrap(), p.bool("rip").unwrap());
             e.auto_layers = saved;
-            tx(r)
+            r
         }),
     )?;
     reg.register(

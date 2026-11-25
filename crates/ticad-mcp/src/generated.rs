@@ -4,6 +4,7 @@ use rmcp::model::{CallToolResult, JsonObject, Tool};
 use serde_json::{json, Value as Json};
 use ticad_edit::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::{Params, Value};
+use ticad_engine::handle::EngineHandle;
 use ticad_engine::Engine;
 
 /// Tool name of a command: its `mcp_name`, else the ID with `.` replaced by `_`.
@@ -137,8 +138,31 @@ pub fn to_params(spec: &CommandSpec, args: Option<&JsonObject>) -> Result<Params
     Ok(p)
 }
 
-/// Run the command behind tool `name`; `None` when no command has that tool name.
-pub fn call(reg: &Registry, engine: &mut Engine, name: &str, args: Option<&JsonObject>) -> Option<CallToolResult> {
+/// Whether the command can be answered from a snapshot: it is declared read-only and uses no
+/// state of the live engine beyond the board. `view.render` draws with the engine's GPU, scene and
+/// active route, and `plugin.reload` replaces the engine's registry, so both stay on the commit
+/// thread.
+fn answers_from_snapshot(spec: &CommandSpec) -> bool {
+    spec.read_only && !matches!(spec.id.as_str(), "view.render" | "plugin.reload")
+}
+
+/// Run the command behind tool `name` on `handle`, and wait for its reply (read-only commands are answered from the newest snapshot, the rest on the commit thread);
+/// `None` when no command has that tool name.
+pub fn call(reg: &Registry, handle: &EngineHandle, name: &str, args: Option<&JsonObject>) -> Option<CallToolResult> {
+    let spec = reg.iter().find(|s| tool_name(s) == name)?;
+    let reply = match to_params(spec, args) {
+        // A read-only command is answered from the newest snapshot, so it never waits behind a
+        // job or a slow command on the commit thread.
+        Ok(p) if answers_from_snapshot(spec) => handle.invoke_read(&spec.id, p),
+        Ok(p) => handle.invoke_wait(&spec.id, p),
+        Err(m) => ticad_engine::Reply::error(format!("{}: {m}", spec.id)),
+    };
+    crate::to_result(Ok(reply)).ok()
+}
+
+/// Run the command behind tool `name` directly on `engine` (for a caller that owns the engine);
+/// `None` when no command has that tool name.
+pub fn call_engine(reg: &Registry, engine: &mut Engine, name: &str, args: Option<&JsonObject>) -> Option<CallToolResult> {
     let spec = reg.iter().find(|s| tool_name(s) == name)?;
     let reply = match to_params(spec, args) {
         Ok(p) => reg.invoke(engine, &spec.id, p),

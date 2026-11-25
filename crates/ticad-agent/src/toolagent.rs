@@ -40,7 +40,7 @@ fn call(e: &mut Engine, reg: &Registry, deny: &[String], name: &str, a: &Value) 
     if denied(reg, deny, name) {
         return (vec![json!({"type": "text", "text": format!("'{name}' is not available in this session")})], true);
     }
-    let Some(res) = ticad_mcp::generated::call(reg, e, name, a.as_object()) else {
+    let Some(res) = ticad_mcp::generated::call_engine(reg, e, name, a.as_object()) else {
         return (vec![json!({"type": "text", "text": format!("unknown tool {name}")})], true);
     };
     let v = serde_json::to_value(&res).unwrap_or(Value::Null);
