@@ -417,6 +417,7 @@ fn active_view(b: &Board) -> Vec<Footprint> {
 fn dummy() -> Footprint {
     Footprint {
         zones: Vec::new(),
+        heights: Default::default(),
         lib_id: String::new(),
         reference: String::new(),
         value: String::new(),

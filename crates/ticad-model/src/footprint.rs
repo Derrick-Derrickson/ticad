@@ -1,8 +1,40 @@
 //! Footprints.
 
-use crate::board::{Graphic, Pad, Zone};
+use std::collections::BTreeMap;
+
+use crate::board::{Graphic, GraphicGeom, Pad, Shape, Zone};
+use crate::ext::{self, ExtError, Value};
+use crate::geom::arc_points;
 use crate::layer::LayerId;
 use crate::units::{Nm, Point};
+use ticad_sexpr::Sexpr;
+
+/// Extension property (footprint node) holding the component heights.
+pub const HEIGHTS_KEY: &str = "heights";
+/// Sampling error for arcs in an outline, in nm (1 um).
+const OUTLINE_ERR: f64 = 1_000.0;
+
+/// A closed outline in absolute board coordinates: one or more rings, each a list of vertices
+/// with the closing edge implied.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Polygon {
+    pub rings: Vec<Vec<Point>>,
+}
+
+/// A minimum and a maximum component height, in nm above the board.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Height {
+    pub min: Nm,
+    pub max: Nm,
+}
+
+/// The heights of a footprint and of its named outline regions. The region names are free text
+/// chosen by the user; the model holds no outline geometry for them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Heights {
+    pub footprint: Option<Height>,
+    pub regions: BTreeMap<String, Height>,
+}
 
 /// Text style of a field.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,10 +126,40 @@ pub struct Footprint {
     /// Component classes the footprint belongs to (`component_class` nodes, KiCad 9 and later);
     /// design-rule scopes select them with `A.ComponentClass` (REQ_LIB_055, REQ_RUL_032).
     pub component_class: Vec<String>,
+    /// Component heights (`ticad:heights` extension property), see `read_heights`.
+    pub heights: Heights,
     pub uuid: String,
 }
 
 impl Footprint {
+    /// The courtyard outline on `side` (`F_CRTYD` or `B_CRTYD`): the courtyard graphics on that
+    /// layer joined into closed rings. Rectangles, circles and polygons are rings already;
+    /// segments and arcs are chained by their end points, arcs sampled to 1 um. None when there
+    /// is no closed outline on that side, including when some pieces do not join (see
+    /// `courtyard_open`); an open courtyard is never closed silently.
+    pub fn courtyard(&self, side: LayerId) -> Option<Polygon> {
+        let mut rings = Vec::new();
+        let mut pieces: Vec<Vec<Point>> = Vec::new();
+        for g in self.graphics.iter().filter(|g| g.layer == side) {
+            match &g.geom {
+                GraphicGeom::Simple(Shape::Segment { a, b }) => pieces.push(vec![*a, *b]),
+                GraphicGeom::Simple(Shape::Arc { start, mid, end }) => pieces.push(arc_points(*start, *mid, *end, OUTLINE_ERR)),
+                GraphicGeom::Simple(Shape::Rect { a, b }) => rings.push(vec![*a, Point::new(b.x, a.y), *b, Point::new(a.x, b.y)]),
+                GraphicGeom::Simple(Shape::Circle { center, radius }) => rings.push(circle_ring(*center, *radius)),
+                GraphicGeom::Poly(pts) => rings.push(pts.clone()),
+                GraphicGeom::Text { .. } => {}
+            }
+        }
+        rings.extend(join_pieces(pieces)?);
+        (!rings.is_empty()).then_some(Polygon { rings })
+    }
+
+    /// Whether the courtyard on `side` has outline graphics that do not form a closed outline.
+    pub fn courtyard_open(&self, side: LayerId) -> bool {
+        let outline = self.graphics.iter().any(|g| g.layer == side && !matches!(g.geom, GraphicGeom::Text { .. }));
+        outline && self.courtyard(side).is_none()
+    }
+
     pub fn has_attr(&self, a: &str) -> bool {
         self.attrs.has(a)
     }
@@ -242,5 +304,83 @@ impl Attrs {
             "allow_soldermask_bridges" => self.allow_soldermask_bridges,
             other => self.unknown.iter().any(|x| x == other),
         }
+    }
+}
+
+/// Circle of `r` around `c` as a ring of 72 vertices.
+fn circle_ring(c: Point, r: Nm) -> Vec<Point> {
+    (0..72)
+        .map(|i| {
+            let t = std::f64::consts::TAU * i as f64 / 72.0;
+            Point::new(c.x + (r as f64 * t.cos()).round() as Nm, c.y + (r as f64 * t.sin()).round() as Nm)
+        })
+        .collect()
+}
+
+/// Join open pieces end to end into closed rings. None if a piece cannot be closed.
+fn join_pieces(mut pieces: Vec<Vec<Point>>) -> Option<Vec<Vec<Point>>> {
+    let mut rings = Vec::new();
+    while let Some(mut ring) = pieces.pop() {
+        loop {
+            let start = ring[0];
+            if ring.len() > 2 && ring.last() == Some(&start) {
+                ring.pop();
+                rings.push(ring);
+                break;
+            }
+            let end = *ring.last()?;
+            let i = pieces.iter().position(|p| p[0] == end || p[p.len() - 1] == end)?;
+            let mut p = pieces.swap_remove(i);
+            if p[0] != end {
+                p.reverse();
+            }
+            ring.extend(p.into_iter().skip(1));
+        }
+    }
+    Some(rings)
+}
+
+/// Read the `ticad:heights` property of footprint node `e` into `f`.
+pub fn read_heights(e: &Sexpr, f: &mut Footprint) {
+    let Some(Value::Map(m)) = ext::get_value(e, HEIGHTS_KEY) else {
+        f.heights = Heights::default();
+        return;
+    };
+    f.heights = Heights {
+        footprint: m.get("footprint").and_then(height_from),
+        regions: match m.get("regions") {
+            Some(Value::Map(r)) => r.iter().filter_map(|(k, v)| Some((k.clone(), height_from(v)?))).collect(),
+            _ => BTreeMap::new(),
+        },
+    };
+}
+
+/// Write the heights of `f` into its footprint node `e`; the property is removed when there are none.
+pub fn write_heights(e: &mut Sexpr, f: &Footprint) -> Result<(), ExtError> {
+    if f.heights == Heights::default() {
+        ext::remove(e, HEIGHTS_KEY);
+        return Ok(());
+    }
+    let mut m = BTreeMap::new();
+    if let Some(h) = &f.heights.footprint {
+        m.insert("footprint".to_owned(), height_value(h));
+    }
+    if !f.heights.regions.is_empty() {
+        m.insert("regions".to_owned(), Value::Map(f.heights.regions.iter().map(|(k, h)| (k.clone(), height_value(h))).collect()));
+    }
+    ext::set_value(e, HEIGHTS_KEY, &Value::Map(m))
+}
+
+fn height_value(h: &Height) -> Value {
+    Value::List(vec![Value::Length(h.min), Value::Length(h.max)])
+}
+
+fn height_from(v: &Value) -> Option<Height> {
+    match v {
+        Value::List(x) => match x.as_slice() {
+            [Value::Length(min), Value::Length(max)] => Some(Height { min: *min, max: *max }),
+            _ => None,
+        },
+        _ => None,
     }
 }

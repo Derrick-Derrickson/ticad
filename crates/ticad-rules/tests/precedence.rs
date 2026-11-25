@@ -38,6 +38,9 @@ fn pad(net: NetId, clearance: Option<Nm>, mask_margin: Option<Nm>) -> Pad {
         thermal_gap: None,
         thermal_bridge_width: None,
         thermal_bridge_angle: None,
+        pin_function: None,
+        pin_type: None,
+        pad_to_die: None,
         fab_property: Default::default(),
         uuid: "p-1".into(),
     }
@@ -47,6 +50,7 @@ fn pad(net: NetId, clearance: Option<Nm>, mask_margin: Option<Nm>) -> Pad {
 fn footprint(b: &mut Board, p: Pad) {
     b.footprints.push(Footprint {
         zones: Vec::new(),
+        heights: Default::default(),
         lib_id: "Test:Pad".into(),
         reference: "U1".into(),
         value: "x".into(),

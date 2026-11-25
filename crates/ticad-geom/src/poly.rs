@@ -19,6 +19,8 @@ pub enum Rule {
 pub enum Join {
     Round,
     Square,
+    /// Sharp corners (Clipper's mitre join, limit 2): right angles stay square.
+    Miter,
 }
 
 /// Line-end treatment when stroking an open polyline.
@@ -122,6 +124,7 @@ pub fn offset(a: Polys, delta: f64, join: Join) -> Polys {
     let j = match join {
         Join::Round => JoinType::Round,
         Join::Square => JoinType::Square,
+        Join::Miter => JoinType::Miter,
     };
     Polys::from_paths(clipper2::inflate::<One>(a.paths(), delta, j, EndType::Polygon, 2.0))
 }
@@ -140,6 +143,7 @@ pub fn stroke(pts: &[P], half_width: f64, join: Join, end: End) -> Polys {
     let j = match join {
         Join::Round => JoinType::Round,
         Join::Square => JoinType::Square,
+        Join::Miter => JoinType::Miter,
     };
     let e = match end {
         End::Round => EndType::Round,

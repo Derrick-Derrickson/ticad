@@ -40,6 +40,9 @@ fn pad(number: &str, net: NetId) -> Pad {
         thermal_gap: None,
         thermal_bridge_width: None,
         thermal_bridge_angle: None,
+        pin_function: None,
+        pin_type: None,
+        pad_to_die: None,
         fab_property: Default::default(),
         uuid: format!("p-{number}"),
     }
@@ -49,6 +52,7 @@ fn pad(number: &str, net: NetId) -> Pad {
 fn footprint(reference: &str, a: NetId, b: NetId) -> Footprint {
     Footprint {
         zones: Vec::new(),
+        heights: Default::default(),
         lib_id: "Resistor_SMD:R_0603".into(),
         reference: reference.into(),
         value: "10k".into(),
