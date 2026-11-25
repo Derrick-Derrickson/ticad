@@ -8,6 +8,7 @@ use crate::item::ItemKind;
 use crate::layer::{LayerId, LayerSet};
 use crate::numeric::{parse_length, LengthUnit};
 use crate::padstack::{BackDrillCut, BackDrillStop, Face, LayerShape, Padstack, PadstackMode, PostMachining, PostMachiningMode, TestPoint, TestPointKind};
+use crate::stack::LayerUid;
 use crate::units::{fmt_mm, Nm, Point};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -282,7 +283,9 @@ fn layer_sizes_get(ps: &Padstack) -> String {
     ps.layers.iter().map(|(l, s)| format!("{}:{}", l.name(), size(s))).collect::<Vec<_>>().join(",")
 }
 
-fn layer_sizes_set(ps: &mut Padstack, default: PadShape, s: &str) -> Result<(), ValueError> {
+/// `round` is set for a via, which is always round: a size with two sides is an error there, since
+/// the via form writes one size and would silently drop the other side.
+fn layer_sizes_set(ps: &mut Padstack, default: PadShape, round: bool, s: &str) -> Result<(), ValueError> {
     const P: &str = "Layer_Size";
     if s.is_empty() {
         ps.layers.clear();
@@ -296,6 +299,11 @@ fn layer_sizes_set(ps: &mut Padstack, default: PadShape, s: &str) -> Result<(), 
     for part in s.split(',') {
         let (name, size) = part.split_once(':').ok_or_else(|| invalid(P, s))?;
         let layer = LayerId::from_name(name).filter(|l| l.is_copper()).ok_or_else(|| invalid(P, s))?;
+        // In front_inner_back mode only F.Cu, In1.Cu and B.Cu hold a size: every other inner layer
+        // uses In1.Cu's (see `Padstack::layer_shape`), so a size on them would never be used.
+        if ps.mode == PadstackMode::FrontInnerBack && !matches!(layer, LayerId::F_CU | LayerId::B_CU) && layer != LayerId::inner(1) {
+            return Err(invalid(P, s));
+        }
         let dims = match size.split_once('x') {
             Some((w, h)) => (len_parse(P, w)?, len_parse(P, h)?),
             None => {
@@ -303,6 +311,9 @@ fn layer_sizes_set(ps: &mut Padstack, default: PadShape, s: &str) -> Result<(), 
                 (d, d)
             }
         };
+        if round && dims.0 != dims.1 {
+            return Err(invalid(P, s));
+        }
         parsed.push((layer, dims));
     }
     for (layer, size) in parsed {
@@ -313,20 +324,26 @@ fn layer_sizes_set(ps: &mut Padstack, default: PadShape, s: &str) -> Result<(), 
     Ok(())
 }
 
-/// A back-drill cut as `stub:0.5mm,size:0.4mm`; empty when the face has none (REQ_LIB_013).
-/// A cut that stops at a copper layer reads as `layer` and cannot be written back here, since the
-/// layer is kept by stack identity and the board's stack is not in reach of a property.
+/// A back-drill cut as `stub:0.5mm,size:0.4mm` or `layer:In2.Cu,size:0.4mm`; empty when the face
+/// has none (REQ_LIB_013). A layer stop is kept by stack identity, so the table reads it as
+/// `layer:#N`; the command layer turns `#N` into the layer's name with `back_drill_name`, and a
+/// name into `#N` on the way in with `back_drill_resolve`.
 fn cut_get(cut: Option<&BackDrillCut>) -> String {
     match cut {
         None => String::new(),
         Some(c) => {
             let stop = match &c.stop {
                 BackDrillStop::Stub(n) => format!("stub:{}", fmt_mm(*n)),
-                BackDrillStop::Layer(_) => "layer".to_owned(),
+                BackDrillStop::Layer(uid) => format!("layer:#{}", uid.0),
             };
             format!("{stop},size:{}", fmt_mm(c.size))
         }
     }
+}
+
+/// A stack identity as `#N`, the form a layer stop takes once a name has been resolved.
+fn stack_uid_parse(property: &'static str, s: &str) -> Result<LayerUid, ValueError> {
+    s.strip_prefix('#').and_then(|n| n.parse::<u32>().ok()).filter(|&n| n != 0).map(LayerUid).ok_or_else(|| invalid(property, s))
 }
 
 fn cut_set(property: &'static str, cut: &mut Option<BackDrillCut>, s: &str) -> Result<(), ValueError> {
@@ -334,17 +351,48 @@ fn cut_set(property: &'static str, cut: &mut Option<BackDrillCut>, s: &str) -> R
         *cut = None;
         return Ok(());
     }
-    let (mut stub, mut size) = (None, None);
+    let (mut stop, mut size) = (None, None);
     for part in s.split(',') {
         match part.split_once(':') {
-            Some(("stub", v)) => stub = Some(len_parse(property, v)?),
+            Some(("stub", v)) => stop = Some(BackDrillStop::Stub(len_parse(property, v)?)),
+            Some(("layer", v)) => stop = Some(BackDrillStop::Layer(stack_uid_parse(property, v)?)),
             Some(("size", v)) => size = Some(len_parse(property, v)?),
             _ => return Err(invalid(property, s)),
         }
     }
-    let (Some(stub), Some(size)) = (stub, size) else { return Err(invalid(property, s)) };
-    *cut = Some(BackDrillCut { stop: BackDrillStop::Stub(stub), size });
+    let (Some(stop), Some(size)) = (stop, size) else { return Err(invalid(property, s)) };
+    *cut = Some(BackDrillCut { stop, size });
     Ok(())
+}
+
+/// Rewrite the layer names in a back-drill value to stack identities (`layer:In2.Cu,size:0.4mm`
+/// becomes `layer:#7,size:0.4mm`), the form the table accepts. `uid_of` finds a copper layer by
+/// name; a name it does not know is an error. The board's stack is needed, so the command layer
+/// calls this before `object.set` (REQ_LIB_013).
+pub fn back_drill_resolve(property: &'static str, s: &str, uid_of: impl Fn(&str) -> Option<LayerUid>) -> Result<String, ValueError> {
+    let mut parts = Vec::new();
+    for part in s.split(',') {
+        match part.split_once(':') {
+            Some(("layer", name)) => {
+                let uid = uid_of(name).ok_or_else(|| invalid(property, s))?;
+                parts.push(format!("layer:#{}", uid.0));
+            }
+            _ => parts.push(part.to_owned()),
+        }
+    }
+    Ok(parts.join(","))
+}
+
+/// The reverse of `back_drill_resolve` for `Backdrill_*` text read from the table: a layer stop
+/// becomes its layer name. A stop whose identity `name_of` does not know stays as `#N`.
+pub fn back_drill_name(s: &str, name_of: impl Fn(LayerUid) -> Option<String>) -> String {
+    s.split(',')
+        .map(|part| match part.strip_prefix("layer:#").and_then(|n| n.parse::<u32>().ok()) {
+            Some(n) => name_of(LayerUid(n)).map_or_else(|| part.to_owned(), |name| format!("layer:{name}")),
+            None => part.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// A back-drill from one face (`Backdrill_Top`, `Backdrill_Bottom`), read and written through
@@ -532,7 +580,7 @@ impl Reflect for Via {
                 get: |t| Value::Str(layer_sizes_get(&t.padstack)),
                 set: Some(|t, v| {
                     let Value::Str(s) = v else { return Err(wrong("Layer_Size", ValueType::Str)) };
-                    layer_sizes_set(&mut t.padstack, PadShape::Circle, &s)
+                    layer_sizes_set(&mut t.padstack, PadShape::Circle, true, &s)
                 }),
             },
             backdrill!("Backdrill_Top", padstack, top),
@@ -636,7 +684,7 @@ impl Reflect for Pad {
                 set: Some(|t, v| {
                     let Value::Str(s) = v else { return Err(wrong("Layer_Size", ValueType::Str)) };
                     let default = t.shape.clone();
-                    layer_sizes_set(&mut t.padstack, default, &s)
+                    layer_sizes_set(&mut t.padstack, default, false, &s)
                 }),
             },
             // The hole (REQ_LIB_011): its size (equal sides for a round hole, unequal for a slot)
