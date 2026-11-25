@@ -240,6 +240,10 @@ impl Engine {
     pub fn board(&self) -> R<&Board> {
         Ok(&self.s()?.board)
     }
+    /// The file of the open board, if it has one.
+    pub fn board_path(&self) -> Option<std::path::PathBuf> {
+        self.session.as_ref().and_then(|s| s.path.clone())
+    }
 
     /// Resolve a layer name, mapping "L1".."Ln" to the copper stack.
     pub fn layer(&self, s: &str) -> R<LayerId> {
