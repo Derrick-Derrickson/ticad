@@ -4,7 +4,7 @@
 //! registry or on a corpus board. Each board is a minimal file in a temporary directory that the
 //! guard removes on drop.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::thread;
@@ -34,7 +34,8 @@ impl Drop for TmpDir {
 }
 
 /// Test commands: `commit` makes one revision (`n` is echoed back with the new revision),
-/// `thread` names the thread that ran it, and `panic` panics.
+/// `open` opens the board at `path` (as `board.open` does), `thread` names the thread that ran
+/// it, and `panic` panics.
 struct TestCommands;
 
 impl Dispatch for TestCommands {
@@ -47,6 +48,10 @@ impl Dispatch for TestCommands {
                 s.replace_board(board);
                 Reply::text(format!("{n} rev {}", s.rev()))
             }
+            "open" => match engine.open(Path::new(params.str("path").unwrap_or(""))) {
+                Ok(s) => Reply::text(s),
+                Err(e) => Reply::error(e.to_string()),
+            },
             "thread" => Reply::text(format!("{:?}", thread::current().id())),
             "panic" => panic!("boom"),
             other => Reply::error(format!("unknown test command {other}")),
@@ -57,14 +62,26 @@ impl Dispatch for TestCommands {
     }
 }
 
-/// Write a minimal board into a fresh temporary directory and open an engine on it.
-fn engine_on_new_board(name: &str) -> (Engine, TmpDir) {
+/// Write a minimal board into a fresh temporary directory. The guard removes the directory.
+fn write_board(name: &str) -> (PathBuf, TmpDir) {
     let dir = TmpDir(std::env::temp_dir().join(format!("ticad-handle-{name}-{}", std::process::id())));
     std::fs::create_dir_all(&dir.0).unwrap();
     let path = dir.0.join("b.kicad_pcb");
     std::fs::write(&path, PCB).unwrap();
+    (path, dir)
+}
+
+/// An engine with the test commands and no board open.
+fn empty_engine() -> Engine {
     let mut e = Engine::new();
     e.set_dispatch(Arc::new(TestCommands));
+    e
+}
+
+/// Write a minimal board into a fresh temporary directory and open an engine on it.
+fn engine_on_new_board(name: &str) -> (Engine, TmpDir) {
+    let (path, dir) = write_board(name);
+    let mut e = empty_engine();
     e.open(&path).unwrap();
     (e, dir)
 }
@@ -155,4 +172,68 @@ fn handle_two_boards_two_commit_threads() {
     assert_eq!(h2.invoke_wait("commit", commit(3)).text, "3 rev 1");
     assert_eq!(h1.latest().unwrap().rev, 2);
     assert_eq!(h2.latest().unwrap().rev, 1);
+}
+
+#[test]
+fn handle_latest_is_none_without_a_board() {
+    let h = EngineHandle::spawn(empty_engine());
+    assert!(h.latest().is_none());
+    assert!(h.changes().is_none());
+}
+
+#[test]
+fn handle_latest_follows_board_open() {
+    let (a, _da) = write_board("latest-a");
+    let (b, _db) = write_board("latest-b");
+    // Spawned with no board: a board opened through the handle is still what `latest` reads.
+    let h = EngineHandle::spawn(empty_engine());
+    assert!(!h.invoke_wait("open", Params::new().text("path", &a.display().to_string())).is_error);
+    assert_eq!(h.latest().expect("board open").rev, 0);
+    assert_eq!(h.invoke_wait("commit", commit(1)).text, "1 rev 1");
+    assert_eq!(h.invoke_wait("commit", commit(2)).text, "2 rev 2");
+    assert_eq!(h.latest().unwrap().rev, 2);
+
+    // A second board replaces the first. `latest` must show the new board, not the old one's
+    // frozen snapshot.
+    let held = h.latest().unwrap();
+    assert!(!h.invoke_wait("open", Params::new().text("path", &b.display().to_string())).is_error);
+    assert_eq!(h.latest().expect("board open").rev, 0);
+    assert_eq!(h.invoke_wait("commit", commit(3)).text, "3 rev 1");
+    assert_eq!(h.latest().unwrap().rev, 1);
+    // A snapshot taken before the switch still shows the old board's revision.
+    assert_eq!(held.rev, 2);
+}
+
+#[test]
+fn handle_changes_arrive_in_revision_order() {
+    let (e, _dir) = engine_on_new_board("changes");
+    let h = EngineHandle::spawn(e);
+    let ch = h.changes().expect("board open");
+    for i in 0..3 {
+        assert!(!h.invoke_wait("commit", commit(i)).is_error);
+    }
+    // Each commit's change set is queued before its reply, so the three are already here.
+    for rev in 1..=3 {
+        let cs = ch.recv_timeout(WAIT).expect("change set");
+        assert_eq!(cs.rev, rev);
+    }
+}
+
+#[test]
+fn handle_changes_follow_board_open() {
+    let (a, _da) = write_board("changes-a");
+    let (b, _db) = write_board("changes-b");
+    let mut e = empty_engine();
+    e.open(&a).unwrap();
+    let h = EngineHandle::spawn(e);
+    let ch = h.changes().expect("board open");
+    assert!(!h.invoke_wait("commit", commit(1)).is_error);
+    assert!(!h.invoke_wait("commit", commit(2)).is_error);
+    assert_eq!(ch.recv_timeout(WAIT).expect("change set of A").rev, 1);
+    assert_eq!(ch.recv_timeout(WAIT).expect("change set of A").rev, 2);
+    // The subscription is not tied to the first board: after board.open the new board's
+    // change sets still arrive on the same receiver.
+    assert!(!h.invoke_wait("open", Params::new().text("path", &b.display().to_string())).is_error);
+    assert!(!h.invoke_wait("commit", commit(3)).is_error);
+    assert_eq!(ch.recv_timeout(WAIT).expect("change set of B").rev, 1);
 }

@@ -4,9 +4,14 @@
 //! get each `Reply` on a channel of their own. Readers load the newest snapshot without entering
 //! the queue, so a reader that holds a snapshot never delays a commit. No lock is shared between
 //! the commit thread and any other thread.
+//!
+//! A board can be replaced on the commit thread (`board.open`, `board.new`). The handle follows
+//! the board that is current: after every command the commit thread publishes the board's
+//! latest-snapshot pointer, and change subscriptions move to the new session.
 
 use crate::command::Params;
 use crate::{Engine, Reply};
+use arc_swap::ArcSwapOption;
 use std::any::Any;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -24,25 +29,28 @@ pub struct Command {
 
 enum Msg {
     Run(Command),
-    Subscribe(Sender<Receiver<Arc<ChangeSet>>>),
+    /// Answered with None when no board is open.
+    Subscribe(Sender<Option<Receiver<Arc<ChangeSet>>>>),
 }
 
 /// The caller's end of one board's commit thread. Dropping the last handle stops the thread
 /// once its queue is empty.
 pub struct EngineHandle {
     tx: Sender<Msg>,
-    /// The board's latest-snapshot pointer, taken when the handle was made (None: no board).
-    latest: Option<Arc<Latest>>,
+    /// The newest latest-snapshot pointer of the current board, published by the commit thread
+    /// after every command (None: no board open).
+    latest: Arc<ArcSwapOption<Latest>>,
 }
 
 impl EngineHandle {
     /// Move `engine` onto a new commit thread and return a handle to it.
     pub fn spawn(engine: Engine) -> EngineHandle {
-        let latest = engine.s().ok().map(|s| s.latest());
+        let latest = Arc::new(ArcSwapOption::new(current(&engine)));
         let (tx, rx) = mpsc::channel();
+        let slot = latest.clone();
         thread::Builder::new()
             .name("ticad-commit".into())
-            .spawn(move || run(engine, rx))
+            .spawn(move || run(engine, rx, slot))
             .expect("start commit thread");
         EngineHandle { tx, latest }
     }
@@ -66,24 +74,65 @@ impl EngineHandle {
         }
     }
 
-    /// The newest snapshot of the board, or None when no board is open. Takes no lock and does
-    /// not wait for the commit thread.
+    /// The newest snapshot of the current board, or None when no board is open. Takes no lock
+    /// and does not wait for the commit thread. After a command that opens a board, this is the
+    /// new board's snapshot once that command has been answered.
     pub fn latest(&self) -> Option<Arc<Snapshot>> {
-        self.latest.as_ref().map(|l| l.load())
+        self.latest.load_full().map(|l| l.load())
     }
 
     /// Subscribe to the change sets of every later revision, in revision order. The commit
     /// thread answers the subscription, so this waits for it. None when no board is open.
+    /// The subscription follows the board: after a `board.open` through this handle, the change
+    /// sets of the new board arrive on the same receiver.
     pub fn changes(&self) -> Option<Receiver<Arc<ChangeSet>>> {
         let (reply, rx) = mpsc::channel();
         self.tx.send(Msg::Subscribe(reply)).ok()?;
-        rx.recv().ok()
+        rx.recv().ok()?
     }
 }
 
+/// The newest latest-snapshot pointer of the board, if one is open.
+fn current(engine: &Engine) -> Option<Arc<Latest>> {
+    engine.s().ok().map(|s| s.latest())
+}
+
+/// One change subscription. `feed` is the current session's subscription, `on` the session's
+/// latest-snapshot pointer it was taken from.
+struct Sub {
+    out: Sender<Arc<ChangeSet>>,
+    feed: Receiver<Arc<ChangeSet>>,
+    on: Arc<Latest>,
+}
+
+/// Publish the current board's latest-snapshot pointer, and move every change set queued so far
+/// to its caller. A subscription whose board was replaced takes a new feed from the new session
+/// after its old feed is drained. A subscription whose caller has gone is dropped.
+fn pump(engine: &mut Engine, slot: &ArcSwapOption<Latest>, subs: &mut Vec<Sub>) {
+    let now = current(engine);
+    slot.store(now.clone());
+    subs.retain_mut(|sub| {
+        while let Ok(cs) = sub.feed.try_recv() {
+            if sub.out.send(cs).is_err() {
+                return false;
+            }
+        }
+        if let (Some(now), Ok(s)) = (&now, engine.s_mut()) {
+            if !Arc::ptr_eq(now, &sub.on) {
+                sub.feed = s.subscribe();
+                sub.on = now.clone();
+            }
+        }
+        true
+    });
+}
+
 /// The commit loop: take each message in order and answer it. A panic in a command becomes an
-/// error reply; the loop keeps running.
-fn run(mut engine: Engine, rx: Receiver<Msg>) {
+/// error reply; the loop keeps running. The current board is published, and change subscriptions
+/// are moved, before each reply is sent, so a caller that has its reply also has the change sets
+/// of that command.
+fn run(mut engine: Engine, rx: Receiver<Msg>, slot: Arc<ArcSwapOption<Latest>>) {
+    let mut subs: Vec<Sub> = Vec::new();
     while let Ok(msg) = rx.recv() {
         match msg {
             Msg::Run(cmd) => {
@@ -92,15 +141,20 @@ fn run(mut engine: Engine, rx: Receiver<Msg>) {
                     Ok(r) => r,
                     Err(p) => Reply::error(format!("command '{id}' failed: {}", panic_text(&*p))),
                 };
+                pump(&mut engine, &slot, &mut subs);
                 // The caller may have gone away; its reply is then dropped.
                 let _ = reply.send(out);
             }
             Msg::Subscribe(reply) => {
-                let sub = match engine.s_mut() {
-                    Ok(s) => s.subscribe(),
-                    Err(_) => mpsc::channel().1,
+                let answer = match (current(&engine), engine.s_mut()) {
+                    (Some(on), Ok(s)) => {
+                        let (out, out_rx) = mpsc::channel();
+                        subs.push(Sub { out, feed: s.subscribe(), on });
+                        Some(out_rx)
+                    }
+                    _ => None,
                 };
-                let _ = reply.send(sub);
+                let _ = reply.send(answer);
             }
         }
     }
