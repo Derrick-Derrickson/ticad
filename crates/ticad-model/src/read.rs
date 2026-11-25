@@ -496,7 +496,7 @@ fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, cop
                 net: ctx.net(item),
                 locked: yes(item, "locked"),
                 unused: unused_layers(item),
-                padstack: item.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &PadShape::Circle)).unwrap_or_default(),
+                padstack: read_padstack(item, &PadShape::Circle),
                 uuid: item.child_str("uuid").unwrap_or("").to_owned(),
                 drill_info: DrillInfo::default(),
             }))
@@ -869,7 +869,7 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         }
         d => (pos, d, shape),
     };
-    let padstack = e.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &shape)).unwrap_or_default();
+    let padstack = read_padstack(e, &shape);
     Pad {
         number: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         kind,
@@ -1066,4 +1066,13 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
         r.via_size = d.via_diameter.unwrap_or(r.via_size);
         r.via_drill = d.via_drill.unwrap_or(r.via_drill);
     }
+}
+
+/// The padstack of a pad or via node `e`: its `(padstack ...)` node and its KiCad protection
+/// nodes (`tenting`, `covering`, ...). The extension values are applied later by the padstack
+/// module's `read_footprint` and `read_board`.
+fn read_padstack(e: &Sexpr, fallback: &PadShape) -> crate::padstack::Padstack {
+    let mut p = e.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, fallback)).unwrap_or_default();
+    p.protection = crate::padstack::Protection::from_node(e);
+    p
 }

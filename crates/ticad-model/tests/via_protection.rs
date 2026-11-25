@@ -1,9 +1,13 @@
 //! Via protection per side (tenting, covering, plugging, filling, capping), its solder mask
 //! output, and the fabrication and assembly test point marks of pads and vias.
 
+use std::collections::BTreeMap;
+
 use ticad_core::save::update_tree;
 use ticad_fab::gerber_layer;
-use ticad_model::padstack::{IpcType, Protection, SideProtection, TestPoint, TestPointKind};
+use ticad_model::ext::Value;
+use ticad_model::pad::FabProperty;
+use ticad_model::padstack::{IpcType, Padstack, Protection, SideProtection, TestPoint, TestPointKind};
 use ticad_model::read::board_from_tree;
 use ticad_model::{Board, LayerId};
 use ticad_sexpr::{parse, to_kicad_string, FormatMode};
@@ -97,6 +101,98 @@ fn every_ipc_4761_type_round_trips() {
     }
 }
 
+/// Each IPC-4761 type is its standard two-sided protection.
+#[test]
+fn ipc_4761_types_have_their_standard_flags() {
+    let tent = SideProtection::default();
+    let covered = SideProtection { covered: true, ..tent };
+    let plugged = SideProtection { plugged: true, ..tent };
+    let plug_covered = SideProtection { plugged: true, covered: true, ..tent };
+    let filled = SideProtection { filled: true, ..tent };
+    let filled_covered = SideProtection { filled: true, covered: true, ..tent };
+    let capped = SideProtection { filled: true, capped: true, ..tent };
+    let both = |s: SideProtection| Protection { top: Some(s), bottom: Some(s) };
+    assert_eq!(IpcType::I.protection(), both(tent));
+    assert_eq!(IpcType::II.protection(), both(covered));
+    assert_eq!(IpcType::III.protection(), Protection { top: Some(plugged), bottom: Some(tent) });
+    assert_eq!(IpcType::IV.protection(), both(plug_covered));
+    assert_eq!(IpcType::V.protection(), both(filled), "type V is filled, not capped");
+    assert_eq!(IpcType::VI.protection(), both(filled_covered), "type VI is filled and covered");
+    assert_eq!(IpcType::VII.protection(), both(capped), "type VII is filled and capped");
+}
+
+/// KiCad 9 via and pad nodes (`tenting`, `covering`, `plugging`, `capping`, `filling`, and
+/// `pad_prop_testpoint`) load into the model, and a write keeps them as KiCad nodes: no extension
+/// property is written for a protection that KiCad can express.
+#[test]
+fn kicad_protection_nodes_round_trip_on_a_via_and_a_pad() {
+    const VIA_NODES: &str = r#"(via (at 5 5) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu")
+    (tenting (front no) (back yes)) (covering (front no) (back no)) (plugging (front no) (back no))
+    (capping no) (filling no) (net 1) (uuid "v1"))"#;
+    const PAD_NODES: &str = r#"(footprint "F" (layer "F.Cu") (at 0 0) (uuid "f1")
+  (pad "1" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask") (uuid "p1")
+    (tenting (front yes) (back yes)) (covering (front no) (back no)) (plugging (front no) (back no))
+    (capping none) (filling none) (property pad_prop_testpoint)))"#;
+    let src = format!("{HEAD}{PAD_NODES}{VIA_NODES})\n");
+    let orig = board(&format!("{PAD_NODES}{VIA_NODES}"));
+    let tented_both = Protection { top: Some(tented()), bottom: Some(tented()) };
+    assert_eq!(orig.vias[0].padstack.protection, Protection { top: Some(open()), bottom: Some(tented()) });
+    assert_eq!(orig.footprints[0].pads[0].padstack.protection, tented_both);
+    assert_eq!(orig.footprints[0].pads[0].test_point(), Some(TestPoint { kind: TestPointKind::Fabrication, layer: LayerId::F_CU }));
+
+    // The via is rewritten by a change to its size; its protection must come back as the same nodes.
+    let mut b = orig.clone();
+    b.vias[0].size = 900_000;
+    let text = to_kicad_string(&update_tree(&parse(&src).unwrap(), &orig, &b), FormatMode::Normal);
+    assert!(text.contains("(tenting"), "the via keeps KiCad's tenting node");
+    assert!(!text.contains("via_padstack_protection"), "no extension for an expressible protection");
+    let re = board_from_tree(&parse(&text).unwrap(), None).unwrap();
+    assert_eq!(re.vias[0].padstack.protection, orig.vias[0].padstack.protection);
+
+    // A pad edit writes its protection as KiCad nodes and its test point property as pad_prop.
+    let mut b = orig.clone();
+    b.footprints[0].pads[0].padstack.protection = Protection { top: Some(open()), bottom: None };
+    b.footprints[0].pads[0].fab_property = FabProperty::None;
+    let text = to_kicad_string(&update_tree(&parse(&src).unwrap(), &orig, &b), FormatMode::Normal);
+    assert!(!text.contains("pad_prop_testpoint"), "the test point property is removed");
+    assert!(!text.contains("padstack_protection"), "no extension for an expressible protection");
+    let re = board_from_tree(&parse(&text).unwrap(), None).unwrap();
+    assert_eq!(re.footprints[0].pads[0].padstack.protection, Protection { top: Some(open()), bottom: None });
+    assert_eq!(re.footprints[0].pads[0].fab_property, FabProperty::None);
+}
+
+/// A protection KiCad's nodes cannot express (capped on one side only) is kept as an extension and
+/// reloads exactly.
+#[test]
+fn protection_kicad_cannot_express_is_kept_as_an_extension() {
+    let orig = via_board();
+    let src = format!("{HEAD}{VIA})\n");
+    let mut b = orig.clone();
+    let capped_top = SideProtection { filled: true, capped: true, ..Default::default() };
+    b.vias[0].padstack.protection = Protection { top: Some(capped_top), bottom: Some(tented()) };
+    let text = to_kicad_string(&update_tree(&parse(&src).unwrap(), &orig, &b), FormatMode::Normal);
+    assert!(text.contains("via_padstack_protection"), "an asymmetric cap is an extension");
+    let re = board_from_tree(&parse(&text).unwrap(), None).unwrap();
+    assert_eq!(re.vias[0].padstack.protection, b.vias[0].padstack.protection);
+}
+
+/// A test point layer is a copper side: any other layer name is rejected on load.
+#[test]
+fn test_point_layer_must_be_a_copper_side() {
+    let mark = |layer: &str| {
+        let details = BTreeMap::from([("kind".to_owned(), Value::Str("fabrication".to_owned())), ("layer".to_owned(), Value::Str(layer.to_owned()))]);
+        Value::Map(BTreeMap::from([("test_point".to_owned(), Value::Map(details))]))
+    };
+    for layer in ["In1.Cu", "F.SilkS", "Edge.Cuts"] {
+        let mut p = Padstack::default();
+        p.set_protection_from_value(&mark(layer));
+        assert_eq!(p.test_point, None, "{layer} is not a test point side");
+    }
+    let mut p = Padstack::default();
+    p.set_protection_from_value(&mark("B.Cu"));
+    assert_eq!(p.test_point, Some(TestPoint { kind: TestPointKind::Fabrication, layer: LayerId::B_CU }));
+}
+
 // req: REQ_LIB_019
 #[test]
 fn req_lib_019_fabrication_and_assembly_test_point_on_a_side() {
@@ -105,6 +201,7 @@ fn req_lib_019_fabrication_and_assembly_test_point_on_a_side() {
     let orig = board(&format!("{PAD_FP}{VIA}"));
     let src = format!("{HEAD}{PAD_FP}{VIA})\n");
     let mut b = orig.clone();
+    b.footprints[0].pads[0].fab_property = FabProperty::TestPoint;
     b.footprints[0].pads[0].padstack.test_point = Some(TestPoint { kind: TestPointKind::Fabrication, layer: LayerId::F_CU });
     b.vias[0].padstack.test_point = Some(TestPoint { kind: TestPointKind::Assembly, layer: LayerId::B_CU });
     b.footprints[0].pads[0].padstack.protection = Protection { top: Some(open()), bottom: None };
@@ -113,8 +210,13 @@ fn req_lib_019_fabrication_and_assembly_test_point_on_a_side() {
     let re = board_from_tree(&parse(&text).unwrap(), None).unwrap();
 
     let pad = &re.footprints[0].pads[0];
+    assert_eq!(pad.fab_property, FabProperty::TestPoint, "the pad's mark is KiCad's pad_prop_testpoint");
     assert_eq!(pad.test_point(), Some(TestPoint { kind: TestPointKind::Fabrication, layer: LayerId::F_CU }));
     assert_eq!(re.vias[0].padstack.test_point, Some(TestPoint { kind: TestPointKind::Assembly, layer: LayerId::B_CU }));
     assert_eq!(pad.padstack.protection, Protection { top: Some(open()), bottom: None }, "an unset side stays unset");
     assert!(orig.footprints[0].pads[0].test_point().is_none(), "a pad is not a test point until marked");
+
+    // A pad loaded with KiCad's pad_prop_testpoint is a fabrication test point on its copper side.
+    let marked = board(&PAD_FP.replace(r#"(uuid "p1")"#, r#"(property pad_prop_testpoint) (uuid "p1")"#));
+    assert_eq!(marked.footprints[0].pads[0].test_point(), Some(TestPoint { kind: TestPointKind::Fabrication, layer: LayerId::F_CU }));
 }

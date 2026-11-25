@@ -3,7 +3,7 @@
 use crate::board::{Drill, NetId, PadKind, PadShape, UnusedLayers, ZoneConnection};
 use crate::footprint::Footprint;
 use crate::layer::{LayerId, LayerSet};
-use crate::padstack::{Padstack, TestPoint};
+use crate::padstack::{Padstack, TestPoint, TestPointKind};
 use crate::units::{Nm, Point};
 
 /// The fabrication property of a pad (KiCad `PAD_PROP`); one per pad, `None` by default.
@@ -51,6 +51,21 @@ impl FabProperty {
 
     pub fn from_label(s: &str) -> Option<FabProperty> {
         FabProperty::ALL.into_iter().find(|p| p.label() == s)
+    }
+
+    /// KiCad's `pad_prop_*` token for this property; `None` for `none`, which has no property.
+    pub fn kicad_token(self) -> Option<&'static str> {
+        Some(match self {
+            FabProperty::None => return None,
+            FabProperty::Bga => "pad_prop_bga",
+            FabProperty::GlobalFiducial => "pad_prop_fiducial_glob",
+            FabProperty::LocalFiducial => "pad_prop_fiducial_loc",
+            FabProperty::TestPoint => "pad_prop_testpoint",
+            FabProperty::Heatsink => "pad_prop_heatsink",
+            FabProperty::Castellated => "pad_prop_castellated",
+            FabProperty::Mechanical => "pad_prop_mechanical",
+            FabProperty::PressFit => "pad_prop_pressfit",
+        })
     }
 
     /// Reads KiCad's `(property pad_prop_*)` token.
@@ -158,9 +173,26 @@ impl Pad {
         self.padstack.layer_shape(layer).map_or(&self.shape, |s| &s.shape)
     }
 
-    /// The fabrication or assembly test point mark of this pad, if any (kept on its padstack).
+    /// The fabrication or assembly test point mark of this pad. The mark is the pad's
+    /// `FabProperty::TestPoint` (KiCad's `pad_prop_testpoint`); its kind and side come from the
+    /// padstack when stored there, else a fabrication mark on the pad's copper side.
     pub fn test_point(&self) -> Option<TestPoint> {
-        self.padstack.test_point
+        (self.fab_property == FabProperty::TestPoint).then(|| {
+            self.padstack.test_point.unwrap_or_else(|| {
+                let layer = if self.layers.contains(LayerId::F_CU) || !self.layers.contains(LayerId::B_CU) { LayerId::F_CU } else { LayerId::B_CU };
+                TestPoint { kind: TestPointKind::Fabrication, layer }
+            })
+        })
+    }
+
+    /// The test point details that have to be stored as an extension: the padstack's, when the
+    /// pad is a test point (KiCad has no node for the kind or the side).
+    pub fn stored_test_point(&self) -> Option<TestPoint> {
+        if self.fab_property == FabProperty::TestPoint {
+            self.padstack.test_point
+        } else {
+            None
+        }
     }
 
     /// The pad as it appears on `layer`: the shape and size of that layer.
