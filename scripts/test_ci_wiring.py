@@ -1,7 +1,10 @@
 """Lint of the CI workflow and tests/req_checks.toml (T1.016)."""
+import os
 import re
 import shlex
 import shutil
+import subprocess
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -13,6 +16,23 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def workflow():
     return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+
+
+def run_scale_step(run, stub_rc):
+    """Runs a workflow step's shell with scripts/scale_check.sh replaced by a stub that exits
+    `stub_rc`. Everything lives in a temporary directory, removed when the call returns."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmpdir = Path(tmp)
+        (tmpdir / "scripts").mkdir()
+        stub = tmpdir / "scripts/scale_check.sh"
+        stub.write_text(f"#!/bin/sh\nexit {stub_rc}\n")
+        stub.chmod(0o755)
+        summary = tmpdir / "summary.md"
+        env = {**os.environ, "GITHUB_STEP_SUMMARY": str(summary)}
+        proc = subprocess.run(["bash", "-e", "-c", run.replace("${{ runner.temp }}", tmp)],
+                              cwd=tmp, env=env, capture_output=True, text=True, timeout=60)
+        text = summary.read_text() if summary.exists() else ""
+        return proc, text
 
 
 class CiWiring(unittest.TestCase):
@@ -60,6 +80,75 @@ class CiWiring(unittest.TestCase):
         text = (ROOT / ".github/workflows/ci.yml").read_text()
         for k in ("replay", "drc", "pos"):
             self.assertIn(f"scripts/parity-checks.sh {k}", text)
+
+    def test_scale_jobs_present_in_workflows(self):
+        # Identity job: every push and pull request, hosted runner, no timing, never waits.
+        jobs = workflow()["jobs"]
+        ident = [j for j in jobs.values()
+                 if any("--identity-only" in s.get("run", "") for s in j.get("steps", []))]
+        self.assertEqual(len(ident), 1, "exactly one identity job in ci.yml")
+        ident_run = "\n".join(s.get("run", "") for s in ident[0]["steps"])
+        self.assertIn("bench refboard", ident_run)
+        self.assertIn("bench scale", ident_run)
+        self.assertIn("--identity-only --threads 1,2,8 --check", ident_run)
+        self.assertNotIn("--wait-quiet", ident_run)
+        self.assertNotIn("--min-speedup", ident_run)
+        self.assertNotIn("self-hosted", str(ident[0].get("runs-on")))
+
+        # Scaling workflow: main and on request only, on the performance machine.
+        scale_text = (ROOT / ".github/workflows/scale.yml").read_text()
+        scale = yaml.safe_load(scale_text)
+        on = scale.get("on", scale.get(True))
+        self.assertIn("workflow_dispatch", on)
+        self.assertEqual(on["push"]["branches"], ["main"])
+        self.assertNotIn("pull_request", on)
+        self.assertNotIn("paths", on["push"])
+        job = scale["jobs"]["scaling"]
+        self.assertIn("self-hosted", job["runs-on"])
+        self.assertTrue(job.get("continue-on-error"), "reports without failing until T1.149")
+        scale_run = "\n".join(s.get("run", "") for s in job["steps"])
+        self.assertIn("scripts/scale_check.sh", scale_run)
+        script = (ROOT / "scripts/scale_check.sh").read_text()
+        self.assertIn('--threads 1,2,4,8 --check --min-speedup 5 --wait-quiet "$WAIT_S"', script)
+        self.assertIn("77", script, "exit 3 (not quiet in time) maps to not measured")
+
+        # The quiet-machine wait is explicit: the workflow's SCALE_WAIT_S is the value the script
+        # uses (its default must match), and the job limit leaves a margin for the build, the
+        # reference board and the measurement.
+        check_steps = [s for s in job["steps"] if "scripts/scale_check.sh" in s.get("run", "")]
+        self.assertEqual(len(check_steps), 1)
+        wait_s = int(check_steps[0]["env"]["SCALE_WAIT_S"])
+        default = re.search(r"SCALE_WAIT_S:-(\d+)", script)
+        self.assertIsNotNone(default, "scale_check.sh names its default wait")
+        self.assertEqual(int(default.group(1)), wait_s, "script default and workflow wait agree")
+        margin_s = job["timeout-minutes"] * 60 - wait_s
+        self.assertGreaterEqual(margin_s, 60 * 60,
+                                "the job limit must leave at least 60 min beyond the quiet wait")
+        self.assertIn("nice -n 10 cargo build", "\n".join(s.get("run", "") for s in job["steps"]),
+                      "the build yields the CPU to the CFD jobs on this machine")
+
+        # Exit 77 (not quiet in time) is not measured: the step succeeds, marks it visibly and
+        # writes it to the job summary. Any other failure still fails the step. The step's own
+        # shell runs against stub scripts in a temporary directory, removed on exit.
+        for stub_rc, ok in ((0, True), (77, True), (1, False), (2, False)):
+            with self.subTest(exit_code=stub_rc):
+                proc, summary = run_scale_step(check_steps[0]["run"], stub_rc)
+                if ok:
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                else:
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertEqual(proc.returncode, stub_rc)
+                self.assertEqual("NOT MEASURED" in summary, stub_rc == 77)
+                self.assertEqual("::warning::scale check NOT MEASURED" in proc.stdout, stub_rc == 77)
+        for word in ("pkill", "killall", "kill "):
+            self.assertNotIn(word, script + scale_text, "the job signals no process")
+
+        # The reference board is generated outside the repository and never committed.
+        self.assertIn("${{ runner.temp }}/refboard.kicad_pcb", ident_run)
+        self.assertIn("${{ runner.temp }}/refboard.kicad_pcb", scale_run)
+        checks = tomllib.loads((ROOT / "tests/req_checks.toml").read_text())
+        self.assertIn("REQ_UI_293", checks)
+        self.assertIn("scripts/scale_check.sh", checks["REQ_UI_293"]["command"])
 
 
 if __name__ == "__main__":

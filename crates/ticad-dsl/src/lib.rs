@@ -46,6 +46,14 @@ pub mod short;
 
 use ticad_engine::{parse_xy, Engine, Reply};
 
+/// A new engine with the standard registry and the plugins of this user's plugin path, which is
+/// what a front end starts with. (`Engine::new` has no registry; tl then runs the core commands only.)
+pub fn front_end_engine() -> Engine {
+    let mut e = Engine::new();
+    e.set_dispatch(std::sync::Arc::new(ticad_edit::commands::registry_with(ticad_edit::commands::script::PluginState::from_environment())));
+    e
+}
+
 /// `outline X0,Y0 X1,Y1 [rR]` or `outline poly X,Y X,Y X,Y ...`
 pub fn parse_outline(rest: &[&str]) -> Result<ticad_engine::Outline, String> {
     let usage = "outline X0,Y0 X1,Y1 [rRADIUS]   or   outline poly X,Y X,Y X,Y ...".to_string();
