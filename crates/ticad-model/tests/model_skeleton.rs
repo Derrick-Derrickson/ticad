@@ -34,6 +34,7 @@ fn pad() -> Pad {
         thermal_gap: Some(250_000),
         thermal_bridge_width: None,
         thermal_bridge_angle: None,
+        fab_property: Default::default(),
         uuid: "p-1".into(),
     }
 }
@@ -186,6 +187,7 @@ fn reflect_round_trip_existing_kinds() {
     p.thermal_bridge_width = Some(7);
     p.thermal_bridge_angle = Some(30.0);
     p.zone_connect = Some(ZoneConnection::Full);
+    p.fab_property = FabProperty::Castellated;
     transfer(&pad(), &p);
     transfer(&p, &pad());
 

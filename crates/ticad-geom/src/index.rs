@@ -336,7 +336,7 @@ impl CopperIndex {
         for (fi, f) in b.footprints.iter().enumerate() {
             for (pi, p) in f.pads.iter().enumerate() {
                 let layers = p.layers.intersect(copper);
-                if layers.is_empty() || p.kind == PadKind::NpThruHole {
+                if layers.is_empty() || p.kind == PadKind::NpThruHole || p.kind.is_aperture_only() {
                     continue;
                 }
                 let ends_pair = (stack[0], *stack.last().unwrap());
