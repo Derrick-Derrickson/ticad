@@ -176,13 +176,13 @@ fn with_dir(v: &J, dir: &str) -> J {
     }
 }
 
-/// Replaces the wall-clock times the replies print (`6ms`, `159.4ms`) by `T`, so a result is
+/// Replaces the wall-clock times the replies print (`6ms`, `159.4ms`, `5µs`) by `T`, so a result is
 /// compared without its timing.
 fn without_timings(s: &str) -> String {
     let mut out: Vec<char> = Vec::new();
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == 'm' && chars.peek() == Some(&'s') && out.last().is_some_and(|l| l.is_ascii_digit()) {
+        if (c == 'm' || c == 'µ') && chars.peek() == Some(&'s') && out.last().is_some_and(|l| l.is_ascii_digit()) {
             while out.last().is_some_and(|l| l.is_ascii_digit() || *l == '.') {
                 out.pop();
             }

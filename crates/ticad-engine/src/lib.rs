@@ -1060,9 +1060,14 @@ impl Engine {
         // The stage's result, when it is current, is the same list a check would give (ARCH_DRC_001).
         // A GPU copper search is not reused: its note depends on the device.
         if incremental && !gpu_mode {
+            // The same note an incremental run from the cache would give (the reply is frozen).
+            let note = from
+                .as_ref()
+                .map(|(p, r)| format!(" | incremental: {} areas re-checked, {} cached", r.len(), pipeline::drc::untouched(p, r).count()))
+                .unwrap_or_default();
             if let Some(out) = self.drc_shared.online(snap) {
                 self.drc_shared.keep(out.clone());
-                return Ok(CheckStart::Ready(out, String::new()));
+                return Ok(CheckStart::Ready(out, note));
             }
         }
         let full = from.is_none();

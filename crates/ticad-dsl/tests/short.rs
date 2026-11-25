@@ -52,9 +52,10 @@ fn engine() -> Eng {
 
 static SAVED: AtomicUsize = AtomicUsize::new(0);
 
-/// A reply with its timings ("in 47ms") removed: they differ between two runs of one check.
+/// A reply with its timings ("in 47ms", "in 5µs") removed: they differ between two runs of one check.
 fn untimed(s: &str) -> String {
-    s.split("ms").map(|p| p.trim_end_matches(|c: char| c.is_ascii_digit())).collect::<Vec<_>>().join("ms")
+    let strip = |s: &str, unit: &str| s.split(unit).map(|p| p.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.')).collect::<Vec<_>>().join("<t>");
+    strip(&strip(s, "ms"), "µs")
 }
 
 fn script<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
