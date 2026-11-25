@@ -27,6 +27,7 @@ fn net(b: &mut Board, name: &str) -> NetId {
 
 fn pad(net: NetId) -> Pad {
     Pad {
+        mask_paste: Default::default(),
         number: "1".into(),
         kind: PadKind::Smd,
         shape: PadShape::Rect,
@@ -121,6 +122,7 @@ fn fixture() -> Fixture {
 
     b.footprints.push(Footprint {
         overrides: Default::default(),
+        mask_paste: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),

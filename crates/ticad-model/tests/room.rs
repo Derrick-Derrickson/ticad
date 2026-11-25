@@ -34,6 +34,7 @@ impl Drop for TmpDir {
 fn footprint(uuid: &str, sheet_file: &str, sheet_name: &str, classes: &[&str]) -> Footprint {
     Footprint {
         overrides: Default::default(),
+        mask_paste: Default::default(),
         lib_id: "R:0603".into(),
         reference: uuid.into(),
         value: "10k".into(),

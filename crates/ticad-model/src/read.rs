@@ -382,6 +382,12 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
         if let Some(v) = setup.child("pad_to_mask_clearance") {
             std::sync::Arc::make_mut(&mut b.rules).pad_to_mask = mm(v.arg(0));
         }
+        if let Some(v) = setup.child("pad_to_paste_clearance") {
+            std::sync::Arc::make_mut(&mut b.rules).pad_to_paste = mm(v.arg(0));
+        }
+        if let Some(r) = setup.child_f64("pad_to_paste_clearance_ratio") {
+            std::sync::Arc::make_mut(&mut b.rules).pad_to_paste_ratio = r;
+        }
     }
 
     // Legacy top-level net table, interned before the fan-out.
@@ -752,16 +758,30 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             .map(str::to_owned)
             .filter(|s| !s.is_empty() && s != "~")
     };
-    // Pad-to-die lengths are footprint extension properties keyed by pad uuid (see pad.rs).
+    // Pad-to-die lengths and per-side mask and paste switches are footprint extension properties
+    // keyed by pad uuid (see pad.rs).
     for p in pads.iter_mut().filter(|p: &&mut Pad| !p.uuid.is_empty()) {
         p.pad_to_die = match crate::ext::get_value(e, &crate::pad::pad_to_die_key(&p.uuid)) {
             Some(crate::ext::Value::Length(n)) => Some(n),
             _ => None,
         };
+        if let Some(v) = crate::ext::get_value(e, &crate::pad::pad_sides_key(&p.uuid)) {
+            (p.mask_paste.mask_on, p.mask_paste.paste_on) = crate::pad::sides_from_value(&v);
+        }
     }
+    // The footprint's own margins (KiCad nodes) and switches (extension property).
+    let (fp_mask_on, fp_paste_on) = crate::ext::get_value(e, crate::pad::FOOTPRINT_SIDES_KEY)
+        .map(|v| crate::pad::sides_from_value(&v))
+        .unwrap_or_default();
     Footprint {
         heights: Default::default(),
         overrides: crate::footprint::read_overrides(e),
+        mask_paste: crate::pad::MaskPaste {
+            paste_ratio: paste_ratio(e),
+            mask_on: fp_mask_on,
+            paste_on: fp_paste_on,
+            ..Default::default()
+        },
         sheet_path: e.child_str("sheetname").unwrap_or("").to_owned(),
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,
@@ -792,6 +812,12 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
         zones: e.children("zone").map(|z| zone_to_footprint_frame(read_zone(ctx, z), xf)).collect(),
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
+}
+
+/// A paste margin ratio (`solder_paste_margin_ratio`; KiCad's footprint-level `solder_paste_ratio`
+/// is read the same way).
+fn paste_ratio(e: &Sexpr) -> Option<f64> {
+    e.child_f64("solder_paste_margin_ratio").or_else(|| e.child_f64("solder_paste_ratio"))
 }
 
 fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
@@ -895,6 +921,11 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         net: ctx.net(e),
         clearance: e.child("clearance").map(|c| mm(c.arg(0))),
         mask_margin: e.child("solder_mask_margin").map(|c| mm(c.arg(0))),
+        mask_paste: crate::pad::MaskPaste {
+            paste_margin: e.child("solder_paste_margin").map(|c| mm(c.arg(0))),
+            paste_ratio: paste_ratio(e),
+            ..Default::default()
+        },
         unused: unused_layers(e),
         padstack,
         zone_connect: e.child("zone_connect").and_then(|z| z.arg(0)).and_then(|a| a.as_str()).and_then(|t| t.parse().ok()).map(ZoneConnection::from_pad_code),

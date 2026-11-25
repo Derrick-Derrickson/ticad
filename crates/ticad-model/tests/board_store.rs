@@ -35,6 +35,7 @@ fn board_clone_after_track_edit_shares_chunks() {
 fn footprint_n(n: usize) -> Footprint {
     Footprint {
         overrides: Default::default(),
+        mask_paste: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),
@@ -46,6 +47,7 @@ fn footprint_n(n: usize) -> Footprint {
         layer: LayerId::F_CU,
         locked: false,
         pads: vec![Pad {
+            mask_paste: Default::default(),
             number: "1".into(),
             kind: PadKind::Smd,
             shape: PadShape::Rect,

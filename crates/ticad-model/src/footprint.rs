@@ -114,6 +114,9 @@ pub struct Footprint {
     pub locked: bool,
     pub pads: Vec<Pad>,
     pub graphics: Vec<Graphic>,
+    /// Paste ratio and mask/paste switches of every pad, unless a pad sets its own (REQ_BRD_078). The
+    /// margins are in `overrides`; `mask_paste.paste_margin` is unused here.
+    pub mask_paste: crate::pad::MaskPaste,
     /// Zones and rule areas (`zone` nodes), in the footprint's own frame: they move and rotate
     /// with the footprint. Board coordinates come from [`Footprint::zone_on_board`].
     pub zones: Vec<Zone>,
