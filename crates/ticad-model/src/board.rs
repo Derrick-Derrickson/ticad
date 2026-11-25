@@ -264,6 +264,12 @@ impl HasUuid for crate::annot::Dimension {
     }
 }
 
+impl HasUuid for crate::annot::Leader {
+    fn uuid(&self) -> &str {
+        &self.uuid
+    }
+}
+
 impl HasUuid for crate::annot::Table {
     fn uuid(&self) -> &str {
         &self.uuid
@@ -548,6 +554,10 @@ pub struct Board {
     pub bend_lines: Vec<crate::region::BendLine>,
     pub texts: Store<crate::annot::TextItem>,
     pub dimensions: Store<crate::annot::Dimension>,
+    /// Default text and arrow styles for new dimensions (T1.118); a design setting.
+    pub dim_defaults: crate::annot::DimStyle,
+    /// Leaders: an arrow to a board object with callout text (REQ_BRD_226, REQ_OUT_111).
+    pub leaders: Store<crate::annot::Leader>,
     pub tables: Store<crate::annot::Table>,
     pub barcodes: Store<crate::annot::Barcode>,
     /// Title, revision, date and user project variables for text (REQ_BRD_080).

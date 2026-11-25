@@ -847,6 +847,22 @@ impl Engine {
     }
 }
 
+/// Where a template named on the command line lives. A path (through the path variables) is
+/// used as given; a bare name that is not a directory is looked up in the user's template folder.
+fn template_source(t: &Path, vars: &PathVars) -> R<PathBuf> {
+    let resolved = vars.resolve_path(&t.to_string_lossy()).map_err(|e| EngineError(format!("template {}: {e}", t.display())))?;
+    let bare = t.components().count() == 1 && !t.is_absolute();
+    if resolved.is_dir() || !bare {
+        return Ok(resolved);
+    }
+    if let Some(d) = ticad_platform::data_dir().map(|b| b.join("ticad").join("templates").join(t)) {
+        if d.is_dir() {
+            return Ok(d);
+        }
+    }
+    Err(EngineError(format!("template {}: not a directory, and not in the user template folder ({})", t.display(), ticad_platform::data_dir().map_or("no data dir".into(), |b| b.join("ticad").join("templates").display().to_string()))))
+}
+
 /// An empty KiCad 10 board with `copper` copper layers (2, 4, 6, ...). Inner layers named in
 /// `planes` are typed `power` (kept free of auto-routed tracks).
 pub fn board_template(copper: usize, planes: &[String]) -> Result<String, String> {
@@ -910,6 +926,75 @@ impl Engine {
             self.save(None)?;
         }
         Ok(o)
+    }
+
+    /// Create a board from a template project directory (REQ_BRD_082) or from the default
+    /// board with a saved rule file applied (REQ_RUL_022). Give one of `template` and `rules`,
+    /// not both. Paths go through the path variables (the user's `[paths]`, with the new board's
+    /// folder as the project directory). A bare template name that is not a directory is looked
+    /// up in the user's template folder (`<platform data dir>/ticad/templates`). Without a
+    /// template, `copper`, `planes` and `outline` make the board. Nothing is written when a
+    /// target already exists.
+    pub fn new_board_from(&mut self, path: &Path, template: Option<&Path>, rules: Option<&Path>, copper: usize, planes: &[String], outline: Option<Outline>) -> R<String> {
+        if template.is_some() && rules.is_some() {
+            return Err(EngineError("give template= or rules=, not both: a template carries its own design rules".into()));
+        }
+        if path.exists() {
+            return Err(EngineError(format!("{} already exists", path.display())));
+        }
+        let (user, user_error) = user_vars();
+        let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+        let vars = PathVars::new(dir, BTreeMap::new(), user);
+        let with_note = |e: EngineError| match &user_error {
+            Some(u) => EngineError(format!("{} (user path variables not read: {u})", e.0)),
+            None => e,
+        };
+        if let Some(t) = template {
+            let src = template_source(t, &vars).map_err(with_note)?;
+            ticad_project::new_from_template(&src, path).map_err(|e| EngineError(e.to_string()))?;
+            self.open(path)?;
+            return Ok(format!("created {} from template {}", path.display(), src.display()));
+        }
+        let Some(r) = rules else {
+            return self.new_board(path, copper, planes, outline);
+        };
+        // Check everything that can refuse before the board or the rules file is written.
+        let src = vars.resolve_path(&r.to_string_lossy()).map_err(|e| with_note(EngineError(format!("rules {}: {e}", r.display()))))?;
+        ticad_project::rules_target(path).map_err(|e| EngineError(e.to_string()))?;
+        std::fs::read_to_string(&src).map_err(|e| EngineError(format!("rules {}: {e}", src.display())))?;
+        if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).map_err(|e| EngineError(format!("{}: {e}", dir.display())))?;
+        }
+        ticad_project::apply_rule_template(&src, path).map_err(|e| EngineError(format!("rules {}: {e}", src.display())))?;
+        let o = match self.new_board(path, copper, planes, outline) {
+            Ok(o) => o,
+            Err(e) => {
+                // Undo both files so a failed command leaves nothing behind (the target was checked free above).
+                let _ = std::fs::remove_file(path.with_extension("kicad_dru"));
+                let _ = std::fs::remove_file(path);
+                return Err(e);
+            }
+        };
+        let re = self.reload_rules()?;
+        Ok(format!("{o}\n{re}"))
+    }
+
+    /// Write the current board as a template named `name` in directory `dir` (REQ_BRD_082): the
+    /// board without components, nets and routing, with the design rules and project settings
+    /// of the open design copied beside it.
+    pub fn save_template(&self, dir: &Path, name: &str) -> R<String> {
+        let s = self.s()?;
+        let text = s.to_kicad_string();
+        ticad_project::save_template(&text, dir, name).map_err(|e| EngineError(e.to_string()))?;
+        if let Some(src) = &s.path {
+            for ext in ["kicad_pro", "kicad_dru"] {
+                let f = src.with_extension(ext);
+                if f.exists() {
+                    std::fs::copy(&f, dir.join(format!("{name}.{ext}"))).map_err(|e| EngineError(format!("{}: {e}", f.display())))?;
+                }
+            }
+        }
+        Ok(format!("saved template {name} to {}", dir.display()))
     }
 }
 

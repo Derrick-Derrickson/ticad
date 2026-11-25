@@ -63,7 +63,7 @@ pub fn angle_udeg(pts: &[Point; 3], reflex: bool) -> Option<Nm> {
 /// The lines and the text of an angular dimension: an arc of radius `height` (default
 /// [`DEFAULT_LEN`]) at the apex from the first ray to the second, extension lines from the ray
 /// ends to the arc, arrowheads at both ends of the arc.
-pub fn angular_layout(pts: [Point; 3], height: Nm, reflex: bool) -> DimLayout {
+pub fn angular_layout(pts: [Point; 3], height: Nm, reflex: bool, arrow: f64) -> DimLayout {
     let apex = pts[1];
     let (u, v) = rays(&pts);
     let (cross, dot) = cross_dot(u, v);
@@ -92,18 +92,18 @@ pub fn angular_layout(pts: [Point; 3], height: Nm, reflex: bool) -> DimLayout {
     }
     // Arrowheads point along the arc: into it from its start, and back into it from its end.
     let dir = if sweep >= 0.0 { 1.0 } else { -1.0 };
-    lines.extend(arrowhead(start, (-dir * a0.sin(), dir * a0.cos())));
+    lines.extend(arrowhead(start, (-dir * a0.sin(), dir * a0.cos()), arrow));
     let a1 = a0 + sweep;
-    lines.extend(arrowhead(end, (dir * a1.sin(), -dir * a1.cos())));
+    lines.extend(arrowhead(end, (dir * a1.sin(), -dir * a1.cos()), arrow));
     let text = format_udeg(angle_udeg(&pts, reflex).unwrap_or(0));
-    DimLayout { lines, texts: vec![(at(a0 + sweep / 2.0), text)], anchored: true }
+    DimLayout { lines, texts: vec![(at(a0 + sweep / 2.0), text)], anchored: true, ..Default::default() }
 }
 
 /// The lines and text of a radius, diameter or centre mark from its centre `pts[0]` and rim point
 /// `pts[1]`. A radius is a line from the centre to the rim with an arrowhead on the rim; a
 /// diameter runs through the centre with arrowheads at both rims; a centre mark is a cross whose
 /// arms have length `height` (default [`DEFAULT_LEN`]).
-pub fn radial_layout(kind: DimKind, pts: [Point; 3], height: Nm) -> DimLayout {
+pub fn radial_layout(kind: DimKind, pts: [Point; 3], height: Nm, arrow: f64) -> DimLayout {
     let (c, rim) = (pts[0], pts[1]);
     let r = value(DimKind::Aligned, c, rim);
     let mut lines = Vec::new();
@@ -113,8 +113,8 @@ pub fn radial_layout(kind: DimKind, pts: [Point; 3], height: Nm) -> DimLayout {
             let opp = Point::new(2 * c.x - rim.x, 2 * c.y - rim.y);
             let (ux, uy) = unit(((c.x - rim.x) as f64, (c.y - rim.y) as f64));
             lines.push((opp, rim));
-            lines.extend(arrowhead(rim, (ux, uy)));
-            lines.extend(arrowhead(opp, (-ux, -uy)));
+            lines.extend(arrowhead(rim, (ux, uy), arrow));
+            lines.extend(arrowhead(opp, (-ux, -uy), arrow));
             texts.push((c, format!("D{}", fmt_mm(2 * r))));
         }
         DimKind::CentreMark => {
@@ -125,11 +125,11 @@ pub fn radial_layout(kind: DimKind, pts: [Point; 3], height: Nm) -> DimLayout {
         _ => {
             let (ux, uy) = unit(((c.x - rim.x) as f64, (c.y - rim.y) as f64));
             lines.push((c, rim));
-            lines.extend(arrowhead(rim, (ux, uy)));
+            lines.extend(arrowhead(rim, (ux, uy), arrow));
             texts.push((Point::new((c.x + rim.x) / 2, (c.y + rim.y) / 2), format!("R{}", fmt_mm(r))));
         }
     }
-    DimLayout { lines, texts, anchored: true }
+    DimLayout { lines, texts, anchored: true, ..Default::default() }
 }
 
 /// `micro-degrees` as `deg.mmm deg`, for example `90.000 deg`.

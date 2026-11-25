@@ -143,6 +143,8 @@ pub fn item_from_node(b: &mut Board, node: &Sexpr, legacy: &std::collections::Ha
         TopItem::Text(t) => Item::Text(t),
         TopItem::Dimension(d) => Item::Dimension(d),
         TopItem::Table(t) => Item::Table(t),
+        // No `Item` kind for leaders yet (see the object commands of T1.143); the node is not an item.
+        TopItem::Leader(_) => return None,
     })
 }
 
@@ -435,6 +437,9 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
             Some(TopItem::Dimension(d)) => {
                 b.dimensions.push(d);
             }
+            Some(TopItem::Leader(l)) => {
+                b.leaders.push(l);
+            }
             Some(TopItem::Table(t)) => {
                 b.tables.push(t);
             }
@@ -450,6 +455,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     // After the nets are interned: a pin pair names its net, which must be on the board.
     crate::pinpair::read(&mut b, root);
     crate::annot::dimension::read(&mut b, root);
+    crate::annot::leader::read(&mut b, root);
     Ok(b)
 }
 
@@ -468,6 +474,7 @@ enum TopItem {
     Group(crate::group::Group),
     Text(crate::annot::TextItem),
     Dimension(crate::annot::Dimension),
+    Leader(crate::annot::Leader),
     Table(crate::annot::Table),
 }
 
@@ -516,7 +523,10 @@ fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, cop
         Some("zone") => Some(TopItem::Zone(read_zone(&mut ctx, item))),
         Some("group") => Some(TopItem::Group(crate::group::Group::from_node(item))),
         Some("gr_text") | Some("gr_text_box") => crate::annot::TextItem::from_node(item).map(TopItem::Text),
-        Some("dimension") => crate::annot::Dimension::from_node(item).map(TopItem::Dimension),
+        Some("dimension") => match crate::annot::Leader::from_node(item) {
+            Some(l) => Some(TopItem::Leader(l)),
+            None => crate::annot::Dimension::from_node(item).map(TopItem::Dimension),
+        },
         Some("table") => crate::annot::Table::from_node(item).map(TopItem::Table),
         Some(h) if h.starts_with("gr_") => read_graphic(&mut ctx, item, None).map(TopItem::Graphic),
         _ => None,
@@ -781,6 +791,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
         jumper_groups.extend(crate::footprint::duplicate_number_groups(&pads));
     }
     Footprint {
+        barcodes: Vec::new(),
         heights: Default::default(),
         jumper_groups,
         overrides: crate::footprint::read_overrides(e),

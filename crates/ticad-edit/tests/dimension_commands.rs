@@ -115,7 +115,7 @@ fn req_brd_223_place_radius_and_diameter_dimensions() {
     assert!(saved.contains("(type radial)"), "{saved}");
     // The saver may split nodes across lines; compare with whitespace collapsed.
     let flat = saved.split_whitespace().collect::<Vec<_>>().join(" ").replace("( ", "(").replace(" )", ")");
-    assert!(flat.contains("(format (prefix \"∅\"))"), "{saved}");
+    assert!(flat.contains("(prefix \"∅\")"), "{saved}");
     let back = engine(&out);
     let b = back.board().unwrap();
     assert_eq!(b.dimensions.len(), 3);

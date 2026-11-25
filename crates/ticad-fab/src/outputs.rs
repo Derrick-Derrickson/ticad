@@ -419,6 +419,7 @@ fn active_view(b: &Board) -> Vec<Footprint> {
 /// A footprint for rendering file-name templates (only `{board}` is meaningful there).
 fn dummy() -> Footprint {
     Footprint {
+        barcodes: Vec::new(),
         overrides: Default::default(),
         mask_paste: Default::default(),
         zones: Vec::new(),

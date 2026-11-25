@@ -1993,6 +1993,12 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Tests: req_out_111_leader_points_to_board_object_and_follows_it; req_brd_226_leader_with_callout_text;
   req_out_114_ordinate_dimensions_from_datum (moving the datum updates every value).
 - Review focus: the datum is an anchor like any other; leader text uses the common text layout.
+- Review fixes: leaders are stored on the board (`Board::leaders`), read and written as KiCad
+  `dimension (type leader)` nodes with the callout text, and saved; the callout (frame included)
+  and the tip anchor go to the `ticad:leader.<uuid>` extension property, and tips are refreshed on
+  load. Not done here, left to the planner to assign: an `Item` kind for leaders (the generic
+  object commands, undo of a removal; T1.143's `leader.add` needs it), and drawing leaders in the
+  renderer, the silkscreen checks and the outputs.
 
 #### T1.121 Barcodes and QR codes [M]
 - Requirements: REQ_BRD_232, REQ_LIB_050, REQ_OUT_126
@@ -2012,6 +2018,9 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   decoder used only by the test).
 - Review focus: module geometry is exact integers on a grid; no network or external tool is
   used; the encoder crates are licence-compatible with GPL-3.0-or-later.
+- Scope note: barcodes on copper are not yet in `ticad-geom`'s copper index, so DRC clearance,
+  fills and copper outputs ignore them. Follow-up (T1.121b): add a copper-barcode item kind to
+  the copper index (inverted symbols need holes) and show a clearance violation against a track.
 
 #### T1.122 Rule resolution trace [M]
 - Requirements: REQ_UI_142, REQ_UI_143, REQ_RUL_173, REQ_RUL_174
@@ -2042,8 +2051,18 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   `rules.import FILE [replace|merge]` reading it into another board as one commit, reporting
   name clashes and references the target board cannot satisfy.
 - Tests: req_rul_021_export_subset_and_import_into_another_board (export two rules and a net
-  class from one corpus board, import into another; they resolve there; one undo removes them).
+  class from one corpus board, import into another; they resolve there; one undo removes them);
+  req_rul_021_export_and_import_commands_round_trip_one_undo (the same through the registry:
+  reply texts, unknown term, repeat import, one undo); req_rul_021_select_follows_b_side_and_
+  functions_and_wildcards (`B.NetClass`, `hasNetclass`, wildcard terms); req_rul_021_import_
+  reports_component_classes_the_target_lacks.
 - Review focus: import never silently overwrites; a subset is self-contained.
+- Limitation (deliberate): net groups and component classes are not written to the file. A rule
+  naming one carries only its text; `rules.export` reports the groups and component classes the
+  file does not carry, and `rules.import` reports each one the target lacks (group members are the
+  board's own nets, differential pairs and pin pairs, and pin pairs hold pad UUIDs that do not
+  travel). A group-scoped subset therefore
+  moves only with the groups defined on the target.
 
 #### T1.124 Board templates and rule templates [S]
 - Requirements: REQ_BRD_082, REQ_RUL_022
@@ -2110,6 +2129,14 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   change and save the board; a failing command gives a non-zero status); cli_threads_option_sets_limit.
 - Review focus: output formats of existing subcommands are unchanged (scripts and CI parse
   them); no window system library is initialised on the headless path.
+- Registry calls (review fixes): `info` is a thin call of `board.info` (same text, tested). `place`
+  and `fab` were converted before. `outline`, `netlist`, `new` and `view` keep their direct engine
+  calls because their command-line syntax and reply shapes are not the registry parameters:
+  `outline` takes positional corners and a `poly` form, `netlist` takes `--lib` and `--config`,
+  `new` takes `--outline X0,Y0,X1,Y1[,rR]` and `view` writes the reply's PNG bytes to a file. Each
+  would need a translation layer for identical output, so they are left as they are.
+- `--threads` is read only before the command; `ticad exec` saves OUT only when every command
+  succeeds (as `ticad run`), and a failed exec saves nothing.
 
 #### T1.128 Incremental index update from dirty rectangles [M]
 - Requirements: none (infrastructure)

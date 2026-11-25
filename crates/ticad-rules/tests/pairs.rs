@@ -19,6 +19,7 @@ fn board() -> Board {
     Arc::make_mut(&mut b.rules).clearance = DEFAULT;
     Arc::make_mut(&mut b.rules).min_clearance = 0;
     b.footprints.push(Footprint {
+        barcodes: Vec::new(),
         overrides: Default::default(),
         mask_paste: Default::default(),
         zones: Vec::new(),

@@ -75,11 +75,15 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         ParamSpec::optional("layers", ParamType::Int, Value::Int(2)),
         text("planes"),
         text("outline"),
+        text("template"),
+        text("rules"),
     ];
     s.example = Some("board.new path=new.kicad_pcb layers=4 planes=In1.Cu,In2.Cu outline=0,0,60,45,r2".into());
     s.menu = Some("File/New".into());
     reg.register(s,
         Box::new(|e: &mut Engine, p| {
+            let template = p.str("template").filter(|x| !x.is_empty()).map(PathBuf::from);
+            let rules = p.str("rules").filter(|x| !x.is_empty()).map(PathBuf::from);
             let layers = match usize::try_from(p.int("layers").unwrap_or(2)) {
                 Ok(n) => n,
                 Err(_) => return Reply::error(format!("{} copper layers: use 1, 2, 4...", p.int("layers").unwrap_or(2))),
@@ -89,7 +93,23 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 Ok(o) => o,
                 Err(m) => return Reply::error(m),
             };
-            reply(e.new_board(Path::new(p.str("path").unwrap_or_default()), layers, &planes, outline))
+            reply(e.new_board_from(Path::new(p.str("path").unwrap_or_default()), template.as_deref(), rules.as_deref(), layers, &planes, outline))
+        }),
+    )?;
+
+    let mut s = spec("board.save_template", "Save board as template", "Write the current board without components, nets and routing as a template project named after the directory (outline, layers, title block, rules and mounting holes are kept).");
+    s.keywords = ["template", "save", "board", "rules", "new"].iter().map(|k| k.to_string()).collect();
+    s.params = vec![ParamSpec::required("path", ParamType::Text)];
+    s.example = Some("board.save_template path=templates/mine".into());
+    s.menu = Some("File/Save as template".into());
+    reg.register(s,
+        Box::new(|e: &mut Engine, p| {
+            let dir = PathBuf::from(p.str("path").unwrap_or_default());
+            let name = match dir.file_name().and_then(|n| n.to_str()) {
+                Some(n) => n.to_owned(),
+                None => return Reply::error(format!("{}: give a directory name", dir.display())),
+            };
+            reply(e.save_template(&dir, &name))
         }),
     )?;
 

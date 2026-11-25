@@ -84,6 +84,31 @@ jobs:
             ticad-linux-x86_64.tar.gz.sha256
           retention-days: 30
 
+  scale-identity:
+    # Identity of results at 1, 2 and 8 threads on the reference board (T1.130). Runs on every push and
+    # pull request on a hosted runner. No timing here: the speed-up is measured by scale.yml.
+    # The reference board is generated outside the repository and cached by its generator's source.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the ticad binary
+        run: cargo build --release -p ticad
+      - name: Reference board (cached)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/refboard.kicad_pcb
+          key: refboard-${{ hashFiles('crates/ticad-agent/src/refboard.rs') }}
+      - name: Generate the reference board when not cached
+        run: |
+          if [ ! -f "${{ runner.temp }}/refboard.kicad_pcb" ]; then
+            target/release/ticad bench refboard "${{ runner.temp }}/refboard.kicad_pcb"
+          fi
+      - name: Identity at 1, 2 and 8 threads
+        run: target/release/ticad bench scale "${{ runner.temp }}/refboard.kicad_pcb" --identity-only --threads 1,2,8 --check
+
   clippy:
     runs-on: ubuntu-24.04
     continue-on-error: true

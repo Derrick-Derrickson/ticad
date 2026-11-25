@@ -7,16 +7,22 @@ Usage: prune_target.py [--tmp] TARGET_DIR [...]
 (names starting "ticad") older than two hours; /tmp is a small RAM disk here.
 
 Cargo never removes old builds of a crate. For each TARGET/debug/deps, keep only the
-newest artefact set (by mtime) of each crate name and delete older hashes. Also deletes
+newest artefact set (by mtime) of each crate name, plus any built in the last 90 minutes,
+and delete older hashes. Also deletes
 TARGET/debug/incremental. Safe: anything removed is rebuilt on the next build.
 """
 import re
 import shutil
+import time
 import sys
 from collections import defaultdict
 from pathlib import Path
 
 PAT = re.compile(r"^(.+)-([0-9a-f]{16})(\..*)?$")
+
+
+KEEP_MINUTES = 90
+RECENT = time.time() - KEEP_MINUTES * 60
 
 
 def prune(target: Path) -> int:
@@ -36,12 +42,18 @@ def prune(target: Path) -> int:
     for hashes in groups.values():
         if len(hashes) < 2:
             continue
-        newest = max(hashes, key=lambda h: max(f.stat().st_mtime for f in hashes[h]))
+        age = {h: max(f.stat().st_mtime for f in files) for h, files in hashes.items()}
+        newest = max(age, key=age.get)
         for h, files in hashes.items():
-            if h != newest:
+            # A workspace can need two builds of one crate at once (different features or
+            # profiles); anything built recently is kept so that live builds do not churn.
+            if h != newest and age[h] < RECENT:
                 for f in files:
                     freed += f.stat().st_size
                     f.unlink()
+                # Without its artefacts, cargo must not think this build is still fresh.
+                for fp in (target / "debug" / ".fingerprint").glob(f"*-{h}"):
+                    shutil.rmtree(fp, ignore_errors=True)
     return freed
 
 

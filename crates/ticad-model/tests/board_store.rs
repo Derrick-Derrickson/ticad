@@ -34,6 +34,7 @@ fn board_clone_after_track_edit_shares_chunks() {
 
 fn footprint_n(n: usize) -> Footprint {
     Footprint {
+        barcodes: Vec::new(),
         overrides: Default::default(),
         mask_paste: Default::default(),
         zones: Vec::new(),
@@ -149,7 +150,7 @@ fn board_clone_is_pointer_copy_per_kind() {
         )*};
     }
     shares!(footprints, zones, graphics, tracks, vias, stackups, padstacks, pad_shapes, areas, variants,
-        groups, fab_notes, regions, texts, dimensions, tables, barcodes);
+        groups, fab_notes, regions, texts, dimensions, leaders, tables, barcodes);
     assert!(Arc::ptr_eq(&b.nets, &c.nets));
     assert!(Arc::ptr_eq(&b.net_index, &c.net_index));
     assert!(Arc::ptr_eq(&b.rules, &c.rules));

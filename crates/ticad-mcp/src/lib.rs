@@ -11,6 +11,8 @@ use serde::Deserialize;
 pub mod generated;
 
 use std::sync::{Arc, Mutex};
+use ticad_edit::Registry;
+use ticad_engine::command::Dispatch;
 use ticad_engine::{Engine, Reply};
 
 pub const INSTRUCTIONS: &str = include_str!("instructions.md");
@@ -19,8 +21,6 @@ pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 pub struct TicadServer {
     pub engine: Arc<Mutex<Engine>>,
     tool_router: rmcp::handler::server::router::tool::ToolRouter<Self>,
-    /// The commands served as generated tools.
-    registry: Option<Arc<ticad_edit::Registry>>,
 }
 
 pub(crate) fn to_result(r: Result<Reply, ticad_engine::EngineError>) -> Result<CallToolResult, ErrorData> {
@@ -49,23 +49,39 @@ impl TicadServer {
     pub fn new(engine: Engine) -> Self {
         Self::shared(Arc::new(Mutex::new(engine)))
     }
-    /// A server over an engine shared with other connections (HTTP: one server per session).
+    /// A server over an engine shared with other connections (HTTP: one server per session). An
+    /// engine without a dispatcher gets the standard registry with this user's plugins.
     pub fn shared(engine: Arc<Mutex<Engine>>) -> Self {
-        // Over MCP, accepted route steps answer with a tiny image only (route_options terse=false
-        // restores the full text and the larger image).
-        engine.lock().unwrap_or_else(|p| p.into_inner()).route_image.terse = true;
-        TicadServer { engine, tool_router: Self::tool_router(), registry: Some(Arc::new(ticad_edit::commands::registry())) }
+        {
+            let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
+            // Over MCP, accepted route steps answer with a tiny image only (route_options terse=false
+            // restores the full text and the larger image).
+            e.route_image.terse = true;
+            if e.dispatcher().is_none() {
+                let plugins = ticad_edit::commands::script::PluginState::from_environment();
+                e.set_dispatch(Arc::new(ticad_edit::commands::registry_with(plugins)));
+            }
+        }
+        TicadServer { engine, tool_router: Self::tool_router() }
     }
-    /// Serve the commands of `registry` (in place of the default registry) as tools.
-    pub fn with_registry(mut self, registry: Arc<ticad_edit::Registry>) -> Self {
-        self.registry = Some(registry);
+    /// Serve the commands of `registry` as tools. The registry becomes the engine's dispatcher,
+    /// so the tools are the commands the engine runs: a plugin reload changes them for this server
+    /// as it does for every other front end on the engine.
+    pub fn with_registry(self, registry: Arc<Registry>) -> Self {
+        self.e().set_dispatch(registry);
         self
+    }
+    /// The registry the engine dispatches to, which serves the generated tools.
+    fn tools_registry(&self) -> Option<Arc<dyn Dispatch>> {
+        self.e().dispatcher()
     }
     /// All tools, generated from the registry and `exec`, sorted by name with unique names.
     pub fn tool_list(&self) -> Vec<rmcp::model::Tool> {
         let mut tools = self.tool_router.list_all();
-        if let Some(r) = &self.registry {
-            tools.extend(generated::tools(r).into_iter().filter(|t| self.tool_router.get(&t.name).is_none()));
+        if let Some(d) = self.tools_registry() {
+            if let Some(r) = d.as_any().downcast_ref::<Registry>() {
+                tools.extend(generated::tools(r).into_iter().filter(|t| self.tool_router.get(&t.name).is_none()));
+            }
         }
         tools.sort_by(|a, b| a.name.cmp(&b.name));
         tools
@@ -75,7 +91,8 @@ impl TicadServer {
         if self.tool_router.get(name).is_some() {
             return None;
         }
-        let reg = self.registry.as_ref()?;
+        let d = self.tools_registry()?;
+        let reg = d.as_any().downcast_ref::<Registry>()?;
         let mut e = self.e();
         generated::call(reg, &mut e, name, args)
     }

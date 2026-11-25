@@ -3,6 +3,8 @@
 //! family registers itself below as it lands.
 
 use crate::Registry;
+use std::path::Path;
+use std::sync::Arc;
 use ticad_engine::{EngineError, Reply};
 
 pub mod board;
@@ -11,15 +13,31 @@ pub mod edit;
 pub mod group;
 pub mod history;
 pub mod object;
-pub mod zone;
+pub mod rules;
 pub mod route;
+pub mod script;
 pub mod silk;
 pub mod units;
+pub mod zone;
 
 pub mod query;
 
-/// The registry holding every released command.
+/// The registry of the core commands, with the plugin commands (`plugin.list`, `plugin.reload`,
+/// `script.run`) and no plugins. It reads nothing from the environment, so it is the same on every
+/// machine and in every test. A front end that runs the user's plugins uses
+/// [`registry_with`] with [`script::PluginState::from_environment`].
 pub fn registry() -> Registry {
+    registry_with(script::PluginState::new(Vec::new()))
+}
+
+/// The registry of the core commands and the plugins found on `plugins`'s path.
+pub fn registry_with(plugins: Arc<script::PluginState>) -> Registry {
+    build_registry(&plugins, None)
+}
+
+/// The registry for `plugins`, with the plugins of its path and, when given, the `plugins`
+/// directory of `project` (the directory of the open board).
+pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option<&Path>) -> Registry {
     let mut reg = Registry::new();
     board::register(&mut reg).expect("board command family");
     edit::register(&mut reg).expect("edit command family");
@@ -32,6 +50,9 @@ pub fn registry() -> Registry {
     group::register(&mut reg).expect("group command family");
     silk::register(&mut reg).expect("silk command family");
     units::register(&mut reg).expect("units command family");
+    rules::register(&mut reg).expect("rules exchange command family");
+    script::register(&mut reg, plugins.clone()).expect("script command family");
+    script::register_plugins(plugins, &mut reg, project);
     reg
 }
 

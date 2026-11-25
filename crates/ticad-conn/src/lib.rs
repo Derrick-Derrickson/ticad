@@ -17,7 +17,10 @@ use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, ItemRef, P};
 use ticad_model::{Board, LayerId, LayerSet, NetId, Point, TrackGeom};
 
+mod dynamic;
 mod update;
+
+pub use dynamic::{dynamic_ratsnest, DynamicRatsnest, DYNAMIC_REACH};
 
 /// Nets with at least this many items run one contact task per layer instead of one per net.
 pub const SPLIT_MIN_ITEMS: usize = 2048;
@@ -81,7 +84,7 @@ pub struct Connectivity {
 }
 
 /// Anchor points of an item (where a ratsnest line may attach).
-fn anchors(b: &Board, it: ItemRef) -> Vec<Point> {
+pub(crate) fn anchors(b: &Board, it: ItemRef) -> Vec<Point> {
     match it {
         ItemRef::Track(i) => {
             let t = &b.tracks[i as usize];

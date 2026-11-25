@@ -45,6 +45,7 @@ fn board(pad_to_die_a: Option<Nm>) -> (Board, NetId, NetId) {
     let a = b.intern_net("A");
     let c = b.intern_net("B");
     b.footprints.push(Footprint {
+        barcodes: Vec::new(),
         overrides: Default::default(),
         mask_paste: Default::default(),
         heights: Default::default(),

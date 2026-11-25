@@ -123,6 +123,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
         "place.flip" => Params::new().text("ref", "U3"),
         "place.table" => Params::new().text("path", dir.join("wf.csv").to_str().unwrap()),
+        "script.run" => {
+            // Two operations of one script: still one history entry.
+            let file = dir.join("edits.py");
+            std::fs::write(&file, "import ticad\nticad.invoke(\"silk.refs_auto\", hide=True)\nticad.invoke(\"silk.refs_auto\", hide=False)\n").unwrap();
+            Params::new().text("FILE", file.to_str().unwrap())
+        }
         "silk.ref" => Params::new().text("ref", "U3").text("x", "5").text("y", "5"),
         "object.add" => Params::new().text("kind", "track").text("props", "Width=0.3mm Layer=B.Cu"),
         "object.set" => Params::new().text("target", &t.uuids[0]).text("props", "Width=0.4mm"),
@@ -155,6 +161,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "netclass.set" => Params::new().text("name", "Wide").text("settings", "clearance=0.2 width=0.3"),
         "netlist.import" => Params::new().text("path", dir.join("wf.net").to_str().unwrap()).text("libs", dir.join("libB").to_str().unwrap()),
         "rules.load_profile" => Params::new().text("file", dir.join("wf.toml").to_str().unwrap()),
+        "rules.export" => Params::new().text("file", dir.join("all.kicad_dru").to_str().unwrap()),
+        "rules.import" => {
+            std::fs::write(dir.join("in.kicad_dru"), "(version 1)\n\n(rule \"wf_imported\"\n\t(constraint clearance (min 0.2mm) )\n\t(condition \"A.NetClass == 'Default'\" )\n)\n").unwrap();
+            Params::new().text("file", dir.join("in.kicad_dru").to_str().unwrap())
+        }
         "zone.add" => Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110"),
         "zone.keepout" => Params::new().text("layers", "F.Cu").text("settings", "tracks=no"),
         "zone.set" => {
@@ -190,6 +201,10 @@ fn req_ui_176_each_operation_is_one_undo_step() {
         let before_len = e.s().unwrap().history().len();
         let r = e.invoke(id, args);
         if r.is_error {
+            // A build without the python feature cannot run scripts; the script case is then not checked.
+            if id == "script.run" && r.text.contains("scripting is disabled") {
+                continue;
+            }
             if !NEEDS_ROUTE.contains(&id) {
                 failures.push(format!("{id}: {}", r.text));
             }
