@@ -94,3 +94,77 @@ fn incremental_drc_matches_full_drc_after_random_edits() {
         }
     }
 }
+
+/// Removes the temporary board directory when the test ends.
+struct TempDir(std::path::PathBuf);
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// An engine with a copy of corpus board `name` open: nothing can save or write the corpus file.
+fn open_copy(name: &str) -> (Engine, TempDir) {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards").join(name);
+    let stem = name;
+    let dir = TempDir(std::env::temp_dir().join(format!("ticad-online-drc-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst))));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    for f in std::fs::read_dir(&src).unwrap() {
+        let f = f.unwrap();
+        let fname = f.file_name().to_string_lossy().into_owned();
+        if f.file_type().unwrap().is_file() && fname.starts_with(&format!("{stem}.")) {
+            std::fs::copy(f.path(), dir.0.join(&fname)).unwrap();
+        }
+    }
+    let mut e = Engine::new();
+    e.open(&dir.0.join(format!("{stem}.kicad_pcb"))).unwrap();
+    (e, dir)
+}
+
+/// The violations the online DRC stage publishes for the current board, once it is current.
+fn wait_online(e: &Engine) -> std::collections::BTreeSet<String> {
+    let t0 = std::time::Instant::now();
+    loop {
+        if let Some(keys) = e.online_drc_keys() {
+            return keys;
+        }
+        assert!(t0.elapsed() < std::time::Duration::from_secs(60), "online DRC never became current");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn online_drc_equals_full_drc_after_random_edits() {
+    let (mut e, _dir) = open_copy("pic_programmer");
+    let mut rng = Lcg(7);
+    for step in 0..30 {
+        let what = random_edit(&mut e, &mut rng);
+        let full = e.drc_keys(false).unwrap();
+        let online = wait_online(&e);
+        let only_online: Vec<_> = online.difference(&full).take(3).collect();
+        let only_full: Vec<_> = full.difference(&online).take(3).collect();
+        assert!(only_online.is_empty() && only_full.is_empty(), "step {step} after {what}: online-only {only_online:?}, full-only {only_full:?}");
+    }
+}
+
+#[test]
+fn foreground_drc_reports_its_revision_when_board_moved_on() {
+    let (mut e, _dir) = open_copy("pic_programmer");
+    let before = e.snapshot().unwrap();
+    let mut rng = Lcg(3);
+    for _ in 0..50 {
+        if e.snapshot().unwrap().rev != before.rev {
+            break;
+        }
+        random_edit(&mut e, &mut rng);
+    }
+    let now = e.snapshot().unwrap();
+    assert!(now.rev != before.rev, "no edit was accepted");
+    // The check of the older snapshot names the revision it checked, and that the board moved on.
+    let old = e.drc_at(&before, None, 0).unwrap();
+    assert!(old.contains(&format!("(for revision {}; the board is at revision {} now)", before.rev, now.rev)), "{old}");
+    // The check of the current board says nothing about revisions (its reply is unchanged).
+    let new = e.drc_at(&now, None, 0).unwrap();
+    assert!(!new.contains("for revision"), "{new}");
+}

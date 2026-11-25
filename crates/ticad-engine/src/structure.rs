@@ -631,7 +631,7 @@ impl Engine {
         if touched {
             self.scene = None;
             self.route = None;
-            self.drc_cache = None;
+            self.drc_shared.invalidate();
         }
         let comps: BTreeSet<&str> = nl.comps.iter().map(|c| c.reference.as_str()).collect();
         let b = self.board()?;
@@ -833,7 +833,7 @@ impl Engine {
         self.apply(ops)?;
         self.scene = None;
         self.route = None;
-        self.drc_cache = None;
+        self.drc_shared.invalidate();
         let b = self.board()?;
         let outside: Vec<&str> = match ticad_route::board_outline(b) {
             Some(o) => b.footprints.iter().filter(|f| !ticad_geom::prim::pt_in_poly(ticad_geom::P::from(f.pos), &o)).map(|f| f.reference.as_str()).collect(),
@@ -1284,7 +1284,7 @@ impl Engine {
         self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
         self.scene = None;
         self.route = None;
-        self.drc_cache = None;
+        self.drc_shared.invalidate();
         let what = match net {
             Some(n) => format!("zone [{n}]"),
             None => "rule area".into(),
@@ -1334,7 +1334,7 @@ impl Engine {
         self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
         self.scene = None;
         self.route = None;
-        self.drc_cache = None;
+        self.drc_shared.invalidate();
         Ok(format!("updated {} zone(s) matching '{sel}'; {fill}. One undo step.", uuids.len()))
     }
 
@@ -1478,7 +1478,7 @@ impl Engine {
             }
         }
         self.s_mut()?.set_netclasses(classes, map).map_err(|e| EngineError(e.0))?;
-        self.drc_cache = None;
+        self.drc_shared.invalidate();
         let b = self.board()?;
         let idx = b.rules.netclasses().iter().position(|c| c.name == name);
         let cls = idx.map(|k| &b.rules.netclasses()[k]);

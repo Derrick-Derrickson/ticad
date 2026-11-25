@@ -134,7 +134,7 @@ impl Engine {
         s.apply(ops).map_err(|e| EngineError(e.0))?;
         self.scene = None;
         self.route = None;
-        self.drc_cache = None;
+        self.drc_shared.invalidate();
         Ok(())
     }
 

@@ -12,6 +12,13 @@ use ticad_geom::{ItemRef, Prim};
 use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
 use ticad_route::{Outcome, Route, Start};
+use ticad_core::jobs::Jobs;
+use ticad_core::pipeline::{Pipeline, Stage};
+use pipeline::drc::{self, Found};
+
+mod pipeline {
+    pub(crate) mod drc;
+}
 
 pub mod command;
 pub mod silk;
@@ -96,8 +103,8 @@ pub struct Engine {
     pub variants: Vec<Route>,
     /// Violations present when the board was opened, so `drc` can tell new ones from old.
     drc_baseline: Option<std::collections::HashSet<String>>,
-    /// Copper and edge violations of the last full-board check, at that session revision.
-    drc_cache: Option<(u64, Vec<Found>)>,
+    /// The DRC stage's cache and rules epoch (see `pipeline::drc`).
+    drc_shared: Arc<drc::DrcShared>,
     /// Command registry hook (see `command.rs`).
     dispatch: Option<Arc<dyn command::Dispatch>>,
     /// Groups entered for editing, outermost first (editor state, not part of the board).
@@ -108,97 +115,6 @@ impl Default for Engine {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// A violation with its items already described, so it stays valid after edits elsewhere
-/// (item indices shift; descriptions and positions do not).
-#[derive(Clone, Debug)]
-struct Found {
-    kind: &'static str,
-    pos: Point,
-    layer: Option<LayerId>,
-    required: Option<Nm>,
-    actual: Option<Nm>,
-    items: Vec<String>,
-    /// Bounding box of each item except zone fills: a cached violation is re-checked when an
-    /// edit touches one of these (then that item is inside the re-checked area).
-    boxes: Vec<Rect>,
-}
-
-impl Found {
-    fn new(b: &Board, bbox_of: &std::collections::HashMap<ItemRef, Rect>, v: ticad_drc::Violation) -> Found {
-        // Zone fills only change through a refill (which invalidates everything), and copper
-        // checks reach a fill from the other item, so a fill does not widen the box.
-        // Violations among fills only (fill-to-fill, fill-to-edge) change only on a refill,
-        // which invalidates the whole cache: they get no boxes and are never re-checked locally.
-        let only_fills = v.items.iter().all(|i| matches!(i, ItemRef::ZoneFill { .. }));
-        let mut boxes: Vec<Rect> = v.items.iter().filter(|i| !matches!(i, ItemRef::ZoneFill { .. })).filter_map(|i| bbox_of.get(i).copied()).collect();
-        if boxes.is_empty() && !only_fills {
-            boxes.push(Rect::from_points(v.pos, v.pos));
-        }
-        Found { kind: v.kind, pos: v.pos, layer: v.layer, required: v.required, actual: v.actual, items: v.items.iter().map(|i| ticad_drc::describe(b, *i)).collect(), boxes }
-    }
-    fn key(&self) -> String {
-        let mut items = self.items.clone();
-        items.sort();
-        format!("{}|{}", self.kind, items.join("|"))
-    }
-}
-
-/// Copper clearance (each item pair once, as KiCad reports it) and copper-to-edge checks:
-/// the region-restricted part of DRC.
-fn local_checks(b: &Board, idx: &ticad_geom::CopperIndex, opt: &ticad_drc::DrcOptions, gpu: Option<&ticad_gpu::CapsuleBroadphase>) -> Vec<ticad_drc::Violation> {
-    let mut out = match gpu {
-        Some(bp) => ticad_drc::copper_clearance_gpu(b, idx, bp, opt),
-        None => ticad_drc::copper_clearance(b, idx, opt),
-    };
-    let mut seen = std::collections::HashSet::new();
-    out.retain(|v| {
-        let mut k = v.items.clone();
-        k.sort();
-        seen.insert((v.kind, k))
-    });
-    out.extend(ticad_drc::edge_clearance(b, idx, opt));
-    out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
-    out
-}
-
-/// Per-item sizes, hole-to-hole and unconnected items: whole-board, cheap.
-fn global_checks(b: &Board, idx: &ticad_geom::CopperIndex) -> Vec<ticad_drc::Violation> {
-    let mut out = ticad_drc::sizes(b);
-    out.extend(ticad_drc::hole_to_hole(b));
-    out.extend(ticad_drc::starved_thermals(b));
-    out.extend(ticad_drc::silk::silk_edge_clearance(b));
-    out.extend(ticad_drc::silk::silk_over_copper(b));
-    for e in ticad_conn::compute(b, idx).ratsnest {
-        out.push(ticad_drc::Violation { kind: "unconnected_items", items: vec![e.a_item, e.b_item], pos: e.a, layer: None, required: None, actual: Some(e.length as Nm) });
-    }
-    out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
-    out
-}
-
-/// Merge overlapping rectangles; past `max` of them, collapse to their overall bounding box.
-fn merge_rects(mut rs: Vec<Rect>, max: usize) -> Vec<Rect> {
-    let mut changed = true;
-    while changed {
-        changed = false;
-        'outer: for i in 0..rs.len() {
-            for j in i + 1..rs.len() {
-                if rs[i].intersects(&rs[j]) {
-                    let u = rs[i].union(&rs[j]);
-                    rs.swap_remove(j);
-                    rs[i] = u;
-                    changed = true;
-                    break 'outer;
-                }
-            }
-        }
-    }
-    if rs.len() > max {
-        let u = rs.iter().fold(Rect::EMPTY, |a, r| a.union(r));
-        rs = vec![u];
-    }
-    rs
 }
 
 /// Identity of a violation that survives edits elsewhere (item indices shift; descriptions do not).
@@ -228,7 +144,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_cache: None, dispatch: None, group_scope: Vec::new(), undo_depth: usize::MAX }
+        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(drc::DrcShared::default()), dispatch: None, group_scope: Vec::new(), undo_depth: usize::MAX }
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -258,11 +174,15 @@ impl Engine {
     pub fn open(&mut self, path: &Path) -> R<String> {
         let mut s = Session::open(path).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
+        // The online DRC stage runs after every commit on the pipeline's own workers (ARCH_CORE_003).
+        self.drc_shared = Arc::new(drc::DrcShared::default());
+        let stages: Vec<Arc<dyn Stage>> = vec![Arc::new(drc::DrcStage { shared: self.drc_shared.clone() })];
+        let pipeline = Pipeline::new(Arc::new(Jobs::new(2)), s.latest(), stages).map_err(|e| EngineError(e.0))?;
+        s.set_pipeline(Arc::new(pipeline));
         self.session = Some(s);
         self.scene = None;
         self.route = None;
         self.drc_baseline = None;
-        self.drc_cache = None;
         // The group stack holds UUIDs of the board that was open; they mean nothing here.
         self.group_scope.clear();
         // Snapshot existing violations (skipped on very large boards, where it is slow).
@@ -763,7 +683,7 @@ impl Engine {
     /// Re-read the project rules (netclasses in `.kicad_pro`, custom rules in `.kicad_dru`).
     pub fn reload_rules(&mut self) -> R<String> {
         self.s_mut()?.reload_rules().map_err(|e| EngineError(e.0))?;
-        self.drc_cache = None;
+        self.drc_shared.invalidate();
         let n = self.board()?.rules.netclasses().len();
         let t = self.rules_text()?;
         Ok(format!("project rules re-read: {n} netclass(es); {}", t.lines().next().unwrap_or("")))
@@ -784,7 +704,7 @@ impl Engine {
             let op = Op::SetSetting { path: "rules.custom_text".into(), value: ticad_model::reflect::Value::Str(merged) };
             self.s_mut()?.apply_named(&format!("load profile {}", profile.name), vec![op]).map_err(|e| EngineError(e.0))?;
         }
-        self.drc_cache = None;
+        self.drc_shared.invalidate();
         Ok(format!("profile {} from {at}: {n} rule(s){}", profile.name, if same { " (already loaded, unchanged)" } else { "" }))
     }
 
@@ -930,86 +850,38 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ DRC
+    /// `check.drc`: the violations of the current board.
     pub fn drc(&mut self, region: Option<Rect>, limit: usize) -> R<String> {
-        let prof = std::env::var_os("TICAD_PROF_DRC").is_some();
-        let t_all = std::time::Instant::now();
-        let idx = self.s_mut()?.index();
-        if prof {
-            eprintln!("drc: index {:?}", t_all.elapsed());
-        }
-        let rev = self.s()?.rev();
+        let snap = self.snapshot()?;
+        self.drc_at(&snap, region, limit)
+    }
+
+    /// The current board as a snapshot, for a check that runs on it.
+    pub fn snapshot(&self) -> R<Arc<ticad_core::Snapshot>> {
+        Ok(self.s()?.snapshot())
+    }
+
+    /// `check.drc` on snapshot `snap`. The report names the revision it checked, which is older
+    /// than the board's current revision when the board moved on meanwhile.
+    pub fn drc_at(&mut self, snap: &ticad_core::Snapshot, region: Option<Rect>, limit: usize) -> R<String> {
+        let t = std::time::Instant::now();
         // TICAD_DRC = cpu | gpu | both | auto (default: GPU for large boards).
         let mode = std::env::var("TICAD_DRC").unwrap_or_else(|_| "auto".into());
-        let opts = ticad_drc::DrcOptions { region, skip_unconnected: false };
-        let large = idx.items.len() > 20_000 && region.is_none();
-        // Incremental: re-check only the areas edited since the last full-board check.
-        let dirty = match (&self.drc_cache, region.is_none() && mode != "both" && mode != "gpu") {
-            (Some((crev, _)), true) => self.s()?.dirty_since(*crev),
-            _ => None,
-        };
-        let want_gpu = dirty.is_none() && (mode == "gpu" || mode == "both" || (mode == "auto" && large));
-        if want_gpu {
-            self.ensure_broadphase();
-        }
-        let b = &self.session.as_ref().unwrap().board;
-        let t = std::time::Instant::now();
-        let bbox_of: std::collections::HashMap<ItemRef, Rect> = idx.items.iter().map(|it| (it.item, it.bbox)).fold(Default::default(), |mut m, (k, r)| {
-            m.entry(k).and_modify(|x: &mut Rect| *x = x.union(&r)).or_insert(r);
-            m
-        });
-        if prof {
-            eprintln!("drc: bbox map {:?}", t_all.elapsed());
-        }
-        let found = |v: ticad_drc::Violation| Found::new(b, &bbox_of, v);
-        let mut note = String::new();
-        let local: Vec<Found> = match &dirty {
-            Some(rects) => {
-                let rects = merge_rects(rects.clone(), 24);
-                let (_, cached) = self.drc_cache.as_ref().unwrap();
-                let mut out: Vec<Found> = cached.iter().filter(|f| !rects.iter().any(|r| f.boxes.iter().any(|b| r.intersects(b)))).cloned().collect();
-                let kept = out.len();
-                let mut seen: std::collections::HashSet<String> = out.iter().map(|f| f.key()).collect();
-                for r in &rects {
-                    let o = ticad_drc::DrcOptions { region: Some(*r), skip_unconnected: true };
-                    for v in local_checks(b, &idx, &o, None) {
-                        let f = found(v);
-                        if seen.insert(f.key()) {
-                            out.push(f);
-                        }
-                    }
-                }
-                note = format!(" | incremental: {} areas re-checked, {kept} cached", rects.len());
-                out
-            }
-            None => {
-                let use_gpu = (mode == "gpu" || (mode == "auto" && large)) && self.broadphase.is_some();
-                if use_gpu {
-                    note = " | copper search on GPU".into();
-                }
-                local_checks(b, &idx, &opts, if use_gpu { self.broadphase.as_deref() } else { None }).into_iter().map(found).collect()
-            }
-        };
+        let incremental = region.is_none() && mode != "both" && mode != "gpu";
+        let (out, mut note) = self.check_snapshot(snap, region, incremental)?;
         if mode == "both" {
-            if let Some(bp) = &self.broadphase {
-                let g = ticad_drc::copper_clearance_gpu(b, &idx, bp, &opts);
-                let cpu: std::collections::BTreeSet<String> = local.iter().filter(|x| matches!(x.kind, "clearance" | "shorting_items" | "hole_clearance")).map(|f| f.key()).collect();
-                let gpu: std::collections::BTreeSet<String> = g.into_iter().map(|v| found(v).key()).collect();
+            if let Some(bp) = self.broadphase.clone() {
+                let idx = drc::index_of(snap);
+                let bbox = drc::bbox_map(&idx);
+                let opts = ticad_drc::DrcOptions { region, skip_unconnected: false };
+                let g = ticad_drc::copper_clearance_gpu(&snap.board, &idx, &bp, &opts);
+                let cpu: std::collections::BTreeSet<String> = out.local.iter().filter(|x| matches!(x.kind, "clearance" | "shorting_items" | "hole_clearance")).map(|f| f.key()).collect();
+                let gpu: std::collections::BTreeSet<String> = g.into_iter().map(|v| Found::new(&snap.board, &bbox, v).key()).collect();
                 note = format!(" | gpu differential: {} cpu-only, {} gpu-only", cpu.difference(&gpu).count(), gpu.difference(&cpu).count());
             }
         }
-        if prof {
-            eprintln!("drc: local {:?}", t_all.elapsed());
-        }
-        // Per-item and connectivity checks are global and cheap: always run in full.
-        let mut v: Vec<Found> = local.clone();
-        v.extend(global_checks(b, &idx).into_iter().map(found));
-        if prof {
-            eprintln!("drc: global {:?}", t_all.elapsed());
-        }
         let dt = t.elapsed();
-        if region.is_none() {
-            self.drc_cache = Some((rev, local));
-        }
+        let mut v: Vec<Found> = out.all.clone();
         let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
         for x in &v {
             *counts.entry(x.kind).or_default() += 1;
@@ -1023,10 +895,13 @@ impl Engine {
         } else {
             String::new()
         };
+        // A check of an older snapshot says which revision it checked.
+        let cur = self.s()?.rev();
+        let moved = if cur != snap.rev { format!(" (for revision {}; the board is at revision {cur} now)", snap.rev) } else { String::new() };
         // Footprints whose library cannot be found (KiCad's lib_footprint_issues), listed apart:
         // the result depends on this machine's library tables.
         let lib_note = if region.is_none() { self.library_issues() } else { String::new() };
-        let mut o = format!("DRC {} violations in {:.0?}: {:?}{split}{note}\n{lib_note}", v.len(), dt, counts);
+        let mut o = format!("DRC {} violations in {}ms{moved}: {counts:?}{split}{note}\n{lib_note}", v.len(), dt.as_millis());
         for (i, x) in v.iter().filter(|x| x.kind != "unconnected_items").take(limit).enumerate() {
             let _ = writeln!(
                 o,
@@ -1047,20 +922,71 @@ impl Engine {
         Ok(o)
     }
 
-    /// Keys of every violation a full-board check reports now (for tests and differential runs).
-    pub fn drc_keys(&mut self, incremental: bool) -> R<std::collections::BTreeSet<String>> {
-        // A full check leaves the incremental cache as it was.
-        let saved = if incremental { None } else { Some(self.drc_cache.take()) };
-        let idx = self.s_mut()?.index();
-        let _ = self.drc(None, 0)?;
-        let b = &self.session.as_ref().unwrap().board;
-        let mut keys: std::collections::BTreeSet<String> = self.drc_cache.as_ref().unwrap().1.iter().map(|f| f.key()).collect();
-        let bbox_of = std::collections::HashMap::new();
-        keys.extend(global_checks(b, &idx).into_iter().map(|v| Found::new(b, &bbox_of, v).key()));
-        if let Some(c) = saved {
-            self.drc_cache = c;
+    /// The violations of `snap`'s board. An incremental check uses the result the pipeline
+    /// published for `snap` when that is current; otherwise it re-checks the area changed since
+    /// the last cached result. An incremental check of the whole board becomes the new cache.
+    fn check_snapshot(&mut self, snap: &ticad_core::Snapshot, region: Option<Rect>, incremental: bool) -> R<(Arc<drc::DrcOut>, String)> {
+        let mode = std::env::var("TICAD_DRC").unwrap_or_else(|_| "auto".into());
+        let idx = drc::index_of(snap);
+        let bbox = drc::bbox_map(&idx);
+        let large = idx.items.len() > 20_000 && region.is_none();
+        // The cached result, if it is for a revision no newer than `snap`, and the areas changed since.
+        let prev = if incremental { self.drc_shared.last().filter(|p| p.rev <= snap.rev) } else { None };
+        let rects = match &prev {
+            Some(p) => self.s()?.dirty_since(p.rev),
+            None => None,
+        };
+        let scope = match (&prev, rects) {
+            (Some(p), Some(r)) => drc::Scope::incremental(p, r),
+            _ => match region {
+                Some(r) => drc::Scope::Region(r),
+                None => drc::Scope::Board,
+            },
+        };
+        // The note says what an incremental check did, whether the result came from the stage or not.
+        let note = match &scope {
+            drc::Scope::Incremental(p, r) => format!(" | incremental: {} areas re-checked, {} cached", r.len(), drc::untouched(p, r).count()),
+            _ => String::new(),
+        };
+        // The stage's result, when it is current, is the same list a check would give (ARCH_DRC_001).
+        // A GPU copper search is not reused: its note depends on the device.
+        let gpu_mode = mode == "gpu" || (mode == "auto" && large);
+        if incremental && !gpu_mode {
+            if let Some(out) = self.drc_shared.online(snap) {
+                self.drc_shared.keep(out.clone());
+                return Ok((out, note));
+            }
         }
-        Ok(keys)
+        let full = !matches!(scope, drc::Scope::Incremental(..));
+        // Copper search on the GPU for a whole-board check of a large board, or when asked for.
+        if full && (mode == "gpu" || mode == "both" || (mode == "auto" && large)) {
+            self.ensure_broadphase();
+        }
+        let gpu = if full && gpu_mode { self.broadphase.clone() } else { None };
+        let note = if gpu.is_some() { " | copper search on GPU".into() } else { note };
+        let local = drc::local_violations(&snap.board, &idx, &bbox, scope, gpu.as_deref());
+        let out = Arc::new(drc::finish(&snap.board, &idx, &bbox, snap.rev, self.drc_shared.epoch(), local));
+        if incremental {
+            self.drc_shared.keep(out.clone());
+        }
+        Ok((out, note))
+    }
+
+    /// Keys of every violation a full-board check reports now (for tests and differential runs).
+    /// `incremental` runs the cached, incremental check; otherwise a full check that leaves the
+    /// cache alone.
+    pub fn drc_keys(&mut self, incremental: bool) -> R<std::collections::BTreeSet<String>> {
+        let snap = self.snapshot()?;
+        let (out, _) = self.check_snapshot(&snap, None, incremental)?;
+        Ok(out.all.iter().map(|f| f.key()).collect())
+    }
+
+    /// Keys of the violations the online DRC stage published for the current board, once it is
+    /// current for the current rules; `None` while it is still running.
+    pub fn online_drc_keys(&self) -> Option<std::collections::BTreeSet<String>> {
+        let snap = self.snapshot().ok()?;
+        let out = self.drc_shared.online(&snap)?;
+        Some(out.all.iter().map(|f| f.key()).collect())
     }
 
     // ------------------------------------------------------------------ view
