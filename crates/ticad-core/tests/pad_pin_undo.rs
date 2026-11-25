@@ -36,6 +36,7 @@ fn pad(uuid: &str, function: Option<&str>, pin_type: Option<&str>, x: i64) -> Pa
 fn board() -> Board {
     let mut b = Board::new();
     b.footprints.push(Footprint {
+        barcodes: Vec::new(),
         overrides: Default::default(),
         mask_paste: Default::default(),
         heights: Default::default(),

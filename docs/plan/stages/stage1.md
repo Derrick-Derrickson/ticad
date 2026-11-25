@@ -2018,6 +2018,9 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   decoder used only by the test).
 - Review focus: module geometry is exact integers on a grid; no network or external tool is
   used; the encoder crates are licence-compatible with GPL-3.0-or-later.
+- Scope note: barcodes on copper are not yet in `ticad-geom`'s copper index, so DRC clearance,
+  fills and copper outputs ignore them. Follow-up (T1.121b): add a copper-barcode item kind to
+  the copper index (inverted symbols need holes) and show a clearance violation against a track.
 
 #### T1.122 Rule resolution trace [M]
 - Requirements: REQ_UI_142, REQ_UI_143, REQ_RUL_173, REQ_RUL_174

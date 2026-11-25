@@ -34,6 +34,7 @@ fn board_clone_after_track_edit_shares_chunks() {
 
 fn footprint_n(n: usize) -> Footprint {
     Footprint {
+        barcodes: Vec::new(),
         overrides: Default::default(),
         mask_paste: Default::default(),
         zones: Vec::new(),

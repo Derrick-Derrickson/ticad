@@ -791,6 +791,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
         jumper_groups.extend(crate::footprint::duplicate_number_groups(&pads));
     }
     Footprint {
+        barcodes: Vec::new(),
         heights: Default::default(),
         jumper_groups,
         overrides: crate::footprint::read_overrides(e),
