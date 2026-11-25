@@ -2,6 +2,8 @@
 
 use ticad_model::store::ItemId;
 use ticad_model::*;
+use ticad_model::layerdefs::LayerPairs;
+use ticad_model::padshape::{CORNER_BL, CORNER_BR, CORNER_TL, CORNER_TR};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -11,6 +13,8 @@ pub enum Op {
     RemoveVia { uuid: String },
     /// Move/rotate a footprint to an absolute position and orientation.
     PlaceFootprint { reference: String, pos: Point, angle: f64 },
+    /// Flip a footprint to the other side about its origin (REQ_LIB_040). Its own inverse.
+    FlipFootprint { reference: String, axis: FlipAxis },
     /// Change a track's or via's net (by uuid).
     SetNet { uuid: String, net: String },
     /// Assign a pad's net ("U3", "7", net name).
@@ -50,6 +54,118 @@ pub enum Op {
     /// Several ops applied in order as one step; the inverse is the same ops reversed. Used when
     /// one edit touches more than one item (a footprint and its variant overlay entries).
     Group(Vec<Op>),
+}
+
+/// The mirror a footprint flip applies, named as KiCad names its `FLIP_DIRECTION`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlipAxis {
+    /// Mirror x about the footprint origin; the angle becomes 180 - angle (`FLIP_DIRECTION_LEFT_RIGHT`).
+    LeftRight,
+    /// Mirror y about the footprint origin; the angle becomes -angle (`FLIP_DIRECTION_TOP_BOTTOM`).
+    TopBottom,
+}
+
+impl FlipAxis {
+    /// The mirror of an absolute point about `origin`.
+    fn mirror(self, p: Point, origin: Point) -> Point {
+        match self {
+            FlipAxis::LeftRight => Point::new(2 * origin.x - p.x, p.y),
+            FlipAxis::TopBottom => Point::new(p.x, 2 * origin.y - p.y),
+        }
+    }
+    /// The absolute angle of a footprint or pad after the mirror.
+    fn angle(self, a: f64) -> f64 {
+        norm_angle(match self {
+            FlipAxis::LeftRight => 180.0 - a,
+            FlipAxis::TopBottom => -a,
+        })
+    }
+    /// The angle of a text (a footprint text or a field) after the mirror. KiCad flips texts with
+    /// its own rule, the reverse of the footprint's: left-right gives -a and top-bottom 180 - a.
+    /// KiCad stores a keep-upright text's angle modulo 180, so those compare modulo 180.
+    fn text_angle(self, a: f64) -> f64 {
+        norm_angle(match self {
+            FlipAxis::LeftRight => -a,
+            FlipAxis::TopBottom => 180.0 - a,
+        })
+    }
+}
+
+/// A point in the own frame of a footprint or pad (its origin, its angle). Either mirror maps the
+/// frame's (x, y) to (x, -y): the mirrored frame is the same frame turned by the new angle.
+fn flip_local(p: Point) -> Point {
+    Point::new(p.x, -p.y)
+}
+
+/// Chamfer corners after the flip. The pad's own frame is mirrored top-bottom, so the top and
+/// bottom corners trade places: top_left and bottom_left, top_right and bottom_right.
+fn flip_corners(c: u8) -> u8 {
+    ((c & (CORNER_TL | CORNER_TR)) << 2) | ((c & (CORNER_BL | CORNER_BR)) >> 2)
+}
+
+/// The flip of a footprint: the mirror, the layer pairs (copied from the board, so the mapping
+/// reads the pairing data and no fixed front/back table) and the origin.
+struct FlipXf {
+    axis: FlipAxis,
+    origin: Point,
+    pairs: LayerPairs,
+}
+
+impl FlipXf {
+    fn layer(&self, l: LayerId) -> LayerId {
+        self.pairs.partner(l)
+    }
+    /// Whether the layer has a pair. Only side-specific layers mirror their texts when flipped:
+    /// KiCad keeps the mirror flag of a text or field on a layer without a pair (a user layer).
+    fn paired(&self, l: LayerId) -> bool {
+        self.layer(l) != l
+    }
+    fn layers(&self, set: LayerSet) -> LayerSet {
+        let mut out = LayerSet::EMPTY;
+        for i in 0..=127u8 {
+            if set.contains(LayerId(i)) {
+                out.insert(self.layer(LayerId(i)));
+            }
+        }
+        out
+    }
+    fn point(&self, p: Point) -> Point {
+        self.axis.mirror(p, self.origin)
+    }
+    /// A graphic of a footprint or of a pad's custom shape (absolute coordinates).
+    fn graphic(&self, g: &mut Graphic) {
+        g.layer = self.layer(g.layer);
+        match &mut g.geom {
+            GraphicGeom::Simple(Shape::Segment { a, b }) | GraphicGeom::Simple(Shape::Rect { a, b }) => {
+                *a = self.point(*a);
+                *b = self.point(*b);
+            }
+            GraphicGeom::Simple(Shape::Arc { start, mid, end }) => {
+                *start = self.point(*start);
+                *mid = self.point(*mid);
+                *end = self.point(*end);
+            }
+            GraphicGeom::Simple(Shape::Circle { center, .. }) => *center = self.point(*center),
+            GraphicGeom::Poly(pts) => pts.iter_mut().for_each(|p| *p = self.point(*p)),
+            GraphicGeom::Text { item, .. } => {
+                let paired = self.paired(item.layer);
+                item.at = self.point(item.at);
+                item.angle = self.axis.text_angle(item.angle);
+                item.layer = self.layer(item.layer);
+                if paired {
+                    item.style.mirrored = !item.style.mirrored;
+                }
+            }
+        }
+    }
+    fn shape(&self, shape: &mut PadShape) {
+        match shape {
+            PadShape::Trapezoid { delta } => *delta = flip_local(*delta),
+            PadShape::ChamferedRect { corners, .. } => *corners = flip_corners(*corners),
+            PadShape::Custom { prims, .. } => prims.iter_mut().for_each(|g| self.graphic(g)),
+            _ => {}
+        }
+    }
 }
 
 /// Where an item sat in a group's member list when it was removed from that group.
@@ -125,6 +241,54 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
                 None => Op::AddVia(v),
                 Some(gs) => Op::Insert { item: Item::Via(v), parent: None, after: None, skip_unnamed: 0, slot: Some(i.0), group: Some(gs) },
             })
+        }
+        Op::FlipFootprint { reference, axis } => {
+            let id = b.footprints.by_key(&reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
+            if b.footprints[id].locked {
+                return Err(OpError(format!("{reference} is locked")));
+            }
+            let xf = FlipXf { axis, origin: b.footprints[id].pos, pairs: b.layer_pairs.clone() };
+            let f = b.footprints.get_mut(id).expect("indexed footprint is live");
+            for p in &mut f.pads {
+                p.pos = xf.point(p.pos);
+                p.angle = axis.angle(p.angle);
+                p.layers = xf.layers(p.layers);
+                xf.shape(&mut p.shape);
+                if let Some(d) = &mut p.drill {
+                    d.offset = flip_local(d.offset);
+                }
+                for (l, shape) in &mut p.padstack.layers {
+                    *l = xf.layer(*l);
+                    xf.shape(&mut shape.shape);
+                }
+                for (l, extra) in &mut p.padstack.extra {
+                    *l = xf.layer(*l);
+                    for s in [&mut extra.anti_pad, &mut extra.thermal, &mut extra.keepout].into_iter().flatten() {
+                        xf.shape(&mut s.shape);
+                    }
+                }
+                p.unused.zone_connections = xf.layers(p.unused.zone_connections);
+            }
+            for g in &mut f.graphics {
+                xf.graphic(g);
+            }
+            for l in &mut f.private_layers {
+                *l = xf.layer(*l);
+            }
+            for fl in &mut f.fields {
+                // A field's angle is written as an absolute board angle and flipped with the text
+                // rule (see `FlipAxis::text_angle`); the mirror flag only changes on a paired layer.
+                let paired = xf.paired(fl.layer);
+                fl.layer = xf.layer(fl.layer);
+                fl.position = flip_local(fl.position);
+                fl.style.angle = axis.text_angle(fl.style.angle);
+                if paired {
+                    fl.style.mirror = !fl.style.mirror;
+                }
+            }
+            f.layer = xf.layer(f.layer);
+            f.angle = axis.angle(f.angle);
+            Ok(Op::FlipFootprint { reference, axis })
         }
         Op::PlaceFootprint { reference, pos, angle } => {
             let id = b.footprints.by_key(&reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
