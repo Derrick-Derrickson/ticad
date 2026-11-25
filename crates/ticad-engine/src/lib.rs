@@ -14,6 +14,7 @@ use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View,
 use ticad_route::{Outcome, Route, Start};
 
 pub mod command;
+pub mod handle;
 pub mod silk;
 pub mod structure;
 pub use structure::Outline;
