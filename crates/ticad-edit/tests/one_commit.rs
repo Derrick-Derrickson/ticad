@@ -207,6 +207,13 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup region.add: {}", r.text);
             Params::new().text("region", "tail").text("line", "20,10,20,30").with("angle", EValue::Angle(90.0)).with("radius", EValue::Length(1_000_000)).with("sequence", EValue::Int(1))
         }
+        "text.add" => Params::new().text("text", "REV A"),
+        "table.add" => Params::new().text("rows", "2").text("cols", "2"),
+        "table.add_generated" => Params::new().text("source", "stack"),
+        "barcode.add" => Params::new().text("kind", "qrcode").text("content", "REV-1"),
+        "dimension.add" => Params::new().text("kind", "aligned").text("from", &format!("{}.start", t.uuids[0])).text("to", &format!("{}.end", t.uuids[0])),
+        "leader.add" => Params::new().text("target", &format!("{}.start", t.uuids[0])).text("text", "NOTE").text("x", "5").text("y", "5"),
+        "dimension.centre_mark" => Params::new().text("centre", "U3.1"),
         _ => Params::new(),
     }
 }

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use ticad_engine::{EngineError, Reply};
 
 pub mod area;
+pub mod annot;
 pub mod board;
 pub mod check;
 pub mod edit;
@@ -43,6 +44,7 @@ pub fn registry_with(plugins: Arc<script::PluginState>) -> Registry {
 pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option<&Path>) -> Registry {
     let mut reg = Registry::new();
     board::register(&mut reg).expect("board command family");
+    annot::register(&mut reg).expect("annotation command family");
     edit::register(&mut reg).expect("edit command family");
     history::register(&mut reg).expect("history command family");
     object::register(&mut reg).expect("object command family");

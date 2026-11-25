@@ -167,6 +167,12 @@ impl Dimension {
         Dimension { uuid: uuid.to_owned(), kind, a: Some(centre), b: rim, height, ..Default::default() }
     }
 
+    /// A radial kind (see [`Dimension::radial`]) that takes the board's default styles (T1.118),
+    /// not yet refreshed.
+    pub fn radial_in(board: &Board, uuid: &str, kind: DimKind, centre: Anchor, rim: Option<Anchor>, height: Nm) -> Dimension {
+        Dimension { style: board.dim_defaults.clone(), ..Dimension::radial(uuid, kind, centre, rim, height) }
+    }
+
     /// The anchor points, in the order of the kind: linear `[a, b]`; angular `[a, apex, c]`;
     /// radial kinds `[centre, rim]`. Unused slots are zero. None if an anchor does not resolve.
     pub fn anchored_points(&self, b: &Board) -> Option<[Point; 3]> {
@@ -808,6 +814,41 @@ fn kind_name(k: DimKind) -> &'static str {
     KIND_NAMES.iter().find(|(x, _)| *x == k).map_or("", |(_, n)| n)
 }
 
+/// The name of a dimension length unit: `mm`, `mil`, `in` or `um`.
+pub fn unit_name(u: LengthUnit) -> &'static str {
+    match u {
+        LengthUnit::Mm => "mm",
+        LengthUnit::Mil => "mil",
+        LengthUnit::In => "in",
+        LengthUnit::Um => "um",
+    }
+}
+
+/// The unit a name stands for (see [`unit_name`]).
+pub fn unit_from_name(s: &str) -> Option<LengthUnit> {
+    Some(match s {
+        "mm" => LengthUnit::Mm,
+        "mil" => LengthUnit::Mil,
+        "in" => LengthUnit::In,
+        "um" => LengthUnit::Um,
+        _ => return None,
+    })
+}
+
+/// A precision as the integer the properties show: decimals, or -1 for the default.
+pub fn precision_int(p: Option<u32>) -> i64 {
+    p.map_or(-1, i64::from)
+}
+
+/// The precision an integer names (see [`precision_int`]); None when it is out of range.
+pub fn precision_from_int(n: i64) -> Option<Option<u32>> {
+    match n {
+        -1 => Some(None),
+        0..=8 => Some(Some(n as u32)),
+        _ => None,
+    }
+}
+
 fn anchor_text(a: &Option<Anchor>) -> String {
     a.as_ref().map(Anchor::encode).unwrap_or_default()
 }
@@ -827,7 +868,7 @@ fn wrong(property: &'static str, expected: ValueType) -> ValueError {
 impl Reflect for Dimension {
     const KIND: ItemKind = ItemKind::Dimension;
     fn properties() -> &'static [Property<Dimension>] {
-        static P: [Property<Dimension>; 6] = [
+        static P: [Property<Dimension>; 10] = [
             Property {
                 name: "Kind",
                 ty: ValueType::Str,
@@ -900,6 +941,56 @@ impl Reflect for Dimension {
                         Ok(())
                     }
                     _ => Err(wrong("Height", ValueType::Length)),
+                }),
+            },
+            // The value's units, precision, prefix and suffix (REQ_OUT_103). Units are mm, mil,
+            // in or um; precision is a count of decimals (0 to 8), or -1 for the default.
+            Property {
+                name: "Unit",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(unit_name(t.style.unit).to_owned()),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Unit", ValueType::Str)) };
+                    t.style.unit = unit_from_name(&s).ok_or(ValueError::Invalid { property: "Unit", got: s })?;
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "Precision",
+                ty: ValueType::Int,
+                unit: Unit::None,
+                get: |t| Value::Int(precision_int(t.style.precision)),
+                set: Some(|t, v| {
+                    let Value::Int(n) = v else { return Err(wrong("Precision", ValueType::Int)) };
+                    t.style.precision = precision_from_int(n).ok_or(ValueError::Invalid { property: "Precision", got: n.to_string() })?;
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "Prefix",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(t.style.prefix.clone()),
+                set: Some(|t, v| match v {
+                    Value::Str(s) => {
+                        t.style.prefix = s;
+                        Ok(())
+                    }
+                    _ => Err(wrong("Prefix", ValueType::Str)),
+                }),
+            },
+            Property {
+                name: "Suffix",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(t.style.suffix.clone()),
+                set: Some(|t, v| match v {
+                    Value::Str(s) => {
+                        t.style.suffix = s;
+                        Ok(())
+                    }
+                    _ => Err(wrong("Suffix", ValueType::Str)),
                 }),
             },
         ];

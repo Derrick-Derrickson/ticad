@@ -3,7 +3,7 @@
 //! express are refused, and the file is not written.
 use std::path::{Path, PathBuf};
 use ticad_core::*;
-use ticad_model::annot::{Barcode, Dimension, Table};
+use ticad_model::annot::{Barcode, Dimension, Leader, Table, TextItem};
 use ticad_model::area::KeepIn;
 use ticad_model::board::Keepout;
 use ticad_model::group::Group;
@@ -202,6 +202,11 @@ fn edit(kind: ItemKind, s: &mut Session, remove: bool) -> Edit {
         (ItemKind::Barcode, false) => {
             b.barcodes.push(Barcode { uuid: "b-new".into(), ..Default::default() });
             Edit::Settings { expect: "b-new", max: 6 }
+        }
+        (ItemKind::Leader, false) => {
+            b.leaders.push(Leader { uuid: "l-new".into(), target: None, callout: TextItem::default(), last: Point::mm(1.0, 1.0) });
+            // A leader is a KiCad leader dimension plus its ticad extension property.
+            Edit::Settings { expect: "l-new", max: 40 }
         }
         // Settings with their own writers: the variants, and the keep-in mark of a zone.
         (ItemKind::Variant, false) => {
@@ -603,6 +608,7 @@ fn save_then_load_gives_equal_board_for_each_kind() {
     assert_eq!(a.dimensions, b.dimensions, "dimensions");
     assert_eq!(a.tables, b.tables, "tables");
     assert_eq!(a.barcodes, b.barcodes, "barcodes");
+    assert_eq!(a.leaders, b.leaders, "leaders");
 }
 
 fn corpus_boards() -> Vec<PathBuf> {

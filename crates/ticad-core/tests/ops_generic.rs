@@ -135,6 +135,12 @@ fn sample(b: &Board, kind: ItemKind, id: &str) -> (Item, Item) {
         ItemKind::Dimension => same(Item::Dimension(annot::Dimension { uuid: id, ..Default::default() })),
         ItemKind::Table => same(Item::Table(annot::Table { uuid: id, ..Default::default() })),
         ItemKind::Barcode => same(Item::Barcode(annot::Barcode { uuid: id, ..Default::default() })),
+        ItemKind::Leader => {
+            let l = annot::Leader { uuid: id, target: None, callout: annot::TextItem::default(), last: Point::mm(0.0, 0.0) };
+            let mut m = l.clone();
+            m.last = Point::mm(5.0, 6.0);
+            (Item::Leader(l), Item::Leader(m))
+        }
     }
 }
 
