@@ -36,6 +36,24 @@ impl std::error::Error for EngineError {}
 
 pub type R<T> = Result<T, EngineError>;
 
+/// The seed of the uuid sequence a route job runs under; a job adds the revision of the board it
+/// routes, so distinct boards states get distinct sequences.
+const ROUTE_JOB_SEED: u64 = 0x726f_7574_655f_6a62;
+
+/// Runs a route job under a uuid sequence derived from the caller's sequence `caller` (read on the
+/// commit thread), keyed by the revision it routes. A caller with a deterministic sequence (the
+/// parity kit, the stage 1 scenario) gets the same uuids for the same board state wherever the job
+/// runs, and the routing of `route.finish` runs on a worker thread for the command reply and on the
+/// commit thread otherwise. With no caller sequence the job mints random uuids, as the rest of a
+/// session does: a sequence fixed by the revision alone would repeat the uuids of earlier routes
+/// when a board is reopened at the same revision.
+fn route_job_uuids<T>(caller: Option<(u64, u64)>, rev: u64, f: impl FnOnce() -> T) -> T {
+    match caller {
+        Some((seed, _)) => ticad_core::with_uuid_sequence((seed ^ ROUTE_JOB_SEED ^ rev, 0), f),
+        None => f(),
+    }
+}
+
 fn err<T>(s: impl Into<String>) -> R<T> {
     Err(EngineError(s.into()))
 }
@@ -894,9 +912,10 @@ impl Engine {
             return Err(EngineError("a route is active: commit (.) or abort (x) it first".into()));
         }
         let b = self.board()?.clone();
+        let rev = self.s()?.rev();
         let o = finish_options(secs, rip, self.auto_layers.clone());
         let t = std::time::Instant::now();
-        let f = ticad_route::finish::finish(&b, &o);
+        let f = route_job_uuids(ticad_core::uuid_sequence(), rev, || ticad_route::finish::finish(&b, &o));
         self.finish_apply(f, t.elapsed())
     }
 
@@ -912,10 +931,11 @@ impl Engine {
             Err(e) => return Reply::error(e.0),
         };
         let o = finish_options(secs, rip, self.auto_layers.clone());
+        let caller = ticad_core::uuid_sequence();
         self.run_or_defer(
             move || {
                 let t = std::time::Instant::now();
-                let f = ticad_route::finish::finish(&board, &o);
+                let f = route_job_uuids(caller, rev, || ticad_route::finish::finish(&board, &o));
                 (f, t.elapsed())
             },
             move |e, (f, took)| {

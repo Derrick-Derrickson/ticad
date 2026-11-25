@@ -80,12 +80,18 @@ pub fn uuids_in(text: &str) -> Vec<String> {
 /// (group members and the like) replaced with the same new value, so the copy stays consistent.
 /// The tree is written back in the standard layout.
 pub fn fresh_uuids(text: &str) -> Result<String, TemplateError> {
+    fresh_uuids_with(text, &mut || uuid::Uuid::new_v4().to_string())
+}
+
+/// As [`fresh_uuids`], with the new uuids taken from `fresh`, in file order of the old ones: a
+/// caller with a deterministic sequence gets the same board every time.
+pub fn fresh_uuids_with(text: &str, fresh: &mut dyn FnMut() -> String) -> Result<String, TemplateError> {
     let mut tree = parse_board(text)?;
     let mut old = Vec::new();
     defined_uuids(&tree, &mut old);
     let mut map: HashMap<String, String> = HashMap::new();
     for u in old {
-        map.entry(u).or_insert_with(|| uuid::Uuid::new_v4().to_string());
+        map.entry(u).or_insert_with(|| fresh());
     }
     remap(&mut tree, &map);
     Ok(ticad_sexpr::to_kicad_string(&tree, FormatMode::Normal))
@@ -141,6 +147,12 @@ fn write_new(target: &Path, bytes: &[u8]) -> Result<(), TemplateError> {
 /// gets fresh UUIDs. Every target is checked before anything is written, so a refusal (for
 /// example a `.kicad_pro` already in the destination folder) leaves the folder untouched.
 pub fn new_from_template(template: &Path, dest: &Path) -> Result<(), TemplateError> {
+    new_from_template_with(template, dest, &mut || uuid::Uuid::new_v4().to_string())
+}
+
+/// As [`new_from_template`], with the fresh uuids of the board taken from `fresh` (see
+/// [`fresh_uuids_with`]).
+pub fn new_from_template_with(template: &Path, dest: &Path, fresh: &mut dyn FnMut() -> String) -> Result<(), TemplateError> {
     let new_name = design_name(dest)?;
     if dest.exists() {
         return Err(TemplateError(format!("{} already exists", dest.display())));
@@ -159,7 +171,7 @@ pub fn new_from_template(template: &Path, dest: &Path) -> Result<(), TemplateErr
             Some(rest) => dest_dir.join(format!("{new_name}.{rest}")),
             None => dest_dir.join(&file),
         };
-        let bytes = if path == board { fresh_uuids(&std::fs::read_to_string(&path)?)?.into_bytes() } else { std::fs::read(&path)? };
+        let bytes = if path == board { fresh_uuids_with(&std::fs::read_to_string(&path)?, fresh)?.into_bytes() } else { std::fs::read(&path)? };
         plan.push((target, bytes));
     }
     if let Some((t, _)) = plan.iter().find(|(t, _)| t.exists()) {

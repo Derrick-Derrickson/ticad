@@ -248,7 +248,7 @@ impl Board {
     /// member is already grouped, listed twice, or the nesting would form a cycle.
     pub fn add_group(&mut self, mut group: Group) -> Result<usize, GroupError> {
         if group.uuid.is_empty() {
-            group.uuid = uuid::Uuid::new_v4().to_string();
+            group.uuid = crate::uuids::new_uuid();
         }
         {
             let mut views: Vec<View<'_>> = self.groups.iter().map(view).collect();

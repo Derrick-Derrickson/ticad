@@ -88,7 +88,7 @@ impl Variant {
 impl Board {
     /// Add a variant with a fresh uuid and no overlay; returns its uuid.
     pub fn add_variant(&mut self, name: &str) -> String {
-        let uuid = uuid::Uuid::new_v4().to_string();
+        let uuid = crate::uuids::new_uuid();
         self.variants.push(Variant { uuid: uuid.clone(), name: name.to_owned(), ..Default::default() });
         uuid
     }
