@@ -10,16 +10,37 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 pub mod generated;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use ticad_edit::Registry;
 use ticad_engine::command::Dispatch;
-use ticad_engine::{Engine, Reply};
+use ticad_engine::handle::EngineHandle;
+use ticad_engine::{Engine, EngineError, Reply};
 
 pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 
+/// Run blocking work (a wait for the commit thread) off the async runtime.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, ErrorData> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| ErrorData::internal_error(e.to_string(), None))
+}
+
+/// Prepare `engine` for serving and move it onto its commit thread. Over MCP accepted route steps
+/// answer with a tiny image only (route_options terse=false restores the full text and the larger
+/// image). An engine without a dispatcher gets the standard registry with this user's plugins.
+pub fn spawn_engine(mut engine: Engine) -> Arc<EngineHandle> {
+    engine.route_image.terse = true;
+    if engine.dispatcher().is_none() {
+        let plugins = ticad_edit::commands::script::PluginState::from_environment();
+        engine.set_dispatch(Arc::new(ticad_edit::commands::registry_with(plugins)));
+    }
+    Arc::new(EngineHandle::spawn(engine))
+}
+
 #[derive(Clone)]
 pub struct TicadServer {
-    pub engine: Arc<Mutex<Engine>>,
+    /// The board's commit thread. The server never locks the engine.
+    pub handle: Arc<EngineHandle>,
+    /// The registry the engine dispatches to: the tools are its commands.
+    registry: Option<Arc<dyn Dispatch>>,
     tool_router: rmcp::handler::server::router::tool::ToolRouter<Self>,
 }
 
@@ -50,38 +71,18 @@ pub struct ExecArg {
 impl TicadServer {
     /// A server over a new engine, serving every registry command.
     pub fn new(engine: Engine) -> Self {
-        Self::shared(Arc::new(Mutex::new(engine)))
+        Self::shared(spawn_engine(engine))
     }
-    /// A server over an engine shared with other connections (HTTP: one server per session). An
-    /// engine without a dispatcher gets the standard registry with this user's plugins.
-    pub fn shared(engine: Arc<Mutex<Engine>>) -> Self {
-        {
-            let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
-            // Over MCP, accepted route steps answer with a tiny image only (route_options terse=false
-            // restores the full text and the larger image).
-            e.route_image.terse = true;
-            if e.dispatcher().is_none() {
-                let plugins = ticad_edit::commands::script::PluginState::from_environment();
-                e.set_dispatch(Arc::new(ticad_edit::commands::registry_with(plugins)));
-            }
-        }
-        TicadServer { engine, tool_router: Self::tool_router() }
-    }
-    /// Serve the commands of `registry` as tools. The registry becomes the engine's dispatcher,
-    /// so the tools are the commands the engine runs: a plugin reload changes them for this server
-    /// as it does for every other front end on the engine.
-    pub fn with_registry(self, registry: Arc<Registry>) -> Self {
-        self.e().set_dispatch(registry);
-        self
-    }
-    /// The registry the engine dispatches to, which serves the generated tools.
-    fn tools_registry(&self) -> Option<Arc<dyn Dispatch>> {
-        self.e().dispatcher()
+    /// A server over a board on its commit thread, shared with other connections (HTTP: one server
+    /// per session). The registry is the one the engine dispatches to.
+    pub fn shared(handle: Arc<EngineHandle>) -> Self {
+        let registry = handle.dispatcher();
+        TicadServer { handle, registry, tool_router: Self::tool_router() }
     }
     /// All tools, generated from the registry and `exec`, sorted by name with unique names.
     pub fn tool_list(&self) -> Vec<rmcp::model::Tool> {
         let mut tools = self.tool_router.list_all();
-        if let Some(d) = self.tools_registry() {
+        if let Some(d) = &self.registry {
             if let Some(r) = d.as_any().downcast_ref::<Registry>() {
                 tools.extend(generated::tools(r).into_iter().filter(|t| self.tool_router.get(&t.name).is_none()));
             }
@@ -89,18 +90,15 @@ impl TicadServer {
         tools.sort_by(|a, b| a.name.cmp(&b.name));
         tools
     }
-    /// Call a generated tool: `Some(result)` when `name` is a registry-generated tool.
+    /// Call a generated tool: `Some(result)` when `name` is a registry-generated tool. Waits for
+    /// the reply, which a foreground job sends when it finishes.
     pub fn call_generated(&self, name: &str, args: Option<&rmcp::model::JsonObject>) -> Option<CallToolResult> {
         if self.tool_router.get(name).is_some() {
             return None;
         }
-        let d = self.tools_registry()?;
+        let d = self.registry.as_ref()?;
         let reg = d.as_any().downcast_ref::<Registry>()?;
-        let mut e = self.e();
-        generated::call(reg, &mut e, name, args)
-    }
-    fn e(&self) -> std::sync::MutexGuard<'_, Engine> {
-        self.engine.lock().unwrap_or_else(|p| p.into_inner())
+        generated::call(reg, &self.handle, name, args)
     }
 }
 
@@ -108,11 +106,15 @@ impl TicadServer {
 impl TicadServer {
     #[tool(description = "Run a script in tl, ticad's compact layout language (one command per line; see the server instructions). Stops at the first error/rejection. Far fewer tokens than individual tool calls.")]
     async fn exec(&self, Parameters(a): Parameters<ExecArg>) -> Result<CallToolResult, ErrorData> {
-        let mut e = self.e();
-        let res = ticad_dsl::exec_script(&mut e, &a.script, false);
-        let text = ticad_dsl::summarize(&res);
-        let png = res.iter().rev().find_map(|r| r.reply.png.clone());
-        let is_error = res.last().is_some_and(|r| r.reply.is_error);
+        let handle = self.handle.clone();
+        let (text, png, is_error) = blocking(move || {
+            let mut h: &EngineHandle = &handle;
+            let res = ticad_dsl::exec_script(&mut h, &a.script, false);
+            let text = ticad_dsl::summarize(&res);
+            let png = res.iter().rev().find_map(|r| r.reply.png.clone());
+            (text, png, res.last().is_some_and(|r| r.reply.is_error))
+        })
+        .await?;
         to_result(Ok(Reply { text, png, warning: None, is_error }))
     }
 }
@@ -132,7 +134,10 @@ impl ServerHandler for TicadServer {
         request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
-        if let Some(r) = self.call_generated(&request.name, request.arguments.as_ref()) {
+        let this = self.clone();
+        let name = request.name.to_string();
+        let args = request.arguments.clone();
+        if let Some(r) = blocking(move || this.call_generated(&name, args.as_ref())).await? {
             return Ok(r.into());
         }
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
@@ -163,14 +168,23 @@ impl ServerHandler for TicadServer {
         request: rmcp::model::ReadResourceRequestParams,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::ReadResourceResponse, ErrorData> {
-        let e = self.e();
-        let r = match request.uri.as_str() {
-            "ticad://board/summary" => e.info(),
-            "ticad://board/rules" => e.rules_text(),
-            "ticad://board/netlist" => e.netlist_text(),
-            other => return Err(ErrorData::resource_not_found(format!("no resource {other}"), None)),
+        let uri = request.uri.clone();
+        let known = matches!(uri.as_str(), "ticad://board/summary" | "ticad://board/rules" | "ticad://board/netlist");
+        if !known {
+            return Err(ErrorData::resource_not_found(format!("no resource {uri}"), None));
+        }
+        let handle = self.handle.clone();
+        // Read on the commit thread, so the text is the board after the commands queued before it.
+        let read: Option<Result<String, EngineError>> = blocking(move || match uri.as_str() {
+            "ticad://board/summary" => handle.query(|e| e.info()),
+            "ticad://board/rules" => handle.query(|e| e.rules_text()),
+            _ => handle.query(|e| e.netlist_text()),
+        })
+        .await?;
+        let text = match read {
+            Some(r) => r.map_err(|err| ErrorData::invalid_params(err.0, None))?,
+            None => return Err(ErrorData::internal_error("commit thread stopped", None)),
         };
-        let text = r.map_err(|err| ErrorData::invalid_params(err.0, None))?;
         Ok(rmcp::model::ReadResourceResult::new(vec![rmcp::model::ResourceContents::text(text, request.uri.clone())]).into())
     }
 }
@@ -187,7 +201,7 @@ pub async fn serve_stdio(engine: Engine) -> Result<(), Box<dyn std::error::Error
 /// drives the same board. Only loopback hosts are accepted by default.
 pub async fn serve_http(engine: Engine, addr: &str) -> Result<(), Box<dyn std::error::Error>> {
     use rmcp::transport::streamable_http_server::{session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService};
-    let shared = Arc::new(Mutex::new(engine));
+    let shared = spawn_engine(engine);
     let service = StreamableHttpService::new(move || Ok(TicadServer::shared(shared.clone())), LocalSessionManager::default().into(), StreamableHttpServerConfig::default());
     let router = axum::Router::new().nest_service("/mcp", service);
     let listener = tokio::net::TcpListener::bind(addr).await?;

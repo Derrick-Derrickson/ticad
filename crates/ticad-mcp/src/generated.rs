@@ -4,7 +4,7 @@ use rmcp::model::{CallToolResult, JsonObject, Tool};
 use serde_json::{json, Value as Json};
 use ticad_edit::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::{Params, Value};
-use ticad_engine::Engine;
+use ticad_engine::handle::EngineHandle;
 
 /// Tool name of a command: its `mcp_name`, else the ID with `.` replaced by `_`.
 pub fn tool_name(spec: &CommandSpec) -> String {
@@ -137,11 +137,12 @@ fn to_params(spec: &CommandSpec, args: Option<&JsonObject>) -> Result<Params, St
     Ok(p)
 }
 
-/// Run the command behind tool `name`; `None` when no command has that tool name.
-pub fn call(reg: &Registry, engine: &mut Engine, name: &str, args: Option<&JsonObject>) -> Option<CallToolResult> {
+/// Run the command behind tool `name` on the commit thread of `handle`, and wait for its reply;
+/// `None` when no command has that tool name.
+pub fn call(reg: &Registry, handle: &EngineHandle, name: &str, args: Option<&JsonObject>) -> Option<CallToolResult> {
     let spec = reg.iter().find(|s| tool_name(s) == name)?;
     let reply = match to_params(spec, args) {
-        Ok(p) => reg.invoke(engine, &spec.id, p),
+        Ok(p) => handle.invoke_wait(&spec.id, p),
         Err(m) => ticad_engine::Reply::error(format!("{}: {m}", spec.id)),
     };
     crate::to_result(Ok(reply)).ok()

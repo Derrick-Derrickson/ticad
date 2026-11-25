@@ -9,11 +9,12 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ticad_dsl::generated::format_line;
 use ticad_edit::Registry;
 use ticad_engine::command::{Params, Value};
+use ticad_engine::handle::EngineHandle;
 use ticad_engine::Engine;
 use ticad_mcp::TicadServer;
 
@@ -37,9 +38,26 @@ pub fn fixture(name: &str) -> PathBuf {
 /// The board as saved bytes: the engine saves to a unique temporary file, which is read back and
 /// removed.
 pub fn saved_bytes(e: &mut Engine) -> Vec<u8> {
+    saved_bytes_with(|p| e.save(Some(p)).map(|_| ()).map_err(|err| err.0))
+}
+
+/// The board as saved bytes through a board on a commit thread: `board.save` to a temporary file.
+pub fn handle_saved_bytes(h: &EngineHandle) -> Vec<u8> {
+    saved_bytes_with(|p| {
+        let r = h.invoke_wait("board.save", Params::new().text("path", &p.display().to_string()));
+        if r.is_error {
+            Err(r.text)
+        } else {
+            Ok(())
+        }
+    })
+}
+
+/// `save` writes the board to the path it is given; the bytes are read back and the files removed.
+fn saved_bytes_with(save: impl FnOnce(&Path) -> Result<(), String>) -> Vec<u8> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let p = std::env::temp_dir().join(format!("ticad_testkit_{}_{}.kicad_pcb", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-    e.save(Some(&p)).unwrap_or_else(|err| panic!("save failed: {}", err.0));
+    save(&p).unwrap_or_else(|err| panic!("save failed: {err}"));
     let bytes = std::fs::read(&p).expect("saved board readable");
     // A save also writes the project files next to the board when they changed; they are
     // scratch files too, so they go with it.
@@ -133,19 +151,20 @@ pub fn parity_outcome_with_tl(board: &Path, id: &str, params: Params, tl: impl F
         reseed();
         let name = mcp_name(&reg, id);
         let args = json_args(&params);
-        let engine = Arc::new(Mutex::new(open(board, &reg)));
-        let before = history_len(&engine.lock().unwrap_or_else(|p| p.into_inner()));
-        let server = TicadServer::shared(engine.clone()).with_registry(reg.clone());
+        let handle = ticad_mcp::spawn_engine(open(board, &reg));
+        // The uuid sequence is per thread: seed it on the commit thread, where the commands run.
+        handle.query(|_| reseed());
+        let before = handle.query(|e| history_len(e)).unwrap_or(0);
+        let server = TicadServer::shared(handle.clone());
         let result = server.call_generated(&name, args.as_ref()).unwrap_or_else(|| {
             eprintln!("parity: MCP tool '{name}' for {id} is hand-written and shadows the generated tool; checking the generated tool");
-            ticad_mcp::generated::call(&reg, &mut engine.lock().unwrap_or_else(|p| p.into_inner()), &name, args.as_ref()).unwrap_or_else(|| panic!("no MCP tool {name} for {id}"))
+            ticad_mcp::generated::call(&reg, &handle, &name, args.as_ref()).unwrap_or_else(|| panic!("no MCP tool {name} for {id}"))
         });
         let v = serde_json::to_value(&result).expect("tool result serialises");
         let text = v["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
-        let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
-        let steps = history_len(&e) - before;
-        let rules = rules_state(&e);
-        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, steps, saved_bytes(&mut e), rules)
+        let steps = handle.query(|e| history_len(e)).unwrap_or(0) - before;
+        let rules = handle.query(|e| rules_state(e)).unwrap_or_default();
+        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, steps, handle_saved_bytes(&handle), rules)
     };
 
     for leg in [&tl_leg, &mcp_leg] {
@@ -192,16 +211,17 @@ pub fn parity_reply(board: &Path, id: &str, params: Params) -> String {
     let mcp_leg = {
         let name = mcp_name(&reg, id);
         let args = json_args(&params);
-        let engine = Arc::new(Mutex::new(open(board, &reg)));
-        let server = TicadServer::shared(engine.clone()).with_registry(reg.clone());
+        let handle = ticad_mcp::spawn_engine(open(board, &reg));
+        // The uuid sequence is per thread: seed it on the commit thread, where the commands run.
+        handle.query(|_| reseed());
+        let server = TicadServer::shared(handle.clone());
         let result = server.call_generated(&name, args.as_ref()).unwrap_or_else(|| {
-            ticad_mcp::generated::call(&reg, &mut engine.lock().unwrap_or_else(|p| p.into_inner()), &name, args.as_ref()).unwrap_or_else(|| panic!("no MCP tool {name} for {id}"))
+            ticad_mcp::generated::call(&reg, &handle, &name, args.as_ref()).unwrap_or_else(|| panic!("no MCP tool {name} for {id}"))
         });
         let v = serde_json::to_value(&result).expect("tool result serialises");
         let text = v["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
-        let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
-        let history = history_len(&e);
-        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, history, saved_bytes(&mut e), String::new())
+        let history = handle.query(|e| history_len(e)).unwrap_or(0);
+        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, history, handle_saved_bytes(&handle), String::new())
     };
     assert!(!registry_leg.is_error, "registry refused '{id}': {}", registry_leg.text);
     for leg in [&tl_leg, &mcp_leg] {

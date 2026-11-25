@@ -44,7 +44,64 @@ pub mod generated;
 pub mod serve;
 pub mod short;
 
+use std::sync::Arc;
+use ticad_engine::command::{Dispatch, Params};
+use ticad_engine::handle::EngineHandle;
 use ticad_engine::{parse_xy, Engine, Reply};
+
+/// Where tl runs its commands: an engine on this thread, or the commit thread behind an
+/// `EngineHandle` (`&EngineHandle` is the handle form). Everything tl needs goes through here.
+pub trait Tl {
+    /// Run a registry command with route-step images off (tl replies are text).
+    fn tl_invoke(&mut self, id: &str, params: Params) -> Reply;
+    /// The command registry the commands resolve against.
+    fn tl_registry(&mut self) -> Option<Arc<dyn Dispatch>>;
+    /// The board's revision and file path, or None when no board is open.
+    fn tl_rev_path(&mut self) -> Option<(u64, String)>;
+    /// The open board as `.kicad_pcb` text.
+    fn tl_board_text(&mut self) -> Option<String>;
+}
+
+impl Tl for Engine {
+    fn tl_invoke(&mut self, id: &str, params: Params) -> Reply {
+        let saved = self.route_image.enabled;
+        self.route_image.enabled = false;
+        let out = self.invoke(id, params);
+        self.route_image.enabled = saved;
+        out
+    }
+    fn tl_registry(&mut self) -> Option<Arc<dyn Dispatch>> {
+        // A front end that did not install a registry gets the standard one.
+        if self.dispatcher().is_none() {
+            self.set_dispatch(Arc::new(ticad_edit::commands::registry()));
+        }
+        self.dispatcher()
+    }
+    fn tl_rev_path(&mut self) -> Option<(u64, String)> {
+        self.session.as_ref().map(|s| (s.rev(), s.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default()))
+    }
+    fn tl_board_text(&mut self) -> Option<String> {
+        self.session.as_ref().map(|s| s.to_kicad_string())
+    }
+}
+
+impl Tl for &EngineHandle {
+    fn tl_invoke(&mut self, id: &str, params: Params) -> Reply {
+        match self.invoke_tl(id, params).recv() {
+            Ok(r) => r,
+            Err(_) => Reply::error("commit thread stopped"),
+        }
+    }
+    fn tl_registry(&mut self) -> Option<Arc<dyn Dispatch>> {
+        self.dispatcher()
+    }
+    fn tl_rev_path(&mut self) -> Option<(u64, String)> {
+        self.query(|e| e.session.as_ref().map(|s| (s.rev(), s.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default()))).flatten()
+    }
+    fn tl_board_text(&mut self) -> Option<String> {
+        self.query(|e| e.session.as_ref().map(|s| s.to_kicad_string())).flatten()
+    }
+}
 
 /// A new engine with the standard registry and the plugins of this user's plugin path, which is
 /// what a front end starts with. (`Engine::new` has no registry; tl then runs the core commands only.)
@@ -92,7 +149,7 @@ fn report(reply: Reply) -> LineResult {
 }
 
 /// Execute one line of tl.
-pub fn exec_line(e: &mut Engine, line: &str) -> Option<LineResult> {
+pub fn exec_line<X: Tl + ?Sized>(e: &mut X, line: &str) -> Option<LineResult> {
     let l = line.split_once('#').map_or(line, |(a, _)| a).trim();
     if l.is_empty() {
         return None;
@@ -111,13 +168,11 @@ fn is_prose(toks: &[&str]) -> bool {
 /// Runs the tl word of a line: a short form, `done`, or a registry ID or alias.
 /// `raw` is the line without its comment (short forms); `full` is the original, for registry
 /// commands whose quoted values may contain `#`.
-fn run(e: &mut Engine, toks: &[&str], raw: &str, full: &str) -> LineResult {
+fn run<X: Tl + ?Sized>(e: &mut X, toks: &[&str], raw: &str, full: &str) -> LineResult {
     let cmd = toks[0];
     let rest = &toks[1..];
-    // Route-step images are suppressed in the language: the model asks with ?v when it wants to look.
-    let saved = e.route_image.enabled;
-    e.route_image.enabled = false;
-    let out = match short::find(cmd) {
+    // Route-step images are suppressed in the language (`Tl::tl_invoke`): the model asks with ?v.
+    match short::find(cmd) {
         Some(sf) => short_form(e, sf, cmd, rest),
         None => match cmd {
             "done" => quiet(Reply::text("done")),
@@ -127,13 +182,11 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str, full: &str) -> LineResult {
                 None => need(Reply::error(format!("unknown command '{raw}'"))),
             },
         },
-    };
-    e.route_image.enabled = saved;
-    out
+    }
 }
 
 /// A short form: its rewritten command line runs through the registry.
-fn short_form(e: &mut Engine, sf: &short::ShortForm, cmd: &str, rest: &[&str]) -> LineResult {
+fn short_form<X: Tl + ?Sized>(e: &mut X, sf: &short::ShortForm, cmd: &str, rest: &[&str]) -> LineResult {
     let reply = match (sf.rewrite)(cmd, rest) {
         Ok(line) => generated::exec(e, &line).unwrap_or_else(|| Reply::error(format!("no registry command for '{cmd}'"))),
         Err(m) => Reply::error(m),
@@ -166,13 +219,13 @@ pub const AUTO_COMMANDS: [&str; 5] = [">>", ">!", "?alt", "pick", "fin"];
 pub const AUTO_IDS: [&str; 5] = ["route.auto", "route.shove", "route.variants", "route.pick", "route.finish"];
 
 /// `exec_line`, optionally refusing the auto-routing commands and any denied commands.
-pub fn exec_line_mode(e: &mut Engine, line: &str, manual: bool) -> Option<LineResult> {
+pub fn exec_line_mode<X: Tl + ?Sized>(e: &mut X, line: &str, manual: bool) -> Option<LineResult> {
     exec_line_filtered(e, line, manual, &[])
 }
 
 /// The filters look at every name of the first word (its tl word, registry ID, aliases and the
 /// short forms of that ID), so denying `?p` also refuses `query.probe` and `probe`.
-pub fn exec_line_filtered(e: &mut Engine, line: &str, manual: bool, deny: &[String]) -> Option<LineResult> {
+pub fn exec_line_filtered<X: Tl + ?Sized>(e: &mut X, line: &str, manual: bool, deny: &[String]) -> Option<LineResult> {
     let l = line.split_once('#').map_or(line, |(a, _)| a).trim();
     if let Some(c) = l.split_whitespace().next() {
         let names = if manual || !deny.is_empty() { generated::names(e, c) } else { Vec::new() };
@@ -199,7 +252,7 @@ pub fn exec_line_filtered(e: &mut Engine, line: &str, manual: bool, deny: &[Stri
 impl StreamExec {
     /// Push a chunk; returns results for every line completed by it. Stops at the first result
     /// needing attention (remaining buffered text is discarded: the model must react first).
-    pub fn push(&mut self, e: &mut Engine, chunk: &str) -> (Vec<LineResult>, bool) {
+    pub fn push<X: Tl + ?Sized>(&mut self, e: &mut X, chunk: &str) -> (Vec<LineResult>, bool) {
         self.buf.push_str(chunk);
         let mut out = Vec::new();
         while let Some(nl) = self.buf.find('\n') {
@@ -218,7 +271,7 @@ impl StreamExec {
     }
 
     /// End of stream: execute any final unterminated line.
-    pub fn finish(&mut self, e: &mut Engine) -> Vec<LineResult> {
+    pub fn finish<X: Tl + ?Sized>(&mut self, e: &mut X) -> Vec<LineResult> {
         let rest = std::mem::take(&mut self.buf);
         self.consumed.push_str(&rest);
         exec_line_filtered(e, rest.trim_end(), self.manual, &self.deny).into_iter().collect()
@@ -226,7 +279,7 @@ impl StreamExec {
 }
 
 /// Run a whole script; stops at the first line that needs attention unless `keep_going`.
-pub fn exec_script(e: &mut Engine, script: &str, keep_going: bool) -> Vec<LineResult> {
+pub fn exec_script<X: Tl + ?Sized>(e: &mut X, script: &str, keep_going: bool) -> Vec<LineResult> {
     let mut out = Vec::new();
     for line in script.lines() {
         if let Some(r) = exec_line(e, line) {

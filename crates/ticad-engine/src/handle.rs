@@ -9,7 +9,7 @@
 //! the board that is current: after every command the commit thread publishes the board's
 //! latest-snapshot pointer, and change subscriptions move to the new session.
 
-use crate::command::Params;
+use crate::command::{Dispatch, Params};
 use crate::{Engine, Finish, Reply};
 use arc_swap::ArcSwapOption;
 use std::any::Any;
@@ -28,10 +28,18 @@ pub struct Command {
     /// The queue, so a command that answers later can post its last step back. Held only while
     /// the command is queued or running, so it does not keep the thread alive.
     resume: Sender<Msg>,
+    /// Route-step images for this command: `None` keeps the engine's setting, `Some(false)` runs
+    /// it with images off (tl).
+    images: Option<bool>,
 }
+
+/// A read-only question for the commit thread, answered with a boxed result.
+type Query = Box<dyn FnOnce(&Engine) -> Box<dyn Any + Send> + Send>;
 
 enum Msg {
     Run(Command),
+    /// Read-only: the engine is borrowed, never mutated.
+    Query(Query, Sender<Box<dyn Any + Send>>),
     /// Answered with None when no board is open.
     Subscribe(Sender<Option<Receiver<Arc<ChangeSet>>>>),
     /// The last step of a command whose work ran on a worker, with the caller's reply channel.
@@ -45,30 +53,58 @@ pub struct EngineHandle {
     /// The newest latest-snapshot pointer of the current board, published by the commit thread
     /// after every command (None: no board open).
     latest: Arc<ArcSwapOption<Latest>>,
+    /// The command registry the engine dispatches to, as it was when the handle was made.
+    dispatch: Option<Arc<dyn Dispatch>>,
 }
 
 impl EngineHandle {
     /// Move `engine` onto a new commit thread and return a handle to it.
     pub fn spawn(engine: Engine) -> EngineHandle {
         let latest = Arc::new(ArcSwapOption::new(current(&engine)));
+        let dispatch = engine.dispatcher();
         let (tx, rx) = mpsc::channel();
         let slot = latest.clone();
         thread::Builder::new()
             .name("ticad-commit".into())
             .spawn(move || run(engine, rx, slot))
             .expect("start commit thread");
-        EngineHandle { tx, latest }
+        EngineHandle { tx, latest, dispatch }
+    }
+
+    /// The command registry of the engine, as installed when the handle was made.
+    pub fn dispatcher(&self) -> Option<Arc<dyn Dispatch>> {
+        self.dispatch.clone()
     }
 
     /// Queue the command `id` with `params`. The reply arrives on the returned receiver, after
     /// every command sent earlier from any handle to this board. A closed receiver means the
     /// commit thread has stopped.
     pub fn invoke(&self, id: &str, params: Params) -> Receiver<Reply> {
+        self.send_command(id, params, None)
+    }
+
+    /// Like `invoke`, with route-step images off for this command (the tl language's setting).
+    pub fn invoke_tl(&self, id: &str, params: Params) -> Receiver<Reply> {
+        self.send_command(id, params, Some(false))
+    }
+
+    fn send_command(&self, id: &str, params: Params, images: Option<bool>) -> Receiver<Reply> {
         let (reply, rx) = mpsc::channel();
-        let cmd = Command { id: id.to_string(), params, reply, resume: self.tx.clone() };
+        let cmd = Command { id: id.to_string(), params, reply, resume: self.tx.clone(), images };
         // If the thread is gone the send fails and `rx` reports closed to the caller.
         let _ = self.tx.send(Msg::Run(cmd));
         rx
+    }
+
+    /// Run `f` on the commit thread against the engine, after the commands queued before it, and
+    /// return its result. `f` only reads: it cannot change the board. None when the commit thread
+    /// has stopped.
+    pub fn query<T: Send + 'static>(&self, f: impl FnOnce(&Engine) -> T + Send + 'static) -> Option<T> {
+        let (reply, rx) = mpsc::channel();
+        let q: Query = Box::new(move |e: &Engine| Box::new(f(e)) as Box<dyn Any + Send>);
+        self.tx.send(Msg::Query(q, reply)).ok()?;
+        let out = rx.recv().ok()?;
+        out.downcast::<T>().ok().map(|b| *b)
     }
 
     /// Run `id` and block until its reply arrives (for headless callers).
@@ -141,13 +177,18 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, slot: Arc<ArcSwapOption<Latest>>) 
     while let Ok(msg) = rx.recv() {
         match msg {
             Msg::Run(cmd) => {
-                let Command { id, params, reply, resume } = cmd;
+                let Command { id, params, reply, resume, images } = cmd;
+                let saved_images = engine.route_image.enabled;
+                if let Some(on) = images {
+                    engine.route_image.enabled = on;
+                }
                 engine.set_defer_ok(true);
                 let out = match catch_unwind(AssertUnwindSafe(|| engine.invoke(&id, params))) {
                     Ok(r) => r,
                     Err(p) => Reply::error(format!("command '{id}' failed: {}", panic_text(&*p))),
                 };
                 engine.set_defer_ok(false);
+                engine.route_image.enabled = saved_images;
                 // A command that answers later waits for its work off this thread; the commit
                 // thread goes on with the queue and runs the last step in its turn.
                 if let Some(d) = engine.take_deferred() {
@@ -169,6 +210,13 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, slot: Arc<ArcSwapOption<Latest>>) 
                 };
                 pump(&mut engine, &slot, &mut subs);
                 let _ = reply.send(out);
+            }
+            Msg::Query(q, reply) => {
+                // A panic in a query is not a command: the reply channel is dropped and the
+                // caller sees None.
+                if let Ok(out) = catch_unwind(AssertUnwindSafe(|| q(&engine))) {
+                    let _ = reply.send(out);
+                }
             }
             Msg::Subscribe(reply) => {
                 let answer = match (current(&engine), engine.s_mut()) {

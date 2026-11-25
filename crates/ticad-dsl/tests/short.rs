@@ -75,7 +75,7 @@ fn same_script(short: &[String], long: &[String]) {
     assert_eq!(short.len(), long.len(), "scripts of different length: {short:?} and {long:?}");
     let (mut a, mut b) = (engine(), engine());
     for (sl, ll) in short.iter().zip(long) {
-        let (ra, rb): (Option<LineResult>, Option<LineResult>) = (exec_line(&mut a, sl), exec_line(&mut b, ll));
+        let (ra, rb): (Option<LineResult>, Option<LineResult>) = (exec_line(&mut *a, sl), exec_line(&mut *b, ll));
         match (ra, rb) {
             (None, None) => {}
             (Some(ra), Some(rb)) => {
@@ -91,8 +91,8 @@ fn same_script(short: &[String], long: &[String]) {
     let n = SAVED.fetch_add(1, Ordering::Relaxed);
     let pa: PathBuf = std::env::temp_dir().join(format!("ticad_short_{}_{n}_a.kicad_pcb", std::process::id()));
     let pb: PathBuf = std::env::temp_dir().join(format!("ticad_short_{}_{n}_b.kicad_pcb", std::process::id()));
-    exec_line(&mut a, &format!("save {}", pa.display())).expect("save");
-    exec_line(&mut b, &format!("save {}", pb.display())).expect("save");
+    exec_line(&mut *a, &format!("save {}", pa.display())).expect("save");
+    exec_line(&mut *b, &format!("save {}", pb.display())).expect("save");
     // Items made by the same command get fresh random UUIDs on each run; the lines carrying them
     // are compared as absent.
     let text = |p: &PathBuf| -> String {
@@ -250,8 +250,8 @@ fn timed_pairs_run_the_same_command() {
     for (short, long) in timed_cases() {
         let (mut a, mut b) = (engine(), engine());
         for (sl, ll) in short.iter().zip(&long) {
-            let ra = exec_line(&mut a, sl).expect("a line");
-            let rb = exec_line(&mut b, ll).expect("a line");
+            let ra = exec_line(&mut *a, sl).expect("a line");
+            let rb = exec_line(&mut *b, ll).expect("a line");
             assert_eq!(ra.reply.is_error, rb.reply.is_error, "error flag of `{sl}`");
             let head = |t: &str| t.split(" in ").next().unwrap_or("").to_owned();
             assert_eq!(head(&ra.reply.text), head(&rb.reply.text), "`{sl}` and `{ll}` report differently");
@@ -292,17 +292,17 @@ fn deny_list_refuses_short_forms_ids_and_aliases_alike() {
     let mut e = engine();
     let deny = vec!["?p".to_string(), "mv".to_string()];
     for line in ["?p 50,50", "query.probe x=50mm y=50mm", "probe x=50mm y=50mm", "rot C10 45", "place.move C10 x=50mm y=50mm"] {
-        let r = exec_line_filtered(&mut e, line, false, &deny).expect("a line");
+        let r = exec_line_filtered(&mut *e, line, false, &deny).expect("a line");
         let denied = r.reply.is_error && r.reply.text.contains("not available");
         assert!(denied, "`{line}` should be refused by deny [?p, mv], got: {}", r.reply.text);
     }
     // A name outside the deny list still runs.
-    let r = exec_line_filtered(&mut e, "?n GND", false, &deny).expect("a line");
+    let r = exec_line_filtered(&mut *e, "?n GND", false, &deny).expect("a line");
     assert!(!r.reply.text.contains("not available"), "?n is not denied");
     // A wildcard denies every name it matches.
     let deny = vec!["query.*".to_string()];
     for line in ["?n GND", "query.net GND", "net GND"] {
-        let r = exec_line_filtered(&mut e, line, false, &deny).expect("a line");
+        let r = exec_line_filtered(&mut *e, line, false, &deny).expect("a line");
         assert!(r.reply.is_error && r.reply.text.contains("not available"), "`{line}` should be refused by query.*");
     }
 }
@@ -315,13 +315,13 @@ fn manual_mode_refuses_auto_routing_by_id_and_word() {
         "route.finish",
     ];
     for line in refused {
-        let r = exec_line_filtered(&mut e, line, true, &[]).expect("a line");
+        let r = exec_line_filtered(&mut *e, line, true, &[]).expect("a line");
         assert!(r.reply.is_error && r.reply.text.contains("auto-routing is disabled"), "`{line}` should be refused in manual mode");
     }
     // Manual routing still runs.
-    let r = exec_line_filtered(&mut e, "@C10.1 B.Cu", true, &[]).expect("a line");
+    let r = exec_line_filtered(&mut *e, "@C10.1 B.Cu", true, &[]).expect("a line");
     assert!(!r.reply.is_error, "manual begin runs: {}", r.reply.text);
-    let r = exec_line_filtered(&mut e, "route.commit", true, &[]).expect("a line");
+    let r = exec_line_filtered(&mut *e, "route.commit", true, &[]).expect("a line");
     assert!(!r.reply.text.contains("auto-routing"), "route.commit is manual routing");
 }
 

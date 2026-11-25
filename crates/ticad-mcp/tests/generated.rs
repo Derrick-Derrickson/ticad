@@ -26,7 +26,9 @@ fn registry() -> Registry {
 }
 
 fn server() -> TicadServer {
-    TicadServer::new(Engine::new()).with_registry(Arc::new(registry()))
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(registry()));
+    TicadServer::new(e)
 }
 
 #[test]

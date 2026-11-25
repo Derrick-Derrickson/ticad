@@ -7,9 +7,8 @@
 //! - `@@rev` → `GEN PATH`: a number that changes whenever the board changes;
 //! - `@@board` → `GEN` on the first line, then the board as `.kicad_pcb` text.
 
-use crate::LineResult;
+use crate::{LineResult, Tl};
 use std::io::{Read, Write};
-use ticad_engine::Engine;
 
 /// Per-server bookkeeping.
 #[derive(Default)]
@@ -25,9 +24,8 @@ impl ServeState {
         ServeState { tag: tag.to_owned(), ..Default::default() }
     }
 
-    /// Bump the generation if the board changed since the last look.
-    pub fn observe(&mut self, e: &Engine) -> u64 {
-        let sig = e.session.as_ref().map(|s| (s.rev(), s.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default()));
+    /// Bump the generation if the board (its revision and path) changed since the last look.
+    pub fn observe(&mut self, sig: Option<(u64, String)>) -> u64 {
         if sig != self.last {
             self.generation += 1;
             self.last = sig;
@@ -37,17 +35,18 @@ impl ServeState {
 }
 
 /// Handle one request and return the reply text.
-pub fn handle(e: &mut Engine, st: &mut ServeState, text: &str) -> String {
+pub fn handle<X: Tl + ?Sized>(e: &mut X, st: &mut ServeState, text: &str) -> String {
     match text.trim() {
         "@@rev" => {
-            let g = st.observe(e);
-            let path = e.session.as_ref().and_then(|s| s.path.as_ref()).map(|p| p.display().to_string()).unwrap_or_default();
+            let sig = e.tl_rev_path();
+            let path = sig.as_ref().map(|s| s.1.clone()).unwrap_or_default();
+            let g = st.observe(sig);
             return format!("{g} {path}\n");
         }
         "@@board" => {
-            let g = st.observe(e);
-            return match e.session.as_ref() {
-                Some(s) => format!("{g}\n{}", s.to_kicad_string()),
+            let g = st.observe(e.tl_rev_path());
+            return match e.tl_board_text() {
+                Some(text) => format!("{g}\n{text}"),
                 None => format!("{g}\n"),
             };
         }
@@ -77,7 +76,7 @@ pub fn handle(e: &mut Engine, st: &mut ServeState, text: &str) -> String {
     if executed < total {
         out.push_str(&format!("[stopped after {executed} of {total} lines; the rest were not run]\n"));
     }
-    st.observe(e);
+    st.observe(e.tl_rev_path());
     out
 }
 
