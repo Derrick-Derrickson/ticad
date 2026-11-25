@@ -1,6 +1,9 @@
 //! Stage 1 end-to-end scenario (T1.150). The scenario exercises the stage as a whole and runs it
-//! three times: as a tl script (`exec_script`), through the MCP generated tools (on a commit thread,
-//! as `ticad mcp` does), and as a Python script (`ticad.invoke`, through ticad-script). The steps are
+//! three times: as a tl script, through the MCP generated tools (on a commit thread, as `ticad mcp`
+//! does), and as a Python script (`ticad.invoke`, through ticad-script). The tl leg calls
+//! `ticad_dsl::exec_script` in this process rather than the `ticad exec` binary; `ticad exec` is a
+//! thin wrapper of that call (it passes `keep_going` as true, the leg as false, so a refused line
+//! stops the leg at once). The steps are
 //! one list of tl lines; every leg runs the same steps through its own front end, using only
 //! registry commands.
 //!
@@ -8,7 +11,8 @@
 //! re-run with `stage1_scenario_child`) that builds the pool with 1 or with 8 threads first. The
 //! parent compares the leg directories byte for byte: the saved board, the project and rule files
 //! and every fabrication file. Each child also checks that `check.drc` reports 0 violations, and
-//! that undoing to the start gives the start bytes and redoing to the end gives the end bytes.
+//! that undoing to the start gives the bytes saved right after `board.new` and redoing to the end
+//! gives the end bytes.
 //! The scratch directory is removed by a drop guard in the parent.
 
 use std::collections::BTreeMap;
@@ -114,7 +118,7 @@ fn history_len(e: &Engine) -> usize {
     e.s().map(|s| s.history().len()).unwrap_or(0)
 }
 
-/// The tl front end: `exec_script` on an engine on this thread.
+/// The tl front end: `exec_script` on an engine on this thread, the call `ticad exec` makes.
 struct TlFront {
     e: Engine,
 }
@@ -336,7 +340,7 @@ fn run_leg(leg: &str, dir: &Path) {
     let undone = std::fs::read(dir.join("undo.kicad_pcb")).expect("undone board saved");
     let end = std::fs::read(dir.join("s.kicad_pcb")).expect("end board saved");
     let redone = std::fs::read(dir.join("redo.kicad_pcb")).expect("redone board saved");
-    assert!(undone == start, "{leg}: undo to the start does not give the template's bytes");
+    assert!(undone == start, "{leg}: undo to the start does not give the bytes saved right after board.new");
     assert!(redone == end, "{leg}: redo to the end does not give the saved end bytes");
 }
 

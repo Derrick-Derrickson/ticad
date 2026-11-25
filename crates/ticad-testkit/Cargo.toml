@@ -18,6 +18,9 @@ serde_json = "1"
 ticad-model = { path = "../ticad-model" }
 ticad-rules = { path = "../ticad-rules" }
 ticad-geom = { path = "../ticad-geom" }
-# The Python leg of the stage 1 scenario runs scripts, so the interpreter is linked here.
+# The Python leg of the stage 1 scenario runs scripts, so the interpreter is linked here. Because
+# of this, `cargo test --workspace` and `cargo build --workspace --all-targets` need a Python 3
+# development package (pyo3 finds it through PYO3_PYTHON or python3 on PATH), even though
+# ticad-script itself keeps `python` off by default.
 ticad-script = { path = "../ticad-script", features = ["python"] }
 rayon = "1"

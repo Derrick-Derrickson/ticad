@@ -31,12 +31,48 @@ pub fn uuid_sequence() -> Option<(u64, u64)> {
     UUID_SEQUENCE.with(|c| c.get())
 }
 
+/// Puts back the uuid sequence of a thread when dropped, so that a panic inside a scope cannot
+/// leave the job's sequence set.
+struct RestoreSequence(Option<(u64, u64)>);
+
+impl Drop for RestoreSequence {
+    fn drop(&mut self) {
+        set_uuid_sequence(self.0);
+    }
+}
+
 /// Runs `f` with the uuid sequence `seq` set on this thread, then puts back the sequence that was
-/// set before. A job that mints uuids in this scope mints the same ones wherever it runs.
+/// set before, also when `f` panics. A job that mints uuids in this scope mints the same ones
+/// wherever it runs.
 pub fn with_uuid_sequence<T>(seq: (u64, u64), f: impl FnOnce() -> T) -> T {
-    let prev = uuid_sequence();
+    let _restore = RestoreSequence(uuid_sequence());
     set_uuid_sequence(Some(seq));
-    let out = f();
-    set_uuid_sequence(prev);
-    out
+    f()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_uuid_sequence_restores_the_previous_sequence_after_a_panic() {
+        set_uuid_sequence(None);
+        let caught = std::panic::catch_unwind(|| {
+            with_uuid_sequence((7, 0), || {
+                let _ = new_uuid();
+                panic!("job failed");
+            })
+        });
+        assert!(caught.is_err());
+        assert!(uuid_sequence().is_none(), "the job's sequence is still set after the panic");
+    }
+
+    #[test]
+    fn with_uuid_sequence_restores_the_previous_sequence_after_a_normal_return() {
+        set_uuid_sequence(Some((3, 5)));
+        let inner = with_uuid_sequence((7, 0), uuid_sequence);
+        assert_eq!(inner, Some((7, 0)));
+        assert_eq!(uuid_sequence(), Some((3, 5)));
+        set_uuid_sequence(None);
+    }
 }
