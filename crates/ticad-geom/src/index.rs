@@ -2,7 +2,7 @@
 
 use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use crate::prim::*;
-use crate::tiles::{build_layers, tile_cells, tile_of, update_layer, LayerTiles, TileKey, TILE_NM};
+use crate::tiles::{build_layers, remap_tiles, Remap, tile_cells, tile_of, update_layer, LayerTiles, TileKey, TILE_NM};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use ticad_model::geom::pad_polygon;
@@ -888,6 +888,14 @@ fn extra_of(b: &Board, kind: ItemKind) -> Option<ExtraItem> {
     }
 }
 
+/// Number of non-copper items of `b`, as [`extra_items`] counts them, without resolving geometry.
+fn extra_count(b: &Board) -> usize {
+    b.graphics.iter().filter(|g| !g.layer.is_copper()).count()
+        + b.footprints.iter().map(|f| f.board_graphics().filter(|(_, g)| !g.layer.is_copper()).count()).sum::<usize>()
+        + b.texts.iter().filter(|t| !t.layer.is_copper()).count()
+        + b.areas().len()
+}
+
 /// The item index over every layer and item kind (ARCH_GEOM_002).
 ///
 /// Copper items are the [`CopperIndex`] items, with the same numbering; the non-copper items
@@ -926,8 +934,12 @@ impl ItemIndex {
     /// unchanged. Non-copper items keep their resolved geometry from `self` except the changed ones.
     ///
     /// Item ids are positions (see [`ItemIndex::copper`] and [`ItemIndex::extra`]). A commit that
-    /// changes the item count renumbers the items after the change, so it takes the full-build
-    /// path; a cache keyed by item id stays valid only across commits that keep the count.
+    /// changes the item count renumbers the items after the change point; the update then keeps the
+    /// items equal in box and layers before and after the changed range, shifts the ids in the
+    /// tiles that hold items after it (those tiles are new allocations, the tiles that hold only
+    /// items before it stay shared) and recomputes the tiles under the changed range. `changed`
+    /// may be empty in that case: the changed range is found by comparison. A cache keyed by item
+    /// id must be remapped across such a commit, as the ids after the change point move.
     pub fn update(&self, b: &Board, dirty: Option<&BTreeMap<LayerId, Rect>>, changed: Option<&[u32]>) -> ItemIndex {
         self.update_with_copper(b, Arc::new(self.copper.rebuild(b)), dirty, changed)
     }
@@ -937,22 +949,49 @@ impl ItemIndex {
     /// equal index. The contract on `changed` is that of [`ItemIndex::update`].
     pub fn update_with_copper(&self, b: &Board, copper: Arc<CopperIndex>, dirty: Option<&BTreeMap<LayerId, Rect>>, changed: Option<&[u32]>) -> ItemIndex {
         let (Some(dirty), Some(changed)) = (dirty, changed) else { return Self::with_copper(b, copper) };
-        if copper.items.len() != self.copper.items.len() {
-            return Self::with_copper(b, copper);
-        }
-        let n = copper.items.len();
-        // Non-copper items: keep the previous ones, re-resolve only the changed ones.
-        let mut extra = self.extra.clone();
-        for &id in changed {
-            if (id as usize) < n {
-                continue;
+        let tile = self.tile;
+        let same_count = copper.items.len() == self.copper.items.len() && extra_count(b) == self.extra.len();
+        let old_n = self.len();
+        let (n, extra, changed, remap) = if same_count {
+            let n = copper.items.len();
+            // Non-copper items: keep the previous ones, re-resolve only the changed ones.
+            let mut extra = self.extra.clone();
+            for &id in changed {
+                if (id as usize) < n {
+                    continue;
+                }
+                let slot = id as usize - n;
+                if slot >= extra.len() {
+                    return Self::with_copper(b, copper);
+                }
+                match extra_of(b, self.extra[slot].kind) {
+                    Some(e) => extra[slot] = e,
+                    None => return Self::with_copper(b, copper),
+                }
             }
-            let slot = id as usize - n;
-            match extra_of(b, self.extra[slot].kind) {
-                Some(e) => extra[slot] = e,
-                None => return Self::with_copper(b, copper),
+            (n, extra, changed.to_vec(), None)
+        } else {
+            // The item count changed: ids after the change point shift. Non-copper items carry
+            // their board positions in their kinds, so they are resolved again.
+            let extra = extra_items(b);
+            let n = copper.items.len();
+            let new_n = n + extra.len();
+            let new_meta = |id: usize| if id < n { (copper.items[id].bbox, copper.items[id].layers) } else { (extra[id - n].bbox, extra[id - n].layers) };
+            // Items equal in box and layers at the start and at the end keep their tiles (shifted
+            // at the end); everything between is removed or new.
+            let max = old_n.min(new_n);
+            let mut pre = 0;
+            while pre < max && self.meta(pre as u32) == new_meta(pre) {
+                pre += 1;
             }
-        }
+            let mut suf = 0;
+            while suf < max - pre && self.meta((old_n - 1 - suf) as u32) == new_meta(new_n - 1 - suf) {
+                suf += 1;
+            }
+            let mut all: BTreeSet<u32> = changed.iter().copied().filter(|&id| (id as usize) < new_n).collect();
+            all.extend(pre as u32..(new_n - suf) as u32);
+            (n, extra, all.into_iter().collect(), Some(Remap { pre: pre as u32, old_end: (old_n - suf) as u32, delta: new_n as i64 - old_n as i64 }))
+        };
         let new_meta = |id: u32| -> (Rect, LayerSet) {
             let i = id as usize;
             if i < n {
@@ -961,27 +1000,52 @@ impl ItemIndex {
                 (extra[i - n].bbox, extra[i - n].layers)
             }
         };
-        let tile = self.tile;
+        // The id an item of the new numbering had in `self`, if it had one.
+        let old_id = |id: u32| -> Option<u32> {
+            match &remap {
+                None => Some(id),
+                Some(r) if id < r.pre => Some(id),
+                Some(r) if (id as i64 - r.delta) >= r.old_end as i64 => Some((id as i64 - r.delta) as u32),
+                Some(_) => None,
+            }
+        };
         let mut keys: BTreeMap<u8, BTreeSet<TileKey>> = BTreeMap::new();
         for (l, r) in dirty {
             if !r.is_empty() {
                 keys.entry(l.0).or_default().extend(tile_cells(r, tile));
             }
         }
-        for &id in changed {
-            for (bb, ls) in [self.meta(id), new_meta(id)] {
-                if bb.is_empty() {
-                    continue;
-                }
+        let mut add_keys = |bb: Rect, ls: LayerSet| {
+            if !bb.is_empty() {
                 for l in ls.iter() {
                     keys.entry(l.0).or_default().extend(tile_cells(&bb, tile));
                 }
             }
+        };
+        for &id in &changed {
+            if let Some(o) = old_id(id) {
+                let (bb, ls) = self.meta(o);
+                add_keys(bb, ls);
+            }
+            let (bb, ls) = new_meta(id);
+            add_keys(bb, ls);
+        }
+        if let Some(r) = &remap {
+            // Removed items leave their tiles.
+            for o in r.pre..r.old_end {
+                let (bb, ls) = self.meta(o);
+                add_keys(bb, ls);
+            }
         }
         let mut layers = self.layers.clone();
+        if let Some(r) = &remap {
+            for lt in layers.values_mut() {
+                remap_tiles(lt, r);
+            }
+        }
         for (l, ks) in &keys {
             let mut lt = layers.remove(l).unwrap_or_default();
-            update_layer(&mut lt, &new_meta, LayerId(*l), ks, changed, tile);
+            update_layer(&mut lt, &new_meta, LayerId(*l), ks, &changed, tile);
             if !lt.tiles.is_empty() {
                 layers.insert(*l, lt);
             }

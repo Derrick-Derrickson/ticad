@@ -98,3 +98,36 @@ pub fn update_layer(lt: &mut LayerTiles, meta: impl Fn(u32) -> (Rect, LayerSet),
         }
     }
 }
+
+/// How the item numbering moved between two indexes whose item counts differ: ids below `pre` are
+/// unchanged, ids in `pre..old_end` were removed, and ids from `old_end` on moved by `delta`.
+#[derive(Clone, Copy, Debug)]
+pub struct Remap {
+    pub pre: u32,
+    pub old_end: u32,
+    pub delta: i64,
+}
+
+/// Renumber the tiles of one layer by `r`. A tile that holds only ids below `r.pre` keeps its
+/// `Arc`; the others are replaced by a renumbered copy (empty ones are dropped). Ascending order
+/// is kept, because the shift is the same for every id from `old_end` on.
+pub fn remap_tiles(lt: &mut LayerTiles, r: &Remap) {
+    let mut gone = Vec::new();
+    for (k, v) in lt.tiles.iter_mut() {
+        if v.last().is_none_or(|&last| last < r.pre) {
+            continue;
+        }
+        let nv: Vec<u32> = v
+            .iter()
+            .filter_map(|&id| if id < r.pre { Some(id) } else if id >= r.old_end { Some((id as i64 + r.delta) as u32) } else { None })
+            .collect();
+        if nv.is_empty() {
+            gone.push(*k);
+        } else {
+            *v = Arc::new(nv);
+        }
+    }
+    for k in gone {
+        lt.tiles.remove(&k);
+    }
+}

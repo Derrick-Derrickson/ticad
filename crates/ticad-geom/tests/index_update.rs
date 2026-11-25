@@ -77,13 +77,13 @@ fn index_update_equals_full_build_after_random_edits() {
     let mut b = load("pic_programmer");
     let mut idx = ItemIndex::build(&b);
     let mut rng = Lcg(20_260_611);
-    for step in 0..24 {
+    for step in 0..36 {
         let mut dirty: Vec<(LayerId, Rect)> = Vec::new();
         let ids: Vec<_> = b.tracks.iter_ids().map(|(id, _)| id).collect();
         // Edits that keep the item count: their changed ids are known, and the update is incremental.
-        // Edits that change it (track removal and addition) take the full-build path.
+        // Edits that change it (track removal and addition) pass no ids: the update finds the range.
         let mut changed: Option<Vec<u32>> = None;
-        match step % 6 {
+        match step % 7 {
             0 => {
                 // Move one track by up to 2 mm along x.
                 let id = ids[rng.below(ids.len())];
@@ -141,6 +141,31 @@ fn index_update_equals_full_build_after_random_edits() {
                 dirty.push((layer, shifted(old, d)));
                 changed = Some(ids_now);
             }
+            5 => {
+                // Move one footprint, with its pads, by up to 1 mm.
+                let fids: Vec<_> = b.footprints.iter_ids().map(|(id, _)| id).collect();
+                let id = fids[rng.below(fids.len())];
+                let fi = b.footprints.iter_ids().position(|(i, _)| i == id).unwrap() as u32;
+                let d = Point::new(rng.below(2_000_000) as i64 - 1_000_000, rng.below(2_000_000) as i64 - 1_000_000);
+                let is_fp = |idx: &ItemIndex, i: u32| match (idx.kind(i), idx.copper().items.get(i as usize).map(|c| c.item)) {
+                    (Some(ItemKind::FpGraphic { fp, .. }), _) => fp == fi,
+                    (_, Some(ItemRef::Pad { fp, .. })) | (_, Some(ItemRef::FpGraphic { fp, .. })) => fp == fi,
+                    _ => false,
+                };
+                let ids_now: Vec<u32> = (0..idx.len() as u32).filter(|&i| is_fp(&idx, i)).collect();
+                for &i in &ids_now {
+                    for l in idx.layers(i).iter() {
+                        dirty.push((l, idx.bbox(i)));
+                        dirty.push((l, shifted(idx.bbox(i), d)));
+                    }
+                }
+                let f = b.footprints.get_mut(id).unwrap();
+                f.pos = f.pos + d;
+                for p in &mut f.pads {
+                    p.pos = p.pos + d;
+                }
+                changed = Some(ids_now);
+            }
             _ => {
                 // Move one board text by up to 1 mm.
                 let tids: Vec<_> = b.texts.iter_ids().map(|(id, _)| id).collect();
@@ -160,10 +185,7 @@ fn index_update_equals_full_build_after_random_edits() {
                 changed = Some(ids_now);
             }
         }
-        idx = match &changed {
-            Some(c) => idx.update(&b, Some(&dirty_map(&dirty)), Some(c)),
-            None => idx.update(&b, Some(&dirty_map(&dirty)), None),
-        };
+        idx = idx.update(&b, Some(&dirty_map(&dirty)), Some(&changed.unwrap_or_default()));
         assert_same(&idx, &ItemIndex::build(&b), &format!("step {step}"));
     }
 }
@@ -256,4 +278,50 @@ fn index_update_shares_tiles_for_via_graphic_and_text_edits() {
         t.at = t.at + d;
         (vec![(layer, old), (layer, shifted(old, d))], ids)
     });
+}
+
+/// Tiles that hold only items before the change point keep their allocation, and the result equals
+/// a full build, for a track removed from and added to the end of the track list.
+#[test]
+fn index_update_after_track_add_and_remove_equals_full_build_and_shares_early_tiles() {
+    let before = ItemIndex::build(&load("pic_programmer"));
+    let total = before.tile_contents().len();
+    // Remove the last track: only the items after it (vias, pads, ...) are renumbered.
+    let mut b = load("pic_programmer");
+    let last = b.tracks.iter_ids().last().unwrap().0;
+    let t = b.tracks.remove(last).unwrap();
+    let removed = before.update(&b, Some(&dirty_map(&[(t.layer, track_rect(&t))])), Some(&[]));
+    assert_same(&removed, &ItemIndex::build(&b), "track removed");
+    // Add it back.
+    b.tracks.push(t.clone());
+    let added = removed.update(&b, Some(&dirty_map(&[(t.layer, track_rect(&t))])), Some(&[]));
+    assert_same(&added, &ItemIndex::build(&b), "track added");
+    assert_same(&added, &before, "track removed and added again");
+    // Tiles with no item at or after the change point are shared.
+    let first_moved = before.copper().items.iter().position(|c| !matches!(c.item, ItemRef::Track(_))).unwrap() as u32;
+    let early = before.tile_contents().iter().filter(|(_, _, _, ids)| ids.iter().all(|&i| i < first_moved - 1)).count();
+    let shared = removed.tiles_shared_with(&before);
+    assert!(shared + 4 >= early, "{shared} shared, {early} hold only early items, of {total}");
+}
+
+/// A commit that adds, removes or edits non-copper items under a changed-id list that does not
+/// match must still give the full-build result (no panic, nothing left out).
+#[test]
+fn index_update_with_non_copper_count_change_equals_full_build() {
+    let before = ItemIndex::build(&load("pic_programmer"));
+    let noncopper = |b: &Board| b.graphics.iter_ids().find(|(_, g)| !g.layer.is_copper()).map(|(i, _)| i).unwrap();
+    // Add a non-copper graphic, listing no changed ids.
+    let mut b = load("pic_programmer");
+    let g = b.graphics.get(noncopper(&b)).unwrap().clone();
+    let layer = g.layer;
+    b.graphics.push(g);
+    let all = dirty_map(&[(layer, Rect::from_points(Point::new(-1_000_000_000, -1_000_000_000), Point::new(1_000_000_000, 1_000_000_000)))]);
+    let added = before.update(&b, Some(&all), Some(&[]));
+    assert_same(&added, &ItemIndex::build(&b), "graphic added");
+    // Remove one, listing an id that is now out of range for the non-copper items.
+    let mut b = load("pic_programmer");
+    let id = noncopper(&b);
+    b.graphics.remove(id);
+    let removed = before.update(&b, Some(&all), Some(&[before.len() as u32 + 5]));
+    assert_same(&removed, &ItemIndex::build(&b), "graphic removed");
 }
