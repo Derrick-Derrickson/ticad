@@ -285,6 +285,11 @@ impl Session {
         self.hist.set_depth(n);
     }
 
+    /// The undo depth limit; `usize::MAX` when unlimited.
+    pub fn depth(&self) -> usize {
+        self.hist.depth()
+    }
+
     /// Apply a group of ops atomically (all or nothing); one undo step, titled by its operations.
     pub fn apply(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
         self.commit(None, group)

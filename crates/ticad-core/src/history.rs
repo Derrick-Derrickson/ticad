@@ -63,6 +63,10 @@ impl History {
         self.enforce_depth();
     }
 
+    pub(crate) fn depth(&self) -> usize {
+        self.depth
+    }
+
     fn enforce_depth(&mut self) {
         let extra = self.commits.len().saturating_sub(self.depth);
         if extra > 0 {
