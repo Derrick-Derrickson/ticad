@@ -156,7 +156,18 @@ impl Registry {
         if let Some(Err(why)) = e.enabled.as_ref().map(|f| f(engine)) {
             return Reply::error(format!("{}: not available: {why}", e.spec.id));
         }
-        (e.handler)(engine, &bound)
+        // The command is one commit scope: its operations are one history entry titled with the
+        // command, or none (rolled back) when it fails.
+        let mark = engine.session.as_mut().map(|s| s.begin_scope());
+        let reply = (e.handler)(engine, &bound);
+        if let (Some(mark), Some(s)) = (mark, engine.session.as_mut()) {
+            if reply.is_error {
+                s.abort_scope(mark);
+            } else {
+                s.end_scope(&e.spec.title);
+            }
+        }
+        reply
     }
 }
 

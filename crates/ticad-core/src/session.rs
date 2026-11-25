@@ -43,6 +43,18 @@ pub struct Session {
     /// Length of the net table when history last moved (a commit, undo or redo): names past it
     /// were interned since, and belong to the next commit.
     net_mark: usize,
+    /// Open commit scopes (nesting depth); commits made while one is open are held in `scope`.
+    scope_depth: usize,
+    /// Commits made inside the open scope, oldest first, not yet in the history.
+    scope: Vec<ScopedCommit>,
+}
+
+/// One commit made inside a scope: its inverse operations and the net names it interned.
+struct ScopedCommit {
+    inv: Vec<Op>,
+    nets: Vec<String>,
+    /// The title the commit was made with, if it was named.
+    title: Option<String>,
 }
 
 /// Bounding box of the geometry an op refers to on board `b` (None = unknown or everywhere).
@@ -173,6 +185,8 @@ impl Session {
             subscribers: Vec::new(),
             latest,
             net_mark,
+            scope_depth: 0,
+            scope: Vec::new(),
         })
     }
 
@@ -323,11 +337,77 @@ impl Session {
         }
         inv.reverse();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
-        let title = title.map_or_else(|| label(&inv), str::to_owned);
         let nets = self.new_net_names();
-        self.hist.push(title, self.user, inv, nets);
+        if self.scope_depth > 0 {
+            self.scope.push(ScopedCommit { inv, nets, title: title.map(str::to_owned) });
+        } else {
+            let title = title.map_or_else(|| label(&inv), str::to_owned);
+            self.hist.push(title, self.user, inv, nets);
+        }
         self.touch(changes);
         Ok(())
+    }
+
+    /// Open a commit scope: until the matching [`Session::end_scope`] or [`Session::abort_scope`],
+    /// every commit is applied and published as usual but held back from the history. Scopes
+    /// nest. Returns the mark that `abort_scope` takes to roll back this scope's own commits.
+    pub fn begin_scope(&mut self) -> usize {
+        self.scope_depth += 1;
+        self.scope.len()
+    }
+
+    /// Close a scope opened by [`Session::begin_scope`]. Closing the outermost scope makes the
+    /// commits made in it one history entry titled `title` (none if there were none). Nested
+    /// closes only decrease the depth: the outermost scope gives the entry.
+    pub fn end_scope(&mut self, title: &str) {
+        if self.scope_depth == 0 {
+            return;
+        }
+        self.scope_depth -= 1;
+        if self.scope_depth > 0 || self.scope.is_empty() {
+            return;
+        }
+        let commits = std::mem::take(&mut self.scope);
+        // A command whose one commit is already named keeps that name; otherwise the entry is
+        // the command's.
+        let title = match commits.as_slice() {
+            [only] => only.title.clone().unwrap_or_else(|| title.to_owned()),
+            _ => title.to_owned(),
+        };
+        let mut inv = Vec::new();
+        let mut nets = Vec::new();
+        for c in &commits {
+            nets.extend(c.nets.iter().cloned());
+        }
+        // Undo order: the last commit's inverse first.
+        for c in commits.into_iter().rev() {
+            inv.extend(c.inv);
+        }
+        self.hist.push(title, self.user, inv, nets);
+    }
+
+    /// Close a scope opened by [`Session::begin_scope`] whose command failed: the commits made
+    /// since `mark` are rolled back, and they leave no history entry.
+    pub fn abort_scope(&mut self, mark: usize) {
+        if self.scope_depth == 0 {
+            return;
+        }
+        self.scope_depth -= 1;
+        if self.scope.len() <= mark {
+            return;
+        }
+        let removed = self.scope.split_off(mark);
+        let mut inv = Vec::new();
+        let mut count = 0;
+        for c in removed.iter().rev() {
+            inv.extend(c.inv.iter().cloned());
+            count += c.nets.len();
+        }
+        self.board.truncate_nets(self.net_mark);
+        let (_, changes) = self.replay(inv);
+        self.board.truncate_nets(self.board.nets.len().saturating_sub(count));
+        self.net_mark = self.board.nets.len();
+        self.touch(changes);
     }
 
     /// Names interned since history last moved, which the commit being made takes over.
@@ -340,6 +420,7 @@ impl Session {
 
     /// Replace the whole board (e.g. accepting an agent's branch) as one revision.
     pub fn replace_board(&mut self, b: Board) {
+        self.scope.clear();
         self.board = b;
         self.net_mark = self.board.nets.len();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
@@ -385,6 +466,10 @@ impl Session {
     }
 
     pub fn undo(&mut self) -> bool {
+        // Commits held by an open scope are not in the history yet.
+        if !self.scope.is_empty() {
+            return false;
+        }
         let Some((i, g, nets)) = self.hist.step_back() else { return false };
         // Names interned since the last commit belong to no entry: drop them first.
         self.board.truncate_nets(self.net_mark);
@@ -398,6 +483,9 @@ impl Session {
     }
 
     pub fn redo(&mut self) -> bool {
+        if !self.scope.is_empty() {
+            return false;
+        }
         let Some((i, g, nets)) = self.hist.step_forward() else { return false };
         self.board.truncate_nets(self.net_mark);
         // The same names, in the same order, so they get the ids the commit's operations use.
@@ -414,6 +502,9 @@ impl Session {
     /// Move the board to the state after entry `id` (undoing or redoing as many steps as needed).
     /// Not a new entry. False if no such entry is kept.
     pub fn jump_to(&mut self, id: EntryId) -> bool {
+        if !self.scope.is_empty() {
+            return false;
+        }
         let Some(target) = self.hist.index_of(id).map(|i| i + 1) else { return false };
         while self.hist.applied() > target {
             self.undo();
@@ -450,6 +541,7 @@ impl Session {
 
     pub fn restore(&mut self, name: &str) -> Result<(), SessionError> {
         let b = self.checkpoints.get(name).ok_or_else(|| SessionError(format!("no checkpoint '{name}'")))?.clone();
+        self.scope.clear();
         self.board = b;
         self.net_mark = self.board.nets.len();
         self.hist.clear();
