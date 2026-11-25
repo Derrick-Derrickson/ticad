@@ -222,6 +222,7 @@ fn type_name(ty: ValueType) -> &'static str {
         ValueType::Bool => "bool (true or false)",
         ValueType::Int => "integer",
         ValueType::Float => "number",
+        ValueType::OptFloat => "number, or - for none",
         ValueType::Str => "text",
         ValueType::Length | ValueType::OptLength => "length (number with optional unit: mm, mil, in, um)",
         ValueType::Angle | ValueType::OptAngle => "angle in degrees",
@@ -263,6 +264,9 @@ fn parse_value(e: &Engine, ty: ValueType, text: &str) -> Result<Value, String> {
         },
         ValueType::Int => Value::Int(t.parse::<i64>().map_err(|_| bad())?),
         ValueType::Float => Value::Float(t.parse::<f64>().ok().filter(|f| f.is_finite()).ok_or_else(bad)?),
+        ValueType::OptFloat => {
+            Value::OptFloat(if absent { None } else { Some(t.parse::<f64>().ok().filter(|f| f.is_finite()).ok_or_else(bad)?) })
+        }
         ValueType::Str => Value::Str(text.to_owned()),
         ValueType::Length => Value::Length(length(t)?),
         ValueType::OptLength => Value::OptLength(if absent { None } else { Some(length(t)?) }),
@@ -301,6 +305,7 @@ fn show(b: &Board, v: &Value) -> String {
         Value::OptLength(o) => opt(o),
         Value::Angle(a) => a.to_string(),
         Value::OptAngle(o) => o.map_or("-".to_owned(), |a| a.to_string()),
+        Value::OptFloat(o) => o.map_or("-".to_owned(), |f| f.to_string()),
         Value::Point(p) => format!("{} {}", mm(p.x), mm(p.y)),
         Value::Size(x, y) => format!("{} {}", mm(*x), mm(*y)),
         Value::Net(id) => b.nets.get(id.0 as usize).cloned().unwrap_or_default(),

@@ -488,6 +488,7 @@ impl Ctx<'_> {
             Value::Length(n) => Val::N(n as f64),
             Value::OptLength(n) => n.map_or(Val::Null, |n| Val::N(n as f64)),
             Value::OptAngle(a) => a.map_or(Val::Null, Val::N),
+            Value::OptFloat(f) => f.map_or(Val::Null, Val::N),
             Value::Net(n) => Val::S(self.b.net_name(n).to_owned()),
             Value::Layer(l) => Val::S(l.name()),
             Value::Layers(set) => Val::S(set.iter().map(|l| l.name()).collect::<Vec<_>>().join(",")),

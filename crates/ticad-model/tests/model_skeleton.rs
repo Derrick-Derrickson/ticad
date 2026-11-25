@@ -206,7 +206,13 @@ fn reflect_round_trip_existing_kinds() {
     f.angle = 0.0;
     f.layer = LayerId::F_CU;
     f.locked = false;
-    transfer(&footprint(), &f);
+    // The source carries the typed parameters (T1.099) so each one differs from the destination.
+    let mut src = footprint();
+    component::set_param(&mut src, "Tolerance", component::ParamValue::Number(1.0)).unwrap();
+    component::set_param(&mut src, "Rating", component::ParamValue::Text("0.1 W".into())).unwrap();
+    component::set_param(&mut src, "Manufacturer", component::ParamValue::Text("ACME".into())).unwrap();
+    component::set_param(&mut src, "Manufacturer Part Number", component::ParamValue::Text("A-1".into())).unwrap();
+    transfer(&src, &f);
 
     let mut z = zone();
     z.net = NetId(9);
