@@ -184,7 +184,7 @@ pub struct GroupSlot {
 }
 
 /// Names one item by kind and uuid (never by index, so an op replays on any peer).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ItemRef {
     pub kind: ItemKind,
     pub uuid: String,
@@ -215,6 +215,7 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
     // anchors' current positions first, so the dimension keeps where it was last drawn.
     if matches!(op, Op::Remove(_) | Op::RemoveTrack { .. } | Op::RemoveVia { .. } | Op::Replace(_)) {
         ticad_model::annot::dimension::refresh_all(b);
+        ticad_model::annot::leader::refresh_all(b);
     }
     match op {
         Op::AddTrack(mut t) => {

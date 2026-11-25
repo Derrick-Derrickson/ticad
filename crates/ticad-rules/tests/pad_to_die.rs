@@ -12,6 +12,7 @@ fn at(x: i64, y: i64) -> Point {
 
 fn pad(number: &str, net: NetId, pad_to_die: Option<Nm>) -> Pad {
     Pad {
+        mask_paste: Default::default(),
         number: number.into(),
         kind: PadKind::Smd,
         shape: PadShape::Rect,
@@ -44,6 +45,9 @@ fn board(pad_to_die_a: Option<Nm>) -> (Board, NetId, NetId) {
     let a = b.intern_net("A");
     let c = b.intern_net("B");
     b.footprints.push(Footprint {
+        barcodes: Vec::new(),
+        overrides: Default::default(),
+        mask_paste: Default::default(),
         heights: Default::default(),
         sheet_path: String::new(),
         zones: vec![],
@@ -57,6 +61,7 @@ fn board(pad_to_die_a: Option<Nm>) -> (Board, NetId, NetId) {
         pads: vec![pad("1", a, pad_to_die_a), pad("2", c, None)],
         graphics: vec![],
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Attrs::default(),
         description: String::new(),
         keywords: String::new(),

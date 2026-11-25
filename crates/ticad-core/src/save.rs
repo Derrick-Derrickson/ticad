@@ -5,6 +5,8 @@
 
 use std::collections::{HashMap, HashSet};
 use ticad_model::*;
+use ticad_model::padstack::Padstack;
+use ticad_model::stack::LayerStack;
 use ticad_sexpr::Sexpr;
 
 fn a(s: impl Into<String>) -> Sexpr {
@@ -77,6 +79,9 @@ pub fn via_node(b: &Board, v: &Via, nf: &NetFmtHandle) -> Sexpr {
     n.push(l(vec![a("drill"), a(fmt_mm(v.drill))]));
     n.push(l(vec![a("layers"), st(v.layers.0.name()), st(v.layers.1.name())]));
     n.extend(v.padstack.to_via_node());
+    n.extend(v.padstack.backdrill_nodes(&b.stack));
+    n.extend(v.padstack.post_machining_nodes());
+    n.extend(v.padstack.protection.to_nodes());
     if v.locked {
         n.push(l(vec![a("locked"), a("yes")]));
     }
@@ -246,6 +251,17 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             (d.uuid.as_str(), r)
         })
         .collect();
+    // Leaders, as the dimensions: refreshed copies, so a leader whose target moved is rewritten.
+    let orig_leaders: HashMap<&str, &annot::Leader> = orig_board.leaders.iter().map(|l| (l.uuid.as_str(), l)).collect();
+    let cur_leaders: HashMap<&str, annot::Leader> = b
+        .leaders
+        .iter()
+        .map(|l| {
+            let mut r = l.clone();
+            r.refresh(b);
+            (l.uuid.as_str(), r)
+        })
+        .collect();
     let orig_graphics: HashMap<&str, &Graphic> = orig_board.graphics.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let cur_graphics: HashMap<&str, &Graphic> = b.graphics.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let mut seen_graphics: HashSet<String> = HashSet::new();
@@ -274,7 +290,7 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             Some("via") => match cur_vias.get(uuid) {
                 Some(v) => {
                     seen.insert(uuid.to_owned());
-                    if orig_vias.get(uuid).is_some_and(|o| *o == *v) {
+                    if orig_vias.get(uuid).is_some_and(|o| *o == *v && !drills_stale(&orig_board.stack, &b.stack, &v.padstack)) {
                         out.push(it.clone());
                     } else {
                         out.push(via_node(b, v, &nf));
@@ -307,19 +323,28 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 None if orig_texts.contains_key(uuid) => {}
                 None => out.push(it.clone()),
             },
+            // A leader node is rewritten when the leader changed; a removed leader is dropped.
             // A dimension node is rewritten when its anchors moved its end points; a node this model
-            // does not read (leader, radial, centre) stays as it is.
-            Some("dimension") => match cur_dims.get(uuid) {
-                Some(d) => {
+            // does not read (radial, centre) stays as it is.
+            Some("dimension") => match (cur_leaders.get(uuid), cur_dims.get(uuid)) {
+                (Some(l), _) => {
+                    seen.insert(uuid.to_owned());
+                    if orig_leaders.get(uuid).is_some_and(|o| **o == *l) {
+                        out.push(it.clone());
+                    } else {
+                        out.push(l.to_node());
+                    }
+                }
+                (None, Some(d)) => {
                     seen.insert(uuid.to_owned());
                     if orig_dims.get(uuid).is_some_and(|o| **o == *d) {
-                        out.push(it.clone());
+                        out.push(annot::dimension::patch_style(it, &d.style));
                     } else {
                         out.push(patch_dimension_node(it, d));
                     }
                 }
-                None if orig_dims.contains_key(uuid) => {}
-                None => out.push(it.clone()),
+                (None, None) if orig_leaders.contains_key(uuid) || orig_dims.contains_key(uuid) => {}
+                (None, None) => out.push(it.clone()),
             },
             // Tables: as for board text. A loaded table is kept unless it changed or was removed.
             Some("table") => match cur_tables.get(uuid) {
@@ -340,8 +365,8 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 _ => out.push(it.clone()),
             },
             Some("footprint") => match (cur_fps.get(uuid), orig_fps.get(uuid)) {
-                (Some(f), Some(o)) if f == o => out.push(it.clone()),
-                (Some(f), Some(o)) => out.push(patch_footprint_node(it, b, &nf, f, o)),
+                (Some(f), Some(o)) if f == o && !f.pads.iter().any(|p| drills_stale(&orig_board.stack, &b.stack, &p.padstack)) => out.push(it.clone()),
+                (Some(f), Some(o)) => out.push(patch_footprint_node(it, b, &nf, f, o, &orig_board.stack)),
                 (None, Some(_)) => {} // removed
                 _ => out.push(it.clone()),
             },
@@ -405,6 +430,13 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             }
         }
     }
+    for l in b.leaders.iter() {
+        if !seen.contains(&l.uuid) {
+            if let Some(r) = cur_leaders.get(l.uuid.as_str()) {
+                new.push((l.uuid.clone(), r.to_node()));
+            }
+        }
+    }
     for t in &b.tables {
         if !seen.contains(&t.uuid) && !orig_tables.contains_key(t.uuid.as_str()) {
             new.push((t.uuid.clone(), t.to_node()));
@@ -421,6 +453,7 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let mut root = Sexpr::List(out);
     // Anchors live in the board's extension properties (see annot::dimension).
     let _ = annot::dimension::write(b, &mut root);
+    let _ = annot::leader::write(b, &mut root);
     if ticad_model::layerdefs::changed(orig_board, b) {
         // Only fails on a non-list root, which `orig` never is.
         let _ = ticad_model::layerdefs::write(b, &mut root);
@@ -457,6 +490,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     }
     if ticad_model::padstack::vias_changed(orig_board, b) {
         let _ = ticad_model::padstack::write_board(b, &mut root);
+    }
+    if ticad_model::padstack::drills_changed(orig_board, b) {
+        let _ = ticad_model::padstack::write_drills(b, &mut root);
     }
     if ticad_model::netgroup::changed(orig_board, b) {
         let _ = ticad_model::netgroup::write(b, &mut root);
@@ -773,8 +809,9 @@ fn zone_node(b: &Board, nf: &NetFmtHandle, z: &Zone, loaded: Option<(&Sexpr, &Zo
     n
 }
 
-/// A loaded dimension node with its `pts` and `height` replaced by the current end points. Every
-/// other child (`gr_text`, `format`, `style`, `locked`, ...) stays as loaded.
+/// A loaded dimension node with its `pts` and `height` replaced by the current end points and
+/// its style fields brought into line (see [`annot::dimension::patch_style`]). Every other child
+/// (`gr_text`, `locked`, ...) stays as loaded.
 fn patch_dimension_node(orig: &Sexpr, d: &annot::Dimension) -> Sexpr {
     let fresh = d.to_node();
     let mut n = orig.clone();
@@ -789,7 +826,7 @@ fn patch_dimension_node(orig: &Sexpr, d: &annot::Dimension) -> Sexpr {
             }
         }
     }
-    n
+    annot::dimension::patch_style(&n, &d.style)
 }
 
 /// The `(fill ...)` node: its flag, thermal values, smoothing and island settings, each written
@@ -868,6 +905,35 @@ fn patch_pad_pins(node: &Sexpr, f: &Footprint) -> Sexpr {
     n
 }
 
+/// The per-side mask and paste switches have no KiCad node: the footprint's own and each pad's (keyed
+/// by the pad's uuid) are footprint extension properties. With `o` only what changed is written;
+/// without it every switch that is set is.
+fn patch_mask_paste_ext(node: &Sexpr, f: &Footprint, o: Option<&Footprint>) -> Sexpr {
+    use ticad_model::pad::{pad_sides_key, sides_value, FOOTPRINT_SIDES_KEY};
+    fn write(n: &mut Sexpr, key: &str, v: Option<ticad_model::ext::Value>) {
+        match v {
+            Some(v) => {
+                let _ = ticad_model::ext::set_value(n, key, &v);
+            }
+            None => {
+                ticad_model::ext::remove(n, key);
+            }
+        }
+    }
+    let mut n = node.clone();
+    let fp_new = sides_value(&f.mask_paste);
+    if o.is_none_or(|o| sides_value(&o.mask_paste) != fp_new) {
+        write(&mut n, FOOTPRINT_SIDES_KEY, fp_new);
+    }
+    for (i, p) in f.pads.iter().enumerate().filter(|(_, p)| !p.uuid.is_empty()) {
+        let new = sides_value(&p.mask_paste);
+        if o.is_none_or(|o| o.pads.get(i).is_none_or(|op| sides_value(&op.mask_paste) != new)) {
+            write(&mut n, &pad_sides_key(&p.uuid), new);
+        }
+    }
+    n
+}
+
 /// Pad-to-die lengths have no KiCad node: they are footprint extension properties keyed by the
 /// pad's uuid. Only pads whose length changed are written.
 fn patch_pad_to_die(node: &Sexpr, f: &Footprint, o: &Footprint) -> Sexpr {
@@ -891,7 +957,7 @@ fn patch_pad_to_die(node: &Sexpr, f: &Footprint, o: &Footprint) -> Sexpr {
 
 // ---- pads ----
 
-const PAD_TAIL: [&str; 17] = [
+const PAD_TAIL: [&str; 20] = [
     "net",
     "pinfunction",
     "pintype",
@@ -904,12 +970,39 @@ const PAD_TAIL: [&str; 17] = [
     "thermal_bridge_angle",
     "zone_connect",
     "padstack",
+    "backdrill",
+    "front_post_machining",
+    "back_post_machining",
     "remove_unused_layers",
     "keep_end_layers",
     "zone_layer_connections",
     "primitives",
     "uuid",
 ];
+
+/// The KiCad children that carry a pad's protection (`tenting`, `covering`, ...).
+const PROTECTION_HEADS: [&str; 5] = ["tenting", "covering", "plugging", "capping", "filling"];
+
+/// Replace the protection children of pad node `node` with the nodes that express `p`.
+fn set_protection_nodes(node: &mut Sexpr, p: &ticad_model::padstack::Protection) {
+    if let Some(v) = node.as_list_mut() {
+        v.retain(|c| !c.head().is_some_and(|h| PROTECTION_HEADS.contains(&h)));
+    }
+    for n in p.to_nodes() {
+        let head = n.head().unwrap_or_default().to_owned();
+        put(node, &[head.as_str()], vec![n], &PAD_TAIL[12..]);
+    }
+}
+
+/// Set the fabrication property of pad node `node` (`(property pad_prop_*)`); none removes it.
+fn set_fab_property(node: &mut Sexpr, f: ticad_model::pad::FabProperty) {
+    if let Some(v) = node.as_list_mut() {
+        v.retain(|c| !(c.is("property") && c.arg(0).and_then(Sexpr::as_str).is_some_and(|s| s.starts_with("pad_prop_"))));
+    }
+    if let Some(tok) = f.kicad_token() {
+        put(node, &["property"], vec![l(vec![a("property"), a(tok)])], &PAD_TAIL[..]);
+    }
+}
 
 fn pad_kind_name(k: PadKind) -> &'static str {
     match k {
@@ -969,8 +1062,8 @@ fn angle_differs(x: f64, y: f64) -> bool {
 /// Write pad `p` into `node`. With `o` (the footprint and pad as loaded) only what changed is
 /// written; without it every attribute is. A footprint turn has already rotated the pad's angle
 /// (`patch_footprint`), so the angle is compared against that.
-fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: Option<(&Footprint, &Pad)>, p: &Pad) {
-    let ch = |f: &dyn Fn(&Pad) -> bool| o.is_none_or(|(_, op)| f(op));
+fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: Option<(&Footprint, &Pad, &LayerStack)>, p: &Pad) {
+    let ch = |f: &dyn Fn(&Pad) -> bool| o.is_none_or(|(_, op, _)| f(op));
     {
         let v = node.as_list_mut().unwrap();
         while v.len() < 4 {
@@ -991,7 +1084,7 @@ fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: 
         None => {
             set_at(node, Some(local), Some(p.angle));
         }
-        Some((ofp, op)) => {
+        Some((ofp, op, _)) => {
             let moved = local.dist(pad_local(ofp, op)) > 2.0;
             let turned = angle_differs(p.angle, op.angle + (fp.angle - ofp.angle));
             if moved || turned {
@@ -1039,6 +1132,13 @@ fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: 
     if ch(&|o| o.mask_margin != p.mask_margin) {
         put(node, &["solder_mask_margin"], length("solder_mask_margin", p.mask_margin), &PAD_TAIL[5..]);
     }
+    if ch(&|o| o.mask_paste.paste_margin != p.mask_paste.paste_margin) {
+        put(node, &["solder_paste_margin"], length("solder_paste_margin", p.mask_paste.paste_margin), &PAD_TAIL[6..]);
+    }
+    if ch(&|o| o.mask_paste.paste_ratio != p.mask_paste.paste_ratio) {
+        let v = p.mask_paste.paste_ratio.map(|r| l(vec![a("solder_paste_margin_ratio"), a(fmt_ratio(r))])).into_iter().collect();
+        put(node, &["solder_paste_margin_ratio"], v, &PAD_TAIL[6..]);
+    }
     if ch(&|o| o.thermal_bridge_width != p.thermal_bridge_width) {
         put(node, &["thermal_bridge_width", "thermal_width"], length("thermal_bridge_width", p.thermal_bridge_width), &PAD_TAIL[7..]);
     }
@@ -1062,6 +1162,18 @@ fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: 
     if ch(&|o| o.padstack != p.padstack) {
         put(node, &["padstack"], p.padstack.to_node().into_iter().collect(), &PAD_TAIL[12..]);
     }
+    if o.is_none_or(|(_, op, os)| op.padstack.back_drill != p.padstack.back_drill || drills_stale(os, &b.stack, &p.padstack)) {
+        put(node, &["backdrill"], p.padstack.backdrill_nodes(&b.stack), &PAD_TAIL[13..]);
+    }
+    if ch(&|o| o.padstack.post_machining != p.padstack.post_machining) {
+        put(node, &["front_post_machining", "back_post_machining"], p.padstack.post_machining_nodes(), &PAD_TAIL[15..]);
+    }
+    if ch(&|o| o.padstack.protection != p.padstack.protection) {
+        set_protection_nodes(node, &p.padstack.protection);
+    }
+    if ch(&|o| o.fab_property != p.fab_property) {
+        set_fab_property(node, p.fab_property);
+    }
     if ch(&|o| o.unused != p.unused) {
         // KiCad before 9 writes these flags bare.
         let flag = |head: &str, on: bool| match (on, b.version >= FILL_YESNO_SINCE) {
@@ -1069,14 +1181,14 @@ fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: 
             (true, true) => vec![yes_node(head)],
             (true, false) => vec![l(vec![a(head)])],
         };
-        put(node, &["remove_unused_layers"], flag("remove_unused_layers", p.unused.remove), &PAD_TAIL[13..]);
-        put(node, &["keep_end_layers"], flag("keep_end_layers", p.unused.keep_end_layers), &PAD_TAIL[14..]);
+        put(node, &["remove_unused_layers"], flag("remove_unused_layers", p.unused.remove), &PAD_TAIL[15..]);
+        put(node, &["keep_end_layers"], flag("keep_end_layers", p.unused.keep_end_layers), &PAD_TAIL[16..]);
         let zc = if p.unused.zone_connections.is_empty() {
             vec![]
         } else {
             vec![l([vec![a("zone_layer_connections")], p.unused.zone_connections.iter().map(|x| st(x.name())).collect()].concat())]
         };
-        put(node, &["zone_layer_connections"], zc, &PAD_TAIL[15..]);
+        put(node, &["zone_layer_connections"], zc, &PAD_TAIL[17..]);
     }
     if o.is_none() && !p.uuid.is_empty() {
         put(node, &["uuid"], vec![l(vec![a("uuid"), st(&p.uuid)])], &[]);
@@ -1199,10 +1311,12 @@ fn footprint_node(b: &Board, nf: &NetFmtHandle, f: &Footprint) -> Sexpr {
     for p in &f.pads {
         n.as_list_mut().unwrap().push(pad_node(b, nf, f, p));
     }
+    ticad_model::footprint::write_overrides(&mut n, f);
     // Zones are written in board coordinates, as KiCad reads them.
     for z in &f.zones {
         n.as_list_mut().unwrap().push(zone_node(b, nf, &f.zone_on_board(z), None));
     }
+    n = patch_mask_paste_ext(&n, f, None);
     let _ = ticad_model::padstack::write_footprint(&mut n, f);
     n
 }
@@ -1249,6 +1363,11 @@ fn patch_footprint_attrs(n: &mut Sexpr, f: &Footprint, o: Option<&Footprint>) {
             put(n, &["tags"], v, &FP_TAIL[1..]);
         }
     }
+    // The footprint's own paste ratio (its margins are `overrides`; before `attr`, as KiCad writes them).
+    if ch(&|o| o.mask_paste.paste_ratio != f.mask_paste.paste_ratio) {
+        let v = f.mask_paste.paste_ratio.map(|r| l(vec![a("solder_paste_margin_ratio"), a(fmt_ratio(r))])).into_iter().collect();
+        put(n, &["solder_paste_margin_ratio"], v, &FP_TAIL[3..]);
+    }
     if ch(&|o| o.attrs != f.attrs) {
         let words = f.attrs.to_words();
         let v = if words.is_empty() { vec![] } else { vec![l([vec![a("attr")], words.into_iter().map(a).collect()].concat())] };
@@ -1262,13 +1381,27 @@ fn patch_footprint_attrs(n: &mut Sexpr, f: &Footprint, o: Option<&Footprint>) {
         };
         put(n, &["net_tie_pad_groups"], v, &FP_TAIL[5..]);
     }
+    if ch(&|o| o.jumper_groups != f.jumper_groups) {
+        let v = if f.jumper_groups.is_empty() {
+            vec![]
+        } else {
+            vec![l([vec![a("jumper_pad_groups")], f.jumper_groups.iter().map(|g| l(g.iter().map(|p| st(p)).collect())).collect()].concat())]
+        };
+        put(n, &["jumper_pad_groups"], v, &FP_TAIL[5..]);
+    }
 }
 
 /// Rewrite a loaded footprint node for the changes from `o` to `f`: pose, fields, settings, pads
 /// and drawings. Everything else in the node stays as loaded. A node whose pad or drawing count
 /// differs from the loaded model (the reader skips a malformed one) cannot be matched child by
 /// child, so the footprint is written whole.
-fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint, o: &Footprint) -> Sexpr {
+/// True if the `backdrill` nodes of `ps` differ between the stack as loaded and the current one
+/// (a renamed or moved stop layer), so the nodes loaded with the owner are out of date.
+fn drills_stale(orig: &LayerStack, now: &LayerStack, ps: &Padstack) -> bool {
+    orig != now && ps.backdrill_nodes(orig) != ps.backdrill_nodes(now)
+}
+
+fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint, o: &Footprint, os: &LayerStack) -> Sexpr {
     let children = it.as_list().unwrap_or(&[]);
     let node_pads = children.iter().filter(|c| c.is("pad")).count();
     let node_drawings = children.iter().filter(|c| c.head().is_some_and(|h| FP_GRAPHICS.contains(&h))).count();
@@ -1288,17 +1421,28 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
         n = crate::save_fields::patch_fields(&n, &ff, &of);
     }
     patch_footprint_attrs(&mut n, f, Some(o));
-    patch_footprint_pads(&mut n, b, nf, f, o);
+    patch_footprint_pads(&mut n, b, nf, f, o, os);
     if f.pads.iter().zip(&o.pads).any(|(a, c)| a.pin_function != c.pin_function || a.pin_type != c.pin_type) {
         n = patch_pad_pins(&n, f);
     }
     if f.pads.iter().zip(&o.pads).any(|(a, c)| a.pad_to_die != c.pad_to_die) {
         n = patch_pad_to_die(&n, f, o);
     }
+    if f.mask_paste != o.mask_paste || f.pads.iter().zip(&o.pads).any(|(a, c)| a.mask_paste != c.mask_paste) {
+        n = patch_mask_paste_ext(&n, f, Some(o));
+    }
     patch_footprint_graphics(&mut n, b, nf, f, o);
     patch_footprint_zones(&mut n, b, nf, f, o);
-    if f.pads.iter().zip(&o.pads).any(|(a, c)| a.padstack.extra != c.padstack.extra) {
+    if f.pads.iter().zip(&o.pads).any(|(a, c)| {
+        a.padstack.extra != c.padstack.extra
+            || a.padstack.protection != c.padstack.protection
+            || a.padstack.test_point != c.padstack.test_point
+            || a.fab_property != c.fab_property
+    }) {
         let _ = ticad_model::padstack::write_footprint(&mut n, f);
+    }
+    if f.overrides != o.overrides {
+        ticad_model::footprint::write_overrides(&mut n, f);
     }
     if f.heights != o.heights {
         let _ = ticad_model::footprint::write_heights(&mut n, f);
@@ -1306,8 +1450,8 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
     n
 }
 
-fn patch_footprint_pads(n: &mut Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint, o: &Footprint) {
-    if f.pads == o.pads && f.pos == o.pos && f.angle == o.angle {
+fn patch_footprint_pads(n: &mut Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint, o: &Footprint, os: &LayerStack) {
+    if f.pads == o.pads && f.pos == o.pos && f.angle == o.angle && !f.pads.iter().any(|p| drills_stale(os, &b.stack, &p.padstack)) {
         return;
     }
     let m = match_by_uuid(&o.pads, &f.pads, |p| &p.uuid);
@@ -1322,8 +1466,8 @@ fn patch_footprint_pads(n: &mut Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footpri
         match mi {
             Some(i) => {
                 drop[*i] = false;
-                if o.pads[*i] != *p || f.pos != o.pos || f.angle != o.angle {
-                    patch_pad(&mut v[nodes[*i]], b, nf, f, Some((o, &o.pads[*i])), p);
+                if o.pads[*i] != *p || f.pos != o.pos || f.angle != o.angle || drills_stale(os, &b.stack, &p.padstack) {
+                    patch_pad(&mut v[nodes[*i]], b, nf, f, Some((o, &o.pads[*i], os)), p);
                 }
             }
             None => added.push(pad_node(b, nf, f, p)),

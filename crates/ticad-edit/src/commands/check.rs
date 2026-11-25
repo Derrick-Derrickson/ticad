@@ -19,7 +19,10 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.tl_short = Some("drc".into());
     s.mcp_name = Some("drc".into());
     s.long = true;
-    s.params = vec![ParamSpec::optional_keep("region", ParamType::NumList), ParamSpec::optional("limit", ParamType::Int, Value::Int(30))];
+    s.params = vec![
+        ParamSpec::optional_keep("region", ParamType::NumList).doc("Optional region [x0, y0, x1, y1] in mm."),
+        ParamSpec::optional("limit", ParamType::Int, Value::Int(30)).doc("Most violations listed (default 30)."),
+    ];
     s.example = Some("drc".into());
     r.register(
         s,
@@ -45,7 +48,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.aliases = vec!["fab_export".into()];
     s.mcp_name = Some("fab_export".into());
     s.long = true;
-    s.params = vec![ParamSpec::required("path", ParamType::Text)];
+    s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Directory to write the fabrication outputs into (created if missing).")];
     s.example = Some("fab.export out".into());
     r.register(s, Box::new(|e, p| reply(e.fab_export(std::path::Path::new(p.str("path").unwrap_or(""))))))?;
 

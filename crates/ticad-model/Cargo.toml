@@ -14,10 +14,14 @@ uuid = { version = "1", features = ["v4"] }
 ttf-parser = "0.25"
 harfrust = "0.12"
 ticad-platform = { path = "../ticad-platform" }
+qrcode = { version = "0.14", default-features = false }
+barcoders = "2"
+datamatrix = "0.3"
 
 [dev-dependencies]
 ticad-core = { path = "../ticad-core" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-drc = { path = "../ticad-drc" }
 ticad-fab = { path = "../ticad-fab" }
+rxing = { version = "0.6", default-features = false }
 ticad-zone = { path = "../ticad-zone" }

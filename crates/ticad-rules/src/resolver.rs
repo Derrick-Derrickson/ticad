@@ -2,6 +2,7 @@
 
 use crate::precedence::Level;
 use crate::trace::{record_considered, skip_below, step, LayerTrace, Rec, Recording, Reject, Resolved, Trace, Verdict};
+use crate::stored::{via_protection, StoredRule, ViaProtection};
 use crate::{areas::{AreaIndex, Membership}, model::{MinOptMax, RuleKind, RuleSet, Severity}, pairs::{object_type, ObjectType, PairTable}, scope::{area_names, AreaCache, Ctx, Subject}, xnet::{ExtendedNet, XNets}};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, CopperItem, ItemRef};
@@ -66,7 +67,10 @@ impl Resolver {
         match it {
             // Only pads (incl. footprint-level overrides) override clearance in KiCad's DRC;
             // a zone's own clearance drives the filler, not DRC.
-            ItemRef::Pad { fp, pad } => b.footprints[fp as usize].pads[pad as usize].clearance,
+            ItemRef::Pad { fp, pad } => {
+                let f = &b.footprints[fp as usize];
+                f.pads[pad as usize].effective(f).clearance
+            }
             _ => None,
         }
     }
@@ -128,7 +132,7 @@ impl Resolver {
             .filter_map(|c| c.clearance)
             .chain([b.rules.clearance, b.rules.min_clearance])
             .chain(b.zones.iter().map(|z| z.clearance))
-            .chain(b.footprints.iter().flat_map(|f| f.pads.iter().filter_map(|p| p.clearance)))
+            .chain(b.footprints.iter().flat_map(|f| f.pads.iter().filter_map(|p| p.effective(f).clearance)))
             .max()
             .unwrap_or(0)
             .max(max_custom)
@@ -368,7 +372,21 @@ impl Resolver {
     /// Solder mask expansion of pad `pad` of footprint `fp`: the pad's `mask_margin` in place of
     /// the board's `pad_to_mask`.
     pub fn mask_expansion(b: &Board, fp: u32, pad: u32) -> Nm {
-        b.footprints[fp as usize].pads[pad as usize].mask_margin.unwrap_or(b.rules.pad_to_mask)
+        let f = &b.footprints[fp as usize];
+        ticad_model::pad::resolve_mask_paste(b, f, &f.pads[pad as usize]).mask_margin
+    }
+
+    /// Whether the solder mask is open over via `via` (its position in `Board::vias`) on the
+    /// mask layer `mask`. The via's padstack value on that side decides when it is set; when it
+    /// is unset the stored via rule decides (`stored` is `stored_rules(b)`); with neither the
+    /// via is tented.
+    pub fn via_mask_open(b: &Board, stored: &[StoredRule], via: u32, mask: LayerId) -> bool {
+        let Some(v) = b.vias.nth(via as usize) else { return false };
+        let set = if mask == LayerId::F_MASK { v.padstack.protection.top } else { v.padstack.protection.bottom };
+        match set {
+            Some(s) => s.open,
+            None => via_protection(stored, b, via) == Some(ViaProtection::Open),
+        }
     }
 
     /// Thermal relief of pad `pad` of footprint `fp` connected to `zone`.
