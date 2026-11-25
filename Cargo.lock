@@ -3923,6 +3923,7 @@ dependencies = [
  "ticad-edit",
  "ticad-engine",
  "ticad-mcp",
+ "ticad-model",
 ]
 
 [[package]]
