@@ -3,6 +3,7 @@
 pub mod changes;
 pub mod history;
 pub mod jobs;
+pub mod netfile;
 pub mod ops;
 pub mod repair;
 pub mod save;

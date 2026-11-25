@@ -3328,6 +3328,7 @@ version = "0.2.0"
 dependencies = [
  "arc-swap",
  "rayon",
+ "serde_json",
  "ticad-conn",
  "ticad-drc",
  "ticad-geom",

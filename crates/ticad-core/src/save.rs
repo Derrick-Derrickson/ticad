@@ -546,18 +546,24 @@ fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String
             let (ot, ft) = (texts(o), texts(f));
             // A visible field's text is written at its field position, so it may move on its own.
             let fields = f.fields_for_save();
-            if ot.len() != ft.len() {
-                // A field's text comes and goes with its visibility, which the field carries: the
-                // shown field texts are exactly the visible fields.
-                let is_field = |t: &ticad_model::annot::TextItem| fields.iter().any(|x| x.text == t.text);
-                let user = |v: &[ticad_model::annot::TextItem]| v.iter().filter(|t| !is_field(t)).cloned().collect::<Vec<_>>();
+            let is_field = |t: &ticad_model::annot::TextItem| fields.iter().any(|x| x.text == t.text);
+            // The texts to check one by one: all of them, or, when the count changed, the user texts.
+            // A field's text comes and goes with its visibility, which the field carries: the shown
+            // field texts are exactly the visible fields, and they are written from the fields.
+            let pairs: Vec<(&ticad_model::annot::TextItem, &ticad_model::annot::TextItem)> = if ot.len() == ft.len() {
+                ot.iter().zip(&ft).collect()
+            } else {
+                let user_o: Vec<&ticad_model::annot::TextItem> = ot.iter().filter(|t| !is_field(t)).collect();
+                let user_f: Vec<&ticad_model::annot::TextItem> = ft.iter().filter(|t| !is_field(t)).collect();
                 let shown = ft.iter().filter(|t| is_field(t)).count();
-                if user(&ot) != user(&ft) || shown != fields.iter().filter(|x| x.visible).count() {
+                if user_o.len() != user_f.len() || shown != fields.iter().filter(|x| x.visible).count() {
                     return Err("a footprint text was added or removed; texts are written as fields".into());
                 }
-                return Ok(());
-            }
-            for (ei, fi) in ot.iter().zip(&ft) {
+                // The user texts are paired in order and checked as below (a move with the
+                // footprint and a rotation are fine), so an edit that also hides a field is allowed.
+                user_o.into_iter().zip(user_f).collect()
+            };
+            for (ei, fi) in pairs {
                 // The text is the same text; a move carries its position, and a rotation turns its
                 // angle (both are written by `patch_footprint`).
                 let mut same = ei.clone();

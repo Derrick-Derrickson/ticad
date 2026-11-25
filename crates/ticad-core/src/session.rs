@@ -1,6 +1,7 @@
 //! An editing session over one board.
 
 use crate::changes::ChangeSet;
+use crate::netfile;
 use crate::history::{EntryId, History};
 pub use crate::history::Entry;
 use crate::snapshot::{Latest, Part, Snapshot};
@@ -36,6 +37,9 @@ pub struct Session {
     subscribers: Vec<mpsc::Sender<Arc<ChangeSet>>>,
     /// The newest snapshot, shared with readers; republished after every commit.
     latest: Arc<Latest>,
+    /// The netclass state the project file was last written with (or read from): a save writes
+    /// the project file when the board's netclasses differ from it.
+    saved_netclasses: netfile::NetclassState,
     /// Length of the net table when history last moved (a commit, undo or redo): names past it
     /// were interned since, and belong to the next commit.
     net_mark: usize,
@@ -75,7 +79,7 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             (Some(a), Some(b)) => a.union(&b),
             _ => return None,
         },
-        Op::SetSetting { .. } | Op::SetNetGroups(_) => return None,
+        Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetNetclasses { .. } => return None,
         Op::Group(ops) => {
             let mut r = Rect::EMPTY;
             for o in ops {
@@ -150,8 +154,10 @@ impl Session {
         let (board, tree, notes) = ticad_model::read::load_with_notes(path).map_err(|e| SessionError(format!("{}: {e}", path.display())))?;
         let latest = Arc::new(Latest::new(Arc::new(Snapshot::new(0, Arc::new(board.clone())))));
         let net_mark = board.nets.len();
+        let saved_netclasses = netclass_state(&board);
         Ok(Session {
             orig_board: board.clone(),
+            saved_netclasses,
             board,
             tree,
             path: Some(path.to_owned()),
@@ -213,9 +219,22 @@ impl Session {
 
     /// Read one board element from its `.kicad_pcb` node, ready to be the item of an `Op::Add`,
     /// `Op::Insert` or `Op::Replace`. Its nets are interned in this board; `legacy` is from
-    /// [`Session::legacy_nets`]. None if the node is not a kind of item.
+    /// [`Session::legacy_nets`]. None if the node is not a kind of item, and then the nets it
+    /// interned are dropped again. See also [`Session::discard_new_nets`].
     pub fn item_from_node(&mut self, node: &Sexpr, legacy: &std::collections::HashMap<String, ticad_model::NetId>) -> Option<ticad_model::Item> {
-        ticad_model::read::item_from_node(&mut self.board, node, legacy)
+        let mark = self.board.nets.len();
+        let item = ticad_model::read::item_from_node(&mut self.board, node, legacy);
+        if item.is_none() {
+            self.board.truncate_nets(mark);
+        }
+        item
+    }
+
+    /// Drop the net names interned since history last moved, when the edit that interned them
+    /// is not going to be applied (an error before the commit). They would otherwise belong to
+    /// the next commit.
+    pub fn discard_new_nets(&mut self) {
+        self.board.truncate_nets(self.net_mark);
     }
 
     pub fn rev(&self) -> u64 {
@@ -245,8 +264,15 @@ impl Session {
         self.orig_board.rules = fresh.rules;
         self.orig_board.custom_rules = fresh.custom_rules;
         self.index = None;
+        self.saved_netclasses = netclass_state(&self.board);
         self.touch_whole_board();
         Ok(())
+    }
+
+    /// Replace the board's net classes and explicit net assignments as one undoable commit.
+    /// They reach the project file on the next save of this board.
+    pub fn set_netclasses(&mut self, classes: Vec<ticad_model::NetClass>, net_to_class: std::collections::HashMap<String, Vec<usize>>) -> Result<(), SessionError> {
+        self.apply(vec![Op::SetNetclasses { classes, net_to_class }])
     }
 
     /// Set the user recorded on commits made from now on.
@@ -484,18 +510,39 @@ impl Session {
         }
         let s = self.to_kicad_string();
         std::fs::write(&p, s).map_err(|e| SessionError(format!("write {}: {e}", p.display())))?;
-        if Some(&p) == self.path.as_ref() {
-            self.saved_rev = self.rev;
-        }
-        // Copy the project file alongside if saving elsewhere (netclasses live there).
-        if let Some(src) = &self.path {
-            let (sp, dp) = (src.with_extension("kicad_pro"), p.with_extension("kicad_pro"));
-            if sp != dp && sp.exists() && !dp.exists() {
-                let _ = std::fs::copy(sp, dp);
+        let own = Some(&p) == self.path.as_ref();
+        // The netclasses are written to the project file when they changed since it was last
+        // written; otherwise the project file is copied alongside if saving elsewhere.
+        let now = netclass_state(&self.board);
+        let (sp, dp) = (self.path.as_ref().map(|s| s.with_extension("kicad_pro")), p.with_extension("kicad_pro"));
+        if now != self.saved_netclasses {
+            let base = match sp.as_ref().filter(|s| s.exists()).or(Some(&dp).filter(|d| d.exists())) {
+                Some(src) => {
+                    let text = std::fs::read_to_string(src).map_err(|e| SessionError(format!("read {}: {e}", src.display())))?;
+                    serde_json::from_str(&text).map_err(|e| SessionError(format!("{}: {e}", src.display())))?
+                }
+                None => netfile::new_project_doc(dp.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default().as_str()),
+            };
+            let doc = netfile::with_netclasses(base, &now.0, &now.1).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            let mut text = serde_json::to_string_pretty(&doc).map_err(|e| SessionError(e.to_string()))?;
+            text.push('\n');
+            std::fs::write(&dp, text).map_err(|e| SessionError(format!("write {}: {e}", dp.display())))?;
+            if own {
+                self.saved_netclasses = now;
             }
+        } else if let Some(sp) = sp.filter(|sp| *sp != dp && sp.exists() && !dp.exists()) {
+            let _ = std::fs::copy(sp, dp);
+        }
+        if own {
+            self.saved_rev = self.rev;
         }
         Ok(p)
     }
+}
+
+/// The netclass state of a board (what the project file holds of its rules).
+fn netclass_state(b: &Board) -> netfile::NetclassState {
+    (b.rules.netclasses().to_vec(), b.rules.net_to_class().clone())
 }
 
 /// Describe an undo group by what the forward edit did (the group holds its inverse).
@@ -512,7 +559,7 @@ fn label(inv: &[Op]) -> String {
             Op::PlaceFootprint { reference, .. } | Op::FlipFootprint { reference, .. } => moved.push(reference),
             Op::SetZoneFills { .. } => fills += 1,
             Op::SetNet { .. } | Op::SetPadNet { .. } => nets += 1,
-            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::SetPadPin { .. } | Op::SetPadPinAt { .. } | Op::Group(_) | Op::SetNetGroups(_) => other += 1,
+            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::SetPadPin { .. } | Op::SetPadPinAt { .. } | Op::Group(_) | Op::SetNetGroups(_) | Op::SetNetclasses { .. } => other += 1,
         }
     }
     let mut parts = Vec::new();

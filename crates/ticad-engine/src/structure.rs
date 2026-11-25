@@ -396,6 +396,10 @@ fn footprint_node(m: &Sexpr, c: &NetComp, pos: (f64, f64), fields: &ticad_fab::o
             Some("fp_text") => {
                 let mut p = ch.clone();
                 let kind = p.arg(0).and_then(|x| x.as_str()).unwrap_or("").to_owned();
+                // KiCad 6/7 text: an `fp_text reference` is the footprint's designator.
+                if kind == "reference" {
+                    have.insert("reference".to_owned());
+                }
                 if let Some(list) = p.as_list_mut() {
                     if kind == "reference" && list.len() > 2 {
                         list[2] = st(&c.reference);
@@ -1162,7 +1166,15 @@ impl Engine {
         apply_zone_settings(&mut node, z);
         let numbers = s.legacy_nets();
         let item = s.item_from_node(&node, &numbers).ok_or_else(|| EngineError("the zone did not read back as a zone".into()))?;
-        s.apply(vec![Op::Add(item)]).map_err(|e| EngineError(e.0))?;
+        // The zone and its fill are one commit.
+        let (group, fill_msg) = match self.with_zone_fills(vec![Op::Add(item)], net.is_some()) {
+            Ok(g) => g,
+            Err(e) => {
+                self.s_mut()?.discard_new_nets();
+                return Err(e);
+            }
+        };
+        self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
         self.scene = None;
         self.route = None;
         self.drc_cache = None;
@@ -1170,7 +1182,7 @@ impl Engine {
             Some(n) => format!("zone [{n}]"),
             None => "rule area".into(),
         };
-        let mut fill = if net.is_some() { format!("; {}", self.fill_zones()?) } else { String::new() };
+        let mut fill = if net.is_some() { format!("; {fill_msg}") } else { String::new() };
         // The new zone is the last one in file order.
         if let Some(zn) = self.board()?.zones.iter().last() {
             if net.is_some() && zn.fills.is_empty() {
@@ -1204,11 +1216,18 @@ impl Engine {
                 }
             }
         }
-        s.apply(ops).map_err(|e| EngineError(e.0))?;
+        // The changed zones and their refill are one commit.
+        let (group, fill) = match self.with_zone_fills(ops, true) {
+            Ok(g) => g,
+            Err(e) => {
+                self.s_mut()?.discard_new_nets();
+                return Err(e);
+            }
+        };
+        self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
         self.scene = None;
         self.route = None;
         self.drc_cache = None;
-        let fill = self.fill_zones()?;
         Ok(format!("updated {} zone(s) matching '{sel}'; {fill}. Undo history was cleared.", uuids.len()))
     }
 
@@ -1290,71 +1309,69 @@ impl NetclassSettings {
 }
 
 impl Engine {
-    /// Create or change a netclass in the board's `.kicad_pro` (and assign net patterns to it),
-    /// then re-read the rules. Board edits and undo history are kept.
+    /// Create or change a netclass (and assign net patterns to it). The change is one undoable
+    /// commit; the board's `.kicad_pro` is written when the board is saved.
     pub fn set_netclass(&mut self, name: &str, n: &NetclassSettings) -> R<String> {
-        use serde_json::{json, Value};
+        use ticad_model::{NetClass, NetId};
         let path = self.s()?.path.clone().ok_or_else(|| EngineError("the board has no file".into()))?;
         let pro = path.with_extension("kicad_pro");
-        let mut v: Value = match std::fs::read_to_string(&pro) {
-            Ok(s) => serde_json::from_str(&s).map_err(|e| EngineError(format!("{}: {e}", pro.display())))?,
-            Err(_) => json!({ "meta": { "filename": pro.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), "version": 3 } }),
-        };
         let b = self.board()?;
-        let root = v.as_object_mut().ok_or_else(|| EngineError(format!("{}: not a JSON object", pro.display())))?;
-        let ns = root.entry("net_settings").or_insert_with(|| json!({ "classes": [], "meta": { "version": 4 } }));
-        let ns = ns.as_object_mut().ok_or_else(|| EngineError("net_settings is not an object".into()))?;
-        let classes = ns.entry("classes").or_insert_with(|| json!([])).as_array_mut().ok_or_else(|| EngineError("net_settings.classes is not a list".into()))?;
-        let mm = |x: f64| json!((x * 1e6).round() / 1e6);
-        if !classes.iter().any(|c| c.get("name").and_then(|x| x.as_str()) == Some("Default")) {
-            let r = &b.rules;
-            classes.insert(
-                0,
-                json!({ "name": "Default", "clearance": mm(to_mm(r.clearance)), "track_width": mm(to_mm(r.track_width)),
-                        "via_diameter": mm(to_mm(r.via_size)), "via_drill": mm(to_mm(r.via_drill)), "priority": 2147483647 }),
-            );
-        }
-        let created = !classes.iter().any(|c| c.get("name").and_then(|x| x.as_str()) == Some(name));
-        if created {
-            let mut c = classes.iter().find(|c| c.get("name").and_then(|x| x.as_str()) == Some("Default")).cloned().unwrap_or_else(|| json!({}));
-            let prio = classes.iter().filter(|c| c.get("name").and_then(|x| x.as_str()) != Some("Default")).count();
-            c["name"] = json!(name);
-            c["priority"] = json!(prio);
-            classes.push(c);
-        }
-        let c = classes.iter_mut().find(|c| c.get("name").and_then(|x| x.as_str()) == Some(name)).unwrap();
-        for (k, val) in [("clearance", n.clearance), ("track_width", n.track_width), ("via_diameter", n.via_diameter), ("via_drill", n.via_drill)] {
-            if let Some(x) = val {
-                c[k] = mm(x);
-            }
-        }
-        if !n.patterns.is_empty() || !n.also.is_empty() {
-            let pats = ns.entry("netclass_patterns").or_insert_with(|| json!([])).as_array_mut().ok_or_else(|| EngineError("netclass_patterns is not a list".into()))?;
-            let field = |x: &Value, k: &str| x.get(k).and_then(|y| y.as_str()).map(str::to_owned);
-            for p in &n.patterns {
-                // Move: the pattern leaves every other class, so this one applies to its nets.
-                pats.retain(|x| field(x, "pattern").as_deref() != Some(p.as_str()));
-                pats.push(json!({ "netclass": name, "pattern": p }));
-            }
-            for p in &n.also {
-                // Add: other classes keep the pattern; only a duplicate of this entry is dropped.
-                pats.retain(|x| !(field(x, "pattern").as_deref() == Some(p.as_str()) && field(x, "netclass").as_deref() == Some(name)));
-                pats.push(json!({ "netclass": name, "pattern": p }));
-            }
-            // Explicit per-net assignments win over patterns: move the nets `nets=` matches.
-            if !n.patterns.is_empty() {
-                if let Some(asg) = ns.get_mut("netclass_assignments").and_then(|a| a.as_object_mut()) {
-                    for (net, cls) in asg.iter_mut() {
-                        if n.patterns.iter().any(|p| ticad_model::netclass::pattern_matches(p, net)) {
-                            *cls = json!(name);
-                        }
-                    }
+        let r = &b.rules;
+        let mut classes: Vec<NetClass> = r.netclasses().to_vec();
+        let mut map: std::collections::HashMap<String, Vec<usize>> = r.net_to_class().clone();
+        let blank = |name: &str| NetClass { name: name.to_owned(), clearance: None, track_width: None, via_diameter: None, via_drill: None, diff_pair_gap: None, microvia_diameter: None, microvia_drill: None, diff_pair_width: None, diff_pair_via_gap: None, priority: None, patterns: Vec::new() };
+        // KiCad's Default class carries the board rules; it goes first, so every class index moves.
+        if !classes.iter().any(|c| c.name == "Default") {
+            let mut d = blank("Default");
+            d.clearance = Some(r.clearance);
+            d.track_width = Some(r.track_width);
+            d.via_diameter = Some(r.via_size);
+            d.via_drill = Some(r.via_drill);
+            d.priority = Some(i64::from(i32::MAX));
+            classes.insert(0, d);
+            for v in map.values_mut() {
+                for i in v.iter_mut() {
+                    *i += 1;
                 }
             }
         }
-        let text = serde_json::to_string_pretty(&v).map_err(|e| EngineError(e.to_string()))?;
-        std::fs::write(&pro, text + "\n").map_err(|e| EngineError(format!("{}: {e}", pro.display())))?;
-        self.reload_rules()?;
+        let created = !classes.iter().any(|c| c.name == name);
+        if created {
+            let mut c = classes.iter().find(|c| c.name == "Default").cloned().unwrap_or_else(|| blank(name));
+            c.name = name.to_owned();
+            c.priority = Some(classes.iter().filter(|c| c.name != "Default").count() as i64);
+            c.patterns = Vec::new();
+            classes.push(c);
+        }
+        let k = classes.iter().position(|c| c.name == name).expect("the class is in the list");
+        let mm = ticad_model::units::mm_f64;
+        let c = &mut classes[k];
+        for (val, slot) in [(n.clearance, &mut c.clearance), (n.track_width, &mut c.track_width), (n.via_diameter, &mut c.via_diameter), (n.via_drill, &mut c.via_drill)] {
+            if let Some(x) = val {
+                *slot = Some(mm(x));
+            }
+        }
+        // A pattern moves to this class from every other one; `also` only adds it here.
+        for p in &n.patterns {
+            for c in classes.iter_mut() {
+                c.patterns.retain(|x| x != p);
+            }
+            classes[k].patterns.push(p.clone());
+        }
+        for p in &n.also {
+            classes[k].patterns.retain(|x| x != p);
+            classes[k].patterns.push(p.clone());
+        }
+        // Explicit per-net assignments win over patterns: move the nets `nets=` matches.
+        if !n.patterns.is_empty() {
+            for (net, cls) in map.iter_mut() {
+                if n.patterns.iter().any(|p| ticad_model::netclass::pattern_matches(p, net)) {
+                    *cls = vec![k];
+                }
+            }
+        }
+        self.s_mut()?.set_netclasses(classes, map).map_err(|e| EngineError(e.0))?;
+        self.drc_cache = None;
         let b = self.board()?;
         let idx = b.rules.netclasses().iter().position(|c| c.name == name);
         let cls = idx.map(|k| &b.rules.netclasses()[k]);
