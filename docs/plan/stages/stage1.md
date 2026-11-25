@@ -1759,6 +1759,10 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   req_brd_161_enter_and_leave_group_to_edit_members (inside, one member moves alone).
 - Review focus: entering a group is editor state, not a commit; dissolve of a nested group
   re-parents nothing unexpectedly.
+- Known gap (open, follow-up): `group.move` refuses a group that holds a zone, text, dimension or
+  other kind that no move operation handles yet, so REQ_UI_171 ("move together") is not met for
+  groups of those kinds. Group membership accepts components, tracks, vias, zones, board
+  graphics, texts and groups only.
 
 #### T1.152 Registry specs match the v0.2.0 MCP tools [M]
 - Requirements: none (infrastructure)
