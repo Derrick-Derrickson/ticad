@@ -33,6 +33,7 @@ impl Drop for TmpDir {
 /// A footprint with the given uuid, sheet file, sheet name (instance) and component classes.
 fn footprint(uuid: &str, sheet_file: &str, sheet_name: &str, classes: &[&str]) -> Footprint {
     Footprint {
+        overrides: Default::default(),
         lib_id: "R:0603".into(),
         reference: uuid.into(),
         value: "10k".into(),
