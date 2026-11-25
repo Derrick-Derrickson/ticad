@@ -3533,8 +3533,10 @@ name = "ticad-script"
 version = "0.2.0"
 dependencies = [
  "pyo3",
+ "ticad-core",
  "ticad-edit",
  "ticad-engine",
+ "ticad-model",
 ]
 
 [[package]]
