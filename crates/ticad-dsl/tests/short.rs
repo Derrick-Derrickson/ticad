@@ -10,10 +10,44 @@ use ticad_dsl::short::{self, SHORT_FORMS};
 use ticad_dsl::{exec_line, exec_line_filtered, LineResult};
 use ticad_engine::Engine;
 
-fn engine() -> Engine {
+/// An engine on a private copy of the corpus board: commands such as `netclass` write the
+/// project file next to the board, which must never touch the corpus. The copy is removed on drop.
+struct Eng {
+    e: Engine,
+    dir: PathBuf,
+}
+
+impl std::ops::Deref for Eng {
+    type Target = Engine;
+    fn deref(&self) -> &Engine {
+        &self.e
+    }
+}
+
+impl std::ops::DerefMut for Eng {
+    fn deref_mut(&mut self) -> &mut Engine {
+        &mut self.e
+    }
+}
+
+impl Drop for Eng {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+static COPIES: AtomicUsize = AtomicUsize::new(0);
+
+fn engine() -> Eng {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/multichannel/multichannel_mixer-unrouted.kicad_pcb");
+    let n = COPIES.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("ticad_short_{}_board{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let board = dir.join("multichannel_mixer-unrouted.kicad_pcb");
+    std::fs::copy(&src, &board).unwrap();
     let mut e = Engine::new();
-    e.open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/multichannel/multichannel_mixer-unrouted.kicad_pcb")).unwrap();
-    e
+    e.open(&board).unwrap();
+    Eng { e, dir }
 }
 
 static SAVED: AtomicUsize = AtomicUsize::new(0);
@@ -44,7 +78,9 @@ fn same_script(short: &[String], long: &[String]) {
         match (ra, rb) {
             (None, None) => {}
             (Some(ra), Some(rb)) => {
-                assert_eq!(untimed(&ra.reply.text), untimed(&rb.reply.text), "reply of `{sl}` differs from `{ll}`");
+                // Each engine works on its own copy of the board, so paths in replies differ.
+                let (ta, tb) = (ra.reply.text.replace(&a.dir.display().to_string(), "<dir>"), rb.reply.text.replace(&b.dir.display().to_string(), "<dir>"));
+                assert_eq!(untimed(&ta), untimed(&tb), "reply of `{sl}` differs from `{ll}`");
                 assert_eq!(ra.reply.is_error, rb.reply.is_error, "error flag of `{sl}`");
                 assert_eq!(ra.reply.png, rb.reply.png, "image of `{sl}`");
             }
