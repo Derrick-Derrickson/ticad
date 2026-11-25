@@ -6,6 +6,7 @@ use ticad_model::{Point, UnusedLayers};
 
 fn pad(uuid: &str, function: Option<&str>, pin_type: Option<&str>, x: i64) -> Pad {
     Pad {
+        mask_paste: Default::default(),
         number: "A1".into(),
         kind: PadKind::Smd,
         shape: PadShape::Rect,
@@ -35,6 +36,8 @@ fn pad(uuid: &str, function: Option<&str>, pin_type: Option<&str>, x: i64) -> Pa
 fn board() -> Board {
     let mut b = Board::new();
     b.footprints.push(Footprint {
+        overrides: Default::default(),
+        mask_paste: Default::default(),
         heights: Default::default(),
         sheet_path: String::new(),
         zones: vec![],
@@ -48,6 +51,7 @@ fn board() -> Board {
         pads: vec![pad("p-a", Some("VCC"), Some("power_in"), 0), pad("p-b", None, Some("passive"), 2)],
         graphics: vec![],
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Attrs::default(),
         description: String::new(),
         keywords: String::new(),

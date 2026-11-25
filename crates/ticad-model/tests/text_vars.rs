@@ -29,6 +29,8 @@ fn item(s: &str, layer: LayerId) -> TextItem {
 
 fn footprint(reference: &str, value: &str, fields: Vec<Field>) -> Footprint {
     Footprint {
+        overrides: Default::default(),
+        mask_paste: Default::default(),
         lib_id: "R:0603".into(),
         reference: reference.into(),
         value: value.into(),
@@ -41,6 +43,7 @@ fn footprint(reference: &str, value: &str, fields: Vec<Field>) -> Footprint {
         zones: vec![],
         private_layers: vec![],
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Default::default(),
         description: "Resistor".into(),
         keywords: String::new(),
