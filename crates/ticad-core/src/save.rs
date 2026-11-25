@@ -114,6 +114,17 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let orig_groups: HashMap<&str, &ticad_model::group::Group> = orig_board.groups.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let cur_groups: HashMap<&str, &ticad_model::group::Group> = b.groups.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let mut seen_groups: HashSet<String> = HashSet::new();
+    let orig_dims: HashMap<&str, &annot::Dimension> = orig_board.dimensions.iter().map(|d| (d.uuid.as_str(), d)).collect();
+    // Refreshed copies: a dimension whose anchors moved is rewritten with its new end points.
+    let cur_dims: HashMap<&str, annot::Dimension> = b
+        .dimensions
+        .iter()
+        .map(|d| {
+            let mut r = d.clone();
+            r.refresh(b);
+            (d.uuid.as_str(), r)
+        })
+        .collect();
 
     let mut out = Vec::with_capacity(items.len() + 16);
     let mut seen: HashSet<String> = HashSet::new();
@@ -172,6 +183,20 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 None if orig_texts.contains_key(uuid) => {}
                 None => out.push(it.clone()),
             },
+            // A dimension node is rewritten when its anchors moved its end points; a node this model
+            // does not read (leader, radial, centre) stays as it is.
+            Some("dimension") => match cur_dims.get(uuid) {
+                Some(d) => {
+                    seen.insert(uuid.to_owned());
+                    if orig_dims.get(uuid).is_some_and(|o| **o == *d) {
+                        out.push(it.clone());
+                    } else {
+                        out.push(d.to_node());
+                    }
+                }
+                None if orig_dims.contains_key(uuid) => {}
+                None => out.push(it.clone()),
+            },
             Some("zone") => match (cur_zones.get(uuid), orig_zones.get(uuid)) {
                 (Some(z), Some(o)) if z.fills != o.fills => out.push(patch_zone_fills(it, z)),
                 _ => out.push(it.clone()),
@@ -224,7 +249,14 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             out.push(t.to_node());
         }
     }
+    for d in &b.dimensions {
+        if let (false, Some(r)) = (seen.contains(&d.uuid), cur_dims.get(d.uuid.as_str())) {
+            out.push(r.to_node());
+        }
+    }
     let mut root = Sexpr::List(out);
+    // Anchors live in the board's extension properties (see annot::dimension).
+    let _ = annot::dimension::write(b, &mut root);
     if ticad_model::layerdefs::changed(orig_board, b) {
         // Only fails on a non-list root, which `orig` never is.
         let _ = ticad_model::layerdefs::write(b, &mut root);
