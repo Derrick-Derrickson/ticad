@@ -3939,6 +3939,7 @@ dependencies = [
  "egui-winit",
  "pollster",
  "ticad-agent",
+ "ticad-core",
  "ticad-dsl",
  "ticad-engine",
  "ticad-model",
