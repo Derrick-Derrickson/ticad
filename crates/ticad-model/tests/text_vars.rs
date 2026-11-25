@@ -22,6 +22,7 @@ fn item(s: &str, layer: LayerId) -> TextItem {
         h: HAlign::Left,
         v: VAlign::Top,
         style: TextStyle::default(),
+        font: None,
         frame: None,
     }
 }
