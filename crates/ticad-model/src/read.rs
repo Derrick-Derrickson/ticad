@@ -733,6 +733,9 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             .child("component_classes")
             .map(|cc| cc.children("class").filter_map(|c| c.arg(0).and_then(|a| a.as_str()).map(str::to_owned)).collect())
             .unwrap_or_default(),
+        // Zones and rule areas are stored in the footprint's frame (see `Footprint::zones`); the
+        // file holds them in board coordinates, as KiCad writes them.
+        zones: e.children("zone").map(|z| zone_to_footprint_frame(read_zone(ctx, z), xf)).collect(),
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }
 }
@@ -878,6 +881,22 @@ fn unused_layers(e: &Sexpr) -> UnusedLayers {
         }
     }
     UnusedLayers { remove: yes(e, "remove_unused_layers"), keep_end_layers: yes(e, "keep_end_layers"), zone_connections: zc }
+}
+
+/// A zone read from a footprint node, with its board-coordinate outline and fills mapped into
+/// the footprint's frame (the inverse of `Footprint::zone_on_board`). A `.kicad_mod` footprint
+/// sits at the origin, so the mapping is the identity there.
+fn zone_to_footprint_frame(mut z: Zone, xf: Xf) -> Zone {
+    let inv = |p: Point| (p - xf.pos).rotated(-xf.angle);
+    for ring in &mut z.outline {
+        for p in ring.iter_mut() {
+            *p = inv(*p);
+        }
+    }
+    if !z.fills.is_empty() {
+        z.fills = std::sync::Arc::new(z.fills.iter().map(|(l, r)| (*l, r.iter().map(|&p| inv(p)).collect())).collect());
+    }
+    z
 }
 
 fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {

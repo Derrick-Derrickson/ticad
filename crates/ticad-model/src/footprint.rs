@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::board::{Graphic, GraphicGeom, Pad, Shape};
+use crate::board::{Graphic, GraphicGeom, Pad, Shape, Zone};
 use crate::ext::{self, ExtError, Value};
 use crate::geom::arc_points;
 use crate::layer::LayerId;
@@ -103,6 +103,9 @@ pub struct Footprint {
     pub locked: bool,
     pub pads: Vec<Pad>,
     pub graphics: Vec<Graphic>,
+    /// Zones and rule areas (`zone` nodes), in the footprint's own frame: they move and rotate
+    /// with the footprint. Board coordinates come from [`Footprint::zone_on_board`].
+    pub zones: Vec<Zone>,
     /// Private layers (`private_layers`): their graphics stay in the model and the file but are
     /// not part of the board's scene, checks or outputs; see `board_graphics`.
     pub private_layers: Vec<LayerId>,
@@ -168,6 +171,15 @@ impl Footprint {
     /// Whether the layer is one of this footprint's private layers.
     pub fn is_private(&self, l: LayerId) -> bool {
         self.private_layers.contains(&l)
+    }
+    /// A zone of this footprint in board coordinates. The outline and the fills are transformed
+    /// by the footprint's position and rotation; uuid, layers and flags are kept.
+    pub fn zone_on_board(&self, z: &Zone) -> Zone {
+        let xf = |p: Point| p.rotated(self.angle) + self.pos;
+        let mut out = z.clone();
+        out.outline = z.outline.iter().map(|r| r.iter().map(|&p| xf(p)).collect()).collect();
+        out.fills = std::sync::Arc::new(z.fills.iter().map(|(l, r)| (*l, r.iter().map(|&p| xf(p)).collect())).collect());
+        out
     }
     /// The graphics that belong to the board (scene, checks, outputs), each with its index in
     /// `graphics` (the index an `ItemRef` refers to). The one place private layers are excluded.

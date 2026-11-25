@@ -36,6 +36,7 @@ fn board() -> Board {
     let mut b = Board::new();
     b.footprints.push(Footprint {
         heights: Default::default(),
+        zones: vec![],
         lib_id: "L:X".into(),
         reference: "U1".into(),
         value: "x".into(),

@@ -1093,8 +1093,32 @@ fn footprint_node(b: &Board, nf: &NetFmtHandle, f: &Footprint) -> Sexpr {
     for p in &f.pads {
         n.as_list_mut().unwrap().push(pad_node(b, nf, f, p));
     }
+    // Zones are written in board coordinates, as KiCad reads them.
+    for z in &f.zones {
+        n.as_list_mut().unwrap().push(zone_node(b, nf, &f.zone_on_board(z), None));
+    }
     let _ = ticad_model::padstack::write_footprint(&mut n, f);
     n
+}
+
+/// Re-emit the footprint's zone nodes whose board-frame outline or fills changed (the footprint
+/// moved or rotated, or the zone changed). The file holds zone points in board coordinates.
+fn patch_footprint_zones(n: &mut Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint, o: &Footprint) {
+    if f.zones == o.zones && f.pos == o.pos && f.angle == o.angle {
+        return;
+    }
+    let Some(v) = n.as_list_mut() else { return };
+    for c in v.iter_mut().skip(1) {
+        if !c.is("zone") {
+            continue;
+        }
+        let Some(uuid) = c.child_str("uuid") else { continue };
+        let (Some(z), Some(oz)) = (f.zones.iter().find(|z| z.uuid == uuid), o.zones.iter().find(|z| z.uuid == uuid)) else { continue };
+        let (cur, orig) = (f.zone_on_board(z), o.zone_on_board(oz));
+        if cur != orig {
+            *c = zone_node(b, nf, &cur, Some((&*c, &orig)));
+        }
+    }
 }
 
 /// The footprint-level settings: layer, lock, library id, attributes, net ties and texts.
@@ -1166,6 +1190,7 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
         n = patch_pad_to_die(&n, f, o);
     }
     patch_footprint_graphics(&mut n, b, nf, f, o);
+    patch_footprint_zones(&mut n, b, nf, f, o);
     if f.pads.iter().zip(&o.pads).any(|(a, c)| a.padstack.extra != c.padstack.extra) {
         let _ = ticad_model::padstack::write_footprint(&mut n, f);
     }

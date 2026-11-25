@@ -44,6 +44,7 @@ fn pad() -> Pad {
 
 fn footprint() -> Footprint {
     Footprint {
+        zones: Vec::new(),
         heights: Default::default(),
         lib_id: "R:0603".into(),
         reference: "R1".into(),

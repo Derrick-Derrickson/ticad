@@ -557,9 +557,41 @@ pub struct Board {
 }
 
 impl Board {
-    /// Every rule area: the zones flagged with `keepout`, keep-ins included.
+    /// Every rule area: the zones flagged with `keepout`, keep-ins included, board zones first
+    /// and then those of the footprints in board coordinates.
+    pub fn areas(&self) -> Vec<RuleArea> {
+        let mut v: Vec<RuleArea> = self.zones.iter().filter_map(RuleArea::from_zone).collect();
+        v.extend(self.footprint_zones().iter().filter_map(RuleArea::from_zone));
+        v
+    }
+
+    /// Every rule area; see [`Board::areas`].
     pub fn rule_areas(&self) -> Vec<RuleArea> {
-        self.zones.iter().filter_map(RuleArea::from_zone).collect()
+        self.areas()
+    }
+
+    /// The zones of all footprints in board coordinates. They are stored in each footprint's
+    /// own frame, so they are derived here and never stored twice.
+    pub fn footprint_zones(&self) -> Vec<Zone> {
+        self.footprints.iter().flat_map(|f| f.zones.iter().map(|z| f.zone_on_board(z))).collect()
+    }
+
+    /// The board as the zone filler and the keep-out index see it: the footprint keep-outs are
+    /// appended to the board zones (as zones with their board-frame outlines). Borrowed when
+    /// no footprint has a keep-out, so the common case copies nothing.
+    /// Follow-up: only the filler and the resolver see footprint keep-outs through this view. The
+    /// router's keep-out check (ticad-route `lib.rs`) and the scene renderer (ticad-render
+    /// `scene.rs`) still read `Board::zones` alone and should move to `Board::areas()` or this view.
+    pub fn with_footprint_keepouts(&self) -> std::borrow::Cow<'_, Board> {
+        let extra: Vec<Zone> = self.footprint_zones().into_iter().filter(|z| z.keepout.is_some()).collect();
+        if extra.is_empty() {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut b = self.clone();
+        for z in extra {
+            b.zones.push(z);
+        }
+        std::borrow::Cow::Owned(b)
     }
 
     pub fn new() -> Board {
