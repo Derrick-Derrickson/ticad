@@ -942,6 +942,7 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
             copperpour: !allowed("copperpour"),
             footprints: !allowed("footprints"),
             keep_in: None,
+            height: None,
         }
     });
     let cp = e.child("connect_pads");

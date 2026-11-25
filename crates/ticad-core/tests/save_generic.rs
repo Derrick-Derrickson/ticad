@@ -535,7 +535,7 @@ fn save_settings_changes_only_their_own_lines() {
     let (_, _, fab) = edit_and_diff("fab", |b| b.fab.plated_edge = Some(true));
     assert!(fab.iter().any(|l| l.contains("edge_plating")) && fab.len() <= 40, "{fab:?}");
     let (_, _, area) = edit_and_diff("keepin", |b| {
-        b.zones[0].keepout = Some(Keepout { tracks: false, vias: false, pads: false, copperpour: false, footprints: false, keep_in: Some(KeepIn::Routing) });
+        b.zones[0].keepout = Some(Keepout { tracks: false, vias: false, pads: false, copperpour: false, footprints: false, keep_in: Some(KeepIn::Routing), height: None });
     });
     assert!(area.iter().any(|l| l.contains("z1")) && area.len() <= 12, "{area:?}");
 }

@@ -365,6 +365,9 @@ pub struct Keepout {
     /// Keep-in: the zone is a keep-in area (placement or routing) rather than only forbidding
     /// object types. Stored on the board's `ticad:keep_in` property, see [`crate::area`].
     pub keep_in: Option<crate::area::KeepIn>,
+    /// Height limits per board side: the zone is a height area (REQ_BRD_148). Stored on the
+    /// board's `ticad:height_limit` property, see [`crate::area`].
+    pub height: Option<crate::area::HeightLimit>,
 }
 
 /// Board-level design rule defaults (from setup + project file netclass "Default").

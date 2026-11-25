@@ -660,8 +660,12 @@ fn layer_names(set: LayerSet, copper: LayerSet) -> Vec<Sexpr> {
 
 const ZONE_TAIL: [&str; 2] = ["polygon", "filled_polygon"];
 
+/// The keepout node a zone is written with: its flags, or none for a copper zone. A height area
+/// with no flags still needs the node, or KiCad would fill it as copper. The keep-in and height
+/// marks themselves are stored on the board (see `ticad_model::area`).
 fn zone_flags(k: Option<&Keepout>) -> Option<Keepout> {
-    k.filter(|k| k.tracks || k.vias || k.pads || k.copperpour || k.footprints).map(|k| Keepout { keep_in: None, ..k.clone() })
+    k.filter(|k| k.tracks || k.vias || k.pads || k.copperpour || k.footprints || k.height.is_some())
+        .map(|k| Keepout { keep_in: None, height: None, ..k.clone() })
 }
 
 /// The zone node for `z`. With `loaded` (the node and the zone it was read as) only what changed
