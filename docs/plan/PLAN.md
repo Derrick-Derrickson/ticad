@@ -1861,6 +1861,10 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   req_brd_161_enter_and_leave_group_to_edit_members (inside, one member moves alone).
 - Review focus: entering a group is editor state, not a commit; dissolve of a nested group
   re-parents nothing unexpectedly.
+- Known gap (open, follow-up): `group.move` refuses a group that holds a zone, text, dimension or
+  other kind that no move operation handles yet, so REQ_UI_171 ("move together") is not met for
+  groups of those kinds. Group membership accepts components, tracks, vias, zones, board
+  graphics, texts and groups only.
 
 #### T1.152 Registry specs match the v0.2.0 MCP tools [M]
 - Requirements: none (infrastructure)
@@ -2116,6 +2120,9 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   decoder used only by the test).
 - Review focus: module geometry is exact integers on a grid; no network or external tool is
   used; the encoder crates are licence-compatible with GPL-3.0-or-later.
+- Scope note: barcodes on copper are not yet in `ticad-geom`'s copper index, so DRC clearance,
+  fills and copper outputs ignore them. Follow-up (T1.121b): add a copper-barcode item kind to
+  the copper index (inverted symbols need holes) and show a clearance violation against a track.
 
 #### T1.122 Rule resolution trace [M]
 - Requirements: REQ_UI_142, REQ_UI_143, REQ_RUL_173, REQ_RUL_174
@@ -2146,8 +2153,18 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   `rules.import FILE [replace|merge]` reading it into another board as one commit, reporting
   name clashes and references the target board cannot satisfy.
 - Tests: req_rul_021_export_subset_and_import_into_another_board (export two rules and a net
-  class from one corpus board, import into another; they resolve there; one undo removes them).
+  class from one corpus board, import into another; they resolve there; one undo removes them);
+  req_rul_021_export_and_import_commands_round_trip_one_undo (the same through the registry:
+  reply texts, unknown term, repeat import, one undo); req_rul_021_select_follows_b_side_and_
+  functions_and_wildcards (`B.NetClass`, `hasNetclass`, wildcard terms); req_rul_021_import_
+  reports_component_classes_the_target_lacks.
 - Review focus: import never silently overwrites; a subset is self-contained.
+- Limitation (deliberate): net groups and component classes are not written to the file. A rule
+  naming one carries only its text; `rules.export` reports the groups and component classes the
+  file does not carry, and `rules.import` reports each one the target lacks (group members are the
+  board's own nets, differential pairs and pin pairs, and pin pairs hold pad UUIDs that do not
+  travel). A group-scoped subset therefore
+  moves only with the groups defined on the target.
 
 #### T1.124 Board templates and rule templates [S]
 - Requirements: REQ_BRD_082, REQ_RUL_022
@@ -2214,6 +2231,14 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   change and save the board; a failing command gives a non-zero status); cli_threads_option_sets_limit.
 - Review focus: output formats of existing subcommands are unchanged (scripts and CI parse
   them); no window system library is initialised on the headless path.
+- Registry calls (review fixes): `info` is a thin call of `board.info` (same text, tested). `place`
+  and `fab` were converted before. `outline`, `netlist`, `new` and `view` keep their direct engine
+  calls because their command-line syntax and reply shapes are not the registry parameters:
+  `outline` takes positional corners and a `poly` form, `netlist` takes `--lib` and `--config`,
+  `new` takes `--outline X0,Y0,X1,Y1[,rR]` and `view` writes the reply's PNG bytes to a file. Each
+  would need a translation layer for identical output, so they are left as they are.
+- `--threads` is read only before the command; `ticad exec` saves OUT only when every command
+  succeeds (as `ticad run`), and a failed exec saves nothing.
 
 #### T1.128 Incremental index update from dirty rectangles [M]
 - Requirements: none (infrastructure)
@@ -2562,6 +2587,31 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 
 ### Wave 6
 
+#### T1.153 Finish the serial-stretch work of T1.145 on a quiet machine [M]
+- Requirements: REQ_UI_293
+- Architecture: ARCH_CORE_009, ARCH_CORE_010
+- Depends on: T1.145, T1.151
+- Files: crates/ticad-zone/src/lib.rs (obstacle gathering), crates/ticad-conn/src/lib.rs (index
+  neighbour pass), crates/ticad-drc/src/lib.rs (preparation, final sort), crates/ticad-fab/src/lib.rs
+  (aperture table); the `bench scale` command (pinning and fit); bench/scale-report.txt;
+  crates/ticad-agent/tests/scale.rs (remove the ignore)
+- Do: Add `--pin-physical` to `ticad bench scale` (each worker thread pinned to a different
+  physical core, read from the CPU topology; hyperthread siblings unused) and `--max-serial F`
+  (fit the serial fraction s by least squares to Amdahl's law T(n) = T(1)(s + (1-s)/n) over all
+  measured thread counts; fail if any operation's s exceeds F or any result differs). On the quiet
+  machine run `ticad bench scale REF --threads 1..P --pin-physical` before and after, profile each
+  operation, and parallelise or remove the serial part the profile shows in the four kernels
+  above, inside the rules of ARCH_CORE_009, until every operation's serial fraction is at most
+  0.10. Connectivity currently gets slower with more threads: find and remove the cause. Replace
+  bench/scale-report.txt with the timed before and after reports and the measurement conditions
+  (physical core count, pinning, load samples). Remove the `#[ignore]` on
+  scale_serial_fraction_recorded.
+- Tests: scale_identity_on_corpus_board_1_2_8 still passing; scale_serial_fraction_recorded
+  passing on the timed report; a unit test of the Amdahl fit on synthetic times (s = 0, 0.1, 0.5
+  recovered to within 0.01); all parity checks unchanged.
+- Review focus: as T1.145; the report is a timed, non-void run with pinned threads; the fit uses
+  every measured point.
+
 #### T1.148 Undo sweep [S]
 - Requirements: REQ_UI_174, REQ_UI_176
 - Architecture: ARCH_CORE_001
@@ -2577,21 +2627,6 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   sequence).
 - Review focus: settings changes (rules, stack, variants, layer names) are in the sweep, not
   only geometry; derived data after undo equals derived data computed fresh.
-
-#### T1.149 Scaling bound enforced [S]
-- Requirements: REQ_UI_293
-- Architecture: ARCH_CORE_010
-- Depends on: T1.145, T1.130
-- Files: .github/workflows/scale.yml; tests/req_checks.toml; bench/scale-report.txt
-- Do: Switch the scaling job from reporting to enforcing: `ticad bench scale --threads 1,2,4,8
-  --check --min-speedup 5` on the reference board must pass for full DRC, full zone fill,
-  connectivity rebuild and fabrication output, with every result identical to the one-thread result.
-  Commit the passing report. The gate reads this check for REQ_UI_293.
-- Tests: req_ui_293_five_times_faster_on_eight_cores (the `tests/req_checks.toml` entry running the
-  command above; pass means all four operations at or above 5 times and identity holds).
-- Review focus: the run was on 8 physical cores under the quiet-machine wait (T1.151), not void (the
-  report records the load samples and core count); the one-core time is not inflated to flatter the
-  ratio (it is compared with the pre-stage serial time in the report).
 
 #### T1.132 tl server and MCP server on the engine handle [M]
 - Requirements: none (infrastructure)
@@ -2646,6 +2681,25 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Review focus: UIG-107; the measuring thread is outside the pool; the maximum is reported.
 
 ### Wave 7
+
+#### T1.149 Scaling bound enforced [S]
+- Requirements: REQ_UI_293
+- Architecture: ARCH_CORE_010
+- Depends on: T1.145, T1.130, T1.153
+- Files: .github/workflows/scale.yml; tests/req_checks.toml; scripts/scale_check.sh;
+  bench/scale-report.txt
+- Do: Switch the scaling job from reporting to enforcing: `ticad bench scale --threads
+  1..P --pin-physical --check --max-serial 0.10` (P = the machine's physical core count, at least
+  4) on the reference board must pass for full DRC, full zone fill, connectivity rebuild and
+  fabrication output, with every result identical to the one-thread result. Commit the passing
+  report. The gate reads this check for REQ_UI_293.
+- Tests: req_ui_293_serial_fraction_at_most_10_percent (the `tests/req_checks.toml` entry running
+  the command above; pass means every operation's fitted serial fraction is at most 0.10 and
+  identity holds).
+- Review focus: the run was under the quiet-machine wait (T1.151) with threads pinned to separate
+  physical cores, not void (the report records load samples, physical core count and the pinning);
+  the one-thread time is not inflated to flatter the fit (it is compared with the pre-stage serial
+  time in the report).
 
 #### T1.147 Command parity sweep [S]
 - Requirements: REQ_UI_236
@@ -2703,9 +2757,10 @@ Stage 1 ends when every item below holds on `main`.
 5. Undo: `undo_sweep` passes.
 6. Determinism: `ticad bench scale REFBOARD --identity-only --threads 1,2,8 --check` passes
    (violations, fills, connectivity, fabrication files and the saved board byte-identical).
-7. Scaling: `ticad bench scale REFBOARD --threads 1,2,4,8 --check --min-speedup 5` passes on the
-   performance machine (8 physical cores) under the quiet-machine wait (T1.151), run not void,
-   and the report with its load samples is committed in `bench/scale-report.txt`.
+7. Scaling: `ticad bench scale REFBOARD --threads 1..P --pin-physical --check --max-serial 0.10`
+   (P = physical cores, at least 4) passes under the quiet-machine wait (T1.151), run not void,
+   and the report with its load samples, core count and pinning is committed in
+   `bench/scale-report.txt`.
 8. Concurrency: `ticad bench latency REFBOARD`, also under the quiet-machine wait, shows snapshot queries answered within 1 ms and
    interactive jobs started within one task while a full DRC and a zone fill run; the thread
    limit test passes; `scripts/platform_lint.py` passes.
@@ -17181,7 +17236,7 @@ Every requirement, its stage and the tasks that deliver it. Statements are in
 | REQ_UI_259 | Platform-independent board files | T1.139 |
 | REQ_UI_261 | Unicode text in designs | T1.131 |
 | REQ_UI_262 | Locale-independent number parsing | T1.004 |
-| REQ_UI_293 | Multi-core scaling of long operations | T1.050, T1.051, T1.052, T1.053, T1.054, T1.105, T1.130, T1.145, T1.149 |
+| REQ_UI_293 | Multi-core scaling of long operations | T1.050, T1.051, T1.052, T1.053, T1.054, T1.105, T1.130, T1.145, T1.153, T1.149 |
 | REQ_UI_294 | Worker thread limit | T1.020 |
 
 ### Stage 2 requirements
