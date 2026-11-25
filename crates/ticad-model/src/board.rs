@@ -539,6 +539,8 @@ pub struct Board {
     pub dimensions: Store<crate::annot::Dimension>,
     pub tables: Store<crate::annot::Table>,
     pub barcodes: Store<crate::annot::Barcode>,
+    /// Title, revision, date and user project variables for text (REQ_BRD_080).
+    pub vars: crate::annot::vars::BoardVars,
     /// Layer stack; the board thickness is derived from it ([`Board::thickness`]).
     pub stack: crate::stack::LayerStack,
     pub rules: std::sync::Arc<Rules>,

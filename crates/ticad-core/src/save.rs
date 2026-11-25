@@ -241,6 +241,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::fab::changed(orig_board, b) {
         let _ = ticad_model::fab::write(b, &mut root);
     }
+    if ticad_model::annot::vars::changed(orig_board, b) {
+        let _ = ticad_model::annot::vars::write(b, &mut root);
+    }
     if ticad_model::region::changed(orig_board, b) {
         let _ = ticad_model::region::write(b, &mut root);
     }
