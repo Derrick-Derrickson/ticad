@@ -1,27 +1,28 @@
 //! `with ticad.commit("name"):` (ARCH_API_005, REQ_UI_225): every change made inside the block,
 //! by attribute assignment or by `ticad.invoke`, is one history entry titled `name`. The block
-//! opens a commit scope on the board (see `Session::begin_scope`); leaving it by an exception, or
-//! by a cancel, aborts the scope so no partial commit is recorded. Blocks nest and join the outer
-//! one. Outside a block, each change is its own commit as before.
+//! opens a commit scope on the board (the same scope `Registry::invoke` opens for each command, see
+//! `Session::begin_scope`); leaving it by an exception, or by a cancel, aborts the scope so no
+//! partial commit is recorded. Blocks nest and join the outer one. Outside a block, each change is
+//! its own commit as before.
 
 use crate::module::current_host;
 use crate::Host;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use std::cell::Cell;
+use std::cell::RefCell;
 
 thread_local! {
-    /// Scopes this script thread has opened and not yet closed.
-    static OPEN: Cell<usize> = const { Cell::new(0) };
+    /// Scopes this script thread has opened and not yet closed, innermost last: the block's title
+    /// and the mark its scope returned from `begin_commit`.
+    static OPEN: RefCell<Vec<(String, usize)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Opens a commit scope titled `title` (called by the `ticad.commit` context manager).
 #[pyfunction]
 pub(crate) fn commit_begin(py: Python<'_>, title: &str) -> PyResult<()> {
     let host = current_host()?;
-    let title = title.to_owned();
-    py.detach(|| host.begin_commit(&title)).map_err(PyRuntimeError::new_err)?;
-    OPEN.with(|c| c.set(c.get() + 1));
+    let mark = py.detach(|| host.begin_commit()).map_err(PyRuntimeError::new_err)?;
+    OPEN.with(|o| o.borrow_mut().push((title.to_owned(), mark)));
     Ok(())
 }
 
@@ -29,16 +30,15 @@ pub(crate) fn commit_begin(py: Python<'_>, title: &str) -> PyResult<()> {
 #[pyfunction]
 pub(crate) fn commit_end(py: Python<'_>, ok: bool) -> PyResult<()> {
     let host = current_host()?;
-    OPEN.with(|c| c.set(c.get().saturating_sub(1)));
-    py.detach(|| host.end_commit(ok)).map_err(PyRuntimeError::new_err)
+    let Some((title, mark)) = OPEN.with(|o| o.borrow_mut().pop()) else { return Ok(()) };
+    py.detach(|| if ok { host.end_commit(&title) } else { host.abort_commit(mark) }).map_err(PyRuntimeError::new_err)
 }
 
 /// Aborts every scope this script thread still has open. Called when the script has ended, so a
 /// scope whose exit never ran (an interrupt in the exit itself) cannot outlive the script.
 pub(crate) fn close_open(host: &dyn Host) {
-    while OPEN.with(|c| c.get()) > 0 {
-        OPEN.with(|c| c.set(c.get() - 1));
-        let _ = host.end_commit(false);
+    while let Some((_, mark)) = OPEN.with(|o| o.borrow_mut().pop()) {
+        let _ = host.abort_commit(mark);
     }
 }
 

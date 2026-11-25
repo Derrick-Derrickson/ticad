@@ -34,13 +34,18 @@ pub trait Host: Send + Sync + 'static {
     fn board(&self) -> Result<Arc<Board>, String> {
         Err("this host has no board".to_owned())
     }
-    /// Opens a commit scope titled `title` on the board (`with ticad.commit(title):`): the
-    /// commits made until the matching `end_commit` are one history entry. Scopes nest.
-    fn begin_commit(&self, _title: &str) -> Result<(), String> {
+    /// Opens a commit scope on the board (`with ticad.commit(title):`, see `Session::begin_scope`):
+    /// the commits made until the matching `end_commit` or `abort_commit` are one history entry.
+    /// Returns the mark that `abort_commit` takes. Scopes nest.
+    fn begin_commit(&self) -> Result<usize, String> {
         Err("this host has no board".to_owned())
     }
-    /// Closes the innermost commit scope: keeps its changes when `ok`, undoes them otherwise.
-    fn end_commit(&self, _ok: bool) -> Result<(), String> {
+    /// Closes the innermost commit scope, keeping its changes as one history entry titled `title`.
+    fn end_commit(&self, _title: &str) -> Result<(), String> {
+        Err("this host has no board".to_owned())
+    }
+    /// Closes the innermost commit scope by undoing its changes (no history entry).
+    fn abort_commit(&self, _mark: usize) -> Result<(), String> {
         Err("this host has no board".to_owned())
     }
 }

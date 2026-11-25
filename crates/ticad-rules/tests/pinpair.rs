@@ -17,6 +17,7 @@ use ticad_rules::{Resolver, RuleKind};
 
 fn pad(number: &str, uuid: &str, net: NetId) -> Pad {
     Pad {
+        mask_paste: Default::default(),
         number: number.into(),
         kind: PadKind::Smd,
         shape: PadShape::Rect,
@@ -44,6 +45,9 @@ fn pad(number: &str, uuid: &str, net: NetId) -> Pad {
 
 fn footprint(reference: &str, uuid: &str, pads: Vec<Pad>) -> Footprint {
     Footprint {
+        barcodes: Vec::new(),
+        overrides: Default::default(),
+        mask_paste: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),
@@ -58,6 +62,7 @@ fn footprint(reference: &str, uuid: &str, pads: Vec<Pad>) -> Footprint {
         graphics: vec![],
         private_layers: Vec::new(),
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Attrs::default(),
         description: String::new(),
         keywords: String::new(),

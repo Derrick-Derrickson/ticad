@@ -1,12 +1,13 @@
 #![cfg(feature = "python")]
 //! Undoable script transactions (ARCH_API_005, ARCH_CORE_001, REQ_UI_225): `with
 //! ticad.commit("name"):` makes every change inside the block one history entry, an exception
-//! rolls the block back, and nested blocks join the outer one. The engine lives on its own thread
-//! (a stand-in for the commit thread) and is reached through a channel; the scripts run on a copy
-//! of a corpus board in a scratch directory that is removed when the test ends.
+//! or a cancel rolls the block back, and nested blocks join the outer one. The engine lives on its
+//! own thread (a stand-in for the commit thread) and is reached through a channel; the scripts run
+//! on a copy of a corpus board in a scratch directory that is removed when the test ends.
 
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
 use ticad_core::Session;
 use ticad_engine::command::Params;
 use ticad_engine::{Engine, Reply};
@@ -15,8 +16,9 @@ use ticad_script::{Host, Scripts};
 
 enum Req {
     Invoke(String, Params, mpsc::Sender<Reply>),
-    Begin(String, mpsc::Sender<()>),
-    End(bool, mpsc::Sender<()>),
+    Begin(mpsc::Sender<usize>),
+    End(String, mpsc::Sender<()>),
+    Abort(usize, mpsc::Sender<()>),
     Undo(mpsc::Sender<bool>),
     State(mpsc::Sender<(String, usize)>),
     Board(mpsc::Sender<Arc<Board>>),
@@ -40,17 +42,15 @@ impl EngineHost {
                     Req::Invoke(id, params, reply) => {
                         let _ = reply.send(e.invoke(&id, params));
                     }
-                    Req::Begin(title, reply) => {
-                        e.session.as_mut().unwrap().begin_scope(&title);
+                    Req::Begin(reply) => {
+                        let _ = reply.send(e.session.as_mut().unwrap().begin_scope());
+                    }
+                    Req::End(title, reply) => {
+                        e.session.as_mut().unwrap().end_scope(&title);
                         let _ = reply.send(());
                     }
-                    Req::End(ok, reply) => {
-                        let s = e.session.as_mut().unwrap();
-                        if ok {
-                            s.end_scope();
-                        } else {
-                            s.abort_scope();
-                        }
+                    Req::Abort(mark, reply) => {
+                        e.session.as_mut().unwrap().abort_scope(mark);
                         let _ = reply.send(());
                     }
                     Req::Undo(reply) => {
@@ -96,11 +96,14 @@ impl Host for EngineHost {
     fn board(&self) -> Result<Arc<Board>, String> {
         Ok(self.ask(Req::Board))
     }
-    fn begin_commit(&self, title: &str) -> Result<(), String> {
-        Ok(self.ask(|reply| Req::Begin(title.to_string(), reply)))
+    fn begin_commit(&self) -> Result<usize, String> {
+        Ok(self.ask(Req::Begin))
     }
-    fn end_commit(&self, ok: bool) -> Result<(), String> {
-        Ok(self.ask(|reply| Req::End(ok, reply)))
+    fn end_commit(&self, title: &str) -> Result<(), String> {
+        Ok(self.ask(|reply| Req::End(title.to_string(), reply)))
+    }
+    fn abort_commit(&self, mark: usize) -> Result<(), String> {
+        Ok(self.ask(|reply| Req::Abort(mark, reply)))
     }
 }
 
@@ -114,14 +117,15 @@ impl Scratch {
         let d = std::env::temp_dir().join(format!("ticad_script_tx_{tag}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
+        let scratch = Scratch(d);
         for f in std::fs::read_dir(&src).unwrap().flatten() {
             let n = f.file_name();
             let n = n.to_string_lossy();
             if n.starts_with("pic_programmer.kicad_p") || n.ends_with(".kicad_dru") {
-                std::fs::copy(f.path(), d.join(&*n)).unwrap();
+                std::fs::copy(f.path(), scratch.0.join(&*n)).unwrap();
             }
         }
-        Scratch(d)
+        scratch
     }
     fn board_file(&self) -> PathBuf {
         self.0.join("pic_programmer.kicad_pcb")
@@ -226,4 +230,40 @@ with ticad.commit("Outer"):
     assert!(host.undo());
     let (undone_file, _) = host.state();
     assert_eq!(undone_file, saved_file, "one undo reverses the outer and the inner block");
+}
+
+// req: REQ_UI_225
+#[test]
+fn script_cancelled_mid_block_leaves_no_partial_commit() {
+    let scratch = Scratch::copy_of_pic_programmer("cancel");
+    let host = EngineHost::open(scratch.board_file());
+    let scripts = Scripts::new(host.clone());
+    let (saved_file, steps_before) = host.state();
+
+    // The block applies changes, reports that it has, then waits until it is cancelled. The
+    // KeyboardInterrupt reaches the block's exit, which must abort the scope.
+    let handle = scripts.run(
+        r#"import ticad, time
+board = ticad.board
+with ticad.commit("Cancelled block"):
+    for fp in list(board.footprints)[:3]:
+        fp.Position = "30 60"
+    board.add("zone", Name="cancel_zone")
+    print("applied")
+    while True:
+        time.sleep(0.01)
+"#,
+    );
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !handle.output().lines().any(|l| l == "applied") {
+        assert!(Instant::now() < deadline, "the block never applied its changes");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    handle.cancel();
+    let r = handle.wait();
+    assert!(r.cancelled, "the script was cancelled: {:?}", r.error);
+
+    let (file, steps) = host.state();
+    assert_eq!(steps, steps_before, "a cancelled block leaves no history entry");
+    assert_eq!(file, saved_file, "a cancelled block leaves the board bytes as they were");
 }
