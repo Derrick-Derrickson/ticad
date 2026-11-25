@@ -7,5 +7,5 @@ pub mod text;
 
 pub use barcode::Barcode;
 pub use dimension::Dimension;
-pub use table::Table;
+pub use table::{Cell, Table, TableLayout, TableSource};
 pub use text::{HAlign, TextItem, TextLayout, TextStyle, VAlign};
