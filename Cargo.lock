@@ -3706,6 +3706,7 @@ dependencies = [
  "ticad-engine",
  "ticad-model",
  "ticad-render",
+ "ticad-testkit",
 ]
 
 [[package]]
