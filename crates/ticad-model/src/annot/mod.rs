@@ -2,6 +2,7 @@
 
 pub mod anchor;
 pub mod barcode;
+pub mod dim_round;
 pub mod dimension;
 pub mod table;
 pub mod text;
