@@ -18,6 +18,7 @@ fn text(knockout: bool) -> TextItem {
         v: VAlign::Top,
         style: TextStyle { knockout, ..TextStyle::default() },
         frame: None,
+        font: None,
     }
 }
 
