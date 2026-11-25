@@ -54,6 +54,9 @@ pub enum Op {
     /// Several ops applied in order as one step; the inverse is the same ops reversed. Used when
     /// one edit touches more than one item (a footprint and its variant overlay entries).
     Group(Vec<Op>),
+    /// Replace every net group definition (groups and matched groups) of the board. Its inverse
+    /// is the same op with the old definitions.
+    SetNetGroups(ticad_model::netgroup::NetGroups),
 }
 
 /// The mirror a footprint flip applies, named as KiCad names its `FLIP_DIRECTION`.
@@ -395,6 +398,10 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             insert_item(b, Item::Pad(pad), Some(footprint), Pos::End)
         }
         Op::SetSetting { path, value } => set_setting(b, &path, value),
+        Op::SetNetGroups(groups) => {
+            let old = std::mem::replace(&mut b.net_groups, groups);
+            Ok(Op::SetNetGroups(old))
+        }
         Op::Group(ops) => {
             let mut inv = Vec::with_capacity(ops.len());
             for op in ops {

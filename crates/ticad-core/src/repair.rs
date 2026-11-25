@@ -6,6 +6,7 @@
 use crate::ops::{new_uuid, ItemRef, Op};
 use std::collections::{BTreeMap, BTreeSet};
 use ticad_model::integrity::{Finding, Kind};
+use ticad_model::netgroup::{missing_group_members, NetGroups};
 use ticad_model::variant::Variant;
 use ticad_model::*;
 
@@ -35,10 +36,12 @@ pub struct Repair {
 /// copy is left (uuids inside footprints are not renamed, and footprints are skipped, because a
 /// footprint's variant overlay is keyed by its uuid). Items on a missing layer are moved or
 /// removed as `missing` says. Variant entries for components that are not on the board are
-/// dropped from their variant.
+/// dropped from their variant. Net group members that are not on the board (a net, a differential
+/// pair or a pin pair) are dropped from their group, all in one `SetNetGroups` op.
 pub fn repair(board: &Board, findings: &[Finding], missing: MissingLayer) -> Repair {
     let mut r = Repair::default();
     let mut seen_dup: BTreeSet<&str> = BTreeSet::new();
+    let mut groups_with_gaps: BTreeSet<&str> = BTreeSet::new();
     let mut variants: BTreeMap<String, Variant> = BTreeMap::new();
     let layer_ok = |l: LayerId| board.layers.iter().any(|d| d.id == l);
     let target_ok = match missing {
@@ -50,7 +53,7 @@ pub fn repair(board: &Board, findings: &[Finding], missing: MissingLayer) -> Rep
         match f.kind {
             Kind::DuplicateUuid => {
                 if seen_dup.insert(&f.object) {
-                    rename_duplicates(board, &f.object, &mut r);
+                    rename_duplicates(board, f, &mut r);
                 }
             }
             Kind::ItemLayerMissing => {
@@ -65,24 +68,70 @@ pub fn repair(board: &Board, findings: &[Finding], missing: MissingLayer) -> Rep
                     r.actions.push(format!("removed the entry for {} from variant {}", f.object, v.name));
                 }
             }
+            Kind::GroupMemberMissing => {
+                groups_with_gaps.insert(&f.object);
+            }
             _ => r.skipped.push(f.clone()),
         }
     }
+    drop_missing_members(board, findings, &groups_with_gaps, &mut r);
     r.ops.extend(variants.into_values().map(|v| Op::Replace(Item::Variant(v))));
     r
 }
 
+/// Drop every member that is not on the board from the groups named by a `GroupMemberMissing`
+/// finding. One `SetNetGroups` op replaces the definitions; each dropped member is one action.
+/// A finding whose group has nothing left to drop is skipped.
+fn drop_missing_members(board: &Board, findings: &[Finding], groups: &BTreeSet<&str>, r: &mut Repair) {
+    // A finding names its group only by name, so a name that two groups share cannot say which
+    // group to repair: those findings are skipped and the groups are left as they are.
+    let named_once = |name: &str| board.net_groups.groups.iter().filter(|g| g.name == name).count() == 1;
+    let groups: BTreeSet<&str> = groups.iter().copied().filter(|g| named_once(g)).collect();
+    let missing: Vec<(String, usize, String)> = if groups.is_empty() {
+        Vec::new()
+    } else {
+        missing_group_members(board).into_iter().filter(|(g, _, _)| groups.contains(g.as_str())).collect()
+    };
+    let mut next: NetGroups = board.net_groups.clone();
+    for grp in next.groups.iter_mut().filter(|g| groups.contains(g.name.as_str())) {
+        let drop: Vec<usize> = missing.iter().filter(|(g, _, _)| *g == grp.name).map(|(_, i, _)| *i).collect();
+        let mut i = 0;
+        grp.members.retain(|_| {
+            i += 1;
+            !drop.contains(&(i - 1))
+        });
+    }
+    for (group, _, msg) in &missing {
+        r.actions.push(format!("removed a missing member from group {group}: {msg}"));
+    }
+    if next != board.net_groups {
+        r.ops.push(Op::SetNetGroups(next));
+    }
+    for f in findings.iter().filter(|f| f.kind == Kind::GroupMemberMissing) {
+        if !missing.iter().any(|(g, _, _)| *g == f.object) {
+            r.skipped.push(f.clone());
+        }
+    }
+}
+
 /// Every top-level copy of `uuid` (tracks, vias, zones, graphics) is renamed until only one
-/// holder is left. Footprints are never renamed here.
-fn rename_duplicates(board: &Board, uuid: &str, r: &mut Repair) {
+/// holder is left. Footprints, pads and footprint graphics are never renamed here, so when they
+/// leave more than one holder the finding is skipped and the board is not changed for it.
+fn rename_duplicates(board: &Board, f: &Finding, r: &mut Repair) {
+    let uuid = f.object.as_str();
     let pads = board.footprints.iter().flat_map(|f| f.pads.iter().map(|p| p.uuid.as_str()).chain(f.graphics.iter().map(|g| g.uuid.as_str())));
     let mut holders = pads.filter(|u| *u == uuid).count();
+    holders += board.footprints.iter().filter(|f| f.uuid == uuid).count();
     let mut copies: Vec<(ItemKind, Item)> = Vec::new();
     copies.extend(board.tracks.iter().filter(|t| t.uuid == uuid).map(|t| (ItemKind::Track, Item::Track(t.clone()))));
     copies.extend(board.vias.iter().filter(|v| v.uuid == uuid).map(|v| (ItemKind::Via, Item::Via(v.clone()))));
     copies.extend(board.zones.iter().filter(|z| z.uuid == uuid).map(|z| (ItemKind::Zone, Item::Zone(z.clone()))));
     copies.extend(board.graphics.iter().filter(|g| g.uuid == uuid).map(|g| (ItemKind::Graphic, Item::Graphic(g.clone()))));
     holders += copies.len();
+    if holders > 1 && copies.len() < holders - 1 {
+        r.skipped.push(f.clone());
+        return;
+    }
     for (kind, item) in copies {
         if holders <= 1 {
             break;

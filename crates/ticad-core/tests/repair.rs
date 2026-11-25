@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use ticad_core::repair::{repair, MissingLayer};
 use ticad_core::*;
 use ticad_model::integrity::{check_integrity, Kind};
+use ticad_model::netgroup::{Member, NetGroup};
 use ticad_model::variant::{Overlay, Variant};
 use ticad_model::*;
 
@@ -48,19 +49,63 @@ fn req_ui_188_repair_fixes_every_finding_and_is_undoable() {
     let mut overlay = BTreeMap::new();
     overlay.insert("ghost-fp".to_string(), Overlay { fitted: Some(false), ..Default::default() });
     faulty.variants.push(Variant { uuid: "var-1".into(), name: "A".into(), active: false, overlay });
+    // A net group with one member on the board and two that are not: a net and a differential pair.
+    faulty.net_groups.groups.push(NetGroup {
+        name: "BUS".into(),
+        members: vec![Member::Net("N1".into()), Member::Net("GONE".into()), Member::DiffPair("NO_PAIR".into())],
+    });
     s.replace_board(faulty);
 
     let before = check_integrity(&s.board);
     let kinds: Vec<Kind> = before.iter().map(|f| f.kind).collect();
-    assert_eq!(kinds, vec![Kind::DuplicateUuid, Kind::ItemLayerMissing, Kind::VariantOrphan]);
+    assert_eq!(kinds, vec![Kind::DuplicateUuid, Kind::ItemLayerMissing, Kind::VariantOrphan, Kind::GroupMemberMissing, Kind::GroupMemberMissing]);
 
     let rep = repair(&s.board, &before, MissingLayer::Move(LayerId::F_CU));
     assert!(rep.skipped.is_empty(), "every finding has a repair: {:?}", rep.skipped);
-    assert_eq!(rep.actions.len(), 3, "one reply line per fix: {:?}", rep.actions);
+    assert_eq!(rep.actions.len(), 5, "one reply line per fix: {:?}", rep.actions);
+    assert!(rep.actions.iter().any(|a| a.contains("`GONE`")), "the dropped net is named: {:?}", rep.actions);
+    assert!(rep.actions.iter().any(|a| a.contains("`NO_PAIR`")), "the dropped pair is named: {:?}", rep.actions);
     s.apply(rep.ops).unwrap();
     assert!(check_integrity(&s.board).is_empty(), "the repaired board is clean");
     assert_eq!(s.board.tracks.len(), 3, "renaming a duplicate keeps its track");
+    assert_eq!(s.board.net_groups.groups[0].members, vec![Member::Net("N1".into())], "the member on the board stays");
 
     assert!(s.undo());
     assert_eq!(check_integrity(&s.board), before, "one undo restores the faults exactly");
+}
+
+// req: REQ_UI_188
+#[test]
+fn duplicate_uuid_with_no_free_copy_is_reported_as_skipped() {
+    let mut s = session("ui188-skip");
+    let mut faulty = s.board.clone();
+    // Two pads of one footprint share a uuid, and no top-level item holds it: nothing can be renamed.
+    faulty.footprints[0].pads[1].uuid = "pad-1".into();
+    s.replace_board(faulty);
+
+    let before = check_integrity(&s.board);
+    assert_eq!(before.iter().map(|f| f.kind).collect::<Vec<_>>(), vec![Kind::DuplicateUuid]);
+    let rep = repair(&s.board, &before, MissingLayer::Move(LayerId::F_CU));
+    assert!(rep.ops.is_empty() && rep.actions.is_empty(), "the board is not changed: {:?}", rep.actions);
+    assert_eq!(rep.skipped, before, "the finding is reported as not repaired");
+}
+
+// req: REQ_UI_188
+#[test]
+fn group_members_missing_from_one_of_two_same_named_groups_are_skipped() {
+    let mut s = session("ui188-dup-group");
+    let mut faulty = s.board.clone();
+    // Two groups named BUS. The first has a missing net at index 0; the second has a valid net at
+    // index 0, which a name-only match would wrongly drop too.
+    faulty.net_groups.groups.push(NetGroup { name: "BUS".into(), members: vec![Member::Net("GONE".into()), Member::Net("N1".into())] });
+    faulty.net_groups.groups.push(NetGroup { name: "BUS".into(), members: vec![Member::Net("N1".into())] });
+    s.replace_board(faulty);
+
+    let before = check_integrity(&s.board);
+    assert_eq!(before.iter().map(|f| f.kind).collect::<Vec<_>>(), vec![Kind::GroupMemberMissing, Kind::GroupDefinition]);
+    let rep = repair(&s.board, &before, MissingLayer::Move(LayerId::F_CU));
+    assert!(rep.ops.is_empty() && rep.actions.is_empty(), "no group is changed: {:?}", rep.actions);
+    assert_eq!(rep.skipped.len(), before.len(), "every finding is reported as not repaired");
+    assert!(before.iter().all(|f| rep.skipped.contains(f)), "{:?}", rep.skipped);
+    assert_eq!(s.board.net_groups.groups[1].members, vec![Member::Net("N1".into())], "the valid member stays");
 }
