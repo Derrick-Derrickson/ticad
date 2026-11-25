@@ -55,6 +55,14 @@ pub struct Session {
     scope_depth: usize,
     /// Commits made inside the open scope, oldest first, not yet in the history.
     scope: Vec<ScopedCommit>,
+    /// Every operation this session has applied, in order (undo and redo included), when the
+    /// session is a working copy (see [`Session::working_copy`]). None on an ordinary session.
+    log: Option<Vec<Op>>,
+    /// On a working copy: the log as it stood when each checkpoint was taken, so a restore can cut
+    /// the log back to match. None for a checkpoint the copy inherited: no operations lead to it.
+    ck_logs: BTreeMap<String, Option<Vec<Op>>>,
+    /// A working copy was restored to an inherited checkpoint, so its log no longer describes it.
+    log_foreign: bool,
 }
 
 /// One commit made inside a scope: its inverse operations and the net names it interned.
@@ -237,7 +245,61 @@ impl Session {
             net_mark,
             scope_depth: 0,
             scope: Vec::new(),
+            log: None,
+            ck_logs: BTreeMap::new(),
+            log_foreign: false,
         })
+    }
+
+    /// A session on a copy of this board, for a run that is not accepted yet (see
+    /// [`Session::branch`] for the branch that takes the copy's changes). It has its own history,
+    /// so undo reaches only the commits it made. It has no path, so it cannot save over the file.
+    /// Every operation it applies is kept for [`Session::take_log`].
+    pub fn working_copy(&self) -> Session {
+        let board = self.board.clone();
+        let latest = Arc::new(Latest::new(Arc::new(Snapshot::new(0, Arc::new(board.clone())))));
+        let mut hist = History::new();
+        hist.set_depth(self.depth());
+        Session {
+            net_mark: board.nets.len(),
+            orig_board: self.orig_board.clone(),
+            tree: self.tree.clone(),
+            board,
+            path: None,
+            hist,
+            user: self.user,
+            checkpoints: self.checkpoints.clone(),
+            rev: 0,
+            index: None,
+            dirty: Vec::new(),
+            dirty_floor: 0,
+            notes: self.notes.clone(),
+            saved_rev: 0,
+            subscribers: Vec::new(),
+            latest,
+            pipeline: None,
+            saved_netclasses: self.saved_netclasses.clone(),
+            saved_rules: self.saved_rules.clone(),
+            scope_depth: 0,
+            scope: Vec::new(),
+            log: Some(Vec::new()),
+            ck_logs: self.checkpoints.keys().map(|k| (k.clone(), None)).collect(),
+            log_foreign: false,
+        }
+    }
+
+    /// The operations a working copy has applied since it was made (or since the last call), in
+    /// order. Applying them to the board it was copied from gives the same board. Empty on an
+    /// ordinary session.
+    pub fn take_log(&mut self) -> Vec<Op> {
+        self.log.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Does the log of a working copy still describe its board? False after a restore of a
+    /// checkpoint that was taken before the copy was made: the board is then not the original
+    /// plus the log, and the log must not be applied to the original.
+    pub fn log_complete(&self) -> bool {
+        !self.log_foreign
     }
 
     /// The latest snapshot for readers (threads that hold it see new commits without locking).
@@ -332,6 +394,9 @@ impl Session {
 
     /// Re-read the project rules (`.kicad_pro` netclasses, `.kicad_dru`) next to the board.
     pub fn reload_rules(&mut self) -> Result<(), SessionError> {
+        if self.log.is_some() {
+            return Err(SessionError("the project rules cannot be re-read on a working copy".into()));
+        }
         let Some(path) = self.path.clone() else { return Ok(()) };
         let fresh = ticad_model::read::board_from_tree(&self.tree, Some(&path)).map_err(|e| SessionError(e.to_string()))?;
         self.board.rules = fresh.rules.clone();
@@ -397,10 +462,13 @@ impl Session {
     /// Apply a group of ops all or nothing: a failing op rolls back the ones before it and
     /// returns its error. Returns the group's inverse (in undo order) and the change it made.
     fn apply_group(&mut self, group: Vec<Op>) -> Result<(Vec<Op>, ChangeSet), SessionError> {
+        let mark = self.log.as_ref().map(Vec::len);
         let mut inv = Vec::with_capacity(group.len());
         let mut changes = ChangeSet::new(self.rev + 1);
         let mut feeds = false;
-        for op in group {
+        for mut op in group {
+            // A new item's uuid is fixed before it is applied, so the logged op names the same item.
+            crate::branch::fix_new_uuids(&mut op);
             let before = op_bounds(&self.board, &op);
             let applied = op.clone();
             match ops::apply(&mut self.board, op) {
@@ -408,12 +476,19 @@ impl Session {
                     let after = op_bounds(&self.board, &i);
                     feeds |= feeds_tables(&applied);
                     changes.record(&self.board, &applied, &i, union_bounds(before, after));
+                    if let Some(log) = self.log.as_mut() {
+                        log.push(applied);
+                    }
                     inv.push(i);
                 }
                 Err(e) => {
                     for i in inv.into_iter().rev() {
                         let r = ops::apply(&mut self.board, i);
                         debug_assert!(r.is_ok(), "rollback failed: {r:?}");
+                    }
+                    // The rolled-back ops leave no trace in the log: the board is as it was.
+                    if let (Some(log), Some(m)) = (self.log.as_mut(), mark) {
+                        log.truncate(m);
                     }
                     self.board.truncate_nets(self.net_mark);
                     return Err(e.into());
@@ -598,6 +673,9 @@ impl Session {
                 let after = op_bounds(&self.board, &i);
                 feeds |= feeds_tables(&applied);
                 changes.record(&self.board, &applied, &i, union_bounds(before, after));
+                if let Some(log) = self.log.as_mut() {
+                    log.push(applied);
+                }
                 inv.push(i);
             }
         }
@@ -699,11 +777,24 @@ impl Session {
 
     pub fn checkpoint(&mut self, name: &str) {
         self.checkpoints.insert(name.to_owned(), Arc::new(self.board.clone()));
+        if let Some(log) = &self.log {
+            self.ck_logs.insert(name.to_owned(), if self.log_foreign { None } else { Some(log.clone()) });
+        }
     }
 
     pub fn restore(&mut self, name: &str) -> Result<(), SessionError> {
         let b = self.checkpoints.get(name).ok_or_else(|| SessionError(format!("no checkpoint '{name}'")))?;
         self.scope.clear();
+        if self.log.is_some() {
+            // The operations after the checkpoint are rolled back, as undo does.
+            match self.ck_logs.get(name).cloned().flatten() {
+                Some(l) => {
+                    self.log = Some(l);
+                    self.log_foreign = false;
+                }
+                None => self.log_foreign = true,
+            }
+        }
         self.board = Board::clone(b);
         self.net_mark = self.board.nets.len();
         self.hist.clear();

@@ -7,7 +7,7 @@ steps, then stop and look when you need to.
 Coordinates are millimetres in board space, +x right, +y DOWN. Layers: F.Cu, B.Cu, In1.Cu... or
 L1..Ln in stack order.
 
-## Commands
+## Route syntax
 ```
 @U3.7 [LAYER] [w0.25]      start a route at a pad (layer default: one shared with its target)
                            (a number used by two pads: @SW1.1/2 is the second; > @SW1.1 goes to the nearer)
@@ -22,28 +22,12 @@ v LAYER                    via at the head; continue on LAYER
 u [N]                      undo N route steps
 .                          commit the route
 x                          abort the route
-mv REF X,Y [rDEG]          move/rotate a footprint      rot REF DEG
-place TABLE.csv            place footprints from a table (ref,x,y[,rot])
-outline X0,Y0 X1,Y1 [rR]   set the board outline (or: outline poly X,Y X,Y ...)
-zone NET LAYERS [k=v..]    add a copper zone (board outline; clearance= min= priority= connect= islands=)
-keepout LAYERS [k=v..]     add a rule area (tracks=no vias=yes ...)   zoneset NAME k=v..   ?z
-del X,Y [LAYER|all]        delete tracks/vias at a point     rip NET   rip up a net
-fin [SECS] [on L1,L2]      auto-route all remaining connections, ripping up others where needed
-autolayers L1,L2|default   layers auto-routing may use (default: all but `power` plane layers)
-?v X,Y WxH [tN] [cu] [hl NET] [on LAYER] [heat]
-                           look at a region with a budget of N vision tokens (1 token ~ 27x27 px)
-?v fit:board | fit:ref:U3 | fit:net:GND | fit:pad:U3.7 [tN] ...
-?p X,Y [LAYER]             what copper is at a point (cheap, text)
-?n NET   ?u [N]   ?f [FILTER]   ?fp REF   ?i   ?s [N] placement score (airwire, overlaps)
-?L [LAYER]                 copper per layer (or per net on one layer)
-ref REF X,Y [rDEG]|hide|show   refs auto [hide]   move/hide/auto-place reference text
-netclass NAME [clearance= width= via=D/d nets=GND,/USB*]   create/change a netclass
-drc [X0,Y0,X1,Y1]          design rule check
-fill                       refill copper zones (do this after routing, before drc)
-ck NAME / rs NAME / diff NAME    checkpoints      undo / redo     save
-done                       finish
 ```
 
+## Commands
+Every other command is written as its name (or short form) followed by its parameters. This list
+is generated from the command registry, so it is complete for this session. `done` ends the run.
+{{COMMANDS}}
 ## How to work
 - Each segment is checked against clearance rules as you draw it. A REJECT names the blocking
   item, the clearance needed versus what you would have, and the furthest legal point. Detour

@@ -18,10 +18,15 @@ pub mod toolagent;
 use base64::Engine as _;
 use model::{Event, Model, Usage};
 use serde_json::{json, Value};
+use std::sync::Arc;
 use ticad_dsl::{LineResult, StreamExec};
+use ticad_edit::{CommandSpec, Registry};
 use ticad_engine::Engine;
 
 pub const SYSTEM: &str = include_str!("system.md");
+
+/// The placeholder in `SYSTEM` that the generated command list replaces.
+const COMMANDS_MARK: &str = "{{COMMANDS}}";
 
 const STOP_ON_QUERY_INTRO: &str = "Each
 line runs the moment you finish it. If a line is rejected, fails, or returns information (views,
@@ -73,6 +78,77 @@ pub struct RunStats {
     pub stop: String,
     /// What each model request actually did, as tl text (one entry per request), for replay.
     pub transcript: Vec<String>,
+    /// The run's operations landed on the board (see `on_branch`). False when it was discarded,
+    /// or when landing it failed.
+    pub accepted: bool,
+}
+
+/// The command list of the system prompt, one entry per command the session may run: its usage
+/// line (the ID and parameters, which are also its tl form) and what it does. Denied IDs are left
+/// out; with `manual` the auto-routing commands are left out too, as in `ticad_dsl::exec_line_mode`.
+pub fn command_summary(reg: &Registry, deny: &[String], manual: bool) -> String {
+    let mut out = String::new();
+    for spec in reg.iter() {
+        if deny.contains(&spec.id) || (manual && is_auto(spec)) {
+            continue;
+        }
+        let what = if spec.description.is_empty() { &spec.title } else { &spec.description };
+        let short = spec.tl_short.as_ref().filter(|t| **t != spec.id).map(|t| format!(" (short form: {t})")).unwrap_or_default();
+        let one_line = format!("{}  {}{short}", ticad_edit::tl::usage(spec), what.trim());
+        out.push_str(&format!("{}\n", one_line.replace('\n', " ")));
+    }
+    out
+}
+
+/// Whether `spec` is one of the auto-routing commands (by ID or by tl short form).
+fn is_auto(spec: &CommandSpec) -> bool {
+    ticad_dsl::AUTO_IDS.contains(&spec.id.as_str()) || spec.tl_short.as_deref().is_some_and(|t| ticad_dsl::AUTO_COMMANDS.contains(&t))
+}
+
+/// Run `body` on a copy of the board of `e`: a branch (T1.109). The copy is a fork engine, so
+/// nothing the run does reaches the board of `e` until it is accepted. Accepting lands the run's
+/// operations on that board as one commit titled `title`, one undo step. With `accept` false the
+/// run is discarded and the board is left as it was. A landing that is refused is reported in the
+/// stop reason, and the run is then not accepted.
+///
+/// The run drives its commands on the copy's engine directly, not through `EngineHandle` (T1.107).
+/// The stream is cut and resumed on the same thread that reads it, which the handle's queue would
+/// make asynchronous. Routing it through the handle is deferred until the plan agrees to that.
+pub fn on_branch(e: &mut Engine, title: &str, accept: bool, body: impl FnOnce(&mut Engine) -> RunStats) -> RunStats {
+    let branch = match e.s_mut() {
+        Ok(s) => s.branch(),
+        Err(err) => return RunStats { stop: err.0, ..Default::default() },
+    };
+    let base_nets = e.board().map(|b| b.nets.len()).unwrap_or(0);
+    let mut work = match e.fork() {
+        Ok(w) => w,
+        Err(err) => return RunStats { stop: err.0, ..Default::default() },
+    };
+    if work.dispatcher().is_none() {
+        work.set_dispatch(Arc::new(ticad_edit::commands::registry()));
+    }
+    let mut st = body(&mut work);
+    if !accept {
+        return st;
+    }
+    if work.s().map(|s| !s.log_complete()).unwrap_or(false) {
+        st.stop = format!("{}; run not accepted: it restored a checkpoint made before the run, which cannot be landed as operations", st.stop);
+        return st;
+    }
+    let (log, nets) = match work.s_mut() {
+        Ok(s) => (s.take_log(), s.board.nets.get(base_nets..).unwrap_or(&[]).to_vec()),
+        Err(err) => (Vec::new(), vec![format!("no board: {}", err.0)]),
+    };
+    let landed = (|| -> Result<(), String> {
+        let mut branch = branch;
+        branch.apply_run(&nets, log).map_err(|m| m.0)?;
+        e.s_mut().map_err(|m| m.0)?.accept(branch, title).map_err(|m| m.0)
+    })();
+    match landed {
+        Ok(()) => st.accepted = true,
+        Err(m) => st.stop = format!("{}; run not accepted: {m}", st.stop),
+    }
+    st
 }
 
 /// One content block being assembled from the stream.
@@ -87,12 +163,15 @@ pub struct Agent<M: Model> {
     pub messages: Vec<Value>,
     system: String,
     pub stats: RunStats,
+    /// The history entry title of the whole run.
+    title: String,
 }
 
 impl<M: Model> Agent<M> {
     pub fn new(model: M, cfg: AgentConfig, engine: &Engine, goal: &str) -> Agent<M> {
         let info = engine.info().unwrap_or_default();
-        let base: String = if cfg.manual {
+        // The route syntax is written by hand: its auto-routing lines go in manual mode.
+        let syntax: String = if cfg.manual {
             SYSTEM
                 .lines()
                 .filter(|l| !ticad_dsl::AUTO_COMMANDS.iter().any(|c| l.trim_start().starts_with(&format!("{c} "))))
@@ -101,10 +180,22 @@ impl<M: Model> Agent<M> {
         } else {
             SYSTEM.to_string()
         };
+        // The command list is generated from the registry the session dispatches to.
+        let dispatch = engine.dispatcher();
+        let standard;
+        let reg = match dispatch.as_ref().and_then(|d| d.as_any().downcast_ref::<Registry>()) {
+            Some(r) => r,
+            None => {
+                standard = ticad_edit::commands::registry();
+                &standard
+            }
+        };
+        let commands = command_summary(reg, &cfg.deny, cfg.manual);
+        let base = syntax.replace(COMMANDS_MARK, &commands);
         let base = if cfg.stop_on_query { base } else { base.replace(STOP_ON_QUERY_INTRO, BATCH_INTRO) };
         let system = format!("{base}\n\n# Board\n{info}");
         let first = format!("Goal: {goal}\n\nWrite tl commands, one per line. Start by looking at what you need.");
-        Agent { model, cfg, messages: vec![json!({"role": "user", "content": first})], system, stats: RunStats::default() }
+        Agent { model, cfg, messages: vec![json!({"role": "user", "content": first})], system, stats: RunStats::default(), title: format!("Agent run: {goal}") }
     }
 
     fn body(&self) -> Value {
@@ -152,8 +243,24 @@ impl<M: Model> Agent<M> {
         dropped
     }
 
-    /// Run until the model writes `done`, the board is fully routed, or max_turns.
+    /// The system prompt this run sends (the route syntax, the generated command list, the board).
+    pub fn system_prompt(&self) -> &str {
+        &self.system
+    }
+
+    /// Run until the model writes `done`, the board is fully routed, or max_turns. The run works
+    /// on a branch of the board and is accepted as one undo step (see `on_branch`).
     pub fn run(&mut self, engine: &mut Engine, log: &mut dyn FnMut(&str)) -> RunStats {
+        self.run_then(engine, log, true)
+    }
+
+    /// As `run`; with `accept` false the run is discarded and the board of `engine` is unchanged.
+    pub fn run_then(&mut self, engine: &mut Engine, log: &mut dyn FnMut(&str), accept: bool) -> RunStats {
+        let title = self.title.clone();
+        on_branch(engine, &title, accept, |work| self.run_turns(work, log))
+    }
+
+    fn run_turns(&mut self, engine: &mut Engine, log: &mut dyn FnMut(&str)) -> RunStats {
         for _ in 0..self.cfg.max_turns {
             self.stats.turns += 1;
             let dropped = self.trim_images();

@@ -111,7 +111,7 @@ fn list_text(ty: ParamType, items: &[Json]) -> Option<String> {
     }
 }
 
-fn to_params(spec: &CommandSpec, args: Option<&JsonObject>) -> Result<Params, String> {
+pub fn to_params(spec: &CommandSpec, args: Option<&JsonObject>) -> Result<Params, String> {
     let mut p = Params::new();
     for (k, v) in args.into_iter().flatten() {
         let ty = spec.params.iter().find(|ps| &ps.name == k).map(|ps| ps.ty);
