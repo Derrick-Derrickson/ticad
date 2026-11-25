@@ -89,6 +89,7 @@ reflected! {
     Graphic => Graphic,
     Text => TextItem,
     Dimension => Dimension,
+    Table => Table,
 }
 
 /// Every property of a kind, the read-only UUID first.
