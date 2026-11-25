@@ -135,6 +135,14 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.example = Some("zone.fill_all".into());
     r.register(s, Box::new(|e, _| reply(e.fill_zones())))?;
 
+    let mut s = CommandSpec::new("zone.fill_stale", "Refill out-of-date zones");
+    s.description = "Refill only the zones that are out of date (listed in the DRC warning), leaving the others as they are in one undo step.".into();
+    s.keywords = vec!["fill".into(), "pour".into(), "stale".into()];
+    s.menu = Some("Edit/Refill stale zones".into());
+    s.mcp_name = Some("zones_fill_stale".into());
+    s.example = Some("zone.fill_stale".into());
+    r.register(s, Box::new(|e, _| reply(e.fill_stale_zones())))?;
+
     let mut s = CommandSpec::new("netclass.set", "Set net class");
     s.description = "Create or change a netclass in the project file and re-read the rules, with `settings` as bare key=value words (clearance=0.15 width=0.25 via=0.6/0.3 nets=GND,+3V3,/USB* also=/I2C_.*, net patterns being wildcards or whole-name regular expressions).".into();
     s.keywords = vec!["netclass".into(), "width".into(), "clearance".into()];

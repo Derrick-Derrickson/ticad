@@ -37,6 +37,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     Some(Rect::from_points(Point::mm(v[0], v[1]), Point::mm(v[2], v[3])))
                 }
             };
+            // The report text is frozen; the stale-fill warning travels beside it (drc_reply).
             e.drc_reply(region, p.int("limit").unwrap_or(30).max(0) as usize)
         }),
     )?;

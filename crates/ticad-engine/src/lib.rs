@@ -45,15 +45,18 @@ fn err<T>(s: impl Into<String>) -> R<T> {
 pub struct Reply {
     pub text: String,
     pub png: Option<Vec<u8>>,
+    /// A note that goes with the reply but is not part of its (frozen) text; surfaces send it
+    /// as a separate item (MCP content block, a line after the result in tl).
+    pub warning: Option<String>,
     pub is_error: bool,
 }
 
 impl Reply {
     pub fn text(s: impl Into<String>) -> Reply {
-        Reply { text: s.into(), png: None, is_error: false }
+        Reply { text: s.into(), png: None, warning: None, is_error: false }
     }
     pub fn error(s: impl Into<String>) -> Reply {
-        Reply { text: s.into(), png: None, is_error: true }
+        Reply { text: s.into(), png: None, warning: None, is_error: true }
     }
 }
 
@@ -825,7 +828,7 @@ impl Engine {
         ops.extend(f.removed_vias.iter().map(|u| Op::RemoveVia { uuid: u.clone() }));
         ops.extend(f.added_tracks.iter().cloned().map(Op::AddTrack));
         ops.extend(f.added_vias.iter().cloned().map(Op::AddVia));
-        ops.extend(f.zone_fills.iter().cloned().map(|(uuid, fills)| Op::SetZoneFills { uuid, fills }));
+        ops.extend(f.zone_fills.iter().cloned().map(|(uuid, fills)| Op::SetZoneFills { uuid, fills: Arc::new(fills) }));
         if !ops.is_empty() {
             self.apply(ops)?;
         }
@@ -869,11 +872,37 @@ impl Engine {
         Ok(o)
     }
 
-    /// Refill all zones with the native filler (one undo step).
+    /// Refill all zones with the native filler (one undo step). Zones marked out of date are
+    /// refilled too, even when their fill would not change, so the marks clear.
     pub fn fill_zones(&mut self) -> R<String> {
-        let (ops, msg) = fill_ops(self.board()?);
+        let stale = self.stale_zones()?;
+        let (ops, msg) = fill_ops(self.board()?, &stale, false);
         self.apply(ops)?;
         Ok(msg)
+    }
+
+    /// Refill only the zones marked out of date (one undo step; nothing when none is marked).
+    pub fn fill_stale_zones(&mut self) -> R<String> {
+        let stale = self.stale_zones()?;
+        if stale.is_empty() {
+            return Ok("no zone fill is out of date".into());
+        }
+        let (ops, msg) = fill_ops(self.board()?, &stale, true);
+        self.apply(ops)?;
+        Ok(msg)
+    }
+
+    /// The zones whose fills are out of date at the current revision. Waits (without polling) for
+    /// the zone staleness stage to publish its result for this revision. An error means the
+    /// staleness is not known, which is not the same as no zone being stale.
+    pub fn stale_zones(&self) -> R<std::collections::BTreeSet<String>> {
+        const UNKNOWN: &str = "zone staleness is not known yet";
+        let s = self.s()?;
+        let pipe = s.pipeline().ok_or_else(|| EngineError(UNKNOWN.into()))?;
+        if !pipe.wait_current(std::time::Duration::from_secs(10)) {
+            return Err(EngineError(UNKNOWN.into()));
+        }
+        pipeline::zones::stale_in(&s.snapshot()).ok_or_else(|| EngineError(UNKNOWN.into()))
     }
 
     /// `ops` followed by the zone fills the board needs once they are applied, with the fill's
@@ -887,7 +916,7 @@ impl Engine {
         for op in &ops {
             ticad_core::ops::apply(&mut probe, op.clone()).map_err(|e| EngineError(e.0))?;
         }
-        let (fills, msg) = fill_ops(&probe);
+        let (fills, msg) = fill_ops(&probe, &std::collections::BTreeSet::new(), false);
         let mut all = ops;
         all.extend(fills);
         Ok((all, msg))
@@ -934,6 +963,44 @@ impl Engine {
         self.drc_at(&snap, region, limit)
     }
 
+    /// The warning that goes with a DRC report: zone fills are out of date (the check does not
+    /// refill zones, so its result is correct for the copper as it is), or their state is not
+    /// known yet. `None` when every fill is current. The report text itself is frozen.
+    pub fn drc_warning(&mut self) -> R<Option<String>> {
+        match self.stale_zones() {
+            Ok(stale) => self.stale_warning(&stale),
+            // Not knowing is reported as such, never as "no zone is stale".
+            Err(_) => Ok(Some("warning: zone fill staleness is not known yet".to_owned())),
+        }
+    }
+
+    /// The warning line naming the stale zones. A zone without a name is listed as NET@LAYER for
+    /// each of its layers, the form the zone selectors accept.
+    fn stale_warning(&self, stale: &std::collections::BTreeSet<String>) -> R<Option<String>> {
+        let b = self.board()?;
+        let mut zones = 0;
+        let mut names: Vec<String> = Vec::new();
+        for z in b.zones.iter().filter(|z| z.keepout.is_none() && stale.contains(&z.uuid)) {
+            zones += 1;
+            if !z.name.is_empty() {
+                names.push(z.name.clone());
+            } else {
+                names.extend(z.layers.iter().map(|l| format!("{}@{}", b.net_name(z.net), l.name())));
+            }
+        }
+        if zones == 0 {
+            return Ok(None);
+        }
+        Ok(Some(format!("warning: {zones} zone fill(s) out of date: {}; run zone.fill_stale or zone.fill_all", names.join(", "))))
+    }
+
+    /// A DRC report as a reply, with the stale-fill warning beside the frozen text.
+    fn drc_text_reply(&mut self, text: String) -> Reply {
+        let mut r = Reply::text(text);
+        r.warning = self.drc_warning().ok().flatten();
+        r
+    }
+
     /// `check.drc` as a command reply. Under the commit thread the check runs as a foreground job
     /// and the reply comes when it finishes, so commits go on meanwhile: a board that moved on
     /// is then named in the reply. Without a commit thread the call waits for the check.
@@ -943,12 +1010,13 @@ impl Engine {
             let t = std::time::Instant::now();
             let on = self.s()?.latest();
             let handle = match self.check_begin(&snap, region, true)? {
-                CheckStart::Ready(out, note) => return Ok(Some(Reply::text(self.drc_report(&snap, region, limit, out, note, t.elapsed())?))),
+                CheckStart::Ready(out, note) => { let s = self.drc_report(&snap, region, limit, out, note, t.elapsed())?; return Ok(Some(self.drc_text_reply(s))); }
                 CheckStart::Running(h) => h,
             };
             if !self.defer_ok {
                 let (out, note) = self.check_end(region, handle.recv())?;
-                return Ok(Some(Reply::text(self.drc_report(&snap, region, limit, out, note, t.elapsed())?)));
+                let s = self.drc_report(&snap, region, limit, out, note, t.elapsed())?;
+                return Ok(Some(self.drc_text_reply(s)));
             }
             let finish = move |e: &mut Engine, r: Option<std::thread::Result<Option<(Arc<pipeline::drc::DrcOut>, String)>>>| -> Reply {
                 let same_board = e.s().is_ok_and(|s| Arc::ptr_eq(&s.latest(), &on));
@@ -956,7 +1024,7 @@ impl Engine {
                     return Reply::error("the board was replaced while the DRC check ran");
                 }
                 match e.check_end(region, r).and_then(|(out, note)| e.drc_report(&snap, region, limit, out, note, t.elapsed())) {
-                    Ok(s) => Reply::text(s),
+                    Ok(s) => e.drc_text_reply(s),
                     Err(x) => Reply::error(x.0),
                 }
             };
@@ -1262,7 +1330,7 @@ impl Engine {
         }
         let png = img.to_png();
         self.last_view = Some(v);
-        Ok(Reply { text: t, png: Some(png), is_error: false })
+        Ok(Reply { text: t, png: Some(png), warning: None, is_error: false })
     }
 
     pub fn view_simple(&mut self, center: Option<(f64, f64)>, size: Option<(f64, f64)>, tokens: Option<u32>, layers: LayerFilter, highlight: Option<&str>) -> R<Reply> {
@@ -1352,9 +1420,9 @@ impl Engine {
 
     fn route_reply(&mut self, msg: String, is_error: bool) -> R<Reply> {
         if self.route_image.terse && !is_error {
-            let Some(h) = self.route.as_ref().map(|r| r.head) else { return Ok(Reply { text: String::new(), png: None, is_error }) };
+            let Some(h) = self.route.as_ref().map(|r| r.head) else { return Ok(Reply { text: String::new(), png: None, warning: None, is_error }) };
             if !self.route_image.enabled {
-                return Ok(Reply { text: String::new(), png: None, is_error });
+                return Ok(Reply { text: String::new(), png: None, warning: None, is_error });
             }
             let (sz, px) = (self.route_image.size_mm, self.route_image.terse_px.max(1));
             let req = ViewRequest {
@@ -1367,10 +1435,10 @@ impl Engine {
                 ..Default::default()
             };
             let png = self.view(&req, &[])?.png;
-            return Ok(Reply { text: String::new(), png, is_error });
+            return Ok(Reply { text: String::new(), png, warning: None, is_error });
         }
         if !self.route_image.enabled {
-            return Ok(Reply { text: msg, png: None, is_error });
+            return Ok(Reply { text: msg, png: None, warning: None, is_error });
         }
         let head = self.route.as_ref().map(|r| r.head);
         let mut rep = match head {
@@ -1722,7 +1790,7 @@ impl Engine {
                 overlay::draw_label(&mut img, p.0 as i64 + 4, p.1 as i64 - 10, &i.to_string(), c, 2);
             }
         }
-        Ok(Reply { text: txt, png: Some(img.to_png()), is_error: false })
+        Ok(Reply { text: txt, png: Some(img.to_png()), warning: None, is_error: false })
     }
 
     /// Make variant `i` the active route (review, then commit).
@@ -2088,16 +2156,26 @@ pub fn ratsnest_lines(b: &Board) -> Vec<(Point, Point)> {
     ticad_conn::ratsnest(b).into_iter().map(|e| (e.a, e.b)).collect()
 }
 
-/// The fill ops for the zones of `b` (the zones whose fill differs), and the fill's report line.
-fn fill_ops(b: &Board) -> (Vec<Op>, String) {
+/// The fill ops for `b`'s zones: the zones whose fill differs, and the zones in `stale` (which
+/// are refilled even when unchanged, so their marks clear). With `only_stale`, only the zones in
+/// `stale` are refilled. Also the fill's report line.
+fn fill_ops(b: &Board, stale: &std::collections::BTreeSet<String>, only_stale: bool) -> (Vec<Op>, String) {
     let t = std::time::Instant::now();
     let (fills, st) = ticad_zone::fill_all(b);
     let ops: Vec<Op> = b
         .zones
         .iter()
         .zip(fills)
-        .filter(|(z, f)| z.keepout.is_none() && *z.fills != *f)
-        .map(|(z, f)| Op::SetZoneFills { uuid: z.uuid.clone(), fills: f })
+        .filter(|(z, _)| z.keepout.is_none())
+        .filter(|(z, f)| {
+            let marked = stale.contains(&z.uuid);
+            if only_stale {
+                marked
+            } else {
+                marked || *z.fills != *f
+            }
+        })
+        .map(|(z, f)| Op::SetZoneFills { uuid: z.uuid.clone(), fills: Arc::new(f) })
         .collect();
     let msg = format!("filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}", st.zones, st.polygons, ops.len(), t.elapsed());
     (ops, msg)

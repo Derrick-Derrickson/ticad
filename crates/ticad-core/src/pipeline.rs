@@ -85,6 +85,14 @@ impl State {
     fn ready(&self, idx: usize, rev: u64) -> bool {
         matches!(&self.done[idx], Some((r, _)) if *r == rev)
     }
+
+    /// Every stage has a result for the newest revision.
+    fn current(&self) -> bool {
+        match self.rev {
+            Some(rev) => (0..self.done.len()).all(|i| self.ready(i, rev)),
+            None => false,
+        }
+    }
 }
 
 impl Pipeline {
@@ -234,11 +242,15 @@ impl Pipeline {
 
     /// True when every stage has a result for the newest commit (the pipeline is idle).
     pub fn is_current(&self) -> bool {
-        let st = self.shared.lock();
-        match st.rev {
-            Some(rev) => (0..st.done.len()).all(|i| st.ready(i, rev)),
-            None => false,
-        }
+        self.shared.lock().current()
+    }
+
+    /// Block until the pipeline is idle for the newest commit, or `timeout` passes. Returns false
+    /// on timeout. A caller reads the results from the newest snapshot once this returns true.
+    pub fn wait_current(&self, timeout: Duration) -> bool {
+        let guard = self.shared.lock();
+        let (_guard, res) = self.shared.published.wait_timeout_while(guard, timeout, |st| !st.current()).unwrap();
+        !res.timed_out()
     }
 }
 
@@ -335,6 +347,7 @@ fn union<'a>(changes: impl Iterator<Item = &'a ChangeSet>, rev: u64) -> ChangeSe
         out.removed.extend(c.removed.iter().cloned());
         out.modified.extend(c.modified.iter().cloned());
         out.nets.extend(c.nets.iter().cloned());
+        out.events.extend(c.events.iter().cloned());
         out.settings.extend(c.settings.iter().cloned());
         match (&c.area, &c.layer_areas) {
             (Some(a), Some(per_layer)) => {

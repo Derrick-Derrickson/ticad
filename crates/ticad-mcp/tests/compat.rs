@@ -226,8 +226,14 @@ fn mcp_call_results_unchanged_on_corpus() {
         let args = with_dir(&call["args"], &dstr);
         let result = server.call_generated(name, args.as_object()).unwrap_or_else(|| panic!("call {i}: no generated tool {name}"));
         let got = serde_json::to_string(&result).expect("result serialises").replace(&dstr, "{dir}");
-        let got: J = serde_json::from_str(&got).expect("result is JSON");
+        let mut got: J = serde_json::from_str(&got).expect("result is JSON");
         let want = &call["result"];
+        // A warning rides in an extra trailing content item (e.g. stale zone fills on drc); the
+        // frozen v0.2.0 content items must be unchanged, so only those are compared.
+        let n = want["content"].as_array().map_or(0, |c| c.len());
+        if let Some(c) = got["content"].as_array_mut() {
+            c.truncate(n);
+        }
         assert_eq!(
             without_timings(&serde_json::to_string(&got).unwrap()),
             without_timings(&serde_json::to_string(want).unwrap()),

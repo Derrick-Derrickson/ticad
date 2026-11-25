@@ -27,7 +27,9 @@ pub enum Op {
     /// Used for the exact inverse of `SetPadPin`.
     SetPadPinAt { reference: String, index: usize, function: Option<String>, pin_type: Option<String> },
     /// Replace a zone's filled polygons (by zone uuid).
-    SetZoneFills { uuid: String, fills: Vec<(LayerId, Vec<Point>)> },
+    /// The fills are shared: the inverse of a refill holds the fills it replaced, the same `Arc`,
+    /// so an undo can be told from a refill by identity (the zone staleness stage relies on it).
+    SetZoneFills { uuid: String, fills: std::sync::Arc<Vec<(LayerId, Vec<Point>)>> },
     /// Add an item of any kind (appended to its kind's list). The uuid must be set by the caller
     /// (an empty one is rejected) so the op replays identically on every peer.
     /// Pads belong to a footprint: use `AddPad`. Graphics added this way are board-level.
@@ -435,8 +437,8 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
         Op::SetZoneFills { uuid, fills } => {
             let id = b.zones.by_uuid(&uuid).ok_or_else(|| OpError(format!("no zone {uuid}")))?;
             let z = b.zones.get_mut(id).expect("indexed zone is live");
-            let old = std::mem::replace(&mut z.fills, std::sync::Arc::new(fills));
-            Ok(Op::SetZoneFills { uuid, fills: old.to_vec() })
+            let old = std::mem::replace(&mut z.fills, fills);
+            Ok(Op::SetZoneFills { uuid, fills: old })
         }
         Op::Add(item) => insert_item(b, item, None, Pos::End),
         Op::Insert { item, parent, after, skip_unnamed, slot, group } => {

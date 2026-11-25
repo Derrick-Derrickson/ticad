@@ -31,6 +31,9 @@ pub(crate) fn to_result(r: Result<Reply, ticad_engine::EngineError>) -> Result<C
             if let Some(png) = rep.png {
                 c.push(ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(png), "image/png"));
             }
+            if let Some(w) = rep.warning {
+                c.push(ContentBlock::text(w));
+            }
             if rep.is_error { CallToolResult::error(c) } else { CallToolResult::success(c) }
         }
         Err(e) => CallToolResult::error(vec![ContentBlock::text(e.0)]),
@@ -110,7 +113,7 @@ impl TicadServer {
         let text = ticad_dsl::summarize(&res);
         let png = res.iter().rev().find_map(|r| r.reply.png.clone());
         let is_error = res.last().is_some_and(|r| r.reply.is_error);
-        to_result(Ok(Reply { text, png, is_error }))
+        to_result(Ok(Reply { text, png, warning: None, is_error }))
     }
 }
 

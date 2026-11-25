@@ -7,6 +7,7 @@
 pub(crate) mod drc;
 pub mod conn;
 pub mod index;
+pub mod zones;
 
 use std::any::Any;
 use std::collections::HashSet;
@@ -19,7 +20,7 @@ use ticad_model::{Board, ItemKind};
 
 /// The stages of an engine session, in no particular order (the pipeline sorts them).
 pub fn stages() -> Vec<Arc<dyn Stage>> {
-    vec![Arc::new(index::IndexStage), Arc::new(conn::ConnStage)]
+    vec![Arc::new(index::IndexStage), Arc::new(conn::ConnStage), Arc::new(zones::ZoneStage)]
 }
 
 /// The stages of an engine session: [`stages`] plus the online DRC stage, which shares `drc` with
