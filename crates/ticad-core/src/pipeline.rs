@@ -1,0 +1,310 @@
+//! The derived-data pipeline (ARCH_CORE_003, ARCH_CORE_004).
+//!
+//! After each commit the session calls [`Pipeline::on_commit`]. That call only starts jobs: every
+//! stage whose dependencies have no result yet for the new revision is cancelled, and every
+//! stage without dependencies is spawned as a pipeline-class job keyed by its stage key, which
+//! supersedes a still-running job of the same stage. A stage job reads the newest snapshot when
+//! it starts (so it sees the results of its dependencies), runs, and hands its result back. The
+//! result is attached to the newest snapshot only if it is still for the revision the job ran
+//! on (see [`Latest::attach_if_current`]); a finished stage then starts its dependents.
+//!
+//! A stage restarts from the union of the changes since its last published result, and gets that
+//! result back as `previous`, so it can keep what did not change.
+
+use crate::changes::ChangeSet;
+use crate::jobs::{JobClass, JobCtx, Jobs};
+use crate::snapshot::{Latest, Part, Snapshot};
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard};
+use ticad_model::{LayerId, Rect};
+
+/// Name of a stage, unique within a pipeline.
+pub type StageKey = &'static str;
+
+/// One derived-data stage. The engine registers the real stages; tests register their own.
+pub trait Stage: Send + Sync {
+    /// Unique name; the result is stored in the snapshot under it.
+    fn key(&self) -> StageKey;
+    /// Stages whose results this stage reads (they are attached to the snapshot first).
+    fn after(&self) -> &[StageKey];
+    /// Compute the part for `snap`. `dirty` is the union of the changes since this stage's last
+    /// published result; `previous` is that result.
+    fn run(
+        &self,
+        ctx: &JobCtx,
+        snap: &Snapshot,
+        dirty: &ChangeSet,
+        previous: Option<&Part>,
+    ) -> Part;
+}
+
+/// Why a pipeline cannot be built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PipelineError(pub String);
+
+impl fmt::Display for PipelineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for PipelineError {}
+
+/// The stages of one session, run after every commit.
+pub struct Pipeline {
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    jobs: Arc<Jobs>,
+    latest: Arc<Latest>,
+    /// Stages in dependency order: every stage comes after the stages it depends on.
+    stages: Vec<Arc<dyn Stage>>,
+    /// Indices into `stages` of each stage's dependencies and of its dependents.
+    deps: Vec<Vec<usize>>,
+    dependents: Vec<Vec<usize>>,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    /// Revision of the newest commit seen.
+    rev: Option<u64>,
+    /// Changes not yet covered by every stage's published result, in revision order.
+    log: Vec<Arc<ChangeSet>>,
+    /// Per stage: the revision of its published result, and the result.
+    done: Vec<Option<(u64, Part)>>,
+}
+
+impl State {
+    /// Stage `idx` has its result for revision `rev`.
+    fn ready(&self, idx: usize, rev: u64) -> bool {
+        matches!(&self.done[idx], Some((r, _)) if *r == rev)
+    }
+}
+
+impl Pipeline {
+    /// A pipeline of `stages`, which run on `jobs` and publish into the snapshots of `latest`.
+    /// Fails if two stages share a key, a dependency is unknown, or the dependencies form a cycle.
+    pub fn new(
+        jobs: Arc<Jobs>,
+        latest: Arc<Latest>,
+        stages: Vec<Arc<dyn Stage>>,
+    ) -> Result<Pipeline, PipelineError> {
+        let mut by_key = BTreeMap::new();
+        for (i, s) in stages.iter().enumerate() {
+            if by_key.insert(s.key(), i).is_some() {
+                return Err(PipelineError(format!(
+                    "stage '{}' is registered twice",
+                    s.key()
+                )));
+            }
+        }
+        let mut raw_deps = Vec::with_capacity(stages.len());
+        for s in &stages {
+            let mut d = Vec::new();
+            for a in s.after() {
+                match by_key.get(a) {
+                    Some(&j) => d.push(j),
+                    None => {
+                        return Err(PipelineError(format!(
+                            "stage '{}' depends on unknown stage '{a}'",
+                            s.key()
+                        )));
+                    }
+                }
+            }
+            raw_deps.push(d);
+        }
+        // Kahn's algorithm: the order puts every stage after its dependencies.
+        let n = stages.len();
+        let mut raw_dependents = vec![Vec::new(); n];
+        for (i, d) in raw_deps.iter().enumerate() {
+            for &j in d {
+                raw_dependents[j].push(i);
+            }
+        }
+        let mut waiting: Vec<usize> = raw_deps.iter().map(Vec::len).collect();
+        let mut queue: VecDeque<usize> = (0..n).filter(|&i| waiting[i] == 0).collect();
+        let mut order = Vec::with_capacity(n);
+        while let Some(i) = queue.pop_front() {
+            order.push(i);
+            for &d in &raw_dependents[i] {
+                waiting[d] -= 1;
+                if waiting[d] == 0 {
+                    queue.push_back(d);
+                }
+            }
+        }
+        if order.len() != n {
+            return Err(PipelineError("stage dependencies form a cycle".to_owned()));
+        }
+        let mut pos = vec![0; n];
+        for (new, &old) in order.iter().enumerate() {
+            pos[old] = new;
+        }
+        let mut slots: Vec<Option<Arc<dyn Stage>>> = stages.into_iter().map(Some).collect();
+        let sorted: Vec<Arc<dyn Stage>> = order
+            .iter()
+            .map(|&i| slots[i].take().expect("once"))
+            .collect();
+        let deps: Vec<Vec<usize>> = order
+            .iter()
+            .map(|&i| raw_deps[i].iter().map(|&j| pos[j]).collect())
+            .collect();
+        let mut dependents = vec![Vec::new(); n];
+        for (i, d) in deps.iter().enumerate() {
+            for &j in d {
+                dependents[j].push(i);
+            }
+        }
+        Ok(Pipeline {
+            shared: Arc::new(Shared {
+                jobs,
+                latest,
+                stages: sorted,
+                deps,
+                dependents,
+                state: Mutex::new(State {
+                    done: vec![None; n],
+                    ..State::default()
+                }),
+            }),
+        })
+    }
+
+    /// Tell the pipeline about a commit (or, for a fresh pipeline, the current board as one whole
+    /// change). Starts the stages that can run on `changes.rev` now; never computes anything.
+    pub fn on_commit(&self, changes: Arc<ChangeSet>) {
+        let sh = &self.shared;
+        let mut st = sh.lock();
+        let rev = changes.rev;
+        st.rev = Some(rev);
+        st.log.push(changes);
+        for idx in 0..sh.stages.len() {
+            if sh.deps[idx].iter().all(|&d| st.ready(d, rev)) {
+                sh.start(idx, rev);
+            } else {
+                // A result for an older revision is no longer wanted.
+                sh.jobs.cancel(&sh.job_key(idx));
+            }
+        }
+    }
+
+    /// True when every stage has a result for the newest commit (the pipeline is idle).
+    pub fn is_current(&self) -> bool {
+        let st = self.shared.lock();
+        match st.rev {
+            Some(rev) => (0..st.done.len()).all(|i| st.ready(i, rev)),
+            None => false,
+        }
+    }
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+
+    fn job_key(&self, idx: usize) -> String {
+        format!("pipeline:{}", self.stages[idx].key())
+    }
+
+    /// Queue stage `idx` for revision `rev`. Called with the state lock held.
+    fn start(self: &Arc<Self>, idx: usize, rev: u64) {
+        let me = self.clone();
+        let _handle = self.jobs.spawn_titled(
+            JobClass::Pipeline,
+            self.job_key(idx),
+            self.stages[idx].key(),
+            move |ctx| me.run_stage(ctx, idx, rev),
+        );
+    }
+
+    /// The body of a stage job, on a worker thread.
+    fn run_stage(self: &Arc<Self>, ctx: &JobCtx, idx: usize, rev: u64) {
+        let (dirty, previous) = {
+            let st = self.lock();
+            if st.rev != Some(rev) || ctx.cancelled() {
+                return;
+            }
+            let base = st.done[idx].as_ref().map(|d| d.0);
+            let dirty = union(
+                st.log
+                    .iter()
+                    .filter(|c| base.is_none_or(|b| c.rev > b))
+                    .map(|c| c.as_ref()),
+                rev,
+            );
+            (dirty, st.done[idx].as_ref().map(|d| d.1.clone()))
+        };
+        // Dependencies were attached before this job was started, so the newest snapshot has them.
+        let snap = self.latest.load();
+        if snap.rev != rev {
+            return;
+        }
+        let part = self.stages[idx].run(ctx, &snap, &dirty, previous.as_ref());
+        self.finish(idx, rev, part);
+    }
+
+    /// Publish the result of stage `idx` for `rev`, then start the dependents that are now ready.
+    fn finish(self: &Arc<Self>, idx: usize, rev: u64, part: Part) {
+        let mut st = self.lock();
+        if st.rev != Some(rev) || !self.latest.attach_if_current(rev, part.clone()) {
+            return;
+        }
+        st.done[idx] = Some((rev, part));
+        trim(&mut st);
+        for &d in &self.dependents[idx] {
+            if self.deps[d].iter().all(|&p| st.ready(p, rev)) {
+                self.start(d, rev);
+            }
+        }
+    }
+}
+
+/// Drop the changes every stage has already published a result for.
+fn trim(st: &mut State) {
+    let mut oldest = u64::MAX;
+    for d in &st.done {
+        match d {
+            Some((r, _)) => oldest = oldest.min(*r),
+            None => return,
+        }
+    }
+    st.log.retain(|c| c.rev > oldest);
+}
+
+/// The union of several change sets, as one change set for revision `rev`.
+fn union<'a>(changes: impl Iterator<Item = &'a ChangeSet>, rev: u64) -> ChangeSet {
+    let mut out = ChangeSet::new(rev);
+    let mut whole = false;
+    let mut area = Rect::EMPTY;
+    let mut layers: BTreeMap<LayerId, Rect> = BTreeMap::new();
+    for c in changes {
+        out.added.extend(c.added.iter().cloned());
+        out.removed.extend(c.removed.iter().cloned());
+        out.modified.extend(c.modified.iter().cloned());
+        out.nets.extend(c.nets.iter().cloned());
+        out.settings.extend(c.settings.iter().cloned());
+        match (&c.area, &c.layer_areas) {
+            (Some(a), Some(per_layer)) => {
+                area = area.union(a);
+                for (layer, r) in per_layer {
+                    let e = layers.entry(*layer).or_insert(Rect::EMPTY);
+                    *e = e.union(r);
+                }
+            }
+            _ => whole = true,
+        }
+    }
+    if whole {
+        out.area = None;
+        out.layer_areas = None;
+    } else {
+        out.area = Some(area);
+        out.layer_areas = Some(layers);
+    }
+    out
+}

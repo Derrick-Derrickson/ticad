@@ -2,6 +2,7 @@
 
 use crate::changes::ChangeSet;
 use crate::netfile;
+use crate::pipeline::Pipeline;
 use crate::history::{EntryId, History};
 pub use crate::history::Entry;
 use crate::snapshot::{Latest, Part, Snapshot};
@@ -37,6 +38,8 @@ pub struct Session {
     subscribers: Vec<mpsc::Sender<Arc<ChangeSet>>>,
     /// The newest snapshot, shared with readers; republished after every commit.
     latest: Arc<Latest>,
+    /// The derived-data stages run after every commit, if any (see `set_pipeline`).
+    pipeline: Option<Arc<Pipeline>>,
     /// The netclass state the project file was last written with (or read from): a save writes
     /// the project file when the board's netclasses differ from it.
     saved_netclasses: netfile::NetclassState,
@@ -172,6 +175,7 @@ impl Session {
             saved_rev: 0,
             subscribers: Vec::new(),
             latest,
+            pipeline: None,
             net_mark,
         })
     }
@@ -184,6 +188,12 @@ impl Session {
     /// The board as of the current revision, as an immutable snapshot.
     pub fn snapshot(&self) -> Arc<Snapshot> {
         self.latest.load()
+    }
+
+    /// Run `p`'s stages after every commit from now on, starting with the current board.
+    pub fn set_pipeline(&mut self, p: Arc<Pipeline>) {
+        p.on_commit(Arc::new(ChangeSet::whole_board(self.rev)));
+        self.pipeline = Some(p);
     }
 
     /// Attach a derived part computed for revision `rev`. Refused (returns false) unless `rev`
@@ -441,6 +451,9 @@ impl Session {
             self.dirty.drain(..cut);
         }
         let changes = Arc::new(changes);
+        if let Some(p) = &self.pipeline {
+            p.on_commit(changes.clone());
+        }
         self.subscribers.retain(|tx| tx.send(changes.clone()).is_ok());
     }
 
