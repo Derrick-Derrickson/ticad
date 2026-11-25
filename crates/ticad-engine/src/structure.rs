@@ -1193,7 +1193,7 @@ impl Engine {
                 });
             }
         }
-        Ok(format!("added {what} on {} ({} corners){fill}. Undo history was cleared.", layers.join(", "), pts.len()))
+        Ok(format!("added {what} on {} ({} corners){fill}. One undo step.", layers.join(", "), pts.len()))
     }
 
     /// Change settings of the zones (or rule areas) a selector names, then refill.
@@ -1228,7 +1228,7 @@ impl Engine {
         self.scene = None;
         self.route = None;
         self.drc_cache = None;
-        Ok(format!("updated {} zone(s) matching '{sel}'; {fill}. Undo history was cleared.", uuids.len()))
+        Ok(format!("updated {} zone(s) matching '{sel}'; {fill}. One undo step.", uuids.len()))
     }
 
     /// One line per zone and rule area.

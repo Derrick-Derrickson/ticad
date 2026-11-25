@@ -145,7 +145,7 @@ impl Engine {
         }
         self.edit_refs(&[(reference.to_owned(), e.clone())])?;
         Ok(format!(
-            "{reference}: reference {}{}{} (undo history cleared)",
+            "{reference}: reference {}{}{} (one undo step)",
             e.pos.map(|(x, y)| format!("at {x},{y} ")).unwrap_or_default(),
             e.angle.map(|a| format!("r{a} ")).unwrap_or_default(),
             match e.hidden {
@@ -242,7 +242,7 @@ impl Engine {
         if !hidden.is_empty() {
             o.push_str(&format!("; no clear spot for {} ({}): {}", hidden.len(), if hide { "hidden" } else { "left where they were" }, hidden.join(" ")));
         }
-        o.push_str(" (undo history cleared)");
+        o.push_str(" (one undo step)");
         Ok(o)
     }
 }
