@@ -143,7 +143,7 @@ fn req_rul_007_overlapping_rules_resolve_in_documented_order() {
     for (i, (line, level)) in lines.iter().zip(ORDER).enumerate() {
         assert_eq!(line, &format!("{}. {}", i + 1, level.name()));
     }
-    assert_eq!(ORDER, [Level::PadOverride, Level::CustomRule, Level::PairGap, Level::NetClass, Level::BoardMinimum]);
+    assert_eq!(ORDER, [Level::PadOverride, Level::CustomRule, Level::PairGap, Level::NetClass, Level::ZoneClearance, Level::BoardMinimum]);
 
     // Adjacent pair 1: object override (0.25) beats a custom rule (0.3) on a pad.
     let mut b = board(CLR_30, 0.1);
