@@ -45,6 +45,12 @@ pub struct Variant {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resolved {
     pub fitted: bool,
+    /// The component is left out of the bill of materials. A component flag, not a variant
+    /// state: it is the same under every variant and whether or not the part is fitted.
+    pub exclude_from_bom: bool,
+    /// The component is left out of the pick-and-place file. Like `exclude_from_bom`, it is
+    /// independent of the fitted state.
+    pub exclude_from_pos_files: bool,
     /// Every field of the component (Reference and Value included) with the variant's
     /// overrides applied.
     pub fields: BTreeMap<String, String>,
@@ -128,7 +134,12 @@ impl Board {
         if let Some(o) = overlay {
             fields.extend(o.fields.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
-        Some(Resolved { fitted, fields })
+        Some(Resolved {
+            fitted,
+            exclude_from_bom: f.attrs.exclude_from_bom,
+            exclude_from_pos_files: f.attrs.exclude_from_pos_files,
+            fields,
+        })
     }
 }
 
