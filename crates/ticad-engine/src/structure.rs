@@ -952,7 +952,7 @@ impl Engine {
         };
         if let Some(t) = template {
             let src = template_source(t, &vars).map_err(with_note)?;
-            ticad_project::new_from_template(&src, path).map_err(|e| EngineError(e.to_string()))?;
+            ticad_project::new_from_template_with(&src, path, &mut ticad_core::new_uuid).map_err(|e| EngineError(e.to_string()))?;
             self.open(path)?;
             return Ok(format!("created {} from template {}", path.display(), src.display()));
         }

@@ -1,0 +1,6 @@
+ref,x,y,rot,side
+R1,12,12,0,top
+R2,24,20,90,top
+R3,36,12,0,top
+C1,12,30,0,top
+C2,24,30,0,top

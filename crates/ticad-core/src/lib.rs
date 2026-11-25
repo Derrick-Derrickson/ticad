@@ -16,6 +16,6 @@ pub mod snapshot;
 
 pub use branch::Branch;
 pub use changes::ChangeSet;
-pub use ops::{new_uuid, set_uuid_sequence, Op};
+pub use ops::{new_uuid, set_uuid_sequence, uuid_sequence, with_uuid_sequence, Op};
 pub use session::{Session, SessionError};
 pub use snapshot::{Latest, Snapshot};
