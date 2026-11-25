@@ -526,6 +526,8 @@ pub struct Board {
     pub padstacks: Store<crate::padstack::Padstack>,
     pub pad_shapes: Store<crate::padshape::PadShapeDef>,
     pub areas: Store<crate::area::Area>,
+    /// Rooms bound to components (REQ_BRD_140); stored as bindings, see [`crate::area`].
+    pub rooms: Vec<crate::area::Room>,
     pub variants: Store<crate::variant::Variant>,
     pub groups: Store<crate::group::Group>,
     pub fab_notes: Store<crate::fab::FabNote>,

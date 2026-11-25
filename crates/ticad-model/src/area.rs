@@ -134,14 +134,107 @@ impl RuleArea {
     }
 }
 
+/// Board-level extension property holding the rooms, in board order.
+pub const ROOMS_KEY: &str = "rooms";
+
+/// What a room's components are chosen by. The binding is what is stored; the components
+/// follow the board when they are asked for ([`Room::components`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoomBinding {
+    /// Footprints whose `Sheetfile` property names this schematic sheet file.
+    Sheet(String),
+    /// Footprints that belong to this component class.
+    Class(String),
+    /// Members of the group with this name, nested groups included.
+    Group(String),
+}
+
+/// A room: a named area bound to a set of components (REQ_BRD_140).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Room {
+    pub uuid: String,
+    pub name: String,
+    pub binding: RoomBinding,
+}
+
+impl Room {
+    /// The uuids of the footprints the binding selects on `b`, in board order. Evaluated on
+    /// every call, so parts added to the sheet, the class or the group later belong to the room.
+    pub fn components(&self, b: &Board) -> Vec<String> {
+        let select = |pred: &dyn Fn(&crate::footprint::Footprint) -> bool| -> Vec<String> {
+            b.footprints.iter().filter(|f| pred(f)).map(|f| f.uuid.clone()).collect()
+        };
+        match &self.binding {
+            RoomBinding::Sheet(file) => select(&|f| f.prop("Sheetfile") == Some(file.as_str())),
+            RoomBinding::Class(class) => select(&|f| f.component_class.iter().any(|c| c == class)),
+            RoomBinding::Group(name) => {
+                let Some(gi) = b.groups.iter().position(|g| g.name == *name) else { return Vec::new() };
+                let members: std::collections::HashSet<String> = b.members_deep(gi).into_iter().collect();
+                select(&|f| members.contains(&f.uuid))
+            }
+        }
+    }
+}
+
+fn binding_parts(b: &RoomBinding) -> (&'static str, &str) {
+    match b {
+        RoomBinding::Sheet(s) => ("sheet", s),
+        RoomBinding::Class(s) => ("class", s),
+        RoomBinding::Group(s) => ("group", s),
+    }
+}
+
+fn binding_from(kind: &str, value: &str) -> Option<RoomBinding> {
+    match kind {
+        "sheet" => Some(RoomBinding::Sheet(value.to_owned())),
+        "class" => Some(RoomBinding::Class(value.to_owned())),
+        "group" => Some(RoomBinding::Group(value.to_owned())),
+        _ => None,
+    }
+}
+
+fn rooms_value(rooms: &[Room]) -> Value {
+    let s = |x: &str| Value::Str(x.to_owned());
+    Value::List(
+        rooms
+            .iter()
+            .map(|r| {
+                let (kind, value) = binding_parts(&r.binding);
+                Value::List(vec![s(&r.uuid), s(&r.name), s(kind), s(value)])
+            })
+            .collect(),
+    )
+}
+
+fn rooms_from(v: &Value) -> Option<Vec<Room>> {
+    let Value::List(items) = v else { return None };
+    items
+        .iter()
+        .map(|it| {
+            let Value::List(f) = it else { return None };
+            let [Value::Str(uuid), Value::Str(name), Value::Str(kind), Value::Str(value)] = f.as_slice() else {
+                return None;
+            };
+            Some(Room { uuid: uuid.clone(), name: name.clone(), binding: binding_from(kind, value)? })
+        })
+        .collect()
+}
+
 /// Keep-in marks of the board's zones, by zone uuid.
 fn marks(b: &Board) -> BTreeMap<String, KeepIn> {
     b.zones.iter().filter_map(|z| z.keepout.as_ref()?.keep_in.map(|k| (z.uuid.clone(), k))).collect()
 }
 
-/// Read the keep-in marks into the zones of `b`, which must already be read. Absent data
-/// leaves the zones as they are.
+/// Read the keep-in marks into the zones of `b`, which must already be read, and the rooms.
+/// Absent data leaves the zones and the rooms as they are.
 pub fn read(b: &mut Board, root: &Sexpr) {
+    read_marks(b, root);
+    if let Some(rooms) = ext::get_value(root, ROOMS_KEY).as_ref().and_then(rooms_from) {
+        b.rooms = rooms;
+    }
+}
+
+fn read_marks(b: &mut Board, root: &Sexpr) {
     let Some(Value::Map(m)) = ext::get_value(root, KEY) else { return };
     for z in b.zones.iter_mut() {
         let Some(k) = z.keepout.as_mut() else { continue };
@@ -151,9 +244,18 @@ pub fn read(b: &mut Board, root: &Sexpr) {
     }
 }
 
-/// Write the keep-in marks into `root` (the `kicad_pcb` node). With no marks the property is
-/// removed, so a mark whose zone was deleted does not survive.
+/// Write the keep-in marks and the rooms into `root` (the `kicad_pcb` node). With no marks, or
+/// no rooms, the property is removed, so a mark whose zone was deleted does not survive.
 pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
+    write_marks(b, root)?;
+    if b.rooms.is_empty() {
+        ext::remove(root, ROOMS_KEY);
+        return Ok(());
+    }
+    ext::set_value(root, ROOMS_KEY, &rooms_value(&b.rooms))
+}
+
+fn write_marks(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
     let m = marks(b);
     if m.is_empty() {
         ext::remove(root, KEY);
@@ -163,9 +265,9 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
     ext::set_value(root, KEY, &Value::Map(m))
 }
 
-/// True if the keep-in marks differ between `a` and `b`.
+/// True if the keep-in marks or the rooms differ between `a` and `b`.
 pub fn changed(a: &Board, b: &Board) -> bool {
-    marks(a) != marks(b)
+    marks(a) != marks(b) || a.rooms != b.rooms
 }
 
 // Integer geometry in i128, so coordinates in nanometres cannot overflow the products.
