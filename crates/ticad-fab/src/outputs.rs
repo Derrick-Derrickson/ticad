@@ -416,6 +416,8 @@ fn active_view(b: &Board) -> Vec<Footprint> {
 /// A footprint for rendering file-name templates (only `{board}` is meaningful there).
 fn dummy() -> Footprint {
     Footprint {
+        zones: Vec::new(),
+        heights: Default::default(),
         lib_id: String::new(),
         reference: String::new(),
         value: String::new(),

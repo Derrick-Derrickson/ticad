@@ -177,3 +177,26 @@ fn req_out_101_dimension_node_and_anchors_round_trip() {
     assert_eq!(layout(&back, "d-h").texts[0].1, "10");
     assert_eq!(pt(10, 30), dim(&back, "d-h").last[0]);
 }
+
+// req: REQ_OUT_101
+#[test]
+fn req_out_101_orthogonal_crossbar_at_start_plus_height_like_kicad() {
+    // Anchors at different y: pad 1 (10, 20) and pad 2 (15, 23). KiCad puts the horizontal
+    // crossbar at the first anchor's y plus the height, so y = 21 mm, not the larger y (23 mm).
+    let mut b = board();
+    add_dim(&mut b, Dimension::new("d-h", DimKind::Horizontal, pad("pad-1"), pad("pad-2"), 1_000_000));
+    add_dim(&mut b, Dimension::new("d-v", DimKind::Vertical, pad("pad-1"), pad("pad-2"), 1_000_000));
+
+    let h = layout(&b, "d-h");
+    assert_eq!(h.lines[0], (pt(10, 20), pt(10, 21)));
+    assert_eq!(h.lines[1], (pt(15, 23), pt(15, 21)));
+    assert_eq!(h.lines[2], (pt(10, 21), pt(15, 21)));
+    assert_eq!(h.texts[0].1, "5");
+
+    // Vertical: crossbar at x = 10 + 1 = 11 mm, from pad 1's y (20) to pad 2's y (23).
+    let v = layout(&b, "d-v");
+    assert_eq!(v.lines[0], (pt(10, 20), pt(11, 20)));
+    assert_eq!(v.lines[1], (pt(15, 23), pt(11, 23)));
+    assert_eq!(v.lines[2], (pt(11, 20), pt(11, 23)));
+    assert_eq!(v.texts[0].1, "3");
+}

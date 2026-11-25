@@ -116,12 +116,15 @@ impl Dimension {
                     (shift(p, off), shift(q, off))
                 }
             }
+            // KiCad's orthogonal rule (PCB_DIM_ORTHOGONAL::updateGeometry): the crossbar sits at the
+            // first anchor's coordinate plus `height` on the perpendicular axis, so the two anchors
+            // need not share it.
             DimKind::Horizontal => {
-                let y = p.y.max(q.y) + self.height;
+                let y = p.y + self.height;
                 (Point::new(p.x, y), Point::new(q.x, y))
             }
             DimKind::Vertical => {
-                let x = p.x.max(q.x) + self.height;
+                let x = p.x + self.height;
                 (Point::new(x, p.y), Point::new(x, q.y))
             }
         };
@@ -191,6 +194,17 @@ impl Dimension {
             last,
             ..Default::default()
         })
+    }
+}
+
+/// Stores the resolved end points of every dimension as its last known ones. Anchors that do not
+/// resolve keep the value they had.
+pub fn refresh_all(b: &mut Board) {
+    let pts: Vec<Option<[Point; 2]>> = b.dimensions.iter().map(|d| d.anchored_points(b)).collect();
+    for (d, pts) in b.dimensions.iter_mut().zip(pts) {
+        if let Some(pts) = pts {
+            d.last = pts;
+        }
     }
 }
 
@@ -292,4 +306,5 @@ pub fn read(b: &mut Board, root: &Sexpr) {
         d.a = Anchor::decode(a);
         d.b = Anchor::decode(c);
     }
+    refresh_all(b);
 }

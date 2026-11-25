@@ -202,7 +202,13 @@ pub fn fill_all(b: &Board) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
 
 /// `fill_all` with the strip span given: zones whose bounding box is taller than `span` merge
 /// their knockouts strip by strip. `i64::MAX` never splits, which is the unsplit reference.
-pub fn fill_all_with_span(b: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
+pub fn fill_all_with_span(orig: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
+    // Footprint keep-outs take part as zones of a board view (REQ_LIB_045); the view's extra
+    // entries have no fill of their own here, so the output is cut back to the board's zones.
+    // Limitation (follow-up): copper zones inside a footprint are read and kept but not filled;
+    // their fills would need a footprint-frame home and write-back here. Only keep-outs act.
+    let view = orig.with_footprint_keepouts();
+    let b: &Board = &view;
     let idx = CopperIndex::build(&strip_fills(b));
     let mut res = Resolver::new(b);
     // Every obstacle is a candidate of some zone: the whole table is primed before the fills.
@@ -242,6 +248,7 @@ pub fn fill_all_with_span(b: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Point>
             out[zi].push((l, outline.into_iter().map(|p| Point::new(p.x.round() as i64, p.y.round() as i64)).collect()));
         }
     }
+    out.truncate(orig.zones.len());
     (out, stats)
 }
 

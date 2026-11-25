@@ -3458,6 +3458,7 @@ dependencies = [
  "ticad-geom",
  "ticad-project",
  "ticad-sexpr",
+ "ticad-zone",
  "uuid",
 ]
 

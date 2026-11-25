@@ -21,6 +21,13 @@ pub const DEFAULT_PAIRS: [(u8, u8); 7] = [(0, 2), (1, 3), (5, 7), (9, 11), (13, 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayerPairs(pub Vec<(LayerId, LayerId)>);
 
+impl LayerPairs {
+    /// The layer paired with `l`, or `l` itself when it has no pair.
+    pub fn partner(&self, l: LayerId) -> LayerId {
+        self.0.iter().find_map(|&(a, b)| if a == l { Some(b) } else if b == l { Some(a) } else { None }).unwrap_or(l)
+    }
+}
+
 impl Default for LayerPairs {
     fn default() -> Self {
         LayerPairs(DEFAULT_PAIRS.iter().map(|&(a, b)| (LayerId(a), LayerId(b))).collect())
@@ -116,7 +123,7 @@ impl Board {
 
     /// The layer a given one swaps with when a footprint is flipped.
     pub fn flipped(&self, l: LayerId) -> LayerId {
-        self.layer_pairs.0.iter().find_map(|&(a, b)| if a == l { Some(b) } else if b == l { Some(a) } else { None }).unwrap_or(l)
+        self.layer_pairs.partner(l)
     }
 }
 
