@@ -318,8 +318,6 @@ fn bench_refboard(args: &[String]) {
     sayln!("wrote {out}: {} components, {} tracks, {} layers, seed {}", spec.components, spec.tracks, spec.layers, spec.seed);
 }
 
-/// A numeric flag: absent is `Ok(None)`; a missing or unparseable value is an error, because the
-/// thresholds are recorded settings.
 /// ticad bench scale BOARD [--threads 1,2,4,8] [--check] [--min-speedup 5] [--identity-only] [--wait-quiet [S]]
 /// Timed runs wait for a quiet machine and repeat a void run (see `with_quiet`); identity-only
 /// runs never wait.
@@ -373,6 +371,8 @@ fn bench_scale(args: &[String]) {
     }
 }
 
+/// A numeric flag: absent is `Ok(None)`; a missing or unparseable value is an error, because the
+/// thresholds are recorded settings.
 fn num_flag(args: &[String], name: &str) -> Result<Option<f64>, String> {
     let Some(i) = args.iter().position(|a| a == name) else { return Ok(None) };
     match args.get(i + 1).map(|v| v.parse::<f64>()) {

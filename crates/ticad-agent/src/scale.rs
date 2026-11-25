@@ -6,6 +6,20 @@
 //! a pool of one. Only the operation is timed: load and index build are reported separately and
 //! not bounded. Results are hashed after the timer stops. Timed runs are wrapped in the
 //! quiet-machine wait by the caller (T1.151); this module never waits.
+//!
+//! Cold-start costs (first-touch page faults, malloc arena growth, cache misses on the freshly
+//! loaded board, `OnceLock` initialisation such as the glyph table) must not land on the
+//! one-thread reference. Method chosen: a timed measurement first runs every operation once on
+//! one worker with the timings discarded (the warm-up), then runs each worker count
+//! `REPEATS` times and reports the *minimum* time per operation (the fastest repeat, the usual
+//! estimator for a noisy wall clock). An identity-only run has no timings to compare, so it
+//! runs each count once and does not warm up. A repeat whose result differs from the
+//! one-thread result counts as different, so a nondeterministic run cannot hide behind the
+//! fastest repeat.
+//!
+//! The report names the worker count the speed-up is taken at (the largest requested count)
+//! and the cores the machine offers; a count above the core count is flagged, because its
+//! speed-up says nothing about scaling.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -20,6 +34,9 @@ use ticad_model::{LayerId, Point};
 
 /// The operations, in report order.
 pub const OPS: [&str; 4] = ["drc", "zone_fill", "connectivity", "fab_output"];
+
+/// Timed repeats per worker count (the report keeps the fastest).
+pub const REPEATS: usize = 3;
 
 /// One operation at one worker count.
 #[derive(Clone, Debug, PartialEq)]
@@ -51,6 +68,8 @@ pub struct Scale {
     pub timed: bool,
     pub load_secs: f64,
     pub index_secs: f64,
+    /// Cores the machine offers (`available_parallelism`) when measured.
+    pub cores: usize,
     pub rows: Vec<Row>,
 }
 
@@ -63,22 +82,41 @@ pub fn amdahl_serial(speedup: f64, threads: usize) -> Option<f64> {
     Some((1.0 / speedup - 1.0 / n) / (1.0 - 1.0 / n))
 }
 
-/// Rows from timings. The one-thread timing of each operation is the reference.
+/// The fastest time over the repeats of one operation at one worker count.
+fn best_secs(timings: &[Timing], op: &str, threads: usize) -> f64 {
+    timings.iter().filter(|t| t.op == op && t.threads == threads).map(|t| t.secs).fold(f64::INFINITY, f64::min)
+}
+
+/// Rows from timings: one row per operation and worker count, in first-seen order. Repeats of
+/// the same operation and count are collapsed: the time is the fastest repeat, and the row is
+/// identical only when every repeat hashes like the first one-thread run.
 pub fn analyse(timings: &[Timing]) -> Vec<Row> {
-    timings
-        .iter()
-        .map(|t| {
-            let base = timings.iter().find(|r| r.op == t.op && r.threads == 1);
-            let (speedup, identical) = match base {
-                Some(b) => (b.secs / t.secs, b.hash == t.hash),
+    let mut keys: Vec<(&'static str, usize)> = Vec::new();
+    for t in timings {
+        if !keys.contains(&(t.op, t.threads)) {
+            keys.push((t.op, t.threads));
+        }
+    }
+    keys.iter()
+        .map(|&(op, threads)| {
+            let runs = move || timings.iter().filter(move |t| t.op == op && t.threads == threads);
+            let secs = best_secs(timings, op, threads);
+            let reference = timings.iter().find(|r| r.op == op && r.threads == 1);
+            let (speedup, identical) = match reference {
+                Some(b) => (best_secs(timings, op, 1) / secs, runs().all(|t| t.hash == b.hash)),
                 None => (f64::NAN, false),
             };
-            Row { op: t.op, threads: t.threads, secs: t.secs, speedup, serial: amdahl_serial(speedup, t.threads), identical }
+            Row { op, threads, secs, speedup, serial: amdahl_serial(speedup, threads), identical }
         })
         .collect()
 }
 
 impl Scale {
+    /// The largest worker count in the report (the count speed-ups are checked at).
+    pub fn bound_threads(&self) -> usize {
+        self.rows.iter().map(|r| r.threads).max().unwrap_or(1)
+    }
+
     /// The report, one fixed-format line per row.
     pub fn to_text(&self) -> String {
         let mut s = String::new();
@@ -86,6 +124,13 @@ impl Scale {
         let _ = writeln!(s, "board {} ({mode})", self.board);
         let _ = writeln!(s, "load {:.3} s (not bounded)", self.load_secs);
         let _ = writeln!(s, "index build {:.3} s (not bounded)", self.index_secs);
+        if self.timed {
+            let max = self.bound_threads();
+            let _ = writeln!(s, "speed-up bound applies at {max} threads (cores available {})", self.cores);
+            if max > self.cores {
+                let _ = writeln!(s, "WARNING: {max} threads is more than the {} cores; its speed-up is not a scaling measure", self.cores);
+            }
+        }
         let _ = writeln!(s, "{:<12}  {:>7}  {:>9}  {:>9}  {:>11}  {}", "operation", "threads", "time (s)", "speed-up", "serial frac", "identity");
         for r in &self.rows {
             let serial = r.serial.map_or("-".to_string(), |f| format!("{f:.3}"));
@@ -96,14 +141,15 @@ impl Scale {
     }
 
     /// `Err` when a result differs from the one-thread result, or, for a timed report, when an
-    /// operation's speed-up at the largest worker count is below `min_speedup`.
+    /// operation's speed-up at the largest worker count (named in the message) is below
+    /// `min_speedup`.
     pub fn check(&self, min_speedup: f64) -> Result<(), String> {
         let mut bad = Vec::new();
         for r in self.rows.iter().filter(|r| !r.identical) {
             bad.push(format!("{} at {} threads differs from one thread", r.op, r.threads));
         }
         if self.timed {
-            let max = self.rows.iter().map(|r| r.threads).max().unwrap_or(1);
+            let max = self.bound_threads();
             if max <= 1 {
                 return Err("--check needs a thread count above 1".into());
             }
@@ -224,6 +270,8 @@ fn run_ops(board: &std::sync::Arc<ticad_model::Board>, idx: &std::sync::Arc<Copp
 
 /// Measures `board` at each worker count in `threads` (one is always added as the reference).
 /// Timings are only meaningful when `timed` is set and the caller has waited for a quiet machine.
+/// A timed measurement warms up on one worker first and repeats each count `REPEATS` times (see
+/// the module doc); the warm-up timings are discarded.
 pub fn measure(board: &Path, threads: &[usize], timed: bool) -> Result<Scale, String> {
     let mut counts: Vec<usize> = threads.iter().copied().chain(std::iter::once(1)).filter(|&n| n >= 1).collect();
     counts.sort_unstable();
@@ -235,9 +283,26 @@ pub fn measure(board: &Path, threads: &[usize], timed: bool) -> Result<Scale, St
     let t = Instant::now();
     let idx = std::sync::Arc::new(CopperIndex::build(&board_arc));
     let index_secs = t.elapsed().as_secs_f64();
+    let repeats = if timed {
+        // Cold-start costs land here, not on the one-thread reference. Result discarded.
+        run_ops(&board_arc, &idx, 1)?;
+        REPEATS
+    } else {
+        1
+    };
     let mut timings = Vec::new();
     for n in counts {
-        timings.extend(run_ops(&board_arc, &idx, n)?);
+        for _ in 0..repeats {
+            timings.extend(run_ops(&board_arc, &idx, n)?);
+        }
     }
-    Ok(Scale { board: board.file_name().unwrap_or_default().to_string_lossy().into_owned(), timed, load_secs, index_secs, rows: analyse(&timings) })
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    Ok(Scale {
+        board: board.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        timed,
+        load_secs,
+        index_secs,
+        cores,
+        rows: analyse(&timings),
+    })
 }
