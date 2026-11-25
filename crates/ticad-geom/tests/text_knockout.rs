@@ -20,6 +20,7 @@ fn knock_text(s: &str) -> TextItem {
         v: VAlign::Top,
         style: TextStyle { knockout: true, ..TextStyle::default() },
         frame: None,
+        font: None,
     }
 }
 

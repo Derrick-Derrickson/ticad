@@ -19,6 +19,7 @@ fn text(s: &str) -> TextItem {
         v: VAlign::Top,
         style: TextStyle::default(),
         frame: None,
+        font: None,
     }
 }
 

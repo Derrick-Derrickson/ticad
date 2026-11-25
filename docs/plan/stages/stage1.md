@@ -1523,6 +1523,12 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
   keep-out: zone fill avoids it; after `place.move` the fill avoids the new position; round trip).
 - Review focus: no duplicated storage (the board view is derived); UUIDs of footprint zones are
   stable across moves.
+- Limits (follow-ups): only footprint keep-outs act on the board. Copper (non-rule-area) zones in
+  a footprint are read and written back but not filled; their fills need a footprint-frame home
+  and a write-back in `ticad-zone`. The router's keep-out check (`ticad-route`) and the scene
+  renderer (`ticad-render`) still read `Board::zones` only; they move to `Board::areas()` or the
+  derived view in a follow-up. Adding or removing a footprint zone on save is not written yet
+  (only changes to existing ones).
 
 #### T1.091 Text variables [S]
 - Requirements: REQ_BRD_080, REQ_LIB_047, REQ_LIB_101

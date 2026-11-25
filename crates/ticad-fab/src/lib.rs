@@ -11,10 +11,12 @@
 pub mod outputs;
 pub mod gerber_read;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use ticad_geom::par::{par_items, NoCtx};
+use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::geom::{arc_points, pad_polygon};
 use ticad_model::*;
 
@@ -215,11 +217,11 @@ fn pad(out: &mut Vec<Op>, p: &Pad) {
 }
 
 /// A board item that may be drawn on some layer, in the order the Gerber writer draws them.
-#[derive(Clone, Copy)]
 enum Work<'a> {
     Zone(LayerId, &'a [Point]),
-    Graphic(&'a Graphic),
-    Text(&'a ticad_model::annot::TextItem, LayerId),
+    /// Graphics and texts carry their variables resolved (`annot::vars`).
+    Graphic(Cow<'a, Graphic>),
+    Text(Cow<'a, ticad_model::annot::TextItem>, LayerId),
     Pad(&'a Pad),
     Track(&'a Track),
     Via(&'a Via),
@@ -232,10 +234,14 @@ fn work_items(b: &Board) -> Vec<Work<'_>> {
             w.push(Work::Zone(*zl, pts));
         }
     }
-    w.extend(b.graphics.iter().map(Work::Graphic));
-    w.extend(b.texts.iter().map(|t| Work::Text(t, t.layer)));
+    w.extend(b.graphics.iter().map(|g| Work::Graphic(resolved_graphic(b, None, g))));
+    w.extend(b.texts.iter().map(|t| {
+        let t = resolved_text(b, None, t);
+        let layer = t.layer;
+        Work::Text(t, layer)
+    }));
     for f in &b.footprints {
-        w.extend(f.board_graphics().map(|(_, g)| Work::Graphic(g)));
+        w.extend(f.board_graphics().map(|(_, g)| Work::Graphic(resolved_graphic(b, Some(f), g))));
         w.extend(f.pads.iter().map(Work::Pad));
     }
     w.extend(b.tracks.iter().map(Work::Track));
@@ -251,9 +257,9 @@ fn via_spans(v: &Via, l: LayerId, stack: &[LayerId]) -> bool {
 }
 
 fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], out: &mut Vec<Op>) {
-    match *w {
+    match w {
         Work::Zone(zl, pts) => {
-            if zl == l {
+            if *zl == l {
                 region(out, pts.to_vec());
             }
         }
@@ -263,7 +269,7 @@ fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], out: &mut Vec<Op>) {
             }
         }
         Work::Text(t, tl) => {
-            if tl == l {
+            if *tl == l {
                 text(out, t, Point::ZERO, 0.0);
             }
         }

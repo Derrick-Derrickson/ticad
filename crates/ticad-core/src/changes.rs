@@ -87,7 +87,7 @@ impl ChangeSet {
                 }
             }
             Op::Replace(item) => self.modified.push(ItemRef::new(item.kind(), item.uuid())),
-            Op::PlaceFootprint { reference, .. } | Op::SetPadNet { reference, .. } => {
+            Op::PlaceFootprint { reference, .. } | Op::FlipFootprint { reference, .. } | Op::SetPadNet { reference, .. } | Op::SetPadPin { reference, .. } | Op::SetPadPinAt { reference, .. } => {
                 if let Some(uuid) = footprint_uuid(b, reference) {
                     self.modified.push(ItemRef::new(ItemKind::Footprint, uuid));
                 }
@@ -170,7 +170,7 @@ fn op_nets(b: &Board, op: &Op, out: &mut BTreeSet<String>) {
         Op::AddVia(v) => insert_net(b, v.net, out),
         Op::AddPad { pad, .. } => insert_net(b, pad.net, out),
         Op::SetNet { net, .. } | Op::SetPadNet { net, .. } => insert_name(out, net),
-        Op::PlaceFootprint { reference, .. } => {
+        Op::PlaceFootprint { reference, .. } | Op::FlipFootprint { reference, .. } => {
             // Moving a footprint moves every pad, so the nets of all its pads change.
             if let Some(f) = footprint(b, reference) {
                 f.pads.iter().for_each(|p| insert_net(b, p.net, out));
@@ -178,7 +178,7 @@ fn op_nets(b: &Board, op: &Op, out: &mut BTreeSet<String>) {
         }
         Op::Add(item) | Op::Insert { item, .. } | Op::Replace(item) => item_nets(b, item, out),
         Op::Group(ops) => ops.iter().for_each(|o| op_nets(b, o, out)),
-        Op::RemoveTrack { .. } | Op::RemoveVia { .. } | Op::Remove(_) | Op::SetZoneFills { .. } | Op::SetSetting { .. } => {}
+        Op::RemoveTrack { .. } | Op::RemoveVia { .. } | Op::Remove(_) | Op::SetZoneFills { .. } | Op::SetSetting { .. } | Op::SetPadPin { .. } | Op::SetPadPinAt { .. } => {}
     }
 }
 
@@ -222,12 +222,30 @@ fn op_layers(b: &Board, op: &Op, out: &mut LayerSet) -> bool {
             }
         }
         Op::RemoveVia { .. } | Op::Remove(_) => {}
+        Op::SetPadPinAt { reference, index, .. } => {
+            if let Some(p) = footprint(b, reference).and_then(|f| f.pads.get(*index)) {
+                *out = out.union(p.layers);
+            }
+        }
         Op::PlaceFootprint { reference, .. } => {
             if let Some(f) = footprint(b, reference) {
                 footprint_layers(f, out);
             }
         }
-        Op::SetPadNet { reference, pad, .. } => {
+        Op::FlipFootprint { reference, .. } => {
+            // The footprint's layers before the flip, and the layers they are paired with.
+            if let Some(f) = footprint(b, reference) {
+                let mut before = LayerSet::EMPTY;
+                footprint_layers(f, &mut before);
+                for i in 0..=127u8 {
+                    if before.contains(LayerId(i)) {
+                        out.insert(LayerId(i));
+                        out.insert(b.flipped(LayerId(i)));
+                    }
+                }
+            }
+        }
+        Op::SetPadNet { reference, pad, .. } | Op::SetPadPin { reference, pad, .. } => {
             if let Some(f) = footprint(b, reference) {
                 for p in f.pads.iter().filter(|p| p.number == *pad) {
                     *out = out.union(p.layers);
