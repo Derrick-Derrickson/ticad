@@ -23,6 +23,7 @@ fn net(b: &mut Board, name: &str) -> NetId {
 
 fn pad(number: &str, net: NetId) -> Pad {
     Pad {
+        mask_paste: Default::default(),
         number: number.into(),
         kind: PadKind::Smd,
         shape: PadShape::Rect,
@@ -52,6 +53,7 @@ fn pad(number: &str, net: NetId) -> Pad {
 fn footprint(reference: &str, a: NetId, b: NetId) -> Footprint {
     Footprint {
         overrides: Default::default(),
+        mask_paste: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),

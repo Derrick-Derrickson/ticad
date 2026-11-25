@@ -308,7 +308,7 @@ impl Resolver {
     /// the board's `pad_to_mask`.
     pub fn mask_expansion(b: &Board, fp: u32, pad: u32) -> Nm {
         let f = &b.footprints[fp as usize];
-        f.pads[pad as usize].effective(f).mask_margin.unwrap_or(b.rules.pad_to_mask)
+        ticad_model::pad::resolve_mask_paste(b, f, &f.pads[pad as usize]).mask_margin
     }
 
     /// Thermal relief of pad `pad` of footprint `fp` connected to `zone`.

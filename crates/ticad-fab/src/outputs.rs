@@ -420,6 +420,7 @@ fn active_view(b: &Board) -> Vec<Footprint> {
 fn dummy() -> Footprint {
     Footprint {
         overrides: Default::default(),
+        mask_paste: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),

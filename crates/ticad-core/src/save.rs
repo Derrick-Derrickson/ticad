@@ -875,6 +875,35 @@ fn patch_pad_pins(node: &Sexpr, f: &Footprint) -> Sexpr {
     n
 }
 
+/// The per-side mask and paste switches have no KiCad node: the footprint's own and each pad's (keyed
+/// by the pad's uuid) are footprint extension properties. With `o` only what changed is written;
+/// without it every switch that is set is.
+fn patch_mask_paste_ext(node: &Sexpr, f: &Footprint, o: Option<&Footprint>) -> Sexpr {
+    use ticad_model::pad::{pad_sides_key, sides_value, FOOTPRINT_SIDES_KEY};
+    fn write(n: &mut Sexpr, key: &str, v: Option<ticad_model::ext::Value>) {
+        match v {
+            Some(v) => {
+                let _ = ticad_model::ext::set_value(n, key, &v);
+            }
+            None => {
+                ticad_model::ext::remove(n, key);
+            }
+        }
+    }
+    let mut n = node.clone();
+    let fp_new = sides_value(&f.mask_paste);
+    if o.is_none_or(|o| sides_value(&o.mask_paste) != fp_new) {
+        write(&mut n, FOOTPRINT_SIDES_KEY, fp_new);
+    }
+    for (i, p) in f.pads.iter().enumerate().filter(|(_, p)| !p.uuid.is_empty()) {
+        let new = sides_value(&p.mask_paste);
+        if o.is_none_or(|o| o.pads.get(i).is_none_or(|op| sides_value(&op.mask_paste) != new)) {
+            write(&mut n, &pad_sides_key(&p.uuid), new);
+        }
+    }
+    n
+}
+
 /// Pad-to-die lengths have no KiCad node: they are footprint extension properties keyed by the
 /// pad's uuid. Only pads whose length changed are written.
 fn patch_pad_to_die(node: &Sexpr, f: &Footprint, o: &Footprint) -> Sexpr {
@@ -1049,6 +1078,13 @@ fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: 
     if ch(&|o| o.mask_margin != p.mask_margin) {
         put(node, &["solder_mask_margin"], length("solder_mask_margin", p.mask_margin), &PAD_TAIL[5..]);
     }
+    if ch(&|o| o.mask_paste.paste_margin != p.mask_paste.paste_margin) {
+        put(node, &["solder_paste_margin"], length("solder_paste_margin", p.mask_paste.paste_margin), &PAD_TAIL[6..]);
+    }
+    if ch(&|o| o.mask_paste.paste_ratio != p.mask_paste.paste_ratio) {
+        let v = p.mask_paste.paste_ratio.map(|r| l(vec![a("solder_paste_margin_ratio"), a(fmt_ratio(r))])).into_iter().collect();
+        put(node, &["solder_paste_margin_ratio"], v, &PAD_TAIL[6..]);
+    }
     if ch(&|o| o.thermal_bridge_width != p.thermal_bridge_width) {
         put(node, &["thermal_bridge_width", "thermal_width"], length("thermal_bridge_width", p.thermal_bridge_width), &PAD_TAIL[7..]);
     }
@@ -1220,6 +1256,7 @@ fn footprint_node(b: &Board, nf: &NetFmtHandle, f: &Footprint) -> Sexpr {
     for z in &f.zones {
         n.as_list_mut().unwrap().push(zone_node(b, nf, &f.zone_on_board(z), None));
     }
+    n = patch_mask_paste_ext(&n, f, None);
     let _ = ticad_model::padstack::write_footprint(&mut n, f);
     n
 }
@@ -1265,6 +1302,11 @@ fn patch_footprint_attrs(n: &mut Sexpr, f: &Footprint, o: Option<&Footprint>) {
             let v = if f.keywords.is_empty() { vec![] } else { vec![l(vec![a("tags"), st(&f.keywords)])] };
             put(n, &["tags"], v, &FP_TAIL[1..]);
         }
+    }
+    // The footprint's own paste ratio (its margins are `overrides`; before `attr`, as KiCad writes them).
+    if ch(&|o| o.mask_paste.paste_ratio != f.mask_paste.paste_ratio) {
+        let v = f.mask_paste.paste_ratio.map(|r| l(vec![a("solder_paste_margin_ratio"), a(fmt_ratio(r))])).into_iter().collect();
+        put(n, &["solder_paste_margin_ratio"], v, &FP_TAIL[3..]);
     }
     if ch(&|o| o.attrs != f.attrs) {
         let words = f.attrs.to_words();
@@ -1317,6 +1359,9 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
     }
     if f.pads.iter().zip(&o.pads).any(|(a, c)| a.pad_to_die != c.pad_to_die) {
         n = patch_pad_to_die(&n, f, o);
+    }
+    if f.mask_paste != o.mask_paste || f.pads.iter().zip(&o.pads).any(|(a, c)| a.mask_paste != c.mask_paste) {
+        n = patch_mask_paste_ext(&n, f, Some(o));
     }
     patch_footprint_graphics(&mut n, b, nf, f, o);
     patch_footprint_zones(&mut n, b, nf, f, o);
