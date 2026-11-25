@@ -36,6 +36,9 @@ pub struct Session {
     subscribers: Vec<mpsc::Sender<Arc<ChangeSet>>>,
     /// The newest snapshot, shared with readers; republished after every commit.
     latest: Arc<Latest>,
+    /// Length of the net table when history last moved (a commit, undo or redo): names past it
+    /// were interned since, and belong to the next commit.
+    net_mark: usize,
 }
 
 /// Bounding box of the geometry an op refers to on board `b` (None = unknown or everywhere).
@@ -146,6 +149,7 @@ impl Session {
         let path = path.as_ref();
         let (board, tree, notes) = ticad_model::read::load_with_notes(path).map_err(|e| SessionError(format!("{}: {e}", path.display())))?;
         let latest = Arc::new(Latest::new(Arc::new(Snapshot::new(0, Arc::new(board.clone())))));
+        let net_mark = board.nets.len();
         Ok(Session {
             orig_board: board.clone(),
             board,
@@ -162,6 +166,7 @@ impl Session {
             saved_rev: 0,
             subscribers: Vec::new(),
             latest,
+            net_mark,
         })
     }
 
@@ -191,18 +196,26 @@ impl Session {
         crate::save::update_tree(&self.tree, &self.orig_board, &self.board)
     }
 
-    /// Replace the board with one built from `tree` (structural edits the op set cannot express:
-    /// new footprints, a new outline). Undo history and checkpoints are cleared.
-    pub fn restructure(&mut self, tree: Sexpr) -> Result<(), SessionError> {
-        let board = ticad_model::read::board_from_tree(&tree, self.path.as_deref()).map_err(|e| SessionError(e.to_string()))?;
-        self.orig_board = board.clone();
-        self.board = board;
-        self.tree = tree;
-        self.hist.clear();
-        self.checkpoints.clear();
-        self.index = None;
-        self.touch_whole_board();
-        Ok(())
+    /// The nets of this board by the numbers a numbered-net file gives them now (the numbers
+    /// `save` writes). Pass the result to [`Session::item_from_node`] for nodes that refer to nets
+    /// by number.
+    pub fn legacy_nets(&mut self) -> std::collections::HashMap<String, ticad_model::NetId> {
+        let tree = self.current_tree();
+        let mut map = std::collections::HashMap::new();
+        for n in tree.children("net") {
+            if let (Some(Sexpr::Atom(num)), Some(name)) = (n.arg(0), n.arg(1)) {
+                let id = self.board.intern_net(name.as_str().unwrap_or(""));
+                map.insert(num.clone(), id);
+            }
+        }
+        map
+    }
+
+    /// Read one board element from its `.kicad_pcb` node, ready to be the item of an `Op::Add`,
+    /// `Op::Insert` or `Op::Replace`. Its nets are interned in this board; `legacy` is from
+    /// [`Session::legacy_nets`]. None if the node is not a kind of item.
+    pub fn item_from_node(&mut self, node: &Sexpr, legacy: &std::collections::HashMap<String, ticad_model::NetId>) -> Option<ticad_model::Item> {
+        ticad_model::read::item_from_node(&mut self.board, node, legacy)
     }
 
     pub fn rev(&self) -> u64 {
@@ -257,6 +270,10 @@ impl Session {
     }
 
     fn commit(&mut self, title: Option<&str>, group: Vec<Op>) -> Result<(), SessionError> {
+        // Nothing to change (a refill that found no difference): no revision and no undo step.
+        if group.is_empty() {
+            return Ok(());
+        }
         let mut inv = Vec::with_capacity(group.len());
         let mut changes = ChangeSet::new(self.rev + 1);
         for op in group {
@@ -273,6 +290,7 @@ impl Session {
                         let r = ops::apply(&mut self.board, i);
                         debug_assert!(r.is_ok(), "rollback failed: {r:?}");
                     }
+                    self.board.truncate_nets(self.net_mark);
                     return Err(e.into());
                 }
             }
@@ -280,14 +298,24 @@ impl Session {
         inv.reverse();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
         let title = title.map_or_else(|| label(&inv), str::to_owned);
-        self.hist.push(title, self.user, inv);
+        let nets = self.new_net_names();
+        self.hist.push(title, self.user, inv, nets);
         self.touch(changes);
         Ok(())
+    }
+
+    /// Names interned since history last moved, which the commit being made takes over.
+    fn new_net_names(&mut self) -> Vec<String> {
+        let from = self.net_mark.min(self.board.nets.len());
+        let names = self.board.nets[from..].to_vec();
+        self.net_mark = self.board.nets.len();
+        names
     }
 
     /// Replace the whole board (e.g. accepting an agent's branch) as one revision.
     pub fn replace_board(&mut self, b: Board) {
         self.board = b;
+        self.net_mark = self.board.nets.len();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
         self.hist.clear();
         self.touch_whole_board();
@@ -331,16 +359,27 @@ impl Session {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some((i, g)) = self.hist.step_back() else { return false };
+        let Some((i, g, nets)) = self.hist.step_back() else { return false };
+        // Names interned since the last commit belong to no entry: drop them first.
+        self.board.truncate_nets(self.net_mark);
         let (inv, changes) = self.replay(g);
+        // The names this commit interned leave the net table with it.
+        self.board.truncate_nets(self.board.nets.len().saturating_sub(nets.len()));
+        self.net_mark = self.board.nets.len();
         self.hist.put(i, inv);
         self.touch(changes);
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some((i, g)) = self.hist.step_forward() else { return false };
+        let Some((i, g, nets)) = self.hist.step_forward() else { return false };
+        self.board.truncate_nets(self.net_mark);
+        // The same names, in the same order, so they get the ids the commit's operations use.
+        for n in &nets {
+            self.board.intern_net(n);
+        }
         let (inv, changes) = self.replay(g);
+        self.net_mark = self.board.nets.len();
         self.hist.put(i, inv);
         self.touch(changes);
         true
@@ -386,6 +425,7 @@ impl Session {
     pub fn restore(&mut self, name: &str) -> Result<(), SessionError> {
         let b = self.checkpoints.get(name).ok_or_else(|| SessionError(format!("no checkpoint '{name}'")))?.clone();
         self.board = b;
+        self.net_mark = self.board.nets.len();
         self.hist.clear();
         self.touch_whole_board();
         Ok(())

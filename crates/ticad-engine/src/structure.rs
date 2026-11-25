@@ -5,6 +5,7 @@
 use crate::{unrouted_count, Engine, EngineError, R};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use ticad_core::ops::ItemRef;
 use ticad_core::Op;
 use ticad_model::*;
 use ticad_project::{PathVarError, PathVars, Project, read_user_vars, vars_from_table};
@@ -321,6 +322,19 @@ fn prop_node(k: &str, v: &str) -> Sexpr {
     ])
 }
 
+/// The visible reference designator of a footprint that the library gives none.
+fn reference_node(reference: &str) -> Sexpr {
+    l(vec![
+        at("property"),
+        st("Reference"),
+        st(reference),
+        l(vec![at("at"), at("0"), at("-1.5"), at("0")]),
+        l(vec![at("layer"), st("F.SilkS")]),
+        uuid_node(),
+        l(vec![at("effects"), l(vec![at("font"), l(vec![at("size"), at("1"), at("1")]), l(vec![at("thickness"), at("0.15")])])]),
+    ])
+}
+
 /// Set (or add) properties on an existing board footprint node.
 fn set_props(node: &mut Sexpr, props: &[(String, String)]) {
     let Some(list) = node.as_list_mut() else { return };
@@ -404,6 +418,10 @@ fn footprint_node(m: &Sexpr, c: &NetComp, pos: (f64, f64), fields: &ticad_fab::o
     // Sourcing fields from the netlist, as hidden properties after the existing ones.
     let insert_at = out.iter().rposition(|x| x.is("property")).map(|i| i + 1).unwrap_or(5.min(out.len()));
     let mut extra = Vec::new();
+    // A library footprint without a reference property still needs its designator.
+    if !have.contains("reference") {
+        extra.push(reference_node(&c.reference));
+    }
     for (k, v) in c.props.iter().filter(|(k, _)| fields.carries(k) && !have.contains(&k.to_ascii_lowercase())) {
         extra.push(prop_node(k, v));
     }
@@ -434,10 +452,13 @@ impl Engine {
         let mut not_found: Vec<String> = Vec::new();
         // Footprint -> (references, why) for the ones that could not be added.
         let mut failed: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
+        // Everything this import changes, as operations: one commit, one undo step.
+        let mut group: Vec<Op> = Vec::new();
+        let numbers = self.s_mut()?.legacy_nets();
         if !missing.is_empty() {
             let fl = FootprintLibs::new(libs, board_path.as_deref());
             let mut cache: BTreeMap<String, Result<Sexpr, String>> = BTreeMap::new();
-            let mut nodes = Vec::new();
+            let mut added_fps: Vec<Footprint> = Vec::new();
             for c in &missing {
                 if c.footprint.is_empty() {
                     not_found.push(format!("{} (the netlist gives no footprint)", c.reference));
@@ -450,7 +471,10 @@ impl Engine {
                 match m {
                     Ok(m) => match footprint_node(m, c, (0.0, 0.0), &cfg.fields) {
                         Ok(n) => {
-                            nodes.push(n);
+                            let Some(Item::Footprint(f)) = self.s_mut()?.item_from_node(&n, &numbers) else {
+                                return Err(EngineError(format!("{}: the library footprint did not read back", c.footprint)));
+                            };
+                            added_fps.push(f);
                             added.push(c.reference.clone());
                         }
                         Err(e) => failed.entry(c.footprint.clone()).or_insert_with(|| (Vec::new(), e)).0.push(c.reference.clone()),
@@ -461,21 +485,9 @@ impl Engine {
             for (fp, (refs, why)) in failed {
                 not_found.push(format!("{fp} for {}: {why}", refs.join(" ")));
             }
-            if !nodes.is_empty() {
-                let s = self.s_mut()?;
-                let mut tree = s.current_tree();
-                let list = tree.as_list_mut().ok_or_else(|| EngineError("bad board tree".into()))?;
-                // After the last footprint (or before the first track), as KiCad orders them.
-                let pos = list.iter().rposition(|x| x.is("footprint")).map(|i| i + 1).or_else(|| list.iter().position(|x| x.is("segment") || x.is("via") || x.is("arc") || x.is("zone") || x.is("gr_line") || x.is("gr_rect"))).unwrap_or(list.len());
-                for (k, n) in nodes.into_iter().enumerate() {
-                    list.insert(pos + k, n);
-                }
-                // Nets the new pads will need are declared by the save path; just rebuild.
-                s.restructure(tree).map_err(|e| EngineError(e.0))?;
-                self.scene = None;
-                self.route = None;
-                self.drc_cache = None;
-                self.arrange_new(&added)?;
+            if !added_fps.is_empty() {
+                group.extend(added_fps.iter().map(|f| Op::Add(Item::Footprint(f.clone()))));
+                group.extend(self.arrange_ops(&added_fps)?);
             }
         }
         // Netlist fields onto footprints already on the board ([fields] chooses which).
@@ -491,21 +503,24 @@ impl Engine {
         let fields_updated = updates.len();
         if !updates.is_empty() {
             let s = self.s_mut()?;
+            let numbers = s.legacy_nets();
             let mut tree = s.current_tree();
             if let Some(list) = tree.as_list_mut() {
                 for n in list.iter_mut().filter(|x| x.is("footprint")) {
                     if let Some(ch) = n.child_str("uuid").and_then(|u| updates.get(u)).cloned() {
                         set_props(n, &ch);
+                        let item = s.item_from_node(n, &numbers).ok_or_else(|| EngineError("a footprint did not read back after its fields changed".into()))?;
+                        group.push(Op::Replace(item));
                     }
                 }
             }
-            s.restructure(tree).map_err(|e| EngineError(e.0))?;
-            self.scene = None;
-            self.route = None;
-            self.drc_cache = None;
         }
-        // Pad nets.
-        let b = self.board()?;
+        // Pad nets, planned on the board as the commit below will leave it.
+        let mut planned = self.board()?.clone();
+        for op in &group {
+            ticad_core::ops::apply(&mut planned, op.clone()).map_err(|e| EngineError(e.0))?;
+        }
+        let b = &planned;
         let mut ops = Vec::new();
         let mut pins_without_pad: Vec<String> = Vec::new();
         // Pin function and type: every pad sharing a number is compared with the netlist, not only
@@ -584,7 +599,14 @@ impl Engine {
         // Net changes and pin-data changes are counted apart; both are in one undo step.
         let n = ops.iter().filter(|o| matches!(o, Op::SetPadNet { .. })).count();
         let n_pins = ops.iter().filter(|o| matches!(o, Op::SetPadPinAt { .. })).count();
-        self.apply(ops)?;
+        group.extend(ops);
+        let touched = !group.is_empty();
+        self.apply(group)?;
+        if touched {
+            self.scene = None;
+            self.route = None;
+            self.drc_cache = None;
+        }
         let comps: BTreeSet<&str> = nl.comps.iter().map(|c| c.reference.as_str()).collect();
         let b = self.board()?;
         // Board-only footprints (mounting holes, logos, ...) are not netlist parts: kept, not reported.
@@ -637,17 +659,18 @@ impl Engine {
         Ok(o)
     }
 
-    /// Lay newly added footprints out in rows to the right of the board, by courtyard size.
-    fn arrange_new(&mut self, refs: &[String]) -> R<()> {
+    /// Placements that lay newly added footprints (not yet on the board) out in rows to the right
+    /// of the board, by courtyard size.
+    fn arrange_ops(&self, added: &[Footprint]) -> R<Vec<Op>> {
         let b = self.board()?;
-        let new: BTreeSet<&str> = refs.iter().map(String::as_str).collect();
+        let new: BTreeSet<&str> = added.iter().map(|f| f.reference.as_str()).collect();
         let others = b.footprints.iter().filter(|f| !new.contains(f.reference.as_str()));
         let mut area = b.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS).fold(Rect::EMPTY, |r, g| r.union(&ticad_model::geom::graphic_bbox(g)));
         if area.is_empty() {
             area = others.fold(Rect::EMPTY, |r, f| r.union(&crate::courtyard(f)));
         }
         let (x0, y0, row_w) = if area.is_empty() { (0, 0, 80_000_000) } else { (area.max.x + 5_000_000, area.min.y, area.width().max(area.height()).max(60_000_000)) };
-        let mut items: Vec<(&Footprint, Rect)> = b.footprints.iter().filter(|f| new.contains(f.reference.as_str())).map(|f| (f, crate::courtyard(f))).collect();
+        let mut items: Vec<(&Footprint, Rect)> = added.iter().map(|f| (f, crate::courtyard(f))).collect();
         items.sort_by_key(|(f, r)| (std::cmp::Reverse(r.height()), f.reference.clone()));
         let gap = 1_000_000;
         let (mut x, mut y, mut row_h) = (x0, y0, 0);
@@ -666,7 +689,7 @@ impl Engine {
             x += w + gap;
             row_h = row_h.max(h);
         }
-        self.apply(ops)
+        Ok(ops)
     }
 
     /// Place footprints from a table: CSV/TSV with a header naming ref, x, y and optionally
@@ -739,12 +762,9 @@ impl Engine {
 
     /// Replace the board outline (Edge.Cuts) with a polygon, or a rectangle with corner radius.
     pub fn set_outline(&mut self, shape: Outline) -> R<String> {
-        let s = self.s_mut()?;
-        let mut tree = s.current_tree();
-        let list = tree.as_list_mut().ok_or_else(|| EngineError("bad board tree".into()))?;
-        let before = list.len();
-        list.retain(|x| !(x.head().is_some_and(|h| h.starts_with("gr_")) && x.child("layer").and_then(|l| l.arg(0)).and_then(|a| a.as_str()) == Some("Edge.Cuts")));
-        let removed = before - list.len();
+        let numbers = self.s_mut()?.legacy_nets();
+        let mut ops: Vec<Op> = self.board()?.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS).map(|g| Op::Remove(ItemRef::new(ItemKind::Graphic, g.uuid.clone()))).collect();
+        let removed = ops.len();
         let stroke = || l(vec![at("stroke"), l(vec![at("width"), at("0.05")]), l(vec![at("type"), at("default")])]);
         let edge = || l(vec![at("layer"), st("Edge.Cuts")]);
         let line = |a: (f64, f64), b: (f64, f64)| l(vec![at("gr_line"), xy("start", a.0, a.1), xy("end", b.0, b.1), stroke(), edge(), uuid_node()]);
@@ -780,11 +800,11 @@ impl Engine {
                 desc = format!("{}-sided polygon", pts.len());
             }
         }
-        let pos = list.iter().rposition(|x| x.head().is_some_and(|h| h.starts_with("gr_")) || x.is("footprint")).map(|i| i + 1).unwrap_or(list.len());
-        for (k, n) in new.into_iter().enumerate() {
-            list.insert(pos + k, n);
+        for n in &new {
+            let item = self.s_mut()?.item_from_node(n, &numbers).ok_or_else(|| EngineError("an outline item did not read back".into()))?;
+            ops.push(Op::Add(item));
         }
-        s.restructure(tree).map_err(|e| EngineError(e.0))?;
+        self.apply(ops)?;
         self.scene = None;
         self.route = None;
         self.drc_cache = None;
@@ -1140,9 +1160,9 @@ impl Engine {
         node.push(l(vec![at("polygon"), l(ptsn)]));
         let mut node = l(node);
         apply_zone_settings(&mut node, z);
-        let pos = list.iter().rposition(|x| x.is("zone") || x.is("segment") || x.is("via") || x.is("arc") || x.is("footprint")).map(|i| i + 1).unwrap_or(list.len());
-        list.insert(pos, node);
-        s.restructure(tree).map_err(|e| EngineError(e.0))?;
+        let numbers = s.legacy_nets();
+        let item = s.item_from_node(&node, &numbers).ok_or_else(|| EngineError("the zone did not read back as a zone".into()))?;
+        s.apply(vec![Op::Add(item)]).map_err(|e| EngineError(e.0))?;
         self.scene = None;
         self.route = None;
         self.drc_cache = None;
@@ -1172,15 +1192,19 @@ impl Engine {
             return Err(EngineError(format!("no zone matches '{sel}' (use a zone name, NET, NET@LAYER or a uuid prefix; ?z lists them)")));
         }
         let s = self.s_mut()?;
+        let numbers = s.legacy_nets();
         let mut tree = s.current_tree();
+        let mut ops = Vec::new();
         if let Some(list) = tree.as_list_mut() {
             for n in list.iter_mut().filter(|x| x.is("zone")) {
                 if n.child_str("uuid").is_some_and(|u| uuids.iter().any(|x| x == u)) {
                     apply_zone_settings(n, z);
+                    let item = s.item_from_node(n, &numbers).ok_or_else(|| EngineError("a zone did not read back after its settings changed".into()))?;
+                    ops.push(Op::Replace(item));
                 }
             }
         }
-        s.restructure(tree).map_err(|e| EngineError(e.0))?;
+        s.apply(ops).map_err(|e| EngineError(e.0))?;
         self.scene = None;
         self.route = None;
         self.drc_cache = None;
