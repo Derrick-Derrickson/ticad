@@ -65,7 +65,10 @@ impl Resolver {
         match it {
             // Only pads (incl. footprint-level overrides) override clearance in KiCad's DRC;
             // a zone's own clearance drives the filler, not DRC.
-            ItemRef::Pad { fp, pad } => b.footprints[fp as usize].pads[pad as usize].clearance,
+            ItemRef::Pad { fp, pad } => {
+                let f = &b.footprints[fp as usize];
+                f.pads[pad as usize].effective(f).clearance
+            }
             _ => None,
         }
     }
@@ -127,7 +130,7 @@ impl Resolver {
             .filter_map(|c| c.clearance)
             .chain([b.rules.clearance, b.rules.min_clearance])
             .chain(b.zones.iter().map(|z| z.clearance))
-            .chain(b.footprints.iter().flat_map(|f| f.pads.iter().filter_map(|p| p.clearance)))
+            .chain(b.footprints.iter().flat_map(|f| f.pads.iter().filter_map(|p| p.effective(f).clearance)))
             .max()
             .unwrap_or(0)
             .max(max_custom)
@@ -304,7 +307,8 @@ impl Resolver {
     /// Solder mask expansion of pad `pad` of footprint `fp`: the pad's `mask_margin` in place of
     /// the board's `pad_to_mask`.
     pub fn mask_expansion(b: &Board, fp: u32, pad: u32) -> Nm {
-        b.footprints[fp as usize].pads[pad as usize].mask_margin.unwrap_or(b.rules.pad_to_mask)
+        let f = &b.footprints[fp as usize];
+        f.pads[pad as usize].effective(f).mask_margin.unwrap_or(b.rules.pad_to_mask)
     }
 
     /// Thermal relief of pad `pad` of footprint `fp` connected to `zone`.
