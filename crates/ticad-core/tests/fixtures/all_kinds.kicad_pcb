@@ -1,0 +1,167 @@
+(kicad_pcb
+	(version 20240108)
+	(generator "test")
+	(generator_version "8.0")
+	(general
+		(thickness 1.6)
+		(legacy_teardrops no)
+	)
+	(paper "A4")
+	(layers
+		(0 "F.Cu" signal)
+		(2 "B.Cu" signal)
+		(44 "Edge.Cuts" user)
+	)
+	(setup
+		(pad_to_mask_clearance 0)
+	)
+	(segment
+		(start 1 1)
+		(end 5 1)
+		(width 0.25)
+		(layer "F.Cu")
+		(net "")
+		(uuid "t1")
+	)
+	(via
+		(at 3 3)
+		(size 0.8)
+		(drill 0.4)
+		(layers "F.Cu" "B.Cu")
+		(net "")
+		(uuid "v1")
+	)
+	(gr_line
+		(start 0 0)
+		(end 10 0)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(layer "Edge.Cuts")
+		(uuid "g1")
+	)
+	(zone
+		(net "")
+		(net_name "")
+		(layer "F.Cu")
+		(uuid "z1")
+		(name "")
+		(hatch edge 0.5)
+		(connect_pads
+			(clearance 0.2)
+		)
+		(min_thickness 0.25)
+		(fill yes
+			(thermal_gap 0.5)
+			(thermal_bridge_width 0.5)
+		)
+		(polygon
+			(pts
+				(xy 0 0) (xy 40 0) (xy 40 40) (xy 0 40)
+			)
+		)
+		(filled_polygon
+			(layer "F.Cu")
+			(pts
+				(xy 0 0) (xy 40 0) (xy 40 40)
+			)
+		)
+	)
+	(footprint "Lib:R"
+		(layer "F.Cu")
+		(uuid "fp1")
+		(at 12 22)
+		(property "Reference" "R1"
+			(at 0 -2)
+			(layer "F.SilkS")
+			(uuid "r1")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(pad "1" smd rect
+			(at -1 0)
+			(size 1 1)
+			(layers "F.Cu" "F.Mask")
+			(net "")
+			(uuid "p1")
+		)
+	)
+	(gr_text "NOTE"
+		(at 5 5 0)
+		(layer "F.SilkS")
+		(uuid "tx1")
+		(effects
+			(font
+				(size 1.5 1.5)
+				(thickness 0.3)
+			)
+		)
+	)
+	(gr_text "REV A"
+		(at 0 0 0)
+		(layer "F.SilkS")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+		(uuid "tx2")
+	)
+	(group "old"
+		(id "g-old")
+		(members "x1" "x2")
+	)
+	(dimension
+		(type aligned)
+		(layer "Dwgs.User")
+		(uuid "dm1")
+		(pts
+			(xy 0 0) (xy 0 0)
+		)
+		(height 0)
+		(format
+			(prefix "")
+			(suffix "")
+			(units 2)
+		)
+		(style
+			(arrow_length 1)
+			(extension_offset 0)
+			(keep_text_aligned yes)
+		)
+	)
+	(table
+		(column_count 0)
+		(border
+			(external yes)
+			(header no)
+			(stroke
+				(width 0.15)
+				(type solid)
+			)
+		)
+		(separators
+			(rows yes)
+			(cols yes)
+			(stroke
+				(width 0.15)
+				(type solid)
+			)
+		)
+		(column_widths)
+		(row_heights)
+		(cells)
+		(layer "Cmts.User")
+		(uuid "tb1")
+	)
+	(property "ticad:items" "{\"areas\":[\"ar1\"],\"barcodes\":[{\"angle\":\"0\",\"at_x\":0nm,\"at_y\":0nm,\"content\":\"TICAD\",\"ecc\":\"M\",\"height\":5000000nm,\"inverted\":false,\"kind\":\"code128\",\"layer\":\"F.SilkS\",\"module\":250000nm,\"quiet\":2500000nm,\"uuid\":\"bc1\"}],\"fab_notes\":[\"fn1\"],\"pad_shapes\":[\"sh1\"],\"padstacks\":[{\"mode\":\"normal\",\"uuid\":\"ps1\"}],\"stackups\":[\"stk1\"]}")
+	(property "ticad:net_groups" "{\"groups\":[{\"members\":[],\"name\":\"BUS\"}],\"matched\":[]}")
+	(property "ticad:regions" "[{\"kind\":\"rigid\",\"name\":\"Rule area\",\"outline\":[],\"stack\":{\"copper_finish\":\"None\",\"dielectric_constraints\":false,\"layers\":[{\"kind\":\"silkscreen\",\"name\":\"F.SilkS\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"White\",\"locked\":false,\"material\":\"\",\"thickness\":0nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"paste\",\"name\":\"F.Paste\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"locked\":false,\"material\":\"\",\"thickness\":0nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"solder_mask\",\"name\":\"F.Mask\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"Green\",\"locked\":false,\"material\":\"\",\"thickness\":10000nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"copper\",\"name\":\"F.Cu\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"locked\":false,\"material\":\"\",\"thickness\":35000nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"dielectric\",\"name\":\"dielectric 1\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"epsilon_r\":\"4.5\",\"locked\":false,\"loss_tangent\":\"0.02\",\"material\":\"FR4\",\"thickness\":1510000nm},\"sub_type\":\"core\",\"sublayers\":[]},{\"kind\":\"copper\",\"name\":\"B.Cu\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"locked\":false,\"material\":\"\",\"thickness\":35000nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"solder_mask\",\"name\":\"B.Mask\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"Green\",\"locked\":false,\"material\":\"\",\"thickness\":10000nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"paste\",\"name\":\"B.Paste\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"locked\":false,\"material\":\"\",\"thickness\":0nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"silkscreen\",\"name\":\"B.SilkS\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"White\",\"locked\":false,\"material\":\"\",\"thickness\":0nm},\"sub_type\":\"\",\"sublayers\":[]}],\"via_plating\":25000nm},\"uuid\":\"rg1\"}]")
+	(property "ticad:variants" "[{\"active\":false,\"name\":\"Alt\",\"overlay\":{},\"uuid\":\"va1\"}]")
+)

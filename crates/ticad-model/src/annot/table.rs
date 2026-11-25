@@ -341,7 +341,7 @@ impl Table {
                             "effects",
                             vec![
                                 node("font", vec![node("size", vec![num(self.text_size.0), num(self.text_size.1)]), node("thickness", vec![num(self.text_thickness)])]),
-                                node("justify", vec![Sexpr::atom("center"), Sexpr::atom("center")]),
+                                // Centred text is the default, and KiCad rejects `(justify center)`.
                             ],
                         ),
                     ],

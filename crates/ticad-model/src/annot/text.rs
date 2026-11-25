@@ -216,11 +216,23 @@ impl TextItem {
         if self.style.italic {
             font.push(Sexpr::atom("italic"));
         }
-        let mut justify = vec![Sexpr::atom(self.h.name()), Sexpr::atom(self.v.name())];
+        // KiCad's justify takes only left, right, top, bottom and mirror: centre is the default
+        // and is written as nothing (KiCad rejects `(justify center)`).
+        let mut justify = Vec::new();
+        if self.h != HAlign::Center {
+            justify.push(Sexpr::atom(self.h.name()));
+        }
+        if self.v != VAlign::Center {
+            justify.push(Sexpr::atom(self.v.name()));
+        }
         if self.style.mirrored {
             justify.push(Sexpr::atom("mirror"));
         }
-        let effects = node("effects", vec![node("font", font), node("justify", justify)]);
+        let mut effects_nodes = vec![node("font", font)];
+        if !justify.is_empty() {
+            effects_nodes.push(node("justify", justify));
+        }
+        let effects = node("effects", effects_nodes);
         let mut layer = vec![Sexpr::string(self.layer.name())];
         if self.style.knockout {
             layer.push(Sexpr::atom("knockout"));
