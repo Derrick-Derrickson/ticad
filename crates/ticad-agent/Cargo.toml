@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 ticad-engine = { path = "../ticad-engine" }
+ticad-edit = { path = "../ticad-edit" }
+ticad-mcp = { path = "../ticad-mcp" }
 ticad-dsl = { path = "../ticad-dsl" }
 ureq = "3"
 serde_json = "1"

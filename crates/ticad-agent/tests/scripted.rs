@@ -85,3 +85,57 @@ fn vision_test_refuses_coordinate_queries_and_route_commands() {
     assert_eq!(r.stats.images, 1);
     assert!(r.report.contains("not reported") || r.report.contains("said"));
 }
+
+fn ping_registry() -> ticad_edit::Registry {
+    let mut reg = ticad_edit::commands::registry();
+    let spec = ticad_edit::CommandSpec::new("test.ping", "Answer pong");
+    reg.register(spec, Box::new(|_e, _p| ticad_engine::Reply::text("pong"))).unwrap();
+    reg
+}
+
+#[test]
+fn agent_tool_list_is_the_registry() {
+    let reg = ticad_edit::commands::registry();
+    let deny = vec!["route.auto".to_string(), "check.drc".to_string()];
+    let denied: Vec<String> = deny.iter().map(|d| ticad_mcp::generated::tool_name(reg.get(d).expect("deny names a command ID"))).collect();
+    let all: Vec<String> = ticad_mcp::generated::tools(&reg).iter().map(|t| t.name.to_string()).collect();
+    let want: Vec<String> = all.iter().filter(|n| !denied.contains(n)).cloned().collect();
+    let got: Vec<String> = ticad_agent::toolagent::tools(&reg, &deny).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+    assert_eq!(got, want);
+    assert_eq!(got.len(), all.len() - 2);
+}
+
+#[test]
+fn agent_tl_runs_any_registry_command() {
+    let mut e = Engine::new();
+    e.set_dispatch(std::sync::Arc::new(ping_registry()));
+    e.open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/multichannel/multichannel_mixer-unrouted.kicad_pcb")).unwrap();
+    // A long registry ID, a short form and the test command registered above, then done.
+    let turns = vec!["test.ping\n?u\nquery.unrouted\n".to_string(), "done\n".to_string()];
+    let model = Scripted { turns, requests: vec![] };
+    let mut agent = Agent::new(model, AgentConfig { verbose: false, ..Default::default() }, &e, "run registry commands");
+    let st = agent.run(&mut e, &mut |_| {});
+    assert!(st.finished, "{st:?}");
+    assert_eq!(st.rejects, 0, "{st:?}");
+    assert_eq!(st.lines, 4);
+    let results = agent.messages[2]["content"][0]["text"].as_str().unwrap();
+    assert!(results.contains("test.ping => pong"), "{results}");
+}
+
+#[test]
+fn agent_run_accepts_as_one_undo_step() {
+    let mut e = Engine::new();
+    e.open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/multichannel/multichannel_mixer-unrouted.kicad_pcb")).unwrap();
+    let before = ticad_engine::unrouted_count(e.board().unwrap());
+    let entries = e.s().unwrap().history().len();
+    // Two routed connections in one run: several commits, one history entry.
+    let turns = vec!["@RV3.2\n> @C10.1\n.\n@IC1.5\n> @C10.1\n.\n".to_string(), "done\n".to_string()];
+    let model = Scripted { turns, requests: vec![] };
+    let mut agent = Agent::new(model, AgentConfig { verbose: false, ..Default::default() }, &e, "route two nets");
+    let st = agent.run(&mut e, &mut |_| {});
+    assert!(st.finished, "{st:?}");
+    assert!(ticad_engine::unrouted_count(e.board().unwrap()) < before);
+    assert_eq!(e.s().unwrap().history().len(), entries + 1, "one run is one undo step");
+    e.undo().unwrap();
+    assert_eq!(ticad_engine::unrouted_count(e.board().unwrap()), before);
+}

@@ -87,6 +87,8 @@ pub struct Agent<M: Model> {
     pub messages: Vec<Value>,
     system: String,
     pub stats: RunStats,
+    /// The history entry title of the whole run.
+    title: String,
 }
 
 impl<M: Model> Agent<M> {
@@ -104,7 +106,7 @@ impl<M: Model> Agent<M> {
         let base = if cfg.stop_on_query { base } else { base.replace(STOP_ON_QUERY_INTRO, BATCH_INTRO) };
         let system = format!("{base}\n\n# Board\n{info}");
         let first = format!("Goal: {goal}\n\nWrite tl commands, one per line. Start by looking at what you need.");
-        Agent { model, cfg, messages: vec![json!({"role": "user", "content": first})], system, stats: RunStats::default() }
+        Agent { model, cfg, messages: vec![json!({"role": "user", "content": first})], system, stats: RunStats::default(), title: format!("Agent run: {goal}") }
     }
 
     fn body(&self) -> Value {
@@ -152,8 +154,23 @@ impl<M: Model> Agent<M> {
         dropped
     }
 
-    /// Run until the model writes `done`, the board is fully routed, or max_turns.
+    /// Run until the model writes `done`, the board is fully routed, or max_turns. The whole run
+    /// is one commit scope, so it is one undo step however many commands it ran.
     pub fn run(&mut self, engine: &mut Engine, log: &mut dyn FnMut(&str)) -> RunStats {
+        let scoped = engine.s_mut().is_ok_and(|s| {
+            s.begin_scope();
+            true
+        });
+        let st = self.run_turns(engine, log);
+        if scoped {
+            if let Ok(s) = engine.s_mut() {
+                s.end_scope(&self.title);
+            }
+        }
+        st
+    }
+
+    fn run_turns(&mut self, engine: &mut Engine, log: &mut dyn FnMut(&str)) -> RunStats {
         for _ in 0..self.cfg.max_turns {
             self.stats.turns += 1;
             let dropped = self.trim_images();
