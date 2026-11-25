@@ -656,7 +656,7 @@ pub fn edge_prims(b: &Board) -> Vec<Prim> {
         add(g);
     }
     for f in &b.footprints {
-        for g in f.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS) {
+        for (_, g) in f.board_graphics().filter(|(_, g)| g.layer == LayerId::EDGE_CUTS) {
             add(g);
         }
     }

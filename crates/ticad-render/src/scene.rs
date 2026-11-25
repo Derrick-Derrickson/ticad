@@ -82,7 +82,7 @@ impl Scene {
             s.layer(SceneLayer::Holes).caps.push(cap(v.pos, v.pos, (v.drill as f64 / 2e6) as f32, NetId::NONE));
         }
         for f in &b.footprints {
-            for g in &f.graphics {
+            for (_, g) in f.board_graphics() {
                 s.add_graphic(g);
             }
             for p in &f.pads {

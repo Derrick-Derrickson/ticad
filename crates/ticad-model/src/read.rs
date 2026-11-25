@@ -708,6 +708,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
         locked: yes(e, "locked"),
         pads,
         graphics,
+        private_layers: e.child("private_layers").map(|l| l.args().iter().filter_map(|a| a.as_str()).filter_map(LayerId::from_name).collect()).unwrap_or_default(),
         net_tie_groups: e
             .child("net_tie_pad_groups")
             .map(|g| g.args().iter().filter_map(|a| a.as_str()).map(|s| s.split(',').map(|x| x.trim().to_owned()).collect()).collect())

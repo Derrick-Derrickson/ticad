@@ -126,6 +126,7 @@ fn fixture() -> Fixture {
         locked: false,
         pads: vec![pad(hv)],
         graphics: vec![],
+        private_layers: vec![],
         net_tie_groups: vec![],
         attrs: Attrs { mount: MountType::Smd, ..Default::default() },
         description: String::new(),
