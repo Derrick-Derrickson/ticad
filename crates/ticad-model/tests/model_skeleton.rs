@@ -86,6 +86,7 @@ fn via() -> Via {
         unused: UnusedLayers::default(),
         padstack: Default::default(),
         uuid: "v-1".into(),
+        drill_info: Default::default(),
     }
 }
 

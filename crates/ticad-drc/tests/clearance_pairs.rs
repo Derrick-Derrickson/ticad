@@ -33,6 +33,7 @@ fn via_and_track(cells: &[(&str, &str, Nm)]) -> Board {
         unused: Default::default(),
         padstack: Default::default(),
         uuid: "v".into(),
+        drill_info: Default::default(),
     });
     let y = 725_000;
     b.tracks.push(Track {

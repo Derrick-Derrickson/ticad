@@ -389,6 +389,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     }
     crate::area::read(&mut b, root);
     crate::padstack::read_board(&mut b, root);
+    crate::drill_info::read(&mut b, root);
     // After the nets are interned: a pin pair names its net, which must be on the board.
     crate::pinpair::read(&mut b, root);
     Ok(b)
@@ -448,6 +449,7 @@ fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, cop
                 unused: unused_layers(item),
                 padstack: item.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, &PadShape::Circle)).unwrap_or_default(),
                 uuid: item.child_str("uuid").unwrap_or("").to_owned(),
+                drill_info: DrillInfo::default(),
             }))
         }
         Some("footprint") => Some(TopItem::Footprint(read_footprint(&mut ctx, item))),
@@ -786,7 +788,7 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         }).collect();
         let x = *nums.first()?;
         let y = if oval { *nums.get(1).unwrap_or(&x) } else { x };
-        Some(Drill { size: (x, y), offset: child_pt(d, "offset").unwrap_or_default() })
+        Some(Drill { size: (x, y), offset: child_pt(d, "offset").unwrap_or_default(), info: DrillInfo::default() })
     });
     // KiCad: the drill offset moves the *copper shape* away from the hole (PAD::ShapePos).
     // We store the shape position in `pos` and the hole offset relative to it.

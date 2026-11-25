@@ -374,6 +374,7 @@ fn new_item(kind: ItemKind, uuid: String) -> Option<Item> {
             unused: UnusedLayers::default(),
             padstack: Padstack::default(),
             uuid,
+            drill_info: Default::default(),
         }),
         ItemKind::Pad => return None,
         ItemKind::Footprint => Item::Footprint(Footprint {

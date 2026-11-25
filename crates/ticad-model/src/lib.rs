@@ -6,6 +6,7 @@ pub mod area;
 pub mod board;
 pub mod expr;
 pub mod diffpair;
+pub mod drill_info;
 pub mod netgroup;
 pub mod ext;
 pub mod fab;

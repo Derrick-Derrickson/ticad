@@ -49,7 +49,7 @@ fn pad(kind: PadKind, drilled: bool) -> Pad {
         pos: Point::new(0, 0),
         angle: 0.0,
         size: (600_000, 600_000),
-        drill: drilled.then(|| Drill { size: (800_000, 800_000), offset: Point::new(0, 0) }),
+        drill: drilled.then(|| Drill { size: (800_000, 800_000), offset: Point::new(0, 0), info: Default::default() }),
         layers: LayerSet::single(LayerId::F_CU),
         net: NetId::NONE,
         clearance: None,

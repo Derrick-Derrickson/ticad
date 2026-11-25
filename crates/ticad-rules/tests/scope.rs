@@ -70,6 +70,7 @@ fn via(net: NetId, pos: Point, layers: (LayerId, LayerId), uuid: &str) -> Via {
         unused: Default::default(),
         padstack: Default::default(),
         uuid: uuid.into(),
+        drill_info: Default::default(),
     }
 }
 

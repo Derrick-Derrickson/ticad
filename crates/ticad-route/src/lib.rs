@@ -353,7 +353,7 @@ impl Route {
                 }
             }
         }
-        self.vias.push(Via { pos: self.head, size: self.via_size, drill: self.via_drill, layers: (LayerId::F_CU, LayerId::B_CU), net: self.net, locked: false, unused: Default::default(), padstack: Default::default(), uuid: new_uuid() });
+        self.vias.push(Via { pos: self.head, size: self.via_size, drill: self.via_drill, layers: (LayerId::F_CU, LayerId::B_CU), net: self.net, locked: false, unused: Default::default(), padstack: Default::default(), uuid: new_uuid(), drill_info: Default::default() });
         self.steps.push((true, self.head, self.layer));
         self.layer = layer;
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }

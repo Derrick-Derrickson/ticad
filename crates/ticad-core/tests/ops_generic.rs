@@ -98,6 +98,7 @@ fn sample(b: &Board, kind: ItemKind, id: &str) -> (Item, Item) {
                 unused: Default::default(),
                 padstack: Default::default(),
                 uuid: id,
+                drill_info: Default::default(),
             };
             (Item::Via(v.clone()), Item::Via(Via { pos: Point::mm(8.0, 8.0), ..v }))
         }

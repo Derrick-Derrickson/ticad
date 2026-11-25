@@ -54,6 +54,7 @@ fn via(uuid: &str) -> Via {
         unused: Default::default(),
         padstack: Default::default(),
         uuid: uuid.into(),
+        drill_info: Default::default(),
     }
 }
 

@@ -104,6 +104,19 @@ pub struct Drill {
     /// Hole centre relative to the pad's copper centre (pad-local, unrotated). Note KiCad files
     /// store the opposite (shape offset from the hole); the reader converts.
     pub offset: Point,
+    /// Drill tolerance and drill-chart symbol. Plating is not stored here: it is the pad's kind
+    /// (see `Pad::is_plated`).
+    pub info: DrillInfo,
+}
+
+/// What a drilled hole carries beyond its size, offset and plating. KiCad has no node for these,
+/// so they are kept in the `ticad:drill_info` extension property (see `drill_info.rs`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DrillInfo {
+    /// Drill tolerance as (plus, minus) in nanometres, both non-negative.
+    pub tolerance: Option<(Nm, Nm)>,
+    /// Drill-chart symbol (figure or characters); empty when none is set.
+    pub symbol: String,
 }
 
 /// KiCad's per-via/pad "remove unused layers" settings.
@@ -153,6 +166,8 @@ pub struct Via {
     /// Per-layer pad size (normal mode: `size` on every layer).
     pub padstack: crate::padstack::Padstack,
     pub uuid: String,
+    /// Drill tolerance and drill-chart symbol of the via's hole. Vias are always plated.
+    pub drill_info: DrillInfo,
 }
 
 impl Via {
