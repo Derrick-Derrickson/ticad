@@ -88,6 +88,7 @@ reflected! {
     Zone => Zone,
     Graphic => Graphic,
     Text => TextItem,
+    Dimension => Dimension,
 }
 
 /// Every property of a kind, the read-only UUID first.

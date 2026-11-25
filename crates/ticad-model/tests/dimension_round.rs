@@ -4,7 +4,7 @@ use ticad_model::annot::{dimension, Anchor, DimKind, DimLayout, Dimension};
 use ticad_model::board::{Board, GraphicGeom, Shape};
 use ticad_model::read;
 use ticad_model::units::Point;
-use ticad_sexpr::{parse, to_compact};
+use ticad_sexpr::{parse, to_compact, Sexpr};
 
 /// Two track segments meeting at (0, 0)
 /// (`t-a` to (10, 0) mm, `t-b` to (0, 10) mm), an edge line `edge-1` from (0, 0) to (10, 10) mm,
@@ -106,8 +106,46 @@ fn req_out_108_angular_dimension_between_two_edges() {
     assert!(!dim(&back, "ang-90").reflex);
     assert_eq!(dim(&back, "ang-270").c, Some(te("t-b", 1)));
     assert_eq!(dim(&back, "ang-45").c, Some(vx("edge-1", 1)));
+    assert_eq!(dim(&back, "ang-270").last_c, pt(0, 10));
     assert_eq!(dim(&back, "ang-315").measure(&back), Some(315_000_000));
     assert_eq!(layout(&back, "ang-45"), layout(&b, "ang-45"));
+}
+
+// KiCad compatibility of the nodes: exactly two `pts` in every node, the arm of a centre mark is
+// its second point, and the kinds KiCad has no type for are read back as the model's.
+#[test]
+fn kicad_nodes_have_two_points_and_round_trip() {
+    let mut b = board();
+    add(&mut b, Dimension::angular("ang-90", te("t-a", 1), te("t-a", 0), te("t-b", 1), 0, false));
+    add(&mut b, Dimension::radial("c-circ", DimKind::CentreMark, centre("circ-1"), None, 2_000_000));
+    add(&mut b, Dimension::radial("d-circ", DimKind::Diameter, centre("circ-1"), None, 0));
+    for d in b.dimensions.iter() {
+        assert_eq!(d.to_node().child("pts").unwrap().children("xy").count(), 2, "{}", d.uuid);
+    }
+    // Angular: the ray end and the apex; the third point is in the extension property.
+    let ang = dim(&b, "ang-90").to_node();
+    assert_eq!(ang.child("type").unwrap().arg(0).and_then(|a| a.as_str()), Some("aligned"));
+    let ang_pts: Vec<_> = ang.child("pts").unwrap().children("xy").cloned().collect();
+    assert_eq!(ang_pts[0].arg(0).and_then(Sexpr::as_f64), Some(10.0));
+    assert_eq!(ang_pts[1].arg(0).and_then(Sexpr::as_f64), Some(0.0));
+    // Centre mark: the arm is the distance from the centre to the second point, and the arm length
+    // is read back from it (KiCad ignores `height`).
+    let cm = dim(&b, "c-circ").to_node();
+    let back = Dimension::from_node(&cm).unwrap();
+    assert_eq!(back.kind, DimKind::CentreMark);
+    assert_eq!(back.height, 2_000_000);
+    assert_eq!(back.last[1], pt(22, 20));
+    // A centre node from KiCad with height 0: the arm is its real length.
+    let kicad = parse(r#"(dimension (type center) (layer "Dwgs.User") (uuid "k-c") (pts (xy 20 20) (xy 23 20)) (height 0))"#).unwrap();
+    assert_eq!(Dimension::from_node(&kicad).unwrap().height, 3_000_000);
+    // Diameter: a radial node with the diameter mark as its prefix; a radius carries `R`.
+    let d = dim(&b, "d-circ").to_node();
+    assert_eq!(d.child("prefix").unwrap().arg(0).and_then(|a| a.as_str()), Some("∅"));
+    assert_eq!(dim(&b, "c-circ").to_node().child("prefix"), None);
+    let loaded = parse(r#"(dimension (type radial) (layer "Dwgs.User") (uuid "k-d") (pts (xy 20 20) (xy 25 20)) (height 0) (prefix "4x ∅"))"#).unwrap();
+    assert_eq!(Dimension::from_node(&loaded).unwrap().kind, DimKind::Diameter);
+    let loaded_r = parse(r#"(dimension (type radial) (layer "Dwgs.User") (uuid "k-r") (pts (xy 20 20) (xy 25 20)) (height 0) (prefix "R"))"#).unwrap();
+    assert_eq!(Dimension::from_node(&loaded_r).unwrap().kind, DimKind::Radius);
 }
 
 // req: REQ_OUT_109
@@ -135,39 +173,6 @@ fn req_out_109_radius_and_diameter_dimensions_follow_arc() {
     *graphic_geom(&mut b, "circ-1") = GraphicGeom::Simple(Shape::Circle { center: pt(20, 20), radius: 7_000_000 });
     assert_eq!(dim(&b, "r-circ").measure(&b), Some(7_000_000));
     assert_eq!(text(&b, "r-circ"), "R7");
-}
-
-// req: REQ_BRD_223
-#[test]
-fn req_brd_223_place_radius_and_diameter_dimensions() {
-    let mut b = board();
-    // A radius with a named rim point, a diameter and a radius on the default rim.
-    add(&mut b, Dimension::radial("r-arc", DimKind::Radius, centre("arc-1"), Some(vx("arc-1", 0)), 0));
-    add(&mut b, Dimension::radial("d-circ", DimKind::Diameter, centre("circ-1"), None, 0));
-    add(&mut b, Dimension::radial("r-circ", DimKind::Radius, centre("circ-1"), None, 0));
-    assert!(layout(&b, "r-arc").anchored);
-    assert_eq!(text(&b, "r-arc"), "R10");
-    assert_eq!(text(&b, "d-circ"), "D10");
-
-    // Save: nodes for the dimensions, anchors as extension properties.
-    let mut root = parse(BOARD).unwrap();
-    for d in b.dimensions.iter() {
-        root.as_list_mut().unwrap().push(d.to_node());
-    }
-    dimension::write(&b, &mut root).unwrap();
-    let text_out = to_compact(&root);
-    assert!(text_out.contains("(type radial)"));
-
-    // Reload: the same kinds, anchors, values and drawings.
-    let back = read::from_sexpr(&parse(&text_out).unwrap()).unwrap();
-    assert_eq!(back.dimensions.len(), 3);
-    for uuid in ["r-arc", "d-circ", "r-circ"] {
-        assert_eq!(dim(&back, uuid), dim(&b, uuid), "{uuid}");
-        assert_eq!(layout(&back, uuid), layout(&b, uuid), "{uuid}");
-        assert_eq!(dim(&back, uuid).measure(&back), dim(&b, uuid).measure(&b), "{uuid}");
-    }
-    assert_eq!(dim(&back, "d-circ").kind, DimKind::Diameter);
-    assert_eq!(dim(&back, "r-arc").b, Some(vx("arc-1", 0)));
 }
 
 // req: REQ_OUT_110

@@ -9,16 +9,27 @@
 //! in [`crate::annot::dim_round`].
 //!
 //! The KiCad node is `(dimension (type aligned|orthogonal|radial|center) (layer ..) (uuid ..)
-//! (pts ..) (height ..) [(orientation 0|1)])`. The anchors are not in the node: KiCad has no place
-//! for them, so they go to the board's extension properties (see [`write`] and [`read`]). An
-//! angular dimension has no KiCad type; its node is written as `aligned`, and its extension
-//! property carries the kind.
+//! (pts ..) (height ..) [(orientation 0|1)] [(prefix ..)])`, with exactly two `pts` in every case.
+//! The anchors are not in the node: KiCad has no place for them, so they go to the board's
+//! extension properties (see [`write`] and [`read`]). The kinds KiCad has no type for are written
+//! as follows, and their extension property carries the rest:
+//!
+//! - an angular dimension is `aligned`: `pts` are the end of the first ray and the apex, and the
+//!   third anchor with its last point is in the extension property;
+//! - a diameter is `radial` with the prefix `∅`, which is how KiCad marks one;
+//! - a centre mark is `center`: `pts` are the centre and the end of one arm, so the arm length is
+//!   the distance between them (KiCad ignores `height`).
+//!
+//! On reading, a `radial` node with a `∅` prefix is a diameter, and a `center` node's arm length
+//! is taken from its `pts`.
 
 use crate::annot::anchor::Anchor;
 use crate::annot::dim_round;
 use crate::board::Board;
 use crate::ext::{self, ExtError};
+use crate::item::ItemKind;
 use crate::layer::LayerId;
+use crate::reflect::{Property, Reflect, Unit, Value, ValueError, ValueType};
 use crate::units::{fmt_mm, mm_f64, Nm, Point};
 use ticad_sexpr::Sexpr;
 
@@ -105,7 +116,9 @@ impl Dimension {
         Dimension { uuid: uuid.to_owned(), kind, a: Some(a), b: Some(b), height, ..Default::default() }
     }
 
-    /// An angular dimension between the rays `a`–`apex` and `apex`–`c`, not yet refreshed.
+    /// An angular dimension between the rays `a`–`apex` and `apex`–`c`, not yet refreshed. Both
+    /// rays must start at the apex; two edges that meet only at an extended intersection cannot be
+    /// measured (see [`crate::annot::dim_round`]).
     pub fn angular(uuid: &str, a: Anchor, apex: Anchor, c: Anchor, height: Nm, reflex: bool) -> Dimension {
         Dimension {
             uuid: uuid.to_owned(),
@@ -222,8 +235,8 @@ impl Dimension {
         DimLayout { lines, texts: vec![(mid, fmt_mm(value(self.kind, p, q)))], anchored }
     }
 
-    /// The KiCad dimension node, with the last known anchor points as `pts`: two, three for an
-    /// angular dimension.
+    /// The KiCad dimension node, with the last known anchor points as its two `pts` (see the
+    /// module documentation for the kinds KiCad has no type for).
     pub fn to_node(&self) -> Sexpr {
         let (ty, orientation) = match self.kind {
             DimKind::Aligned | DimKind::Angular => ("aligned", None),
@@ -243,12 +256,22 @@ impl Dimension {
         if let Some(o) = orientation {
             v.push(node("orientation", vec![Sexpr::atom(o)]));
         }
+        if let Some(p) = prefix_for(self.kind) {
+            v.push(node("prefix", vec![Sexpr::string(p)]));
+        }
         Sexpr::list(v)
     }
 
-    fn pts_for_node(&self) -> Vec<Point> {
-        let all = [self.last[0], self.last[1], self.last_c];
-        all[..if self.kind == DimKind::Angular { 3 } else { 2 }].to_vec()
+    /// The two `pts` of the node. A centre mark's are its centre and the end of its arm to the
+    /// right, so that the arm length is their distance.
+    fn pts_for_node(&self) -> [Point; 2] {
+        match self.kind {
+            DimKind::CentreMark => {
+                let c = self.last[0];
+                [c, Point::new(c.x + dim_round::arm_length(self.height), c.y)]
+            }
+            _ => self.last,
+        }
     }
 
     /// Reads a `dimension` node of an aligned, orthogonal, radial or centre kind. None for other
@@ -257,8 +280,10 @@ impl Dimension {
         if !e.is("dimension") {
             return None;
         }
+        let prefix = e.child("prefix").and_then(|p| p.arg(0)).and_then(Sexpr::as_str).unwrap_or("");
         let kind = match e.child("type")?.arg(0)?.as_str()? {
             "aligned" => DimKind::Aligned,
+            "radial" if prefix.contains(DIAMETER_MARK) => DimKind::Diameter,
             "radial" => DimKind::Radius,
             "center" => DimKind::CentreMark,
             "orthogonal" => match e.child("orientation").and_then(|o| o.arg(0)).and_then(Sexpr::as_f64) {
@@ -269,7 +294,7 @@ impl Dimension {
             _ => return None,
         };
         let layer = e.child("layer").and_then(|l| l.arg(0)).and_then(Sexpr::as_str).and_then(LayerId::from_name).unwrap_or(LayerId::DWGS_USER);
-        let mut last = [Point::ZERO; 3];
+        let mut last = [Point::ZERO; 2];
         if let Some(pts) = e.child("pts") {
             for (slot, xy) in last.iter_mut().zip(pts.children("xy")) {
                 if let (Some(x), Some(y)) = (xy.arg(0).and_then(Sexpr::as_f64), xy.arg(1).and_then(Sexpr::as_f64)) {
@@ -277,13 +302,18 @@ impl Dimension {
                 }
             }
         }
+        // A centre mark's arm is the distance from its centre to the end of its arm (KiCad ignores
+        // `height`); the other kinds keep the stored height.
+        let height = match kind {
+            DimKind::CentreMark => value(DimKind::Aligned, last[0], last[1]),
+            _ => e.child("height").and_then(|h| h.arg(0)).and_then(Sexpr::as_f64).map(mm_f64).unwrap_or(0),
+        };
         Some(Dimension {
             uuid: e.child_str("uuid").unwrap_or("").to_owned(),
             kind,
             layer,
-            height: e.child("height").and_then(|h| h.arg(0)).and_then(Sexpr::as_f64).map(mm_f64).unwrap_or(0),
-            last: [last[0], last[1]],
-            last_c: last[2],
+            height,
+            last,
             ..Default::default()
         })
     }
@@ -359,11 +389,33 @@ fn num(nm: Nm) -> Sexpr {
     Sexpr::atom(fmt_mm(nm))
 }
 
+/// The KiCad radial prefix that marks a diameter.
+const DIAMETER_MARK: char = '∅';
+
+/// The prefix a radial node carries: `R` for a radius, the diameter mark for a diameter.
+fn prefix_for(kind: DimKind) -> Option<&'static str> {
+    match kind {
+        DimKind::Radius => Some("R"),
+        DimKind::Diameter => Some("∅"),
+        _ => None,
+    }
+}
+
 /// Extension-property key prefix of the anchors (`ticad:dim.<uuid>`).
 const KEY: &str = "dim.";
 
 fn key(uuid: &str) -> String {
     format!("{KEY}{uuid}")
+}
+
+/// `x,y` in nm, the text of a point in an extension value.
+fn encode_point(p: Point) -> String {
+    format!("{},{}", p.x, p.y)
+}
+
+fn decode_point(s: &str) -> Option<Point> {
+    let (x, y) = s.split_once(',')?;
+    Some(Point::new(x.parse::<Nm>().ok()?, y.parse::<Nm>().ok()?))
 }
 
 /// The flags of the extension value that the node cannot carry: `A` angular, `r` reflex (angular
@@ -378,9 +430,10 @@ fn flags(d: &Dimension) -> String {
 }
 
 /// Writes the anchors of every dimension into the `kicad_pcb` node `root` as extension
-/// properties, `dim.<uuid> = "<a>|<b>"` (or `"<a>|<b>|<c>|<flags>"` for the kinds that need a
-/// third anchor or a flag), and removes those of dimensions that are gone. A dimension with no
-/// anchor gets no property.
+/// properties, `dim.<uuid> = "<a>|<b>"` (or `"<a>|<b>|<c>|<flags>|<last c>"` for the kinds that need
+/// a third anchor or a flag; the last point of the third anchor is kept only for an angular
+/// dimension), and removes those of dimensions that are gone. A dimension with no anchor gets no
+/// property.
 pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
     let mut wanted = Vec::new();
     for d in b.dimensions.iter() {
@@ -390,7 +443,12 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
             continue;
         }
         let f = flags(d);
-        let val = if c.is_empty() && f.is_empty() { format!("{a}|{m}") } else { format!("{a}|{m}|{c}|{f}") };
+        let last_c = if d.kind == DimKind::Angular { encode_point(d.anchored_points(b).map_or(d.last_c, |p| p[2])) } else { String::new() };
+        let val = if c.is_empty() && f.is_empty() && last_c.is_empty() {
+            format!("{a}|{m}")
+        } else {
+            format!("{a}|{m}|{c}|{f}|{last_c}")
+        };
         let k = key(&d.uuid);
         ext::set(root, &k, &val)?;
         wanted.push(k);
@@ -420,6 +478,123 @@ pub fn read(b: &mut Board, root: &Sexpr) {
         } else if f.contains('D') {
             d.kind = DimKind::Diameter;
         }
+        if let Some(p) = parts.get(4).and_then(|p| decode_point(p)) {
+            d.last_c = p;
+        }
     }
     refresh_all(b);
+}
+
+/// The kind names of the `Kind` property, as the object commands spell them.
+const KIND_NAMES: [(DimKind, &str); 7] = [
+    (DimKind::Aligned, "aligned"),
+    (DimKind::Horizontal, "horizontal"),
+    (DimKind::Vertical, "vertical"),
+    (DimKind::Angular, "angular"),
+    (DimKind::Radius, "radius"),
+    (DimKind::Diameter, "diameter"),
+    (DimKind::CentreMark, "centre_mark"),
+];
+
+fn kind_name(k: DimKind) -> &'static str {
+    KIND_NAMES.iter().find(|(x, _)| *x == k).map_or("", |(_, n)| n)
+}
+
+fn anchor_text(a: &Option<Anchor>) -> String {
+    a.as_ref().map(Anchor::encode).unwrap_or_default()
+}
+
+/// An anchor from its text (see [`Anchor::encode`]); empty or `-` is no anchor.
+fn anchor_parse(property: &'static str, s: &str) -> Result<Option<Anchor>, ValueError> {
+    if s.is_empty() || s == "-" {
+        return Ok(None);
+    }
+    Anchor::decode(s).map(Some).ok_or_else(|| ValueError::Invalid { property, got: s.to_owned() })
+}
+
+fn wrong(property: &'static str, expected: ValueType) -> ValueError {
+    ValueError::Type { property, expected }
+}
+
+impl Reflect for Dimension {
+    const KIND: ItemKind = ItemKind::Dimension;
+    fn properties() -> &'static [Property<Dimension>] {
+        static P: [Property<Dimension>; 6] = [
+            Property {
+                name: "Kind",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(kind_name(t.kind).to_owned()),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Kind", ValueType::Str)) };
+                    t.kind = KIND_NAMES
+                        .iter()
+                        .find(|(_, n)| *n == s)
+                        .map(|(k, _)| *k)
+                        .ok_or_else(|| ValueError::Invalid { property: "Kind", got: s.clone() })?;
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "Anchor_A",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(anchor_text(&t.a)),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Anchor_A", ValueType::Str)) };
+                    t.a = anchor_parse("Anchor_A", &s)?;
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "Anchor_B",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(anchor_text(&t.b)),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Anchor_B", ValueType::Str)) };
+                    t.b = anchor_parse("Anchor_B", &s)?;
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "Anchor_C",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(anchor_text(&t.c)),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Anchor_C", ValueType::Str)) };
+                    t.c = anchor_parse("Anchor_C", &s)?;
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "Reflex",
+                ty: ValueType::Bool,
+                unit: Unit::None,
+                get: |t| Value::Bool(t.reflex),
+                set: Some(|t, v| match v {
+                    Value::Bool(x) => {
+                        t.reflex = x;
+                        Ok(())
+                    }
+                    _ => Err(wrong("Reflex", ValueType::Bool)),
+                }),
+            },
+            Property {
+                name: "Height",
+                ty: ValueType::Length,
+                unit: Unit::Length,
+                get: |t| Value::Length(t.height),
+                set: Some(|t, v| match v {
+                    Value::Length(x) => {
+                        t.height = x;
+                        Ok(())
+                    }
+                    _ => Err(wrong("Height", ValueType::Length)),
+                }),
+            },
+        ];
+        &P
+    }
 }

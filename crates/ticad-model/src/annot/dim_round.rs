@@ -6,6 +6,10 @@
 //! result is rounded to the micro-degree. `reflex` selects the larger of the two angles the rays
 //! make, so both the acute and the reflex case can be chosen.
 //!
+//! Limits: both rays must start at the same apex point (`b`). Two edges that only meet at an
+//! extended intersection (the lines do not share an end) cannot be measured, and the value is
+//! then absent. The unsigned angle `inner` is in [0, 180] degrees, so it can be obtuse.
+//!
 //! A radius, diameter or centre mark is anchored to the centre of an arc or circle (`a`, an
 //! [`Anchor::ArcCentre`]) and optionally to a point of its rim (`b`). Without a rim anchor the
 //! rim is the circle's point at zero degrees or the start of the arc, so the dimension follows
@@ -19,6 +23,15 @@ use std::f64::consts::TAU;
 
 /// Arm half-length of a centre mark, and radius of an angular dimension's arc, when `height` is 0.
 const DEFAULT_LEN: Nm = 1_000_000;
+
+/// The arm half-length of a centre mark with stored `height`: the default when `height` is 0.
+pub fn arm_length(height: Nm) -> Nm {
+    if height == 0 {
+        DEFAULT_LEN
+    } else {
+        height.abs()
+    }
+}
 /// Segments of the angular dimension's arc.
 const ARC_STEPS: usize = 24;
 
@@ -40,10 +53,11 @@ pub fn angle_udeg(pts: &[Point; 3], reflex: bool) -> Option<Nm> {
         return None;
     }
     let (cross, dot) = cross_dot(u, v);
-    // Unsigned angle in [0, pi]; exact inputs, so the only rounding is the atan2 and the last one.
-    let acute = (cross.unsigned_abs() as f64).atan2(dot as f64).to_degrees();
-    let acute = (acute * 1e6).round() as Nm;
-    Some(if reflex { 360_000_000 - acute } else { acute })
+    // Unsigned angle between the rays, in [0, 180] degrees (it can be obtuse); exact inputs, so the
+    // only rounding is the atan2 and the last one.
+    let inner = (cross.unsigned_abs() as f64).atan2(dot as f64).to_degrees();
+    let inner = (inner * 1e6).round() as Nm;
+    Some(if reflex { 360_000_000 - inner } else { inner })
 }
 
 /// The lines and the text of an angular dimension: an arc of radius `height` (default
@@ -61,7 +75,7 @@ pub fn angular_layout(pts: [Point; 3], height: Nm, reflex: bool) -> DimLayout {
         (false, _) => s,
     };
     let a0 = (u.1 as f64).atan2(u.0 as f64);
-    let r = (if height == 0 { DEFAULT_LEN } else { height.abs() }) as f64;
+    let r = arm_length(height) as f64;
     let at = |ang: f64| Point::new(apex.x + (r * ang.cos()).round() as Nm, apex.y + (r * ang.sin()).round() as Nm);
     let (start, end) = (at(a0), at(a0 + sweep));
     let mut lines = Vec::new();
@@ -104,7 +118,7 @@ pub fn radial_layout(kind: DimKind, pts: [Point; 3], height: Nm) -> DimLayout {
             texts.push((c, format!("D{}", fmt_mm(2 * r))));
         }
         DimKind::CentreMark => {
-            let arm = if height == 0 { DEFAULT_LEN } else { height.abs() };
+            let arm = arm_length(height);
             lines.push((Point::new(c.x - arm, c.y), Point::new(c.x + arm, c.y)));
             lines.push((Point::new(c.x, c.y - arm), Point::new(c.x, c.y + arm)));
         }

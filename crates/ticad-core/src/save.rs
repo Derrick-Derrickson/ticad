@@ -312,8 +312,8 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 None if orig_texts.contains_key(uuid) => {}
                 None => out.push(it.clone()),
             },
-            // A dimension node is rewritten when its anchors moved its end points; a node this model
-            // does not read (leader, radial, centre) stays as it is.
+            // A dimension node is rewritten when its anchors moved its end points or its kind changed;
+            // a node this model does not read (a leader, an ordinate) stays as it is.
             Some("dimension") => match cur_dims.get(uuid) {
                 Some(d) => {
                     seen.insert(uuid.to_owned());
@@ -781,23 +781,48 @@ fn zone_node(b: &Board, nf: &NetFmtHandle, z: &Zone, loaded: Option<(&Sexpr, &Zo
     n
 }
 
-/// A loaded dimension node with its `pts` and `height` replaced by the current end points. Every
-/// other child (`gr_text`, `format`, `style`, `locked`, ...) stays as loaded.
+/// A loaded dimension node with its `type`, `pts`, `height`, `orientation` and `prefix` replaced by
+/// the current ones, so that a changed kind is written. A loaded prefix (KiCad's `4x ∅`, say) is
+/// kept while the kind is the same. Every other child (`gr_text`, `format`, `style`, `locked`, ...)
+/// stays as loaded.
 fn patch_dimension_node(orig: &Sexpr, d: &annot::Dimension) -> Sexpr {
     let fresh = d.to_node();
     let mut n = orig.clone();
-    for name in ["pts", "height"] {
-        let Some(v) = fresh.child(name) else { continue };
-        match n.child_mut(name) {
-            Some(c) => *c = v.clone(),
-            None => {
-                if let Some(items) = n.as_list_mut() {
-                    items.push(v.clone());
-                }
-            }
+    for name in ["type", "pts", "height"] {
+        if let Some(v) = fresh.child(name) {
+            set_child(&mut n, name, v.clone());
+        }
+    }
+    match fresh.child("orientation") {
+        Some(v) => set_child(&mut n, "orientation", v.clone()),
+        None => remove_child(&mut n, "orientation"),
+    }
+    if annot::Dimension::from_node(orig).map(|o| o.kind) != Some(d.kind) {
+        match fresh.child("prefix") {
+            Some(v) => set_child(&mut n, "prefix", v.clone()),
+            None => remove_child(&mut n, "prefix"),
         }
     }
     n
+}
+
+/// Replaces the first child named `name` of the list `n`, or appends `v` when there is none.
+fn set_child(n: &mut Sexpr, name: &str, v: Sexpr) {
+    match n.child_mut(name) {
+        Some(c) => *c = v,
+        None => {
+            if let Some(items) = n.as_list_mut() {
+                items.push(v);
+            }
+        }
+    }
+}
+
+/// Removes every child named `name` of the list `n`.
+fn remove_child(n: &mut Sexpr, name: &str) {
+    if let Some(items) = n.as_list_mut() {
+        items.retain(|x| x.head() != Some(name));
+    }
 }
 
 /// The `(fill ...)` node: its flag, thermal values, smoothing and island settings, each written
