@@ -2,7 +2,6 @@
 
 use crate::areas::{membership, Membership};
 use crate::file::parse_len;
-
 use ticad_geom::{ItemRef, Prim};
 use ticad_model::*;
 
@@ -252,11 +251,6 @@ pub struct Ctx<'a> {
 /// Area membership by (item, area name), filled before a parallel fan-out (`Resolver::prime_areas`)
 /// and only read during it. A miss is computed without being stored.
 pub type AreaCache = std::collections::HashMap<(ItemRef, String), Membership>;
-
-/// Whether any of `prims` touches a zone named `area` (wildcards allowed).
-pub fn area_hit(b: &Board, area: &str, prims: &[Prim]) -> bool {
-    membership(b, area, prims).intersects
-}
 
 /// The area names a condition tests with `intersectsArea`, `enclosedByArea` or `insideArea`
 /// and a literal argument.
@@ -524,8 +518,9 @@ impl Ctx<'_> {
                     _ => None,
                 };
                 let m = cached.unwrap_or_else(|| membership(b, &area, s.prims));
-                // `intersectsArea` is any contact; `insideArea` and `enclosedByArea` need the whole item inside.
-                Val::B(if name == "intersectsArea" { m.intersects } else { m.inside })
+                // KiCad: `insideArea` is the deprecated alias of `intersectsArea` (any part of the item
+                // in the area); `enclosedByArea` needs the whole item inside. Both are per context layer.
+                Val::B(if name == "enclosedByArea" { m.enclosed_on(self.layer) } else { m.intersects_on(self.layer) })
             }
             // `A.hasComponentClass('X')`: KiCad's scope function; some class of the footprint matches.
             "hasComponentClass" => {

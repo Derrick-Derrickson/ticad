@@ -31,9 +31,9 @@ pub mod stored;
 pub mod sets;
 pub mod xnet;
 
-pub use areas::{membership, BoardAreas, Membership};
+pub use areas::{membership, membership_in, shapes_named, AreaShape, BoardAreas, Membership};
 pub use compclass::{Limit, PlacementLimits, Side};
 pub use file::{parse_rules, write_rules};
 pub use model::{LayerSel, LayerValues, Layout, MinOptMax, Rule, RuleKind, RuleSet, Severity};
 pub use resolver::Resolver;
-pub use scope::{area_hit, area_names, net_group_names, targets_net_group, AreaCache, Ctx, Expr, Subject};
+pub use scope::{area_names, net_group_names, targets_net_group, AreaCache, Ctx, Expr, Subject};

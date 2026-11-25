@@ -1,7 +1,7 @@
 //! Rule resolution: clearance, hole clearance, item limits and the GPU encoding.
 
 use crate::precedence::Level;
-use crate::{areas::{membership, Membership}, model::{MinOptMax, RuleKind, RuleSet, Severity}, pairs::{object_type, ObjectType, PairTable}, scope::{area_names, AreaCache, Ctx, Subject}, xnet::{ExtendedNet, XNets}};
+use crate::{areas::{membership_in, shapes_named, Membership}, model::{MinOptMax, RuleKind, RuleSet, Severity}, pairs::{object_type, ObjectType, PairTable}, scope::{area_names, AreaCache, Ctx, Subject}, xnet::{ExtendedNet, XNets}};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, CopperItem, ItemRef};
 use ticad_model::*;
@@ -87,11 +87,13 @@ impl Resolver {
         if names.is_empty() || subjects.is_empty() {
             return;
         }
+        // Each named area's geometry is built once here and shared by every subject.
+        let shapes: Vec<(&String, Vec<crate::areas::AreaShape>)> = names.iter().map(|n| (n, shapes_named(b, n))).collect();
         let rows: Vec<Vec<((ItemRef, String), Membership)>> = par_items(subjects, &NoCtx, |_, s, _| {
             if s.prims.is_empty() || matches!(s.item, ItemRef::Track(u32::MAX)) {
                 return Vec::new();
             }
-            names.iter().map(|n| ((s.item, n.clone()), membership(b, n, s.prims))).collect()
+            shapes.iter().map(|(n, sh)| ((s.item, (*n).clone()), membership_in(sh, s.prims))).collect()
         })
         .expect("no cancellation");
         self.areas.extend(rows.into_iter().flatten());
