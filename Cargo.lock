@@ -3718,6 +3718,7 @@ dependencies = [
  "ticad-mcp",
  "ticad-model",
  "ticad-render",
+ "ticad-rules",
  "ticad-sexpr",
 ]
 

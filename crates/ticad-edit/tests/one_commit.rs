@@ -155,6 +155,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "netclass.set" => Params::new().text("name", "Wide").text("settings", "clearance=0.2 width=0.3"),
         "netlist.import" => Params::new().text("path", dir.join("wf.net").to_str().unwrap()).text("libs", dir.join("libB").to_str().unwrap()),
         "rules.load_profile" => Params::new().text("file", dir.join("wf.toml").to_str().unwrap()),
+        "rules.export" => Params::new().text("file", dir.join("all.kicad_dru").to_str().unwrap()),
+        "rules.import" => {
+            std::fs::write(dir.join("in.kicad_dru"), "(version 1)\n\n(rule \"wf_imported\"\n\t(constraint clearance (min 0.2mm) )\n\t(condition \"A.NetClass == 'Default'\" )\n)\n").unwrap();
+            Params::new().text("file", dir.join("in.kicad_dru").to_str().unwrap())
+        }
         "zone.add" => Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110"),
         "zone.keepout" => Params::new().text("layers", "F.Cu").text("settings", "tracks=no"),
         "zone.set" => {
