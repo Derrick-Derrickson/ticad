@@ -9,12 +9,15 @@
 //!
 //! Serial work in [`compute_with_split`] is limited to linear passes over the item list that
 //! group the items by net and assemble the output vectors; every per-net step runs on the
-//! parallel helpers.
+//! parallel helpers. [`Connectivity::update`] (in `update.rs`) runs the same join over the nets a
+//! change touched and reuses the rest of the previous value.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, ItemRef, P};
 use ticad_model::{Board, LayerId, LayerSet, NetId, Point, TrackGeom};
+
+mod update;
 
 /// Nets with at least this many items run one contact task per layer instead of one per net.
 pub const SPLIT_MIN_ITEMS: usize = 2048;
@@ -73,6 +76,8 @@ pub struct Connectivity {
     pub ratsnest: Vec<RatsnestEdge>,
     /// Items (index ids) that are isolated copper not connected to any pad (dangling), ascending.
     pub dangling: Vec<u32>,
+    /// What [`Connectivity::update`] reads from this value (see `update.rs`).
+    memo: update::Memo,
 }
 
 /// Anchor points of an item (where a ratsnest line may attach).
@@ -91,44 +96,71 @@ fn anchors(b: &Board, it: ItemRef) -> Vec<Point> {
     }
 }
 
-/// Contacts of item `i` on the layers in `filter`: `(i, j)` for each later item `j` it touches,
-/// and `(i, f)` for each fill of its own net that contains its anchor. Reads the index only.
-fn contacts_of(idx: &CopperIndex, i: usize, filter: LayerSet) -> Vec<(u32, u32)> {
+/// Which contacts of an item a search reports (ARCH_CONN_001).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dir {
+    /// Contacts with the later items. The full computation uses only this direction: a contact
+    /// is found from its lower-indexed netted item.
+    Forward,
+    /// Contacts with the earlier netted items: what a partial computation needs from the items
+    /// it does not join.
+    Reverse,
+}
+
+/// Contacts of item `i` on the layers in `filter`, as `(i, j)` pairs. Forward: each later item
+/// `j` it touches, and each fill of its own net that contains its anchor. Reverse: each earlier
+/// netted item `j` whose forward search would reach `i`. Reads the index only.
+fn contacts_of(idx: &CopperIndex, i: usize, filter: LayerSet, dir: Dir) -> Vec<(u32, u32)> {
     let it = &idx.items[i];
+    let forward = dir == Dir::Forward;
     let mut out = Vec::new();
-    if it.net.is_none() || it.hole_only {
+    if it.hole_only || (forward && it.net.is_none()) {
         return out;
     }
+    let r = it.bbox.inflate(1);
     let mut cand = Vec::new();
     for l in it.layers.intersect(filter).iter() {
         cand.clear();
         if it.fill.is_some() {
-            // Items before the fills find their own contacts with fills; a fill only
-            // needs the other fills (all of which come after the non-fill items).
-            cand.extend(idx.fills_on(l).map(|j| (j, 0)));
+            if forward {
+                // Items before the fills find their own contacts with fills; a fill only
+                // needs the other fills (all of which come after the non-fill items).
+                cand.extend(idx.fills_on(l).map(|j| (j, 0)));
+            } else {
+                // The non-fill items whose forward search lists this fill (they carry its net),
+                // and the earlier fills.
+                idx.query_nonfill(l, &r, &mut cand);
+                cand.retain(|e| idx.items[e.0 as usize].has_net(it.net));
+                cand.extend(idx.fills_on(l).map(|j| (j, 0)));
+            }
         } else {
             // Other items through the grid; fills of the same net by bounding box (the
-            // fill grid holds every fill edge, far too many candidates to sort).
-            let r = it.bbox.inflate(1);
+            // fill grid holds every fill edge, far too many candidates to sort). Non-fill
+            // items come before every fill, so a reverse search has no fills to add.
             idx.query_nonfill(l, &r, &mut cand);
-            cand.extend(idx.fills_on(l).filter(|&j| it.has_net(idx.items[j as usize].net) && idx.items[j as usize].bbox.intersects(&r)).map(|j| (j, 0)));
+            if forward {
+                cand.extend(idx.fills_on(l).filter(|&j| it.has_net(idx.items[j as usize].net) && idx.items[j as usize].bbox.intersects(&r)).map(|j| (j, 0)));
+            }
         }
         cand.sort_unstable();
         cand.dedup_by_key(|e| e.0);
         for &(j, _) in &cand {
-            if j as usize <= i {
+            let in_order = if forward { j as usize > i } else { (j as usize) < i && !idx.items[j as usize].net.is_none() };
+            if !in_order {
                 continue;
             }
             let jt = &idx.items[j as usize];
-            if jt.hole_only || !(jt.net == it.net || jt.has_net(it.net) || it.has_net(jt.net)) || !jt.bbox.intersects(&it.bbox.inflate(1)) {
+            if jt.hole_only || !(jt.net == it.net || jt.has_net(it.net) || it.has_net(jt.net)) || !jt.bbox.intersects(&r) {
                 continue;
             }
-            if idx.gap_items(i as u32, j, l, 1.0) <= 0.5 {
+            // The gap is measured from the lower item, as the forward search does.
+            let gap = if forward { idx.gap_items(i as u32, j, l, 1.0) } else { idx.gap_items(j, i as u32, l, 1.0) };
+            if gap <= 0.5 {
                 out.push((i as u32, j));
             }
         }
         // Fills fully containing this item (no edge in its cells).
-        if it.fill.is_none() {
+        if forward && it.fill.is_none() {
             if let Some(p) = it.prims.first() {
                 for f in idx.net_fills_containing(l, it.net, p.anchor()) {
                     out.push((i as u32, f));
@@ -148,11 +180,13 @@ struct Unit {
 }
 
 /// The contacts of one unit as `(member index, contact item)` pairs, in member order.
-fn unit_contacts(idx: &CopperIndex, members: &[u32], u: &Unit) -> Vec<(u32, u32)> {
+fn unit_contacts(idx: &CopperIndex, members: &[u32], u: &Unit, dirs: &[Dir]) -> Vec<(u32, u32)> {
     let mut out = Vec::new();
     for &li in &u.lis {
-        for (_, c) in contacts_of(idx, members[li as usize] as usize, u.filter) {
-            out.push((li, c));
+        for &dir in dirs {
+            for (_, c) in contacts_of(idx, members[li as usize] as usize, u.filter, dir) {
+                out.push((li, c));
+            }
         }
     }
     out
@@ -165,15 +199,15 @@ struct NetJoin {
     roots: Vec<u32>,
     /// Whether the member's cluster (before net ties) holds a pad.
     padded: Vec<bool>,
-    /// Contacts `(member item, other-net item)`, in member order.
+    /// Contacts `(member item, other item)`, in member order.
     cross: Vec<(u32, u32)>,
 }
 
-/// One net's join. `parts` are the contacts of the net's units in unit order (layers ascending);
-/// a stable sort by member index gives each member its contacts in layer order, which is the
-/// union order of a single-task net.
-fn net_join(idx: &CopperIndex, net: NetId, members: &[u32], parts: &[Vec<(u32, u32)>]) -> NetJoin {
-    let mut entries: Vec<(u32, u32)> = parts.iter().flatten().copied().collect();
+/// One net's join. `parts` are the contacts of the net's units in unit order (layers ascending),
+/// `extra` the contacts of net-less items attached to its members. A stable sort by member index
+/// gives each member its contacts in layer order, which is the union order of a single-task net.
+fn net_join(idx: &CopperIndex, net: NetId, members: &[u32], parts: &[Vec<(u32, u32)>], extra: &[(u32, u32)]) -> NetJoin {
+    let mut entries: Vec<(u32, u32)> = parts.iter().flatten().chain(extra.iter()).copied().collect();
     entries.sort_by_key(|e| e.0);
     let mut uf = UnionFind::new(members.len());
     let mut cross = Vec::new();
@@ -286,16 +320,46 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
     NetFinal { labels, dangling, ratsnest }
 }
 
-pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
-    compute_with_split(b, idx, SPLIT_MIN_ITEMS)
+/// Which part of the board one run joins.
+pub(crate) struct Scope<'a> {
+    /// The nets to join; `None` joins every net.
+    pub nets: Option<&'a BTreeSet<NetId>>,
+    /// Also find the contacts with earlier netted items. Needed when some nets are left out.
+    pub reverse: bool,
+    /// Nets with at least this many items run one contact task per layer.
+    pub split_min: usize,
+    /// Net-less items whose contacts with netted items are computed (with `reverse`).
+    pub netless: &'a [u32],
 }
 
-/// [`compute`] with the item count from which a net is split by layer given explicitly. The
-/// result does not depend on the threshold; tests compare thresholds to check that.
-pub fn compute_with_split(b: &Board, idx: &CopperIndex, split_min: usize) -> Connectivity {
+/// The result of one run of the join.
+pub(crate) struct Joined {
+    /// Each joined net, in net order, with its members (index ids, ascending) and its final
+    /// labels, dangling items and ratsnest.
+    pub nets: Vec<(NetId, Vec<u32>, NetFinal)>,
+    /// Net-tie relabelling of cluster roots: a root maps to the root of its tie class.
+    pub tie: HashMap<u32, u32>,
+    /// Net-less copper items that dangle, ascending.
+    pub netless_dangling: Vec<u32>,
+    /// Pairs of nets joined by a contact, each pair ordered; `NetId::NONE` stands for a net-less
+    /// item.
+    pub adjacency: BTreeSet<(NetId, NetId)>,
+}
+
+/// An unordered pair of nets, smallest first.
+pub(crate) fn pair(a: NetId, b: NetId) -> (NetId, NetId) {
+    if a <= b {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+/// The join of the nets in `scope`: the single code path of [`compute`] and of
+/// [`Connectivity::update`]. With every net and no reverse search it is the full computation.
+pub(crate) fn run(b: &Board, idx: &CopperIndex, scope: &Scope) -> Joined {
     let prof = std::env::var_os("TICAD_PROF_CONN").is_some();
     let t0 = std::time::Instant::now();
-    let n = idx.items.len();
     // The nets in NetId order, each with its items in index order (one linear pass).
     let mut by_net: Vec<Vec<u32>> = Vec::new();
     for (i, it) in idx.items.iter().enumerate() {
@@ -308,14 +372,21 @@ pub fn compute_with_split(b: &Board, idx: &CopperIndex, split_min: usize) -> Con
         }
         by_net[k].push(i as u32);
     }
-    let nets: Vec<(NetId, Vec<u32>)> = by_net.into_iter().enumerate().filter(|(_, m)| !m.is_empty()).map(|(k, m)| (NetId(k as u32), m)).collect();
+    let nets: Vec<(NetId, Vec<u32>)> = by_net
+        .into_iter()
+        .enumerate()
+        .filter(|(k, m)| !m.is_empty() && scope.nets.map_or(true, |s| s.contains(&NetId(*k as u32))))
+        .map(|(k, m)| (NetId(k as u32), m))
+        .collect();
+    let net_ids: Vec<NetId> = nets.iter().map(|(n, _)| *n).collect();
+    let dirs: &[Dir] = if scope.reverse { &[Dir::Forward, Dir::Reverse] } else { &[Dir::Forward] };
 
-    // Contact tasks: one per net, or one per (net, layer) for a net of at least `split_min` items.
+    // Contact tasks: one per net, or one per (net, layer) for a net of at least `scope.split_min` items.
     let mut units: Vec<Unit> = Vec::new();
     let mut net_units: Vec<std::ops::Range<usize>> = Vec::with_capacity(nets.len());
     for (k, (_, members)) in nets.iter().enumerate() {
         let start = units.len();
-        if members.len() < split_min {
+        if members.len() < scope.split_min {
             units.push(Unit { net: k, filter: LayerSet(u128::MAX), lis: (0..members.len() as u32).collect() });
         } else {
             let mut by_layer: BTreeMap<u8, Vec<u32>> = BTreeMap::new();
@@ -330,32 +401,61 @@ pub fn compute_with_split(b: &Board, idx: &CopperIndex, split_min: usize) -> Con
         }
         net_units.push(start..units.len());
     }
-    let unit_out = par_items(&units, &NoCtx, |_, u, _| unit_contacts(idx, &nets[u.net].1, u)).expect("no job to cancel");
+    let unit_out = par_items(&units, &NoCtx, |_, u, _| unit_contacts(idx, &nets[u.net].1, u, dirs)).expect("no job to cancel");
+
+    // Contacts of the net-less items with the netted items (reverse runs only). Each is routed to
+    // its netted member's net when that net is joined; the pair of nets is recorded either way.
+    let mut adjacency: BTreeSet<(NetId, NetId)> = BTreeSet::new();
+    let mut extra: Vec<Vec<(u32, u32)>> = vec![Vec::new(); nets.len()];
+    if scope.reverse {
+        let found = par_items(scope.netless, &NoCtx, |_, &x, _| contacts_of(idx, x as usize, LayerSet(u128::MAX), Dir::Reverse)).expect("no job to cancel");
+        for (x, pairs) in scope.netless.iter().zip(found) {
+            for (_, u) in pairs {
+                let nu = idx.items[u as usize].net;
+                adjacency.insert(pair(nu, NetId::NONE));
+                if let Ok(k) = net_ids.binary_search(&nu) {
+                    let li = nets[k].1.binary_search(&u).expect("a netted contact is a member of its net");
+                    extra[k].push((li as u32, *x));
+                }
+            }
+        }
+    }
 
     // Per-net joins.
-    let outs = par_items(&nets, &NoCtx, |k, (net, members), _| net_join(idx, *net, members, &unit_out[net_units[k].clone()])).expect("no job to cancel");
+    let outs = par_items(&nets, &NoCtx, |k, (net, members), _| net_join(idx, *net, members, &unit_out[net_units[k].clone()], &extra[k])).expect("no job to cancel");
     if prof {
         eprintln!("conn clusters {:?}", t0.elapsed());
     }
+    for j in &outs {
+        for &(a, c) in &j.cross {
+            adjacency.insert(pair(idx.items[a as usize].net, idx.items[c as usize].net));
+        }
+    }
 
     // Net ties: the cluster roots joined by a cross-net contact, unioned in the order found. Only
-    // the touched roots take part; every other cluster keeps its root.
-    let net_ids: Vec<NetId> = nets.iter().map(|(n, _)| *n).collect();
+    // the touched roots take part, and only contacts whose both sides are joined (or net-less).
     let slot = |x: u32| -> Option<(usize, usize)> {
         let net = idx.items[x as usize].net;
         if net.is_none() {
             return None;
         }
-        let k = net_ids.binary_search(&net).expect("a netted item is in a net");
-        let li = nets[k].1.binary_search(&x).expect("a netted item is a member of its net");
+        let k = net_ids.binary_search(&net).ok()?;
+        let li = nets[k].1.binary_search(&x).ok()?;
         Some((k, li))
     };
-    let root_of = |x: u32| slot(x).map_or(x, |(k, li)| outs[k].roots[li]);
+    let root_of = |x: u32| -> Option<u32> {
+        if idx.items[x as usize].net.is_none() {
+            return Some(x);
+        }
+        slot(x).map(|(k, li)| outs[k].roots[li])
+    };
     let padded_of = |x: u32| slot(x).is_some_and(|(k, li)| outs[k].padded[li]);
     let mut ties: Vec<(u32, u32)> = Vec::new();
     for j in &outs {
         for &(a, c) in &j.cross {
-            ties.push((root_of(a), root_of(c)));
+            if let (Some(ra), Some(rc)) = (root_of(a), root_of(c)) {
+                ties.push((ra, rc));
+            }
         }
     }
     let mut tie: HashMap<u32, u32> = HashMap::new();
@@ -388,33 +488,47 @@ pub fn compute_with_split(b: &Board, idx: &CopperIndex, split_min: usize) -> Con
         eprintln!("conn mst {:?}", t0.elapsed());
     }
 
-    // Final assembly: each netted item takes its net's label; a net-less item takes its tie
-    // label; a net-less track or via dangles unless its class holds a pad.
+    // Net-less copper: a track or via dangles unless its tie class holds a pad.
+    let mut netless_dangling = Vec::new();
+    for (i, it) in idx.items.iter().enumerate() {
+        if it.net.is_none() && !it.hole_only && matches!(it.item, ItemRef::Track(_) | ItemRef::Via(_)) {
+            let f = tie.get(&(i as u32)).copied().unwrap_or(i as u32);
+            if !class_padded.get(&f).copied().unwrap_or(false) {
+                netless_dangling.push(i as u32);
+            }
+        }
+    }
+    let nets = nets.into_iter().zip(fins).map(|((net, members), f)| (net, members, f)).collect();
+    Joined { nets, tie, netless_dangling, adjacency }
+}
+
+pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
+    compute_with_split(b, idx, SPLIT_MIN_ITEMS)
+}
+
+/// [`compute`] with the item count from which a net is split by layer given explicitly. The
+/// result does not depend on the threshold; tests compare thresholds to check that.
+pub fn compute_with_split(b: &Board, idx: &CopperIndex, split_min: usize) -> Connectivity {
+    let j = run(b, idx, &Scope { nets: None, reverse: false, netless: &[], split_min });
+    let n = idx.items.len();
     let mut cluster: Vec<u32> = (0..n as u32).collect();
     let mut ratsnest = Vec::new();
     let mut dangling = Vec::new();
-    for ((_, members), f) in nets.iter().zip(fins) {
+    for (_, members, f) in j.nets {
         for (&i, l) in members.iter().zip(f.labels) {
             cluster[i as usize] = l;
         }
         ratsnest.extend(f.ratsnest);
         dangling.extend(f.dangling);
     }
-    for (&t, &f) in &tie {
+    for (&t, &f) in &j.tie {
         if idx.items[t as usize].net.is_none() {
             cluster[t as usize] = f;
         }
     }
-    for (i, it) in idx.items.iter().enumerate() {
-        if it.net.is_none() && !it.hole_only && matches!(it.item, ItemRef::Track(_) | ItemRef::Via(_)) {
-            let f = tie.get(&(i as u32)).copied().unwrap_or(i as u32);
-            if !class_padded.get(&f).copied().unwrap_or(false) {
-                dangling.push(i as u32);
-            }
-        }
-    }
+    dangling.extend(j.netless_dangling);
     dangling.sort_unstable();
-    Connectivity { cluster, ratsnest, dangling }
+    Connectivity { cluster, ratsnest, dangling, memo: update::Memo::of(b, idx, j.adjacency) }
 }
 
 /// Convenience: ratsnest for a board.
