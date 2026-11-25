@@ -91,10 +91,7 @@ pub fn fresh_uuids_with(text: &str, fresh: &mut dyn FnMut() -> String) -> Result
     defined_uuids(&tree, &mut old);
     let mut map: HashMap<String, String> = HashMap::new();
     for u in old {
-        if !map.contains_key(&u) {
-            let new = fresh();
-            map.insert(u, new);
-        }
+        map.entry(u).or_insert_with(|| fresh());
     }
     remap(&mut tree, &map);
     Ok(ticad_sexpr::to_kicad_string(&tree, FormatMode::Normal))
