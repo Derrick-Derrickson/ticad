@@ -572,6 +572,8 @@ pub struct Board {
     pub diff_pairs: Vec<crate::diffpair::DiffPair>,
     /// Pin pairs the user defined (REQ_RUL_039, REQ_RTE_075), stored with the design.
     pub pin_pairs: Vec<crate::pinpair::PinPair>,
+    /// Named rule sets and their assignments (REQ_RUL_010) as JSON text; see `rule_sets`.
+    pub rule_sets: String,
     /// Net groups, matched groups and group rules the user defined (REQ_RUL_038, REQ_RTE_069).
     pub net_groups: crate::netgroup::NetGroups,
     /// Per-net class membership and effective values, built once per state of the rules and

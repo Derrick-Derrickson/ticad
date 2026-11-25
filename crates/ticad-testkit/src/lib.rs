@@ -56,11 +56,12 @@ pub fn saved_bytes(e: &mut Engine) -> Vec<u8> {
 pub fn rules_state(e: &Engine) -> String {
     let b = e.board().expect("board");
     format!(
-        "rules:\n{}\nnetclasses: {:?}\ndiff pairs: {:?}\npin pairs: {:?}\nnet groups: {:?}\nclearance pairs: {:?}",
+        "rules:\n{}\nnetclasses: {:?}\ndiff pairs: {:?}\npin pairs: {:?}\nrule sets: {}\nnet groups: {:?}\nclearance pairs: {:?}",
         b.custom_rules,
         b.rules.netclasses(),
         b.diff_pairs,
         b.pin_pairs,
+        b.rule_sets,
         b.net_groups,
         b.rules.clearance_pairs
     )
@@ -105,7 +106,10 @@ pub fn parity_with_tl(board: &Path, id: &str, params: Params, tl: impl FnOnce(&R
 pub fn parity_outcome_with_tl(board: &Path, id: &str, params: Params, tl: impl FnOnce(&Registry, &Params) -> String) -> Outcome {
     let reg = Arc::new(ticad_edit::commands::registry());
 
+    // Every leg mints the same uuids, so a command that creates an object gives the same board on
+    // each front end; the sequence is switched off again when the helper returns.
     let registry_leg = {
+        reseed();
         let mut e = open(board, &reg);
         let before = history_len(&e);
         let reply = reg.invoke(&mut e, id, params.clone());
@@ -116,6 +120,7 @@ pub fn parity_outcome_with_tl(board: &Path, id: &str, params: Params, tl: impl F
 
     let line = tl(&reg, &params);
     let tl_leg = {
+        reseed();
         let mut e = open(board, &reg);
         let before = history_len(&e);
         let res = ticad_dsl::exec_line(&mut e, &line).unwrap_or_else(|| panic!("tl: no command in '{line}'"));
@@ -125,6 +130,7 @@ pub fn parity_outcome_with_tl(board: &Path, id: &str, params: Params, tl: impl F
     };
 
     let mcp_leg = {
+        reseed();
         let name = mcp_name(&reg, id);
         let args = json_args(&params);
         let engine = Arc::new(Mutex::new(open(board, &reg)));
@@ -151,8 +157,18 @@ pub fn parity_outcome_with_tl(board: &Path, id: &str, params: Params, tl: impl F
     }
     assert!(!registry_leg.is_error, "registry refused '{id}': {}", registry_leg.text);
     assert_eq!(registry_leg.history, 1, "registry: undo history grew by {} entries, expected 1", registry_leg.history);
+    ticad_core::set_uuid_sequence(None);
     Outcome { bytes: registry_leg.bytes, rules: registry_leg.rules }
 }
+
+/// Start the uuid sequence of the parity legs again, so each leg mints the same uuids.
+fn reseed() {
+    ticad_core::set_uuid_sequence(Some((PARITY_UUID_SEED, 0)));
+}
+
+/// The seed of the uuid sequence the parity legs use.
+const PARITY_UUID_SEED: u64 = 0x7469_6361_6474_3134;
+
 
 /// As [`parity`] for a read-only command (one that makes no commit): the three front-ends must
 /// give the same reply text, none may refuse, and none may change the saved board or add an undo

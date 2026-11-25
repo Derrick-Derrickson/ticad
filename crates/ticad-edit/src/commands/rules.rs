@@ -21,6 +21,7 @@ use ticad_rules::exchange::{
 };
 use ticad_rules::pinpair::define as define_pin_pair;
 use ticad_rules::precedence;
+use ticad_rules::sets::{Assignee, RuleSets, SetValues};
 use ticad_rules::resolver::copper_subject;
 use ticad_rules::trace::{Considered, LayerTrace, Reject, Resolved, Step, Verdict};
 use ticad_rules::{
@@ -274,6 +275,49 @@ fn pinpair_define(e: &mut Engine, name: &str, net: &str, from: &str, to: &str) -
     })
 }
 
+/// Define the rule set `name` from `key=value` words (clearance, track_width, via_diameter and
+/// via_drill, in mm), as one commit on the design settings.
+fn ruleset_define(e: &mut Engine, name: &str, values: &str) -> Result<String, String> {
+    let mut v = SetValues::default();
+    for w in values.split_whitespace() {
+        let (k, x) = w.split_once('=').ok_or_else(|| format!("ruleset.define: '{w}' is not key=value"))?;
+        let mm: f64 = x.parse().ok().filter(|f: &f64| f.is_finite() && *f >= 0.0).ok_or_else(|| format!("ruleset.define: {k}: '{x}' is not a length in mm"))?;
+        let nm = Some(ticad_model::mm_f64(mm));
+        match k {
+            "clearance" => v.clearance = nm,
+            "track_width" => v.track_width = nm,
+            "via_diameter" => v.via_diameter = nm,
+            "via_drill" => v.via_drill = nm,
+            _ => return Err(format!("ruleset.define: unknown value '{k}' (clearance, track_width, via_diameter, via_drill)")),
+        }
+    }
+    let mut sets = RuleSets::of_board(e.board().map_err(|x| x.0)?);
+    sets.add(name, v).map_err(|x| format!("ruleset.define: {x:?}"))?;
+    e.apply(vec![Op::SetSetting { path: "rules.sets".into(), value: Reflect::Str(sets.to_text()) }]).map_err(|x| x.0)?;
+    Ok(format!("defined rule set {name}"))
+}
+
+/// Assign the rule set `set` to a net (`net:NAME`) or a net class (`class:NAME`), replacing that
+/// target's previous set; `-` as the set removes the assignment.
+fn ruleset_assign(e: &mut Engine, set: &str, target: &str) -> Result<String, String> {
+    let b = e.board().map_err(|x| x.0)?;
+    let who = match target.split_once(':') {
+        Some(("net", n)) if b.net(n).is_some() => Assignee::Net(n.to_owned()),
+        Some(("net", n)) => return Err(format!("ruleset.assign: no net named {n}")),
+        Some(("class", c)) if b.rules.netclasses().iter().any(|k| k.name == c) => Assignee::Class(c.to_owned()),
+        Some(("class", c)) => return Err(format!("ruleset.assign: no net class named {c}")),
+        _ => return Err(format!("ruleset.assign: '{target}' is not net:NAME or class:NAME")),
+    };
+    let mut sets = RuleSets::of_board(b);
+    if set == "-" {
+        sets.unassign(&who);
+    } else {
+        sets.assign(who, set).map_err(|x| format!("ruleset.assign: {x:?}"))?;
+    }
+    e.apply(vec![Op::SetSetting { path: "rules.sets".into(), value: Reflect::Str(sets.to_text()) }]).map_err(|x| x.0)?;
+    Ok(format!("assigned rule set {set} to {target}"))
+}
+
 /// A net group from comma-separated members, each a net name or a differential pair name.
 fn netgroup_define(e: &mut Engine, name: &str, members: &str) -> Result<String, String> {
     let b = e.board().map_err(|x| x.0)?;
@@ -446,6 +490,22 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.example = Some("pinpair.define clk_pads CLK U1.7 R3.1".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(pinpair_define(e, &arg(p, "name"), &arg(p, "net"), &arg(p, "from"), &arg(p, "to")))))?;
 
+    let mut s = CommandSpec::new("ruleset.define", "Define a rule set");
+    s.description = "Define the named rule set `name` from `values`, words like `clearance=0.2 track_width=0.3` (also via_diameter and via_drill, in mm), for nets and net classes to use once assigned with ruleset.assign.".into();
+    s.menu = Some("Edit/Rules/Define rule set".into());
+    s.keywords = ["rule", "set", "ruleset", "define"].iter().map(|k| k.to_string()).collect();
+    s.params = vec![req("name"), req("values")];
+    s.example = Some("ruleset.define fine clearance=0.15 track_width=0.15".into());
+    reg.register(s, Box::new(|e: &mut Engine, p| done(ruleset_define(e, &arg(p, "name"), &arg(p, "values")))))?;
+
+    let mut s = CommandSpec::new("ruleset.assign", "Assign a rule set to a net or net class");
+    s.description = "Assign the rule set `set` to `target`, written net:NAME or class:NAME, replacing the set that target had (`-` as the set removes the assignment), by reference so that editing the set changes every assignee.".into();
+    s.menu = Some("Edit/Rules/Assign rule set".into());
+    s.keywords = ["rule", "set", "ruleset", "assign"].iter().map(|k| k.to_string()).collect();
+    s.params = vec![req("set"), req("target")];
+    s.example = Some("ruleset.assign fine class:Default".into());
+    reg.register(s, Box::new(|e: &mut Engine, p| done(ruleset_assign(e, &arg(p, "set"), &arg(p, "target")))))?;
+
     let mut s = CommandSpec::new("netgroup.define", "Define a net group");
     s.description = "Define the net group `name` from the comma-separated members `members`, each a net name or a differential pair name.".into();
     s.menu = Some("Edit/Net group".into());
@@ -470,6 +530,7 @@ fn item_ref(b: &Board, t: &str) -> Result<ItemRef, String> {
         Target::Object(r) => Ok(r),
         Target::Design => Err("design: the design settings are not an object that rules apply to".into()),
         Target::Rule(_) => Err(format!("{t}: a rule object is not an item that rules apply to")),
+        Target::Layer(_) => Err("stack: a stack layer is not an object that rules apply to".into()),
     }
 }
 

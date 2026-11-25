@@ -94,6 +94,60 @@ fn first_footprint(e: &Engine) -> (String, u32) {
     (f.reference.clone(), 0)
 }
 
+// req: REQ_RUL_010
+#[test]
+fn req_rul_010_assign_rule_set_by_command() {
+    use ticad_rules::sets::{Param, RuleSets};
+    let s = Scratch::of("pic_programmer", "010");
+    // Define the set on each front-end; the checked engine is the registry's.
+    let define = Params::new().text("name", "fine").text("values", "clearance=0.15 track_width=0.2");
+    let out = parity_outcome(&s.board, "ruleset.define", define.clone());
+    let mut e = open(&s.board);
+    run(&mut e, "ruleset.define", define);
+    assert_eq!(rules_state(&e), out.rules, "the checked engine is the one the parity run compared");
+    let mm = ticad_model::units::mm_f64;
+    assert_eq!(RuleSets::of_board(e.board().expect("board")).get("fine").expect("defined").values.clearance, Some(mm(0.15)));
+
+    // Assign it to a net and to a class, from the state the definition left (saved as a step so
+    // the parity run starts where the checked engine is).
+    let step = s.file("step.kicad_pcb");
+    e.save(Some(&step)).unwrap_or_else(|err| panic!("save: {}", err.0));
+    let assign = Params::new().text("set", "fine").text("target", "net:GND");
+    let out = parity_outcome(&step, "ruleset.assign", assign.clone());
+    let mut g = open(&step);
+    run(&mut g, "ruleset.assign", assign);
+    assert_eq!(rules_state(&g), out.rules, "the assignment matches the registry's state");
+    run(&mut g, "netclass.set", Params::new().text("name", "Bus").text("settings", "width=0.25"));
+    run(&mut g, "ruleset.assign", Params::new().text("set", "fine").text("target", "class:Bus"));
+    let value = |e: &Engine, net: &str, classes: &[&str], p| RuleSets::of_board(e.board().expect("board")).value(net, classes, p);
+    assert_eq!(value(&g, "GND", &[], Param::Clearance), Some(mm(0.15)));
+    assert_eq!(value(&g, "/DATA-RB7", &["Bus"], Param::TrackWidth), Some(mm(0.2)), "a class reaches the set by reference");
+    assert_eq!(value(&g, "/DATA-RB7", &[], Param::TrackWidth), None, "an unassigned net gets nothing");
+
+    // One edit of the set through object.set changes the value for every assignee.
+    run(&mut g, "object.set", Params::new().text("target", "ruleset:fine").text("props", "TrackWidth=0.3mm"));
+    assert_eq!(value(&g, "GND", &[], Param::TrackWidth), Some(mm(0.3)));
+    assert_eq!(value(&g, "/DATA-RB7", &["Bus"], Param::TrackWidth), Some(mm(0.3)));
+    assert!(run(&mut g, "object.get", Params::new().text("target", "ruleset:fine").text("prop", "TrackWidth")).contains("0.3"));
+
+    // The sets are stored with the design: saved, re-opened, and one undo step per command.
+    let saved = s.file("saved.kicad_pcb");
+    g.save(Some(&saved)).unwrap_or_else(|err| panic!("save: {}", err.0));
+    let r = open(&saved);
+    assert_eq!(value(&r, "GND", &[], Param::TrackWidth), Some(mm(0.3)), "the re-opened board keeps the set and its assignment");
+    g.undo().expect("undo the set edit");
+    assert_eq!(value(&g, "GND", &[], Param::TrackWidth), Some(mm(0.2)));
+
+    // Refusals.
+    let reg = ticad_edit::commands::registry();
+    for (set, target) in [("nope", "net:GND"), ("fine", "net:NoSuchNet"), ("fine", "class:NoSuchClass"), ("fine", "GND")] {
+        let reply = reg.invoke(&mut g, "ruleset.assign", Params::new().text("set", set).text("target", target));
+        assert!(reply.is_error, "ruleset.assign {set} {target} is refused");
+    }
+    let reply = reg.invoke(&mut g, "ruleset.define", Params::new().text("name", "fine").text("values", "clearance=0.1"));
+    assert!(reply.is_error, "a second set of the same name is refused");
+}
+
 // req: REQ_RUL_027
 #[test]
 fn req_rul_027_set_net_class_parameters_by_command() {
@@ -376,4 +430,21 @@ fn object_commands_reach_rule_objects() {
     assert!(reply.is_error && reply.text.contains("read-only"), "a pair's positive net is read-only: {}", reply.text);
     let reply = reg.invoke(&mut f, "object.get", Params::new().text("target", "rule:nope"));
     assert!(reply.is_error, "an unknown rule object is refused");
+}
+
+/// A pin pair is read by name through object.get; its properties are read-only.
+#[test]
+fn object_commands_reach_pin_pairs() {
+    let s = Scratch::of("pic_programmer", "pinobj");
+    let mut e = open(&s.board);
+    let pads = pads_on(&e, "GND");
+    let (a, b) = (format!("{}.{}", pads[0].0, pads[0].1), format!("{}.{}", pads[1].0, pads[1].1));
+    run(&mut e, "pinpair.define", Params::new().text("name", "gnd_pair").text("net", "GND").text("from", &a).text("to", &b));
+    assert!(run(&mut e, "object.get", Params::new().text("target", "pinpair:gnd_pair")).contains("Net=GND"));
+    assert_eq!(run(&mut e, "object.get", Params::new().text("target", "pinpair:gnd_pair").text("prop", "Net")), "GND");
+    let reg = ticad_edit::commands::registry();
+    let reply = reg.invoke(&mut e, "object.set", Params::new().text("target", "pinpair:gnd_pair").text("props", "Net=VCC"));
+    assert!(reply.is_error && reply.text.contains("read-only"), "a pin pair's net is read-only: {}", reply.text);
+    let reply = reg.invoke(&mut e, "object.get", Params::new().text("target", "pinpair:nope"));
+    assert!(reply.is_error, "an unknown pin pair is refused");
 }

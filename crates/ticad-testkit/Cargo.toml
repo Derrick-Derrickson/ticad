@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ticad-core = { path = "../ticad-core" }
 ticad-edit = { path = "../ticad-edit" }
 ticad-model = { path = "../ticad-model" }
 ticad-engine = { path = "../ticad-engine" }
@@ -12,3 +13,8 @@ ticad-dsl = { path = "../ticad-dsl" }
 ticad-mcp = { path = "../ticad-mcp" }
 ticad-rules = { path = "../ticad-rules" }
 serde_json = "1"
+
+[dev-dependencies]
+ticad-model = { path = "../ticad-model" }
+ticad-rules = { path = "../ticad-rules" }
+ticad-geom = { path = "../ticad-geom" }

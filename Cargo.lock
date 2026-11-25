@@ -3723,6 +3723,7 @@ dependencies = [
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",
+ "ticad-project",
  "ticad-render",
  "ticad-rules",
  "ticad-script",
@@ -3919,9 +3920,11 @@ name = "ticad-testkit"
 version = "0.2.0"
 dependencies = [
  "serde_json",
+ "ticad-core",
  "ticad-dsl",
  "ticad-edit",
  "ticad-engine",
+ "ticad-geom",
  "ticad-mcp",
  "ticad-model",
  "ticad-rules",

@@ -8,6 +8,13 @@
 //! names its kind with an `ItemKind`, and these objects are not board items: they live in the
 //! rule text, the project's net classes and the board's pair and group lists.
 //!
+//! Rule sets (`ruleset:NAME`) have a table here too. Three of the objects the task names have
+//! none, on purpose: a pair-table cell is a clearance rule (a pair of `A.Type`/`B.Type` scopes), so
+//! it is reached as `rule:NAME`; component classes are computed from rule scopes and footprint
+//! fields (`compclass`) and are not stored objects, and the board has no extended-net object to
+//! read or write (extended nets are derived from nets through series parts). A `compclass:X` or
+//! `xnet:X` target therefore falls through to item resolution and is refused as an unknown name.
+//!
 //! Each object is found by its name. A write goes back to the list it came from, so it is one
 //! commit like every other change (the caller builds the operation; see `object.set`).
 
@@ -19,6 +26,7 @@ use ticad_model::reflect::{Property, Unit, Value, ValueError, ValueType};
 use ticad_model::units::Nm;
 
 use crate::model::Rule;
+use crate::sets::NamedSet;
 
 /// A rule object's property table: names, types, getters and setters, as `Reflect` has them.
 pub trait RuleReflect: Sized + 'static {
@@ -222,6 +230,35 @@ impl RuleReflect for PinPair {
         static P: [Property<PinPair>; 2] = [
             Property { name: "Name", ty: ValueType::Str, unit: Unit::None, get: |p| Value::Str(p.name.clone()), set: None },
             Property { name: "Net", ty: ValueType::Str, unit: Unit::None, get: |p| Value::Str(p.net.clone()), set: None },
+        ];
+        &P
+    }
+}
+
+macro_rules! set_length {
+    ($name:literal, $field:ident) => {
+        Property {
+            name: $name,
+            ty: ValueType::OptLength,
+            unit: Unit::Length,
+            get: |s: &NamedSet| Value::OptLength(s.values.$field),
+            set: Some(|s: &mut NamedSet, v| {
+                s.values.$field = want_opt_length($name, v)?;
+                Ok(())
+            }),
+        }
+    };
+}
+
+impl RuleReflect for NamedSet {
+    const KIND: &'static str = "ruleset";
+    fn properties() -> &'static [Property<NamedSet>] {
+        static P: [Property<NamedSet>; 5] = [
+            Property { name: "Name", ty: ValueType::Str, unit: Unit::None, get: |s| Value::Str(s.name.clone()), set: None },
+            set_length!("Clearance", clearance),
+            set_length!("TrackWidth", track_width),
+            set_length!("ViaDiameter", via_diameter),
+            set_length!("ViaDrill", via_drill),
         ];
         &P
     }

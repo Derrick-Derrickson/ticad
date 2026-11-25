@@ -63,6 +63,43 @@ pub enum Op {
     /// Replace the board's net classes (values, patterns, their order) and its explicit net ->
     /// class assignments, as a whole. Its inverse is the same op with the old values.
     SetNetclasses { classes: Vec<ticad_model::NetClass>, net_to_class: std::collections::HashMap<String, Vec<usize>> },
+    /// Replace one board-level part as a whole (the layer stack, the fabrication parameters, the
+    /// layer definitions or the bend lines). Its inverse is the same op with the old value.
+    SetBoardPart(BoardPart),
+    /// Replace the room bindings of the board (REQ_BRD_140), keyed by the uuid of the room's
+    /// keep-out zone, as a whole. Its inverse is the same op with the old bindings.
+    SetRooms(std::collections::BTreeMap<String, ticad_model::area::RoomBinding>),
+}
+
+/// A board-level part that a stack, layer or region command replaces whole (REQ_BRD_031 to
+/// REQ_BRD_055, REQ_OUT_181). The whole value is kept so the inverse restores it exactly.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BoardPart {
+    Stack(Box<ticad_model::stack::LayerStack>),
+    Fab(ticad_model::fab::FabParams),
+    Layers(Vec<ticad_model::board::LayerDef>),
+    BendLines(Vec<ticad_model::region::BendLine>),
+}
+
+impl BoardPart {
+    /// The name the part is recorded under in a change set.
+    pub fn name(&self) -> &'static str {
+        match self {
+            BoardPart::Stack(_) => "stack",
+            BoardPart::Fab(_) => "fab",
+            BoardPart::Layers(_) => "layers",
+            BoardPart::BendLines(_) => "bend_lines",
+        }
+    }
+}
+
+fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
+    match part {
+        BoardPart::Stack(s) => BoardPart::Stack(Box::new(std::mem::replace(&mut b.stack, *s))),
+        BoardPart::Fab(f) => BoardPart::Fab(std::mem::replace(&mut b.fab, f)),
+        BoardPart::Layers(l) => BoardPart::Layers(std::mem::replace(&mut b.layers, l)),
+        BoardPart::BendLines(v) => BoardPart::BendLines(std::mem::replace(&mut b.bend_lines, v)),
+    }
 }
 
 /// The mirror a footprint flip applies, named as KiCad names its `FLIP_DIRECTION`.
@@ -208,8 +245,28 @@ impl std::fmt::Display for OpError {
 }
 impl std::error::Error for OpError {}
 
+thread_local! {
+    /// The seed and counter of the deterministic uuid sequence of this thread, when one is set.
+    static UUID_SEQUENCE: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// A fresh uuid: random, or, on a thread where [`set_uuid_sequence`] set a sequence, the next one of it.
 pub fn new_uuid() -> String {
-    uuid::Uuid::new_v4().to_string()
+    UUID_SEQUENCE.with(|c| match c.get() {
+        Some((seed, n)) => {
+            c.set(Some((seed, n + 1)));
+            uuid::Uuid::from_u64_pair(seed, n).to_string()
+        }
+        None => uuid::Uuid::new_v4().to_string(),
+    })
+}
+
+/// Make [`new_uuid`] deterministic on the calling thread: from now on it returns the uuids of the
+/// sequence that starts at `(seed, 0)`. Two runs of one command from the same sequence give the
+/// same uuids, so their saved boards can be compared (the parity kit does this). `None` restores
+/// random uuids.
+pub fn set_uuid_sequence(seq: Option<(u64, u64)>) {
+    UUID_SEQUENCE.with(|c| c.set(seq));
 }
 
 /// Apply one op, returning its inverse.
@@ -414,12 +471,17 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             let old_p = std::mem::replace(&mut b.pin_pairs, pin_pairs);
             Ok(Op::SetPairs { diff_pairs: old_d, pin_pairs: old_p })
         }
+        Op::SetRooms(rooms) => {
+            let old = std::mem::replace(&mut b.rooms, rooms);
+            Ok(Op::SetRooms(old))
+        }
         Op::SetNetclasses { classes, net_to_class } => {
             let rules = std::sync::Arc::make_mut(&mut b.rules);
             let old_classes = std::mem::replace(rules.netclasses_mut(), classes);
             let old_map = std::mem::replace(rules.net_to_class_mut(), net_to_class);
             Ok(Op::SetNetclasses { classes: old_classes, net_to_class: old_map })
         }
+        Op::SetBoardPart(part) => Ok(Op::SetBoardPart(swap_board_part(b, part))),
         Op::Group(ops) => {
             let mut inv = Vec::with_capacity(ops.len());
             for op in ops {
@@ -863,10 +925,20 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             }
             Value::Length(old)
         }
+        "stack.copper_finish" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.stack.copper_finish, text))
+        }
+        "stack.via_plating" => length!(b.stack.via_plating),
         // The board's custom design rules (`.kicad_dru` text), replaced as a whole.
         "rules.custom_text" => {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
             Value::Str(std::mem::replace(&mut b.custom_rules, text))
+        }
+        // The named rule sets and their assignments, as JSON text, replaced as a whole.
+        "rules.sets" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.rule_sets, text))
         }
         "rules.min_resolved_spokes" => {
             let Value::Int(n) = value else { return Err(bad("expected an integer")) };

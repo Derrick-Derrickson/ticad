@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use ticad_core::ops::ItemRef;
 use ticad_core::Op;
+use ticad_model::area::{HeightLimit, KeepIn, RoomBinding};
 use ticad_model::*;
 use ticad_project::{PathVarError, PathVars, Project, read_user_vars, vars_from_table};
 use ticad_sexpr::Sexpr;
@@ -1010,6 +1011,31 @@ fn writeln_s(o: &mut String, s: String) -> std::fmt::Result {
     Ok(())
 }
 
+/// What makes a rule area more than a keep-out: its keep-in mark, its height limits and its room
+/// binding. The default is a plain keep-out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AreaMark {
+    pub keep_in: Option<KeepIn>,
+    pub height: Option<HeightLimit>,
+    pub room: Option<RoomBinding>,
+}
+
+impl AreaMark {
+    /// Set the keep-in mark and height data on a zone (the keep-out flags stay as they are).
+    fn apply_to(&self, zone: &mut Zone) {
+        if self.keep_in.is_none() && self.height.is_none() {
+            return;
+        }
+        let k = zone.keepout.get_or_insert_with(Keepout::default);
+        if self.keep_in.is_some() {
+            k.keep_in = self.keep_in;
+        }
+        if self.height.is_some() {
+            k.height = self.height;
+        }
+    }
+}
+
 /// Settings for a new zone or rule area, or changes to an existing one (`None` = leave as is).
 #[derive(Clone, Debug, Default)]
 pub struct ZoneSettings {
@@ -1195,7 +1221,29 @@ impl Engine {
     /// Add a copper zone of `net` (or, with `net` None, a rule area) on `layers`, bounded by
     /// `shape` (default: the board outline). Zones are filled straight away.
     pub fn add_zone(&mut self, net: Option<&str>, layers: &[String], shape: Option<Outline>, z: &ZoneSettings) -> R<String> {
+        self.add_zone_marked(net, layers, shape, z, &AreaMark::default())
+    }
+
+    /// Add a rule area of the kind `mark` describes (keep-out, keep-in, height area or room) as
+    /// one commit. A keep-out is `add_zone` with no mark; the other kinds are the same zone with
+    /// the keep-in mark, height data or room binding set on it.
+    pub fn add_area(&mut self, layers: &[String], shape: Option<Outline>, z: &ZoneSettings, mark: &AreaMark) -> R<String> {
+        self.add_zone_marked(None, layers, shape, z, mark)
+    }
+
+    fn add_zone_marked(&mut self, net: Option<&str>, layers: &[String], shape: Option<Outline>, z: &ZoneSettings, mark: &AreaMark) -> R<String> {
         let b = self.board()?;
+        if let Some(room) = &mark.room {
+            match room {
+                RoomBinding::Group(g) if !b.groups.iter().any(|x| x.uuid == *g) => {
+                    return Err(EngineError(format!("no group with uuid {g} on the board")));
+                }
+                RoomBinding::Sheet(p) | RoomBinding::Class(p) if p.trim().is_empty() => {
+                    return Err(EngineError("a room needs a sheet path, a class or a group".into()));
+                }
+                _ => {}
+            }
+        }
         if layers.is_empty() {
             return Err(EngineError("a zone needs at least one layer".into()));
         }
@@ -1272,15 +1320,27 @@ impl Engine {
         let mut node = l(node);
         apply_zone_settings(&mut node, z);
         let numbers = s.legacy_nets();
-        let item = s.item_from_node(&node, &numbers).ok_or_else(|| EngineError("the zone did not read back as a zone".into()))?;
+        let mut item = s.item_from_node(&node, &numbers).ok_or_else(|| EngineError("the zone did not read back as a zone".into()))?;
+        let zone_uuid = match &mut item {
+            Item::Zone(zz) => {
+                mark.apply_to(zz);
+                Some(zz.uuid.clone())
+            }
+            _ => None,
+        };
         // The zone and its fill are one commit.
-        let (group, fill_msg) = match self.with_zone_fills(vec![Op::Add(item)], net.is_some()) {
+        let (mut group, fill_msg) = match self.with_zone_fills(vec![Op::Add(item)], net.is_some()) {
             Ok(g) => g,
             Err(e) => {
                 self.s_mut()?.discard_new_nets();
                 return Err(e);
             }
         };
+        if let (Some(room), Some(uuid)) = (&mark.room, zone_uuid) {
+            let mut rooms = self.board()?.rooms.clone();
+            rooms.insert(uuid, room.clone());
+            group.push(Op::SetRooms(rooms));
+        }
         self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
         self.scene = None;
         self.route = None;

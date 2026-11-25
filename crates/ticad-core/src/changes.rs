@@ -122,6 +122,12 @@ impl ChangeSet {
             Op::SetNetclasses { .. } => {
                 self.settings.insert("netclasses".to_owned());
             }
+            Op::SetBoardPart(part) => {
+                self.settings.insert(part.name().to_owned());
+            }
+            Op::SetRooms(_) => {
+                self.settings.insert("rooms".to_owned());
+            }
             // Handled above when paired with its inverse group; the nets below still apply.
             Op::Group(_) => {}
         }
@@ -198,7 +204,7 @@ fn op_nets(b: &Board, op: &Op, out: &mut BTreeSet<String>) {
         }
         Op::Add(item) | Op::Insert { item, .. } | Op::Replace(item) => item_nets(b, item, out),
         Op::Group(ops) => ops.iter().for_each(|o| op_nets(b, o, out)),
-        Op::RemoveTrack { .. } | Op::RemoveVia { .. } | Op::Remove(_) | Op::SetZoneFills { .. } | Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetPadPin { .. } | Op::SetPadPinAt { .. } => {}
+        Op::RemoveTrack { .. } | Op::RemoveVia { .. } | Op::Remove(_) | Op::SetZoneFills { .. } | Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) | Op::SetPadPin { .. } | Op::SetPadPinAt { .. } => {}
     }
 }
 
@@ -275,7 +281,7 @@ fn op_layers(b: &Board, op: &Op, out: &mut LayerSet) -> bool {
         Op::Add(item) | Op::Insert { item, .. } | Op::Replace(item) => return item_layers(b, item, out),
         Op::Group(ops) => return ops.iter().all(|o| op_layers(b, o, out)),
         // Zone fills and settings are not described per layer.
-        Op::SetZoneFills { .. } | Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } => return false,
+        Op::SetZoneFills { .. } | Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) => return false,
     }
     true
 }

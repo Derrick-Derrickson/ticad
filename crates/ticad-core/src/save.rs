@@ -512,6 +512,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::padstack::drills_changed(orig_board, b) {
         let _ = ticad_model::padstack::write_drills(b, &mut root);
     }
+    if ticad_model::rule_sets::changed(orig_board, b) {
+        let _ = ticad_model::rule_sets::write(b, &mut root);
+    }
     if ticad_model::netgroup::changed(orig_board, b) {
         let _ = ticad_model::netgroup::write(b, &mut root);
     }
@@ -740,11 +743,11 @@ fn layer_names(set: LayerSet, copper: LayerSet) -> Vec<Sexpr> {
 
 const ZONE_TAIL: [&str; 2] = ["polygon", "filled_polygon"];
 
-/// The keepout node a zone is written with: its flags, or none for a copper zone. A height area
-/// with no flags still needs the node, or KiCad would fill it as copper. The keep-in and height
-/// marks themselves are stored on the board (see `ticad_model::area`).
-fn zone_flags(k: Option<&Keepout>) -> Option<Keepout> {
-    k.filter(|k| k.tracks || k.vias || k.pads || k.copperpour || k.footprints || k.height.is_some())
+/// The keepout node a zone is written with: its flags, or none for a copper zone. A height area or
+/// a room with no flags still needs the node, or KiCad would fill it as copper. The keep-in and
+/// height marks themselves are stored on the board (see `ticad_model::area`).
+fn zone_flags(k: Option<&Keepout>, room: bool) -> Option<Keepout> {
+    k.filter(|k| k.tracks || k.vias || k.pads || k.copperpour || k.footprints || k.height.is_some() || room)
         .map(|k| Keepout { keep_in: None, height: None, ..k.clone() })
 }
 
@@ -794,8 +797,9 @@ fn zone_node(b: &Board, nf: &NetFmtHandle, z: &Zone, loaded: Option<(&Sexpr, &Zo
     if ch(&|o| o.min_thickness != z.min_thickness) {
         put(&mut n, &["min_thickness"], vec![l(vec![a("min_thickness"), a(fmt_mm(z.min_thickness))])], &ZONE_TAIL);
     }
-    if ch(&|o| zone_flags(o.keepout.as_ref()) != zone_flags(z.keepout.as_ref())) {
-        let v = match zone_flags(z.keepout.as_ref()) {
+    let room = b.rooms.contains_key(&z.uuid);
+    if ch(&|o| zone_flags(o.keepout.as_ref(), room) != zone_flags(z.keepout.as_ref(), room)) {
+        let v = match zone_flags(z.keepout.as_ref(), room) {
             Some(k) => {
                 let allow = |on: bool| a(if on { "not_allowed" } else { "allowed" });
                 vec![l(vec![
