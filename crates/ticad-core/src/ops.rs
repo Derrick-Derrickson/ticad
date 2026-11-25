@@ -648,9 +648,8 @@ fn restore_store_item(b: &mut Board, item: Item, slot: u32) -> Result<Op, OpErro
     if uuid.is_empty() {
         return Err(OpError(format!("a {} needs a uuid", kind.name())));
     }
-    if find_item(b, &ItemRef::new(kind, uuid.as_str())).is_some() {
-        return Err(dup(kind, &uuid));
-    }
+    // No duplicate check: this puts back the copy a removal took out, and undoing a repair that
+    // renamed copies of a uuid restores a copy while the others still hold that uuid.
     let bad = || OpError(format!("store slot {slot} for {} {uuid} is not free", kind.name()));
     macro_rules! restore_kind {
         ($($v:ident $f:ident),*) => {

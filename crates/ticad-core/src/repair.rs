@@ -32,33 +32,39 @@ pub struct Repair {
 
 /// Operations that fix `findings` on `board`. The board is not changed.
 ///
-/// Duplicate uuids: the first top-level copy is removed and re-added under a new uuid, until one
-/// copy is left (uuids inside footprints are not renamed, and footprints are skipped, because a
-/// footprint's variant overlay is keyed by its uuid). Items on a missing layer are moved or
-/// removed as `missing` says. Variant entries for components that are not on the board are
-/// dropped from their variant. Net group members that are not on the board (a net, a differential
-/// pair or a pin pair) are dropped from their group, all in one `SetNetGroups` op.
+/// Each uuid with a duplicate or a missing-layer finding is handled in one pass over its top-level
+/// copies (tracks, vias, zones, graphics), in that order. A copy that goes (removed, or renamed to
+/// a fresh uuid) is taken out of the uuid index, which then points at the next copy, so every op
+/// on the uuid reaches the copy it is meant for. The last copy keeps the uuid. Footprints, pads and
+/// footprint graphics are never renamed or moved here, so a uuid they hold beyond the copies is
+/// reported as skipped. Items on a missing layer are moved or removed as `missing` says. Variant
+/// entries for components that are not on the board are dropped from their variant. Net group
+/// members that are not on the board (a net, a differential pair or a pin pair) are dropped from
+/// their group, all in one `SetNetGroups` op.
 pub fn repair(board: &Board, findings: &[Finding], missing: MissingLayer) -> Repair {
     let mut r = Repair::default();
-    let mut seen_dup: BTreeSet<&str> = BTreeSet::new();
     let mut groups_with_gaps: BTreeSet<&str> = BTreeSet::new();
     let mut variants: BTreeMap<String, Variant> = BTreeMap::new();
-    let layer_ok = |l: LayerId| board.layers.iter().any(|d| d.id == l);
     let target_ok = match missing {
-        MissingLayer::Move(l) => layer_ok(l),
+        MissingLayer::Move(l) => layer_defined(board, l),
         MissingLayer::Remove => true,
     };
+    let uuid_findings = |k: Kind| findings.iter().filter(move |f| f.kind == k);
+    let dup_uuids: BTreeSet<&str> = uuid_findings(Kind::DuplicateUuid).map(|f| f.object.as_str()).collect();
+    let layer_uuids: BTreeSet<&str> = uuid_findings(Kind::ItemLayerMissing).map(|f| f.object.as_str()).collect();
+    let mut done: BTreeSet<&str> = BTreeSet::new();
 
     for f in findings {
         match f.kind {
-            Kind::DuplicateUuid => {
-                if seen_dup.insert(&f.object) {
-                    rename_duplicates(board, f, &mut r);
+            Kind::DuplicateUuid | Kind::ItemLayerMissing => {
+                // One pass fixes every finding on the uuid, so each copy is changed once.
+                if !done.insert(&f.object) {
+                    continue;
                 }
-            }
-            Kind::ItemLayerMissing => {
-                if !(target_ok && fix_layer(board, &f.object, missing, &mut r)) {
-                    r.skipped.push(f.clone());
+                let uuid = f.object.as_str();
+                let layer_bad = layer_uuids.contains(uuid) && !target_ok;
+                if layer_bad || !repair_uuid(board, uuid, dup_uuids.contains(uuid), missing, &mut r) {
+                    r.skipped.extend(findings.iter().filter(|g| g.object == f.object && matches!(g.kind, Kind::DuplicateUuid | Kind::ItemLayerMissing)).cloned());
                 }
             }
             Kind::VariantOrphan => {
@@ -77,6 +83,128 @@ pub fn repair(board: &Board, findings: &[Finding], missing: MissingLayer) -> Rep
     drop_missing_members(board, findings, &groups_with_gaps, &mut r);
     r.ops.extend(variants.into_values().map(|v| Op::Replace(Item::Variant(v))));
     r
+}
+
+/// Fix the duplicate and missing-layer findings of one uuid. Returns false, with no op pushed, if
+/// the uuid cannot be repaired here (no top-level copy, or footprints hold too many of its copies).
+fn repair_uuid(board: &Board, uuid: &str, dup: bool, missing: MissingLayer, r: &mut Repair) -> bool {
+    let copies = top_level_copies(board, uuid);
+    if copies.is_empty() {
+        return false;
+    }
+    let pads = board.footprints.iter().flat_map(|f| f.pads.iter().map(|p| p.uuid.as_str()).chain(f.graphics.iter().map(|g| g.uuid.as_str())));
+    let mut holders = pads.filter(|u| *u == uuid).count();
+    holders += board.footprints.iter().filter(|f| f.uuid == uuid).count();
+    holders += copies.len();
+    if (dup || holders > 1) && copies.len() < holders - 1 {
+        return false;
+    }
+    // Copies are handled in order; each one that goes leaves the next copy as the indexed one.
+    for (kind, item) in copies {
+        let bad = has_missing_layer(board, &item);
+        if bad && missing == MissingLayer::Remove {
+            r.ops.push(Op::Remove(ItemRef::new(kind, uuid)));
+            r.actions.push(format!("deleted {} {uuid} on a layer the board does not define", kind.name()));
+            holders -= 1;
+            continue;
+        }
+        // The layer line names the copy's uuid after this step, so it is built once that is known.
+        let before = item.clone();
+        let item = match missing {
+            MissingLayer::Move(to) if bad => move_layers(item, to, board),
+            _ => item,
+        };
+        let moved = match missing {
+            MissingLayer::Move(to) if bad => Some((before, to)),
+            _ => None,
+        };
+        if holders > 1 {
+            let fresh = new_uuid();
+            r.ops.push(Op::Remove(ItemRef::new(kind, uuid)));
+            r.ops.push(Op::Add(with_uuid(item.clone(), fresh.clone())));
+            r.actions.push(format!("renamed duplicate {} {uuid} to {fresh}", kind.name()));
+            if let Some((was, to)) = &moved {
+                r.actions.push(layer_action(&fresh, was, &item, *to));
+            }
+            holders -= 1;
+        } else {
+            if let Some((was, to)) = &moved {
+                r.actions.push(layer_action(uuid, was, &item, *to));
+            }
+            if bad {
+                r.ops.push(Op::Replace(item));
+            }
+        }
+    }
+    true
+}
+
+/// The top-level copies of `uuid` (tracks, vias, zones, graphics), in the order of their lists.
+fn top_level_copies(board: &Board, uuid: &str) -> Vec<(ItemKind, Item)> {
+    let mut copies: Vec<(ItemKind, Item)> = Vec::new();
+    copies.extend(board.tracks.iter().filter(|t| t.uuid == uuid).map(|t| (ItemKind::Track, Item::Track(t.clone()))));
+    copies.extend(board.vias.iter().filter(|v| v.uuid == uuid).map(|v| (ItemKind::Via, Item::Via(v.clone()))));
+    copies.extend(board.zones.iter().filter(|z| z.uuid == uuid).map(|z| (ItemKind::Zone, Item::Zone(z.clone()))));
+    copies.extend(board.graphics.iter().filter(|g| g.uuid == uuid).map(|g| (ItemKind::Graphic, Item::Graphic(g.clone()))));
+    copies
+}
+
+fn layer_defined(board: &Board, l: LayerId) -> bool {
+    board.layers.iter().any(|d| d.id == l)
+}
+
+/// True if the item is on a layer the board does not define.
+fn has_missing_layer(board: &Board, item: &Item) -> bool {
+    match item {
+        Item::Track(t) => !layer_defined(board, t.layer),
+        Item::Via(v) => !layer_defined(board, v.layers.0) || !layer_defined(board, v.layers.1),
+        Item::Zone(z) => z.layers.iter().any(|l| !layer_defined(board, l)),
+        Item::Graphic(g) => !layer_defined(board, g.layer),
+        _ => false,
+    }
+}
+
+/// The item with each layer the board does not define replaced by `to`.
+fn move_layers(item: Item, to: LayerId, board: &Board) -> Item {
+    match item {
+        Item::Track(mut t) => {
+            t.layer = to;
+            Item::Track(t)
+        }
+        Item::Via(mut v) => {
+            let end = |l: LayerId| if layer_defined(board, l) { l } else { to };
+            v.layers = (end(v.layers.0), end(v.layers.1));
+            Item::Via(v)
+        }
+        Item::Zone(mut z) => {
+            let mut layers = LayerSet::EMPTY;
+            for l in z.layers.iter().map(|l| if layer_defined(board, l) { l } else { to }) {
+                layers.insert(l);
+            }
+            z.layers = layers;
+            Item::Zone(z)
+        }
+        Item::Graphic(mut g) => {
+            g.layer = to;
+            Item::Graphic(g)
+        }
+        other => other,
+    }
+}
+
+/// The reply line for moving the missing layers of the copy `uuid`, `was` before and `now` after.
+fn layer_action(uuid: &str, was: &Item, now: &Item, to: LayerId) -> String {
+    let to = to.name();
+    match (was, now) {
+        (Item::Track(t), _) => format!("moved track {uuid} from {} to {to}", t.layer.name()),
+        // Both ends on the same layer: the via spans no layer. Say so rather than hide it.
+        (Item::Via(_), Item::Via(v)) if v.layers.0 == v.layers.1 => {
+            format!("moved the missing layer ends of via {uuid} to {to}; both ends are now on {to}, so the via spans no layer")
+        }
+        (Item::Via(_), _) => format!("moved the missing layer ends of via {uuid} to {to}"),
+        (Item::Zone(_), _) => format!("moved the missing layers of zone {uuid} to {to}"),
+        _ => format!("moved graphic {uuid} to {to}"),
+    }
 }
 
 /// Drop every member that is not on the board from the groups named by a `GroupMemberMissing`
@@ -114,37 +242,6 @@ fn drop_missing_members(board: &Board, findings: &[Finding], groups: &BTreeSet<&
     }
 }
 
-/// Every top-level copy of `uuid` (tracks, vias, zones, graphics) is renamed until only one
-/// holder is left. Footprints, pads and footprint graphics are never renamed here, so when they
-/// leave more than one holder the finding is skipped and the board is not changed for it.
-fn rename_duplicates(board: &Board, f: &Finding, r: &mut Repair) {
-    let uuid = f.object.as_str();
-    let pads = board.footprints.iter().flat_map(|f| f.pads.iter().map(|p| p.uuid.as_str()).chain(f.graphics.iter().map(|g| g.uuid.as_str())));
-    let mut holders = pads.filter(|u| *u == uuid).count();
-    holders += board.footprints.iter().filter(|f| f.uuid == uuid).count();
-    let mut copies: Vec<(ItemKind, Item)> = Vec::new();
-    copies.extend(board.tracks.iter().filter(|t| t.uuid == uuid).map(|t| (ItemKind::Track, Item::Track(t.clone()))));
-    copies.extend(board.vias.iter().filter(|v| v.uuid == uuid).map(|v| (ItemKind::Via, Item::Via(v.clone()))));
-    copies.extend(board.zones.iter().filter(|z| z.uuid == uuid).map(|z| (ItemKind::Zone, Item::Zone(z.clone()))));
-    copies.extend(board.graphics.iter().filter(|g| g.uuid == uuid).map(|g| (ItemKind::Graphic, Item::Graphic(g.clone()))));
-    holders += copies.len();
-    if holders > 1 && copies.len() < holders - 1 {
-        r.skipped.push(f.clone());
-        return;
-    }
-    for (kind, item) in copies {
-        if holders <= 1 {
-            break;
-        }
-        let fresh = new_uuid();
-        let renamed = with_uuid(item, fresh.clone());
-        r.ops.push(Op::Remove(ItemRef::new(kind, uuid)));
-        r.ops.push(Op::Add(renamed));
-        r.actions.push(format!("renamed duplicate {} {uuid} to {fresh}", kind.name()));
-        holders -= 1;
-    }
-}
-
 fn with_uuid(item: Item, uuid: String) -> Item {
     match item {
         Item::Track(mut t) => {
@@ -165,77 +262,4 @@ fn with_uuid(item: Item, uuid: String) -> Item {
         }
         other => other,
     }
-}
-
-/// Fix one item on a missing layer. Returns false if the object is not a top-level item this
-/// repair can change (footprint parts are left to the caller).
-fn fix_layer(board: &Board, uuid: &str, missing: MissingLayer, r: &mut Repair) -> bool {
-    let layer_ok = |l: LayerId| board.layers.iter().any(|d| d.id == l);
-    if let Some(t) = board.tracks.iter().find(|t| t.uuid == uuid) {
-        match missing {
-            MissingLayer::Move(to) => {
-                let from = t.layer.name();
-                let mut t = t.clone();
-                t.layer = to;
-                r.ops.push(Op::Replace(Item::Track(t)));
-                r.actions.push(format!("moved track {uuid} from {from} to {}", to.name()));
-            }
-            MissingLayer::Remove => {
-                r.ops.push(Op::Remove(ItemRef::new(ItemKind::Track, uuid)));
-                r.actions.push(format!("deleted track {uuid} on a layer the board does not define"));
-            }
-        }
-        return true;
-    }
-    if let Some(v) = board.vias.iter().find(|v| v.uuid == uuid) {
-        match missing {
-            MissingLayer::Move(to) => {
-                let mut v = v.clone();
-                let end = |l: LayerId| if layer_ok(l) { l } else { to };
-                v.layers = (end(v.layers.0), end(v.layers.1));
-                r.ops.push(Op::Replace(Item::Via(v)));
-                r.actions.push(format!("moved the missing layer ends of via {uuid} to {}", to.name()));
-            }
-            MissingLayer::Remove => {
-                r.ops.push(Op::Remove(ItemRef::new(ItemKind::Via, uuid)));
-                r.actions.push(format!("deleted via {uuid} on a layer the board does not define"));
-            }
-        }
-        return true;
-    }
-    if let Some(z) = board.zones.iter().find(|z| z.uuid == uuid) {
-        match missing {
-            MissingLayer::Move(to) => {
-                let mut z = z.clone();
-                let mut layers = LayerSet::EMPTY;
-                for l in z.layers.iter().map(|l| if layer_ok(l) { l } else { to }) {
-                    layers.insert(l);
-                }
-                z.layers = layers;
-                r.ops.push(Op::Replace(Item::Zone(z)));
-                r.actions.push(format!("moved the missing layers of zone {uuid} to {}", to.name()));
-            }
-            MissingLayer::Remove => {
-                r.ops.push(Op::Remove(ItemRef::new(ItemKind::Zone, uuid)));
-                r.actions.push(format!("deleted zone {uuid} on layers the board does not define"));
-            }
-        }
-        return true;
-    }
-    if let Some(g) = board.graphics.iter().find(|g| g.uuid == uuid) {
-        match missing {
-            MissingLayer::Move(to) => {
-                let mut g = g.clone();
-                g.layer = to;
-                r.ops.push(Op::Replace(Item::Graphic(g)));
-                r.actions.push(format!("moved graphic {uuid} to {}", to.name()));
-            }
-            MissingLayer::Remove => {
-                r.ops.push(Op::Remove(ItemRef::new(ItemKind::Graphic, uuid)));
-                r.actions.push(format!("deleted graphic {uuid} on a layer the board does not define"));
-            }
-        }
-        return true;
-    }
-    false
 }

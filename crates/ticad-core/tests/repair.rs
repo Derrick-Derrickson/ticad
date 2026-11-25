@@ -109,3 +109,141 @@ fn group_members_missing_from_one_of_two_same_named_groups_are_skipped() {
     assert!(before.iter().all(|f| rep.skipped.contains(f)), "{:?}", rep.skipped);
     assert_eq!(s.board.net_groups.groups[1].members, vec![Member::Net("N1".into())], "the valid member stays");
 }
+
+fn via_on(uuid: &str, layers: (LayerId, LayerId)) -> Via {
+    Via {
+        pos: Point::mm(3.0, 3.0),
+        size: 600_000,
+        drill: 300_000,
+        layers,
+        net: NetId(1),
+        locked: false,
+        unused: Default::default(),
+        padstack: Default::default(),
+        uuid: uuid.into(),
+        drill_info: Default::default(),
+    }
+}
+
+fn mask() -> LayerId {
+    LayerId::from_name("F.Mask").unwrap()
+}
+
+// req: REQ_UI_188
+#[test]
+fn three_copies_of_a_uuid_are_all_renamed_and_the_board_is_clean() {
+    let mut s = session("ui188-three");
+    let mut faulty = s.board.clone();
+    for _ in 0..3 {
+        faulty.tracks.push(track("trk-dup", LayerId::F_CU));
+    }
+    s.replace_board(faulty);
+
+    let before = check_integrity(&s.board);
+    let rep = repair(&s.board, &before, MissingLayer::Move(LayerId::F_CU));
+    assert!(rep.skipped.is_empty(), "every copy can be renamed: {:?}", rep.skipped);
+    assert_eq!(rep.actions.len(), 2, "two copies are renamed, the last keeps the uuid: {:?}", rep.actions);
+    s.apply(rep.ops).unwrap();
+    assert!(check_integrity(&s.board).is_empty(), "the repaired board is clean");
+    assert_eq!(s.board.tracks.len(), 3);
+    assert_eq!(s.board.tracks.iter().filter(|t| t.uuid == "trk-dup").count(), 1);
+    assert!(s.board.tracks.by_uuid("trk-dup").is_some(), "the surviving copy is findable by uuid");
+    assert!(s.undo());
+    assert_eq!(check_integrity(&s.board), before, "one undo restores the faults exactly");
+}
+
+// req: REQ_UI_188
+#[test]
+fn surviving_copy_is_editable_by_uuid_after_repair() {
+    let mut s = session("ui188-edit");
+    let mut faulty = s.board.clone();
+    faulty.tracks.push(track("trk-dup", LayerId::F_CU));
+    faulty.tracks.push(track("trk-dup", LayerId::F_CU));
+    s.replace_board(faulty);
+
+    let before = check_integrity(&s.board);
+    let rep = repair(&s.board, &before, MissingLayer::Move(LayerId::F_CU));
+    s.apply(rep.ops).unwrap();
+    // The copy that kept the uuid is found by it, and an edit by uuid changes that copy.
+    let mut t = s.board.tracks.iter().find(|t| t.uuid == "trk-dup").unwrap().clone();
+    t.width = 300_000;
+    s.apply(vec![Op::Replace(Item::Track(t))]).expect("the surviving copy is found by uuid");
+    s.apply(vec![Op::SetNet { uuid: "trk-dup".into(), net: "N1".into() }]).expect("the surviving copy is found by uuid");
+    assert_eq!(s.board.tracks.iter().filter(|t| t.uuid == "trk-dup").count(), 1);
+    assert_eq!(s.board.tracks.iter().find(|t| t.uuid == "trk-dup").unwrap().width, 300_000);
+    assert!(check_integrity(&s.board).is_empty());
+}
+
+// req: REQ_UI_188
+#[test]
+fn via_with_two_missing_ends_gets_one_finding_and_one_fix() {
+    let mut s = session("ui188-via");
+    let mut faulty = s.board.clone();
+    faulty.vias.push(via_on("via-bad", (mask(), LayerId::from_name("B.Mask").unwrap())));
+    s.replace_board(faulty);
+
+    let before = check_integrity(&s.board);
+    assert_eq!(before.len(), 2, "one finding per missing end: {before:?}");
+    let rep = repair(&s.board, &before, MissingLayer::Remove);
+    assert!(rep.skipped.is_empty(), "{:?}", rep.skipped);
+    assert_eq!(rep.ops.len(), 1, "one removal: {:?}", rep.ops);
+    assert_eq!(rep.actions.len(), 1, "{:?}", rep.actions);
+    s.apply(rep.ops).expect("the repair commit applies");
+    assert!(check_integrity(&s.board).is_empty());
+    assert!(s.board.vias.is_empty());
+}
+
+// req: REQ_UI_188
+#[test]
+fn via_with_two_missing_ends_moved_to_one_layer_is_reported() {
+    let mut s = session("ui188-via-move");
+    let mut faulty = s.board.clone();
+    faulty.vias.push(via_on("via-bad", (mask(), mask())));
+    s.replace_board(faulty);
+
+    let before = check_integrity(&s.board);
+    let rep = repair(&s.board, &before, MissingLayer::Move(LayerId::B_CU));
+    assert!(rep.skipped.is_empty(), "{:?}", rep.skipped);
+    assert_eq!(rep.ops.len(), 1, "one replace per via: {:?}", rep.ops);
+    assert_eq!(rep.actions.len(), 1, "one line per via: {:?}", rep.actions);
+    assert!(rep.actions[0].contains("no layer"), "the zero-length span is said: {:?}", rep.actions);
+    s.apply(rep.ops).unwrap();
+    assert!(check_integrity(&s.board).is_empty());
+    assert_eq!(s.board.vias.iter().next().unwrap().layers, (LayerId::B_CU, LayerId::B_CU));
+}
+
+// req: REQ_UI_188
+#[test]
+fn duplicated_uuid_on_a_missing_layer_is_fixed_on_every_copy() {
+    let mut s = session("ui188-dup-layer");
+    let mut faulty = s.board.clone();
+    faulty.tracks.push(track("trk-both", mask()));
+    faulty.tracks.push(track("trk-both", LayerId::F_CU));
+    s.replace_board(faulty);
+
+    let before = check_integrity(&s.board);
+    let rep = repair(&s.board, &before, MissingLayer::Move(LayerId::F_CU));
+    assert!(rep.skipped.is_empty(), "{:?}", rep.skipped);
+    s.apply(rep.ops).unwrap();
+    assert!(check_integrity(&s.board).is_empty(), "the repaired board is clean");
+    assert_eq!(s.board.tracks.len(), 2);
+    assert!(s.board.tracks.iter().all(|t| t.layer == LayerId::F_CU), "every copy is on the target layer");
+}
+
+// req: REQ_UI_188
+#[test]
+fn duplicated_uuid_on_a_missing_layer_with_remove_keeps_the_other_copy() {
+    let mut s = session("ui188-dup-remove");
+    let mut faulty = s.board.clone();
+    faulty.tracks.push(track("trk-both", LayerId::F_CU));
+    faulty.tracks.push(track("trk-both", mask()));
+    faulty.tracks.push(track("trk-both", LayerId::F_CU));
+    s.replace_board(faulty);
+
+    let before = check_integrity(&s.board);
+    let rep = repair(&s.board, &before, MissingLayer::Remove);
+    assert!(rep.skipped.is_empty(), "{:?}", rep.skipped);
+    s.apply(rep.ops).expect("the repair commit applies");
+    assert!(check_integrity(&s.board).is_empty());
+    assert_eq!(s.board.tracks.len(), 2, "the bad copy is deleted, the two good copies stay");
+}
