@@ -27,10 +27,10 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("place".into());
     s.example = Some("place.move U1 x=12.5 y=30 rotation=90".into());
     s.params = vec![
-        ParamSpec::required("reference", ParamType::Text),
-        coord("x"),
-        coord("y"),
-        ParamSpec::optional_keep("rotation", ParamType::Angle).unit("deg"),
+        ParamSpec::required("reference", ParamType::Text).doc("Reference designator, e.g. \"U3\"."),
+        coord("x").doc("New X in mm (omit to keep)."),
+        coord("y").doc("New Y in mm, down is positive (omit to keep)."),
+        ParamSpec::optional_keep("rotation", ParamType::Angle).unit("deg").doc("Absolute rotation in degrees (omit to keep)."),
     ];
     r.register(
         s,
@@ -70,7 +70,7 @@ them about the footprint origin, with `axis` top-bottom (mirror y, the angle bec
     )?;
 
     let mut s = CommandSpec::new("place.table", "Place footprints from a table");
-    s.description = "Place footprints from a CSV/TSV table with columns ref, x, y and optionally rotation and side \
+    s.description = "Place footprints from a CSV/TSV table with columns ref, x, y and optionally rot (or rotation) and side \
 (KiCad .pos CSV works too)."
         .into();
     s.keywords = vec!["place".into(), "csv".into(), "table".into()];
@@ -79,7 +79,7 @@ them about the footprint origin, with `axis` top-bottom (mirror y, the angle bec
     s.tl_short = Some("place".into());
     s.mcp_name = Some("place_table".into());
     s.example = Some("place.table \"positions.csv\"".into());
-    s.params = vec![ParamSpec::required("path", ParamType::Text)];
+    s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Path to the table: CSV or TSV with a header row naming ref, x, y and optionally rot (or rotation) and side; a KiCad .pos file works too.")];
     r.register(s, Box::new(|e, p| reply(e.place_table(std::path::Path::new(p.str("path").unwrap_or(""))))))?;
 
     let mut s = CommandSpec::new("edit.delete_at", "Delete tracks and vias at a point");
@@ -92,9 +92,9 @@ them about the footprint origin, with `axis` top-bottom (mirror y, the angle bec
     s.mcp_name = Some("delete_at".into());
     s.example = Some("edit.delete_at 12.5 30 layer=F.Cu".into());
     s.params = vec![
-        ParamSpec::required("x", ParamType::Length).unit("mm"),
-        ParamSpec::required("y", ParamType::Length).unit("mm"),
-        ParamSpec::optional("layer", ParamType::Text, Value::Text(String::new())),
+        ParamSpec::required("x", ParamType::Length).unit("mm").doc("X in mm."),
+        ParamSpec::required("y", ParamType::Length).unit("mm").doc("Y in mm (down is positive)."),
+        ParamSpec::optional("layer", ParamType::Text, Value::Text(String::new())).doc("Layer such as \"F.Cu\", \"B.Cu\", \"In1.Cu\" or \"L1\"..\"Ln\"; omit to match copper on any layer (refused when several layers or nets cross there), or give \"all\" to delete every layer's copper there."),
     ];
     r.register(
         s,
@@ -124,6 +124,6 @@ them about the footprint origin, with `axis` top-bottom (mirror y, the angle bec
     s.tl_short = Some("rip".into());
     s.mcp_name = Some("rip_net".into());
     s.example = Some("edit.rip_net GND".into());
-    s.params = vec![ParamSpec::required("net", ParamType::Text)];
+    s.params = vec![ParamSpec::required("net", ParamType::Text).doc("Net name exactly as on the board, e.g. \"GND\" or \"/CH1/OUT\".")];
     r.register(s, Box::new(|e, p| reply(e.rip_net(p.str("net").unwrap_or("")))))
 }
