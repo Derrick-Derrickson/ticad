@@ -1,4 +1,5 @@
-//! Linear dimensions: aligned, horizontal and vertical, each measured between two anchors.
+//! Linear dimensions: aligned, horizontal and vertical, each measured between two anchors; and
+//! ordinate dimensions, the signed distance of a feature from a datum along one axis.
 //!
 //! A baseline dimension is a dimension whose first anchor is the datum shared with its sibling
 //! dimensions: moving the datum moves every one of them. The measured value is the integer
@@ -6,8 +7,11 @@
 //! drawn with rounded coordinates; the value never comes from the layout.
 //!
 //! The KiCad node is `(dimension (type aligned|orthogonal) (layer ..) (uuid ..) (pts ..)
-//! (height ..) [(orientation 0|1)])`. The anchors are not in the node: KiCad has no place for
-//! them, so they go to the board's extension properties (see [`write`] and [`read`]).
+//! (height ..) [(orientation 0|1)])`. An ordinate has no KiCad kind of its own, so it is written
+//! as an orthogonal node (orientation 0 for X, 1 for Y), and the extension key
+//! `ticad:dim.ord.<uuid>` (`x` or `y`) says which ordinate it is. The anchors are not in the node:
+//! KiCad has no place for them, so they go to the board's extension properties `ticad:dim.<uuid>`
+//! (see [`write`] and [`read`]). Leader nodes are read by [`crate::annot::leader`].
 
 use crate::annot::anchor::Anchor;
 use crate::board::Board;
@@ -16,7 +20,7 @@ use crate::layer::LayerId;
 use crate::units::{fmt_mm, mm_f64, Nm, Point};
 use ticad_sexpr::Sexpr;
 
-/// The three linear kinds.
+/// The linear kinds (aligned, horizontal, vertical) and the two ordinate kinds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DimKind {
     /// Measures the straight distance between the anchors.
@@ -173,7 +177,8 @@ impl Dimension {
     }
 
     /// Reads a `dimension` node of an aligned or orthogonal kind. None for other dimension kinds
-    /// (leader, radial, centre), which this model does not hold. The anchors are not read here.
+    /// (leader, which [`crate::annot::Leader::from_node`] reads, and radial or centre), which this
+    /// model does not hold here. The anchors are not read here.
     pub fn from_node(e: &Sexpr) -> Option<Dimension> {
         if !e.is("dimension") {
             return None;

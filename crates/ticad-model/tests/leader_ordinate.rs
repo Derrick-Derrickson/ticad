@@ -1,6 +1,6 @@
 //! T1.120: leaders with callout text, and ordinate dimensions measured from a datum.
 
-use ticad_model::annot::{dimension, Anchor, DimKind, Dimension, Leader, TextItem};
+use ticad_model::annot::{dimension, leader, Anchor, DimKind, Dimension, Leader, TextItem};
 use ticad_model::board::Board;
 use ticad_model::read;
 use ticad_model::units::Point;
@@ -108,6 +108,31 @@ fn req_brd_226_leader_with_callout_text() {
     let moved = l.layout(&b);
     assert_eq!(moved.text, TextItem { text: "Pin 2 of Power".into(), ..c.clone() }.layout(Point::ZERO, 0.0));
     assert_ne!(out.text.strokes, moved.text.strokes);
+
+    // Save and reload: the leader node, its callout with the frame, and its target come back.
+    b.leaders.push(l.clone());
+    let mut saved = parse(BOARD).unwrap();
+    saved.as_list_mut().unwrap().push(l.to_node());
+    leader::write(&b, &mut saved).unwrap();
+    let back = read::from_sexpr(&parse(&to_compact(&saved)).unwrap()).unwrap();
+    assert_eq!(back.leaders.len(), 1);
+    let r = back.leaders.iter().next().unwrap();
+    assert_eq!(r.uuid, "l-1");
+    assert_eq!(r.target, Some(pad("pad-2")));
+    assert_eq!(r.callout, l.callout);
+    assert_eq!(r.last, l.last);
+    assert_eq!(r.callout.text, "Pin 2 of ${TITLE}");
+    assert_eq!(r.callout.frame, Some((4_000_000, 2_000_000)));
+}
+
+// req: REQ_OUT_114
+#[test]
+fn req_out_114_ordinate_on_negative_side_of_datum() {
+    let mut b = board();
+    // Datum pad 4 (30, 20) mm; pad 1 (10, 20) mm lies 20 mm on the negative side of it.
+    add_dim(&mut b, "ox-neg", DimKind::OrdinateX, pad("pad-4"), pad("pad-1"), 1_000_000);
+    assert_eq!(value(&b, "ox-neg"), -20_000_000);
+    assert_eq!(dim(&b, "ox-neg").layout(&b).texts[0].1, "-20");
 }
 
 // req: REQ_OUT_114
