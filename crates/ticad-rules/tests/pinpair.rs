@@ -34,6 +34,9 @@ fn pad(number: &str, uuid: &str, net: NetId) -> Pad {
         thermal_gap: None,
         thermal_bridge_width: None,
         thermal_bridge_angle: None,
+        pin_function: None,
+        pin_type: None,
+        pad_to_die: None,
         fab_property: Default::default(),
         uuid: uuid.into(),
     }

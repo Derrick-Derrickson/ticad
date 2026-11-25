@@ -15,6 +15,13 @@ pub enum Op {
     SetNet { uuid: String, net: String },
     /// Assign a pad's net ("U3", "7", net name).
     SetPadNet { reference: String, pad: String, net: String },
+    /// Set a pad's netlist pin function and electrical pin type ("U3", "7"). Applies to every pad
+    /// with that number. Its inverse is one `SetPadPin` when those pads held the same values, else
+    /// one `SetPadPinAt` per pad, so undo restores each pad exactly.
+    SetPadPin { reference: String, pad: String, function: Option<String>, pin_type: Option<String> },
+    /// Set one pad's pin function and type by its index in the footprint's pad list ("U3", index).
+    /// Used for the exact inverse of `SetPadPin`.
+    SetPadPinAt { reference: String, index: usize, function: Option<String>, pin_type: Option<String> },
     /// Replace a zone's filled polygons (by zone uuid).
     SetZoneFills { uuid: String, fills: Vec<(LayerId, Vec<Point>)> },
     /// Add an item of any kind (appended to its kind's list). The uuid must be set by the caller
@@ -159,6 +166,35 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             }
             let old = old.expect("checked above");
             Ok(Op::SetPadNet { reference, pad, net: b.net_name(old).to_owned() })
+        }
+        Op::SetPadPin { reference, pad, function, pin_type } => {
+            let f = b.footprints.iter_mut().find(|f| f.reference == reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
+            let mut old: Vec<(usize, (Option<String>, Option<String>))> = Vec::new();
+            for (i, p) in f.pads.iter_mut().enumerate().filter(|(_, p)| p.number == pad) {
+                old.push((i, (p.pin_function.clone(), p.pin_type.clone())));
+                p.pin_function = function.clone();
+                p.pin_type = pin_type.clone();
+            }
+            if old.is_empty() {
+                return Err(OpError(format!("no pad {reference}.{pad}")));
+            }
+            if old.iter().all(|(_, v)| *v == old[0].1) {
+                let (old_function, old_type) = old.swap_remove(0).1;
+                return Ok(Op::SetPadPin { reference, pad, function: old_function, pin_type: old_type });
+            }
+            Ok(Op::Group(
+                old.into_iter()
+                    .map(|(index, (function, pin_type))| Op::SetPadPinAt { reference: reference.clone(), index, function, pin_type })
+                    .collect(),
+            ))
+        }
+        Op::SetPadPinAt { reference, index, function, pin_type } => {
+            let f = b.footprints.iter_mut().find(|f| f.reference == reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
+            let p = f.pads.get_mut(index).ok_or_else(|| OpError(format!("no pad {reference} #{index}")))?;
+            let inv = Op::SetPadPinAt { reference, index, function: p.pin_function.clone(), pin_type: p.pin_type.clone() };
+            p.pin_function = function;
+            p.pin_type = pin_type;
+            Ok(inv)
         }
         Op::SetZoneFills { uuid, fills } => {
             let id = b.zones.by_uuid(&uuid).ok_or_else(|| OpError(format!("no zone {uuid}")))?;

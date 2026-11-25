@@ -699,6 +699,13 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             .map(str::to_owned)
             .filter(|s| !s.is_empty() && s != "~")
     };
+    // Pad-to-die lengths are footprint extension properties keyed by pad uuid (see pad.rs).
+    for p in pads.iter_mut().filter(|p: &&mut Pad| !p.uuid.is_empty()) {
+        p.pad_to_die = match crate::ext::get_value(e, &crate::pad::pad_to_die_key(&p.uuid)) {
+            Some(crate::ext::Value::Length(n)) => Some(n),
+            _ => None,
+        };
+    }
     Footprint {
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,
@@ -834,6 +841,9 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         thermal_gap: e.child("thermal_gap").map(|c| mm(c.arg(0))),
         thermal_bridge_width: e.child("thermal_bridge_width").or_else(|| e.child("thermal_width")).map(|c| mm(c.arg(0))),
         thermal_bridge_angle: e.child_f64("thermal_bridge_angle"),
+        pin_function: e.child_str("pinfunction").map(str::to_owned),
+        pin_type: e.child_str("pintype").map(str::to_owned),
+        pad_to_die: None,
         fab_property,
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }

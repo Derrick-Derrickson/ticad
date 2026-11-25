@@ -736,6 +736,53 @@ fn patch_zone_fill(n: &mut Sexpr, z: &Zone, o: Option<&Zone>) {
     }
 }
 
+/// Writes `(pinfunction ..)` and `(pintype ..)` of each pad, in KiCad's field order (before uuid).
+fn patch_pad_pins(node: &Sexpr, f: &Footprint) -> Sexpr {
+    let mut n = node.clone();
+    let mut pads = f.pads.iter();
+    for c in n.as_list_mut().unwrap().iter_mut().skip(1) {
+        if !c.is("pad") {
+            continue;
+        }
+        let Some(p) = pads.next() else { break };
+        let list = c.as_list_mut().unwrap();
+        list.retain(|x| !x.is("pinfunction") && !x.is("pintype"));
+        let mut fields = Vec::new();
+        if let Some(func) = &p.pin_function {
+            fields.push(l(vec![a("pinfunction"), st(func)]));
+        }
+        if let Some(ty) = &p.pin_type {
+            fields.push(l(vec![a("pintype"), st(ty)]));
+        }
+        let pos = list.iter().position(|x| x.is("uuid")).unwrap_or(list.len());
+        for (i, field) in fields.into_iter().enumerate() {
+            list.insert(pos + i, field);
+        }
+    }
+    n
+}
+
+/// Pad-to-die lengths have no KiCad node: they are footprint extension properties keyed by the
+/// pad's uuid. Only pads whose length changed are written.
+fn patch_pad_to_die(node: &Sexpr, f: &Footprint, o: &Footprint) -> Sexpr {
+    let mut n = node.clone();
+    for (p, old) in f.pads.iter().zip(&o.pads) {
+        if p.pad_to_die == old.pad_to_die || p.uuid.is_empty() {
+            continue;
+        }
+        let key = ticad_model::pad::pad_to_die_key(&p.uuid);
+        match p.pad_to_die {
+            Some(v) => {
+                let _ = ticad_model::ext::set_value(&mut n, &key, &ticad_model::ext::Value::Length(v));
+            }
+            None => {
+                ticad_model::ext::remove(&mut n, &key);
+            }
+        }
+    }
+    n
+}
+
 // ---- pads ----
 
 const PAD_TAIL: [&str; 17] = [
@@ -1112,6 +1159,12 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
     }
     patch_footprint_attrs(&mut n, f, Some(o));
     patch_footprint_pads(&mut n, b, nf, f, o);
+    if f.pads.iter().zip(&o.pads).any(|(a, c)| a.pin_function != c.pin_function || a.pin_type != c.pin_type) {
+        n = patch_pad_pins(&n, f);
+    }
+    if f.pads.iter().zip(&o.pads).any(|(a, c)| a.pad_to_die != c.pad_to_die) {
+        n = patch_pad_to_die(&n, f, o);
+    }
     patch_footprint_graphics(&mut n, b, nf, f, o);
     if f.pads.iter().zip(&o.pads).any(|(a, c)| a.padstack.extra != c.padstack.extra) {
         let _ = ticad_model::padstack::write_footprint(&mut n, f);
