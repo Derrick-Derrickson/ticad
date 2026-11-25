@@ -646,6 +646,12 @@ impl Board {
         f.pads.iter().enumerate().filter(|(_, p)| p.number == n).map(|(pi, _)| (fi, pi)).collect()
     }
 
+    /// Total pad-to-die length of the pads on `net` (zero when none has one). Net length used in
+    /// matching adds this to the routed length.
+    pub fn net_pad_to_die(&self, net: NetId) -> Nm {
+        self.footprints.iter().flat_map(|f| f.pads.iter()).filter(|p| p.net == net).filter_map(|p| p.pad_to_die).sum()
+    }
+
     /// Board outline bounding box (Edge.Cuts), or the bbox of everything if there is no outline.
     pub fn bbox(&self) -> Rect {
         let mut r = Rect::EMPTY;

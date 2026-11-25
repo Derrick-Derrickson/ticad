@@ -94,9 +94,22 @@ pub struct Pad {
     pub thermal_bridge_width: Option<Nm>,
     /// Spoke angle in degrees (KiCad defaults: 45 for round pads, 90 otherwise).
     pub thermal_bridge_angle: Option<f64>,
+    /// Pin function name from the netlist (`pinfunction`, KiCad's pad field); the pad number
+    /// itself is `number` and may repeat within the footprint.
+    pub pin_function: Option<String>,
+    /// Electrical pin type from the netlist (`pintype`, e.g. `passive`, `power_in`).
+    pub pin_type: Option<String>,
+    /// Length of the pad-to-die bond path (chip-on-board); added to the net length by
+    /// `Board::net_pad_to_die`. Persisted as a footprint extension property, not a KiCad field.
+    pub pad_to_die: Option<Nm>,
     /// Fabrication property (one per pad); checks and the Gerber output honour it.
     pub fab_property: FabProperty,
     pub uuid: String,
+}
+
+/// Extension-property key holding a pad's `pad_to_die` length on its footprint node.
+pub fn pad_to_die_key(uuid: &str) -> String {
+    format!("pad_to_die.{uuid}")
 }
 
 impl Pad {
