@@ -22,7 +22,8 @@ use ticad_model::padshape::PadShapeDef;
 use ticad_model::padstack::Padstack;
 use ticad_model::reflect::{Reflect, Unit, Value, ValueError, ValueType};
 use ticad_model::region::BoardRegion;
-use ticad_model::stack::Stackup;
+use ticad_model::reflect::{back_drill_name, back_drill_resolve};
+use ticad_model::stack::{StackKind, Stackup};
 use ticad_model::units::{Nm, Point};
 use ticad_model::variant::Variant;
 
@@ -89,6 +90,7 @@ reflected! {
     Graphic => Graphic,
     Text => TextItem,
     Dimension => Dimension,
+    Table => Table,
 }
 
 /// Every property of a kind, the read-only UUID first.
@@ -159,7 +161,7 @@ fn setting_get(b: &Board, path: &str) -> Option<Value> {
 }
 
 /// A target after resolution: the design settings, or one item by kind and UUID.
-enum Target {
+pub(crate) enum Target {
     Design,
     Object(ItemRef),
 }
@@ -181,7 +183,7 @@ fn kind_named(s: &str) -> Result<ItemKind, String> {
 }
 
 /// Resolve a target: `design`, a UUID, a footprint reference (`U3`), a pad (`U3.7`) or a name.
-fn resolve(b: &Board, t: &str) -> Result<Target, String> {
+pub(crate) fn resolve(b: &Board, t: &str) -> Result<Target, String> {
     if t == "design" {
         return Ok(Target::Design);
     }
@@ -324,11 +326,20 @@ fn show(b: &Board, v: &Value) -> String {
 }
 
 /// The value of one property of an item (UUID included).
-fn prop_value(item: &Item, name: &str) -> Result<Value, String> {
+fn prop_value(b: &Board, item: &Item, name: &str) -> Result<Value, String> {
     if name == "UUID" {
         return Ok(Value::Str(item.uuid().to_owned()));
     }
-    reflected_get(item, name).map_err(|_| unknown_prop("object.get", name, item.kind()))
+    let v = reflected_get(item, name).map_err(|_| unknown_prop("object.get", name, item.kind()))?;
+    Ok(match v {
+        Value::Str(s) if is_back_drill(name) => Value::Str(back_drill_name(&s, |uid| b.stack.layer_by_uid(uid).map(|l| l.name.clone()))),
+        v => v,
+    })
+}
+
+/// The back-drill properties, whose text can name a stop layer (REQ_LIB_013).
+fn is_back_drill(name: &str) -> bool {
+    matches!(name, "Backdrill_Top" | "Backdrill_Bottom")
 }
 
 /// Set one property of an item from its text, checking the name, the writability and the type.
@@ -338,6 +349,17 @@ fn set_item_prop(e: &Engine, item: &mut Item, cmd: &str, name: &str, text: &str)
     if !info.writable {
         return Err(format!("{cmd}: {name} is read-only"));
     }
+    // A back-drill stop named by its layer is turned into the layer's identity here, since only the
+    // board's stack knows the names (REQ_LIB_013).
+    let resolved;
+    let text = if is_back_drill(name) {
+        let b = board(e)?;
+        resolved = back_drill_resolve(info.name, text, |n| b.stack.layers.iter().find(|l| l.name == n && l.kind == StackKind::Copper).map(|l| l.uid))
+            .map_err(|er| format!("{cmd}: {er}"))?;
+        resolved.as_str()
+    } else {
+        text
+    };
     let v = parse_value(e, info.ty, text).map_err(|m| format!("{cmd}: {name}: {m}"))?;
     reflected_set(item, name, v).map_err(|er| format!("{cmd}: {er}"))
 }
@@ -523,11 +545,11 @@ fn get(e: &Engine, target: &str, prop: Option<&str>) -> Result<String, String> {
         Target::Object(r) => {
             let item = find_item(b, &r).ok_or_else(|| format!("no {} {}", r.kind.name(), r.uuid))?;
             match prop {
-                Some(p) => Ok(show(b, &prop_value(&item, p)?)),
+                Some(p) => Ok(show(b, &prop_value(b, &item, p)?)),
                 None => {
                     let mut lines = Vec::new();
                     for p in kind_props(item.kind()) {
-                        lines.push(format!("{}={}", p.name, show(b, &prop_value(&item, p.name)?)));
+                        lines.push(format!("{}={}", p.name, show(b, &prop_value(b, &item, p.name)?)));
                     }
                     Ok(lines.join("\n"))
                 }

@@ -97,7 +97,30 @@ fn req_lib_005_padstack_three_modes() {
     assert_eq!(b.vias[0].size_on(LayerId::inner(1)), 800_000);
 }
 
-const VIA_TEXT: &str = r#"(via (at 0 0) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") PADSTACK (net 1) (uuid "v1"))
+// req: REQ_LIB_005
+#[test]
+fn req_lib_005_mode_without_layers_round_trips() {
+    // A non-normal mode with no layer entries is still written, so the mode survives a save and reload.
+    let b = pad_board("(padstack (mode front_inner_back))");
+    let p = &b.footprints[0].pads[0];
+    assert_eq!(p.padstack.mode, PadstackMode::FrontInnerBack);
+    assert!(p.padstack.layers.is_empty());
+    let node = p.padstack.to_node().expect("a non-normal mode is written");
+    assert_eq!(ticad_sexpr::to_compact(&node), "(padstack (mode front_inner_back))");
+    let again = ticad_model::padstack::Padstack::from_node(&node, &p.shape);
+    assert_eq!(again, p.padstack);
+
+    let b = board(r#"(via (at 1 1) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (padstack (mode custom)) (net 1) (uuid "v1"))"#);
+    let v = &b.vias[0];
+    assert_eq!(v.padstack.mode, PadstackMode::Custom);
+    assert!(v.padstack.layers.is_empty());
+    let node = v.padstack.to_via_node().expect("a non-normal mode is written");
+    assert_eq!(ticad_sexpr::to_compact(&node), "(padstack (mode custom))");
+    let again = ticad_model::padstack::Padstack::from_node(&node, &PadShape::Circle);
+    assert_eq!(again, v.padstack);
+}
+
+const VIA_TEXT: &str =r#"(via (at 0 0) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") PADSTACK (net 1) (uuid "v1"))
   (segment (start -2 0.6) (end 2 0.6) (width 0.2) (layer "In1.Cu") (net 2) (uuid "t1"))"#;
 
 fn inner_clearance_violations(stack: &str) -> usize {

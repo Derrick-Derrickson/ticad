@@ -731,7 +731,8 @@ impl Padstack {
     }
 
     fn node(&self, via: bool) -> Option<Sexpr> {
-        if !self.is_per_layer() {
+        // A non-normal mode is kept even without layer entries, so it survives a save and reload.
+        if self.mode == PadstackMode::Normal {
             return None;
         }
         let a = |s: &str| Sexpr::Atom(s.to_owned());
