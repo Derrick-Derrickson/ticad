@@ -86,11 +86,22 @@ pub fn rules_state(e: &Engine) -> String {
 }
 
 /// The result of a parity run: the saved board bytes and the rules state (see [`rules_state`])
-/// of the registry front-end's engine, which the other front-ends were checked against.
+/// of the registry front-end's engine, which the other front-ends were checked against, and the
+/// change in undo history the command made (0 for a command that makes no commit).
 #[derive(Debug)]
 pub struct Outcome {
     pub bytes: Vec<u8>,
     pub rules: String,
+    pub steps: i64,
+}
+
+/// Builds the registry of one front-end leg. Each leg builds its own, so state a command keeps in
+/// its registry (the display units) starts the same in every leg.
+pub type MakeRegistry<'a> = &'a dyn Fn() -> Registry;
+
+/// The standard registry, as the binary builds it.
+pub fn standard_registry() -> Registry {
+    ticad_edit::commands::registry()
 }
 
 /// Run `id` with `params` through all three front-ends on fresh engines opened from `board`, and
@@ -105,12 +116,10 @@ pub fn parity(board: &Path, id: &str, params: Params) -> Vec<u8> {
     parity_outcome(board, id, params).bytes
 }
 
-/// As [`parity`], and also returns the rules state of the registry engine (see [`Outcome`]).
+/// As [`parity`], and also returns the rules state of the registry engine (see [`Outcome`]). The
+/// command must make exactly one undo entry.
 pub fn parity_outcome(board: &Path, id: &str, params: Params) -> Outcome {
-    let line = {
-        let reg = ticad_edit::commands::registry();
-        format_line(&reg, id, &params).unwrap_or_else(|m| panic!("format_line: {m}"))
-    };
+    let line = format_line(&standard_registry(), id, &params).unwrap_or_else(|m| panic!("format_line: {m}"));
     parity_outcome_with_tl(board, id, params, move |_, _| line)
 }
 
@@ -120,38 +129,55 @@ pub fn parity_with_tl(board: &Path, id: &str, params: Params, tl: impl FnOnce(&R
     parity_outcome_with_tl(board, id, params, tl).bytes
 }
 
-/// As [`parity_with_tl`], and also returns the rules state of the registry engine.
+/// As [`parity_with_tl`], and also returns the rules state of the registry engine. The command
+/// must make exactly one undo entry.
 pub fn parity_outcome_with_tl(board: &Path, id: &str, params: Params, tl: impl FnOnce(&Registry, &Params) -> String) -> Outcome {
-    let reg = Arc::new(ticad_edit::commands::registry());
+    let out = parity_run(&standard_registry, board, &[], id, params, tl);
+    assert_eq!(out.steps, 1, "registry: undo history grew by {} entries, expected 1", out.steps);
+    out
+}
 
-    // Every leg mints the same uuids, so a command that creates an object gives the same board on
-    // each front end; the sequence is switched off again when the helper returns.
+/// The general form of the parity run: the registry comes from `make` (once per leg), the lines
+/// `pre` run on each leg's engine before the command (they are not measured: they set the board
+/// up, and an active route they start stays open for the command), and `tl` gives the tl line.
+/// Each front-end must agree on the saved board, the rules state, the reply and the number of undo
+/// entries the command made, which is returned. A reply is compared with its durations removed
+/// (see [`comparable_reply`]).
+pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, params: Params, tl: impl FnOnce(&Registry, &Params) -> String) -> Outcome {
+    let line = tl(&make(), &params);
+
     let registry_leg = {
         reseed();
-        let mut e = open(board, &reg);
+        let reg = Arc::new(make());
+        let mut e = open_with(board, &reg, pre);
+        reseed();
         let before = history_len(&e);
         let reply = reg.invoke(&mut e, id, params.clone());
         let steps = history_len(&e) - before;
         let rules = rules_state(&e);
-        Leg::new("registry", reply.is_error, reply.text, steps, saved_bytes(&mut e), rules)
+        Leg::new("registry", reply.is_error, reply.text, reply.png.is_some(), steps, saved_bytes(&mut e), rules)
     };
 
-    let line = tl(&reg, &params);
     let tl_leg = {
         reseed();
-        let mut e = open(board, &reg);
+        let reg = Arc::new(make());
+        let mut e = open_with(board, &reg, pre);
+        reseed();
         let before = history_len(&e);
         let res = ticad_dsl::exec_line(&mut e, &line).unwrap_or_else(|| panic!("tl: no command in '{line}'"));
         let steps = history_len(&e) - before;
         let rules = rules_state(&e);
-        Leg::new("tl", res.reply.is_error, res.reply.text, steps, saved_bytes(&mut e), rules)
+        Leg::new("tl", res.reply.is_error, res.reply.text, res.reply.png.is_some(), steps, saved_bytes(&mut e), rules)
     };
 
     let mcp_leg = {
         reseed();
+        let reg = Arc::new(make());
         let name = mcp_name(&reg, id);
         let args = json_args(&params);
-        let handle = ticad_mcp::spawn_engine(open(board, &reg));
+        let e = open_with(board, &reg, pre);
+        reseed();
+        let handle = ticad_mcp::spawn_engine(e);
         // The uuid sequence is per thread: seed it on the commit thread, where the commands run.
         handle.query(|_| reseed());
         let before = handle.query(|e| history_len(e)).unwrap_or(0);
@@ -164,54 +190,94 @@ pub fn parity_outcome_with_tl(board: &Path, id: &str, params: Params, tl: impl F
         let text = v["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
         let steps = handle.query(|e| history_len(e)).unwrap_or(0) - before;
         let rules = handle.query(|e| rules_state(e)).unwrap_or_default();
-        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, steps, handle_saved_bytes(&handle), rules)
+        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, has_image(&v), steps, handle_saved_bytes(&handle), rules)
     };
 
     for leg in [&tl_leg, &mcp_leg] {
         assert!(!leg.is_error, "{}: refused '{id}': {}", leg.name, leg.text);
         assert!(leg.bytes == registry_leg.bytes, "{}: saved board differs from the registry's", leg.name);
         assert!(leg.rules == registry_leg.rules, "{}: rule file, net classes, pairs or groups differ from the registry's:\n{}\n--- registry:\n{}", leg.name, leg.rules, registry_leg.rules);
-        assert!(leg.text == registry_leg.text, "{}: reply differs from the registry's: {:?} vs {:?}", leg.name, leg.text, registry_leg.text);
-        assert_eq!(leg.history, 1, "{}: undo history grew by {} entries, expected 1", leg.name, leg.history);
+        assert!(!leg.text_compared() || comparable_reply(&leg.text) == comparable_reply(&registry_leg.text), "{}: reply differs from the registry's: {:?} vs {:?}", leg.name, leg.text, registry_leg.text);
+        assert_eq!(leg.history, registry_leg.history, "{}: undo history grew by {} entries, the registry's by {}", leg.name, leg.history, registry_leg.history);
     }
     assert!(!registry_leg.is_error, "registry refused '{id}': {}", registry_leg.text);
-    assert_eq!(registry_leg.history, 1, "registry: undo history grew by {} entries, expected 1", registry_leg.history);
     ticad_core::set_uuid_sequence(None);
-    Outcome { bytes: registry_leg.bytes, rules: registry_leg.rules }
+    Outcome { bytes: registry_leg.bytes, rules: registry_leg.rules, steps: registry_leg.history }
 }
 
-/// Start the uuid sequence of the parity legs again, so each leg mints the same uuids.
-fn reseed() {
-    ticad_core::set_uuid_sequence(Some((PARITY_UUID_SEED, 0)));
+/// The reply text as the front-ends are compared. Durations (a number followed by `ms`, `us` or
+/// `µs`) are replaced by `Nms`, since they differ from run to run. The tl front-end runs with route
+/// images off (`Tl::tl_invoke`), so its replies leave out the route and view images' lines and
+/// report the setting as off; the comparison ignores those, and nothing else.
+pub fn comparable_reply(text: &str) -> String {
+    without_timings(text)
+        .lines()
+        .filter(|l| !l.starts_with("view center "))
+        .map(|l| l.replace("route images on", "route images").replace("route images off", "route images"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
-/// The seed of the uuid sequence the parity legs use.
-const PARITY_UUID_SEED: u64 = 0x7469_6361_6474_3134;
-
+/// `text` with every duration replaced by `Nms` (see [`comparable_reply`]).
+fn without_timings(text: &str) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        if c[i].is_ascii_digit() {
+            let mut j = i;
+            while j < c.len() && (c[j].is_ascii_digit() || c[j] == '.') {
+                j += 1;
+            }
+            let unit: String = c.get(j..j + 2).unwrap_or(&[]).iter().collect();
+            if matches!(unit.as_str(), "ms" | "us" | "µs") {
+                out.push_str("Nms");
+                i = j + 2;
+            } else {
+                out.extend(&c[i..j]);
+                i = j;
+            }
+        } else {
+            out.push(c[i]);
+            i += 1;
+        }
+    }
+    out
+}
 
 /// As [`parity`] for a read-only command (one that makes no commit): the three front-ends must
 /// give the same reply text, none may refuse, and none may change the saved board or add an undo
 /// entry. Returns the reply text of the registry run.
 pub fn parity_reply(board: &Path, id: &str, params: Params) -> String {
-    let reg = Arc::new(ticad_edit::commands::registry());
-    let line = format_line(&reg, id, &params).unwrap_or_else(|m| panic!("format_line: {m}"));
+    parity_reply_run(&standard_registry, board, &[], id, params)
+}
+
+/// As [`parity_reply`], with the registry from `make` and the lines `pre` run first on each leg.
+pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, params: Params) -> String {
+    let line = format_line(&make(), id, &params).unwrap_or_else(|m| panic!("format_line: {m}"));
     let registry_leg = {
-        let mut e = open(board, &reg);
+        let reg = Arc::new(make());
+        let mut e = open_with(board, &reg, pre);
         let before = saved_bytes(&mut e);
         let reply = reg.invoke(&mut e, id, params.clone());
         let history = history_len(&e);
-        Leg::new("registry", reply.is_error, reply.text, history, before, String::new())
+        let after = saved_bytes(&mut e);
+        assert!(after == before, "registry: read-only command '{id}' changed the saved board");
+        Leg::new("registry", reply.is_error, reply.text, reply.png.is_some(), history, after, String::new())
     };
     let tl_leg = {
-        let mut e = open(board, &reg);
+        let reg = Arc::new(make());
+        let mut e = open_with(board, &reg, pre);
         let res = ticad_dsl::exec_line(&mut e, &line).unwrap_or_else(|| panic!("tl: no command in '{line}'"));
         let history = history_len(&e);
-        Leg::new("tl", res.reply.is_error, res.reply.text, history, saved_bytes(&mut e), String::new())
+        Leg::new("tl", res.reply.is_error, res.reply.text, res.reply.png.is_some(), history, saved_bytes(&mut e), String::new())
     };
     let mcp_leg = {
+        let reg = Arc::new(make());
         let name = mcp_name(&reg, id);
         let args = json_args(&params);
-        let handle = ticad_mcp::spawn_engine(open(board, &reg));
+        let e = open_with(board, &reg, pre);
+        let handle = ticad_mcp::spawn_engine(e);
         // The uuid sequence is per thread: seed it on the commit thread, where the commands run.
         handle.query(|_| reseed());
         let server = TicadServer::shared(handle.clone());
@@ -221,16 +287,24 @@ pub fn parity_reply(board: &Path, id: &str, params: Params) -> String {
         let v = serde_json::to_value(&result).expect("tool result serialises");
         let text = v["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
         let history = handle.query(|e| history_len(e)).unwrap_or(0);
-        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, history, handle_saved_bytes(&handle), String::new())
+        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, has_image(&v), history, handle_saved_bytes(&handle), String::new())
     };
     assert!(!registry_leg.is_error, "registry refused '{id}': {}", registry_leg.text);
     for leg in [&tl_leg, &mcp_leg] {
         assert!(!leg.is_error, "{}: refused '{id}': {}", leg.name, leg.text);
-        assert!(leg.text == registry_leg.text, "{}: reply differs from the registry's: {:?} vs {:?}", leg.name, leg.text, registry_leg.text);
+        assert!(!leg.text_compared() || comparable_reply(&leg.text) == comparable_reply(&registry_leg.text), "{}: reply differs from the registry's: {:?} vs {:?}", leg.name, leg.text, registry_leg.text);
         assert!(leg.bytes == registry_leg.bytes, "{}: saved board differs from the registry's", leg.name);
     }
     assert!(registry_leg.history == 0 && tl_leg.history == 0 && mcp_leg.history == 0, "read-only command '{id}' added undo entries");
     registry_leg.text
+}
+
+/// The seed of the uuid sequence the parity legs use.
+const PARITY_UUID_SEED: u64 = 0x7469_6361_6474_3134;
+
+/// Start the uuid sequence of the parity legs again, so each leg mints the same uuids.
+fn reseed() {
+    ticad_core::set_uuid_sequence(Some((PARITY_UUID_SEED, 0)));
 }
 
 /// The outcome of one front-end.
@@ -238,21 +312,40 @@ struct Leg {
     name: &'static str,
     is_error: bool,
     text: String,
+    /// The reply carries a picture (a route or view image).
+    image: bool,
     history: i64,
     bytes: Vec<u8>,
     rules: String,
 }
 
 impl Leg {
-    fn new(name: &'static str, is_error: bool, text: String, history: i64, bytes: Vec<u8>, rules: String) -> Leg {
-        Leg { name, is_error, text, history, bytes, rules }
+    fn new(name: &'static str, is_error: bool, text: String, image: bool, history: i64, bytes: Vec<u8>, rules: String) -> Leg {
+        Leg { name, is_error, text, image, history, bytes, rules }
+    }
+
+    /// The reply text is compared unless the reply is a picture alone: the MCP server answers a
+    /// terse route step with its image and no text block (`to_result`), and the tl front-end
+    /// answers with no picture at all.
+    fn text_compared(&self) -> bool {
+        !(self.text.is_empty() && self.image)
     }
 }
 
-fn open(board: &Path, reg: &Arc<Registry>) -> Engine {
+/// Whether an MCP tool result carries a picture.
+fn has_image(v: &serde_json::Value) -> bool {
+    v["content"].as_array().is_some_and(|c| c.iter().any(|b| b["type"] == "image"))
+}
+
+/// Opens `board` on `reg`'s dispatch and runs the lines `pre` on it, each of which must succeed.
+fn open_with(board: &Path, reg: &Arc<Registry>, pre: &[&str]) -> Engine {
     let mut e = Engine::new();
     e.open(board).unwrap_or_else(|err| panic!("open {}: {}", board.display(), err.0));
     e.set_dispatch(reg.clone());
+    for line in pre {
+        let r = ticad_dsl::exec_line(&mut e, line).unwrap_or_else(|| panic!("pre-line: no command in '{line}'"));
+        assert!(!r.reply.is_error, "pre-line '{line}' refused: {}", r.reply.text);
+    }
     e
 }
 
