@@ -219,6 +219,8 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let cur_zones: HashMap<&str, &Zone> = b.zones.iter().map(|z| (z.uuid.as_str(), z)).collect();
     let orig_texts: HashMap<&str, &annot::TextItem> = orig_board.texts.iter().map(|t| (t.uuid.as_str(), t)).collect();
     let cur_texts: HashMap<&str, &annot::TextItem> = b.texts.iter().map(|t| (t.uuid.as_str(), t)).collect();
+    let orig_tables: HashMap<&str, &annot::Table> = orig_board.tables.iter().map(|t| (t.uuid.as_str(), t)).collect();
+    let cur_tables: HashMap<&str, &annot::Table> = b.tables.iter().map(|t| (t.uuid.as_str(), t)).collect();
     let orig_zones: HashMap<&str, &Zone> = orig_board.zones.iter().map(|z| (z.uuid.as_str(), z)).collect();
     let orig_fps: HashMap<&str, &Footprint> = orig_board.footprints.iter().map(|f| (f.uuid.as_str(), f)).collect();
     let orig_groups: HashMap<&str, &ticad_model::group::Group> = orig_board.groups.iter().map(|g| (g.uuid.as_str(), g)).collect();
@@ -310,6 +312,19 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 None if orig_dims.contains_key(uuid) => {}
                 None => out.push(it.clone()),
             },
+            // Tables: as for board text. A loaded table is kept unless it changed or was removed.
+            Some("table") => match cur_tables.get(uuid) {
+                Some(t) => {
+                    seen.insert(uuid.to_owned());
+                    if orig_tables.get(uuid).is_some_and(|o| *o == *t) {
+                        out.push(it.clone());
+                    } else {
+                        out.push(t.to_node());
+                    }
+                }
+                None if orig_tables.contains_key(uuid) => {}
+                None => out.push(it.clone()),
+            },
             Some("zone") => match (cur_zones.get(uuid), orig_zones.get(uuid)) {
                 (Some(z), Some(o)) if z != o => out.push(zone_node(b, &nf, z, Some((it, o)))),
                 (None, Some(_)) => {} // removed
@@ -379,6 +394,11 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             if let Some(r) = cur_dims.get(d.uuid.as_str()) {
                 new.push((d.uuid.clone(), r.to_node()));
             }
+        }
+    }
+    for t in &b.tables {
+        if !seen.contains(&t.uuid) && !orig_tables.contains_key(t.uuid.as_str()) {
+            new.push((t.uuid.clone(), t.to_node()));
         }
     }
     for g in &b.graphics {
