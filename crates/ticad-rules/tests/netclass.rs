@@ -7,7 +7,7 @@ use ticad_rules::{Resolver, Subject};
 
 fn board(nets: &[&str], pro: serde_json::Value) -> Board {
     let mut b = Board::default();
-    b.nets = std::iter::once("").chain(nets.iter().copied()).map(str::to_owned).collect();
+    b.nets = std::iter::once("").chain(nets.iter().copied()).map(str::to_owned).collect::<Vec<_>>().into();
     apply_settings(&mut b, &settings_from_json(&pro));
     b
 }
@@ -138,11 +138,11 @@ fn explicit_zero_is_kept_and_the_net_table_follows_edits() {
     let t2 = b.intern_net("T2");
     assert_eq!(b.netclass_for(t2).unwrap().name, "Tight");
     // Editing a class through the rules is seen by the next lookup (no stale table).
-    b.rules.netclasses_mut()[1].patterns[0] = "G*".into();
-    b.rules.netclasses_mut()[1].clearance = Some(100_000);
+    std::sync::Arc::make_mut(&mut b.rules).netclasses_mut()[1].patterns[0] = "G*".into();
+    std::sync::Arc::make_mut(&mut b.rules).netclasses_mut()[1].clearance = Some(100_000);
     assert_eq!(b.net_clearance(t1), 200_000);
     assert_eq!(b.net_clearance(id(&b, "GND")), 100_000);
-    b.rules.net_to_class_mut().insert("T1".into(), vec![1]);
+    std::sync::Arc::make_mut(&mut b.rules).net_to_class_mut().insert("T1".into(), vec![1]);
     assert_eq!(names(&b, "T1"), ["Tight", "Default"]);
     assert_eq!(b.net_clearance(t1), 100_000);
     // A clone resolves the same; whole new rules are picked up too.

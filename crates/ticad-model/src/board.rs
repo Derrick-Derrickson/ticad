@@ -207,6 +207,74 @@ impl HasUuid for Via {
     }
 }
 
+impl HasUuid for Footprint {
+    fn uuid(&self) -> &str {
+        &self.uuid
+    }
+
+    /// The reference designator, indexed so `Board::footprint` needs no scan.
+    fn key(&self) -> &str {
+        &self.reference
+    }
+}
+
+impl HasUuid for Zone {
+    fn uuid(&self) -> &str {
+        &self.uuid
+    }
+}
+
+impl HasUuid for Graphic {
+    fn uuid(&self) -> &str {
+        &self.uuid
+    }
+}
+
+impl HasUuid for crate::annot::TextItem {
+    fn uuid(&self) -> &str {
+        &self.uuid
+    }
+}
+
+impl HasUuid for crate::annot::Dimension {
+    fn uuid(&self) -> &str {
+        &self.uuid
+    }
+}
+
+impl HasUuid for crate::annot::Table {
+    fn uuid(&self) -> &str {
+        &self.uuid
+    }
+}
+
+impl HasUuid for crate::annot::Barcode {
+    fn uuid(&self) -> &str {
+        &self.uuid
+    }
+}
+
+/// Model kinds that carry a `uuid` field of their own.
+macro_rules! uuid_kinds {
+    ($($t:ty),*) => {$(
+        impl HasUuid for $t {
+            fn uuid(&self) -> &str {
+                &self.uuid
+            }
+        }
+    )*};
+}
+uuid_kinds!(
+    crate::stack::Stackup,
+    crate::padstack::Padstack,
+    crate::padshape::PadShapeDef,
+    crate::area::Area,
+    crate::variant::Variant,
+    crate::group::Group,
+    crate::fab::FabNote,
+    crate::region::BoardRegion
+);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Zone {
     pub net: NetId,
@@ -216,7 +284,7 @@ pub struct Zone {
     /// Outline (main polygon, first outline only; holes as additional rings).
     pub outline: Vec<Vec<Point>>,
     /// Filled polygons per layer, as stored in the file.
-    pub fills: Vec<(LayerId, Vec<Point>)>,
+    pub fills: std::sync::Arc<Vec<(LayerId, Vec<Point>)>>,
     pub clearance: Nm,
     pub min_thickness: Nm,
     pub thermal_gap: Nm,
@@ -300,6 +368,9 @@ pub struct Rules {
     pub ignored: Vec<String>,
     /// Thermal spokes a zone-connected pad needs ("min_resolved_spokes", KiCad default 2).
     pub min_resolved_spokes: u32,
+    /// Object-pair clearance cells as `(type, type, clearance)` with the type names of the rules
+    /// crate (REQ_RUL_031). Unset pairs use the board default.
+    pub clearance_pairs: Vec<(String, String, Nm)>,
     /// Read through [`Rules::netclasses`]; changed only through [`Rules::netclasses_mut`], so
     /// the per-net class table (see `netclass`) knows when to rebuild.
     netclasses: Vec<NetClass>,
@@ -377,6 +448,7 @@ impl Default for Rules {
             min_silk_clearance: 0,
             ignored: Vec::new(),
             min_resolved_spokes: 2,
+            clearance_pairs: Vec::new(),
             netclasses: Vec::new(),
             net_to_class: HashMap::new(),
             generation: Generation::fresh(),
@@ -420,31 +492,34 @@ pub struct Board {
     pub layer_pairs: crate::layerdefs::LayerPairs,
     pub origins: crate::layerdefs::Origins,
     /// Net names; index = NetId. `nets[0] == ""`.
-    pub nets: Vec<String>,
-    pub net_index: HashMap<String, NetId>,
-    pub footprints: Vec<Footprint>,
+    pub nets: std::sync::Arc<Vec<String>>,
+    pub net_index: std::sync::Arc<HashMap<String, NetId>>,
+    pub footprints: Store<Footprint>,
     pub tracks: Store<Track>,
     pub vias: Store<Via>,
-    pub zones: Vec<Zone>,
-    pub graphics: Vec<Graphic>,
+    pub zones: Store<Zone>,
+    pub graphics: Store<Graphic>,
     // Kinds added by the data-model tasks; each is filled by its own module.
-    pub stackups: Vec<crate::stack::Stackup>,
-    pub padstacks: Vec<crate::padstack::Padstack>,
-    pub pad_shapes: Vec<crate::padshape::PadShapeDef>,
-    pub areas: Vec<crate::area::Area>,
-    pub variants: Vec<crate::variant::Variant>,
-    pub groups: Vec<crate::group::Group>,
-    pub fab_notes: Vec<crate::fab::FabNote>,
+    pub stackups: Store<crate::stack::Stackup>,
+    pub padstacks: Store<crate::padstack::Padstack>,
+    pub pad_shapes: Store<crate::padshape::PadShapeDef>,
+    pub areas: Store<crate::area::Area>,
+    pub variants: Store<crate::variant::Variant>,
+    pub groups: Store<crate::group::Group>,
+    pub fab_notes: Store<crate::fab::FabNote>,
     /// Board fabrication parameters (see [`crate::fab::FabParams`]).
     pub fab: crate::fab::FabParams,
-    pub regions: Vec<crate::region::Region>,
-    pub texts: Vec<crate::annot::TextItem>,
-    pub dimensions: Vec<crate::annot::Dimension>,
-    pub tables: Vec<crate::annot::Table>,
-    pub barcodes: Vec<crate::annot::Barcode>,
+    /// Board regions (REQ_BRD_023), each with its own stack.
+    pub regions: Store<crate::region::BoardRegion>,
+    /// Bend lines in flex regions (REQ_BRD_024); see [`crate::region`].
+    pub bend_lines: Vec<crate::region::BendLine>,
+    pub texts: Store<crate::annot::TextItem>,
+    pub dimensions: Store<crate::annot::Dimension>,
+    pub tables: Store<crate::annot::Table>,
+    pub barcodes: Store<crate::annot::Barcode>,
     /// Layer stack; the board thickness is derived from it ([`Board::thickness`]).
     pub stack: crate::stack::LayerStack,
-    pub rules: Rules,
+    pub rules: std::sync::Arc<Rules>,
     /// Contents of the sibling `.kicad_dru` (custom design rules), if any.
     pub custom_rules: String,
     /// Differential pairs the user defined (REQ_RUL_035), stored with the design; inferred
@@ -452,6 +527,10 @@ pub struct Board {
     pub diff_pairs: Vec<crate::diffpair::DiffPair>,
     /// Drill data of vias, keyed by via uuid. Only entries that differ from the default are kept.
     pub via_drill_info: BTreeMap<String, DrillInfo>,
+    /// Pin pairs the user defined (REQ_RUL_039, REQ_RTE_075), stored with the design.
+    pub pin_pairs: Vec<crate::pinpair::PinPair>,
+    /// Net groups, matched groups and group rules the user defined (REQ_RUL_038, REQ_RTE_069).
+    pub net_groups: crate::netgroup::NetGroups,
     /// Per-net class membership and effective values, built once per state of the rules and
     /// net list (see `netclass::NetTable`).
     pub(crate) netclass_table: crate::netclass::TableCache,
@@ -465,8 +544,8 @@ impl Board {
 
     pub fn new() -> Board {
         let mut b = Board::default();
-        b.nets.push(String::new());
-        b.net_index.insert(String::new(), NetId::NONE);
+        std::sync::Arc::make_mut(&mut b.nets).push(String::new());
+        std::sync::Arc::make_mut(&mut b.net_index).insert(String::new(), NetId::NONE);
         b
     }
 
@@ -475,8 +554,8 @@ impl Board {
             return id;
         }
         let id = NetId(self.nets.len() as u32);
-        self.nets.push(name.to_owned());
-        self.net_index.insert(name.to_owned(), id);
+        std::sync::Arc::make_mut(&mut self.nets).push(name.to_owned());
+        std::sync::Arc::make_mut(&mut self.net_index).insert(name.to_owned(), id);
         id
     }
 
@@ -520,8 +599,9 @@ impl Board {
         }
     }
 
+    /// The footprint with this reference designator (O(1) through the reference index).
     pub fn footprint(&self, reference: &str) -> Option<&Footprint> {
-        self.footprints.iter().find(|f| f.reference == reference)
+        self.footprints.by_key(reference).and_then(|id| self.footprints.get(id))
     }
 
     /// Look up "U3.7" -> (footprint index, pad index).
@@ -538,8 +618,10 @@ impl Board {
     /// Every pad numbered as in "REF.NUMBER" (several when a footprint repeats a number).
     pub fn find_pads(&self, spec: &str) -> Vec<(usize, usize)> {
         let Some((r, n)) = spec.rsplit_once('.') else { return Vec::new() };
-        let Some(fi) = self.footprints.iter().position(|f| f.reference == r) else { return Vec::new() };
-        self.footprints[fi].pads.iter().enumerate().filter(|(_, p)| p.number == n).map(|(pi, _)| (fi, pi)).collect()
+        let Some(id) = self.footprints.by_key(r) else { return Vec::new() };
+        let Some(fi) = self.footprints.position_of(id) else { return Vec::new() };
+        let Some(f) = self.footprints.get(id) else { return Vec::new() };
+        f.pads.iter().enumerate().filter(|(_, p)| p.number == n).map(|(pi, _)| (fi, pi)).collect()
     }
 
     /// Board outline bounding box (Edge.Cuts), or the bbox of everything if there is no outline.

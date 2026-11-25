@@ -12,3 +12,6 @@ serde_json = "1"
 base64 = "0.22"
 ticad-model = { path = "../ticad-model" }
 ticad-render = { path = "../ticad-render" }
+
+[dev-dependencies]
+ticad-core = { path = "../ticad-core" }

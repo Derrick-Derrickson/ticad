@@ -143,7 +143,7 @@ fn marks(b: &Board) -> BTreeMap<String, KeepIn> {
 /// leaves the zones as they are.
 pub fn read(b: &mut Board, root: &Sexpr) {
     let Some(Value::Map(m)) = ext::get_value(root, KEY) else { return };
-    for z in &mut b.zones {
+    for z in b.zones.iter_mut() {
         let Some(k) = z.keepout.as_mut() else { continue };
         if let Some(Value::Str(s)) = m.get(&z.uuid) {
             k.keep_in = KeepIn::parse(s);
@@ -326,7 +326,7 @@ fn ring_within(a: &[P], rings: &[Vec<P>]) -> bool {
 
 /// A shape lies inside the region: its outline lies in the region, and no hole of the region
 /// lies inside the shape (a shape around a hole would otherwise cover the hole's interior).
-fn within(outline: &[Vec<Point>], shape: &[Point]) -> bool {
+pub(crate) fn within(outline: &[Vec<Point>], shape: &[Point]) -> bool {
     let rings = to_rings(outline);
     let s: Vec<P> = shape.iter().map(|&p| q(p)).collect();
     if s.is_empty() || rings.is_empty() {
@@ -337,4 +337,10 @@ fn within(outline: &[Vec<Point>], shape: &[Point]) -> bool {
     }
     let shape_region = std::slice::from_ref(&s);
     rings[1..].iter().all(|h| !ring_within(h, shape_region))
+}
+
+/// The point lies in the closed region bounded by `outline` (its holes excluded); a point on
+/// the outline counts as inside.
+pub(crate) fn outline_contains(outline: &[Vec<Point>], p: Point) -> bool {
+    region_side(q(p), &to_rings(outline)) != Side::Outside
 }

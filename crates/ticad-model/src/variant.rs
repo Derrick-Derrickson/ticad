@@ -108,7 +108,7 @@ impl Board {
                 return false;
             }
         }
-        for v in &mut self.variants {
+        for v in self.variants.iter_mut() {
             v.active = id == Some(v.uuid.as_str());
         }
         true
