@@ -1,6 +1,7 @@
 //! An editing session over one board.
 
 use crate::changes::ChangeSet;
+use crate::ops::ItemRef;
 use crate::netfile;
 use crate::history::{EntryId, History};
 pub use crate::history::Entry;
@@ -325,9 +326,45 @@ impl Session {
         ticad_model::annot::dimension::refresh_all(&mut self.board);
         let title = title.map_or_else(|| label(&inv), str::to_owned);
         let nets = self.new_net_names();
-        self.hist.push(title, self.user, inv, nets);
+        self.hist.push(title, self.user, inv, nets, touched_refs(&changes), None);
         self.touch(changes);
         Ok(())
+    }
+
+    /// Undo the newest change of `user` that has not been undone yet, as a new commit of the
+    /// inverse operations, made by the current user. Refused, with the user and the objects
+    /// named, if a later commit by another user changed one of those objects. Returns false
+    /// when `user` has nothing to undo. With one user this is [`Session::undo`] on the newest
+    /// entry.
+    pub fn undo_for(&mut self, user: u32) -> Result<bool, SessionError> {
+        let Some(i) = self.hist.undo_candidate(user) else { return Ok(false) };
+        let target = self.hist.commit(i);
+        let (id, title) = (target.entry.id, target.entry.title.clone());
+        for later in self.hist.applied_after(i) {
+            if later.entry.user == user {
+                continue;
+            }
+            let clash: Vec<String> = target
+                .touched
+                .iter()
+                .filter(|r| later.touched.contains(r))
+                .map(|r| format!("{} {}", r.kind.name(), r.uuid))
+                .collect();
+            if !clash.is_empty() {
+                return Err(SessionError(format!(
+                    "cannot undo user {user}'s change '{title}': user {} has since changed {}",
+                    later.entry.user,
+                    clash.join(", ")
+                )));
+            }
+        }
+        let flip = self.hist.flip_ops(i);
+        self.board.truncate_nets(self.net_mark);
+        let (inv, changes) = self.replay(flip);
+        let nets = self.new_net_names();
+        self.hist.push(format!("Undo {title}"), self.user, inv, nets, touched_refs(&changes), Some(id));
+        self.touch(changes);
+        Ok(true)
     }
 
     /// Names interned since history last moved, which the commit being made takes over.
@@ -543,6 +580,11 @@ impl Session {
 /// The netclass state of a board (what the project file holds of its rules).
 fn netclass_state(b: &Board) -> netfile::NetclassState {
     (b.rules.netclasses().to_vec(), b.rules.net_to_class().clone())
+}
+
+/// The objects a change set added, removed or changed.
+fn touched_refs(c: &ChangeSet) -> Vec<ItemRef> {
+    c.added.iter().chain(&c.removed).chain(&c.modified).cloned().collect()
 }
 
 /// Describe an undo group by what the forward edit did (the group holds its inverse).
