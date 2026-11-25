@@ -96,6 +96,8 @@ pub struct Engine {
     drc_cache: Option<(u64, Vec<Found>)>,
     /// Command registry hook (see `command.rs`).
     dispatch: Option<Arc<dyn command::Dispatch>>,
+    /// Groups entered for editing, outermost first (editor state, not part of the board).
+    pub group_scope: Vec<String>,
 }
 
 impl Default for Engine {
@@ -222,7 +224,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_cache: None, dispatch: None }
+        Engine { session: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_cache: None, dispatch: None, group_scope: Vec::new() }
     }
 
     pub fn s(&self) -> R<&Session> {
