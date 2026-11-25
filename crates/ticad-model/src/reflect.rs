@@ -701,6 +701,7 @@ impl Reflect for Pad {
                     Value::Size(x, y) => {
                         match &mut t.drill {
                             Some(d) => d.size = (x, y),
+                            None if (x, y) == (0, 0) => {}
                             None => t.drill = Some(Drill { size: (x, y), offset: Point::new(0, 0), info: DrillInfo::default() }),
                         }
                         Ok(())
@@ -715,6 +716,9 @@ impl Reflect for Pad {
                 get: |t| Value::Point(t.drill.as_ref().map_or(Point::new(0, 0), |d| d.offset)),
                 set: Some(|t, v| {
                     let Value::Point(p) = v else { return Err(wrong("Drill_Offset", ValueType::Point)) };
+                    if t.drill.is_none() && p == Point::new(0, 0) {
+                        return Ok(());
+                    }
                     let d = t.drill.as_mut().ok_or_else(|| invalid("Drill_Offset", "the pad has no hole; set Drill_Size first"))?;
                     d.offset = p;
                     Ok(())
