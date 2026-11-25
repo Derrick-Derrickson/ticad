@@ -52,7 +52,7 @@ fn fix_new_uuids(op: &mut Op) {
 /// Whether `op` changes board-level settings rather than items.
 fn is_board_level(op: &Op) -> bool {
     match op {
-        Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetNetclasses { .. } => true,
+        Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetNetclasses { .. } | Op::SetBoardPart(_) => true,
         Op::Group(ops) => ops.iter().any(is_board_level),
         _ => false,
     }

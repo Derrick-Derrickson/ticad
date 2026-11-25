@@ -3723,6 +3723,7 @@ dependencies = [
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",
+ "ticad-project",
  "ticad-render",
  "ticad-rules",
  "ticad-script",

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use ticad_core::Op;
 use ticad_edit::{CommandSpec, Registry};
-use ticad_engine::command::Params;
+use ticad_engine::command::{Params, Value as EValue};
 use ticad_engine::{Engine, Reply};
 use ticad_model::Point;
 
@@ -174,8 +174,36 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("select", &t.net).text("settings", "clearance=0.4")
         }
         "route.begin" => Params::new().text("from", &at_text(t.at)).text("layer", &t.layer).text("net", &t.net),
+        "stack.insert_layer" => core_layer_params(),
+        "stack.move_layer" | "stack.remove_layer" | "stack.set_material" => {
+            let r = e.invoke("stack.insert_layer", core_layer_params());
+            assert!(!r.is_error, "setup stack.insert_layer: {}", r.text);
+            match id {
+                "stack.move_layer" => Params::new().text("name", "Core 1").with("to", EValue::Int(0)),
+                "stack.remove_layer" => Params::new().text("name", "Core 1"),
+                _ => Params::new().text("name", "Core 1").text("material", "Generic FR-4").text("library", &generic_library()),
+            }
+        }
+        "stack.add_span" => Params::new().text("name", "thru").text("kind", "through").text("from", "F.Cu").text("to", "B.Cu"),
+        "layer.rename" => Params::new().text("layer", "F.Cu").text("name", "Top"),
+        "layer.add_user" => Params::new().text("name", "Courtyard").text("function", "courtyard"),
+        "region.add" => Params::new().text("name", "tail").text("kind", "flex").text("rect", "10,10,40,30"),
+        "region.bend_line" => {
+            let r = e.invoke("region.add", Params::new().text("name", "tail").text("kind", "flex").text("rect", "10,10,40,30"));
+            assert!(!r.is_error, "setup region.add: {}", r.text);
+            Params::new().text("region", "tail").text("line", "20,10,20,30").with("angle", EValue::Angle(90.0)).with("radius", EValue::Length(1_000_000)).with("sequence", EValue::Int(1))
+        }
         _ => Params::new(),
     }
+}
+
+/// A dielectric layer insertion, the setup of the stack commands that act on an existing layer.
+fn core_layer_params() -> Params {
+    Params::new().text("name", "Core 1").text("kind", "dielectric").with("thickness", EValue::Length(200_000)).with("at", EValue::Int(1))
+}
+
+fn generic_library() -> String {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/materials/generic.toml").display().to_string()
 }
 
 /// Route commands that cannot run alone: the first five need an open route, and `route.variants`
