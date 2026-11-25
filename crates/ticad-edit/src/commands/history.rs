@@ -15,7 +15,7 @@ fn spec(id: &str, title: &str, description: &str, aliases: &[&str], tl: &str, mc
     s.mcp_name = Some(mcp.into());
     s.keywords = vec!["history".into()];
     if named {
-        s.params = vec![ParamSpec::required("name", ParamType::Text)];
+        s.params = vec![ParamSpec::required("name", ParamType::Text).doc("Checkpoint name, e.g. \"c0\".")];
     }
     s
 }

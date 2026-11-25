@@ -41,7 +41,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = spec("board.open", "Open board", "Open a KiCad .kicad_pcb board and return a summary (outline, layers, rules, unrouted count).");
     s.keywords = ["open", "load", "file", "board", "pcb"].iter().map(|k| k.to_string()).collect();
     s.example = Some("board.open path=board.kicad_pcb".into());
-    s.params = vec![ParamSpec::required("path", ParamType::Text)];
+    s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Path to a .kicad_pcb file.")];
     s.mcp_name = Some("board_open".into());
     s.menu = Some("File/Open".into());
     reg.register(s, Box::new(|e: &mut Engine, p| reply(e.open(&PathBuf::from(p.str("path").unwrap_or_default())))))?;
@@ -49,7 +49,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = spec("board.save", "Save board", "Save the board in KiCad format, losslessly for untouched items, overwriting the opened file when the path is empty.");
     s.keywords = ["save", "write", "file", "board"].iter().map(|k| k.to_string()).collect();
     s.example = Some("board.save path=copy.kicad_pcb".into());
-    s.params = vec![ParamSpec::optional_keep("path", ParamType::Text)];
+    s.params = vec![ParamSpec::optional_keep("path", ParamType::Text).doc("Output path; omit to overwrite the opened file.")];
     s.mcp_name = Some("board_save".into());
     s.tl_short = Some("save".into());
     s.menu = Some("File/Save".into());
@@ -101,9 +101,9 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     s.keywords = ["outline", "edge", "cuts", "shape", "board"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("File/Board outline".into());
     s.params = vec![
-        ParamSpec::optional_keep("rect", ParamType::NumList),
-        ParamSpec::optional("radius", ParamType::Num, Value::Num(0.0)).unit("mm"),
-        ParamSpec::optional_keep("points", ParamType::PointList),
+        ParamSpec::optional_keep("rect", ParamType::NumList).doc("Rectangle [x0, y0, x1, y1] in mm."),
+        ParamSpec::optional("radius", ParamType::Num, Value::Num(0.0)).unit("mm").doc("Corner radius in mm for the rectangle."),
+        ParamSpec::optional_keep("points", ParamType::PointList).doc("Or a polygon: [[x, y], ...] in mm."),
     ];
     s.mcp_name = Some("board_outline".into());
     s.tl_short = Some("outline".into());
@@ -138,7 +138,10 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     );
     s.keywords = ["netlist", "import", "schematic", "footprints", "nets"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("File/Import netlist".into());
-    s.params = vec![ParamSpec::required("path", ParamType::Text), ParamSpec::optional_keep("libs", ParamType::TextList)];
+    s.params = vec![
+        ParamSpec::required("path", ParamType::Text).doc("Path to the .net file."),
+        ParamSpec::optional_keep("libs", ParamType::TextList).doc("Extra footprint folders (.pretty libraries, or folders holding them or .kicad_mod files)."),
+    ];
     s.mcp_name = Some("netlist_import".into());
     s.tl_short = Some("netlist".into());
     s.example = Some("netlist.import path=board.net libs=lib1,lib2".into());
