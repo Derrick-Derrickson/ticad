@@ -1,0 +1,635 @@
+{
+  "source": "ticad v0.2.0 crates/ticad-mcp/src/lib.rs: the #[tool] list, with defaults from the handlers",
+  "tools": [
+    {
+      "name": "board_info",
+      "parameters": []
+    },
+    {
+      "name": "board_open",
+      "parameters": [
+        {
+          "name": "path",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "board_outline",
+      "parameters": [
+        {
+          "name": "points",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "required": false
+        },
+        {
+          "name": "radius",
+          "type": "number",
+          "required": false,
+          "default": 0.0
+        },
+        {
+          "name": "rect",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "board_save",
+      "parameters": [
+        {
+          "name": "path",
+          "type": "string",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "checkpoint",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "delete_at",
+      "parameters": [
+        {
+          "name": "layer",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "x",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "y",
+          "type": "number",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "diff",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "drc",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "required": false,
+          "default": 30
+        },
+        {
+          "name": "region",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "exec",
+      "parameters": [
+        {
+          "name": "script",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "fab_export",
+      "parameters": [
+        {
+          "name": "path",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "footprint",
+      "parameters": [
+        {
+          "name": "reference",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "footprints",
+      "parameters": [
+        {
+          "name": "filter",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "required": false,
+          "default": 100
+        }
+      ]
+    },
+    {
+      "name": "net",
+      "parameters": [
+        {
+          "name": "net",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "netclass_set",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "settings",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "netlist_import",
+      "parameters": [
+        {
+          "name": "libs",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "place",
+      "parameters": [
+        {
+          "name": "reference",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "rotation",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "x",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "y",
+          "type": "number",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "place_table",
+      "parameters": [
+        {
+          "name": "path",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "placement_score",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "required": false,
+          "default": 10
+        }
+      ]
+    },
+    {
+      "name": "probe",
+      "parameters": [
+        {
+          "name": "layer",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "radius",
+          "type": "number",
+          "required": false,
+          "default": 0.0
+        },
+        {
+          "name": "x",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "y",
+          "type": "number",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "redo",
+      "parameters": []
+    },
+    {
+      "name": "restore",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "rip_net",
+      "parameters": [
+        {
+          "name": "net",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "route_abort",
+      "parameters": []
+    },
+    {
+      "name": "route_auto",
+      "parameters": [
+        {
+          "name": "target",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "route_begin",
+      "parameters": [
+        {
+          "name": "from",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "layer",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "net",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "route_commit",
+      "parameters": []
+    },
+    {
+      "name": "route_finish",
+      "parameters": [
+        {
+          "name": "rip",
+          "type": "boolean",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "seconds",
+          "type": "number",
+          "required": false,
+          "default": 120.0
+        }
+      ]
+    },
+    {
+      "name": "route_options",
+      "parameters": [
+        {
+          "name": "auto_layers",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "image_size",
+          "type": "number",
+          "required": false,
+          "default": 6.0
+        },
+        {
+          "name": "image_tokens",
+          "type": "integer",
+          "required": false,
+          "default": 192
+        },
+        {
+          "name": "images",
+          "type": "boolean",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "terse",
+          "type": "boolean",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "terse_px",
+          "type": "integer",
+          "required": false,
+          "default": 28
+        }
+      ]
+    },
+    {
+      "name": "route_pick",
+      "parameters": [
+        {
+          "name": "index",
+          "type": "integer",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "route_shove",
+      "parameters": [
+        {
+          "name": "layer",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "x",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "y",
+          "type": "number",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "route_to",
+      "parameters": [
+        {
+          "name": "pad",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "x",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "y",
+          "type": "number",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "route_undo",
+      "parameters": [
+        {
+          "name": "steps",
+          "type": "integer",
+          "required": false,
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "route_variants",
+      "parameters": [
+        {
+          "name": "count",
+          "type": "integer",
+          "required": false,
+          "default": 4
+        },
+        {
+          "name": "from",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "route_via",
+      "parameters": [
+        {
+          "name": "layer",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "undo",
+      "parameters": []
+    },
+    {
+      "name": "unrouted",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "required": false,
+          "default": 50
+        }
+      ]
+    },
+    {
+      "name": "view",
+      "parameters": [
+        {
+          "name": "active",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "fit",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "grid",
+          "type": "boolean",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "heat",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "highlight_net",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "layers",
+          "type": "string",
+          "required": false,
+          "default": "default"
+        },
+        {
+          "name": "tokens",
+          "type": "integer",
+          "required": false,
+          "default": 1024
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "x",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "y",
+          "type": "number",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "zone_add",
+      "parameters": [
+        {
+          "name": "layers",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "net",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "points",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "required": false
+        },
+        {
+          "name": "rect",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "required": false
+        },
+        {
+          "name": "settings",
+          "type": "string",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "zone_set",
+      "parameters": [
+        {
+          "name": "select",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "settings",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "zones_fill",
+      "parameters": []
+    }
+  ]
+}

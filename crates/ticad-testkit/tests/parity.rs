@@ -2,7 +2,7 @@ use ticad_engine::command::{Params, Value};
 use ticad_testkit::{corpus, parity, parity_with_tl};
 
 fn move_u1() -> Params {
-    Params::new().text("ref", "U1").with("x", Value::Text("12.5".into())).with("y", Value::Text("30".into())).with("rotation", Value::Angle(90.0))
+    Params::new().text("reference", "U1").with("x", Value::Text("12.5".into())).with("y", Value::Text("30".into())).with("rotation", Value::Angle(90.0))
 }
 
 #[test]

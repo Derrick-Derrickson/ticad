@@ -49,7 +49,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = spec("board.save", "Save board", "Save the board in KiCad format, losslessly for untouched items, overwriting the opened file when the path is empty.");
     s.keywords = ["save", "write", "file", "board"].iter().map(|k| k.to_string()).collect();
     s.example = Some("board.save path=copy.kicad_pcb".into());
-    s.params = vec![text("path")];
+    s.params = vec![ParamSpec::optional_keep("path", ParamType::Text)];
     s.mcp_name = Some("board_save".into());
     s.tl_short = Some("save".into());
     s.menu = Some("File/Save".into());
@@ -100,7 +100,11 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     );
     s.keywords = ["outline", "edge", "cuts", "shape", "board"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("File/Board outline".into());
-    s.params = vec![text("rect"), ParamSpec::optional("radius", ParamType::Num, Value::Num(0.0)).unit("mm"), text("points")];
+    s.params = vec![
+        ParamSpec::optional_keep("rect", ParamType::NumList),
+        ParamSpec::optional("radius", ParamType::Num, Value::Num(0.0)).unit("mm"),
+        ParamSpec::optional_keep("points", ParamType::PointList),
+    ];
     s.mcp_name = Some("board_outline".into());
     s.tl_short = Some("outline".into());
     s.example = Some("board.outline rect=0,0,60,45 radius=2".into());
@@ -134,7 +138,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     );
     s.keywords = ["netlist", "import", "schematic", "footprints", "nets"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("File/Import netlist".into());
-    s.params = vec![ParamSpec::required("path", ParamType::Text), text("libs")];
+    s.params = vec![ParamSpec::required("path", ParamType::Text), ParamSpec::optional_keep("libs", ParamType::TextList)];
     s.mcp_name = Some("netlist_import".into());
     s.tl_short = Some("netlist".into());
     s.example = Some("netlist.import path=board.net libs=lib1,lib2".into());

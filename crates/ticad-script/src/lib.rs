@@ -10,6 +10,8 @@
 
 mod interp;
 #[cfg(feature = "python")]
+mod board;
+#[cfg(feature = "python")]
 mod module;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,12 +19,19 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use ticad_engine::command::Params;
 use ticad_engine::Reply;
+use ticad_model::board::Board;
 
-/// What a script may reach: registry commands and the tl command language. Implementations
-/// block until the command has run; the interpreter lock is released for the duration.
+/// What a script may reach: registry commands, the tl command language and a snapshot of the
+/// board. Implementations block until the command has run; the interpreter lock is released for
+/// the duration.
 pub trait Host: Send + Sync + 'static {
     fn invoke(&self, id: &str, params: Params) -> Reply;
     fn tl(&self, line: &str) -> Reply;
+    /// The committed board as a snapshot taken on the commit thread (`ticad.board` lists its
+    /// objects from it). Hosts without a board refuse.
+    fn board(&self) -> Result<Arc<Board>, String> {
+        Err("this host has no board".to_owned())
+    }
 }
 
 /// Starts scripts against one host (one board).

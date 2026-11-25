@@ -12,6 +12,7 @@ pub mod exittest;
 pub mod model;
 pub mod refboard;
 pub mod quiet;
+pub mod scale;
 pub mod toolagent;
 
 use base64::Engine as _;

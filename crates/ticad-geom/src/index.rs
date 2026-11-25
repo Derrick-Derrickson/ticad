@@ -2,7 +2,8 @@
 
 use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use crate::prim::*;
-use std::collections::HashMap;
+use crate::tiles::{build_layers, tile_of, LayerTiles, TILE_NM};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use ticad_model::geom::pad_polygon;
 use ticad_model::*;
@@ -762,4 +763,211 @@ pub fn text_prims(t: &ticad_model::annot::TextItem) -> Vec<Prim> {
         v.push(Prim::cap(a, b, r));
     }
     v
+}
+
+/// What a non-copper indexed item is. Copper items are identified by their [`ItemRef`] in the copper index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ItemKind {
+    /// Board-level graphic on a non-copper layer (`Board::graphics`): silkscreen, courtyard, drawing.
+    BoardGraphic(u32),
+    /// Footprint graphic on a non-copper layer (footprint index, graphic index).
+    FpGraphic { fp: u32, idx: u32 },
+    /// Board-level text on a non-copper layer (`Board::texts`).
+    Text(u32),
+    /// Rule area, by its position in `Board::areas()`.
+    Area(u32),
+}
+
+/// A non-copper item of the item index.
+#[derive(Clone, Debug)]
+pub struct ExtraItem {
+    pub kind: ItemKind,
+    pub net: NetId,
+    pub layers: LayerSet,
+    pub prims: Vec<Prim>,
+    pub bbox: Rect,
+}
+
+fn extra_item(kind: ItemKind, net: NetId, layers: LayerSet, prims: Vec<Prim>) -> ExtraItem {
+    let bbox = prims.iter().fold(Rect::EMPTY, |r, p| r.union(&p.bbox()));
+    ExtraItem { kind, net, layers, prims, bbox }
+}
+
+/// Every non-copper item of `b`, in a fixed order: board graphics, footprint graphics (footprint
+/// order), board texts, rule areas.
+fn extra_items(b: &Board) -> Vec<ExtraItem> {
+    let mut v = Vec::new();
+    for (gi, g) in b.graphics.iter().enumerate() {
+        if !g.layer.is_copper() {
+            let prims = graphic_prims(&resolved_graphic(b, None, g));
+            v.push(extra_item(ItemKind::BoardGraphic(gi as u32), g.net, LayerSet::single(g.layer), prims));
+        }
+    }
+    for (fi, f) in b.footprints.iter().enumerate() {
+        for (gi, g) in f.board_graphics() {
+            if !g.layer.is_copper() {
+                let prims = graphic_prims(&resolved_graphic(b, Some(f), g));
+                let kind = ItemKind::FpGraphic { fp: fi as u32, idx: gi as u32 };
+                v.push(extra_item(kind, g.net, LayerSet::single(g.layer), prims));
+            }
+        }
+    }
+    for (ti, t) in b.texts.iter().enumerate() {
+        if !t.layer.is_copper() {
+            let prims = text_prims(&resolved_text(b, None, t));
+            v.push(extra_item(ItemKind::Text(ti as u32), NetId::NONE, LayerSet::single(t.layer), prims));
+        }
+    }
+    for (ai, a) in b.areas().iter().enumerate() {
+        let mut prims = Vec::new();
+        for ring in a.outline.iter().filter(|r| !r.is_empty()) {
+            for (i, p) in ring.iter().enumerate() {
+                prims.push(Prim::cap(*p, ring[(i + 1) % ring.len()], 0));
+            }
+        }
+        v.push(extra_item(ItemKind::Area(ai as u32), NetId::NONE, a.layers, prims));
+    }
+    v
+}
+
+/// The item index over every layer and item kind (ARCH_GEOM_002).
+///
+/// Copper items are the [`CopperIndex`] items, with the same numbering; the non-copper items
+/// (silkscreen, courtyards, graphics, texts, rule areas) follow them. Item ids are the positions
+/// in that combined list, which depends only on the board. Per layer, the items are stored in
+/// fixed-size tiles of [`TILE_NM`] board units, each behind an `Arc`.
+pub struct ItemIndex {
+    copper: Arc<CopperIndex>,
+    extra: Vec<ExtraItem>,
+    tile: Nm,
+    layers: BTreeMap<u8, LayerTiles>,
+}
+
+impl ItemIndex {
+    pub fn build(b: &Board) -> ItemIndex {
+        Self::with_copper(b, Arc::new(CopperIndex::build(b)))
+    }
+
+    /// Build the index for `b` over an already built copper index of `b`.
+    pub fn with_copper(b: &Board, copper: Arc<CopperIndex>) -> ItemIndex {
+        let extra = extra_items(b);
+        let meta: Vec<(Rect, LayerSet)> = copper.items.iter().map(|i| (i.bbox, i.layers)).chain(extra.iter().map(|e| (e.bbox, e.layers))).collect();
+        let layers = build_layers(&meta, TILE_NM);
+        ItemIndex { copper, extra, tile: TILE_NM, layers }
+    }
+
+    /// The copper view: the copper index this item index was built over.
+    pub fn copper(&self) -> &CopperIndex {
+        &self.copper
+    }
+
+    /// Number of copper items; they have ids `0..copper_count()`.
+    pub fn copper_count(&self) -> usize {
+        self.copper.items.len()
+    }
+
+    /// The non-copper items, with ids `copper_count()..len()`.
+    pub fn extra(&self) -> &[ExtraItem] {
+        &self.extra
+    }
+
+    /// Total number of items.
+    pub fn len(&self) -> usize {
+        self.copper.items.len() + self.extra.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Tile edge length in board units.
+    pub fn tile_size(&self) -> Nm {
+        self.tile
+    }
+
+    fn meta(&self, id: u32) -> (Rect, LayerSet) {
+        let (i, n) = (id as usize, self.copper.items.len());
+        if i < n {
+            (self.copper.items[i].bbox, self.copper.items[i].layers)
+        } else {
+            (self.extra[i - n].bbox, self.extra[i - n].layers)
+        }
+    }
+
+    /// Bounding box of item `id` (empty when the item has no geometry).
+    pub fn bbox(&self, id: u32) -> Rect {
+        self.meta(id).0
+    }
+
+    /// Layers of item `id`.
+    pub fn layers(&self, id: u32) -> LayerSet {
+        self.meta(id).1
+    }
+
+    /// The kind of non-copper item `id`; `None` for a copper item (see [`ItemIndex::copper`]).
+    pub fn kind(&self, id: u32) -> Option<ItemKind> {
+        let n = self.copper.items.len();
+        if (id as usize) < n {
+            None
+        } else {
+            Some(self.extra[id as usize - n].kind)
+        }
+    }
+
+    /// Ids of the items on `layer` whose bounding box meets `r`, ascending.
+    pub fn query(&self, layer: LayerId, r: &Rect) -> Vec<u32> {
+        let Some(lt) = self.layers.get(&layer.0) else { return Vec::new() };
+        if r.is_empty() {
+            return Vec::new();
+        }
+        let (c0, c1) = (tile_of(r.min, self.tile), tile_of(r.max, self.tile));
+        if c1.0 < c0.0 || c1.1 < c0.1 {
+            return Vec::new();
+        }
+        let mut ids = Vec::new();
+        let cells = (c1.0 as i128 - c0.0 as i128 + 1) * (c1.1 as i128 - c0.1 as i128 + 1);
+        if cells > lt.tiles.len() as i128 {
+            // Wide window: visiting the occupied tiles is cheaper than visiting every cell.
+            for (k, v) in &lt.tiles {
+                if (c0.0..=c1.0).contains(&k.0) && (c0.1..=c1.1).contains(&k.1) {
+                    ids.extend(v.iter().copied());
+                }
+            }
+        } else {
+            for cy in c0.1..=c1.1 {
+                for cx in c0.0..=c1.0 {
+                    if let Some(v) = lt.tiles.get(&(cx, cy)) {
+                        ids.extend(v.iter().copied());
+                    }
+                }
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids.retain(|&id| {
+            let (bb, ls) = self.meta(id);
+            ls.contains(layer) && bb.intersects(r)
+        });
+        ids
+    }
+
+    /// Like [`ItemIndex::query`], but only copper items: the copper view.
+    pub fn query_copper(&self, layer: LayerId, r: &Rect) -> Vec<u32> {
+        let n = self.copper.items.len() as u32;
+        let mut ids = self.query(layer, r);
+        ids.retain(|&id| id < n);
+        ids
+    }
+
+    /// Every tile as `(layer, tile x, tile y, item ids)`, sorted. Equal lists mean equal indexes.
+    pub fn tile_contents(&self) -> Vec<(u8, i64, i64, Vec<u32>)> {
+        let mut v = Vec::new();
+        for (l, lt) in &self.layers {
+            for (k, ids) in &lt.tiles {
+                v.push((*l, k.0, k.1, ids.to_vec()));
+            }
+        }
+        v.sort();
+        v
+    }
 }
