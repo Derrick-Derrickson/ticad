@@ -3449,6 +3449,7 @@ dependencies = [
 name = "ticad-model"
 version = "0.2.0"
 dependencies = [
+ "clipper2",
  "rayon",
  "serde_json",
  "ticad-core",

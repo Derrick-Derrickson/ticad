@@ -37,6 +37,12 @@ pub enum StackKind {
     Silkscreen,
     Paste,
     SurfaceFinish,
+    /// Flex-only layer types, in the stack of a flex board region (see `region`).
+    Coverlay,
+    Stiffener,
+    Adhesive,
+    BendArea,
+    PressureSensitiveAdhesive,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,7 +233,7 @@ impl StackLayer {
             StackKind::SolderMask => format!("{side} Solder Mask"),
             StackKind::Silkscreen => format!("{side} Silk Screen"),
             StackKind::Paste => format!("{side} Solder Paste"),
-            StackKind::SurfaceFinish => String::new(),
+            StackKind::SurfaceFinish | StackKind::Coverlay | StackKind::Stiffener | StackKind::Adhesive | StackKind::BendArea | StackKind::PressureSensitiveAdhesive => String::new(),
         }
     }
 }

@@ -252,7 +252,7 @@ uuid_kinds!(
     crate::variant::Variant,
     crate::group::Group,
     crate::fab::FabNote,
-    crate::region::Region
+    crate::region::BoardRegion
 );
 
 #[derive(Clone, Debug, PartialEq)]
@@ -489,7 +489,10 @@ pub struct Board {
     pub fab_notes: Store<crate::fab::FabNote>,
     /// Board fabrication parameters (see [`crate::fab::FabParams`]).
     pub fab: crate::fab::FabParams,
-    pub regions: Store<crate::region::Region>,
+    /// Board regions (REQ_BRD_023), each with its own stack.
+    pub regions: Store<crate::region::BoardRegion>,
+    /// Bend lines in flex regions (REQ_BRD_024); see [`crate::region`].
+    pub bend_lines: Vec<crate::region::BendLine>,
     pub texts: Store<crate::annot::TextItem>,
     pub dimensions: Store<crate::annot::Dimension>,
     pub tables: Store<crate::annot::Table>,
