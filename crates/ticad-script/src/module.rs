@@ -3,7 +3,7 @@
 //! its own thread, so concurrent scripts never see each other's context.
 
 use crate::{Host, Shared};
-use pyo3::exceptions::{PyRuntimeError, PyTypeError};
+use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyModule};
 use std::cell::RefCell;
@@ -28,7 +28,7 @@ pub(crate) fn clear_context() {
     CTX.with(|x| *x.borrow_mut() = None);
 }
 
-fn current_host() -> PyResult<Arc<dyn Host>> {
+pub(crate) fn current_host() -> PyResult<Arc<dyn Host>> {
     CTX.with(|x| x.borrow().as_ref().map(|c| c.host.clone()))
         .ok_or_else(|| PyRuntimeError::new_err("the ticad module is only usable inside a ticad script"))
 }
@@ -42,6 +42,9 @@ pub(crate) fn ensure_module(py: Python<'_>) -> PyResult<()> {
     let m = PyModule::new(py, "ticad")?;
     m.add_function(wrap_pyfunction!(invoke, &m)?)?;
     m.add_function(wrap_pyfunction!(tl, &m)?)?;
+    m.add_function(wrap_pyfunction!(crate::board::board_uuids, &m)?)?;
+    let source = std::ffi::CString::new(crate::board::PY_SOURCE).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    py.run(&source, Some(&m.dict()), None)?;
     modules.set_item("ticad", m)
 }
 
