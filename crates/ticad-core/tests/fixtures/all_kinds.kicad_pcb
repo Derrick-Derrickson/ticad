@@ -168,6 +168,26 @@
 			(pintype "passive")
 			(uuid "p1")
 		)
+		(pad "6" smd custom
+			(at 6 3)
+			(size 1 1)
+			(layers "F.Cu")
+			(net "")
+			(uuid "p6")
+			(options
+				(clearance outline)
+				(anchor circle)
+			)
+			(primitives
+				(gr_poly
+					(pts
+						(xy 0 -0.5) (xy 1 -0.5) (xy 1 0.5)
+					)
+					(width 0)
+					(fill yes)
+				)
+			)
+		)
 		(pad "2" thru_hole oval
 			(at -9.9 -22)
 			(size 1.6 1)
@@ -181,6 +201,29 @@
 				"In30.Cu"
 			)
 			(uuid "p2")
+		)
+		(pad "3" smd roundrect
+			(at -12 -19)
+			(size 1.2 0.9)
+			(layers "F.Cu")
+			(roundrect_rratio 0.2)
+			(chamfer_ratio 0.3)
+			(chamfer top_left bottom_left)
+			(uuid "p3")
+		)
+		(pad "4" smd roundrect
+			(at -10 -19)
+			(size 1.2 0.9)
+			(layers "F.Cu")
+			(roundrect_rratio 0.166667)
+			(uuid "p4")
+		)
+		(pad "5" smd trapezoid
+			(at -8 -19)
+			(size 1.2 0.9)
+			(layers "F.Cu")
+			(rect_delta 0 0.2)
+			(uuid "p5")
 		)
 	)
 	(gr_text "NOTE"
@@ -284,6 +327,6 @@
 	(property "ticad:items" "{\"areas\":[\"ar1\"],\"barcodes\":[{\"angle\":\"0\",\"at_x\":0nm,\"at_y\":0nm,\"content\":\"TICAD\",\"ecc\":\"M\",\"height\":5000000nm,\"inverted\":false,\"kind\":\"code128\",\"layer\":\"F.SilkS\",\"module\":250000nm,\"quiet\":2500000nm,\"uuid\":\"bc1\"}],\"fab_notes\":[\"fn1\"],\"pad_shapes\":[\"sh1\"],\"padstacks\":[{\"mode\":\"front_inner_back\",\"node\":\"(padstack (mode front_inner_back) (layer \\\"F.Cu\\\" (shape roundrect) (size 1 1) (roundrect_rratio 0.25)) (layer \\\"Inner\\\" (shape oval) (size 0.8 1.2)) (layer \\\"B.Cu\\\" (shape rect) (size 1 1)))\",\"uuid\":\"ps1\"}],\"stackups\":[\"stk1\"]}")
 	(property "ticad:net_groups" "{\"groups\":[{\"members\":[],\"name\":\"BUS\"}],\"matched\":[]}")
 	(property "ticad:padstack_drill" "{\"p1\":{\"bottom\":{\"size\":300000nm,\"stub\":200000nm}}}")
-	(property "ticad:regions" "[{\"kind\":\"rigid\",\"name\":\"Rule area\",\"outline\":[],\"stack\":{\"copper_finish\":\"None\",\"dielectric_constraints\":false,\"layers\":[{\"kind\":\"silkscreen\",\"name\":\"F.SilkS\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"White\",\"locked\":false,\"material\":\"\",\"thickness\":0nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"paste\",\"name\":\"F.Paste\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"locked\":false,\"material\":\"\",\"thickness\":0nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"solder_mask\",\"name\":\"F.Mask\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"Green\",\"locked\":false,\"material\":\"\",\"thickness\":10000nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"copper\",\"name\":\"F.Cu\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"locked\":false,\"material\":\"\",\"thickness\":35000nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"dielectric\",\"name\":\"dielectric 1\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"epsilon_r\":\"4.5\",\"locked\":false,\"loss_tangent\":\"0.02\",\"material\":\"FR4\",\"thickness\":1510000nm},\"sub_type\":\"core\",\"sublayers\":[]},{\"kind\":\"copper\",\"name\":\"B.Cu\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"locked\":false,\"material\":\"\",\"thickness\":35000nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"solder_mask\",\"name\":\"B.Mask\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"Green\",\"locked\":false,\"material\":\"\",\"thickness\":10000nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"paste\",\"name\":\"B.Paste\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"locked\":false,\"material\":\"\",\"thickness\":0nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"silkscreen\",\"name\":\"B.SilkS\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"White\",\"locked\":false,\"material\":\"\",\"thickness\":0nm},\"sub_type\":\"\",\"sublayers\":[]}],\"via_plating\":25000nm},\"uuid\":\"rg1\"}]")
+	(property "ticad:regions" "[{\"kind\":\"flex\",\"name\":\"Rule area\",\"outline\":[[0nm,0nm],[10000000nm,0nm],[10000000nm,8000000nm],[0nm,8000000nm]],\"stack\":{\"copper_finish\":\"ENIG\",\"dielectric_constraints\":true,\"layers\":[{\"kind\":\"silkscreen\",\"name\":\"F.SilkS\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"White\",\"locked\":false,\"material\":\"\",\"thickness\":0nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"paste\",\"name\":\"F.Paste\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"locked\":false,\"material\":\"\",\"thickness\":0nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"solder_mask\",\"name\":\"F.Mask\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"Green\",\"locked\":false,\"material\":\"\",\"thickness\":10000nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"copper\",\"name\":\"F.Cu\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"locked\":false,\"material\":\"\",\"thickness\":35000nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"dielectric\",\"name\":\"dielectric 1\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"epsilon_r\":\"4.5\",\"locked\":false,\"loss_tangent\":\"0.02\",\"material\":\"FR4\",\"thickness\":1510000nm},\"sub_type\":\"core\",\"sublayers\":[]},{\"kind\":\"copper\",\"name\":\"B.Cu\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"locked\":false,\"material\":\"\",\"thickness\":35000nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"solder_mask\",\"name\":\"B.Mask\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"Green\",\"locked\":false,\"material\":\"\",\"thickness\":10000nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"paste\",\"name\":\"B.Paste\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"\",\"locked\":false,\"material\":\"\",\"thickness\":0nm},\"sub_type\":\"\",\"sublayers\":[]},{\"kind\":\"silkscreen\",\"name\":\"B.SilkS\",\"roughness\":\"none\",\"roughness_factor\":\"0\",\"slab\":{\"color\":\"White\",\"locked\":false,\"material\":\"\",\"thickness\":0nm},\"sub_type\":\"\",\"sublayers\":[]}],\"via_plating\":30000nm},\"uuid\":\"rg1\"}]")
 	(property "ticad:variants" "[{\"active\":true,\"name\":\"Alt\",\"overlay\":{\"fp1\":{\"fields\":{\"Value\":\"10k\"},\"fitted\":false}},\"uuid\":\"va1\"}]")
 )

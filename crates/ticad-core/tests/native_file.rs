@@ -17,7 +17,7 @@ use ticad_core::*;
 use ticad_model::annot::{Barcode, Dimension, Table, TextItem};
 use ticad_model::area::Area;
 use ticad_model::board::{
-    Drill, DrillInfo, Keepout, NetId, PadKind, PadShape, UnusedLayers, Zone, ZoneConnection,
+    Drill, DrillInfo, Graphic, GraphicGeom, Keepout, NetId, PadKind, PadShape, UnusedLayers, Zone, ZoneConnection,
 };
 use ticad_model::fab::FabNote;
 use ticad_model::footprint::{Footprint, FootprintOverrides};
@@ -29,8 +29,8 @@ use ticad_model::padstack::{
     BackDrill, BackDrillCut, BackDrillStop, Face, LayerExtra, LayerShape, Padstack, PadstackMode,
     PostMachining, PostMachiningMode, Protection, SideProtection, TestPoint, TestPointKind,
 };
-use ticad_model::region::BoardRegion;
-use ticad_model::stack::Stackup;
+use ticad_model::region::{BoardRegion, RegionKind};
+use ticad_model::stack::{LayerStack, Stackup};
 use ticad_model::units::Point;
 use ticad_model::variant::{Overlay, Variant};
 use ticad_model::{Board, Item, ItemKind};
@@ -53,6 +53,9 @@ const SEED: &str = r#"(kicad_pcb (version 20240108) (generator "test") (generato
   (footprint "Lib:R" (layer "F.Cu") (uuid "fp1") (at 12 22)
     (property "Reference" "R1" (at 0 -2) (layer "F.SilkS") (uuid "r1") (effects (font (size 1 1) (thickness 0.15))))
     (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu" "F.Mask") (net "") (uuid "p1"))
+    (pad "6" smd custom (at 6 3) (size 1 1) (layers "F.Cu") (net "") (uuid "p6")
+      (options (clearance outline) (anchor circle))
+      (primitives (gr_poly (pts (xy 0 -0.5) (xy 1 -0.5) (xy 1 0.5)) (width 0) (fill yes))))
   )
   (gr_text "NOTE" (at 5 5 0) (layer "F.SilkS") (uuid "tx1") (effects (font (size 1.5 1.5) (thickness 0.3))))
   (group "old" (id "g-old") (members "x1" "x2"))
@@ -356,6 +359,40 @@ fn build_fixture(dir: &TempDir) -> PathBuf {
         fab_property: FabProperty::None,
         uuid: "p2".into(),
     });
+    // Pads whose shape carries content: chamfer ratio and corner bits, an absolute radius, a
+    // trapezoid delta; the custom pad (anchor plus a polygon primitive) is in the seed, since a
+    // custom shape can be kept but not created by a save.
+    let smd = |n: &str, x: f64, shape: PadShape| Pad {
+        number: n.into(),
+        kind: PadKind::Smd,
+        shape,
+        pos: Point::mm(x, 3.0),
+        size: (1_200_000, 900_000),
+        drill: None,
+        layers: LayerSet::single(LayerId::F_CU),
+        uuid: format!("p{n}"),
+        ..fp.pads.iter().find(|p| p.uuid == "p2").expect("p2").clone()
+    };
+    let shaped = vec![
+        smd(
+            "3",
+            0.0,
+            PadShape::ChamferedRect {
+                rratio: 0.2,
+                chamfer_ratio: 0.3,
+                corners: 0b0101,
+            },
+        ),
+        smd("4", 2.0, PadShape::RoundRectAbs { radius: 150_000 }),
+        smd(
+            "5",
+            4.0,
+            PadShape::Trapezoid {
+                delta: Point::mm(0.0, 0.2),
+            },
+        ),
+    ];
+    fp.pads.extend(shaped);
     let mut via = s
         .board
         .vias
@@ -399,6 +436,11 @@ fn build_fixture(dir: &TempDir) -> PathBuf {
         ..base
     };
 
+    let mut region_stack = LayerStack::default();
+    region_stack.via_plating = 30_000;
+    region_stack.copper_finish = "ENIG".into();
+    region_stack.dielectric_constraints = true;
+
     let ops = vec![
         Op::Add(Item::Stackup(Stackup {
             uuid: "stk1".into(),
@@ -437,7 +479,14 @@ fn build_fixture(dir: &TempDir) -> PathBuf {
         Op::Add(Item::Region(BoardRegion {
             uuid: "rg1".into(),
             name: "Rule area".into(),
-            ..Default::default()
+            kind: RegionKind::Flex,
+            outline: vec![
+                Point::mm(0.0, 0.0),
+                Point::mm(10.0, 0.0),
+                Point::mm(10.0, 8.0),
+                Point::mm(0.0, 8.0),
+            ],
+            stack: region_stack,
         })),
         Op::Add(Item::Text(TextItem {
             uuid: "tx2".into(),
