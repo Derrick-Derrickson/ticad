@@ -4,7 +4,7 @@ use crate::area::RuleArea;
 use crate::store::{HasUuid, Store};
 use crate::layer::{LayerId, LayerSet};
 use crate::units::{Nm, Point, Rect};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub use crate::footprint::{Attrs, Field, FieldStyle, Footprint, MountType};
 pub use crate::pad::Pad;
@@ -104,6 +104,26 @@ pub struct Drill {
     /// Hole centre relative to the pad's copper centre (pad-local, unrotated). Note KiCad files
     /// store the opposite (shape offset from the hole); the reader converts.
     pub offset: Point,
+    /// Plating, drill tolerance and drill-chart symbol.
+    pub info: DrillInfo,
+}
+
+/// What a drilled hole carries beyond its size and offset. KiCad has no node for these, so they
+/// are kept in the `ticad:drill_info` extension property (see `drill_info.rs`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DrillInfo {
+    /// Plating state. A pad's default comes from its kind (non-plated for `np_thru_hole`).
+    pub plated: bool,
+    /// Drill tolerance as (plus, minus) in nanometres, both non-negative.
+    pub tolerance: Option<(Nm, Nm)>,
+    /// Drill-chart symbol (figure or characters); empty when none is set.
+    pub symbol: String,
+}
+
+impl Default for DrillInfo {
+    fn default() -> Self {
+        DrillInfo { plated: true, tolerance: None, symbol: String::new() }
+    }
 }
 
 /// KiCad's per-via/pad "remove unused layers" settings.
@@ -430,6 +450,8 @@ pub struct Board {
     /// Differential pairs the user defined (REQ_RUL_035), stored with the design; inferred
     /// pairs are not stored (see `diffpair::all_pairs`).
     pub diff_pairs: Vec<crate::diffpair::DiffPair>,
+    /// Drill data of vias, keyed by via uuid. Only entries that differ from the default are kept.
+    pub via_drill_info: BTreeMap<String, DrillInfo>,
     /// Per-net class membership and effective values, built once per state of the rules and
     /// net list (see `netclass::NetTable`).
     pub(crate) netclass_table: crate::netclass::TableCache,
