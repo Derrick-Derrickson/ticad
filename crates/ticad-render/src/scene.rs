@@ -87,7 +87,7 @@ impl Scene {
             }
             for p in &f.pads {
                 for l in p.layers.iter() {
-                    if p.kind == PadKind::NpThruHole && l.is_copper() {
+                    if (p.kind == PadKind::NpThruHole || p.kind.is_aperture_only()) && l.is_copper() {
                         continue;
                     }
                     s.add_pad(p, l);

@@ -32,6 +32,9 @@ enum Op {
     Flash { c: Point, dia: Nm },
     /// Filled region (at least three points); selects no aperture.
     Region { pts: Vec<Point> },
+    /// Object attribute `.AperFunction` for the objects that follow: `Some(function)` sets it,
+    /// `None` deletes it. Selects no aperture.
+    Function(Option<&'static str>),
 }
 
 impl Op {
@@ -40,7 +43,7 @@ impl Op {
         match self {
             Op::Line { w, .. } | Op::Polyline { w, .. } => Some((*w).max(1)),
             Op::Flash { dia, .. } => Some((*dia).max(1)),
-            Op::Region { .. } => None,
+            Op::Region { .. } | Op::Function(_) => None,
         }
     }
 }
@@ -78,6 +81,10 @@ fn emit(op: &Op, codes: &BTreeMap<Nm, u32>, cur: &mut Option<u32>, s: &mut Strin
             }
             let _ = writeln!(s, "{}D01*\nG37*", xy(pts[0]));
         }
+        Op::Function(Some(f)) => {
+            let _ = writeln!(s, "%TO.AperFunction,{f}*%");
+        }
+        Op::Function(None) => s.push_str("%TD.AperFunction*%\n"),
     }
 }
 
@@ -154,6 +161,20 @@ fn text(out: &mut Vec<Op>, t: &ticad_model::annot::TextItem, parent_pos: Point, 
         } else {
             polyline(out, s, l.pen);
         }
+    }
+}
+
+/// The X2 `AperFunction` value of a pad's fabrication property (none for `None`, and for the
+/// properties the Gerber specification has no value for).
+fn fab_function(f: FabProperty) -> Option<&'static str> {
+    match f {
+        FabProperty::None | FabProperty::Mechanical | FabProperty::PressFit => None,
+        FabProperty::Bga => Some("BGAPad"),
+        FabProperty::GlobalFiducial => Some("FiducialPad,Global"),
+        FabProperty::LocalFiducial => Some("FiducialPad,Local"),
+        FabProperty::TestPoint => Some("TestPad"),
+        FabProperty::Heatsink => Some("HeatsinkPad"),
+        FabProperty::Castellated => Some("CastellatedPad"),
     }
 }
 
@@ -235,8 +256,16 @@ fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], out: &mut Vec<Op>) {
             }
         }
         Work::Pad(p) => {
-            if p.layers.contains(l) && !(l.is_copper() && p.kind == PadKind::NpThruHole) {
+            // Holes and aperture-only pads have no copper; an aperture still opens paste or mask.
+            if p.layers.contains(l) && !(l.is_copper() && (p.kind == PadKind::NpThruHole || p.kind.is_aperture_only())) {
+                let function = fab_function(p.fab_property);
+                if let Some(f) = function {
+                    out.push(Op::Function(Some(f)));
+                }
                 pad(out, p);
+                if function.is_some() {
+                    out.push(Op::Function(None));
+                }
             }
         }
         Work::Track(t) => {

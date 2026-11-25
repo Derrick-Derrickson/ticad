@@ -23,6 +23,7 @@ fn pad(shape: PadShape, angle: f64) -> Pad {
         thermal_gap: None,
         thermal_bridge_width: None,
         thermal_bridge_angle: None,
+        fab_property: Default::default(),
         uuid: "p".into(),
     }
 }

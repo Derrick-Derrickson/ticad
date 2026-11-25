@@ -2,7 +2,7 @@
 //! getter and setter. Property names follow the rule scope language where both exist
 //! (`Layer`, `Reference`, `Pad_Type`); lengths are `Nm`, never floats.
 
-use crate::board::{Footprint, Graphic, NetId, Pad, PadKind, Track, TrackGeom, Via, Zone, ZoneConnection};
+use crate::board::{FabProperty, Footprint, Graphic, NetId, Pad, PadKind, Track, TrackGeom, Via, Zone, ZoneConnection};
 use crate::item::ItemKind;
 use crate::layer::{LayerId, LayerSet};
 use crate::units::{Nm, Point};
@@ -147,11 +147,12 @@ fn wrong(property: &'static str, expected: ValueType) -> ValueError {
 
 /// Value strings are those of the rule scope language (`A.Pad_Type == 'SMD'`), which shares this
 /// property table with the query language.
-const PAD_KINDS: [(PadKind, &str); 4] = [
+const PAD_KINDS: [(PadKind, &str); 5] = [
     (PadKind::ThruHole, "Through-hole"),
     (PadKind::Smd, "SMD"),
     (PadKind::Connect, "Edge connector"),
     (PadKind::NpThruHole, "NPTH, mechanical"),
+    (PadKind::Aperture, "Aperture only"),
 ];
 
 const ZONE_CONNS: [(ZoneConnection, &str); 4] = [
@@ -251,7 +252,7 @@ impl Reflect for Via {
 impl Reflect for Pad {
     const KIND: ItemKind = ItemKind::Pad;
     fn properties() -> &'static [Property<Pad>] {
-        static P: [Property<Pad>; 14] = [
+        static P: [Property<Pad>; 15] = [
             rw!("Number", Str, None, number),
             Property {
                 name: "Pad_Type",
@@ -261,6 +262,17 @@ impl Reflect for Pad {
                 set: Some(|t, v| {
                     let Value::Str(s) = v else { return Err(wrong("Pad_Type", ValueType::Str)) };
                     t.kind = PAD_KINDS.iter().find(|(_, n)| *n == s).ok_or_else(|| invalid("Pad_Type", &s))?.0;
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "Fab_Property",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(t.fab_property.label().to_owned()),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Fab_Property", ValueType::Str)) };
+                    t.fab_property = FabProperty::from_label(&s).ok_or_else(|| invalid("Fab_Property", &s))?;
                     Ok(())
                 }),
             },
