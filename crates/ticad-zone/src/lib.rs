@@ -11,6 +11,7 @@ use ticad_rules::Subject;
 use ticad_geom::poly::{self, End, Join, Polys, Rule};
 use ticad_geom::prim::P;
 use ticad_geom::{CopperIndex, ItemRef, Prim};
+use ticad_model::padstack::LayerShape;
 use ticad_model::*;
 
 /// Arc/circle tessellation tolerance (nm), like KiCad's default max error (5 µm).
@@ -58,6 +59,41 @@ fn prim_shape(p: &Prim, extra: f64) -> Polys {
 /// Zones whose bounding box is taller than this are split into horizontal strips when their
 /// knockouts are merged (REQ_UI_293). Corpus zones are below it, so their results do not change.
 pub const STRIP_SPAN: i64 = 150_000_000;
+
+/// Copper prims of an anti-pad or thermal shape centred on `pos` and turned by `angle` degrees.
+/// A circle and an oval are exact; every other shape is its bounding rectangle, which is the
+/// safe side for a knockout.
+fn shape_prims(s: &LayerShape, pos: Point, angle: f64) -> Vec<Prim> {
+    let (w, h) = s.size;
+    match s.shape {
+        PadShape::Circle => vec![Prim::cap(pos, pos, w / 2)],
+        PadShape::Oval => {
+            let r = w.min(h) / 2;
+            let half = Point::new(w / 2 - r, h / 2 - r).rotated(angle);
+            vec![Prim::cap(pos - half, pos + half, r)]
+        }
+        _ => {
+            let (hw, hh) = (w / 2, h / 2);
+            let corner = |x: Nm, y: Nm| P::from(Point::new(x, y).rotated(angle) + pos);
+            vec![Prim::Poly { pts: vec![corner(-hw, -hh), corner(hw, -hh), corner(hw, hh), corner(-hw, hh)] }]
+        }
+    }
+}
+
+/// The anti-pad of the pad or via `item` on `l`, as copper prims, when the padstack sets one.
+fn anti_pad_prims(b: &Board, item: ItemRef, l: LayerId) -> Option<Vec<Prim>> {
+    match item {
+        ItemRef::Pad { fp, pad } => {
+            let p = &b.footprints[fp as usize].pads[pad as usize];
+            p.padstack.anti_pad_on(l).map(|s| shape_prims(s, p.pos, p.angle))
+        }
+        ItemRef::Via(i) => {
+            let v = &b.vias[i as usize];
+            v.padstack.anti_pad_on(l).map(|s| shape_prims(s, v.pos, 0.0))
+        }
+        _ => None,
+    }
+}
 
 /// Outward margin on knockouts (KiCad: polygonisation error is placed outside clearances).
 fn knock_margin() -> f64 {
@@ -274,8 +310,18 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
                     _ => {
                         let gap = p.thermal_gap.unwrap_or(z.thermal_gap) as f64;
                         let spoke_w = p.thermal_bridge_width.unwrap_or(z.thermal_bridge_width).max(z.min_thickness) as f64;
-                        for pr in &it.prims {
-                            gaps.extend(prim_shape(pr, gap));
+                        match p.padstack.thermal_on(l) {
+                            // A thermal shape is the whole cut-out: no rule gap is added to it.
+                            Some(t) => {
+                                for pr in &shape_prims(t, p.pos, p.angle) {
+                                    gaps.extend(prim_shape(pr, 0.0));
+                                }
+                            }
+                            None => {
+                                for pr in &it.prims {
+                                    gaps.extend(prim_shape(pr, gap));
+                                }
+                            }
                         }
                         let ang = p.thermal_bridge_angle.unwrap_or(if matches!(p.shape, PadShape::Circle) { 45.0 } else { 90.0 });
                         let reach = (p.size.0.max(p.size.1) as f64) / 2.0 + gap + z.min_thickness as f64 * 2.0;
@@ -292,6 +338,13 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
             continue;
         }
         let c = res.clearance(b, zs, them, Some(l)).max(z.clearance) as f64;
+        // An anti-pad replaces the copper inflated by the rule clearance.
+        if let Some(ap) = anti_pad_prims(b, it.item, l) {
+            for pr in &ap {
+                knock.extend(prim_shape(pr, 0.0));
+            }
+            continue;
+        }
         // KiCad knocks text out of zones as its bounding box (+ clearance), not glyph by glyph.
         let text_box = match it.item {
             ItemRef::Graphic(gi) => text_bbox(&b.graphics[gi as usize]),
