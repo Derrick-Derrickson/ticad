@@ -24,13 +24,19 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use ticad_conn::Connectivity;
 use ticad_core::jobs::{JobClass, Jobs};
-use ticad_drc::Violation;
+use ticad_core::latency::{LatencyProbe, LatencyReport};
+use ticad_core::Snapshot;
+use ticad_drc::{DrcOptions, Violation};
+use ticad_engine::handle::EngineHandle;
+use ticad_engine::Engine;
+use ticad_geom::prim::P;
 use ticad_geom::CopperIndex;
-use ticad_model::{LayerId, Point};
+use ticad_model::{Board, LayerId, Point, Rect, TrackGeom};
 
 /// The operations, in report order.
 pub const OPS: [&str; 4] = ["drc", "zone_fill", "connectivity", "fab_output"];
@@ -304,5 +310,214 @@ pub fn measure(board: &Path, threads: &[usize], timed: bool) -> Result<Scale, St
         index_secs,
         cores,
         rows: analyse(&timings),
+    })
+}
+
+// ------------------------------------------------------------------------------------------
+// `ticad bench latency` (T1.146, ARCH_CORE_004, ARCH_CORE_010).
+//
+// The headless half of the latency-under-load check. A board is opened in an engine that moves
+// onto its commit thread (`EngineHandle`). On a pool of `threads` workers, DRC and zone fill run
+// as foreground jobs, one task per scope so they yield between tasks, and interactive jobs (a
+// short route search) are spawned while the pool is saturated. The measuring thread stands in for
+// the UI thread: it issues read-only snapshot queries (`probe`, `pick`) through the handle and
+// times each one with `LatencyProbe`. The measuring thread is not a pool thread. The queries are
+// also run with nothing else running, so the bounds in the tests are relative to the same run.
+// The timed run is wrapped in the quiet-machine wait by the caller (T1.151), not here.
+
+/// Result of one `ticad bench latency` run.
+#[derive(Clone, Debug)]
+pub struct LatencyRun {
+    pub board: String,
+    pub threads: usize,
+    /// Cores the machine offers (`available_parallelism`) when measured.
+    pub cores: usize,
+    /// Snapshot answers while DRC, zone fill and interactive jobs run on the pool. This is the
+    /// report written by `ticad bench latency --report FILE`.
+    pub loaded: LatencyReport,
+    /// Each answer's latency in the loaded run, in order.
+    pub loaded_latencies: Vec<u64>,
+    /// The same answers with nothing else running: the baseline of this run.
+    pub idle: LatencyReport,
+    /// For each interactive job, the time from its spawn to its first instruction, in ns.
+    pub interactive_start_ns: Vec<u64>,
+    /// The longest DRC or zone fill task that finished during the loaded run, in ns.
+    pub task_max_ns: u64,
+}
+
+impl LatencyRun {
+    /// A short human summary for the terminal.
+    pub fn summary(&self) -> String {
+        let ms = |ns: u64| ns as f64 / 1e6;
+        let start_max = self.interactive_start_ns.iter().copied().max().unwrap_or(0);
+        format!(
+            "board {} threads {} (cores {})\n\
+             idle answers: max {:.3} ms over {} answers\n\
+             loaded answers: max {:.3} ms over {} answers\n\
+             interactive job start: max {:.3} ms over {} jobs; longest DRC or fill task {:.3} ms\n",
+            self.board,
+            self.threads,
+            self.cores,
+            ms(self.idle.max_ns),
+            self.idle.events,
+            ms(self.loaded.max_ns),
+            self.loaded.events,
+            ms(start_max),
+            self.interactive_start_ns.len(),
+            ms(self.task_max_ns),
+        )
+    }
+}
+
+/// The copper points the queries cycle through: the start of every track, or the origin.
+fn query_points(b: &Board) -> Vec<Point> {
+    let mut pts: Vec<Point> = b
+        .tracks
+        .iter()
+        .map(|t| match t.geom {
+            TrackGeom::Segment { a, .. } => a,
+            TrackGeom::Arc { start, .. } => start,
+        })
+        .collect();
+    if pts.is_empty() {
+        pts.push(Point::new(0, 0));
+    }
+    pts
+}
+
+/// One read-only snapshot query: `probe` (the copper items within 0.5 mm of a point) and `pick`
+/// (the fill containing the point). Reads only.
+///
+/// This is a bench stand-in, not `Engine::probe`. It asks the index captured once before the run
+/// (`idx`), against the board of each snapshot, rather than each snapshot's own index, and it does
+/// not build the `Engine::probe` reply. The cost it times is the index query and the fill lookup.
+fn answer(b: &Board, idx: &CopperIndex, at: Point) -> usize {
+    let window = Rect::from_points(at, at).inflate(500_000);
+    let pp = P::from(at);
+    let mut hits = 0;
+    for layer in b.copper_stack() {
+        hits += idx.query_items(layer, &window).len();
+        hits += idx.fills_containing(layer, pp).len();
+    }
+    hits
+}
+
+/// Issues `n` queries from the calling thread, each timed from input to answer with `probe`.
+/// `before(i)` runs ahead of query `i`. Stops early if no board is open.
+fn query_loop(handle: &EngineHandle, idx: &CopperIndex, points: &[Point], n: usize, probe: &mut LatencyProbe, mut before: impl FnMut(usize)) {
+    for i in 0..n {
+        before(i);
+        let id = i as u64;
+        probe.input(id);
+        let Some(snap) = handle.latest() else { break };
+        std::hint::black_box(answer(&snap.board, idx, points[i % points.len()]));
+        probe.presented(id);
+        std::thread::sleep(Duration::from_micros(500));
+    }
+}
+
+/// A bounded stand-in for a short route search: breadth-first search across a 256 by 256 grid
+/// with a fixed obstacle pattern.
+fn short_route_search() -> usize {
+    const N: usize = 256;
+    let blocked = |x: usize, y: usize| (x * 7 + y * 13) % 11 == 0 && (x, y) != (0, 0) && (x, y) != (N - 1, N - 1);
+    let mut dist = vec![u32::MAX; N * N];
+    let mut queue = std::collections::VecDeque::new();
+    dist[0] = 0;
+    queue.push_back((0usize, 0usize));
+    while let Some((x, y)) = queue.pop_front() {
+        if (x, y) == (N - 1, N - 1) {
+            break;
+        }
+        let d = dist[y * N + x];
+        for (dx, dy) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)] {
+            let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+            if nx < 0 || ny < 0 || nx >= N as i64 || ny >= N as i64 {
+                continue;
+            }
+            let (nx, ny) = (nx as usize, ny as usize);
+            if blocked(nx, ny) || dist[ny * N + nx] != u32::MAX {
+                continue;
+            }
+            dist[ny * N + nx] = d + 1;
+            queue.push_back((nx, ny));
+        }
+    }
+    dist[N * N - 1] as usize
+}
+
+/// Runs `f` and records its duration as a candidate for the longest task.
+fn timed(max: &AtomicU64, f: impl FnOnce()) {
+    let t = Instant::now();
+    f();
+    max.fetch_max(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+}
+
+/// Measures snapshot-query latency and interactive start latency on `board` with `threads`
+/// workers, issuing `queries` answers per phase. Timings are meaningful only when the caller has
+/// waited for a quiet machine (T1.151); this function never waits.
+pub fn measure_latency(board: &Path, threads: usize, queries: usize) -> Result<LatencyRun, String> {
+    let threads = threads.max(1);
+    let mut engine = Engine::new();
+    engine.open(board).map_err(|e| format!("{}: {}", board.display(), e.0))?;
+    let handle = EngineHandle::spawn(engine);
+    let snap: Arc<Snapshot> = handle.latest().ok_or("no board open")?;
+    let idx: Arc<CopperIndex> = match snap.index() {
+        Some(i) => i.clone(),
+        None => Arc::new(CopperIndex::build(&snap.board)),
+    };
+    let points = query_points(&snap.board);
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+
+    // Baseline: the same queries with nothing else running.
+    let mut idle_probe = LatencyProbe::new(queries);
+    query_loop(&handle, &idx, &points, queries, &mut idle_probe, |_| {});
+    let idle = idle_probe.report();
+
+    // Loaded: DRC and zone fill saturate the pool; interactive jobs are spawned during the queries.
+    let jobs = Jobs::new(threads);
+    let stop = Arc::new(AtomicBool::new(false));
+    let task_max = Arc::new(AtomicU64::new(0));
+    let load: Vec<_> = (0..threads)
+        .map(|k| {
+            let (b, idx, stop, tm) = (snap.board.clone(), idx.clone(), stop.clone(), task_max.clone());
+            jobs.spawn(JobClass::Foreground, format!("latency-load-{k}"), move |ctx| {
+                while !stop.load(Ordering::Relaxed) && !ctx.cancelled() {
+                    ctx.scope(|s| s.spawn(|| timed(&tm, || drop(ticad_drc::run(&b, &idx, &DrcOptions::default())))));
+                    ctx.scope(|s| s.spawn(|| timed(&tm, || drop(ticad_zone::fill_all(&b)))));
+                }
+            })
+        })
+        .collect();
+    let starts = Arc::new(Mutex::new(Vec::new()));
+    let mut interactive = Vec::new();
+    let mut loaded_probe = LatencyProbe::new(queries);
+    query_loop(&handle, &idx, &points, queries, &mut loaded_probe, |i| {
+        if i % 10 == 5 {
+            let spawned = Instant::now();
+            let starts = starts.clone();
+            interactive.push(jobs.spawn(JobClass::Interactive, format!("latency-route-{i}"), move |_| {
+                starts.lock().unwrap().push(spawned.elapsed().as_nanos() as u64);
+                short_route_search()
+            }));
+        }
+    });
+    stop.store(true, Ordering::Relaxed);
+    for h in interactive {
+        let _ = h.recv();
+    }
+    for h in load {
+        let _ = h.recv();
+    }
+    let interactive_start_ns = std::mem::take(&mut *starts.lock().unwrap());
+    Ok(LatencyRun {
+        board: board.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        threads,
+        cores,
+        loaded: loaded_probe.report(),
+        loaded_latencies: loaded_probe.latencies().to_vec(),
+        idle,
+        interactive_start_ns,
+        task_max_ns: task_max.load(Ordering::Relaxed),
     })
 }
