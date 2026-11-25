@@ -3680,6 +3680,7 @@ dependencies = [
  "serde_json",
  "ticad-conn",
  "ticad-drc",
+ "ticad-fab",
  "ticad-geom",
  "ticad-model",
  "ticad-platform",
@@ -3718,6 +3719,7 @@ dependencies = [
  "serde_json",
  "ticad-core",
  "ticad-engine",
+ "ticad-geom",
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",
@@ -3725,12 +3727,14 @@ dependencies = [
  "ticad-rules",
  "ticad-script",
  "ticad-sexpr",
+ "ticad-testkit",
 ]
 
 [[package]]
 name = "ticad-engine"
 version = "0.2.0"
 dependencies = [
+ "arc-swap",
  "pollster",
  "rayon",
  "serde_json",

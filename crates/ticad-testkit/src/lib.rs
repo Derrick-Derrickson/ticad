@@ -108,6 +108,49 @@ pub fn parity_with_tl(board: &Path, id: &str, params: Params, tl: impl FnOnce(&R
     registry_leg.bytes
 }
 
+/// As [`parity`] for a read-only command (one that makes no commit): the three front-ends must
+/// give the same reply text, none may refuse, and none may change the saved board or add an undo
+/// entry. Returns the reply text of the registry run.
+pub fn parity_reply(board: &Path, id: &str, params: Params) -> String {
+    let reg = Arc::new(ticad_edit::commands::registry());
+    let line = format_line(&reg, id, &params).unwrap_or_else(|m| panic!("format_line: {m}"));
+    let registry_leg = {
+        let mut e = open(board, &reg);
+        let before = saved_bytes(&mut e);
+        let reply = reg.invoke(&mut e, id, params.clone());
+        let history = history_len(&e);
+        Leg::new("registry", reply.is_error, reply.text, history, before)
+    };
+    let tl_leg = {
+        let mut e = open(board, &reg);
+        let res = ticad_dsl::exec_line(&mut e, &line).unwrap_or_else(|| panic!("tl: no command in '{line}'"));
+        let history = history_len(&e);
+        Leg::new("tl", res.reply.is_error, res.reply.text, history, saved_bytes(&mut e))
+    };
+    let mcp_leg = {
+        let name = mcp_name(&reg, id);
+        let args = json_args(&params);
+        let engine = Arc::new(Mutex::new(open(board, &reg)));
+        let server = TicadServer::shared(engine.clone()).with_registry(reg.clone());
+        let result = server.call_generated(&name, args.as_ref()).unwrap_or_else(|| {
+            ticad_mcp::generated::call(&reg, &mut engine.lock().unwrap_or_else(|p| p.into_inner()), &name, args.as_ref()).unwrap_or_else(|| panic!("no MCP tool {name} for {id}"))
+        });
+        let v = serde_json::to_value(&result).expect("tool result serialises");
+        let text = v["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
+        let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
+        let history = history_len(&e);
+        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, history, saved_bytes(&mut e))
+    };
+    assert!(!registry_leg.is_error, "registry refused '{id}': {}", registry_leg.text);
+    for leg in [&tl_leg, &mcp_leg] {
+        assert!(!leg.is_error, "{}: refused '{id}': {}", leg.name, leg.text);
+        assert!(leg.text == registry_leg.text, "{}: reply differs from the registry's: {:?} vs {:?}", leg.name, leg.text, registry_leg.text);
+        assert!(leg.bytes == registry_leg.bytes, "{}: saved board differs from the registry's", leg.name);
+    }
+    assert!(registry_leg.history == 0 && tl_leg.history == 0 && mcp_leg.history == 0, "read-only command '{id}' added undo entries");
+    registry_leg.text
+}
+
 /// The outcome of one front-end.
 struct Leg {
     name: &'static str,

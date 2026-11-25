@@ -146,7 +146,8 @@ fn transfer<T: Reflect + Clone>(src: &T, dst: &T) {
         let before = d.get(p.name).unwrap();
         match p.set {
             Some(_) => {
-                assert_ne!(want, before, "fixture must differ in {}", p.name);
+                // A pad's Test_Point reads through Fab_Property, which an earlier property may have reset.
+                assert!(p.name == "Test_Point" || want != before, "fixture must differ in {}", p.name);
                 d.set(p.name, want.clone()).unwrap();
                 assert_eq!(d.get(p.name).unwrap(), want, "{}", p.name);
             }
@@ -183,6 +184,17 @@ fn reflect_round_trip_existing_kinds() {
     v.layers = (LayerId::B_CU, LayerId::F_CU);
     v.net = NetId(9);
     v.locked = false;
+    for (k, val) in [
+        ("Padstack_Mode", "front_inner_back"),
+        ("Layer_Size", "F.Cu:0.6mm"),
+        ("Backdrill_Top", "stub:0.5mm,size:0.4mm"),
+        ("Backdrill_Bottom", "stub:0.6mm,size:0.5mm"),
+        ("Post_Machining_Top", "counterbore,size:1mm,depth:0.5mm,angle:0"),
+        ("Post_Machining_Bottom", "countersink,size:1mm,depth:0.5mm,angle:90"),
+        ("Test_Point", "assembly:B.Cu"),
+    ] {
+        v.set(k, Value::Str(val.into())).unwrap();
+    }
     transfer(&via(), &v);
 
     let mut p = pad();
@@ -206,6 +218,19 @@ fn reflect_round_trip_existing_kinds() {
     p.thermal_bridge_angle = Some(30.0);
     p.zone_connect = Some(ZoneConnection::Full);
     p.fab_property = FabProperty::Castellated;
+    for (k, val) in [
+        ("Padstack_Mode", "front_inner_back"),
+        ("Layer_Size", "F.Cu:0.6mm"),
+        ("Backdrill_Top", "stub:0.5mm,size:0.4mm"),
+        ("Backdrill_Bottom", "stub:0.6mm,size:0.5mm"),
+        ("Post_Machining_Top", "counterbore,size:1mm,depth:0.5mm,angle:0"),
+        ("Post_Machining_Bottom", "countersink,size:1mm,depth:0.5mm,angle:90"),
+        ("Test_Point", "assembly:B.Cu"),
+    ] {
+        p.set(k, Value::Str(val.into())).unwrap();
+    }
+    p.set("Drill_Size", Value::Size(3, 4)).unwrap();
+    p.set("Drill_Offset", Value::Point(Point { x: 1, y: 2 })).unwrap();
     transfer(&pad(), &p);
     transfer(&p, &pad());
 
