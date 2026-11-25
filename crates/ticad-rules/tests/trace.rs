@@ -37,6 +37,7 @@ fn pad(net: NetId, clearance: Option<Nm>, uuid: &str) -> Pad {
         net,
         clearance,
         mask_margin: None,
+        mask_paste: Default::default(),
         unused: UnusedLayers::default(),
         padstack: Default::default(),
         zone_connect: None,
@@ -53,6 +54,10 @@ fn pad(net: NetId, clearance: Option<Nm>, uuid: &str) -> Pad {
 
 fn footprint(b: &mut Board, reference: &str, pos: Point, p: Pad) {
     b.footprints.push(Footprint {
+        barcodes: Vec::new(),
+        overrides: Default::default(),
+        mask_paste: Default::default(),
+        jumper_groups: vec![],
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),
@@ -149,6 +154,26 @@ fn req_ui_142_effective_rule_identified_for_two_items() {
     let t = res.explain_clearance(&b, copper(&idx, 0), copper(&idx, 1));
     assert_eq!((t.layers[0].value, t.layers[0].level), (mm(0.35), Level::CustomRule));
     assert_eq!(t.layers[0].source, "wide_sig_2");
+
+    // Both pads override: the larger override decides, so U2's 0.3 is named, whichever side it is on.
+    let mut b = fixture(RULES, true);
+    b.footprints[1].pads[0].clearance = Some(mm(0.3));
+    let idx = CopperIndex::build(&b);
+    let res = Resolver::new(&b);
+    for (x, y) in [(0, 1), (1, 0)] {
+        let t = res.explain_clearance(&b, copper(&idx, x), copper(&idx, y));
+        assert_eq!((t.layers[0].value, t.layers[0].level), (mm(0.3), Level::PadOverride));
+        assert_eq!(t.layers[0].source, "U2.1");
+    }
+
+    // A pad override below the board minimum (0.1) is raised to it, and the minimum is the source.
+    let mut b = fixture(RULES, true);
+    b.footprints[0].pads[0].clearance = Some(mm(0.05));
+    let idx = CopperIndex::build(&b);
+    let res = Resolver::new(&b);
+    let t = res.explain_clearance(&b, copper(&idx, 0), copper(&idx, 1));
+    assert_eq!((t.layers[0].value, t.layers[0].level), (mm(0.1), Level::PadOverride));
+    assert_eq!(t.layers[0].source, "board minimum clearance");
 }
 
 // req: REQ_UI_143
@@ -164,7 +189,7 @@ fn req_ui_143_resolution_steps_listed_in_order() {
     let levels: Vec<Level> = steps.iter().map(|s| s.level).collect();
     assert_eq!(levels, ORDER.to_vec());
     let applied: Vec<bool> = steps.iter().map(|s| s.applied).collect();
-    assert_eq!(applied, [false, false, true, false, false]);
+    assert_eq!(applied, [false, false, true, false, false, false]);
     assert_eq!(steps[2].value, Some(mm(0.25)));
     assert_eq!(t.layers[0].level, Level::PairGap);
 
@@ -173,7 +198,7 @@ fn req_ui_143_resolution_steps_listed_in_order() {
     let t = res.explain_clearance(&b, copper(&idx, 0), copper(&idx, 1));
     let steps = &t.layers[0].steps;
     assert_eq!(steps.iter().map(|s| s.level).collect::<Vec<_>>(), ORDER.to_vec());
-    assert_eq!(steps.iter().map(|s| s.applied).collect::<Vec<_>>(), [false, true, false, false, false]);
+    assert_eq!(steps.iter().map(|s| s.applied).collect::<Vec<_>>(), [false, true, false, false, false, false]);
 }
 
 // req: REQ_RUL_173
@@ -197,6 +222,87 @@ fn req_rul_173_clearance_per_layer_with_source_and_rejected_rules() {
         ("wide_sig_2".to_owned(), Verdict::Applied),
     ];
     assert_eq!(considered, want);
+}
+
+/// A zone named GND on F.Cu with the given clearance (the item's own, not a rule).
+fn zone(net: NetId, clearance: Nm) -> Zone {
+    Zone {
+        net,
+        layers: LayerSet::single(LayerId::F_CU),
+        name: "GND".into(),
+        priority: 0,
+        outline: vec![vec![at(0.0, 0.0), at(5.0, 0.0), at(5.0, 5.0), at(0.0, 5.0)]],
+        fills: vec![].into(),
+        clearance,
+        min_thickness: mm(0.2),
+        thermal_gap: 0,
+        thermal_bridge_width: 0,
+        keepout: None,
+        pad_connection: ZoneConnection::Thermal,
+        island_removal: 1,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: "z-trace".into(),
+    }
+}
+
+// req: REQ_RUL_173
+#[test]
+fn req_rul_173_source_names_the_net_class_that_supplied_the_value() {
+    // (1) SIG is on the Default class (0.2), DIFF_P on the wider class Pair (0.4). No custom rule,
+    // no pair: the value is 0.4 and the source is the class of the net that has it, whichever
+    // item is A.
+    let b = fixture("", false);
+    let idx = CopperIndex::build(&b);
+    let res = Resolver::new(&b);
+    let t = res.explain_clearance(&b, copper(&idx, 0), copper(&idx, 2));
+    assert_eq!((t.layers[0].value, t.layers[0].level), (mm(0.4), Level::NetClass));
+    assert_eq!(t.layers[0].source, "net class Pair");
+    let t = res.explain_clearance(&b, copper(&idx, 2), copper(&idx, 0));
+    assert_eq!((t.layers[0].value, t.layers[0].level), (mm(0.4), Level::NetClass));
+    assert_eq!(t.layers[0].source, "net class Pair");
+
+    // Both on the Default class: the board clearance is named.
+    let t = res.explain_clearance(&b, copper(&idx, 0), copper(&idx, 1));
+    assert_eq!((t.layers[0].value, t.layers[0].level), (mm(0.2), Level::NetClass));
+    assert_eq!(t.layers[0].source, "board default");
+
+    // (3) The board minimum (0.5) is above the net class value (0.2): it clamps the value and is the source.
+    let mut b = fixture("", false);
+    std::sync::Arc::make_mut(&mut b.rules).min_clearance = mm(0.5);
+    let idx = CopperIndex::build(&b);
+    let res = Resolver::new(&b);
+    let t = res.explain_clearance(&b, copper(&idx, 0), copper(&idx, 1));
+    assert_eq!((t.layers[0].value, t.layers[0].level), (mm(0.5), Level::BoardMinimum));
+    assert_eq!(t.layers[0].source, "board minimum clearance");
+
+    // A zone fill whose own clearance (0.5) is larger than the net class value (0.2) raises it:
+    // the zone is the level and the source, and the net class step keeps its own 0.2 unapplied.
+    let mut b = fixture("", false);
+    let sig = b.net("SIG").unwrap();
+    b.zones.push(zone(sig, mm(0.5)));
+    let idx = CopperIndex::build(&b);
+    let res = Resolver::new(&b);
+    let mut fill = copper(&idx, 0).clone();
+    fill.item = ItemRef::ZoneFill { zone: 0, fill: 0 };
+    let t = res.explain_clearance(&b, &fill, copper(&idx, 1));
+    let l = &t.layers[0];
+    assert_eq!((l.value, l.level), (mm(0.5), Level::ZoneClearance));
+    assert_eq!(l.source, "zone GND clearance");
+    let steps: Vec<(Level, Option<Nm>, bool)> = l.steps.iter().map(|s| (s.level, s.value, s.applied)).collect();
+    assert_eq!(
+        steps,
+        vec![
+            (Level::PadOverride, None, false),
+            (Level::CustomRule, None, false),
+            (Level::PairGap, None, false),
+            (Level::NetClass, Some(mm(0.2)), false),
+            (Level::ZoneClearance, Some(mm(0.5)), true),
+            (Level::BoardMinimum, None, false),
+        ]
+    );
 }
 
 // req: REQ_RUL_174
@@ -225,13 +331,14 @@ fn req_rul_174_every_applicable_rule_for_an_object() {
     // A kind with no default and no matching rule on this pad is not listed.
     assert!(find(RuleKind::DiffPairGap).is_none());
 
-    // The same object with an override: clearance is the object override.
+    // The same object with an override: clearance is the object override, named by its pad.
     let b = fixture(RULES, true);
     let res = Resolver::new(&b);
     let rows = res.explain_item(&b, pad_subject(&b, 0), Some(LayerId::F_CU));
     let clr = rows.iter().find(|r| r.kind == RuleKind::Clearance).expect("clearance applies");
     assert_eq!(clr.value.min, Some(mm(0.25)));
-    assert_eq!(clr.limit_source, "object override");
+    assert_eq!(clr.limit_source, "U1.1");
+    assert_eq!(clr.opt_source, "U1.1");
 }
 
 fn corpus_board(rel: &str) -> PathBuf {

@@ -155,11 +155,9 @@ impl Resolver {
     /// The value and the level are the same with or without recording.
     fn clearance_inner(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>, mut rec: Rec) -> (Nm, Level) {
         let min = b.rules.min_clearance;
-        let (la, lc) = (Self::local(b, a.item), Self::local(b, c.item));
-        if la.is_some() || lc.is_some() {
-            let v = la.unwrap_or(0).max(lc.unwrap_or(0)).max(min);
+        if let Some((v, src)) = pad_override(b, &[a.item, c.item]) {
             if let Some(r) = rec.as_deref_mut() {
-                r.source = pad_name(b, if la.is_some() { a.item } else { c.item });
+                r.source = src;
             }
             step(&mut rec, Level::PadOverride, Some(v), true);
             skip_below(&mut rec, Level::PadOverride);
@@ -214,40 +212,53 @@ impl Resolver {
             return (v, Level::CustomRule);
         }
         step(&mut rec, Level::CustomRule, None, false);
+        // The diff-pair gap of the first net of the pair that sets one (a, then c).
         let mut implicit = None;
         if b.is_coupled_pair(a.net, c.net) {
             let gap = |n: NetId| b.net_params(n).filter(|k| k.diff_pair_gap > 0 && k.diff_pair_gap < k.clearance).map(|k| k.diff_pair_gap);
-            implicit = gap(a.net).or(gap(c.net));
+            implicit = gap(a.net).map(|g| (g, a.net)).or_else(|| gap(c.net).map(|g| (g, c.net)));
         }
         let nc = |n: NetId| b.net_clearance(n);
         // The pair table replaces the board default only: a net whose netclass sets its own
         // clearance keeps the netclass value. A differential-pair gap still takes precedence.
         let own = |n: NetId| b.net_params(n).is_some_and(|k| k.clearance_set);
         let cell = if own(a.net) || own(c.net) { None } else { self.table_cell(b, a.item, c.item) };
-        let (mut v, level) = match implicit {
-            Some(g) => {
-                step(&mut rec, Level::PairGap, Some(g), true);
-                step(&mut rec, Level::NetClass, None, false);
-                if let Some(r) = rec.as_deref_mut() {
-                    r.source = format!("{} diff pair gap", class_source(b, a.net));
-                }
-                (g, Level::PairGap)
-            }
+        // The base value, the level that gave it and the source naming the net whose class gave it.
+        let (base, level, base_src) = match implicit {
+            Some((g, n)) => (g, Level::PairGap, format!("{} diff pair gap", class_source(b, n))),
             None => {
-                step(&mut rec, Level::PairGap, None, false);
                 let v = cell.unwrap_or_else(|| nc(a.net).max(nc(c.net)));
-                step(&mut rec, Level::NetClass, Some(v), true);
-                if let Some(r) = rec.as_deref_mut() {
-                    r.source = if cell.is_some() { "object pair table".to_owned() } else { class_source(b, a.net) };
-                }
-                (v, Level::NetClass)
+                let src = match cell {
+                    Some(_) => "object pair table".to_owned(),
+                    None => class_source(b, if nc(c.net) > nc(a.net) { c.net } else { a.net }),
+                };
+                (v, Level::NetClass, src)
             }
         };
-        // Implicit results are max'ed with "classic" local clearances (zones) and the board min.
+        // The zone's own clearance (a zone fill item) is max'ed with the base value; when it is
+        // larger, the zone is the level and the source that decided the value.
+        let mut v = base;
+        let mut zone = None;
         for it in [a.item, c.item] {
-            if let ItemRef::ZoneFill { zone, .. } = it {
-                v = v.max(b.zones[zone as usize].clearance);
+            if let ItemRef::ZoneFill { zone: z, .. } = it {
+                let zc = b.zones[z as usize].clearance;
+                if zc > v {
+                    v = zc;
+                    zone = Some(z as usize);
+                }
             }
+        }
+        let lifted = zone.is_some();
+        if level == Level::PairGap {
+            step(&mut rec, Level::PairGap, Some(base), !lifted);
+            step(&mut rec, Level::NetClass, None, false);
+        } else {
+            step(&mut rec, Level::PairGap, None, false);
+            step(&mut rec, Level::NetClass, Some(base), !lifted);
+        }
+        match zone {
+            Some(_) => step(&mut rec, Level::ZoneClearance, Some(v), v >= min),
+            None => step(&mut rec, Level::ZoneClearance, None, false),
         }
         if v < min {
             if let Some(r) = rec.as_deref_mut() {
@@ -257,7 +268,20 @@ impl Resolver {
             return (min, Level::BoardMinimum);
         }
         step(&mut rec, Level::BoardMinimum, None, false);
-        (v, level)
+        match zone {
+            Some(z) => {
+                if let Some(r) = rec.as_deref_mut() {
+                    r.source = format!("zone {} clearance", b.zones[z].name);
+                }
+                (v, Level::ZoneClearance)
+            }
+            None => {
+                if let Some(r) = rec.as_deref_mut() {
+                    r.source = base_src;
+                }
+                (v, level)
+            }
+        }
     }
 
     /// Upper bound on the clearance item `a` can require against *any* other item (sound:
@@ -615,9 +639,7 @@ impl Resolver {
         let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
         let mut out = Vec::new();
         for kind in kinds {
-            if let (RuleKind::Clearance, Some(l)) = (&kind, Self::local(b, it.item)) {
-                let v = l.max(b.rules.min_clearance);
-                let src = "object override".to_owned();
+            if let (RuleKind::Clearance, Some((v, src))) = (&kind, pad_override(b, &[it.item])) {
                 out.push(Resolved {
                     kind,
                     value: MinOptMax { min: Some(v), opt: Some(v), max: None },
@@ -656,6 +678,28 @@ fn class_source(b: &Board, net: NetId) -> String {
     match b.net_params(net) {
         Some(k) if k.name != "Default" => format!("net class {}", k.name),
         _ => "board default".to_owned(),
+    }
+}
+
+/// The pad-override clearance of the items (the largest pad override among them, ties going to
+/// the earlier item), clamped up to the board minimum, with its source: the pad that set it, or
+/// the board minimum when the clamp decided the value. `None` when no item is a pad with an
+/// override. This is the only place the override value and its clamp are computed.
+fn pad_override(b: &Board, items: &[ItemRef]) -> Option<(Nm, String)> {
+    let mut best: Option<(Nm, ItemRef)> = None;
+    for &it in items {
+        if let Some(l) = Resolver::local(b, it) {
+            if best.is_none_or(|(m, _)| l > m) {
+                best = Some((l, it));
+            }
+        }
+    }
+    let (raw, who) = best?;
+    let min = b.rules.min_clearance;
+    if raw < min {
+        Some((min, "board minimum clearance".to_owned()))
+    } else {
+        Some((raw, pad_name(b, who)))
     }
 }
 

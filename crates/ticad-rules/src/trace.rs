@@ -52,7 +52,7 @@ pub struct Step {
 pub struct Recording {
     pub steps: Vec<Step>,
     pub considered: Vec<Considered>,
-    /// The winning source: a rule name, a pad (`U1.1`), a net class or the board minimum.
+    /// The winning source: a rule name, a pad (`U1.1`), a net class, a zone or the board minimum.
     pub source: String,
 }
 
