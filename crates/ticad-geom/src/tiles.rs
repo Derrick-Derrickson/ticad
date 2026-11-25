@@ -2,8 +2,13 @@
 //!
 //! The tile grid is anchored at the board origin and its size is fixed in board units, so a
 //! tile's contents depend only on the items, never on the thread count (ARCH_CORE_009). An item
-//! is in a tile when its box meets the tile's grid cell. A full build and an incremental update
-//! ([`update_layer`]) use the same membership rule, so they give equal tiles.
+//! is in a tile when its box meets the tile's grid cell.
+//!
+//! There is one code path. A full build is [`update_layer`] applied to every tile of every layer
+//! from an empty [`LayerTiles`], with every id listed as changed ([`build_layers`]). An
+//! incremental update is the same call with only the changed ids and the dirty tiles. The
+//! membership rule therefore lives in one place, and the two paths give equal tiles by
+//! construction.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use ticad_model::{LayerId, LayerSet, Nm, Point, Rect};
@@ -36,28 +41,34 @@ pub fn tile_cells(bb: &Rect, tile: Nm) -> impl Iterator<Item = TileKey> {
 /// its position in `meta`. Items with an empty box or no layer are in no tile. Every tile lists
 /// its items in ascending id order.
 pub fn build_layers(meta: &[(Rect, LayerSet)], tile: Nm) -> BTreeMap<u8, LayerTiles> {
-    let mut out: BTreeMap<u8, LayerTiles> = BTreeMap::new();
-    for (id, (bb, ls)) in meta.iter().enumerate() {
+    // The tiles each layer needs: every tile that an item on that layer meets.
+    let mut keys: BTreeMap<u8, BTreeSet<TileKey>> = BTreeMap::new();
+    for (bb, ls) in meta {
         if bb.is_empty() {
             continue;
         }
         for l in ls.iter() {
-            let lt = out.entry(l.0).or_default();
-            for key in tile_cells(bb, tile) {
-                Arc::make_mut(lt.tiles.entry(key).or_default()).push(id as u32);
-            }
+            keys.entry(l.0).or_default().extend(tile_cells(bb, tile));
         }
+    }
+    let all: Vec<u32> = (0..meta.len() as u32).collect();
+    let mut out = BTreeMap::new();
+    for (l, ks) in keys {
+        let mut lt = LayerTiles::default();
+        update_layer(&mut lt, |id| meta[id as usize], LayerId(l), &ks, &all, tile);
+        out.insert(l, lt);
     }
     out
 }
 
-/// Recompute the tiles `keys` of one layer, in place, from `meta` (the new items). Every other
-/// tile keeps its `Arc`. `changed` lists the ids whose box or layers differ from the previous
-/// index, and `lt` must hold the previous index's tiles with the same numbering.
+/// Recompute the tiles `keys` of one layer, in place. `meta(id)` gives the new `(box, layers)` of
+/// item `id`. `changed` lists the ids whose box or layers differ from the previous index (or all
+/// ids for a full build), and `lt` must hold the previous index's tiles with the same numbering.
+/// Every other tile keeps its `Arc`.
 ///
 /// An item that did not change is in a tile exactly when it was before, so the candidates for a
 /// recomputed tile are its old contents plus the changed items.
-pub fn update_layer(lt: &mut LayerTiles, meta: &[(Rect, LayerSet)], layer: LayerId, keys: &BTreeSet<TileKey>, changed: &[u32], tile: Nm) {
+pub fn update_layer(lt: &mut LayerTiles, meta: impl Fn(u32) -> (Rect, LayerSet), layer: LayerId, keys: &BTreeSet<TileKey>, changed: &[u32], tile: Nm) {
     let mut cand: BTreeSet<u32> = changed.iter().copied().collect();
     for k in keys {
         if let Some(v) = lt.tiles.get(k) {
@@ -66,7 +77,7 @@ pub fn update_layer(lt: &mut LayerTiles, meta: &[(Rect, LayerSet)], layer: Layer
     }
     let mut fresh: HashMap<TileKey, Vec<u32>> = keys.iter().map(|k| (*k, Vec::new())).collect();
     for id in cand {
-        let (bb, ls) = meta[id as usize];
+        let (bb, ls) = meta(id);
         if bb.is_empty() || !ls.contains(layer) {
             continue;
         }

@@ -1,9 +1,10 @@
-//! Incremental update of the item index from a commit's dirty rectangles (ARCH_GEOM_002,
-//! ARCH_CORE_003): an updated index equals a full build, and the tiles a commit does not touch
-//! are shared with the previous index.
+//! Incremental update of the item index from a commit's dirty rectangles and changed ids
+//! (ARCH_GEOM_002, ARCH_CORE_003): an updated index equals a full build, and the tiles a commit
+//! does not touch are shared with the previous index.
 use std::collections::BTreeMap;
 use std::time::Instant;
-use ticad_geom::ItemIndex;
+use ticad_geom::{ItemIndex, ItemKind, ItemRef};
+use ticad_model::read::translate_graphic;
 use ticad_model::{Board, LayerId, Point, Rect, Track, TrackGeom};
 
 /// Corpus boards live outside the worktree (they are not in git). `TICAD_CORPUS` overrides the
@@ -34,6 +35,21 @@ fn dirty_map(rects: &[(LayerId, Rect)]) -> BTreeMap<LayerId, Rect> {
     m
 }
 
+/// Ids of the copper items of `item` in `idx` (a via or a pad can be several items).
+fn copper_ids(idx: &ItemIndex, item: ItemRef) -> Vec<u32> {
+    (0..idx.copper_count() as u32).filter(|&i| idx.copper().items[i as usize].item == item).collect()
+}
+
+/// Ids of the non-copper items of `kind` in `idx`.
+fn extra_ids(idx: &ItemIndex, kind: ItemKind) -> Vec<u32> {
+    (idx.copper_count() as u32..idx.len() as u32).filter(|&i| idx.kind(i) == Some(kind)).collect()
+}
+
+/// Position of a track in the board's track numbering, which is its copper item id.
+fn track_pos(b: &Board, id: ticad_model::store::ItemId) -> u32 {
+    b.tracks.iter_ids().position(|(i, _)| i == id).unwrap() as u32
+}
+
 /// Deterministic generator for edit choices.
 struct Lcg(u64);
 impl Lcg {
@@ -51,18 +67,27 @@ fn assert_same(a: &ItemIndex, b: &ItemIndex, what: &str) {
     }
 }
 
+/// Translate a box by `d`.
+fn shifted(r: Rect, d: Point) -> Rect {
+    Rect::from_points(r.min + d, r.max + d)
+}
+
 #[test]
 fn index_update_equals_full_build_after_random_edits() {
     let mut b = load("pic_programmer");
     let mut idx = ItemIndex::build(&b);
     let mut rng = Lcg(20_260_611);
-    for step in 0..12 {
+    for step in 0..24 {
         let mut dirty: Vec<(LayerId, Rect)> = Vec::new();
         let ids: Vec<_> = b.tracks.iter_ids().map(|(id, _)| id).collect();
-        match step % 3 {
+        // Edits that keep the item count: their changed ids are known, and the update is incremental.
+        // Edits that change it (track removal and addition) take the full-build path.
+        let mut changed: Option<Vec<u32>> = None;
+        match step % 6 {
             0 => {
                 // Move one track by up to 2 mm along x.
                 let id = ids[rng.below(ids.len())];
+                let k = track_pos(&b, id);
                 let t = b.tracks.get_mut(id).unwrap();
                 dirty.push((t.layer, track_rect(t)));
                 let dx = rng.below(4_000_000) as i64 - 2_000_000;
@@ -71,6 +96,7 @@ fn index_update_equals_full_build_after_random_edits() {
                     e.x += dx;
                 }
                 dirty.push((t.layer, track_rect(t)));
+                changed = Some(copper_ids(&idx, ItemRef::Track(k)));
             }
             1 => {
                 // Remove one track.
@@ -78,7 +104,7 @@ fn index_update_equals_full_build_after_random_edits() {
                 let t = b.tracks.remove(id).unwrap();
                 dirty.push((t.layer, track_rect(&t)));
             }
-            _ => {
+            2 => {
                 // Add a short track next to an existing one, on its layer and net.
                 let src = b.tracks.iter_ids().nth(rng.below(ids.len())).unwrap().1;
                 let (layer, net, p) = (src.layer, src.net, src.endpoints().0);
@@ -86,8 +112,58 @@ fn index_update_equals_full_build_after_random_edits() {
                 dirty.push((layer, track_rect(&t)));
                 b.tracks.push(t);
             }
+            3 => {
+                // Move one via by up to 1 mm along x.
+                let vids: Vec<_> = b.vias.iter_ids().map(|(id, _)| id).collect();
+                let id = vids[rng.below(vids.len())];
+                let k = b.vias.iter_ids().position(|(i, _)| i == id).unwrap() as u32;
+                let v = b.vias.get_mut(id).unwrap();
+                let r = Rect::from_points(v.pos, v.pos).inflate(v.size / 2);
+                let d = Point::new(rng.below(2_000_000) as i64 - 1_000_000, 0);
+                dirty.push((v.layers.0, r));
+                dirty.push((v.layers.0, shifted(r, d)));
+                v.pos = v.pos + d;
+                changed = Some(copper_ids(&idx, ItemRef::Via(k)));
+            }
+            4 => {
+                // Move one board graphic (copper or not) by up to 1 mm.
+                let gids: Vec<_> = b.graphics.iter_ids().map(|(id, _)| id).collect();
+                let id = gids[rng.below(gids.len())];
+                let gi = b.graphics.iter_ids().position(|(i, _)| i == id).unwrap() as u32;
+                let g = b.graphics.get_mut(id).unwrap();
+                let d = Point::new(rng.below(2_000_000) as i64 - 1_000_000, rng.below(2_000_000) as i64 - 1_000_000);
+                translate_graphic(g, d);
+                // Dirty area: the old box and the box moved by d.
+                let (layer, copper) = (g.layer, g.layer.is_copper());
+                let ids_now = if copper { copper_ids(&idx, ItemRef::Graphic(gi)) } else { extra_ids(&idx, ItemKind::BoardGraphic(gi)) };
+                let old = ids_now.iter().map(|&i| idx.bbox(i)).fold(Rect::EMPTY, |a, r| a.union(&r));
+                dirty.push((layer, old));
+                dirty.push((layer, shifted(old, d)));
+                changed = Some(ids_now);
+            }
+            _ => {
+                // Move one board text by up to 1 mm.
+                let tids: Vec<_> = b.texts.iter_ids().map(|(id, _)| id).collect();
+                if tids.is_empty() {
+                    continue;
+                }
+                let id = tids[rng.below(tids.len())];
+                let ti = b.texts.iter_ids().position(|(i, _)| i == id).unwrap() as u32;
+                let t = b.texts.get_mut(id).unwrap();
+                let d = Point::new(rng.below(2_000_000) as i64 - 1_000_000, rng.below(2_000_000) as i64 - 1_000_000);
+                let (layer, copper) = (t.layer, t.layer.is_copper());
+                let ids_now = if copper { copper_ids(&idx, ItemRef::Text(ti)) } else { extra_ids(&idx, ItemKind::Text(ti)) };
+                let old = ids_now.iter().map(|&i| idx.bbox(i)).fold(Rect::EMPTY, |a, r| a.union(&r));
+                t.at = t.at + d;
+                dirty.push((layer, old));
+                dirty.push((layer, shifted(old, d)));
+                changed = Some(ids_now);
+            }
         }
-        idx = idx.update(&b, Some(&dirty_map(&dirty)));
+        idx = match &changed {
+            Some(c) => idx.update(&b, Some(&dirty_map(&dirty)), Some(c)),
+            None => idx.update(&b, Some(&dirty_map(&dirty)), None),
+        };
         assert_same(&idx, &ItemIndex::build(&b), &format!("step {step}"));
     }
 }
@@ -104,7 +180,8 @@ fn index_update_shares_untouched_tiles() {
         e.x += 1_000_000;
     }
     dirty.push((t.layer, track_rect(t)));
-    let after = before.update(&b, Some(&dirty_map(&dirty)));
+    let changed = copper_ids(&before, ItemRef::Track(0));
+    let after = before.update(&b, Some(&dirty_map(&dirty)), Some(&changed));
     assert_same(&after, &ItemIndex::build(&b), "moved track");
     let total = before.tile_contents().len();
     let shared = after.tiles_shared_with(&before);
@@ -113,11 +190,6 @@ fn index_update_shares_untouched_tiles() {
     assert!(shared + 8 >= total, "only {shared} of {total} tiles shared");
 }
 
-// Not met yet: on the 12.7k-item video board the item-index update takes about 2.5 ms in release
-// and 7 ms in the debug test profile. The remaining O(board) work is `extra_items` and the item
-// diff, which need the commit's changed ids (from ticad-core's change set) to be avoided. Run with
-// `--ignored` to see the measurement.
-#[ignore = "1 ms bound not met: about 2.5 ms in release on video (needs change-set ids to skip the O(board) passes)"]
 #[test]
 fn index_update_one_track_on_reference_board_under_one_millisecond() {
     let mut b = load("video");
@@ -131,11 +203,57 @@ fn index_update_one_track_on_reference_board_under_one_millisecond() {
     }
     dirty.push((t.layer, track_rect(t)));
     let dirty = dirty_map(&dirty);
+    let changed = copper_ids(&before, ItemRef::Track(track_pos(&b, id)));
     // The session rebuilds the copper index once per commit; the item index update is what is timed.
     let copper = std::sync::Arc::new(before.copper().rebuild(&b));
     let start = Instant::now();
-    let after = before.update_with_copper(&b, copper, Some(&dirty));
+    let after = before.update_with_copper(&b, copper, Some(&dirty), Some(&changed));
     let elapsed = start.elapsed();
     assert_same(&after, &ItemIndex::build(&b), "one track");
-    assert!(elapsed.as_micros() < 1000, "update took {elapsed:?}");
+    // The 1 ms bound is for the optimized build; the debug profile is about 7x slower and only checks equality.
+    if !cfg!(debug_assertions) {
+        assert!(elapsed.as_micros() < 1000, "update took {elapsed:?}");
+    }
+}
+
+#[test]
+fn index_update_shares_tiles_for_via_graphic_and_text_edits() {
+    let before = ItemIndex::build(&load("pic_programmer"));
+    let total = before.tile_contents().len();
+    let d = Point::new(1_000_000, 0);
+    // Each case moves the first item of one kind by 1 mm, with the ids and dirty area the commit reports.
+    let check = |what: &str, mutate: &dyn Fn(&mut Board) -> (Vec<(LayerId, Rect)>, Vec<u32>)| {
+        let mut b = load("pic_programmer");
+        let (dirty, changed) = mutate(&mut b);
+        let after = before.update(&b, Some(&dirty_map(&dirty)), Some(&changed));
+        assert_same(&after, &ItemIndex::build(&b), what);
+        let shared = after.tiles_shared_with(&before);
+        assert!(shared > 0, "{what}: no tile shared");
+        assert!(total - shared <= 16, "{what}: {} of {total} tiles rebuilt", total - shared);
+    };
+    check("via", &|b| {
+        let id = b.vias.iter_ids().next().unwrap().0;
+        let v = b.vias.get_mut(id).unwrap();
+        let r = Rect::from_points(v.pos, v.pos).inflate(v.size / 2);
+        v.pos = v.pos + d;
+        (vec![(v.layers.0, r), (v.layers.0, shifted(r, d))], copper_ids(&before, ItemRef::Via(0)))
+    });
+    check("board graphic", &|b| {
+        let id = b.graphics.iter_ids().next().unwrap().0;
+        let g = b.graphics.get_mut(id).unwrap();
+        let layer = g.layer;
+        let ids = if layer.is_copper() { copper_ids(&before, ItemRef::Graphic(0)) } else { extra_ids(&before, ItemKind::BoardGraphic(0)) };
+        let old = ids.iter().map(|&i| before.bbox(i)).fold(Rect::EMPTY, |a, r| a.union(&r));
+        translate_graphic(g, d);
+        (vec![(layer, old), (layer, shifted(old, d))], ids)
+    });
+    check("board text", &|b| {
+        let id = b.texts.iter_ids().next().unwrap().0;
+        let t = b.texts.get_mut(id).unwrap();
+        let layer = t.layer;
+        let ids = if layer.is_copper() { copper_ids(&before, ItemRef::Text(0)) } else { extra_ids(&before, ItemKind::Text(0)) };
+        let old = ids.iter().map(|&i| before.bbox(i)).fold(Rect::EMPTY, |a, r| a.union(&r));
+        t.at = t.at + d;
+        (vec![(layer, old), (layer, shifted(old, d))], ids)
+    });
 }

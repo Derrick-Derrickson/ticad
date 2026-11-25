@@ -835,15 +835,57 @@ fn extra_items(b: &Board) -> Vec<ExtraItem> {
         }
     }
     for (ai, a) in b.areas().iter().enumerate() {
-        let mut prims = Vec::new();
-        for ring in a.outline.iter().filter(|r| !r.is_empty()) {
-            for (i, p) in ring.iter().enumerate() {
-                prims.push(Prim::cap(*p, ring[(i + 1) % ring.len()], 0));
-            }
-        }
-        v.push(extra_item(ItemKind::Area(ai as u32), NetId::NONE, a.layers, prims));
+        v.push(extra_item(ItemKind::Area(ai as u32), NetId::NONE, a.layers, area_prims(a)));
     }
     v
+}
+
+/// The outline edges of a rule area, as zero-width capsules.
+fn area_prims(a: &ticad_model::area::RuleArea) -> Vec<Prim> {
+    let mut prims = Vec::new();
+    for ring in a.outline.iter().filter(|r| !r.is_empty()) {
+        for (i, p) in ring.iter().enumerate() {
+            prims.push(Prim::cap(*p, ring[(i + 1) % ring.len()], 0));
+        }
+    }
+    prims
+}
+
+/// The non-copper item of `kind` as [`extra_items`] builds it, resolved from `b` alone. `None`
+/// when `b` has no such non-copper item any more. A commit re-resolves only its changed items
+/// through this, so an edit does not revisit the other graphics and texts.
+fn extra_of(b: &Board, kind: ItemKind) -> Option<ExtraItem> {
+    match kind {
+        ItemKind::BoardGraphic(gi) => {
+            let (_, g) = b.graphics.iter().enumerate().find(|(i, _)| *i == gi as usize)?;
+            if g.layer.is_copper() {
+                return None;
+            }
+            let prims = graphic_prims(&resolved_graphic(b, None, g));
+            Some(extra_item(kind, g.net, LayerSet::single(g.layer), prims))
+        }
+        ItemKind::FpGraphic { fp, idx } => {
+            let (_, f) = b.footprints.iter().enumerate().find(|(i, _)| *i == fp as usize)?;
+            let (_, g) = f.board_graphics().find(|(gi, _)| *gi == idx as usize)?;
+            if g.layer.is_copper() {
+                return None;
+            }
+            let prims = graphic_prims(&resolved_graphic(b, Some(f), g));
+            Some(extra_item(kind, g.net, LayerSet::single(g.layer), prims))
+        }
+        ItemKind::Text(ti) => {
+            let (_, t) = b.texts.iter().enumerate().find(|(i, _)| *i == ti as usize)?;
+            if t.layer.is_copper() {
+                return None;
+            }
+            let prims = text_prims(&resolved_text(b, None, t));
+            Some(extra_item(kind, NetId::NONE, LayerSet::single(t.layer), prims))
+        }
+        ItemKind::Area(ai) => {
+            let a = b.areas().into_iter().nth(ai as usize)?;
+            Some(extra_item(kind, NetId::NONE, a.layers, area_prims(&a)))
+        }
+    }
 }
 
 /// The item index over every layer and item kind (ARCH_GEOM_002).
@@ -875,40 +917,59 @@ impl ItemIndex {
     /// rectangles and sharing every other tile with `self` (ARCH_GEOM_002).
     ///
     /// `dirty` is the commit's area per layer (the `layer_areas` of its change set); `None` means
-    /// the whole board, and the result is a full build. The copper index is rebuilt with
-    /// [`CopperIndex::rebuild`], so zone fills are shared when unchanged. If the number of items
-    /// changed, ids after the first change move and every tile is rebuilt. Otherwise the tiles
-    /// that hold a changed item (its old or new box, on its old or new layers) are rebuilt too,
-    /// so the result is exact even when `dirty` is smaller than the change.
-    pub fn update(&self, b: &Board, dirty: Option<&BTreeMap<LayerId, Rect>>) -> ItemIndex {
-        self.update_with_copper(b, Arc::new(self.copper.rebuild(b)), dirty)
+    /// the whole board. `changed` is the commit's changed item ids, in the numbering of the new
+    /// index: every id whose box, layers or geometry differs from `self`. Those ids are the only
+    /// items whose tile memberships are re-derived, so the update does not visit the rest of the
+    /// board. `None` means the item count changed or the set is unknown: the result is a full build.
+    ///
+    /// The copper index is rebuilt with [`CopperIndex::rebuild`], so zone fills are shared when
+    /// unchanged. Non-copper items keep their resolved geometry from `self` except the changed ones.
+    ///
+    /// Item ids are positions (see [`ItemIndex::copper`] and [`ItemIndex::extra`]). A commit that
+    /// changes the item count renumbers the items after the change, so it takes the full-build
+    /// path; a cache keyed by item id stays valid only across commits that keep the count.
+    pub fn update(&self, b: &Board, dirty: Option<&BTreeMap<LayerId, Rect>>, changed: Option<&[u32]>) -> ItemIndex {
+        self.update_with_copper(b, Arc::new(self.copper.rebuild(b)), dirty, changed)
     }
 
     /// [`ItemIndex::update`] over a copper index of `b` that the caller has already rebuilt (the
     /// session rebuilds it once per commit). `copper` must be `self.copper().rebuild(b)` or an
-    /// equal index.
-    pub fn update_with_copper(&self, b: &Board, copper: Arc<CopperIndex>, dirty: Option<&BTreeMap<LayerId, Rect>>) -> ItemIndex {
-        let extra = extra_items(b);
-        let meta = meta_of(&copper, &extra);
-        let tile = self.tile;
-        let full = |copper, extra| {
-            let layers = build_layers(&meta, tile);
-            ItemIndex { copper, extra, tile, layers }
-        };
-        let Some(dirty) = dirty else { return full(copper, extra) };
-        if meta.len() != self.len() {
-            return full(copper, extra);
+    /// equal index. The contract on `changed` is that of [`ItemIndex::update`].
+    pub fn update_with_copper(&self, b: &Board, copper: Arc<CopperIndex>, dirty: Option<&BTreeMap<LayerId, Rect>>, changed: Option<&[u32]>) -> ItemIndex {
+        let (Some(dirty), Some(changed)) = (dirty, changed) else { return Self::with_copper(b, copper) };
+        if copper.items.len() != self.copper.items.len() {
+            return Self::with_copper(b, copper);
         }
-        let old: Vec<(Rect, LayerSet)> = (0..self.len() as u32).map(|id| self.meta(id)).collect();
-        let changed: Vec<u32> = (0..meta.len()).filter(|&i| old[i] != meta[i]).map(|i| i as u32).collect();
+        let n = copper.items.len();
+        // Non-copper items: keep the previous ones, re-resolve only the changed ones.
+        let mut extra = self.extra.clone();
+        for &id in changed {
+            if (id as usize) < n {
+                continue;
+            }
+            let slot = id as usize - n;
+            match extra_of(b, self.extra[slot].kind) {
+                Some(e) => extra[slot] = e,
+                None => return Self::with_copper(b, copper),
+            }
+        }
+        let new_meta = |id: u32| -> (Rect, LayerSet) {
+            let i = id as usize;
+            if i < n {
+                (copper.items[i].bbox, copper.items[i].layers)
+            } else {
+                (extra[i - n].bbox, extra[i - n].layers)
+            }
+        };
+        let tile = self.tile;
         let mut keys: BTreeMap<u8, BTreeSet<TileKey>> = BTreeMap::new();
         for (l, r) in dirty {
             if !r.is_empty() {
                 keys.entry(l.0).or_default().extend(tile_cells(r, tile));
             }
         }
-        for &id in &changed {
-            for (bb, ls) in [old[id as usize], meta[id as usize]] {
+        for &id in changed {
+            for (bb, ls) in [self.meta(id), new_meta(id)] {
                 if bb.is_empty() {
                     continue;
                 }
@@ -920,7 +981,7 @@ impl ItemIndex {
         let mut layers = self.layers.clone();
         for (l, ks) in &keys {
             let mut lt = layers.remove(l).unwrap_or_default();
-            update_layer(&mut lt, &meta, LayerId(*l), ks, &changed, tile);
+            update_layer(&mut lt, &new_meta, LayerId(*l), ks, changed, tile);
             if !lt.tiles.is_empty() {
                 layers.insert(*l, lt);
             }
