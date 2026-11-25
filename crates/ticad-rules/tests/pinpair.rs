@@ -44,6 +44,7 @@ fn pad(number: &str, uuid: &str, net: NetId) -> Pad {
 
 fn footprint(reference: &str, uuid: &str, pads: Vec<Pad>) -> Footprint {
     Footprint {
+        overrides: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),

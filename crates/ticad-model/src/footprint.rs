@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::board::{Graphic, GraphicGeom, Pad, Shape, Zone};
+use crate::board::{Graphic, GraphicGeom, Pad, Shape, Zone, ZoneConnection};
 use crate::ext::{self, ExtError, Value};
 use crate::geom::arc_points;
 use crate::layer::LayerId;
@@ -34,6 +34,17 @@ pub struct Height {
 pub struct Heights {
     pub footprint: Option<Height>,
     pub regions: BTreeMap<String, Height>,
+}
+
+/// Footprint-level overrides (KiCad's footprint `clearance`, `zone_connect`, `solder_mask_margin`
+/// and `solder_paste_margin`). They apply to every pad of the footprint unless the pad sets its
+/// own value; see `Pad::effective`. Kept here, not copied onto the pads at load.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FootprintOverrides {
+    pub clearance: Option<Nm>,
+    pub mask_margin: Option<Nm>,
+    pub paste_margin: Option<Nm>,
+    pub zone_connect: Option<ZoneConnection>,
 }
 
 /// Text style of a field.
@@ -131,6 +142,8 @@ pub struct Footprint {
     pub component_class: Vec<String>,
     /// Component heights (`ticad:heights` extension property), see `read_heights`.
     pub heights: Heights,
+    /// Footprint-level clearance, mask, paste and zone connection overrides (REQ_LIB_053).
+    pub overrides: FootprintOverrides,
     /// Hierarchical sheet path the footprint belongs to, as KiCad 8 and later write it in the
     /// `(sheetname "/Ch1/")` token (full path, slashes included). Empty when the file has no
     /// such token; see [`Footprint::sheet_path`] for the path with the old-file fallback.
@@ -358,33 +371,22 @@ fn join_pieces(mut pieces: Vec<Vec<Point>>) -> Option<Vec<Vec<Point>>> {
     Some(rings)
 }
 
-/// Extension property (footprint node) holding the jumper pad groups: a list of groups, each a
-/// list of pad numbers.
-pub const JUMPER_KEY: &str = "jumper_groups";
-
-/// Read the `ticad:jumper_groups` property of footprint node `e` into `f`.
-pub fn read_jumper(e: &Sexpr, f: &mut Footprint) {
-    f.jumper_groups = match ext::get_value(e, JUMPER_KEY) {
-        Some(Value::List(groups)) => groups
-            .iter()
-            .filter_map(|g| match g {
-                Value::List(pads) => Some(pads.iter().filter_map(|p| if let Value::Str(s) = p { Some(s.clone()) } else { None }).collect()),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
+/// KiCad 9 `(jumper_pad_groups ("1" "2") ...)`: each group is a list of pad numbers whose pads are
+/// connected inside the part.
+pub fn read_jumper_groups(e: &Sexpr) -> Vec<Vec<String>> {
+    e.child("jumper_pad_groups")
+        .map(|j| j.args().iter().filter_map(|g| g.as_list().map(|v| v.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())).collect())
+        .unwrap_or_default()
 }
 
-/// Write the jumper pad groups of `f` into its footprint node `e`; the property is removed when
-/// there are none.
-pub fn write_jumper(e: &mut Sexpr, f: &Footprint) -> Result<(), ExtError> {
-    if f.jumper_groups.is_empty() {
-        ext::remove(e, JUMPER_KEY);
-        return Ok(());
+/// The implicit groups of `duplicate_pad_numbers_are_jumpers yes`: each pad number that more than
+/// one pad carries is a group of its own (every pad with that number is a member).
+pub fn duplicate_number_groups(pads: &[Pad]) -> Vec<Vec<String>> {
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for p in pads.iter().filter(|p| !p.number.is_empty()) {
+        *count.entry(p.number.as_str()).or_default() += 1;
     }
-    let v = Value::List(f.jumper_groups.iter().map(|g| Value::List(g.iter().map(|p| Value::Str(p.clone())).collect())).collect());
-    ext::set_value(e, JUMPER_KEY, &v)
+    count.into_iter().filter(|(_, n)| *n > 1).map(|(num, _)| vec![num.to_owned()]).collect()
 }
 
 /// Read the `ticad:heights` property of footprint node `e` into `f`.
@@ -416,6 +418,46 @@ pub fn write_heights(e: &mut Sexpr, f: &Footprint) -> Result<(), ExtError> {
         m.insert("regions".to_owned(), Value::Map(f.heights.regions.iter().map(|(k, h)| (k.clone(), height_value(h))).collect()));
     }
     ext::set_value(e, HEIGHTS_KEY, &Value::Map(m))
+}
+
+/// The footprint-level override nodes, in KiCad's spelling.
+const OVERRIDE_HEADS: [&str; 4] = ["clearance", "zone_connect", "solder_mask_margin", "solder_paste_margin"];
+
+/// Read the footprint-level overrides from a footprint node.
+pub fn read_overrides(e: &Sexpr) -> FootprintOverrides {
+    let mm = |head: &str| e.child(head).and_then(|c| c.arg(0)).and_then(|a| a.as_f64()).map(|x| (x * 1_000_000.0).round() as Nm);
+    FootprintOverrides {
+        clearance: mm("clearance"),
+        mask_margin: mm("solder_mask_margin"),
+        paste_margin: mm("solder_paste_margin"),
+        zone_connect: e.child("zone_connect").and_then(|z| z.arg(0)).and_then(|a| a.as_str()).and_then(|t| t.parse().ok()).map(ZoneConnection::from_pad_code),
+    }
+}
+
+/// Write the footprint-level overrides into a footprint node, replacing the loaded ones. The new
+/// nodes go before the first pad, as KiCad writes them; an unset override writes nothing.
+pub fn write_overrides(e: &mut Sexpr, f: &Footprint) {
+    let Some(v) = e.as_list_mut() else { return };
+    v.retain(|c| !c.head().is_some_and(|h| OVERRIDE_HEADS.contains(&h)));
+    let o = &f.overrides;
+    let length = |head: &str, x: Option<Nm>| x.map(|x| Sexpr::list(vec![Sexpr::atom(head), Sexpr::atom(crate::units::fmt_mm(x))]));
+    let mut new: Vec<Sexpr> = Vec::new();
+    new.extend(length("clearance", o.clearance));
+    new.extend(o.zone_connect.map(|z| Sexpr::list(vec![Sexpr::atom("zone_connect"), Sexpr::atom(zone_connect_code(z).to_string())])));
+    new.extend(length("solder_mask_margin", o.mask_margin));
+    new.extend(length("solder_paste_margin", o.paste_margin));
+    let at = (1..v.len()).find(|&i| v[i].is("pad")).unwrap_or(v.len());
+    v.splice(at..at, new);
+}
+
+/// KiCad's pad `(zone_connect N)` code of a connection (the inverse of `ZoneConnection::from_pad_code`).
+fn zone_connect_code(z: ZoneConnection) -> u8 {
+    match z {
+        ZoneConnection::None => 0,
+        ZoneConnection::Thermal => 1,
+        ZoneConnection::Full => 2,
+        ZoneConnection::ThtThermal => 3,
+    }
 }
 
 fn height_value(h: &Height) -> Value {

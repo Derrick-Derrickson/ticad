@@ -321,8 +321,10 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
 }
 
 /// Jumper pad groups (T1.117): the pads of one group that share a net are joined inside the part,
-/// as extra contacts of that net; pads of different nets are not joined by the group. Read only
-/// when some footprint has a group, so boards without groups take the same path as before.
+/// as extra contacts of that net; pads of different nets are not joined by the group. A group
+/// cannot override this same-net rule (the T1.117 review asked whether it should; no override is
+/// planned, so a group only ever joins same-net pads). Read only when some footprint has a group,
+/// so boards without groups take the same path as before.
 fn jumper_contacts(b: &Board, idx: &CopperIndex, nets: &[(NetId, Vec<u32>)], extra: &mut [Vec<(u32, u32)>]) {
     if b.footprints.iter().all(|f| f.jumper_groups.is_empty()) {
         return;

@@ -383,6 +383,7 @@ fn new_item(kind: ItemKind, uuid: String) -> Option<Item> {
         }),
         ItemKind::Pad => return None,
         ItemKind::Footprint => Item::Footprint(Footprint {
+        overrides: Default::default(),
             zones: Vec::new(),
             heights: Default::default(),
             sheet_path: String::new(),

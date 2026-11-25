@@ -1,5 +1,6 @@
 //! T1.117: net-tie pad groups. Copper that joins the pads of a net-tie group of its footprint is
-//! accepted by DRC as deliberate; the same copper without the group is a short between the nets.
+//! accepted by DRC as deliberate; the same copper without the group is a short between the nets,
+//! and so is copper between pads that are not all members of one group.
 
 use std::path::Path;
 
@@ -70,10 +71,17 @@ fn req_lib_023_net_tie_group_not_reported_as_short() {
         assert!(copper_hits_on_graphic(&without, fi, gi) > 0, "{name}: copper across two nets is a short without the group");
 
         // With the net-tie group of the two pads it is deliberate.
-        b.footprints[fi].net_tie_groups = vec![vec![pa, pb]];
+        b.footprints[fi].net_tie_groups = vec![vec![pa.clone(), pb.clone()]];
         let idx = CopperIndex::build(&b);
         let with = ticad_drc::run(&b, &idx, &DrcOptions::default());
         assert_eq!(copper_hits_on_graphic(&with, fi, gi), 0, "{name}: copper joining a net-tie group is not a short");
+
+        // A group that holds only one of the two bridged pads does not make the copper between
+        // them deliberate: the footprint having a group is not enough.
+        b.footprints[fi].net_tie_groups = vec![vec![pa.clone()]];
+        let idx = CopperIndex::build(&b);
+        let partial = ticad_drc::run(&b, &idx, &DrcOptions::default());
+        assert!(copper_hits_on_graphic(&partial, fi, gi) > 0, "{name}: copper between pads outside one net-tie group is still a short");
     }
     assert!(found > 0, "no unrotated footprint with pads of two nets on the boards tried");
 }

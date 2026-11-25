@@ -51,6 +51,7 @@ fn pad(number: &str, net: NetId) -> Pad {
 /// A footprint `reference` with pads numbered 1 and 2, on `a` and `b`.
 fn footprint(reference: &str, a: NetId, b: NetId) -> Footprint {
     Footprint {
+        overrides: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),

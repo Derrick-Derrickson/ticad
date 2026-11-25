@@ -90,7 +90,9 @@ fn check_integrity_and_repair_through_the_registry() {
     assert!(rep.text.contains("moved track trk-mask from F.Mask to F.Cu"), "{}", rep.text);
     assert!(rep.text.contains("removed a missing member from group BUS: net `GONE` is not on the board"), "{}", rep.text);
     assert!(rep.text.contains("2 change(s) made as one commit"), "{}", rep.text);
-    assert_eq!(e.s_mut().unwrap().history().last().map(String::as_str), Some("repair integrity"));
+    // The entry is titled with the command and its tl line.
+    let last = e.s_mut().unwrap().history().last().map(String::from).unwrap_or_default();
+    assert!(last.contains("check.repair"), "{last}");
     assert_eq!(e.invoke("check.integrity", Params::new()).text, "no integrity findings\n");
 
     // One undo brings every finding back.

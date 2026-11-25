@@ -35,6 +35,7 @@ fn pad(uuid: &str, function: Option<&str>, pin_type: Option<&str>, x: i64) -> Pa
 fn board() -> Board {
     let mut b = Board::new();
     b.footprints.push(Footprint {
+        overrides: Default::default(),
         heights: Default::default(),
         sheet_path: String::new(),
         zones: vec![],
