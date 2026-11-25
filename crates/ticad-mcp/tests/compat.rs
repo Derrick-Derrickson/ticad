@@ -11,8 +11,9 @@ use ticad_mcp::TicadServer;
 const FIXTURE: &str = include_str!("fixtures/tools_v0_2_0.json");
 
 /// The results of v0.2.0's hand-written tools on a corpus board, for the call sequence recorded
-/// in the same file. Lengths in the arguments are millimetres; `{dir}` stands for the scratch
-/// directory the board is copied to.
+/// in the same file, with the input `files` the sequence reads (written to the scratch directory).
+/// Lengths in the arguments are millimetres; `{dir}` stands for the scratch directory the board is
+/// copied to.
 const RESULTS: &str = include_str!("fixtures/mcp_call_results.json");
 
 /// The v0.2.0 tool that is not a registry command: `exec` runs a tl script and is served here.
@@ -68,6 +69,88 @@ fn existing_tools_keep_names_and_parameters() {
     assert!(tools.iter().any(|t| t.name == SERVED_BY_SERVER), "exec is served");
 }
 
+/// Phrases an agent needs to call the v0.2.0 tools correctly, as (tool, parameter or "" for the
+/// tool's description, phrases that must appear in it). They were in the v0.2.0 descriptions and
+/// the parameter docs, and the registry text is the agent's only prompt now.
+const KEY_PHRASES: &[(&str, &str, &[&str])] = &[
+    ("view", "", &["vision-token budget", "1 token ~ 27x27 px", "16 tokens is a tiny probe", "1500 full detail", "exact mm<->px transform"]),
+    ("view", "tokens", &["1 token ~ 27x27 px", "16-64", "1500+"]),
+    ("view", "fit", &["\"board\"", "\"ref:U3\"", "\"net:GND\"", "\"pad:U3.7\""]),
+    ("view", "layers", &["\"default\"", "\"copper\"", "\"all\"", "F.Cu,Edge.Cuts"]),
+    ("view", "y", &["down is positive"]),
+    ("route_begin", "", &["checked against the design rules", "accepted or rejected"]),
+    ("route_begin", "from", &["\"U3.7\"", "\"x,y\"", "in mm"]),
+    ("route_to", "", &["accepted steps", "tiny image of the head", "terse", "REJECT", "blocking item", "clearance", "furthest legal point", "head unchanged"]),
+    ("route_to", "pad", &["\"R12.1\""]),
+    ("route_shove", "", &["push-and-shove", "all-or-nothing", "one undo step", "says what moved"]),
+    ("route_via", "", &["continue on another copper layer"]),
+    ("route_auto", "", &["walkaround router", "A*", "verified by the exact rule checker"]),
+    ("route_variants", "", &["ranked table", "one image", "route_pick"]),
+    ("route_pick", "", &["route_variants", "route_commit"]),
+    ("route_commit", "", &["undo step"]),
+    ("route_finish", "", &["walkaround routing first", "rip up", "re-route what was ripped", "undoable change", "refill zones", "run drc"]),
+    ("route_options", "", &["images", "terse", "auto-routing layers"]),
+    ("route_options", "terse", &["default true over MCP", "small square image"]),
+    ("route_options", "terse_px", &["28", "pixels"]),
+    ("route_options", "auto_layers", &["\"F.Cu,B.Cu\"", "\"all\"", "\"default\"", "power"]),
+    ("zones_fill", "", &["stale fills cause false shorts", "after routing"]),
+    ("zone_add", "net", &["omit for a rule area"]),
+    ("zone_add", "rect", &["x0, y0, x1, y1"]),
+    ("zone_add", "points", &["[[x, y], ...]"]),
+    ("zone_add", "settings", &["key=value", "space-separated", "clearance=0.2"]),
+    ("zone_set", "settings", &["key=value", "space-separated"]),
+    ("netclass_set", "settings", &["key=value", "space-separated", "clearance=0.15", "* and ? wildcards"]),
+    ("probe", "layer", &["\"F.Cu\"", "\"L1\"", "omit"]),
+    ("probe", "y", &["down is positive"]),
+    ("delete_at", "layer", &["\"F.Cu\"", "\"L1\"", "\"all\""]),
+    ("board_save", "path", &["omit to overwrite"]),
+    ("place_table", "path", &["ref, x, y", "rot", "KiCad .pos"]),
+    ("place", "rotation", &["degrees", "omit to keep"]),
+    ("drc", "region", &["[x0, y0, x1, y1]"]),
+    ("footprints", "", &["ref, value, position, rotation and side"]),
+    ("placement_score", "", &["lower airwire is a tighter placement", "pad-to-pad spanning tree"]),
+    ("unrouted", "", &["shortest first per net"]),
+];
+
+/// Every v0.2.0 parameter is served with its own description, not the generic type and name.
+#[test]
+fn every_v020_parameter_has_a_description() {
+    let tools = TicadServer::new(Engine::new()).tool_list();
+    for tool in fixture()["tools"].as_array().expect("fixture lists tools") {
+        let name = tool["name"].as_str().expect("tool name");
+        let Some(served) = tools.iter().find(|t| t.name == name) else { continue };
+        let props = served.input_schema.get("properties").and_then(J::as_object).cloned().unwrap_or_default();
+        for p in tool["parameters"].as_array().expect("parameters") {
+            let pname = p["name"].as_str().expect("parameter name");
+            let desc = props[pname]["description"].as_str().unwrap_or_default();
+            assert!(!desc.is_empty() && !desc.contains(" parameter '"), "{name}.{pname}: generic or missing description '{desc}'");
+        }
+    }
+}
+
+/// The served descriptions keep the v0.2.0 prompts an agent needs (reply formats, budgets, input
+/// formats, undo and refill hints).
+#[test]
+fn key_v020_phrases_survive_in_served_text() {
+    let tools = TicadServer::new(Engine::new()).tool_list();
+    let mut missing = Vec::new();
+    for (tool, param, phrases) in KEY_PHRASES {
+        let served = tools.iter().find(|t| t.name == *tool).unwrap_or_else(|| panic!("no MCP tool {tool}"));
+        let text = if param.is_empty() {
+            served.description.as_deref().unwrap_or_default().to_string()
+        } else {
+            let props = served.input_schema.get("properties").and_then(J::as_object).cloned().unwrap_or_default();
+            props.get(*param).and_then(|p| p["description"].as_str()).unwrap_or_default().to_string()
+        };
+        for phrase in *phrases {
+            if !text.contains(phrase) {
+                missing.push(format!("{tool}{}{param} lacks '{phrase}'", if param.is_empty() { "" } else { "." }));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "served text lost v0.2.0 phrases:\n{}", missing.join("\n"));
+}
+
 /// Removes the scratch directory when dropped, including after a failed assertion.
 struct ScratchDir(PathBuf);
 
@@ -117,12 +200,23 @@ fn mcp_call_results_unchanged_on_corpus() {
     let golden: J = serde_json::from_str(RESULTS).expect("results fixture is JSON");
     let calls = golden["calls"].as_array().expect("calls");
     assert!(calls.len() > 40, "the recorded sequence covers the tools");
+    // The recorded sequence covers the routing commit with a via, the fabrication export, the
+    // table placement and the netlist import, each with a successful reply.
+    let ok = |tool: &str| calls.iter().any(|c| c["tool"] == tool && c["result"]["isError"] != J::Bool(true));
+    for tool in ["route_via", "route_commit", "fab_export", "place_table", "netlist_import"] {
+        assert!(ok(tool), "the recorded sequence has a successful {tool}");
+    }
+    assert!(calls.iter().any(|c| c["tool"] == "route_commit" && c["result"]["content"][0]["text"].as_str().is_some_and(|t| t.starts_with("committed"))), "a route is committed");
 
     let dir = ScratchDir(std::env::temp_dir().join(format!("ticad-mcp-compat-{}", std::process::id())));
     std::fs::create_dir_all(&dir.0).expect("scratch directory");
     // The board and its project files are copied: a command may save them or write the project.
     for ext in ["kicad_pcb", "kicad_pro", "kicad_prl"] {
         std::fs::copy(corpus_dir().join(format!("ecc83-pp.{ext}")), dir.0.join(format!("ecc83-pp.{ext}"))).expect("copy corpus board");
+    }
+    // Input files of the sequence (a placement table, a netlist), written into the scratch directory.
+    for (name, text) in golden["files"].as_object().expect("files") {
+        std::fs::write(dir.0.join(name), text.as_str().expect("file text")).expect("write input file");
     }
     let dstr = dir.0.display().to_string();
 
