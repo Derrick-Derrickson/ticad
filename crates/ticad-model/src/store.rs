@@ -114,6 +114,11 @@ impl NameIndex {
         }
     }
 
+    /// Points `name` at `id`, whatever it pointed at before.
+    fn set(&mut self, name: &str, id: ItemId) {
+        self.shard_mut(name).insert(name.to_string(), id);
+    }
+
     /// Drops `name` if it points at `id`.
     fn remove(&mut self, name: &str, id: ItemId) {
         if self.get(name) == Some(id) {
@@ -145,11 +150,14 @@ pub struct Store<T> {
     live: usize,
     by_uuid: NameIndex,
     by_key: NameIndex,
+    /// For each uuid held by more than one live item: how many of those items are not the indexed
+    /// one. When the indexed item goes, the uuid is pointed at one of them (see `index_remove`).
+    dup_uuid: HashMap<String, usize>,
 }
 
 impl<T> Default for Store<T> {
     fn default() -> Self {
-        Store { spine: Arc::new(Vec::new()), slots: 0, live: 0, by_uuid: NameIndex::new(), by_key: NameIndex::new() }
+        Store { spine: Arc::new(Vec::new()), slots: 0, live: 0, by_uuid: NameIndex::new(), by_key: NameIndex::new(), dup_uuid: HashMap::new() }
     }
 }
 
@@ -284,13 +292,50 @@ impl<T: HasUuid> Store<T> {
 }
 
 impl<T: Clone + HasUuid> Store<T> {
+    /// Indexes the item. The uuid points at the lowest-numbered live copy, which is the first in
+    /// iteration order; a copy that is not pointed at is counted in `dup_uuid`.
     fn index_add(&mut self, id: ItemId, item: &T) {
-        self.by_uuid.add(item.uuid(), id);
+        let uuid = item.uuid();
+        match self.by_uuid.get(uuid) {
+            Some(other) if !uuid.is_empty() => {
+                // One copy becomes uncounted-indexed and the other is counted: the total goes up by one.
+                *self.dup_uuid.entry(uuid.to_string()).or_insert(0) += 1;
+                if id < other {
+                    self.by_uuid.set(uuid, id);
+                }
+            }
+            _ => self.by_uuid.add(uuid, id),
+        }
         self.by_key.add(item.key(), id);
     }
 
+    /// Drops the item's index entries. If the item was the one the uuid points at and another live
+    /// item holds the same uuid, the uuid now points at that item, so it stays findable.
     fn index_remove(&mut self, id: ItemId, item: &T) {
-        self.by_uuid.remove(item.uuid(), id);
+        let uuid = item.uuid();
+        let indexed = self.by_uuid.get(uuid) == Some(id);
+        match self.dup_uuid.get(uuid).copied() {
+            Some(n) if !indexed => {
+                self.dup_uuid.insert(uuid.to_string(), n - 1);
+                if n == 1 {
+                    self.dup_uuid.remove(uuid);
+                }
+            }
+            Some(n) if indexed => {
+                // One of the other copies becomes the indexed one; the rest stay counted.
+                self.by_uuid.remove(uuid, id);
+                let next = self.iter_ids().find(|(other, t)| *other != id && t.uuid() == uuid).map(|(other, _)| other);
+                self.dup_uuid.remove(uuid);
+                if let Some(next) = next {
+                    self.by_uuid.add(uuid, next);
+                    if n > 1 {
+                        self.dup_uuid.insert(uuid.to_string(), n - 1);
+                    }
+                }
+            }
+            _ if indexed => self.by_uuid.remove(uuid, id),
+            _ => {}
+        }
         self.by_key.remove(item.key(), id);
     }
 
@@ -298,8 +343,9 @@ impl<T: Clone + HasUuid> Store<T> {
     /// shared. Panics if the store would need more than `u32::MAX` slots.
     ///
     /// UUIDs should be unique. If a live item already has this UUID, the index keeps pointing at
-    /// the first item (the new one is stored but not findable by UUID), and removing the
-    /// duplicate leaves the first item's entry alone. Empty UUIDs are not indexed.
+    /// the first item; the new one is stored but not findable by UUID until the first one goes.
+    /// Removing the indexed item points the UUID at another live holder, so it stays findable.
+    /// Empty UUIDs are not indexed.
     pub fn push(&mut self, item: T) -> ItemId {
         let id = ItemId(u32::try_from(self.slots).expect("store is full: more than u32::MAX slots"));
         self.index_add(id, &item);

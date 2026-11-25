@@ -222,13 +222,18 @@ pub fn read(b: &mut Board, root: &Sexpr) {
 /// differential pair no pair of the board has, or a pin pair whose net is missing or whose pads
 /// are not pads of that net. Returns `(group, message)` pairs in group order.
 pub fn missing_members(b: &Board) -> Vec<(String, String)> {
+    missing_group_members(b).into_iter().map(|(group, _, msg)| (group, msg)).collect()
+}
+
+/// As `missing_members`, with the index of the member in its group: `(group, index, message)`.
+pub fn missing_group_members(b: &Board) -> Vec<(String, usize, String)> {
     if b.net_groups.groups.is_empty() {
         return Vec::new();
     }
     let pairs = all_pairs(b);
     let mut out = Vec::new();
     for grp in &b.net_groups.groups {
-        for m in &grp.members {
+        for (i, m) in grp.members.iter().enumerate() {
             let problem = match m {
                 Member::Net(n) if b.net(n).is_none() => Some(format!("net `{n}` is not on the board")),
                 Member::DiffPair(n) if !pairs.iter().any(|p| &p.name == n) => Some(format!("differential pair `{n}` is not on the board")),
@@ -245,7 +250,7 @@ pub fn missing_members(b: &Board) -> Vec<(String, String)> {
                 _ => None,
             };
             if let Some(msg) = problem {
-                out.push((grp.name.clone(), msg));
+                out.push((grp.name.clone(), i, msg));
             }
         }
     }
