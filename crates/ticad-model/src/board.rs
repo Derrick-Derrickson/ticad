@@ -549,6 +549,9 @@ pub struct Board {
     pub diff_pairs: Vec<crate::diffpair::DiffPair>,
     /// Pin pairs the user defined (REQ_RUL_039, REQ_RTE_075), stored with the design.
     pub pin_pairs: Vec<crate::pinpair::PinPair>,
+    /// Height-restricted areas (REQ_BRD_148), stored on the board's `ticad:height_limit`
+    /// property, see [`crate::area`].
+    pub height_limits: Vec<crate::area::HeightLimit>,
     /// Net groups, matched groups and group rules the user defined (REQ_RUL_038, REQ_RTE_069).
     pub net_groups: crate::netgroup::NetGroups,
     /// Per-net class membership and effective values, built once per state of the rules and
