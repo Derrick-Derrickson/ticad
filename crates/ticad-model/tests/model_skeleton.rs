@@ -44,6 +44,7 @@ fn pad() -> Pad {
 
 fn footprint() -> Footprint {
     Footprint {
+        overrides: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),

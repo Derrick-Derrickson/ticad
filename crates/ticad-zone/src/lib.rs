@@ -182,8 +182,8 @@ pub struct FillStats {
     pub polygons: usize,
 }
 
-fn effective_connection(z: &Zone, p: &Pad) -> ZoneConnection {
-    let c = p.zone_connect.unwrap_or(z.pad_connection);
+fn effective_connection(z: &Zone, f: &Footprint, p: &Pad) -> ZoneConnection {
+    let c = p.effective(f).zone_connect.unwrap_or(z.pad_connection);
     match c {
         ZoneConnection::ThtThermal => {
             if p.kind == PadKind::ThruHole {
@@ -307,8 +307,9 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
         }
         if same {
             if let ItemRef::Pad { fp, pad } = it.item {
-                let p = &b.footprints[fp as usize].pads[pad as usize];
-                match effective_connection(z, p) {
+                let f = &b.footprints[fp as usize];
+                let p = &f.pads[pad as usize];
+                match effective_connection(z, f, p) {
                     ZoneConnection::Full => {}
                     ZoneConnection::None => {
                         let c = res.clearance(b, zs, them, Some(l)).max(z.clearance) as f64;
@@ -393,7 +394,7 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
                 }
                 // Pad (or footprint) local clearance wins; otherwise the hole clearance.
                 let me = Subject { item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 }, net: p.net, prims: &[] };
-                let r = d.size.0.min(d.size.1) as f64 / 2.0 + p.clearance.unwrap_or_else(|| res.hole_clearance(b, zs, false, me, true, Some(l))) as f64;
+                let r = d.size.0.min(d.size.1) as f64 / 2.0 + p.effective(f).clearance.unwrap_or_else(|| res.hole_clearance(b, zs, false, me, true, Some(l))) as f64;
                 knock.extend(prim_shape(&Prim::Cap { a: P::from(c), b: P::from(c), r: 0.0 }, r));
             }
         }

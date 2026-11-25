@@ -718,21 +718,11 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     }
     let mut graphics = Vec::new();
     let mut pads = Vec::new();
-    // Footprint-level clearance override applies to its pads (PAD::GetClearanceOverrides).
-    let fp_clearance = e.child("clearance").map(|c| mm(c.arg(0)));
-    let fp_zone_connect = e.child("zone_connect").and_then(|z| z.arg(0)).and_then(|a| a.as_str()).and_then(|t| t.parse().ok()).map(ZoneConnection::from_pad_code);
+    // Footprint-level overrides stay on the footprint and apply to its pads through
+    // `Pad::effective` (REQ_LIB_053); they are not copied onto the pads.
     for c in e.args() {
         match c.head() {
-            Some("pad") => {
-                let mut p = read_pad(ctx, c, xf);
-                if p.clearance.is_none() {
-                    p.clearance = fp_clearance;
-                }
-                if p.zone_connect.is_none() {
-                    p.zone_connect = fp_zone_connect;
-                }
-                pads.push(p)
-            }
+            Some("pad") => pads.push(read_pad(ctx, c, xf)),
             Some(h) if h.starts_with("fp_") || h == "property" => {
                 if let Some(g) = read_graphic(ctx, c, Some(xf)) {
                     graphics.push(g);
@@ -759,6 +749,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     }
     Footprint {
         heights: Default::default(),
+        overrides: crate::footprint::read_overrides(e),
         sheet_path: e.child_str("sheetname").unwrap_or("").to_owned(),
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,

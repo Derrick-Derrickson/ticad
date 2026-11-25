@@ -120,6 +120,7 @@ fn fixture() -> Fixture {
     let buried_via = ItemRef::Via(b.vias.push(via(sig, at(6, 6), (LayerId::inner(1), LayerId::inner(2)), "v-buried")).0);
 
     b.footprints.push(Footprint {
+        overrides: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),
