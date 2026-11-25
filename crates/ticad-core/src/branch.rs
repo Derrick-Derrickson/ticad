@@ -4,11 +4,16 @@
 //! its own copy, which shares storage with the main line (ARCH_CORE_008). [`Session::accept`]
 //! lands the branch's operations on the main line as one commit, so the whole run is one undo
 //! step; [`Branch::discard`] drops it and leaves the main line as it was.
+//!
+//! The operations a branch records are the ones it actually applied: an added track or via has
+//! its uuid fixed before it is applied, so the recorded op replays to the same item on the main
+//! line. Net ids are indices into the net table, so accepting also requires the two tables to
+//! agree on every index the branch uses.
 
 use crate::changes::ChangeSet;
 use crate::ops::{self, ItemRef, Op};
 use crate::session::{Session, SessionError};
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use ticad_model::Board;
 
 /// A line of commits on a snapshot of the board, separate from the session's history.
@@ -22,10 +27,35 @@ pub struct Branch {
     /// Length of the net table when the branch last moved: names past it were interned by the
     /// branch and are dropped again if one of its commits fails.
     net_mark: usize,
-    /// Operations the branch has applied, in order; accepting replays them on the main line.
+    /// Operations the branch has applied, in order, with every new item's uuid fixed; accepting
+    /// replays them on the main line.
     ops: Vec<Op>,
-    /// Every item a branch commit added, removed or modified.
-    touched: HashSet<ItemRef>,
+    /// Every item a branch commit added, removed or modified. Ordered, so that a refusal names
+    /// the same item every time.
+    touched: BTreeSet<ItemRef>,
+    /// Whether a branch commit changed board-level settings (design settings, net classes or net
+    /// groups). Those are whole values, so they cannot be merged with a main line that moved.
+    board_level: bool,
+}
+
+/// Give every add in `op` the uuid that applying it would otherwise assign, so the op recorded
+/// for replay names the same item the branch holds.
+fn fix_new_uuids(op: &mut Op) {
+    match op {
+        Op::AddTrack(t) if t.uuid.is_empty() => t.uuid = ops::new_uuid(),
+        Op::AddVia(v) if v.uuid.is_empty() => v.uuid = ops::new_uuid(),
+        Op::Group(ops) => ops.iter_mut().for_each(fix_new_uuids),
+        _ => {}
+    }
+}
+
+/// Whether `op` changes board-level settings rather than items.
+fn is_board_level(op: &Op) -> bool {
+    match op {
+        Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetNetclasses { .. } => true,
+        Op::Group(ops) => ops.iter().any(is_board_level),
+        _ => false,
+    }
 }
 
 impl Branch {
@@ -48,11 +78,14 @@ impl Branch {
         let mut inv = Vec::with_capacity(group.len());
         let mut applied_ops = Vec::with_capacity(group.len());
         let mut changes = ChangeSet::new(0);
-        for op in group {
+        let mut board_level = self.board_level;
+        for mut op in group {
+            fix_new_uuids(&mut op);
             let applied = op.clone();
             match ops::apply(&mut self.board, op) {
                 Ok(i) => {
                     changes.record(&self.board, &applied, &i, None);
+                    board_level |= is_board_level(&applied);
                     applied_ops.push(applied);
                     inv.push(i);
                 }
@@ -69,6 +102,7 @@ impl Branch {
         ticad_model::annot::dimension::refresh_all(&mut self.board);
         self.touched.extend(changes.added.into_iter().chain(changes.removed).chain(changes.modified));
         self.ops.extend(applied_ops);
+        self.board_level = board_level;
         self.net_mark = self.board.nets.len();
         Ok(())
     }
@@ -86,19 +120,27 @@ impl Session {
             board: self.board.clone(),
             net_mark: self.board.nets.len(),
             ops: Vec::new(),
-            touched: HashSet::new(),
+            touched: BTreeSet::new(),
+            board_level: false,
         }
     }
 
     /// Land a branch's net change on the main line as one commit titled `title`, one undo step.
-    /// If the main line has changed since the branch started, the accept is refused (and nothing
-    /// is changed) when an item the branch touched differs now from when the branch started.
-    /// Otherwise the branch's operations are applied to the main line.
+    ///
+    /// The accept is refused, and nothing changed, when:
+    /// - the branch changed board-level settings and the main line has moved since it started;
+    /// - an item the branch touched differs on the main line now from when the branch started;
+    /// - the two net tables disagree on an index (the branch's net ids would land on other nets).
     pub fn accept(&mut self, branch: Branch, title: &str) -> Result<(), SessionError> {
         if branch.ops.is_empty() {
             return Ok(());
         }
         if branch.base_rev != self.rev() {
+            if branch.board_level {
+                return Err(SessionError(
+                    "branch not accepted: board settings changed on the branch, and the main line changed since the branch started".into(),
+                ));
+            }
             for r in &branch.touched {
                 if ops::find_item(&branch.base, r) != ops::find_item(&self.board, r) {
                     return Err(SessionError(format!(
@@ -108,6 +150,20 @@ impl Session {
                 }
             }
         }
-        self.apply_named(title, branch.ops)
+        // Net ids in the ops are indices into the branch's table. Both tables must agree on every
+        // index they share; names the branch interned past the main table are added in order.
+        let common = self.board.nets.len().min(branch.board.nets.len());
+        if self.board.nets[..common] != branch.board.nets[..common] {
+            return Err(SessionError(
+                "branch not accepted: the net table changed on the main line since the branch started".into(),
+            ));
+        }
+        let Branch { board, ops, .. } = branch;
+        let have = self.board.nets.len();
+        for name in board.nets.iter().skip(have) {
+            self.board.intern_net(name);
+        }
+        debug_assert!(self.board.nets[..board.nets.len()] == board.nets[..]);
+        self.apply_named(title, ops)
     }
 }
