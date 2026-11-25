@@ -434,6 +434,10 @@ impl Session {
 
     pub fn save(&mut self, path: Option<&Path>) -> Result<PathBuf, SessionError> {
         let p = path.map(Path::to_owned).or_else(|| self.path.clone()).ok_or_else(|| SessionError("no path".into()))?;
+        let refused = crate::save::unwritable(&self.orig_board, &self.board);
+        if !refused.is_empty() {
+            return Err(SessionError(format!("not saved, the board has changes this save cannot write:\n{}", refused.join("\n"))));
+        }
         let s = self.to_kicad_string();
         std::fs::write(&p, s).map_err(|e| SessionError(format!("write {}: {e}", p.display())))?;
         if Some(&p) == self.path.as_ref() {
