@@ -8,6 +8,16 @@
 //! `<name>:type`, so the type is saved with the board like the value. Alternate manufacturer
 //! parts are numbered field pairs on the footprint, so they use the component's footprint and
 //! its pads by construction.
+//!
+//! The companion fields (`<name>:type` and `Alternate Part N ...`) are component records. They are
+//! saved with the footprint but are not user fields: [`Footprint::user_fields`] and `prop()` skip
+//! them, so the BOM, field outputs and the `[fields]` mapping never list them.
+//!
+//! A number is stored with its unit, as KiCad writes it (`5%`, `2000h`). Reading accepts an
+//! optional leading `±`, the unit with or without a space, and KiCad's `~` for no value. Text
+//! that is present but is not a number is an error ([`ParamError::Unparsable`]), never `None`.
+
+use std::collections::BTreeMap;
 
 use crate::board::Footprint;
 use crate::footprint::Field;
@@ -16,7 +26,7 @@ use crate::footprint::Field;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParamType {
     Text,
-    /// A number in the given unit (for example `%` or `h`); the unit is not part of the text.
+    /// A number in the given unit (for example `%` or `h`), stored after the number.
     Number { unit: String },
     Link,
 }
@@ -37,7 +47,7 @@ pub enum ParamError {
     Type { name: String, expected: ParamType },
     /// A number that is not finite.
     NotFinite(String),
-    /// A stored number text that does not parse.
+    /// Field text that is present but is not a number of the parameter's type.
     Unparsable { name: String, text: String },
     /// The name belongs to a built-in parameter, which cannot be redefined.
     Reserved(String),
@@ -56,17 +66,17 @@ impl std::fmt::Display for ParamError {
 }
 impl std::error::Error for ParamError {}
 
-/// One parameter as listed by [`parameters`].
+/// One parameter as listed by [`parameters`]. `value` is `Ok(None)` when the parameter has no
+/// text, and an error when the text is present but cannot be read as its type.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parameter {
     pub name: String,
     pub ty: ParamType,
-    /// `None` when the parameter has no text.
-    pub value: Option<ParamValue>,
+    pub value: Result<Option<ParamValue>, ParamError>,
 }
 
 /// An alternate manufacturer part of a component.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct AltPart {
     pub manufacturer: String,
     pub manufacturer_part_number: String,
@@ -77,6 +87,8 @@ pub const BUILTIN: [&str; 5] = ["Value", "Tolerance", "Rating", "Manufacturer", 
 
 const ALT_PREFIX: &str = "Alternate Part ";
 const TYPE_SUFFIX: &str = ":type";
+/// KiCad's placeholder for a field with no value.
+const NO_VALUE: &str = "~";
 
 fn builtin_name(name: &str) -> Option<&'static str> {
     BUILTIN.iter().copied().find(|b| b.eq_ignore_ascii_case(name))
@@ -89,9 +101,19 @@ fn builtin_type(name: &str) -> Option<ParamType> {
     }
 }
 
-/// Names reserved for the store itself: type records and alternate parts.
-fn is_reserved(name: &str) -> bool {
-    name.ends_with(TYPE_SUFFIX) || name.starts_with(ALT_PREFIX)
+fn starts_with_ci(name: &str, prefix: &str) -> bool {
+    name.get(..prefix.len()).is_some_and(|h| h.eq_ignore_ascii_case(prefix))
+}
+
+fn ends_with_ci(name: &str, suffix: &str) -> bool {
+    name.len() >= suffix.len() && name.get(name.len() - suffix.len()..).is_some_and(|t| t.eq_ignore_ascii_case(suffix))
+}
+
+/// True for the component's own records: a parameter's type (`<name>:type`) and the alternate
+/// parts (`Alternate Part ...`), matched case-insensitively. They are not parameters or user
+/// fields, and a user parameter cannot take one of these names.
+pub fn is_record_name(name: &str) -> bool {
+    starts_with_ci(name, ALT_PREFIX) || ends_with_ci(name, TYPE_SUFFIX)
 }
 
 fn field_index(fp: &Footprint, name: &str) -> Option<usize> {
@@ -136,7 +158,18 @@ pub fn param_type(fp: &Footprint, name: &str) -> Option<ParamType> {
     }
 }
 
-/// The value of parameter `name`; `Ok(None)` when it has no text.
+/// A number from a Number field's text: an optional leading `±` (or `+-`), the number, and the
+/// unit as a suffix, with or without a space (`±1%`, `1 %`, `1%`). None if no finite number is
+/// left.
+fn parse_number(text: &str, unit: &str) -> Option<f64> {
+    let t = text.trim();
+    let t = t.strip_prefix('±').or_else(|| t.strip_prefix("+-")).unwrap_or(t).trim_start();
+    let t = t.strip_suffix(unit).unwrap_or(t).trim_end();
+    t.parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
+/// The value of parameter `name`; `Ok(None)` when it has no text. A number whose text is `~` or
+/// blank has no value; other text that is not a number is an error.
 pub fn get_param(fp: &Footprint, name: &str) -> Result<Option<ParamValue>, ParamError> {
     let ty = param_type(fp, name).ok_or_else(|| ParamError::Unknown(name.to_owned()))?;
     let text = if builtin_name(name) == Some("Value") {
@@ -144,30 +177,34 @@ pub fn get_param(fp: &Footprint, name: &str) -> Result<Option<ParamValue>, Param
     } else {
         field_index(fp, name).map(|i| fp.fields[i].text.clone()).unwrap_or_default()
     };
-    if text.is_empty() {
+    let absent = match ty {
+        ParamType::Number { .. } => matches!(text.trim(), "" | NO_VALUE),
+        _ => text.is_empty(),
+    };
+    if absent {
         return Ok(None);
     }
-    Ok(Some(match ty {
+    Ok(Some(match &ty {
         ParamType::Text => ParamValue::Text(text),
         ParamType::Link => ParamValue::Link(text),
-        ParamType::Number { .. } => match text.trim().parse::<f64>() {
-            Ok(n) if n.is_finite() => ParamValue::Number(n),
-            _ => return Err(ParamError::Unparsable { name: name.to_owned(), text }),
+        ParamType::Number { unit } => match parse_number(&text, unit) {
+            Some(n) => ParamValue::Number(n),
+            None => return Err(ParamError::Unparsable { name: name.to_owned(), text }),
         },
     }))
 }
 
 /// Set the value of parameter `name`. The value must have the parameter's type; a number is
-/// stored as its shortest exact text.
+/// stored as its shortest exact text followed by the unit (`5%`).
 pub fn set_param(fp: &mut Footprint, name: &str, v: ParamValue) -> Result<(), ParamError> {
     let ty = param_type(fp, name).ok_or_else(|| ParamError::Unknown(name.to_owned()))?;
     let text = match (&ty, v) {
         (ParamType::Text, ParamValue::Text(s)) | (ParamType::Link, ParamValue::Link(s)) => s,
-        (ParamType::Number { .. }, ParamValue::Number(n)) => {
+        (ParamType::Number { unit }, ParamValue::Number(n)) => {
             if !n.is_finite() {
                 return Err(ParamError::NotFinite(name.to_owned()));
             }
-            format!("{n}")
+            format!("{n}{unit}")
         }
         _ => return Err(ParamError::Type { name: name.to_owned(), expected: ty }),
     };
@@ -187,12 +224,13 @@ fn store_text(fp: &mut Footprint, name: &str, text: &str) {
 }
 
 /// Define a user parameter of type `ty`. It starts with no text if it does not exist yet, and
-/// an existing field of that name becomes a parameter of that type. Built-in names are reserved.
+/// an existing field of that name becomes a parameter of that type. Built-in names and the
+/// component's records are reserved.
 pub fn define_param(fp: &mut Footprint, name: &str, ty: ParamType) -> Result<(), ParamError> {
     if builtin_name(name).is_some() {
         return Err(ParamError::Reserved(name.to_owned()));
     }
-    if is_reserved(name) {
+    if is_record_name(name) {
         return Err(ParamError::Unknown(name.to_owned()));
     }
     if field_index(fp, name).is_none() {
@@ -208,11 +246,11 @@ pub fn parameters(fp: &Footprint) -> Vec<Parameter> {
     let mut out = Vec::new();
     for name in BUILTIN {
         let ty = builtin_type(name).expect("built-in parameter has a type");
-        out.push(Parameter { name: name.to_owned(), ty, value: get_param(fp, name).ok().flatten() });
+        out.push(Parameter { name: name.to_owned(), ty, value: get_param(fp, name) });
     }
-    for f in fp.user_fields().filter(|f| !is_reserved(&f.name)) {
+    for f in fp.user_fields() {
         let ty = param_type(fp, &f.name).unwrap_or(ParamType::Text);
-        out.push(Parameter { name: f.name.clone(), ty, value: get_param(fp, &f.name).ok().flatten() });
+        out.push(Parameter { name: f.name.clone(), ty, value: get_param(fp, &f.name) });
     }
     out
 }
@@ -225,33 +263,61 @@ fn alt_name(n: usize, mpn: bool) -> String {
     }
 }
 
-/// The alternate manufacturer parts of the component, in order.
-pub fn alternates(fp: &Footprint) -> Vec<AltPart> {
-    let text = |name: &str| field_index(fp, name).map(|i| fp.fields[i].text.clone());
-    let mut out = Vec::new();
-    for n in 1.. {
-        let Some(manufacturer) = text(&alt_name(n, false)) else { break };
-        let manufacturer_part_number = text(&alt_name(n, true)).unwrap_or_default();
-        out.push(AltPart { manufacturer, manufacturer_part_number });
+/// The number and part of an alternate-part field name: `Alternate Part 3 Manufacturer` is
+/// `(3, false)`, `Alternate Part 3 Manufacturer Part Number` is `(3, true)`. Case-insensitive.
+fn alt_field(name: &str) -> Option<(usize, bool)> {
+    let rest = name.get(ALT_PREFIX.len()..).filter(|_| starts_with_ci(name, ALT_PREFIX))?;
+    let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+    let n: usize = rest[..digits].parse().ok().filter(|&n| n > 0)?;
+    let tail = rest[digits..].strip_prefix(' ')?;
+    if tail.eq_ignore_ascii_case("Manufacturer") {
+        Some((n, false))
+    } else if tail.eq_ignore_ascii_case("Manufacturer Part Number") {
+        Some((n, true))
+    } else {
+        None
     }
-    out
 }
 
-/// Append an alternate manufacturer part.
+/// The alternate parts by number. Numbers need not be contiguous: a gap never hides the parts
+/// after it.
+fn alt_table(fp: &Footprint) -> BTreeMap<usize, AltPart> {
+    let mut table: BTreeMap<usize, AltPart> = BTreeMap::new();
+    for f in &fp.fields {
+        if let Some((n, mpn)) = alt_field(&f.name) {
+            let part = table.entry(n).or_default();
+            if mpn {
+                part.manufacturer_part_number = f.text.clone();
+            } else {
+                part.manufacturer = f.text.clone();
+            }
+        }
+    }
+    table
+}
+
+/// The alternate manufacturer parts of the component, in number order.
+pub fn alternates(fp: &Footprint) -> Vec<AltPart> {
+    alt_table(fp).into_values().collect()
+}
+
+/// Append an alternate manufacturer part, numbered after the highest number in use.
 pub fn add_alternate(fp: &mut Footprint, alt: AltPart) {
-    let n = alternates(fp).len() + 1;
+    let n = alt_table(fp).keys().next_back().map_or(1, |&n| n + 1);
     write_text(fp, &alt_name(n, false), &alt.manufacturer);
     write_text(fp, &alt_name(n, true), &alt.manufacturer_part_number);
 }
 
-/// Remove the alternate at `index` (0-based) and renumber the others. False if there is none.
+/// Remove the alternate at `index` (0-based, in number order) and renumber the others from 1.
+/// False if there is none.
 pub fn remove_alternate(fp: &mut Footprint, index: usize) -> bool {
     let mut alts = alternates(fp);
     if index >= alts.len() {
         return false;
     }
     alts.remove(index);
-    fp.fields.retain(|f| !f.name.starts_with(ALT_PREFIX));
+    // Every alternate field goes, whatever its number, so no gap can keep one from being removed.
+    fp.fields.retain(|f| alt_field(&f.name).is_none());
     for a in alts {
         add_alternate(fp, a);
     }
@@ -267,18 +333,22 @@ pub fn reflect_text(fp: &Footprint, name: &str) -> String {
     }
 }
 
-/// The number a `Reflect` property of a numeric parameter reads; `None` when there is no text.
+/// The number a `Reflect` property of a numeric parameter reads. None when there is no text. A
+/// `Reflect` read cannot carry an error, so text that is not a number also reads None here; the
+/// error is reported by [`parameters`] and by [`reflect_set_number`], which refuses to clear it.
 pub fn reflect_number(fp: &Footprint, name: &str) -> Option<f64> {
-    match get_param(fp, name).ok().flatten() {
-        Some(ParamValue::Number(n)) => Some(n),
+    match get_param(fp, name) {
+        Ok(Some(ParamValue::Number(n))) => Some(n),
         _ => None,
     }
 }
 
-/// Write a numeric parameter from a `Reflect` property; `None` clears the text.
+/// Write a numeric parameter from a `Reflect` property; `None` clears the text. Clearing does not
+/// discard text that is present but not a number: that is an error, and the text is kept.
 pub fn reflect_set_number(fp: &mut Footprint, name: &str, n: Option<f64>) -> Result<(), ParamError> {
     match n {
         None => {
+            get_param(fp, name)?;
             store_text(fp, name, "");
             Ok(())
         }
