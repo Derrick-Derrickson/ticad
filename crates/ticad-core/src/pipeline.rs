@@ -16,7 +16,8 @@ use crate::jobs::{JobClass, JobCtx, Jobs};
 use crate::snapshot::{Latest, Part, Snapshot};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use ticad_model::{LayerId, Rect};
 
 /// Name of a stage, unique within a pipeline.
@@ -65,6 +66,8 @@ struct Shared {
     deps: Vec<Vec<usize>>,
     dependents: Vec<Vec<usize>>,
     state: Mutex<State>,
+    /// Signalled whenever a stage publishes a result (see `Pipeline::wait_stage`).
+    published: Condvar,
 }
 
 #[derive(Default)]
@@ -170,6 +173,7 @@ impl Pipeline {
                     done: vec![None; n],
                     ..State::default()
                 }),
+                published: Condvar::new(),
             }),
         })
     }
@@ -189,6 +193,28 @@ impl Pipeline {
                 // A result for an older revision is no longer wanted.
                 sh.jobs.cancel(&sh.job_key(idx));
             }
+        }
+    }
+
+    /// Block until stage `key` has a result for the newest commit, or `timeout` passes. Returns
+    /// whether it has. A reader calls this only when the part it needs is not current yet; it
+    /// never computes a stage itself. Returns false at once for an unknown key.
+    pub fn wait_stage(&self, key: &str, timeout: Duration) -> bool {
+        let Some(idx) = self.shared.stages.iter().position(|s| s.key() == key) else {
+            return false;
+        };
+        let t0 = Instant::now();
+        let mut st = self.shared.lock();
+        loop {
+            if let Some(rev) = st.rev {
+                if st.ready(idx, rev) {
+                    return true;
+                }
+            }
+            let Some(left) = timeout.checked_sub(t0.elapsed()).filter(|d| !d.is_zero()) else {
+                return false;
+            };
+            st = self.shared.published.wait_timeout(st, left).unwrap().0;
         }
     }
 
@@ -258,6 +284,7 @@ impl Shared {
         }
         st.done[idx] = Some((rev, part));
         trim(&mut st);
+        self.published.notify_all();
         for &d in &self.dependents[idx] {
             if self.deps[d].iter().all(|&p| st.ready(p, rev)) {
                 self.start(d, rev);
