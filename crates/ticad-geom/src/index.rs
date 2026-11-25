@@ -1,5 +1,6 @@
 //! Spatial index of every copper object on a board, per copper layer.
 
+use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use crate::prim::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -383,7 +384,7 @@ impl CopperIndex {
             }
             for (gi, g) in f.board_graphics() {
                 if g.layer.is_copper() {
-                    let prims = graphic_prims(g);
+                    let prims = graphic_prims(&resolved_graphic(b, Some(f), g));
                     // Net-tie footprints: a copper graphic joins the nets of the pads it touches.
                     let mut nets: Vec<NetId> = Vec::new();
                     let tie = !f.net_tie_groups.is_empty();
@@ -413,7 +414,7 @@ impl CopperIndex {
                     item: ItemRef::Text(ti as u32),
                     net: NetId::NONE,
                     layers: LayerSet::single(t.layer),
-                    prims: text_prims(t),
+                    prims: text_prims(&resolved_text(b, None, t)),
                     fill: None,
                     bbox: Rect::EMPTY,
                     hole_only: false,
@@ -427,7 +428,7 @@ impl CopperIndex {
                     item: ItemRef::Graphic(gi as u32),
                     net: g.net,
                     layers: LayerSet::single(g.layer),
-                    prims: graphic_prims(g),
+                    prims: graphic_prims(&resolved_graphic(b, None, g)),
                     fill: None,
                     bbox: Rect::EMPTY,
                     hole_only: false,

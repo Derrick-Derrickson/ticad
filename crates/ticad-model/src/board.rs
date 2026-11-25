@@ -681,7 +681,7 @@ impl Board {
             r = r.union(&crate::geom::graphic_bbox(g));
         }
         for t in &self.texts {
-            for p in t.layout(Point::ZERO, 0.0).bbox {
+            for p in crate::annot::vars::resolved_text(self, None, t).layout(Point::ZERO, 0.0).bbox {
                 r.add_point(p);
             }
         }

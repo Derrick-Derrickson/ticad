@@ -52,6 +52,7 @@ fn board() -> Board {
         fields: vec![],
         uuid: "fp-U1".into(),
         component_class: vec![],
+        heights: Default::default(),
         private_layers: vec![],
     });
     b
