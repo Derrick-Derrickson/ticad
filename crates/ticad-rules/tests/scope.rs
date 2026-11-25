@@ -27,6 +27,7 @@ fn net(b: &mut Board, name: &str) -> NetId {
 
 fn pad(net: NetId) -> Pad {
     Pad {
+        mask_paste: Default::default(),
         number: "1".into(),
         kind: PadKind::Smd,
         shape: PadShape::Rect,
@@ -120,6 +121,8 @@ fn fixture() -> Fixture {
     let buried_via = ItemRef::Via(b.vias.push(via(sig, at(6, 6), (LayerId::inner(1), LayerId::inner(2)), "v-buried")).0);
 
     b.footprints.push(Footprint {
+        overrides: Default::default(),
+        mask_paste: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),
@@ -134,6 +137,7 @@ fn fixture() -> Fixture {
         graphics: vec![],
         private_layers: vec![],
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Attrs { mount: MountType::Smd, ..Default::default() },
         description: String::new(),
         keywords: String::new(),

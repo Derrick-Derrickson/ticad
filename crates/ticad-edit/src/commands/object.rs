@@ -9,7 +9,7 @@ use ticad_core::ops::{find_item, ItemRef};
 use ticad_core::{new_uuid, Op};
 use ticad_engine::command::Value as EValue;
 use ticad_engine::{Engine, Reply};
-use ticad_model::annot::{Barcode, Dimension, Table, TextItem};
+use ticad_model::annot::{Barcode, DimStyle, Dimension, Table, TextItem};
 use ticad_model::area::Area;
 use ticad_model::board::{Board, Footprint, Graphic, GraphicGeom, NetId, Pad, Shape, Track, TrackGeom, UnusedLayers, Via, Zone, ZoneConnection};
 use ticad_model::fab::FabNote;
@@ -357,8 +357,8 @@ fn pairs(props: &str) -> Result<Vec<(&str, String)>, String> {
 }
 
 /// A new item of a kind with default values. Pads belong to a footprint and have no default
-/// of their own.
-fn new_item(kind: ItemKind, uuid: String) -> Option<Item> {
+/// of their own. A new dimension takes the board's dimension defaults (T1.118).
+fn new_item(kind: ItemKind, uuid: String, dim_defaults: &DimStyle) -> Option<Item> {
     let z = Point::ZERO;
     Some(match kind {
         ItemKind::Track => Item::Track(Track {
@@ -383,6 +383,8 @@ fn new_item(kind: ItemKind, uuid: String) -> Option<Item> {
         }),
         ItemKind::Pad => return None,
         ItemKind::Footprint => Item::Footprint(Footprint {
+        overrides: Default::default(),
+        mask_paste: Default::default(),
             zones: Vec::new(),
             heights: Default::default(),
             sheet_path: String::new(),
@@ -397,6 +399,7 @@ fn new_item(kind: ItemKind, uuid: String) -> Option<Item> {
             graphics: Vec::new(),
             private_layers: Vec::new(),
             net_tie_groups: Vec::new(),
+            jumper_groups: Vec::new(),
             attrs: Attrs::default(),
             description: String::new(),
             keywords: String::new(),
@@ -442,7 +445,7 @@ fn new_item(kind: ItemKind, uuid: String) -> Option<Item> {
         ItemKind::FabNote => Item::FabNote(FabNote { uuid, ..Default::default() }),
         ItemKind::Region => Item::Region(BoardRegion { uuid, ..Default::default() }),
         ItemKind::Text => Item::Text(TextItem { uuid, ..Default::default() }),
-        ItemKind::Dimension => Item::Dimension(Dimension { uuid, ..Default::default() }),
+        ItemKind::Dimension => Item::Dimension(Dimension { uuid, style: dim_defaults.clone(), ..Default::default() }),
         ItemKind::Table => Item::Table(Table { uuid, ..Default::default() }),
         ItemKind::Barcode => Item::Barcode(Barcode { uuid, ..Default::default() }),
     })
@@ -451,7 +454,8 @@ fn new_item(kind: ItemKind, uuid: String) -> Option<Item> {
 fn add(e: &mut Engine, kind: &str, props: &str) -> Result<String, String> {
     let kind = kind_named(kind)?;
     let uuid = new_uuid();
-    let mut item = new_item(kind, uuid.clone()).ok_or_else(|| format!("object.add: a {} belongs to a footprint and is not added alone", kind.name()))?;
+    let dim_defaults = board(e)?.dim_defaults.clone();
+    let mut item = new_item(kind, uuid.clone(), &dim_defaults).ok_or_else(|| format!("object.add: a {} belongs to a footprint and is not added alone", kind.name()))?;
     for (name, text) in pairs(props)? {
         set_item_prop(e, &mut item, "object.add", name, &text)?;
     }

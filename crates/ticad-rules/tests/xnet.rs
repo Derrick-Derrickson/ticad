@@ -24,6 +24,7 @@ fn board(nets: &[&str], rules: &str) -> Board {
 
 fn pad(i: usize, net: NetId) -> Pad {
     Pad {
+        mask_paste: Default::default(),
         number: (i + 1).to_string(),
         kind: PadKind::Smd,
         shape: PadShape::Rect,
@@ -51,6 +52,8 @@ fn pad(i: usize, net: NetId) -> Pad {
 
 fn footprint(reference: &str, pads: &[NetId]) -> Footprint {
     Footprint {
+        overrides: Default::default(),
+        mask_paste: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),
@@ -65,6 +68,7 @@ fn footprint(reference: &str, pads: &[NetId]) -> Footprint {
         graphics: vec![],
         private_layers: Vec::new(),
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Attrs { mount: MountType::Smd, ..Default::default() },
         component_class: Vec::new(),
         description: String::new(),

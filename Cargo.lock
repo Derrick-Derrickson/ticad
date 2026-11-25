@@ -3718,6 +3718,7 @@ dependencies = [
  "ticad-mcp",
  "ticad-model",
  "ticad-render",
+ "ticad-sexpr",
 ]
 
 [[package]]
@@ -3753,6 +3754,7 @@ dependencies = [
  "serde",
  "ticad-geom",
  "ticad-model",
+ "ticad-rules",
  "tiny-skia",
  "toml",
 ]
