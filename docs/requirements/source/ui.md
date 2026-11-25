@@ -2126,8 +2126,8 @@
 
 ### Multi-core scaling of long operations
 - ID: REQ_UI_293
-- Statement: ticad shall complete full DRC, full zone fill, a connectivity rebuild and fabrication output on the largest reference board at least 5 times faster with 8 CPU cores than with 1 core.
-- Detail: Every long operation is split across all available cores; the factor is measured on the reference boards in CI. KiCad parallelises zone fill and parts of DRC with a thread pool; measured only when the machine is otherwise quiet.
+- Statement: ticad shall run full DRC, full zone fill, a connectivity rebuild and fabrication output on the largest reference board with a serial fraction of at most 10 per cent for each operation, and with identical results at every thread count.
+- Detail: The serial fraction is fitted by Amdahl's law to times at 1 thread and at each physical core count of a quiet measuring machine with at least 4 physical cores, threads pinned to separate cores. Ten per cent serial is about 4.0 times on 6 cores, 4.7 on 8 and 6.4 on 16, so the bound does not depend on the measuring machine. KiCad parallelises zone fill and parts of DRC with a thread pool.
 - Found in: KiCad partial; Altium unknown; OrCAD X unknown; Allegro X unknown
 - Sources: kicad:include/thread_pool.h; request:USR_013; request:USR_034
 - Was: USR_013, USR_034
