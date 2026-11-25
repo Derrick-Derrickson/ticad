@@ -369,6 +369,7 @@ impl Session {
         inv.reverse();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
         ticad_model::annot::leader::refresh_all(&mut self.board);
+        ticad_model::annot::table_gen::refresh_all(&mut self.board);
         Ok((inv, changes))
     }
 
@@ -546,6 +547,7 @@ impl Session {
         inv.reverse();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
         ticad_model::annot::leader::refresh_all(&mut self.board);
+        ticad_model::annot::table_gen::refresh_all(&mut self.board);
         (inv, changes)
     }
 
