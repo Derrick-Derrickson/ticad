@@ -111,6 +111,9 @@ pub struct Footprint {
     pub private_layers: Vec<LayerId>,
     /// Net-tie pad groups (`net_tie_pad_groups`): copper graphics may join these pads' nets.
     pub net_tie_groups: Vec<Vec<String>>,
+    /// Jumper pad groups (`ticad:jumper_groups`, see `read_jumper`): the pads of a group are
+    /// connected inside the part; connectivity joins the members that share a net (T1.117).
+    pub jumper_groups: Vec<Vec<String>>,
     /// Footprint attributes (`(attr smd exclude_from_pos_files dnp ...)`).
     pub attrs: Attrs,
     /// Free-text description (`descr`, or the `Description` property).
@@ -353,6 +356,35 @@ fn join_pieces(mut pieces: Vec<Vec<Point>>) -> Option<Vec<Vec<Point>>> {
         }
     }
     Some(rings)
+}
+
+/// Extension property (footprint node) holding the jumper pad groups: a list of groups, each a
+/// list of pad numbers.
+pub const JUMPER_KEY: &str = "jumper_groups";
+
+/// Read the `ticad:jumper_groups` property of footprint node `e` into `f`.
+pub fn read_jumper(e: &Sexpr, f: &mut Footprint) {
+    f.jumper_groups = match ext::get_value(e, JUMPER_KEY) {
+        Some(Value::List(groups)) => groups
+            .iter()
+            .filter_map(|g| match g {
+                Value::List(pads) => Some(pads.iter().filter_map(|p| if let Value::Str(s) = p { Some(s.clone()) } else { None }).collect()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+}
+
+/// Write the jumper pad groups of `f` into its footprint node `e`; the property is removed when
+/// there are none.
+pub fn write_jumper(e: &mut Sexpr, f: &Footprint) -> Result<(), ExtError> {
+    if f.jumper_groups.is_empty() {
+        ext::remove(e, JUMPER_KEY);
+        return Ok(());
+    }
+    let v = Value::List(f.jumper_groups.iter().map(|g| Value::List(g.iter().map(|p| Value::Str(p.clone())).collect())).collect());
+    ext::set_value(e, JUMPER_KEY, &v)
 }
 
 /// Read the `ticad:heights` property of footprint node `e` into `f`.

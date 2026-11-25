@@ -397,6 +397,7 @@ fn new_item(kind: ItemKind, uuid: String) -> Option<Item> {
             graphics: Vec::new(),
             private_layers: Vec::new(),
             net_tie_groups: Vec::new(),
+            jumper_groups: Vec::new(),
             attrs: Attrs::default(),
             description: String::new(),
             keywords: String::new(),

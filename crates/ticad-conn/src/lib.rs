@@ -320,6 +320,46 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
     NetFinal { labels, dangling, ratsnest }
 }
 
+/// Jumper pad groups (T1.117): the pads of one group that share a net are joined inside the part,
+/// as extra contacts of that net; pads of different nets are not joined by the group. Read only
+/// when some footprint has a group, so boards without groups take the same path as before.
+fn jumper_contacts(b: &Board, idx: &CopperIndex, nets: &[(NetId, Vec<u32>)], extra: &mut [Vec<(u32, u32)>]) {
+    if b.footprints.iter().all(|f| f.jumper_groups.is_empty()) {
+        return;
+    }
+    let mut pad_item: HashMap<(u32, u32), u32> = HashMap::new();
+    for (i, it) in idx.items.iter().enumerate() {
+        if let ItemRef::Pad { fp, pad } = it.item {
+            if !it.hole_only {
+                pad_item.insert((fp, pad), i as u32);
+            }
+        }
+    }
+    let net_ids: Vec<NetId> = nets.iter().map(|(n, _)| *n).collect();
+    for (fi, f) in b.footprints.iter().enumerate() {
+        for group in &f.jumper_groups {
+            let members: Vec<u32> = f
+                .pads
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| group.contains(&p.number))
+                .filter_map(|(pi, _)| pad_item.get(&(fi as u32, pi as u32)).copied())
+                .collect();
+            for (n, &a) in members.iter().enumerate() {
+                for &c in &members[n + 1..] {
+                    let net = idx.items[a as usize].net;
+                    if net.is_none() || net != idx.items[c as usize].net {
+                        continue;
+                    }
+                    let Ok(k) = net_ids.binary_search(&net) else { continue };
+                    let Ok(li) = nets[k].1.binary_search(&a) else { continue };
+                    extra[k].push((li as u32, c));
+                }
+            }
+        }
+    }
+}
+
 /// Which part of the board one run joins.
 pub(crate) struct Scope<'a> {
     /// The nets to join; `None` joins every net.
@@ -420,6 +460,8 @@ pub(crate) fn run(b: &Board, idx: &CopperIndex, scope: &Scope) -> Joined {
             }
         }
     }
+
+    jumper_contacts(b, idx, &nets, &mut extra);
 
     // Per-net joins.
     let outs = par_items(&nets, &NoCtx, |k, (net, members), _| net_join(idx, *net, members, &unit_out[net_units[k].clone()], &extra[k])).expect("no job to cancel");

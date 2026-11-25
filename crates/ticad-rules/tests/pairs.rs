@@ -33,6 +33,7 @@ fn board() -> Board {
         graphics: Vec::new(),
         private_layers: Vec::new(),
         net_tie_groups: Vec::new(),
+        jumper_groups: Vec::new(),
         attrs: Default::default(),
         description: String::new(),
         keywords: String::new(),

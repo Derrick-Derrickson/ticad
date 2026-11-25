@@ -45,6 +45,7 @@ fn footprint(uuid: &str, sheet_file: &str, sheet_name: &str, classes: &[&str]) -
         zones: vec![],
         private_layers: vec![],
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Default::default(),
         description: String::new(),
         keywords: String::new(),

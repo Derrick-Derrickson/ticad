@@ -1303,6 +1303,9 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
     if f.heights != o.heights {
         let _ = ticad_model::footprint::write_heights(&mut n, f);
     }
+    if f.jumper_groups != o.jumper_groups {
+        let _ = ticad_model::footprint::write_jumper(&mut n, f);
+    }
     n
 }
 

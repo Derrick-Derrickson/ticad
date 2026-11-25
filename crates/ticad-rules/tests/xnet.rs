@@ -65,6 +65,7 @@ fn footprint(reference: &str, pads: &[NetId]) -> Footprint {
         graphics: vec![],
         private_layers: Vec::new(),
         net_tie_groups: vec![],
+        jumper_groups: vec![],
         attrs: Attrs { mount: MountType::Smd, ..Default::default() },
         component_class: Vec::new(),
         description: String::new(),

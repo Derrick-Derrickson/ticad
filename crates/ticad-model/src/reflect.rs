@@ -107,7 +107,7 @@ pub trait Reflect: Sized + 'static {
 }
 
 // Deferred to later tasks (plain fields with no property yet): Pad `shape`, `drill`, `unused`;
-// Zone `teardrop`, `smoothing`, `keepout`; Footprint `attrs`, `props`, `net_tie_groups`;
+// Zone `teardrop`, `smoothing`, `keepout`; Footprint `attrs`, `props`, `net_tie_groups`, `jumper_groups`;
 // geometry-valued fields (outlines, fills, graphics).
 //
 // The rule scope language also has NetName, NetClass, Type and Via_Type. They need board context
