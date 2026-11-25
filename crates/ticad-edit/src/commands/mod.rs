@@ -3,6 +3,7 @@
 //! family registers itself below as it lands.
 
 use crate::Registry;
+use std::sync::Arc;
 use ticad_engine::{EngineError, Reply};
 
 pub mod board;
@@ -13,13 +14,19 @@ pub mod history;
 pub mod object;
 pub mod zone;
 pub mod route;
+pub mod script;
 pub mod silk;
 pub mod units;
 
 pub mod query;
 
-/// The registry holding every released command.
+/// The registry holding every released command, with the plugins found on the default plugin path.
 pub fn registry() -> Registry {
+    registry_with(script::PluginState::from_environment())
+}
+
+/// The registry of the core commands and the plugins found on `plugins`'s path.
+pub fn registry_with(plugins: Arc<script::PluginState>) -> Registry {
     let mut reg = Registry::new();
     board::register(&mut reg).expect("board command family");
     edit::register(&mut reg).expect("edit command family");
@@ -32,6 +39,8 @@ pub fn registry() -> Registry {
     group::register(&mut reg).expect("group command family");
     silk::register(&mut reg).expect("silk command family");
     units::register(&mut reg).expect("units command family");
+    script::register(&mut reg, plugins.clone()).expect("script command family");
+    script::register_plugins(&plugins, &mut reg);
     reg
 }
 

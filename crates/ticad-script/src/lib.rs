@@ -8,6 +8,7 @@
 // Without the `python` feature the interpreter-side state below is never read; that is expected.
 #![cfg_attr(not(feature = "python"), allow(dead_code))]
 
+pub mod plugin;
 mod interp;
 #[cfg(feature = "python")]
 mod board;
@@ -20,6 +21,8 @@ use std::thread::JoinHandle;
 use ticad_engine::command::Params;
 use ticad_engine::Reply;
 use ticad_model::board::Board;
+
+pub use plugin::{run_serving, Request};
 
 /// What a script may reach: registry commands, the tl command language and a snapshot of the
 /// board. Implementations block until the command has run; the interpreter lock is released for
