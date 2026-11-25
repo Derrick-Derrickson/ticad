@@ -255,7 +255,7 @@ fn path_geometry(r: &Route, steps: &[Step]) -> (Vec<Track>, Vec<Via>) {
                 head = *p;
             }
             Step::Via(l) => {
-                vs.push(Via { pos: head, size: r.via_size, drill: r.via_drill, layers: (LayerId::F_CU, LayerId::B_CU), net: r.net, locked: false, unused: Default::default(), padstack: Default::default(), uuid: String::new() });
+                vs.push(Via { pos: head, size: r.via_size, drill: r.via_drill, layers: (LayerId::F_CU, LayerId::B_CU), net: r.net, locked: false, unused: Default::default(), padstack: Default::default(), uuid: String::new(), drill_info: Default::default() });
                 layer = *l;
             }
         }

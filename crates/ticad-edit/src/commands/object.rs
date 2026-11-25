@@ -21,7 +21,7 @@ use ticad_model::numeric::{parse_angle, parse_length, LengthUnit, UDEG_PER_DEG};
 use ticad_model::padshape::PadShapeDef;
 use ticad_model::padstack::Padstack;
 use ticad_model::reflect::{Reflect, Unit, Value, ValueError, ValueType};
-use ticad_model::region::Region;
+use ticad_model::region::BoardRegion;
 use ticad_model::stack::Stackup;
 use ticad_model::units::{Nm, Point};
 use ticad_model::variant::Variant;
@@ -374,6 +374,7 @@ fn new_item(kind: ItemKind, uuid: String) -> Option<Item> {
             unused: UnusedLayers::default(),
             padstack: Padstack::default(),
             uuid,
+            drill_info: Default::default(),
         }),
         ItemKind::Pad => return None,
         ItemKind::Footprint => Item::Footprint(Footprint {
@@ -430,7 +431,7 @@ fn new_item(kind: ItemKind, uuid: String) -> Option<Item> {
         ItemKind::Variant => Item::Variant(Variant { uuid, ..Default::default() }),
         ItemKind::Group => Item::Group(Group { uuid, ..Default::default() }),
         ItemKind::FabNote => Item::FabNote(FabNote { uuid, ..Default::default() }),
-        ItemKind::Region => Item::Region(Region { uuid, ..Default::default() }),
+        ItemKind::Region => Item::Region(BoardRegion { uuid, ..Default::default() }),
         ItemKind::Text => Item::Text(TextItem { uuid, ..Default::default() }),
         ItemKind::Dimension => Item::Dimension(Dimension { uuid, ..Default::default() }),
         ItemKind::Table => Item::Table(Table { uuid, ..Default::default() }),

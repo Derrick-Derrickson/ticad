@@ -58,21 +58,22 @@ fn flex_stack() -> LayerStack {
     core.sub_type = "core".into();
     core.slab.material = "Polyimide".into();
     core.slab.epsilon_r = Some(3.4);
-    LayerStack {
-        layers: vec![
-            StackLayer::new("coverlay top", StackKind::Coverlay, 25_000),
-            StackLayer::new("F.Cu", StackKind::Copper, 35_000),
-            core,
-            StackLayer::new("B.Cu", StackKind::Copper, 35_000),
-            StackLayer::new("stiffener", StackKind::Stiffener, 100_000),
-            StackLayer::new("adhesive", StackKind::Adhesive, 25_000),
-            StackLayer::new("bend area", StackKind::BendArea, 0),
-            StackLayer::new("psa", StackKind::PressureSensitiveAdhesive, 50_000),
-        ],
-        via_plating: 25_000,
-        copper_finish: "None".into(),
-        dielectric_constraints: false,
-    }
+    let mut st = LayerStack::default();
+    st.layers = vec![
+        StackLayer::new("coverlay top", StackKind::Coverlay, 25_000),
+        StackLayer::new("F.Cu", StackKind::Copper, 35_000),
+        core,
+        StackLayer::new("B.Cu", StackKind::Copper, 35_000),
+        StackLayer::new("stiffener", StackKind::Stiffener, 100_000),
+        StackLayer::new("adhesive", StackKind::Adhesive, 25_000),
+        StackLayer::new("bend area", StackKind::BendArea, 0),
+        StackLayer::new("psa", StackKind::PressureSensitiveAdhesive, 50_000),
+    ];
+    st.via_plating = 25_000;
+    st.copper_finish = "None".into();
+    st.dielectric_constraints = false;
+    st.assign_uids();
+    st
 }
 
 /// The regions of a board, as a list in order.

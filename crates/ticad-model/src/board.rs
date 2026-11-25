@@ -4,7 +4,7 @@ use crate::area::RuleArea;
 use crate::store::{HasUuid, Store};
 use crate::layer::{LayerId, LayerSet};
 use crate::units::{Nm, Point, Rect};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 pub use crate::footprint::{Attrs, Field, FieldStyle, Footprint, MountType};
 pub use crate::pad::Pad;
@@ -104,26 +104,19 @@ pub struct Drill {
     /// Hole centre relative to the pad's copper centre (pad-local, unrotated). Note KiCad files
     /// store the opposite (shape offset from the hole); the reader converts.
     pub offset: Point,
-    /// Plating, drill tolerance and drill-chart symbol.
+    /// Drill tolerance and drill-chart symbol. Plating is not stored here: it is the pad's kind
+    /// (see `Pad::is_plated`).
     pub info: DrillInfo,
 }
 
-/// What a drilled hole carries beyond its size and offset. KiCad has no node for these, so they
-/// are kept in the `ticad:drill_info` extension property (see `drill_info.rs`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a drilled hole carries beyond its size, offset and plating. KiCad has no node for these,
+/// so they are kept in the `ticad:drill_info` extension property (see `drill_info.rs`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DrillInfo {
-    /// Plating state. A pad's default comes from its kind (non-plated for `np_thru_hole`).
-    pub plated: bool,
     /// Drill tolerance as (plus, minus) in nanometres, both non-negative.
     pub tolerance: Option<(Nm, Nm)>,
     /// Drill-chart symbol (figure or characters); empty when none is set.
     pub symbol: String,
-}
-
-impl Default for DrillInfo {
-    fn default() -> Self {
-        DrillInfo { plated: true, tolerance: None, symbol: String::new() }
-    }
 }
 
 /// KiCad's per-via/pad "remove unused layers" settings.
@@ -173,6 +166,8 @@ pub struct Via {
     /// Per-layer pad size (normal mode: `size` on every layer).
     pub padstack: crate::padstack::Padstack,
     pub uuid: String,
+    /// Drill tolerance and drill-chart symbol of the via's hole. Vias are always plated.
+    pub drill_info: DrillInfo,
 }
 
 impl Via {
@@ -525,8 +520,6 @@ pub struct Board {
     /// Differential pairs the user defined (REQ_RUL_035), stored with the design; inferred
     /// pairs are not stored (see `diffpair::all_pairs`).
     pub diff_pairs: Vec<crate::diffpair::DiffPair>,
-    /// Drill data of vias, keyed by via uuid. Only entries that differ from the default are kept.
-    pub via_drill_info: BTreeMap<String, DrillInfo>,
     /// Pin pairs the user defined (REQ_RUL_039, REQ_RTE_075), stored with the design.
     pub pin_pairs: Vec<crate::pinpair::PinPair>,
     /// Net groups, matched groups and group rules the user defined (REQ_RUL_038, REQ_RTE_069).

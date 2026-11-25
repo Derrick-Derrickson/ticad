@@ -304,12 +304,13 @@ fn stack_value(st: &LayerStack) -> Value {
 }
 
 fn stack_of(m: &BTreeMap<String, Value>) -> Option<LayerStack> {
-    Some(LayerStack {
-        layers: map_items(list_of(m, "layers")?)?.into_iter().map(layer_of).collect::<Option<Vec<_>>>()?,
-        via_plating: len_of(m, "via_plating")?,
-        copper_finish: s_of(m, "copper_finish")?.to_owned(),
-        dielectric_constraints: bool_of(m, "dielectric_constraints")?,
-    })
+    let mut st = LayerStack::default();
+    st.layers = map_items(list_of(m, "layers")?)?.into_iter().map(layer_of).collect::<Option<Vec<_>>>()?;
+    st.via_plating = len_of(m, "via_plating")?;
+    st.copper_finish = s_of(m, "copper_finish")?.to_owned();
+    st.dielectric_constraints = bool_of(m, "dielectric_constraints")?;
+    st.assign_uids();
+    Some(st)
 }
 
 fn region_value(r: &BoardRegion) -> Value {
