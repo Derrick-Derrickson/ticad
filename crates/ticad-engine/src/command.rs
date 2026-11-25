@@ -90,9 +90,19 @@ impl Engine {
     }
     /// Run the command `id` (or one of its aliases) with `params`.
     pub fn invoke(&mut self, id: &str, params: Params) -> Reply {
-        match self.dispatch.clone() {
+        // Only the outermost command may answer later: a command run by another command (a
+        // script, a plugin) needs its reply in hand, and the outer reply must stay its own.
+        let saved = self.defer_ok;
+        if self.invoke_depth > 0 {
+            self.defer_ok = false;
+        }
+        self.invoke_depth += 1;
+        let out = match self.dispatch.clone() {
             Some(d) => d.dispatch(self, id, params),
             None => Reply::error(format!("no command registry installed; cannot run '{id}'")),
-        }
+        };
+        self.invoke_depth -= 1;
+        self.defer_ok = saved;
+        out
     }
 }

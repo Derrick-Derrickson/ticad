@@ -114,6 +114,7 @@ pub struct Engine {
     /// Set by the commit thread while it runs a command: the command may answer later (see
     /// `Deferred`) instead of holding the commit thread.
     defer_ok: bool,
+    invoke_depth: usize,
     /// The later answer of the command that just ran, if it chose to give one.
     deferred: Option<Deferred>,
     /// Groups entered for editing, outermost first (editor state, not part of the board).
@@ -140,6 +141,7 @@ impl Engine {
     /// Allow (or not) the command about to run to answer later. Used by the commit thread.
     pub fn set_defer_ok(&mut self, on: bool) {
         self.defer_ok = on;
+        self.invoke_depth = 0;
     }
     /// The later answer the command that just ran asked for, if any.
     pub fn take_deferred(&mut self) -> Option<Deferred> {
@@ -180,7 +182,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, deferred: None, group_scope: Vec::new(), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), undo_depth: usize::MAX }
     }
 
     pub fn s(&self) -> R<&Session> {

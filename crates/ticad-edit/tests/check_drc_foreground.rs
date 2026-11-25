@@ -47,6 +47,12 @@ impl Dispatch for Commands {
                 s.replace_board(board);
                 Reply::text(format!("rev {}", s.rev()))
             }
+            "nested" => {
+                // Two nested checks: each must return its real report, not a deferral.
+                let a = engine.invoke("check.drc", Params::new().text("region", "0,0,100,100"));
+                let b = engine.invoke("check.drc", Params::new().text("region", "0,0,100,100"));
+                Reply::text(format!("outer own reply\n{}\n{}", a.text, b.text))
+            }
             "gate" => {
                 let _ = self.gate.lock().unwrap().recv_timeout(Duration::from_secs(30));
                 Reply::text("open")
@@ -105,4 +111,16 @@ fn check_drc_command_on_the_current_board_does_not_name_a_revision() {
     assert!(!r.is_error, "{}", r.text);
     assert!(r.text.starts_with("DRC "), "{}", r.text);
     assert!(!r.text.contains("for revision"), "{}", r.text);
+}
+
+#[test]
+fn nested_check_drc_returns_its_report_and_the_outer_reply_stays_its_own() {
+    let (h, _release, _dir) = handle("nested");
+    let r = h.invoke_wait("nested", Params::new());
+    assert!(!r.is_error, "{}", r.text);
+    assert!(r.text.starts_with("outer own reply\n"), "{}", r.text);
+    assert_eq!(r.text.matches("DRC ").count(), 2, "{}", r.text);
+    // The top-level check still defers and answers afterwards.
+    let r = h.invoke_wait("check.drc", drc());
+    assert!(r.text.starts_with("DRC "), "{}", r.text);
 }

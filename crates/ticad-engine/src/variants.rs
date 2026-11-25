@@ -116,6 +116,6 @@ impl Engine {
 
     fn variant_touched(&mut self) {
         self.scene = None;
-        self.drc_cache = None;
+        self.invalidate_drc();
     }
 }
