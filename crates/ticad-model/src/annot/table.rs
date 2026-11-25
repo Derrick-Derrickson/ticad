@@ -12,8 +12,9 @@ use crate::reflect::{Property, Reflect, Unit, Value, ValueError, ValueType};
 use crate::units::{fmt_mm, Nm, Point, NM_PER_MM};
 use ticad_sexpr::Sexpr;
 
-/// What a generated table is filled from. `None` is an ordinary, hand-written table. The
-/// generated sources are filled by T1.137; this task only stores the choice.
+/// What a table is filled from. `None` is an ordinary, hand-written table. The layer stack and
+/// the board characteristics are generated from the board (see `table_gen`); drills have their
+/// own task and are stored only.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TableSource {
     #[default]
@@ -24,6 +25,10 @@ pub enum TableSource {
 }
 
 impl TableSource {
+    /// Whether the cells are filled from the board by `table_gen`, so a hand edit would be lost.
+    pub fn is_generated(self) -> bool {
+        matches!(self, TableSource::LayerStack | TableSource::BoardCharacteristics)
+    }
     pub fn name(self) -> &'static str {
         match self {
             TableSource::None => "none",
@@ -432,7 +437,7 @@ fn wrong(property: &'static str, expected: ValueType) -> ValueError {
 impl Reflect for Table {
     const KIND: ItemKind = ItemKind::Table;
     fn properties() -> &'static [Property<Table>] {
-        static P: [Property<Table>; 5] = [
+        static P: [Property<Table>; 6] = [
             Property {
                 name: "Position",
                 ty: ValueType::Point,
@@ -484,6 +489,19 @@ impl Reflect for Table {
                         Ok(())
                     }
                     _ => Err(wrong("Line_Width", ValueType::Length)),
+                }),
+            },
+            Property {
+                name: "Source",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(t.source.name().to_owned()),
+                set: Some(|t, v| match v {
+                    Value::Str(s) => {
+                        t.source = TableSource::from_name(&s).ok_or(ValueError::Invalid { property: "Source", got: s })?;
+                        Ok(())
+                    }
+                    _ => Err(wrong("Source", ValueType::Str)),
                 }),
             },
             Property {

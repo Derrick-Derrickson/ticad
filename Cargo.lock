@@ -3732,6 +3732,7 @@ dependencies = [
 name = "ticad-engine"
 version = "0.2.0"
 dependencies = [
+ "arc-swap",
  "pollster",
  "rayon",
  "serde_json",

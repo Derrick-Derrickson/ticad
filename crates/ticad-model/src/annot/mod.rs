@@ -8,6 +8,7 @@ pub mod dimension;
 pub mod dimstyle;
 pub mod leader;
 pub mod table;
+pub mod table_gen;
 pub mod text;
 pub mod vars;
 

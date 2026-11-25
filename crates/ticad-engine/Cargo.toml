@@ -11,6 +11,7 @@ ticad-conn = { path = "../ticad-conn" }
 ticad-drc = { path = "../ticad-drc" }
 ticad-rules = { path = "../ticad-rules" }
 ticad-core = { path = "../ticad-core" }
+arc-swap = "1"
 ticad-route = { path = "../ticad-route" }
 ticad-render = { path = "../ticad-render" }
 ticad-gpu = { path = "../ticad-gpu" }
