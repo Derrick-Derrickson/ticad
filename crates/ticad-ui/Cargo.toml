@@ -10,6 +10,7 @@ ticad-render = { path = "../ticad-render" }
 ticad-model = { path = "../ticad-model" }
 ticad-dsl = { path = "../ticad-dsl" }
 ticad-agent = { path = "../ticad-agent" }
+ticad-core = { path = "../ticad-core" }
 wgpu = "30"
 winit = "0.30"
 egui = { version = "0.37", features = ["default_fonts"] }
