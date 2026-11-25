@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use ticad_core::Session;
+use ticad_model::item::ItemKind;
 use ticad_engine::command::Params;
 use ticad_engine::{Engine, Reply};
 use ticad_model::board::Board;
@@ -105,6 +106,11 @@ fn run(scripts: &Scripts, source: &str) -> ticad_script::ScriptResult {
     scripts.run(source).wait()
 }
 
+/// The lines of `out` that equal `line` exactly (a substring match could hit a different line).
+fn has_line(out: &str, line: &str) -> bool {
+    out.lines().any(|l| l == line)
+}
+
 // req: REQ_UI_224
 #[test]
 fn req_ui_224_script_reads_creates_modifies_deletes_any_object() {
@@ -117,52 +123,81 @@ fn req_ui_224_script_reads_creates_modifies_deletes_any_object() {
         &scripts,
         r#"import ticad
 board = ticad.board
-cases = [
-    ("track", "Width", "0.25mm"),
-    ("via", "Diameter", "0.7mm"),
-    ("footprint", "Reference", "R_NEW"),
-    ("zone", "Name", "renamed"),
-    ("graphic", "Width", "0.2mm"),
-    ("text", "Text", "hello"),
-]
-for kind, prop, new in cases:
-    obj = board.add(kind)
-    before = getattr(obj, prop)
-    setattr(obj, prop, new)
-    after = getattr(obj, prop)
-    print(f"changed {kind} {prop}: {before} -> {after}")
-    obj.delete()
-    print(f"deleted {kind}")
+
+def check(what, got, want):
+    if got != want:
+        raise AssertionError(f"{what}: got {got!r}, expected {want!r}")
+
+# The kinds with a Reflect table: the property changed, its value on a new object, the new value.
+# Every other kind has no properties yet, so it is only created and deleted.
+changes = {
+    "track": ("Width", "0.25", "0.3mm", "0.3"),
+    "via": ("Diameter", "0.6", "0.7mm", "0.7"),
+    "footprint": ("Reference", "", "R_NEW", "R_NEW"),
+    "zone": ("Name", "", "renamed", "renamed"),
+    "graphic": ("Width", "0.15", "0.2mm", "0.2"),
+    "text": ("Text", "", "hello", "hello"),
+}
 for kind in ticad.invoke("object.kinds").split():
     if kind == "pad":
-        try:
-            board.add("pad")
-        except RuntimeError as e:
-            print("pad needs a footprint")
         continue
     obj = board.add(kind)
-    print(f"created {kind} {obj.uuid}")
+    print(f"created {kind}")
+    if kind in changes:
+        prop, want_before, new, want_after = changes[kind]
+        before = getattr(obj, prop)
+        check(f"{kind} {prop} before", before, want_before)
+        setattr(obj, prop, new)
+        after = getattr(obj, prop)
+        check(f"{kind} {prop} after", after, want_after)
+        print(f"changed {kind} {prop}: {before} -> {after}")
     obj.delete()
-    print(f"deleted {kind} again")
+    print(f"deleted {kind}")
+
+# A pad belongs to a footprint, so it is never added alone: the change is made on a pad of the board.
+try:
+    board.add("pad")
+except RuntimeError as e:
+    print(f"pad add refused: {e}")
+pad = board.pads[0]
+old = getattr(pad, "Size")
+setattr(pad, "Size", "0.9mm 0.9mm")  # read back as "0.9 0.9"
+print(f"changed pad Size: {old} -> {getattr(pad, 'Size')}")
+setattr(pad, "Size", old)
+check("pad Size restored", getattr(pad, "Size"), old)
+print("restored pad Size")
+
+# The design settings: a change and its restoration.
+old = getattr(board.design, "rules.track_width")
+setattr(board.design, "rules.track_width", "0.15mm")  # read back as "0.15"
+print(f"changed design rules.track_width: {old} -> {getattr(board.design, 'rules.track_width')}")
+setattr(board.design, "rules.track_width", old)
+print("restored design rules.track_width")
 "#,
     );
     assert!(r.error.is_none(), "{:?}", r.error);
     let out = &r.output;
-    assert!(out.contains("changed track Width: "), "{out}");
-    assert!(out.contains(" -> 0.25"), "{out}");
-    assert!(out.contains("changed via Diameter: "), "{out}");
-    assert!(out.contains("changed footprint Reference: "), "{out}");
-    assert!(out.contains(" -> R_NEW"), "{out}");
-    assert!(out.contains(" -> renamed"), "{out}");
-    assert!(out.contains(" -> hello"), "{out}");
-    for kind in ["track", "via", "footprint", "zone", "graphic", "text", "table", "stackup", "barcode"] {
-        assert!(out.contains(&format!("deleted {kind}")), "{kind} was not deleted: {out}");
+    for kind in ItemKind::ALL.iter().map(|k| k.name()).filter(|k| *k != "pad") {
+        assert!(has_line(out, &format!("created {kind}")), "{kind} was not created: {out}");
+        assert!(has_line(out, &format!("deleted {kind}")), "{kind} was not deleted: {out}");
     }
-    assert!(out.contains("pad needs a footprint"), "{out}");
+    assert!(has_line(out, "changed track Width: 0.25 -> 0.3"), "{out}");
+    assert!(has_line(out, "changed via Diameter: 0.6 -> 0.7"), "{out}");
+    assert!(has_line(out, "changed footprint Reference:  -> R_NEW"), "{out}");
+    assert!(has_line(out, "changed zone Name:  -> renamed"), "{out}");
+    assert!(has_line(out, "changed graphic Width: 0.15 -> 0.2"), "{out}");
+    assert!(has_line(out, "changed text Text:  -> hello"), "{out}");
+    assert!(has_line(out, "changed pad Size: 2.4 2.4 -> 0.9 0.9"), "{out}");
+    assert!(has_line(out, "restored pad Size"), "{out}");
+    assert!(has_line(out, "changed design rules.track_width: 0.5 -> 0.15"), "{out}");
+    assert!(has_line(out, "restored design rules.track_width"), "{out}");
+    assert!(out.lines().any(|l| l.starts_with("pad add refused: ")), "{out}");
 
-    // Every step was a commit, and the board ends as it began.
+    // Each create, change and delete is one commit: 3 per kind with properties (create, change,
+    // delete), 2 per kind without (create, delete), 2 for the pad change and its restoration and 2
+    // for the design change and its restoration. A refused add commits nothing.
     let (after_file, after_steps) = host.state();
-    assert!(after_steps > before_steps, "the steps must be committed");
+    assert_eq!(after_steps - before_steps, 3 * 6 + 2 * 11 + 2 + 2, "every step must be one commit");
     assert_eq!(after_file, before_file, "the board must end unchanged");
 }
 
@@ -200,12 +235,20 @@ fn req_ui_224_collections_list_the_board() {
 print("tracks", len(ticad.board.tracks))
 print("first", ticad.board.tracks[0].uuid)
 print("footprints", len(ticad.board.footprints))
+head = ticad.board.tracks[0:2]
+print("slice", len(head), [t.uuid for t in head] == [t.uuid for t in list(ticad.board.tracks)[0:2]])
+try:
+    ticad.board.tracks["0"]
+except TypeError as e:
+    print("type error:", e)
 "#,
     );
     assert!(r.error.is_none(), "{:?}", r.error);
     assert!(r.output.contains(&format!("tracks {expected}\n")), "{}", r.output);
     assert!(r.output.contains("first "), "{}", r.output);
     assert!(r.output.contains("footprints "), "{}", r.output);
+    assert!(has_line(&r.output, &format!("slice {} True", expected.min(2))), "{}", r.output);
+    assert!(has_line(&r.output, "type error: track collection indices must be integers or slices, not str"), "{}", r.output);
 }
 
 // req: REQ_UI_224

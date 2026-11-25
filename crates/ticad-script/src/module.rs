@@ -43,6 +43,7 @@ pub(crate) fn ensure_module(py: Python<'_>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(invoke, &m)?)?;
     m.add_function(wrap_pyfunction!(tl, &m)?)?;
     m.add_function(wrap_pyfunction!(crate::board::board_uuids, &m)?)?;
+    m.add_function(wrap_pyfunction!(crate::board::board_kinds, &m)?)?;
     let source = std::ffi::CString::new(crate::board::PY_SOURCE).map_err(|e| PyValueError::new_err(e.to_string()))?;
     py.run(&source, Some(&m.dict()), None)?;
     modules.set_item("ticad", m)

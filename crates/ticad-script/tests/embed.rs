@@ -128,6 +128,19 @@ fn script_runs_on_its_own_thread() {
     assert_ne!(id, std::thread::current().id(), "the script must not run on the caller's thread");
 }
 
+/// Creating the `ticad` module runs no host command: the module lives as long as the interpreter,
+/// so a script on a host without the object commands (or a host that answers differently) must
+/// not change what the module holds.
+#[test]
+fn module_creation_runs_no_command() {
+    let host = Arc::new(ProbeHost { seen: Mutex::new(None) });
+    let scripts = Scripts::new(host.clone());
+    let r = scripts.run("import ticad\nprint('module ok')\n").wait();
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert!(r.output.contains("module ok"), "{}", r.output);
+    assert!(host.seen.lock().unwrap().is_none(), "importing ticad must not invoke a command");
+}
+
 #[test]
 fn script_cancel_interrupts_loop() {
     let scripts = Scripts::new(EngineHost::new());

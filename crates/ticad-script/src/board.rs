@@ -21,9 +21,25 @@ pub(crate) fn board_uuids(py: Python<'_>, kind: &str) -> PyResult<Vec<String>> {
     Ok(board.item_ids(kind).into_iter().filter_map(|id| board.item(id)).map(|item| item.uuid().to_owned()).collect())
 }
 
-/// Installed in the `ticad` module namespace once per interpreter; `invoke` and `board_uuids`
-/// are already defined there.
+/// The names of every object kind, in the order `object.kinds` lists them. Host-free: creating the
+/// module must not call the host, because the module is kept for the life of the interpreter.
+#[pyfunction]
+pub(crate) fn board_kinds() -> Vec<&'static str> {
+    ItemKind::ALL.iter().map(|k| k.name()).collect()
+}
+
+/// Installed in the `ticad` module namespace once per interpreter; `invoke`, `board_uuids` and
+/// `board_kinds` are already defined there. Creating the module runs no command.
 pub(crate) const PY_SOURCE: &str = r##"
+__doc__ = """The board from a script: `ticad.board`.
+
+Every object is an Item, addressed by its UUID. Reading an attribute gives the reply text of
+object.get, not a Python number: a length reads back as its millimetre digits without the unit
+(for example "0.25"), so lengths cannot be compared or added in Python without parsing. The text
+keeps the exact digits the board stores. Assigning sends object.set with the value's text;
+ticad.mm(text) appends the unit and keeps the digits exactly.
+"""
+
 def mm(value):
     """A length for a property. The text is kept as given, so ticad.mm("0.1") is exactly 0.1 mm."""
     return f"{value}mm"
@@ -79,7 +95,12 @@ class Collection:
         return iter([Item(self._kind, u) for u in self._uuids()])
 
     def __getitem__(self, index):
-        return Item(self._kind, self._uuids()[index])
+        uuids = self._uuids()
+        if isinstance(index, slice):
+            return [Item(self._kind, u) for u in uuids[index]]
+        if not isinstance(index, int):
+            raise TypeError(f"{self._kind} collection indices must be integers or slices, not {type(index).__name__}")
+        return Item(self._kind, uuids[index])
 
     def __repr__(self):
         return f"<{self._kind} collection>"
@@ -101,7 +122,7 @@ class Board:
     design settings."""
 
     def __init__(self):
-        self._plurals = {kind + "s": kind for kind in invoke("object.kinds").split()}
+        self._plurals = {kind + "s": kind for kind in board_kinds()}
         self.design = Design()
 
     def __getattr__(self, name):
