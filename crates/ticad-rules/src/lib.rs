@@ -5,11 +5,13 @@
 //! * `scope`: the condition-expression language and its evaluator.
 //! * `areas`: rule areas as scopes: item membership and the areas at a point.
 //! * `file`: the `.kicad_dru` reader and writer.
+//! * `exchange`: export of a rule set or a subset, and the plan for importing it into a board.
 //! * `diffpair`: differential pairs, inferred from names or defined by the user.
 //! * `profile`: capability profiles (named limits in a TOML file) as ordinary rules.
 //! * `pairs`: the clearance table by object-type pair (REQ_RUL_031).
 //! * `pinpair`: pin pairs, rule targets between two pads of one net.
 //! * `resolver`: clearance, hole clearance, item limits and the GPU encoding.
+//! * `trace`: the resolution trace behind a value (`explain_clearance`, `explain_item`).
 //! * `stored`: routing priority, corner style and via tenting, read by the router and the via tool.
 //! * `xnet`: extended nets, signal paths through two-pin series passives.
 //! * `sets`: named rule sets assigned by reference to nets and net classes (REQ_RUL_010).
@@ -17,6 +19,7 @@
 pub mod areas;
 pub mod compclass;
 pub mod diffpair;
+pub mod exchange;
 pub mod groups;
 pub mod file;
 pub mod model;
@@ -27,6 +30,7 @@ pub mod pairs;
 pub mod pinpair;
 pub mod resolver;
 pub mod scope;
+pub mod trace;
 pub mod stored;
 pub mod sets;
 pub mod xnet;

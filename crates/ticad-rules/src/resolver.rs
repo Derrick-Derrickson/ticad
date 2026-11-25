@@ -1,6 +1,8 @@
 //! Rule resolution: clearance, hole clearance, item limits and the GPU encoding.
 
 use crate::precedence::Level;
+use crate::trace::{record_considered, skip_below, step, LayerTrace, Rec, Recording, Reject, Resolved, Trace, Verdict};
+use crate::stored::{via_protection, StoredRule, ViaProtection};
 use crate::{areas::{AreaIndex, Membership}, model::{MinOptMax, RuleKind, RuleSet, Severity}, pairs::{object_type, ObjectType, PairTable}, scope::{area_names, AreaCache, Ctx, Subject}, xnet::{ExtendedNet, XNets}};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, CopperItem, ItemRef};
@@ -65,7 +67,10 @@ impl Resolver {
         match it {
             // Only pads (incl. footprint-level overrides) override clearance in KiCad's DRC;
             // a zone's own clearance drives the filler, not DRC.
-            ItemRef::Pad { fp, pad } => b.footprints[fp as usize].pads[pad as usize].clearance,
+            ItemRef::Pad { fp, pad } => {
+                let f = &b.footprints[fp as usize];
+                f.pads[pad as usize].effective(f).clearance
+            }
             _ => None,
         }
     }
@@ -127,7 +132,7 @@ impl Resolver {
             .filter_map(|c| c.clearance)
             .chain([b.rules.clearance, b.rules.min_clearance])
             .chain(b.zones.iter().map(|z| z.clearance))
-            .chain(b.footprints.iter().flat_map(|f| f.pads.iter().filter_map(|p| p.clearance)))
+            .chain(b.footprints.iter().flat_map(|f| f.pads.iter().filter_map(|p| p.effective(f).clearance)))
             .max()
             .unwrap_or(0)
             .max(max_custom)
@@ -143,53 +148,140 @@ impl Resolver {
     /// The clearance and the precedence level that supplied it (see `precedence`). This is the
     /// only place the clearance order is coded; `clearance` returns its value.
     pub fn clearance_source(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>) -> (Nm, Level) {
+        self.clearance_inner(b, a, c, layer, None)
+    }
+
+    /// `clearance_source` with the steps and the rules considered noted into `rec` (see `trace`).
+    /// The value and the level are the same with or without recording.
+    fn clearance_inner(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>, mut rec: Rec) -> (Nm, Level) {
         let min = b.rules.min_clearance;
-        let (la, lc) = (Self::local(b, a.item), Self::local(b, c.item));
-        if la.is_some() || lc.is_some() {
-            return (la.unwrap_or(0).max(lc.unwrap_or(0)).max(min), Level::PadOverride);
+        if let Some((v, src)) = pad_override(b, &[a.item, c.item]) {
+            if let Some(r) = rec.as_deref_mut() {
+                r.source = src;
+            }
+            step(&mut rec, Level::PadOverride, Some(v), true);
+            skip_below(&mut rec, Level::PadOverride);
+            return (v, Level::PadOverride);
         }
+        step(&mut rec, Level::PadOverride, None, false);
+        let mut hit = None;
         if self.has_custom_clearance {
             let ctx = Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas), maybe: None };
-            let mut hit = None;
-            for r in self.custom.iter() {
-                let Some(v) = r.value_on(&RuleKind::Clearance, layer, b).and_then(|v| v.min) else { continue };
-                if r.enabled && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
-                    hit = Some(v);
+            let tracing = rec.is_some();
+            let mut log = Vec::new();
+            for (i, r) in self.custom.iter().enumerate() {
+                if r.kind != RuleKind::Clearance {
+                    continue;
+                }
+                let Some(mo) = r.value_on(&RuleKind::Clearance, layer, b) else {
+                    if tracing {
+                        log.push((i, Some(Reject::Layer)));
+                    }
+                    continue;
+                };
+                let Some(v) = mo.min else {
+                    if tracing {
+                        log.push((i, Some(Reject::NoValue)));
+                    }
+                    continue;
+                };
+                if !r.enabled {
+                    if tracing {
+                        log.push((i, Some(Reject::Disabled)));
+                    }
+                } else if !r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                    if tracing {
+                        log.push((i, Some(Reject::Scope)));
+                    }
+                } else {
+                    hit = Some((i, v));
+                    if tracing {
+                        log.push((i, None));
+                    }
                 }
             }
-            if let Some(v) = hit {
-                // Custom rules override the board minimum (only local overrides are clamped).
-                return (v, Level::CustomRule);
-            }
+            record_considered(&mut rec, &self.custom, log, [hit.map(|h| h.0), None]);
         }
+        // Custom rules override the board minimum (only local overrides are clamped).
+        if let Some((i, v)) = hit {
+            if let Some(r) = rec.as_deref_mut() {
+                r.source = self.custom[i].name.clone();
+            }
+            step(&mut rec, Level::CustomRule, Some(v), true);
+            skip_below(&mut rec, Level::CustomRule);
+            return (v, Level::CustomRule);
+        }
+        step(&mut rec, Level::CustomRule, None, false);
+        // The diff-pair gap of the first net of the pair that sets one (a, then c).
         let mut implicit = None;
         if b.is_coupled_pair(a.net, c.net) {
             let gap = |n: NetId| b.net_params(n).filter(|k| k.diff_pair_gap > 0 && k.diff_pair_gap < k.clearance).map(|k| k.diff_pair_gap);
-            implicit = gap(a.net).or(gap(c.net));
+            implicit = gap(a.net).map(|g| (g, a.net)).or_else(|| gap(c.net).map(|g| (g, c.net)));
         }
         let nc = |n: NetId| b.net_clearance(n);
         // The pair table replaces the board default only: a net whose netclass sets its own
         // clearance keeps the netclass value. A differential-pair gap still takes precedence.
         let own = |n: NetId| b.net_params(n).is_some_and(|k| k.clearance_set);
         let cell = if own(a.net) || own(c.net) { None } else { self.table_cell(b, a.item, c.item) };
-        let (mut v, mut level) = match implicit {
-            Some(g) => (g, Level::PairGap),
-            None => match cell {
-                Some(g) => (g, Level::NetClass),
-                None => (nc(a.net).max(nc(c.net)), Level::NetClass),
-            },
+        // The base value, the level that gave it and the source naming the net whose class gave it.
+        let (base, level, base_src) = match implicit {
+            Some((g, n)) => (g, Level::PairGap, format!("{} diff pair gap", class_source(b, n))),
+            None => {
+                let v = cell.unwrap_or_else(|| nc(a.net).max(nc(c.net)));
+                let src = match cell {
+                    Some(_) => "object pair table".to_owned(),
+                    None => class_source(b, if nc(c.net) > nc(a.net) { c.net } else { a.net }),
+                };
+                (v, Level::NetClass, src)
+            }
         };
-        // Implicit results are max'ed with "classic" local clearances (zones) and the board min.
+        // The zone's own clearance (a zone fill item) is max'ed with the base value; when it is
+        // larger, the zone is the level and the source that decided the value.
+        let mut v = base;
+        let mut zone = None;
         for it in [a.item, c.item] {
-            if let ItemRef::ZoneFill { zone, .. } = it {
-                v = v.max(b.zones[zone as usize].clearance);
+            if let ItemRef::ZoneFill { zone: z, .. } = it {
+                let zc = b.zones[z as usize].clearance;
+                if zc > v {
+                    v = zc;
+                    zone = Some(z as usize);
+                }
             }
         }
-        if v < min {
-            v = min;
-            level = Level::BoardMinimum;
+        let lifted = zone.is_some();
+        if level == Level::PairGap {
+            step(&mut rec, Level::PairGap, Some(base), !lifted);
+            step(&mut rec, Level::NetClass, None, false);
+        } else {
+            step(&mut rec, Level::PairGap, None, false);
+            step(&mut rec, Level::NetClass, Some(base), !lifted);
         }
-        (v, level)
+        match zone {
+            Some(_) => step(&mut rec, Level::ZoneClearance, Some(v), v >= min),
+            None => step(&mut rec, Level::ZoneClearance, None, false),
+        }
+        if v < min {
+            if let Some(r) = rec.as_deref_mut() {
+                r.source = "board minimum clearance".to_owned();
+            }
+            step(&mut rec, Level::BoardMinimum, Some(min), true);
+            return (min, Level::BoardMinimum);
+        }
+        step(&mut rec, Level::BoardMinimum, None, false);
+        match zone {
+            Some(z) => {
+                if let Some(r) = rec.as_deref_mut() {
+                    r.source = format!("zone {} clearance", b.zones[z].name);
+                }
+                (v, Level::ZoneClearance)
+            }
+            None => {
+                if let Some(r) = rec.as_deref_mut() {
+                    r.source = base_src;
+                }
+                (v, level)
+            }
+        }
     }
 
     /// Upper bound on the clearance item `a` can require against *any* other item (sound:
@@ -304,7 +396,21 @@ impl Resolver {
     /// Solder mask expansion of pad `pad` of footprint `fp`: the pad's `mask_margin` in place of
     /// the board's `pad_to_mask`.
     pub fn mask_expansion(b: &Board, fp: u32, pad: u32) -> Nm {
-        b.footprints[fp as usize].pads[pad as usize].mask_margin.unwrap_or(b.rules.pad_to_mask)
+        let f = &b.footprints[fp as usize];
+        ticad_model::pad::resolve_mask_paste(b, f, &f.pads[pad as usize]).mask_margin
+    }
+
+    /// Whether the solder mask is open over via `via` (its position in `Board::vias`) on the
+    /// mask layer `mask`. The via's padstack value on that side decides when it is set; when it
+    /// is unset the stored via rule decides (`stored` is `stored_rules(b)`); with neither the
+    /// via is tented.
+    pub fn via_mask_open(b: &Board, stored: &[StoredRule], via: u32, mask: LayerId) -> bool {
+        let Some(v) = b.vias.nth(via as usize) else { return false };
+        let set = if mask == LayerId::F_MASK { v.padstack.protection.top } else { v.padstack.protection.bottom };
+        match set {
+            Some(s) => s.open,
+            None => via_protection(stored, b, via) == Some(ViaProtection::Open),
+        }
     }
 
     /// Thermal relief of pad `pad` of footprint `fp` connected to `zone`.
@@ -396,45 +502,75 @@ impl Resolver {
     /// by each matching enabled custom rule in priority order. Tools use `opt`, DRC `min`/`max`.
     pub fn value(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> MinOptMax {
         let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
-        self.overlay(&ctx, Self::default_value(b, kind, it.net), kind, layer)
+        self.overlay(&ctx, Self::default_value(b, kind, it.net), kind, layer, None).0
     }
 
-    /// The last matching enabled rule of `kind` that sets a limit (`min` or `max`), as KiCad's
-    /// highest-priority matching rule supplies the whole constraint.
-    fn limit_rule(&self, ctx: &Ctx, kind: &RuleKind, layer: Option<LayerId>) -> Option<(MinOptMax, Severity)> {
-        let mut out = None;
-        for r in self.custom.iter() {
-            if !r.enabled {
+    /// The custom rules that supply the limits and the preferred value of `kind` on `layer` for
+    /// the subject in `ctx`: the last matching enabled rule that sets a limit (`min` or `max`,
+    /// as KiCad's highest-priority matching rule supplies the whole constraint) and the last
+    /// matching rule that sets `opt`. Notes every rule of the kind into `rec` when recording.
+    fn winners(&self, ctx: &Ctx, kind: &RuleKind, layer: Option<LayerId>, mut rec: Rec) -> Winners {
+        let mut w = Winners::default();
+        let tracing = rec.is_some();
+        let mut log = Vec::new();
+        for (i, r) in self.custom.iter().enumerate() {
+            if &r.kind != kind {
                 continue;
             }
-            if let Some(v) = r.value_on(kind, layer, ctx.b) {
-                if (v.min.is_some() || v.max.is_some()) && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
-                    out = Some((v, r.severity));
+            let Some(v) = r.value_on(kind, layer, ctx.b) else {
+                if tracing {
+                    log.push((i, Some(Reject::Layer)));
                 }
+                continue;
+            };
+            let sets_limit = v.min.is_some() || v.max.is_some();
+            if !sets_limit && v.opt.is_none() {
+                if tracing {
+                    log.push((i, Some(Reject::NoValue)));
+                }
+                continue;
+            }
+            if !r.enabled {
+                if tracing {
+                    log.push((i, Some(Reject::Disabled)));
+                }
+                continue;
+            }
+            if !r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                if tracing {
+                    log.push((i, Some(Reject::Scope)));
+                }
+                continue;
+            }
+            if let Some(o) = v.opt {
+                w.opt = Some((i, o));
+            }
+            if sets_limit {
+                w.limit = Some((i, v));
+            }
+            if tracing {
+                log.push((i, None));
             }
         }
-        out
+        let applied = [w.limit.as_ref().map(|x| x.0), w.opt.map(|x| x.0)];
+        record_considered(&mut rec, &self.custom, log, applied);
+        w
     }
 
     /// `base` with the limits of the last matching limit rule (its `max` replaces, `min` falls
-    /// back to the base) and `opt` from the last matching rule that sets one.
-    fn overlay(&self, ctx: &Ctx, base: MinOptMax, kind: &RuleKind, layer: Option<LayerId>) -> MinOptMax {
-        let mut out = base.clone();
-        if let Some((v, _)) = self.limit_rule(ctx, kind, layer) {
-            out.min = v.min.or(base.min);
+    /// back to the base) and `opt` from the last matching rule that sets one. Also returns the
+    /// rules that supplied them.
+    fn overlay(&self, ctx: &Ctx, base: MinOptMax, kind: &RuleKind, layer: Option<LayerId>, rec: Rec) -> (MinOptMax, Winners) {
+        let w = self.winners(ctx, kind, layer, rec);
+        let mut out = base;
+        if let Some((_, v)) = &w.limit {
+            out.min = v.min.or(out.min);
             out.max = v.max;
         }
-        for r in self.custom.iter() {
-            if !r.enabled {
-                continue;
-            }
-            if let Some(o) = r.value_on(kind, layer, ctx.b).and_then(|v| v.opt) {
-                if r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
-                    out.opt = Some(o);
-                }
-            }
+        if let Some((_, o)) = w.opt {
+            out.opt = Some(o);
         }
-        out
+        (out, w)
     }
 
     /// The `MinOptMax` of a pair constraint (`diff_pair_width`, `diff_pair_gap`) on `layer` for
@@ -445,20 +581,136 @@ impl Resolver {
     pub fn pair_value(&self, b: &Board, kind: &RuleKind, a: Subject, c: Subject, layer: Option<LayerId>) -> Option<MinOptMax> {
         let (pos, neg) = ordered_pair(b, a, c)?;
         let ctx = Ctx { b, a: pos, bb: Some(neg), layer, cache: Some(&self.areas), maybe: None };
-        Some(self.overlay(&ctx, Self::default_value(b, kind, pos.net), kind, layer))
+        Some(self.overlay(&ctx, Self::default_value(b, kind, pos.net), kind, layer, None).0)
     }
 
     /// The (min, max) limits DRC enforces for `kind` on `it`; the same resolution as `value`.
     pub fn item_limits(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> (Option<Nm>, Option<Nm>) {
         let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
-        let v = self.overlay(&ctx, Self::default_limits(b, kind), kind, layer);
+        let (v, _) = self.overlay(&ctx, Self::default_limits(b, kind), kind, layer, None);
         (v.min, v.max)
     }
 
     /// Severity of the rule supplying the limits of `kind` (`Error` when none matches).
     pub fn severity(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> Severity {
         let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
-        self.limit_rule(&ctx, kind, layer).map_or(Severity::Error, |(_, s)| s)
+        self.winners(&ctx, kind, layer, None).limit.map_or(Severity::Error, |(i, _)| self.custom[i].severity)
+    }
+}
+
+impl Resolver {
+    /// The clearance between two copper items on each layer they share, with the steps, the
+    /// winning source and every rule considered (REQ_UI_142, REQ_UI_143, REQ_RUL_173). Produced
+    /// by the code path of `clearance_source`, so the values are the same. Empty when the items
+    /// share no layer.
+    pub fn explain_clearance(&self, b: &Board, a: &CopperItem, c: &CopperItem) -> Trace {
+        let layers = a
+            .layers
+            .intersect(c.layers)
+            .iter()
+            .map(|l| {
+                let mut rec = Recording::default();
+                let (value, level) = self.clearance_inner(b, copper_subject(a), copper_subject(c), Some(l), Some(&mut rec));
+                LayerTrace { layer: l, value, level, source: rec.source, steps: rec.steps, considered: rec.considered }
+            })
+            .collect();
+        Trace { layers }
+    }
+
+    /// Every rule kind that applies to the object `it` on `layer` (REQ_RUL_174): the board
+    /// default kinds and the kinds of the custom rules, each with the value `value` resolves and
+    /// the rule or default that supplied its limits and its preferred value.
+    pub fn explain_item(&self, b: &Board, it: Subject, layer: Option<LayerId>) -> Vec<Resolved> {
+        let mut kinds = vec![
+            RuleKind::TrackWidth,
+            RuleKind::ViaDiameter,
+            RuleKind::HoleSize,
+            RuleKind::AnnularWidth,
+            RuleKind::Clearance,
+            RuleKind::HoleClearance,
+            RuleKind::DiffPairWidth,
+            RuleKind::DiffPairGap,
+        ];
+        for r in self.custom.iter() {
+            if !kinds.contains(&r.kind) {
+                kinds.push(r.kind.clone());
+            }
+        }
+        let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
+        let mut out = Vec::new();
+        for kind in kinds {
+            if let (RuleKind::Clearance, Some((v, src))) = (&kind, pad_override(b, &[it.item])) {
+                out.push(Resolved {
+                    kind,
+                    value: MinOptMax { min: Some(v), opt: Some(v), max: None },
+                    limit_source: src.clone(),
+                    opt_source: src,
+                    considered: Vec::new(),
+                });
+                continue;
+            }
+            let base = Self::default_value(b, &kind, it.net);
+            let mut rec = Recording::default();
+            let (value, w) = self.overlay(&ctx, base.clone(), &kind, layer, Some(&mut rec));
+            let applies = base.min.is_some() || base.opt.is_some() || base.max.is_some() || rec.considered.iter().any(|c| c.verdict == Verdict::Applied);
+            if !applies {
+                continue;
+            }
+            let base_src = class_source(b, it.net);
+            let limit_source = w.limit.as_ref().map_or_else(|| base_src.clone(), |(i, _)| self.custom[*i].name.clone());
+            let opt_source = w.opt.as_ref().map_or(base_src, |(i, _)| self.custom[*i].name.clone());
+            out.push(Resolved { kind, value, limit_source, opt_source, considered: rec.considered });
+        }
+        out
+    }
+}
+
+/// The custom rules that supply the limits and the preferred value of one kind: indices into
+/// `custom` with the values they set.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Winners {
+    limit: Option<(usize, MinOptMax)>,
+    opt: Option<(usize, Nm)>,
+}
+
+/// The source of a board default value for `net`: its net class, or the board default.
+fn class_source(b: &Board, net: NetId) -> String {
+    match b.net_params(net) {
+        Some(k) if k.name != "Default" => format!("net class {}", k.name),
+        _ => "board default".to_owned(),
+    }
+}
+
+/// The pad-override clearance of the items (the largest pad override among them, ties going to
+/// the earlier item), clamped up to the board minimum, with its source: the pad that set it, or
+/// the board minimum when the clamp decided the value. `None` when no item is a pad with an
+/// override. This is the only place the override value and its clamp are computed.
+fn pad_override(b: &Board, items: &[ItemRef]) -> Option<(Nm, String)> {
+    let mut best: Option<(Nm, ItemRef)> = None;
+    for &it in items {
+        if let Some(l) = Resolver::local(b, it) {
+            if best.is_none_or(|(m, _)| l > m) {
+                best = Some((l, it));
+            }
+        }
+    }
+    let (raw, who) = best?;
+    let min = b.rules.min_clearance;
+    if raw < min {
+        Some((min, "board minimum clearance".to_owned()))
+    } else {
+        Some((raw, pad_name(b, who)))
+    }
+}
+
+/// The name of a pad for a trace: `reference.number`.
+fn pad_name(b: &Board, it: ItemRef) -> String {
+    match it {
+        ItemRef::Pad { fp, pad } => {
+            let f = &b.footprints[fp as usize];
+            format!("{}.{}", f.reference, f.pads[pad as usize].number)
+        }
+        _ => "object override".to_owned(),
     }
 }
 

@@ -2091,6 +2091,12 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Tests: req_out_111_leader_points_to_board_object_and_follows_it; req_brd_226_leader_with_callout_text;
   req_out_114_ordinate_dimensions_from_datum (moving the datum updates every value).
 - Review focus: the datum is an anchor like any other; leader text uses the common text layout.
+- Review fixes: leaders are stored on the board (`Board::leaders`), read and written as KiCad
+  `dimension (type leader)` nodes with the callout text, and saved; the callout (frame included)
+  and the tip anchor go to the `ticad:leader.<uuid>` extension property, and tips are refreshed on
+  load. Not done here, left to the planner to assign: an `Item` kind for leaders (the generic
+  object commands, undo of a removal; T1.143's `leader.add` needs it), and drawing leaders in the
+  renderer, the silkscreen checks and the outputs.
 
 #### T1.121 Barcodes and QR codes [M]
 - Requirements: REQ_BRD_232, REQ_LIB_050, REQ_OUT_126

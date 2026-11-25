@@ -41,7 +41,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = spec("board.open", "Open board", "Open a KiCad .kicad_pcb board and return a summary (outline, layers, rules, unrouted count).");
     s.keywords = ["open", "load", "file", "board", "pcb"].iter().map(|k| k.to_string()).collect();
     s.example = Some("board.open path=board.kicad_pcb".into());
-    s.params = vec![ParamSpec::required("path", ParamType::Text)];
+    s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Path to a .kicad_pcb file.")];
     s.mcp_name = Some("board_open".into());
     s.menu = Some("File/Open".into());
     reg.register(s, Box::new(|e: &mut Engine, p| reply(e.open(&PathBuf::from(p.str("path").unwrap_or_default())))))?;
@@ -49,7 +49,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = spec("board.save", "Save board", "Save the board in KiCad format, losslessly for untouched items, overwriting the opened file when the path is empty.");
     s.keywords = ["save", "write", "file", "board"].iter().map(|k| k.to_string()).collect();
     s.example = Some("board.save path=copy.kicad_pcb".into());
-    s.params = vec![ParamSpec::optional_keep("path", ParamType::Text)];
+    s.params = vec![ParamSpec::optional_keep("path", ParamType::Text).doc("Output path; omit to overwrite the opened file.")];
     s.mcp_name = Some("board_save".into());
     s.tl_short = Some("save".into());
     s.menu = Some("File/Save".into());
@@ -75,11 +75,15 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         ParamSpec::optional("layers", ParamType::Int, Value::Int(2)),
         text("planes"),
         text("outline"),
+        text("template"),
+        text("rules"),
     ];
     s.example = Some("board.new path=new.kicad_pcb layers=4 planes=In1.Cu,In2.Cu outline=0,0,60,45,r2".into());
     s.menu = Some("File/New".into());
     reg.register(s,
         Box::new(|e: &mut Engine, p| {
+            let template = p.str("template").filter(|x| !x.is_empty()).map(PathBuf::from);
+            let rules = p.str("rules").filter(|x| !x.is_empty()).map(PathBuf::from);
             let layers = match usize::try_from(p.int("layers").unwrap_or(2)) {
                 Ok(n) => n,
                 Err(_) => return Reply::error(format!("{} copper layers: use 1, 2, 4...", p.int("layers").unwrap_or(2))),
@@ -89,7 +93,23 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 Ok(o) => o,
                 Err(m) => return Reply::error(m),
             };
-            reply(e.new_board(Path::new(p.str("path").unwrap_or_default()), layers, &planes, outline))
+            reply(e.new_board_from(Path::new(p.str("path").unwrap_or_default()), template.as_deref(), rules.as_deref(), layers, &planes, outline))
+        }),
+    )?;
+
+    let mut s = spec("board.save_template", "Save board as template", "Write the current board without components, nets and routing as a template project named after the directory (outline, layers, title block, rules and mounting holes are kept).");
+    s.keywords = ["template", "save", "board", "rules", "new"].iter().map(|k| k.to_string()).collect();
+    s.params = vec![ParamSpec::required("path", ParamType::Text)];
+    s.example = Some("board.save_template path=templates/mine".into());
+    s.menu = Some("File/Save as template".into());
+    reg.register(s,
+        Box::new(|e: &mut Engine, p| {
+            let dir = PathBuf::from(p.str("path").unwrap_or_default());
+            let name = match dir.file_name().and_then(|n| n.to_str()) {
+                Some(n) => n.to_owned(),
+                None => return Reply::error(format!("{}: give a directory name", dir.display())),
+            };
+            reply(e.save_template(&dir, &name))
         }),
     )?;
 
@@ -101,9 +121,9 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     s.keywords = ["outline", "edge", "cuts", "shape", "board"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("File/Board outline".into());
     s.params = vec![
-        ParamSpec::optional_keep("rect", ParamType::NumList),
-        ParamSpec::optional("radius", ParamType::Num, Value::Num(0.0)).unit("mm"),
-        ParamSpec::optional_keep("points", ParamType::PointList),
+        ParamSpec::optional_keep("rect", ParamType::NumList).doc("Rectangle [x0, y0, x1, y1] in mm."),
+        ParamSpec::optional("radius", ParamType::Num, Value::Num(0.0)).unit("mm").doc("Corner radius in mm for the rectangle."),
+        ParamSpec::optional_keep("points", ParamType::PointList).doc("Or a polygon: [[x, y], ...] in mm."),
     ];
     s.mcp_name = Some("board_outline".into());
     s.tl_short = Some("outline".into());
@@ -138,7 +158,10 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     );
     s.keywords = ["netlist", "import", "schematic", "footprints", "nets"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("File/Import netlist".into());
-    s.params = vec![ParamSpec::required("path", ParamType::Text), ParamSpec::optional_keep("libs", ParamType::TextList)];
+    s.params = vec![
+        ParamSpec::required("path", ParamType::Text).doc("Path to the .net file."),
+        ParamSpec::optional_keep("libs", ParamType::TextList).doc("Extra footprint folders (.pretty libraries, or folders holding them or .kicad_mod files)."),
+    ];
     s.mcp_name = Some("netlist_import".into());
     s.tl_short = Some("netlist".into());
     s.example = Some("netlist.import path=board.net libs=lib1,lib2".into());

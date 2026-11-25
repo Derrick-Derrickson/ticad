@@ -343,7 +343,7 @@ fn push_skipped(out: &mut String, c: &Chunk) {
 }
 
 /// Equal in every field but the position in the file (which moves when rules are added above).
-fn same_rule(a: &Rule, b: &Rule) -> bool {
+pub(crate) fn same_rule(a: &Rule, b: &Rule) -> bool {
     let mut a = a.clone();
     a.priority = b.priority;
     a == *b

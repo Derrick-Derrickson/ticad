@@ -3,8 +3,9 @@
 
 use ticad_core::ops::{ItemRef, Op};
 use ticad_core::save;
-use ticad_model::annot::{dimension, Anchor, DimKind, Dimension};
+use ticad_model::annot::{dimension, Anchor, DimKind, DimStyle, Dimension};
 use ticad_model::item::ItemKind;
+use ticad_model::numeric::LengthUnit;
 use ticad_model::read;
 use ticad_model::units::Point;
 use ticad_sexpr::{parse, to_compact, Sexpr};
@@ -108,4 +109,27 @@ fn req_out_101_saved_anchored_dimension_keeps_its_other_children() {
     for name in ["gr_text", "format", "style", "locked", "type", "layer", "uuid", "orientation"] {
         assert_eq!(node.child(name), orig_node.child(name), "{name}");
     }
+}
+
+// req: REQ_OUT_103
+#[test]
+fn req_out_103_saved_node_takes_the_ticad_style_over_stale_kicad_fields() {
+    // The node says millimetres with a suffix and two decimals. The style is changed in ticad to
+    // inches with three decimals and no suffix; the save writes it into the node's format block,
+    // so KiCad shows what ticad shows.
+    let orig = read::from_sexpr(&parse(BOARD).unwrap()).unwrap();
+    let mut b = orig.clone();
+    b.dimensions[0].style = DimStyle { unit: LengthUnit::In, precision: Some(3), suffix: String::new(), ..DimStyle::default() };
+
+    let tree = save::update_tree(&parse(BOARD).unwrap(), &orig, &b);
+    let node = tree.children("dimension").find(|d| d.child_str("uuid") == Some("d-h")).expect("dimension node");
+    let format = node.child("format").expect("format block");
+    assert_eq!(format.child_f64("units"), Some(0.0));
+    assert_eq!(format.child_f64("precision"), Some(3.0));
+    assert_eq!(format.child_str("suffix"), Some(""));
+    // KiCad's own child of the block stays.
+    assert_eq!(format.child_f64("units_format"), Some(1.0));
+    // And the saved board reads the style back.
+    let back = read::from_sexpr(&parse(&to_compact(&tree)).unwrap()).unwrap();
+    assert_eq!(back.dimensions[0].style, b.dimensions[0].style);
 }
