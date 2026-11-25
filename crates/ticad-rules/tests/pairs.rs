@@ -19,6 +19,7 @@ fn board() -> Board {
     Arc::make_mut(&mut b.rules).clearance = DEFAULT;
     Arc::make_mut(&mut b.rules).min_clearance = 0;
     b.footprints.push(Footprint {
+        overrides: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),

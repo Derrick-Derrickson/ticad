@@ -1199,6 +1199,7 @@ fn footprint_node(b: &Board, nf: &NetFmtHandle, f: &Footprint) -> Sexpr {
     for p in &f.pads {
         n.as_list_mut().unwrap().push(pad_node(b, nf, f, p));
     }
+    ticad_model::footprint::write_overrides(&mut n, f);
     // Zones are written in board coordinates, as KiCad reads them.
     for z in &f.zones {
         n.as_list_mut().unwrap().push(zone_node(b, nf, &f.zone_on_board(z), None));
@@ -1301,6 +1302,9 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
         a.padstack.extra != c.padstack.extra || a.padstack.protection != c.padstack.protection || a.padstack.test_point != c.padstack.test_point
     }) {
         let _ = ticad_model::padstack::write_footprint(&mut n, f);
+    }
+    if f.overrides != o.overrides {
+        ticad_model::footprint::write_overrides(&mut n, f);
     }
     if f.heights != o.heights {
         let _ = ticad_model::footprint::write_heights(&mut n, f);

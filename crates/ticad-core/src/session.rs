@@ -2,7 +2,8 @@
 
 use crate::changes::ChangeSet;
 use crate::netfile;
-use crate::history::{EntryId, History};
+use crate::pipeline::Pipeline;
+use crate::history::{EntryId, History, Kind, Touched};
 pub use crate::history::Entry;
 use crate::snapshot::{Latest, Part, Snapshot};
 use crate::ops::{self, Op, OpError};
@@ -22,7 +23,8 @@ pub struct Session {
     hist: History,
     /// User recorded on commits made from now on.
     user: u32,
-    checkpoints: BTreeMap<String, Board>,
+    /// Named versions of the board; each shares its storage with the board it was taken from.
+    checkpoints: BTreeMap<String, Arc<Board>>,
     rev: u64,
     index: Option<(u64, Arc<CopperIndex>)>,
     /// Areas touched by each revision (None = the whole board), for incremental checks.
@@ -37,12 +39,25 @@ pub struct Session {
     subscribers: Vec<mpsc::Sender<Arc<ChangeSet>>>,
     /// The newest snapshot, shared with readers; republished after every commit.
     latest: Arc<Latest>,
+    /// The derived-data stages run after every commit, if any (see `set_pipeline`).
+    pipeline: Option<Arc<Pipeline>>,
     /// The netclass state the project file was last written with (or read from): a save writes
     /// the project file when the board's netclasses differ from it.
     saved_netclasses: netfile::NetclassState,
     /// Length of the net table when history last moved (a commit, undo or redo): names past it
     /// were interned since, and belong to the next commit.
     net_mark: usize,
+    /// Open commit scopes (nesting depth); commits made while one is open are held in `scope`.
+    scope_depth: usize,
+    /// Commits made inside the open scope, oldest first, not yet in the history.
+    scope: Vec<ScopedCommit>,
+}
+
+/// One commit made inside a scope: its inverse operations and the net names it interned.
+struct ScopedCommit {
+    inv: Vec<Op>,
+    nets: Vec<String>,
+    touched: Touched,
 }
 
 /// Bounding box of the geometry an op refers to on board `b` (None = unknown or everywhere).
@@ -172,7 +187,10 @@ impl Session {
             saved_rev: 0,
             subscribers: Vec::new(),
             latest,
+            pipeline: None,
             net_mark,
+            scope_depth: 0,
+            scope: Vec::new(),
         })
     }
 
@@ -186,15 +204,21 @@ impl Session {
         self.latest.load()
     }
 
+    /// Run `p`'s stages after every commit from now on, starting with the current board.
+    pub fn set_pipeline(&mut self, p: Arc<Pipeline>) {
+        p.on_commit(Arc::new(ChangeSet::whole_board(self.rev)));
+        self.pipeline = Some(p);
+    }
+
     /// Attach a derived part computed for revision `rev`. Refused (returns false) unless `rev`
     /// is the current revision, so a stale part is never published as current.
+    /// The check and the publish are one atomic step on `Latest`, so a pipeline worker that
+    /// attaches another part at the same time cannot be overwritten by this one.
     pub fn attach(&mut self, rev: u64, part: Part) -> bool {
-        let cur = self.latest.load();
-        if rev != self.rev || cur.rev != rev {
+        if rev != self.rev {
             return false;
         }
-        self.latest.store(Arc::new(cur.with_part(rev, part)));
-        true
+        self.latest.attach_if_current(rev, part)
     }
 
     /// The board as a `.kicad_pcb` tree, with every edit so far applied.
@@ -285,12 +309,18 @@ impl Session {
         self.hist.set_depth(n);
     }
 
+    /// The undo depth limit; `usize::MAX` when unlimited.
+    pub fn depth(&self) -> usize {
+        self.hist.depth()
+    }
+
     /// Apply a group of ops atomically (all or nothing); one undo step, titled by its operations.
     pub fn apply(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
         self.commit(None, group)
     }
 
     /// Apply a group of ops atomically as one history entry with the given title (the command).
+    /// Inside a commit scope the scope names the entry and this title is not used.
     pub fn apply_named(&mut self, title: &str, group: Vec<Op>) -> Result<(), SessionError> {
         self.commit(Some(title), group)
     }
@@ -300,6 +330,21 @@ impl Session {
         if group.is_empty() {
             return Ok(());
         }
+        let (inv, changes) = self.apply_group(group)?;
+        let nets = self.new_net_names();
+        if self.scope_depth > 0 {
+            self.scope.push(ScopedCommit { inv, nets, touched: touched_of(&changes) });
+        } else {
+            let title = title.map_or_else(|| label(&inv), str::to_owned);
+            self.hist.push(title, self.user, inv, nets, touched_of(&changes), Kind::Change);
+        }
+        self.touch(changes);
+        Ok(())
+    }
+
+    /// Apply a group of ops all or nothing: a failing op rolls back the ones before it and
+    /// returns its error. Returns the group's inverse (in undo order) and the change it made.
+    fn apply_group(&mut self, group: Vec<Op>) -> Result<(Vec<Op>, ChangeSet), SessionError> {
         let mut inv = Vec::with_capacity(group.len());
         let mut changes = ChangeSet::new(self.rev + 1);
         for op in group {
@@ -323,11 +368,127 @@ impl Session {
         }
         inv.reverse();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
-        let title = title.map_or_else(|| label(&inv), str::to_owned);
+        Ok((inv, changes))
+    }
+
+    /// Undo the newest edit of `user` that has not been undone yet, as a new commit of the
+    /// inverse operations, credited to `user`. Refused, with the user and the objects or settings
+    /// named, if a later commit by another user changed one of them. Returns false when `user`
+    /// has nothing to undo. With one user this is [`Session::undo`] on the newest entry.
+    pub fn undo_for(&mut self, user: u32) -> Result<bool, SessionError> {
+        let Some(i) = self.hist.undo_candidate(user) else { return Ok(false) };
+        let (id, title) = {
+            let c = self.hist.commit(i);
+            (c.entry.id, c.entry.title.clone())
+        };
+        self.check_clashes(i, user, &format!("undo user {user}'s change '{title}'"))?;
+        let flip = self.hist.flip_ops(i);
+        self.commit_flip(user, flip, format!("Undo {title}"), Kind::Undo(id))?;
+        Ok(true)
+    }
+
+    /// Redo the newest per-user undo of `user` that has not been redone yet: the edit it
+    /// reverted is applied again, as a new commit credited to `user`. Refused under the same
+    /// rule as [`Session::undo_for`]. Returns false when `user` has nothing to redo.
+    pub fn redo_for(&mut self, user: u32) -> Result<bool, SessionError> {
+        let Some(i) = self.hist.redo_candidate(user) else { return Ok(false) };
+        let (id, title) = {
+            let c = self.hist.commit(i);
+            (c.entry.id, c.entry.title.clone())
+        };
+        let base = title.strip_prefix("Undo ").unwrap_or(&title).to_owned();
+        self.check_clashes(i, user, &format!("redo user {user}'s change '{base}'"))?;
+        // The undo's flip operations are the ones that apply its reverted edit again.
+        let flip = self.hist.flip_ops(i);
+        self.commit_flip(user, flip, format!("Redo {base}"), Kind::Redo(id))?;
+        Ok(true)
+    }
+
+    /// Refuse a per-user undo or redo of the commit at `i` when a later applied commit by another
+    /// user changed one of the objects or settings it touches. `what` names the change in the error.
+    fn check_clashes(&self, i: usize, user: u32, what: &str) -> Result<(), SessionError> {
+        let target = self.hist.commit(i);
+        for later in self.hist.applied_after(i) {
+            if later.entry.user == user {
+                continue;
+            }
+            let clash = target.touched.clashes(&later.touched);
+            if !clash.is_empty() {
+                return Err(SessionError(format!("cannot {what}: user {} has since changed {}", later.entry.user, clash.join(", "))));
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply the stored flip operations of a per-user undo or redo all or nothing, and record the
+    /// result as a commit by `user` of kind `kind`. The board is unchanged when this fails.
+    fn commit_flip(&mut self, user: u32, flip: Vec<Op>, title: String, kind: Kind) -> Result<(), SessionError> {
+        // Names interned since history last moved belong to no entry: drop them first.
+        self.board.truncate_nets(self.net_mark);
+        let (inv, changes) = self.apply_group(flip)?;
         let nets = self.new_net_names();
-        self.hist.push(title, self.user, inv, nets);
+        self.hist.push(title, user, inv, nets, touched_of(&changes), kind);
         self.touch(changes);
         Ok(())
+    }
+
+    /// Open a commit scope: until the matching [`Session::end_scope`] or [`Session::abort_scope`],
+    /// every commit is applied and published as usual but held back from the history. Scopes
+    /// nest. Returns the mark that `abort_scope` takes to roll back this scope's own commits.
+    pub fn begin_scope(&mut self) -> usize {
+        self.scope_depth += 1;
+        self.scope.len()
+    }
+
+    /// Close a scope opened by [`Session::begin_scope`]. Closing the outermost scope makes the
+    /// commits made in it one history entry titled `title` (none if there were none). Nested
+    /// closes only decrease the depth: the outermost scope gives the entry.
+    pub fn end_scope(&mut self, title: &str) {
+        if self.scope_depth == 0 {
+            return;
+        }
+        self.scope_depth -= 1;
+        if self.scope_depth > 0 || self.scope.is_empty() {
+            return;
+        }
+        let commits = std::mem::take(&mut self.scope);
+        let mut inv = Vec::new();
+        let mut nets = Vec::new();
+        let mut touched = Touched::default();
+        for c in &commits {
+            nets.extend(c.nets.iter().cloned());
+            touched.items.extend(c.touched.items.iter().cloned());
+            touched.settings.extend(c.touched.settings.iter().cloned());
+        }
+        // Undo order: the last commit's inverse first.
+        for c in commits.into_iter().rev() {
+            inv.extend(c.inv);
+        }
+        self.hist.push(title.to_owned(), self.user, inv, nets, touched, Kind::Change);
+    }
+
+    /// Close a scope opened by [`Session::begin_scope`] whose command failed: the commits made
+    /// since `mark` are rolled back, and they leave no history entry.
+    pub fn abort_scope(&mut self, mark: usize) {
+        if self.scope_depth == 0 {
+            return;
+        }
+        self.scope_depth -= 1;
+        if self.scope.len() <= mark {
+            return;
+        }
+        let removed = self.scope.split_off(mark);
+        let mut inv = Vec::new();
+        let mut count = 0;
+        for c in removed.iter().rev() {
+            inv.extend(c.inv.iter().cloned());
+            count += c.nets.len();
+        }
+        self.board.truncate_nets(self.net_mark);
+        let (_, changes) = self.replay(inv);
+        self.board.truncate_nets(self.board.nets.len().saturating_sub(count));
+        self.net_mark = self.board.nets.len();
+        self.touch(changes);
     }
 
     /// Names interned since history last moved, which the commit being made takes over.
@@ -340,6 +501,7 @@ impl Session {
 
     /// Replace the whole board (e.g. accepting an agent's branch) as one revision.
     pub fn replace_board(&mut self, b: Board) {
+        self.scope.clear();
         self.board = b;
         self.net_mark = self.board.nets.len();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
@@ -385,6 +547,10 @@ impl Session {
     }
 
     pub fn undo(&mut self) -> bool {
+        // Commits held by an open scope are not in the history yet.
+        if !self.scope.is_empty() {
+            return false;
+        }
         let Some((i, g, nets)) = self.hist.step_back() else { return false };
         // Names interned since the last commit belong to no entry: drop them first.
         self.board.truncate_nets(self.net_mark);
@@ -398,6 +564,9 @@ impl Session {
     }
 
     pub fn redo(&mut self) -> bool {
+        if !self.scope.is_empty() {
+            return false;
+        }
         let Some((i, g, nets)) = self.hist.step_forward() else { return false };
         self.board.truncate_nets(self.net_mark);
         // The same names, in the same order, so they get the ids the commit's operations use.
@@ -414,6 +583,9 @@ impl Session {
     /// Move the board to the state after entry `id` (undoing or redoing as many steps as needed).
     /// Not a new entry. False if no such entry is kept.
     pub fn jump_to(&mut self, id: EntryId) -> bool {
+        if !self.scope.is_empty() {
+            return false;
+        }
         let Some(target) = self.hist.index_of(id).map(|i| i + 1) else { return false };
         while self.hist.applied() > target {
             self.undo();
@@ -441,16 +613,20 @@ impl Session {
             self.dirty.drain(..cut);
         }
         let changes = Arc::new(changes);
+        if let Some(p) = &self.pipeline {
+            p.on_commit(changes.clone());
+        }
         self.subscribers.retain(|tx| tx.send(changes.clone()).is_ok());
     }
 
     pub fn checkpoint(&mut self, name: &str) {
-        self.checkpoints.insert(name.to_owned(), self.board.clone());
+        self.checkpoints.insert(name.to_owned(), Arc::new(self.board.clone()));
     }
 
     pub fn restore(&mut self, name: &str) -> Result<(), SessionError> {
-        let b = self.checkpoints.get(name).ok_or_else(|| SessionError(format!("no checkpoint '{name}'")))?.clone();
-        self.board = b;
+        let b = self.checkpoints.get(name).ok_or_else(|| SessionError(format!("no checkpoint '{name}'")))?;
+        self.scope.clear();
+        self.board = Board::clone(b);
         self.net_mark = self.board.nets.len();
         self.hist.clear();
         self.touch_whole_board();
@@ -477,7 +653,7 @@ impl Session {
     }
 
     pub fn checkpoint_board(&self, name: &str) -> Option<&Board> {
-        self.checkpoints.get(name)
+        self.checkpoints.get(name).map(|b| b.as_ref())
     }
 
     /// Copper index for the current revision (rebuilt lazily).
@@ -543,6 +719,11 @@ impl Session {
 /// The netclass state of a board (what the project file holds of its rules).
 fn netclass_state(b: &Board) -> netfile::NetclassState {
     (b.rules.netclasses().to_vec(), b.rules.net_to_class().clone())
+}
+
+/// The objects a change set added, removed or changed, and the settings it changed.
+fn touched_of(c: &ChangeSet) -> Touched {
+    Touched { items: c.added.iter().chain(&c.removed).chain(&c.modified).cloned().collect(), settings: c.settings.clone() }
 }
 
 /// Describe an undo group by what the forward edit did (the group holds its inverse).

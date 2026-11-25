@@ -13,6 +13,8 @@
 //! memory is freed when the last holder drops it.
 
 use arc_swap::ArcSwap;
+use std::any::Any;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use ticad_conn::Connectivity;
 use ticad_drc::Violation;
@@ -32,6 +34,8 @@ pub enum Part {
     Index(Arc<CopperIndex>),
     Connectivity(Arc<Connectivity>),
     Violations(Arc<Vec<Violation>>),
+    /// The result of a pipeline stage (see `pipeline`), stored under the stage's key.
+    Stage(&'static str, Arc<dyn Any + Send + Sync>),
 }
 
 /// One revision of the board, as readers see it. Never changes after it is built.
@@ -42,12 +46,13 @@ pub struct Snapshot {
     index: Option<Tagged<Arc<CopperIndex>>>,
     connectivity: Option<Tagged<Arc<Connectivity>>>,
     violations: Option<Tagged<Arc<Vec<Violation>>>>,
+    stages: BTreeMap<String, Tagged<Arc<dyn Any + Send + Sync>>>,
 }
 
 impl Snapshot {
     /// A snapshot of revision `rev` with no derived parts yet.
     pub fn new(rev: u64, board: Arc<Board>) -> Snapshot {
-        Snapshot { rev, board, index: None, connectivity: None, violations: None }
+        Snapshot { rev, board, index: None, connectivity: None, violations: None, stages: BTreeMap::new() }
     }
 
     /// The copper index, if it was computed for this revision.
@@ -65,6 +70,11 @@ impl Snapshot {
         current(&self.violations, self.rev)
     }
 
+    /// The result of pipeline stage `key`, if it was computed for this revision.
+    pub fn stage(&self, key: &str) -> Option<&Arc<dyn Any + Send + Sync>> {
+        self.stages.get(key).filter(|t| t.rev == self.rev).map(|t| &t.value)
+    }
+
     /// This snapshot with `part` attached, tagged with `rev`, the revision the part was computed
     /// for. The accessors only return it while `rev` equals this snapshot's revision, so a part
     /// tagged with another revision is kept out of sight. The session checks `rev` before it
@@ -75,6 +85,9 @@ impl Snapshot {
             Part::Index(v) => s.index = Some(Tagged { rev, value: v }),
             Part::Connectivity(v) => s.connectivity = Some(Tagged { rev, value: v }),
             Part::Violations(v) => s.violations = Some(Tagged { rev, value: v }),
+            Part::Stage(key, v) => {
+                s.stages.insert(key.to_owned(), Tagged { rev, value: v });
+            }
         }
         s
     }
@@ -97,6 +110,20 @@ impl Latest {
     /// The newest snapshot. Takes no lock and does not wait for the writer.
     pub fn load(&self) -> Arc<Snapshot> {
         self.cur.load_full()
+    }
+
+    /// Attach `part` to the newest snapshot if it is still revision `rev`, in one atomic step.
+    /// Returns false (and changes nothing) when a newer revision was published meanwhile, so a
+    /// result computed for an old revision is never shown as current.
+    pub fn attach_if_current(&self, rev: u64, part: Part) -> bool {
+        let old = self.cur.rcu(|cur| {
+            if cur.rev == rev {
+                Arc::new(cur.with_part(rev, part.clone()))
+            } else {
+                cur.clone()
+            }
+        });
+        old.rev == rev
     }
 
     /// Publish `s` as the newest snapshot. Only the session (the single writer) calls this, so
