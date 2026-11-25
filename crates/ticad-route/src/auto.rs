@@ -22,11 +22,14 @@ pub struct AutoOptions {
     /// Copper layers tracks may use (None: [`Board::routing_layers`], i.e. not `power` planes).
     /// Vias still pass through every layer.
     pub layers: Option<Vec<LayerId>>,
+    /// Search only the four orthogonal directions: 90-degree corners (REQ_RUL_143). A target
+    /// off the grid is then reached by one final axis-aligned leg.
+    pub orthogonal: bool,
 }
 
 impl Default for AutoOptions {
     fn default() -> Self {
-        AutoOptions { pitch: 50_000, margin: 6_000_000, allow_vias: true, via_cost: 3_000_000.0, bend_cost: 300_000.0, max_cells: 4_000_000, layers: None }
+        AutoOptions { pitch: 50_000, margin: 6_000_000, allow_vias: true, via_cost: 3_000_000.0, bend_cost: 300_000.0, max_cells: 4_000_000, layers: None, orthogonal: false }
     }
 }
 
@@ -100,7 +103,7 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
                 }
                 let me = ticad_rules::Subject { item: ticad_geom::ItemRef::Track(u32::MAX), net: route.net, prims: &[] };
                 let them = ticad_rules::Subject { item: it.item, net: it.net, prims: &it.prims };
-                let req = if it.hole_only { res.hole_clearance(b, me, them, Some(l)) } else { res.clearance(b, me, them, Some(l)) };
+                let req = if it.hole_only { res.hole_clearance(b, me, false, them, true, Some(l)) } else { res.clearance(b, me, them, Some(l)) };
                 let reach = req + r + pitch;
                 let bb = it.bbox.inflate(reach);
                 if bb.max.x < rect.min.x || bb.max.y < rect.min.y || bb.min.x > rect.max.x || bb.min.y > rect.max.y {
@@ -138,7 +141,7 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
     // Board edge clearance and outline.
     let outline = crate::board_outline(b);
     let edges = ticad_drc::edge_prims(b);
-    let ec = b.rules.min_copper_edge_clearance as f64;
+    let ec = ticad_rules::Resolver::new(b).max_edge_clearance(b) as f64;
     // Edges: only cells near an edge primitive need the distance test.
     let near_edge: Vec<Vec<usize>> = edges
         .par_iter()
@@ -379,6 +382,9 @@ pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, tar
         }
         let d = dir[cur] as usize;
         for (k, (dx, dy)) in DIRS.iter().enumerate() {
+            if o.orthogonal && *dx != 0 && *dy != 0 {
+                continue;
+            }
             let (nx, ny) = (x as i64 + *dx as i64, y as i64 + *dy as i64);
             if nx < 0 || ny < 0 || nx as usize >= w || ny as usize >= h {
                 continue;
@@ -458,6 +464,16 @@ pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, tar
         last_dir = d;
     }
     let _ = last_dir;
+    // An orthogonal path ends on a grid cell: the leg to an off-grid target is one axis-aligned
+    // leg (corner at the target's x), so every track of the path stays orthogonal.
+    let at = steps.iter().rev().find_map(|s| match s {
+        Step::To(p) => Some(*p),
+        Step::Via(_) => None,
+    });
+    let at = at.unwrap_or(start);
+    if o.orthogonal && at.x != target.x && at.y != target.y {
+        steps.push(Step::To(Point::new(target.x, at.y)));
+    }
     // Finish exactly on the target centre.
     match steps.last() {
         Some(Step::To(p)) if *p == target => {}

@@ -4,12 +4,15 @@
 //! Duplicate uuids are also repaired at load (`read::dedup_uuids`), which reports them as
 //! findings of the same kind.
 //!
-//! Not yet checked: group members that do not exist. `Group` has no member list on main yet
-//! (it holds only a uuid), so there is nothing to check. Add a `Kind` and a check when it does.
+//! Net group members that do not exist (`Kind::GroupMemberMissing`) and group definitions that
+//! cannot be used (`Kind::GroupDefinition`) are checked from `netgroup`. Board regions that
+//! overlap (`Kind::RegionOverlap`) and bend lines that no flex region holds (`Kind::BendLine`)
+//! are checked from `region`.
 
 use crate::board::{Board, Footprint, NetId, PadKind};
 use crate::layer::{LayerId, LayerSet};
 use crate::read::ReadError;
+use crate::region;
 use std::collections::{BTreeMap, HashMap};
 
 /// What a finding is about.
@@ -29,6 +32,15 @@ pub enum Kind {
     NetUnused,
     /// A variant holds an overlay for a footprint uuid that is not on the board.
     VariantOrphan,
+    /// A net group member (net, differential pair or pin pair) that is not on the board.
+    GroupMemberMissing,
+    /// A net group or matched group definition that cannot be used: a duplicate group name, a
+    /// matched group naming no group, a second matched group for one group, a negative tolerance.
+    GroupDefinition,
+    /// Two board regions whose outlines share some area: a point there has two stacks.
+    RegionOverlap,
+    /// A bend line whose region is missing, rigid, or does not hold the line.
+    BendLine,
 }
 
 /// One problem found. `object` names what it is about: a uuid, a net name, a footprint pad.
@@ -152,6 +164,9 @@ pub fn check_integrity(board: &Board) -> Vec<Finding> {
         }
         refs.push((z.net, format!("zone {}", z.name)));
     }
+    for r in board.regions.iter() {
+        u.add(&r.uuid, owner(), || format!("region {}", r.name));
+    }
     for g in &board.graphics {
         u.add(&g.uuid, owner(), || "graphic".to_owned());
         if !valid.contains(g.layer) {
@@ -182,6 +197,32 @@ pub fn check_integrity(board: &Board) -> Vec<Finding> {
             if !placed.contains(component.as_str()) {
                 out.push(Finding::new(Kind::VariantOrphan, component, format!("variant {} has an entry for a component not on the board", v.name)));
             }
+        }
+    }
+
+    // A net group member (net, differential pair or pin pair) that is not on the board is kept in
+    // the definition and reported here, with the group as the object.
+    for (group, message) in crate::netgroup::missing_members(board) {
+        out.push(Finding::new(Kind::GroupMemberMissing, group, message));
+    }
+    for (group, message) in crate::netgroup::definition_problems(board) {
+        out.push(Finding::new(Kind::GroupDefinition, group, message));
+    }
+
+    // Regions partition the board: two regions that share area give a point two stacks. The
+    // finding names the first region by uuid.
+    let regions: Vec<&region::BoardRegion> = board.regions.iter().collect();
+    for (i, a) in regions.iter().enumerate() {
+        for b in &regions[i + 1..] {
+            if region::outlines_overlap(&a.outline, &b.outline) {
+                out.push(Finding::new(Kind::RegionOverlap, &a.uuid, format!("region {} overlaps region {} ({})", a.name, b.name, b.uuid)));
+            }
+        }
+    }
+    // A bend line is kept as the file has it; one that no flex region holds is reported here.
+    for bl in &board.bend_lines {
+        if let Some(e) = region::bend_line_problem(board, bl) {
+            out.push(Finding::new(Kind::BendLine, &bl.region, format!("bend line on region {}: {e}", bl.region)));
         }
     }
 

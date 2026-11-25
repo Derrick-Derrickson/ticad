@@ -42,10 +42,9 @@
 
 pub mod generated;
 pub mod serve;
+pub mod short;
 
-use ticad_engine::{parse_xy, Engine, EngineError, Reply};
-use ticad_model::{mm_f64, Point, Rect};
-use ticad_render::{LayerFilter, ViewRequest};
+use ticad_engine::{parse_xy, Engine, Reply};
 
 /// `outline X0,Y0 X1,Y1 [rR]` or `outline poly X,Y X,Y X,Y ...`
 pub fn parse_outline(rest: &[&str]) -> Result<ticad_engine::Outline, String> {
@@ -84,16 +83,6 @@ fn report(reply: Reply) -> LineResult {
     LineResult { line: String::new(), reply, needs_attention: attention, full: true }
 }
 
-fn t(r: Result<String, EngineError>) -> Reply {
-    match r {
-        Ok(s) => Reply::text(s),
-        Err(e) => Reply::error(e.0),
-    }
-}
-fn rp(r: Result<Reply, EngineError>) -> Reply {
-    r.unwrap_or_else(|e| Reply::error(e.0))
-}
-
 /// Execute one line of tl.
 pub fn exec_line(e: &mut Engine, line: &str) -> Option<LineResult> {
     let l = line.split_once('#').map_or(line, |(a, _)| a).trim();
@@ -111,10 +100,7 @@ fn is_prose(toks: &[&str]) -> bool {
     toks.len() >= 4 && toks[0].chars().next().is_some_and(|c| c.is_alphabetic()) && toks[0].chars().all(|c| c.is_alphanumeric() || c == '\'' || c == ',')
 }
 
-fn arg_xy(s: Option<&&str>) -> Result<(f64, f64), EngineError> {
-    s.and_then(|s| parse_xy(s)).ok_or_else(|| EngineError("expected X,Y in mm".into()))
-}
-
+/// Runs the tl word of a line: a short form, `done`, or a registry ID or alias.
 /// `raw` is the line without its comment (short forms); `full` is the original, for registry
 /// commands whose quoted values may contain `#`.
 fn run(e: &mut Engine, toks: &[&str], raw: &str, full: &str) -> LineResult {
@@ -123,305 +109,32 @@ fn run(e: &mut Engine, toks: &[&str], raw: &str, full: &str) -> LineResult {
     // Route-step images are suppressed in the language: the model asks with ?v when it wants to look.
     let saved = e.route_image.enabled;
     e.route_image.enabled = false;
-    let out = match cmd {
-        _ if cmd.starts_with('@') => {
-            let from = &cmd[1..];
-            let mut layer = None;
-            let mut width = None;
-            let mut net = None;
-            let mut i = 0;
-            while i < rest.len() {
-                let a = rest[i];
-                if a == "net" {
-                    net = rest.get(i + 1).copied();
-                    i += 1;
-                } else if let Some(w) = a.strip_prefix('w').and_then(|w| w.parse::<f64>().ok()) {
-                    width = Some(w);
-                } else {
-                    layer = Some(a);
-                }
-                i += 1;
-            }
-            let r = rp(e.route_begin(from, layer, width, net));
-            quiet(r)
-        }
-        ">" => {
-            let Some(target) = rest.first() else { return need(Reply::error("> needs a target")) };
-            let r = if let Some(pad) = target.strip_prefix('@') {
-                rp(e.route_to_pad(pad))
-            } else if let Some((dx, dy)) = parse_rel(target) {
-                match e.route.as_ref() {
-                    Some(r) => {
-                        let h = r.head;
-                        rp(e.route_to_pt(Point::new(h.x + mm_f64(dx), h.y + mm_f64(dy))))
-                    }
-                    None => Reply::error("no active route"),
-                }
-            } else {
-                match parse_xy(target) {
-                    Some((x, y)) => rp(e.route_to(x, y)),
-                    None => Reply::error(format!("bad target '{target}'")),
-                }
-            };
-            quiet(r)
-        }
-        ">!" => match rest.first().and_then(|t| parse_xy(t)) {
-            Some((x, y)) => quiet(rp(e.route_to_shove(x, y))),
-            None => need(Reply::error(">! X,Y (segment that shoves other nets' tracks)")),
-        },
-        ">>" => match rest.first() {
-            Some(t) => quiet(rp(e.route_auto(t))),
-            None => need(Reply::error(">> needs a target (@PAD or X,Y)")),
-        },
-        "?alt" => match (rest.first(), rest.get(1)) {
-            (Some(a), Some(b)) => need(rp(e.route_variants(a, b, rest.get(2).and_then(|n| n.parse().ok()).unwrap_or(4)))),
-            _ => need(Reply::error("?alt @FROM @TO [N]")),
-        },
-        "pick" => quiet(rp(e.route_pick(rest.first().and_then(|n| n.parse().ok()).unwrap_or(0)))),
-        "v" => quiet(rp(e.route_via(rest.first().copied().unwrap_or("B.Cu")))),
-        "u" => quiet(rp(e.route_undo(rest.first().and_then(|n| n.parse().ok()).unwrap_or(1)))),
-        "." | "c" => quiet(t(e.route_commit())),
-        "x" => quiet(t(e.route_abort())),
-        "mv" => {
-            let (Some(r), Ok((x, y))) = (rest.first(), arg_xy(rest.get(1))) else { return need(Reply::error("mv REF X,Y [rDEG]")) };
-            let rot = rest.get(2).and_then(|s| s.strip_prefix('r')).and_then(|s| s.parse().ok());
-            quiet(t(e.place(r, Some(x), Some(y), rot)))
-        }
-        "rot" => {
-            let (Some(r), Some(d)) = (rest.first(), rest.get(1).and_then(|s| s.parse().ok())) else { return need(Reply::error("rot REF DEG")) };
-            quiet(t(e.place(r, None, None, Some(d))))
-        }
-        "del" => match arg_xy(rest.first()) {
-            Ok((x, y)) => {
-                if rest.get(1) == Some(&"all") {
-                    return quiet(t(e.delete_all_at(Point::mm(x, y))));
-                }
-                let layer = match rest.get(1).map(|l| e.layer(l)).transpose() {
-                    Ok(l) => l,
-                    Err(err) => return need(Reply::error(err.0)),
-                };
-                quiet(t(e.delete_track_at(Point::mm(x, y), layer)))
-            }
-            Err(err) => need(Reply::error(err.0)),
-        },
-        "rip" => quiet(t(rest.first().map_or(Err(EngineError("rip NET".into())), |n| e.rip_net(n)))),
-        "fin" => {
-            let secs = rest.iter().find_map(|a| a.parse::<f64>().ok()).unwrap_or(120.0);
-            // `fin ... on F.Cu,B.Cu` limits this run's layers.
-            let on = rest.iter().position(|a| *a == "on").and_then(|i| rest.get(i + 1)).copied();
-            let saved = e.auto_layers.clone();
-            if let Some(l) = on {
-                if let Err(err) = e.set_auto_layers(Some(l)) {
-                    return need(Reply::error(err.0));
-                }
-            }
-            let r = e.finish(secs, !rest.contains(&"norip"));
-            e.auto_layers = saved;
-            report(t(r))
-        }
-        "autolayers" => report(t(e.set_auto_layers(rest.first().copied()))),
-        "zone" | "keepout" => {
-            let is_zone = toks[0] == "zone";
-            let (net, rest) = if is_zone { (rest.first().copied(), rest.get(1..).unwrap_or(&[])) } else { (None, rest) };
-            let usage = if is_zone {
-                "zone NET LAYER[,LAYER] [X0,Y0 X1,Y1 | poly X,Y ...] [clearance=0.2 min=0.25 priority=1 thermal=0.5,0.5 connect=thermal|solid|none islands=remove|keep|AREA name=N]"
-            } else {
-                "keepout LAYER[,LAYER] [X0,Y0 X1,Y1 | poly X,Y ...] [tracks=no vias=yes pads=yes pour=no footprints=yes name=N]"
-            };
-            let Some(layers) = rest.first() else { return need(Reply::error(usage)) };
-            let layers: Vec<String> = layers.split(',').map(str::to_owned).collect();
-            let (kv, shape): (Vec<&str>, Vec<&str>) = rest[1..].iter().partition(|w| w.contains('='));
-            let shape = if shape.is_empty() {
-                None
-            } else {
-                match parse_outline(&shape) {
-                    Ok(o) => Some(o),
-                    Err(_) => return need(Reply::error(usage)),
-                }
-            };
-            match ticad_engine::structure::ZoneSettings::parse(&kv) {
-                Ok(z) => report(t(e.add_zone(net, &layers, shape, &z))),
-                Err(m) => need(Reply::error(format!("{m}\n{usage}"))),
-            }
-        }
-        "zoneset" => match rest.first() {
-            Some(sel) => match ticad_engine::structure::ZoneSettings::parse(&rest[1..]) {
-                Ok(z) => report(t(e.set_zone(sel, &z))),
-                Err(m) => need(Reply::error(m)),
+    let out = match short::find(cmd) {
+        Some(sf) => short_form(e, sf, cmd, rest),
+        None => match cmd {
+            "done" => quiet(Reply::text("done")),
+            _ => match generated::exec(e, full) {
+                Some(reply) => quiet(reply),
+                None if is_prose(toks) => quiet(Reply::text("(note ignored)")),
+                None => need(Reply::error(format!("unknown command '{raw}'"))),
             },
-            None => need(Reply::error("zoneset NAME|NET|NET@LAYER key=value ... (?z lists zones)")),
-        },
-        "?z" => need(t(e.zones_text())),
-        "ref" => {
-            let usage = "ref REF X,Y [rDEG] | ref REF hide | ref REF show";
-            let Some(r) = rest.first() else { return need(Reply::error(usage)) };
-            let mut ed = ticad_engine::silk::RefEdit::default();
-            for w in &rest[1..] {
-                match *w {
-                    "hide" => ed.hidden = Some(true),
-                    "show" => ed.hidden = Some(false),
-                    w if w.starts_with('r') && w[1..].parse::<f64>().is_ok() => ed.angle = w[1..].parse().ok(),
-                    w => match parse_xy(w) {
-                        Some(p) => ed.pos = Some(p),
-                        None => return need(Reply::error(usage)),
-                    },
-                }
-            }
-            report(t(e.set_ref(r, ed)))
-        }
-        "refs" => match rest.first() {
-            Some(&"auto") => report(t(e.refs_auto(rest.contains(&"hide")))),
-            _ => need(Reply::error("refs auto [hide]   (place every reference beside its part; hide the ones with no room)")),
-        },
-        "netclass" => match rest.first() {
-            Some(name) => match ticad_engine::structure::NetclassSettings::parse(&rest[1..]) {
-                Ok(n) => report(t(e.set_netclass(name, &n))),
-                Err(m) => need(Reply::error(m)),
-            },
-            None => need(Reply::error("netclass NAME [clearance=0.15] [width=0.25] [via=0.6/0.3] [nets=GND,+3V3,/USB*] [also=/I2C_.*] (patterns: wildcard or whole-name regex)")),
-        },
-        "?L" => match rest.first().map(|l| e.layer(l)).transpose() {
-            Ok(l) => need(t(e.layer_report(l))),
-            Err(err) => need(Reply::error(err.0)),
-        },
-        "?v" => need(rp(view(e, rest))),
-        "?p" => match arg_xy(rest.first()) {
-            Ok((x, y)) => {
-                let layer = match rest.get(1).map(|l| e.layer(l)).transpose() {
-                    Ok(l) => l,
-                    Err(err) => return need(Reply::error(err.0)),
-                };
-                need(t(e.probe(Point::mm(x, y), layer, 0)))
-            }
-            Err(err) => need(Reply::error(err.0)),
-        },
-        "?n" => need(t(rest.first().map_or(Err(EngineError("?n NET".into())), |n| e.net(n)))),
-        "?u" => need(t(e.unrouted(rest.first().and_then(|n| n.parse().ok()).unwrap_or(30)))),
-        "?f" => need(t(e.footprints(rest.first().copied(), 200))),
-        "?fp" => need(t(rest.first().map_or(Err(EngineError("?fp REF".into())), |r| e.footprint(r)))),
-        "?i" => need(t(e.info())),
-        "?s" => need(t(e.placement_score(rest.first().and_then(|n| n.parse().ok()).unwrap_or(10)))),
-        "drc" => {
-            let region = rest.first().and_then(|s| {
-                let v: Vec<f64> = s.split(',').filter_map(|x| x.parse().ok()).collect();
-                (v.len() == 4).then(|| Rect::from_points(Point::mm(v[0], v[1]), Point::mm(v[2], v[3])))
-            });
-            need(t(e.drc(region, 20)))
-        }
-        "ck" => quiet(t(rest.first().map_or(Err(EngineError("ck NAME".into())), |n| e.checkpoint(n)))),
-        "rs" => quiet(t(rest.first().map_or(Err(EngineError("rs NAME".into())), |n| e.restore(n)))),
-        "diff" => need(t(rest.first().map_or(Err(EngineError("diff NAME".into())), |n| e.diff(n)))),
-        "done" => quiet(Reply::text("done")),
-        "fill" => quiet(t(e.fill_zones())),
-        "netlist" => match rest.first() {
-            Some(f) => {
-                let libs: Vec<std::path::PathBuf> = rest.windows(2).filter(|w| w[0] == "lib").map(|w| std::path::PathBuf::from(w[1])).collect();
-                report(t(e.import_netlist_with(std::path::Path::new(f), &libs)))
-            }
-            None => need(Reply::error("netlist FILE.net [lib DIR]...")),
-        },
-        "place" => match rest.first() {
-            Some(f) => report(t(e.place_table(std::path::Path::new(f)))),
-            None => need(Reply::error("place TABLE.csv   (columns ref,x,y[,rot][,side])")),
-        },
-        "outline" => match parse_outline(rest) {
-            Ok(o) => report(t(e.set_outline(o))),
-            Err(m) => need(Reply::error(m)),
-        },
-        "undo" => quiet(t(e.undo())),
-        "redo" => quiet(t(e.redo())),
-        "save" => quiet(t(e.save(rest.first().map(std::path::Path::new)))),
-        // A sentence the model wrote among its commands: ignore it rather than cut the turn short.
-        // Not a short form: a registry command by ID or alias, parsed from its spec.
-        _ => match generated::exec(e, full) {
-            Some(reply) => quiet(reply),
-            None if is_prose(toks) => quiet(Reply::text("(note ignored)")),
-            None => need(Reply::error(format!("unknown command '{raw}'"))),
         },
     };
     e.route_image.enabled = saved;
     out
 }
 
-fn parse_rel(s: &str) -> Option<(f64, f64)> {
-    let (a, b) = s.split_once(',')?;
-    if !(a.starts_with('+') || a.starts_with('-')) || !(b.starts_with('+') || b.starts_with('-')) {
-        return None;
+/// A short form: its rewritten command line runs through the registry.
+fn short_form(e: &mut Engine, sf: &short::ShortForm, cmd: &str, rest: &[&str]) -> LineResult {
+    let reply = match (sf.rewrite)(cmd, rest) {
+        Ok(line) => generated::exec(e, &line).unwrap_or_else(|| Reply::error(format!("no registry command for '{cmd}'"))),
+        Err(m) => Reply::error(m),
+    };
+    match sf.attention {
+        short::Attention::Quiet => quiet(reply),
+        short::Attention::Need => need(reply),
+        short::Attention::Report => report(reply),
     }
-    Some((a.parse().ok()?, b.parse().ok()?))
-}
-
-fn view(e: &mut Engine, args: &[&str]) -> Result<Reply, EngineError> {
-    let mut req = ViewRequest::default();
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i];
-        if let Some(f) = a.strip_prefix("fit:") {
-            let r = fit(e, f)?;
-            req.center_mm = Some((ticad_model::to_mm(r.center().x), ticad_model::to_mm(r.center().y)));
-            req.size_mm = Some((ticad_model::to_mm(r.width()) + 1.0, ticad_model::to_mm(r.height()) + 1.0));
-        } else if let Some(n) = a.strip_prefix('t').and_then(|n| n.parse().ok()) {
-            req.tokens = Some(n);
-        } else if a == "cu" {
-            req.layers = LayerFilter::Copper;
-        } else if a == "all" {
-            req.layers = LayerFilter::All;
-        } else if a == "heat" {
-            req.heat = true;
-        } else if a == "hl" {
-            let n = args.get(i + 1).ok_or_else(|| EngineError("hl NET".into()))?;
-            req.highlight_net = Some(e.board()?.net(n).ok_or_else(|| EngineError(format!("no net '{n}'")))?.0);
-            i += 1;
-        } else if a == "on" {
-            req.active = Some(e.layer(args.get(i + 1).ok_or_else(|| EngineError("on LAYER".into()))?)?);
-            i += 1;
-        } else if let Some((w, h)) = a.split_once('x').and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?))) {
-            req.size_mm = Some((w, h));
-        } else if let Some(c) = parse_xy(a) {
-            req.center_mm = Some(c);
-        } else if a.contains('.') && a.contains(',') || a.contains(".Cu") || a.contains(".User") || a.contains("Edge") {
-            req.layers = LayerFilter::Only(a.split(',').map(|l| e.layer(l)).collect::<Result<_, _>>()?);
-        } else {
-            return Err(EngineError(format!("?v: don't understand '{a}'")));
-        }
-        i += 1;
-    }
-    e.view(&req, &[])
-}
-
-fn fit(e: &Engine, f: &str) -> Result<Rect, EngineError> {
-    let b = e.board()?;
-    let bad = || EngineError(format!("bad fit '{f}'"));
-    if f == "board" {
-        return Ok(b.bbox());
-    }
-    let (k, v) = f.split_once(':').ok_or_else(bad)?;
-    let mut r = Rect::EMPTY;
-    match k {
-        "ref" => {
-            let fp = b.footprint(v).ok_or_else(bad)?;
-            for p in &fp.pads {
-                r = r.union(&ticad_model::geom::pad_bbox(p));
-            }
-            for g in &fp.graphics {
-                r = r.union(&ticad_model::geom::graphic_bbox(g));
-            }
-        }
-        "pad" => {
-            let (fi, pi) = b.find_pad(v).ok_or_else(bad)?;
-            r = ticad_model::geom::pad_bbox(&b.footprints[fi].pads[pi]).inflate(1_000_000);
-        }
-        "net" => {
-            let id = b.net(v).ok_or_else(bad)?;
-            for fp in &b.footprints {
-                for p in fp.pads.iter().filter(|p| p.net == id) {
-                    r = r.union(&ticad_model::geom::pad_bbox(p));
-                }
-            }
-        }
-        _ => return Err(bad()),
-    }
-    if r.is_empty() { Err(bad()) } else { Ok(r) }
 }
 
 /// Feeds streamed text, executing each completed line.
@@ -439,20 +152,27 @@ pub struct StreamExec {
     pub batch_queries: bool,
 }
 
-/// Commands that hand routing to the engine rather than the model.
+/// Commands that hand routing to the engine rather than the model: their tl words.
 pub const AUTO_COMMANDS: [&str; 5] = [">>", ">!", "?alt", "pick", "fin"];
+/// The same commands by registry ID.
+pub const AUTO_IDS: [&str; 5] = ["route.auto", "route.shove", "route.variants", "route.pick", "route.finish"];
 
 /// `exec_line`, optionally refusing the auto-routing commands and any denied commands.
 pub fn exec_line_mode(e: &mut Engine, line: &str, manual: bool) -> Option<LineResult> {
     exec_line_filtered(e, line, manual, &[])
 }
 
+/// The filters look at every name of the first word (its tl word, registry ID, aliases and the
+/// short forms of that ID), so denying `?p` also refuses `query.probe` and `probe`.
 pub fn exec_line_filtered(e: &mut Engine, line: &str, manual: bool, deny: &[String]) -> Option<LineResult> {
     let l = line.split_once('#').map_or(line, |(a, _)| a).trim();
     if let Some(c) = l.split_whitespace().next() {
-        let msg = if manual && AUTO_COMMANDS.contains(&c) {
+        let names = if manual || !deny.is_empty() { generated::names(e, c) } else { Vec::new() };
+        let auto = manual && names.iter().any(|n| AUTO_COMMANDS.contains(&n.as_str()) || AUTO_IDS.contains(&n.as_str()));
+        let denied = deny.iter().any(|d| names.iter().any(|n| d == n || d.strip_suffix('*').is_some_and(|p| n.starts_with(p))));
+        let msg = if auto {
             Some("auto-routing is disabled in this session: route manually with > segments and v vias".to_string())
-        } else if deny.iter().any(|d| d == c || d.strip_suffix('*').is_some_and(|p| c.starts_with(p))) {
+        } else if denied {
             Some(format!("'{c}' is not available in this session"))
         } else if let Some(d) = deny.iter().filter_map(|d| d.strip_prefix('~')).find(|d| l.contains(d)) {
             Some(format!("'{d}' is not available in this session"))

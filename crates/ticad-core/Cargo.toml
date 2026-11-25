@@ -12,4 +12,5 @@ ticad-conn = { path = "../ticad-conn" }
 ticad-drc = { path = "../ticad-drc" }
 uuid = { version = "1", features = ["v4"] }
 rayon = "1"
+arc-swap = "1"
 ticad-platform = { path = "../ticad-platform" }

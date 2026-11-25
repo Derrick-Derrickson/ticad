@@ -160,7 +160,7 @@ fn value_renders_without_a_value_field_and_without_a_variant() {
     // Legacy (fp_text value ...) footprints carry the value only on `value`, with no "Value" field.
     let mut b = board();
     let with = render_output(&b, "pic", &spec(BOM_VALUE)).unwrap().1;
-    for f in &mut b.footprints {
+    for f in b.footprints.iter_mut() {
         f.fields.retain(|x| x.name != "Value");
     }
     let without = render_output(&b, "pic", &spec(BOM_VALUE)).unwrap().1;

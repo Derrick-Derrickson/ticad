@@ -195,7 +195,7 @@ enum Work<'a> {
 fn work_items(b: &Board) -> Vec<Work<'_>> {
     let mut w = Vec::new();
     for z in &b.zones {
-        for (zl, pts) in &z.fills {
+        for (zl, pts) in z.fills.iter() {
             w.push(Work::Zone(*zl, pts));
         }
     }
@@ -259,6 +259,7 @@ fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], out: &mut Vec<Op>) {
 /// outline file. An unset parameter writes nothing.
 fn fab_attributes(b: &Board) -> String {
     use ticad_model::fab::{self, EdgeConnector};
+    use ticad_model::region;
     fn clean(v: &str) -> String {
         v.chars().map(|c| if c.is_whitespace() || c == '*' || c == '%' { '_' } else { c }).collect()
     }
@@ -288,6 +289,15 @@ fn fab_attributes(b: &Board) -> String {
         _ => None,
     };
     put("edge_bevel_deg", angle.as_deref());
+    // Board regions (REQ_BRD_023): one line per region, with the flex layer types of its stack.
+    for r in &b.regions {
+        let _ = write!(s, "G04 ticad region {} kind={}", clean(&r.name), r.kind.as_str());
+        let flex: Vec<&str> = r.stack.layers.iter().filter(|l| region::is_flex_kind(l.kind)).map(|l| region::kind_str(l.kind)).collect();
+        if !flex.is_empty() {
+            let _ = write!(s, " flex_layers={}", flex.join(","));
+        }
+        s.push_str("*\n");
+    }
     s
 }
 

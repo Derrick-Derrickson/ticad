@@ -28,10 +28,17 @@ pub enum RuleKind {
     ViaDiameter,
     HoleSize,
     AnnularWidth,
+    DiffPairWidth,
     DiffPairGap,
     DiffPairUncoupled,
     Length,
+    /// Propagation delay (picoseconds), as a group or net rule.
+    Delay,
     Skew,
+    /// Placement: the sides a component may take (`choices`: `top`, `bottom`).
+    AllowedSide,
+    /// Placement: the rotations in degrees a component may take (`choices`: angles).
+    AllowedRotation,
     Other(String),
 }
 
@@ -44,10 +51,14 @@ impl RuleKind {
             RuleKind::ViaDiameter => "via_diameter",
             RuleKind::HoleSize => "hole_size",
             RuleKind::AnnularWidth => "annular_width",
+            RuleKind::DiffPairWidth => "diff_pair_width",
             RuleKind::DiffPairGap => "diff_pair_gap",
             RuleKind::DiffPairUncoupled => "diff_pair_uncoupled",
             RuleKind::Length => "length",
+            RuleKind::Delay => "delay",
             RuleKind::Skew => "skew",
+            RuleKind::AllowedSide => "allowed_side",
+            RuleKind::AllowedRotation => "allowed_rotation",
             RuleKind::Other(s) => s,
         }
     }
@@ -63,10 +74,14 @@ impl std::str::FromStr for RuleKind {
             "via_diameter" => RuleKind::ViaDiameter,
             "hole_size" => RuleKind::HoleSize,
             "annular_width" => RuleKind::AnnularWidth,
+            "diff_pair_width" => RuleKind::DiffPairWidth,
             "diff_pair_gap" => RuleKind::DiffPairGap,
             "diff_pair_uncoupled" => RuleKind::DiffPairUncoupled,
             "length" => RuleKind::Length,
+            "delay" => RuleKind::Delay,
             "skew" => RuleKind::Skew,
+            "allowed_side" => RuleKind::AllowedSide,
+            "allowed_rotation" => RuleKind::AllowedRotation,
             o => RuleKind::Other(o.to_owned()),
         })
     }
@@ -117,15 +132,19 @@ pub(crate) fn sel_covers(s: &LayerSel, l: Option<LayerId>, b: &Board) -> bool {
 /// One typed rule: one `kind`, applying to the items its `condition` (the scope of side A and,
 /// when it names `B`, side B) selects, with a `MinOptMax` per layer selector. A `.kicad_dru`
 /// rule with several constraints loads as one `Rule` per constraint.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Rule {
     pub name: String,
     pub kind: RuleKind,
     pub condition: Option<Expr>,
     pub values: LayerValues,
+    /// The words of a placement rule (`allowed_side`, `allowed_rotation`); empty for other kinds.
+    pub choices: Vec<String>,
     pub severity: Severity,
     pub enabled: bool,
-    /// Position in the rule text; later rules win on a tie.
+    /// Position in the rule text: the number of rules before the block the rule was read from
+    /// (its constraints share it). Later rules win on a tie. `write_rules` does not store it, so
+    /// it reads back as the position; see the module doc of `file`.
     pub priority: usize,
 }
 
@@ -153,19 +172,43 @@ impl Rule {
     }
 }
 
-/// The parsed rules of a board (`Board::custom_rules` holds the text), in priority order.
+/// The source text a rule set was read from, for `write_rules`: the text before the first rule
+/// block, and for each block its text, the text after it up to the next block, and the rules it
+/// gave. `prefix` is `None` for a rule set not read from a file (and for a file whose blocks
+/// could not be matched to its rules), so the writer adds the version line.
 #[derive(Clone, Debug, Default)]
-pub struct RuleSet(pub Vec<Rule>);
+pub struct Layout {
+    pub(crate) prefix: Option<String>,
+    pub(crate) chunks: Vec<Chunk>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Chunk {
+    pub(crate) text: String,
+    pub(crate) gap: String,
+    pub(crate) rules: Vec<Rule>,
+}
+
+/// The parsed rules of a board (`Board::custom_rules` holds the text), in priority order, with
+/// the layout of the text they were read from. Equality compares the rules only.
+#[derive(Clone, Debug, Default)]
+pub struct RuleSet(pub Vec<Rule>, pub Layout);
+
+impl PartialEq for RuleSet {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
 
 impl RuleSet {
     /// Parse a rules file. Rules that are dropped (a condition that does not parse) are reported
     /// on stderr, once per parse, with the rule name and the reason.
     pub fn parse(src: &str) -> RuleSet {
-        let (rules, errors) = crate::file::parse_rules_checked(src);
+        let (rules, layout, errors) = crate::file::parse_file(src);
         for e in &errors {
             eprintln!("ticad-rules: {e}");
         }
-        RuleSet(rules)
+        RuleSet(rules, layout)
     }
 }
 

@@ -1,0 +1,73 @@
+# Generic example materials library (REQ_BRD_033). Values are typical round numbers for
+# illustration, not vendor data; copy the file and edit it for real stock.
+
+[[material]]
+name = "Generic FR-4"
+kind = "dielectric"
+
+[[material.point]]
+frequency_hz = 1000000.0
+epsilon_r = 4.5
+loss_tangent = 0.020
+
+[[material.point]]
+frequency_hz = 1000000000.0
+epsilon_r = 4.3
+loss_tangent = 0.025
+
+[[material.point]]
+frequency_hz = 10000000000.0
+epsilon_r = 4.1
+loss_tangent = 0.030
+
+[[material]]
+name = "Generic PTFE"
+kind = "dielectric"
+
+[[material.point]]
+frequency_hz = 1000000.0
+epsilon_r = 2.1
+loss_tangent = 0.0005
+
+[[material.point]]
+frequency_hz = 10000000000.0
+epsilon_r = 2.1
+loss_tangent = 0.0010
+
+[[material]]
+name = "Copper 0.5 oz"
+kind = "copper"
+
+[[material.point]]
+frequency_hz = 1000000.0
+weight_oz = 0.5
+
+[[material]]
+name = "Copper 1 oz"
+kind = "copper"
+
+[[material.point]]
+frequency_hz = 1000000.0
+weight_oz = 1.0
+
+[[material]]
+name = "Copper 2 oz"
+kind = "copper"
+
+[[material.point]]
+frequency_hz = 1000000.0
+weight_oz = 2.0
+
+[[material]]
+name = "Generic LPI mask"
+kind = "solder_mask"
+
+[[material.point]]
+frequency_hz = 1000000.0
+epsilon_r = 3.5
+loss_tangent = 0.030
+
+[[material.point]]
+frequency_hz = 1000000000.0
+epsilon_r = 3.3
+loss_tangent = 0.035

@@ -212,6 +212,21 @@ impl Project {
     pub fn rules_text(&self) -> Option<&str> {
         self.rules_text.as_deref()
     }
+    /// Replace `board.design_settings.clearance_pairs` with `pairs` (the object-pair table).
+    /// Every other key of the document is kept; [`Project::write`] saves the change.
+    pub fn set_clearance_pairs(&mut self, pairs: &[crate::settings::ClearancePairSetting]) {
+        let list = Value::Array(pairs.iter().map(|p| p.to_json()).collect());
+        let mut node = &mut self.pro;
+        for key in ["board", "design_settings"] {
+            if !node.get(key).is_some_and(Value::is_object) {
+                node[key] = Value::Object(Default::default());
+            }
+            node = &mut node[key];
+        }
+        node["clearance_pairs"] = list;
+        self.pro_dirty = true;
+    }
+
     /// Replace the custom rules text; marks it changed.
     pub fn set_rules_text(&mut self, text: String) {
         self.rules_text = Some(text);

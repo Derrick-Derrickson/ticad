@@ -27,7 +27,11 @@ on it.
    and net classes read from the project file. It moves to its own crate so that routing,
    placement and zone fill depend on rules without depending on the checks. Multiple class
    membership and pattern assignment follow KiCad's project format, so existing projects
-   load unchanged.
+   load unchanged. A differential pair has a class of its own: ``A.DiffPairClass`` is the net
+   class of the pair's positive net, so both nets of a pair give the same class even when their
+   own classes differ. Pair width and gap resolve for the pair as one object: the positive net
+   is side A, the negative net side B, and the argument order does not matter; nets that are not
+   the two nets of one pair have no pair value.
 
 .. arch:: Rule scope language and resolver
    :id: ARCH_RULE_002

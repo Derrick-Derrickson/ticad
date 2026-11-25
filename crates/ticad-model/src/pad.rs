@@ -48,6 +48,11 @@ pub fn pad_to_die_key(uuid: &str) -> String {
 }
 
 impl Pad {
+    /// Is the hole plated? A pad's plating is its kind: every kind but `np_thru_hole` is plated.
+    pub fn is_plated(&self) -> bool {
+        self.kind != PadKind::NpThruHole
+    }
+
     /// Size on the common case (the owner's own size).
     pub fn size(&self) -> (Nm, Nm) {
         self.size
