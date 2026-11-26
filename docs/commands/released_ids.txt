@@ -35,6 +35,7 @@ history.depth
 history.jump
 history.list
 layer.add_user
+layer.pair
 layer.rename
 leader.add
 netclass.assign
@@ -47,6 +48,7 @@ object.kinds
 object.props
 object.remove
 object.set
+origin.set
 pinpair.define
 place.flip
 place.move
