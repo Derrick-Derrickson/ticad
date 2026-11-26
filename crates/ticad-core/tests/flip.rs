@@ -412,6 +412,47 @@ fn req_lib_040_flip_twice_restores_file_byte_for_byte() {
     }
 }
 
+/// ticad's own DRC of a board, as sorted lines of kind, layer, position and measured values.
+fn ticad_drc_lines(b: &Board) -> Vec<String> {
+    let idx = ticad_geom::CopperIndex::build(b);
+    let mut lines: Vec<String> = ticad_drc::run(b, &idx, &ticad_drc::DrcOptions::default())
+        .iter()
+        .map(|v| format!("{} {:?} {:?} {:?} {:?}", v.kind, v.layer, v.pos, v.required, v.actual))
+        .collect();
+    lines.sort();
+    lines
+}
+
+/// kicad-cli opens the board and writes its DRC report. Panics when it fails; does nothing when
+/// kicad-cli is not installed.
+fn kicad_cli_opens(board: &Path, report: &Path) {
+    match Command::new("kicad-cli").args(["pcb", "drc", "--format", "json", "--output"]).arg(report).arg(board).output() {
+        Ok(out) => assert!(out.status.success() && report.exists(), "kicad-cli cannot open {}: {}", board.display(), String::from_utf8_lossy(&out.stderr)),
+        Err(e) => eprintln!("kicad-cli not available, its check is skipped: {e}"),
+    }
+}
+
+// req: REQ_LIB_040
+#[test]
+fn req_lib_040_flip_save_reload_matches() {
+    // A copy of the corpus board: the test never writes the corpus itself.
+    let text = std::fs::read_to_string(corpus_board("pic_programmer/pic_programmer.kicad_pcb")).unwrap();
+    let dir = TempDir::new("save-reload");
+    let mut s = open_text(&dir, &text);
+    flip(&mut s, "U1", FlipAxis::TopBottom);
+    let flipped = dump(&s.board, "U1");
+    let drc = ticad_drc_lines(&s.board);
+    let out = dir.file("flipped.kicad_pcb");
+    s.save(Some(out.as_path())).expect("a flipped footprint with texts is written");
+    // Reloaded, the board is the flipped board: the pads, the drawings and every text (layer,
+    // mirror, anchor and angle), and its DRC is the DRC of the flipped board.
+    let back = Session::open(&out).unwrap();
+    assert_on_back(&back.board, "U1");
+    assert_eq!(dump(&back.board, "U1"), flipped, "the reloaded footprint is the flipped one");
+    assert_eq!(ticad_drc_lines(&back.board), drc, "the DRC of the saved board is the DRC of the flipped board");
+    kicad_cli_opens(&out, &dir.file("kicad-drc.json"));
+}
+
 // req: REQ_LIB_040
 #[test]
 fn req_lib_040_user_pairs_and_private_layers_follow_pairing() {

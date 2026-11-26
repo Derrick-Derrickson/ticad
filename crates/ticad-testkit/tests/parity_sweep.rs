@@ -61,6 +61,7 @@ const CASES: &[Case] = &[
     Case { id: "object.remove", pre: &[], line: Some("object.remove {C9UUID}") },
     Case { id: "object.set", pre: &[], line: Some("object.set U1.7 Number=A1 Size=0.5mm 0.6mm") },
     Case { id: "pinpair.define", pre: &[], line: Some("pinpair.define clk_pads {NP} {P0} {P1}") },
+    Case { id: "place.flip", pre: &[], line: Some("place.flip U1 axis=left-right") },
     Case { id: "place.table", pre: &[], line: Some("place.table {DIR}/positions.csv") },
     Case { id: "region.bend_line", pre: &["region.add flex_tail flex 10,10,40,30"], line: None },
     Case { id: "route.auto", pre: &["route.begin {P0} layer=F.Cu width=0.25"], line: Some("route.auto {P1}") },
@@ -90,7 +91,6 @@ const CASES: &[Case] = &[
 const EXEMPT: &[(&str, &str)] = &[
     ("board.new", "refuses to overwrite the file it creates, and the three legs run in turn with the same parameters: a second leg would find the first leg's file. One command line names one path, and `pre` cannot remove the file the first leg wrote, so each leg needs a path of its own, which the sweep does not yet vary"),
     ("check.repair", "repairs a finding: the corpus board has no integrity finding to repair"),
-    ("place.flip", "a flipped footprint with text cannot be saved yet (ticad-core save.rs: 'a footprint text changed; its text cannot be written yet'), so the board cannot be compared on disk: a save-writer gap"),
     ("script.run", "runs a Python script, which the default build leaves out (`python` feature): every front-end refuses it"),
 ];
 
