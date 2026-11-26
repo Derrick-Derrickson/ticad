@@ -52,10 +52,44 @@ fn engine() -> Eng {
 
 static SAVED: AtomicUsize = AtomicUsize::new(0);
 
-/// A reply with its timings ("in 47ms", "in 5µs") removed: they differ between two runs of one check.
+/// A reply with its timings ("in 47ms", "in 5µs", "in 1.2s") removed: they differ between two runs
+/// of one check. A timing is a number directly followed by `ms`, `µs` or `s` and then a non-letter.
 fn untimed(s: &str) -> String {
-    let strip = |s: &str, unit: &str| s.split(unit).map(|p| p.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.')).collect::<Vec<_>>().join("<t>");
-    strip(&strip(s, "ms"), "µs")
+    let c: Vec<char> = s.chars().collect();
+    let (mut out, mut i) = (String::new(), 0);
+    while i < c.len() {
+        let starts = c[i].is_ascii_digit() && (i == 0 || !(c[i - 1].is_alphanumeric() || c[i - 1] == '.' || c[i - 1] == '_'));
+        if starts {
+            let mut j = i;
+            while j < c.len() && (c[j].is_ascii_digit() || c[j] == '.') {
+                j += 1;
+            }
+            let unit = if c.get(j) == Some(&'m') && c.get(j + 1) == Some(&'s') || c.get(j) == Some(&'µ') && c.get(j + 1) == Some(&'s') {
+                2
+            } else if c.get(j) == Some(&'s') {
+                1
+            } else {
+                0
+            };
+            if unit > 0 && !c.get(j + unit).is_some_and(|x| x.is_alphanumeric()) {
+                out.push_str("<t>");
+                i = j + unit;
+                continue;
+            }
+            out.extend(&c[i..j]);
+            i = j;
+            continue;
+        }
+        out.push(c[i]);
+        i += 1;
+    }
+    out
+}
+
+#[test]
+fn untimed_strips_ms_us_and_seconds_only() {
+    assert_eq!(untimed("ok in 47ms; in 5µs; in 1.2s; in 1s."), "ok in <t>; in <t>; in <t>; in <t>.");
+    assert_eq!(untimed("3 segments, 2 vias, R1.2s, U3 10mm"), "3 segments, 2 vias, R1.2s, U3 10mm");
 }
 
 fn script<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
