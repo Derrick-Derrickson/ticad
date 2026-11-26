@@ -216,7 +216,8 @@ fn req_lib_014_counterbore_and_countersink_definition() {
     assert!(findings(&back, &DRILL_KINDS).is_empty());
 }
 
-// req: REQ_LIB_013 and REQ_LIB_014: impossible combinations are integrity findings.
+// Impossible combinations are integrity findings.
+// req: REQ_LIB_013, REQ_LIB_014
 #[test]
 fn impossible_back_drills_and_post_machining_are_findings() {
     let orig = board();

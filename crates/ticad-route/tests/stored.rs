@@ -76,7 +76,8 @@ fn diagonal_tracks(f: &ticad_route::finish::Finished) -> usize {
     }).count()
 }
 
-// req: REQ_RUL_143 (a 90-degree net is routed with axis-aligned tracks only)
+// A 90-degree net is routed with axis-aligned tracks only
+// req: REQ_RUL_143
 #[test]
 fn req_rul_143_deg90_net_routes_orthogonal_only() {
     let mut b = from_sexpr(&parse(DIAG).unwrap()).unwrap();

@@ -128,7 +128,8 @@ fn req_out_106_default_text_and_arrow_styles_apply_to_new_dimensions() {
     assert_eq!(read_back.style, d1.style);
 }
 
-// req: REQ_OUT_103 (KiCad's own fields)
+// KiCad's own fields
+// req: REQ_OUT_103
 #[test]
 fn kicad_format_and_style_blocks_follow_the_style() {
     let b = board();
@@ -164,7 +165,8 @@ fn kicad_format_and_style_blocks_follow_the_style() {
     assert_eq!(back.style.text_orientation, TextOrientation::Horizontal);
 }
 
-// req: REQ_OUT_103 (a loaded precision is clamped, not truncated)
+// A loaded precision is clamped, not truncated
+// req: REQ_OUT_103
 #[test]
 fn style_value_precision_is_clamped_to_nine() {
     let Value::Map(mut m) = DimStyle::default().to_value() else { panic!("style is a map") };

@@ -90,8 +90,8 @@ fn history_len(e: &Engine) -> usize {
     e.s().unwrap().history().len()
 }
 
-#[test]
 // req: REQ_BRD_052
+#[test]
 fn req_brd_052_stack_table_updates_when_stack_changes() {
     let (_dir, mut e) = engine_on_copy("stack");
     let uuid = add_table(&mut e, "Source=layer_stack Position=150mm 20mm");
@@ -126,8 +126,8 @@ fn req_brd_052_stack_table_updates_when_stack_changes() {
     assert_eq!(e.s().unwrap().redo_len(), 1, "the change is the only step undone");
 }
 
-#[test]
 // req: REQ_BRD_053
+#[test]
 fn req_brd_053_characteristics_table_updates_when_board_changes() {
     let (_dir, mut e) = engine_on_copy("characteristics");
     let uuid = add_table(&mut e, "Source=board_characteristics Position=150mm 60mm");
@@ -144,8 +144,8 @@ fn req_brd_053_characteristics_table_updates_when_board_changes() {
     assert_ne!(width_before, cell(&after, width_row, 1));
 }
 
-#[test]
 // req: REQ_BRD_052
+#[test]
 fn generated_table_refresh_is_published_as_a_change() {
     let (_dir, mut e) = engine_on_copy("publish");
     let uuid = add_table(&mut e, "Source=board_characteristics Position=150mm 60mm");
@@ -160,8 +160,8 @@ fn generated_table_refresh_is_published_as_a_change() {
     assert!(area.contains(Point::mm(150.0, 60.0)), "the table's area is dirty");
 }
 
-#[test]
 // req: REQ_BRD_052
+#[test]
 fn generated_cells_cannot_be_edited_by_hand() {
     let (_dir, mut e) = engine_on_copy("refuse");
     for (source, name) in [("layer_stack", "layer stack"), ("board_characteristics", "board characteristics")] {
@@ -197,8 +197,8 @@ fn source_is_a_writable_property_of_tables() {
     assert!(r.is_error, "an unknown source is refused");
 }
 
-#[test]
 // req: REQ_BRD_052
+#[test]
 fn setting_source_on_hand_cells_undoes_and_redoes() {
     let (_dir, mut e) = engine_on_copy("source_undo");
     let uuid = add_table(&mut e, "Position=150mm 20mm");
@@ -224,8 +224,8 @@ fn setting_source_on_hand_cells_undoes_and_redoes() {
     assert_eq!(table(&e, &uuid), hand);
 }
 
-#[test]
 // req: REQ_BRD_053
+#[test]
 fn characteristics_table_follows_the_board_outline() {
     use ticad_model::{Graphic, GraphicGeom, Shape};
     let (_dir, mut e) = engine_on_copy("outline");

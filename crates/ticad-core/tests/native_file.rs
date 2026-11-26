@@ -711,8 +711,6 @@ fn current_year() -> i64 {
     yoe + era * 400 + i64::from(m <= 2)
 }
 
-// req: REQ_UI_259
-//
 // Platform inputs that could change the bytes of a saved board, and how this test excludes or
 // varies each one. Every child is a separate process, so each one starts with its own environment,
 // its own working directory and its own hash seeds.
@@ -735,6 +733,7 @@ fn current_year() -> i64 {
 //
 // Linux only (ARCH_PLAT_001): the other platforms' inputs (APPDATA, drive letters, CRLF checkouts)
 // are not exercised here.
+// req: REQ_UI_259
 #[test]
 fn req_ui_259_board_file_bytes_independent_of_platform_inputs() {
     let dir = TempDir::new("platform");
@@ -873,8 +872,6 @@ fn write_library(pretty: &Path) {
     .unwrap();
 }
 
-// req: REQ_LIB_112
-//
 // Two cases, each a child process with the same boards and the same output names:
 // - without: no library anywhere. HOME and XDG_CONFIG_HOME point at an empty directory, every
 //   KICAD*_FOOTPRINT_DIR and KISYSMOD names a missing directory (so the fallback to the system
@@ -888,6 +885,7 @@ fn write_library(pretty: &Path) {
 // called from here. What this test shows is that opening a board and writing its fabrication does
 // not read libraries at all, with or without them. The one hard-coded fallback, the system share
 // directory in `FootprintLibs::find`, is not reachable by environment and is not disabled here.
+// req: REQ_LIB_112
 #[test]
 fn req_lib_112_board_opens_and_fabricates_without_libraries() {
     let dir = TempDir::new("libs");

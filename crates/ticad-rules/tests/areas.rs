@@ -214,7 +214,8 @@ fn req_rul_033_region_rules_on_all_layers_or_one() {
     assert_eq!(clearance(&in_room, LayerId::inner(1)), 200_000);
 }
 
-// req: REQ_BRD_144 (boundary): an edge touched from inside is enclosed; from outside is not hit.
+// Boundary: an edge touched from inside is enclosed; from outside is not hit.
+// req: REQ_BRD_144
 #[test]
 fn touching_an_edge_from_inside_encloses_and_from_outside_does_not_intersect() {
     let min_for = |rules: &str, prims: &[Prim]| {

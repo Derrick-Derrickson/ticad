@@ -20,8 +20,8 @@ fn tmp(name: &str) -> Tmp {
     Tmp(d)
 }
 
-#[test]
 // req: REQ_BRD_033
+#[test]
 fn req_brd_033_materials_library_edit_and_select() {
     let dir = tmp("edit-select");
     let path: PathBuf = dir.0.join("materials.toml");
@@ -60,8 +60,8 @@ fn req_brd_033_materials_library_edit_and_select() {
     assert_eq!(layer.weight, None);
 }
 
-#[test]
 // req: REQ_BRD_033
+#[test]
 fn req_brd_033_select_copper_and_mask_into_layers() {
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/materials/generic.toml");
     let lib = Materials::load(&example).unwrap();
@@ -83,8 +83,8 @@ fn req_brd_033_select_copper_and_mask_into_layers() {
     assert_eq!(mask.weight, None);
 }
 
-#[test]
 // req: REQ_BRD_033
+#[test]
 fn req_brd_033_rejects_bad_frequencies_and_duplicates() {
     let point = |freq: &str, eps: &str| {
         format!("[[material]]\nname = \"X\"\nkind = \"dielectric\"\n[[material.point]]\nfrequency_hz = {freq}\nepsilon_r = {eps}\n")
@@ -103,8 +103,8 @@ fn req_brd_033_rejects_bad_frequencies_and_duplicates() {
     assert!(lib.at("X", f64::INFINITY).is_none());
 }
 
-#[test]
 // req: REQ_BRD_033
+#[test]
 fn req_brd_033_example_library_loads_with_all_kinds() {
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/materials/generic.toml");
     let lib = Materials::load(&example).unwrap();

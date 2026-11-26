@@ -34,7 +34,8 @@ const PCB_WITH_TRACK: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew
   (segment (start 0 0) (end 5 0) (width 0.25) (layer "B.Cu") (net 2) (uuid "00000000-0000-0000-0000-000000000201"))
 )"#;
 
-// req: REQ_RUL_142 (a net rule has no item: a track of another net on the board is not its subject)
+// A net rule has no item: a track of another net on the board is not its subject
+// req: REQ_RUL_142
 #[test]
 fn net_rule_item_properties_do_not_read_track_zero() {
     let mut b = from_sexpr(&parse(PCB_WITH_TRACK).unwrap()).unwrap();

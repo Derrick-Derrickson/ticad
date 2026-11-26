@@ -65,8 +65,8 @@ fn stdout(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
-#[test]
 // req: REQ_UI_235
+#[test]
 fn req_ui_235_scripted_edits_from_command_line_without_window() {
     let dir = TempDir::new("scripted");
     let original = std::fs::read(corpus_boards().join("multichannel/multichannel_mixer-unrouted.kicad_pcb")).unwrap();
@@ -157,8 +157,8 @@ fn cli_threads_option_before_command_only() {
     assert!(out.status.success(), "global --threads with bench scale: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-#[test]
 // req: REQ_UI_293
+#[test]
 fn req_ui_293_max_serial_is_refused_for_an_identity_only_run() {
     // An identity-only run has no times, so --max-serial has nothing to check: refused before the
     // board is read, with the usage exit code (T1.153).
@@ -167,8 +167,8 @@ fn req_ui_293_max_serial_is_refused_for_an_identity_only_run() {
     assert!(String::from_utf8_lossy(&o.stderr).contains("--max-serial needs a timed run"));
 }
 
-#[test]
 // req: REQ_UI_293
+#[test]
 fn req_ui_293_bench_scale_threads_range_is_inclusive_and_checked() {
     let dir = TempDir::new("bench-range");
     let board = board_copy(&dir, "bench.kicad_pcb");
