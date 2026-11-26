@@ -395,7 +395,7 @@ fn type_name(it: ItemRef) -> Option<&'static str> {
         ItemRef::Via(_) => "Via",
         ItemRef::Pad { .. } => "Pad",
         ItemRef::ZoneFill { .. } => "Zone",
-        ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_) => "Graphic",
+        ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. } => "Graphic",
     })
 }
 
@@ -439,6 +439,8 @@ impl Ctx<'_> {
                 ItemRef::Graphic(i) => b.graphics[i as usize].layer.name(),
                 ItemRef::FpGraphic { fp, idx } => b.footprints[fp as usize].graphics[idx as usize].layer.name(),
                 ItemRef::Text(t) => b.texts[t as usize].layer.name(),
+                ItemRef::Barcode(i) => b.barcodes[i as usize].layer.name(),
+                ItemRef::FpBarcode { fp, idx } => b.footprints[fp as usize].barcodes[idx as usize].layer.name(),
             }),
             // The footprint's reference designator and library id (`Reference` in its table).
             "Reference" | "Component" | "Footprint" => match s.item {
@@ -487,8 +489,8 @@ impl Ctx<'_> {
             ItemRef::FpGraphic { fp, idx } => b.footprints.nth(fp as usize)?.graphics.get(idx as usize)?.get(name).ok(),
             ItemRef::ZoneFill { zone, .. } => b.zones.nth(zone as usize)?.get(name).ok(),
             ItemRef::Graphic(i) => b.graphics.nth(i as usize)?.get(name).ok(),
-            // Board text has no `Reflect` table: only the board-aware properties apply to it.
-            ItemRef::Text(_) => None,
+            // Board text and barcodes have no `Reflect` table: only the board-aware properties apply.
+            ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. } => None,
         }
     }
 
