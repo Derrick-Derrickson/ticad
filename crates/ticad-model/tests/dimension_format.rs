@@ -63,15 +63,34 @@ fn req_out_103_dimension_units_precision_prefix_suffix() {
 // req: REQ_OUT_104
 #[test]
 fn req_out_104_symmetric_and_asymmetric_tolerances() {
-    let b = board();
-    let sym = DimStyle { precision: Some(2), tolerance: Tolerance::Symmetric(50_000), ..DimStyle::default() };
-    assert_eq!(text_of(&b, &dim_with(&b, "d", sym)), "10.00 ±0.05");
-    let asym = DimStyle {
+    let mut b = board();
+    let sym_style = DimStyle { precision: Some(2), tolerance: Tolerance::Symmetric(50_000), ..DimStyle::default() };
+    let asym_style = DimStyle {
         precision: Some(2),
         tolerance: Tolerance::Asymmetric { plus: 100_000, minus: 0 },
         ..DimStyle::default()
     };
-    assert_eq!(text_of(&b, &dim_with(&b, "d", asym)), "10.00 +0.10/-0.00");
+    let sym = dim_with(&b, "sym", sym_style.clone());
+    let asym = dim_with(&b, "asym", asym_style.clone());
+    assert_eq!(text_of(&b, &sym), "10.00 ±0.05");
+    assert_eq!(text_of(&b, &asym), "10.00 +0.10/-0.00");
+    // The tolerance is part of the displayed text only: the measured value is unchanged.
+    assert_eq!(sym.layout(&b).texts.len(), 1);
+
+    // Both survive a save and reload, and the reloaded dimensions show the same text.
+    let mut root = parse(BOARD).unwrap();
+    b.dimensions.push(sym.clone());
+    b.dimensions.push(asym.clone());
+    dimension::write(&b, &mut root).unwrap();
+    root.as_list_mut().unwrap().push(sym.to_node());
+    root.as_list_mut().unwrap().push(asym.to_node());
+    let back = read::from_sexpr(&root).unwrap();
+    for (uuid, style) in [("sym", &sym_style), ("asym", &asym_style)] {
+        let d = back.dimensions.iter().find(|d| d.uuid == uuid).unwrap_or_else(|| panic!("{uuid} not reloaded"));
+        assert_eq!(d.style, *style, "{uuid} style lost on reload");
+        let expected = if uuid == "sym" { "10.00 ±0.05" } else { "10.00 +0.10/-0.00" };
+        assert_eq!(text_of(&back, d), expected, "{uuid} text after reload");
+    }
 }
 
 // req: REQ_OUT_105

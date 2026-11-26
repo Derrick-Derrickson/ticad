@@ -1,6 +1,6 @@
 //! Stored routing priority and corner style, read by the finishing router (ARCH_RULE_001).
 use ticad_model::read::from_sexpr;
-use ticad_model::{Board, NetId};
+use ticad_model::{Board, NetId, Point, Track, TrackGeom};
 use ticad_route::finish::{finish, FinishOptions};
 use ticad_rules::stored::{corner_style, stored_rules, CornerStyle};
 use ticad_sexpr::parse;
@@ -50,13 +50,28 @@ fn req_rul_142_routing_priority_orders_autorouting() {
 // req: REQ_RUL_143
 #[test]
 fn req_rul_143_corner_style_stored_and_read_by_router() {
-    let b = board("(rule \"hi corners\" (condition \"A.NetName == 'HI'\") (constraint routing_corners (value rounded)))");
+    // The rounded style is stored for the DIAG net only (the board's net 0 has no rule).
+    let mut b = from_sexpr(&parse(DIAG).unwrap()).unwrap();
+    b.custom_rules = "(rule \"diag rounded\" (condition \"A.NetName == 'DIAG'\") (constraint routing_corners (value rounded)))".to_owned();
     let rules = stored_rules(&b);
-    assert_eq!(corner_style(&rules, &b, net_id(&b, "HI")), Some(CornerStyle::Rounded));
-    assert_eq!(corner_style(&rules, &b, net_id(&b, "LO")), None);
-    // The finishing router reads the style for the HI connection and says what it can produce.
+    assert_eq!(corner_style(&rules, &b, net_id(&b, "DIAG")), Some(CornerStyle::Rounded));
+    assert_eq!(corner_style(&rules, &b, NetId(0)), None);
+    // The routed geometry: the 45-degree corner of the path is an arc, tangent to both
+    // segments it joins (the arc's ends are the segments' ends), and no corner is left sharp.
     let f = finish(&b, &FinishOptions { rip: false, ..Default::default() });
-    assert!(f.log.iter().any(|l| l.starts_with("[HI]") && l.contains("rounded")), "{:?}", f.log);
+    assert_eq!(f.routed, 1, "{:?}", f.log);
+    assert!(f.log.iter().all(|l| !l.contains("not produced")), "{:?}", f.log);
+    let arcs: Vec<&Track> = f.added_tracks.iter().filter(|t| matches!(t.geom, TrackGeom::Arc { .. })).collect();
+    assert_eq!(arcs.len(), 1, "{:?}", f.added_tracks);
+    let TrackGeom::Arc { start, end, .. } = arcs[0].geom else { unreachable!() };
+    let ends = |p: Point| f.added_tracks.iter().filter(|t| matches!(t.geom, TrackGeom::Segment { .. }) && (t.endpoints().0 == p || t.endpoints().1 == p)).count();
+    assert_eq!(ends(start), 1, "the arc starts where one straight track ends");
+    assert_eq!(ends(end), 1, "the arc ends where one straight track starts");
+    // The same board with no rule keeps the sharp 45-degree corner: no arc at all.
+    let mut plain = from_sexpr(&parse(DIAG).unwrap()).unwrap();
+    plain.custom_rules = String::new();
+    let g = finish(&plain, &FinishOptions { rip: false, ..Default::default() });
+    assert!(g.added_tracks.iter().all(|t| matches!(t.geom, TrackGeom::Segment { .. })), "{:?}", g.added_tracks);
 }
 
 // A pad pair offset by (10, 7) mm: a 45-degree route has a diagonal track, a 90-degree one none.
