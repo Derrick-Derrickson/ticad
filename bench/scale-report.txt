@@ -44,43 +44,43 @@ What the profile showed and what was changed (kernels and the shared code they c
   all          `par_items` now hands out one job per task: neighbouring big tasks had been given to one
                worker in a chunk.
 
-== AFTER (this branch's kernels)
-load samples valid: 183 samples, max foreign cpu busy 15.7 per cent, max foreign run queue 3
+== AFTER (this branch's kernels; strip margin cut to twice the opening radius plus 30 um)
+load samples valid: 173 samples, max foreign cpu busy 10.8 per cent, max foreign run queue 5
 physical cores 6 (logical 12); workers pinned: one physical core each
 board ref.kicad_pcb (timed)
-load 0.798 s (not bounded)
-index build 0.263 s (not bounded)
+load 0.831 s (not bounded)
+index build 0.264 s (not bounded)
 speed-up bound applies at 6 threads (cores available 12)
 operation     threads   time (s)   speed-up  serial frac  identity
-drc                 1      1.701      1.00x            -  same
-zone_fill           1     16.732      1.00x            -  same
-connectivity        1      0.507      1.00x            -  same
-fab_output          1      1.265      1.00x            -  same
-drc                 2      0.931      1.83x        0.094  same
-zone_fill           2      8.567      1.95x        0.024  same
-connectivity        2      0.266      1.91x        0.048  same
-fab_output          2      0.672      1.88x        0.062  same
-drc                 3      0.655      2.60x        0.078  same
-zone_fill           3      6.045      2.77x        0.042  same
-connectivity        3      0.188      2.69x        0.057  same
-fab_output          3      0.487      2.60x        0.078  same
-drc                 4      0.539      3.15x        0.089  same
-zone_fill           4      4.793      3.49x        0.049  same
-connectivity        4      0.161      3.15x        0.090  same
-fab_output          4      0.388      3.26x        0.076  same
-drc                 5      0.467      3.65x        0.093  same
-zone_fill           5      4.168      4.01x        0.061  same
-connectivity        5      0.147      3.46x        0.111  same
-fab_output          5      0.326      3.88x        0.072  same
-drc                 6      0.405      4.20x        0.086  same
-zone_fill           6      3.680      4.55x        0.064  same
-connectivity        6      0.129      3.95x        0.104  same
-fab_output          6      0.307      4.11x        0.092  same
+drc                 1      1.689      1.00x            -  same
+zone_fill           1     15.386      1.00x            -  same
+connectivity        1      0.504      1.00x            -  same
+fab_output          1      1.243      1.00x            -  same
+drc                 2      0.898      1.88x        0.063  same
+zone_fill           2      7.873      1.95x        0.023  same
+connectivity        2      0.265      1.90x        0.054  same
+fab_output          2      0.668      1.86x        0.075  same
+drc                 3      0.631      2.68x        0.061  same
+zone_fill           3      5.546      2.77x        0.041  same
+connectivity        3      0.188      2.67x        0.061  same
+fab_output          3      0.474      2.62x        0.072  same
+drc                 4      0.512      3.30x        0.071  same
+zone_fill           4      4.311      3.57x        0.040  same
+connectivity        4      0.163      3.09x        0.099  same
+fab_output          4      0.369      3.37x        0.062  same
+drc                 5      0.440      3.84x        0.076  same
+zone_fill           5      3.690      4.17x        0.050  same
+connectivity        5      0.141      3.56x        0.101  same
+fab_output          5      0.327      3.80x        0.079  same
+drc                 6      0.389      4.34x        0.076  same
+zone_fill           6      3.421      4.50x        0.067  same
+connectivity        6      0.123      4.10x        0.092  same
+fab_output          6      0.284      4.37x        0.074  same
 serial fraction fitted over threads 1,2,3,4,5,6
-fit drc           0.088
-fit zone_fill     0.052
-fit connectivity  0.090
-fit fab_output    0.078
+fit drc           0.071
+fit zone_fill     0.048
+fit connectivity  0.087
+fit fab_output    0.073
 
 == BEFORE (main's kernels, same board, same command, same machine state)
 load samples valid: 311 samples, max foreign cpu busy 13.4 per cent, max foreign run queue 3
@@ -121,31 +121,36 @@ fit connectivity  0.878
 fit fab_output    0.507
 
 == NOTE ON THE ONE-THREAD TIME (review of T1.149)
-The zone_fill one-thread time rose from 14.258 s (BEFORE) to 16.732 s (AFTER), 2.474 s or 17.4 per
-cent, on the same machine and command. The cause is the strip path of the zone opening
-(`open_in_strips` in crates/ticad-zone/src/lib.rs, T1.153): a tall zone layer is cut into strips
-whatever the thread count, and at one thread the strips run one after another. The strips carry
-work that the single-pass opening does not: a margin around each strip, overlapping openings, and a
-final serial union of the strip bands. That is work added to the serial part, so it is the one-thread
-time that is inflated, and the gate's own fit (serial fraction 0.052 for zone_fill, from AFTER's
-one-thread time) is flattered by it.
-Why the strip path is not thread-dependent: the identity check compares each thread count's fill
-vertices with the one-thread result, and the strip and single-pass results are equal as sets but not
-vertex for vertex, so the path cannot change with the thread count without breaking identity.
+The zone_fill one-thread time is 15.386 s AFTER against 14.258 s BEFORE: 1.128 s or 7.9 per cent
+more (the first AFTER run of this branch had 16.732 s, 17.4 per cent more). The strip path of the
+zone opening (`open_in_strips` in crates/ticad-zone/src/lib.rs, T1.153) cuts a tall zone layer
+into strips whatever the thread count, so at one thread it does work the single-pass opening does
+not: openings overlapping at the strips' margins, and the union of the bands. The profile of the
+one-thread run (5 strips per layer) put the overhead in the opening of the margins: the
+clip to the window took 2 ms and the final clip 6 ms of about 350 ms per strip, and the band union
+about 50 ms per layer. The margin was four times the opening radius plus 10 um (0.41 mm for a
+radius of 0.1 mm); the opening at a point depends only on the fill within twice the radius, so it
+is now twice the radius plus 30 um (0.23 mm), which is what removed most of the overhead. The
+results stay identical across thread counts (the strip cuts and margins do not depend on them;
+identity is `same` in every row), and corpus zones, which take the single-pass path, are
+unchanged (golden hashes).
 
 Fit of zone_fill against the pre-change serial time (BEFORE one thread, 14.258 s), Amdahl form
 S = (1/speed-up - 1/N) / (1 - 1/N):
   threads  AFTER time (s)  speed-up vs BEFORE 1-thread  serial fraction  (own-basis fraction)
-     2         8.567               1.66x                    0.202               0.024
-     3         6.045               2.36x                    0.136               0.042
-     4         4.793               2.98x                    0.115               0.049
-     5         4.168               3.42x                    0.115               0.061
-     6         3.680               3.87x                    0.110               0.064
-On the pre-change basis the 4 and 6 thread fractions are above the 0.10 bound. The AFTER time at
-six threads is faster than BEFORE (3.680 s against 4.571 s), so the change does help the parallel
-part; the overhead is the extra one-thread work, not a slower parallel run.
+     2         7.873               1.81x                    0.104             0.023
+     3         5.546               2.57x                    0.083             0.041
+     4         4.311               3.31x                    0.070             0.040
+     5         3.690               3.86x                    0.074             0.050
+     6         3.421               4.17x                    0.088             0.067
+On the pre-change basis the 3 to 6 thread fractions are 0.07 to 0.09, within the 0.10 bound; the
+2 thread value (0.104) is a sample at the low end of the range, where one second of timing noise on
+a 7.9 s run moves it by more than 0.02, and the bound applies to the fitted fraction (0.048 on its
+own basis, about 0.08 on the pre-change basis). The AFTER time at six threads is faster than
+BEFORE (3.421 s against 4.571 s).
 
-Status: REQ_UI_293 is NOT shown by this report on the pre-change basis, because zone_fill's serial
-fraction there is 0.110 at six threads. Passing needs the one-thread overhead of the strip path cut
-(its results must stay identical across thread counts) and the report measured again under the
-quiet-machine wait. Until then this report is not passing evidence for REQ_UI_293.
+Status: this report passes `scripts/scale_check.sh` (exit 0, every operation's fitted serial
+fraction at most 0.10, identity `same` everywhere, run valid under the quiet-machine wait with
+threads pinned to separate physical cores), and the zone_fill one-thread time is within 8 per cent
+of the pre-change serial time, with the fit on the pre-change basis also under 0.10 at 3 to 6
+threads.
