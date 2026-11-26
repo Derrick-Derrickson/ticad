@@ -90,10 +90,14 @@ fn req_brd_062_display_unit_switch_leaves_geometry() {
         assert_eq!(r.units().get().parse(x).unwrap(), pos.x, "{text}");
         assert_eq!(r.units().get().parse(y).unwrap(), pos.y, "{text}");
     }
-    // Precision is the user's choice: a set precision shows exactly that many decimals.
-    r.units().set(DisplayUnits::new(LengthUnit::In, 4));
+    // Precision is the user's choice, set through the command: a set precision shows exactly
+    // that many decimals, and an out-of-range one is refused.
+    let set4 = r.invoke(&mut e, "view.units", Params::new().text("unit", "in").text("precision", "4"));
+    assert_eq!(set4.text, "display unit in precision 4");
     let inch = r.units().get().format_xy(pos.x, pos.y);
     assert_eq!(inch.split_once(',').unwrap().0.split('.').nth(1).unwrap().trim_end_matches("in").len(), 4, "{inch}");
+    assert!(r.invoke(&mut e, "view.units", Params::new().text("unit", "mm").text("precision", "12")).is_error);
+    assert_eq!(r.units().get().precision, 4, "a refused precision changes nothing");
 
     // Switching the unit makes no commit and leaves the saved board byte-identical.
     assert_eq!(e.s_mut().unwrap().rev(), rev);

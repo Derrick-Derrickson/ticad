@@ -83,8 +83,9 @@ pub fn finish(b: &Board, o: &FinishOptions) -> Finished {
         let idx = CopperIndex::build(&work);
         match route_edge(&work, &idx, &e, o, &rules) {
             Ok(mut r) => {
-                if stored::corner_style(&rules, &work, e.net) == Some(CornerStyle::Rounded) {
-                    r.tracks = round_corners(r.tracks, ROUND_RADIUS);
+                let kept = apply_corner_style(&work, &idx, &mut r, &rules);
+                if kept > 0 {
+                    done.log.push(format!("[{name}] {} -> {}: {kept} rounded corner(s) kept sharp to keep clearance", e.a, e.b));
                 }
                 let was = unrouted(&work);
                 let mut nb = work.clone();
@@ -183,22 +184,43 @@ fn octilinear(c: CornerStyle) -> bool {
 /// Fillet radius of a rounded corner (REQ_RUL_143), in nanometres.
 const ROUND_RADIUS: f64 = 1_000_000.0;
 
+/// Give a finished route `r` (planned against `idx`, the copper before `r`) the corner style of
+/// its net. A rounded style replaces each corner by a fillet, unless the fillet's arc would come
+/// within clearance of other copper; that corner stays sharp. Returns the number kept sharp.
+/// Every route commit goes through here, so the plain and the rip-up paths agree.
+fn apply_corner_style(b: &Board, idx: &CopperIndex, r: &mut Route, rules: &[StoredRule]) -> usize {
+    if stored::corner_style(rules, b, r.net) != Some(CornerStyle::Rounded) {
+        return 0;
+    }
+    let net = r.net;
+    let (tracks, kept) = round_corners(std::mem::take(&mut r.tracks), ROUND_RADIUS, |arc| collisions(b, idx, net, std::slice::from_ref(arc), &[]).is_empty());
+    r.tracks = tracks;
+    kept
+}
+
 /// Replace each corner between two straight tracks of a route by a tangent arc of `radius`
-/// (cut back to half of each segment, so neighbouring corners do not overlap). The arc lies
-/// inside the corner, so the rounded track stays within the octilinear path's copper.
-fn round_corners(tracks: Vec<Track>, radius: f64) -> Vec<Track> {
+/// (cut back to half of each segment, so neighbouring corners do not overlap). The arc is the
+/// only new copper: it lies inside the bend, closer to the obstacles on that side than the sharp
+/// corner was, so each arc is passed to `clear` and the corner is left sharp if it fails.
+/// Returns the tracks and the number of corners left sharp.
+fn round_corners(tracks: Vec<Track>, radius: f64, clear: impl Fn(&Track) -> bool) -> (Vec<Track>, usize) {
     let mut out: Vec<Track> = Vec::with_capacity(tracks.len());
+    let mut kept = 0;
     for t in tracks {
         match out.last().and_then(|prev| fillet(prev, &t, radius)) {
-            Some((prev, arc, next)) => {
+            Some((prev, arc, next)) if clear(&arc) => {
                 *out.last_mut().expect("a corner has a previous track") = prev;
                 out.push(arc);
                 out.push(next);
             }
+            Some(_) => {
+                kept += 1;
+                out.push(t);
+            }
             None => out.push(t),
         }
     }
-    out
+    (out, kept)
 }
 
 /// The three tracks that replace the corner between `a` and `b` (a, arc, b), or None if the two
@@ -572,7 +594,8 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
     let mut work = b.clone();
     rip(&mut work, &rt, &rv);
     let idx2 = CopperIndex::build(&work);
-    let r = route_edge(&work, &idx2, e, o, rules).map_err(|why| format!("ripped {} items but still could not route: {why}", rt.len() + rv.len()))?;
+    let mut r = route_edge(&work, &idx2, e, o, rules).map_err(|why| format!("ripped {} items but still could not route: {why}", rt.len() + rv.len()))?;
+    apply_corner_style(&work, &idx2, &mut r, rules);
     add_route(&mut work, &r);
     // The new route may not be ripped by the repairs below.
     let mut keep = protected.clone();
@@ -588,7 +611,8 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
         let Some(x) = edges.into_iter().next() else { break };
         let idx3 = CopperIndex::build(&work);
         match route_edge(&work, &idx3, &x, o, rules) {
-            Ok(r) => {
+            Ok(mut r) => {
+                apply_corner_style(&work, &idx3, &mut r, rules);
                 add_route(&mut work, &r);
                 keep.extend(r.tracks.iter().map(|t| t.uuid.clone()));
                 keep.extend(r.vias.iter().map(|v| v.uuid.clone()));

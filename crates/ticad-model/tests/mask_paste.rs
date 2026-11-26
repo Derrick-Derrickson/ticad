@@ -255,6 +255,15 @@ fn req_lib_017_window_pane_paste_apertures_without_connectivity() {
     assert_eq!(cu.len(), 1, "{cu:?}");
     assert_eq!((cu[0].1 - cu[0].0, cu[0].3 - cu[0].2), (3 * MM, 3 * MM));
 
+    // The mask Gerber has only the thermal pad's opening (its mask expansion around the 3 mm pad);
+    // the paste-only windows add no mask region.
+    let mask = region_boxes(&ticad_fab::gerber_layer(&b, LayerId::F_MASK, "m"));
+    assert_eq!(mask.len(), 1, "{mask:?}");
+    let fp = &b.footprints[0];
+    let margin = resolve_mask_paste(&b, fp, &fp.pads[0]).mask_margin;
+    let m = mask[0];
+    assert_eq!((m.0, m.1, m.2, m.3), (-(3 * MM / 2 + margin), 3 * MM / 2 + margin, -(3 * MM / 2 + margin), 3 * MM / 2 + margin), "{mask:?}");
+
     // DRC: the windows are not copper, so they raise no clearance or connectivity error.
     let v = ticad_drc::run(&b, &idx, &ticad_drc::DrcOptions::default());
     assert!(v.is_empty(), "{:?}", v.iter().map(|x| format!("{x:?}")).collect::<Vec<_>>());
