@@ -1,8 +1,8 @@
 //! Barcode and QR-code annotation (REQ_BRD_232, REQ_LIB_050, REQ_OUT_126). A barcode sits on
 //! silkscreen or copper. Its content is fixed text or text with `${...}` variables, resolved
-//! through the text-variable rules. `layout` gives the dark geometry as polygons; wiring those
-//! polygons into the copper index (DRC, fills, outputs) is a follow-up. Module geometry is exact
-//! integers on the board grid; only the final placement rotates.
+//! through the text-variable rules. `layout` gives the dark geometry as polygons and as cells;
+//! the copper index (DRC, zone fill) reads the cells, and copper outputs do not draw barcodes yet.
+//! Module geometry is exact integers on the board grid; only the final placement rotates.
 
 use crate::annot::encode::{encode, EncodeError, Matrix};
 use crate::annot::vars::resolve_text;
@@ -141,11 +141,15 @@ pub struct BarcodeLayout {
     /// Outer rings and holes of the drawn geometry. Dark modules are merged, so no two rings
     /// overlap, and the rings are closed by their first point.
     pub polygons: Vec<Vec<Point>>,
+    /// The same dark geometry as closed rectangles (four points each, in board coordinates)
+    /// whose union is exactly the dark area. The copper index uses these: a region with holes
+    /// cannot be stated as filled polygons, but a union of rectangles can.
+    pub cells: Vec<Vec<Point>>,
 }
 
 impl BarcodeLayout {
-    /// True when the geometry is on a copper layer. Copper barcodes are not yet in the copper
-    /// index: DRC clearance, fills and copper outputs do not read them (T1.121 follow-up).
+    /// True when the geometry is on a copper layer. Copper barcodes are in the copper index
+    /// (DRC clearance and shorts, zone fill knock-out) through [`BarcodeLayout::cells`].
     pub fn is_copper(&self) -> bool {
         self.layer.is_copper()
     }
@@ -202,6 +206,7 @@ impl Barcode {
         self.check()?;
         let m = encode(self.kind, content, self.ecc).map_err(BarcodeError::Encode)?;
         let dark = dark_rects(self, &m);
+        let cells = if self.inverted { inverted_cells(self, &m) } else { dark.clone() };
         let local = if self.inverted {
             let q = self.quiet;
             let (sx, sy) = symbol_extent(self, &m);
@@ -212,17 +217,15 @@ impl Barcode {
         };
         let angle = self.angle + parent_angle;
         let origin = self.at.rotated(parent_angle) + parent_pos;
-        let polygons = local
-            .into_iter()
-            .map(|ring| {
-                ring.into_iter()
-                    .map(|(x, y)| Point::new(x, y).rotated(angle) + origin)
-                    .collect()
-            })
-            .collect();
+        let place = |ring: Ring| -> Vec<Point> {
+            ring.into_iter()
+                .map(|(x, y)| Point::new(x, y).rotated(angle) + origin)
+                .collect()
+        };
         Ok(BarcodeLayout {
             layer: self.layer,
-            polygons,
+            polygons: local.into_iter().map(place).collect(),
+            cells: cells.into_iter().map(place).collect(),
         })
     }
 }
@@ -238,25 +241,53 @@ fn symbol_extent(b: &Barcode, m: &Matrix) -> (Nm, Nm) {
     (sx, sy)
 }
 
-/// One unit square (in integer board units, before placement) per dark module.
-fn dark_rects(b: &Barcode, m: &Matrix) -> Vec<Ring> {
+/// The rectangle of module (`col`, `row`) in integer board units, before placement. A linear
+/// symbol's module spans the full bar height.
+fn module_rect(b: &Barcode, m: &Matrix, col: usize, row: usize) -> Ring {
     let q = b.quiet;
     let (_, sy) = symbol_extent(b, m);
+    let x0 = q + col as Nm * b.module;
+    let x1 = x0 + b.module;
+    let (y0, y1) = if b.kind.is_linear() {
+        (q, q + sy)
+    } else {
+        let y0 = q + row as Nm * b.module;
+        (y0, y0 + b.module)
+    };
+    rect_path(x0, y0, x1, y1)
+}
+
+/// One unit square (in integer board units, before placement) per dark module.
+fn dark_rects(b: &Barcode, m: &Matrix) -> Vec<Ring> {
     let mut out = Vec::new();
     for row in 0..m.rows {
         for col in 0..m.cols {
-            if !m.is_dark(col, row) {
-                continue;
+            if m.is_dark(col, row) {
+                out.push(module_rect(b, m, col, row));
             }
-            let x0 = q + col as Nm * b.module;
-            let x1 = x0 + b.module;
-            let (y0, y1) = if b.kind.is_linear() {
-                (q, q + sy)
-            } else {
-                let y0 = q + row as Nm * b.module;
-                (y0, y0 + b.module)
-            };
-            out.push(rect_path(x0, y0, x1, y1));
+        }
+    }
+    out
+}
+
+/// The dark area of an inverted symbol as rectangles: the quiet-zone frame around the symbol
+/// plus every light module. Their union is the quiet-zone square less the dark modules.
+fn inverted_cells(b: &Barcode, m: &Matrix) -> Vec<Ring> {
+    let q = b.quiet;
+    let (sx, sy) = symbol_extent(b, m);
+    let (w, h) = (sx + 2 * q, sy + 2 * q);
+    let mut out = Vec::new();
+    if q > 0 {
+        out.push(rect_path(0, 0, w, q));
+        out.push(rect_path(0, q + sy, w, h));
+        out.push(rect_path(0, q, q, q + sy));
+        out.push(rect_path(q + sx, q, w, q + sy));
+    }
+    for row in 0..m.rows {
+        for col in 0..m.cols {
+            if !m.is_dark(col, row) {
+                out.push(module_rect(b, m, col, row));
+            }
         }
     }
     out
