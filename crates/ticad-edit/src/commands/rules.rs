@@ -544,6 +544,8 @@ fn copper_uuid(b: &Board, it: GeomRef) -> Option<&str> {
         GeomRef::Graphic(i) => b.graphics.nth(i as usize)?.uuid.as_str(),
         GeomRef::FpGraphic { fp, idx } => b.footprints.nth(fp as usize)?.graphics.get(idx as usize)?.uuid.as_str(),
         GeomRef::Text(t) => b.texts.nth(t as usize)?.uuid.as_str(),
+        GeomRef::Barcode(i) => b.barcodes.nth(i as usize)?.uuid.as_str(),
+        GeomRef::FpBarcode { fp, idx } => b.footprints.nth(fp as usize)?.barcodes.get(idx as usize)?.uuid.as_str(),
     })
 }
 

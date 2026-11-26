@@ -56,6 +56,7 @@ pub(crate) struct Changed {
     zones: HashSet<u32>,
     graphics: HashSet<u32>,
     texts: HashSet<u32>,
+    barcodes: HashSet<u32>,
 }
 
 impl Changed {
@@ -72,6 +73,7 @@ impl Changed {
                 ItemKind::Zone => c.zones.insert(position(b.zones.iter().map(|z| z.uuid.as_str()), u)?),
                 ItemKind::Graphic => c.graphics.insert(position(b.graphics.iter().map(|g| g.uuid.as_str()), u)?),
                 ItemKind::Text => c.texts.insert(position(b.texts.iter().map(|t| t.uuid.as_str()), u)?),
+                ItemKind::Barcode => c.barcodes.insert(position(b.barcodes.iter().map(|k| k.uuid.as_str()), u)?),
                 _ => return None,
             };
         }
@@ -87,6 +89,8 @@ impl Changed {
             ItemRef::ZoneFill { zone, .. } => self.zones.contains(&zone),
             ItemRef::Graphic(i) => self.graphics.contains(&i),
             ItemRef::Text(i) => self.texts.contains(&i),
+            ItemRef::Barcode(i) => self.barcodes.contains(&i),
+            ItemRef::FpBarcode { fp, .. } => self.footprints.contains(&fp),
         }
     }
 
