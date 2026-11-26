@@ -26,10 +26,18 @@ fn parse_unit(text: &str) -> Option<LengthUnit> {
     }
 }
 
-fn set_unit(units: &UnitsHandle, unit: LengthUnit) -> Reply {
-    let precision = units.get().precision;
+/// Set the display unit, and the decimals shown when `precision` is given (0 to 9), else the
+/// current decimals are kept.
+fn set_unit(units: &UnitsHandle, unit: LengthUnit, precision: Option<i64>) -> Reply {
+    let current = units.get().precision;
+    let Some(precision) = precision.map_or(Some(current), |p| u32::try_from(p).ok().filter(|p| *p <= 9)) else {
+        return Reply::error(format!("view.units: precision must be 0 to 9, got {}", precision.unwrap_or_default()));
+    };
     units.set(DisplayUnits::new(unit, precision));
-    Reply::text(format!("display unit {}", unit.suffix()))
+    match precision {
+        p if p == current => Reply::text(format!("display unit {}", unit.suffix())),
+        p => Reply::text(format!("display unit {} precision {p}", unit.suffix())),
+    }
 }
 
 /// Register `view.units` and `view.toggle_units`.
@@ -40,14 +48,15 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     set.description = "Set the display unit for lengths to mm, mil or in; stored geometry is unchanged.".into();
     set.keywords = vec!["units".into(), "mm".into(), "mil".into(), "inch".into(), "display".into()];
     set.menu = Some("View/Units".into());
-    set.example = Some("view.units unit=mil".into());
+    set.example = Some("view.units unit=mil precision=2".into());
     set.read_only = true;
-    set.params = vec![ParamSpec::required("unit", ParamType::Text)];
+    set.params = vec![ParamSpec::required("unit", ParamType::Text), ParamSpec::optional_keep("precision", ParamType::Int)];
+    set.params[1].doc = "Decimals shown, 0 to 9. Omitted: the current precision is kept.".into();
     let set_handle = units.clone();
     r.register(
         set,
         Box::new(move |_, p| match p.str("unit").and_then(parse_unit) {
-            Some(u) => set_unit(&set_handle, u),
+            Some(u) => set_unit(&set_handle, u, p.int("precision")),
             None => Reply::error(format!("view.units: unit must be mm, mil or in, got '{}'", p.str("unit").unwrap_or_default())),
         }),
     )?;
@@ -63,7 +72,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         toggle,
         Box::new(move |_: &mut Engine, _| {
             let next = next_unit(units.get().unit);
-            set_unit(&units, next)
+            set_unit(&units, next, None)
         }),
     )?;
     Ok(())

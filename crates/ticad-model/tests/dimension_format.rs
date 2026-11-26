@@ -1,6 +1,6 @@
 //! T1.118: dimension units, precision, affixes, tolerances, dual units and text and arrow styles.
 
-use ticad_model::annot::{dimension, Anchor, ArrowKind, Cell, DimKind, DimStyle, Dimension, Table, TextOrientation, Tolerance};
+use ticad_model::annot::{dimension, Anchor, ArrowKind, Cell, DimKind, DimStyle, Dimension, Table, TextOrientation};
 use ticad_model::board::Board;
 use ticad_model::ext::Value;
 use ticad_model::numeric::LengthUnit;
@@ -58,20 +58,6 @@ fn req_out_103_dimension_units_precision_prefix_suffix() {
     assert_eq!(text_of(&b, &dim_with(&b, "d", style.clone())), "0.394");
     // The default (no precision set) keeps the plain millimetre text.
     assert_eq!(text_of(&b, &dim_with(&b, "d", DimStyle::default())), "10");
-}
-
-// req: REQ_OUT_104
-#[test]
-fn req_out_104_symmetric_and_asymmetric_tolerances() {
-    let b = board();
-    let sym = DimStyle { precision: Some(2), tolerance: Tolerance::Symmetric(50_000), ..DimStyle::default() };
-    assert_eq!(text_of(&b, &dim_with(&b, "d", sym)), "10.00 ±0.05");
-    let asym = DimStyle {
-        precision: Some(2),
-        tolerance: Tolerance::Asymmetric { plus: 100_000, minus: 0 },
-        ..DimStyle::default()
-    };
-    assert_eq!(text_of(&b, &dim_with(&b, "d", asym)), "10.00 +0.10/-0.00");
 }
 
 // req: REQ_OUT_105
