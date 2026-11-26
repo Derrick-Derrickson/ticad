@@ -2,13 +2,20 @@
 //! getter and setter. Property names follow the rule scope language where both exist
 //! (`Layer`, `Reference`, `Pad_Type`); lengths are `Nm`, never floats.
 
+use crate::annot::{Barcode, Leader};
+use crate::area::Area;
 use crate::component;
 use crate::board::{Drill, DrillInfo, FabProperty, Footprint, Graphic, NetId, Pad, PadKind, PadShape, Track, TrackGeom, Via, Zone, ZoneConnection};
+use crate::fab::FabNote;
+use crate::group::Group;
 use crate::item::ItemKind;
 use crate::layer::{LayerId, LayerSet};
 use crate::numeric::{parse_length, LengthUnit};
+use crate::padshape::PadShapeDef;
 use crate::padstack::{BackDrillCut, BackDrillStop, Face, LayerShape, Padstack, PadstackMode, PostMachining, PostMachiningMode, TestPoint, TestPointKind};
-use crate::stack::LayerUid;
+use crate::region::BoardRegion;
+use crate::stack::{LayerUid, Stackup};
+use crate::variant::Variant;
 use crate::units::{fmt_mm, Nm, Point};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -878,6 +885,105 @@ impl Reflect for Graphic {
             rw!("Width", Length, Length, width),
             rw!("Filled", Bool, None, filled),
             rw!("Net", Net, None, net),
+            ro_uuid!(),
+        ];
+        &P
+    }
+}
+
+/// The uuid-only kinds: a stub has no field yet (its owning task adds them), so its one property is
+/// its UUID.
+macro_rules! uuid_only {
+    ($($t:ident => $kind:ident),* $(,)?) => {
+        $(
+            impl Reflect for $t {
+                const KIND: ItemKind = ItemKind::$kind;
+                fn properties() -> &'static [Property<$t>] {
+                    static P: [Property<$t>; 1] = [ro_uuid!()];
+                    &P
+                }
+            }
+        )*
+    };
+}
+
+uuid_only! {
+    Stackup => Stackup,
+    PadShapeDef => PadShape,
+    Area => Area,
+    FabNote => FabNote,
+}
+
+impl Reflect for Padstack {
+    const KIND: ItemKind = ItemKind::Padstack;
+    fn properties() -> &'static [Property<Padstack>] {
+        static P: [Property<Padstack>; 2] = [
+            Property {
+                name: "Padstack_Mode",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(t.mode.name().to_owned()),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Padstack_Mode", ValueType::Str)) };
+                    t.mode = PadstackMode::from_name(&s).ok_or_else(|| invalid("Padstack_Mode", &s))?;
+                    Ok(())
+                }),
+            },
+            ro_uuid!(),
+        ];
+        &P
+    }
+}
+
+impl Reflect for Variant {
+    const KIND: ItemKind = ItemKind::Variant;
+    fn properties() -> &'static [Property<Variant>] {
+        static P: [Property<Variant>; 2] = [rw!("Name", Str, None, name), ro_uuid!()];
+        &P
+    }
+}
+
+impl Reflect for Group {
+    const KIND: ItemKind = ItemKind::Group;
+    fn properties() -> &'static [Property<Group>] {
+        static P: [Property<Group>; 2] = [rw!("Name", Str, None, name), ro_uuid!()];
+        &P
+    }
+}
+
+impl Reflect for BoardRegion {
+    const KIND: ItemKind = ItemKind::Region;
+    fn properties() -> &'static [Property<BoardRegion>] {
+        static P: [Property<BoardRegion>; 2] = [rw!("Name", Str, None, name), ro_uuid!()];
+        &P
+    }
+}
+
+impl Reflect for Barcode {
+    const KIND: ItemKind = ItemKind::Barcode;
+    fn properties() -> &'static [Property<Barcode>] {
+        static P: [Property<Barcode>; 2] = [rw!("Content", Str, None, content), ro_uuid!()];
+        &P
+    }
+}
+
+impl Reflect for Leader {
+    const KIND: ItemKind = ItemKind::Leader;
+    fn properties() -> &'static [Property<Leader>] {
+        static P: [Property<Leader>; 2] = [
+            Property {
+                name: "Text",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(t.callout.text.clone()),
+                set: Some(|t, v| match v {
+                    Value::Str(s) => {
+                        t.callout.text = s;
+                        Ok(())
+                    }
+                    _ => Err(wrong("Text", ValueType::Str)),
+                }),
+            },
             ro_uuid!(),
         ];
         &P
