@@ -197,7 +197,7 @@ print("restored design rules.track_width")
     // delete), 2 per kind without (create, delete), 2 for the pad change and its restoration and 2
     // for the design change and its restoration. A refused add commits nothing.
     let (after_file, after_steps) = host.state();
-    assert_eq!(after_steps - before_steps, 3 * 6 + 2 * 11 + 2 + 2, "every step must be one commit");
+    assert_eq!(after_steps - before_steps, 3 * 6 + 2 * 12 + 2 + 2, "every step must be one commit");
     assert_eq!(after_file, before_file, "the board must end unchanged");
 }
 
