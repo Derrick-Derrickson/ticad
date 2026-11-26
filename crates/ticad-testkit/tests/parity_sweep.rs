@@ -1,0 +1,393 @@
+//! Command parity sweep (T1.147, groundwork for REQ_UI_277 and REQ_UI_278, closed in stage 5).
+//!
+//! Every command of the registry runs through its declared example (or the line its `CASES` entry
+//! gives) on a copy of the corpus board `pic_programmer`, through the registry, through tl and
+//! through the MCP server, with the parity kit of `ticad_testkit`: the saved boards, the rule
+//! state, the replies (timings aside) and the undo entries must agree. A command in `EXEMPT` is not
+//! run, and says why. The sweep runs once per test binary and all tests share its result.
+//!
+//! The sweep registry is the standard registry plus a command a test plugin registers
+//! (`test.plugin_echo`), so a command that is not a core one is swept too.
+//!
+//! Scratch files (the board copy, the outputs the commands write, the input files) live in a temp
+//! directory that a guard removes. Corpus boards are only read.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use ticad_dsl::generated::{format_line, parse_line};
+use ticad_edit::{CommandSpec, ParamSpec, ParamType, Registry};
+use ticad_engine::command::Params;
+use ticad_engine::{Engine, Reply};
+use ticad_testkit::{corpus, parity_reply_run, parity_run, standard_registry};
+
+/// The corpus board the sweep runs on: it has the parts, nets, a zone and tracks the examples name.
+const BOARD: &str = "pic_programmer";
+
+/// The stage's released command IDs, one per line (the file the lint of REQ_UI_236 reads).
+const RELEASED: &str = include_str!("../../../docs/commands/released_ids.txt");
+
+/// A command's sweep input. `pre` lines run on each front-end's engine before the command (and are
+/// not measured); `line` replaces the registry example. `{DIR}` is the scratch directory, `{BOARD}`
+/// the board copy and `{REPO}` the repository root.
+struct Case {
+    id: &'static str,
+    pre: &'static [&'static str],
+    line: Option<&'static str>,
+}
+
+const CASES: &[Case] = &[
+    Case { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
+    Case { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
+    Case { id: "board.save_template", pre: &[], line: Some("board.save_template {DIR}/templates/mine") },
+    Case { id: "checkpoint.diff", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
+    Case { id: "checkpoint.restore", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
+    Case { id: "diffpair.define", pre: &[], line: Some("diffpair.define USB /DATA-RB7 /CLOCK-RB6") },
+    Case { id: "edit.delete_at", pre: &[], line: Some("edit.delete_at 110.49 121.77 layer=F.Cu") },
+    Case { id: "edit.redo", pre: &["place.move U1 x=12.5 y=30 rotation=90", "edit.undo"], line: None },
+    Case { id: "edit.undo", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: None },
+    Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
+    Case { id: "group.add", pre: &["group.create pair {U1UUID} {R3UUID}"], line: Some("group.add pair {C9UUID}") },
+    Case { id: "group.create", pre: &[], line: Some("group.create pair {U1UUID} {R3UUID}") },
+    Case { id: "group.dissolve", pre: &["group.create pair {U1UUID} {R3UUID}"], line: None },
+    Case { id: "group.enter", pre: &["group.create pair {U1UUID} {R3UUID}"], line: None },
+    Case { id: "group.leave", pre: &["group.create pair {U1UUID} {R3UUID}", "group.enter pair"], line: None },
+    Case { id: "group.move", pre: &["group.create pair {U1UUID} {R3UUID}"], line: None },
+    Case { id: "group.remove", pre: &["group.create pair {U1UUID} {R3UUID}"], line: Some("group.remove pair {R3UUID}") },
+    Case { id: "history.jump", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: Some("history.jump 1") },
+    Case { id: "netgroup.define", pre: &[], line: Some("netgroup.define DDR_DQ /DATA-RB7,/CLOCK-RB6") },
+    Case { id: "netlist.import", pre: &[], line: Some("netlist.import {DIR}/board.net") },
+    Case { id: "object.remove", pre: &[], line: Some("object.remove {C9UUID}") },
+    Case { id: "object.set", pre: &[], line: Some("object.set U1.7 Number=A1 Size=0.5mm 0.6mm") },
+    Case { id: "pinpair.define", pre: &[], line: Some("pinpair.define clk_pads {NP} {P0} {P1}") },
+    Case { id: "place.table", pre: &[], line: Some("place.table {DIR}/positions.csv") },
+    Case { id: "region.bend_line", pre: &["region.add flex_tail flex 10,10,40,30"], line: None },
+    Case { id: "route.auto", pre: &["route.begin {P0} layer=F.Cu width=0.25"], line: Some("route.auto {P1}") },
+    Case { id: "route.commit", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: None },
+    Case { id: "route.pick", pre: &["route.variants {P0} {P1} count=4"], line: None },
+    Case { id: "route.shove", pre: &["route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.shove x=182.69 y=116.84") },
+    Case { id: "route.to", pre: &["route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.to x=182.69 y=116.84") },
+    Case { id: "route.undo", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: Some("route.undo steps=2") },
+    Case { id: "route.via", pre: &["route.begin U1.5 layer=F.Cu width=0.25", "route.to x=182.69 y=116.84"], line: Some("route.via B.Cu") },
+    Case { id: "route.variants", pre: &[], line: Some("route.variants {P0} {P1} count=4") },
+    Case { id: "rule.enable", pre: &["rule.add fine_pitch clearance \"A.NetClass=='fine'\" - \"min=0.1\""], line: None },
+    Case { id: "rule.remove", pre: &["rule.add fine_pitch clearance \"A.NetClass=='fine'\" - \"min=0.1\""], line: None },
+    Case { id: "rules.export", pre: &[], line: Some("rules.export {DIR}/rules.kicad_dru") },
+    Case { id: "rules.import", pre: &["rules.export {DIR}/zse.kicad_dru"], line: Some("rules.import {DIR}/zse.kicad_dru replace") },
+    Case { id: "ruleset.assign", pre: &["ruleset.define fine \"clearance=0.15 track_width=0.15\"", "netclass.assign * Default"], line: None },
+    Case { id: "stack.add_span", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
+    Case { id: "stack.move_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
+    Case { id: "stack.remove_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1", "stack.insert_layer In2.Cu copper 0.035mm 2"], line: Some("stack.remove_layer In2.Cu") },
+    Case { id: "variant.remove", pre: &["variant.add Production"], line: None },
+    Case { id: "variant.select", pre: &["variant.add Production"], line: None },
+    Case { id: "variant.set", pre: &["variant.add Production", "variant.select Production"], line: None },
+    Case { id: "rules.load_profile", pre: &[], line: Some("rules.load_profile {REPO}/examples/profiles/generic-class2.toml") },
+    Case { id: "stack.set_material", pre: &[], line: Some("stack.set_material \"dielectric 1\" \"Generic FR-4\" {REPO}/examples/materials/generic.toml") },
+];
+
+/// Commands the sweep does not run, each with the reason. A command is either swept or listed here.
+const EXEMPT: &[(&str, &str)] = &[
+    ("board.new", "refuses to overwrite the file it creates, and the three legs run in turn with the same parameters: a second leg would find the first leg's file. One command line names one path, and `pre` cannot remove the file the first leg wrote, so each leg needs a path of its own, which the sweep does not yet vary"),
+    ("check.repair", "repairs a finding: the corpus board has no integrity finding to repair"),
+    ("place.flip", "a flipped footprint with text cannot be saved yet (ticad-core save.rs: 'a footprint text changed; its text cannot be written yet'), so the board cannot be compared on disk: a save-writer gap"),
+    ("script.run", "runs a Python script, which the default build leaves out (`python` feature): every front-end refuses it"),
+];
+
+/// The command a test plugin registers: swept like the core commands.
+fn plugin_registry() -> Registry {
+    let mut r = standard_registry();
+    let mut s = CommandSpec::new("test.plugin_echo", "Echo a text");
+    s.description = "Returns the text it is given, as a plugin command does.".into();
+    s.keywords = vec!["echo".into(), "test".into()];
+    s.example = Some("test.plugin_echo hello".into());
+    s.read_only = true;
+    s.params = vec![ParamSpec::required("text", ParamType::Text)];
+    r.register(s, Box::new(|_: &mut Engine, p: &Params| Reply::text(p.str("text").unwrap_or("").to_string()))).expect("register the test command");
+    r
+}
+
+/// A directory under the temp dir, removed on drop, holding the scratch copy of the board.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("ticad_t147_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        Scratch(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Copies the corpus board and the files beside it (not the lock file) into `dir`; returns the
+/// board copy's path.
+fn copy_board(dir: &Path) -> PathBuf {
+    let src = corpus(BOARD);
+    for entry in std::fs::read_dir(src.parent().expect("board directory")).expect("read corpus board") {
+        let p = entry.expect("corpus entry").path();
+        let name = p.file_name().expect("file name").to_string_lossy().into_owned();
+        if p.is_file() && !name.starts_with('~') {
+            std::fs::copy(&p, dir.join(&name)).expect("copy corpus file");
+        }
+    }
+    dir.join(src.file_name().expect("board file name"))
+}
+
+/// A KiCad netlist with no parts, for `netlist.import` to read.
+const NETLIST: &str = "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components)\n  (nets (net (code \"1\") (name \"GND\"))))\n";
+
+/// The input files the examples read, written into `dir`, and the placeholders that name the
+/// board's own objects: the UUIDs of three footprints, and two pads on one net with that net.
+fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
+    std::fs::write(dir.join("board.net"), NETLIST).expect("write netlist");
+    std::fs::write(dir.join("positions.csv"), "ref,x,y,rotation\nU1,12.5,30,90\n").expect("write positions");
+    std::fs::write(dir.join("edits.py"), "# the sweep's script file\n").expect("write script");
+    let mut e = Engine::new();
+    e.open(board).unwrap_or_else(|err| panic!("open {}: {}", board.display(), err.0));
+    let b = e.board().expect("a board is open");
+    let uuid = |r: &str| b.footprint(r).map(|f| f.uuid.clone()).unwrap_or_else(|| panic!("no footprint {r} on the sweep board"));
+    let mut by_net: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for f in b.footprints.iter() {
+        for p in f.pads.iter() {
+            let net = b.net_name(p.net);
+            if !net.is_empty() && !net.starts_with("unconnected-") {
+                by_net.entry(net.to_owned()).or_default().push(format!("{}.{}", f.reference, p.number));
+            }
+        }
+    }
+    let (np, pads) = by_net.into_iter().find(|(_, v)| v.len() >= 2).expect("a net with two pads");
+    vec![("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
+}
+
+/// The result of the sweep.
+struct Report {
+    /// Commands of the sweep registry, swept or exempt.
+    total: usize,
+    swept: usize,
+    exempt: usize,
+    /// One line per command that is not at parity.
+    failures: Vec<String>,
+}
+
+fn sweep_report() -> &'static Report {
+    static REPORT: OnceLock<Report> = OnceLock::new();
+    REPORT.get_or_init(run_sweep)
+}
+
+fn run_sweep() -> Report {
+    let make = plugin_registry;
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("repository root");
+    let scratch = Scratch::new("sweep");
+    let dir = scratch.0.clone();
+    let board = copy_board(&dir);
+    let mut subs = write_inputs(&dir, &board);
+    subs.push(("{DIR}", dir.display().to_string()));
+    subs.push(("{BOARD}", board.display().to_string()));
+    subs.push(("{REPO}", repo.display().to_string()));
+    let subst = |s: &str| subs.iter().fold(s.to_string(), |acc, (k, v)| acc.replace(k, v));
+
+    let reg = make();
+    let mut report = Report { total: reg.iter().count(), swept: 0, exempt: 0, failures: Vec::new() };
+    let specs: Vec<(String, String, bool)> = reg.iter().map(|s| (s.id.clone(), s.example.clone().unwrap_or_default(), s.read_only)).collect();
+    for (id, example, read_only) in specs {
+        if EXEMPT.iter().any(|(e, _)| *e == id) {
+            report.exempt += 1;
+            continue;
+        }
+        let case = CASES.iter().find(|c| c.id == id);
+        let line = subst(case.and_then(|c| c.line).unwrap_or(&example));
+        let pre: Vec<String> = case.map(|c| c.pre.iter().map(|l| subst(l)).collect()).unwrap_or_default();
+        let pre_refs: Vec<&str> = pre.iter().map(String::as_str).collect();
+        let (parsed_id, params) = match parse_line(&reg, &line) {
+            Ok(Some(p)) => p,
+            other => {
+                report.failures.push(format!("{id}: line '{line}' does not parse: {other:?}"));
+                continue;
+            }
+        };
+        report.swept += 1;
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if read_only {
+                parity_reply_run(&make, &board, &pre_refs, &parsed_id, params.clone());
+            } else {
+                parity_run(&make, &board, &pre_refs, &parsed_id, params.clone(), |r, p| format_line(r, &parsed_id, p).unwrap_or_else(|m| panic!("format_line: {m}")));
+            }
+        }));
+        if let Err(e) = run {
+            let msg = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+            report.failures.push(format!("{id}: '{line}': {}", msg.replace('\n', " | ")));
+        }
+    }
+    report
+}
+
+/// The swept command count is the registry's, and nothing else is missing from the sweep.
+fn assert_sweep_clean(r: &Report) {
+    assert_eq!(r.swept + r.exempt, r.total, "the sweep covers every registry command");
+    assert!(r.failures.is_empty(), "{} command(s) not at parity:\n{}", r.failures.len(), r.failures.join("\n"));
+}
+
+// groundwork: REQ_UI_277 (closed in stage 5)
+#[test]
+fn every_command_has_an_mcp_tool_with_same_parameters_and_effect() {
+    let reg = plugin_registry();
+    let tools = ticad_mcp::generated::tools(&reg);
+    for spec in reg.iter() {
+        let name = ticad_mcp::generated::tool_name(spec);
+        let tool = tools.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("no MCP tool {name} for {}", spec.id));
+        let schema = serde_json::to_value(tool).expect("tool serialises");
+        let mut props: Vec<String> = schema["inputSchema"]["properties"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+        let mut params: Vec<String> = spec.params.iter().map(|p| p.name.clone()).collect();
+        props.sort();
+        params.sort();
+        assert_eq!(props, params, "MCP tool {name} takes other parameters than {}", spec.id);
+    }
+    assert_sweep_clean(sweep_report());
+}
+
+// groundwork: REQ_UI_278 (closed in stage 5)
+#[test]
+fn every_command_has_a_tl_form_with_same_parameters_and_effect() {
+    let reg = plugin_registry();
+    for spec in reg.iter() {
+        // The example is the line the sweep runs, unless its case gives one: `rules.export` shows
+        // its usage in the example, which is not a line.
+        let example = CASES.iter().find(|c| c.id == spec.id).and_then(|c| c.line).map(str::to_string).or_else(|| spec.example.clone()).unwrap_or_default();
+        let (id, params) = parse_line(&reg, &example).expect("example parses").expect("example names a command");
+        assert_eq!(id, spec.id, "the example of {} names {id}", spec.id);
+        let line = format_line(&reg, &id, &params).expect("tl line");
+        let (again, params2) = parse_line(&reg, &line).expect("tl line parses").expect("tl line names a command");
+        assert_eq!(again, id, "tl line '{line}' names another command");
+        assert_eq!(format_line(&reg, &again, &params2).expect("tl line"), line, "tl line of {id} does not round-trip");
+    }
+    assert_sweep_clean(sweep_report());
+}
+
+// req: REQ_UI_236
+#[test]
+fn req_ui_236_every_command_has_a_stable_released_id() {
+    let released: Vec<String> = RELEASED.lines().map(|l| l.split('#').next().unwrap().trim().to_string()).filter(|l| !l.is_empty()).collect();
+    let reg = standard_registry();
+    let missing = ticad_edit::lint::missing(&reg, &released);
+    assert!(missing.is_empty(), "released command IDs missing: {missing:?}");
+    for spec in reg.iter() {
+        assert!(released.contains(&spec.id), "{} has no entry in docs/commands/released_ids.txt", spec.id);
+    }
+}
+
+/// The front-end crates and the board-changing methods of `Engine` they may not call. A method in
+/// `EXEMPT_CALLS` is a call that predates the rule, with the reason it stays.
+const FRONT_ENDS: &[&str] = &["crates/ticad-dsl/src", "crates/ticad-mcp/src", "crates/ticad-agent/src", "crates/ticad-script/src", "apps/ticad/src"];
+
+const BOARD_CHANGING: &[&str] = &[
+    "apply",
+    "place",
+    "delete_track_at",
+    "delete_all_at",
+    "rip_net",
+    "fill_zones",
+    "fill_stale_zones",
+    "fill_all_reply",
+    "route_begin",
+    "route_to",
+    "route_to_pad",
+    "route_to_pt",
+    "route_to_shove",
+    "route_via",
+    "route_auto",
+    "route_variants",
+    "route_pick",
+    "route_undo",
+    "route_commit",
+    "route_abort",
+    "undo",
+    "redo",
+    "checkpoint",
+    "restore",
+    "import_netlist",
+    "import_netlist_with",
+    "place_table",
+    "new_board",
+    "new_board_from",
+    "set_outline",
+    "set_auto_layers",
+    "reload_rules",
+    "load_profile",
+    "finish",
+    "finish_reply",
+    "variant_add",
+    "variant_remove",
+    "variant_set",
+    "variant_select",
+    "set_netclass",
+    "add_zone",
+    "add_area",
+    "set_zone",
+    "set_ref",
+    "refs_auto",
+    "s_mut",
+    "open",
+];
+
+/// Calls to board-changing methods that the front-ends make today, each with the file, the method
+/// and the reason. Each is a call the registry does not yet route through `invoke`.
+const EXEMPT_CALLS: &[(&str, &str, &str)] = &[
+    ("crates/ticad-agent/src/exittest.rs", "rip_net", "the exit test rips nets of its own copy of a board to measure the router: a benchmark set-up, not an edit a user makes"),
+    ("crates/ticad-agent/src/exittest.rs", "fill_zones", "the exit test refills the zones of its own copy: a benchmark set-up"),
+    ("crates/ticad-agent/src/bench.rs", "rip_net", "the scale benchmark rips nets of its own copy of a board: a benchmark set-up"),
+    ("crates/ticad-agent/src/lib.rs", "finish", "`finish` of the script executor (StreamExec), not an Engine method"),
+    ("apps/ticad/src/main.rs", "finish", "`finish` of the quiet-machine guard in the bench command, not an Engine method"),
+    ("apps/ticad/src/main.rs", "import_netlist_with", "the `ticad` command-line netlist import runs outside any session and predates invoke; to move behind `netlist.import`"),
+    ("apps/ticad/src/main.rs", "new_board", "the `ticad` command-line board creation runs outside any session and predates invoke; to move behind `board.new`"),
+    ("apps/ticad/src/main.rs", "set_outline", "the `ticad` command-line outline setter runs outside any session and predates invoke; to move behind `board.outline`"),
+    ("crates/ticad-agent/src/lib.rs", "s_mut", "`on_branch` takes a branch of the session and lands an agent run's operations on the user's board as one commit (`accept`): the run is a sequence of registry commands on a fork, and this is its landing, not a command the user types; to move behind a registry command that carries the run's log"),
+    ("apps/ticad/src/main.rs", "open", "the `ticad` command line opens the board named on its command line, before any session exists (the `open` helper of its verbs, and the board a server starts with): a start-up, not an edit a command makes; `board.open` is the registry route for an open inside a session"),
+    ("crates/ticad-agent/src/bench.rs", "open", "the bench opens its own copy of a board to measure: a benchmark set-up"),
+    ("crates/ticad-agent/src/exittest.rs", "open", "the exit test opens its own board and copy to measure the router: a benchmark set-up"),
+    ("crates/ticad-agent/src/scale.rs", "open", "the scale benchmark opens its own copy of a board to measure: a benchmark set-up"),
+];
+
+fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("read source directory") {
+        let p = entry.expect("source entry").path();
+        if p.is_dir() {
+            rs_files(&p, out);
+        } else if p.extension().is_some_and(|e| e == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+// groundwork: REQ_UI_278 (closed in stage 5), ARCH_UI_003
+#[test]
+fn front_ends_only_invoke() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut offending = Vec::new();
+    for fe in FRONT_ENDS {
+        let mut files = Vec::new();
+        rs_files(&root.join(fe), &mut files);
+        for file in files {
+            let rel = file.strip_prefix(&root).expect("under the repository").display().to_string();
+            let text = std::fs::read_to_string(&file).expect("source readable");
+            for (n, line) in text.lines().enumerate() {
+                let code = line.trim_start();
+                if code.starts_with("//") {
+                    continue;
+                }
+                for m in BOARD_CHANGING {
+                    let call = format!(".{m}(");
+                    if code.contains(&call) && !EXEMPT_CALLS.iter().any(|(f, mm, _)| rel.ends_with(f) && mm == m) {
+                        offending.push(format!("{rel}:{}: {m}", n + 1));
+                    }
+                }
+            }
+        }
+    }
+    assert!(offending.is_empty(), "front ends call board-changing Engine methods other than invoke:\n{}", offending.join("\n"));
+}
