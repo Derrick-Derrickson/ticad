@@ -19,6 +19,17 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
   (segment (start 1.25 2.5) (end 30 2.5) (width 0.25) (layer "F.Cu") (net 0) (uuid "22222222-2222-2222-2222-222222222222")))
 "#;
 
+/// A footprint U1 with one graphic on User.1 and no pads, for the flip through a user pair.
+const FP_BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (39 "User.1" user) (41 "User.2" user))
+  (setup (pad_to_mask_clearance 0))
+  (net 0 "")
+  (footprint "Lib:Note" (layer "F.Cu") (uuid "fp-1") (at 10 10)
+    (property "Reference" "U1" (at 0 -2 0) (layer "F.SilkS") (uuid "fp-1-ref"))
+    (fp_line (start -1 0) (end 1 0) (layer "User.1") (stroke (width 0.1) (type solid)) (uuid "fpg-u"))))
+"#;
+
 /// A directory under the system temp dir, removed on drop.
 struct TempDir(PathBuf);
 
@@ -37,15 +48,20 @@ impl Drop for TempDir {
     }
 }
 
-/// An engine on a new board file in a temp dir, with the registry.
-fn engine(tag: &str) -> (TempDir, PathBuf, Engine) {
+/// An engine on a new board file with `text` in a temp dir, with the registry.
+fn engine_on(tag: &str, text: &str) -> (TempDir, PathBuf, Engine) {
     let dir = TempDir::new(tag);
     let path = dir.0.join("b.kicad_pcb");
-    std::fs::write(&path, BOARD).unwrap();
+    std::fs::write(&path, text).unwrap();
     let mut e = Engine::new();
     e.set_dispatch(Arc::new(registry()));
     e.open(&path).unwrap();
     (dir, path, e)
+}
+
+/// An engine on the empty board.
+fn engine(tag: &str) -> (TempDir, PathBuf, Engine) {
+    engine_on(tag, BOARD)
 }
 
 /// Save to `path` and open the saved file in a new engine.
@@ -57,11 +73,17 @@ fn reopen(e: &mut Engine, path: &Path) -> Engine {
     again
 }
 
-fn origin_set(e: &mut Engine, origin: &str, x_nm: i64, y_nm: i64) -> bool {
+/// Set origin `origin` by command and check that the command succeeded.
+fn origin_set(e: &mut Engine, origin: &str, x_nm: i64, y_nm: i64) {
     let p = Params::new().text("origin", origin).with("x", Value::Length(x_nm)).with("y", Value::Length(y_nm));
     let r = e.invoke("origin.set", p);
     assert!(!r.is_error, "origin.set {origin}: {}", r.text);
-    r.is_error
+}
+
+/// The layers of the user-layer graphics of footprint U1 (its reference text is not counted).
+fn graphic_layers(e: &Engine) -> Vec<LayerId> {
+    let user = [LayerId::user(1), LayerId::user(2)];
+    e.board().unwrap().footprint("U1").unwrap().graphics.iter().map(|g| g.layer).filter(|l| user.contains(l)).collect()
 }
 
 // req: REQ_BRD_056
@@ -95,6 +117,30 @@ fn req_brd_056_layer_pair_set_by_command_round_trips() {
 
 // req: REQ_BRD_056
 #[test]
+fn req_brd_056_flip_moves_user_graphic_through_the_pair() {
+    let (_dir, path, mut e) = engine_on("056flip", FP_BOARD);
+    let (top, bottom) = (LayerId::user(1), LayerId::user(2));
+    assert_eq!(graphic_layers(&e), vec![top], "the graphic starts on User.1");
+
+    let r = e.invoke("layer.pair", Params::new().text("a", "User.1").text("b", "User.2"));
+    assert!(!r.is_error, "layer.pair: {}", r.text);
+    // The flip is checked after a save and reload: a flipped footprint with text is not saved yet.
+    let mut again = reopen(&mut e, &path);
+    assert_eq!(again.board().unwrap().flipped(top), bottom, "the pair is in the saved file");
+    assert_eq!(graphic_layers(&again), vec![top], "saving and reloading moves nothing");
+
+    let r = again.invoke("place.flip", Params::new().text("ref", "U1"));
+    assert!(!r.is_error, "place.flip: {}", r.text);
+    assert_eq!(again.board().unwrap().footprint("U1").unwrap().layer, LayerId::B_CU);
+    assert_eq!(graphic_layers(&again), vec![bottom], "the flip moves the graphic to its paired layer");
+
+    let r = again.invoke("place.flip", Params::new().text("ref", "U1"));
+    assert!(!r.is_error, "place.flip back: {}", r.text);
+    assert_eq!(graphic_layers(&again), vec![top], "flipping back returns the graphic to User.1");
+}
+
+// req: REQ_BRD_056
+#[test]
 fn req_brd_056_layer_pair_refuses_a_layer_with_itself() {
     let (_dir, _path, mut e) = engine("056b");
     assert!(!e.invoke("layer.add_user", Params::new().text("name", "Mid").text("function", "note")).is_error);
@@ -111,9 +157,9 @@ fn req_brd_063_origins_set_by_command_round_trip() {
     let tracks = e.board().unwrap().tracks.clone();
     assert_eq!(e.board().unwrap().origins, Origins::default());
 
-    assert!(!origin_set(&mut e, "grid", 10_000_000, 20_000_000));
-    assert!(!origin_set(&mut e, "aux", -5_000, 7_000));
-    assert!(!origin_set(&mut e, "drill", 3_000, 4_000));
+    origin_set(&mut e, "grid", 10_000_000, 20_000_000);
+    origin_set(&mut e, "aux", -5_000, 7_000);
+    origin_set(&mut e, "drill", 3_000, 4_000);
     let want = Origins { grid: Point { x: 10_000_000, y: 20_000_000 }, aux: Point { x: -5_000, y: 7_000 }, drill: Point { x: 3_000, y: 4_000 } };
     assert_eq!(e.board().unwrap().origins, want);
     // Setting an origin moves no item and leaves the absolute origin where it is.
