@@ -2640,6 +2640,240 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Review focus: the scenario uses only registry commands; it runs headless on lavapipe in CI
   within a few minutes.
 
+### Wave 8
+
+Gate fixes. The stage 1 gate review (Fable, 2026-11-26) passed the gate script 152/152 but failed
+the gate on the findings below; each task cites its finding. Evidence is in
+`/home/tom/dev/ticad-diag/` on the performance machine.
+
+#### T1.154 Silkscreen DRC parity: outline-font text extents [S]
+- Requirements: REQ_LIB_049, REQ_BRD_230
+- Architecture: ARCH_MODEL_006
+- Depends on: T1.043
+- Files: crates/ticad-model/src/geom.rs (`graphic_bbox` and text outlines); crates/ticad-model/src/text.rs;
+  crates/ticad-drc/tests/par_identity.rs; tests/req_checks.toml; scripts/parity-checks.sh
+- Do: Gate finding 1. `python3 scripts/compare-drc.py` exits 1: tinytapeout-demo `silk_over_copper`
+  is KiCad 59 / ticad 66 (8 false positives), all from one multi-line `gr_text` in face
+  "FreeMono" with a `render_cache`, first bad at 3f80167 (Merge T1.043). Find the cause (likely the
+  outline-font text laid out in the stroke font instead of using the cached polygons or the real
+  face) and fix it so silk checks use the same outline the file's render cache or face gives.
+  Extend `drc_parity_with_kicad_unchanged` to every corpus board, and add `scripts/compare-drc.py`
+  (0 missed, 0 false positives) as a gate check in `tests/req_checks.toml` for the DRC parity
+  requirement(s) it covers. Re-check the tinytapeout silk Gerber golden against kicad-cli and
+  re-record it only if the new output is the correct one (say so in the commit).
+- Tests: drc_parity_with_kicad_unchanged (all corpus boards); silk_text_outline_uses_render_cache
+  (the tinytapeout text's bbox equals the render cache's polygon bbox); compare-drc.py exit 0.
+- Review focus: the fix is the real cause, not a special case for one board; no other board's
+  silk count changes; the golden is justified against kicad-cli, not re-recorded blindly.
+
+#### T1.155 Saving a flipped footprint [S]
+- Requirements: REQ_LIB_040
+- Architecture: ARCH_MODEL_003, ARCH_CORE_001
+- Depends on: T1.089
+- Files: crates/ticad-core/src/save.rs; crates/ticad-core/tests/flip.rs;
+  crates/ticad-testkit/tests/parity_sweep.rs
+- Do: Gate finding 2. `ticad run <copy of pic_programmer> place.flip ref=U1 --save` fails with "a
+  footprint text changed; its text cannot be written yet" (save.rs:637). Write flipped footprint
+  texts (layer, mirror, justification, position) the way KiCad writes them, remove `place.flip`
+  from the parity sweep's `EXEMPT`, and cover flip, save, reload.
+- Tests: req_lib_040_flip_save_reload_matches (flip once, save, reload: same model; the saved file
+  opens in kicad-cli and its DRC matches the flipped board's); parity sweep with place.flip.
+- Review focus: kicad-cli reads the saved file; texts mirror correctly on the back.
+
+#### T1.156 Serialised GPU adapter enumeration [S]
+- Requirements: REQ_UI_002
+- Architecture: ARCH_REND_001
+- Depends on: T1.010
+- Files: crates/ticad-gpu/src/device.rs; crates/ticad-gpu/tests/queue.rs (or a new tests/concurrent_open.rs)
+- Do: Gate finding 3. All 11 SIGSEGV core dumps are in libnvidia-eglcore inside
+  `vkGetPhysicalDeviceProperties2` from wgpu `enumerate_adapters`, with other threads of the same
+  process enumerating at the same time; one other in `vkCreateDevice` from `open_other_hardware`.
+  `device::select` and `open_other_hardware` (device.rs:85-165) use the shared instance
+  unsynchronised; only `open_selection` locks. Put every `enumerate_adapters`, `request_adapter`
+  and `request_device` behind one process-wide mutex, and cache the selection per `prefer`.
+- Tests: gpu_open_from_many_threads_is_safe (16 threads opening devices at once, repeated; passes
+  with the default test threads); reproduce with the reviewer's method (12 parallel loops of the
+  queue tests, 300 runs, 0 SIGSEGV) and record the result in the commit message.
+- Review focus: no driver call outside the lock; no deadlock with `open_selection`; the cache keeps
+  software-fallback selection correct.
+
+#### T1.157 One thread limit for the whole process [S]
+- Requirements: REQ_UI_294
+- Architecture: ARCH_CORE_004, ARCH_CORE_010
+- Depends on: T1.020, T1.127
+- Files: apps/ticad/src/main.rs; crates/ticad-engine/src/lib.rs; crates/ticad-core (Jobs);
+  apps/ticad/tests/cli.rs
+- Do: Gate finding 4. `--threads N` sizes only rayon's global pool (main.rs:101); the engine uses
+  `Jobs::with_default_threads()` (engine lib.rs:290: `TICAD_THREADS` or all cores), so
+  `ticad --threads 1 drc refboard` used 182% CPU. Make one source of the limit: `--threads`,
+  `TICAD_THREADS` and the preference all set the engine's `Jobs`, and every `par_iter` runs inside
+  that pool. Update the stage 1 scenario's 1- and 8-thread legs if they relied on the old path.
+- Tests: req_ui_294_cli_thread_limit_bounds_cpu (`ticad --threads 1 drc` on a generated board:
+  process CPU time / wall time at most 1.15, and at most N worker threads seen in /proc); the
+  existing jobs_limit test.
+- Review focus: no pool is created outside the limit (search for ThreadPoolBuilder, rayon::scope,
+  std::thread::spawn in the engine path).
+
+#### T1.158 Interactive jobs start within one tile task [M]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_CORE_004, ARCH_CORE_010
+- Depends on: T1.146
+- Files: crates/ticad-drc/src/lib.rs, crates/ticad-zone/src/lib.rs (task split); crates/ticad-agent/src/scale.rs
+  (`measure_latency`); crates/ticad-agent/tests (latency)
+- Do: Gate finding 5. `ticad bench latency refboard` gives interactive job start max 1949 ms,
+  because each load job wraps a whole DRC or fill in one `ctx.scope`, so "one task" is 16 s. Give
+  DRC and zone fill real yield points per tile (or per zone-layer strip) task on the scheduler, so
+  an interactive job waits at most for the longest tile task. Make `measure_latency` report the
+  longest tile task and assert interactive start at most that plus 5 ms, and snapshot queries at
+  most 1 ms absolute (not 1 ms + 10× idle).
+- Tests: interactive_start_bounded_by_longest_tile_task; snapshot_query_under_1ms_during_drc_and_fill
+  (on the reference board, under the quiet wait); DRC and fill identity tests unchanged.
+- Review focus: results stay identical at every thread count; no tile task over 50 ms on the
+  reference board; the bound is absolute.
+
+#### T1.159 Copper barcodes in DRC, fill and connectivity [S]
+- Requirements: REQ_OUT_126
+- Architecture: ARCH_MODEL_006
+- Depends on: T1.121
+- Files: crates/ticad-model/src/geom.rs (copper outlines); crates/ticad-drc/src/lib.rs (index);
+  crates/ticad-zone/src/lib.rs; crates/ticad-conn/src/lib.rs; crates/ticad-model/tests/barcode.rs
+- Do: Gate finding 6. Barcodes on copper are written to Gerber but are invisible to DRC, zone fill
+  and connectivity (barcode.rs:97 says so), so they can short nets unseen. Add their outline to the
+  copper item index so clearance, fill knock-out and connectivity see them, as KiCad does.
+- Tests: copper_barcode_has_clearance_violation_to_track; zone_fill_knocks_out_copper_barcode;
+  copper_barcode_shorting_two_nets_is_reported.
+- Review focus: the outline used by DRC equals the one written to Gerber.
+
+#### T1.160 Commands for the clearance-pair table and matched groups [S]
+- Requirements: REQ_RUL_031, REQ_RTE_069
+- Architecture: ARCH_RULE_001
+- Depends on: T1.070, T1.073
+- Files: crates/ticad-edit/src/commands/rules.rs (or the module holding rule commands);
+  crates/ticad-project/src/lib.rs; crates/ticad-edit/tests (new)
+- Do: Gate finding 7. `Project::set_clearance_pairs` is test-only and matched groups have no
+  command (`within_tolerance` has no caller). Add registry commands to set and clear clearance-pair
+  entries and to define, edit and delete matched groups (undoable, in tl and MCP through the
+  registry), and call `within_tolerance` from the length/skew report the requirement names.
+- Tests: req_rul_031_clearance_pair_set_by_command_changes_drc (set by command, DRC uses it, undo
+  restores); req_rte_069_matched_group_by_command_reports_tolerance.
+- Review focus: one undo step per command; the project file round-trips the new data.
+
+#### T1.161 Net-tie and jumper groups: reflection and file round trip [S]
+- Requirements: REQ_LIB_023
+- Architecture: ARCH_MODEL_003, ARCH_CONN_001
+- Depends on: T1.117
+- Files: crates/ticad-model/src/read.rs, write side; crates/ticad-edit/src/commands/object.rs (Reflect);
+  crates/ticad-model/tests/net_tie.rs
+- Do: Gate finding 7. Net-tie and jumper pad groups are in memory only: not reflected (no
+  property access) and their file read and save are untested. Read and write them as KiCad does
+  (`net_tie_pad_groups`, jumper groups), add `Reflect`, and test the round trip on a corpus board
+  that has them (temp copy) and on a constructed one.
+- Tests: req_lib_023_net_tie_groups_round_trip; req_lib_023_jumper_groups_round_trip;
+  net_tie_groups_editable_by_property.
+- Review focus: byte-identical round trip where the file had them; KiCad's token names.
+
+#### T1.162 Commands for user layer pairs and origins [S]
+- Requirements: REQ_BRD_056, REQ_BRD_063
+- Architecture: ARCH_MODEL_001
+- Depends on: T1.018
+- Files: crates/ticad-edit/src/commands/layers.rs (or board setup module); crates/ticad-edit/tests (new)
+- Do: Gate finding 7. User layer pairs and the grid, auxiliary and drill origins have no command,
+  and the REQ_BRD_063 test asserts fields it did not touch. Add undoable registry commands to set
+  layer pairs and each origin, and replace the weak tests with ones that change the value by
+  command, save, reload and check it.
+- Tests: req_brd_056_layer_pair_set_by_command_round_trips; req_brd_063_origins_set_by_command_round_trip.
+- Review focus: the tests assert the changed values, not untouched defaults.
+
+#### T1.163 Reflection for every item kind [M]
+- Requirements: REQ_UI_224
+- Architecture: ARCH_API_005
+- Depends on: T1.101
+- Files: crates/ticad-edit/src/commands/object.rs; crates/ticad-model (Reflect impls);
+  crates/ticad-script/tests/board_access.rs
+- Do: Gate finding 7. Ten item kinds lack `Reflect` (object.rs:61), and the REQ_UI_224 script
+  test modifies only 6 of 18 kinds. Add `Reflect` for every kind in `ItemKind::ALL` and make the
+  test read, create, modify and delete every kind from Python, each as one commit.
+- Tests: req_ui_224_script_reads_creates_modifies_deletes_any_object (every kind, derived from
+  `ItemKind::ALL` so a new kind fails the test until covered).
+- Review focus: no hard-coded kind count; each modification is checked by reading the board back.
+
+#### T1.165 Strengthen weak acceptance tests [M]
+- Requirements: REQ_BRD_062, REQ_LIB_017, REQ_OUT_104, REQ_UI_262, REQ_RUL_011, REQ_RUL_143
+- Architecture: ARCH_UNIT_001, ARCH_MODEL_003, ARCH_MODEL_006, ARCH_RULE_001, ARCH_RULE_002
+- Depends on: T1.004, T1.022, T1.071, T1.077, T1.114, T1.118
+- Files: the tests tagged with these requirements (crates/ticad-model/tests, crates/ticad-rules/tests,
+  crates/ticad-route/tests, crates/ticad-edit/tests); code only where a test exposes a gap
+- Do: Gate review section 2 rated these weak: BRD_062 (toy registry, tautological byte compare:
+  test through the real registry and display output); LIB_017 (checks file text only: check the
+  mask and paste apertures in the Gerber output and DRC); OUT_104 (two strings: set by command,
+  save, reload and render the dimension text); UI_262 (sets LC_ALL without `setlocale`: run a
+  child process with a real locale such as de_DE.UTF-8 set through setlocale, skip with a clear
+  message only if the locale is not installed); RUL_011 (resolver only: show a per-object override
+  changes the DRC result and the router's width); RUL_143 (a rounded style is only a log line:
+  assert the routed geometry). Fix any product gap the stronger test exposes.
+- Tests: the existing tagged tests, rewritten to verify the requirement statement end to end.
+- Review focus: each test would fail if the feature were removed.
+
+#### T1.167 Test and gate hygiene [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_CORE_005
+- Depends on: T1.150
+- Files: crates/ticad-model/tests/group.rs, integrity.rs; crates/ticad-core/tests/group_save.rs,
+  flip.rs; crates/ticad-agent/tests/quiet.rs; scripts/parity-checks.sh; tests leaking /tmp files
+- Do: Gate findings 11, 13, 14. Corpus tests that pass silently when the corpus is absent
+  (group.rs:146, group_save.rs:57, integrity.rs:118, flip.rs pcbnew half) must panic unless
+  `TICAD_NO_CORPUS=1` is set. `own_threads_and_children` (quiet.rs:180) compares two time windows
+  and fails on foreign load shifts: test the classification on fixed samples instead. The replay
+  check must assert `rej 0` and routed N/N, not only `drc 0`. Find and fix tests that leave files
+  in /tmp (`ticad_short_*`, `ticad-layers-*`): run the workspace tests and diff /tmp.
+- Tests: the touched tests; a run of the workspace tests leaves no new /tmp entries.
+- Review focus: no assertion weakened; skips are explicit.
+
+#### T1.168 CLI front-end bypasses go through the registry [S]
+- Requirements: REQ_UI_236
+- Architecture: ARCH_API_002, ARCH_API_007
+- Depends on: T1.147
+- Files: apps/ticad/src/main.rs (`new`, `outline`, `netlist`); crates/ticad-testkit/tests/parity_sweep.rs
+- Do: Gate finding 14. `front_ends_only_invoke` lists 13 exemptions; three (`new`, `outline`,
+  `netlist`) are real CLI paths that bypass the registry. Route them through registry commands
+  and remove their exemptions; justify each remaining exemption in one line.
+- Tests: front_ends_only_invoke with the three exemptions removed.
+- Review focus: CLI output and exit codes unchanged for existing scripts.
+
+### Wave 9
+
+Run one at a time: T1.164 takes timed measurements and needs the machine to itself.
+
+#### T1.164 Scaling: include the index build, record the trend [S]
+- Requirements: REQ_UI_293
+- Architecture: ARCH_CORE_009, ARCH_CORE_010
+- Depends on: T1.153, T1.157, T1.158
+- Files: crates/ticad-agent/src/scale.rs; crates/ticad-drc/src/lib.rs (index build);
+  docs/requirements/source/ui.md (REQ_UI_293 detail); docs/requirements/areas/ui.rst; bench/scale-report.txt
+- Do: Gate finding 8. The DRC timing excludes the index build (0.26 s, 15% of one-thread DRC) and
+  board load (0.83 s). Count the index build as part of DRC; keep board load (file parsing) out and
+  say so in REQ_UI_293's detail (one sentence; keep the detail at three sentences). Report the
+  per-count serial fraction trend and flag an operation whose per-count fraction rises by more
+  than 0.03 from 2 threads to P. Parallelise the index build if needed to stay at or under 0.10.
+  Re-measure on the quiet machine after T1.157 and T1.158 and replace the report's latest section.
+- Tests: scale_drc_timing_includes_index_build; scale_trend_flag; scripts/scale_check.sh passes
+  three runs in a row (record all three).
+- Review focus: as T1.153; the bound is not loosened.
+
+#### T1.166 Clippy clean and the gate in CI [M]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_CORE_005
+- Depends on: T1.154, T1.155, T1.156, T1.157, T1.158, T1.159, T1.160, T1.161, T1.162, T1.163, T1.165, T1.167, T1.168
+- Files: .github/workflows/ci.yml; code across the workspace (warnings only)
+- Do: Gate finding 9. CI runs the gate with `--list` only and clippy without `-D warnings` (about
+  250 warnings, including dead `read_padstack` at read.rs:1140). Fix every clippy warning without
+  changing behaviour (remove dead code, or use it if it was meant to be used), make CI run
+  `cargo clippy --workspace --all-targets -- -D warnings` and `scripts/stage_gate.py 1` (the
+  timed REQ_UI_293 check may report not measured on shared runners, which the gate already treats
+  as not a pass and not a fail).
+- Tests: clippy exit 0 with -D warnings; the full workspace tests pass; stage_gate.py 1 passes.
+- Review focus: no behaviour change; no `#[allow]` blanket attributes to silence warnings.
+
 ### Gate
 
 Stage 1 ends when every item below holds on `main`.
