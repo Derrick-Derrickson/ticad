@@ -94,8 +94,12 @@ fn run<T: Sync, R: Send>(
     ctx: &dyn TaskCtx,
     f: &(dyn Fn(usize, &T, &mut Scratch) -> R + Sync),
 ) -> Result<Vec<R>, Cancelled> {
+    // One job per task (`with_max_len(1)`): the tasks are of very different sizes and the big ones
+    // can be next to each other (a net's layers), so the default chunking, which hands a run of
+    // neighbours to one worker, left one worker with most of the work (T1.153).
     let out: Vec<Option<R>> = tasks
         .par_iter()
+        .with_max_len(1)
         .enumerate()
         .map(|(i, t)| {
             if ctx.cancelled() {

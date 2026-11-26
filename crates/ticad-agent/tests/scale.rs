@@ -1,4 +1,4 @@
-//! Acceptance tests for `ticad bench scale` (T1.105, REQ_UI_293).
+//! Acceptance tests for `ticad bench scale` (T1.105, T1.153, REQ_UI_293).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -170,6 +170,101 @@ fn scale_check_fails_on_injected_difference() {
     assert!(untimed.check(5.0).is_ok());
 }
 
+/// Rows for a synthetic run: one-thread time 1.0 and `T(n) = s + (1 - s) / n` for each count.
+fn synthetic_rows(op: &'static str, s: f64, counts: &[usize]) -> Vec<Row> {
+    counts
+        .iter()
+        .map(|&n| {
+            let secs = s + (1.0 - s) / n as f64;
+            Row { op, threads: n, secs, speedup: 1.0 / secs, serial: None, identical: true }
+        })
+        .collect()
+}
+
+// req: REQ_UI_293
+#[test]
+fn scale_amdahl_fit_recovers_synthetic_serial_fraction() {
+    // Least squares over every measured count (1 to 8): s = 0, 0.1 and 0.5 are recovered to
+    // within 0.01, and dropping the eight-thread point still recovers s.
+    let counts = [1, 2, 3, 4, 5, 6, 7, 8];
+    for s in [0.0, 0.1, 0.5] {
+        let rows = synthetic_rows("drc", s, &counts);
+        let scale = Scale { board: "b".into(), timed: true, load_secs: 0.0, index_secs: 0.0, cores: 8, rows: rows.clone() };
+        let fitted = scale.fitted_serial("drc").expect("a fit over eight counts");
+        assert!((fitted - s).abs() < 0.01, "s = {s}: fitted {fitted}");
+        let fewer: Vec<(usize, f64)> = rows[..7].iter().map(|r| (r.threads, r.secs)).collect();
+        let fewer_fit = ticad_agent::scale::fit_serial(&fewer).unwrap();
+        assert!((fewer_fit - s).abs() < 0.01, "s = {s}: fitted without 8 threads {fewer_fit}");
+    }
+    // No fit without a one-thread reference or without a count above one.
+    assert_eq!(ticad_agent::scale::fit_serial(&[(2, 0.5), (4, 0.3)]), None);
+    assert_eq!(ticad_agent::scale::fit_serial(&[(1, 1.0)]), None);
+}
+
+// req: REQ_UI_293
+#[test]
+fn scale_check_serial_fails_above_max_serial() {
+    let mut rows = synthetic_rows("drc", 0.05, &[1, 2, 4, 6]);
+    rows.extend(synthetic_rows("zone_fill", 0.5, &[1, 2, 4, 6]));
+    let scale = Scale { board: "b".into(), timed: true, load_secs: 0.0, index_secs: 0.0, cores: 6, rows };
+    // zone_fill fits 0.5, above 0.10; the operations with no rows have no fit and fail too.
+    let err = scale.check_serial(0.10).unwrap_err();
+    assert!(err.contains("zone_fill serial fraction 0.500 is above 0.10"), "{err}");
+    assert!(scale.fit_text().contains("fit zone_fill"), "{}", scale.fit_text());
+}
+
+// req: REQ_UI_293
+#[test]
+fn scale_threads_list_and_range_parse() {
+    use ticad_agent::scale::parse_threads;
+    assert_eq!(parse_threads("1..6"), Some(vec![1, 2, 3, 4, 5, 6]));
+    assert_eq!(parse_threads("1,2,4,8"), Some(vec![1, 2, 4, 8]));
+    assert_eq!(parse_threads("3"), Some(vec![3]));
+    assert_eq!(parse_threads(" 2 .. 3 "), Some(vec![2, 3]));
+    for bad in ["", "0..4", "4..2", "1..", "..4", "1,0", "a..b", "1;2"] {
+        assert_eq!(parse_threads(bad), None, "{bad:?} must be refused");
+    }
+}
+
+// req: REQ_UI_293
+#[test]
+fn scale_check_serial_fails_on_a_differing_result() {
+    // The fit is fine (s = 0.05) but one eight-thread result differs: --max-serial must fail.
+    let mut rows = synthetic_rows("drc", 0.05, &[1, 2, 4, 8]);
+    rows.extend(synthetic_rows("zone_fill", 0.05, &[1, 2, 4, 8]));
+    rows.extend(synthetic_rows("connectivity", 0.05, &[1, 2, 4, 8]));
+    rows.extend(synthetic_rows("fab_output", 0.05, &[1, 2, 4, 8]));
+    let mut scale = Scale { board: "b".into(), timed: true, load_secs: 0.0, index_secs: 0.0, cores: 8, rows };
+    assert!(scale.check_serial(0.10).is_ok());
+    scale.rows[5].identical = false;
+    let err = scale.check_serial(0.10).unwrap_err();
+    assert!(err.contains("differs from one thread"), "{err}");
+}
+
+// req: REQ_UI_293
+#[test]
+fn scale_pinned_cpus_are_distinct_physical_cores() {
+    // The pinning list has one logical CPU per physical core, never two siblings of one core.
+    let cpus = ticad_agent::scale::physical_cpus();
+    if cpus.is_empty() {
+        // No readable topology (not Linux): pinning is refused, not silently skipped.
+        assert!(ticad_agent::scale::pinned_cpus(1).is_err());
+        return;
+    }
+    let mut keys = HashSet::new();
+    for &c in &cpus {
+        let base = format!("/sys/devices/system/cpu/cpu{c}/topology");
+        let key = (
+            std::fs::read_to_string(format!("{base}/physical_package_id")).unwrap(),
+            std::fs::read_to_string(format!("{base}/core_id")).unwrap(),
+        );
+        assert!(keys.insert(key), "cpu {c} is a sibling of an earlier pinned cpu");
+    }
+    let two = ticad_agent::scale::pinned_cpus(2.min(cpus.len())).unwrap();
+    assert_eq!(two, cpus[..two.len()]);
+    assert!(ticad_agent::scale::pinned_cpus(cpus.len() + 1).is_err());
+}
+
 /// One data row of a committed `ticad bench scale` report: operation, threads, speed-up, identity.
 fn report_row(line: &str) -> Option<(String, usize, f64, bool)> {
     let f: Vec<&str> = line.split_whitespace().collect();
@@ -183,31 +278,44 @@ fn report_row(line: &str) -> Option<(String, usize, f64, bool)> {
 
 // req: REQ_UI_293
 #[test]
-#[ignore = "no timed report yet: the machine was never quiet during T1.145; see bench/scale-report.txt and T1.153"]
 fn scale_serial_fraction_recorded() {
-    // The committed before/after report of the stage 1 serial-stretch work (T1.145), written by
-    // `ticad bench scale BOARD --threads 1,8` on the 8-core machine. Each of the four operations
-    // must be at least 5 times faster on 8 workers than on 1, or the report must name what remains
-    // for that operation on a `remains <op>: ...` line.
+    // The committed timed report (T1.153), written by `ticad bench scale REF --threads 1..P
+    // --pin-physical --max-serial 0.10` on the P-physical-core machine. The bound is taken at the
+    // largest count P, which is the machine's physical core count (at least 4). Every operation's
+    // serial fraction, fitted by Amdahl's law over all counts, is at most 0.10, every result is
+    // identical to the one-thread result, and the run was pinned, timed and not void.
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/scale-report.txt");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let lines: Vec<&str> = text.lines().collect();
-    assert!(lines.first().is_some_and(|l| l.contains("(timed)")), "the report must be a timed run: {:?}", lines.first());
+    // The report holds the timed run after the change, then the timed run before it (T1.153); the
+    // checks below read the first of each line, which is the run after the change.
+    let after_at = lines.iter().position(|l| l.starts_with("== AFTER")).expect("no AFTER section");
+    let before_at = lines.iter().position(|l| l.starts_with("== BEFORE")).expect("no BEFORE section");
+    assert!(after_at < before_at, "the AFTER section must come first");
+    assert!(lines[before_at..].iter().any(|l| l.contains("(timed)")), "the BEFORE run must be timed too");
+    assert!(lines.iter().any(|l| l.contains("(timed)")), "the report must be a timed run");
+    let phys_line = lines.iter().find(|l| l.starts_with("physical cores ")).expect("no physical core line");
+    let physical: usize = phys_line.split_whitespace().nth(2).unwrap().parse().unwrap();
+    assert!(physical >= 4, "the report must come from a machine with at least 4 physical cores: {phys_line}");
+    assert!(phys_line.contains("one physical core each"), "the workers must be pinned: {phys_line}");
     let bound = lines.iter().find(|l| l.starts_with("speed-up bound applies at ")).expect("no speed-up bound line");
     let nums: Vec<usize> = bound.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
-    assert_eq!(nums.first().copied(), Some(8), "the bound must be taken at 8 threads: {bound}");
-    assert!(nums.get(1).is_some_and(|&c| c >= 8), "the report must come from a machine with 8 cores: {bound}");
+    assert_eq!(nums.first().copied(), Some(physical), "the bound must be taken at the physical core count: {bound}");
+    // Non-void: the run recorded its load samples, and the verdict was valid.
+    let load = lines.iter().find(|l| l.starts_with("load samples ")).expect("no load sample line");
+    assert!(load.starts_with("load samples valid:"), "the run was void or not recorded: {load}");
     let rows: Vec<(String, usize, f64, bool)> = lines.iter().filter_map(|l| report_row(l)).collect();
     assert!(rows.iter().all(|r| r.3), "a row differs from the one-thread result: {rows:?}");
-    let remains: Vec<&str> = lines.iter().filter_map(|l| l.strip_prefix("remains ")).collect();
     for op in ticad_agent::scale::OPS {
-        let (_, _, speedup, _) = rows.iter().find(|r| r.0 == op && r.1 == 8).unwrap_or_else(|| panic!("no 8-thread row for {op}"));
-        if *speedup >= 5.0 {
-            continue;
+        // Every count from one to the physical core count was measured, so the fit uses them all.
+        let counts: Vec<usize> = rows.iter().filter(|r| r.0 == op).map(|r| r.1).collect();
+        for n in 1..=physical {
+            assert!(counts.contains(&n), "{op}: no {n}-thread row; the fit must use every count from 1 to {physical}");
         }
-        assert!(
-            remains.iter().any(|r| r.starts_with(&format!("{op}:"))),
-            "{op} is {speedup:.2}x on 8 threads (below 5) and the report does not name what remains"
-        );
+        let fit = lines
+            .iter()
+            .find_map(|l| l.strip_prefix(&format!("fit {op:<12}  ")).and_then(|v| v.trim().parse::<f64>().ok()))
+            .unwrap_or_else(|| panic!("no fitted serial fraction recorded for {op}"));
+        assert!(fit <= 0.10, "{op} fitted serial fraction {fit:.3} is above 0.10");
     }
 }

@@ -2,7 +2,8 @@
 //! default the cores the process may use. A changed limit is applied when the scheduler is
 //! idle: at once if it is idle now, otherwise when the last queued or running job finishes
 //! (from a short-lived thread, never a worker of the pool being replaced). Queued and running
-//! jobs are never dropped. Workers run at reduced priority; none is pinned.
+//! jobs are never dropped. Workers run at reduced priority; none is pinned unless the scheduler was
+//! built with [`Jobs::new_pinned`] (the pins are not kept when the limit changes).
 //!
 //! A job's result becomes visible after the scheduler counts it as finished, so a caller that
 //! has the result and sets the limit sees an idle scheduler. Pool generations keep pumps that
@@ -38,11 +39,20 @@ pub fn default_threads() -> usize {
 }
 
 pub(super) fn build_pool(threads: usize) -> Arc<rayon::ThreadPool> {
+    build_pool_pinned(threads, Vec::new())
+}
+
+/// A pool whose worker `i` is pinned to `cpus[i]` when `cpus` is not empty (T1.153: the
+/// scaling bench pins each worker to its own physical core). Workers beyond `cpus` are not pinned.
+pub(super) fn build_pool_pinned(threads: usize, cpus: Vec<usize>) -> Arc<rayon::ThreadPool> {
     Arc::new(
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads.max(1))
             .thread_name(|i| format!("ticad-job-{i}"))
-            .start_handler(|_| {
+            .start_handler(move |i| {
+                if let Some(&cpu) = cpus.get(i) {
+                    ticad_platform::pin_current_thread(cpu);
+                }
                 ticad_platform::lower_thread_priority();
             })
             .build()

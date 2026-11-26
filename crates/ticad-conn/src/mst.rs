@@ -1,0 +1,275 @@
+//! Minimum spanning tree over the clusters of one net (Prim, nearest anchors), in cluster order.
+//!
+//! The textbook Prim is O(k^2) in the cluster count k, and a ground or power net can hold tens of
+//! thousands of clusters (T1.153: that one task was most of the connectivity time and could not
+//! be spread over the pool). [`mst_edges`] makes the same choices as the textbook loop, ties
+//! included, on a sparse graph that holds every edge that is in some minimum spanning tree:
+//!
+//! * If a point `w` of another cluster lies in the same 45 degree sector of `p` as `q` and is
+//!   nearer to `p`, then it is also nearer to `q` than `p` is (the angle at `p` is under 60
+//!   degrees), so the edge `p`-`q` is the longest of a cycle and is in no minimum spanning tree.
+//!   So only the nearest points of other clusters in each of the eight sectors of a point, ties
+//!   included, can give such an edge (a point at the same place is no shadow: its edge is as long). They are found with a k-d tree, in parallel over the points.
+//! * Every edge that Prim takes, or that decides which tree member a candidate hangs from, is a
+//!   minimum edge across the cut at that step, so it is in some minimum spanning tree and is in the
+//!   sparse graph; a heap over the sparse graph therefore makes the textbook choices.
+
+use crate::RatsnestEdge;
+use rayon::prelude::*;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use ticad_geom::ItemRef;
+use ticad_model::{NetId, Point};
+
+type Cluster = Vec<(Point, ItemRef)>;
+
+/// Below this many clusters the plain loop is used (no tree to build).
+const TREE_MIN: usize = 256;
+const LEAF: usize = 8;
+
+/// Closest anchor pair of two clusters: distance and the two anchors (the first strictly nearest
+/// pair in anchor order).
+fn closest(x: &Cluster, y: &Cluster) -> (f64, (Point, ItemRef), (Point, ItemRef)) {
+    let mut best = (f64::INFINITY, x[0], y[0]);
+    for &p in x {
+        for &q in y {
+            let d = p.0.dist(q.0);
+            if d < best.0 {
+                best = (d, p, q);
+            }
+        }
+    }
+    best
+}
+
+fn edge(net: NetId, cl: &[&Cluster], from: usize, to: usize) -> RatsnestEdge {
+    let (d, p, q) = closest(cl[from], cl[to]);
+    RatsnestEdge { net, a: p.0, b: q.0, a_item: p.1, b_item: q.1, length: d }
+}
+
+/// The textbook loop: the nearest candidate outside the tree (lowest index on a tie), then the
+/// update of every candidate's distance to the tree (a tie keeps the earlier tree member).
+pub(crate) fn mst_naive(net: NetId, cl: &[&Cluster]) -> Vec<RatsnestEdge> {
+    let k = cl.len();
+    let mut out = Vec::new();
+    if k < 2 {
+        return out;
+    }
+    let mut in_tree = vec![false; k];
+    let mut best: Vec<(f64, usize)> = (0..k).map(|j| (if j == 0 { f64::INFINITY } else { closest(cl[0], cl[j]).0 }, 0)).collect();
+    in_tree[0] = true;
+    for _ in 1..k {
+        let (j, _) = (0..k).filter(|&j| !in_tree[j]).map(|j| (j, best[j].0)).fold((usize::MAX, f64::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
+        if j == usize::MAX {
+            break;
+        }
+        in_tree[j] = true;
+        out.push(edge(net, cl, best[j].1, j));
+        for m in 0..k {
+            if !in_tree[m] {
+                let dm = closest(cl[j], cl[m]).0;
+                if dm < best[m].0 {
+                    best[m] = (dm, j);
+                }
+            }
+        }
+    }
+    out
+}
+
+struct Node {
+    /// Bounding box of the anchors below: min x, max x, min y, max y.
+    bb: [i64; 4],
+    lo: u32,
+    hi: u32,
+    /// Children (0 for a leaf; the root is node 0 and never a child).
+    left: u32,
+    right: u32,
+}
+
+struct Tree {
+    /// Anchors as (x, y, cluster), in tree order.
+    pts: Vec<(i64, i64, u32)>,
+    nodes: Vec<Node>,
+}
+
+impl Tree {
+    fn build(pts: Vec<(i64, i64, u32)>) -> Tree {
+        let mut t = Tree { pts, nodes: Vec::new() };
+        let n = t.pts.len();
+        t.make(0, n);
+        t
+    }
+    fn make(&mut self, lo: usize, hi: usize) -> u32 {
+        let at = self.nodes.len() as u32;
+        let mut bb = [i64::MAX, i64::MIN, i64::MAX, i64::MIN];
+        for &(x, y, _) in &self.pts[lo..hi] {
+            bb = [bb[0].min(x), bb[1].max(x), bb[2].min(y), bb[3].max(y)];
+        }
+        self.nodes.push(Node { bb, lo: lo as u32, hi: hi as u32, left: 0, right: 0 });
+        if hi - lo > LEAF {
+            let mid = (lo + hi) / 2;
+            if bb[1] - bb[0] >= bb[3] - bb[2] {
+                self.pts[lo..hi].select_nth_unstable_by_key(mid - lo, |p| (p.0, p.1, p.2));
+            } else {
+                self.pts[lo..hi].select_nth_unstable_by_key(mid - lo, |p| (p.1, p.0, p.2));
+            }
+            let l = self.make(lo, mid);
+            let r = self.make(mid, hi);
+            self.nodes[at as usize].left = l;
+            self.nodes[at as usize].right = r;
+        }
+        at
+    }
+}
+
+/// The distance from `q` to the nearest point of a bounding box, computed as [`Point::dist`] does
+/// so that it never exceeds the distance to a point inside the box.
+fn box_dist(bb: &[i64; 4], q: (i64, i64)) -> f64 {
+    let dx = (bb[0] - q.0).max(0).max(q.0 - bb[1]);
+    let dy = (bb[2] - q.1).max(0).max(q.1 - bb[3]);
+    ((dx as f64).powi(2) + (dy as f64).powi(2)).sqrt()
+}
+
+/// Whether the offset `(dx, dy)` lies in the closed sector `o` (0 to 7, counter-clockwise from the
+/// positive x axis; a point on a border is in both sectors).
+fn in_sector(o: usize, dx: i64, dy: i64) -> bool {
+    let (ax, ay) = (dx.abs(), dy.abs());
+    match o {
+        0 => dx >= 0 && dy >= 0 && ax >= ay,
+        1 => dx >= 0 && dy >= 0 && ay >= ax,
+        2 => dx <= 0 && dy >= 0 && ay >= ax,
+        3 => dx <= 0 && dy >= 0 && ax >= ay,
+        4 => dx <= 0 && dy <= 0 && ax >= ay,
+        5 => dx <= 0 && dy <= 0 && ay >= ax,
+        6 => dx >= 0 && dy <= 0 && ay >= ax,
+        _ => dx >= 0 && dy <= 0 && ax >= ay,
+    }
+}
+
+/// Whether a box (relative to the query point) may hold a point of sector `o`; it may say yes for
+/// a box that does not (the search is then only slower, never wrong).
+fn box_in_sector(o: usize, x: (i64, i64), y: (i64, i64)) -> bool {
+    let min_abs = |(a, b): (i64, i64)| if a <= 0 && b >= 0 { 0 } else { a.abs().min(b.abs()) };
+    let max_abs = |(a, b): (i64, i64)| a.abs().max(b.abs());
+    let (sx, sy) = match o {
+        0 | 1 => (x.1 >= 0, y.1 >= 0),
+        2 | 3 => (x.0 <= 0, y.1 >= 0),
+        4 | 5 => (x.0 <= 0, y.0 <= 0),
+        _ => (x.1 >= 0, y.0 <= 0),
+    };
+    let x_longer = matches!(o, 0 | 3 | 4 | 7);
+    sx && sy && if x_longer { max_abs(x) >= min_abs(y) } else { max_abs(y) >= min_abs(x) }
+}
+
+/// The nearest points of other clusters in each sector of one anchor (all that tie).
+struct Near {
+    d: [f64; 8],
+    found: Vec<(u8, u32)>,
+}
+
+fn nearest(t: &Tree, n: usize, u: (i64, i64), own: u32, near: &mut Near) {
+    let node = &t.nodes[n];
+    let bd = box_dist(&node.bb, u);
+    let (x, y) = ((node.bb[0] - u.0, node.bb[1] - u.0), (node.bb[2] - u.1, node.bb[3] - u.1));
+    if !(0..8).any(|o| bd <= near.d[o] && box_in_sector(o, x, y)) {
+        return;
+    }
+    if node.left == 0 {
+        for &(px, py, m) in &t.pts[node.lo as usize..node.hi as usize] {
+            if m == own {
+                continue;
+            }
+            let d = Point::new(u.0, u.1).dist(Point::new(px, py));
+            if px == u.0 && py == u.1 {
+                // A point of another cluster at the same place is a neighbour (a zero-length edge)
+                // and does not shadow the others: the cycle argument needs a strictly nearer point.
+                near.found.push((8, m));
+                continue;
+            }
+            for o in 0..8 {
+                if d <= near.d[o] && in_sector(o, px - u.0, py - u.1) {
+                    if d < near.d[o] {
+                        near.d[o] = d;
+                        near.found.retain(|f| f.0 as usize != o);
+                    }
+                    near.found.push((o as u8, m));
+                }
+            }
+        }
+    } else {
+        // The child whose box is nearer first, so that the bound tightens early.
+        let (l, r) = (node.left as usize, node.right as usize);
+        let (dl, dr) = (box_dist(&t.nodes[l].bb, u), box_dist(&t.nodes[r].bb, u));
+        let (a, b) = if dl <= dr { (l, r) } else { (r, l) };
+        nearest(t, a, u, own, near);
+        nearest(t, b, u, own, near);
+    }
+}
+
+/// Minimum spanning tree over the clusters of one net (Prim, nearest anchors), in cluster order.
+/// The edges and their order are those of [`mst_naive`].
+pub(crate) fn mst_edges(net: NetId, cl: &[&Cluster]) -> Vec<RatsnestEdge> {
+    let k = cl.len();
+    if k < TREE_MIN {
+        return mst_naive(net, cl);
+    }
+    let pts: Vec<(i64, i64, u32)> = cl.iter().enumerate().flat_map(|(m, c)| c.iter().map(move |a| (a.0.x, a.0.y, m as u32))).collect();
+    let tree = Tree::build(pts.clone());
+    // The sparse graph: every cluster pair that is the nearest, in some sector, for one of the
+    // anchors of one of them.
+    let mut pairs: Vec<(u32, u32)> = pts
+        .par_iter()
+        .with_min_len(256)
+        .map(|&(x, y, own)| {
+            let mut near = Near { d: [f64::INFINITY; 8], found: Vec::new() };
+            nearest(&tree, 0, (x, y), own, &mut near);
+            near.found.into_iter().map(|(_, m)| (own.min(m), own.max(m))).collect::<Vec<_>>()
+        })
+        .flatten()
+        .collect();
+    pairs.par_sort_unstable();
+    pairs.dedup();
+    let weights: Vec<f64> = pairs.par_iter().with_min_len(1024).map(|&(a, b)| closest(cl[a as usize], cl[b as usize]).0).collect();
+    let mut adj: Vec<Vec<(u32, f64)>> = vec![Vec::new(); k];
+    for (&(a, b), &d) in pairs.iter().zip(&weights) {
+        adj[a as usize].push((b, d));
+        adj[b as usize].push((a, d));
+    }
+    // Prim on the sparse graph: the heap holds (distance, candidate, tree member); an entry is
+    // current when it is the candidate's best (a tie keeps the earlier member, as the plain loop).
+    let mut in_tree = vec![false; k];
+    let mut best: Vec<(f64, usize)> = vec![(f64::INFINITY, 0); k];
+    let mut heap: BinaryHeap<Reverse<(u64, u32, u32)>> = BinaryHeap::new();
+    let mut out = Vec::with_capacity(k - 1);
+    let mut j = 0usize;
+    loop {
+        in_tree[j] = true;
+        for &(m, d) in &adj[j] {
+            let m = m as usize;
+            if !in_tree[m] && d < best[m].0 {
+                best[m] = (d, j);
+                heap.push(Reverse((d.to_bits(), m as u32, j as u32)));
+            }
+        }
+        let next = loop {
+            match heap.pop() {
+                None => break None,
+                Some(Reverse((bits, m, from))) => {
+                    let m = m as usize;
+                    if !in_tree[m] && best[m] == (f64::from_bits(bits), from as usize) {
+                        break Some(m);
+                    }
+                }
+            }
+        };
+        let Some(m) = next else { break };
+        j = m;
+        out.push(edge(net, cl, best[j].1, j));
+    }
+    if out.len() + 1 != k {
+        // Not reached for finite distances; the plain loop is the answer if it ever is.
+        return mst_naive(net, cl);
+    }
+    out
+}

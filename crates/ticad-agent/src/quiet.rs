@@ -211,6 +211,22 @@ impl Verdict {
     pub fn is_void(&self) -> bool {
         matches!(self, Verdict::Void(_))
     }
+    /// One line for a human report: how many load samples were taken during the run and the
+    /// largest foreign CPU busy fraction and run queue among them (T1.153: the scaling report
+    /// records its load samples).
+    pub fn summary(&self) -> String {
+        let s = &self.report().samples.0;
+        let busy = s.iter().map(|(_, x)| x.cpu_busy).fold(0.0_f64, f64::max);
+        let queue = s.iter().map(|(_, x)| x.run_queue).max().unwrap_or(0);
+        let verdict = if self.is_void() { "void" } else { "valid" };
+        format!(
+            "load samples {}: {} samples, max foreign cpu busy {:.1} per cent, max foreign run queue {}",
+            verdict,
+            s.len(),
+            busy * 100.0,
+            queue
+        )
+    }
     pub fn report(&self) -> &Report {
         match self {
             Verdict::Valid(r) | Verdict::Void(r) => r,

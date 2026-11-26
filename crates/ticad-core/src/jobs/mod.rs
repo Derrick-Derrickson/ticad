@@ -258,9 +258,13 @@ impl<R> JobHandle<R> {
 impl Jobs {
     /// A scheduler with `threads` workers (at least one).
     pub fn new(threads: usize) -> Jobs {
+        Jobs::with_pool(threads, limit::build_pool(threads))
+    }
+
+    fn with_pool(threads: usize, pool: Arc<rayon::ThreadPool>) -> Jobs {
         Jobs {
             inner: Arc::new(Inner {
-                pool: Mutex::new(limit::build_pool(threads)),
+                pool: Mutex::new(pool),
                 wanted: AtomicUsize::new(threads.max(1)),
                 built: AtomicUsize::new(threads.max(1)),
                 generation: AtomicUsize::new(0),
@@ -271,6 +275,12 @@ impl Jobs {
                 registry: Registry::default(),
             }),
         }
+    }
+
+    /// A scheduler whose worker `i` is pinned to logical CPU `cpus[i]` (T1.153, `bench scale
+    /// --pin-physical`). Only the first build is pinned; a later limit change rebuilds unpinned.
+    pub fn new_pinned(threads: usize, cpus: Vec<usize>) -> Jobs {
+        Jobs::with_pool(threads, limit::build_pool_pinned(threads, cpus))
     }
 
     pub fn threads(&self) -> usize {

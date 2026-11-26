@@ -242,11 +242,16 @@ pub fn fill_all_with_span(orig: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Poi
         .expect("NoCtx never cancels");
         done.extend(results);
     }
-    for (zi, l, polys) in done {
+    // Each (zone, layer) result is fractured by its own task; they are added in wave order.
+    let fractured: Vec<Vec<Vec<Point>>> = par_items(&done, &NoCtx, |_, (_, _, polys), _| {
+        poly::fracture(polys).into_iter().map(|outline| outline.into_iter().map(|p| Point::new(p.x.round() as i64, p.y.round() as i64)).collect()).collect()
+    })
+    .expect("NoCtx never cancels");
+    for ((zi, l, _), outlines) in done.iter().zip(fractured) {
         stats.zones += 1;
-        for outline in poly::fracture(&polys) {
+        for outline in outlines {
             stats.polygons += 1;
-            out[zi].push((l, outline.into_iter().map(|p| Point::new(p.x.round() as i64, p.y.round() as i64)).collect()));
+            out[*zi].push((*l, outline));
         }
     }
     out.truncate(orig.zones.len());
@@ -432,8 +437,14 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
     // Min width: opening (deflate, then inflate) removes necks thinner than min_thickness.
     let half = z.min_thickness as f64 / 2.0;
     if half > 0.0 {
-        let d = poly::offset(fill, -half, Join::Round);
-        fill = poly::offset(d, half, Join::Round);
+        if strips.len() > 1 {
+            // A tall zone is opened strip by strip (T1.153: the opening was one serial pass of
+            // about a second and a half per zone layer, most of the fill time).
+            fill = open_in_strips(fill, half);
+        } else {
+            let d = poly::offset(fill, -half, Join::Round);
+            fill = poly::offset(d, half, Join::Round);
+        }
     }
     // Thermal spokes, clipped to the zone region.
     if !spokes.is_empty() {
@@ -446,6 +457,65 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
         fill = remove_islands(b, idx, z, l, fill);
     }
     fill
+}
+
+/// Most vertices of the fill that one strip of [`open_in_strips`] is meant to take.
+const OPEN_STRIP_VERTICES: usize = 8000;
+/// Most strips [`open_in_strips`] cuts a fill into.
+const OPEN_STRIPS_MAX: usize = 64;
+
+/// The morphological opening of `fill` (deflate by `half`, then inflate by `half`: it removes the
+/// necks thinner than twice `half`), computed in horizontal strips. The opening at a point depends
+/// only on the fill within twice `half` of it, so each strip opens the part of the fill within a
+/// margin of it and keeps its own band; the bands share their edges and are united in strip order.
+/// The cut lines are the quantiles of the vertex heights, so that each strip holds about the same
+/// number of vertices (the work of an opening is the arcs at the vertices, and a fill's vertices
+/// are far from evenly spread); they depend on the fill only, not on the thread count.
+fn open_in_strips(fill: Polys, half: f64) -> Polys {
+    let margin = (half * 4.0).ceil() as i64 + 10_000;
+    // Vertical extent of each ring, computed once before the fan-out.
+    let rings: Vec<(f64, f64, Vec<P>)> = fill
+        .rings()
+        .into_iter()
+        .map(|r| {
+            let (lo, hi) = r.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
+            (lo, hi, r)
+        })
+        .collect();
+    let mut ys: Vec<f64> = rings.iter().flat_map(|r| r.2.iter().map(|p| p.y)).collect();
+    if ys.is_empty() {
+        return fill;
+    }
+    ys.sort_by(f64::total_cmp);
+    let xs = rings.iter().flat_map(|r| r.2.iter().map(|p| p.x)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)));
+    let n = (ys.len() / OPEN_STRIP_VERTICES).clamp(1, OPEN_STRIPS_MAX);
+    let mut cuts: Vec<i64> = (1..n).map(|i| ys[i * ys.len() / n].floor() as i64).collect();
+    cuts.dedup();
+    let (x0, x1) = (xs.0.floor() as i64 - margin, xs.1.ceil() as i64 + margin);
+    let (lo, hi) = (ys[0].floor() as i64 - margin, ys[ys.len() - 1].ceil() as i64 + margin);
+    let bounds: Vec<i64> = std::iter::once(lo).chain(cuts.into_iter().filter(|&c| c > lo && c < hi)).chain(std::iter::once(hi)).collect();
+    let strips: Vec<Rect> = bounds.windows(2).map(|w| Rect { min: ticad_model::Point::new(x0, w[0]), max: ticad_model::Point::new(x1, w[1]) }).collect();
+    if strips.len() < 2 {
+        // Too little fill to be worth cutting: the plain opening.
+        return poly::offset(poly::offset(fill, -half, Join::Round), half, Join::Round);
+    }
+    let parts: Vec<Polys> = par_items(&strips, &NoCtx, |_, s, _| {
+        let window = Rect { min: ticad_model::Point::new(s.min.x - margin, s.min.y - margin), max: ticad_model::Point::new(s.max.x + margin, s.max.y + margin) };
+        let (y0, y1) = (window.min.y as f64, window.max.y as f64);
+        let near: Vec<Vec<P>> = rings.iter().filter(|(lo, hi, _)| *hi >= y0 && *lo <= y1).map(|(_, _, r)| r.clone()).collect();
+        if near.is_empty() {
+            return Polys::new();
+        }
+        let part = poly::intersection(Polys::from(near), Polys::ring(&rect_ring(window)), Rule::NonZero);
+        let opened = poly::offset(poly::offset(part, -half, Join::Round), half, Join::Round);
+        poly::intersection(opened, Polys::ring(&rect_ring(*s)), Rule::NonZero)
+    })
+    .expect("NoCtx never cancels");
+    let mut all = Polys::new();
+    for p in parts {
+        all.extend(p);
+    }
+    poly::union_all(all)
 }
 
 /// The strips of `zb` in order: horizontal bands of height `span`, bottom to top. Adjacent strips

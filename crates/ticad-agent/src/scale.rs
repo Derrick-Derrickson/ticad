@@ -88,6 +88,37 @@ pub fn amdahl_serial(speedup: f64, threads: usize) -> Option<f64> {
     Some((1.0 / speedup - 1.0 / n) / (1.0 - 1.0 / n))
 }
 
+/// Least-squares serial fraction of Amdahl's law `T(n) = T(1) (s + (1 - s) / n)` over every
+/// measured point. `points` are (worker count, time); the one-thread point is the reference
+/// `T(1)`, and every point above one worker contributes to the fit. `None` without a one-thread
+/// point or any point above it.
+pub fn fit_serial(points: &[(usize, f64)]) -> Option<f64> {
+    let t1 = points.iter().find(|p| p.0 == 1)?.1;
+    if !(t1 > 0.0 && t1.is_finite()) {
+        return None;
+    }
+    // T(n)/T(1) - 1/n = s (1 - 1/n): one-parameter least squares through the origin.
+    let (mut sxy, mut sxx) = (0.0, 0.0);
+    for &(n, t) in points.iter().filter(|p| p.0 > 1) {
+        let x = 1.0 - 1.0 / n as f64;
+        let y = t / t1 - 1.0 / n as f64;
+        sxy += x * y;
+        sxx += x * x;
+    }
+    (sxx > 0.0).then(|| sxy / sxx)
+}
+
+/// Parses `--threads`: a comma list (`1,2,4,8`) or an inclusive range (`1..6`). Every count
+/// must be at least one; `None` otherwise (T1.153: the plan's `--threads 1..P` form).
+pub fn parse_threads(text: &str) -> Option<Vec<usize>> {
+    if let Some((lo, hi)) = text.split_once("..") {
+        let lo: usize = lo.trim().parse().ok().filter(|&n| n >= 1)?;
+        let hi: usize = hi.trim().parse().ok().filter(|&n| n >= lo)?;
+        return Some((lo..=hi).collect());
+    }
+    text.split(',').map(|v| v.trim().parse::<usize>().ok().filter(|&n| n >= 1)).collect()
+}
+
 /// The fastest time over the repeats of one operation at one worker count.
 fn best_secs(timings: &[Timing], op: &str, threads: usize) -> f64 {
     timings.iter().filter(|t| t.op == op && t.threads == threads).map(|t| t.secs).fold(f64::INFINITY, f64::min)
@@ -144,6 +175,51 @@ impl Scale {
             let _ = writeln!(s, "{:<12}  {:>7}  {:>9.3}  {:>8.2}x  {:>11}  {}", r.op, r.threads, r.secs, r.speedup, serial, same);
         }
         s
+    }
+
+    /// The Amdahl serial fraction of `op` fitted over every measured worker count (REQ_UI_293).
+    pub fn fitted_serial(&self, op: &str) -> Option<f64> {
+        let points: Vec<(usize, f64)> = self.rows.iter().filter(|r| r.op == op).map(|r| (r.threads, r.secs)).collect();
+        fit_serial(&points)
+    }
+
+    /// One line per operation with its fitted serial fraction, for the report.
+    pub fn fit_text(&self) -> String {
+        let counts: Vec<String> = self.rows.iter().filter(|r| r.op == OPS[0]).map(|r| r.threads.to_string()).collect();
+        let mut s = format!("serial fraction fitted over threads {}\n", counts.join(","));
+        for op in OPS {
+            match self.fitted_serial(op) {
+                Some(f) => {
+                    let _ = writeln!(s, "fit {op:<12}  {f:.3}");
+                }
+                None => {
+                    let _ = writeln!(s, "fit {op:<12}  -");
+                }
+            }
+        }
+        s
+    }
+
+    /// `Err` when an operation's fitted serial fraction is above `max` (`--max-serial`), when
+    /// it cannot be fitted (no point above one worker), or when any row's result differs from the
+    /// one-thread result (T1.153: `--max-serial` fails on any difference too).
+    pub fn check_serial(&self, max: f64) -> Result<(), String> {
+        let mut bad = Vec::new();
+        for r in self.rows.iter().filter(|r| !r.identical) {
+            bad.push(format!("{} at {} threads differs from one thread", r.op, r.threads));
+        }
+        for op in OPS {
+            match self.fitted_serial(op) {
+                Some(f) if f <= max => {}
+                Some(f) => bad.push(format!("{op} serial fraction {f:.3} is above {max:.2}")),
+                None => bad.push(format!("{op} has no fit: needs one-thread and multi-thread times")),
+            }
+        }
+        if bad.is_empty() {
+            Ok(())
+        } else {
+            Err(bad.join("; "))
+        }
     }
 
     /// `Err` when a result differs from the one-thread result, or, for a timed report, when an
@@ -240,8 +316,8 @@ impl Drop for Scratch {
 }
 
 /// Runs the four operations as jobs on a scheduler with `threads` workers, timing each one.
-fn run_ops(board: &std::sync::Arc<ticad_model::Board>, idx: &std::sync::Arc<CopperIndex>, threads: usize) -> Result<Vec<Timing>, String> {
-    let jobs = Jobs::new(threads);
+fn run_ops(board: &std::sync::Arc<ticad_model::Board>, idx: &std::sync::Arc<CopperIndex>, threads: usize, pin: bool) -> Result<Vec<Timing>, String> {
+    let jobs = if pin { Jobs::new_pinned(threads, pinned_cpus(threads)?) } else { Jobs::new(threads) };
     static RUNS: AtomicU64 = AtomicU64::new(0);
     let run_id = RUNS.fetch_add(1, Ordering::Relaxed);
     let scratch = Scratch(std::env::temp_dir().join(format!("ticad-scale-{}-{run_id}-{threads}", std::process::id())));
@@ -274,11 +350,31 @@ fn run_ops(board: &std::sync::Arc<ticad_model::Board>, idx: &std::sync::Arc<Copp
     Ok(timings)
 }
 
+/// One logical CPU per physical core of this machine, from the CPU topology (T1.153).
+pub fn physical_cpus() -> Vec<usize> {
+    ticad_platform::physical_cpus()
+}
+
+/// The first `threads` physical cores (one logical CPU each, T1.153). Errors when the machine
+/// has fewer physical cores than workers, because a pinned count above that would share cores.
+pub fn pinned_cpus(threads: usize) -> Result<Vec<usize>, String> {
+    let cpus = physical_cpus();
+    if cpus.len() < threads {
+        return Err(format!("--pin-physical: {threads} threads need {threads} physical cores, the machine has {}", cpus.len()));
+    }
+    Ok(cpus[..threads].to_vec())
+}
+
 /// Measures `board` at each worker count in `threads` (one is always added as the reference).
 /// Timings are only meaningful when `timed` is set and the caller has waited for a quiet machine.
 /// A timed measurement warms up on one worker first and repeats each count `REPEATS` times (see
 /// the module doc); the warm-up timings are discarded.
 pub fn measure(board: &Path, threads: &[usize], timed: bool) -> Result<Scale, String> {
+    measure_with(board, threads, timed, false)
+}
+
+/// [`measure`] with each worker pinned to its own physical core when `pin` is set (`--pin-physical`).
+pub fn measure_with(board: &Path, threads: &[usize], timed: bool, pin: bool) -> Result<Scale, String> {
     let mut counts: Vec<usize> = threads.iter().copied().chain(std::iter::once(1)).filter(|&n| n >= 1).collect();
     counts.sort_unstable();
     counts.dedup();
@@ -291,7 +387,7 @@ pub fn measure(board: &Path, threads: &[usize], timed: bool) -> Result<Scale, St
     let index_secs = t.elapsed().as_secs_f64();
     let repeats = if timed {
         // Cold-start costs land here, not on the one-thread reference. Result discarded.
-        run_ops(&board_arc, &idx, 1)?;
+        run_ops(&board_arc, &idx, 1, pin)?;
         REPEATS
     } else {
         1
@@ -299,7 +395,7 @@ pub fn measure(board: &Path, threads: &[usize], timed: bool) -> Result<Scale, St
     let mut timings = Vec::new();
     for n in counts {
         for _ in 0..repeats {
-            timings.extend(run_ops(&board_arc, &idx, n)?);
+            timings.extend(run_ops(&board_arc, &idx, n, pin)?);
         }
     }
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());

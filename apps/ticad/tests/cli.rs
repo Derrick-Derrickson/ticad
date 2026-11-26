@@ -144,7 +144,8 @@ fn cli_threads_option_before_command_only() {
     let dir = TempDir::new("bench-threads");
     let board = board_copy(&dir, "bench.kicad_pcb");
     let b = board.to_str().unwrap();
-    for list in ["1,2", "4"] {
+    // A list, one count, and the plan's inclusive range `1..P` (T1.153).
+    for list in ["1,2", "4", "1..3"] {
         let out = run_ticad(&["bench", "scale", b, "--threads", list, "--identity-only"]);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(!err.contains("--threads needs"), "bench scale --threads {list} was taken as the global option: {err}");
@@ -154,4 +155,32 @@ fn cli_threads_option_before_command_only() {
     // The global option still applies when given before the command.
     let out = run_ticad(&["--threads", "2", "bench", "scale", b, "--threads", "1,2", "--identity-only"]);
     assert!(out.status.success(), "global --threads with bench scale: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+// req: REQ_UI_293
+fn req_ui_293_max_serial_is_refused_for_an_identity_only_run() {
+    // An identity-only run has no times, so --max-serial has nothing to check: refused before the
+    // board is read, with the usage exit code (T1.153).
+    let o = run_ticad(&["bench", "scale", "/nonexistent/board.kicad_pcb", "--identity-only", "--max-serial", "0.10"]);
+    assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--max-serial needs a timed run"));
+}
+
+#[test]
+// req: REQ_UI_293
+fn req_ui_293_bench_scale_threads_range_is_inclusive_and_checked() {
+    let dir = TempDir::new("bench-range");
+    let board = board_copy(&dir, "bench.kicad_pcb");
+    let b = board.to_str().unwrap();
+    let out = run_ticad(&["bench", "scale", b, "--threads", "1..3", "--identity-only"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = stdout(&out);
+    for n in 1..=3 {
+        assert!(text.lines().any(|l| l.starts_with("drc") && l.split_whitespace().nth(1) == Some(&n.to_string())), "no {n}-thread drc row in:\n{text}");
+    }
+    for bad in ["0..3", "3..1", "1..", "a..b"] {
+        let o = run_ticad(&["bench", "scale", b, "--threads", bad, "--identity-only"]);
+        assert_eq!(o.status.code(), Some(2), "--threads {bad} must be a usage error");
+    }
 }

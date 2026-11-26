@@ -180,6 +180,29 @@ impl std::fmt::Debug for TableCache {
     }
 }
 
+thread_local! {
+    /// The table this thread last used, with its stamp. A lookup that finds its stamp here touches
+    /// no shared state: the shared cache is a lock and a reference count, and a pair search that
+    /// asks it once per pair from every worker spent most of its time moving that cache line
+    /// between cores (T1.153).
+    static LOCAL: std::cell::RefCell<Option<((u64, usize), Arc<NetTable>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The current table of `b`, built first if needed (the shared cache, behind its lock).
+fn shared_table(b: &Board, stamp: (u64, usize)) -> Option<Arc<NetTable>> {
+    {
+        let g = b.netclass_table.0.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = g.as_ref().filter(|t| t.stamp == stamp) {
+            return Some(t.clone());
+        }
+    }
+    let mut g = b.netclass_table.0.write().unwrap_or_else(|e| e.into_inner());
+    if g.as_deref().is_none_or(|t| t.stamp != stamp) {
+        *g = Some(Arc::new(NetTable::build(b, stamp)));
+    }
+    g.clone()
+}
+
 /// Run `f` on the net's entry of the (current) per-net table, building it first if needed.
 /// A NetId outside the net list resolves as the unnamed net.
 fn with_entry<T>(b: &Board, net: NetId, f: impl FnOnce(&Entry) -> T) -> T {
@@ -187,20 +210,23 @@ fn with_entry<T>(b: &Board, net: NetId, f: impl FnOnce(&Entry) -> T) -> T {
         t.by_net.get(net.0 as usize).or(t.by_net.first()).map(|&k| &t.entries[k as usize])
     }
     let stamp = (b.rules.generation.0, b.nets.len());
-    {
-        let g = b.netclass_table.0.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(t) = g.as_deref().filter(|t| t.stamp == stamp) {
-            if let Some(e) = pick(t, net) {
-                return f(e);
-            }
-        }
+    // A hit reads the thread's own table in place (no clone of the reference count either).
+    let mut f = Some(f);
+    let hit = LOCAL.with(|c| {
+        let g = c.borrow();
+        let (s, t) = g.as_ref()?;
+        let e = if *s == stamp { pick(t, net)? } else { return None };
+        Some((f.take().expect("f runs once"))(e))
+    });
+    if let Some(v) = hit {
+        return v;
     }
-    let mut g = b.netclass_table.0.write().unwrap_or_else(|e| e.into_inner());
-    if g.as_deref().is_none_or(|t| t.stamp != stamp) {
-        *g = Some(Arc::new(NetTable::build(b, stamp)));
+    let f = f.expect("f has not run");
+    let table = shared_table(b, stamp);
+    if let Some(t) = &table {
+        LOCAL.with(|c| *c.borrow_mut() = Some((stamp, t.clone())));
     }
-    let t = g.as_deref().expect("just built");
-    match pick(t, net) {
+    match table.as_deref().and_then(|t| pick(t, net)) {
         Some(e) => f(e),
         // No nets at all (not even the unnamed one): resolve "" directly.
         None => f(&Entry::new(b.rules.netclasses(), classes_of(b, ""))),

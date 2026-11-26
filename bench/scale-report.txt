@@ -1,49 +1,121 @@
-T1.145 scaling report: NOT MEASURED (no valid timed run was possible)
+T1.153 scaling report (timed, pinned, not void)
 
-Why: `ticad bench scale` (timed) waits for a quiet machine (T1.151: cpu busy <= 10 per cent,
-run queue <= 2, settle 60 s). The 12-thread performance machine ran other heavy jobs for the
-whole of this task (load average 7 to 16, two processes at 500 to 650 per cent CPU). Two timed
-attempts (20 s and 540 s wait) both ended "machine not quiet within the timeout: NOT MEASURED".
-Those jobs are not ours and were not touched. No timed report is committed, because a timed
-number taken on a loaded machine would be a false scaling figure.
+Machine: Intel Core i7-8086K, 6 physical cores, 12 logical CPUs, Linux 7.0. Board: the
+reference board of `ticad bench refboard` (20000 components, 200000 tracks, 32 layers, seed 1), release
+build. Command, for both runs below:
+  ticad bench scale REF --threads 1..6 --pin-physical --max-serial 0.10 --wait-quiet 1500 \
+        --quiet-cpu 20 --quiet-gpu 101 --quiet-run-queue 6 --settle 20 --quiet-attempts 5
+Pinning: each of the P = 6 workers on its own physical core (one logical CPU per core, hyperthread
+siblings unused). Each count 1..6 was measured three times after a warm-up and the fastest time is
+reported; the fit uses all six counts. The speed-up bound is taken at 6 threads.
+Load conditions: the guard sampled the machine once a second during the run and each run was valid
+(no sample over the limits). Limits used: foreign cpu busy under 20 per cent of the machine (default 10),
+foreign run queue under 6 (default 2), GPU load not gated (101; this machine's GPUs were serving an
+unrelated inference process and ticad's operations here do not use them). The default limits could not
+be met on this shared machine: that inference process holds one core (about 8 per cent of the
+machine) all the time, so a foreign busy fraction of 10 per cent is crossed by its noise alone, and
+one default-limit attempt after another was voided by it. The foreign processes were not touched.
+The limits and every sample are the guard's; the maximum foreign load seen is on the `load samples`
+line of each run.
 
-What was run instead: identity-only runs (valid anywhere) at thread limits 1 and 8 on the
-reference board (`ticad bench refboard`: 20000 components, 200000 tracks, 32 layers, seed 1),
-release build, once each, machine NOT quiet. The times below are indicative only and are not
-a scaling measure; they must not be read as the speed-up of the operations.
+What the profile showed and what was changed (kernels and the shared code they call):
+  drc          the netclass table lookup took a read lock and a reference count on one shared cache
+               line for every rule lookup of every pair, so six workers ran six times slower per
+               task (tile tasks took 3.7 s in sum at six workers against 0.57 s at one): now read
+               from a per-thread copy; silk checks were one serial pass over the silk items and
+               mask openings (quadratic scan): per-item tasks and a grid; the unconnected-items
+               pass now runs beside the other checks; the final sort is a parallel stable sort.
+  connectivity the ground net (28056 clusters) ran Prim in O(k^2) on one worker (2.5 s of the 2.7 s):
+               now Prim over a sparse graph that holds every edge of every minimum spanning tree
+               (nearest points per 45 degree sector found with a k-d tree), with the textbook choices,
+               ties included (unit test against the textbook loop); the layer tasks of a big net are
+               cut into member chunks; the join, labels and cluster grouping of a big net, the
+               grouping of items by net and the update memo run on the pool.
+               The anti-scaling in the old report (connectivity slower with more threads, 2.93 s at
+               one thread, 2.65 s at six but only 2.71 s at two) was that serial O(k^2) stretch plus
+               the parallel version of it paying a pool synchronisation per step.
+  zone_fill    8 zone layers, each one serial opening (deflate and inflate of the fill, 1.5 s of
+               Clipper round-join arcs): a tall zone is opened in strips cut at equal vertex counts,
+               each strip with a margin, and the bands are united; the results are fractured in
+               parallel. Zones no taller than the strip span take the unchanged path, so the corpus
+               results are identical (golden hashes unchanged).
+  fab_output   the position file was one serial task that looked every footprint up by uuid in a linear
+               scan (1.7 s of 2.9 s): now a table lookup, a cached sort key and chunked formatting.
+  all          `par_items` now hands out one job per task: neighbouring big tasks had been given to one
+               worker in a chunk.
 
-Every result at 8 threads is identical to the one-thread result, before and after.
-
-before (main, drc and fab as before this task), threads 1,8:
+== AFTER (this branch's kernels)
+load samples valid: 183 samples, max foreign cpu busy 15.7 per cent, max foreign run queue 3
+physical cores 6 (logical 12); workers pinned: one physical core each
+board ref.kicad_pcb (timed)
+load 0.798 s (not bounded)
+index build 0.263 s (not bounded)
+speed-up bound applies at 6 threads (cores available 12)
 operation     threads   time (s)   speed-up  serial frac  identity
-drc                 1      8.057      1.00x            -  same
-zone_fill           1     16.773      1.00x            -  same
-connectivity        1      4.376      1.00x            -  same
-fab_output          1      5.172      1.00x            -  same
-drc                 8      6.603      1.22x        0.794  same
-zone_fill           8      4.779      3.51x        0.183  same
-connectivity        8      4.948      0.88x        1.150  same
-fab_output          8      3.321      1.56x        0.591  same
+drc                 1      1.701      1.00x            -  same
+zone_fill           1     16.732      1.00x            -  same
+connectivity        1      0.507      1.00x            -  same
+fab_output          1      1.265      1.00x            -  same
+drc                 2      0.931      1.83x        0.094  same
+zone_fill           2      8.567      1.95x        0.024  same
+connectivity        2      0.266      1.91x        0.048  same
+fab_output          2      0.672      1.88x        0.062  same
+drc                 3      0.655      2.60x        0.078  same
+zone_fill           3      6.045      2.77x        0.042  same
+connectivity        3      0.188      2.69x        0.057  same
+fab_output          3      0.487      2.60x        0.078  same
+drc                 4      0.539      3.15x        0.089  same
+zone_fill           4      4.793      3.49x        0.049  same
+connectivity        4      0.161      3.15x        0.090  same
+fab_output          4      0.388      3.26x        0.076  same
+drc                 5      0.467      3.65x        0.093  same
+zone_fill           5      4.168      4.01x        0.061  same
+connectivity        5      0.147      3.46x        0.111  same
+fab_output          5      0.326      3.88x        0.072  same
+drc                 6      0.405      4.20x        0.086  same
+zone_fill           6      3.680      4.55x        0.064  same
+connectivity        6      0.129      3.95x        0.104  same
+fab_output          6      0.307      4.11x        0.092  same
+serial fraction fitted over threads 1,2,3,4,5,6
+fit drc           0.088
+fit zone_fill     0.052
+fit connectivity  0.090
+fit fab_output    0.078
 
-after (this branch), threads 1,8:
+== BEFORE (main's kernels, same board, same command, same machine state)
+load samples valid: 311 samples, max foreign cpu busy 13.4 per cent, max foreign run queue 3
+physical cores 6 (logical 12); workers pinned: one physical core each
+board ref.kicad_pcb (timed)
+load 0.812 s (not bounded)
+index build 0.264 s (not bounded)
+speed-up bound applies at 6 threads (cores available 12)
 operation     threads   time (s)   speed-up  serial frac  identity
-drc                 1      5.216      1.00x            -  same
-zone_fill           1     14.217      1.00x            -  same
-connectivity        1      2.856      1.00x            -  same
-fab_output          1      2.949      1.00x            -  same
-drc                 8      3.790      1.38x        0.687  same
-zone_fill           8      3.918      3.63x        0.172  same
-connectivity        8      3.161      0.90x        1.122  same
-fab_output          8      1.786      1.65x        0.549  same
-
-What this task changed: DRC preparation (crates/ticad-drc/src/lib.rs) and fabrication file
-writing (crates/ticad-fab/src/lib.rs: parallel writes, duplicate file names rejected up front).
-Zone obstacle gathering (crates/ticad-zone/src/lib.rs), the connectivity index neighbour pass
-(crates/ticad-conn/src/lib.rs) and the fab aperture table are unchanged: without a quiet-machine
-profile there is no basis to say which serial stretch dominates, and the loaded runs above show
-connectivity not scaling at all (0.9x) and DRC and fab well short of 5x.
-
-remains drc: serial fraction still high under load; preparation and final sort to be profiled on a quiet machine (T1.153)
-remains zone_fill: obstacle gathering is serial (T1.153)
-remains connectivity: index neighbour pass is serial (T1.153)
-remains fab_output: aperture table construction is serial (T1.153)
+drc                 1      5.544      1.00x            -  same
+zone_fill           1     14.258      1.00x            -  same
+connectivity        1      2.931      1.00x            -  same
+fab_output          1      2.950      1.00x            -  same
+drc                 2      4.299      1.29x        0.551  same
+zone_fill           2      7.773      1.83x        0.090  same
+connectivity        2      2.714      1.08x        0.852  same
+fab_output          2      2.247      1.31x        0.523  same
+drc                 3      4.027      1.38x        0.590  same
+zone_fill           3      6.107      2.33x        0.142  same
+connectivity        3      2.698      1.09x        0.881  same
+fab_output          3      1.987      1.49x        0.510  same
+drc                 4      3.848      1.44x        0.592  same
+zone_fill           4      4.653      3.06x        0.102  same
+connectivity        4      2.654      1.10x        0.874  same
+fab_output          4      1.859      1.59x        0.507  same
+drc                 5      3.949      1.40x        0.640  same
+zone_fill           5      4.566      3.12x        0.150  same
+connectivity        5      2.654      1.10x        0.882  same
+fab_output          5      1.764      1.67x        0.497  same
+drc                 6      3.893      1.42x        0.643  same
+zone_fill           6      4.571      3.12x        0.185  same
+connectivity        6      2.655      1.10x        0.887  same
+fab_output          6      1.743      1.69x        0.509  same
+serial fraction fitted over threads 1,2,3,4,5,6
+fit drc           0.613
+fit zone_fill     0.142
+fit connectivity  0.878
+fit fab_output    0.507

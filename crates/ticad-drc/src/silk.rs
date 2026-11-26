@@ -23,23 +23,40 @@ fn outline_font(g: &Graphic) -> bool {
     matches!(&g.geom, GraphicGeom::Text { face: Some(_), .. })
 }
 
+/// The silk items, in a fixed order (board graphics, board texts, then each footprint's graphics).
+/// Each item's primitives are built by its own task (T1.153: this was one serial loop over every
+/// silk item of the board).
 fn silk_items(b: &Board) -> Vec<SilkItem> {
     let silk = |l: LayerId| l == LayerId::F_SILKS || l == LayerId::B_SILKS;
-    let mut v = Vec::new();
-    for (i, g) in b.graphics.iter().enumerate().filter(|(_, g)| silk(g.layer) && !outline_font(g)) {
-        let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, None, g));
-        v.push(SilkItem { item: ItemRef::Graphic(i as u32), layer: g.layer, bbox: bbox_of(&prims), prims });
-    }
-    for (ti, t) in b.texts.iter().enumerate().filter(|(_, t)| silk(t.layer)) {
-        let prims = ticad_geom::index::text_prims(&resolved_text(b, None, t));
-        v.push(SilkItem { item: ItemRef::Text(ti as u32), layer: t.layer, bbox: bbox_of(&prims), prims });
-    }
-    for (fi, f) in b.footprints.iter().enumerate() {
-        for (gi, g) in f.board_graphics().filter(|(_, g)| silk(g.layer) && !outline_font(g)) {
-            let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, Some(f), g));
-            v.push(SilkItem { item: ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 }, layer: g.layer, bbox: bbox_of(&prims), prims });
+    let gi: Vec<usize> = (0..b.graphics.len()).collect();
+    let mut v: Vec<SilkItem> = fan_some(&gi, |&i| {
+        let g = &b.graphics[i];
+        if !silk(g.layer) || outline_font(g) {
+            return None;
         }
-    }
+        let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, None, g));
+        Some(SilkItem { item: ItemRef::Graphic(i as u32), layer: g.layer, bbox: bbox_of(&prims), prims })
+    });
+    let ti: Vec<usize> = (0..b.texts.len()).collect();
+    v.extend(fan_some(&ti, |&i| {
+        let t = &b.texts[i];
+        if !silk(t.layer) {
+            return None;
+        }
+        let prims = ticad_geom::index::text_prims(&resolved_text(b, None, t));
+        Some(SilkItem { item: ItemRef::Text(i as u32), layer: t.layer, bbox: bbox_of(&prims), prims })
+    }));
+    let fi: Vec<usize> = (0..b.footprints.len()).collect();
+    v.extend(fan_vecs(&fi, |&fi| {
+        let f = &b.footprints[fi];
+        f.board_graphics()
+            .filter(|(_, g)| silk(g.layer) && !outline_font(g))
+            .map(|(gi, g)| {
+                let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, Some(f), g));
+                SilkItem { item: ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 }, layer: g.layer, bbox: bbox_of(&prims), prims }
+            })
+            .collect()
+    }));
     v.retain(|s| !s.prims.is_empty());
     v
 }
@@ -86,11 +103,11 @@ pub fn silk_edge_clearance(b: &Board) -> Vec<Violation> {
         return Vec::new();
     }
     let req = b.rules.min_silk_clearance as f64;
+    let boxes: Vec<Rect> = es.iter().map(|(_, ep)| bbox_of(ep)).collect();
     // One task per silk item; each reads the edge list and writes only its own violation.
     fan_some(&silk_items(b), |s| {
         let mut best: Option<(f64, ItemRef)> = None;
-        for (e, ep) in &es {
-            let bb = bbox_of(ep);
+        for ((e, ep), bb) in es.iter().zip(&boxes) {
             if !bb.inflate(req as Nm + 1).intersects(&s.bbox) {
                 continue;
             }
@@ -110,9 +127,14 @@ pub fn silk_edge_clearance(b: &Board) -> Vec<Violation> {
 pub fn silk_over_copper(b: &Board) -> Vec<Violation> {
     let outline: Option<Vec<P>> = ticad_route_outline(b);
     let req = b.rules.min_silk_clearance.max(0) as f64;
-    // Mask openings per side: (pad, prims grown by the mask margin, bbox).
-    let mut openings: Vec<(ItemRef, LayerId, Vec<Prim>, Rect)> = Vec::new();
-    for (fi, f) in b.footprints.iter().enumerate() {
+    let outline_edges: Vec<Prim> = outline.as_deref().map(outline_prims).unwrap_or_default();
+    // Mask openings per side: (pad, prims grown by the mask margin, bbox). Each footprint's pads
+    // are one task (the board outline test is per pad), then the graphics and texts in order.
+    type Opening = (ItemRef, LayerId, Vec<Prim>, Rect);
+    let fps: Vec<usize> = (0..b.footprints.len()).collect();
+    let mut openings: Vec<Opening> = fan_vecs(&fps, |&fi| {
+        let f = &b.footprints[fi];
+        let mut out: Vec<Opening> = Vec::new();
         for (pi, p) in f.pads.iter().enumerate() {
             // KiCad tests silk against the pad's shape on the mask layer, which (checked with its
             // pcbnew module) does not include the mask expansion.
@@ -131,51 +153,64 @@ pub fn silk_over_copper(b: &Board) -> Vec<Violation> {
                 // Only openings on the board count.
                 if let Some(o) = &outline {
                     let c = p.pos;
-                    if !pt_in_poly(P::from(c), o) && min_gap(&prims, &outline_prims(o)) > 0.0 {
+                    if !pt_in_poly(P::from(c), o) && min_gap(&prims, &outline_edges) > 0.0 {
                         continue;
                     }
                 }
                 let bb = bbox_of(&prims);
-                openings.push((ItemRef::Pad { fp: fi as u32, pad: pi as u32 }, silk, prims, bb));
+                out.push((ItemRef::Pad { fp: fi as u32, pad: pi as u32 }, silk, prims, bb));
             }
         }
-    }
+        out
+    });
     // Graphics drawn on a mask layer are openings too.
     let mask_side = |l: LayerId| match l {
         LayerId::F_MASK => Some(LayerId::F_SILKS),
         LayerId::B_MASK => Some(LayerId::B_SILKS),
         _ => None,
     };
-    for (i, g) in b.graphics.iter().enumerate() {
-        if let Some(side) = mask_side(g.layer) {
-            let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, None, g));
-            if !prims.is_empty() {
-                openings.push((ItemRef::Graphic(i as u32), side, prims.clone(), bbox_of(&prims)));
-            }
-        }
-    }
-    for (ti, t) in b.texts.iter().enumerate() {
-        if let Some(side) = mask_side(t.layer) {
-            let prims = ticad_geom::index::text_prims(&resolved_text(b, None, t));
-            if !prims.is_empty() {
-                openings.push((ItemRef::Text(ti as u32), side, prims.clone(), bbox_of(&prims)));
-            }
-        }
-    }
-    for (fi, f) in b.footprints.iter().enumerate() {
-        for (gi, g) in f.board_graphics() {
-            if let Some(side) = mask_side(g.layer) {
+    let gi: Vec<usize> = (0..b.graphics.len()).collect();
+    openings.extend(fan_some(&gi, |&i| {
+        let g = &b.graphics[i];
+        let side = mask_side(g.layer)?;
+        let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, None, g));
+        (!prims.is_empty()).then(|| {
+            let bb = bbox_of(&prims);
+            (ItemRef::Graphic(i as u32), side, prims, bb)
+        })
+    }));
+    let ti: Vec<usize> = (0..b.texts.len()).collect();
+    openings.extend(fan_some(&ti, |&i| {
+        let t = &b.texts[i];
+        let side = mask_side(t.layer)?;
+        let prims = ticad_geom::index::text_prims(&resolved_text(b, None, t));
+        (!prims.is_empty()).then(|| {
+            let bb = bbox_of(&prims);
+            (ItemRef::Text(i as u32), side, prims, bb)
+        })
+    }));
+    openings.extend(fan_vecs(&fps, |&fi| {
+        let f = &b.footprints[fi];
+        f.board_graphics()
+            .filter_map(|(gi, g)| {
+                let side = mask_side(g.layer)?;
                 let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, Some(f), g));
-                if !prims.is_empty() {
-                    openings.push((ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 }, side, prims.clone(), bbox_of(&prims)));
-                }
-            }
-        }
-    }
+                (!prims.is_empty()).then(|| {
+                    let bb = bbox_of(&prims);
+                    (ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 }, side, prims, bb)
+                })
+            })
+            .collect()
+    }));
+    // The openings by grid cell (per side), so that a silk item looks only at the openings near it.
+    // A cell lists opening numbers in ascending order, and a silk item visits the candidates in
+    // that order, so its violations come out in the order of the full scan.
+    let grid = OpeningGrid::new(&openings, req as Nm + 1);
     // One task per silk item; it checks the openings on its side and returns its own violations.
     fan_vecs(&silk_items(b), |s| {
         let mut out = Vec::new();
-        for (pad, side, prims, bb) in &openings {
+        for k in grid.near(s.layer, &s.bbox) {
+            let (pad, side, prims, bb) = &openings[k as usize];
             if *side != s.layer || !bb.inflate(req as Nm + 1).intersects(&s.bbox) {
                 continue;
             }
@@ -187,6 +222,43 @@ pub fn silk_over_copper(b: &Board) -> Vec<Violation> {
         }
         out
     })
+}
+
+/// Side of a grid cell, in nm.
+const OPENING_CELL: Nm = 5_000_000;
+
+/// The mask openings bucketed by (side, cell) of their boxes grown by `pad` nm.
+struct OpeningGrid {
+    cells: std::collections::HashMap<(u8, Nm, Nm), Vec<u32>>,
+}
+
+impl OpeningGrid {
+    fn new(openings: &[(ItemRef, LayerId, Vec<Prim>, Rect)], pad: Nm) -> OpeningGrid {
+        let mut cells: std::collections::HashMap<(u8, Nm, Nm), Vec<u32>> = std::collections::HashMap::new();
+        for (k, (_, side, _, bb)) in openings.iter().enumerate() {
+            let r = bb.inflate(pad);
+            for cy in r.min.y.div_euclid(OPENING_CELL)..=r.max.y.div_euclid(OPENING_CELL) {
+                for cx in r.min.x.div_euclid(OPENING_CELL)..=r.max.x.div_euclid(OPENING_CELL) {
+                    cells.entry((side.0, cx, cy)).or_default().push(k as u32);
+                }
+            }
+        }
+        OpeningGrid { cells }
+    }
+    /// The openings on `side` whose grown box shares a cell with `r`, ascending and distinct.
+    fn near(&self, side: LayerId, r: &Rect) -> Vec<u32> {
+        let mut v = Vec::new();
+        for cy in r.min.y.div_euclid(OPENING_CELL)..=r.max.y.div_euclid(OPENING_CELL) {
+            for cx in r.min.x.div_euclid(OPENING_CELL)..=r.max.x.div_euclid(OPENING_CELL) {
+                if let Some(c) = self.cells.get(&(side.0, cx, cy)) {
+                    v.extend_from_slice(c);
+                }
+            }
+        }
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
 }
 
 fn grow(p: &mut Prim, d: f64) {

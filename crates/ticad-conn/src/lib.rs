@@ -2,8 +2,8 @@
 //! connections still missing for each net.
 //!
 //! The unit of work is a net (ARCH_CORE_009, ARCH_CONN_001). A net with at least
-//! [`SPLIT_MIN_ITEMS`] items is first split into one contact task per layer, so that a large
-//! ground or power net does not run as one long task. The contacts of the net's layer tasks are
+//! [`SPLIT_MIN_ITEMS`] items is first split into one contact task per layer (cut into chunks of
+//! members), so that a large ground or power net does not run as one long task. The contacts of the net's layer tasks are
 //! joined per net, in a fixed order (member, then layer). Only the contacts that cross nets (net
 //! ties) are joined afterwards, in net order, over the cluster roots they touch.
 //!
@@ -12,18 +12,29 @@
 //! parallel helpers. [`Connectivity::update`] (in `update.rs`) runs the same join over the nets a
 //! change touched and reuses the rest of the previous value.
 
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, ItemRef, P};
 use ticad_model::{Board, LayerId, LayerSet, NetId, Point, TrackGeom};
 
 mod dynamic;
+mod mst;
 mod update;
+
+use mst::mst_edges;
 
 pub use dynamic::{dynamic_ratsnest, DynamicRatsnest, DYNAMIC_REACH};
 
 /// Nets with at least this many items run one contact task per layer instead of one per net.
 pub const SPLIT_MIN_ITEMS: usize = 2048;
+
+/// From this many contacts, or members, in one net the steps of the join and of the final pass
+/// that touch every one run on the pool (T1.153: a ground net's join was the last serial stretch).
+const PAR_NET_MIN: usize = 4096;
+
+/// Most members of one layer a contact task of a split net takes.
+const UNIT_MEMBERS: usize = 512;
 
 pub struct UnionFind {
     parent: Vec<u32>,
@@ -209,14 +220,27 @@ struct NetJoin {
 /// One net's join. `parts` are the contacts of the net's units in unit order (layers ascending),
 /// `extra` the contacts of net-less items attached to its members. A stable sort by member index
 /// gives each member its contacts in layer order, which is the union order of a single-task net.
-fn net_join(idx: &CopperIndex, net: NetId, members: &[u32], parts: &[Vec<(u32, u32)>], extra: &[(u32, u32)]) -> NetJoin {
+fn net_join(idx: &CopperIndex, net: NetId, members: &[u32], parts: &[Vec<(u32, u32)>], extra: &[(u32, u32)], par_min: usize) -> NetJoin {
     let mut entries: Vec<(u32, u32)> = parts.iter().flatten().chain(extra.iter()).copied().collect();
-    entries.sort_by_key(|e| e.0);
+    // The sort is stable on both paths (`par_sort_by_key` is), so the order of a member's contacts
+    // is the same. The position of each same-net contact among the members is found beforehand,
+    // one task per contact, on a big net.
+    let big = entries.len() >= par_min;
+    let slots: Vec<u32> = if big {
+        entries.par_sort_by_key(|e| e.0);
+        entries
+            .par_iter()
+            .map(|&(_, c)| if idx.items[c as usize].net == net { members.binary_search(&c).expect("a same-net contact is a member of the net") as u32 } else { u32::MAX })
+            .collect()
+    } else {
+        entries.sort_by_key(|e| e.0);
+        Vec::new()
+    };
     let mut uf = UnionFind::new(members.len());
     let mut cross = Vec::new();
-    for (li, c) in entries {
+    for (k, &(li, c)) in entries.iter().enumerate() {
         if idx.items[c as usize].net == net {
-            let lc = members.binary_search(&c).expect("a same-net contact is a member of the net");
+            let lc = if big { slots[k] as usize } else { members.binary_search(&c).expect("a same-net contact is a member of the net") };
             uf.union(li, lc as u32);
         } else {
             cross.push((members[li as usize], c));
@@ -237,51 +261,6 @@ fn net_join(idx: &CopperIndex, net: NetId, members: &[u32], parts: &[Vec<(u32, u
     }
 }
 
-/// Minimum spanning tree over the clusters of one net (Prim, nearest anchors), in cluster order.
-fn mst_edges(net: NetId, cl: &[&Vec<(Point, ItemRef)>]) -> Vec<RatsnestEdge> {
-    let mut ratsnest = Vec::new();
-    let k = cl.len();
-    if k < 2 {
-        return ratsnest;
-    }
-    let closest = |x: &Vec<(Point, ItemRef)>, y: &Vec<(Point, ItemRef)>| {
-        let mut best = (f64::INFINITY, x[0], y[0]);
-        for &p in x {
-            for &q in y {
-                let d = p.0.dist(q.0);
-                if d < best.0 {
-                    best = (d, p, q);
-                }
-            }
-        }
-        best
-    };
-    let mut in_tree = vec![false; k];
-    let mut best: Vec<(f64, usize)> = vec![(f64::INFINITY, 0); k];
-    in_tree[0] = true;
-    for j in 1..k {
-        best[j] = (closest(cl[0], cl[j]).0, 0);
-    }
-    for _ in 1..k {
-        let (j, _) = (0..k).filter(|&j| !in_tree[j]).map(|j| (j, best[j].0)).fold((usize::MAX, f64::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
-        if j == usize::MAX {
-            break;
-        }
-        in_tree[j] = true;
-        let (d, p, q) = closest(cl[best[j].1], cl[j]);
-        ratsnest.push(RatsnestEdge { net, a: p.0, b: q.0, a_item: p.1, b_item: q.1, length: d });
-        for m in 0..k {
-            if !in_tree[m] {
-                let dm = closest(cl[j], cl[m]).0;
-                if dm < best[m].0 {
-                    best[m] = (dm, j);
-                }
-            }
-        }
-    }
-    ratsnest
-}
-
 /// One net after the net ties: the final cluster label of each member, the members that dangle,
 /// and the net's ratsnest sorted by length.
 struct NetFinal {
@@ -292,34 +271,76 @@ struct NetFinal {
 
 /// One net's labels, dangling items and ratsnest, after the net ties (`tie` maps a touched
 /// cluster root to its final root; `class_padded` holds the final roots whose class has a pad).
-fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJoin, tie: &HashMap<u32, u32>, class_padded: &HashMap<u32, bool>) -> NetFinal {
+fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJoin, tie: &HashMap<u32, u32>, class_padded: &HashMap<u32, bool>, par_min: usize) -> NetFinal {
     // Every cluster with an anchor participates (KiCad also links stray track/via clusters).
-    let mut labels = Vec::with_capacity(members.len());
-    let mut dangling = Vec::new();
-    let mut clusters: BTreeMap<u32, Vec<(Point, ItemRef)>> = BTreeMap::new();
-    for (li, &i) in members.iter().enumerate() {
+    let label_of = |li: usize| -> (u32, bool) {
         let root = j.roots[li];
-        let (label, padded) = match tie.get(&root) {
+        match tie.get(&root) {
             Some(&f) => (f, class_padded.get(&f).copied().unwrap_or(false)),
             None => (root, j.padded[li]),
-        };
-        labels.push(label);
-        let it = &idx.items[i as usize];
-        if it.hole_only {
-            continue;
         }
-        if matches!(it.item, ItemRef::Track(_) | ItemRef::Via(_)) && !padded {
-            dangling.push(i);
+    };
+    let mut labels = Vec::with_capacity(members.len());
+    let mut dangling = Vec::new();
+    let owned: Vec<Vec<(Point, ItemRef)>>;
+    if members.len() >= par_min {
+        // One task per member for its label and anchors; the clusters are then the anchors grouped
+        // by label in ascending label order, each in member order, which is what the map below
+        // gives (T1.153: this pass was serial for a ground net of tens of thousands of members).
+        let rows: Vec<(u32, bool, Vec<(Point, ItemRef)>)> = members
+            .par_iter()
+            .enumerate()
+            .map(|(li, &i)| {
+                let (label, padded) = label_of(li);
+                let it = &idx.items[i as usize];
+                if it.hole_only {
+                    return (label, false, Vec::new());
+                }
+                let dangles = matches!(it.item, ItemRef::Track(_) | ItemRef::Via(_)) && !padded;
+                (label, dangles, anchors(b, it.item).into_iter().map(|a| (a, it.item)).collect())
+            })
+            .collect();
+        labels.extend(rows.iter().map(|r| r.0));
+        dangling.extend(rows.iter().zip(members).filter(|(r, _)| r.1).map(|(_, &i)| i));
+        let mut order: Vec<usize> = (0..rows.len()).filter(|&k| !rows[k].2.is_empty()).collect();
+        order.par_sort_by_key(|&k| rows[k].0);
+        let mut groups: Vec<Vec<(Point, ItemRef)>> = Vec::new();
+        let mut last = None;
+        for k in order {
+            if last != Some(rows[k].0) {
+                groups.push(Vec::new());
+                last = Some(rows[k].0);
+            }
+            groups.last_mut().expect("a group was just added").extend(rows[k].2.iter().copied());
         }
-        let entry = clusters.entry(label).or_default();
-        for a in anchors(b, it.item) {
-            entry.push((a, it.item));
+        owned = groups;
+    } else {
+        let mut clusters: BTreeMap<u32, Vec<(Point, ItemRef)>> = BTreeMap::new();
+        for (li, &i) in members.iter().enumerate() {
+            let (label, padded) = label_of(li);
+            labels.push(label);
+            let it = &idx.items[i as usize];
+            if it.hole_only {
+                continue;
+            }
+            if matches!(it.item, ItemRef::Track(_) | ItemRef::Via(_)) && !padded {
+                dangling.push(i);
+            }
+            let entry = clusters.entry(label).or_default();
+            for a in anchors(b, it.item) {
+                entry.push((a, it.item));
+            }
         }
+        owned = clusters.into_values().collect();
     }
-    let cl: Vec<&Vec<(Point, ItemRef)>> = clusters.values().filter(|v| !v.is_empty()).collect();
+    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().filter(|v| !v.is_empty()).collect();
     let mut ratsnest = mst_edges(net, &cl);
     // A stable sort by length within the net equals the (net, length) sort over all nets.
-    ratsnest.sort_by(|a, b| a.length.total_cmp(&b.length));
+    if ratsnest.len() >= PAR_NET_MIN {
+        ratsnest.par_sort_by(|a, b| a.length.total_cmp(&b.length));
+    } else {
+        ratsnest.sort_by(|a, b| a.length.total_cmp(&b.length));
+    }
     NetFinal { labels, dangling, ratsnest }
 }
 
@@ -373,6 +394,9 @@ pub(crate) struct Scope<'a> {
     pub reverse: bool,
     /// Nets with at least this many items run one contact task per layer.
     pub split_min: usize,
+    /// Nets with at least this many members (or contacts) use the parallel steps of the join and
+    /// of the final pass.
+    pub par_min: usize,
     /// Net-less items whose contacts with netted items are computed (with `reverse`).
     pub netless: &'a [u32],
 }
@@ -403,26 +427,19 @@ pub(crate) fn pair(a: NetId, b: NetId) -> (NetId, NetId) {
 /// The join of the nets in `scope`: the single code path of [`compute`] and of
 /// [`Connectivity::update`]. With every net and no reverse search it is the full computation.
 pub(crate) fn run(b: &Board, idx: &CopperIndex, scope: &Scope) -> Joined {
-    let prof = std::env::var_os("TICAD_PROF_CONN").is_some();
-    let t0 = std::time::Instant::now();
     // The nets in NetId order, each with its items in index order (one linear pass).
-    let mut by_net: Vec<Vec<u32>> = Vec::new();
-    for (i, it) in idx.items.iter().enumerate() {
-        let k = it.net.0 as usize;
-        if k == 0 {
-            continue;
+    let mut pairs: Vec<(u32, u32)> = idx.items.par_iter().enumerate().filter_map(|(i, it)| (it.net.0 != 0).then_some((it.net.0, i as u32))).collect();
+    pairs.par_sort_unstable();
+    let mut nets: Vec<(NetId, Vec<u32>)> = Vec::new();
+    let mut at = 0;
+    while at < pairs.len() {
+        let k = pairs[at].0;
+        let end = at + pairs[at..].iter().take_while(|p| p.0 == k).count();
+        if scope.nets.map_or(true, |s| s.contains(&NetId(k))) {
+            nets.push((NetId(k), pairs[at..end].iter().map(|p| p.1).collect()));
         }
-        if by_net.len() <= k {
-            by_net.resize_with(k + 1, Vec::new);
-        }
-        by_net[k].push(i as u32);
+        at = end;
     }
-    let nets: Vec<(NetId, Vec<u32>)> = by_net
-        .into_iter()
-        .enumerate()
-        .filter(|(k, m)| !m.is_empty() && scope.nets.map_or(true, |s| s.contains(&NetId(*k as u32))))
-        .map(|(k, m)| (NetId(k as u32), m))
-        .collect();
     let net_ids: Vec<NetId> = nets.iter().map(|(n, _)| *n).collect();
     let dirs: &[Dir] = if scope.reverse { &[Dir::Forward, Dir::Reverse] } else { &[Dir::Forward] };
 
@@ -434,14 +451,20 @@ pub(crate) fn run(b: &Board, idx: &CopperIndex, scope: &Scope) -> Joined {
         if members.len() < scope.split_min {
             units.push(Unit { net: k, filter: LayerSet(u128::MAX), lis: (0..members.len() as u32).collect() });
         } else {
-            let mut by_layer: BTreeMap<u8, Vec<u32>> = BTreeMap::new();
-            for (li, &i) in members.iter().enumerate() {
-                for l in idx.items[i as usize].layers.iter() {
-                    by_layer.entry(l.0).or_default().push(li as u32);
+            // The members on each layer, one task per layer present, in ascending layer order.
+            let present = members.iter().fold(0u128, |acc, &i| acc | idx.items[i as usize].layers.0);
+            let layers: Vec<LayerId> = LayerSet(present).iter().collect();
+            let by_layer: Vec<(LayerId, Vec<u32>)> = layers
+                .into_par_iter()
+                .map(|l| (l, members.iter().enumerate().filter(|&(_, &i)| idx.items[i as usize].layers.contains(l)).map(|(li, _)| li as u32).collect()))
+                .collect();
+            // A layer of a big net is cut into chunks of members, in member order: the units of a
+            // layer come one after the other, so a member's contacts keep their order (T1.153: one
+            // task per layer left a few long tasks at the end of the pool's work).
+            for (l, lis) in &by_layer {
+                for chunk in lis.chunks(UNIT_MEMBERS) {
+                    units.push(Unit { net: k, filter: LayerSet::single(*l), lis: chunk.to_vec() });
                 }
-            }
-            for (l, lis) in by_layer {
-                units.push(Unit { net: k, filter: LayerSet::single(LayerId(l)), lis });
             }
         }
         net_units.push(start..units.len());
@@ -469,10 +492,7 @@ pub(crate) fn run(b: &Board, idx: &CopperIndex, scope: &Scope) -> Joined {
     jumper_contacts(b, idx, &nets, &mut extra);
 
     // Per-net joins.
-    let outs = par_items(&nets, &NoCtx, |k, (net, members), _| net_join(idx, *net, members, &unit_out[net_units[k].clone()], &extra[k])).expect("no job to cancel");
-    if prof {
-        eprintln!("conn clusters {:?}", t0.elapsed());
-    }
+    let outs = par_items(&nets, &NoCtx, |k, (net, members), _| net_join(idx, *net, members, &unit_out[net_units[k].clone()], &extra[k], scope.par_min)).expect("no job to cancel");
     for j in &outs {
         for &(a, c) in &j.cross {
             adjacency.insert(pair(idx.items[a as usize].net, idx.items[c as usize].net));
@@ -525,15 +545,9 @@ pub(crate) fn run(b: &Board, idx: &CopperIndex, scope: &Scope) -> Joined {
             }
         }
     }
-    if prof {
-        eprintln!("conn ties {:?}", t0.elapsed());
-    }
 
     // Labels, dangling items and ratsnest: one task per net, after the net ties.
-    let fins = par_items(&nets, &NoCtx, |k, (net, members), _| net_final(b, idx, *net, members, &outs[k], &tie, &class_padded)).expect("no job to cancel");
-    if prof {
-        eprintln!("conn mst {:?}", t0.elapsed());
-    }
+    let fins = par_items(&nets, &NoCtx, |k, (net, members), _| net_final(b, idx, *net, members, &outs[k], &tie, &class_padded, scope.par_min)).expect("no job to cancel");
 
     // Net-less copper: a track or via dangles unless its tie class holds a pad.
     let mut netless_dangling = Vec::new();
@@ -556,7 +570,13 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
 /// [`compute`] with the item count from which a net is split by layer given explicitly. The
 /// result does not depend on the threshold; tests compare thresholds to check that.
 pub fn compute_with_split(b: &Board, idx: &CopperIndex, split_min: usize) -> Connectivity {
-    let j = run(b, idx, &Scope { nets: None, reverse: false, netless: &[], split_min });
+    compute_with_limits(b, idx, split_min, PAR_NET_MIN)
+}
+
+/// [`compute_with_split`] with the size from which a net uses the parallel steps of its join and
+/// final pass given as well. The result depends on neither; tests compare the two paths.
+pub fn compute_with_limits(b: &Board, idx: &CopperIndex, split_min: usize, par_min: usize) -> Connectivity {
+    let j = run(b, idx, &Scope { nets: None, reverse: false, netless: &[], split_min, par_min });
     let n = idx.items.len();
     let mut cluster: Vec<u32> = (0..n as u32).collect();
     let mut ratsnest = Vec::new();
@@ -574,8 +594,9 @@ pub fn compute_with_split(b: &Board, idx: &CopperIndex, split_min: usize) -> Con
         }
     }
     dangling.extend(j.netless_dangling);
-    dangling.sort_unstable();
-    Connectivity { cluster, ratsnest, dangling, memo: update::Memo::of(b, idx, j.adjacency) }
+    dangling.par_sort_unstable();
+    let memo = update::Memo::of(b, idx, j.adjacency);
+    Connectivity { cluster, ratsnest, dangling, memo }
 }
 
 /// Convenience: ratsnest for a board.
@@ -586,4 +607,38 @@ pub fn ratsnest(b: &Board) -> Vec<RatsnestEdge> {
 
 pub fn p(pt: Point) -> P {
     P::from(pt)
+}
+
+#[cfg(test)]
+mod mst_tests {
+    use super::mst::{mst_edges, mst_naive};
+    use super::*;
+
+    /// `n` clusters of one to three anchors at pseudo-random points of a coarse grid (so that many
+    /// distances tie), from a fixed seed.
+    fn clusters(n: usize, seed: u64, grid: i64) -> Vec<Vec<(Point, ItemRef)>> {
+        let mut s = seed;
+        let mut next = move |m: i64| {
+            s = s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            ((s >> 33) as i64) % m
+        };
+        (0..n)
+            .map(|i| (0..1 + next(3)).map(|_| (Point::new(next(grid) * 1000, next(grid) * 1000), ItemRef::Track(i as u32))).collect())
+            .collect()
+    }
+
+    // The tree search must give the textbook loop's edges, ties included (same endpoints and
+    // order), on spread points and on a coarse grid full of equal distances.
+    #[test]
+    fn mst_equals_the_textbook_prim() {
+        for (n, seed, grid) in (1..=6u64).flat_map(|s| [(300usize, s, 1000i64), (500, s, 12), (800, s, 40), (400, s, 6), (260, s, 30)]) {
+            let cl = clusters(n, seed, grid);
+            let refs: Vec<&Vec<(Point, ItemRef)>> = cl.iter().collect();
+            let fast = mst_edges(NetId(1), &refs);
+            assert_eq!(fast.len(), n - 1);
+            let four = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap().install(|| mst_edges(NetId(1), &refs));
+            assert_eq!(fast, four, "n {n} seed {seed} grid {grid}: one and four threads differ");
+            assert_eq!(fast, mst_naive(NetId(1), &refs), "n {n} seed {seed} grid {grid}");
+        }
+    }
 }
