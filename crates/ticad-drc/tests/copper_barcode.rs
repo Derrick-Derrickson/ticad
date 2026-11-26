@@ -99,3 +99,42 @@ fn copper_barcode_shorting_two_nets_is_reported() {
     assert!(shorts(0) >= 1, "the barcode shorts track A: {v:?}");
     assert!(shorts(1) >= 1, "the barcode shorts track B: {v:?}");
 }
+
+/// A board with one footprint `U1` on F.Cu at (30, 10) mm turned by 90 degrees, holding a QR code
+/// `uuid` at its origin, so the code's layout follows the footprint's position and rotation.
+fn board_with_fp_qr(uuid: &str) -> Board {
+    let src = "(kicad_pcb (version 20260206) (generator \"pcbnew\") (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal)) (net 0 \"\")\n\
+        (footprint \"Lib:X\" (layer \"F.Cu\") (at 30 10 90) (uuid \"fp1\")\n(property \"Reference\" \"U1\") (property \"Value\" \"v\")))";
+    let mut b = ticad_model::read::board_from_tree(&ticad_sexpr::parse(src).unwrap(), None).unwrap();
+    Arc::make_mut(&mut b.rules).clearance = 200_000;
+    b.footprints[0].barcodes.push(qr(uuid));
+    b
+}
+
+// req: REQ_OUT_126
+#[test]
+fn footprint_copper_barcode_has_clearance_violation_to_track() {
+    let mut b = board_with_fp_qr("fbc");
+    let n = b.intern_net("B");
+    let fp_item = ItemRef::FpBarcode { fp: 0, idx: 0 };
+    let l = b.footprints[0].barcodes[0].layout_in(&b, Some(&b.footprints[0])).expect("barcode layout");
+    let (_, x1, y0, y1) = dark_bbox(&l);
+    let at = |gap: Nm| {
+        let x = x1 + gap + WIDTH / 2;
+        track(Point::new(x, y0 - 2 * MM), Point::new(x, y1 + 2 * MM), n, "t")
+    };
+    let clearance = |v: &[ticad_drc::Violation]| v.iter().filter(|x| x.kind == "clearance" && x.items.contains(&fp_item)).count();
+
+    b.tracks.push(at(100_000));
+    let idx = CopperIndex::build(&b);
+    let v = run(&b, &idx, &DrcOptions::default());
+    assert_eq!(clearance(&v), 1, "0.1 mm from the footprint barcode is a clearance violation: {v:?}");
+    let described = ticad_drc::describe(&b, fp_item);
+    assert!(described.contains("barcode of U1 on F.Cu"), "{described}");
+    assert_eq!(ticad_drc::item_uuid(&b, fp_item).as_deref(), Some("fbc"));
+
+    b.tracks[0] = at(500_000);
+    let idx = CopperIndex::build(&b);
+    let v = run(&b, &idx, &DrcOptions::default());
+    assert_eq!(clearance(&v), 0, "0.5 mm from the footprint barcode is clean: {v:?}");
+}

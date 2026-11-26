@@ -250,3 +250,95 @@ fn req_out_126_encode_errors_name_the_character() {
     assert_eq!(encode(BarcodeKind::Code128, "ab\u{7f}", QrEcc::M).err(), Some(EncodeError::Charset('\u{7f}')));
     assert!(encode(BarcodeKind::Code128, "ok 123", QrEcc::M).is_ok());
 }
+
+/// Twice the signed area of a closed ring (shoelace formula), exact.
+fn twice_area(r: &[Point]) -> i128 {
+    (0..r.len())
+        .map(|i| {
+            let (a, b) = (r[i], r[(i + 1) % r.len()]);
+            a.x as i128 * b.y as i128 - b.x as i128 * a.y as i128
+        })
+        .sum()
+}
+
+/// Even-odd containment of `p` in the closed rings (holes are rings too). Exact integer test.
+fn inside(rings: &[Vec<Point>], p: Point) -> bool {
+    let mut inside = false;
+    for r in rings {
+        for i in 0..r.len() {
+            let (a, b) = (r[i], r[(i + 1) % r.len()]);
+            if (a.y > p.y) == (b.y > p.y) {
+                continue;
+            }
+            // The edge crosses the horizontal line through p; is the crossing to the right of p?
+            let d = (b.y - a.y) as i128;
+            let lhs = (p.x - a.x) as i128 * d;
+            let rhs = (p.y - a.y) as i128 * (b.x - a.x) as i128;
+            let right = if d > 0 { lhs < rhs } else { lhs > rhs };
+            if right {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+/// The cells and the polygons of a layout describe the same dark area: equal total area, and
+/// the same answer at every sample point. Samples sit on a grid of 125 um offset by half of it;
+/// every edge of these symbols lies on a multiple of 125 um, so no sample lies on an edge.
+fn check_cells_match_polygons(name: &str, l: &BarcodeLayout) {
+    let poly_area = twice_area_total(&l.polygons).abs();
+    let cell_area: i128 = l.cells.iter().map(|c| twice_area(c).abs()).sum();
+    assert!(poly_area > 0, "{name}: the layout has dark area");
+    assert_eq!(poly_area, cell_area, "{name}: the cells cover exactly the polygons' area");
+
+    let all = || l.polygons.iter().chain(l.cells.iter()).flatten();
+    let (x0, x1) = (all().map(|p| p.x).min().unwrap(), all().map(|p| p.x).max().unwrap());
+    let (y0, y1) = (all().map(|p| p.y).min().unwrap(), all().map(|p| p.y).max().unwrap());
+    const STEP: Nm = 125_000;
+    let (mut dark, mut total, mut mismatch) = (0usize, 0usize, 0usize);
+    let mut y = y0 + STEP / 2;
+    while y <= y1 + STEP {
+        let mut x = x0 + STEP / 2;
+        while x <= x1 + STEP {
+            let p = Point::new(x, y);
+            let in_poly = inside(&l.polygons, p);
+            let in_cell = l.cells.iter().any(|c| inside(std::slice::from_ref(c), p));
+            total += 1;
+            dark += in_poly as usize;
+            if in_poly != in_cell {
+                mismatch += 1;
+            }
+            x += STEP;
+        }
+        y += STEP;
+    }
+    assert!(dark > 0 && dark < total, "{name}: samples cover both dark and light");
+    assert_eq!(mismatch, 0, "{name}: {mismatch} of {total} samples differ between cells and polygons");
+}
+
+/// Twice the signed area summed over the rings (outer rings and holes subtract).
+fn twice_area_total(rings: &[Vec<Point>]) -> i128 {
+    rings.iter().map(|r| twice_area(r)).sum()
+}
+
+// req: REQ_OUT_126
+#[test]
+fn normal_qr_cells_match_polygons() {
+    let bc = barcode(BarcodeKind::QrCode, "SN-1", LayerId::F_CU);
+    check_cells_match_polygons("qr", &bc.layout("SN-1", Point::ZERO, 0.0).unwrap());
+}
+
+// req: REQ_OUT_126
+#[test]
+fn inverted_qr_cells_match_polygons() {
+    let bc = Barcode { inverted: true, ..barcode(BarcodeKind::QrCode, "SN-1", LayerId::F_CU) };
+    check_cells_match_polygons("inverted qr", &bc.layout("SN-1", Point::ZERO, 0.0).unwrap());
+}
+
+// req: REQ_OUT_126
+#[test]
+fn linear_code128_cells_match_polygons() {
+    let bc = barcode(BarcodeKind::Code128, "SN-12345", LayerId::F_CU);
+    check_cells_match_polygons("code128", &bc.layout("SN-12345", Point::ZERO, 0.0).unwrap());
+}
