@@ -278,7 +278,6 @@ fn report_row(line: &str) -> Option<(String, usize, f64, bool)> {
 
 // req: REQ_UI_293
 #[test]
-#[ignore = "T1.153: no timed report yet; the quiet-machine run was voided by foreign load (NOT MEASURED)"]
 fn scale_serial_fraction_recorded() {
     // The committed timed report (T1.153), written by `ticad bench scale REF --threads 1..P
     // --pin-physical --max-serial 0.10` on the P-physical-core machine. The bound is taken at the
@@ -288,6 +287,12 @@ fn scale_serial_fraction_recorded() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/scale-report.txt");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let lines: Vec<&str> = text.lines().collect();
+    // The report holds the timed run after the change, then the timed run before it (T1.153); the
+    // checks below read the first of each line, which is the run after the change.
+    let after_at = lines.iter().position(|l| l.starts_with("== AFTER")).expect("no AFTER section");
+    let before_at = lines.iter().position(|l| l.starts_with("== BEFORE")).expect("no BEFORE section");
+    assert!(after_at < before_at, "the AFTER section must come first");
+    assert!(lines[before_at..].iter().any(|l| l.contains("(timed)")), "the BEFORE run must be timed too");
     assert!(lines.iter().any(|l| l.contains("(timed)")), "the report must be a timed run");
     let phys_line = lines.iter().find(|l| l.starts_with("physical cores ")).expect("no physical core line");
     let physical: usize = phys_line.split_whitespace().nth(2).unwrap().parse().unwrap();

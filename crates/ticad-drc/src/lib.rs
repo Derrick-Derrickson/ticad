@@ -11,6 +11,7 @@ pub use ticad_rules::Resolver;
 pub mod silk;
 
 use ticad_model::annot::vars::resolved_graphic;
+use rayon::prelude::*;
 use ticad_geom::par::{par_items, par_tiles, NoCtx};
 use ticad_geom::prim::{gap, seg_seg, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
@@ -157,8 +158,11 @@ pub fn run_with(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&tic
         &|| silk::silk_edge_clearance(b),
         &|| silk::silk_over_copper(b),
     ];
-    let parts = par_items(&misc, &NoCtx, |_, t, _| t()).expect("no cancellation");
-    let unconnected = if opt.skip_unconnected { Vec::new() } else { ticad_conn::compute(b, idx).ratsnest };
+    // The unconnected-items pass runs beside them (both fan out on the pool).
+    let (parts, unconnected) = rayon::join(
+        || par_items(&misc, &NoCtx, |_, t, _| t()).expect("no cancellation"),
+        || if opt.skip_unconnected { Vec::new() } else { ticad_conn::compute(b, idx).ratsnest },
+    );
     for part in parts {
         out.extend(part);
     }
@@ -192,7 +196,8 @@ fn sort_violations(b: &Board, v: &mut Vec<Violation>) {
     // The keys are pure reads of the board, so they are built one task per violation (in order).
     let keys: Vec<ViolationKey> = par_items(v.as_slice(), &NoCtx, |_, x, _| violation_key(b, x)).expect("no cancellation");
     let mut order: Vec<usize> = (0..v.len()).collect();
-    order.sort_by(|&i, &j| keys[i].cmp(&keys[j]));
+    // A stable parallel sort: equal keys keep their order, as in the serial sort.
+    order.par_sort_by(|&i, &j| keys[i].cmp(&keys[j]));
     let mut taken: Vec<Option<Violation>> = std::mem::take(v).into_iter().map(Some).collect();
     *v = order.into_iter().map(|i| taken[i].take().expect("each index once")).collect();
 }

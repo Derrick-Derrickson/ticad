@@ -456,9 +456,9 @@ fn bench_scale(args: &[String]) {
     };
     let Some(report) = result.into_inner() else { std::process::exit(1) };
     if let Some(load) = load {
-        say!("{load}");
+        sayln!("{load}");
     }
-    say!("physical cores {} (logical {}); workers pinned: {}", physical.len(), report.cores, if pin { "one physical core each" } else { "no" });
+    sayln!("physical cores {} (logical {}); workers pinned: {}", physical.len(), report.cores, if pin { "one physical core each" } else { "no" });
     say!("{}", report.to_text());
     if timed {
         say!("{}", report.fit_text());
@@ -547,7 +547,7 @@ fn num_flag(args: &[String], name: &str) -> Result<Option<f64>, String> {
 }
 
 /// Quiet-machine settings from `--wait-quiet [TIMEOUT_S] --quiet-cpu PCT --quiet-gpu PCT
-/// --settle S --require-gpu`. A bad value is an error.
+/// --quiet-run-queue N --settle S --require-gpu`. A bad value is an error.
 fn quiet_spec(args: &[String]) -> Result<ticad_agent::quiet::QuietSpec, String> {
     let secs = |v: f64| std::time::Duration::from_secs_f64(v);
     let mut q = ticad_agent::quiet::QuietSpec::default();
@@ -556,6 +556,10 @@ fn quiet_spec(args: &[String]) -> Result<ticad_agent::quiet::QuietSpec, String> 
     }
     if let Some(v) = num_flag(args, "--quiet-gpu")? {
         q.gpu_util_max = v;
+    }
+    if let Some(v) = num_flag(args, "--quiet-run-queue")? {
+        // The queue is a count of threads; the limit is recorded in quiet.json with the samples.
+        q.run_queue_max = v as u32;
     }
     if let Some(v) = num_flag(args, "--settle")? {
         q.settle = secs(v);
@@ -601,7 +605,7 @@ fn not_measured(args: &[String], report: ticad_agent::quiet::Json, why: &str) ->
     std::process::exit(3)
 }
 
-/// ticad bench wait-quiet [--wait-quiet [S]] [--quiet-cpu PCT] [--quiet-gpu PCT] [--settle S] [--require-gpu] [--out DIR]
+/// ticad bench wait-quiet [--wait-quiet [S]] [--quiet-cpu PCT] [--quiet-gpu PCT] [--quiet-run-queue N] [--settle S] [--require-gpu] [--out DIR]
 fn bench_wait_quiet(args: &[String]) {
     let out = ticad_agent::quiet::wait(&quiet_spec_or_exit(args));
     if !out.is_quiet() {

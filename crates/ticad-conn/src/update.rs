@@ -8,10 +8,11 @@
 //! with a net-less item are recomputed with it, as are the net-less items themselves, which
 //! follows the tie classes exactly.
 
-use crate::{pair, run, Connectivity, Scope, SPLIT_MIN_ITEMS};
+use crate::{pair, run, Connectivity, Scope, PAR_NET_MIN, SPLIT_MIN_ITEMS};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
+use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, ItemRef};
 use ticad_model::{Board, NetId};
 
@@ -27,7 +28,8 @@ pub(crate) struct Memo {
 impl Memo {
     /// The memo of a value computed from `idx` (the board `b`) with the joins `ties`.
     pub(crate) fn of(b: &Board, idx: &CopperIndex, ties: BTreeSet<(NetId, NetId)>) -> Memo {
-        let keys = idx.items.iter().map(|it| (item_key(b, it.item), it.net)).collect();
+        // One hash per item: each is its own task (T1.153: a serial pass over every item).
+        let keys = par_items(&idx.items, &NoCtx, |_, it, _| (item_key(b, it.item), it.net)).expect("no job to cancel");
         Memo { keys, refs: idx.items.iter().map(|it| it.item).collect(), ties }
     }
 }
@@ -149,7 +151,7 @@ impl Connectivity {
         let mut s: BTreeSet<NetId> = touched.iter().copied().filter(|n| !n.is_none()).collect();
         let joined = loop {
             close(&self.memo.ties, &mut s);
-            let j = run(b, idx, &Scope { nets: Some(&s), reverse: true, netless: &netless, split_min: SPLIT_MIN_ITEMS });
+            let j = run(b, idx, &Scope { nets: Some(&s), reverse: true, netless: &netless, split_min: SPLIT_MIN_ITEMS, par_min: PAR_NET_MIN });
             let before = s.len();
             for &(a, c) in &j.adjacency {
                 for x in [a, c] {

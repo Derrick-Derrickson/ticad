@@ -669,28 +669,46 @@ pub(crate) fn natural_key(s: &str) -> Vec<(String, u64)> {
 pub fn position_csv(b: &Board) -> String {
     let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
     let active = b.active_variant().map(|v| v.uuid.clone());
-    let placed = |f: &ticad_model::Footprint| b.resolved(&f.uuid, active.as_deref()).is_some_and(|r| !r.exclude_from_pos_files);
+    // `Board::resolved` finds a footprint by uuid with a linear search (the first of equal uuids)
+    // and builds all its fields; asking it once per footprint was quadratic in the part count
+    // (T1.153). The one answer needed here is read from a table of first footprints by uuid.
+    let variant_found = active.as_deref().is_none_or(|id| b.variant(id).is_some());
+    let mut first: std::collections::HashMap<&str, &ticad_model::Footprint> = std::collections::HashMap::with_capacity(b.footprints.len());
+    for f in b.footprints.iter() {
+        first.entry(f.uuid.as_str()).or_insert(f);
+    }
+    let placed = |f: &ticad_model::Footprint| variant_found && first.get(f.uuid.as_str()).is_some_and(|r| !r.attrs.exclude_from_pos_files);
     let mut fps: Vec<&ticad_model::Footprint> = b.footprints.iter().filter(|f| placed(f)).collect();
-    fps.sort_by_key(|f| (f.layer != LayerId::B_CU, natural_key(&f.reference)));
-    let mut s = String::from("Ref,Val,Package,PosX,PosY,Rot,Side\n");
-    for f in fps {
-        let package = f.lib_id.rsplit(':').next().unwrap_or("");
-        let mut rot = f.angle % 360.0;
-        if rot > 180.0 {
-            rot -= 360.0;
-        } else if rot <= -180.0 {
-            rot += 360.0;
+    fps.sort_by_cached_key(|f| (f.layer != LayerId::B_CU, natural_key(&f.reference)));
+    // The rows are formatted in chunks, one task each, and joined in order.
+    let chunks: Vec<&[&ticad_model::Footprint]> = fps.chunks(512).collect();
+    let rows: Vec<String> = par_items(&chunks, &NoCtx, |_, c, _| {
+        let mut s = String::new();
+        for f in c.iter() {
+            let package = f.lib_id.rsplit(':').next().unwrap_or("");
+            let mut rot = f.angle % 360.0;
+            if rot > 180.0 {
+                rot -= 360.0;
+            } else if rot <= -180.0 {
+                rot += 360.0;
+            }
+            let side = if f.layer == LayerId::B_CU { "bottom" } else { "top" };
+            s.push_str(&format!(
+                "{},{},{},{:.6},{:.6},{:.6},{side}\n",
+                q(&f.reference),
+                q(&f.value),
+                q(package),
+                ticad_model::to_mm(f.pos.x),
+                -ticad_model::to_mm(f.pos.y),
+                rot
+            ));
         }
-        let side = if f.layer == LayerId::B_CU { "bottom" } else { "top" };
-        s.push_str(&format!(
-            "{},{},{},{:.6},{:.6},{:.6},{side}\n",
-            q(&f.reference),
-            q(&f.value),
-            q(package),
-            ticad_model::to_mm(f.pos.x),
-            -ticad_model::to_mm(f.pos.y),
-            rot
-        ));
+        s
+    })
+    .expect("no cancellation");
+    let mut s = String::from("Ref,Val,Package,PosX,PosY,Rot,Side\n");
+    for r in rows {
+        s.push_str(&r);
     }
     s
 }

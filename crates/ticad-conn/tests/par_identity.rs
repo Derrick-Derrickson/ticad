@@ -91,6 +91,22 @@ fn conn_split_identical_to_unsplit() {
     }
 }
 
+/// The parallel steps of a net's join and final pass (taken from a net size of 0 here, from a few
+/// thousand members in `compute`) give the result of the serial steps (T1.153).
+// req: REQ_UI_293
+#[test]
+fn conn_parallel_net_steps_identical_to_serial() {
+    for path in corpus_boards() {
+        let (b, _) = ticad_model::load(&path).unwrap();
+        for b in [b, stripped(&path)] {
+            let idx = CopperIndex::build(&b);
+            let serial = fingerprint(&ticad_conn::compute_with_limits(&b, &idx, ticad_conn::SPLIT_MIN_ITEMS, usize::MAX));
+            let par = fingerprint(&pool(8).install(|| ticad_conn::compute_with_limits(&b, &idx, ticad_conn::SPLIT_MIN_ITEMS, 0)));
+            assert!(par == serial, "{}: the parallel net steps differ from the serial ones", path.display());
+        }
+    }
+}
+
 /// (board path under corpus/boards, digest of the clusters, digest of the ratsnest and dangling
 /// items), taken from the connectivity code before the per-net rebuild.
 const RECORDED: &[(&str, u64, u64)] = &[
