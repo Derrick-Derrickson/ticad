@@ -262,6 +262,14 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             }
         }
         "stack.add_span" => Params::new().text("name", "thru").text("kind", "through").text("from", "F.Cu").text("to", "B.Cu"),
+        "layer.pair" => {
+            for (name, function) in [("PairTop", "front note"), ("PairBottom", "back note")] {
+                let r = e.invoke("layer.add_user", Params::new().text("name", name).text("function", function));
+                assert!(!r.is_error, "setup layer.add_user: {}", r.text);
+            }
+            Params::new().text("a", "PairTop").text("b", "PairBottom")
+        }
+        "origin.set" => Params::new().text("origin", "grid").with("x", EValue::Length(1_000_000)).with("y", EValue::Length(2_000_000)),
         "layer.rename" => Params::new().text("layer", "F.Cu").text("name", "Top"),
         "layer.add_user" => Params::new().text("name", "Courtyard").text("function", "courtyard"),
         "region.add" => Params::new().text("name", "tail").text("kind", "flex").text("rect", "10,10,40,30"),

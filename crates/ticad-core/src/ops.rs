@@ -81,6 +81,10 @@ pub enum BoardPart {
     Fab(ticad_model::fab::FabParams),
     Layers(Vec<ticad_model::board::LayerDef>),
     BendLines(Vec<ticad_model::region::BendLine>),
+    /// The front/back layer pairs (REQ_BRD_056).
+    LayerPairs(ticad_model::layerdefs::LayerPairs),
+    /// The grid, auxiliary and drill origins (REQ_BRD_063).
+    Origins(ticad_model::layerdefs::Origins),
 }
 
 impl BoardPart {
@@ -91,6 +95,8 @@ impl BoardPart {
             BoardPart::Fab(_) => "fab",
             BoardPart::Layers(_) => "layers",
             BoardPart::BendLines(_) => "bend_lines",
+            BoardPart::LayerPairs(_) => "layer_pairs",
+            BoardPart::Origins(_) => "origins",
         }
     }
 }
@@ -101,6 +107,8 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::Fab(f) => BoardPart::Fab(std::mem::replace(&mut b.fab, f)),
         BoardPart::Layers(l) => BoardPart::Layers(std::mem::replace(&mut b.layers, l)),
         BoardPart::BendLines(v) => BoardPart::BendLines(std::mem::replace(&mut b.bend_lines, v)),
+        BoardPart::LayerPairs(p) => BoardPart::LayerPairs(std::mem::replace(&mut b.layer_pairs, p)),
+        BoardPart::Origins(o) => BoardPart::Origins(std::mem::replace(&mut b.origins, o)),
     }
 }
 
