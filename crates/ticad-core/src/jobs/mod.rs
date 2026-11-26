@@ -250,8 +250,30 @@ impl<R> JobHandle<R> {
 
     /// Block the calling thread until the result is there (never call from the UI thread).
     /// `None` if the job was superseded or never delivered.
+    ///
+    /// On a worker of a pool (for example inside [`Jobs::install`]) the wait runs other pool work
+    /// meanwhile: the job may be queued on that very pool, and a blocked worker would starve it
+    /// when the pool has one thread.
     pub fn recv(&self) -> Option<std::thread::Result<R>> {
-        self.rx.recv().ok().and_then(|r| self.live(r))
+        if rayon::current_thread_index().is_none() {
+            return self.rx.recv().ok().and_then(|r| self.live(r));
+        }
+        loop {
+            match self.rx.try_recv() {
+                Ok(r) => return self.live(r),
+                Err(TryRecvError::Disconnected) => return None,
+                Err(TryRecvError::Empty) => {}
+            }
+            if let Some(rayon::Yield::Executed) = rayon::yield_now() {
+                continue;
+            }
+            // Nothing to run here: wait a little for the result, then look for work again.
+            match self.rx.recv_timeout(Duration::from_millis(1)) {
+                Ok(r) => return self.live(r),
+                Err(RecvTimeoutError::Disconnected) => return None,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
     }
 }
 

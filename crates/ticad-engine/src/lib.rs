@@ -9,6 +9,13 @@ use ticad_core::{Op, Session};
 
 /// The worker-thread limit (REQ_UI_294): the one source of the engine's `Jobs` size.
 pub use ticad_core::jobs::{default_threads, set_default_threads};
+
+/// The process's one scheduler (REQ_UI_294): every engine uses it, so one pool of workers serves
+/// all engine work. Built on first use, with the limit in force then ([`default_threads`]).
+pub fn shared_jobs() -> Arc<ticad_core::jobs::Jobs> {
+    static JOBS: std::sync::OnceLock<Arc<ticad_core::jobs::Jobs>> = std::sync::OnceLock::new();
+    JOBS.get_or_init(|| Arc::new(ticad_core::jobs::Jobs::with_default_threads())).clone()
+}
 use ticad_geom::poly::{Join, Polys, Rule};
 use ticad_geom::prim::P;
 use ticad_geom::{ItemRef, Prim};
@@ -251,11 +258,22 @@ impl Engine {
         parse_layer(s)
     }
 
+    /// Run `f` on the engine's job pool, so the rayon work in it (`par_iter`, `join`) uses the
+    /// thread limit (REQ_UI_294). An engine that has no jobs (a reader, or one that never opened
+    /// a board) runs `f` where it is. Blocking waits on jobs inside `f` are safe: `JobHandle::recv`
+    /// keeps the pool moving while it waits.
+    pub(crate) fn on_jobs<T: Send>(&mut self, f: impl FnOnce(&mut Engine) -> T + Send) -> T {
+        match self.jobs.clone() {
+            Some(jobs) => jobs.install(|| f(self)),
+            None => f(self),
+        }
+    }
+
     // ------------------------------------------------------------------ board
     pub fn open(&mut self, path: &Path) -> R<String> {
         // Reading the board and the baseline DRC use rayon: they run on the engine's jobs, so
         // the thread limit covers them (REQ_UI_294).
-        let jobs = self.jobs.get_or_insert_with(|| Arc::new(ticad_core::jobs::Jobs::with_default_threads())).clone();
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         let mut s = jobs.install(|| Session::open(path)).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
         self.install(s)?;
@@ -293,7 +311,7 @@ impl Engine {
 
     /// Make `s` the open board: its derived-data pipeline starts, and the per-board state is reset.
     fn install(&mut self, mut s: Session) -> R<()> {
-        let jobs = self.jobs.get_or_insert_with(|| Arc::new(ticad_core::jobs::Jobs::with_default_threads())).clone();
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         // The online DRC stage runs after the index and connectivity stages, on the same workers.
         self.drc_shared = Arc::new(pipeline::drc::DrcShared::default());
         let stages = pipeline::engine_stages(self.drc_shared.clone());

@@ -211,18 +211,35 @@ impl Pipeline {
         let Some(idx) = self.shared.stages.iter().position(|s| s.key() == key) else {
             return false;
         };
+        self.wait_until(timeout, |st| st.rev.is_some_and(|rev| st.ready(idx, rev)))
+    }
+
+    /// Wait until `done` holds for the state, or `timeout` passes. On a pool worker the wait runs
+    /// other pool work meanwhile (the stage waited for may be queued on this very pool, and with
+    /// one worker a blocked wait would stall it); elsewhere it sleeps on the condvar.
+    fn wait_until(&self, timeout: Duration, done: impl Fn(&State) -> bool) -> bool {
         let t0 = Instant::now();
-        let mut st = self.shared.lock();
+        let on_worker = rayon::current_thread_index().is_some();
         loop {
-            if let Some(rev) = st.rev {
-                if st.ready(idx, rev) {
-                    return true;
-                }
+            let mut st = self.shared.lock();
+            if done(&st) {
+                return true;
             }
             let Some(left) = timeout.checked_sub(t0.elapsed()).filter(|d| !d.is_zero()) else {
                 return false;
             };
-            st = self.shared.published.wait_timeout(st, left).unwrap().0;
+            if !on_worker {
+                drop(self.shared.published.wait_timeout(st, left).unwrap().0);
+                continue;
+            }
+            // Never run pool work with the state lock held: a stage publishing needs it.
+            drop(st);
+            if !matches!(rayon::yield_now(), Some(rayon::Yield::Executed)) {
+                st = self.shared.lock();
+                if !done(&st) {
+                    drop(self.shared.published.wait_timeout(st, left.min(Duration::from_millis(1))).unwrap().0);
+                }
+            }
         }
     }
 
@@ -248,9 +265,7 @@ impl Pipeline {
     /// Block until the pipeline is idle for the newest commit, or `timeout` passes. Returns false
     /// on timeout. A caller reads the results from the newest snapshot once this returns true.
     pub fn wait_current(&self, timeout: Duration) -> bool {
-        let guard = self.shared.lock();
-        let (_guard, res) = self.shared.published.wait_timeout_while(guard, timeout, |st| !st.current()).unwrap();
-        !res.timed_out()
+        self.wait_until(timeout, |st| st.current())
     }
 }
 

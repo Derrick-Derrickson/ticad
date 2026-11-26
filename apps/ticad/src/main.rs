@@ -102,16 +102,20 @@ fn main() {
         // Before any work: the engine's jobs are built after this, with the same limit.
         ticad_engine::set_default_threads(n);
     }
-    // One limit for every pool (REQ_UI_294): the engine's jobs and the global pool both use it.
-    let threads = ticad_engine::default_threads();
-    if let Err(err) = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .thread_name(|i| format!("ticad-par-{i}"))
-        .build_global()
-    {
-        eprintln!("ticad: thread pool: {err}");
-        std::process::exit(1);
+    // One pool for the whole process (REQ_UI_294): engine work runs on the shared job pool, so its
+    // parallel steps (rayon's par_iter) use the same workers and the same limit. Commands that
+    // block for a long time (a server, the GUI, the agent, the bench) stay on the main thread: a
+    // worker blocked there would hold one of the pool's workers for the whole run.
+    let cmd = args.first().map(String::as_str);
+    let on_pool = !matches!(cmd, Some("mcp" | "serve" | "send" | "bench" | "exittest" | "gui" | "agent"));
+    if on_pool {
+        ticad_engine::shared_jobs().install(|| dispatch(args));
+    } else {
+        dispatch(args);
     }
+}
+
+fn dispatch(args: Vec<String>) {
     let cmd = args.first().map(String::as_str);
     match cmd {
         Some("mcp") => {
@@ -148,7 +152,7 @@ fn main() {
             }
             say!("{}", r.text);
         }
-        // Test hook, not in USAGE: the worker-thread count of the global pool (`--threads N`).
+        // Test hook, not in USAGE: the worker-thread count of the pool the command runs on (`--threads N`).
         Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", rayon::current_num_threads()),
         Some("drc") if args.len() >= 2 => say!("{}", open(&args[1]).drc(None, 1000).unwrap()),
         Some("view") if args.len() >= 3 => {

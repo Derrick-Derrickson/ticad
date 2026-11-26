@@ -164,7 +164,14 @@ fn threads_named(pid: u32, prefix: &str) -> usize {
 #[test]
 fn req_ui_294_cli_thread_limit_bounds_cpu() {
     let dir = TempDir::new("limit");
-    let board = board_copy(&dir, "limit.kicad_pcb");
+    // A board of the size of the reference board's bench: a short run is mostly single-threaded
+    // parsing, which would hide what the limit does to the parallel stages.
+    let board = dir.path().join("refboard.kicad_pcb");
+    let made = ticad()
+        .args(["bench", "refboard", board.to_str().unwrap(), "--components", "2000", "--tracks", "20000"])
+        .output()
+        .expect("run ticad bench refboard");
+    assert!(made.status.success(), "bench refboard failed: {}", String::from_utf8_lossy(&made.stderr));
     let threads = 1;
     let start = Instant::now();
     let child = ticad()
@@ -176,7 +183,8 @@ fn req_ui_294_cli_thread_limit_bounds_cpu() {
     let pid = child.id();
 
     // Poll until the child is a zombie: its CPU time is final and it has not been reaped yet.
-    // Worker threads are counted at each poll; the pools name theirs `ticad-job-*` and `ticad-par-*`.
+    // Worker threads are counted at each poll. The process has one pool, named `ticad-job-*`; the
+    // `ticad-par-*` count checks that no second pool (rayon's global pool) was built beside it.
     let (mut cpu, mut jobs, mut par) = (0.0_f64, 0, 0);
     loop {
         let Some((state, seconds)) = proc_cpu_seconds(pid) else { break };
@@ -195,8 +203,8 @@ fn req_ui_294_cli_thread_limit_bounds_cpu() {
     // The limit bounds the process's CPU: with one thread, CPU time is at most 1.15 x wall time
     // (a margin for other load on the machine, which only lowers the ratio).
     assert!(wall > 0.0 && cpu / wall <= 1.15, "--threads {threads}: cpu {cpu:.2} s over wall {wall:.2} s");
-    assert!(jobs <= threads, "job workers {jobs} exceed --threads {threads}");
-    assert!(par <= threads, "global pool workers {par} exceed --threads {threads}");
+    // At most N workers in all, across every pool the process has.
+    assert!(jobs + par <= threads, "workers {jobs} job + {par} par exceed --threads {threads}");
 }
 
 #[test]
