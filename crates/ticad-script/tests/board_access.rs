@@ -158,6 +158,13 @@ for kind in ticad.invoke("object.kinds").split():
         continue
     obj = board.add(kind)
     print(f"created {kind}")
+    # Every kind is read, including the uuid-only kinds: their UUID is the one property.
+    check(f"{kind} UUID", getattr(obj, "UUID"), obj.uuid)
+    print(f"read {kind} UUID")
+    # The property names the kind has, each once (object.props may list UUID twice: once for the
+    # kind and once in its table); a kind in NO_FIELDS_YET must have only UUID.
+    names = list(dict.fromkeys(line.split()[0] for line in ticad.invoke("object.props", kind=kind).splitlines() if line))
+    print(f"props {kind} {' '.join(names)}")
     if kind in changes:
         prop, want_before, new, want_after = changes[kind]
         before = getattr(obj, prop)
@@ -194,7 +201,13 @@ print("restored design rules.track_width")
     let out = &r.output;
     for kind in ItemKind::ALL.iter().map(|k| k.name()).filter(|k| *k != "pad") {
         assert!(has_line(out, &format!("created {kind}")), "{kind} was not created: {out}");
+        assert!(has_line(out, &format!("read {kind} UUID")), "{kind} was not read: {out}");
         assert!(has_line(out, &format!("deleted {kind}")), "{kind} was not deleted: {out}");
+    }
+    // A kind listed in NO_FIELDS_YET must still have only UUID; once it gains a field the test
+    // fails here until the kind is removed from the list and its change is covered.
+    for kind in NO_FIELDS_YET {
+        assert!(has_line(out, &format!("props {kind} UUID")), "{kind} has a field now, update NO_FIELDS_YET: {out}");
     }
     // Every kind with fields is modified; a kind without fields has no change line.
     for kind in ItemKind::ALL.iter().map(|k| k.name()).filter(|k| *k != "pad") {
