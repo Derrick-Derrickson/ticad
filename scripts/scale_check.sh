@@ -13,7 +13,9 @@
 # cent of the machine (the default 10 is crossed by one unrelated process that keeps about one core
 # busy on the shared measuring machine, so no run could be valid), foreign run queue below 6
 # (default 2), GPU load not gated (101: ticad's operations do not use the GPUs), settle 20 s, and
-# 5 attempts. Nothing else is read, signalled or re-prioritised.
+# 5 attempts. These limits apply to every runner the job runs on, the perf-8core runner included:
+# it is a shared machine too (it runs CFD jobs), so the same limits are the ones its report is
+# measured under. Nothing else is read, signalled or re-prioritised.
 # --check is not passed: its speed-up bound (--min-speedup, 5 by default) contradicts a 10 per cent
 # serial fraction at 6 cores (about 4.0 times), and --max-serial already fails any result that
 # differs from the one-thread result.
@@ -26,7 +28,9 @@ BOARD="${1:-target/refboard.kicad_pcb}"
 OUT="${2:-target/scale-report}"
 WAIT_S="${SCALE_WAIT_S:-39600}"
 
-# Physical cores: distinct (package, core) pairs in sysfs, the same count ticad pins against.
+# Physical cores: distinct (package, core) pairs in sysfs. This is the rule of ticad's
+# ticad_platform::physical_cpus, which the pinning uses; if the two ever disagree, pinning fails
+# with exit 1 (a failure, never a silent pass), not exit 77.
 physical_cores() {
     for d in /sys/devices/system/cpu/cpu[0-9]*; do
         printf '%s:%s\n' "$(cat "$d/topology/physical_package_id" 2>/dev/null)" "$(cat "$d/topology/core_id" 2>/dev/null)"

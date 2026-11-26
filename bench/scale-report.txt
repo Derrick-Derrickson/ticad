@@ -119,3 +119,33 @@ fit drc           0.613
 fit zone_fill     0.142
 fit connectivity  0.878
 fit fab_output    0.507
+
+== NOTE ON THE ONE-THREAD TIME (review of T1.149)
+The zone_fill one-thread time rose from 14.258 s (BEFORE) to 16.732 s (AFTER), 2.474 s or 17.4 per
+cent, on the same machine and command. The cause is the strip path of the zone opening
+(`open_in_strips` in crates/ticad-zone/src/lib.rs, T1.153): a tall zone layer is cut into strips
+whatever the thread count, and at one thread the strips run one after another. The strips carry
+work that the single-pass opening does not: a margin around each strip, overlapping openings, and a
+final serial union of the strip bands. That is work added to the serial part, so it is the one-thread
+time that is inflated, and the gate's own fit (serial fraction 0.052 for zone_fill, from AFTER's
+one-thread time) is flattered by it.
+Why the strip path is not thread-dependent: the identity check compares each thread count's fill
+vertices with the one-thread result, and the strip and single-pass results are equal as sets but not
+vertex for vertex, so the path cannot change with the thread count without breaking identity.
+
+Fit of zone_fill against the pre-change serial time (BEFORE one thread, 14.258 s), Amdahl form
+S = (1/speed-up - 1/N) / (1 - 1/N):
+  threads  AFTER time (s)  speed-up vs BEFORE 1-thread  serial fraction  (own-basis fraction)
+     2         8.567               1.66x                    0.202               0.024
+     3         6.045               2.36x                    0.136               0.042
+     4         4.793               2.98x                    0.115               0.049
+     5         4.168               3.42x                    0.115               0.061
+     6         3.680               3.87x                    0.110               0.064
+On the pre-change basis the 4 and 6 thread fractions are above the 0.10 bound. The AFTER time at
+six threads is faster than BEFORE (3.680 s against 4.571 s), so the change does help the parallel
+part; the overhead is the extra one-thread work, not a slower parallel run.
+
+Status: REQ_UI_293 is NOT shown by this report on the pre-change basis, because zone_fill's serial
+fraction there is 0.110 at six threads. Passing needs the one-thread overhead of the strip path cut
+(its results must stay identical across thread counts) and the report measured again under the
+quiet-machine wait. Until then this report is not passing evidence for REQ_UI_293.

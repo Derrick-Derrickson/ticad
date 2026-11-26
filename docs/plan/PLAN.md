@@ -2688,11 +2688,14 @@ work is the tagged acceptance test plus bringing the code under the registry, sn
 - Depends on: T1.145, T1.130, T1.153
 - Files: .github/workflows/scale.yml; tests/req_checks.toml; scripts/scale_check.sh;
   bench/scale-report.txt
-- Do: Switch the scaling job from reporting to enforcing: `ticad bench scale --threads
-  1..P --pin-physical --check --max-serial 0.10` (P = the machine's physical core count, at least
-  4) on the reference board must pass for full DRC, full zone fill, connectivity rebuild and
-  fabrication output, with every result identical to the one-thread result. Commit the passing
-  report. The gate reads this check for REQ_UI_293.
+- Do: Switch the scaling job from reporting to enforcing: `scripts/scale_check.sh` (which runs
+  `ticad bench scale --threads 1..P --pin-physical --max-serial 0.10` with the quiet-machine
+  limits; P = the machine's physical core count, at least 4) on the reference board must pass for
+  full DRC, full zone fill, connectivity rebuild and fabrication output, with every result
+  identical to the one-thread result. The command has no `--check`: its default speed-up bound
+  (`--min-speedup 5`) contradicts a 0.10 serial fraction at 6 cores (about 4.0 times), and
+  `--max-serial` already fails any result that differs from the one-thread result. Commit the
+  passing report. The gate reads this check for REQ_UI_293.
 - Tests: req_ui_293_serial_fraction_at_most_10_percent (the `tests/req_checks.toml` entry running
   the command above; pass means every operation's fitted serial fraction is at most 0.10 and
   identity holds).
@@ -2757,8 +2760,8 @@ Stage 1 ends when every item below holds on `main`.
 5. Undo: `undo_sweep` passes.
 6. Determinism: `ticad bench scale REFBOARD --identity-only --threads 1,2,8 --check` passes
    (violations, fills, connectivity, fabrication files and the saved board byte-identical).
-7. Scaling: `ticad bench scale REFBOARD --threads 1..P --pin-physical --check --max-serial 0.10`
-   (P = physical cores, at least 4) passes under the quiet-machine wait (T1.151), run not void,
+7. Scaling: `scripts/scale_check.sh` (`ticad bench scale REFBOARD --threads 1..P --pin-physical
+   --max-serial 0.10`, P = physical cores, at least 4) passes under the quiet-machine wait (T1.151), run not void,
    and the report with its load samples, core count and pinning is committed in
    `bench/scale-report.txt`.
 8. Concurrency: `ticad bench latency REFBOARD`, also under the quiet-machine wait, shows snapshot queries answered within 1 ms and
