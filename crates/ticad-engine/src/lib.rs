@@ -264,7 +264,18 @@ impl Engine {
     /// keeps the pool moving while it waits.
     pub(crate) fn on_jobs<T: Send>(&mut self, f: impl FnOnce(&mut Engine) -> T + Send) -> T {
         match self.jobs.clone() {
-            Some(jobs) => jobs.install(|| f(self)),
+            Some(jobs) => {
+                // The uuid sequence belongs to a thread: carry the caller's onto the worker and
+                // its advance back, so a command mints the same uuids wherever it runs.
+                let seq = ticad_core::uuid_sequence();
+                let (out, after) = jobs.install(|| {
+                    ticad_core::set_uuid_sequence(seq);
+                    let out = f(self);
+                    (out, ticad_core::uuid_sequence())
+                });
+                ticad_core::set_uuid_sequence(after);
+                out
+            }
             None => f(self),
         }
     }
@@ -1400,37 +1411,23 @@ impl Engine {
     pub fn ensure_broadphase(&mut self) -> Option<Arc<ticad_gpu::CapsuleBroadphase>> {
         if self.broadphase.is_none() {
             if self.pool.is_none() {
-                self.pool = self.build_pool();
+                // Opening a device starts threads of its own (a software adapter's), which take
+                // the name of the thread that starts them: open it off the job pool so they are
+                // not taken for pool workers.
+                let gpu = self.gpu.clone();
+                self.pool = if rayon::current_thread_index().is_some() {
+                    std::thread::scope(|sc| {
+                        std::thread::Builder::new().name("ticad-gpu-open".into()).spawn_scoped(sc, || build_gpu_pool(gpu)).ok().and_then(|h| h.join().ok()).flatten()
+                    })
+                } else {
+                    build_gpu_pool(gpu)
+                };
             }
             if let Some(q) = self.pool.as_ref().and_then(|p| p.compute.first()) {
                 self.broadphase = Some(Arc::new(ticad_gpu::CapsuleBroadphase::with_queue(q.clone())));
             }
         }
         self.broadphase.clone()
-    }
-
-    /// The device pool. With a render device already set and no explicit `TICAD_COMPUTE_GPU`,
-    /// compute shares that device; with `TICAD_COMPUTE_GPU` it runs on that adapter; with
-    /// neither, the pool selects the render device and every other hardware GPU computes.
-    fn build_pool(&self) -> Option<ticad_gpu::GpuPool> {
-        use ticad_gpu::{device, GpuPool};
-        let want = std::env::var("TICAD_COMPUTE_GPU").ok().filter(|s| !s.trim().is_empty());
-        match (&self.gpu, want) {
-            (Some(g), None) => {
-                // A device set from outside (the UI's) still leaves the other hardware GPUs to
-                // compute, as `GpuPool::open` does; with none, compute shares the render device.
-                let others = match (&g.adapter_info, g.kind()) {
-                    (Some(info), device::DeviceKind::Hardware) => device::open_other_hardware(info),
-                    _ => Vec::new(),
-                };
-                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), others))
-            }
-            (Some(g), Some(w)) => {
-                let other = device::open(Some(&w)).ok()?;
-                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), vec![other]))
-            }
-            (None, _) => GpuPool::open().ok(),
-        }
     }
 
     /// Use an existing GPU device (the UI shares its device with the engine).
@@ -2394,3 +2391,28 @@ fn fill_ops(b: &Board, stale: &std::collections::BTreeSet<String>, only_stale: b
     let msg = format!("filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}", st.zones, st.polygons, ops.len(), t.elapsed());
     (ops, msg)
 }
+
+/// The device pool. With a render device already set and no explicit `TICAD_COMPUTE_GPU`,
+/// compute shares that device; with `TICAD_COMPUTE_GPU` it runs on that adapter; with
+/// neither, the pool selects the render device and every other hardware GPU computes.
+fn build_gpu_pool(gpu: Option<Gpu>) -> Option<ticad_gpu::GpuPool> {
+    use ticad_gpu::{device, GpuPool};
+    let want = std::env::var("TICAD_COMPUTE_GPU").ok().filter(|s| !s.trim().is_empty());
+    match (&gpu, want) {
+        (Some(g), None) => {
+            // A device set from outside (the UI's) still leaves the other hardware GPUs to
+            // compute, as `GpuPool::open` does; with none, compute shares the render device.
+            let others = match (&g.adapter_info, g.kind()) {
+                (Some(info), device::DeviceKind::Hardware) => device::open_other_hardware(info),
+                _ => Vec::new(),
+            };
+            Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), others))
+        }
+        (Some(g), Some(w)) => {
+            let other = device::open(Some(&w)).ok()?;
+            Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), vec![other]))
+        }
+        (None, _) => GpuPool::open().ok(),
+    }
+}
+

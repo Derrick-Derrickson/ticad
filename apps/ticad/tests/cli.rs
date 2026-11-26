@@ -151,12 +151,13 @@ fn proc_cpu_seconds(pid: u32) -> Option<(char, f64)> {
     Some((state, ticks / 100.0))
 }
 
-/// Threads of a process whose name starts with `prefix` (names are set by the worker pools).
+/// Threads of a process named `prefix` and a worker number (set by the worker pools; the
+/// short-lived `ticad-job-limit` settings thread is not a worker).
 fn threads_named(pid: u32, prefix: &str) -> usize {
     let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return 0 };
     tasks
         .flatten()
-        .filter(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| c.starts_with(prefix)))
+        .filter(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| c.strip_prefix(prefix).is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()))))
         .count()
 }
 
@@ -189,8 +190,8 @@ fn req_ui_294_cli_thread_limit_bounds_cpu() {
     loop {
         let Some((state, seconds)) = proc_cpu_seconds(pid) else { break };
         cpu = seconds;
-        jobs = jobs.max(threads_named(pid, "ticad-job"));
-        par = par.max(threads_named(pid, "ticad-par"));
+        jobs = jobs.max(threads_named(pid, "ticad-job-"));
+        par = par.max(threads_named(pid, "ticad-par-"));
         if state == 'Z' {
             break;
         }

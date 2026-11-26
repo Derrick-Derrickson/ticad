@@ -52,12 +52,17 @@ impl fmt::Display for PipelineError {
 
 impl std::error::Error for PipelineError {}
 
+static NEXT_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// The stages of one session, run after every commit.
 pub struct Pipeline {
     shared: Arc<Shared>,
 }
 
 struct Shared {
+    /// Distinguishes this pipeline's job keys from another's on a shared scheduler (a job
+    /// supersedes a live job of the same class and key).
+    id: usize,
     jobs: Arc<Jobs>,
     latest: Arc<Latest>,
     /// Stages in dependency order: every stage comes after the stages it depends on.
@@ -172,6 +177,7 @@ impl Pipeline {
         }
         Ok(Pipeline {
             shared: Arc::new(Shared {
+                id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 jobs,
                 latest,
                 stages: sorted,
@@ -275,7 +281,7 @@ impl Shared {
     }
 
     fn job_key(&self, idx: usize) -> String {
-        format!("pipeline:{}", self.stages[idx].key())
+        format!("pipeline:{}:{}", self.id, self.stages[idx].key())
     }
 
     /// Queue stage `idx` for revision `rev`. Called with the state lock held.
