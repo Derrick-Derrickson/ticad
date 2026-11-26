@@ -6,6 +6,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 use ticad_core::{Op, Session};
+
+/// The worker-thread limit (REQ_UI_294): the one source of the engine's `Jobs` size.
+pub use ticad_core::jobs::{default_threads, set_default_threads};
 use ticad_geom::poly::{Join, Polys, Rule};
 use ticad_geom::prim::P;
 use ticad_geom::{ItemRef, Prim};
@@ -250,7 +253,10 @@ impl Engine {
 
     // ------------------------------------------------------------------ board
     pub fn open(&mut self, path: &Path) -> R<String> {
-        let mut s = Session::open(path).map_err(|e| EngineError(e.0))?;
+        // Reading the board and the baseline DRC use rayon: they run on the engine's jobs, so
+        // the thread limit covers them (REQ_UI_294).
+        let jobs = self.jobs.get_or_insert_with(|| Arc::new(ticad_core::jobs::Jobs::with_default_threads())).clone();
+        let mut s = jobs.install(|| Session::open(path)).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
         self.install(s)?;
         // Snapshot existing violations (skipped on very large boards, where it is slow).
@@ -258,7 +264,7 @@ impl Engine {
         let idx = ix.copper();
         if idx.items.len() <= 20_000 {
             let b = &self.session.as_ref().unwrap().board;
-            let v = ticad_drc::run_with(b, &idx, &ticad_drc::DrcOptions::default(), None);
+            let v = jobs.install(|| ticad_drc::run_with(b, &idx, &ticad_drc::DrcOptions::default(), None));
             self.drc_baseline = Some(v.iter().map(|x| violation_key(b, x)).collect());
         }
         let mut notes = self.s()?.notes.clone();

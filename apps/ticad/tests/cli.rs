@@ -2,7 +2,8 @@
 //! the global thread option. Every board is a temporary copy; corpus boards are never written.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 /// A temporary directory removed on drop (`/tmp` is a small RAM disk).
 struct TempDir(PathBuf);
@@ -135,6 +136,67 @@ fn cli_threads_option_sets_limit() {
     let limited = run_ticad(&["--threads", "2", "info", b]);
     assert!(limited.status.success());
     assert_eq!(stdout(&plain), stdout(&limited));
+}
+
+/// Utime + stime of a process in seconds, and its state letter, from /proc. The stat of a zombie
+/// keeps its final CPU times until it is reaped, so a finished child can be read this way.
+fn proc_cpu_seconds(pid: u32) -> Option<(char, f64)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name is in parentheses and may hold spaces: fields resume after the last ')'.
+    let rest = &stat[stat.rfind(')')? + 2..];
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    // f[0] is field 3 (state); utime and stime are fields 14 and 15. Ticks are 1/100 s (USER_HZ).
+    let state = f.first()?.chars().next()?;
+    let ticks: f64 = f.get(11)?.parse::<f64>().ok()? + f.get(12)?.parse::<f64>().ok()?;
+    Some((state, ticks / 100.0))
+}
+
+/// Threads of a process whose name starts with `prefix` (names are set by the worker pools).
+fn threads_named(pid: u32, prefix: &str) -> usize {
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return 0 };
+    tasks
+        .flatten()
+        .filter(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| c.starts_with(prefix)))
+        .count()
+}
+
+// req: REQ_UI_294
+#[test]
+fn req_ui_294_cli_thread_limit_bounds_cpu() {
+    let dir = TempDir::new("limit");
+    let board = board_copy(&dir, "limit.kicad_pcb");
+    let threads = 1;
+    let start = Instant::now();
+    let child = ticad()
+        .args(["--threads", &threads.to_string(), "drc", board.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run ticad");
+    let pid = child.id();
+
+    // Poll until the child is a zombie: its CPU time is final and it has not been reaped yet.
+    // Worker threads are counted at each poll; the pools name theirs `ticad-job-*` and `ticad-par-*`.
+    let (mut cpu, mut jobs, mut par) = (0.0_f64, 0, 0);
+    loop {
+        let Some((state, seconds)) = proc_cpu_seconds(pid) else { break };
+        cpu = seconds;
+        jobs = jobs.max(threads_named(pid, "ticad-job"));
+        par = par.max(threads_named(pid, "ticad-par"));
+        if state == 'Z' {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let wall = start.elapsed().as_secs_f64();
+    let out = child.wait_with_output().expect("wait for ticad");
+    assert!(out.status.success(), "drc failed: {}", String::from_utf8_lossy(&out.stderr));
+
+    // The limit bounds the process's CPU: with one thread, CPU time is at most 1.15 x wall time
+    // (a margin for other load on the machine, which only lowers the ratio).
+    assert!(wall > 0.0 && cpu / wall <= 1.15, "--threads {threads}: cpu {cpu:.2} s over wall {wall:.2} s");
+    assert!(jobs <= threads, "job workers {jobs} exceed --threads {threads}");
+    assert!(par <= threads, "global pool workers {par} exceed --threads {threads}");
 }
 
 #[test]
