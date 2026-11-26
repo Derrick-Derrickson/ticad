@@ -36,6 +36,29 @@ impl Drop for Eng {
     }
 }
 
+/// The files one test writes (fixture tl files, saved boards), in a directory removed on drop.
+struct Scratch(PathBuf);
+
+static SCRATCH: AtomicUsize = AtomicUsize::new(0);
+
+impl Scratch {
+    fn new() -> Scratch {
+        let n = SCRATCH.fetch_add(1, Ordering::Relaxed);
+        let d = std::env::temp_dir().join(format!("ticad_short_{}_scratch{n}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        Scratch(d)
+    }
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 static COPIES: AtomicUsize = AtomicUsize::new(0);
 
 fn engine() -> Eng {
@@ -43,14 +66,13 @@ fn engine() -> Eng {
     let n = COPIES.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("ticad_short_{}_board{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    // The guard exists before the copy, so a failed copy or open still removes the directory.
+    let mut eng = Eng { e: Engine::new(), dir: dir.clone() };
     let board = dir.join("multichannel_mixer-unrouted.kicad_pcb");
     std::fs::copy(&src, &board).unwrap();
-    let mut e = Engine::new();
-    e.open(&board).unwrap();
-    Eng { e, dir }
+    eng.e.open(&board).unwrap();
+    eng
 }
-
-static SAVED: AtomicUsize = AtomicUsize::new(0);
 
 /// A reply with its timings ("in 47ms", "in 5µs", "in 1.2s") removed: they differ between two runs
 /// of one check. A timing is a number directly followed by `ms`, `µs` or `s` and then a non-letter.
@@ -96,9 +118,9 @@ fn script<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
     lines.iter().map(|l| l.as_ref().to_owned()).collect()
 }
 
-/// A tl file in the temp directory, for the commands that read one.
-fn fixture(name: &str, text: &str) -> String {
-    let p: PathBuf = std::env::temp_dir().join(format!("ticad_short_{}_{name}", std::process::id()));
+/// A tl file in the scratch directory, for the commands that read one.
+fn fixture(scratch: &Scratch, name: &str, text: &str) -> String {
+    let p = scratch.file(name);
     std::fs::write(&p, text).unwrap();
     p.display().to_string()
 }
@@ -107,6 +129,7 @@ fn fixture(name: &str, text: &str) -> String {
 /// (text, error flag, image) and the saved boards byte for byte.
 fn same_script(short: &[String], long: &[String]) {
     assert_eq!(short.len(), long.len(), "scripts of different length: {short:?} and {long:?}");
+    let scratch = Scratch::new();
     let (mut a, mut b) = (engine(), engine());
     for (sl, ll) in short.iter().zip(long) {
         let (ra, rb): (Option<LineResult>, Option<LineResult>) = (exec_line(&mut *a, sl), exec_line(&mut *b, ll));
@@ -122,9 +145,7 @@ fn same_script(short: &[String], long: &[String]) {
             _ => panic!("`{sl}` and `{ll}` do not both run"),
         }
     }
-    let n = SAVED.fetch_add(1, Ordering::Relaxed);
-    let pa: PathBuf = std::env::temp_dir().join(format!("ticad_short_{}_{n}_a.kicad_pcb", std::process::id()));
-    let pb: PathBuf = std::env::temp_dir().join(format!("ticad_short_{}_{n}_b.kicad_pcb", std::process::id()));
+    let (pa, pb) = (scratch.file("a.kicad_pcb"), scratch.file("b.kicad_pcb"));
     exec_line(&mut *a, &format!("save {}", pa.display())).expect("save");
     exec_line(&mut *b, &format!("save {}", pb.display())).expect("save");
     // Items made by the same command get fresh random UUIDs on each run; the lines carrying them
@@ -134,16 +155,14 @@ fn same_script(short: &[String], long: &[String]) {
     };
     let (fa, fb) = (text(&pa), text(&pb));
     assert!(fa == fb, "board after `{short:?}` differs from `{long:?}`: {} and {}", pa.display(), pb.display());
-    let _ = std::fs::remove_file(&pa);
-    let _ = std::fs::remove_file(&pb);
 }
 
 /// Every pair: a tl script and the same work written with registry long names. Route words need
 /// a sequence (begin, then to/via/commit), so each pair is a whole script.
-fn cases() -> Vec<(Vec<String>, Vec<String>)> {
-    let netlist = fixture("netlist.net", "(export (version D)\n (components)\n (nets))\n");
-    let table = fixture("place.csv", "ref,x,y,rot\nC10,50,50,90\n");
-    let save = std::env::temp_dir().join(format!("ticad_short_{}_save.kicad_pcb", std::process::id())).display().to_string();
+fn cases(scratch: &Scratch) -> Vec<(Vec<String>, Vec<String>)> {
+    let netlist = fixture(scratch, "netlist.net", "(export (version D)\n (components)\n (nets))\n");
+    let table = fixture(scratch, "place.csv", "ref,x,y,rot\nC10,50,50,90\n");
+    let save = scratch.file("save.kicad_pcb").display().to_string();
     vec![
         // Routing: begin with layer, width and net; abs and rel segments; via; undo; commit.
         (
@@ -274,7 +293,8 @@ fn timed_cases() -> Vec<(Vec<String>, Vec<String>)> {
 
 #[test]
 fn short_forms_and_long_names_give_same_board() {
-    for (short, long) in cases() {
+    let scratch = Scratch::new();
+    for (short, long) in cases(&scratch) {
         same_script(&short, &long);
     }
 }
@@ -297,7 +317,8 @@ fn timed_pairs_run_the_same_command() {
 #[test]
 fn every_short_form_is_tested_and_runs_its_registry_id() {
     let mut covered = BTreeSet::new();
-    for (short, _) in cases().into_iter().chain(timed_cases()) {
+    let scratch = Scratch::new();
+    for (short, _) in cases(&scratch).into_iter().chain(timed_cases()) {
         for line in &short {
             let mut toks = line.split_whitespace();
             let word = toks.next().unwrap();

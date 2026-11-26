@@ -524,6 +524,11 @@ pub fn foreign_gpus(
     (gpus, note)
 }
 
+/// Foreign runnable threads: the machine's runnable scheduling entities less our own tree's.
+pub fn foreign_run_queue(machine_running: u32, own_running: u32) -> u32 {
+    machine_running.saturating_sub(own_running)
+}
+
 /// Reads this machine: `/proc` for CPU and run queue, driver queries for each GPU.
 pub struct SystemSampler {
     prev: Option<(CpuTicks, u64)>,
@@ -594,6 +599,6 @@ impl Sampler for SystemSampler {
             .unwrap_or(0);
         let own_running = own_running_threads(&tree);
         let (gpus, gpu_error) = Self::gpus(&tree);
-        Sample { cpu_busy, run_queue: running.saturating_sub(own_running), gpus, gpu_error }
+        Sample { cpu_busy, run_queue: foreign_run_queue(running, own_running), gpus, gpu_error }
     }
 }

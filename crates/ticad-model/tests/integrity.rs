@@ -4,6 +4,16 @@ use std::path::{Path, PathBuf};
 use ticad_model::integrity::{check_integrity, check_library, Finding, Kind};
 use ticad_model::*;
 
+/// A corpus test that found no corpus board (or no pcbnew): fails, unless `TICAD_NO_CORPUS=1`
+/// is set, in which case the skip is printed. A test never passes silently without its input.
+fn skip_or_fail(test: &str, why: &str) {
+    if std::env::var_os("TICAD_NO_CORPUS").is_some() {
+        eprintln!("{test}: {why}; skipped because TICAD_NO_CORPUS is set");
+        return;
+    }
+    panic!("{test}: {why}; provide the corpus (or pcbnew) or set TICAD_NO_CORPUS=1 to skip");
+}
+
 fn layer(id: LayerId, kind: &str) -> LayerDef {
     LayerDef { id, kind: kind.to_owned(), user_name: None, function: None }
 }
@@ -116,7 +126,7 @@ const MISSING_COMPONENT: &str = "99999999-9999-9999-9999-999999999999";
 #[test]
 fn req_ui_187_clean_corpus_boards_have_no_findings() {
     let Some(root) = corpus_dir() else {
-        eprintln!("corpus not checked out here, skipping");
+        skip_or_fail("req_ui_187_clean_corpus_boards_have_no_findings", "corpus not checked out");
         return;
     };
     let boards = corpus_boards(&root);

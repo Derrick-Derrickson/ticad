@@ -21,16 +21,33 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
   (segment (start 1.25 2.5) (end 30 2.5) (width 0.25) (layer "F.Cu") (net 0) (uuid "22222222-2222-2222-2222-222222222222")))
 "#;
 
-fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("ticad-layers-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d.join("b.kicad_pcb")
+/// A directory for one test's board, removed on drop.
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new(name: &str) -> Tmp {
+        let d = std::env::temp_dir().join(format!("ticad-layers-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Tmp(d)
+    }
+    fn board(&self) -> PathBuf {
+        self.0.join("b.kicad_pcb")
+    }
 }
 
-fn open(name: &str) -> (Session, PathBuf) {
-    let p = tmp(name);
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A session on a fresh copy of `BOARD`; the guard keeps the directory until the test ends.
+fn open(name: &str) -> (Session, PathBuf, Tmp) {
+    let dir = Tmp::new(name);
+    let p = dir.board();
     std::fs::write(&p, BOARD).unwrap();
-    (Session::open(&p).unwrap(), p)
+    (Session::open(&p).unwrap(), p, dir)
 }
 
 /// Save through the session and load the result again.
@@ -45,7 +62,7 @@ fn reload(s: &mut Session, p: &PathBuf) -> Board {
 // req: REQ_BRD_031
 #[test]
 fn req_brd_031_user_layer_names_available_for_replies_and_outputs() {
-    let (mut s, p) = open("031");
+    let (mut s, p, _dir) = open("031");
     let b = &mut s.board;
     assert_eq!(b.layer_name(LayerId::F_SILKS), "Top Silk");
     b.set_layer_name(LayerId::F_CU, "Signal Top").unwrap();
@@ -61,7 +78,9 @@ fn req_brd_031_user_layer_names_available_for_replies_and_outputs() {
     // The name is in KiCad's own (layers) entry, so a rename made in KiCad wins, and a clear stays cleared.
     let text = std::fs::read_to_string(&p).unwrap();
     assert!(text.contains(r#"(0 "F.Cu" signal "Signal Top")"#), "{text}");
-    let (mut s2, p2) = (Session::open(&p).unwrap(), tmp("031b"));
+    let dir2 = Tmp::new("031b");
+    let p2 = dir2.board();
+    let mut s2 = Session::open(&p).unwrap();
     s2.board.set_layer_name(LayerId::F_SILKS, "").unwrap();
     let b3 = reload(&mut s2, &p2);
     assert_eq!(b3.layer_name(LayerId::F_SILKS), "F.SilkS");
@@ -73,7 +92,7 @@ fn req_brd_031_user_layer_names_available_for_replies_and_outputs() {
 // req: REQ_BRD_055
 #[test]
 fn req_brd_055_user_layers_with_function() {
-    let (mut s, p) = open("055");
+    let (mut s, p, _dir) = open("055");
     let m1 = s.board.add_user_layer("Assembly", "assembly drawing").unwrap();
     let m2 = s.board.add_user_layer("Keepout Note", "mechanical note").unwrap();
     assert_ne!(m1, m2);
@@ -91,7 +110,7 @@ fn req_brd_055_user_layers_with_function() {
 // req: REQ_BRD_056
 #[test]
 fn req_brd_056_layer_pairs_swap_on_flip() {
-    let (mut s, p) = open("056");
+    let (mut s, p, _dir) = open("056");
     let b = &mut s.board;
     assert_eq!(b.flipped(LayerId::F_SILKS), LayerId::B_SILKS);
     assert_eq!(Board::default().flipped(LayerId::F_CU), LayerId::B_CU);
@@ -109,7 +128,7 @@ fn req_brd_056_layer_pairs_swap_on_flip() {
 // req: REQ_BRD_063
 #[test]
 fn req_brd_063_absolute_origin_cannot_move() {
-    let (mut s, p) = open("063");
+    let (mut s, p, _dir) = open("063");
     let before = s.board.clone();
     assert_eq!(before.tracks.len(), 1);
     assert_eq!(before.footprints.len(), 1);
