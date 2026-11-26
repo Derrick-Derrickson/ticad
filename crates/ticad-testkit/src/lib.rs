@@ -197,7 +197,7 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
         assert!(!leg.is_error, "{}: refused '{id}': {}", leg.name, leg.text);
         assert!(leg.bytes == registry_leg.bytes, "{}: saved board differs from the registry's", leg.name);
         assert!(leg.rules == registry_leg.rules, "{}: rule file, net classes, pairs or groups differ from the registry's:\n{}\n--- registry:\n{}", leg.name, leg.rules, registry_leg.rules);
-        assert!(!leg.text_compared() || comparable_reply(&leg.text) == comparable_reply(&registry_leg.text), "{}: reply differs from the registry's: {:?} vs {:?}", leg.name, leg.text, registry_leg.text);
+        assert!(!leg.text_compared() || reply_agrees(leg, &registry_leg, leg.name == "tl"), "{}: reply differs from the registry's: {:?} vs {:?}", leg.name, leg.text, registry_leg.text);
         assert_eq!(leg.history, registry_leg.history, "{}: undo history grew by {} entries, the registry's by {}", leg.name, leg.history, registry_leg.history);
     }
     assert!(!registry_leg.is_error, "registry refused '{id}': {}", registry_leg.text);
@@ -205,17 +205,33 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
     Outcome { bytes: registry_leg.bytes, rules: registry_leg.rules, steps: registry_leg.history }
 }
 
+/// Whether a leg's reply agrees with the registry's. The MCP and registry replies are compared
+/// as they are, with durations removed. The tl leg is compared with [`comparable_tl_reply`].
+fn reply_agrees(leg: &Leg, registry: &Leg, tl_front_end: bool) -> bool {
+    if !tl_front_end {
+        return comparable_reply(&leg.text) == comparable_reply(&registry.text);
+    }
+    let pictures_differ = leg.image != registry.image;
+    comparable_tl_reply(&leg.text, pictures_differ) == comparable_tl_reply(&registry.text, pictures_differ)
+}
+
 /// The reply text as the front-ends are compared. Durations (a number followed by `ms`, `us` or
-/// `µs`) are replaced by `Nms`, since they differ from run to run. The tl front-end runs with route
-/// images off (`Tl::tl_invoke`), so its replies leave out the route and view images' lines and
-/// report the setting as off; the comparison ignores those, and nothing else.
+/// `µs`) are replaced by `Nms`, since they differ from run to run.
 pub fn comparable_reply(text: &str) -> String {
     without_timings(text)
-        .lines()
-        .filter(|l| !l.starts_with("view center "))
-        .map(|l| l.replace("route images on", "route images").replace("route images off", "route images"))
-        .collect::<Vec<_>>()
-        .join("\n")
+}
+
+/// The tl front-end's reply as it is compared with the registry's. The tl front-end runs with
+/// route images off (`Tl::tl_invoke`), so it reports the setting as off whatever the registry
+/// reports: `route images on` and `route images off` are the same here, and nothing else is. When
+/// one leg makes a picture and the other does not (`pictures_differ`), the `view center` line that
+/// describes the picture is also left out.
+pub fn comparable_tl_reply(text: &str, pictures_differ: bool) -> String {
+    let text = without_timings(text).replace("route images on", "route images off");
+    if !pictures_differ {
+        return text;
+    }
+    text.lines().filter(|l| !l.starts_with("view center ")).collect::<Vec<_>>().join("\n")
 }
 
 /// `text` with every duration replaced by `Nms` (see [`comparable_reply`]).
@@ -292,7 +308,7 @@ pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str
     assert!(!registry_leg.is_error, "registry refused '{id}': {}", registry_leg.text);
     for leg in [&tl_leg, &mcp_leg] {
         assert!(!leg.is_error, "{}: refused '{id}': {}", leg.name, leg.text);
-        assert!(!leg.text_compared() || comparable_reply(&leg.text) == comparable_reply(&registry_leg.text), "{}: reply differs from the registry's: {:?} vs {:?}", leg.name, leg.text, registry_leg.text);
+        assert!(!leg.text_compared() || reply_agrees(leg, &registry_leg, leg.name == "tl"), "{}: reply differs from the registry's: {:?} vs {:?}", leg.name, leg.text, registry_leg.text);
         assert!(leg.bytes == registry_leg.bytes, "{}: saved board differs from the registry's", leg.name);
     }
     assert!(registry_leg.history == 0 && tl_leg.history == 0 && mcp_leg.history == 0, "read-only command '{id}' added undo entries");

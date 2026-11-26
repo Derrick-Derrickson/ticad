@@ -76,7 +76,6 @@ const CASES: &[Case] = &[
     Case { id: "rules.export", pre: &[], line: Some("rules.export {DIR}/rules.kicad_dru") },
     Case { id: "rules.import", pre: &["rules.export {DIR}/zse.kicad_dru"], line: Some("rules.import {DIR}/zse.kicad_dru replace") },
     Case { id: "ruleset.assign", pre: &["ruleset.define fine \"clearance=0.15 track_width=0.15\"", "netclass.assign * Default"], line: None },
-    Case { id: "script.run", pre: &[], line: Some("script.run FILE={DIR}/edits.py") },
     Case { id: "stack.add_span", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
     Case { id: "stack.move_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
     Case { id: "stack.remove_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1", "stack.insert_layer In2.Cu copper 0.035mm 2"], line: Some("stack.remove_layer In2.Cu") },
@@ -89,7 +88,7 @@ const CASES: &[Case] = &[
 
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.
 const EXEMPT: &[(&str, &str)] = &[
-    ("board.new", "creates a new board file at its path: the three front-ends would each need a fresh path"),
+    ("board.new", "refuses to overwrite the file it creates, and the three legs run in turn with the same parameters: a second leg would find the first leg's file. One command line names one path, and `pre` cannot remove the file the first leg wrote, so each leg needs a path of its own, which the sweep does not yet vary"),
     ("check.repair", "repairs a finding: the corpus board has no integrity finding to repair"),
     ("place.flip", "a flipped footprint with text cannot be saved yet (ticad-core save.rs: 'a footprint text changed; its text cannot be written yet'), so the board cannot be compared on disk: a save-writer gap"),
     ("script.run", "runs a Python script, which the default build leaves out (`python` feature): every front-end refuses it"),
@@ -332,6 +331,8 @@ const BOARD_CHANGING: &[&str] = &[
     "set_zone",
     "set_ref",
     "refs_auto",
+    "s_mut",
+    "open",
 ];
 
 /// Calls to board-changing methods that the front-ends make today, each with the file, the method
@@ -345,6 +346,11 @@ const EXEMPT_CALLS: &[(&str, &str, &str)] = &[
     ("apps/ticad/src/main.rs", "import_netlist_with", "the `ticad` command-line netlist import runs outside any session and predates invoke; to move behind `netlist.import`"),
     ("apps/ticad/src/main.rs", "new_board", "the `ticad` command-line board creation runs outside any session and predates invoke; to move behind `board.new`"),
     ("apps/ticad/src/main.rs", "set_outline", "the `ticad` command-line outline setter runs outside any session and predates invoke; to move behind `board.outline`"),
+    ("crates/ticad-agent/src/lib.rs", "s_mut", "`on_branch` takes a branch of the session and lands an agent run's operations on the user's board as one commit (`accept`): the run is a sequence of registry commands on a fork, and this is its landing, not a command the user types; to move behind a registry command that carries the run's log"),
+    ("apps/ticad/src/main.rs", "open", "the `ticad` command line opens the board named on its command line, before any session exists (the `open` helper of its verbs, and the board a server starts with): a start-up, not an edit a command makes; `board.open` is the registry route for an open inside a session"),
+    ("crates/ticad-agent/src/bench.rs", "open", "the bench opens its own copy of a board to measure: a benchmark set-up"),
+    ("crates/ticad-agent/src/exittest.rs", "open", "the exit test opens its own board and copy to measure the router: a benchmark set-up"),
+    ("crates/ticad-agent/src/scale.rs", "open", "the scale benchmark opens its own copy of a board to measure: a benchmark set-up"),
 ];
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
