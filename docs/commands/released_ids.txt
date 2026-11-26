@@ -111,3 +111,8 @@ zone.fill_stale
 zone.keepout
 zone.list
 zone.set
+clearance.clear_pair
+clearance.set_pair
+matched.check
+matched.delete
+matched.set

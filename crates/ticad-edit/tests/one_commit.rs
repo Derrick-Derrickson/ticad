@@ -204,6 +204,24 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let nets = nets_of(e);
             Params::new().text("name", "wf_group").text("members", &format!("{},{}", nets[0], nets[1]))
         }
+        "clearance.set_pair" => Params::new().text("a", "via").text("b", "track").text("mm", "0.3"),
+        "clearance.clear_pair" => {
+            let r = e.invoke("clearance.set_pair", Params::new().text("a", "via").text("b", "track").text("mm", "0.3"));
+            assert!(!r.is_error, "setup clearance.set_pair: {}", r.text);
+            Params::new().text("a", "via").text("b", "track")
+        }
+        "matched.set" | "matched.delete" => {
+            let nets = nets_of(e);
+            let r = e.invoke("netgroup.define", Params::new().text("name", "wf_mgroup").text("members", &format!("{},{}", nets[0], nets[1])));
+            assert!(!r.is_error, "setup netgroup.define: {}", r.text);
+            if id == "matched.delete" {
+                let r = e.invoke("matched.set", Params::new().text("group", "wf_mgroup").text("measure", "length").text("reference", "longest").text("tolerance", "0.5"));
+                assert!(!r.is_error, "setup matched.set: {}", r.text);
+                Params::new().text("group", "wf_mgroup")
+            } else {
+                Params::new().text("group", "wf_mgroup").text("measure", "length").text("reference", "longest").text("tolerance", "0.5")
+            }
+        }
         "pinpair.define" => {
             let pads = pads_on(e, &t.net);
             assert!(pads.len() >= 2, "the first track's net has two pads");

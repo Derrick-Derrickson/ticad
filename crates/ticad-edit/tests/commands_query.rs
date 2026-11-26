@@ -107,6 +107,16 @@ fn view_options(e: &mut Engine, r: &Registry, net: &str) {
 fn commands_query_make_no_commit() {
     let (mut e, r) = setup();
     let net = e.board().unwrap().nets[1].clone();
+    // The matched group that matched.check reads is defined before the loop, so the check is not a
+    // refusal; the definition is a commit made here, not by the check.
+    let setup = [
+        ("netgroup.define", Params::new().text("name", "wf_bus").text("members", &net)),
+        ("matched.set", Params::new().text("group", "wf_bus").text("measure", "length").text("reference", "longest").text("tolerance", "0.5")),
+    ];
+    for (id, p) in setup {
+        let reply = r.invoke(&mut e, id, p);
+        assert!(!reply.is_error, "setup {id}: {}", reply.text);
+    }
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
@@ -127,6 +137,7 @@ fn commands_query_make_no_commit() {
         ("rules.explain_clearance", Params::new().text("a", "U3.1").text("b", "U3.2")),
         ("rules.explain_item", Params::new().text("target", "U3.1")),
         ("rules.precedence", Params::new()),
+        ("matched.check", Params::new().text("group", "wf_bus").text("values", "10.0,10.4,9.0")),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

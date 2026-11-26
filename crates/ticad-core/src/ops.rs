@@ -928,6 +928,14 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
             Value::Str(std::mem::replace(&mut b.rule_sets, text))
         }
+        // The object-pair clearance table (REQ_RUL_031) as JSON text, `[[a, b, nanometres], ...]`,
+        // replaced as a whole.
+        "rules.clearance_pairs" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            let next: Vec<(String, String, Nm)> = serde_json::from_str(&text).map_err(|e| bad(&e.to_string()))?;
+            let old = std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).clearance_pairs, next);
+            Value::Str(serde_json::to_string(&old).map_err(|e| bad(&e.to_string()))?)
+        }
         "rules.min_resolved_spokes" => {
             let Value::Int(n) = value else { return Err(bad("expected an integer")) };
             let n = u32::try_from(n).map_err(|_| bad("out of range"))?;
