@@ -17,9 +17,8 @@ jobs:
     # checks the margin.
     runs-on: [self-hosted, linux, perf-8core]
     timeout-minutes: 780
-    # Reports without failing until T1.149 enforces the bound; then remove this line. A busy machine
-    # is not a failure even then: the step maps exit 77 (not measured) to success, below.
-    continue-on-error: true
+    # Enforced (T1.149): a result below the serial bound fails the job. A busy machine is not a
+    # failure: the step maps exit 77 (not measured) to success, below.
     steps:
       - uses: actions/checkout@v4
       - name: Build the ticad binary
