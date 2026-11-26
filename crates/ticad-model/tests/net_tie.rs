@@ -41,6 +41,9 @@ const JUMPER_BOARD: &str = r#"(kicad_pcb (version 20260206) (generator "test") (
 )
 "#;
 
+/// The jumper token as the writer lays it out (KiCad's layout), for the same groups as `JUMPER_BOARD`.
+const JUMPER_TOKEN: &str = "(jumper_pad_groups\n\t\t\t(\"1\" \"2\")\n\t\t\t(\"3\" \"4\")\n\t\t)";
+
 /// Removes its directory when dropped, so a failing test leaves nothing in /tmp.
 struct TmpDir(PathBuf);
 
@@ -110,7 +113,7 @@ fn req_lib_023_net_tie_groups_round_trip() {
     // The unchanged save keeps the groups and the file's own text, and a second save is identical.
     let (first, second) = save_twice(&tmp, &src, "nt_out.kicad_pcb", "nt_again.kicad_pcb");
     assert_eq!(first, second);
-    assert!(first.contains("net_tie_pad_groups"), "{first}");
+    assert!(first.contains("(net_tie_pad_groups \"1, 2\" \"3,4,5\")"), "{first}");
     assert_eq!(groups_of(&tmp.path("nt_out.kicad_pcb")), want);
 
     // A changed group list is written as KiCad's token, one string per group.
@@ -144,7 +147,10 @@ fn req_lib_023_net_tie_groups_round_trip_corpus_copy() {
     assert_eq!(first, second);
     let (back, _) = ticad_model::load(&tmp.path("out.kicad_pcb")).unwrap();
     assert_eq!(back.footprints[fp].net_tie_groups, want);
-    assert!(first.contains("net_tie_pad_groups"), "the saved file keeps the net-tie token");
+    // The token line of the original board must survive the save unchanged.
+    let original = std::fs::read_to_string(&src).unwrap();
+    let token = original.lines().map(str::trim).find(|l| l.starts_with("(net_tie_pad_groups")).expect("the board has a net-tie token");
+    assert!(first.contains(token), "the saved file keeps the original net-tie token {token}");
 }
 
 // req: REQ_LIB_023
@@ -158,8 +164,8 @@ fn req_lib_023_jumper_groups_round_trip() {
 
     let (first, second) = save_twice(&tmp, &src, "ju_out.kicad_pcb", "ju_again.kicad_pcb");
     assert_eq!(first, second);
-    let flat: String = first.split_whitespace().collect();
-    assert!(flat.contains("(jumper_pad_groups(\"1\"\"2\")(\"3\"\"4\"))"), "{first}");
+    // The writer lays the token out as KiCad does, one group per line; the groups are unchanged.
+    assert!(first.contains(JUMPER_TOKEN), "{first}");
     assert_eq!(jumpers_of(&tmp.path("ju_out.kicad_pcb")), want);
 
     let mut s = Session::open(&tmp.path("ju_out.kicad_pcb")).unwrap();

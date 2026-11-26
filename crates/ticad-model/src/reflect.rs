@@ -846,12 +846,17 @@ impl Reflect for Footprint {
     }
 }
 
-/// Pad groups as text: `1, 2; 3, 4, 5`. Empty groups and empty pad names are dropped on input.
+/// Pad groups as text: `1, 2; 3, 4, 5`.
 pub fn pad_groups_to_text(groups: &[Vec<String>]) -> String {
     groups.iter().map(|g| g.join(", ")).collect::<Vec<_>>().join("; ")
 }
 
 /// Inverse of [`pad_groups_to_text`]; the separators are `;` between groups and `,` between pads.
+/// Empty groups and empty pad names are dropped on input, and pad names are trimmed.
+///
+/// A pad number that contains `;` or `,` cannot be represented here: it is split into several
+/// pads, so a get followed by a set changes it silently. KiCad's `net_tie_pad_groups` format has
+/// the same limit for `,`, so pad numbers with those characters are not expected.
 pub fn pad_groups_from_text(text: &str) -> Vec<Vec<String>> {
     text.split(';')
         .map(|g| g.split(',').map(str::trim).filter(|p| !p.is_empty()).map(str::to_owned).collect::<Vec<_>>())
