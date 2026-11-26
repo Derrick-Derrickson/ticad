@@ -110,7 +110,7 @@ pub trait Reflect: Sized + 'static {
 }
 
 // Deferred to later tasks (plain fields with no property yet): Pad `shape`, `unused`;
-// Zone `teardrop`, `smoothing`, `keepout`; Footprint `attrs`, `props`, `net_tie_groups`, `jumper_groups`;
+// Zone `teardrop`, `smoothing`, `keepout`; Footprint `attrs`, `props`;
 // geometry-valued fields (outlines, fills, graphics).
 //
 // The rule scope language also has NetName, NetClass, Type and Via_Type. They need board context
@@ -754,7 +754,7 @@ impl Reflect for Pad {
 impl Reflect for Footprint {
     const KIND: ItemKind = ItemKind::Footprint;
     fn properties() -> &'static [Property<Footprint>] {
-        static P: [Property<Footprint>; 21] = [
+        static P: [Property<Footprint>; 23] = [
             rw!("Reference", Str, None, reference),
             rw!("Value", Str, None, value),
             rw!("Library_Id", Str, None, lib_id),
@@ -813,9 +813,50 @@ impl Reflect for Footprint {
                     _ => Err(wrong("Exclude_From_Pos_Files", ValueType::Bool)),
                 }),
             },
+            // Net-tie and jumper pad groups (REQ_LIB_023): views of the footprint's group lists,
+            // written as text: groups separated by `; `, pads inside a group by `, `.
+            Property {
+                name: "Net_Tie_Groups",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(pad_groups_to_text(&t.net_tie_groups)),
+                set: Some(|t, v| match v {
+                    Value::Str(s) => {
+                        t.net_tie_groups = pad_groups_from_text(&s);
+                        Ok(())
+                    }
+                    _ => Err(wrong("Net_Tie_Groups", ValueType::Str)),
+                }),
+            },
+            Property {
+                name: "Jumper_Groups",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(pad_groups_to_text(&t.jumper_groups)),
+                set: Some(|t, v| match v {
+                    Value::Str(s) => {
+                        t.jumper_groups = pad_groups_from_text(&s);
+                        Ok(())
+                    }
+                    _ => Err(wrong("Jumper_Groups", ValueType::Str)),
+                }),
+            },
         ];
         &P
     }
+}
+
+/// Pad groups as text: `1, 2; 3, 4, 5`. Empty groups and empty pad names are dropped on input.
+pub fn pad_groups_to_text(groups: &[Vec<String>]) -> String {
+    groups.iter().map(|g| g.join(", ")).collect::<Vec<_>>().join("; ")
+}
+
+/// Inverse of [`pad_groups_to_text`]; the separators are `;` between groups and `,` between pads.
+pub fn pad_groups_from_text(text: &str) -> Vec<Vec<String>> {
+    text.split(';')
+        .map(|g| g.split(',').map(str::trim).filter(|p| !p.is_empty()).map(str::to_owned).collect::<Vec<_>>())
+        .filter(|g: &Vec<String>| !g.is_empty())
+        .collect()
 }
 
 impl Reflect for Zone {
