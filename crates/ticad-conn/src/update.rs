@@ -55,6 +55,11 @@ fn item_key(b: &Board, it: ItemRef) -> u64 {
             (6u8, f.map(|f| f.uuid.as_str()), f.and_then(|f| f.graphics.get(idx as usize)).map(|g| g.uuid.as_str())).hash(&mut h)
         }
         ItemRef::Text(i) => (7u8, b.texts.nth(i as usize).map(|t| t.uuid.as_str())).hash(&mut h),
+        ItemRef::Barcode(i) => (8u8, b.barcodes.nth(i as usize).map(|c| c.uuid.as_str())).hash(&mut h),
+        ItemRef::FpBarcode { fp, idx } => {
+            let f = b.footprints.nth(fp as usize);
+            (9u8, f.map(|f| f.uuid.as_str()), f.and_then(|f| f.barcodes.get(idx as usize)).map(|c| c.uuid.as_str())).hash(&mut h)
+        }
     }
     h.finish()
 }
