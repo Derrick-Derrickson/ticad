@@ -70,11 +70,40 @@ pub struct Selection {
     pub adapter: wgpu::Adapter,
 }
 
+/// Serialises every driver call of this module: adapter enumeration, adapter requests and device
+/// creation. Concurrent `vkGetPhysicalDeviceProperties2` from two threads crashes some drivers
+/// (SIGSEGV in the driver's own code), so no thread may call into the driver while another does.
+/// Not reentrant: never take it while holding it, and never call another function of this
+/// module that takes it while it is held.
+static DRIVER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn driver() -> std::sync::MutexGuard<'static, ()> {
+    DRIVER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The adapter that each `prefer` value chose, keyed by its normalised text (empty for `None`).
+/// Adapters do not change within a process, so a repeated selection needs no enumeration.
+static CHOSEN: std::sync::Mutex<Vec<(String, wgpu::Adapter)>> = std::sync::Mutex::new(Vec::new());
+
 /// One process-wide instance: creating and dropping instances concurrently crashes some
 /// Vulkan drivers, and every device in the process then comes from the same loader state.
+/// Callers hold [`driver`].
 fn instance() -> &'static wgpu::Instance {
     static INSTANCE: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
     INSTANCE.get_or_init(|| wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY), ..wgpu::InstanceDescriptor::new_without_display_handle() }))
+}
+
+/// Every adapter of the process, enumerated under [`driver`].
+fn enumerate() -> Vec<wgpu::Adapter> {
+    let _g = driver();
+    pollster::block_on(instance().enumerate_adapters(wgpu::Backends::all()))
+}
+
+/// A [`Selection`] for an adapter whose description is already known.
+fn selection_of(adapter: wgpu::Adapter) -> Selection {
+    let i = adapter.get_info();
+    let key = key_of(&i);
+    Selection { info: DeviceInfo { kind: kind_of(&i), name: i.name.clone() }, key, adapter }
 }
 
 /// Choose an adapter. `prefer` is `Some("software")` to force the CPU adapter, any other
@@ -83,7 +112,15 @@ fn instance() -> &'static wgpu::Instance {
 /// used; when no adapter exists at all the error says so. A name that matches no adapter is
 /// an error (a typo must not silently pick another GPU).
 pub fn select(prefer: Option<&str>) -> Result<Selection, DeviceError> {
-    pollster::block_on(select_async(prefer))
+    let _g = driver();
+    let key = prefer.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).unwrap_or_default();
+    let cached = CHOSEN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key).map(|(_, a)| a.clone());
+    if let Some(adapter) = cached {
+        return Ok(selection_of(adapter));
+    }
+    let sel = pollster::block_on(select_async(prefer))?;
+    CHOSEN.lock().unwrap_or_else(|e| e.into_inner()).push((key, sel.adapter.clone()));
+    Ok(sel)
 }
 
 async fn select_async(prefer: Option<&str>) -> Result<Selection, DeviceError> {
@@ -115,9 +152,7 @@ async fn select_async(prefer: Option<&str>) -> Result<Selection, DeviceError> {
             None => "no graphics adapter available; install a Vulkan driver or lavapipe (mesa-vulkan-drivers)".to_string(),
         })
     })?;
-    let i = adapter.get_info();
-    let key = key_of(&i);
-    Ok(Selection { info: DeviceInfo { kind: kind_of(&i), name: i.name.clone() }, key, adapter })
+    Ok(selection_of(adapter))
 }
 
 /// Cache identity of an adapter: backend, vendor, device id, name and driver.
@@ -147,7 +182,7 @@ pub fn physical_key(i: &wgpu::AdapterInfo) -> String {
 /// card that several backends list is opened once. Adapters whose device cannot be created are
 /// skipped.
 pub fn open_other_hardware(render: &wgpu::AdapterInfo) -> Vec<Opened> {
-    let all = pollster::block_on(instance().enumerate_adapters(wgpu::Backends::all()));
+    let all = enumerate();
     let mut seen: Vec<wgpu::AdapterInfo> = vec![render.clone()];
     let mut out = Vec::new();
     for adapter in all {
@@ -214,6 +249,7 @@ pub fn open_selection(mut sel: Selection, allow_fallback: bool) -> Result<Opened
 }
 
 fn create(sel: Selection) -> Result<Opened, DeviceError> {
+    let _g = driver();
     let lim = sel.adapter.limits();
     let (d, q) = pollster::block_on(sel.adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("ticad"),
