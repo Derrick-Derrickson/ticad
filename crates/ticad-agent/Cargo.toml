@@ -20,5 +20,6 @@ ticad-drc = { path = "../ticad-drc" }
 ticad-fab = { path = "../ticad-fab" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-zone = { path = "../ticad-zone" }
+ticad-platform = { path = "../ticad-platform" }
 
 [dev-dependencies]

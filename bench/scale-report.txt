@@ -1,3 +1,9 @@
+T1.153 scaling report: NOT MEASURED (no valid timed run was possible)
+
+Why: the timed run with --pin-physical on the 12-thread, 6-core machine (threads 1..6) waited for a quiet machine, then ran three attempts; every attempt was voided by foreign load (strata-inkling, 60 to 90 per cent of one core, plus the other load the guard counts). The foreign process was not touched; the run must be repeated on a quiet machine.
+The kernels were not changed in this task: no profile from a quiet run exists yet, so no serial stretch was removed. The report of T1.145 below is unchanged.
+
+----
 T1.145 scaling report: NOT MEASURED (no valid timed run was possible)
 
 Why: `ticad bench scale` (timed) waits for a quiet machine (T1.151: cpu busy <= 10 per cent,

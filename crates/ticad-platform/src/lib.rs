@@ -156,6 +156,54 @@ pub fn lower_thread_priority() -> bool {
     }
 }
 
+/// One logical CPU per physical core, in CPU number order: the first sibling of each
+/// (package, core) pair from the CPU topology. Empty where the topology is not readable.
+pub fn physical_cpus() -> Vec<usize> {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(dir) = std::fs::read_dir("/sys/devices/system/cpu") else { return Vec::new() };
+        let mut cpus: Vec<usize> = dir
+            .filter_map(|e| e.ok()?.file_name().to_str()?.strip_prefix("cpu")?.parse().ok())
+            .collect();
+        cpus.sort_unstable();
+        let mut seen = std::collections::HashSet::new();
+        cpus.into_iter()
+            .filter(|&c| {
+                let topo = format!("/sys/devices/system/cpu/cpu{c}/topology");
+                let read = |name: &str| std::fs::read_to_string(format!("{topo}/{name}")).ok();
+                match (read("physical_package_id"), read("core_id")) {
+                    (Some(p), Some(k)) => seen.insert((p.trim().to_string(), k.trim().to_string())),
+                    _ => false,
+                }
+            })
+            .collect()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+}
+
+/// Pins the calling thread to logical CPU `cpu` (Linux). Returns whether the pin was applied.
+pub fn pin_current_thread(cpu: usize) -> bool {
+    #[cfg(target_os = "linux")]
+    // SAFETY: the cpu_set_t is zeroed before CPU_SET writes one bit inside it, and
+    // sched_setaffinity reads exactly size_of::<cpu_set_t>() bytes from it.
+    unsafe {
+        if cpu >= libc::CPU_SETSIZE as usize {
+            return false;
+        }
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        libc::CPU_SET(cpu, &mut set);
+        libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set) == 0
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = cpu;
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

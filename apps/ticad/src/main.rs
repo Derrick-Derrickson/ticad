@@ -24,9 +24,12 @@ USAGE:
   ticad bench [ARGS]                AI layout benchmark; --wait-quiet [S] waits for an idle machine first
   ticad bench wait-quiet [ARGS]     wait until CPU and GPUs are idle (exit 3 = not measured)
   ticad bench scale BOARD [--threads 1,2,4,8] [--check] [--min-speedup 5] [--identity-only]
+                          [--pin-physical] [--max-serial F]
                                     time DRC, zone fill, connectivity and fab output per worker
                                     count; results must match the one-thread run (timed runs wait
-                                    for a quiet machine; exit 3 = not measured)
+                                    for a quiet machine; exit 3 = not measured); --pin-physical
+                                    pins each worker to its own physical core; --max-serial F fails
+                                    any operation whose fitted serial fraction exceeds F
   ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--wait-quiet [S]]
                                     snapshot answers (probe, pick) and interactive job start while
                                     DRC and zone fill saturate the pool; the report is the maximum
@@ -428,8 +431,14 @@ fn bench_scale(args: &[String]) {
     if timed && !wait_args.iter().any(|a| a == "--wait-quiet") {
         wait_args.push("--wait-quiet".into());
     }
+    let max_serial = num_flag(args, "--max-serial").unwrap_or_else(|e| {
+        eprintln!("ticad bench scale: {e}");
+        std::process::exit(2)
+    });
+    let pin = args.iter().any(|a| a == "--pin-physical");
+    let physical = ticad_agent::scale::physical_cpus();
     let result = std::cell::RefCell::new(None);
-    let measure = || match ticad_agent::scale::measure(std::path::Path::new(board), &threads, timed) {
+    let measure = || match ticad_agent::scale::measure_with(std::path::Path::new(board), &threads, timed, pin) {
         Ok(r) => *result.borrow_mut() = Some(r),
         Err(e) => {
             eprintln!("ticad bench scale: {e}");
@@ -442,9 +451,19 @@ fn bench_scale(args: &[String]) {
         measure();
     }
     let Some(report) = result.into_inner() else { std::process::exit(1) };
+    say!("physical cores {} (logical {}); workers pinned: {}", physical.len(), report.cores, if pin { "one physical core each" } else { "no" });
     say!("{}", report.to_text());
+    if timed {
+        say!("{}", report.fit_text());
+    }
     if check {
         if let Err(e) = report.check(min_speedup) {
+            eprintln!("ticad bench scale: {e}");
+            std::process::exit(1)
+        }
+    }
+    if let Some(max) = max_serial {
+        if let Err(e) = report.check_serial(max) {
             eprintln!("ticad bench scale: {e}");
             std::process::exit(1)
         }

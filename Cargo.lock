@@ -3648,6 +3648,7 @@ dependencies = [
  "ticad-geom",
  "ticad-mcp",
  "ticad-model",
+ "ticad-platform",
  "ticad-render",
  "ticad-zone",
  "ureq",
