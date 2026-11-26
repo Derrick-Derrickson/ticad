@@ -94,8 +94,8 @@ fn req_brd_232_barcode_on_silkscreen_and_copper() {
         assert!(!l.polygons.is_empty(), "dark geometry on {layer:?}");
         assert_eq!(decode(BarcodeKind::QrCode, &l), "SN-1", "decodes on {layer:?}");
     }
-    // Copper barcodes are not yet in the copper index: DRC clearance and fills do not see them
-    // (T1.121 follow-up), so only the layer of the geometry is checked here.
+    // Copper barcodes are in the copper index (DRC and fills, see the ticad-drc and ticad-zone
+    // tests of T1.159); here only the layer of the geometry is checked.
     assert!(layout_of(&barcode(BarcodeKind::QrCode, "SN-1", LayerId::F_CU), &board).is_copper());
     assert!(!layout_of(&barcode(BarcodeKind::QrCode, "SN-1", LayerId::F_SILKS), &board).is_copper());
     let mask = barcode(BarcodeKind::QrCode, "SN-1", LayerId::F_MASK);
