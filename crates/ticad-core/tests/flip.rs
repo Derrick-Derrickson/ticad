@@ -496,6 +496,34 @@ fn req_lib_040_flip_save_refuses_text_without_uuid() {
 
 // req: REQ_LIB_040
 #[test]
+fn req_lib_040_rotate_save_tstamp_board_succeeds() {
+    // A plain rotation of a footprint whose texts have only a tstamp is written (the texts turn
+    // with it); only a change the text patch alone could write is refused.
+    let legacy = format!(
+        r#"(kicad_pcb (version 20221018) (generator pcbnew)
+  (general (thickness 1.6))
+  (paper "A4")
+  {LAYERS}
+  (net 0 "")
+  (footprint "Lib:Test" (layer "F.Cu") (tstamp "fp-1") (at 10 10)
+    (fp_text reference "R1" (at 0 -2) (layer "F.SilkS") (tstamp "t-ref") (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text value "V" (at 0 2) (layer "F.Fab") (tstamp "t-val") (effects (font (size 1 1) (thickness 0.15))))
+    (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste") (tstamp "pad-1"))
+  )
+)
+"#
+    );
+    let dir = TempDir::new("tstamp-rot");
+    let mut s = open_text(&dir, &legacy);
+    s.apply(vec![Op::PlaceFootprint { reference: "R1".into(), pos: Point::new(20_000_000, 20_000_000), angle: 90.0 }]).unwrap();
+    let out = dir.file("rotated.kicad_pcb");
+    s.save(Some(out.as_path())).expect("a rotation saves");
+    let back = Session::open(&out).unwrap();
+    assert_eq!(back.board.footprint("R1").unwrap().angle, 90.0);
+}
+
+// req: REQ_LIB_040
+#[test]
 fn req_lib_040_user_pairs_and_private_layers_follow_pairing() {
     let dir = TempDir::new("pairs");
     // A user graphic on User.1, which is private to the footprint.

@@ -633,7 +633,17 @@ fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String
                 if text_of(eg) != text_of(fg) {
                     return Err("a footprint text changed; its text cannot be written yet".into());
                 }
-                let moved = localize(eg, o.pos, o.angle) != localize(fg, f.pos, f.angle);
+                // The text angle turns with the footprint (`patch_footprint` writes that), so
+                // it is compared relative to the footprint's own angle.
+                let (mut le, mut lf) = (localize(eg, o.pos, o.angle), localize(fg, f.pos, f.angle));
+                if let (GraphicGeom::Text { item: ie, .. }, GraphicGeom::Text { item: i2, .. }) = (&mut le.geom, &mut lf.geom) {
+                    let period = if i2.style.keep_upright { 180.0 } else { 360.0 };
+                    let d = (i2.angle - f.angle) - (ie.angle - o.angle);
+                    let same = (d + period / 2.0).rem_euclid(period) - period / 2.0;
+                    ie.angle = 0.0;
+                    i2.angle = if same.abs() < 1e-3 { 0.0 } else { same };
+                }
+                let moved = le != lf;
                 if moved && fg.uuid.is_empty() && !is_field(fg) {
                     return Err(format!("text \"{}\" has no uuid (tstamp), so its layer, mirror, justification, position or angle cannot be written", text_of(fg)));
                 }
