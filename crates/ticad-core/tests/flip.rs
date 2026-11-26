@@ -246,7 +246,8 @@ fn dump(b: &Board, reference: &str) -> Vec<String> {
     out
 }
 
-/// The same dump computed by pcbnew after `Flip`. Exit status 3 means pcbnew is not importable.
+/// The same dump computed by pcbnew after `Flip` (axis "lr" or "tb"), or of the file as it is
+/// (axis "none"). Exit status 3 means pcbnew is not importable.
 const KICAD_DUMP: &str = r#"
 import math, sys
 try:
@@ -256,13 +257,15 @@ except ImportError:
 path, ref, axis = sys.argv[1], sys.argv[2], sys.argv[3]
 b = pcbnew.LoadBoard(path)
 fp = [f for f in b.GetFootprints() if f.GetReference() == ref][0]
-direction = pcbnew.FLIP_DIRECTION_LEFT_RIGHT if axis == "lr" else pcbnew.FLIP_DIRECTION_TOP_BOTTOM
-fp.Flip(fp.GetPosition(), direction)
+if axis != "none":
+    direction = pcbnew.FLIP_DIRECTION_LEFT_RIGHT if axis == "lr" else pcbnew.FLIP_DIRECTION_TOP_BOTTOM
+    fp.Flip(fp.GetPosition(), direction)
 def canon(n):
     n = n.replace("Silkscreen", "SilkS").replace("Adhesive", "Adhes").replace("Courtyard", "CrtYd")
     return {"top_cu": "F.Cu", "bottom_cu": "B.Cu", "User.Drawings": "Dwgs.User"}.get(n, n)
 def lname(i):
-    return canon(b.GetLayerName(i))
+    # The standard name: a board may rename a layer (pic_programmer calls F.Cu "top_layer").
+    return canon(pcbnew.BOARD.GetStandardLayerName(i))
 def um(nm):
     return math.floor(nm / 1000.0 + 0.5)
 def md(a):
@@ -327,7 +330,8 @@ fn assert_same(ours: &[String], theirs: &[String], what: &str) {
     assert!(only_ours.is_empty() && only_theirs.is_empty(), "{what} differs from KiCad\n  ticad only: {only_ours:#?}\n  KiCad only: {only_theirs:#?}");
 }
 
-/// The pcbnew dump of `reference` after the flip, or None when pcbnew is not available.
+/// The pcbnew dump of `reference` after the flip `axis`, or None when pcbnew is not available.
+/// `axis` "none" reads the file as it is.
 fn kicad_dump(path: &Path, reference: &str, axis: &str) -> Option<Vec<String>> {
     let out = Command::new("python3").args(["-I", "-c", KICAD_DUMP]).arg(path).arg(reference).arg(axis).output().ok()?;
     if out.status.code() == Some(3) {
@@ -450,7 +454,44 @@ fn req_lib_040_flip_save_reload_matches() {
     assert_on_back(&back.board, "U1");
     assert_eq!(dump(&back.board, "U1"), flipped, "the reloaded footprint is the flipped one");
     assert_eq!(ticad_drc_lines(&back.board), drc, "the DRC of the saved board is the DRC of the flipped board");
+    // KiCad reads the saved file itself: its footprint is the flipped one, text for text.
+    match kicad_dump(&out, "U1", "none") {
+        None => eprintln!("pcbnew not importable; KiCad reading of the saved file skipped"),
+        Some(theirs) => assert_same(&flipped, &theirs, "the saved file as KiCad reads it"),
+    }
     kicad_cli_opens(&out, &dir.file("kicad-drc.json"));
+}
+
+// req: REQ_LIB_040
+#[test]
+fn req_lib_040_flip_save_refuses_text_without_uuid() {
+    // A KiCad 7 board (version 20221018) names its texts by tstamp, which the reader does not
+    // take as an id. A flipped text would have no node to be written to, so the save is refused
+    // and nothing is written: before, the texts stayed on F.SilkS and F.Fab.
+    let legacy = format!(
+        r#"(kicad_pcb (version 20221018) (generator pcbnew)
+  (general (thickness 1.6))
+  (paper "A4")
+  {LAYERS}
+  (net 0 "")
+  (footprint "Lib:Test" (layer "F.Cu") (tstamp "fp-1") (at 10 10)
+    (fp_text reference "R1" (at 0 -2) (layer "F.SilkS") (tstamp "t-ref") (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text value "V" (at 0 2) (layer "F.Fab") (tstamp "t-val") (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text user "TXT" (at 2 3) (layer "F.SilkS") (tstamp "t-txt") (effects (font (size 1 1) (thickness 0.15))))
+    (fp_line (start -1 -1) (end 1 -1) (layer "F.SilkS") (stroke (width 0.12) (type solid)) (tstamp "g-1"))
+    (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste") (tstamp "pad-1"))
+  )
+)
+"#
+    );
+    let dir = TempDir::new("tstamp");
+    let mut s = open_text(&dir, &legacy);
+    flip(&mut s, "R1", FlipAxis::TopBottom);
+    assert_eq!(s.board.footprint("R1").unwrap().layer, LayerId::B_CU);
+    let out = dir.file("flipped.kicad_pcb");
+    let err = s.save(Some(out.as_path())).expect_err("a flipped text without a uuid is refused");
+    assert!(err.to_string().contains("has no uuid"), "{err}");
+    assert!(!out.exists(), "a refused save writes nothing");
 }
 
 // req: REQ_LIB_040
