@@ -108,6 +108,17 @@ pub fn fit_serial(points: &[(usize, f64)]) -> Option<f64> {
     (sxx > 0.0).then(|| sxy / sxx)
 }
 
+/// Parses `--threads`: a comma list (`1,2,4,8`) or an inclusive range (`1..6`). Every count
+/// must be at least one; `None` otherwise (T1.153: the plan's `--threads 1..P` form).
+pub fn parse_threads(text: &str) -> Option<Vec<usize>> {
+    if let Some((lo, hi)) = text.split_once("..") {
+        let lo: usize = lo.trim().parse().ok().filter(|&n| n >= 1)?;
+        let hi: usize = hi.trim().parse().ok().filter(|&n| n >= lo)?;
+        return Some((lo..=hi).collect());
+    }
+    text.split(',').map(|v| v.trim().parse::<usize>().ok().filter(|&n| n >= 1)).collect()
+}
+
 /// The fastest time over the repeats of one operation at one worker count.
 fn best_secs(timings: &[Timing], op: &str, threads: usize) -> f64 {
     timings.iter().filter(|t| t.op == op && t.threads == threads).map(|t| t.secs).fold(f64::INFINITY, f64::min)
@@ -189,10 +200,14 @@ impl Scale {
         s
     }
 
-    /// `Err` when an operation's fitted serial fraction is above `max` (`--max-serial`), or when
-    /// it cannot be fitted (no point above one worker).
+    /// `Err` when an operation's fitted serial fraction is above `max` (`--max-serial`), when
+    /// it cannot be fitted (no point above one worker), or when any row's result differs from the
+    /// one-thread result (T1.153: `--max-serial` fails on any difference too).
     pub fn check_serial(&self, max: f64) -> Result<(), String> {
         let mut bad = Vec::new();
+        for r in self.rows.iter().filter(|r| !r.identical) {
+            bad.push(format!("{} at {} threads differs from one thread", r.op, r.threads));
+        }
         for op in OPS {
             match self.fitted_serial(op) {
                 Some(f) if f <= max => {}

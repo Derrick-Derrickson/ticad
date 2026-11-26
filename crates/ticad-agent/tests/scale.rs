@@ -215,6 +215,34 @@ fn scale_check_serial_fails_above_max_serial() {
 
 // req: REQ_UI_293
 #[test]
+fn scale_threads_list_and_range_parse() {
+    use ticad_agent::scale::parse_threads;
+    assert_eq!(parse_threads("1..6"), Some(vec![1, 2, 3, 4, 5, 6]));
+    assert_eq!(parse_threads("1,2,4,8"), Some(vec![1, 2, 4, 8]));
+    assert_eq!(parse_threads("3"), Some(vec![3]));
+    assert_eq!(parse_threads(" 2 .. 3 "), Some(vec![2, 3]));
+    for bad in ["", "0..4", "4..2", "1..", "..4", "1,0", "a..b", "1;2"] {
+        assert_eq!(parse_threads(bad), None, "{bad:?} must be refused");
+    }
+}
+
+// req: REQ_UI_293
+#[test]
+fn scale_check_serial_fails_on_a_differing_result() {
+    // The fit is fine (s = 0.05) but one eight-thread result differs: --max-serial must fail.
+    let mut rows = synthetic_rows("drc", 0.05, &[1, 2, 4, 8]);
+    rows.extend(synthetic_rows("zone_fill", 0.05, &[1, 2, 4, 8]));
+    rows.extend(synthetic_rows("connectivity", 0.05, &[1, 2, 4, 8]));
+    rows.extend(synthetic_rows("fab_output", 0.05, &[1, 2, 4, 8]));
+    let mut scale = Scale { board: "b".into(), timed: true, load_secs: 0.0, index_secs: 0.0, cores: 8, rows };
+    assert!(scale.check_serial(0.10).is_ok());
+    scale.rows[5].identical = false;
+    let err = scale.check_serial(0.10).unwrap_err();
+    assert!(err.contains("differs from one thread"), "{err}");
+}
+
+// req: REQ_UI_293
+#[test]
 fn scale_pinned_cpus_are_distinct_physical_cores() {
     // The pinning list has one logical CPU per physical core, never two siblings of one core.
     let cpus = ticad_agent::scale::physical_cpus();
@@ -250,7 +278,7 @@ fn report_row(line: &str) -> Option<(String, usize, f64, bool)> {
 
 // req: REQ_UI_293
 #[test]
-#[ignore = "T1.153: no timed report yet; the quiet-machine run was voided three times by foreign load (NOT MEASURED)"]
+#[ignore = "T1.153: no timed report yet; the quiet-machine run was voided by foreign load (NOT MEASURED)"]
 fn scale_serial_fraction_recorded() {
     // The committed timed report (T1.153), written by `ticad bench scale REF --threads 1..P
     // --pin-physical --max-serial 0.10` on the P-physical-core machine. The bound is taken at the
@@ -268,11 +296,17 @@ fn scale_serial_fraction_recorded() {
     let bound = lines.iter().find(|l| l.starts_with("speed-up bound applies at ")).expect("no speed-up bound line");
     let nums: Vec<usize> = bound.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
     assert_eq!(nums.first().copied(), Some(physical), "the bound must be taken at the physical core count: {bound}");
+    // Non-void: the run recorded its load samples, and the verdict was valid.
+    let load = lines.iter().find(|l| l.starts_with("load samples ")).expect("no load sample line");
+    assert!(load.starts_with("load samples valid:"), "the run was void or not recorded: {load}");
     let rows: Vec<(String, usize, f64, bool)> = lines.iter().filter_map(|l| report_row(l)).collect();
     assert!(rows.iter().all(|r| r.3), "a row differs from the one-thread result: {rows:?}");
     for op in ticad_agent::scale::OPS {
+        // Every count from one to the physical core count was measured, so the fit uses them all.
         let counts: Vec<usize> = rows.iter().filter(|r| r.0 == op).map(|r| r.1).collect();
-        assert!(counts.contains(&1) && counts.contains(&physical), "{op}: needs the one-thread and {physical}-thread rows");
+        for n in 1..=physical {
+            assert!(counts.contains(&n), "{op}: no {n}-thread row; the fit must use every count from 1 to {physical}");
+        }
         let fit = lines
             .iter()
             .find_map(|l| l.strip_prefix(&format!("fit {op:<12}  ")).and_then(|v| v.trim().parse::<f64>().ok()))

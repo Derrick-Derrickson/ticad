@@ -155,3 +155,13 @@ fn cli_threads_option_before_command_only() {
     let out = run_ticad(&["--threads", "2", "bench", "scale", b, "--threads", "1,2", "--identity-only"]);
     assert!(out.status.success(), "global --threads with bench scale: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+// req: REQ_UI_293
+fn req_ui_293_max_serial_is_refused_for_an_identity_only_run() {
+    // An identity-only run has no times, so --max-serial has nothing to check: refused before the
+    // board is read, with the usage exit code (T1.153).
+    let o = run_ticad(&["bench", "scale", "/nonexistent/board.kicad_pcb", "--identity-only", "--max-serial", "0.10"]);
+    assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--max-serial needs a timed run"));
+}

@@ -13,6 +13,7 @@
 //! change touched and reuses the rest of the previous value.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use rayon::prelude::*;
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, ItemRef, P};
 use ticad_model::{Board, LayerId, LayerSet, NetId, Point, TrackGeom};
@@ -237,6 +238,11 @@ fn net_join(idx: &CopperIndex, net: NetId, members: &[u32], parts: &[Vec<(u32, u
     }
 }
 
+/// From this many clusters in one net, the Prim steps (the nearest-candidate search and the
+/// distance update) run on the pool (T1.153). A net with tens of thousands of clusters, such as a
+/// ground plane's many pads, is otherwise one serial stretch of O(k^2) work.
+const MST_PAR_MIN: usize = 256;
+
 /// Minimum spanning tree over the clusters of one net (Prim, nearest anchors), in cluster order.
 fn mst_edges(net: NetId, cl: &[&Vec<(Point, ItemRef)>]) -> Vec<RatsnestEdge> {
     let mut ratsnest = Vec::new();
@@ -256,28 +262,58 @@ fn mst_edges(net: NetId, cl: &[&Vec<(Point, ItemRef)>]) -> Vec<RatsnestEdge> {
         }
         best
     };
+    // A one-thread run keeps the serial loops (its time is the reference of the scaling fit).
+    let par = k >= MST_PAR_MIN && rayon::current_num_threads() > 1;
+    // The nearest candidate outside the tree (index, distance); on a tie the lowest index wins,
+    // as in a serial scan. An unreachable candidate (infinite distance) is never chosen.
+    let pick = |a: Option<(usize, f64)>, c: Option<(usize, f64)>| match (a, c) {
+        (Some(x), Some(y)) => Some(if y.1 < x.1 || (y.1 == x.1 && y.0 < x.0) { y } else { x }),
+        (x, None) => x,
+        (None, y) => y,
+    };
     let mut in_tree = vec![false; k];
     let mut best: Vec<(f64, usize)> = vec![(f64::INFINITY, 0); k];
     in_tree[0] = true;
-    for j in 1..k {
-        best[j] = (closest(cl[0], cl[j]).0, 0);
-    }
-    for _ in 1..k {
-        let (j, _) = (0..k).filter(|&j| !in_tree[j]).map(|j| (j, best[j].0)).fold((usize::MAX, f64::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
-        if j == usize::MAX {
-            break;
+    if par {
+        best.par_iter_mut().enumerate().skip(1).for_each(|(j, b)| *b = (closest(cl[0], cl[j]).0, 0));
+    } else {
+        for j in 1..k {
+            best[j] = (closest(cl[0], cl[j]).0, 0);
         }
+    }
+    // Each Prim step selects the nearest candidate, adds it, and updates every other candidate's
+    // distance to the tree. The update and the next selection share one pass over `best`.
+    let mut next: Option<(usize, f64)> = None;
+    for (m, b) in best.iter().enumerate() {
+        if !in_tree[m] && b.0 < f64::INFINITY {
+            next = pick(next, Some((m, b.0)));
+        }
+    }
+    while let Some((j, _)) = next {
         in_tree[j] = true;
         let (d, p, q) = closest(cl[best[j].1], cl[j]);
         ratsnest.push(RatsnestEdge { net, a: p.0, b: q.0, a_item: p.1, b_item: q.1, length: d });
-        for m in 0..k {
-            if !in_tree[m] {
+        let tree = &in_tree;
+        let update = |m: usize, b: &mut (f64, usize)| -> Option<(usize, f64)> {
+            if !tree[m] {
                 let dm = closest(cl[j], cl[m]).0;
-                if dm < best[m].0 {
-                    best[m] = (dm, j);
+                if dm < b.0 {
+                    *b = (dm, j);
                 }
+                (b.0 < f64::INFINITY).then_some((m, b.0))
+            } else {
+                None
             }
-        }
+        };
+        next = if par {
+            best.par_iter_mut().enumerate().map(|(m, b)| update(m, b)).reduce(|| None, pick)
+        } else {
+            let mut found = None;
+            for (m, b) in best.iter_mut().enumerate() {
+                found = pick(found, update(m, b));
+            }
+            found
+        };
     }
     ratsnest
 }
@@ -586,4 +622,34 @@ pub fn ratsnest(b: &Board) -> Vec<RatsnestEdge> {
 
 pub fn p(pt: Point) -> P {
     P::from(pt)
+}
+
+#[cfg(test)]
+mod mst_tests {
+    use super::*;
+
+    /// `n` single-anchor clusters at pseudo-random points (fixed seed).
+    fn clusters(n: usize, seed: u64) -> Vec<Vec<(Point, ItemRef)>> {
+        let mut s = seed;
+        let mut next = move || {
+            s = s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (s >> 33) as i64 % 1_000_000
+        };
+        (0..n).map(|i| vec![(Point::new(next(), next()), ItemRef::Track(i as u32))]).collect()
+    }
+
+    // The distance rows and the nearest-candidate search run on the pool for a large net; the
+    // edges must be the ones the serial scan gives (same length, same endpoints, same order).
+    #[test]
+    fn mst_is_identical_on_one_and_four_threads() {
+        let cl = clusters(600, 7);
+        let refs: Vec<&Vec<(Point, ItemRef)>> = cl.iter().collect();
+        let net = NetId(1);
+        let run = |threads: usize| {
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| mst_edges(net, &refs))
+        };
+        let one = run(1);
+        assert_eq!(one.len(), 599, "a spanning tree of 600 clusters has 599 edges");
+        assert_eq!(one, run(4));
+    }
 }

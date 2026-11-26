@@ -23,13 +23,15 @@ USAGE:
   ticad agent BOARD [--goal TEXT]   run the native Claude harness on BOARD
   ticad bench [ARGS]                AI layout benchmark; --wait-quiet [S] waits for an idle machine first
   ticad bench wait-quiet [ARGS]     wait until CPU and GPUs are idle (exit 3 = not measured)
-  ticad bench scale BOARD [--threads 1,2,4,8] [--check] [--min-speedup 5] [--identity-only]
+  ticad bench scale BOARD [--threads 1,2,4,8|1..P] [--check] [--min-speedup 5] [--identity-only]
                           [--pin-physical] [--max-serial F]
                                     time DRC, zone fill, connectivity and fab output per worker
-                                    count; results must match the one-thread run (timed runs wait
-                                    for a quiet machine; exit 3 = not measured); --pin-physical
-                                    pins each worker to its own physical core; --max-serial F fails
-                                    any operation whose fitted serial fraction exceeds F
+                                    count (a comma list or an inclusive range 1..P); results must
+                                    match the one-thread run (timed runs wait for a quiet machine;
+                                    exit 3 = not measured); --pin-physical pins each worker to its
+                                    own physical core; --max-serial F (timed runs only) fails any
+                                    operation whose fitted serial fraction exceeds F or any result
+                                    that differs from the one-thread result
   ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--wait-quiet [S]]
                                     snapshot answers (probe, pick) and interactive job start while
                                     DRC and zone fill saturate the pool; the report is the maximum
@@ -208,7 +210,7 @@ fn main() {
             }
         }
         Some("bench") => bench(&args),
-        Some("exittest") => with_quiet(&args, || exittest(&args)),
+        Some("exittest") => { with_quiet(&args, || exittest(&args)); }
         Some("serve") if args.len() >= 3 => serve(&args[1], &args[2]),
         Some("send") if args.len() >= 2 => send(&args[1]),
         Some("netlist") if args.len() >= 3 => {
@@ -411,14 +413,10 @@ fn bench_scale(args: &[String]) {
     };
     let threads: Vec<usize> = match flag(args, "--threads") {
         None => vec![1, 2, 4, 8],
-        Some(list) => list
-            .split(',')
-            .map(|v| v.trim().parse::<usize>().ok().filter(|&n| n >= 1))
-            .collect::<Option<Vec<_>>>()
-            .unwrap_or_else(|| {
-                eprintln!("ticad bench scale: --threads: not a list of thread counts: {list}");
-                std::process::exit(2)
-            }),
+        Some(list) => ticad_agent::scale::parse_threads(&list).unwrap_or_else(|| {
+            eprintln!("ticad bench scale: --threads: not a list or range of thread counts: {list}");
+            std::process::exit(2)
+        }),
     };
     let min_speedup = num_flag(args, "--min-speedup").unwrap_or_else(|e| {
         eprintln!("ticad bench scale: {e}");
@@ -435,6 +433,11 @@ fn bench_scale(args: &[String]) {
         eprintln!("ticad bench scale: {e}");
         std::process::exit(2)
     });
+    if max_serial.is_some() && !timed {
+        // An identity-only run has no times, so there is no serial fraction to check (T1.153).
+        eprintln!("ticad bench scale: --max-serial needs a timed run; it cannot be used with --identity-only");
+        std::process::exit(2)
+    }
     let pin = args.iter().any(|a| a == "--pin-physical");
     let physical = ticad_agent::scale::physical_cpus();
     let result = std::cell::RefCell::new(None);
@@ -445,12 +448,16 @@ fn bench_scale(args: &[String]) {
             std::process::exit(1)
         }
     };
-    if timed {
-        with_quiet(&wait_args, measure);
+    let load = if timed {
+        with_quiet(&wait_args, measure)
     } else {
         measure();
-    }
+        None
+    };
     let Some(report) = result.into_inner() else { std::process::exit(1) };
+    if let Some(load) = load {
+        say!("{load}");
+    }
     say!("physical cores {} (logical {}); workers pinned: {}", physical.len(), report.cores, if pin { "one physical core each" } else { "no" });
     say!("{}", report.to_text());
     if timed {
@@ -612,9 +619,10 @@ const QUIET_ATTEMPTS: u32 = 3;
 /// A void run (foreign load rose) is repeated, at most `--quiet-attempts N` times (default 3), and
 /// the timeout bounds the waits and repeats together; running out of either is *not measured*
 /// (exit 3). Every attempt's samples, void ones included, go into `quiet.json`.
-fn with_quiet(args: &[String], f: impl Fn()) {
+fn with_quiet(args: &[String], f: impl Fn()) -> Option<String> {
     if !args.iter().any(|a| a == "--wait-quiet") {
-        return f();
+        f();
+        return None;
     }
     let spec = quiet_spec_or_exit(args);
     let max_attempts = num_flag(args, "--quiet-attempts").unwrap_or_else(|e| {
@@ -641,7 +649,7 @@ fn with_quiet(args: &[String], f: impl Fn()) {
         attempts.push(serde_json::json!({"attempt": n, "before": before.to_json(), "run": verdict.to_json()}));
         if !verdict.is_void() {
             write_quiet(args, &report(&attempts, "valid"));
-            return;
+            return Some(verdict.summary());
         }
         eprintln!("ticad: foreign load rose during the run (attempt {n} of {max_attempts}): void");
         if start.elapsed() >= spec.timeout {
@@ -663,7 +671,7 @@ fn bench(args: &[String]) {
     if args.get(1).map(String::as_str) == Some("latency") {
         return bench_latency(&args[2..]);
     }
-    with_quiet(args, || bench_run(args))
+    with_quiet(args, || bench_run(args));
 }
 
 fn bench_run(args: &[String]) {

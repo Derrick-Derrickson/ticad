@@ -146,25 +146,33 @@ pub fn run_with(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&tic
         k.sort();
         seen.insert((v.kind, k))
     });
-    out.extend(edge_clearance(b, idx, opt));
-    out.extend(sizes(b));
-    out.extend(hole_to_hole(b));
-    out.extend(starved_thermals(b));
-    out.extend(silk::silk_edge_clearance(b));
-    out.extend(silk::silk_over_copper(b));
+    // The rule checks after the clearance search are independent of each other, and so is the
+    // unconnected-items pass: each runs as a task, and the results are appended in the fixed order
+    // below, so the list is the one the serial sequence gave (T1.153).
+    let misc: [&(dyn Fn() -> Vec<Violation> + Sync); 6] = [
+        &|| edge_clearance(b, idx, opt),
+        &|| sizes(b),
+        &|| hole_to_hole(b),
+        &|| starved_thermals(b),
+        &|| silk::silk_edge_clearance(b),
+        &|| silk::silk_over_copper(b),
+    ];
+    let parts = par_items(&misc, &NoCtx, |_, t, _| t()).expect("no cancellation");
+    let unconnected = if opt.skip_unconnected { Vec::new() } else { ticad_conn::compute(b, idx).ratsnest };
+    for part in parts {
+        out.extend(part);
+    }
     // Kinds the project sets to "ignore" are never reported (KiCad rule_severities).
     out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
-    if !opt.skip_unconnected {
-        for e in ticad_conn::compute(b, idx).ratsnest {
-            out.push(Violation {
-                kind: "unconnected_items",
-                items: vec![e.a_item, e.b_item],
-                pos: e.a,
-                layer: None,
-                required: None,
-                actual: Some(e.length as Nm),
-            });
-        }
+    for e in unconnected {
+        out.push(Violation {
+            kind: "unconnected_items",
+            items: vec![e.a_item, e.b_item],
+            pos: e.a,
+            layer: None,
+            required: None,
+            actual: Some(e.length as Nm),
+        });
     }
     sort_violations(b, &mut out);
     out
