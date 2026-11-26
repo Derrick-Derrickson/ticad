@@ -41,8 +41,10 @@ use ticad_model::{Board, LayerId, Point, Rect, TrackGeom};
 /// The operations, in report order.
 pub const OPS: [&str; 4] = ["drc", "zone_fill", "connectivity", "fab_output"];
 
-/// Timed repeats per worker count (the report keeps the fastest).
-pub const REPEATS: usize = 3;
+/// Timed repeats per worker count (the report keeps the fastest). Seven, not three: on a shared
+/// machine one foreign burst can slow every repeat of a short operation (connectivity takes about
+/// 0.13 s at six workers), and interference only ever adds time, so more repeats only remove noise.
+pub const REPEATS: usize = 7;
 
 /// One operation at one worker count.
 #[derive(Clone, Debug, PartialEq)]

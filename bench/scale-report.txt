@@ -6,7 +6,7 @@ build. Command, for both runs below:
   ticad bench scale REF --threads 1..6 --pin-physical --max-serial 0.10 --wait-quiet 1500 \
         --quiet-cpu 20 --quiet-gpu 101 --quiet-run-queue 6 --settle 20 --quiet-attempts 5
 Pinning: each of the P = 6 workers on its own physical core (one logical CPU per core, hyperthread
-siblings unused). Each count 1..6 was measured three times after a warm-up and the fastest time is
+siblings unused). Each count 1..6 was measured three times (REPEATS = 3 then; 7 since the stage 1 gate, see the end) after a warm-up and the fastest time is
 reported; the fit uses all six counts. The speed-up bound is taken at 6 threads.
 Load conditions: the guard sampled the machine once a second during the run and each run was valid
 (no sample over the limits). Limits used: foreign cpu busy under 20 per cent of the machine (default 10),
@@ -154,3 +154,51 @@ fraction at most 0.10, identity `same` everywhere, run valid under the quiet-mac
 threads pinned to separate physical cores), and the zone_fill one-thread time is within 8 per cent
 of the pre-change serial time, with the fit on the pre-change basis also under 0.10 at 3 to 6
 threads.
+
+
+== STAGE 1 GATE RE-MEASUREMENT (2026-11-26, scripts/scale_check.sh, same machine and limits)
+At the gate, one run with REPEATS = 3 fitted connectivity 0.113 and fab_output 0.112: a single
+2-thread connectivity point was 0.301 s against a usual 0.266 s (foreign burst), while two other
+runs passed (connectivity 0.080 and 0.092, fab_output 0.066 and 0.084). Interference only adds
+time, so REPEATS was raised to 7 (crates/ticad-agent/src/scale.rs); the bound stays 0.10. Three
+consecutive runs with REPEATS = 7, all passing:
+  run 1: drc=0.070 zone_fill=0.048 connectivity=0.083 fab_output=0.070
+  run 2: drc=0.062 zone_fill=0.047 connectivity=0.081 fab_output=0.065
+  run 3: drc=0.084 zone_fill=0.054 connectivity=0.087 fab_output=0.071
+The last run in full:
+load samples valid: 375 samples, max foreign cpu busy 17.4 per cent, max foreign run queue 5
+physical cores 6 (logical 12); workers pinned: one physical core each
+board refboard.kicad_pcb (timed)
+load 0.810 s (not bounded)
+index build 0.267 s (not bounded)
+speed-up bound applies at 6 threads (cores available 12)
+operation     threads   time (s)   speed-up  serial frac  identity
+drc                 1      1.686      1.00x            -  same
+zone_fill           1     15.409      1.00x            -  same
+connectivity        1      0.502      1.00x            -  same
+fab_output          1      1.269      1.00x            -  same
+drc                 2      0.887      1.90x        0.053  same
+zone_fill           2      7.862      1.96x        0.020  same
+connectivity        2      0.263      1.91x        0.047  same
+fab_output          2      0.666      1.91x        0.050  same
+drc                 3      0.643      2.62x        0.072  same
+zone_fill           3      5.552      2.78x        0.040  same
+connectivity        3      0.188      2.67x        0.061  same
+fab_output          3      0.486      2.61x        0.075  same
+drc                 4      0.565      2.98x        0.114  same
+zone_fill           4      4.591      3.36x        0.064  same
+connectivity        4      0.161      3.11x        0.096  same
+fab_output          4      0.374      3.40x        0.059  same
+drc                 5      0.438      3.85x        0.075  same
+zone_fill           5      3.710      4.15x        0.051  same
+connectivity        5      0.140      3.58x        0.099  same
+fab_output          5      0.331      3.83x        0.076  same
+drc                 6      0.405      4.16x        0.088  same
+zone_fill           6      3.460      4.45x        0.069  same
+connectivity        6      0.126      3.99x        0.101  same
+fab_output          6      0.297      4.28x        0.080  same
+serial fraction fitted over threads 1,2,3,4,5,6
+fit drc           0.084
+fit zone_fill     0.054
+fit connectivity  0.087
+fit fab_output    0.071
