@@ -105,11 +105,14 @@ class CiWiring(unittest.TestCase):
         self.assertNotIn("paths", on["push"])
         job = scale["jobs"]["scaling"]
         self.assertIn("self-hosted", job["runs-on"])
-        self.assertTrue(job.get("continue-on-error"), "reports without failing until T1.149")
+        self.assertFalse(job.get("continue-on-error", False), "the scaling bound is enforced (T1.149)")
         scale_run = "\n".join(s.get("run", "") for s in job["steps"])
         self.assertIn("scripts/scale_check.sh", scale_run)
         script = (ROOT / "scripts/scale_check.sh").read_text()
-        self.assertIn('--threads 1,2,4,8 --check --min-speedup 5 --wait-quiet "$WAIT_S"', script)
+        self.assertIn('--threads "1..$P" --pin-physical --max-serial 0.10', script)
+        self.assertIn('--wait-quiet "$WAIT_S" --quiet-cpu 20 --quiet-gpu 101 --quiet-run-queue 6', script)
+        self.assertIn("--settle 20 --quiet-attempts 5", script)
+        self.assertNotIn("--min-speedup 5", script, "the bound is the serial fraction, not a 5x speed-up")
         self.assertIn("77", script, "exit 3 (not quiet in time) maps to not measured")
 
         # The quiet-machine wait is explicit: the workflow's SCALE_WAIT_S is the value the script

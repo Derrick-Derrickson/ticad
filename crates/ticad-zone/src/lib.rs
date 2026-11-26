@@ -472,7 +472,9 @@ const OPEN_STRIPS_MAX: usize = 64;
 /// number of vertices (the work of an opening is the arcs at the vertices, and a fill's vertices
 /// are far from evenly spread); they depend on the fill only, not on the thread count.
 fn open_in_strips(fill: Polys, half: f64) -> Polys {
-    let margin = (half * 4.0).ceil() as i64 + 10_000;
+    // The opening at a point depends on the fill within twice `half` of it (the deflate reaches
+    // `half` and the inflate another `half`); 30 um more covers the arc approximation.
+    let margin = (half * 2.0).ceil() as i64 + 30_000;
     // Vertical extent of each ring, computed once before the fan-out.
     let rings: Vec<(f64, f64, Vec<P>)> = fill
         .rings()
