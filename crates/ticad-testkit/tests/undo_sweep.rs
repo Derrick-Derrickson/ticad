@@ -80,6 +80,10 @@ const RULE: &str = "rule.add fine_pitch clearance \"A.NetClass=='fine'\" - \"min
 const RULE_SET: &str = "ruleset.define fine \"clearance=0.15 track_width=0.15\"";
 /// The variant `Production`, which the variant commands act on.
 const VARIANT: &str = "variant.add Production";
+/// The net group `wf_bus` of the first two named nets, which the matched-group commands act on.
+const NET_GROUP_BUS: &str = "netgroup.define wf_bus {N0},{N1}";
+/// The matched group of `wf_bus`, by length from its longest member, within 0.5 mm.
+const MATCHED_BUS: &str = "matched.set wf_bus length longest 0.5";
 
 /// A swept command whose line needs a precondition or names the board's own objects. `setup`
 /// lines run first, in order, and are undone after the command; `line` is the command's line.
@@ -109,6 +113,9 @@ const CASES: &[Case] = &[
     Case { id: "group.move", setup: &[GROUP], line: "group.move pair 1 2" },
     Case { id: "group.remove", setup: &[GROUP], line: "group.remove pair {U1}" },
     Case { id: "netgroup.define", setup: &[], line: "netgroup.define DDR_DQ {N0},{N1}" },
+    Case { id: "clearance.clear_pair", setup: &["clearance.set_pair via track 0.3mm"], line: "clearance.clear_pair via track" },
+    Case { id: "matched.delete", setup: &[NET_GROUP_BUS, MATCHED_BUS], line: "matched.delete wf_bus" },
+    Case { id: "matched.set", setup: &[NET_GROUP_BUS], line: MATCHED_BUS },
     Case { id: "object.remove", setup: &[], line: "object.remove {U0}" },
     Case { id: "object.set", setup: &[], line: "object.set {R0}.1 Number=A1 Size=0.5mm 0.6mm" },
     Case { id: "pinpair.define", setup: &[], line: "pinpair.define clk_pads {NP} {P0} {P1}" },

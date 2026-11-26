@@ -12,13 +12,15 @@ use ticad_engine::{Engine, Reply};
 use ticad_geom::{CopperIndex, CopperItem, ItemRef as GeomRef};
 use ticad_model::board::Board;
 use ticad_model::diffpair::define_pair;
-use ticad_model::netgroup::{Member, NetGroup};
+use ticad_model::netgroup::{MatchedGroup, Measure, Member, NetGroup, Reference};
 use ticad_model::reflect::Value as Reflect;
 use ticad_model::units::Nm;
 use ticad_model::{to_mm, LayerId};
 use ticad_rules::exchange::{
     comp_class_names, export_text, group_names, plan_import, select, Mode,
 };
+use ticad_rules::groups::within_tolerance;
+use ticad_rules::pairs::ObjectType;
 use ticad_rules::pinpair::define as define_pin_pair;
 use ticad_rules::precedence;
 use ticad_rules::sets::{Assignee, RuleSets, SetValues};
@@ -340,6 +342,137 @@ fn netgroup_define(e: &mut Engine, name: &str, members: &str) -> Result<String, 
     Ok(format!("defined net group {name}"))
 }
 
+/// The object type a clearance cell names (REQ_RUL_031), or the list of the names that are valid.
+fn object_type_named(cmd: &str, name: &str) -> Result<(), String> {
+    if ObjectType::parse(name).is_some() {
+        return Ok(());
+    }
+    let names: Vec<&str> = ObjectType::ALL.iter().map(|t| t.as_str()).collect();
+    Err(format!("{cmd}: {name} is not an object type ({})", names.join(", ")))
+}
+
+/// Whether the cells `(x, y)` and `(a, b)` name the same unordered pair of object types.
+fn same_pair(x: &str, y: &str, a: &str, b: &str) -> bool {
+    (x == a && y == b) || (x == b && y == a)
+}
+
+/// Replace the object-pair clearance table as one undoable commit (REQ_RUL_031).
+fn set_pair_table(e: &mut Engine, pairs: &[(String, String, Nm)]) -> Result<(), String> {
+    let text = serde_json::to_string(pairs).map_err(|x| x.to_string())?;
+    e.apply(vec![Op::SetSetting { path: "rules.clearance_pairs".into(), value: Reflect::Str(text) }]).map_err(|x| x.0)
+}
+
+/// Set the clearance between object types `a` and `b` to `clearance` (a length), replacing the
+/// cell the unordered pair already has.
+fn clearance_set_pair(e: &mut Engine, a: &str, b: &str, clearance: Nm) -> Result<String, String> {
+    object_type_named("clearance.set_pair", a)?;
+    object_type_named("clearance.set_pair", b)?;
+    if clearance < 0 {
+        return Err("clearance.set_pair: the clearance cannot be negative".into());
+    }
+    let mut pairs = e.board().map_err(|x| x.0)?.rules.clearance_pairs.clone();
+    pairs.retain(|(x, y, _)| !same_pair(x, y, a, b));
+    pairs.push((a.to_owned(), b.to_owned(), clearance));
+    set_pair_table(e, &pairs)?;
+    Ok(format!("clearance between {a} and {b} set to {} mm", to_mm(clearance)))
+}
+
+/// Remove the clearance cell of the unordered pair `a`, `b`; the board default applies again.
+fn clearance_clear_pair(e: &mut Engine, a: &str, b: &str) -> Result<String, String> {
+    object_type_named("clearance.clear_pair", a)?;
+    object_type_named("clearance.clear_pair", b)?;
+    let mut pairs = e.board().map_err(|x| x.0)?.rules.clearance_pairs.clone();
+    let before = pairs.len();
+    pairs.retain(|(x, y, _)| !same_pair(x, y, a, b));
+    if pairs.len() == before {
+        return Err(format!("clearance.clear_pair: no clearance is set between {a} and {b}"));
+    }
+    set_pair_table(e, &pairs)?;
+    Ok(format!("cleared the clearance between {a} and {b}"))
+}
+
+/// A measure word as its matched-group measure (`length` or `delay`).
+fn measure_named(cmd: &str, name: &str) -> Result<Measure, String> {
+    match name {
+        "length" => Ok(Measure::Length),
+        "delay" => Ok(Measure::Delay),
+        _ => Err(format!("{cmd}: the measure is length or delay, not {name}")),
+    }
+}
+
+/// A number of a measure's unit as the stored value: millimetres for a length (nanometres), and
+/// picoseconds for a delay.
+fn measured(cmd: &str, m: Measure, text: &str) -> Result<i64, String> {
+    let v: f64 = text.trim().parse().ok().filter(|v: &f64| v.is_finite()).ok_or_else(|| format!("{cmd}: {text} is not a number"))?;
+    Ok(match m {
+        Measure::Length => ticad_model::mm_f64(v),
+        Measure::Delay => v.round() as i64,
+    })
+}
+
+/// A value of a measure for display: millimetres or picoseconds.
+fn shown(m: Measure, v: i64) -> String {
+    match m {
+        Measure::Length => format!("{} mm", to_mm(v)),
+        Measure::Delay => format!("{v} ps"),
+    }
+}
+
+/// Define or change the matched group of the net group `group` (REQ_RTE_069): the measure, the
+/// reference (`longest`, or a value of the measure) and the tolerance of the measure. One commit.
+fn matched_set(e: &mut Engine, group: &str, measure: &str, reference: &str, tolerance: &str) -> Result<String, String> {
+    let b = e.board().map_err(|x| x.0)?;
+    if b.net_groups.group(group).is_none() {
+        return Err(format!("matched.set: no net group named {group}"));
+    }
+    let m = measure_named("matched.set", measure)?;
+    let reference = if reference == "longest" { Reference::Longest } else { Reference::Target(measured("matched.set", m, reference)?) };
+    let tol = measured("matched.set", m, tolerance)?;
+    if tol < 0 {
+        return Err("matched.set: the tolerance cannot be negative".into());
+    }
+    let cell = MatchedGroup { group: group.to_owned(), measure: m, reference, tolerance: tol };
+    let mut groups = b.net_groups.clone();
+    match groups.matched.iter().position(|x| x.group == group) {
+        Some(k) => groups.matched[k] = cell,
+        None => groups.matched.push(cell),
+    }
+    e.apply(vec![Op::SetNetGroups(groups)]).map_err(|x| x.0)?;
+    Ok(format!("matched group {group} set: {measure} within {} of the reference", shown(m, tol)))
+}
+
+/// Delete the matched group of the net group `group`; the net group itself stays. One commit.
+fn matched_delete(e: &mut Engine, group: &str) -> Result<String, String> {
+    let b = e.board().map_err(|x| x.0)?;
+    let mut groups = b.net_groups.clone();
+    let k = groups.matched.iter().position(|x| x.group == group).ok_or_else(|| format!("matched.delete: no matched group for {group}"))?;
+    groups.matched.remove(k);
+    e.apply(vec![Op::SetNetGroups(groups)]).map_err(|x| x.0)?;
+    Ok(format!("deleted the matched group of {group}"))
+}
+
+/// Report, for each given value of the matched group's measure, whether it is within the group's
+/// tolerance (`within_tolerance`). The values are the members' lengths in mm or delays in ps; the
+/// measuring of the board is not done here.
+fn matched_check(e: &Engine, group: &str, values: &str) -> Result<String, String> {
+    let b = e.board().map_err(|x| x.0)?;
+    let m = b.net_groups.matched.iter().find(|x| x.group == group).ok_or_else(|| format!("matched.check: no matched group for {group}"))?;
+    let vals = values.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| measured("matched.check", m.measure, s)).collect::<Result<Vec<i64>, String>>()?;
+    let within = within_tolerance(m, &vals);
+    if within.is_empty() {
+        return Err("matched.check: give at least one value".into());
+    }
+    let reference = match m.reference {
+        Reference::Longest => vals.iter().copied().max().unwrap_or_default(),
+        Reference::Target(t) => t,
+    };
+    let mut out = format!("matched group {group}: reference {}, tolerance {}", shown(m.measure, reference), shown(m.measure, m.tolerance));
+    for (k, (v, ok)) in vals.iter().zip(&within).enumerate() {
+        out.push_str(&format!("\nmember {}: {} {}", k + 1, shown(m.measure, *v), if *ok { "within" } else { "outside" }));
+    }
+    Ok(out)
+}
+
 pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("rules.export", "Export rules");
     s.description = "Write the complete rule set, or only the rules and net classes that the words in `select` name (a rule name, a rule kind, a net class or a net group), to the rules file `file` together with the net classes they depend on.".into();
@@ -512,7 +645,57 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.keywords = ["net", "group", "match", "length"].iter().map(|k| k.to_string()).collect();
     s.params = vec![req("name"), req("members")];
     s.example = Some("netgroup.define DDR_DQ /DQ0,/DQ1,/DQ2".into());
-    reg.register(s, Box::new(|e: &mut Engine, p| done(netgroup_define(e, &arg(p, "name"), &arg(p, "members")))))
+    reg.register(s, Box::new(|e: &mut Engine, p| done(netgroup_define(e, &arg(p, "name"), &arg(p, "members")))))?;
+
+    let mut s = CommandSpec::new("clearance.set_pair", "Set a clearance between object types");
+    s.description = "Set the clearance between the object types `a` and `b` (track, smd_pad, th_pad, via, zone, hole, text or board_outline) to `mm`, replacing the value that pair had; the order of `a` and `b` does not matter.".into();
+    s.menu = Some("Edit/Rules/Clearance pairs".into());
+    s.keywords = ["clearance", "pair", "matrix", "object", "type", "rule"].iter().map(|k| k.to_string()).collect();
+    s.params = vec![req("a"), req("b"), ParamSpec::required("mm", ParamType::Length).unit("mm")];
+    s.example = Some("clearance.set_pair via track 0.3mm".into());
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p| {
+            let clearance = p.length("mm").unwrap_or_default();
+            done(clearance_set_pair(e, &arg(p, "a"), &arg(p, "b"), clearance))
+        }),
+    )?;
+
+    let mut s = CommandSpec::new("clearance.clear_pair", "Clear a clearance between object types");
+    s.description = "Remove the clearance set between the object types `a` and `b`, so that the board default applies to that pair again.".into();
+    s.menu = Some("Edit/Rules/Clearance pairs".into());
+    s.keywords = ["clearance", "pair", "matrix", "clear", "remove", "rule"].iter().map(|k| k.to_string()).collect();
+    s.params = vec![req("a"), req("b")];
+    s.example = Some("clearance.clear_pair via track".into());
+    reg.register(s, Box::new(|e: &mut Engine, p| done(clearance_clear_pair(e, &arg(p, "a"), &arg(p, "b")))))?;
+
+    let mut s = CommandSpec::new("matched.set", "Set a matched group");
+    s.description = "Define or change the matched group of the net group `group`: `measure` is length or delay, `reference` is longest or a value the members are held to, and `tolerance` is the allowed difference (mm for a length, ps for a delay).".into();
+    s.menu = Some("Edit/Net group/Matched group".into());
+    s.keywords = ["matched", "group", "length", "delay", "skew", "tolerance", "match"].iter().map(|k| k.to_string()).collect();
+    s.params = vec![req("group"), req("measure"), req("reference"), req("tolerance")];
+    s.example = Some("matched.set DDR_DQ length longest 0.5".into());
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p| done(matched_set(e, &arg(p, "group"), &arg(p, "measure"), &arg(p, "reference"), &arg(p, "tolerance")))),
+    )?;
+
+    let mut s = CommandSpec::new("matched.delete", "Delete a matched group");
+    s.description = "Delete the matched group of the net group `group`; the net group itself is kept.".into();
+    s.menu = Some("Edit/Net group/Matched group".into());
+    s.keywords = ["matched", "group", "delete", "remove", "tolerance"].iter().map(|k| k.to_string()).collect();
+    s.params = vec![req("group")];
+    s.example = Some("matched.delete DDR_DQ".into());
+    reg.register(s, Box::new(|e: &mut Engine, p| done(matched_delete(e, &arg(p, "group")))))?;
+
+    let mut s = CommandSpec::new("matched.check", "Check values against a matched group");
+    s.description = "Report, for each comma-separated value (mm for a length group, ps for a delay group), whether it lies within the tolerance of the matched group `group`.".into();
+    s.menu = Some("Tools/Inspect".into());
+    s.keywords = ["matched", "group", "check", "tolerance", "length", "skew"].iter().map(|k| k.to_string()).collect();
+    s.read_only = true;
+    s.params = vec![req("group"), req("values")];
+    s.example = Some("matched.check DDR_DQ 10.0,10.4,9.0".into());
+    reg.register(s, Box::new(|e: &mut Engine, p| done(matched_check(e, &arg(p, "group"), &arg(p, "values")))))
 }
 
 /// Most rules listed per layer or per kind by the explain commands (`limit`, default 10).
@@ -544,6 +727,8 @@ fn copper_uuid(b: &Board, it: GeomRef) -> Option<&str> {
         GeomRef::Graphic(i) => b.graphics.nth(i as usize)?.uuid.as_str(),
         GeomRef::FpGraphic { fp, idx } => b.footprints.nth(fp as usize)?.graphics.get(idx as usize)?.uuid.as_str(),
         GeomRef::Text(t) => b.texts.nth(t as usize)?.uuid.as_str(),
+        GeomRef::Barcode(i) => b.barcodes.nth(i as usize)?.uuid.as_str(),
+        GeomRef::FpBarcode { fp, idx } => b.footprints.nth(fp as usize)?.barcodes.get(idx as usize)?.uuid.as_str(),
     })
 }
 

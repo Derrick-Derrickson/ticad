@@ -84,6 +84,10 @@ const CASES: &[Case] = &[
     Case { id: "variant.set", pre: &["variant.add Production", "variant.select Production"], line: None },
     Case { id: "rules.load_profile", pre: &[], line: Some("rules.load_profile {REPO}/examples/profiles/generic-class2.toml") },
     Case { id: "stack.set_material", pre: &[], line: Some("stack.set_material \"dielectric 1\" \"Generic FR-4\" {REPO}/examples/materials/generic.toml") },
+    Case { id: "clearance.clear_pair", pre: &["clearance.set_pair via track 0.3mm"], line: None },
+    Case { id: "matched.check", pre: &["netgroup.define bus {NP}", "matched.set bus length longest 0.5"], line: Some("matched.check bus 10.0,10.4,9.0") },
+    Case { id: "matched.delete", pre: &["netgroup.define bus {NP}", "matched.set bus length longest 0.5"], line: Some("matched.delete bus") },
+    Case { id: "matched.set", pre: &["netgroup.define bus {NP}"], line: Some("matched.set bus length longest 0.5") },
 ];
 
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.
