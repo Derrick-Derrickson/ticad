@@ -12,7 +12,7 @@ pub mod silk;
 
 use ticad_model::annot::vars::resolved_graphic;
 use rayon::prelude::*;
-use ticad_geom::par::{par_items, par_tiles, Cancelled, NoCtx, TaskCtx};
+use ticad_geom::par::{one_task, par_items, par_tiles, Cancelled, NoCtx, TaskCtx};
 use ticad_geom::prim::{gap, seg_seg, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
@@ -146,22 +146,27 @@ pub fn run_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, ctx: &dyn TaskCtx)
 }
 
 fn run_core(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_gpu::CapsuleBroadphase>, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    let mut out = match gpu {
+    let out = match gpu {
         Some(bp) => copper_clearance_gpu(b, idx, bp, opt),
         None => copper_clearance_in(b, idx, opt, DRC_TILE, ctx)?,
     };
     // KiCad reports an item pair once, not once per shared layer. The entry kept is the first in
-    // the stable key order, so it does not depend on the order the tasks finished in.
-    sort_violations(b, &mut out);
-    let mut seen = std::collections::HashSet::new();
-    out.retain(|v| {
-        let mut k = v.items.clone();
-        k.sort();
-        seen.insert((v.kind, k))
-    });
+    // the stable key order, so it does not depend on the order the tasks finished in. A serial
+    // stretch: under a scheduler it is one task, so its length is in the longest task.
+    let out = one_task(ctx, move || {
+        let mut out = out;
+        sort_violations(b, &mut out);
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|v| {
+            let mut k = v.items.clone();
+            k.sort();
+            seen.insert((v.kind, k))
+        });
+        out
+    })?;
     // The rule checks after the clearance search are independent of each other, and so is the
-    // unconnected-items pass: each runs as a task, and the results are appended in the fixed order
-    // below, so the list is the one the serial sequence gave (T1.153).
+    // unconnected-items pass. The results are appended in the fixed order below, so the list is
+    // the one the serial sequence gave (T1.153).
     let misc: [&(dyn Fn() -> Vec<Violation> + Sync); 6] = [
         &|| edge_clearance(b, idx, opt),
         &|| sizes(b),
@@ -170,28 +175,40 @@ fn run_core(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_g
         &|| silk::silk_edge_clearance(b),
         &|| silk::silk_over_copper(b),
     ];
-    // The rule checks run as tasks of `ctx`, then the unconnected-items pass. They run one after
-    // the other, not beside each other as a `rayon::join`: a scheduled task must stay on the job's
-    // own stack (ARCH_CORE_004), and a join would start it on a pool worker.
-    let parts = par_items(&misc, ctx, |_, t, _| t())?;
-    let unconnected = if opt.skip_unconnected { Vec::new() } else { ticad_conn::compute(b, idx).ratsnest };
-    for part in parts {
-        out.extend(part);
-    }
-    // Kinds the project sets to "ignore" are never reported (KiCad rule_severities).
-    out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
-    for e in unconnected {
-        out.push(Violation {
-            kind: "unconnected_items",
-            items: vec![e.a_item, e.b_item],
-            pos: e.a,
-            layer: None,
-            required: None,
-            actual: Some(e.length as Nm),
-        });
-    }
-    sort_violations(b, &mut out);
-    Ok(out)
+    let unconnected_pass = || if opt.skip_unconnected { Vec::new() } else { ticad_conn::compute(b, idx).ratsnest };
+    let (parts, unconnected) = if ctx.scheduled() {
+        // Under a scheduler each rule check is a task of the job's scope, then the unconnected
+        // pass is one task. A scheduled task must stay on the job's own stack (ARCH_CORE_004), so
+        // nothing here starts pool work with `rayon::join`.
+        let parts = par_items(&misc, ctx, |_, t, _| t())?;
+        (parts, one_task(ctx, unconnected_pass)?)
+    } else {
+        // The plain path overlaps the rule checks with the unconnected pass on the pool.
+        rayon::join(
+            || par_items(&misc, &NoCtx, |_, t, _| t()).expect("no cancellation"),
+            unconnected_pass,
+        )
+    };
+    one_task(ctx, move || {
+        let mut out = out;
+        for part in parts {
+            out.extend(part);
+        }
+        // Kinds the project sets to "ignore" are never reported (KiCad rule_severities).
+        out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
+        for e in unconnected {
+            out.push(Violation {
+                kind: "unconnected_items",
+                items: vec![e.a_item, e.b_item],
+                pos: e.a,
+                layer: None,
+                required: None,
+                actual: Some(e.length as Nm),
+            });
+        }
+        sort_violations(b, &mut out);
+        out
+    })
 }
 
 /// Key of a violation for the stable order of the list: check, layer, position, item UUIDs and
@@ -599,9 +616,13 @@ pub fn copper_clearance_with_tile(b: &Board, idx: &CopperIndex, opt: &DrcOptions
 /// `copper_clearance_with_tile` with its tile tasks run through `ctx` (see [`run_in`]).
 pub fn copper_clearance_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, tile: Nm, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     assert!(tile > 0, "tile size must be positive");
-    let mut res = Resolver::new(b);
-    let max_clear = res.max_clearance(b);
-    prime(&mut res, b, idx, opt, max_clear);
+    // The resolver and its priming are one serial stretch (priming uses the pool inside it).
+    let (res, max_clear) = one_task(ctx, || {
+        let mut res = Resolver::new(b);
+        let max_clear = res.max_clearance(b);
+        prime(&mut res, b, idx, opt, max_clear);
+        (res, max_clear)
+    })?;
     cpu_pairs(b, idx, &res, max_clear, opt, false, tile, ctx)
 }
 

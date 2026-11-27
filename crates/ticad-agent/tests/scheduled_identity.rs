@@ -37,6 +37,9 @@ fn scheduled_drc_and_fill_identical_at_any_thread_count() {
     let idx = Arc::new(CopperIndex::build(&board));
     let drc = ticad_drc::run(&board, &idx, &DrcOptions::default());
     let (fill, _) = ticad_zone::fill_all(&board);
+    // The identity is trivial on an empty result: the board must have fill and violations.
+    assert!(fill.iter().any(|z| !z.is_empty()), "the board has no zone fill");
+    assert!(!drc.is_empty(), "the board has no DRC violations");
     for threads in [1, 2, 8] {
         let jobs = Jobs::new(threads);
         let (b, i) = (board.clone(), idx.clone());
@@ -51,5 +54,6 @@ fn scheduled_drc_and_fill_identical_at_any_thread_count() {
         let scheduled_fill = fill_job.recv().unwrap().unwrap();
         assert_eq!(scheduled_drc, drc, "DRC differs from the plain run at {threads} threads");
         assert_eq!(scheduled_fill, fill, "zone fill differs from the plain run at {threads} threads");
+        assert!(!scheduled_drc.is_empty() && scheduled_fill.iter().any(|z| !z.is_empty()), "scheduled results are empty at {threads} threads");
     }
 }

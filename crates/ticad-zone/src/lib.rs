@@ -5,7 +5,7 @@
 //! gaps + spokes, then island removal and min-width opening; results are fractured into
 //! single outlines (KiCad's `filled_polygon` form).
 
-use ticad_geom::par::{par_items, Cancelled, NoCtx, TaskCtx};
+use ticad_geom::par::{one_task, par_items, Cancelled, NoCtx, TaskCtx};
 use ticad_rules::Resolver;
 use ticad_rules::Subject;
 use ticad_geom::poly::{self, End, Join, Polys, Rule};
@@ -219,12 +219,16 @@ fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(Vec<Vec<
     // entries have no fill of their own here, so the output is cut back to the board's zones.
     // Limitation (follow-up): copper zones inside a footprint are read and kept but not filled;
     // their fills would need a footprint-frame home and write-back here. Only keep-outs act.
-    let view = orig.with_footprint_keepouts();
+    // The serial stretches of setup: under a scheduler each is one task of the job's scope.
+    let view = one_task(ctx, || orig.with_footprint_keepouts())?;
     let b: &Board = &view;
-    let idx = CopperIndex::build(&strip_fills(b));
-    let mut res = Resolver::new(b);
+    let idx = one_task(ctx, || CopperIndex::build(&strip_fills(b)))?;
     // Every obstacle is a candidate of some zone: the whole table is primed before the fills.
-    res.prime_items(b, &idx, &(0..idx.items.len() as u32).collect::<Vec<_>>());
+    let res = one_task(ctx, || {
+        let mut res = Resolver::new(b);
+        res.prime_items(b, &idx, &(0..idx.items.len() as u32).collect::<Vec<_>>());
+        res
+    })?;
     let board = board_region(b);
     let edge_clear = b.rules.min_copper_edge_clearance as f64;
     let board_inset = board.as_ref().map(|r| poly::offset(r.clone(), -edge_clear, Join::Round));
@@ -248,8 +252,10 @@ fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(Vec<Vec<
         // Temporaries (Clipper paths, point vectors) use the global allocator, not the worker's
         // `Scratch`: that holds integer points and bytes only (see T1.052 in the stage plan).
         let results: Vec<(usize, LayerId, Polys)> = par_items(&units, ctx, |_, &(zi, l), _| {
-            (zi, l, fill_zone_layer(b, &idx, &res, zi, l, board_inset.as_ref(), &done, span))
-        })?;
+            fill_zone_layer(b, &idx, &res, zi, l, board_inset.as_ref(), &done, span, ctx).map(|p| (zi, l, p))
+        })?
+        .into_iter()
+        .collect::<Result<_, Cancelled>>()?;
         done.extend(results);
     }
     // Each (zone, layer) result is fractured by its own task; they are added in wave order.
@@ -281,12 +287,13 @@ fn zone_subject(zi: usize, z: &Zone) -> Subject<'static> {
     Subject { item: ItemRef::ZoneFill { zone: zi as u32, fill: 0 }, net: z.net, prims: &[] }
 }
 
-// Eight arguments: the inputs are the board snapshot, the index, the resolver and the wave state.
+// Nine arguments: the inputs are the board snapshot, the index, the resolver, the wave state and
+// the task runner. A tall zone's strips run as tasks of `ctx` (T1.158).
 #[allow(clippy::too_many_arguments)]
-fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: LayerId, board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64) -> Polys {
+fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: LayerId, board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64, ctx: &dyn TaskCtx) -> Result<Polys, Cancelled> {
     let z = &b.zones[zi];
     if z.outline.is_empty() {
-        return Polys::new();
+        return Ok(Polys::new());
     }
     let rings: Vec<Vec<P>> = z.outline.iter().map(|r| smooth(&r.iter().map(|p| P::from(*p)).collect::<Vec<_>>(), z.smoothing.as_ref())).collect();
     let mut region = poly::union(Polys::from(rings), Polys::new(), Rule::EvenOdd);
@@ -438,7 +445,7 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
     // (the fill's outline) lies inside `zb`, so the difference and the spoke clip below do not
     // see the dropped part, and `remove_islands` does not use the knockouts.
     let strips = strip_rects(zb, span);
-    let knock = if strips.len() > 1 { union_in_strips(knock, &strips) } else { poly::union_all(knock) };
+    let knock = if strips.len() > 1 { union_in_strips_in(knock, &strips, ctx)? } else { poly::union_all(knock) };
     let mut all = knock.clone();
     all.extend(gaps);
     let all = poly::union_all(all);
@@ -449,7 +456,7 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
         if strips.len() > 1 {
             // A tall zone is opened strip by strip (T1.153: the opening was one serial pass of
             // about a second and a half per zone layer, most of the fill time).
-            fill = open_in_strips(fill, half);
+            fill = open_in_strips(fill, half, ctx)?;
         } else {
             let d = poly::offset(fill, -half, Join::Round);
             fill = poly::offset(d, half, Join::Round);
@@ -465,7 +472,7 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
     if z.island_removal != 1 {
         fill = remove_islands(b, idx, z, l, fill);
     }
-    fill
+    Ok(fill)
 }
 
 /// Most vertices of the fill that one strip of [`open_in_strips`] is meant to take.
@@ -480,7 +487,7 @@ const OPEN_STRIPS_MAX: usize = 64;
 /// The cut lines are the quantiles of the vertex heights, so that each strip holds about the same
 /// number of vertices (the work of an opening is the arcs at the vertices, and a fill's vertices
 /// are far from evenly spread); they depend on the fill only, not on the thread count.
-fn open_in_strips(fill: Polys, half: f64) -> Polys {
+fn open_in_strips(fill: Polys, half: f64, ctx: &dyn TaskCtx) -> Result<Polys, Cancelled> {
     // The opening at a point depends on the fill within twice `half` of it (the deflate reaches
     // `half` and the inflate another `half`); 30 um more covers the arc approximation.
     let margin = (half * 2.0).ceil() as i64 + 30_000;
@@ -495,7 +502,7 @@ fn open_in_strips(fill: Polys, half: f64) -> Polys {
         .collect();
     let mut ys: Vec<f64> = rings.iter().flat_map(|r| r.2.iter().map(|p| p.y)).collect();
     if ys.is_empty() {
-        return fill;
+        return Ok(fill);
     }
     ys.sort_by(f64::total_cmp);
     let xs = rings.iter().flat_map(|r| r.2.iter().map(|p| p.x)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)));
@@ -508,9 +515,10 @@ fn open_in_strips(fill: Polys, half: f64) -> Polys {
     let strips: Vec<Rect> = bounds.windows(2).map(|w| Rect { min: ticad_model::Point::new(x0, w[0]), max: ticad_model::Point::new(x1, w[1]) }).collect();
     if strips.len() < 2 {
         // Too little fill to be worth cutting: the plain opening.
-        return poly::offset(poly::offset(fill, -half, Join::Round), half, Join::Round);
+        return Ok(poly::offset(poly::offset(fill, -half, Join::Round), half, Join::Round));
     }
-    let parts: Vec<Polys> = par_items(&strips, &NoCtx, |_, s, _| {
+    // One task per strip, under a scheduler: each strip is the unit a higher class waits for.
+    let parts: Vec<Polys> = par_items(&strips, ctx, |_, s, _| {
         let window = Rect { min: ticad_model::Point::new(s.min.x - margin, s.min.y - margin), max: ticad_model::Point::new(s.max.x + margin, s.max.y + margin) };
         let (y0, y1) = (window.min.y as f64, window.max.y as f64);
         let near: Vec<Vec<P>> = rings.iter().filter(|(lo, hi, _)| *hi >= y0 && *lo <= y1).map(|(_, _, r)| r.clone()).collect();
@@ -520,13 +528,12 @@ fn open_in_strips(fill: Polys, half: f64) -> Polys {
         let part = poly::intersection(Polys::from(near), Polys::ring(&rect_ring(window)), Rule::NonZero);
         let opened = poly::offset(poly::offset(part, -half, Join::Round), half, Join::Round);
         poly::intersection(opened, Polys::ring(&rect_ring(*s)), Rule::NonZero)
-    })
-    .expect("NoCtx never cancels");
+    })?;
     let mut all = Polys::new();
     for p in parts {
         all.extend(p);
     }
-    poly::union_all(all)
+    Ok(poly::union_all(all))
 }
 
 /// The strips of `zb` in order: horizontal bands of height `span`, bottom to top. Adjacent strips
@@ -561,12 +568,21 @@ fn rect_ring(r: Rect) -> Vec<P> {
 /// rings whose vertical extent overlaps it, in parallel; the clipped pieces are concatenated in
 /// strip order and unioned once, so the result does not depend on task timing.
 pub fn union_in_strips(knock: Polys, strips: &[Rect]) -> Polys {
-    union_in_strips_counted(knock, strips).0
+    union_in_strips_in(knock, strips, &NoCtx).expect("NoCtx never cancels")
+}
+
+/// `union_in_strips` with each strip run as a task of `ctx`.
+fn union_in_strips_in(knock: Polys, strips: &[Rect], ctx: &dyn TaskCtx) -> Result<Polys, Cancelled> {
+    union_strips_core(knock, strips, ctx).map(|(p, _)| p)
 }
 
 /// `union_in_strips`, and the number of knockout rings handed to the strips in total (the work
 /// count: each ring is handed to every strip its extent overlaps).
 pub fn union_in_strips_counted(knock: Polys, strips: &[Rect]) -> (Polys, usize) {
+    union_strips_core(knock, strips, &NoCtx).expect("NoCtx never cancels")
+}
+
+fn union_strips_core(knock: Polys, strips: &[Rect], ctx: &dyn TaskCtx) -> Result<(Polys, usize), Cancelled> {
     // Vertical extent of each ring, computed once before the fan-out.
     let rings: Vec<(f64, f64, Vec<P>)> = knock
         .rings()
@@ -576,7 +592,7 @@ pub fn union_in_strips_counted(knock: Polys, strips: &[Rect]) -> (Polys, usize) 
             (lo, hi, r)
         })
         .collect();
-    let parts: Vec<(Polys, usize)> = par_items(strips, &NoCtx, |_, s, _| {
+    let parts: Vec<(Polys, usize)> = par_items(strips, ctx, |_, s, _| {
         let (y0, y1) = (s.min.y as f64, s.max.y as f64);
         let near: Vec<Vec<P>> = rings.iter().filter(|(lo, hi, _)| *hi >= y0 && *lo <= y1).map(|(_, _, r)| r.clone()).collect();
         if near.is_empty() {
@@ -584,15 +600,14 @@ pub fn union_in_strips_counted(knock: Polys, strips: &[Rect]) -> (Polys, usize) 
         }
         let n = near.len();
         (poly::intersection(Polys::from(near), Polys::ring(&rect_ring(*s)), Rule::NonZero), n)
-    })
-    .expect("NoCtx never cancels");
+    })?;
     let mut joined = Polys::new();
     let mut work = 0;
     for (piece, n) in parts {
         work += n;
         joined.extend(piece);
     }
-    (poly::union_all(joined), work)
+    Ok((poly::union_all(joined), work))
 }
 
 fn text_bbox(g: &Graphic) -> Option<Vec<P>> {

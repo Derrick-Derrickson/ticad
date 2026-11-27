@@ -445,6 +445,38 @@ pub struct LatencyRun {
 }
 
 impl LatencyRun {
+    /// Judges this run against the T1.158 bounds: a snapshot answer under load within
+    /// [`SNAPSHOT_MAX_NS`], the longest task within [`TASK_MAX_NS`], and every interactive job's
+    /// start within the longest task plus [`START_SLACK_NS`]. The bounds are only meaningful when
+    /// the run was measured on a quiet machine (T1.151); the caller waits for one.
+    pub fn check(&self) -> Result<(), String> {
+        let mut fails = Vec::new();
+        if self.interactive_start_ns.is_empty() {
+            fails.push("no interactive job was started".to_string());
+        }
+        if self.task_max_ns == 0 {
+            fails.push("no DRC or fill task finished: the load is not real".to_string());
+        }
+        if self.loaded.max_ns > SNAPSHOT_MAX_NS {
+            fails.push(format!("a snapshot answer took {} ns under load; bound {SNAPSHOT_MAX_NS} ns", self.loaded.max_ns));
+        }
+        if self.task_max_ns > TASK_MAX_NS {
+            fails.push(format!("the longest DRC or fill task took {} ns; bound {TASK_MAX_NS} ns", self.task_max_ns));
+        }
+        let bound = self.task_max_ns + START_SLACK_NS;
+        for &d in &self.interactive_start_ns {
+            if d > bound {
+                fails.push(format!("an interactive job waited {d} ns to start; bound {bound} ns (longest task {} ns)", self.task_max_ns));
+                break;
+            }
+        }
+        if fails.is_empty() {
+            Ok(())
+        } else {
+            Err(fails.join("; "))
+        }
+    }
+
     /// A short human summary for the terminal.
     pub fn summary(&self) -> String {
         let ms = |ns: u64| ns as f64 / 1e6;
@@ -564,10 +596,21 @@ impl TaskCtx for TimedTasks<'_> {
         self.inner.cancelled()
     }
 
+    fn scheduled(&self) -> bool {
+        self.inner.scheduled()
+    }
+
     fn run_tasks(&self, n: usize, f: &(dyn Fn(usize) + Sync)) {
         self.inner.run_tasks(n, &|i| timed(self.max, || f(i)));
     }
 }
+
+/// Snapshot answers under load: at most this many ns (UIG-107, absolute).
+pub const SNAPSHOT_MAX_NS: u64 = 1_000_000;
+/// The longest DRC or fill task, serial stretches included: at most this many ns (T1.158).
+pub const TASK_MAX_NS: u64 = 50_000_000;
+/// Slack on top of the longest task for an interactive job's start (T1.158).
+pub const START_SLACK_NS: u64 = 5_000_000;
 
 /// Measures snapshot-query latency and interactive start latency on `board` with `threads`
 /// workers, issuing `queries` answers per phase. Timings are meaningful only when the caller has

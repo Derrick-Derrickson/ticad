@@ -20,6 +20,12 @@ pub trait TaskCtx: Sync {
     fn run_tasks(&self, n: usize, f: &(dyn Fn(usize) + Sync)) {
         (0..n).into_par_iter().with_max_len(1).for_each(|i| f(i));
     }
+    /// True when this context is a scheduler's job scope. Its tasks are timed and yield to higher
+    /// classes, so a kernel runs its serial stretches as tasks of the scope (see [`one_task`]) and
+    /// keeps its own pool work (`rayon::join`) for the plain path only.
+    fn scheduled(&self) -> bool {
+        false
+    }
 }
 
 /// Context for callers outside a job: never cancelled, never pauses.
@@ -94,6 +100,18 @@ pub fn pair_owner(item_a: usize, tile_a: usize, item_b: usize, tile_b: usize) ->
 
 thread_local! {
     static WORKER_SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default());
+}
+
+/// Runs `f` as one task of `ctx`, so a scheduler times it and a higher class waits for it at most
+/// (T1.158). A plain context calls `f` directly. Use it for a serial stretch of a kernel (a whole
+/// board operation, or a stage that calls rayon itself): its length is then the length of one task.
+pub fn one_task<R: Send>(ctx: &dyn TaskCtx, f: impl FnOnce() -> R + Send) -> Result<R, Cancelled> {
+    if !ctx.scheduled() {
+        return Ok(f());
+    }
+    let f = std::sync::Mutex::new(Some(f));
+    let mut out = run(&[()], ctx, &|_, _, _| (f.lock().unwrap().take().expect("one task"))())?;
+    Ok(out.pop().expect("one task, one result"))
 }
 
 fn run<T: Sync, R: Send>(

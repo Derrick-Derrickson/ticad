@@ -1,14 +1,21 @@
 //! Acceptance tests for `ticad bench latency` (T1.146, T1.158): interactive response under load at
 //! the scheduler level. The timing tests run only on a quiet machine (T1.151): on a busy one they
 //! print "not measured" and assert nothing, because the machine is shared with other people's
-//! long jobs. The absolute bounds are judged by `ticad bench latency` on the reference board.
+//! long jobs. The absolute bounds are judged by `LatencyRun::check` here and by `ticad bench
+//! latency` on the reference board (the required evidence for T1.158; a test board is too small to
+//! stand in for it). The timing tests share one lock: each runs its own load jobs, and two runs at
+//! once would disturb each other's quiet check and timings.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 use ticad_agent::quiet::{self, QuietSpec};
 use ticad_agent::refboard::{write, RefSpec};
-use ticad_agent::scale::measure_latency;
+use ticad_agent::scale::{measure_latency, START_SLACK_NS};
 use ticad_core::latency::LatencyReport;
+
+/// Held by every test that measures: the timing tests run one at a time.
+static MEASURE: Mutex<()> = Mutex::new(());
 
 /// Removes a temporary directory tree when dropped.
 struct TempDir(PathBuf);
@@ -37,9 +44,6 @@ fn board(name: &str) -> (TempDir, PathBuf) {
     (dir, path)
 }
 
-/// Slack on top of one task for the interactive start (T1.158: at most that plus 5 ms).
-const START_SLACK_NS: u64 = 5_000_000;
-
 /// True when the machine is quiet now. The limits are the relaxed ones of `scripts/scale_check.sh`
 /// for a shared machine: one core of unrelated work is allowed.
 fn machine_quiet() -> bool {
@@ -57,6 +61,7 @@ fn machine_quiet() -> bool {
 /// Snapshot answers during DRC and fill are answered within one millisecond (UIG-107), absolute.
 #[test]
 fn snapshot_query_under_1ms_during_drc_and_fill() {
+    let _lock = MEASURE.lock().unwrap_or_else(|e| e.into_inner());
     if !machine_quiet() {
         eprintln!("not measured: machine busy");
         return;
@@ -67,12 +72,15 @@ fn snapshot_query_under_1ms_during_drc_and_fill() {
     assert_eq!(run.loaded.dropped, 0, "{:?}", run.loaded);
     assert!(run.task_max_ns > 0, "no DRC or fill task finished: the load is not real");
     assert!(run.loaded.max_ns <= 1_000_000, "a snapshot query took {} ns under load; bound 1000000 ns", run.loaded.max_ns);
+    run.check().unwrap();
 }
 
-/// An interactive job starts within the longest DRC or fill tile task plus 5 ms: DRC and fill
-/// yield between their tasks, so no job of a higher class waits for a whole operation.
+/// An interactive job starts within the longest DRC or fill task plus 5 ms: DRC and fill yield
+/// between their tasks (serial stretches are tasks too), so no job of a higher class waits for a
+/// whole operation. The per-task limit and the snapshot limit are checked by `LatencyRun::check`.
 #[test]
 fn interactive_start_bounded_by_longest_tile_task() {
+    let _lock = MEASURE.lock().unwrap_or_else(|e| e.into_inner());
     if !machine_quiet() {
         eprintln!("not measured: machine busy");
         return;
@@ -85,11 +93,13 @@ fn interactive_start_bounded_by_longest_tile_task() {
     for &d in &run.interactive_start_ns {
         assert!(d <= bound, "an interactive job waited {d} ns to start; bound {bound} ns (the longest task is {} ns)", run.task_max_ns);
     }
+    run.check().unwrap();
 }
 
 // The report is the latency probe's text format, and its headline is the maximum.
 #[test]
 fn report_uses_latency_format() {
+    let _lock = MEASURE.lock().unwrap_or_else(|e| e.into_inner());
     let (_dir, path) = board("format");
     let run = measure_latency(Path::new(&path), 2, 100).unwrap();
     let text = run.loaded.to_text();

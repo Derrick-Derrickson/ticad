@@ -533,6 +533,11 @@ fn bench_latency(args: &[String]) {
         None => say!("{text}"),
     }
     say!("{}", run.summary());
+    // The bench is the judge of the absolute bounds (T1.158); a failed bound exits nonzero.
+    if let Err(e) = run.check() {
+        eprintln!("ticad bench latency: bound missed: {e}");
+        std::process::exit(1)
+    }
 }
 
 /// A numeric flag: absent is `Ok(None)`; a missing or unparseable value is an error, because the
