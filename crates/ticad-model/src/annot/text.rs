@@ -326,7 +326,9 @@ impl TextItem {
     /// Reads a footprint text node (`fp_text`, `fp_text_box`, `property`) in footprint-local
     /// coordinates. The keep-upright default
     /// follows KiCad: footprint text is kept upright unless `(unlocked yes)`. The caller moves
-    /// the item to board coordinates (`at` and `angle` add the footprint's pose).
+    /// the item to board coordinates (`at` and `angle` add the footprint's pose). KiCad writes a
+    /// footprint text's `render_cache` points in absolute board coordinates, so they are kept
+    /// as read; the caller calls [`TextItem::anchor_outline`] once `at` is in board coordinates.
     pub fn from_fp_node(e: &Sexpr) -> Option<TextItem> {
         let head = e.head()?;
         // The text is the second argument for every kind: user, reference, value, or a field name.
@@ -335,8 +337,21 @@ impl TextItem {
             _ => return None,
         };
         let mut item = read_item(e, text)?;
+        // Undo the anchor subtraction of `read_item`: `at` is footprint-local here, the points are not.
+        if let Some(c) = &mut item.outline {
+            c.polygons.iter_mut().flatten().for_each(|p| *p = *p + item.at);
+        }
         item.style.keep_upright = e.child_str("unlocked") != Some("yes");
         Some(item)
+    }
+
+    /// Makes the outline's points (absolute board coordinates, see [`TextItem::from_fp_node`])
+    /// relative to the anchor `at`, which must already be in board coordinates.
+    pub fn anchor_outline(&mut self) {
+        let at = self.at;
+        if let Some(c) = &mut self.outline {
+            c.polygons.iter_mut().flatten().for_each(|p| *p = *p - at);
+        }
     }
 }
 
