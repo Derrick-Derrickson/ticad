@@ -309,6 +309,7 @@ impl Table {
                     style: TextStyle::default(),
                     frame: None,
                     font: None,
+                    outline: None,
                 };
                 let item = resolved_text(board, None, &item);
                 texts.push(item.layout(Point::ZERO, 0.0));

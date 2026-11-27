@@ -797,6 +797,10 @@ pub fn graphic_prims(g: &Graphic) -> Vec<Prim> {
 pub fn text_prims(t: &ticad_model::annot::TextItem) -> Vec<Prim> {
     let l = t.layout(Point::ZERO, 0.0);
     let r = l.pen / 2;
+    // An outline font's text (with its render cache) is the filled outline, as KiCad draws it.
+    if !l.outline.is_empty() {
+        return l.outline.iter().filter(|pts| pts.len() >= 3).map(|pts| Prim::Poly { pts: pts.iter().map(|p| P::from(*p)).collect() }).collect();
+    }
     let mut v = Vec::new();
     for pts in &l.strokes {
         if pts.len() == 1 {

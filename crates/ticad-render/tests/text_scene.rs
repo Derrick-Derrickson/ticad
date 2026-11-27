@@ -19,6 +19,7 @@ fn text(knockout: bool) -> TextItem {
         style: TextStyle { knockout, ..TextStyle::default() },
         frame: None,
         font: None,
+        outline: None,
     }
 }
 
