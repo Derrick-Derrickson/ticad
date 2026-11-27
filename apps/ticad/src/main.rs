@@ -102,17 +102,7 @@ fn main() {
         // Before any work: the engine's jobs are built after this, with the same limit.
         ticad_engine::set_default_threads(n);
     }
-    // One pool for the whole process (REQ_UI_294): engine work runs on the shared job pool, so its
-    // parallel steps (rayon's par_iter) use the same workers and the same limit. Commands that
-    // block for a long time (a server, the GUI, the agent, the bench) stay on the main thread: a
-    // worker blocked there would hold one of the pool's workers for the whole run.
-    let cmd = args.first().map(String::as_str);
-    let on_pool = !matches!(cmd, Some("mcp" | "serve" | "send" | "bench" | "exittest" | "gui" | "agent"));
-    if on_pool {
-        ticad_engine::shared_jobs().install(|| dispatch(args));
-    } else {
-        dispatch(args);
-    }
+    dispatch(args);
 }
 
 fn dispatch(args: Vec<String>) {

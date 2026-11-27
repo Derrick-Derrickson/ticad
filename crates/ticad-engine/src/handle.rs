@@ -245,7 +245,7 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                 let _ = reply.send(out);
             }
             Msg::Finish(fin, reply) => {
-                let out = match catch_unwind(AssertUnwindSafe(|| engine.on_jobs(|e| fin(e)))) {
+                let out = match catch_unwind(AssertUnwindSafe(|| fin(&mut engine))) {
                     Ok(r) => r,
                     Err(p) => Reply::error(format!("command failed: {}", panic_text(&*p))),
                 };
@@ -255,7 +255,7 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
             Msg::Query(q, reply) => {
                 // A panic in a query is not a command: the reply channel is dropped and the
                 // caller sees None.
-                if let Ok(out) = catch_unwind(AssertUnwindSafe(|| engine.on_jobs(|e| q(e)))) {
+                if let Ok(out) = catch_unwind(AssertUnwindSafe(|| q(&engine))) {
                     let _ = reply.send(out);
                 }
             }

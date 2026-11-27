@@ -97,9 +97,8 @@ impl Engine {
             self.defer_ok = false;
         }
         self.invoke_depth += 1;
-        // Every command runs on the engine's job pool, so its parallel work uses the thread limit.
         let out = match self.dispatch.clone() {
-            Some(d) => self.on_jobs(|e| d.dispatch(e, id, params)),
+            Some(d) => d.dispatch(self, id, params),
             None => Reply::error(format!("no command registry installed; cannot run '{id}'")),
         };
         self.invoke_depth -= 1;

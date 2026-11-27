@@ -7,14 +7,45 @@ use std::path::Path;
 use std::sync::Arc;
 use ticad_core::{Op, Session};
 
-/// The worker-thread limit (REQ_UI_294): the one source of the engine's `Jobs` size.
-pub use ticad_core::jobs::{default_threads, set_default_threads};
+pub use ticad_core::jobs::default_threads;
+
+/// Set the worker-thread limit (the `--threads N` option) before any work. It sizes the engine's
+/// `Jobs` and rayon's global pool alike (REQ_UI_294): commands run on their own threads, and the
+/// parallel steps (`par_iter`) of a command that run there use the global pool, which has the same
+/// limit as the job pool.
+pub fn set_default_threads(n: usize) {
+    ticad_core::jobs::set_default_threads(n);
+    limit_global_pool();
+}
+
+/// Size rayon's global pool by [`default_threads`], if it is not built yet (a no-op after the
+/// first parallel call).
+fn limit_global_pool() {
+    let _ = rayon::ThreadPoolBuilder::new().num_threads(default_threads()).build_global();
+}
 
 /// The process's one scheduler (REQ_UI_294): every engine uses it, so one pool of workers serves
-/// all engine work. Built on first use, with the limit in force then ([`default_threads`]).
+/// all engine jobs. Built on first use, with the limit in force then ([`default_threads`]).
 pub fn shared_jobs() -> Arc<ticad_core::jobs::Jobs> {
     static JOBS: std::sync::OnceLock<Arc<ticad_core::jobs::Jobs>> = std::sync::OnceLock::new();
-    JOBS.get_or_init(|| Arc::new(ticad_core::jobs::Jobs::with_default_threads())).clone()
+    JOBS.get_or_init(|| {
+        limit_global_pool();
+        Arc::new(ticad_core::jobs::Jobs::with_default_threads())
+    })
+    .clone()
+}
+
+/// Run `f` on the job pool and wait (the caller is not a worker), so its `par_iter` calls use the
+/// thread limit. The uuid sequence belongs to a thread: carry the caller's onto the worker and
+/// its advance back.
+fn install_carrying_uuids<T: Send>(jobs: &ticad_core::jobs::Jobs, f: impl FnOnce() -> T + Send) -> T {
+    let seq = ticad_core::uuid_sequence();
+    let (out, after) = jobs.install(|| {
+        ticad_core::set_uuid_sequence(seq);
+        (f(), ticad_core::uuid_sequence())
+    });
+    ticad_core::set_uuid_sequence(after);
+    out
 }
 use ticad_geom::poly::{Join, Polys, Rule};
 use ticad_geom::prim::P;
@@ -258,34 +289,12 @@ impl Engine {
         parse_layer(s)
     }
 
-    /// Run `f` on the engine's job pool, so the rayon work in it (`par_iter`, `join`) uses the
-    /// thread limit (REQ_UI_294). An engine that has no jobs (a reader, or one that never opened
-    /// a board) runs `f` where it is. Blocking waits on jobs inside `f` are safe: `JobHandle::recv`
-    /// keeps the pool moving while it waits.
-    pub(crate) fn on_jobs<T: Send>(&mut self, f: impl FnOnce(&mut Engine) -> T + Send) -> T {
-        match self.jobs.clone() {
-            Some(jobs) => {
-                // The uuid sequence belongs to a thread: carry the caller's onto the worker and
-                // its advance back, so a command mints the same uuids wherever it runs.
-                let seq = ticad_core::uuid_sequence();
-                let (out, after) = jobs.install(|| {
-                    ticad_core::set_uuid_sequence(seq);
-                    let out = f(self);
-                    (out, ticad_core::uuid_sequence())
-                });
-                ticad_core::set_uuid_sequence(after);
-                out
-            }
-            None => f(self),
-        }
-    }
-
     // ------------------------------------------------------------------ board
     pub fn open(&mut self, path: &Path) -> R<String> {
         // Reading the board and the baseline DRC use rayon: they run on the engine's jobs, so
         // the thread limit covers them (REQ_UI_294).
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
-        let mut s = jobs.install(|| Session::open(path)).map_err(|e| EngineError(e.0))?;
+        let mut s = install_carrying_uuids(&jobs, || Session::open(path)).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
         self.install(s)?;
         // Snapshot existing violations (skipped on very large boards, where it is slow).
@@ -293,7 +302,7 @@ impl Engine {
         let idx = ix.copper();
         if idx.items.len() <= 20_000 {
             let b = &self.session.as_ref().unwrap().board;
-            let v = jobs.install(|| ticad_drc::run_with(b, &idx, &ticad_drc::DrcOptions::default(), None));
+            let v = install_carrying_uuids(&jobs, || ticad_drc::run_with(b, &idx, &ticad_drc::DrcOptions::default(), None));
             self.drc_baseline = Some(v.iter().map(|x| violation_key(b, x)).collect());
         }
         let mut notes = self.s()?.notes.clone();
