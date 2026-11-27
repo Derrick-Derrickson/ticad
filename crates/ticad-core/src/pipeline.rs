@@ -220,20 +220,33 @@ impl Pipeline {
         self.wait_until(timeout, |st| st.rev.is_some_and(|rev| st.ready(idx, rev)))
     }
 
-    /// Wait until `done` holds for the state, or `timeout` passes. Sleeps on the condvar; it never
-    /// runs other work on the waiting thread, so it must not be called on a worker of the pool the
-    /// stages run on.
+    /// Wait until `done` holds for the state, or `timeout` passes. Off a rayon worker it sleeps on
+    /// the condvar. On a worker (commands run on the pool, REQ_UI_294) it does not block: it runs
+    /// other queued pool work between short sleeps, so a pool of one worker still runs the stage
+    /// it waits for.
     fn wait_until(&self, timeout: Duration, done: impl Fn(&State) -> bool) -> bool {
         let t0 = Instant::now();
-        let mut st = self.shared.lock();
+        let on_worker = rayon::current_thread_index().is_some();
         loop {
+            let mut st = self.shared.lock();
             if done(&st) {
                 return true;
             }
             let Some(left) = timeout.checked_sub(t0.elapsed()).filter(|d| !d.is_zero()) else {
                 return false;
             };
-            st = self.shared.published.wait_timeout(st, left).unwrap().0;
+            if on_worker {
+                drop(st);
+                if !matches!(rayon::yield_now(), Some(rayon::Yield::Executed)) {
+                    let st = self.shared.lock();
+                    let _ = self.shared.published.wait_timeout(st, left.min(Duration::from_millis(1))).unwrap();
+                }
+            } else {
+                st = self.shared.published.wait_timeout(st, left).unwrap().0;
+                if done(&st) {
+                    return true;
+                }
+            }
         }
     }
 

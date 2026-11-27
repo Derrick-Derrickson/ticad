@@ -274,6 +274,12 @@ impl Engine {
         Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), undo_depth: usize::MAX }
     }
 
+    /// Use `jobs` as this engine's scheduler instead of the process's shared one (an embedder with
+    /// its own pool, or a test of a pool of one worker). Call before a board is opened.
+    pub fn set_jobs(&mut self, jobs: Arc<ticad_core::jobs::Jobs>) {
+        self.jobs = Some(jobs);
+    }
+
     /// Run `f` on this engine's pool (see [`run_in_pool`]); in place on a worker already.
     pub fn in_pool<T: Send>(&mut self, f: impl FnOnce(&mut Engine) -> T + Send) -> T {
         if rayon::current_thread_index().is_some() {
