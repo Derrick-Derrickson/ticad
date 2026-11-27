@@ -10,29 +10,28 @@ use ticad_core::{Op, Session};
 pub use ticad_core::jobs::default_threads;
 
 /// Set the worker-thread limit (the `--threads N` option) before any work. It sizes the engine's
-/// `Jobs` and rayon's global pool alike (REQ_UI_294): commands run on their own threads, and the
-/// parallel steps (`par_iter`) of a command that run there use the global pool, which has the same
-/// limit as the job pool.
+/// `Jobs`, the process's one pool (REQ_UI_294): rayon's global pool is never built. Commands run
+/// on that pool ([`Engine::invoke`], [`run_in_pool`]), so their `par_iter` calls use it too.
+/// `RAYON_NUM_THREADS` and `LP_NUM_THREADS` are set from the limit, as a bound for a parallel
+/// call from a thread outside the pool and for the software GPU adapter's rasteriser threads
+/// (the first parallel call or the GPU instance reads them; nothing here starts a thread).
 pub fn set_default_threads(n: usize) {
     ticad_core::jobs::set_default_threads(n);
-    limit_global_pool();
-}
-
-/// Size rayon's global pool by [`default_threads`], if it is not built yet (a no-op after the
-/// first parallel call).
-fn limit_global_pool() {
-    let _ = rayon::ThreadPoolBuilder::new().num_threads(default_threads()).build_global();
+    let n = n.max(1);
+    // SAFETY: called from `main` before any thread of ours exists (the option is read first).
+    unsafe {
+        std::env::set_var("RAYON_NUM_THREADS", n.to_string());
+        if std::env::var_os("LP_NUM_THREADS").is_none() {
+            std::env::set_var("LP_NUM_THREADS", n.to_string());
+        }
+    }
 }
 
 /// The process's one scheduler (REQ_UI_294): every engine uses it, so one pool of workers serves
 /// all engine jobs. Built on first use, with the limit in force then ([`default_threads`]).
 pub fn shared_jobs() -> Arc<ticad_core::jobs::Jobs> {
     static JOBS: std::sync::OnceLock<Arc<ticad_core::jobs::Jobs>> = std::sync::OnceLock::new();
-    JOBS.get_or_init(|| {
-        limit_global_pool();
-        Arc::new(ticad_core::jobs::Jobs::with_default_threads())
-    })
-    .clone()
+    JOBS.get_or_init(|| Arc::new(ticad_core::jobs::Jobs::with_default_threads())).clone()
 }
 
 /// Run `f` on the job pool and wait (the caller is not a worker), so its `par_iter` calls use the
@@ -46,6 +45,15 @@ fn install_carrying_uuids<T: Send>(jobs: &ticad_core::jobs::Jobs, f: impl FnOnce
     });
     ticad_core::set_uuid_sequence(after);
     out
+}
+/// Run `f` on the process's pool and wait, so the `par_iter` calls in it use the thread limit.
+/// Does not nest: on a worker already, `f` runs in place. A wait for a job inside `f` is safe
+/// (`JobHandle::recv` helps while a worker waits).
+pub fn run_in_pool<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    if rayon::current_thread_index().is_some() {
+        return f();
+    }
+    install_carrying_uuids(&shared_jobs(), f)
 }
 use ticad_geom::poly::{Join, Polys, Rule};
 use ticad_geom::prim::P;
@@ -264,6 +272,15 @@ fn parse_layer(s: &str) -> R<LayerId> {
 impl Engine {
     pub fn new() -> Engine {
         Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), undo_depth: usize::MAX }
+    }
+
+    /// Run `f` on this engine's pool (see [`run_in_pool`]); in place on a worker already.
+    pub fn in_pool<T: Send>(&mut self, f: impl FnOnce(&mut Engine) -> T + Send) -> T {
+        if rayon::current_thread_index().is_some() {
+            return f(self);
+        }
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        install_carrying_uuids(&jobs, || f(self))
     }
 
     pub fn s(&self) -> R<&Session> {

@@ -11,10 +11,12 @@
 //!
 //! There is one source of the limit: [`default_threads`], which is the application's `--threads N`
 //! ([`set_default_threads`]), else `TICAD_THREADS`, else the cores the process may use. The
-//! process has one pool, the engine's shared `Jobs`, and the application runs its engine work on
-//! it (`Jobs::install`), so rayon's `par_iter` calls use the same workers and no second pool
-//! exists (REQ_UI_294). The preference `performance.max_threads` is not wired yet: no preferences
-//! store exists.
+//! process builds one pool, the engine's shared `Jobs`; rayon's global pool is never built. The
+//! engine runs every command on that pool (`Jobs::install`), so rayon's `par_iter` calls in a
+//! command use the same workers (REQ_UI_294). `RAYON_NUM_THREADS` is set to the same limit
+//! only so that a parallel call from a thread outside the pool, should one slip through, still
+//! cannot make a pool wider than the limit. The preference `performance.max_threads` is not
+//! wired yet: no preferences store exists.
 
 use super::{Inner, Jobs};
 use std::sync::atomic::{AtomicUsize, Ordering};

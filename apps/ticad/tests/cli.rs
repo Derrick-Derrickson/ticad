@@ -151,14 +151,34 @@ fn proc_cpu_seconds(pid: u32) -> Option<(char, f64)> {
     Some((state, ticks / 100.0))
 }
 
-/// Threads of a process named `prefix` and a worker number (set by the worker pools; the
-/// short-lived `ticad-job-limit` settings thread is not a worker).
-fn threads_named(pid: u32, prefix: &str) -> usize {
-    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return 0 };
+/// The threads of a process whose name satisfies `pick`, as thread ids. The name of a new thread
+/// is its creator's until the thread sets its own, so one poll can see a transient copy: callers
+/// count only ids seen in many polls (see [`persistent`]).
+fn thread_ids(pid: u32, pick: impl Fn(&str) -> bool) -> Vec<u32> {
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return Vec::new() };
     tasks
         .flatten()
-        .filter(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| c.strip_prefix(prefix).is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()))))
-        .count()
+        .filter(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| pick(c.trim_end())))
+        .filter_map(|t| t.file_name().to_str()?.parse().ok())
+        .collect()
+}
+
+/// Worker of the engine's pool: named `ticad-job-<n>` (the short-lived `ticad-job-limit`
+/// settings thread is not one).
+fn is_job_worker(name: &str) -> bool {
+    name.strip_prefix("ticad-job-").is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()))
+}
+
+/// Threads that carry the process's own name (`ticad`): the main thread, and any thread a library
+/// started without naming it. A rayon pool built without a `thread_name` (rayon's global pool)
+/// has workers like that, whatever the pool's size.
+fn is_unnamed(name: &str) -> bool {
+    name == "ticad"
+}
+
+/// How many thread ids were seen in at least `min_polls` polls.
+fn persistent(seen: &std::collections::HashMap<u32, usize>, min_polls: usize) -> usize {
+    seen.values().filter(|&&n| n >= min_polls).count()
 }
 
 // req: REQ_UI_294
@@ -184,14 +204,20 @@ fn req_ui_294_cli_thread_limit_bounds_cpu() {
     let pid = child.id();
 
     // Poll until the child is a zombie: its CPU time is final and it has not been reaped yet.
-    // Worker threads are counted at each poll. The process has one pool, named `ticad-job-*`; the
-    // `ticad-par-*` count checks that no second pool (rayon's global pool) was built beside it.
-    let (mut cpu, mut jobs, mut par) = (0.0_f64, 0, 0);
+    // Worker threads are counted at each poll. The process has one pool, named `ticad-job-*`. A
+    // second pool (rayon's global pool has no thread name) would show as threads that still carry
+    // the process name `ticad`, beside the main thread.
+    let mut cpu = 0.0_f64;
+    let (mut jobs, mut unnamed) = (std::collections::HashMap::new(), std::collections::HashMap::new());
     loop {
         let Some((state, seconds)) = proc_cpu_seconds(pid) else { break };
         cpu = seconds;
-        jobs = jobs.max(threads_named(pid, "ticad-job-"));
-        par = par.max(threads_named(pid, "ticad-par-"));
+        for t in thread_ids(pid, is_job_worker) {
+            *jobs.entry(t).or_insert(0usize) += 1;
+        }
+        for t in thread_ids(pid, is_unnamed) {
+            *unnamed.entry(t).or_insert(0usize) += 1;
+        }
         if state == 'Z' {
             break;
         }
@@ -204,8 +230,13 @@ fn req_ui_294_cli_thread_limit_bounds_cpu() {
     // The limit bounds the process's CPU: with one thread, CPU time is at most 1.15 x wall time
     // (a margin for other load on the machine, which only lowers the ratio).
     assert!(wall > 0.0 && cpu / wall <= 1.15, "--threads {threads}: cpu {cpu:.2} s over wall {wall:.2} s");
-    // At most N workers in all, across every pool the process has.
-    assert!(jobs + par <= threads, "workers {jobs} job + {par} par exceed --threads {threads}");
+    // At most N workers in all: the job pool's, and no other pool's (only the main thread has the
+    // process name).
+    // A thread counts when it was seen in 20 polls (the run lasts seconds; a thread that carries
+    // another thread's name only until it names itself does not).
+    let (jobs, unnamed) = (persistent(&jobs, 20), persistent(&unnamed, 20));
+    assert!(jobs <= threads, "{jobs} job workers exceed --threads {threads}");
+    assert!(unnamed <= 1, "{} unnamed threads beside the main thread: a second pool exists", unnamed.saturating_sub(1));
 }
 
 #[test]
