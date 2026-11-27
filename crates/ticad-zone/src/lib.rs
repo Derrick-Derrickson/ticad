@@ -207,11 +207,17 @@ pub fn fill_all_with_span(orig: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Poi
     fill_all_core(orig, span, &NoCtx).expect("no cancellation")
 }
 
-/// `fill_all` with its (zone, layer) tasks run through `ctx`, so a scheduler's job runs each one
-/// as a task of its scope (ARCH_CORE_004, T1.158). The output is the one `fill_all` gives.
-/// Returns `Err(Cancelled)` if the context cancels the fill before every task ran.
+/// `fill_all` with its work run through `ctx`: every stage of a (zone, layer) fill, and each strip
+/// of a tall one, is its own task of the scope, so a scheduler's higher class waits for one small
+/// task and never for a whole zone layer (ARCH_CORE_004, T1.158). The output is the one `fill_all`
+/// gives. Returns `Err(Cancelled)` if the context cancels the fill before every task ran.
 pub fn fill_all_in(orig: &Board, ctx: &dyn TaskCtx) -> Result<(Vec<Vec<(LayerId, Vec<Point>)>>, FillStats), Cancelled> {
     fill_all_core(orig, STRIP_SPAN, ctx)
+}
+
+/// `fill_all_in` with the strip span given (see [`fill_all_with_span`]).
+pub fn fill_all_in_with_span(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(Vec<Vec<(LayerId, Vec<Point>)>>, FillStats), Cancelled> {
+    fill_all_core(orig, span, ctx)
 }
 
 fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(Vec<Vec<(LayerId, Vec<Point>)>>, FillStats), Cancelled> {
@@ -251,12 +257,8 @@ fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(Vec<Vec<
         }
         // Temporaries (Clipper paths, point vectors) use the global allocator, not the worker's
         // `Scratch`: that holds integer points and bytes only (see T1.052 in the stage plan).
-        let results: Vec<(usize, LayerId, Polys)> = par_items(&units, ctx, |_, &(zi, l), _| {
-            fill_zone_layer(b, &idx, &res, zi, l, board_inset.as_ref(), &done, span, ctx).map(|p| (zi, l, p))
-        })?
-        .into_iter()
-        .collect::<Result<_, Cancelled>>()?;
-        done.extend(results);
+        let results = fill_wave(b, &idx, &res, &units, board_inset.as_ref(), &done, span, ctx)?;
+        done.extend(results.into_iter().zip(&units).map(|(p, &(zi, l))| (zi, l, p)));
     }
     // Each (zone, layer) result is fractured by its own task; they are added in wave order.
     let fractured: Vec<Vec<Vec<Point>>> = par_items(&done, ctx, |_, (_, _, polys), _| {
@@ -287,13 +289,154 @@ fn zone_subject(zi: usize, z: &Zone) -> Subject<'static> {
     Subject { item: ItemRef::ZoneFill { zone: zi as u32, fill: 0 }, net: z.net, prims: &[] }
 }
 
-// Nine arguments: the inputs are the board snapshot, the index, the resolver, the wave state and
-// the task runner. A tall zone's strips run as tasks of `ctx` (T1.158).
+/// One (zone, layer) fill in progress. Each stage of the fill takes it by value and hands it
+/// back, and every stage (and every strip of a tall zone) is a task of the scope, so no task holds
+/// a whole zone layer (T1.158).
+struct Unit {
+    zi: usize,
+    l: LayerId,
+    /// An empty outline: no fill, and every stage passes the unit through.
+    skip: bool,
+    region: Polys,
+    knock: Polys,
+    gaps: Polys,
+    spokes: Polys,
+    strips: Vec<Rect>,
+    /// The knockout rings with their vertical extents, kept for the strips of a tall zone.
+    knock_rings: Vec<(f64, f64, Vec<P>)>,
+    knock_pieces: Vec<Polys>,
+    fill: Polys,
+    open: Option<OpenStrips>,
+    open_pieces: Vec<Polys>,
+}
+
+impl Unit {
+    fn tall(&self) -> bool {
+        !self.skip && self.strips.len() > 1
+    }
+}
+
+/// Runs `f` over the units, one task per unit, and returns them in order.
+fn stage(units: Vec<Unit>, ctx: &dyn TaskCtx, f: impl Fn(Unit) -> Unit + Sync) -> Result<Vec<Unit>, Cancelled> {
+    let cells: Vec<std::sync::Mutex<Option<Unit>>> = units.into_iter().map(|u| std::sync::Mutex::new(Some(u))).collect();
+    par_items(&cells, ctx, |_, c, _| f(c.lock().unwrap().take().expect("one task per unit")))
+}
+
+/// Fills one priority wave's (zone, layer) units, as a pipeline of stages. Each stage is a
+/// `par_items` over the whole wave (or over its strips), so under a scheduler the tasks are the
+/// small ones: the knockout build, a knockout strip, a union, the difference, an opening strip.
+/// The strip pieces are joined in strip order, so the result does not depend on task timing.
 #[allow(clippy::too_many_arguments)]
-fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: LayerId, board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64, ctx: &dyn TaskCtx) -> Result<Polys, Cancelled> {
+fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, pairs: &[(usize, LayerId)], board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64, ctx: &dyn TaskCtx) -> Result<Vec<Polys>, Cancelled> {
+    // 1. The knockouts, gaps and spokes of each unit (the strips of a tall zone are cut here).
+    let units: Vec<Unit> = par_items(pairs, ctx, |_, &(zi, l), _| prepare_unit(b, idx, res, zi, l, board, done, span))?;
+    // 2. Knockout strips of the tall zones, one task each, over all units.
+    let tasks: Vec<(usize, usize)> = units.iter().enumerate().filter(|(_, u)| u.tall()).flat_map(|(i, u)| (0..u.strips.len()).map(move |s| (i, s))).collect();
+    let pieces = par_items(&tasks, ctx, |_, &(i, s), _| clip_strip(&units[i].knock_rings, &units[i].strips[s]).0)?;
+    let mut units = units;
+    for (&(i, _), piece) in tasks.iter().zip(pieces) {
+        units[i].knock_pieces.push(piece);
+    }
+    // 3. The union of the knockouts.
+    let units = stage(units, ctx, |mut u| {
+        if !u.skip {
+            u.knock = if u.tall() {
+                let mut joined = Polys::new();
+                for p in std::mem::take(&mut u.knock_pieces) {
+                    joined.extend(p);
+                }
+                poly::union_all(joined)
+            } else {
+                poly::union_all(std::mem::take(&mut u.knock))
+            };
+            u.knock_rings = Vec::new();
+        }
+        u
+    })?;
+    // 4. The fill: the region less the knockouts and the thermal gaps.
+    let units = stage(units, ctx, |mut u| {
+        if !u.skip {
+            let mut all = u.knock.clone();
+            all.extend(std::mem::take(&mut u.gaps));
+            let all = poly::union_all(all);
+            u.fill = poly::difference(u.region.clone(), all, Rule::NonZero);
+        }
+        u
+    })?;
+    // 5. Min width: the opening. A tall zone is planned here and opened strip by strip next
+    // (T1.153: the opening was one serial pass of about a second and a half per zone layer).
+    let units = stage(units, ctx, |mut u| {
+        let half = if u.skip { 0.0 } else { b.zones[u.zi].min_thickness as f64 / 2.0 };
+        if half > 0.0 {
+            let fill = std::mem::take(&mut u.fill);
+            if u.tall() {
+                match open_plan(fill, half) {
+                    Ok(plan) => u.open = Some(plan),
+                    Err(plain) => u.fill = plain,
+                }
+            } else {
+                let d = poly::offset(fill, -half, Join::Round);
+                u.fill = poly::offset(d, half, Join::Round);
+            }
+        }
+        u
+    })?;
+    let tasks: Vec<(usize, usize)> = units.iter().enumerate().filter_map(|(i, u)| u.open.as_ref().map(|o| (i, o.strips.len()))).flat_map(|(i, n)| (0..n).map(move |s| (i, s))).collect();
+    let pieces = par_items(&tasks, ctx, |_, &(i, s), _| open_strip(units[i].open.as_ref().expect("planned"), s))?;
+    let mut units = units;
+    for (&(i, _), piece) in tasks.iter().zip(pieces) {
+        units[i].open_pieces.push(piece);
+    }
+    let units = stage(units, ctx, |mut u| {
+        if u.open.take().is_some() {
+            let mut all = Polys::new();
+            for p in std::mem::take(&mut u.open_pieces) {
+                all.extend(p);
+            }
+            u.fill = poly::union_all(all);
+        }
+        u
+    })?;
+    // 6. Thermal spokes, clipped to the zone region: inside the zone and out of every knockout.
+    let units = stage(units, ctx, |mut u| {
+        if !u.skip && !u.spokes.is_empty() {
+            let s = poly::intersection(poly::union_all(std::mem::take(&mut u.spokes)), std::mem::take(&mut u.region), Rule::NonZero);
+            let s = poly::difference(s, std::mem::take(&mut u.knock), Rule::NonZero);
+            u.fill = poly::union(std::mem::take(&mut u.fill), s, Rule::NonZero);
+        }
+        u
+    })?;
+    // 7. Islands.
+    let units = stage(units, ctx, |mut u| {
+        if !u.skip && b.zones[u.zi].island_removal != 1 {
+            u.fill = remove_islands(b, idx, &b.zones[u.zi], u.l, std::mem::take(&mut u.fill));
+        }
+        u
+    })?;
+    Ok(units.into_iter().map(|u| u.fill).collect())
+}
+
+/// The first stage of a unit's fill: the outline region and the knockouts, gaps and spokes.
+#[allow(clippy::too_many_arguments)]
+fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: LayerId, board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64) -> Unit {
     let z = &b.zones[zi];
-    if z.outline.is_empty() {
-        return Ok(Polys::new());
+    let mut unit = Unit {
+        zi,
+        l,
+        skip: z.outline.is_empty(),
+        region: Polys::new(),
+        knock: Polys::new(),
+        gaps: Polys::new(),
+        spokes: Polys::new(),
+        strips: Vec::new(),
+        knock_rings: Vec::new(),
+        knock_pieces: Vec::new(),
+        fill: Polys::new(),
+        open: None,
+        open_pieces: Vec::new(),
+    };
+    if unit.skip {
+        return unit;
     }
     let rings: Vec<Vec<P>> = z.outline.iter().map(|r| smooth(&r.iter().map(|p| P::from(*p)).collect::<Vec<_>>(), z.smoothing.as_ref())).collect();
     let mut region = poly::union(Polys::from(rings), Polys::new(), Rule::EvenOdd);
@@ -445,34 +588,16 @@ fn fill_zone_layer(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: L
     // (the fill's outline) lies inside `zb`, so the difference and the spoke clip below do not
     // see the dropped part, and `remove_islands` does not use the knockouts.
     let strips = strip_rects(zb, span);
-    let knock = if strips.len() > 1 { union_in_strips_in(knock, &strips, ctx)? } else { poly::union_all(knock) };
-    let mut all = knock.clone();
-    all.extend(gaps);
-    let all = poly::union_all(all);
-    let mut fill = poly::difference(region.clone(), all, Rule::NonZero);
-    // Min width: opening (deflate, then inflate) removes necks thinner than min_thickness.
-    let half = z.min_thickness as f64 / 2.0;
-    if half > 0.0 {
-        if strips.len() > 1 {
-            // A tall zone is opened strip by strip (T1.153: the opening was one serial pass of
-            // about a second and a half per zone layer, most of the fill time).
-            fill = open_in_strips(fill, half, ctx)?;
-        } else {
-            let d = poly::offset(fill, -half, Join::Round);
-            fill = poly::offset(d, half, Join::Round);
-        }
+    if strips.len() > 1 {
+        unit.knock_rings = ring_extents(std::mem::take(&mut knock));
+    } else {
+        unit.knock = knock;
     }
-    // Thermal spokes, clipped to the zone region.
-    if !spokes.is_empty() {
-        // Spokes stay inside the zone and out of every knockout (other nets, holes, keepouts).
-        let s = poly::intersection(poly::union_all(spokes), region, Rule::NonZero);
-        let s = poly::difference(s, knock, Rule::NonZero);
-        fill = poly::union(fill, s, Rule::NonZero);
-    }
-    if z.island_removal != 1 {
-        fill = remove_islands(b, idx, z, l, fill);
-    }
-    Ok(fill)
+    unit.region = region;
+    unit.gaps = gaps;
+    unit.spokes = spokes;
+    unit.strips = strips;
+    unit
 }
 
 /// Most vertices of the fill that one strip of [`open_in_strips`] is meant to take.
@@ -480,29 +605,30 @@ const OPEN_STRIP_VERTICES: usize = 8000;
 /// Most strips [`open_in_strips`] cuts a fill into.
 const OPEN_STRIPS_MAX: usize = 64;
 
-/// The morphological opening of `fill` (deflate by `half`, then inflate by `half`: it removes the
-/// necks thinner than twice `half`), computed in horizontal strips. The opening at a point depends
-/// only on the fill within twice `half` of it, so each strip opens the part of the fill within a
-/// margin of it and keeps its own band; the bands share their edges and are united in strip order.
-/// The cut lines are the quantiles of the vertex heights, so that each strip holds about the same
-/// number of vertices (the work of an opening is the arcs at the vertices, and a fill's vertices
-/// are far from evenly spread); they depend on the fill only, not on the thread count.
-fn open_in_strips(fill: Polys, half: f64, ctx: &dyn TaskCtx) -> Result<Polys, Cancelled> {
+/// A fill's opening cut into strips: the data each strip task reads.
+struct OpenStrips {
+    half: f64,
+    margin: i64,
+    rings: Vec<(f64, f64, Vec<P>)>,
+    strips: Vec<Rect>,
+}
+
+/// The plan of the morphological opening of `fill` (deflate by `half`, then inflate by `half`: it
+/// removes the necks thinner than twice `half`), computed in horizontal strips. The opening at a
+/// point depends only on the fill within twice `half` of it, so each strip ([`open_strip`]) opens
+/// the part of the fill within a margin of it and keeps its own band; the bands share their edges
+/// and are united in strip order. The cut lines are the quantiles of the vertex heights, so that
+/// each strip holds about the same number of vertices (the work of an opening is the arcs at the
+/// vertices, and a fill's vertices are far from evenly spread); they depend on the fill only, not
+/// on the thread count. `Err` holds the plain opening, for a fill too small to be worth cutting.
+fn open_plan(fill: Polys, half: f64) -> Result<OpenStrips, Polys> {
     // The opening at a point depends on the fill within twice `half` of it (the deflate reaches
     // `half` and the inflate another `half`); 30 um more covers the arc approximation.
     let margin = (half * 2.0).ceil() as i64 + 30_000;
-    // Vertical extent of each ring, computed once before the fan-out.
-    let rings: Vec<(f64, f64, Vec<P>)> = fill
-        .rings()
-        .into_iter()
-        .map(|r| {
-            let (lo, hi) = r.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
-            (lo, hi, r)
-        })
-        .collect();
+    let rings = ring_extents(fill.clone());
     let mut ys: Vec<f64> = rings.iter().flat_map(|r| r.2.iter().map(|p| p.y)).collect();
     if ys.is_empty() {
-        return Ok(fill);
+        return Err(fill);
     }
     ys.sort_by(f64::total_cmp);
     let xs = rings.iter().flat_map(|r| r.2.iter().map(|p| p.x)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)));
@@ -515,25 +641,46 @@ fn open_in_strips(fill: Polys, half: f64, ctx: &dyn TaskCtx) -> Result<Polys, Ca
     let strips: Vec<Rect> = bounds.windows(2).map(|w| Rect { min: ticad_model::Point::new(x0, w[0]), max: ticad_model::Point::new(x1, w[1]) }).collect();
     if strips.len() < 2 {
         // Too little fill to be worth cutting: the plain opening.
-        return Ok(poly::offset(poly::offset(fill, -half, Join::Round), half, Join::Round));
+        return Err(poly::offset(poly::offset(fill, -half, Join::Round), half, Join::Round));
     }
-    // One task per strip, under a scheduler: each strip is the unit a higher class waits for.
-    let parts: Vec<Polys> = par_items(&strips, ctx, |_, s, _| {
-        let window = Rect { min: ticad_model::Point::new(s.min.x - margin, s.min.y - margin), max: ticad_model::Point::new(s.max.x + margin, s.max.y + margin) };
-        let (y0, y1) = (window.min.y as f64, window.max.y as f64);
-        let near: Vec<Vec<P>> = rings.iter().filter(|(lo, hi, _)| *hi >= y0 && *lo <= y1).map(|(_, _, r)| r.clone()).collect();
-        if near.is_empty() {
-            return Polys::new();
-        }
-        let part = poly::intersection(Polys::from(near), Polys::ring(&rect_ring(window)), Rule::NonZero);
-        let opened = poly::offset(poly::offset(part, -half, Join::Round), half, Join::Round);
-        poly::intersection(opened, Polys::ring(&rect_ring(*s)), Rule::NonZero)
-    })?;
-    let mut all = Polys::new();
-    for p in parts {
-        all.extend(p);
+    Ok(OpenStrips { half, margin, rings, strips })
+}
+
+/// Strip `i` of an opening plan: the band of the opened fill inside the strip.
+fn open_strip(plan: &OpenStrips, i: usize) -> Polys {
+    let (s, margin, half) = (&plan.strips[i], plan.margin, plan.half);
+    let window = Rect { min: ticad_model::Point::new(s.min.x - margin, s.min.y - margin), max: ticad_model::Point::new(s.max.x + margin, s.max.y + margin) };
+    let (y0, y1) = (window.min.y as f64, window.max.y as f64);
+    let near: Vec<Vec<P>> = plan.rings.iter().filter(|(lo, hi, _)| *hi >= y0 && *lo <= y1).map(|(_, _, r)| r.clone()).collect();
+    if near.is_empty() {
+        return Polys::new();
     }
-    Ok(poly::union_all(all))
+    let part = poly::intersection(Polys::from(near), Polys::ring(&rect_ring(window)), Rule::NonZero);
+    let opened = poly::offset(poly::offset(part, -half, Join::Round), half, Join::Round);
+    poly::intersection(opened, Polys::ring(&rect_ring(*s)), Rule::NonZero)
+}
+
+/// The rings of `p` with their vertical extents (lowest and highest y), computed once before a fan-out.
+fn ring_extents(p: Polys) -> Vec<(f64, f64, Vec<P>)> {
+    p.rings()
+        .into_iter()
+        .map(|r| {
+            let (lo, hi) = r.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
+            (lo, hi, r)
+        })
+        .collect()
+}
+
+/// The part of the knockout `rings` inside strip `s` (clipping only the rings whose vertical
+/// extent overlaps it), and the number of rings handed to the strip.
+fn clip_strip(rings: &[(f64, f64, Vec<P>)], s: &Rect) -> (Polys, usize) {
+    let (y0, y1) = (s.min.y as f64, s.max.y as f64);
+    let near: Vec<Vec<P>> = rings.iter().filter(|(lo, hi, _)| *hi >= y0 && *lo <= y1).map(|(_, _, r)| r.clone()).collect();
+    if near.is_empty() {
+        return (Polys::new(), 0);
+    }
+    let n = near.len();
+    (poly::intersection(Polys::from(near), Polys::ring(&rect_ring(*s)), Rule::NonZero), n)
 }
 
 /// The strips of `zb` in order: horizontal bands of height `span`, bottom to top. Adjacent strips
@@ -568,12 +715,7 @@ fn rect_ring(r: Rect) -> Vec<P> {
 /// rings whose vertical extent overlaps it, in parallel; the clipped pieces are concatenated in
 /// strip order and unioned once, so the result does not depend on task timing.
 pub fn union_in_strips(knock: Polys, strips: &[Rect]) -> Polys {
-    union_in_strips_in(knock, strips, &NoCtx).expect("NoCtx never cancels")
-}
-
-/// `union_in_strips` with each strip run as a task of `ctx`.
-fn union_in_strips_in(knock: Polys, strips: &[Rect], ctx: &dyn TaskCtx) -> Result<Polys, Cancelled> {
-    union_strips_core(knock, strips, ctx).map(|(p, _)| p)
+    union_strips_core(knock, strips, &NoCtx).expect("NoCtx never cancels").0
 }
 
 /// `union_in_strips`, and the number of knockout rings handed to the strips in total (the work
@@ -583,24 +725,8 @@ pub fn union_in_strips_counted(knock: Polys, strips: &[Rect]) -> (Polys, usize) 
 }
 
 fn union_strips_core(knock: Polys, strips: &[Rect], ctx: &dyn TaskCtx) -> Result<(Polys, usize), Cancelled> {
-    // Vertical extent of each ring, computed once before the fan-out.
-    let rings: Vec<(f64, f64, Vec<P>)> = knock
-        .rings()
-        .into_iter()
-        .map(|r| {
-            let (lo, hi) = r.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
-            (lo, hi, r)
-        })
-        .collect();
-    let parts: Vec<(Polys, usize)> = par_items(strips, ctx, |_, s, _| {
-        let (y0, y1) = (s.min.y as f64, s.max.y as f64);
-        let near: Vec<Vec<P>> = rings.iter().filter(|(lo, hi, _)| *hi >= y0 && *lo <= y1).map(|(_, _, r)| r.clone()).collect();
-        if near.is_empty() {
-            return (Polys::new(), 0);
-        }
-        let n = near.len();
-        (poly::intersection(Polys::from(near), Polys::ring(&rect_ring(*s)), Rule::NonZero), n)
-    })?;
+    let rings = ring_extents(knock);
+    let parts: Vec<(Polys, usize)> = par_items(strips, ctx, |_, s, _| clip_strip(&rings, s))?;
     let mut joined = Polys::new();
     let mut work = 0;
     for (piece, n) in parts {

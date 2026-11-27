@@ -184,10 +184,9 @@ fn run_core(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_g
         (parts, one_task(ctx, unconnected_pass)?)
     } else {
         // The plain path overlaps the rule checks with the unconnected pass on the pool.
-        rayon::join(
-            || par_items(&misc, &NoCtx, |_, t, _| t()).expect("no cancellation"),
-            unconnected_pass,
-        )
+        // `ctx` is passed on, so a cancellable but unscheduled context still stops the checks.
+        let (parts, unconnected) = rayon::join(|| par_items(&misc, ctx, |_, t, _| t()), unconnected_pass);
+        (parts?, unconnected)
     };
     one_task(ctx, move || {
         let mut out = out;

@@ -57,3 +57,35 @@ fn scheduled_drc_and_fill_identical_at_any_thread_count() {
         assert!(!scheduled_drc.is_empty() && scheduled_fill.iter().any(|z| !z.is_empty()), "scheduled results are empty at {threads} threads");
     }
 }
+
+// Infrastructure test (ARCH_CORE_009 identity rule); no requirement ID.
+#[test]
+fn scheduled_strip_fill_identical_at_any_thread_count() {
+    // A 5 mm span cuts every zone of the board into strips, so the scheduled strip tasks run.
+    const SPAN: i64 = 5_000_000;
+    let dir = TempDir::new("strips");
+    let path = dir.0.join("strips.kicad_pcb");
+    write(&RefSpec { components: 60, tracks: 400, layers: 8, seed: 7 }, &path).unwrap();
+    let board = Arc::new(Session::open(&path).unwrap().board);
+    let tall = board
+        .zones
+        .iter()
+        .filter(|z| z.keepout.is_none())
+        .filter(|z| {
+            let ys = z.outline.iter().flatten().map(|p| p.y);
+            ys.clone().max().unwrap_or(0) - ys.min().unwrap_or(0) > SPAN
+        })
+        .count();
+    assert!(tall > 0, "no zone is taller than the span: the strip path would not run");
+    let (plain, _) = ticad_zone::fill_all_with_span(&board, SPAN);
+    assert!(plain.iter().any(|z| !z.is_empty()), "the board has no zone fill");
+    for threads in [1, 2, 8] {
+        let jobs = Jobs::new(threads);
+        let b = board.clone();
+        let job = jobs.spawn(JobClass::Foreground, "identity-strips", move |ctx| {
+            ticad_zone::fill_all_in_with_span(&b, SPAN, &ctx.tasks()).expect("not cancelled").0
+        });
+        let scheduled = job.recv().unwrap().unwrap();
+        assert_eq!(scheduled, plain, "strip fill differs from the plain run at {threads} threads");
+    }
+}
