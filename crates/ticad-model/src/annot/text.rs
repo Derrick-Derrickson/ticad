@@ -252,12 +252,19 @@ impl TextItem {
                 }
             }
         }
-        v.push(node("layer", layer));
+        // KiCad writes a footprint text as at, unlocked, layer, uuid, effects (a board text keeps
+        // its own order: layer, effects, uuid).
         if footprint == Some(true) {
             v.push(node("unlocked", vec![Sexpr::atom("yes")]));
         }
-        v.push(effects);
-        v.push(node("uuid", vec![Sexpr::string(self.uuid.clone())]));
+        v.push(node("layer", layer));
+        if footprint.is_some() {
+            v.push(node("uuid", vec![Sexpr::string(self.uuid.clone())]));
+            v.push(effects);
+        } else {
+            v.push(effects);
+            v.push(node("uuid", vec![Sexpr::string(self.uuid.clone())]));
+        }
         Sexpr::list(v)
     }
 
