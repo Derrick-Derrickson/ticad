@@ -29,13 +29,14 @@ fn open(tag: &str) -> (Engine, Dir) {
     let dir = std::env::temp_dir().join(format!("ticad-zctl-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    let dir = Dir(dir);
     for f in ["ecc83-pp.kicad_pcb", "ecc83-pp.kicad_pro"] {
         std::fs::copy(src.join(f), dir.join(f)).unwrap();
     }
     let mut e = Engine::new();
     e.set_dispatch(Arc::new(ticad_edit::commands::registry()));
     e.open(&dir.join("ecc83-pp.kicad_pcb")).unwrap();
-    (e, Dir(dir))
+    (e, dir)
 }
 
 fn board(e: &mut Engine, dir: &Path) -> String {
