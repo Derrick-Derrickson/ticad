@@ -249,6 +249,9 @@ fn reflect_round_trip_existing_kinds() {
     src.attrs.exclude_from_pos_files = true;
     src.overrides.mask_margin = Some(4);
     src.overrides.paste_margin = Some(-2);
+    // The net-tie and jumper pad groups (REQ_LIB_023) differ from the destination too.
+    src.net_tie_groups = vec![vec!["1".into(), "2".into()]];
+    src.jumper_groups = vec![vec!["3".into()], vec!["4".into(), "5".into()]];
     src.mask_paste = ticad_model::pad::MaskPaste {
         paste_margin: None,
         paste_ratio: Some(-0.125),

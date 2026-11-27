@@ -37,16 +37,32 @@ fn board_text(private: &str, extra: &str) -> String {
     )
 }
 
-fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("ticad-fp-layers-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d.join("b.kicad_pcb")
+/// A directory for one test's board, removed when the guard drops (also on panic).
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new(name: &str) -> Tmp {
+        let d = std::env::temp_dir().join(format!("ticad-fp-layers-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Tmp(d)
+    }
+    fn board(&self) -> PathBuf {
+        self.0.join("b.kicad_pcb")
+    }
 }
 
-fn open_text(name: &str, text: &str) -> (Session, PathBuf) {
-    let p = tmp(name);
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn open_text(name: &str, text: &str) -> (Session, PathBuf, Tmp) {
+    let dir = Tmp::new(name);
+    let p = dir.board();
     std::fs::write(&p, text).unwrap();
-    (Session::open(&p).unwrap(), p)
+    (Session::open(&p).unwrap(), p, dir)
 }
 
 /// Save through the session and load the result again.
@@ -58,7 +74,7 @@ fn reload(s: &mut Session, p: &PathBuf) -> Board {
 // req: REQ_LIB_039
 #[test]
 fn req_lib_039_footprint_graphics_on_every_layer_class() {
-    let (mut s, p) = open_text("039", &board_text("", ""));
+    let (mut s, p, _dir) = open_text("039", &board_text("", ""));
     let want = ["F.Cu", "F.SilkS", "F.Fab", "F.CrtYd", "F.Mask", "F.Paste", "F.Adhes", "User.1"];
     // The Reference and Value fields are graphics too; the lines are the ones with the test uuids.
     let lines = |fp: &Footprint| fp.graphics.iter().filter(|g| g.uuid.starts_with("3333")).cloned().collect::<Vec<_>>();
@@ -80,7 +96,7 @@ fn private_layer_graphics_not_on_board() {
     let private = r#"(private_layers "User.9")"#;
     let priv_gfx = r#"(fp_line (start 0 0) (end 9 9) (stroke (width 0.1) (type solid)) (layer "User.9") (uuid "33333333-3333-3333-3333-333333333309"))"#;
     let edge = r#"(fp_line (start 0 0) (end 9 0) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "33333333-3333-3333-3333-333333333310"))"#;
-    let (mut s, p) = open_text("priv", &board_text(private, &format!("{priv_gfx}\n    {edge}")));
+    let (mut s, p, _dir) = open_text("priv", &board_text(private, &format!("{priv_gfx}\n    {edge}")));
 
     // Present in the model: the accessor keeps the graphic, and the list is read.
     let fp = &s.board.footprints[0];
@@ -99,7 +115,7 @@ fn private_layer_graphics_not_on_board() {
     assert!(text.contains("(private_layers \"User.9\")"), "private_layers node is kept in the file");
 
     // Absent from DRC and Gerber: the same board without the private graphic gives the same output.
-    let (without, _) = open_text("priv-none", &board_text("", edge));
+    let (without, _, _dir) = open_text("priv-none", &board_text("", edge));
     // The board edge (not private) still counts; the private graphic adds nothing to the edge.
     assert_eq!(ticad_drc::edge_prims(&s.board).len(), 1);
     assert_eq!(ticad_drc::edge_prims(&s.board), ticad_drc::edge_prims(&without.board));

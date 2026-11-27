@@ -40,16 +40,32 @@ const PLAIN: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
 )
 "#;
 
-fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("ticad-stack-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d.join("b.kicad_pcb")
+/// A directory for one test's board, removed when the guard drops (also on panic).
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new(name: &str) -> Tmp {
+        let d = std::env::temp_dir().join(format!("ticad-stack-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Tmp(d)
+    }
+    fn board(&self) -> PathBuf {
+        self.0.join("b.kicad_pcb")
+    }
 }
 
-fn open(name: &str, text: &str) -> (Session, PathBuf) {
-    let p = tmp(name);
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn open(name: &str, text: &str) -> (Session, PathBuf, Tmp) {
+    let dir = Tmp::new(name);
+    let p = dir.board();
     std::fs::write(&p, text).unwrap();
-    (Session::open(&p).unwrap(), p)
+    (Session::open(&p).unwrap(), p, dir)
 }
 
 fn reload(s: &mut Session, p: &Path) -> Board {
@@ -68,7 +84,7 @@ fn corpus_board() -> PathBuf {
 // req: REQ_BRD_032
 #[test]
 fn req_brd_032_stack_layers_with_material_properties() {
-    let (mut s, p) = open("032", BOARD);
+    let (mut s, p, _dir) = open("032", BOARD);
     {
         let st = &s.board.stack;
         let kinds: Vec<_> = st.layers.iter().map(|l| l.kind).collect();
@@ -144,7 +160,8 @@ fn req_brd_032_stack_layers_with_material_properties() {
 #[test]
 fn req_brd_032_corpus_stackup_edit_and_reload() {
     let src = corpus_board();
-    let p = tmp("032c");
+    let dir = Tmp::new("032c");
+    let p = dir.board();
     std::fs::copy(src, &p).unwrap();
     let mut s = Session::open(&p).unwrap();
     let before = s.board.stack.clone();
@@ -158,7 +175,6 @@ fn req_brd_032_corpus_stackup_edit_and_reload() {
     d.slab.loss_tangent = Some(0.004);
     d.slab.color = "Yellow".into();
     let b = reload(&mut s, &p);
-    let _ = std::fs::remove_dir_all(p.parent().unwrap());
     assert_eq!(b.stack, s.board.stack);
     assert_ne!(b.stack, before);
 }
@@ -166,7 +182,7 @@ fn req_brd_032_corpus_stackup_edit_and_reload() {
 // req: REQ_BRD_048
 #[test]
 fn req_brd_048_copper_weight_roughness_and_plating() {
-    let (mut s, p) = open("048", BOARD);
+    let (mut s, p, _dir) = open("048", BOARD);
     // Weight is derived from the thickness until set: 35 um is 1 oz.
     let w = s.board.stack.layer("F.Cu").unwrap().weight_oz();
     assert!((w - 1.0).abs() < 0.01, "{w}");
@@ -198,10 +214,10 @@ fn req_brd_048_copper_weight_roughness_and_plating() {
 #[test]
 fn stack_node_unchanged_saves_byte_identical() {
     for (name, text) in [("same-a", BOARD), ("same-b", PLAIN)] {
-        let (mut s, p) = open(name, text);
+        let (mut s, p, _dir) = open(name, text);
         s.save(Some(&p)).unwrap();
         let first = std::fs::read_to_string(&p).unwrap();
-        let (mut s2, _) = open(&format!("{name}2"), &first);
+        let (mut s2, _, _dir) = open(&format!("{name}2"), &first);
         assert_eq!(s2.to_kicad_string(), first, "{name}");
         s2.save(Some(&p)).unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), first);
@@ -212,17 +228,15 @@ fn stack_node_unchanged_saves_byte_identical() {
         }
     }
     let src = corpus_board();
-    let (s, _) = open("same-c", &std::fs::read_to_string(src).unwrap());
-    let p = tmp("same-c");
+    let (s, p, _dir) = open("same-c", &std::fs::read_to_string(src).unwrap());
     let text = std::fs::read_to_string(&p).unwrap();
-    let _ = std::fs::remove_dir_all(p.parent().unwrap());
     assert_eq!(s.to_kicad_string(), text);
 }
 
 // infrastructure, no requirement (T1.038)
 #[test]
 fn stack_total_thickness_is_derived() {
-    let (mut s, p) = open("total", BOARD);
+    let (mut s, p, _dir) = open("total", BOARD);
     // Copper 2 x 0.035, dielectric 0.5 + 0.5 sublayer, mask 2 x 0.01; silk and paste excluded.
     assert_eq!(s.board.thickness(), 70_000 + 1_000_000 + 20_000);
     s.board.stack.layer_mut("dielectric 1").unwrap().slab.thickness = 400_000;
@@ -232,12 +246,12 @@ fn stack_total_thickness_is_derived() {
     assert!(std::fs::read_to_string(&p).unwrap().contains("(thickness 0.99)"));
 
     // A board without a stackup gets a default stack that makes up its general thickness.
-    let (s, _) = open("total-plain", PLAIN);
+    let (s, _, _dir) = open("total-plain", PLAIN);
     assert_eq!(s.board.thickness(), 1_200_000);
     assert_eq!(s.board.stack.layers.iter().filter(|l| l.kind == StackKind::Copper).count(), 2);
 
     // The setting resizes the first dielectric, and undo restores it.
-    let (mut s, _) = open("total-set", PLAIN);
+    let (mut s, _, _dir) = open("total-set", PLAIN);
     let n = s.board.stack.layers.len();
     let set = ticad_core::ops::Op::SetSetting { path: "board.thickness".into(), value: ticad_model::reflect::Value::Length(1_600_000) };
     s.apply(vec![set]).unwrap();
@@ -250,7 +264,7 @@ fn stack_total_thickness_is_derived() {
 // infrastructure, no requirement (T1.038)
 #[test]
 fn board_thickness_undo_keeps_sublayers() {
-    let (mut s, _) = open("undo-sub", BOARD);
+    let (mut s, _, _dir) = open("undo-sub", BOARD);
     let orig = s.board.stack.clone();
     let set = ticad_core::ops::Op::SetSetting { path: "board.thickness".into(), value: ticad_model::reflect::Value::Length(1_600_000) };
     s.apply(vec![set]).unwrap();
@@ -270,6 +284,6 @@ fn board_thickness_undo_keeps_sublayers() {
 #[test]
 fn default_stack_thin_board_keeps_general_thickness() {
     let text = PLAIN.replace("(thickness 1.2)", "(thickness 0.05)");
-    let (s, _) = open("thin", &text);
+    let (s, _, _dir) = open("thin", &text);
     assert_eq!(s.board.thickness(), 50_000);
 }

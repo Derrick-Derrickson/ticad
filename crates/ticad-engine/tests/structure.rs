@@ -35,11 +35,27 @@ const NETLIST: &str = r#"(export (version "E")
     (net (code "3") (name "GND") (node (ref "R2") (pin "2")) (node (ref "C1") (pin "2")) (node (ref "C1") (pin "3")))))
 "#;
 
-fn scratch(tag: &str) -> PathBuf {
+/// A temporary directory, removed when the guard is dropped (also on a failing assertion).
+struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(tag: &str) -> Scratch {
     let d = std::env::temp_dir().join(format!("ticad-structure-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    d
+    Scratch(d)
 }
 
 fn have_kicad_libs() -> bool {
@@ -100,7 +116,6 @@ fn board_from_netlist_outline_and_table() {
     // Importing again changes nothing.
     let r = e2.import_netlist_with(&d.join("b.net"), &[]).unwrap();
     assert!(r.contains("0 pad nets changed") && !r.contains("added"), "{r}");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -150,7 +165,6 @@ fn copied_footprints_with_shared_uuids_are_repaired() {
     let mut e2 = Engine::new();
     let info = e2.open(&board).unwrap();
     assert!(!info.contains("duplicate uuid"), "the repair was saved: {info}");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 const BLANK4: &str = r#"(kicad_pcb
@@ -252,7 +266,6 @@ fn auto_routing_keeps_off_planes_and_honours_rule_areas() {
     let v = e.route_via("B.Cu").unwrap();
     assert!(!v.is_error, "a via in a rule area that allows vias: {}", v.text);
     let _ = e.route_abort();
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// `netclass B nets=GND` after `netclass A nets=GND` moves GND to B (its values apply); `also=`
@@ -314,7 +327,6 @@ fn board_only_footprints_are_kept_and_not_reported_as_extra() {
     let h1 = b.footprints.iter().find(|f| f.reference == "H1").expect("board-only footprint kept");
     assert!(h1.is_board_only() && h1.pads.len() == 1);
     assert_eq!(b.net_name(h1.pads[0].net), "VCC", "pads and nets untouched");
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 // req: REQ_LIB_051
@@ -337,5 +349,4 @@ fn footprint_attributes_survive_save_and_reload() {
     let mut e2 = Engine::new();
     e2.open(&board).unwrap();
     assert_eq!(e2.board().unwrap().footprints[0].attrs, before);
-    let _ = std::fs::remove_dir_all(&d);
 }

@@ -26,6 +26,51 @@ pub enum Tolerance {
     Asymmetric { plus: Nm, minus: Nm },
 }
 
+/// A tolerance as the text a user types and a dimension reads back: `none`, `±0.05` (symmetric)
+/// or `+0.1/-0` (asymmetric). The magnitudes are millimetres, to at most six decimals.
+pub fn tolerance_text(t: Tolerance) -> String {
+    match t {
+        Tolerance::None => "none".to_owned(),
+        Tolerance::Symmetric(x) => format!("±{}", mm_text(x)),
+        Tolerance::Asymmetric { plus, minus } => format!("+{}/-{}", mm_text(plus), mm_text(minus)),
+    }
+}
+
+/// Reads a tolerance written by [`tolerance_text`] (`+-` is accepted for `±`). None if malformed.
+pub fn parse_tolerance(s: &str) -> Option<Tolerance> {
+    let s = s.trim();
+    if s == "none" {
+        return Some(Tolerance::None);
+    }
+    if let Some(rest) = s.strip_prefix('±').or_else(|| s.strip_prefix("+-")) {
+        return mm_nm(rest).map(Tolerance::Symmetric);
+    }
+    let (plus, minus) = s.strip_prefix('+')?.split_once("/-")?;
+    Some(Tolerance::Asymmetric { plus: mm_nm(plus)?, minus: mm_nm(minus)? })
+}
+
+/// A non-negative millimetre decimal (at most six places) as nanometres.
+fn mm_nm(s: &str) -> Option<Nm> {
+    let (whole, frac) = s.split_once('.').unwrap_or((s, ""));
+    let digits = |x: &str| x.chars().all(|c| c.is_ascii_digit());
+    if (whole.is_empty() && frac.is_empty()) || frac.len() > 6 || !digits(whole) || !digits(frac) {
+        return None;
+    }
+    let whole: Nm = if whole.is_empty() { 0 } else { whole.parse().ok()? };
+    let frac: Nm = format!("{frac:0<6}").parse().ok()?;
+    whole.checked_mul(1_000_000)?.checked_add(frac)
+}
+
+/// Nanometres as a millimetre decimal without trailing zeros (`0.05`, `1`).
+fn mm_text(nm: Nm) -> String {
+    let (whole, frac) = (nm / 1_000_000, nm % 1_000_000);
+    if frac == 0 {
+        whole.to_string()
+    } else {
+        format!("{whole}.{frac:06}").trim_end_matches('0').to_owned()
+    }
+}
+
 /// Shape at each end of the dimension line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ArrowKind {

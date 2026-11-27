@@ -184,3 +184,45 @@ fn req_ui_293_bench_scale_threads_range_is_inclusive_and_checked() {
         assert_eq!(o.status.code(), Some(2), "--threads {bad} must be a usage error");
     }
 }
+
+// req: REQ_UI_236
+#[test]
+fn req_ui_236_cli_new_outline_netlist_keep_their_output_and_exit_codes() {
+    let dir = TempDir::new("cli-registry");
+
+    // `ticad new` creates a board through board.new; a second create refuses to overwrite it.
+    let fresh = dir.path().join("fresh.kicad_pcb");
+    let out = run_ticad(&["new", fresh.to_str().unwrap(), "--layers", "4", "--planes", "In1.Cu", "--outline", "0,0,60,45,r2"]);
+    assert!(out.status.success(), "new failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(fresh.exists(), "new must write the board");
+    assert!(!stdout(&out).trim().is_empty(), "new prints the saved path");
+    let again = run_ticad(&["new", fresh.to_str().unwrap()]);
+    assert_eq!(again.status.code(), Some(1), "new over an existing file must exit 1");
+    assert!(String::from_utf8_lossy(&again.stderr).starts_with("ticad new:"), "{}", String::from_utf8_lossy(&again.stderr));
+    let bad = run_ticad(&["new", dir.path().join("bad.kicad_pcb").to_str().unwrap(), "--outline", "0,0"]);
+    assert_eq!(bad.status.code(), Some(2), "a malformed --outline is a usage error (exit 2)");
+
+    // `ticad outline BOARD X0,Y0 X1,Y1 rR --out OUT` and the polygon form set the outline and save.
+    let original = std::fs::read(corpus_boards().join("multichannel/multichannel_mixer-unrouted.kicad_pcb")).unwrap();
+    let board = board_copy(&dir, "outline.kicad_pcb");
+    let out_rect = dir.path().join("rect-out.kicad_pcb");
+    let out = run_ticad(&["outline", board.to_str().unwrap(), "0,0", "50,40", "r2", "--out", out_rect.to_str().unwrap()]);
+    assert!(out.status.success(), "outline failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(out_rect.exists() && std::fs::read(&out_rect).unwrap() != original, "outline must change and save OUT");
+    let out_poly = dir.path().join("poly-out.kicad_pcb");
+    let out = run_ticad(&["outline", board.to_str().unwrap(), "poly", "0,0", "30,0", "30,20", "--out", out_poly.to_str().unwrap()]);
+    assert!(out.status.success(), "polygon outline failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(out_poly.exists(), "polygon outline must save OUT");
+    assert_eq!(std::fs::read(&board).unwrap(), original, "outline with --out must not touch the input board");
+    let out = run_ticad(&["outline", board.to_str().unwrap(), "0,0", "--out", out_poly.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "a malformed outline is an error (exit 1)");
+    assert!(String::from_utf8_lossy(&out.stderr).starts_with("ticad outline:"), "{}", String::from_utf8_lossy(&out.stderr));
+
+    // `ticad netlist BOARD NET OUT` without a readable netlist fails with exit 1 and saves nothing.
+    let board = board_copy(&dir, "netlist.kicad_pcb");
+    let netout = dir.path().join("netlist-out.kicad_pcb");
+    let out = run_ticad(&["netlist", board.to_str().unwrap(), dir.path().join("missing.net").to_str().unwrap(), netout.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "netlist of a missing file must exit 1");
+    assert!(String::from_utf8_lossy(&out.stderr).starts_with("ticad netlist:"), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!netout.exists(), "a failed netlist import must not write OUT");
+}

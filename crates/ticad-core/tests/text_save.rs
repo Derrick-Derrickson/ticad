@@ -20,16 +20,32 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "test") (generat
 )
 "#;
 
-fn tmp(name: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join("ticad_text_save");
-    std::fs::create_dir_all(&d).unwrap();
-    d.join(name)
+/// The files of one test, in a directory that is removed when the test ends (also on panic).
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(test: &str) -> Scratch {
+        let d = std::env::temp_dir().join(format!("ticad_text_save_{}_{test}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Scratch(d)
+    }
+    fn file(&self, name: &str) -> std::path::PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 // req: REQ_BRD_230
 #[test]
 fn req_brd_230_board_text_is_read_edited_saved_and_reloaded() {
-    let src = tmp("in.kicad_pcb");
+    let scratch = Scratch::new("req_brd_230_board_text_is_read_edited_saved_and_reloaded");
+    let src = scratch.file("in.kicad_pcb");
     std::fs::write(&src, BOARD).unwrap();
     let mut s = Session::open(&src).unwrap();
 
@@ -58,7 +74,7 @@ fn req_brd_230_board_text_is_read_edited_saved_and_reloaded() {
         font: None,
         outline: None,
     });
-    let out = tmp("out.kicad_pcb");
+    let out = scratch.file("out.kicad_pcb");
     s.save(Some(&out)).unwrap();
     let text = std::fs::read_to_string(&out).unwrap();
     assert!(text.contains("\"EDITED\"") && text.contains("\"NEW\"") && !text.contains("\"NOTE\""), "{text}");
@@ -83,11 +99,12 @@ fn req_brd_230_board_text_is_read_edited_saved_and_reloaded() {
 // req: REQ_BRD_230
 #[test]
 fn req_brd_230_removed_board_text_is_dropped_on_save() {
-    let src = tmp("in2.kicad_pcb");
+    let scratch = Scratch::new("req_brd_230_removed_board_text_is_dropped_on_save");
+    let src = scratch.file("in2.kicad_pcb");
     std::fs::write(&src, BOARD).unwrap();
     let mut s = Session::open(&src).unwrap();
     s.board.texts.retain(|t| t.uuid != "tb1");
-    let out = tmp("out2.kicad_pcb");
+    let out = scratch.file("out2.kicad_pcb");
     s.save(Some(&out)).unwrap();
     let text = std::fs::read_to_string(&out).unwrap();
     assert!(!text.contains("gr_text_box"), "{text}");

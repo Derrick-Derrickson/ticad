@@ -13,6 +13,7 @@ pub mod board;
 pub mod check;
 pub mod edit;
 pub mod group;
+pub mod layers;
 pub mod history;
 pub mod object;
 pub mod rules;
@@ -58,6 +59,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     silk::register(&mut reg).expect("silk command family");
     units::register(&mut reg).expect("units command family");
     stack::register(&mut reg).expect("stack command family");
+    layers::register(&mut reg).expect("layer and origin command family");
     rules::register(&mut reg).expect("rules exchange command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
     script::register_plugins(plugins, &mut reg, project);

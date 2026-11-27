@@ -182,6 +182,44 @@ fn req_brd_078_footprint_and_pad_override_board_mask_and_paste() {
     assert_ne!(ticad_fab::gerber_layer(&b, LayerId::F_MASK, "m"), plain);
 }
 
+/// Bounding boxes (x0, x1, y0, y1, nm) of the G36 regions in a Gerber layer file.
+fn region_boxes(gerber: &str) -> Vec<(i64, i64, i64, i64)> {
+    let mut out = Vec::new();
+    let mut cur: Option<(i64, i64, i64, i64)> = None;
+    for line in gerber.lines() {
+        if line.starts_with("G36*") {
+            cur = Some((i64::MAX, i64::MIN, i64::MAX, i64::MIN));
+            continue;
+        }
+        if line.starts_with("G37*") {
+            out.push(cur.take().expect("G37 without G36"));
+            continue;
+        }
+        let Some(bx) = cur.as_mut() else { continue };
+        // Coordinates are `X<nm>Y<nm>D0n*`.
+        let (mut x, mut y) = (None, None);
+        if let Some(i) = line.find('X') {
+            let rest = &line[i + 1..];
+            let end = rest.find(|c: char| !(c == '-' || c.is_ascii_digit())).unwrap_or(rest.len());
+            x = rest[..end].parse::<i64>().ok();
+        }
+        if let Some(i) = line.find('Y') {
+            let rest = &line[i + 1..];
+            let end = rest.find(|c: char| !(c == '-' || c.is_ascii_digit())).unwrap_or(rest.len());
+            y = rest[..end].parse::<i64>().ok();
+        }
+        if let Some(x) = x {
+            bx.0 = bx.0.min(x);
+            bx.1 = bx.1.max(x);
+        }
+        if let Some(y) = y {
+            bx.2 = bx.2.min(y);
+            bx.3 = bx.3.max(y);
+        }
+    }
+    out
+}
+
 // req: REQ_LIB_017
 #[test]
 fn req_lib_017_window_pane_paste_apertures_without_connectivity() {
@@ -201,6 +239,32 @@ fn req_lib_017_window_pane_paste_apertures_without_connectivity() {
         ticad_geom::ItemRef::Pad { pad, .. } => pad == 0,
         _ => true,
     }));
-    assert_eq!(regions(&b, LayerId::F_PASTE), 4, "one paste opening per window");
     assert_eq!(regions(&b, LayerId::F_CU), 1, "only the thermal pad is copper");
+
+    // The paste Gerber carries four 1 mm openings at the window centres, and nothing else.
+    let paste = region_boxes(&ticad_fab::gerber_layer(&b, LayerId::F_PASTE, "p"));
+    assert_eq!(paste.len(), 4, "{paste:?}");
+    let mut centres: Vec<(i64, i64)> = paste.iter().map(|r| ((r.0 + r.1) / 2, (r.2 + r.3) / 2)).collect();
+    centres.sort();
+    assert_eq!(centres, [(-800_000, -800_000), (-800_000, 800_000), (800_000, -800_000), (800_000, 800_000)]);
+    for r in &paste {
+        assert_eq!((r.1 - r.0, r.3 - r.2), (MM, MM), "window is 1 mm square");
+    }
+    // The copper Gerber is the 3 mm thermal pad only: no window is cut into copper.
+    let cu = region_boxes(&ticad_fab::gerber_layer(&b, LayerId::F_CU, "c"));
+    assert_eq!(cu.len(), 1, "{cu:?}");
+    assert_eq!((cu[0].1 - cu[0].0, cu[0].3 - cu[0].2), (3 * MM, 3 * MM));
+
+    // The mask Gerber has only the thermal pad's opening (its mask expansion around the 3 mm pad);
+    // the paste-only windows add no mask region.
+    let mask = region_boxes(&ticad_fab::gerber_layer(&b, LayerId::F_MASK, "m"));
+    assert_eq!(mask.len(), 1, "{mask:?}");
+    let fp = &b.footprints[0];
+    let margin = resolve_mask_paste(&b, fp, &fp.pads[0]).mask_margin;
+    let m = mask[0];
+    assert_eq!((m.0, m.1, m.2, m.3), (-(3 * MM / 2 + margin), 3 * MM / 2 + margin, -(3 * MM / 2 + margin), 3 * MM / 2 + margin), "{mask:?}");
+
+    // DRC: the windows are not copper, so they raise no clearance or connectivity error.
+    let v = ticad_drc::run(&b, &idx, &ticad_drc::DrcOptions::default());
+    assert!(v.is_empty(), "{:?}", v.iter().map(|x| format!("{x:?}")).collect::<Vec<_>>());
 }

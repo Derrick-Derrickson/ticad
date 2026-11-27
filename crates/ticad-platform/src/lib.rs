@@ -204,6 +204,26 @@ pub fn pin_current_thread(cpu: usize) -> bool {
     }
 }
 
+/// Applies the locale named by the process environment (`LC_ALL`, `LANG`) to the C runtime.
+/// Returns the locale's decimal point, or `None` when the locale is not installed or the
+/// platform has no such notion. Used by tests that check locale independence.
+pub fn apply_environment_locale() -> Option<String> {
+    #[cfg(unix)]
+    // SAFETY: setlocale gets a valid NUL-terminated string; localeconv returns a pointer to a
+    // static struct whose decimal_point is a valid C string, read before any other locale call.
+    unsafe {
+        if libc::setlocale(libc::LC_ALL, c"".as_ptr()).is_null() {
+            return None;
+        }
+        let lc = libc::localeconv();
+        Some(std::ffi::CStr::from_ptr((*lc).decimal_point).to_string_lossy().into_owned())
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

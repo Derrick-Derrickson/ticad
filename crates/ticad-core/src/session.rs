@@ -44,6 +44,9 @@ pub struct Session {
     /// The netclass state the project file was last written with (or read from): a save writes
     /// the project file when the board's netclasses differ from it.
     saved_netclasses: netfile::NetclassState,
+    /// The object-pair clearance table the project file was last written with (or read from): a
+    /// save writes the table to the project file when the board's table differs from it (REQ_RUL_031).
+    saved_pairs: Vec<(String, String, ticad_model::Nm)>,
     /// The rule file text (`custom_rules`) the `.kicad_dru` file was last written with (or read
     /// from): a save writes the rule file when the board's rule text differs from it, so a rule
     /// edit reaches the file the user edits.
@@ -222,10 +225,12 @@ impl Session {
         let latest = Arc::new(Latest::new(Arc::new(Snapshot::new(0, Arc::new(board.clone())))));
         let net_mark = board.nets.len();
         let saved_netclasses = netclass_state(&board);
+        let saved_pairs = board.rules.clearance_pairs.clone();
         let saved_rules = board.custom_rules.clone();
         Ok(Session {
             orig_board,
             saved_netclasses,
+            saved_pairs,
             saved_rules,
             board,
             tree,
@@ -279,6 +284,7 @@ impl Session {
             latest,
             pipeline: None,
             saved_netclasses: self.saved_netclasses.clone(),
+            saved_pairs: self.saved_pairs.clone(),
             saved_rules: self.saved_rules.clone(),
             scope_depth: 0,
             scope: Vec::new(),
@@ -311,6 +317,7 @@ impl Session {
         Session {
             orig_board: board.clone(),
             saved_netclasses: netclass_state(&board),
+            saved_pairs: board.rules.clearance_pairs.clone(),
             saved_rules: board.custom_rules.clone(),
             net_mark: board.nets.len(),
             board,
@@ -439,6 +446,7 @@ impl Session {
         self.orig_board.custom_rules = fresh.custom_rules;
         self.index = None;
         self.saved_netclasses = netclass_state(&self.board);
+        self.saved_pairs = self.board.rules.clearance_pairs.clone();
         self.saved_rules = self.board.custom_rules.clone();
         self.touch_whole_board();
         Ok(())
@@ -892,9 +900,12 @@ impl Session {
         let own = Some(&p) == self.path.as_ref();
         // The netclasses are written to the project file when they changed since it was last
         // written; otherwise the project file is copied alongside if saving elsewhere.
+        // The object-pair table (REQ_RUL_031) is written to the project file with the netclasses.
         let now = netclass_state(&self.board);
+        let pairs_now = self.board.rules.clearance_pairs.clone();
+        let (classes_changed, pairs_changed) = (now != self.saved_netclasses, pairs_now != self.saved_pairs);
         let (sp, dp) = (self.path.as_ref().map(|s| s.with_extension("kicad_pro")), p.with_extension("kicad_pro"));
-        if now != self.saved_netclasses {
+        if classes_changed || pairs_changed {
             let base = match sp.as_ref().filter(|s| s.exists()).or(Some(&dp).filter(|d| d.exists())) {
                 Some(src) => {
                     let text = std::fs::read_to_string(src).map_err(|e| SessionError(format!("read {}: {e}", src.display())))?;
@@ -902,12 +913,23 @@ impl Session {
                 }
                 None => netfile::new_project_doc(dp.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default().as_str()),
             };
-            let doc = netfile::with_netclasses(base, &now.0, &now.1).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            let mut doc = base;
+            if classes_changed {
+                doc = netfile::with_netclasses(doc, &now.0, &now.1).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
+            if pairs_changed {
+                doc = netfile::with_clearance_pairs(doc, &pairs_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
             let mut text = serde_json::to_string_pretty(&doc).map_err(|e| SessionError(e.to_string()))?;
             text.push('\n');
             std::fs::write(&dp, text).map_err(|e| SessionError(format!("write {}: {e}", dp.display())))?;
             if own {
-                self.saved_netclasses = now;
+                if classes_changed {
+                    self.saved_netclasses = now;
+                }
+                if pairs_changed {
+                    self.saved_pairs = pairs_now;
+                }
             }
         } else if let Some(sp) = sp.filter(|sp| *sp != dp && sp.exists() && !dp.exists()) {
             let _ = std::fs::copy(sp, dp);

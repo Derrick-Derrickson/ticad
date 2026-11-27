@@ -32,16 +32,32 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
 const R1: &str = "11111111-1111-1111-1111-111111111111";
 const R2: &str = "22222222-2222-2222-2222-222222222221";
 
-fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("ticad-variant-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d.join("b.kicad_pcb")
+/// A directory for one test's board, removed when the guard drops (also on panic).
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new(name: &str) -> Tmp {
+        let d = std::env::temp_dir().join(format!("ticad-variant-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Tmp(d)
+    }
+    fn board(&self) -> PathBuf {
+        self.0.join("b.kicad_pcb")
+    }
 }
 
-fn open(name: &str) -> (Session, PathBuf) {
-    let p = tmp(name);
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn open(name: &str) -> (Session, PathBuf, Tmp) {
+    let dir = Tmp::new(name);
+    let p = dir.board();
     std::fs::write(&p, BOARD).unwrap();
-    (Session::open(&p).unwrap(), p)
+    (Session::open(&p).unwrap(), p, dir)
 }
 
 fn reload(s: &mut Session, p: &Path) -> Board {
@@ -52,7 +68,7 @@ fn reload(s: &mut Session, p: &Path) -> Board {
 // req: REQ_BRD_193
 #[test]
 fn req_brd_193_named_variants_set_fitted_state() {
-    let (mut s, p) = open("193");
+    let (mut s, p, _dir) = open("193");
     let lite = s.board.add_variant("Lite");
     let full = s.board.add_variant("Full");
     s.board.variant_mut(&lite).unwrap().set_fitted(R1, Some(false));
@@ -73,7 +89,7 @@ fn req_brd_193_named_variants_set_fitted_state() {
 // req: REQ_BRD_194
 #[test]
 fn req_brd_194_variant_field_overrides() {
-    let (mut s, p) = open("194");
+    let (mut s, p, _dir) = open("194");
     let v = s.board.add_variant("Lite");
     s.board.variant_mut(&v).unwrap().set_field(R1, "Value", Some("10k 1%"));
     s.board.variant_mut(&v).unwrap().set_field(R1, "MPN", Some("RC0603FR-0710KL"));
@@ -121,7 +137,7 @@ fn bom(b: &Board, skip: &[&str]) -> String {
 // req: REQ_BRD_195
 #[test]
 fn req_brd_195_active_variant_selection() {
-    let (mut s, p) = open("195");
+    let (mut s, p, _dir) = open("195");
     let lite = s.board.add_variant("Lite");
     s.board.variant_mut(&lite).unwrap().set_fitted(R1, Some(false));
     s.board.variant_mut(&lite).unwrap().set_field(R1, "Value", Some("10k 1%"));
@@ -159,7 +175,7 @@ fn req_brd_195_active_variant_selection() {
 
 #[test]
 fn variant_overlay_is_sparse_and_removed_with_its_component() {
-    let (mut s, p) = open("sparse");
+    let (mut s, p, _dir) = open("sparse");
     let v = s.board.add_variant("Lite");
     s.board.variant_mut(&v).unwrap().set_fitted(R1, Some(false));
     s.board.variant_mut(&v).unwrap().set_fitted(R1, None);
@@ -174,7 +190,7 @@ fn variant_overlay_is_sparse_and_removed_with_its_component() {
 
 #[test]
 fn deleting_a_footprint_removes_its_overlays_and_undo_restores_them() {
-    let (mut s, p) = open("delete");
+    let (mut s, p, _dir) = open("delete");
     let lite = s.board.add_variant("Lite");
     let full = s.board.add_variant("Full");
     s.board.variant_mut(&lite).unwrap().set_fitted(R1, Some(false));

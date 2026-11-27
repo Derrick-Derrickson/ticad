@@ -36,6 +36,24 @@ fn assignment_names(v: &Value) -> Vec<String> {
     }
 }
 
+/// `doc` with the object-pair clearance table (REQ_RUL_031) set to `pairs`, as
+/// `board.design_settings.clearance_pairs` in millimetres. An empty table removes the key; every
+/// other key is kept.
+pub fn with_clearance_pairs(mut doc: Value, pairs: &[(String, String, Nm)]) -> Result<Value, String> {
+    let root = doc.as_object_mut().ok_or("not a JSON object")?;
+    let board = root.entry("board").or_insert_with(|| json!({}));
+    let board = board.as_object_mut().ok_or("board is not an object")?;
+    let ds = board.entry("design_settings").or_insert_with(|| json!({}));
+    let ds = ds.as_object_mut().ok_or("design_settings is not an object")?;
+    if pairs.is_empty() {
+        ds.remove("clearance_pairs");
+    } else {
+        let cells = pairs.iter().map(|(a, b, c)| json!({ "a": a, "b": b, "clearance": mm_json(*c) })).collect();
+        ds.insert("clearance_pairs".into(), Value::Array(cells));
+    }
+    Ok(doc)
+}
+
 /// `doc` with its netclass content set to `state`. Classes are matched by name; patterns and
 /// assignments that are still in the state keep their entry, and new ones go at the end.
 pub fn with_netclasses(mut doc: Value, classes: &[NetClass], net_to_class: &HashMap<String, Vec<usize>>) -> Result<Value, String> {

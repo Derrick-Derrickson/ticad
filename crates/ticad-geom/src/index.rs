@@ -20,6 +20,10 @@ pub enum ItemRef {
     FpGraphic { fp: u32, idx: u32 },
     /// Board-level text or text box (`Board::texts`), on a copper layer.
     Text(u32),
+    /// Board-level barcode or QR code (`Board::barcodes`), on a copper layer (REQ_OUT_126).
+    Barcode(u32),
+    /// Barcode of a footprint (footprint index, barcode index), on a copper layer.
+    FpBarcode { fp: u32, idx: u32 },
 }
 
 /// Polygon with a y-slab edge index for fast containment and nearest-edge queries.
@@ -434,6 +438,23 @@ impl CopperIndex {
                 });
             }
         }
+        // Copper barcodes are drawn as their dark cells, with the net of text and graphics: none.
+        for (bi, bc) in b.barcodes.iter().enumerate() {
+            if bc.layer.is_copper() {
+                if let Ok(l) = bc.layout_in(b, None) {
+                    items.push(barcode_item(ItemRef::Barcode(bi as u32), &l));
+                }
+            }
+        }
+        for (fi, f) in b.footprints.iter().enumerate() {
+            for (bi, bc) in f.barcodes.iter().enumerate() {
+                if bc.layer.is_copper() {
+                    if let Ok(l) = bc.layout_in(b, Some(f)) {
+                        items.push(barcode_item(ItemRef::FpBarcode { fp: fi as u32, idx: bi as u32 }, &l));
+                    }
+                }
+            }
+        }
         for (gi, g) in b.graphics.iter().enumerate() {
             if g.layer.is_copper() {
                 items.push(CopperItem {
@@ -471,6 +492,21 @@ impl CopperIndex {
 
     fn for_cells(&self, r: &Rect, f: impl FnMut(i32, i32)) {
         cells(self.cell, r, f)
+    }
+}
+
+/// The copper item of a barcode: one filled polygon per dark cell, on the barcode's layer, with
+/// no net (a barcode joins nothing; a short with a track is a DRC matter).
+fn barcode_item(item: ItemRef, l: &ticad_model::annot::BarcodeLayout) -> CopperItem {
+    CopperItem {
+        item,
+        net: NetId::NONE,
+        layers: LayerSet::single(l.layer),
+        prims: l.cells.iter().map(|r| Prim::Poly { pts: r.iter().map(|p| P::from(*p)).collect() }).collect(),
+        fill: None,
+        bbox: Rect::EMPTY,
+        hole_only: false,
+        alt_nets: Vec::new(),
     }
 }
 
