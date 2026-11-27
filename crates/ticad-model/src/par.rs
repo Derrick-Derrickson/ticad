@@ -13,6 +13,13 @@ pub trait TaskCtx: Sync {
     fn cancelled(&self) -> bool;
     /// Called before each task; a scheduler may block here to pause the job.
     fn yield_point(&self) {}
+    /// Runs `f(0)` to `f(n - 1)`, each as one task, and returns when all have run (or, on
+    /// cancellation, when the tasks not yet started are skipped). A scheduler runs them as its
+    /// own tasks, so that a higher class waits for at most one of them (ARCH_CORE_004). The
+    /// default fans them out on the rayon pool.
+    fn run_tasks(&self, n: usize, f: &(dyn Fn(usize) + Sync)) {
+        (0..n).into_par_iter().with_max_len(1).for_each(|i| f(i));
+    }
 }
 
 /// Context for callers outside a job: never cancelled, never pauses.
@@ -94,31 +101,28 @@ fn run<T: Sync, R: Send>(
     ctx: &dyn TaskCtx,
     f: &(dyn Fn(usize, &T, &mut Scratch) -> R + Sync),
 ) -> Result<Vec<R>, Cancelled> {
-    // One job per task (`with_max_len(1)`): the tasks are of very different sizes and the big ones
-    // can be next to each other (a net's layers), so the default chunking, which hands a run of
-    // neighbours to one worker, left one worker with most of the work (T1.153).
-    let out: Vec<Option<R>> = tasks
-        .par_iter()
-        .with_max_len(1)
-        .enumerate()
-        .map(|(i, t)| {
-            if ctx.cancelled() {
-                return None;
-            }
-            ctx.yield_point();
-            if ctx.cancelled() {
-                return None;
-            }
-            // The arena belongs to the worker thread and is reused across its tasks. It is taken
-            // out while the task runs, so a nested parallel call on this thread cannot alias it.
-            let mut s = WORKER_SCRATCH.with(|c| std::mem::take(&mut *c.borrow_mut()));
-            s.reset();
-            let r = f(i, t, &mut s);
-            WORKER_SCRATCH.with(|c| *c.borrow_mut() = s);
-            Some(r)
-        })
-        .collect();
-    out.into_iter().collect::<Option<Vec<R>>>().ok_or(Cancelled)
+    // One task per item (`with_max_len(1)` on the default pool, `run_tasks` otherwise): the tasks
+    // are of very different sizes and the big ones can be next to each other (a net's layers), so
+    // the default chunking, which hands a run of neighbours to one worker, left one worker with
+    // most of the work (T1.153).
+    let slots: Vec<std::sync::Mutex<Option<R>>> = (0..tasks.len()).map(|_| std::sync::Mutex::new(None)).collect();
+    ctx.run_tasks(tasks.len(), &|i| {
+        if ctx.cancelled() {
+            return;
+        }
+        ctx.yield_point();
+        if ctx.cancelled() {
+            return;
+        }
+        // The arena belongs to the worker thread and is reused across its tasks. It is taken
+        // out while the task runs, so a nested parallel call on this thread cannot alias it.
+        let mut s = WORKER_SCRATCH.with(|c| std::mem::take(&mut *c.borrow_mut()));
+        s.reset();
+        let r = f(i, &tasks[i], &mut s);
+        WORKER_SCRATCH.with(|c| *c.borrow_mut() = s);
+        *slots[i].lock().unwrap() = Some(r);
+    });
+    slots.into_iter().map(|m| m.into_inner().unwrap()).collect::<Option<Vec<R>>>().ok_or(Cancelled)
 }
 
 /// Run `f(tile_index, tile, scratch)` over the tiles of `region`; results in tile order.

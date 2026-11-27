@@ -12,7 +12,7 @@ pub mod silk;
 
 use ticad_model::annot::vars::resolved_graphic;
 use rayon::prelude::*;
-use ticad_geom::par::{par_items, par_tiles, NoCtx};
+use ticad_geom::par::{par_items, par_tiles, Cancelled, NoCtx, TaskCtx};
 use ticad_geom::prim::{gap, seg_seg, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
@@ -134,9 +134,21 @@ pub fn run(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
 
 /// Full DRC; the copper-clearance search runs on the GPU when `gpu` is given.
 pub fn run_with(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_gpu::CapsuleBroadphase>) -> Vec<Violation> {
+    run_core(b, idx, opt, gpu, &NoCtx).expect("no cancellation")
+}
+
+/// Full DRC (CPU) whose tile and rule tasks run through `ctx`: a scheduler's job runs each one
+/// as a task of its scope, so an interactive job waits for at most one of them (ARCH_CORE_004,
+/// T1.158). The result is the one `run` gives, whatever the context. Returns `Err(Cancelled)` if
+/// the context cancels the run before every task ran.
+pub fn run_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
+    run_core(b, idx, opt, None, ctx)
+}
+
+fn run_core(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_gpu::CapsuleBroadphase>, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let mut out = match gpu {
         Some(bp) => copper_clearance_gpu(b, idx, bp, opt),
-        None => copper_clearance(b, idx, opt),
+        None => copper_clearance_in(b, idx, opt, DRC_TILE, ctx)?,
     };
     // KiCad reports an item pair once, not once per shared layer. The entry kept is the first in
     // the stable key order, so it does not depend on the order the tasks finished in.
@@ -158,11 +170,11 @@ pub fn run_with(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&tic
         &|| silk::silk_edge_clearance(b),
         &|| silk::silk_over_copper(b),
     ];
-    // The unconnected-items pass runs beside them (both fan out on the pool).
-    let (parts, unconnected) = rayon::join(
-        || par_items(&misc, &NoCtx, |_, t, _| t()).expect("no cancellation"),
-        || if opt.skip_unconnected { Vec::new() } else { ticad_conn::compute(b, idx).ratsnest },
-    );
+    // The rule checks run as tasks of `ctx`, then the unconnected-items pass. They run one after
+    // the other, not beside each other as a `rayon::join`: a scheduled task must stay on the job's
+    // own stack (ARCH_CORE_004), and a join would start it on a pool worker.
+    let parts = par_items(&misc, ctx, |_, t, _| t())?;
+    let unconnected = if opt.skip_unconnected { Vec::new() } else { ticad_conn::compute(b, idx).ratsnest };
     for part in parts {
         out.extend(part);
     }
@@ -179,7 +191,7 @@ pub fn run_with(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&tic
         });
     }
     sort_violations(b, &mut out);
-    out
+    Ok(out)
 }
 
 /// Key of a violation for the stable order of the list: check, layer, position, item UUIDs and
@@ -487,7 +499,7 @@ pub fn copper_clearance_gpu_caps(b: &Board, idx: &CopperIndex, bp: &ticad_gpu::C
         check_pair(b, idx, &res, i, j, &mut v);
         v
     });
-    out.extend(cpu_pairs(b, idx, &res, max_clear, opt, true, DRC_TILE));
+    out.extend(cpu_pairs(b, idx, &res, max_clear, opt, true, DRC_TILE, &NoCtx).expect("no cancellation"));
     out
 }
 
@@ -540,7 +552,7 @@ fn cpu_item(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &D
 /// ARCH_DRC_001 sketches: an item's candidates are found once for all its layers, and a pair
 /// shared by several layers is still judged by its one owning item. The result is the same; the
 /// unit of work is the tile.
-fn cpu_pairs(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &DrcOptions, skip_capsule_pairs: bool, tile: Nm) -> Vec<Violation> {
+fn cpu_pairs(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &DrcOptions, skip_capsule_pairs: bool, tile: Nm, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     // The tiles scheduled: the whole board, or in a region check the boxes of the non-fill items
     // the run processes (`cpu_item` skips the rest). A processed item's box lies in this region, so
     // its tile is among them.
@@ -558,7 +570,7 @@ fn cpu_pairs(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &
         let p = it.bbox.min;
         by_tile.entry((p.x.div_euclid(tile), p.y.div_euclid(tile))).or_default().push(i as u32);
     }
-    let per_tile = par_tiles(region, tile, &NoCtx, |_, rect, _| {
+    let per_tile = par_tiles(region, tile, ctx, |_, rect, _| {
         let mut v = Vec::new();
         if let Some(list) = by_tile.get(&(rect.min.x.div_euclid(tile), rect.min.y.div_euclid(tile))) {
             for &i in list {
@@ -566,15 +578,13 @@ fn cpu_pairs(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &
             }
         }
         v
-    })
-    .expect("no cancellation");
-    let per_loose = par_items(&loose, &NoCtx, |_, &i, _| {
+    })?;
+    let per_loose = par_items(&loose, ctx, |_, &i, _| {
         let mut v = Vec::new();
         cpu_item(b, idx, res, max_clear, opt, skip_capsule_pairs, i, &mut v);
         v
-    })
-    .expect("no cancellation");
-    per_tile.into_iter().chain(per_loose).flatten().collect()
+    })?;
+    Ok(per_tile.into_iter().chain(per_loose).flatten().collect())
 }
 
 pub fn copper_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
@@ -583,11 +593,16 @@ pub fn copper_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<V
 
 /// `copper_clearance` with the tiles of the schedule set to `tile` nm.
 pub fn copper_clearance_with_tile(b: &Board, idx: &CopperIndex, opt: &DrcOptions, tile: Nm) -> Vec<Violation> {
+    copper_clearance_in(b, idx, opt, tile, &NoCtx).expect("no cancellation")
+}
+
+/// `copper_clearance_with_tile` with its tile tasks run through `ctx` (see [`run_in`]).
+pub fn copper_clearance_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, tile: Nm, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     assert!(tile > 0, "tile size must be positive");
     let mut res = Resolver::new(b);
     let max_clear = res.max_clearance(b);
     prime(&mut res, b, idx, opt, max_clear);
-    cpu_pairs(b, idx, &res, max_clear, opt, false, tile)
+    cpu_pairs(b, idx, &res, max_clear, opt, false, tile, ctx)
 }
 
 /// Edge.Cuts segments approximated as capsules of zero radius.

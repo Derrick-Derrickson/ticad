@@ -25,6 +25,7 @@ mod supersede;
 pub use limit::{default_threads, threads_from_env, ENV_THREADS};
 pub use supersede::JobInfo;
 use supersede::{JobState, Registry};
+use ticad_model::par::TaskCtx;
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -438,6 +439,12 @@ impl JobCtx {
         self.inner.higher_waiting(self.class)
     }
 
+    /// The job's task runner, for kernels that take a [`TaskCtx`]: their tasks then run as this
+    /// job's scope tasks, so a higher class waits for one task at most (ARCH_CORE_004).
+    pub fn tasks(&self) -> JobTasks {
+        JobTasks { inner: self.inner.clone(), class: self.class, generation: self.generation, state: self.state.clone() }
+    }
+
     /// Fan tasks out onto the pool and return when all have run. Tasks start in the order
     /// spawned. Before each task a lower-class job yields to any higher class that is waiting.
     ///
@@ -450,8 +457,36 @@ impl JobCtx {
     {
         let mut ts = TaskScope { tasks: Vec::new() };
         f(&mut ts);
-        self.state.add_known(ts.tasks.len());
-        let queue: Mutex<VecDeque<Box<dyn FnOnce() + Send + 's>>> = Mutex::new(ts.tasks.into());
+        self.tasks().run(ts.tasks);
+    }
+}
+
+/// The task runner of one job: a `Sync` handle on the job's scope, and the [`TaskCtx`] that
+/// kernels run their tasks through. Its `run_tasks` is [`JobCtx::scope`] with one task per index.
+#[derive(Clone)]
+pub struct JobTasks {
+    inner: Arc<Inner>,
+    class: JobClass,
+    generation: usize,
+    state: Arc<JobState>,
+}
+
+impl TaskCtx for JobTasks {
+    fn cancelled(&self) -> bool {
+        self.state.cancelled()
+    }
+
+    fn run_tasks(&self, n: usize, f: &(dyn Fn(usize) + Sync)) {
+        let tasks: Vec<Box<dyn FnOnce() + Send + '_>> = (0..n).map(|i| Box::new(move || f(i)) as Box<dyn FnOnce() + Send + '_>).collect();
+        self.run(tasks);
+    }
+}
+
+impl JobTasks {
+    /// Runs `tasks` on the job's scope: see [`JobCtx::scope`].
+    fn run<'s>(&self, tasks: Vec<Box<dyn FnOnce() + Send + 's>>) {
+        self.state.add_known(tasks.len());
+        let queue: Mutex<VecDeque<Box<dyn FnOnce() + Send + 's>>> = Mutex::new(tasks.into());
         let state = &self.state;
         // A cancelled job starts no further tasks.
         let next = || {

@@ -5,7 +5,7 @@
 //! gaps + spokes, then island removal and min-width opening; results are fractured into
 //! single outlines (KiCad's `filled_polygon` form).
 
-use ticad_geom::par::{par_items, NoCtx};
+use ticad_geom::par::{par_items, Cancelled, NoCtx, TaskCtx};
 use ticad_rules::Resolver;
 use ticad_rules::Subject;
 use ticad_geom::poly::{self, End, Join, Polys, Rule};
@@ -204,6 +204,17 @@ pub fn fill_all(b: &Board) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
 /// `fill_all` with the strip span given: zones whose bounding box is taller than `span` merge
 /// their knockouts strip by strip. `i64::MAX` never splits, which is the unsplit reference.
 pub fn fill_all_with_span(orig: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
+    fill_all_core(orig, span, &NoCtx).expect("no cancellation")
+}
+
+/// `fill_all` with its (zone, layer) tasks run through `ctx`, so a scheduler's job runs each one
+/// as a task of its scope (ARCH_CORE_004, T1.158). The output is the one `fill_all` gives.
+/// Returns `Err(Cancelled)` if the context cancels the fill before every task ran.
+pub fn fill_all_in(orig: &Board, ctx: &dyn TaskCtx) -> Result<(Vec<Vec<(LayerId, Vec<Point>)>>, FillStats), Cancelled> {
+    fill_all_core(orig, STRIP_SPAN, ctx)
+}
+
+fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(Vec<Vec<(LayerId, Vec<Point>)>>, FillStats), Cancelled> {
     // Footprint keep-outs take part as zones of a board view (REQ_LIB_045); the view's extra
     // entries have no fill of their own here, so the output is cut back to the board's zones.
     // Limitation (follow-up): copper zones inside a footprint are read and kept but not filled;
@@ -236,17 +247,15 @@ pub fn fill_all_with_span(orig: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Poi
         }
         // Temporaries (Clipper paths, point vectors) use the global allocator, not the worker's
         // `Scratch`: that holds integer points and bytes only (see T1.052 in the stage plan).
-        let results: Vec<(usize, LayerId, Polys)> = par_items(&units, &NoCtx, |_, &(zi, l), _| {
+        let results: Vec<(usize, LayerId, Polys)> = par_items(&units, ctx, |_, &(zi, l), _| {
             (zi, l, fill_zone_layer(b, &idx, &res, zi, l, board_inset.as_ref(), &done, span))
-        })
-        .expect("NoCtx never cancels");
+        })?;
         done.extend(results);
     }
     // Each (zone, layer) result is fractured by its own task; they are added in wave order.
-    let fractured: Vec<Vec<Vec<Point>>> = par_items(&done, &NoCtx, |_, (_, _, polys), _| {
+    let fractured: Vec<Vec<Vec<Point>>> = par_items(&done, ctx, |_, (_, _, polys), _| {
         poly::fracture(polys).into_iter().map(|outline| outline.into_iter().map(|p| Point::new(p.x.round() as i64, p.y.round() as i64)).collect()).collect()
-    })
-    .expect("NoCtx never cancels");
+    })?;
     for ((zi, l, _), outlines) in done.iter().zip(fractured) {
         stats.zones += 1;
         for outline in outlines {
@@ -255,7 +264,7 @@ pub fn fill_all_with_span(orig: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Poi
         }
     }
     out.truncate(orig.zones.len());
-    (out, stats)
+    Ok((out, stats))
 }
 
 /// The board without zone fills (fills must not knock out themselves).

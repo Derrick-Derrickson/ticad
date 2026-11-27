@@ -1,0 +1,55 @@
+//! T1.158: DRC and zone fill run as tasks of a job's scope (so that interactive jobs can start
+//! between their tasks) give the same results as the plain runs, at every thread count.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use ticad_agent::refboard::{write, RefSpec};
+use ticad_core::jobs::{JobClass, Jobs};
+use ticad_core::session::Session;
+use ticad_drc::DrcOptions;
+use ticad_geom::CopperIndex;
+
+/// Removes a temporary directory tree when dropped.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let p = std::env::temp_dir().join(format!("ticad-identity-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        TempDir(p)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+// Infrastructure test (ARCH_CORE_009 identity rule); no requirement ID.
+#[test]
+fn scheduled_drc_and_fill_identical_at_any_thread_count() {
+    let dir = TempDir::new("identity");
+    let path = dir.0.join("small.kicad_pcb");
+    write(&RefSpec { components: 60, tracks: 400, layers: 8, seed: 7 }, &path).unwrap();
+    let board = Arc::new(Session::open(&path).unwrap().board);
+    let idx = Arc::new(CopperIndex::build(&board));
+    let drc = ticad_drc::run(&board, &idx, &DrcOptions::default());
+    let (fill, _) = ticad_zone::fill_all(&board);
+    for threads in [1, 2, 8] {
+        let jobs = Jobs::new(threads);
+        let (b, i) = (board.clone(), idx.clone());
+        let drc_job = jobs.spawn(JobClass::Foreground, "identity-drc", move |ctx| {
+            ticad_drc::run_in(&b, &i, &DrcOptions::default(), &ctx.tasks()).expect("not cancelled")
+        });
+        let b = board.clone();
+        let fill_job = jobs.spawn(JobClass::Foreground, "identity-fill", move |ctx| {
+            ticad_zone::fill_all_in(&b, &ctx.tasks()).expect("not cancelled").0
+        });
+        let scheduled_drc = drc_job.recv().unwrap().unwrap();
+        let scheduled_fill = fill_job.recv().unwrap().unwrap();
+        assert_eq!(scheduled_drc, drc, "DRC differs from the plain run at {threads} threads");
+        assert_eq!(scheduled_fill, fill, "zone fill differs from the plain run at {threads} threads");
+    }
+}

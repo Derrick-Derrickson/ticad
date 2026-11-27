@@ -35,6 +35,7 @@ use ticad_drc::{DrcOptions, Violation};
 use ticad_engine::handle::EngineHandle;
 use ticad_engine::Engine;
 use ticad_geom::prim::P;
+use ticad_geom::par::TaskCtx;
 use ticad_geom::CopperIndex;
 use ticad_model::{Board, LayerId, Point, Rect, TrackGeom};
 
@@ -551,6 +552,23 @@ fn timed(max: &AtomicU64, f: impl FnOnce()) {
     max.fetch_max(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
 }
 
+/// A task runner that passes every task to `inner` and records each task's duration in `max`.
+/// The longest of them is the longest tile or zone task a higher class can have to wait for.
+struct TimedTasks<'a> {
+    inner: &'a dyn TaskCtx,
+    max: &'a AtomicU64,
+}
+
+impl TaskCtx for TimedTasks<'_> {
+    fn cancelled(&self) -> bool {
+        self.inner.cancelled()
+    }
+
+    fn run_tasks(&self, n: usize, f: &(dyn Fn(usize) + Sync)) {
+        self.inner.run_tasks(n, &|i| timed(self.max, || f(i)));
+    }
+}
+
 /// Measures snapshot-query latency and interactive start latency on `board` with `threads`
 /// workers, issuing `queries` answers per phase. Timings are meaningful only when the caller has
 /// waited for a quiet machine (T1.151); this function never waits.
@@ -580,9 +598,13 @@ pub fn measure_latency(board: &Path, threads: usize, queries: usize) -> Result<L
         .map(|k| {
             let (b, idx, stop, tm) = (snap.board.clone(), idx.clone(), stop.clone(), task_max.clone());
             jobs.spawn(JobClass::Foreground, format!("latency-load-{k}"), move |ctx| {
+                // DRC and fill run their tile and zone tasks through the job's scope, so the
+                // interactive jobs wait for one task at most (ARCH_CORE_004).
+                let tasks = ctx.tasks();
+                let timed_tasks = TimedTasks { inner: &tasks, max: &tm };
                 while !stop.load(Ordering::Relaxed) && !ctx.cancelled() {
-                    ctx.scope(|s| s.spawn(|| timed(&tm, || drop(ticad_drc::run(&b, &idx, &DrcOptions::default())))));
-                    ctx.scope(|s| s.spawn(|| timed(&tm, || drop(ticad_zone::fill_all(&b)))));
+                    drop(ticad_drc::run_in(&b, &idx, &DrcOptions::default(), &timed_tasks));
+                    drop(ticad_zone::fill_all_in(&b, &timed_tasks));
                 }
             })
         })

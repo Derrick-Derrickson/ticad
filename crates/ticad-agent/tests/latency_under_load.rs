@@ -1,8 +1,11 @@
-//! Acceptance tests for `ticad bench latency` (T1.146): interactive response under load at the
-//! scheduler level. Timing assertions are relative to a baseline measured in the same run, with
-//! generous margins, because the machine is shared with other people's long jobs.
+//! Acceptance tests for `ticad bench latency` (T1.146, T1.158): interactive response under load at
+//! the scheduler level. The timing tests run only on a quiet machine (T1.151): on a busy one they
+//! print "not measured" and assert nothing, because the machine is shared with other people's
+//! long jobs. The absolute bounds are judged by `ticad bench latency` on the reference board.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+use ticad_agent::quiet::{self, QuietSpec};
 use ticad_agent::refboard::{write, RefSpec};
 use ticad_agent::scale::measure_latency;
 use ticad_core::latency::LatencyReport;
@@ -34,40 +37,53 @@ fn board(name: &str) -> (TempDir, PathBuf) {
     (dir, path)
 }
 
-/// Slack for scheduler and OS jitter on a loaded machine, on top of the relative bound.
-const JITTER_NS: u64 = 50_000_000;
+/// Slack on top of one task for the interactive start (T1.158: at most that plus 5 ms).
+const START_SLACK_NS: u64 = 5_000_000;
 
-// This test guarantees a relative bound, not the UIG-107 target of answers under one millisecond:
-// the bound is one millisecond plus ten times the idle maximum of the same run, so a busy machine
-// raises both sides alike. The absolute maximum is what `ticad bench latency` reports, and it is
-// judged there, on a quiet machine, not asserted here (the machine is shared with other jobs).
+/// True when the machine is quiet now. The limits are the relaxed ones of `scripts/scale_check.sh`
+/// for a shared machine: one core of unrelated work is allowed.
+fn machine_quiet() -> bool {
+    let spec = QuietSpec {
+        cpu_busy_max: 0.20,
+        run_queue_max: 6,
+        settle: Duration::from_secs(2),
+        timeout: Duration::from_secs(10),
+        interval: Duration::from_millis(500),
+        ..QuietSpec::default()
+    };
+    quiet::wait(&spec).is_quiet()
+}
+
+/// Snapshot answers during DRC and fill are answered within one millisecond (UIG-107), absolute.
 #[test]
-fn snapshot_queries_under_one_millisecond_while_drc_and_fill_run() {
+fn snapshot_query_under_1ms_during_drc_and_fill() {
+    if !machine_quiet() {
+        eprintln!("not measured: machine busy");
+        return;
+    }
     let (_dir, path) = board("queries");
     let run = measure_latency(Path::new(&path), 2, 200).unwrap();
     assert!(run.loaded.events >= 100, "too few answers: {:?}", run.loaded);
     assert_eq!(run.loaded.dropped, 0, "{:?}", run.loaded);
     assert!(run.task_max_ns > 0, "no DRC or fill task finished: the load is not real");
-    let bound = 1_000_000 + 10 * run.idle.max_ns;
-    assert!(
-        run.loaded.max_ns <= bound,
-        "a snapshot query took {} ns under load; bound {} ns (idle maximum {} ns)",
-        run.loaded.max_ns,
-        bound,
-        run.idle.max_ns
-    );
+    assert!(run.loaded.max_ns <= 1_000_000, "a snapshot query took {} ns under load; bound 1000000 ns", run.loaded.max_ns);
 }
 
+/// An interactive job starts within the longest DRC or fill tile task plus 5 ms: DRC and fill
+/// yield between their tasks, so no job of a higher class waits for a whole operation.
 #[test]
-fn interactive_job_starts_within_one_task_under_load() {
+fn interactive_start_bounded_by_longest_tile_task() {
+    if !machine_quiet() {
+        eprintln!("not measured: machine busy");
+        return;
+    }
     let (_dir, path) = board("interactive");
     let run = measure_latency(Path::new(&path), 2, 200).unwrap();
     assert!(!run.interactive_start_ns.is_empty(), "no interactive job was started");
     assert!(run.task_max_ns > 0, "no DRC or fill task finished: the load is not real");
-    // One task of the lower classes is the longest a higher-class job may wait for a worker.
-    let bound = run.task_max_ns + JITTER_NS;
+    let bound = run.task_max_ns + START_SLACK_NS;
     for &d in &run.interactive_start_ns {
-        assert!(d <= bound, "an interactive job waited {d} ns to start; bound {bound} ns (one task is at most {} ns)", run.task_max_ns);
+        assert!(d <= bound, "an interactive job waited {d} ns to start; bound {bound} ns (the longest task is {} ns)", run.task_max_ns);
     }
 }
 
