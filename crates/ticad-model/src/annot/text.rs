@@ -5,7 +5,7 @@ use crate::item::ItemKind;
 use crate::layer::LayerId;
 use crate::reflect::{Property, Reflect, Unit, Value, ValueError, ValueType};
 use crate::text::stroke_styled;
-use crate::units::{fmt_mm, Nm, Point, NM_PER_MM};
+use crate::units::{fmt_mm, Nm, Point, Rect, NM_PER_MM};
 use ticad_sexpr::Sexpr;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -70,6 +70,17 @@ pub struct TextStyle {
     pub keep_upright: bool,
 }
 
+/// The outline a board file's `render_cache` gives an outline-font text (KiCad writes one for every
+/// such text). `polygons` are relative to the text's anchor, at the text angle `angle` they were
+/// written with; `key` is the text's shape when they were read (see [`TextItem::shape_key`]), so an
+/// edited text drops them and is drawn with the stroke font again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutlineCache {
+    pub angle: f64,
+    pub key: String,
+    pub polygons: Vec<Vec<Point>>,
+}
+
 /// A text (`frame: None`) or a text box (`frame: Some((width, height))`) on any layer. For a
 /// text, `at` is the anchor and `h`/`v` justify the text about it. For a box, `at` is the box's
 /// unrotated top-left corner (KiCad's `start`) and the text is justified inside the box. `angle`
@@ -92,6 +103,8 @@ pub struct TextItem {
     /// Family name of an outline font (system or listed file); None draws the stroke font. The
     /// name is the only font data a board holds (see `crate::font`).
     pub font: Option<String>,
+    /// The file's outline of an outline-font text (`render_cache`); None when the file has none.
+    pub outline: Option<OutlineCache>,
 }
 
 impl Default for TextItem {
@@ -109,6 +122,7 @@ impl Default for TextItem {
             style: TextStyle::default(),
             frame: None,
             font: None,
+            outline: None,
         }
     }
 }
@@ -127,9 +141,19 @@ pub struct TextLayout {
     /// The text is knocked out of its background: the renderer draws `ticad_geom::text::knockout`
     /// (the background minus these strokes) instead of the strokes.
     pub knockout: bool,
+    /// The text's outline from the file's render cache, in board coordinates, when the text has
+    /// one that still matches its shape (empty otherwise). The silk checks use these polygons,
+    /// and `bbox` is their bounding box.
+    pub outline: Vec<Vec<Point>>,
 }
 
 impl TextItem {
+    /// The fields that change the glyphs (keep-upright is left out: it turns the text, see layout).
+    pub fn shape_key(&self) -> String {
+        let style = TextStyle { keep_upright: false, ..self.style };
+        format!("{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}", self.text, self.size, self.thickness, self.font, style, self.h, self.v)
+    }
+
     /// The one layout function: the renderer, the checks and the outputs all draw these strokes.
     /// `parent_pos` and `parent_angle` place the item in its parent; on the board both are zero.
     /// The frame of a text box always uses the real rotation (own angle plus the parent's).
@@ -178,8 +202,27 @@ impl TextItem {
             _ => anchor_local,
         };
         let anchor = anchor_local.rotated(angle) + origin;
-        let (strokes, bbox) = stroke_styled(anchor, &self.text, self.size, pen, text_angle, mirror, &just, self.style.italic);
-        TextLayout { strokes, bbox, frame, pen, knockout: self.style.knockout }
+        let (strokes, mut bbox) = stroke_styled(anchor, &self.text, self.size, pen, text_angle, mirror, &just, self.style.italic);
+        // A cached outline is placed the same way as the text: it was written relative to the
+        // anchor, so only a change of angle (keep-upright included) turns it.
+        let outline = match &self.outline {
+            Some(c) if self.frame.is_none() && c.key == self.shape_key() => {
+                let turn = text_angle - c.angle;
+                c.polygons
+                    .iter()
+                    .map(|poly| poly.iter().map(|p| (if turn == 0.0 { *p } else { p.rotated(turn) }) + origin).collect::<Vec<Point>>())
+                    .collect::<Vec<_>>()
+            }
+            _ => Vec::new(),
+        };
+        if !outline.is_empty() {
+            let mut r = Rect::EMPTY;
+            for p in outline.iter().flatten() {
+                r.add_point(*p);
+            }
+            bbox = [Point::new(r.min.x, r.min.y), Point::new(r.max.x, r.min.y), Point::new(r.max.x, r.max.y), Point::new(r.min.x, r.max.y)];
+        }
+        TextLayout { strokes, bbox, frame, pen, knockout: self.style.knockout, outline }
     }
 
     /// The board file node, in KiCad's syntax: `(gr_text "..." (at x y [angle]) (layer "F.SilkS"
@@ -292,6 +335,27 @@ impl TextItem {
 
 /// The shared part of the readers: geometry, effects and the layer, from any text-like node.
 fn read_item(e: &Sexpr, text: String) -> Option<TextItem> {
+    let mut item = read_geometry(e, text)?;
+    item.outline = read_outline(e, &item);
+    Some(item)
+}
+
+/// The `render_cache` child: `(render_cache "text" angle (polygon (pts (xy x y) ...)) ...)`, with
+/// the points made relative to the text's anchor. None for a text without one or with no polygon.
+fn read_outline(e: &Sexpr, item: &TextItem) -> Option<OutlineCache> {
+    let rc = e.child("render_cache")?;
+    let angle = rc.arg(1).and_then(|a| a.as_f64()).unwrap_or(0.0);
+    let polygons: Vec<Vec<Point>> = rc
+        .children("polygon")
+        .filter_map(|poly| {
+            let pts: Vec<Point> = poly.child("pts")?.children("xy").map(|xy| Point::new(mm_at(xy.arg(0)), mm_at(xy.arg(1))) - item.at).collect();
+            (pts.len() >= 3).then_some(pts)
+        })
+        .collect();
+    (!polygons.is_empty()).then(|| OutlineCache { angle, key: item.shape_key(), polygons })
+}
+
+fn read_geometry(e: &Sexpr, text: String) -> Option<TextItem> {
     let (at, angle, frame) = if let Some(start) = e.child("start") {
         let end = e.child("end")?;
         let s = Point::new(mm_at(start.arg(0)), mm_at(start.arg(1)));
@@ -331,6 +395,7 @@ fn read_item(e: &Sexpr, text: String) -> Option<TextItem> {
         },
         frame,
         font: font.and_then(|f| f.child_str("face")).map(str::to_owned),
+        outline: None,
     })
 }
 

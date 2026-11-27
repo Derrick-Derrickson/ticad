@@ -28,6 +28,7 @@ fn text(font: Option<&str>, style: TextStyle, frame: Option<(i64, i64)>) -> Text
         style,
         frame,
         font: font.map(String::from),
+        outline: None,
     }
 }
 

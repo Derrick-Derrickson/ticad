@@ -19,3 +19,11 @@ command = "scripts/scale_check.sh"
 # formats), and the gate reports a requirement with a passing check and no tagged test as pass.
 # The stage 2 task that implements each requirement adds a tagged acceptance test or a check that
 # covers the whole statement.
+
+# DRC parity with kicad-cli, item level (T1.154): 0 missed and 0 false positives on every corpus
+# golden. The silk columns (silk_edge_clearance, silk_over_copper) are the checks these map to.
+[REQ_RUL_086]
+command = "cargo build --release -j 3 -p ticad-drc --example drc_json && python3 scripts/compare-drc.py"
+
+[REQ_RUL_087]
+command = "cargo build --release -j 3 -p ticad-drc --example drc_json && python3 scripts/compare-drc.py"

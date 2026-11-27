@@ -56,6 +56,7 @@ fn req_brd_230_board_text_is_read_edited_saved_and_reloaded() {
         style: TextStyle { mirrored: true, ..TextStyle::default() },
         frame: None,
         font: None,
+        outline: None,
     });
     let out = tmp("out.kicad_pcb");
     s.save(Some(&out)).unwrap();
