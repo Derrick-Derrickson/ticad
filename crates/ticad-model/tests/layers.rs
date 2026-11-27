@@ -1,13 +1,15 @@
 //! T1.018: layer names, user layers, pairing and the absolute origin.
 //!
 //! Every reload goes through the real save path (`Session::save`) and a fresh load.
+//! The pair and origin acceptance tests (REQ_BRD_056, REQ_BRD_063) are in
+//! `crates/ticad-edit/tests/layer_origin_commands.rs`, where the commands are.
 //! Deferred to later stage 1 tasks: `layer.rename`, and the engine replies and fab outputs
 //! printing user names (`LayerId`'s `Display` still prints the canonical name). This task
 //! provides the lookup they will call: `Board::layer_name` and `LayerDef`'s `Display`.
 
 use std::path::PathBuf;
 use ticad_core::session::Session;
-use ticad_model::layerdefs::{LayerError, Origins};
+use ticad_model::layerdefs::LayerError;
 use ticad_model::*;
 
 const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
@@ -86,44 +88,4 @@ fn req_brd_055_user_layers_with_function() {
     // KiCad must know the layers: they are in the (layers) list under their canonical names.
     let text = std::fs::read_to_string(&p).unwrap();
     assert!(text.contains(&format!("({} \"{}\" user \"Assembly\")", m1.0, m1.name())), "{text}");
-}
-
-// req: REQ_BRD_056
-#[test]
-fn req_brd_056_layer_pairs_swap_on_flip() {
-    let (mut s, p) = open("056");
-    let b = &mut s.board;
-    assert_eq!(b.flipped(LayerId::F_SILKS), LayerId::B_SILKS);
-    assert_eq!(Board::default().flipped(LayerId::F_CU), LayerId::B_CU);
-    let a = b.add_user_layer("Top Note", "front note").unwrap();
-    let c = b.add_user_layer("Bottom Note", "back note").unwrap();
-    assert_eq!(b.flipped(a), a);
-    assert_eq!(b.set_layer_pair(a, a), Err(LayerError::SelfPair(a.name())));
-    b.set_layer_pair(a, c).unwrap();
-    assert_eq!((b.flipped(a), b.flipped(c)), (c, a));
-    let b2 = reload(&mut s, &p);
-    assert_eq!(b2.flipped(a), c);
-    assert_eq!(b2.flipped(LayerId::F_CU), LayerId::B_CU);
-}
-
-// req: REQ_BRD_063
-#[test]
-fn req_brd_063_absolute_origin_cannot_move() {
-    let (mut s, p) = open("063");
-    let before = s.board.clone();
-    assert_eq!(before.tracks.len(), 1);
-    assert_eq!(before.footprints.len(), 1);
-    s.board.origins = Origins { grid: Point { x: 1_000_000, y: 2_000_000 }, aux: Point { x: -5_000, y: 7_000 }, drill: Point { x: 3_000, y: 3_000 } };
-    assert_eq!(s.board.tracks, before.tracks);
-    assert_eq!(s.board.footprints[0].pos, before.footprints[0].pos);
-    assert_eq!(s.board.footprints[0].pos, Point { x: 10_500_000, y: 20_250_000 });
-    let b2 = reload(&mut s, &p);
-    assert_eq!(b2.origins, s.board.origins);
-    assert_eq!(b2.tracks, before.tracks);
-    assert_eq!(b2.footprints[0].pos, before.footprints[0].pos);
-    assert_eq!(b2.tracks[0].endpoints(), (Point { x: 1_250_000, y: 2_500_000 }, Point { x: 30_000_000, y: 2_500_000 }));
-    assert_eq!(Origins::ABSOLUTE, Point::default());
-    // Grid and auxiliary origins are KiCad's own setup fields.
-    let text = std::fs::read_to_string(&p).unwrap();
-    assert!(text.contains("(grid_origin 1 2)") && text.contains("(aux_axis_origin -0.005 0.007)"), "{text}");
 }

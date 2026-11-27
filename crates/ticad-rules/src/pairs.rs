@@ -83,6 +83,8 @@ pub fn object_type(b: &Board, it: ItemRef) -> Option<ObjectType> {
             (g.layer == LayerId::EDGE_CUTS).then_some(ObjectType::BoardOutline)
         }
         ItemRef::Text(_) => Some(ObjectType::Text),
+        // Barcodes are not keyed by the pair table (their clearance is the default).
+        ItemRef::Barcode(_) | ItemRef::FpBarcode { .. } => None,
     }
 }
 

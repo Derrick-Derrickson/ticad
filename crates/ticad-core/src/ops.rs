@@ -81,6 +81,10 @@ pub enum BoardPart {
     Fab(ticad_model::fab::FabParams),
     Layers(Vec<ticad_model::board::LayerDef>),
     BendLines(Vec<ticad_model::region::BendLine>),
+    /// The front/back layer pairs (REQ_BRD_056).
+    LayerPairs(ticad_model::layerdefs::LayerPairs),
+    /// The grid, auxiliary and drill origins (REQ_BRD_063).
+    Origins(ticad_model::layerdefs::Origins),
 }
 
 impl BoardPart {
@@ -91,6 +95,8 @@ impl BoardPart {
             BoardPart::Fab(_) => "fab",
             BoardPart::Layers(_) => "layers",
             BoardPart::BendLines(_) => "bend_lines",
+            BoardPart::LayerPairs(_) => "layer_pairs",
+            BoardPart::Origins(_) => "origins",
         }
     }
 }
@@ -101,6 +107,8 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::Fab(f) => BoardPart::Fab(std::mem::replace(&mut b.fab, f)),
         BoardPart::Layers(l) => BoardPart::Layers(std::mem::replace(&mut b.layers, l)),
         BoardPart::BendLines(v) => BoardPart::BendLines(std::mem::replace(&mut b.bend_lines, v)),
+        BoardPart::LayerPairs(p) => BoardPart::LayerPairs(std::mem::replace(&mut b.layer_pairs, p)),
+        BoardPart::Origins(o) => BoardPart::Origins(std::mem::replace(&mut b.origins, o)),
     }
 }
 
@@ -927,6 +935,14 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "rules.sets" => {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
             Value::Str(std::mem::replace(&mut b.rule_sets, text))
+        }
+        // The object-pair clearance table (REQ_RUL_031) as JSON text, `[[a, b, nanometres], ...]`,
+        // replaced as a whole.
+        "rules.clearance_pairs" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            let next: Vec<(String, String, Nm)> = serde_json::from_str(&text).map_err(|e| bad(&e.to_string()))?;
+            let old = std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).clearance_pairs, next);
+            Value::Str(serde_json::to_string(&old).map_err(|e| bad(&e.to_string()))?)
         }
         "rules.min_resolved_spokes" => {
             let Value::Int(n) = value else { return Err(bad("expected an integer")) };

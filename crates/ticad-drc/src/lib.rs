@@ -46,7 +46,7 @@ pub struct DrcOptions {
 /// DRC code path: pad/zone paths need real nets on both sides; track/graphic paths order the
 /// pair by UUID and call it a short when the higher-UUID item is a connected item.
 fn is_short(b: &Board, it: &ticad_geom::CopperItem, jt: &ticad_geom::CopperItem) -> bool {
-    let graphic = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_));
+    let graphic = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. });
     let track = |i: ItemRef| matches!(i, ItemRef::Track(_) | ItemRef::Via(_));
     let zone = |i: ItemRef| matches!(i, ItemRef::ZoneFill { .. });
     let (a, c) = (it.item, jt.item);
@@ -239,7 +239,7 @@ fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out:
         }
     }
     // Two copper graphics of the same (or no) net are never tested (itemNet == otherNet).
-    let gfx = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_));
+    let gfx = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. });
     if gfx(it.item) && gfx(jt.item) && it.net == jt.net {
         return;
     }
@@ -430,7 +430,7 @@ fn judge_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, g: f
         }
     }
     // Two copper graphics of the same (or no) net are never tested (itemNet == otherNet).
-    let gfx = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_));
+    let gfx = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. });
     if gfx(it.item) && gfx(jt.item) && it.net == jt.net {
         return;
     }
@@ -1066,6 +1066,15 @@ pub fn describe(b: &Board, it: ItemRef) -> String {
             let g = &f.graphics[idx as usize];
             format!("{} of {} on {}", graphic_kind(g), f.reference, g.layer)
         }
+        ItemRef::Barcode(i) => {
+            let c = &b.barcodes[i as usize];
+            format!("{} barcode on {}", c.kind.name(), c.layer)
+        }
+        ItemRef::FpBarcode { fp, idx } => {
+            let f = &b.footprints[fp as usize];
+            let c = &f.barcodes[idx as usize];
+            format!("{} barcode of {} on {}", c.kind.name(), f.reference, c.layer)
+        }
     }
 }
 
@@ -1090,5 +1099,7 @@ pub fn item_uuid(b: &Board, it: ItemRef) -> Option<String> {
         ItemRef::Graphic(i) => b.graphics.nth(i as usize)?.uuid.clone(),
         ItemRef::FpGraphic { fp, idx } => b.footprints.nth(fp as usize)?.graphics.get(idx as usize)?.uuid.clone(),
         ItemRef::Text(t) => b.texts.nth(t as usize)?.uuid.clone(),
+        ItemRef::Barcode(i) => b.barcodes.nth(i as usize)?.uuid.clone(),
+        ItemRef::FpBarcode { fp, idx } => b.footprints.nth(fp as usize)?.barcodes.get(idx as usize)?.uuid.clone(),
     })
 }

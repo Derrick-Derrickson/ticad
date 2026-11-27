@@ -58,27 +58,23 @@ fn infos<T: Reflect>() -> Vec<PropInfo> {
         .collect()
 }
 
-/// Maps each reflected kind to its `Reflect` type. Kinds not listed have no properties yet
-/// (their owning tasks add the tables); they still take `object.add`, `object.get UUID` and
-/// `object.remove`.
+/// Maps each kind to its `Reflect` type. Every kind is listed, so a new kind is a compile error
+/// here until its table exists. A kind whose type has no field yet has only its UUID.
 macro_rules! reflected {
     ($($kind:ident => $t:ty),* $(,)?) => {
         fn reflected_infos(kind: ItemKind) -> Vec<PropInfo> {
             match kind {
                 $(ItemKind::$kind => infos::<$t>(),)*
-                _ => Vec::new(),
             }
         }
         fn reflected_get(item: &Item, name: &str) -> Result<Value, ValueError> {
             match item {
                 $(Item::$kind(x) => <$t as Reflect>::get(x, name),)*
-                _ => Err(ValueError::UnknownProperty(name.to_owned())),
             }
         }
         fn reflected_set(item: &mut Item, name: &str, v: Value) -> Result<(), ValueError> {
             match item {
                 $(Item::$kind(x) => <$t as Reflect>::set(x, name, v),)*
-                _ => Err(ValueError::UnknownProperty(name.to_owned())),
             }
         }
     };
@@ -94,6 +90,16 @@ reflected! {
     Text => TextItem,
     Dimension => Dimension,
     Table => Table,
+    Stackup => Stackup,
+    Padstack => Padstack,
+    PadShape => PadShapeDef,
+    Area => Area,
+    Variant => Variant,
+    Group => Group,
+    FabNote => FabNote,
+    Region => BoardRegion,
+    Barcode => Barcode,
+    Leader => Leader,
 }
 
 /// Every property of a kind, the read-only UUID first.
