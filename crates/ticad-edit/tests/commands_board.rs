@@ -10,13 +10,36 @@ fn registry() -> Registry {
     r
 }
 
+/// A scratch directory, removed when the guard drops (also on panic).
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Scratch {
+        let d = std::env::temp_dir().join(format!("ticad_cmd_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Scratch(d)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
 /// The pic_programmer corpus board, copied into a scratch directory so the corpus is never written.
-fn scratch(tag: &str) -> PathBuf {
+fn scratch(tag: &str) -> Scratch {
     let rel = "corpus/boards/pic_programmer";
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel);
-    let d = std::env::temp_dir().join(format!("ticad_cmd_board_{tag}_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
+    let d = Scratch::new(tag);
     for f in std::fs::read_dir(&src).unwrap().flatten() {
         let n = f.file_name();
         let n = n.to_string_lossy();
@@ -24,7 +47,7 @@ fn scratch(tag: &str) -> PathBuf {
             std::fs::copy(f.path(), d.join(&*n)).unwrap();
         }
     }
-    d.join("pic_programmer.kicad_pcb")
+    d
 }
 
 fn s(p: &Path) -> String {
@@ -34,7 +57,8 @@ fn s(p: &Path) -> String {
 #[test]
 fn commands_board_replies_match_engine_methods() {
     let reg = registry();
-    let b = scratch("a");
+    let dir = scratch("board_a");
+    let b = dir.join("pic_programmer.kicad_pcb");
     let mut direct = Engine::new();
     let mut via = Engine::new();
     let want = direct.open(&b).unwrap();
@@ -69,7 +93,6 @@ fn commands_board_replies_match_engine_methods() {
     let want = direct.import_netlist_with(&nl, &[]).unwrap_err().0;
     let got = reg.invoke(&mut via, "netlist.import", Params::new().text("path", &s(&nl)));
     assert!(got.is_error && got.text == want, "{} / {want}", got.text);
-    let _ = std::fs::remove_dir_all(b.parent().unwrap());
 }
 
 const BLANK: &str = "(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n\t(general (thickness 1.6))\n\t(layers\n\t\t(0 \"F.Cu\" signal)\n\t\t(2 \"B.Cu\" signal)\n\t\t(25 \"Edge.Cuts\" user)\n\t\t(31 \"F.CrtYd\" user \"F.Courtyard\")\n\t\t(35 \"F.Fab\" user)\n\t\t(5 \"F.SilkS\" user \"F.Silkscreen\")\n\t)\n\t(setup (pad_to_mask_clearance 0))\n\t(net 0 \"\")\n)\n";
@@ -88,9 +111,7 @@ const NETLIST: &str = r#"(export (version "E")
 fn netlist_import_success_matches_engine_with_libs() {
     let reg = registry();
     let mk = |tag: &str| {
-        let d = std::env::temp_dir().join(format!("ticad_cmd_nl_{tag}_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        let d = Scratch::new(&format!("nl_{tag}"));
         std::fs::write(d.join("b.kicad_pcb"), BLANK).unwrap();
         std::fs::write(d.join("b.net"), NETLIST).unwrap();
         // The footprint exists only in the second `libs` entry, so the import succeeds only if
@@ -113,8 +134,6 @@ fn netlist_import_success_matches_engine_with_libs() {
     let got = reg.invoke(&mut via, "netlist.import", Params::new().text("path", &s(&d2.join("b.net"))).text("libs", &list));
     assert!(!got.is_error, "{}", got.text);
     assert_eq!(got.text.replace(&s(&d2), &s(&d1)), want);
-    let _ = std::fs::remove_dir_all(&d1);
-    let _ = std::fs::remove_dir_all(&d2);
 }
 
 #[test]

@@ -318,6 +318,9 @@ enum Work<'a> {
     /// Graphics and texts carry their variables resolved (`annot::vars`).
     Graphic(Cow<'a, Graphic>),
     Text(Cow<'a, ticad_model::annot::TextItem>, LayerId),
+    /// A copper barcode or QR code (board or footprint) with its layout in board coordinates. It
+    /// is plotted from the same cells the copper index uses (REQ_OUT_126).
+    Barcode(ticad_model::annot::BarcodeLayout),
     /// A pad with its resolved mask and paste values (see `resolve_mask_paste`).
     Pad(&'a Pad, MaskPasteValues),
     Track(&'a Track),
@@ -338,9 +341,11 @@ fn work_items(b: &Board) -> Vec<Work<'_>> {
         let layer = t.layer;
         Work::Text(t, layer)
     }));
+    w.extend(b.barcodes.iter().filter(|c| c.layer.is_copper()).filter_map(|c| c.layout_in(b, None).ok()).map(Work::Barcode));
     for f in &b.footprints {
         w.extend(f.board_graphics().map(|(_, g)| Work::Graphic(resolved_graphic(b, Some(f), g))));
         w.extend(f.pads.iter().map(|p| Work::Pad(p, resolve_mask_paste(b, f, p))));
+        w.extend(f.barcodes.iter().filter(|c| c.layer.is_copper()).filter_map(|c| c.layout_in(b, Some(f)).ok()).map(Work::Barcode));
     }
     w.extend(b.tracks.iter().map(Work::Track));
     w.extend(b.vias.iter().enumerate().map(|(i, v)| Work::Via(v, i)));
@@ -388,6 +393,13 @@ fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], openings: &[Option<Nm>], ou
         Work::Text(t, tl) => {
             if *tl == l {
                 text(out, t, Point::ZERO, 0.0);
+            }
+        }
+        Work::Barcode(bl) => {
+            if bl.layer == l {
+                for cell in &bl.cells {
+                    region(out, cell.clone());
+                }
             }
         }
         Work::Pad(p, mp) => {
@@ -946,5 +958,77 @@ mod grow_tests {
         // The back has no entry: the pad's own shape applies.
         let back = grow_pad(&pad, copper_of(LayerId::B_MASK), 0);
         assert_eq!((back.shape.clone(), back.size), (PadShape::Rect, (MM, MM)));
+    }
+}
+
+#[cfg(test)]
+mod barcode_plot_tests {
+    use super::*;
+    use ticad_geom::prim::Prim;
+    use ticad_geom::{CopperIndex, ItemRef};
+    use ticad_model::annot::{Barcode, BarcodeKind};
+
+    /// A board with one QR code on F.Cu at the origin, inverted or not.
+    fn board(inverted: bool) -> Board {
+        let mut b = Board::new();
+        b.layers.push(LayerDef { id: LayerId::F_CU, kind: "signal".into(), user_name: None, function: None });
+        b.barcodes.push(Barcode {
+            uuid: "bc".into(),
+            kind: BarcodeKind::QrCode,
+            content: "SN-1".into(),
+            layer: LayerId::F_CU,
+            inverted,
+            ..Default::default()
+        });
+        b
+    }
+
+    /// The regions the Gerber writer draws on F.Cu, one per ring.
+    fn plotted(b: &Board) -> Vec<Vec<(i64, i64)>> {
+        let stack = b.copper_stack();
+        let mut ops = Vec::new();
+        for w in &work_items(b) {
+            work_ops(w, LayerId::F_CU, &stack, &[], &mut ops);
+        }
+        let mut rings: Vec<Vec<(i64, i64)>> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Region { pts } => Some(pts.iter().map(|p| (p.x, p.y)).collect()),
+                _ => None,
+            })
+            .collect();
+        rings.sort();
+        rings
+    }
+
+    /// The copper index's rings of the barcode items (the DRC outline), rounded to nm.
+    fn drc_rings(b: &Board) -> Vec<Vec<(i64, i64)>> {
+        let idx = CopperIndex::build(b);
+        let mut rings: Vec<Vec<(i64, i64)>> = idx
+            .items
+            .iter()
+            .filter(|it| matches!(it.item, ItemRef::Barcode(_) | ItemRef::FpBarcode { .. }))
+            .flat_map(|it| it.prims.iter())
+            .filter_map(|p| match p {
+                Prim::Poly { pts } => Some(pts.iter().map(|q| (q.x.round() as i64, q.y.round() as i64)).collect()),
+                _ => None,
+            })
+            .collect();
+        rings.sort();
+        rings
+    }
+
+    // req: REQ_OUT_126
+    #[test]
+    fn copper_qr_plotted_regions_are_the_drc_cells() {
+        for inverted in [false, true] {
+            let b = board(inverted);
+            let plot = plotted(&b);
+            let drc = drc_rings(&b);
+            assert!(!drc.is_empty(), "the copper index holds the barcode (inverted {inverted})");
+            assert_eq!(plot, drc, "plotted regions equal the DRC cells (inverted {inverted})");
+            let gbr = gerber_layer(&b, LayerId::F_CU, "b");
+            assert_eq!(gbr.matches("G36*").count(), drc.len(), "one Gerber region per DRC cell (inverted {inverted})");
+        }
     }
 }

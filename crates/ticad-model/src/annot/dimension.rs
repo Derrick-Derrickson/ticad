@@ -36,7 +36,7 @@
 
 use crate::annot::anchor::Anchor;
 use crate::annot::dim_round;
-use crate::annot::dimstyle::{ArrowKind, DimStyle, TextOrientation};
+use crate::annot::dimstyle::{parse_tolerance, tolerance_text, ArrowKind, DimStyle, TextOrientation};
 use crate::board::Board;
 use crate::ext::{self, ExtError};
 use crate::item::ItemKind;
@@ -868,7 +868,7 @@ fn wrong(property: &'static str, expected: ValueType) -> ValueError {
 impl Reflect for Dimension {
     const KIND: ItemKind = ItemKind::Dimension;
     fn properties() -> &'static [Property<Dimension>] {
-        static P: [Property<Dimension>; 10] = [
+        static P: [Property<Dimension>; 11] = [
             Property {
                 name: "Kind",
                 ty: ValueType::Str,
@@ -991,6 +991,18 @@ impl Reflect for Dimension {
                         Ok(())
                     }
                     _ => Err(wrong("Suffix", ValueType::Str)),
+                }),
+            },
+            // The tolerance shown after the value (REQ_OUT_104): `none`, `±0.05` or `+0.1/-0`, in mm.
+            Property {
+                name: "Tolerance",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(tolerance_text(t.style.tolerance)),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Tolerance", ValueType::Str)) };
+                    t.style.tolerance = parse_tolerance(&s).ok_or(ValueError::Invalid { property: "Tolerance", got: s })?;
+                    Ok(())
                 }),
             },
         ];
