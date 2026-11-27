@@ -642,6 +642,11 @@ fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String
                     let same = (d + period / 2.0).rem_euclid(period) - period / 2.0;
                     ie.angle = 0.0;
                     i2.angle = if same.abs() < 1e-3 { 0.0 } else { same };
+                    // The localized position is compared with the tolerance `geom_key` uses: a
+                    // rotation and its inverse leave the nanometre of rounding, which is no move.
+                    if ie.at.dist(i2.at) <= 2.0 {
+                        i2.at = ie.at;
+                    }
                 }
                 let moved = le != lf;
                 if moved && fg.uuid.is_empty() && !is_field(fg) {

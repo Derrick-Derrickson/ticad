@@ -2,6 +2,7 @@
 //! field's text is written from the field, and a text whose content changed is refused. The check
 //! also holds when the number of shown texts changed (a field was hidden in the same edit).
 use ticad_core::*;
+use ticad_core::ops;
 use ticad_model::*;
 
 const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "test") (generator_version "8.0")
@@ -113,4 +114,43 @@ fn same_field_edit_saves_the_same_bytes() {
     let second = save_with_new_field("b.kicad_pcb");
     assert_eq!(first, second, "the same edit gives the same file");
     assert!(String::from_utf8_lossy(&first).contains("Datasheet"), "the new field is written");
+}
+
+/// A user text without a uuid (a KiCad 7 file names it by `tstamp`), at a non-origin offset.
+const BOARD_NO_UUID: &str = r#"(kicad_pcb (version 20240108) (generator "test") (generator_version "8.0")
+  (general (thickness 1.6) (legacy_teardrops no))
+  (paper "A4")
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (setup (pad_to_mask_clearance 0))
+  (net 0 "")
+  (footprint "Lib:R" (layer "F.Cu") (uuid "fp1") (at 12 22)
+    (property "Reference" "R1" (at 0 -2) (layer "F.SilkS") (uuid "r1") (effects (font (size 1 1) (thickness 0.15))))
+    (property "Value" "10k" (at 0 3) (layer "F.Fab") (uuid "v1") (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text user "V" (at 0.3 1.7) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
+  )
+)
+"#;
+
+/// Turning a footprint by `angle` and placing it elsewhere saves when its text has no uuid. The
+/// text's localized position comes back a nanometre off after a rotation and its inverse, which
+/// is rounding, not a move, so the save does not refuse it.
+fn place_and_save_rotated(angle: f64) {
+    let dir = Scratch::new(&format!("rotated-{}", angle as i64));
+    let src = dir.0.join("in.kicad_pcb");
+    std::fs::write(&src, BOARD_NO_UUID).unwrap();
+    let mut s = Session::open(&src).unwrap();
+    s.apply(vec![ops::Op::PlaceFootprint { reference: "R1".into(), pos: Point::mm(10.0, 10.0), angle }])
+        .expect("the footprint is placed");
+    let out = dir.0.join("out.kicad_pcb");
+    s.save(Some(&out)).unwrap_or_else(|e| panic!("a turn by {angle} degrees saves: {}", e.0));
+    let back = Session::open(&out).unwrap();
+    let fp = &back.board.footprints[0];
+    assert_eq!(fp.pos, Point::mm(10.0, 10.0));
+    assert_eq!(fp.angle, angle);
+}
+
+#[test]
+fn rotated_footprint_with_a_text_without_uuid_saves() {
+    place_and_save_rotated(45.0);
+    place_and_save_rotated(135.0);
 }

@@ -454,7 +454,11 @@ fn kicad_cli_opens(board: &Path, report: &Path) {
 #[test]
 fn req_lib_040_flip_save_reload_matches() {
     // A copy of the corpus board: the test never writes the corpus itself.
-    let text = std::fs::read_to_string(corpus_board("pic_programmer/pic_programmer.kicad_pcb")).unwrap();
+    let Some(src) = corpus_board("pic_programmer/pic_programmer.kicad_pcb") else {
+        eprintln!("skipped: the corpus board is not present");
+        return;
+    };
+    let text = std::fs::read_to_string(src).unwrap();
     let dir = TempDir::new("save-reload");
     let mut s = open_text(&dir, &text);
     flip(&mut s, "U1", FlipAxis::TopBottom);
