@@ -8,7 +8,23 @@ use ticad_dsl::generated::{exec, parse_line};
 use ticad_engine::structure::{NetclassSettings, ZoneSettings};
 use ticad_engine::{Engine, Outline};
 
-fn open(tag: &str) -> (Engine, PathBuf) {
+/// A temporary directory, removed on drop (also when an assertion fails).
+struct Dir(PathBuf);
+
+impl std::ops::Deref for Dir {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn open(tag: &str) -> (Engine, Dir) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/ecc83");
     let dir = std::env::temp_dir().join(format!("ticad-zctl-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -19,7 +35,7 @@ fn open(tag: &str) -> (Engine, PathBuf) {
     let mut e = Engine::new();
     e.set_dispatch(Arc::new(ticad_edit::commands::registry()));
     e.open(&dir.join("ecc83-pp.kicad_pcb")).unwrap();
-    (e, dir)
+    (e, Dir(dir))
 }
 
 fn board(e: &mut Engine, dir: &Path) -> String {
@@ -81,7 +97,6 @@ fn tl_zone_and_netclass_lines_equal_direct_calls() {
     // errors are the engine's, not parser noise
     let r = exec(&mut t, "zone.set GND bogus=1").unwrap();
     assert!(r.is_error && !r.text.contains("unknown parameter"), "{}", r.text);
-    let _ = (std::fs::remove_dir_all(dt), std::fs::remove_dir_all(dm));
 }
 
 #[test]
