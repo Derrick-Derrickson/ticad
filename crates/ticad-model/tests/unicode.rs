@@ -74,6 +74,7 @@ fn text_item(text: &str, font: Option<&str>) -> TextItem {
         style: TextStyle::default(),
         frame: None,
         font: font.map(String::from),
+        outline: None,
     }
 }
 

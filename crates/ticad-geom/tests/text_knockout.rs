@@ -21,6 +21,7 @@ fn knock_text(s: &str) -> TextItem {
         style: TextStyle { knockout: true, ..TextStyle::default() },
         frame: None,
         font: None,
+        outline: None,
     }
 }
 

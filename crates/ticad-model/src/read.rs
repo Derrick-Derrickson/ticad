@@ -680,6 +680,8 @@ fn read_graphic(ctx: &mut Ctx, e: &Sexpr, xf: Option<Xf>) -> Option<Graphic> {
             if let Some(x) = xf {
                 item.at = x.apply(item.at);
             }
+            // The render cache is in absolute board coordinates; make it relative to the anchor.
+            item.anchor_outline();
             let font = eff.and_then(|f| f.child("font"));
             GraphicGeom::Text { item, face: font.and_then(|f| f.child_str("face")).map(str::to_owned) }
         }
