@@ -61,8 +61,36 @@ impl Drop for Scratch {
 
 static COPIES: AtomicUsize = AtomicUsize::new(0);
 
-fn engine() -> Eng {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/multichannel/multichannel_mixer-unrouted.kicad_pcb");
+/// A test that found no corpus board: fails, unless `TICAD_NO_CORPUS=1` is set, in which case the
+/// skip is printed. A test never passes silently without its input.
+fn skip_or_fail(test: &str, why: &str) {
+    if std::env::var_os("TICAD_NO_CORPUS").is_some() {
+        eprintln!("{test}: {why}; skipped because TICAD_NO_CORPUS is set");
+        return;
+    }
+    panic!("{test}: {why}; provide the corpus or set TICAD_NO_CORPUS=1 to skip");
+}
+
+/// The corpus board `rel` under `corpus/boards`, searched upwards from this crate so that a
+/// worktree finds the main checkout's corpus. `TICAD_CORPUS` names the boards directory instead.
+/// `None` when the board is not there; `TICAD_CORPUS` naming a missing board is a misconfiguration and panics.
+fn corpus_board(rel: &str) -> Option<PathBuf> {
+    if let Some(root) = std::env::var_os("TICAD_CORPUS") {
+        let p = PathBuf::from(root).join(rel);
+        assert!(p.exists(), "corpus board {} missing", p.display());
+        return Some(p);
+    }
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    here.ancestors().map(|a| a.join("corpus/boards").join(rel)).find(|p| p.exists())
+}
+
+/// An engine on a copy of the multichannel corpus board; `None` (after `skip_or_fail`) when the
+/// corpus is not there.
+fn engine(test: &str) -> Option<Eng> {
+    let Some(src) = corpus_board("multichannel/multichannel_mixer-unrouted.kicad_pcb") else {
+        skip_or_fail(test, "corpus board multichannel_mixer-unrouted not found");
+        return None;
+    };
     let n = COPIES.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("ticad_short_{}_board{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -71,7 +99,7 @@ fn engine() -> Eng {
     let board = dir.join("multichannel_mixer-unrouted.kicad_pcb");
     std::fs::copy(&src, &board).unwrap();
     eng.e.open(&board).unwrap();
-    eng
+    Some(eng)
 }
 
 /// A reply with its timings ("in 47ms", "in 5µs", "in 1.2s") removed: they differ between two runs
@@ -130,7 +158,7 @@ fn fixture(scratch: &Scratch, name: &str, text: &str) -> String {
 fn same_script(short: &[String], long: &[String]) {
     assert_eq!(short.len(), long.len(), "scripts of different length: {short:?} and {long:?}");
     let scratch = Scratch::new();
-    let (mut a, mut b) = (engine(), engine());
+    let (Some(mut a), Some(mut b)) = (engine("same_script"), engine("same_script")) else { return };
     for (sl, ll) in short.iter().zip(long) {
         let (ra, rb): (Option<LineResult>, Option<LineResult>) = (exec_line(&mut *a, sl), exec_line(&mut *b, ll));
         match (ra, rb) {
@@ -302,7 +330,7 @@ fn short_forms_and_long_names_give_same_board() {
 #[test]
 fn timed_pairs_run_the_same_command() {
     for (short, long) in timed_cases() {
-        let (mut a, mut b) = (engine(), engine());
+        let (Some(mut a), Some(mut b)) = (engine("timed_pairs_run_the_same_command"), engine("timed_pairs_run_the_same_command")) else { return };
         for (sl, ll) in short.iter().zip(&long) {
             let ra = exec_line(&mut *a, sl).expect("a line");
             let rb = exec_line(&mut *b, ll).expect("a line");
@@ -344,7 +372,7 @@ fn short_form_ids_are_registry_commands() {
 
 #[test]
 fn deny_list_refuses_short_forms_ids_and_aliases_alike() {
-    let mut e = engine();
+    let Some(mut e) = engine("deny_list_refuses_short_forms_ids_and_aliases_alike") else { return };
     let deny = vec!["?p".to_string(), "mv".to_string()];
     for line in ["?p 50,50", "query.probe x=50mm y=50mm", "probe x=50mm y=50mm", "rot C10 45", "place.move C10 x=50mm y=50mm"] {
         let r = exec_line_filtered(&mut *e, line, false, &deny).expect("a line");
@@ -364,7 +392,7 @@ fn deny_list_refuses_short_forms_ids_and_aliases_alike() {
 
 #[test]
 fn manual_mode_refuses_auto_routing_by_id_and_word() {
-    let mut e = engine();
+    let Some(mut e) = engine("manual_mode_refuses_auto_routing_by_id_and_word") else { return };
     let refused = [
         ">>", ">!", "?alt", "pick", "fin", "route.auto C1.2", "route.shove x=50mm y=50mm", "route.variants C10.1 C11.1", "route.pick index=0",
         "route.finish",

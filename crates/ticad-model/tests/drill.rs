@@ -32,10 +32,25 @@ fn board(body: &str) -> Board {
     board_from_tree(&parse(&src).unwrap(), None).unwrap()
 }
 
-fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("ticad-drill-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d.join("b.kicad_pcb")
+/// A directory for one test's board, removed when the guard drops (also on panic).
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new(name: &str) -> Tmp {
+        let d = std::env::temp_dir().join(format!("ticad-drill-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Tmp(d)
+    }
+    fn board(&self) -> PathBuf {
+        self.0.join("b.kicad_pcb")
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 // req: REQ_LIB_011
@@ -87,7 +102,8 @@ fn req_lib_011_round_and_slotted_holes_with_offset_and_plating() {
 // req: REQ_LIB_012
 #[test]
 fn req_lib_012_drill_tolerance_and_symbol_stored() {
-    let p = tmp("tol");
+    let dir = Tmp::new("tol");
+    let p = dir.board();
     let src = format!("{HEAD}{PAD_HOLES}  (via (at 5 5) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net 1) (uuid \"{VIA_UUID}\"))\n)\n");
     std::fs::write(&p, src).unwrap();
     let mut s = Session::open(&p).unwrap();
@@ -126,7 +142,8 @@ fn req_lib_012_negative_tolerance_is_not_read() {
 // req: REQ_LIB_012
 #[test]
 fn req_lib_012_tolerance_and_symbol_are_not_stored_for_default_holes() {
-    let p = tmp("default");
+    let dir = Tmp::new("default");
+    let p = dir.board();
     let src = format!("{HEAD}{PAD_HOLES})\n");
     std::fs::write(&p, src).unwrap();
     let mut s = Session::open(&p).unwrap();

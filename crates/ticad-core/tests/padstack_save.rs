@@ -16,10 +16,25 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "test") (generat
 
 const VIA_STACK: &str = r#"(padstack (mode front_inner_back) (layer "Inner" (size 0.4)) (layer "B.Cu" (size 0.9)))"#;
 
-fn tmp(name: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join("ticad_padstack_save");
-    std::fs::create_dir_all(&d).unwrap();
-    d.join(name)
+/// The files of one test, in a directory that is removed when the test ends (also on panic).
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(test: &str) -> Scratch {
+        let d = std::env::temp_dir().join(format!("ticad_padstack_save_{}_{test}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Scratch(d)
+    }
+    fn file(&self, name: &str) -> std::path::PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 fn move_via(s: &mut Session) {
@@ -32,11 +47,12 @@ fn move_via(s: &mut Session) {
 // req: REQ_LIB_005
 #[test]
 fn via_padstack_survives_edit_save_reload_and_kicad_loads_it() {
-    let src = tmp("in.kicad_pcb");
+    let scratch = Scratch::new("via_padstack_survives_edit_save_reload_and_kicad_loads_it");
+    let src = scratch.file("in.kicad_pcb");
     std::fs::write(&src, BOARD.replace("PADSTACK", VIA_STACK)).unwrap();
     let mut s = Session::open(&src).unwrap();
     move_via(&mut s);
-    let out = tmp("out.kicad_pcb");
+    let out = scratch.file("out.kicad_pcb");
     s.save(Some(&out)).unwrap();
     let text = std::fs::read_to_string(&out).unwrap();
     assert!(text.contains(r#"(layer "Inner" (size 0.4))"#) || text.contains("\"Inner\""), "{text}");
@@ -50,7 +66,7 @@ fn via_padstack_survives_edit_save_reload_and_kicad_loads_it() {
     assert_eq!(v.size_on(LayerId::B_CU), 900_000);
 
     if std::process::Command::new("kicad-cli").arg("--version").output().is_ok() {
-        let svg = tmp("out.svg");
+        let svg = scratch.file("out.svg");
         let ex = std::process::Command::new("kicad-cli")
             .args(["pcb", "export", "svg", "--layers", "F.Cu,Edge.Cuts", "--output"])
             .arg(&svg)
@@ -66,7 +82,8 @@ fn via_padstack_survives_edit_save_reload_and_kicad_loads_it() {
 // review focus: boards without padstack nodes save byte-identically
 #[test]
 fn boards_without_padstack_save_unchanged() {
-    let src = tmp("plain.kicad_pcb");
+    let scratch = Scratch::new("boards_without_padstack_save_unchanged");
+    let src = scratch.file("plain.kicad_pcb");
     let text = BOARD.replace(" PADSTACK", "");
     std::fs::write(&src, &text).unwrap();
     let mut s = Session::open(&src).unwrap();

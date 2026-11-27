@@ -39,20 +39,35 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "test") (generat
 )
 "#;
 
-fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join("ticad_save_generic");
-    std::fs::create_dir_all(&d).unwrap();
-    d.join(name)
+/// The files of one test, in a directory that is removed when the test ends (also on panic).
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(test: &str) -> Scratch {
+        let d = std::env::temp_dir().join(format!("ticad_save_generic_{}_{test}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Scratch(d)
+    }
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
 }
 
-fn fixture(name: &str) -> PathBuf {
-    let p = tmp(name);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fixture(scratch: &Scratch, name: &str) -> PathBuf {
+    let p = scratch.file(name);
     std::fs::write(&p, BOARD).unwrap();
     p
 }
 
-fn save_text(s: &mut Session, name: &str) -> (PathBuf, String) {
-    let p = tmp(name);
+fn save_text(scratch: &Scratch, s: &mut Session, name: &str) -> (PathBuf, String) {
+    let p = scratch.file(name);
     s.save(Some(&p)).unwrap();
     let text = std::fs::read_to_string(&p).unwrap();
     (p, text)
@@ -219,17 +234,18 @@ fn edit(kind: ItemKind, s: &mut Session, remove: bool) -> Edit {
 
 #[test]
 fn save_edit_one_item_of_each_kind_is_minimal_diff() {
-    let src = fixture("minimal_in.kicad_pcb");
+    let scratch = Scratch::new("save_edit_one_item_of_each_kind_is_minimal_diff");
+    let src = fixture(&scratch, "minimal_in.kicad_pcb");
     for kind in ItemKind::ALL {
         let mut base = Session::open(&src).unwrap();
-        let (_, before) = save_text(&mut base, &format!("before_{}.kicad_pcb", kind.name()));
+        let (_, before) = save_text(&scratch, &mut base, &format!("before_{}.kicad_pcb", kind.name()));
         let mut s = Session::open(&src).unwrap();
         let e = edit(kind, &mut s, false);
-        let out = tmp(&format!("after_{}.kicad_pcb", kind.name()));
+        let out = scratch.file(&format!("after_{}.kicad_pcb", kind.name()));
         let _ = std::fs::remove_file(&out);
         match e {
             Edit::Node { uuid, expect } => {
-                let (_, after) = save_text(&mut s, &format!("after_{}.kicad_pcb", kind.name()));
+                let (_, after) = save_text(&scratch, &mut s, &format!("after_{}.kicad_pcb", kind.name()));
                 let (p, old, new) = changed_block(&before, &after);
                 assert!(!new.is_empty(), "{kind:?}: the edit changed nothing");
                 assert!(new.len() <= 40, "{kind:?}: {} lines changed\n{}", new.len(), new.join("\n"));
@@ -243,7 +259,7 @@ fn save_edit_one_item_of_each_kind_is_minimal_diff() {
                 }
             }
             Edit::Settings { expect, max } => {
-                let (_, after) = save_text(&mut s, &format!("after_{}.kicad_pcb", kind.name()));
+                let (_, after) = save_text(&scratch, &mut s, &format!("after_{}.kicad_pcb", kind.name()));
                 let (_, _, new) = changed_block(&before, &after);
                 assert!(!new.is_empty(), "{kind:?}: the edit changed nothing");
                 assert!(new.len() <= max, "{kind:?}: {} lines changed\n{}", new.len(), new.join("\n"));
@@ -255,13 +271,14 @@ fn save_edit_one_item_of_each_kind_is_minimal_diff() {
 
 #[test]
 fn save_remove_one_item_of_each_kind_is_minimal_diff() {
-    let src = fixture("remove_in.kicad_pcb");
+    let scratch = Scratch::new("save_remove_one_item_of_each_kind_is_minimal_diff");
+    let src = fixture(&scratch, "remove_in.kicad_pcb");
     for kind in [ItemKind::Track, ItemKind::Via, ItemKind::Footprint, ItemKind::Zone, ItemKind::Graphic, ItemKind::Text, ItemKind::Group] {
         let mut base = Session::open(&src).unwrap();
-        let (_, before) = save_text(&mut base, &format!("rbefore_{}.kicad_pcb", kind.name()));
+        let (_, before) = save_text(&scratch, &mut base, &format!("rbefore_{}.kicad_pcb", kind.name()));
         let mut s = Session::open(&src).unwrap();
         let Edit::Node { uuid, .. } = edit(kind, &mut s, true) else { panic!("{kind:?}: removal is not a node edit") };
-        let (_, after) = save_text(&mut s, &format!("rafter_{}.kicad_pcb", kind.name()));
+        let (_, after) = save_text(&scratch, &mut s, &format!("rafter_{}.kicad_pcb", kind.name()));
         let (p, old, new) = changed_block(&before, &after);
         assert!(new.is_empty(), "{:?}: removal left lines\n{}", kind, new.join("\n"));
         assert!(old.iter().any(|l| l.contains(&format!("\"{uuid}\""))), "{:?}: removed node {uuid} not in\n{}", kind, old.join("\n"));
@@ -288,7 +305,8 @@ fn index_of_uuid(text: &str, uuid: &str) -> usize {
 
 #[test]
 fn save_added_nodes_go_where_kicad_writes_them() {
-    let src = fixture("place_in.kicad_pcb");
+    let scratch = Scratch::new("save_added_nodes_go_where_kicad_writes_them");
+    let src = fixture(&scratch, "place_in.kicad_pcb");
     let mut s = Session::open(&src).unwrap();
     s.board.graphics.push(Graphic {
         geom: GraphicGeom::Simple(Shape::Segment { a: Point::mm(0.0, 5.0), b: Point::mm(5.0, 5.0) }),
@@ -306,7 +324,7 @@ fn save_added_nodes_go_where_kicad_writes_them() {
         locked: false,
         uuid: "t-new".into(),
     });
-    let (_, text) = save_text(&mut s, "place_out.kicad_pcb");
+    let (_, text) = save_text(&scratch, &mut s, "place_out.kicad_pcb");
     let heads = heads_of(&text);
     let fp = index_of_uuid(&text, "fp1");
     let grp = index_of_uuid(&text, "g-old");
@@ -319,7 +337,8 @@ fn save_added_nodes_go_where_kicad_writes_them() {
 
 #[test]
 fn save_node_order_does_not_depend_on_edit_order() {
-    let src = fixture("order_in.kicad_pcb");
+    let scratch = Scratch::new("save_node_order_does_not_depend_on_edit_order");
+    let src = fixture(&scratch, "order_in.kicad_pcb");
     let add = |s: &mut Session, uuid: &str, x: i64| {
         s.board.tracks.push(Track {
             geom: TrackGeom::Segment { a: Point::mm(x as f64, 2.0), b: Point::mm(x as f64 + 1.0, 2.0) },
@@ -333,16 +352,17 @@ fn save_node_order_does_not_depend_on_edit_order() {
     let mut ab = Session::open(&src).unwrap();
     add(&mut ab, "ta", 6);
     add(&mut ab, "tb", 8);
-    let (_, one) = save_text(&mut ab, "order_ab.kicad_pcb");
+    let (_, one) = save_text(&scratch, &mut ab, "order_ab.kicad_pcb");
     let mut ba = Session::open(&src).unwrap();
     add(&mut ba, "tb", 8);
     add(&mut ba, "ta", 6);
-    let (_, two) = save_text(&mut ba, "order_ba.kicad_pcb");
+    let (_, two) = save_text(&scratch, &mut ba, "order_ba.kicad_pcb");
     assert_eq!(one, two, "the same board saved after edits in another order differs");
 }
 
 #[test]
 fn save_refuses_changes_it_cannot_write_and_writes_nothing() {
+    let scratch = Scratch::new("save_refuses_changes_it_cannot_write_and_writes_nothing");
     type Change = fn(&mut Board);
     let cases: [(&str, Change); 4] = [
         ("custom pad shape", |b| b.footprints[0].pads[0].shape = PadShape::Custom { anchor_circle: false, prims: Vec::new() }),
@@ -359,11 +379,11 @@ fn save_refuses_changes_it_cannot_write_and_writes_nothing() {
             b.graphics.push(g);
         }),
     ];
-    let src = fixture("refuse_in.kicad_pcb");
+    let src = fixture(&scratch, "refuse_in.kicad_pcb");
     for (i, (what, change)) in cases.iter().enumerate() {
         let mut s = Session::open(&src).unwrap();
         change(&mut s.board);
-        let out = tmp(&format!("refuse_{i}.kicad_pcb"));
+        let out = scratch.file(&format!("refuse_{i}.kicad_pcb"));
         let _ = std::fs::remove_file(&out);
         assert!(s.save(Some(&out)).is_err(), "{what}: saved a change it cannot write");
         assert!(!out.exists(), "{what}: a refused save wrote a file");
@@ -372,13 +392,13 @@ fn save_refuses_changes_it_cannot_write_and_writes_nothing() {
 
 /// The lines of the changed block of a save of `change`, with the node of `uuid` located in the
 /// saved text.
-fn edit_and_diff(name: &str, change: impl Fn(&mut Board)) -> (String, String, Vec<String>) {
-    let src = fixture(&format!("{name}_in.kicad_pcb"));
+fn edit_and_diff(scratch: &Scratch, name: &str, change: impl Fn(&mut Board)) -> (String, String, Vec<String>) {
+    let src = fixture(scratch, &format!("{name}_in.kicad_pcb"));
     let mut base = Session::open(&src).unwrap();
-    let (_, before) = save_text(&mut base, &format!("{name}_before.kicad_pcb"));
+    let (_, before) = save_text(scratch, &mut base, &format!("{name}_before.kicad_pcb"));
     let mut s = Session::open(&src).unwrap();
     change(&mut s.board);
-    let (_, after) = save_text(&mut s, &format!("{name}_after.kicad_pcb"));
+    let (_, after) = save_text(scratch, &mut s, &format!("{name}_after.kicad_pcb"));
     let new: Vec<String> = changed_block(&before, &after).2.iter().map(|l| l.to_string()).collect();
     (before, after, new)
 }
@@ -387,6 +407,7 @@ fn edit_and_diff(name: &str, change: impl Fn(&mut Board)) -> (String, String, Ve
 /// into that node alone.
 #[test]
 fn save_writes_pad_zone_and_footprint_changes_inside_their_node() {
+    let scratch = Scratch::new("save_writes_pad_zone_and_footprint_changes_inside_their_node");
     type Change = fn(&mut Board);
     let cases: [(&str, &str, &str, Change); 8] = [
         ("pad_size", "fp1", "(size 2 2)", |b| b.footprints[0].pads[0].size = (mm_f64(2.0), mm_f64(2.0))),
@@ -402,12 +423,12 @@ fn save_writes_pad_zone_and_footprint_changes_inside_their_node() {
         ("zone_layers", "z1", "\"B.Cu\"", |b| b.zones[0].layers.insert(LayerId::B_CU)),
     ];
     for (name, uuid, expect, change) in cases {
-        let src = fixture(&format!("{name}_in.kicad_pcb"));
+        let src = fixture(&scratch, &format!("{name}_in.kicad_pcb"));
         let mut base = Session::open(&src).unwrap();
-        let (_, before) = save_text(&mut base, &format!("{name}_before.kicad_pcb"));
+        let (_, before) = save_text(&scratch, &mut base, &format!("{name}_before.kicad_pcb"));
         let mut s = Session::open(&src).unwrap();
         change(&mut s.board);
-        let (_, after) = save_text(&mut s, &format!("{name}_after.kicad_pcb"));
+        let (_, after) = save_text(&scratch, &mut s, &format!("{name}_after.kicad_pcb"));
         let (p, old, new) = changed_block(&before, &after);
         assert!(new.iter().any(|l| l.contains(expect)), "{name}: expected {expect} in\n{}", new.join("\n"));
         let (start, end) = top_node(&after, uuid).unwrap();
@@ -415,7 +436,7 @@ fn save_writes_pad_zone_and_footprint_changes_inside_their_node() {
         let (bs, be) = top_node(&before, uuid).unwrap();
         assert!(bs <= p && p + old.len() <= be, "{name}: old lines outside the node {uuid}");
         // Written and read back: the board is the one that was saved.
-        let back = Session::open(&tmp(&format!("{name}_after.kicad_pcb"))).unwrap();
+        let back = Session::open(&scratch.file(&format!("{name}_after.kicad_pcb"))).unwrap();
         assert_eq!(back.board.footprints, s.board.footprints, "{name}: footprints after a reload");
         assert_eq!(back.board.zones, s.board.zones, "{name}: zones after a reload");
     }
@@ -423,7 +444,8 @@ fn save_writes_pad_zone_and_footprint_changes_inside_their_node() {
 
 #[test]
 fn save_writes_added_footprint_and_zone_where_kicad_does() {
-    let src = fixture("add_fz_in.kicad_pcb");
+    let scratch = Scratch::new("save_writes_added_footprint_and_zone_where_kicad_does");
+    let src = fixture(&scratch, "add_fz_in.kicad_pcb");
     let mut s = Session::open(&src).unwrap();
     let gnd = s.board.intern_net("GND");
     let mut f = s.board.footprints[0].clone();
@@ -446,7 +468,7 @@ fn save_writes_added_footprint_and_zone_where_kicad_does() {
     std::sync::Arc::make_mut(&mut z.fills).clear();
     z.outline = vec![vec![Point::mm(0.0, 0.0), Point::mm(5.0, 0.0), Point::mm(5.0, 5.0)]];
     s.board.zones.push(z);
-    let (out, text) = save_text(&mut s, "add_fz_out.kicad_pcb");
+    let (out, text) = save_text(&scratch, &mut s, "add_fz_out.kicad_pcb");
     let heads = heads_of(&text);
     let (fp, new_fp) = (index_of_uuid(&text, "fp1"), index_of_uuid(&text, "fp-new"));
     let (grp, new_z) = (index_of_uuid(&text, "g-old"), index_of_uuid(&text, "z-new"));
@@ -465,7 +487,7 @@ fn save_writes_added_footprint_and_zone_where_kicad_does() {
     assert!(text.contains("\"R2\""), "the new footprint's fields are written");
     // The nodes that were not edited keep their text.
     let mut base = Session::open(&src).unwrap();
-    let (_, before) = save_text(&mut base, "add_fz_before.kicad_pcb");
+    let (_, before) = save_text(&scratch, &mut base, "add_fz_before.kicad_pcb");
     let (start, end) = top_node(&before, "t1").unwrap();
     let kept = before.lines().collect::<Vec<_>>()[start..end].join("\n");
     assert!(text.contains(&kept), "an unedited node changed");
@@ -474,14 +496,15 @@ fn save_writes_added_footprint_and_zone_where_kicad_does() {
 /// Removing, adding and changing a footprint's drawings and pads touches only that node.
 #[test]
 fn save_writes_footprint_pad_and_drawing_additions_and_removals() {
+    let scratch = Scratch::new("save_writes_footprint_pad_and_drawing_additions_and_removals");
     let text = BOARD.replace(
         "(pad \"1\" smd rect",
         "(fp_line (start -1 -1) (end 1 -1) (stroke (width 0.12) (type default)) (layer \"F.SilkS\") (uuid \"fl1\"))\n    (pad \"1\" smd rect",
     );
-    let src = tmp("fp_gfx_in.kicad_pcb");
+    let src = scratch.file("fp_gfx_in.kicad_pcb");
     std::fs::write(&src, &text).unwrap();
     let mut base = Session::open(&src).unwrap();
-    let (_, before) = save_text(&mut base, "fp_gfx_before.kicad_pcb");
+    let (_, before) = save_text(&scratch, &mut base, "fp_gfx_before.kicad_pcb");
     assert!(before.contains("fl1"), "the fixture drawing is read");
     // Change the line, add a second drawing and a second pad.
     let mut s = Session::open(&src).unwrap();
@@ -498,7 +521,7 @@ fn save_writes_footprint_pad_and_drawing_additions_and_removals() {
     pad.number = "2".into();
     pad.pos = Point::mm(13.0, 22.0);
     fp.pads.push(pad);
-    let (out, after) = save_text(&mut s, "fp_gfx_after.kicad_pcb");
+    let (out, after) = save_text(&scratch, &mut s, "fp_gfx_after.kicad_pcb");
     let (p, old, new) = changed_block(&before, &after);
     let (start, end) = top_node(&after, "fp1").unwrap();
     assert!(start <= p && p + new.len() <= end, "the changes are outside the footprint node");
@@ -511,7 +534,7 @@ fn save_writes_footprint_pad_and_drawing_additions_and_removals() {
     let mut s2 = Session::open(&out).unwrap();
     s2.board.footprints[0].pads.truncate(1);
     s2.board.footprints[0].graphics.retain(|g| g.uuid != "fl2" && g.uuid != "fl1");
-    let (_, gone) = save_text(&mut s2, "fp_gfx_gone.kicad_pcb");
+    let (_, gone) = save_text(&scratch, &mut s2, "fp_gfx_gone.kicad_pcb");
     assert!(!gone.contains("fl1") && !gone.contains("fl2") && !gone.contains("\"p2\""));
     assert!(gone.contains("\"p1\""));
 }
@@ -519,9 +542,10 @@ fn save_writes_footprint_pad_and_drawing_additions_and_removals() {
 /// The settings with their own writers change only their own text.
 #[test]
 fn save_settings_changes_only_their_own_lines() {
+    let scratch = Scratch::new("save_settings_changes_only_their_own_lines");
     // The fixture has no stackup, so the writer adds one: every added line is inside the stackup
     // node (two tabs for its own lines, deeper for its content) or is the extension property.
-    let (before, after, _) = edit_and_diff("stack", |b| b.stack.via_plating = mm_f64(0.05));
+    let (before, after, _) = edit_and_diff(&scratch, "stack", |b| b.stack.via_plating = mm_f64(0.05));
     let mut old: Vec<&str> = before.lines().collect();
     let mut added = Vec::new();
     for l in after.lines() {
@@ -538,9 +562,9 @@ fn save_settings_changes_only_their_own_lines() {
         added.iter().all(|l| l.starts_with("\t\t\t") || l.starts_with("\t\t(stackup") || l.starts_with("\t\t)") || l.starts_with("\t(property \"ticad:stack\"")),
         "a line outside the stackup changed: {added:?}"
     );
-    let (_, _, fab) = edit_and_diff("fab", |b| b.fab.plated_edge = Some(true));
+    let (_, _, fab) = edit_and_diff(&scratch, "fab", |b| b.fab.plated_edge = Some(true));
     assert!(fab.iter().any(|l| l.contains("edge_plating")) && fab.len() <= 40, "{fab:?}");
-    let (_, _, area) = edit_and_diff("keepin", |b| {
+    let (_, _, area) = edit_and_diff(&scratch, "keepin", |b| {
         b.zones[0].keepout = Some(Keepout { tracks: false, vias: false, pads: false, copperpour: false, footprints: false, keep_in: Some(KeepIn::Routing), height: None });
     });
     assert!(area.iter().any(|l| l.contains("z1")) && area.len() <= 12, "{area:?}");
@@ -550,7 +574,8 @@ fn save_settings_changes_only_their_own_lines() {
 /// flag. Its fill, stroke and net must come out as KiCad writes them.
 #[test]
 fn save_writes_graphic_in_kicad_syntax_and_keeps_what_it_does_not_model() {
-    let src = tmp("gr_syntax_in.kicad_pcb");
+    let scratch = Scratch::new("save_writes_graphic_in_kicad_syntax_and_keeps_what_it_does_not_model");
+    let src = scratch.file("gr_syntax_in.kicad_pcb");
     let text = BOARD.replace(
         "(gr_line (start 0 0) (end 10 0) (stroke (width 0.1) (type default)) (layer \"Edge.Cuts\") (uuid \"g1\"))",
         "(gr_line (start 0 0) (end 10 0) (stroke (width 0.1) (type dash)) (layer \"Edge.Cuts\") (locked yes) (uuid \"g1\"))\n  (gr_rect (start 1 1) (end 2 2) (stroke (width 0.1) (type default)) (fill none) (layer \"F.SilkS\") (net \"\") (uuid \"gr1\"))",
@@ -558,7 +583,7 @@ fn save_writes_graphic_in_kicad_syntax_and_keeps_what_it_does_not_model() {
     std::fs::write(&src, &text).unwrap();
     let mut s = Session::open(&src).unwrap();
     s.board.graphics[0].geom = GraphicGeom::Simple(Shape::Segment { a: Point::mm(0.0, 0.0), b: Point::mm(20.0, 0.0) });
-    let (_, out) = save_text(&mut s, "gr_syntax_out.kicad_pcb");
+    let (_, out) = save_text(&scratch, &mut s, "gr_syntax_out.kicad_pcb");
     let (start, end) = top_node(&out, "g1").unwrap();
     let node = out.lines().collect::<Vec<_>>()[start..end].join("\n");
     assert!(!node.contains("(fill"), "a line has no fill child:\n{node}");
@@ -566,25 +591,14 @@ fn save_writes_graphic_in_kicad_syntax_and_keeps_what_it_does_not_model() {
     assert!(node.contains("(locked yes)"), "an unknown child is kept:\n{node}");
 }
 
-/// Removes a temporary directory when the test ends, whether or not it passed.
-struct RemoveDir(PathBuf);
-
-impl Drop for RemoveDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// Every item kind, one edit each (an added item, or a changed or removed one), then one save and
 /// one reload: the reloaded board equals the edited one, kind by kind.
 #[test]
 fn save_then_load_gives_equal_board_for_each_kind() {
-    let dir = std::env::temp_dir().join(format!("ticad_roundtrip_{}", std::process::id()));
-    let _guard = RemoveDir(dir.clone());
-    std::fs::create_dir_all(&dir).unwrap();
-    let src = dir.join("roundtrip_in.kicad_pcb");
+    let scratch = Scratch::new("roundtrip");
+    let src = scratch.file("roundtrip_in.kicad_pcb");
     std::fs::write(&src, BOARD).unwrap();
-    let out = dir.join("roundtrip_out.kicad_pcb");
+    let out = scratch.file("roundtrip_out.kicad_pcb");
     let mut s = Session::open(&src).unwrap();
     for kind in ItemKind::ALL {
         edit(kind, &mut s, false);
@@ -633,6 +647,7 @@ fn corpus_boards() -> Vec<PathBuf> {
 
 #[test]
 fn save_unchanged_board_is_byte_identical_on_corpus() {
+    let scratch = Scratch::new("save_unchanged_board_is_byte_identical_on_corpus");
     let boards = corpus_boards();
     if boards.is_empty() {
         eprintln!("corpus not available, skipping");
@@ -650,7 +665,7 @@ fn save_unchanged_board_is_byte_identical_on_corpus() {
         let name = src.file_name().unwrap().to_string_lossy().into_owned();
         let original = std::fs::read_to_string(src).unwrap();
         let mut s = Session::open(src).unwrap();
-        let out = tmp(&format!("unchanged_{name}"));
+        let out = scratch.file(&format!("unchanged_{name}"));
         s.save(Some(&out)).unwrap();
         let saved = std::fs::read_to_string(&out).unwrap();
         if saved == original {
@@ -689,12 +704,13 @@ fn mask_uuids(s: &mut Sexpr) {
 
 #[test]
 fn kicad_cli_opens_saved_fixture() {
-    let src = fixture("cli_in.kicad_pcb");
+    let scratch = Scratch::new("kicad_cli_opens_saved_fixture");
+    let src = fixture(&scratch, "cli_in.kicad_pcb");
     let mut s = Session::open(&src).unwrap();
     edit(ItemKind::Footprint, &mut s, false);
     edit(ItemKind::Graphic, &mut s, false);
-    let (out, _) = save_text(&mut s, "cli_out.kicad_pcb");
-    let report = tmp("cli_report.json");
+    let (out, _) = save_text(&scratch, &mut s, "cli_out.kicad_pcb");
+    let report = scratch.file("cli_report.json");
     let _ = std::fs::remove_file(&report);
     match std::process::Command::new("kicad-cli")
         .args(["pcb", "drc", "--format", "json", "--output"])

@@ -17,10 +17,25 @@ const BOARD8: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
 )
 "#;
 
-fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("ticad-via-span-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d.join("b.kicad_pcb")
+/// A directory for one test's board, removed when the guard drops (also on panic).
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new(name: &str) -> Tmp {
+        let d = std::env::temp_dir().join(format!("ticad-via-span-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Tmp(d)
+    }
+    fn board(&self) -> PathBuf {
+        self.0.join("b.kicad_pcb")
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 fn uid(s: &Session, name: &str) -> LayerUid {
@@ -39,7 +54,8 @@ fn reload(s: &mut Session, p: &Path) -> Board {
 // req: REQ_BRD_040
 #[test]
 fn req_brd_040_permitted_via_spans() {
-    let p = tmp("040");
+    let dir = Tmp::new("040");
+    let p = dir.board();
     std::fs::write(&p, BOARD8).unwrap();
     let mut s = Session::open(&p).unwrap();
     let f = uid(&s, "F.Cu");
@@ -114,7 +130,8 @@ fn req_brd_040_permitted_via_spans() {
 // req: REQ_BRD_040
 #[test]
 fn req_brd_040_layers_added_by_api_have_identity_and_invalid_spans_survive_reload() {
-    let p = tmp("040b");
+    let dir = Tmp::new("040b");
+    let p = dir.board();
     std::fs::write(&p, BOARD8).unwrap();
     let mut s = Session::open(&p).unwrap();
     // A layer added through the API gets an identity, and a span can name it.

@@ -126,9 +126,9 @@ pub fn pick_nets(b: &Board, n: usize) -> Vec<String> {
 
 pub fn run_task<M: Model>(model: M, mode: Mode, task: &Task, cfg: &AgentConfig, out: Option<&Path>, log: &mut dyn FnMut(&str)) -> Score {
     // Work on a private copy: the model may write `save`, which must never touch the corpus.
-    let work = std::env::temp_dir().join(format!("ticad-bench-{}-{}", std::process::id(), rand_suffix()));
-    std::fs::create_dir_all(&work).expect("temp dir");
-    let board = work.join(task.board.file_name().unwrap());
+    let work = WorkDir(std::env::temp_dir().join(format!("ticad-bench-{}-{}", std::process::id(), rand_suffix())));
+    std::fs::create_dir_all(&work.0).expect("temp dir");
+    let board = work.0.join(task.board.file_name().unwrap());
     std::fs::copy(&task.board, &board).expect("copy board");
     for ext in ["kicad_pro", "kicad_dru"] {
         let _ = std::fs::copy(task.board.with_extension(ext), board.with_extension(ext));
@@ -179,6 +179,15 @@ pub fn run_task<M: Model>(model: M, mode: Mode, task: &Task, cfg: &AgentConfig, 
         let _ = std::fs::write(dir.join(format!("{stem}.tl")), tl);
     }
     Score { task: name, mode: format!("{mode:?}"), target, routed: target.saturating_sub(after), clearance_errors: errs, stats, quality, original }
+}
+
+/// The private copy of one task's board and its project files, removed when the task ends.
+struct WorkDir(std::path::PathBuf);
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 fn rand_suffix() -> u128 {
