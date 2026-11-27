@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use ticad_engine::command::Params;
-use ticad_engine::Engine;
+use ticad_engine::{Engine, Outline};
 
 const USAGE: &str = "\
 ticad — AI-native PCB layout
@@ -217,17 +217,15 @@ fn main() {
             // ticad netlist BOARD NET [OUT] [--lib DIR]...: without OUT the board is updated in place.
             let mut e = open(&args[1]);
             e.config_path = flag(&args, "--config").map(PathBuf::from);
-            let libs: Vec<PathBuf> = args.windows(2).filter(|w| w[0] == "--lib").map(|w| PathBuf::from(&w[1])).collect();
+            let libs: Vec<String> = args.windows(2).filter(|w| w[0] == "--lib").map(|w| w[1].clone()).collect();
             let rest: Vec<&String> = args.iter().enumerate().filter(|(i, a)| !a.starts_with("--") && !(*i > 0 && (args[i - 1] == "--lib" || args[i - 1] == "--config"))).map(|(_, a)| a).collect();
-            let report = match e.import_netlist_with(std::path::Path::new(&args[2]), &libs) {
-                Ok(r) => r,
-                Err(err) => {
-                    eprintln!("ticad netlist: {err}");
-                    std::process::exit(1);
-                }
-            };
+            let r = e.invoke("netlist.import", Params::new().text("path", &args[2]).text("libs", &libs.join(",")));
+            if r.is_error {
+                eprintln!("ticad netlist: {}", r.text);
+                std::process::exit(1);
+            }
             let saved = save_or_exit(&mut e, rest.get(3).map(|s| s.as_str()));
-            sayln!("{report}");
+            sayln!("{}", r.text);
             sayln!("{saved}");
         }
         Some("new") if args.len() >= 2 => {
@@ -250,14 +248,18 @@ fn main() {
                     std::process::exit(2);
                 })
             });
-            let mut e = ticad_dsl::front_end_engine();
-            match e.new_board(std::path::Path::new(&args[1]), layers, &planes, outline) {
-                Ok(m) => sayln!("{m}"),
-                Err(err) => {
-                    eprintln!("ticad new: {err}");
-                    std::process::exit(1);
-                }
+            // The outline is a rectangle here, so its text is the `board.new` form `x0,y0,x1,y1,rR`.
+            let mut params = Params::new().text("path", &args[1]).text("layers", &layers.to_string()).text("planes", &planes.join(","));
+            if let Some(Outline::Rect { x0, y0, x1, y1, r }) = outline {
+                params = params.text("outline", &format!("{x0},{y0},{x1},{y1},r{r}"));
             }
+            let mut e = ticad_dsl::front_end_engine();
+            let r = e.invoke("board.new", params);
+            if r.is_error {
+                eprintln!("ticad new: {}", r.text);
+                std::process::exit(1);
+            }
+            sayln!("{}", r.text);
         }
         Some("place") if args.len() >= 3 => {
             let mut e = open(&args[1]);
@@ -278,12 +280,18 @@ fn main() {
                 eprintln!("ticad outline: {m}");
                 std::process::exit(1);
             });
-            let r = e.set_outline(o).unwrap_or_else(|x| {
-                eprintln!("ticad outline: {x}");
+            // The registry takes the outline as text: `rect` with `radius`, or `points` as `x,y x,y ...`.
+            let params = match o {
+                Outline::Rect { x0, y0, x1, y1, r } => Params::new().text("rect", &format!("{x0},{y0},{x1},{y1}")).text("radius", &r.to_string()),
+                Outline::Poly(pts) => Params::new().text("points", &pts.iter().map(|(x, y)| format!("{x},{y}")).collect::<Vec<_>>().join(" ")),
+            };
+            let r = e.invoke("board.outline", params);
+            if r.is_error {
+                eprintln!("ticad outline: {}", r.text);
                 std::process::exit(1);
-            });
+            }
             let saved = save_or_exit(&mut e, out.as_deref());
-            sayln!("{r}\n{saved}");
+            sayln!("{}\n{saved}", r.text);
         }
         Some("fab") if args.len() >= 3 => {
             // ticad fab BOARD DIR [--config ticad.toml]

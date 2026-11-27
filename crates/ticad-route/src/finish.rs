@@ -77,12 +77,16 @@ pub fn finish(b: &Board, o: &FinishOptions) -> Finished {
         let Some(e) = edges.into_iter().find(|e| !tried.contains(&key(e))) else { break };
         tried.insert(key(&e));
         let name = work.net_name(e.net).to_owned();
-        if let Some(c) = stored::corner_style(&rules, &work, e.net).filter(|c| !octilinear(*c)) {
+        if let Some(c) = stored::corner_style(&rules, &work, e.net).filter(|c| !octilinear(*c) && *c != CornerStyle::Rounded) {
             done.log.push(format!("[{name}] {} -> {}: corner style {} is not produced by the finishing router; routed octilinear", e.a, e.b, c.as_str()));
         }
         let idx = CopperIndex::build(&work);
         match route_edge(&work, &idx, &e, o, &rules) {
-            Ok(r) => {
+            Ok(mut r) => {
+                let kept = apply_corner_style(&work, &idx, &mut r, &rules);
+                if kept > 0 {
+                    done.log.push(format!("[{name}] {} -> {}: {kept} rounded corner(s) kept sharp to keep clearance", e.a, e.b));
+                }
                 let was = unrouted(&work);
                 let mut nb = work.clone();
                 add_route(&mut nb, &r);
@@ -170,11 +174,100 @@ fn order(edges: &mut Vec<RatsnestEdge>, b: &Board, rules: &[StoredRule]) {
     edges.extend(keyed.into_iter().map(|(_, e)| e));
 }
 
-/// The corner styles the finishing router produces: 45 degrees (the octilinear search) and 90
-/// degrees (the orthogonal search). Rounded and any-angle corners are stored for the engines
-/// that draw them.
+/// The corner styles the finishing router produces: 45 degrees (the octilinear search), 90
+/// degrees (the orthogonal search) and rounded (a fillet after the search, see `round_corners`).
+/// Any-angle corners are stored for the engines that draw them.
 fn octilinear(c: CornerStyle) -> bool {
     matches!(c, CornerStyle::Deg45 | CornerStyle::Deg90)
+}
+
+/// Fillet radius of a rounded corner (REQ_RUL_143), in nanometres.
+const ROUND_RADIUS: f64 = 1_000_000.0;
+
+/// Give a finished route `r` (planned against `idx`, the copper before `r`) the corner style of
+/// its net. A rounded style replaces each corner by a fillet, unless the fillet's arc would come
+/// within clearance of other copper; that corner stays sharp. Returns the number kept sharp.
+/// Every route commit goes through here, so the plain and the rip-up paths agree.
+fn apply_corner_style(b: &Board, idx: &CopperIndex, r: &mut Route, rules: &[StoredRule]) -> usize {
+    if stored::corner_style(rules, b, r.net) != Some(CornerStyle::Rounded) {
+        return 0;
+    }
+    let net = r.net;
+    let (tracks, kept) = round_corners(std::mem::take(&mut r.tracks), ROUND_RADIUS, |arc| collisions(b, idx, net, std::slice::from_ref(arc), &[]).is_empty());
+    r.tracks = tracks;
+    kept
+}
+
+/// Replace each corner between two straight tracks of a route by a tangent arc of `radius`
+/// (cut back to half of each segment, so neighbouring corners do not overlap). The arc is the
+/// only new copper: it lies inside the bend, closer to the obstacles on that side than the sharp
+/// corner was, so each arc is passed to `clear` and the corner is left sharp if it fails.
+/// Returns the tracks and the number of corners left sharp.
+fn round_corners(tracks: Vec<Track>, radius: f64, clear: impl Fn(&Track) -> bool) -> (Vec<Track>, usize) {
+    let mut out: Vec<Track> = Vec::with_capacity(tracks.len());
+    let mut kept = 0;
+    for t in tracks {
+        match out.last().and_then(|prev| fillet(prev, &t, radius)) {
+            Some((prev, arc, next)) if clear(&arc) => {
+                *out.last_mut().expect("a corner has a previous track") = prev;
+                out.push(arc);
+                out.push(next);
+            }
+            Some(_) => {
+                kept += 1;
+                out.push(t);
+            }
+            None => out.push(t),
+        }
+    }
+    (out, kept)
+}
+
+/// The three tracks that replace the corner between `a` and `b` (a, arc, b), or None if the two
+/// are not straight segments that meet end to end on a bend.
+fn fillet(a: &Track, b: &Track, radius: f64) -> Option<(Track, Track, Track)> {
+    let (TrackGeom::Segment { a: s0, b: p }, TrackGeom::Segment { a: q, b: e }) = (a.geom.clone(), b.geom.clone()) else {
+        return None;
+    };
+    if p != q || a.layer != b.layer || a.width != b.width || a.net != b.net {
+        return None;
+    }
+    let (fx, fy) = ((p.x - s0.x) as f64, (p.y - s0.y) as f64);
+    let (gx, gy) = ((e.x - p.x) as f64, (e.y - p.y) as f64);
+    let (len_in, len_out) = (fx.hypot(fy), gx.hypot(gy));
+    if len_in < 1.0 || len_out < 1.0 {
+        return None;
+    }
+    let (ux, uy, vx, vy) = (fx / len_in, fy / len_in, gx / len_out, gy / len_out);
+    let cross = ux * vy - uy * vx;
+    let dot = ux * vx + uy * vy;
+    if cross.abs() < 1e-9 && dot > 0.0 {
+        return None;
+    }
+    // The turn angle: 0 for a straight line, pi for a reversal.
+    let theta = cross.atan2(dot).abs();
+    let tan_half = (theta / 2.0).tan();
+    if !tan_half.is_finite() || tan_half < 1e-9 {
+        return None;
+    }
+    // Tangent points lie d from the corner on each segment; the radius follows from d.
+    let d = (radius * tan_half).min(len_in / 2.0).min(len_out / 2.0);
+    let r = d / tan_half;
+    let p1 = (p.x as f64 - ux * d, p.y as f64 - uy * d);
+    let p2 = (p.x as f64 + vx * d, p.y as f64 + vy * d);
+    // The centre lies on the inner side of the bend, at distance r from the tangent point p1.
+    let (nx, ny) = if cross > 0.0 { (-uy, ux) } else { (uy, -ux) };
+    let c = (p1.0 + nx * r, p1.1 + ny * r);
+    // The arc's midpoint is the point of the circle nearest the corner.
+    let (dx, dy) = (p.x as f64 - c.0, p.y as f64 - c.1);
+    let dc = dx.hypot(dy);
+    let m = (c.0 + dx / dc * r, c.1 + dy / dc * r);
+    let pt = |xy: (f64, f64)| Point { x: xy.0.round() as i64, y: xy.1.round() as i64 };
+    let (p1, p2, m) = (pt(p1), pt(p2), pt(m));
+    let arc = Track { geom: TrackGeom::Arc { start: p1, mid: m, end: p2 }, uuid: format!("{}-fillet", a.uuid), ..a.clone() };
+    let first = Track { geom: TrackGeom::Segment { a: s0, b: p1 }, ..a.clone() };
+    let second = Track { geom: TrackGeom::Segment { a: p2, b: e }, ..b.clone() };
+    Some((first, arc, second))
 }
 
 fn add_route(b: &mut Board, r: &Route) {
@@ -501,7 +594,8 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
     let mut work = b.clone();
     rip(&mut work, &rt, &rv);
     let idx2 = CopperIndex::build(&work);
-    let r = route_edge(&work, &idx2, e, o, rules).map_err(|why| format!("ripped {} items but still could not route: {why}", rt.len() + rv.len()))?;
+    let mut r = route_edge(&work, &idx2, e, o, rules).map_err(|why| format!("ripped {} items but still could not route: {why}", rt.len() + rv.len()))?;
+    apply_corner_style(&work, &idx2, &mut r, rules);
     add_route(&mut work, &r);
     // The new route may not be ripped by the repairs below.
     let mut keep = protected.clone();
@@ -517,7 +611,8 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
         let Some(x) = edges.into_iter().next() else { break };
         let idx3 = CopperIndex::build(&work);
         match route_edge(&work, &idx3, &x, o, rules) {
-            Ok(r) => {
+            Ok(mut r) => {
+                apply_corner_style(&work, &idx3, &mut r, rules);
                 add_route(&mut work, &r);
                 keep.extend(r.tracks.iter().map(|t| t.uuid.clone()));
                 keep.extend(r.vias.iter().map(|v| v.uuid.clone()));

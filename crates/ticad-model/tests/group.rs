@@ -3,6 +3,16 @@ use ticad_model::group::{Generated, Group, GroupError};
 use ticad_model::*;
 use ticad_sexpr::Sexpr;
 
+/// A corpus test that found no corpus board (or no pcbnew): fails, unless `TICAD_NO_CORPUS=1`
+/// is set, in which case the skip is printed. A test never passes silently without its input.
+fn skip_or_fail(test: &str, why: &str) {
+    if std::env::var_os("TICAD_NO_CORPUS").is_some() {
+        eprintln!("{test}: {why}; skipped because TICAD_NO_CORPUS is set");
+        return;
+    }
+    panic!("{test}: {why}; provide the corpus (or pcbnew) or set TICAD_NO_CORPUS=1 to skip");
+}
+
 fn track(uuid: &str) -> Track {
     Track {
         geom: TrackGeom::Segment { a: Point { x: 0, y: 0 }, b: Point { x: 1_000_000, y: 0 } },
@@ -144,7 +154,7 @@ fn corpus_generated_node_round_trips() {
     let rel = "corpus/boards/openair-max/One-Air-Max.kicad_pcb";
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let Some(src) = [root.join("../..").join(rel), root.join("../../../../..").join(rel)].into_iter().find(|p| p.exists()) else {
-        eprintln!("corpus board not available, skipping");
+        skip_or_fail("corpus_generated_node_round_trips", "corpus board not available");
         return;
     };
     let text = std::fs::read_to_string(src).unwrap();

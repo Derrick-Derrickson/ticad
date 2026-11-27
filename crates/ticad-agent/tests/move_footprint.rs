@@ -60,11 +60,19 @@ fn allocated_by<T>(f: impl FnOnce() -> T) -> (T, usize) {
 fn move_one_footprint_copies_few_chunks() {
     let spec = RefSpec { components: 1000, tracks: 2000, layers: 8, seed: 5 };
     let dir = std::env::temp_dir().join(format!("ticad-move-footprint-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    // Removed when the test ends, also when it panics.
+    struct RemoveDir<'a>(&'a std::path::Path);
+    impl Drop for RemoveDir<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.0);
+        }
+    }
+    let _guard = RemoveDir(&dir);
     let path = dir.join("ref.kicad_pcb");
     write(&spec, &path).unwrap();
     let (a, _) = ticad_model::load(&path).unwrap();
-    std::fs::remove_dir_all(&dir).ok();
     assert_eq!(a.footprints.len(), spec.components);
 
     let target = 700;

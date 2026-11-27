@@ -19,10 +19,25 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "test") (generat
 
 const KEY: &str = "ticad:pad_to_die.21111111-1111-1111-1111-111111111112";
 
-fn tmp(name: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join("ticad_pad_to_die_save");
-    std::fs::create_dir_all(&d).unwrap();
-    d.join(name)
+/// The files of one test, in a directory that is removed when the test ends (also on panic).
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(test: &str) -> Scratch {
+        let d = std::env::temp_dir().join(format!("ticad_pad_to_die_save_{}_{test}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Scratch(d)
+    }
+    fn file(&self, name: &str) -> std::path::PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 fn pad_to_die_of(path: &Path) -> Option<Nm> {
@@ -32,7 +47,8 @@ fn pad_to_die_of(path: &Path) -> Option<Nm> {
 
 #[test]
 fn changed_pad_to_die_survives_save_reload_and_cleared_one_is_removed() {
-    let src = tmp("in.kicad_pcb");
+    let scratch = Scratch::new("changed_pad_to_die_survives_save_reload_and_cleared_one_is_removed");
+    let src = scratch.file("in.kicad_pcb");
     std::fs::write(&src, BOARD).unwrap();
     let mut s = Session::open(&src).unwrap();
     assert_eq!(s.board.footprints[0].pads[0].pad_to_die, Some(1_500_000));
@@ -40,7 +56,7 @@ fn changed_pad_to_die_survives_save_reload_and_cleared_one_is_removed() {
     // Change the length (no operation sets it yet; the board is edited directly and the save
     // writes the difference against the file as opened).
     s.board.footprints[0].pads[0].pad_to_die = Some(2_250_000);
-    let out = tmp("changed.kicad_pcb");
+    let out = scratch.file("changed.kicad_pcb");
     s.save(Some(&out)).unwrap();
     let text = std::fs::read_to_string(&out).unwrap();
     assert!(text.contains(&format!("\"{KEY}\" \"2250000nm\"")), "{text}");
@@ -49,7 +65,7 @@ fn changed_pad_to_die_survives_save_reload_and_cleared_one_is_removed() {
     // Clear it: the property is removed, and the reload has no length.
     let mut s2 = Session::open(&out).unwrap();
     s2.board.footprints[0].pads[0].pad_to_die = None;
-    let cleared = tmp("cleared.kicad_pcb");
+    let cleared = scratch.file("cleared.kicad_pcb");
     s2.save(Some(&cleared)).unwrap();
     let text = std::fs::read_to_string(&cleared).unwrap();
     assert!(!text.contains(KEY), "{text}");

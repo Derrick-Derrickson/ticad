@@ -123,7 +123,7 @@ fn own_child_load_is_not_counted_as_foreign() {
 
 // infrastructure, no requirement
 #[test]
-fn own_threads_and_children_are_excluded_by_the_real_sampler() {
+fn own_threads_and_children_are_excluded_by_classification() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     let stop = Arc::new(AtomicBool::new(false));
@@ -142,6 +142,10 @@ fn own_threads_and_children_are_excluded_by_the_real_sampler() {
     let tree = own_tree(&read_proc_table(), std::process::id());
     // Spinning threads are runnable threads of our own process: all counted as ours.
     assert!(own_running_threads(&tree) >= 4, "own runnable threads: {}", own_running_threads(&tree));
+    stop.store(true, Ordering::Relaxed);
+    for h in spin {
+        h.join().unwrap();
+    }
 
     // A busy child process adds its CPU ticks to the own sum, and they stay when it is waited for.
     let mut child = std::process::Command::new("sh").args(["-c", "while :; do :; done"]).spawn().unwrap();
@@ -156,29 +160,31 @@ fn own_threads_and_children_are_excluded_by_the_real_sampler() {
     let after = own_cpu_ticks(&t, &own_tree(&t, std::process::id()));
     assert!(after >= before, "own ticks fell from {before} to {after} when a child was waited for");
 
-    // The real sampler: the run queue and foreign CPU busy do not rise with our 4 spinning threads
-    // (compared with the same readings after they stop, so background load cancels out).
-    let read = || {
-        let mut s = SystemSampler::new();
-        s.sample();
-        let v: Vec<Sample> = (0..5)
-            .map(|_| {
-                std::thread::sleep(Duration::from_millis(300));
-                s.sample()
-            })
-            .collect();
-        let rq = v.iter().map(|x| x.run_queue).min().unwrap();
-        let cpu = v.iter().map(|x| x.cpu_busy).fold(f64::MAX, f64::min);
-        (rq, cpu)
+    // Classification on fixed samples: no clock, no second reading of this machine.
+    let spec = QuietSpec::default();
+    let prev = CpuTicks { busy: 1000, total: 2000 };
+    // The machine's busy ticks rose by 800 of 1000 over the window; 4 threads of ours are among 5 runnable.
+    let cur = CpuTicks { busy: 1800, total: 3000 };
+    let sample = |own_prev: u64, own_cur: u64, machine_running: u32| Sample {
+        cpu_busy: foreign_cpu_busy(prev, cur, own_prev, own_cur),
+        run_queue: foreign_run_queue(machine_running, 4),
+        ..Default::default()
     };
-    let (rq_busy, cpu_busy) = read();
-    stop.store(true, Ordering::Relaxed);
-    for h in spin {
-        h.join().unwrap();
-    }
-    let (rq_idle, cpu_idle) = read();
-    assert!(rq_busy <= rq_idle + 2, "run queue with own threads {rq_busy}, without {rq_idle}");
-    assert!(cpu_busy <= cpu_idle + 0.15, "foreign cpu with own threads {cpu_busy}, without {cpu_idle}");
+    // All 800 busy ticks are ours (100 to 900): nothing foreign, the machine is quiet.
+    let own_only = sample(100, 900, 5);
+    assert_eq!(own_only.cpu_busy, 0.0);
+    assert_eq!(own_only.run_queue, 1);
+    assert!(own_only.is_quiet(&spec));
+    // 300 of the 800 busy ticks are ours and 500 are foreign: 0.5 of the machine, above the threshold.
+    let shared = sample(100, 400, 5);
+    assert!((shared.cpu_busy - 0.5).abs() < 1e-9, "{}", shared.cpu_busy);
+    assert!(!shared.is_quiet(&spec));
+    // Our 4 threads are 4 of 7 runnable: 3 foreign, above the run-queue limit.
+    let busy_queue = sample(100, 900, 7);
+    assert_eq!(busy_queue.run_queue, 3);
+    assert!(!busy_queue.is_quiet(&spec));
+    // A machine with fewer runnable entities than our own count never goes negative.
+    assert_eq!(foreign_run_queue(2, 4), 0);
 }
 
 // infrastructure, no requirement

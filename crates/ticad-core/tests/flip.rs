@@ -363,29 +363,43 @@ fn req_lib_040_flip_swaps_top_and_bottom_layer_pairs() {
         assert!(f.graphics.iter().any(|g| g.layer == LayerId::F_FAB), "B.Fab segment moves to F.Fab");
         let ours = dump(&s.board, "U1");
         match kicad_dump(&dir.file("t.kicad_pcb"), "U1", name) {
-            None => eprintln!("pcbnew not importable; KiCad comparison for {name} skipped"),
+            None => skip_or_fail("req_lib_040_flip_swaps_top_and_bottom_layer_pairs", "pcbnew not importable"),
             Some(theirs) => assert_same(&ours, &theirs, &format!("flip {name}")),
         }
     }
 }
 
+/// A test that found no corpus board or no pcbnew: fails, unless `TICAD_NO_CORPUS=1` is set, in
+/// which case the skip is printed. A test never passes silently without its input.
+fn skip_or_fail(test: &str, why: &str) {
+    if std::env::var_os("TICAD_NO_CORPUS").is_some() {
+        eprintln!("{test}: {why}; skipped because TICAD_NO_CORPUS is set");
+        return;
+    }
+    panic!("{test}: {why}; provide the corpus (or pcbnew) or set TICAD_NO_CORPUS=1 to skip");
+}
+
 /// The corpus board `rel` under `corpus/boards`, searched upwards from this crate so that a
 /// worktree finds the main checkout's corpus. `TICAD_CORPUS` names the boards directory instead.
-/// Panics when it is missing: the flip test must not pass without running.
-fn corpus_board(rel: &str) -> PathBuf {
+/// `None` when the board is not there; `TICAD_CORPUS` naming a missing board is a misconfiguration and panics.
+fn corpus_board(rel: &str) -> Option<PathBuf> {
     if let Some(root) = std::env::var_os("TICAD_CORPUS") {
         let p = PathBuf::from(root).join(rel);
         assert!(p.exists(), "corpus board {} missing", p.display());
-        return p;
+        return Some(p);
     }
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    here.ancestors().map(|a| a.join("corpus/boards").join(rel)).find(|p| p.exists()).unwrap_or_else(|| panic!("corpus board {rel} not found"))
+    here.ancestors().map(|a| a.join("corpus/boards").join(rel)).find(|p| p.exists())
 }
 
 // req: REQ_LIB_040
 #[test]
 fn req_lib_040_flip_swaps_top_and_bottom_layer_pairs_corpus() {
-    let text = std::fs::read_to_string(corpus_board("ecc83/ecc83-pp.kicad_pcb")).unwrap();
+    let Some(src) = corpus_board("ecc83/ecc83-pp.kicad_pcb") else {
+        skip_or_fail("req_lib_040_flip_swaps_top_and_bottom_layer_pairs_corpus", "corpus board not found");
+        return;
+    };
+    let text = std::fs::read_to_string(src).unwrap();
     let dir = TempDir::new("corpus");
     let mut s = open_text(&dir, &text);
     let before = dump(&s.board, "C1");
@@ -394,7 +408,7 @@ fn req_lib_040_flip_swaps_top_and_bottom_layer_pairs_corpus() {
     assert_ne!(dump(&s.board, "C1"), before);
     // pcbnew reads the untouched copy and flips it itself.
     match kicad_dump(&dir.file("t.kicad_pcb"), "C1", "tb") {
-        None => eprintln!("pcbnew not importable; corpus comparison skipped"),
+        None => skip_or_fail("req_lib_040_flip_swaps_top_and_bottom_layer_pairs_corpus", "pcbnew not importable"),
         Some(theirs) => assert_same(&dump(&s.board, "C1"), &theirs, "C1 flip"),
     }
 }

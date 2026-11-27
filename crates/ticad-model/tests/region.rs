@@ -19,12 +19,32 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
 )
 "#;
 
-fn open(name: &str, text: &str) -> (Session, PathBuf) {
-    let d = std::env::temp_dir().join(format!("ticad-region-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    let p = d.join("b.kicad_pcb");
+/// A directory for one test's board, removed when the guard drops (also on panic).
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new(name: &str) -> Tmp {
+        let d = std::env::temp_dir().join(format!("ticad-region-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Tmp(d)
+    }
+    fn board(&self) -> PathBuf {
+        self.0.join("b.kicad_pcb")
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn open(name: &str, text: &str) -> (Session, PathBuf, Tmp) {
+    let dir = Tmp::new(name);
+    let p = dir.board();
     std::fs::write(&p, text).unwrap();
-    (Session::open(&p).unwrap(), p)
+    (Session::open(&p).unwrap(), p, dir)
 }
 
 fn reload(s: &mut Session, p: &Path) -> Board {
@@ -92,7 +112,7 @@ fn flex_region() -> BoardRegion {
 // req: REQ_BRD_023
 #[test]
 fn req_brd_023_named_regions_with_own_stacks() {
-    let (mut s, p) = open("023", BOARD);
+    let (mut s, p, _dir) = open("023", BOARD);
     let (rigid, flex) = (rigid_region(), flex_region());
     s.board.regions = [rigid.clone(), flex.clone()].into_iter().collect();
     // Each point answers with the stack of the region that holds it; a point in no region
@@ -113,7 +133,7 @@ fn req_brd_023_named_regions_with_own_stacks() {
 // req: REQ_BRD_024
 #[test]
 fn req_brd_024_bend_lines_with_angle_radius_sequence() {
-    let (mut s, p) = open("024", BOARD);
+    let (mut s, p, _dir) = open("024", BOARD);
     s.board.regions = [rigid_region(), flex_region()].into_iter().collect();
     let first = BendLine { region: "r-flex".into(), line: (pt(12, 0), pt(12, 10)), angle: 90.0, radius: 1_000_000, sequence: 1 };
     let second = BendLine { region: "r-flex".into(), line: (pt(16, 0), pt(16, 10)), angle: 180.0, radius: 2_500_000, sequence: 2 };
@@ -138,7 +158,7 @@ fn req_brd_024_bend_lines_with_angle_radius_sequence() {
 // req: REQ_BRD_023
 #[test]
 fn flex_layer_types_per_region_in_fab_output() {
-    let (mut s, _p) = open("fab", BOARD);
+    let (mut s, _p, _dir) = open("fab", BOARD);
     s.board.regions = [rigid_region(), flex_region()].into_iter().collect();
     // The outline file header lists each region and the flex layer types in its stack.
     let g = ticad_fab::gerber_layer(&s.board, LayerId::EDGE_CUTS, "board");
@@ -149,7 +169,7 @@ fn flex_layer_types_per_region_in_fab_output() {
 // req: REQ_BRD_023
 #[test]
 fn req_brd_023_overlapping_regions_are_integrity_findings() {
-    let (mut s, p) = open("overlap", BOARD);
+    let (mut s, p, _dir) = open("overlap", BOARD);
     // Regions that share an edge do not overlap; the flex region at x 10..20 touches the rigid one.
     s.board.regions = [rigid_region(), flex_region()].into_iter().collect();
     assert!(findings_of(&s.board, Kind::RegionOverlap).is_empty());
@@ -169,7 +189,7 @@ fn req_brd_023_overlapping_regions_are_integrity_findings() {
 // req: REQ_BRD_024
 #[test]
 fn req_brd_024_bend_lines_not_held_by_a_flex_region_are_integrity_findings() {
-    let (mut s, p) = open("bend-integrity", BOARD);
+    let (mut s, p, _dir) = open("bend-integrity", BOARD);
     s.board.regions = [rigid_region(), flex_region()].into_iter().collect();
     let good = BendLine { region: "r-flex".into(), line: (pt(12, 0), pt(12, 10)), angle: 90.0, radius: 1_000_000, sequence: 1 };
     s.board.add_bend_line(good.clone()).unwrap();
@@ -191,7 +211,7 @@ fn req_brd_024_bend_lines_not_held_by_a_flex_region_are_integrity_findings() {
 // req: REQ_BRD_024
 #[test]
 fn req_brd_024_bend_line_orphaned_by_region_change_or_removal() {
-    let (mut s, p) = open("bend-orphan", BOARD);
+    let (mut s, p, _dir) = open("bend-orphan", BOARD);
     s.board.regions = [flex_region()].into_iter().collect();
     let line = BendLine { region: "r-flex".into(), line: (pt(12, 0), pt(12, 10)), angle: 90.0, radius: 1_000_000, sequence: 1 };
     s.board.add_bend_line(line).unwrap();
