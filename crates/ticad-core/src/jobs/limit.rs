@@ -9,14 +9,17 @@
 //! has the result and sets the limit sees an idle scheduler. Pool generations keep pumps that
 //! are still alive on a replaced pool from running jobs of the new one.
 //!
-//! Scope: this is the scheduler's limit only. Not yet wired: reading `TICAD_THREADS` at start
-//! (`Jobs::with_default_threads` has no caller), the preference `performance.max_threads` (no
-//! preferences store exists), and the `par_iter` calls in other crates, which still use rayon's
-//! global pool. REQ_UI_294 is met end to end only when the application builds its `Jobs` from
-//! the default and those callers run inside it.
+//! There is one source of the limit: [`default_threads`], which is the application's `--threads N`
+//! ([`set_default_threads`]), else `TICAD_THREADS`, else the cores the process may use. The
+//! process builds one pool, the engine's shared `Jobs`; rayon's global pool is never built. The
+//! engine runs every command on that pool (`Jobs::install`), so rayon's `par_iter` calls in a
+//! command use the same workers (REQ_UI_294). `RAYON_NUM_THREADS` is set to the same limit
+//! only so that a parallel call from a thread outside the pool, should one slip through, still
+//! cannot make a pool wider than the limit. The preference `performance.max_threads` is not
+//! wired yet: no preferences store exists.
 
 use super::{Inner, Jobs};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, MutexGuard};
 
 /// Name of the environment variable that sets the thread limit at start.
@@ -30,12 +33,22 @@ pub fn threads_from_env(value: Option<&str>, cores: usize) -> usize {
         .unwrap_or(cores)
 }
 
-/// Default limit: `TICAD_THREADS` if set and valid, else the cores the process may use.
+/// The limit the application set with [`set_default_threads`]; 0 when none is set.
+static APP_THREADS: AtomicUsize = AtomicUsize::new(0);
+
+/// Set the process-wide default limit (the `--threads N` option). It takes precedence over
+/// `TICAD_THREADS`. Schedulers built before the call keep their own limit.
+pub fn set_default_threads(n: usize) {
+    APP_THREADS.store(n.max(1), Ordering::Release);
+}
+
+/// Default limit: the application's value if set, else `TICAD_THREADS` if set and valid, else
+/// the cores the process may use.
 pub fn default_threads() -> usize {
-    threads_from_env(
-        std::env::var(ENV_THREADS).ok().as_deref(),
-        ticad_platform::allowed_cores(),
-    )
+    match APP_THREADS.load(Ordering::Acquire) {
+        0 => threads_from_env(std::env::var(ENV_THREADS).ok().as_deref(), ticad_platform::allowed_cores()),
+        n => n,
+    }
 }
 
 pub(super) fn build_pool(threads: usize) -> Arc<rayon::ThreadPool> {

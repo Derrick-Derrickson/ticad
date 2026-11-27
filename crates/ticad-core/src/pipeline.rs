@@ -52,12 +52,17 @@ impl fmt::Display for PipelineError {
 
 impl std::error::Error for PipelineError {}
 
+static NEXT_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// The stages of one session, run after every commit.
 pub struct Pipeline {
     shared: Arc<Shared>,
 }
 
 struct Shared {
+    /// Distinguishes this pipeline's job keys from another's on a shared scheduler (a job
+    /// supersedes a live job of the same class and key).
+    id: usize,
     jobs: Arc<Jobs>,
     latest: Arc<Latest>,
     /// Stages in dependency order: every stage comes after the stages it depends on.
@@ -172,6 +177,7 @@ impl Pipeline {
         }
         Ok(Pipeline {
             shared: Arc::new(Shared {
+                id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 jobs,
                 latest,
                 stages: sorted,
@@ -211,18 +217,36 @@ impl Pipeline {
         let Some(idx) = self.shared.stages.iter().position(|s| s.key() == key) else {
             return false;
         };
+        self.wait_until(timeout, |st| st.rev.is_some_and(|rev| st.ready(idx, rev)))
+    }
+
+    /// Wait until `done` holds for the state, or `timeout` passes. Off a rayon worker it sleeps on
+    /// the condvar. On a worker (commands run on the pool, REQ_UI_294) it does not block: it runs
+    /// other queued pool work between short sleeps, so a pool of one worker still runs the stage
+    /// it waits for.
+    fn wait_until(&self, timeout: Duration, done: impl Fn(&State) -> bool) -> bool {
         let t0 = Instant::now();
-        let mut st = self.shared.lock();
+        let on_worker = rayon::current_thread_index().is_some();
         loop {
-            if let Some(rev) = st.rev {
-                if st.ready(idx, rev) {
-                    return true;
-                }
+            let mut st = self.shared.lock();
+            if done(&st) {
+                return true;
             }
             let Some(left) = timeout.checked_sub(t0.elapsed()).filter(|d| !d.is_zero()) else {
                 return false;
             };
-            st = self.shared.published.wait_timeout(st, left).unwrap().0;
+            if on_worker {
+                drop(st);
+                if !matches!(rayon::yield_now(), Some(rayon::Yield::Executed)) {
+                    let st = self.shared.lock();
+                    let _ = self.shared.published.wait_timeout(st, left.min(Duration::from_millis(1))).unwrap();
+                }
+            } else {
+                st = self.shared.published.wait_timeout(st, left).unwrap().0;
+                if done(&st) {
+                    return true;
+                }
+            }
         }
     }
 
@@ -248,9 +272,7 @@ impl Pipeline {
     /// Block until the pipeline is idle for the newest commit, or `timeout` passes. Returns false
     /// on timeout. A caller reads the results from the newest snapshot once this returns true.
     pub fn wait_current(&self, timeout: Duration) -> bool {
-        let guard = self.shared.lock();
-        let (_guard, res) = self.shared.published.wait_timeout_while(guard, timeout, |st| !st.current()).unwrap();
-        !res.timed_out()
+        self.wait_until(timeout, |st| st.current())
     }
 }
 
@@ -260,7 +282,7 @@ impl Shared {
     }
 
     fn job_key(&self, idx: usize) -> String {
-        format!("pipeline:{}", self.stages[idx].key())
+        format!("pipeline:{}:{}", self.id, self.stages[idx].key())
     }
 
     /// Queue stage `idx` for revision `rev`. Called with the state lock held.

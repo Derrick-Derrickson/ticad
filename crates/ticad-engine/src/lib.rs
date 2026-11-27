@@ -6,6 +6,55 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 use ticad_core::{Op, Session};
+
+pub use ticad_core::jobs::default_threads;
+
+/// Set the worker-thread limit (the `--threads N` option) before any work. It sizes the engine's
+/// `Jobs`, the process's one pool (REQ_UI_294): rayon's global pool is never built. Commands run
+/// on that pool ([`Engine::invoke`], [`run_in_pool`]), so their `par_iter` calls use it too.
+/// `RAYON_NUM_THREADS` and `LP_NUM_THREADS` are set from the limit, as a bound for a parallel
+/// call from a thread outside the pool and for the software GPU adapter's rasteriser threads
+/// (the first parallel call or the GPU instance reads them; nothing here starts a thread).
+pub fn set_default_threads(n: usize) {
+    ticad_core::jobs::set_default_threads(n);
+    let n = n.max(1);
+    // SAFETY: called from `main` before any thread of ours exists (the option is read first).
+    unsafe {
+        std::env::set_var("RAYON_NUM_THREADS", n.to_string());
+        if std::env::var_os("LP_NUM_THREADS").is_none() {
+            std::env::set_var("LP_NUM_THREADS", n.to_string());
+        }
+    }
+}
+
+/// The process's one scheduler (REQ_UI_294): every engine uses it, so one pool of workers serves
+/// all engine jobs. Built on first use, with the limit in force then ([`default_threads`]).
+pub fn shared_jobs() -> Arc<ticad_core::jobs::Jobs> {
+    static JOBS: std::sync::OnceLock<Arc<ticad_core::jobs::Jobs>> = std::sync::OnceLock::new();
+    JOBS.get_or_init(|| Arc::new(ticad_core::jobs::Jobs::with_default_threads())).clone()
+}
+
+/// Run `f` on the job pool and wait (the caller is not a worker), so its `par_iter` calls use the
+/// thread limit. The uuid sequence belongs to a thread: carry the caller's onto the worker and
+/// its advance back.
+fn install_carrying_uuids<T: Send>(jobs: &ticad_core::jobs::Jobs, f: impl FnOnce() -> T + Send) -> T {
+    let seq = ticad_core::uuid_sequence();
+    let (out, after) = jobs.install(|| {
+        ticad_core::set_uuid_sequence(seq);
+        (f(), ticad_core::uuid_sequence())
+    });
+    ticad_core::set_uuid_sequence(after);
+    out
+}
+/// Run `f` on the process's pool and wait, so the `par_iter` calls in it use the thread limit.
+/// Does not nest: on a worker already, `f` runs in place. A wait for a job inside `f` is safe
+/// (`JobHandle::recv` helps while a worker waits).
+pub fn run_in_pool<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    if rayon::current_thread_index().is_some() {
+        return f();
+    }
+    install_carrying_uuids(&shared_jobs(), f)
+}
 use ticad_geom::poly::{Join, Polys, Rule};
 use ticad_geom::prim::P;
 use ticad_geom::{ItemRef, Prim};
@@ -225,6 +274,21 @@ impl Engine {
         Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), undo_depth: usize::MAX }
     }
 
+    /// Use `jobs` as this engine's scheduler instead of the process's shared one (an embedder with
+    /// its own pool, or a test of a pool of one worker). Call before a board is opened.
+    pub fn set_jobs(&mut self, jobs: Arc<ticad_core::jobs::Jobs>) {
+        self.jobs = Some(jobs);
+    }
+
+    /// Run `f` on this engine's pool (see [`run_in_pool`]); in place on a worker already.
+    pub fn in_pool<T: Send>(&mut self, f: impl FnOnce(&mut Engine) -> T + Send) -> T {
+        if rayon::current_thread_index().is_some() {
+            return f(self);
+        }
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        install_carrying_uuids(&jobs, || f(self))
+    }
+
     pub fn s(&self) -> R<&Session> {
         self.session.as_ref().ok_or_else(|| EngineError("no board open (use board_open)".into()))
     }
@@ -250,7 +314,10 @@ impl Engine {
 
     // ------------------------------------------------------------------ board
     pub fn open(&mut self, path: &Path) -> R<String> {
-        let mut s = Session::open(path).map_err(|e| EngineError(e.0))?;
+        // Reading the board and the baseline DRC use rayon: they run on the engine's jobs, so
+        // the thread limit covers them (REQ_UI_294).
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        let mut s = install_carrying_uuids(&jobs, || Session::open(path)).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
         self.install(s)?;
         // Snapshot existing violations (skipped on very large boards, where it is slow).
@@ -258,7 +325,7 @@ impl Engine {
         let idx = ix.copper();
         if idx.items.len() <= 20_000 {
             let b = &self.session.as_ref().unwrap().board;
-            let v = ticad_drc::run_with(b, &idx, &ticad_drc::DrcOptions::default(), None);
+            let v = install_carrying_uuids(&jobs, || ticad_drc::run_with(b, &idx, &ticad_drc::DrcOptions::default(), None));
             self.drc_baseline = Some(v.iter().map(|x| violation_key(b, x)).collect());
         }
         let mut notes = self.s()?.notes.clone();
@@ -287,7 +354,7 @@ impl Engine {
 
     /// Make `s` the open board: its derived-data pipeline starts, and the per-board state is reset.
     fn install(&mut self, mut s: Session) -> R<()> {
-        let jobs = self.jobs.get_or_insert_with(|| Arc::new(ticad_core::jobs::Jobs::with_default_threads())).clone();
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         // The online DRC stage runs after the index and connectivity stages, on the same workers.
         self.drc_shared = Arc::new(pipeline::drc::DrcShared::default());
         let stages = pipeline::engine_stages(self.drc_shared.clone());
@@ -1376,37 +1443,23 @@ impl Engine {
     pub fn ensure_broadphase(&mut self) -> Option<Arc<ticad_gpu::CapsuleBroadphase>> {
         if self.broadphase.is_none() {
             if self.pool.is_none() {
-                self.pool = self.build_pool();
+                // Opening a device starts threads of its own (a software adapter's), which take
+                // the name of the thread that starts them: open it off the job pool so they are
+                // not taken for pool workers.
+                let gpu = self.gpu.clone();
+                self.pool = if rayon::current_thread_index().is_some() {
+                    std::thread::scope(|sc| {
+                        std::thread::Builder::new().name("ticad-gpu-open".into()).spawn_scoped(sc, || build_gpu_pool(gpu)).ok().and_then(|h| h.join().ok()).flatten()
+                    })
+                } else {
+                    build_gpu_pool(gpu)
+                };
             }
             if let Some(q) = self.pool.as_ref().and_then(|p| p.compute.first()) {
                 self.broadphase = Some(Arc::new(ticad_gpu::CapsuleBroadphase::with_queue(q.clone())));
             }
         }
         self.broadphase.clone()
-    }
-
-    /// The device pool. With a render device already set and no explicit `TICAD_COMPUTE_GPU`,
-    /// compute shares that device; with `TICAD_COMPUTE_GPU` it runs on that adapter; with
-    /// neither, the pool selects the render device and every other hardware GPU computes.
-    fn build_pool(&self) -> Option<ticad_gpu::GpuPool> {
-        use ticad_gpu::{device, GpuPool};
-        let want = std::env::var("TICAD_COMPUTE_GPU").ok().filter(|s| !s.trim().is_empty());
-        match (&self.gpu, want) {
-            (Some(g), None) => {
-                // A device set from outside (the UI's) still leaves the other hardware GPUs to
-                // compute, as `GpuPool::open` does; with none, compute shares the render device.
-                let others = match (&g.adapter_info, g.kind()) {
-                    (Some(info), device::DeviceKind::Hardware) => device::open_other_hardware(info),
-                    _ => Vec::new(),
-                };
-                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), others))
-            }
-            (Some(g), Some(w)) => {
-                let other = device::open(Some(&w)).ok()?;
-                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), vec![other]))
-            }
-            (None, _) => GpuPool::open().ok(),
-        }
     }
 
     /// Use an existing GPU device (the UI shares its device with the engine).
@@ -2370,3 +2423,28 @@ fn fill_ops(b: &Board, stale: &std::collections::BTreeSet<String>, only_stale: b
     let msg = format!("filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}", st.zones, st.polygons, ops.len(), t.elapsed());
     (ops, msg)
 }
+
+/// The device pool. With a render device already set and no explicit `TICAD_COMPUTE_GPU`,
+/// compute shares that device; with `TICAD_COMPUTE_GPU` it runs on that adapter; with
+/// neither, the pool selects the render device and every other hardware GPU computes.
+fn build_gpu_pool(gpu: Option<Gpu>) -> Option<ticad_gpu::GpuPool> {
+    use ticad_gpu::{device, GpuPool};
+    let want = std::env::var("TICAD_COMPUTE_GPU").ok().filter(|s| !s.trim().is_empty());
+    match (&gpu, want) {
+        (Some(g), None) => {
+            // A device set from outside (the UI's) still leaves the other hardware GPUs to
+            // compute, as `GpuPool::open` does; with none, compute shares the render device.
+            let others = match (&g.adapter_info, g.kind()) {
+                (Some(info), device::DeviceKind::Hardware) => device::open_other_hardware(info),
+                _ => Vec::new(),
+            };
+            Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), others))
+        }
+        (Some(g), Some(w)) => {
+            let other = device::open(Some(&w)).ok()?;
+            Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), vec![other]))
+        }
+        (None, _) => GpuPool::open().ok(),
+    }
+}
+
