@@ -578,9 +578,9 @@ pub fn unwritable(orig: &Board, b: &Board) -> Vec<String> {
 }
 
 /// Whether the footprint `f`, as changed from `o` (`None` for a new one), can be written. Pads,
-/// drawings, fields, settings and the pose are all written. A text is written as a field, so the
-/// text graphics must be the same texts (a move carries them, a rotation turns them), and the
-/// primitives of a custom pad shape are not written.
+/// drawings, fields, texts, settings and the pose are all written. The string of a text must be
+/// the same (a move or a flip carries the text; its string is not written yet), and the primitives
+/// of a custom pad shape are not written.
 fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String> {
     let custom = |p: &Pad| matches!(p.shape, PadShape::Custom { .. });
     match o {
@@ -597,22 +597,26 @@ fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String
                     return Err(format!("pad {}: a custom pad shape cannot be written", p.number));
                 }
             }
-            let d = f.pos - o.pos;
-            let moved_only = f.angle == o.angle;
-            let texts = |x: &Footprint| x.graphics.iter().filter_map(|g| if let GraphicGeom::Text { item, .. } = &g.geom { Some(item.clone()) } else { None }).collect::<Vec<_>>();
+            fn texts(x: &Footprint) -> Vec<&Graphic> {
+                x.graphics.iter().filter(|g| is_text(g)).collect()
+            }
+            let text_of = |g: &Graphic| match &g.geom {
+                GraphicGeom::Text { item, .. } => item.text.clone(),
+                _ => String::new(),
+            };
             let (ot, ft) = (texts(o), texts(f));
             // A visible field's text is written at its field position, so it may move on its own.
             let fields = f.fields_for_save();
-            let is_field = |t: &ticad_model::annot::TextItem| fields.iter().any(|x| x.text == t.text);
+            let is_field = |g: &Graphic| fields.iter().any(|x| x.text == text_of(g));
             // The texts to check one by one: all of them, or, when the count changed, the user texts.
             // A field's text comes and goes with its visibility, which the field carries: the shown
             // field texts are exactly the visible fields, and they are written from the fields.
-            let pairs: Vec<(&ticad_model::annot::TextItem, &ticad_model::annot::TextItem)> = if ot.len() == ft.len() {
-                ot.iter().zip(&ft).collect()
+            let pairs: Vec<(&Graphic, &Graphic)> = if ot.len() == ft.len() {
+                ot.iter().copied().zip(ft.iter().copied()).collect()
             } else {
-                let user_o: Vec<&ticad_model::annot::TextItem> = ot.iter().filter(|t| !is_field(t)).collect();
-                let user_f: Vec<&ticad_model::annot::TextItem> = ft.iter().filter(|t| !is_field(t)).collect();
-                let shown = ft.iter().filter(|t| is_field(t)).count();
+                let user_o: Vec<&Graphic> = ot.iter().copied().filter(|g| !is_field(g)).collect();
+                let user_f: Vec<&Graphic> = ft.iter().copied().filter(|g| !is_field(g)).collect();
+                let shown = ft.iter().filter(|g| is_field(g)).count();
                 if user_o.len() != user_f.len() || shown != fields.iter().filter(|x| x.visible).count() {
                     return Err("a footprint text was added or removed; texts are written as fields".into());
                 }
@@ -620,21 +624,33 @@ fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String
                 // footprint and a rotation are fine), so an edit that also hides a field is allowed.
                 user_o.into_iter().zip(user_f).collect()
             };
-            for (ei, fi) in pairs {
-                // The text is the same text; a move carries its position, and a rotation turns its
-                // angle (both are written by `patch_footprint`).
-                let mut same = ei.clone();
-                same.at = fi.at;
-                let field = fields.iter().any(|x| x.visible && x.text == ei.text);
-                if moved_only && !field {
-                    if fi.at != ei.at + d {
-                        return Err("a footprint text moved out of step with the footprint".into());
-                    }
-                } else {
-                    same.angle = fi.angle;
-                }
-                if same != *fi {
+            for (eg, fg) in pairs {
+                // The string is what must stay the same. The layer, mirror, justification, position
+                // and angle of a text are written as KiCad writes them (`patch_footprint_texts`),
+                // from the text node with the same uuid. A text without a uuid (a KiCad 7 file
+                // names its texts by `tstamp`) has no node that can be found again, so a change to
+                // one is refused rather than dropped. A field's text is written by the field patch.
+                if text_of(eg) != text_of(fg) {
                     return Err("a footprint text changed; its text cannot be written yet".into());
+                }
+                // The text angle turns with the footprint (`patch_footprint` writes that), so
+                // it is compared relative to the footprint's own angle.
+                let (mut le, mut lf) = (localize(eg, o.pos, o.angle), localize(fg, f.pos, f.angle));
+                if let (GraphicGeom::Text { item: ie, .. }, GraphicGeom::Text { item: i2, .. }) = (&mut le.geom, &mut lf.geom) {
+                    let period = if i2.style.keep_upright { 180.0 } else { 360.0 };
+                    let d = (i2.angle - f.angle) - (ie.angle - o.angle);
+                    let same = (d + period / 2.0).rem_euclid(period) - period / 2.0;
+                    ie.angle = 0.0;
+                    i2.angle = if same.abs() < 1e-3 { 0.0 } else { same };
+                    // The localized position is compared with the tolerance `geom_key` uses: a
+                    // rotation and its inverse leave the nanometre of rounding, which is no move.
+                    if ie.at.dist(i2.at) <= 2.0 {
+                        i2.at = ie.at;
+                    }
+                }
+                let moved = le != lf;
+                if moved && fg.uuid.is_empty() && !is_field(fg) {
+                    return Err(format!("text \"{}\" has no uuid (tstamp), so its layer, mirror, justification, position or angle cannot be written", text_of(fg)));
                 }
             }
             Ok(())
@@ -1495,6 +1511,7 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
         n = patch_mask_paste_ext(&n, f, Some(o));
     }
     patch_footprint_graphics(&mut n, b, nf, f, o);
+    patch_footprint_texts(&mut n, f, o);
     patch_footprint_zones(&mut n, b, nf, f, o);
     if f.pads.iter().zip(&o.pads).any(|(a, c)| {
         a.padstack.extra != c.padstack.extra
@@ -1593,6 +1610,45 @@ fn patch_footprint_graphics(n: &mut Sexpr, b: &Board, nf: &NetFmtHandle, f: &Foo
         None => (1..v.len()).find(|&i| v[i].is("pad") || v[i].head().is_some_and(|h| head_in(h, &["model", "zone", "group"]))).unwrap_or(v.len()),
     };
     v.splice(at..at, added);
+}
+
+/// Children of a loaded footprint text node that the writer generates itself; any other child is
+/// carried over from the loaded node. `pts` and `render_cache` are geometry that KiCad derives
+/// from the text: a rotated text box's `pts` would sit beside the generated `start`/`end`, and a
+/// stale `render_cache` is dropped, so both are left out and KiCad recomputes them.
+const FP_TEXT_GENERATED: [&str; 10] = ["at", "start", "end", "angle", "layer", "unlocked", "effects", "uuid", "pts", "render_cache"];
+
+/// Rewrites the footprint texts (`fp_text user`, `fp_text_box user`) whose layer, mirror,
+/// justification, anchor or angle changed, as KiCad writes them: the text node is generated from
+/// the text in the footprint's own frame (the anchor is local, the angle is absolute, as the reader
+/// takes them). Texts that did not change keep their loaded node. Field texts (`property` nodes) are
+/// written by the field patch, not here.
+fn patch_footprint_texts(n: &mut Sexpr, f: &Footprint, o: &Footprint) {
+    let v = n.as_list_mut().unwrap();
+    for g in f.graphics.iter().filter(|g| is_text(g)) {
+        if g.uuid.is_empty() {
+            continue;
+        }
+        let Some(og) = o.graphics.iter().find(|x| is_text(x) && x.uuid == g.uuid) else { continue };
+        let (now, was) = (localize(g, f.pos, f.angle), localize(og, o.pos, o.angle));
+        if now == was {
+            continue;
+        }
+        let GraphicGeom::Text { item, .. } = &now.geom else { continue };
+        let Some(i) = (1..v.len()).find(|&i| v[i].head().is_some_and(|h| h == "fp_text" || h == "fp_text_box") && v[i].child_str("uuid") == Some(g.uuid.as_str())) else {
+            continue;
+        };
+        let mut fresh = item.to_fp_node();
+        if let Some(items) = fresh.as_list_mut() {
+            // Only the named children: the head and the text are atoms the writer already gives.
+            for c in v[i].as_list().unwrap_or(&[]).iter() {
+                if c.head().is_some_and(|h| !FP_TEXT_GENERATED.contains(&h)) {
+                    items.push(c.clone());
+                }
+            }
+        }
+        v[i] = fresh;
+    }
 }
 
 fn patch_footprint(node: &Sexpr, f: &Footprint, delta: f64) -> Sexpr {
