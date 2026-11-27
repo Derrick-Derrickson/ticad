@@ -27,25 +27,48 @@ fn check_all() {
     assert_eq!(parse_length("1,5", Mm).unwrap_err().column, 2);
 }
 
+/// The child process: applies the locale from its environment with `setlocale`, so the process
+/// really runs under it (the parser must give the same result there). Only the parent sets the
+/// marker variable; a normal test run does nothing here.
 #[test]
 fn locale_child() {
+    if std::env::var_os("TICAD_LOCALE_CHILD").is_none() {
+        return;
+    }
+    let applied = unsafe { libc::setlocale(libc::LC_ALL, c"".as_ptr()) };
+    if applied.is_null() {
+        println!("LOCALE_NOT_INSTALLED");
+        return;
+    }
+    let decimal = unsafe {
+        let lc = libc::localeconv();
+        std::ffi::CStr::from_ptr((*lc).decimal_point).to_string_lossy().into_owned()
+    };
+    println!("LOCALE_CHECKED DECIMAL={decimal}");
     check_all();
 }
 
 // req: REQ_UI_262
 #[test]
 fn req_ui_262_parse_same_under_any_locale() {
-    // Note: de_DE.UTF-8 may not be installed (then the C fallback is used for that leg); the
-    // parser must not depend on the locale either way.
-    for loc in ["de_DE.UTF-8", "C"] {
-        let out = Command::new(std::env::current_exe().unwrap())
+    let exe = std::env::current_exe().unwrap();
+    for (loc, decimal) in [("de_DE.UTF-8", ","), ("C", ".")] {
+        let out = Command::new(&exe)
             .args(["--exact", "locale_child", "--nocapture"])
             .env("LC_ALL", loc)
+            .env("TICAD_LOCALE_CHILD", "1")
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success(), "LC_ALL={loc}: {stdout}");
-        assert!(stdout.contains("1 passed"), "LC_ALL={loc}: child ran no test: {stdout}");
+        if stdout.contains("LOCALE_NOT_INSTALLED") {
+            eprintln!("SKIPPED REQ_UI_262 leg {loc}: the locale is not installed (locale-gen {loc})");
+            continue;
+        }
+        assert!(
+            stdout.contains(&format!("LOCALE_CHECKED DECIMAL={decimal}")),
+            "LC_ALL={loc}: the process did not run under that locale: {stdout}"
+        );
     }
 }
 

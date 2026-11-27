@@ -49,36 +49,60 @@ fn format_length_rounds_for_display() {
     assert_eq!(DisplayUnits::default().unit, LengthUnit::Mm);
 }
 
+/// Removes the temporary directory when the test ends, pass or fail.
+struct TempDir(std::path::PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 // req: REQ_BRD_062
 #[test]
 fn req_brd_062_display_unit_switch_leaves_geometry() {
-    let r = registry();
+    // The real registry and its `view.units` command, not the toy `edit.place` above.
+    let r = ticad_edit::commands::registry();
     let mut e = Engine::new();
     e.open(&board()).unwrap();
-    let dir = std::env::temp_dir().join(format!("ticad_units_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let (a, b) = (dir.join("a.kicad_pcb"), dir.join("b.kicad_pcb"));
+    let dir = TempDir(std::env::temp_dir().join(format!("ticad_units_{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let (a, b) = (dir.0.join("a.kicad_pcb"), dir.0.join("b.kicad_pcb"));
     e.save(Some(&a)).unwrap();
-    let mut replies = Vec::new();
-    for u in [
-        DisplayUnits::new(LengthUnit::Mil, 2),
-        DisplayUnits::new(LengthUnit::In, 4),
-        DisplayUnits::new(LengthUnit::Mm, 3),
-        DisplayUnits::new(LengthUnit::Mm, 1),
-    ] {
-        r.units().set(u);
-        replies.push(u.format_xy(25_400_000, 50_800_000));
+    let pos = e.board().unwrap().footprint("C1").unwrap().pos;
+    let rev = e.s_mut().unwrap().rev();
+
+    // Each switch goes through the command and changes what a stored position reads as.
+    let mut shown = Vec::new();
+    for unit in ["mil", "in", "mm"] {
+        let reply = r.invoke(&mut e, "view.units", Params::new().text("unit", unit));
+        assert!(!reply.is_error, "{}", reply.text);
+        assert_eq!(reply.text, format!("display unit {unit}"));
+        shown.push(r.units().get().format_xy(pos.x, pos.y));
     }
+    assert!(shown[0].ends_with("mil") && shown[0].contains(','), "{shown:?}");
+    assert!(shown[1].ends_with("in"), "{shown:?}");
+    assert!(shown[2].ends_with("mm"), "{shown:?}");
+    assert_eq!(shown.iter().collect::<std::collections::BTreeSet<_>>().len(), 3, "{shown:?}");
+    // What is shown reads back to the stored nanometres in the same unit.
+    for text in &shown {
+        let (x, y) = text.split_once(',').unwrap();
+        assert_eq!(r.units().get().parse(x).unwrap(), pos.x, "{text}");
+        assert_eq!(r.units().get().parse(y).unwrap(), pos.y, "{text}");
+    }
+    // Precision is the user's choice, set through the command: a set precision shows exactly
+    // that many decimals, and an out-of-range one is refused.
+    let set4 = r.invoke(&mut e, "view.units", Params::new().text("unit", "in").text("precision", "4"));
+    assert_eq!(set4.text, "display unit in precision 4");
+    let inch = r.units().get().format_xy(pos.x, pos.y);
+    assert_eq!(inch.split_once(',').unwrap().0.split('.').nth(1).unwrap().trim_end_matches("in").len(), 4, "{inch}");
+    assert!(r.invoke(&mut e, "view.units", Params::new().text("unit", "mm").text("precision", "12")).is_error);
+    assert_eq!(r.units().get().precision, 4, "a refused precision changes nothing");
+
+    // Switching the unit makes no commit and leaves the saved board byte-identical.
+    assert_eq!(e.s_mut().unwrap().rev(), rev);
     e.save(Some(&b)).unwrap();
     assert_eq!(std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap());
-    assert_eq!(replies, ["1000.00mil,2000.00mil", "1.0000in,2.0000in", "25.400mm,50.800mm", "25.4mm,50.8mm"]);
-    // The same stored position reads differently per unit, and is stored the same.
-    r.units().set(DisplayUnits::new(LengthUnit::In, 3));
-    let t = place(&r, &mut e, "1", "2");
-    assert_eq!(t.text, "placed C1 @1.000in,2.000in", "{}", t.text);
-    r.units().set(DisplayUnits::new(LengthUnit::Mm, 3));
-    assert_eq!(place(&r, &mut e, "25.4", "50.8").text, "placed C1 @25.400mm,50.800mm");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // req: REQ_UI_070
