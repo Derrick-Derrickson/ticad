@@ -9,12 +9,29 @@ fn registry() -> Registry {
     commands::registry()
 }
 
+/// A temporary directory, removed on drop (also when an assertion fails).
+struct Dir(PathBuf);
+
+impl std::ops::Deref for Dir {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A scratch copy of a corpus board (with its project file) and an engine that has it open.
-fn open(tag: &str) -> (Engine, PathBuf) {
+fn open(tag: &str) -> (Engine, Dir) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/ecc83");
     let dir = std::env::temp_dir().join(format!("ticad-zc-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    let dir = Dir(dir);
     for f in ["ecc83-pp.kicad_pcb", "ecc83-pp.kicad_pro"] {
         std::fs::copy(src.join(f), dir.join(f)).unwrap();
     }
@@ -151,17 +168,15 @@ fn commands_zone_check_match_engine_methods() {
     let (tc, tm) = (tree(&dc.join("fab")), tree(&dm.join("fab")));
     assert!(!tc.is_empty());
     assert!(tc == tm, "exported files differ: {:?} vs {:?}", tc.iter().map(|t| &t.0).collect::<Vec<_>>(), tm.iter().map(|t| &t.0).collect::<Vec<_>>());
-    let _ = (std::fs::remove_dir_all(dc), std::fs::remove_dir_all(dm));
 }
 
 #[test]
 fn commands_zone_check_drc_region_is_strict() {
-    let (mut c, dc) = open("strict");
+    let (mut c, _dc) = open("strict");
     for bad in ["1,x,2,3,4", "1,2,3", "1,2,3,x", "1,2,3,4,5"] {
         let r = c.invoke("check.drc", Params::new().text("region", bad));
         assert!(r.is_error && r.text.contains("region"), "{bad}: {}", r.text);
     }
-    let _ = std::fs::remove_dir_all(dc);
 }
 
 #[test]

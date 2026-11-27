@@ -196,8 +196,16 @@ fn req_rte_075_length_and_delay_rules_between_pin_pair() {
 // req: REQ_RTE_075
 #[test]
 fn req_rte_075_pin_pair_limits_saved_and_reloaded_through_board_file() {
-    let dir: PathBuf = std::env::temp_dir().join("ticad_pinpair_rules");
+    struct Guard(PathBuf);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir: PathBuf = std::env::temp_dir().join(format!("ticad_pinpair_rules-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    let _guard = Guard(dir.clone());
     let src = dir.join("in.kicad_pcb");
     std::fs::write(&src, BOARD_FILE).unwrap();
 

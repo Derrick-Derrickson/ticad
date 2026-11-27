@@ -38,7 +38,9 @@ fn load_text(name: &str, text: &str) -> Board {
     std::fs::create_dir_all(&d).unwrap();
     let p: PathBuf = d.join("b.kicad_pcb");
     std::fs::write(&p, text).unwrap();
-    ticad_model::read::load(&p).unwrap().0
+    let r = ticad_model::read::load(&p);
+    let _ = std::fs::remove_dir_all(&d);
+    r.unwrap().0
 }
 
 // req: REQ_LIB_039

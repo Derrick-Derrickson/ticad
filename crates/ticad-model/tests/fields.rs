@@ -20,12 +20,32 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
 )
 "#;
 
-fn open(name: &str) -> (Session, PathBuf) {
-    let d = std::env::temp_dir().join(format!("ticad-fields-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    let p = d.join("b.kicad_pcb");
+/// A directory for one test's board, removed when the guard drops (also on panic).
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new(name: &str) -> Tmp {
+        let d = std::env::temp_dir().join(format!("ticad-fields-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Tmp(d)
+    }
+    fn board(&self) -> PathBuf {
+        self.0.join("b.kicad_pcb")
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn open(name: &str) -> (Session, PathBuf, Tmp) {
+    let dir = Tmp::new(name);
+    let p = dir.board();
     std::fs::write(&p, BOARD).unwrap();
-    (Session::open(&p).unwrap(), p)
+    (Session::open(&p).unwrap(), p, dir)
 }
 
 fn reload(s: &mut Session, p: &PathBuf) -> Board {
@@ -40,7 +60,7 @@ fn names(f: &Footprint) -> Vec<&str> {
 // req: REQ_LIB_046
 #[test]
 fn req_lib_046_fields_with_layer_position_size_visibility() {
-    let (mut s, p) = open("046");
+    let (mut s, p, _dir) = open("046");
     {
         let f = &s.board.footprints[0];
         assert_eq!(names(f), ["Reference", "Value", "MPN", "Maker"]);
@@ -93,7 +113,7 @@ fn req_lib_046_fields_with_layer_position_size_visibility() {
 // req: REQ_LIB_046
 #[test]
 fn fields_carried_from_netlist_still_work() {
-    let (s, _) = open("net");
+    let (s, _, _dir) = open("net");
     let f = &s.board.footprints[0];
     assert_eq!(f.prop("MPN"), Some("ABC"));
     assert_eq!(f.prop("Reference"), None, "reference and value are not user properties");
@@ -118,12 +138,11 @@ const BOARD2: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
 )
 "#;
 
-fn open2(name: &str) -> (Session, PathBuf) {
-    let d = std::env::temp_dir().join(format!("ticad-fields-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    let p = d.join("b.kicad_pcb");
+fn open2(name: &str) -> (Session, PathBuf, Tmp) {
+    let dir = Tmp::new(name);
+    let p = dir.board();
     std::fs::write(&p, BOARD2).unwrap();
-    (Session::open(&p).unwrap(), p)
+    (Session::open(&p).unwrap(), p, dir)
 }
 
 /// Whitespace-insensitive form (the writer pretty-prints).
@@ -134,7 +153,7 @@ fn squash(txt: &str) -> String {
 // req: REQ_LIB_046
 #[test]
 fn bare_property_and_unmodelled_children_survive_an_edit() {
-    let (mut s, p) = open2("bare");
+    let (mut s, p, _dir) = open2("bare");
     assert!(s.board.footprints[0].field("Legacy").is_some_and(|f| !f.visible), "legacy hide atom");
     s.board.footprints[0].set_prop("MPN", "XYZ");
     let id = s.board.footprints.id_at(0).unwrap();
@@ -171,7 +190,7 @@ fn bare_property_and_unmodelled_children_survive_an_edit() {
 #[test]
 fn rotation_with_field_edit_rotates_field_text_alike() {
     let rot = |edit: bool, name: &str| {
-        let (mut s, p) = open2(name);
+        let (mut s, p, _dir) = open2(name);
         s.board.footprints[0].angle += 90.0;
         if edit {
             let id = s.board.footprints.id_at(0).unwrap();
@@ -198,9 +217,8 @@ fn corpus_board_field_edit_leaves_the_rest_alone() {
         eprintln!("corpus board not available, skipping");
         return;
     };
-    let d = std::env::temp_dir().join(format!("ticad-fields-{}-corpus", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    let p = d.join("b.kicad_pcb");
+    let dir = Tmp::new("corpus");
+    let p = dir.board();
     std::fs::copy(&src, &p).unwrap();
     let mut s = Session::open(&p).unwrap();
     let before = s.board.clone();

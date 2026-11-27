@@ -23,12 +23,32 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
 )
 "#;
 
-fn open(name: &str, text: &str) -> (Session, PathBuf) {
-    let d = std::env::temp_dir().join(format!("ticad-fabparams-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    let p = d.join("b.kicad_pcb");
+/// A directory for one test's board, removed when the guard drops (also on panic).
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new(name: &str) -> Tmp {
+        let d = std::env::temp_dir().join(format!("ticad-fabparams-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Tmp(d)
+    }
+    fn board(&self) -> PathBuf {
+        self.0.join("b.kicad_pcb")
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn open(name: &str, text: &str) -> (Session, PathBuf, Tmp) {
+    let dir = Tmp::new(name);
+    let p = dir.board();
     std::fs::write(&p, text).unwrap();
-    (Session::open(&p).unwrap(), p)
+    (Session::open(&p).unwrap(), p, dir)
 }
 
 fn reload(s: &mut Session, p: &Path) -> Board {
@@ -45,7 +65,7 @@ fn set_stack(b: &mut Board, finish: &str, mask: &str, legend: &str) {
 // req: REQ_OUT_181
 #[test]
 fn req_out_181_fabrication_parameters_stored_with_board() {
-    let (mut s, p) = open("181", BOARD);
+    let (mut s, p, _dir) = open("181", BOARD);
     // The file's own values are read into the board.
     assert_eq!(fab::surface_finish(&s.board), Some("ENIG"));
     assert_eq!(fab::mask_colour(&s.board), Some("Green"));
@@ -93,7 +113,7 @@ fn req_out_181_fabrication_parameters_stored_with_board() {
 // req: REQ_OUT_181
 #[test]
 fn req_out_181_plain_edge_connector_and_unknown_angle() {
-    let (mut s, p) = open("181b", BOARD);
+    let (mut s, p, _dir) = open("181b", BOARD);
     s.board.fab.edge_connector = Some(EdgeConnector::Plain);
     let b = reload(&mut s, &p);
     assert_eq!(b.fab.edge_connector, Some(EdgeConnector::Plain));
@@ -112,7 +132,7 @@ fn req_out_181_plain_edge_connector_and_unknown_angle() {
 #[test]
 fn req_out_181_kicad_nodes_read_into_fab_params() {
     let text = BOARD.replace("(castellated_pads yes)", "(castellated_pads no)\n\t\t\t(edge_plating yes)\n\t\t\t(edge_connector bevelled)");
-    let (s, _p) = open("181c", &text);
+    let (s, _p, _dir) = open("181c", &text);
     assert_eq!(s.board.fab.plated_edge, Some(true));
     assert_eq!(s.board.fab.castellation, Some(false));
     assert_eq!(s.board.fab.edge_connector, Some(EdgeConnector::Bevelled { angle_deg: None }));
