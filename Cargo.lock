@@ -3821,7 +3821,6 @@ dependencies = [
  "clipper2",
  "datamatrix",
  "harfrust",
- "libc",
  "qrcode",
  "rayon",
  "rxing",
