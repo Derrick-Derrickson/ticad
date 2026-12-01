@@ -636,7 +636,6 @@ impl<F: FnMut()> Drop for Defer<F> {
 mod tests {
     use super::*;
 
-    /// A supersede that lands after the result was sent but before it is read hides the result.
     /// Off the owner thread a job's tasks all run, from pool workers, without the owner loop.
     #[test]
     fn tasks_off_the_owner_thread_all_run() {
@@ -655,6 +654,7 @@ mod tests {
         assert_eq!(h.recv().unwrap().unwrap(), 5);
     }
 
+    /// A supersede that lands after the result was sent but before it is read hides the result.
     #[test]
     fn handle_hides_result_superseded_after_send() {
         let reg = Registry::default();

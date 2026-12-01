@@ -235,14 +235,15 @@ fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(Vec<Vec<
         res.prime_items(b, &idx, &(0..idx.items.len() as u32).collect::<Vec<_>>());
         res
     })?;
-    let board = board_region(b);
-    let edge_clear = b.rules.min_copper_edge_clearance as f64;
-    let board_inset = board.as_ref().map(|r| poly::offset(r.clone(), -edge_clear, Join::Round));
-    // Higher priority first; other-net zones of higher priority are knocked out.
-    let mut order: Vec<usize> = (0..b.zones.len()).filter(|&i| b.zones[i].keepout.is_none()).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(b.zones[i].priority));
-    let mut out: Vec<Vec<(LayerId, Vec<Point>)>> = vec![Vec::new(); b.zones.len()];
-    let mut stats = FillStats::default();
+    let (board_inset, order) = one_task(ctx, || {
+        let board = board_region(b);
+        let edge_clear = b.rules.min_copper_edge_clearance as f64;
+        let board_inset = board.as_ref().map(|r| poly::offset(r.clone(), -edge_clear, Join::Round));
+        // Higher priority first; other-net zones of higher priority are knocked out.
+        let mut order: Vec<usize> = (0..b.zones.len()).filter(|&i| b.zones[i].keepout.is_none()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(b.zones[i].priority));
+        (board_inset, order)
+    })?;
     // Zones are filled priority wave by priority wave. The unit of work is one (zone, layer)
     // pair; a wave's pairs run in parallel and see only the fills of earlier waves.
     let mut done: Vec<(usize, LayerId, Polys)> = Vec::new();
@@ -264,15 +265,21 @@ fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(Vec<Vec<
     let fractured: Vec<Vec<Vec<Point>>> = par_items(&done, ctx, |_, (_, _, polys), _| {
         poly::fracture(polys).into_iter().map(|outline| outline.into_iter().map(|p| Point::new(p.x.round() as i64, p.y.round() as i64)).collect()).collect()
     })?;
-    for ((zi, l, _), outlines) in done.iter().zip(fractured) {
-        stats.zones += 1;
-        for outline in outlines {
-            stats.polygons += 1;
-            out[*zi].push((*l, outline));
+    let zones_len = orig.zones.len();
+    let total_zones = b.zones.len();
+    one_task(ctx, move || {
+        let mut out: Vec<Vec<(LayerId, Vec<Point>)>> = vec![Vec::new(); total_zones];
+        let mut stats = FillStats::default();
+        for ((zi, l, _), outlines) in done.iter().zip(fractured) {
+            stats.zones += 1;
+            for outline in outlines {
+                stats.polygons += 1;
+                out[*zi].push((*l, outline));
+            }
         }
-    }
-    out.truncate(orig.zones.len());
-    Ok((out, stats))
+        out.truncate(zones_len);
+        (out, stats)
+    })
 }
 
 /// The board without zone fills (fills must not knock out themselves).

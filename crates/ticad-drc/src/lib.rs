@@ -572,20 +572,23 @@ fn cpu_pairs(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &
     // The tiles scheduled: the whole board, or in a region check the boxes of the non-fill items
     // the run processes (`cpu_item` skips the rest). A processed item's box lies in this region, so
     // its tile is among them.
-    let region = match opt.region {
-        None => idx.items.iter().fold(Rect::EMPTY, |r, it| r.union(&it.bbox)),
-        Some(r) => idx.items.iter().filter(|it| it.fill.is_none() && r.intersects(&it.bbox)).fold(Rect::EMPTY, |acc, it| acc.union(&it.bbox)),
-    };
-    let mut by_tile: std::collections::BTreeMap<(Nm, Nm), Vec<u32>> = std::collections::BTreeMap::new();
-    let mut loose = Vec::new();
-    for (i, it) in idx.items.iter().enumerate() {
-        if it.bbox.is_empty() {
-            loose.push(i as u32);
-            continue;
+    let (region, by_tile, loose) = one_task(ctx, || {
+        let region = match opt.region {
+            None => idx.items.iter().fold(Rect::EMPTY, |r, it| r.union(&it.bbox)),
+            Some(r) => idx.items.iter().filter(|it| it.fill.is_none() && r.intersects(&it.bbox)).fold(Rect::EMPTY, |acc, it| acc.union(&it.bbox)),
+        };
+        let mut by_tile: std::collections::BTreeMap<(Nm, Nm), Vec<u32>> = std::collections::BTreeMap::new();
+        let mut loose = Vec::new();
+        for (i, it) in idx.items.iter().enumerate() {
+            if it.bbox.is_empty() {
+                loose.push(i as u32);
+                continue;
+            }
+            let p = it.bbox.min;
+            by_tile.entry((p.x.div_euclid(tile), p.y.div_euclid(tile))).or_default().push(i as u32);
         }
-        let p = it.bbox.min;
-        by_tile.entry((p.x.div_euclid(tile), p.y.div_euclid(tile))).or_default().push(i as u32);
-    }
+        (region, by_tile, loose)
+    })?;
     let per_tile = par_tiles(region, tile, ctx, |_, rect, _| {
         let mut v = Vec::new();
         if let Some(list) = by_tile.get(&(rect.min.x.div_euclid(tile), rect.min.y.div_euclid(tile))) {
@@ -600,7 +603,7 @@ fn cpu_pairs(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &
         cpu_item(b, idx, res, max_clear, opt, skip_capsule_pairs, i, &mut v);
         v
     })?;
-    Ok(per_tile.into_iter().chain(per_loose).flatten().collect())
+    one_task(ctx, move || per_tile.into_iter().chain(per_loose).flatten().collect())
 }
 
 pub fn copper_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {

@@ -655,13 +655,20 @@ pub fn measure_latency(board: &Path, threads: usize, queries: usize) -> Result<L
     let starts = Arc::new(Mutex::new(Vec::new()));
     let mut interactive = Vec::new();
     let mut loaded_probe = LatencyProbe::new(queries);
+    // At most one interactive job in flight at a time so start-latency measures yielding from the
+    // lower-class load rather than interactive jobs queuing behind each other (e.g. unoptimized
+    // debug builds where `short_route_search` takes longer than the 5 ms query interval).
+    let interactive_active = Arc::new(AtomicBool::new(false));
     query_loop(&handle, &idx, &points, queries, &mut loaded_probe, |i| {
-        if i % 10 == 5 {
+        if i % 10 == 5 && interactive_active.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok() {
             let spawned = Instant::now();
             let starts = starts.clone();
+            let active = interactive_active.clone();
             interactive.push(jobs.spawn(JobClass::Interactive, format!("latency-route-{i}"), move |_| {
                 starts.lock().unwrap().push(spawned.elapsed().as_nanos() as u64);
-                short_route_search()
+                let res = short_route_search();
+                active.store(false, Ordering::Release);
+                res
             }));
         }
     });
