@@ -14,11 +14,9 @@
 //! hardware adapter when there are several GPUs, or the render device's queue when there is one.
 //!
 //! Thread accounting: the poller is part of GPU compute, which does not count against the worker
-//! thread limit (ARCH_CORE_004). The software adapter's own threads do count, but nothing in the
-//! app builds the job scheduler yet (`Jobs::with_default_threads` has no caller), so there is no
-//! limit to subtract them from. That accounting, and capping lavapipe's threads through
-//! `LP_NUM_THREADS` before the instance exists, is deferred to the task that wires the scheduler
-//! into the app.
+//! thread limit (ARCH_CORE_004). The software adapter's own rasteriser threads are capped by
+//! `LP_NUM_THREADS`, which `ticad_engine::set_default_threads` sets from `--threads N` before the
+//! GPU instance exists (an `LP_NUM_THREADS` already in the environment wins).
 
 use crate::device::{self, DeviceError, DeviceInfo, DeviceKind, Opened};
 use std::collections::VecDeque;

@@ -426,9 +426,9 @@ fn stage1_scenario_child() {
     };
     let threads: usize = std::env::var(THREADS_ENV).expect("thread count").parse().expect("thread count is a number");
     let dir = PathBuf::from(std::env::var_os(DIR_ENV).expect("leg directory"));
-    // The pool is global to the process: this child is the only place it is built, so the leg's
-    // parallel work runs on exactly `threads` workers.
-    rayon::ThreadPoolBuilder::new().num_threads(threads).build_global().expect("worker pool");
-    assert_eq!(rayon::current_num_threads(), threads);
+    // The limit is set before the process's one pool is first used: the leg's engine work, and
+    // the parallel steps inside it, then run on exactly `threads` workers.
+    ticad_engine::set_default_threads(threads);
+    assert_eq!(ticad_engine::shared_jobs().threads(), threads);
     run_leg(&leg.to_string_lossy(), &dir);
 }
