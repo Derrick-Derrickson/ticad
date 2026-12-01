@@ -20,8 +20,8 @@ use ticad_model::*;
 /// KiCad's DRC epsilon (ADVANCED_CFG m_DRCEpsilon = 0.5 µm): violations must exceed this.
 pub const DRC_EPSILON: f64 = 500.0;
 
-/// Edge of the square tiles the pairwise checks are scheduled in (nm, 10 mm).
-pub const DRC_TILE: Nm = 10_000_000;
+/// Edge of the square tiles the pairwise checks are scheduled in (nm, 5 mm).
+pub const DRC_TILE: Nm = 5_000_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Violation {
@@ -96,6 +96,16 @@ pub(crate) fn fan_vecs<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> Vec<R> +
     fan(items, f).into_iter().flatten().collect()
 }
 
+/// Maps `f` over contiguous index ranges of `0..len` (size `chunk`) through `ctx`, flattening in order.
+pub(crate) fn par_chunks<R: Send>(len: usize, chunk: usize, ctx: &dyn TaskCtx, f: impl Fn(std::ops::Range<usize>) -> Vec<R> + Sync) -> Result<Vec<R>, Cancelled> {
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+    let ranges: Vec<std::ops::Range<usize>> = (0..len).step_by(chunk).map(|s| s..(s + chunk).min(len)).collect();
+    let parts = par_items(&ranges, ctx, |_, r, _| f(r.clone()))?;
+    Ok(parts.into_iter().flatten().collect())
+}
+
 /// The subjects a run can touch, primed into `res` before any fan-out. A whole-board run primes
 /// every item, fills included. A region run primes the non-fill items whose box reaches the region
 /// inflated by `max_clear` (the items it processes and their candidates); fills are left to the
@@ -151,11 +161,11 @@ fn run_core(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_g
         None => copper_clearance_in(b, idx, opt, DRC_TILE, ctx)?,
     };
     // KiCad reports an item pair once, not once per shared layer. The entry kept is the first in
-    // the stable key order, so it does not depend on the order the tasks finished in. A serial
-    // stretch: under a scheduler it is one task, so its length is in the longest task.
+    // the stable key order, so it does not depend on the order the tasks finished in.
+    let mut out = out;
+    sort_violations_in(b, &mut out, ctx)?;
     let out = one_task(ctx, move || {
         let mut out = out;
-        sort_violations(b, &mut out);
         let mut seen = std::collections::HashSet::new();
         out.retain(|v| {
             let mut k = v.items.clone();
@@ -167,47 +177,62 @@ fn run_core(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_g
     // The rule checks after the clearance search are independent of each other, and so is the
     // unconnected-items pass. The results are appended in the fixed order below, so the list is
     // the one the serial sequence gave (T1.153).
-    let misc: [&(dyn Fn() -> Vec<Violation> + Sync); 6] = [
-        &|| edge_clearance(b, idx, opt),
-        &|| sizes(b),
-        &|| hole_to_hole(b),
-        &|| starved_thermals(b),
-        &|| silk::silk_edge_clearance(b),
-        &|| silk::silk_over_copper(b),
-    ];
-    let unconnected_pass = || if opt.skip_unconnected { Vec::new() } else { ticad_conn::compute(b, idx).ratsnest };
     let (parts, unconnected) = if ctx.scheduled() {
-        // Under a scheduler each rule check is a task of the job's scope, then the unconnected
-        // pass is one task. A scheduled task must stay on the job's own stack (ARCH_CORE_004), so
-        // nothing here starts pool work with `rayon::join`.
-        let parts = par_items(&misc, ctx, |_, t, _| t())?;
-        (parts, one_task(ctx, unconnected_pass)?)
+        // Under a scheduler each rule check chunks its work through `ctx`, and the unconnected
+        // pass runs its net tasks through `ctx` (ARCH_CORE_004, T1.158).
+        let parts = vec![
+            edge_clearance_in(b, idx, opt, ctx)?,
+            sizes_in(b, ctx)?,
+            hole_to_hole_in(b, ctx)?,
+            one_task(ctx, || starved_thermals(b))?,
+            silk::silk_edge_clearance_in(b, ctx)?,
+            silk::silk_over_copper_in(b, ctx)?,
+        ];
+        let unconnected = if opt.skip_unconnected { Vec::new() } else { ticad_conn::ratsnest_in(b, idx, ctx)? };
+        (parts, unconnected)
     } else {
+        let misc: [&(dyn Fn() -> Vec<Violation> + Sync); 6] = [
+            &|| edge_clearance(b, idx, opt),
+            &|| sizes(b),
+            &|| hole_to_hole(b),
+            &|| starved_thermals(b),
+            &|| silk::silk_edge_clearance(b),
+            &|| silk::silk_over_copper(b),
+        ];
+        let unconnected_pass = || if opt.skip_unconnected { Vec::new() } else { ticad_conn::compute(b, idx).ratsnest };
         // The plain path overlaps the rule checks with the unconnected pass on the pool.
         // `ctx` is passed on, so a cancellable but unscheduled context still stops the checks.
         let (parts, unconnected) = rayon::join(|| par_items(&misc, ctx, |_, t, _| t()), unconnected_pass);
         (parts?, unconnected)
     };
-    one_task(ctx, move || {
+    let mut out = one_task(ctx, move || {
         let mut out = out;
         for part in parts {
             out.extend(part);
         }
         // Kinds the project sets to "ignore" are never reported (KiCad rule_severities).
         out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
-        for e in unconnected {
-            out.push(Violation {
+        out
+    })?;
+    let extra_unconnected = par_chunks(unconnected.len(), 2000, ctx, |r| {
+        unconnected[r]
+            .iter()
+            .map(|e| Violation {
                 kind: "unconnected_items",
                 items: vec![e.a_item, e.b_item],
                 pos: e.a,
                 layer: None,
                 required: None,
                 actual: Some(e.length as Nm),
-            });
-        }
-        sort_violations(b, &mut out);
+            })
+            .collect()
+    })?;
+    let mut out = one_task(ctx, move || {
+        out.extend(extra_unconnected);
         out
-    })
+    })?;
+    sort_violations_in(b, &mut out, ctx)?;
+    Ok(out)
 }
 
 /// Key of a violation for the stable order of the list: check, layer, position, item UUIDs and
@@ -220,14 +245,20 @@ fn violation_key(b: &Board, v: &Violation) -> ViolationKey {
 }
 
 /// Sorts violations by `violation_key`. The sort is stable, so equal keys keep their merge order.
-fn sort_violations(b: &Board, v: &mut Vec<Violation>) {
-    // The keys are pure reads of the board, so they are built one task per violation (in order).
-    let keys: Vec<ViolationKey> = par_items(v.as_slice(), &NoCtx, |_, x, _| violation_key(b, x)).expect("no cancellation");
+fn sort_violations_in(b: &Board, v: &mut Vec<Violation>, ctx: &dyn TaskCtx) -> Result<(), Cancelled> {
+    if v.len() <= 1 {
+        return Ok(());
+    }
+    let keys: Vec<ViolationKey> = par_chunks(v.len(), 512, ctx, |r| v[r].iter().map(|x| violation_key(b, x)).collect())?;
     let mut order: Vec<usize> = (0..v.len()).collect();
-    // A stable parallel sort: equal keys keep their order, as in the serial sort.
-    order.par_sort_by(|&i, &j| keys[i].cmp(&keys[j]));
+    if ctx.scheduled() {
+        order.sort_by(|&i, &j| keys[i].cmp(&keys[j]));
+    } else {
+        order.par_sort_by(|&i, &j| keys[i].cmp(&keys[j]));
+    }
     let mut taken: Vec<Option<Violation>> = std::mem::take(v).into_iter().map(Some).collect();
     *v = order.into_iter().map(|i| taken[i].take().expect("each index once")).collect();
+    Ok(())
 }
 
 fn is_capsule_item(it: &ticad_geom::CopperItem) -> bool {
@@ -717,9 +748,13 @@ pub fn edge_prims(b: &Board) -> Vec<Prim> {
 }
 
 pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
+    edge_clearance_in(b, idx, opt, &NoCtx).expect("no cancellation")
+}
+
+pub(crate) fn edge_clearance_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let edges = edge_prims(b);
     if edges.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     // The required clearance is per item (the board-outline cell of its type, else the board
     // minimum); the bounding-box prefilter uses the largest of them.
@@ -731,34 +766,43 @@ pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Vio
     // Zone fills against the edge: KiCad checks them too (fills are normally inset already).
     // Fills only change on a refill, which is always a whole-board check: a region check
     // (incremental DRC) leaves them out.
-    let mut fill_v: Vec<Violation> = fan_some(&idx.items, |it| {
-            if it.fill.is_none() || opt.region.is_some() {
-                return None;
-            }
-            let f = it.fill.as_ref().unwrap();
-            let req = res.edge_clearance(b, it.item, false);
-            let mut best = f64::INFINITY;
-            for (e, eb) in edges.iter().zip(&ebox) {
-                if !eb.inflate(reach).intersects(&it.bbox) {
-                    continue;
+    let mut fill_v: Vec<Violation> = if opt.region.is_some() {
+        Vec::new()
+    } else {
+        par_chunks(idx.items.len(), 2000, ctx, |r| {
+            let mut out = Vec::new();
+            for it in &idx.items[r] {
+                let Some(f) = it.fill.as_ref() else { continue };
+                let req = res.edge_clearance(b, it.item, false);
+                let mut best = f64::INFINITY;
+                for (e, eb) in edges.iter().zip(&ebox) {
+                    if !eb.inflate(reach).intersects(&it.bbox) {
+                        continue;
+                    }
+                    for k in 0..f.pts.len() as u32 {
+                        let (a, c) = f.edge(k);
+                        best = best.min(ticad_geom::gap(&Prim::Cap { a, b: c, r: 0.0 }, e));
+                    }
                 }
-                for k in 0..f.pts.len() as u32 {
-                    let (a, c) = f.edge(k);
-                    best = best.min(ticad_geom::gap(&Prim::Cap { a, b: c, r: 0.0 }, e));
+                if violates(best, req) {
+                    out.push(Violation {
+                        kind: "copper_edge_clearance",
+                        items: vec![it.item],
+                        pos: Point::new(f.pts[0].x as i64, f.pts[0].y as i64),
+                        layer: it.layers.iter().next(),
+                        required: Some(req),
+                        actual: Some(best.max(0.0) as Nm),
+                    });
                 }
             }
-            violates(best, req).then(|| Violation {
-                kind: "copper_edge_clearance",
-                items: vec![it.item],
-                pos: Point::new(f.pts[0].x as i64, f.pts[0].y as i64),
-                layer: it.layers.iter().next(),
-                required: Some(req),
-                actual: Some(best.max(0.0) as Nm),
-            })
-    });
-    let mut v: Vec<Violation> = fan_some(&idx.items, |it| {
-            if it.fill.is_some() || !opt.region.is_none_or(|r| r.intersects(&it.bbox)) {
-                return None;
+            out
+        })?
+    };
+    let mut v: Vec<Violation> = par_chunks(idx.items.len(), 2000, ctx, |r| {
+        let mut out = Vec::new();
+        for it in &idx.items[r] {
+            if it.fill.is_some() || !opt.region.is_none_or(|reg| reg.intersects(&it.bbox)) {
+                continue;
             }
             let req = res.edge_clearance(b, it.item, it.hole_only);
             let mut best = f64::INFINITY;
@@ -770,23 +814,30 @@ pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Vio
                     best = best.min(ticad_geom::gap(p, e));
                 }
             }
-            violates(best, req).then(|| Violation {
-                kind: "copper_edge_clearance",
-                items: vec![it.item],
-                pos: anchor(&it.prims),
-                layer: it.layers.iter().next(),
-                required: Some(req),
-                actual: Some(best.max(0.0) as Nm),
-            })
-    });
+            if violates(best, req) {
+                out.push(Violation {
+                    kind: "copper_edge_clearance",
+                    items: vec![it.item],
+                    pos: anchor(&it.prims),
+                    layer: it.layers.iter().next(),
+                    required: Some(req),
+                    actual: Some(best.max(0.0) as Nm),
+                });
+            }
+        }
+        out
+    })?;
     v.append(&mut fill_v);
-    v
+    Ok(v)
 }
 
 pub fn sizes(b: &Board) -> Vec<Violation> {
+    sizes_in(b, &NoCtx).expect("no cancellation")
+}
+
+pub(crate) fn sizes_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let res = Resolver::new(b);
-    let mut v = Vec::new();
-    let mut check = |kind: &'static str, it: ItemRef, prims: &[Prim], net: NetId, pos: Point, layer: Option<LayerId>, actual: Nm| {
+    let check_one = |v: &mut Vec<Violation>, kind: &'static str, it: ItemRef, prims: &[Prim], net: NetId, pos: Point, layer: Option<LayerId>, actual: Nm| {
         let s = rules::Subject { item: it, net, prims };
         let rk = match kind {
             "track_width" => rules::RuleKind::TrackWidth,
@@ -801,60 +852,75 @@ pub fn sizes(b: &Board) -> Vec<Violation> {
             v.push(Violation { kind, items: vec![it], pos, layer, required: if bad_min { min } else { max }, actual: Some(actual) });
         }
     };
-    for (i, t) in b.tracks.iter().enumerate() {
-        let (a, _) = t.endpoints();
-        let prims = ticad_geom::index::track_prims(t);
-        check("track_width", ItemRef::Track(i as u32), &prims, t.net, a, Some(t.layer), t.width);
-    }
-    for (i, via) in b.vias.iter().enumerate() {
-        let it = ItemRef::Via(i as u32);
-        let prims = [Prim::cap(via.pos, via.pos, via.size / 2)];
-        check("via_diameter", it, &prims, via.net, via.pos, None, via.size);
-        // The ring is the smallest over the layers the via is flashed on.
-        let ring = copper_stack_span(b, via.layers).into_iter().map(|l| (via.size_on(l) - via.drill) / 2).min().unwrap_or((via.size - via.drill) / 2);
-        check("annular_width", it, &prims, via.net, via.pos, None, ring);
-        check("drill_out_of_range", it, &prims, via.net, via.pos, None, via.drill);
-    }
-    for (fi, f) in b.footprints.iter().enumerate() {
-        for (pi, p) in f.pads.iter().enumerate() {
-            let Some(d) = &p.drill else { continue };
-            let m = d.size.0.min(d.size.1);
-            if m <= 0 {
-                continue;
-            }
-            let it = ItemRef::Pad { fp: fi as u32, pad: pi as u32 };
-            let prims = ticad_geom::index::pad_prims(p);
-            if p.kind == PadKind::ThruHole {
-                check("drill_out_of_range", it, &prims, p.net, p.pos, None, m);
-                let mut ring = (p.size.0.min(p.size.1) - m) / 2;
-                if p.padstack.is_per_layer() {
-                    let stack = b.copper_stack();
-                    ring = p.layers.iter().filter(|l| stack.contains(l)).map(|l| {
-                        let s = p.size_on(l);
-                        (s.0.min(s.1) - m) / 2
-                    }).min().unwrap_or(ring);
+    let mut v = par_chunks(b.tracks.len(), 4000, ctx, |r| {
+        let mut out = Vec::new();
+        for i in r {
+            let t = &b.tracks[i];
+            let (a, _) = t.endpoints();
+            let prims = ticad_geom::index::track_prims(t);
+            check_one(&mut out, "track_width", ItemRef::Track(i as u32), &prims, t.net, a, Some(t.layer), t.width);
+        }
+        out
+    })?;
+    v.extend(par_chunks(b.vias.len(), 2000, ctx, |r| {
+        let mut out = Vec::new();
+        for i in r {
+            let via = &b.vias[i];
+            let it = ItemRef::Via(i as u32);
+            let prims = [Prim::cap(via.pos, via.pos, via.size / 2)];
+            check_one(&mut out, "via_diameter", it, &prims, via.net, via.pos, None, via.size);
+            // The ring is the smallest over the layers the via is flashed on.
+            let ring = copper_stack_span(b, via.layers).into_iter().map(|l| (via.size_on(l) - via.drill) / 2).min().unwrap_or((via.size - via.drill) / 2);
+            check_one(&mut out, "annular_width", it, &prims, via.net, via.pos, None, ring);
+            check_one(&mut out, "drill_out_of_range", it, &prims, via.net, via.pos, None, via.drill);
+        }
+        out
+    })?);
+    let stack = b.copper_stack();
+    v.extend(par_chunks(b.footprints.len(), 500, ctx, |r| {
+        let mut out = Vec::new();
+        for fi in r {
+            let f = &b.footprints[fi];
+            for (pi, p) in f.pads.iter().enumerate() {
+                let Some(d) = &p.drill else { continue };
+                let m = d.size.0.min(d.size.1);
+                if m <= 0 {
+                    continue;
                 }
-                // KiCad aggregates same-number pads and subtracts *their* holes: if another
-                // same-number pad's hole covers this pad's centre, the ring is 0.
-                let centre = P::from(p.pos + d.offset.rotated(p.angle));
-                for (qi, q) in f.pads.iter().enumerate() {
-                    if qi == pi || q.number != p.number {
-                        continue;
+                let it = ItemRef::Pad { fp: fi as u32, pad: pi as u32 };
+                let prims = ticad_geom::index::pad_prims(p);
+                if p.kind == PadKind::ThruHole {
+                    check_one(&mut out, "drill_out_of_range", it, &prims, p.net, p.pos, None, m);
+                    let mut ring = (p.size.0.min(p.size.1) - m) / 2;
+                    if p.padstack.is_per_layer() {
+                        ring = p.layers.iter().filter(|l| stack.contains(l)).map(|l| {
+                            let s = p.size_on(l);
+                            (s.0.min(s.1) - m) / 2
+                        }).min().unwrap_or(ring);
                     }
-                    if let Some(qd) = &q.drill {
-                        let qc = P::from(q.pos + qd.offset.rotated(q.angle));
-                        if ticad_geom::prim::pt_seg(centre, qc, qc) <= qd.size.0.min(qd.size.1) as f64 / 2.0 {
-                            ring = 0;
+                    // KiCad aggregates same-number pads and subtracts *their* holes: if another
+                    // same-number pad's hole covers this pad's centre, the ring is 0.
+                    let centre = P::from(p.pos + d.offset.rotated(p.angle));
+                    for (qi, q) in f.pads.iter().enumerate() {
+                        if qi == pi || q.number != p.number {
+                            continue;
+                        }
+                        if let Some(qd) = &q.drill {
+                            let qc = P::from(q.pos + qd.offset.rotated(q.angle));
+                            if ticad_geom::prim::pt_seg(centre, qc, qc) <= qd.size.0.min(qd.size.1) as f64 / 2.0 {
+                                ring = 0;
+                            }
                         }
                     }
-                }
-                if matches!(p.shape, PadShape::Circle | PadShape::Oval | PadShape::Rect | PadShape::RoundRect { .. } | PadShape::RoundRectAbs { .. } | PadShape::ChamferedRect { .. }) && d.offset == Point::ZERO {
-                    check("annular_width", it, &prims, p.net, p.pos, None, ring);
+                    if matches!(p.shape, PadShape::Circle | PadShape::Oval | PadShape::Rect | PadShape::RoundRect { .. } | PadShape::RoundRectAbs { .. } | PadShape::ChamferedRect { .. }) && d.offset == Point::ZERO {
+                        check_one(&mut out, "annular_width", it, &prims, p.net, p.pos, None, ring);
+                    }
                 }
             }
         }
-    }
-    v
+        out
+    })?);
+    Ok(v)
 }
 
 /// Copper layers from `span.0` to `span.1` inclusive.
@@ -1026,32 +1092,40 @@ pub fn holes(b: &Board) -> Vec<(ItemRef, P, P, f64)> {
 }
 
 pub fn hole_to_hole(b: &Board) -> Vec<Violation> {
+    hole_to_hole_in(b, &NoCtx).expect("no cancellation")
+}
+
+pub(crate) fn hole_to_hole_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let req = b.rules.min_hole_to_hole as f64;
     if req <= 0.0 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let mut hs = holes(b);
-    hs.sort_by(|x, y| x.1.x.total_cmp(&y.1.x));
-    let maxr = hs.iter().map(|h| h.3 + (h.2.sub(h.1)).len()).fold(0.0, f64::max);
-    // Each hole is a task that owns the pairs with the holes after it, so every pair is produced once.
-    let order: Vec<usize> = (0..hs.len()).collect();
-    fan_vecs(&order, |&i| {
+    let (hs, maxr) = one_task(ctx, || {
+        let mut hs = holes(b);
+        hs.sort_by(|x, y| x.1.x.total_cmp(&y.1.x));
+        let maxr = hs.iter().map(|h| h.3 + (h.2.sub(h.1)).len()).fold(0.0, f64::max);
+        (hs, maxr)
+    })?;
+    // Each hole owns the pairs with the holes after it, so every pair is produced once.
+    par_chunks(hs.len(), 500, ctx, |r| {
         let mut v = Vec::new();
-        for j in i + 1..hs.len() {
-            if hs[j].1.x - hs[i].1.x > 2.0 * maxr + req {
-                break;
-            }
-            let d = seg_seg(hs[i].1, hs[i].2, hs[j].1, hs[j].2) - hs[i].3 - hs[j].3;
-            // Co-located identical holes are a different check (holes_co_located); skip them.
-            if d < req - DRC_EPSILON && seg_seg(hs[i].1, hs[i].2, hs[j].1, hs[j].2) > 1.0 {
-                v.push(Violation {
-                    kind: "hole_to_hole",
-                    items: vec![hs[i].0, hs[j].0],
-                    pos: Point::new(hs[i].1.x as i64, hs[i].1.y as i64),
-                    layer: None,
-                    required: Some(req as Nm),
-                    actual: Some(d.max(0.0) as Nm),
-                });
+        for i in r {
+            for j in i + 1..hs.len() {
+                if hs[j].1.x - hs[i].1.x > 2.0 * maxr + req {
+                    break;
+                }
+                let d = seg_seg(hs[i].1, hs[i].2, hs[j].1, hs[j].2) - hs[i].3 - hs[j].3;
+                // Co-located identical holes are a different check (holes_co_located); skip them.
+                if d < req - DRC_EPSILON && seg_seg(hs[i].1, hs[i].2, hs[j].1, hs[j].2) > 1.0 {
+                    v.push(Violation {
+                        kind: "hole_to_hole",
+                        items: vec![hs[i].0, hs[j].0],
+                        pos: Point::new(hs[i].1.x as i64, hs[i].1.y as i64),
+                        layer: None,
+                        required: Some(req as Nm),
+                        actual: Some(d.max(0.0) as Nm),
+                    });
+                }
             }
         }
         v

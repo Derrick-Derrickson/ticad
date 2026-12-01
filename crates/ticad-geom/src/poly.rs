@@ -6,6 +6,7 @@
 
 use crate::prim::{pt_in_poly, P};
 use clipper2::{EndType, JoinType, One, Path, Paths};
+use ticad_model::{Point, Rect};
 
 /// Fill rule used when a ring set is interpreted by a boolean.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +102,24 @@ pub fn union(a: Polys, b: Polys, r: Rule) -> Polys {
     Polys::from_paths(clipper2::union::<One>(a.paths(), b.paths(), rule(r)).unwrap_or_else(|_| Paths::new(vec![])))
 }
 
+/// Partition `polys` into `(intersecting, disjoint)` with respect to `r`, moving `Path`s directly.
+pub fn partition_by_rect(polys: Polys, r: &Rect) -> (Polys, Polys) {
+    let mut hit = Vec::new();
+    let mut miss = Vec::new();
+    for p in polys.0.into_iter() {
+        let mut bb = Rect::EMPTY;
+        for pt in p.iter() {
+            bb.add_point(Point::new(pt.x() as i64, pt.y() as i64));
+        }
+        if bb.intersects(r) {
+            hit.push(p);
+        } else {
+            miss.push(p);
+        }
+    }
+    (Polys(hit), Polys(miss))
+}
+
 /// Self-union of one ring set (non-zero rule); an empty set stays empty.
 pub fn union_all(a: Polys) -> Polys {
     if a.is_empty() {
@@ -168,11 +187,29 @@ pub type Island = (Vec<P>, Vec<Vec<P>>);
 
 /// Group outer rings with their holes (Clipper: outers positive area, holes negative).
 pub fn islands(polys: &Polys) -> Vec<Island> {
-    let mut outers: Vec<(&Path<One>, Vec<Vec<P>>)> = Vec::new();
+    struct Outer {
+        pts: Vec<P>,
+        area: f64,
+        min_x: f64,
+        max_x: f64,
+        min_y: f64,
+        max_y: f64,
+        holes: Vec<Vec<P>>,
+    }
+    let mut outers: Vec<Outer> = Vec::new();
     let mut holes: Vec<&Path<One>> = Vec::new();
     for p in polys.0.iter() {
-        if ring_area_path(p) >= 0.0 {
-            outers.push((p, Vec::new()));
+        let a = ring_area_path(p);
+        if a >= 0.0 {
+            let pts = to_pts(p);
+            let (mut min_x, mut max_x, mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+            for pt in &pts {
+                min_x = min_x.min(pt.x);
+                max_x = max_x.max(pt.x);
+                min_y = min_y.min(pt.y);
+                max_y = max_y.max(pt.y);
+            }
+            outers.push(Outer { pts, area: a.abs(), min_x, max_x, min_y, max_y, holes: Vec::new() });
         } else {
             holes.push(p);
         }
@@ -182,65 +219,118 @@ pub fn islands(polys: &Polys) -> Vec<Island> {
         let probe = hp[0];
         // Smallest outer containing the hole.
         let mut best: Option<(usize, f64)> = None;
-        for (i, (o, _)) in outers.iter().enumerate() {
-            if pt_in_poly(probe, &to_pts(o)) {
-                let a = ring_area_path(o).abs();
-                if best.is_none_or(|b| a < b.1) {
-                    best = Some((i, a));
+        for (i, o) in outers.iter().enumerate() {
+            if probe.x >= o.min_x && probe.x <= o.max_x && probe.y >= o.min_y && probe.y <= o.max_y && pt_in_poly(probe, &o.pts) {
+                if best.is_none_or(|b| o.area < b.1) {
+                    best = Some((i, o.area));
                 }
             }
         }
         if let Some((i, _)) = best {
-            outers[i].1.push(hp);
+            outers[i].holes.push(hp);
         }
     }
-    outers.into_iter().map(|(o, h)| (to_pts(o), h)).collect()
+    outers.into_iter().map(|o| (o.pts, o.holes)).collect()
+}
+
+/// Bridge one outer ring's holes into it (zero-width cuts), KiCad's "fractured" form.
+pub fn fracture_island(outer: Vec<P>, mut hs: Vec<Vec<P>>) -> Option<Vec<P>> {
+    if outer.len() < 3 {
+        return None;
+    }
+    if hs.is_empty() {
+        return Some(outer);
+    }
+    // Leftmost holes first so bridges never cross later holes.
+    hs.sort_by(|a, b| {
+        let ma = a.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+        let mb = b.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+        ma.total_cmp(&mb)
+    });
+    // Arena of ring vertices: `verts[i]` and `next[i]` form the current outer ring.
+    let total_verts = outer.len() + hs.iter().map(|h| h.len() + 3).sum::<usize>();
+    let mut verts: Vec<P> = Vec::with_capacity(total_verts);
+    let mut next: Vec<usize> = Vec::with_capacity(total_verts);
+    let (mut y_min, mut y_max) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &p in &outer {
+        y_min = y_min.min(p.y);
+        y_max = y_max.max(p.y);
+        verts.push(p);
+    }
+    for h in &hs {
+        for &p in h {
+            y_min = y_min.min(p.y);
+            y_max = y_max.max(p.y);
+        }
+    }
+    let n0 = outer.len();
+    for i in 0..n0 {
+        next.push((i + 1) % n0);
+    }
+    const BUCKETS: usize = 1024;
+    let span = (y_max - y_min).max(1.0);
+    let bucket_of = |y: f64| -> usize { (((y - y_min) / span) * (BUCKETS - 1) as f64).clamp(0.0, (BUCKETS - 1) as f64) as usize };
+    let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); BUCKETS];
+    let add_edge = |buckets: &mut [Vec<usize>], u: usize, a: P, c: P| {
+        let b0 = bucket_of(a.y.min(c.y));
+        let b1 = bucket_of(a.y.max(c.y));
+        for b in &mut buckets[b0..=b1] {
+            b.push(u);
+        }
+    };
+    for i in 0..n0 {
+        add_edge(&mut buckets, i, verts[i], verts[next[i]]);
+    }
+
+    for h in hs {
+        let (hi, hp) = h.iter().copied().enumerate().min_by(|a, b| a.1.x.total_cmp(&b.1.x)).unwrap();
+        // Nearest ring edge hit by a ray going left from hp.
+        let mut best: Option<(usize, f64)> = None;
+        for &u in &buckets[bucket_of(hp.y)] {
+            let (a, c) = (verts[u], verts[next[u]]);
+            if (a.y > hp.y) == (c.y > hp.y) {
+                continue;
+            }
+            let x = a.x + (hp.y - a.y) * (c.x - a.x) / (c.y - a.y);
+            if x <= hp.x && best.is_none_or(|b| x > b.1) {
+                best = Some((u, x));
+            }
+        }
+        let Some((ei, x)) = best else { continue };
+        let bridge = P::new(x, hp.y);
+        let after_ei = next[ei];
+        let first_new = verts.len();
+        verts.push(bridge);
+        for k in 0..=h.len() {
+            verts.push(h[(hi + k) % h.len()]);
+        }
+        verts.push(bridge);
+        let last_new = verts.len() - 1;
+        for idx in first_new..last_new {
+            next.push(idx + 1);
+        }
+        next.push(after_ei);
+        next[ei] = first_new;
+        for idx in first_new..=last_new {
+            add_edge(&mut buckets, idx, verts[idx], verts[next[idx]]);
+        }
+    }
+
+    let mut ring = Vec::with_capacity(verts.len());
+    let mut cur = 0;
+    for _ in 0..verts.len() {
+        ring.push(verts[cur]);
+        cur = next[cur];
+        if cur == 0 {
+            break;
+        }
+    }
+    (ring.len() >= 3).then_some(ring)
 }
 
 /// Bridge each outline's holes into it (zero-width cuts), KiCad's "fractured" form.
 pub fn fracture(polys: &Polys) -> Vec<Vec<P>> {
-    let mut out = Vec::new();
-    for (outer, holes) in islands(polys) {
-        let mut ring = outer;
-        let mut hs: Vec<Vec<P>> = holes;
-        // Leftmost holes first so bridges never cross later holes.
-        hs.sort_by(|a, b| {
-            let ma = a.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
-            let mb = b.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
-            ma.total_cmp(&mb)
-        });
-        for h in hs {
-            let (hi, hp) = h.iter().copied().enumerate().min_by(|a, b| a.1.x.total_cmp(&b.1.x)).unwrap();
-            // Nearest ring edge hit by a ray going left from hp.
-            let mut best: Option<(usize, f64)> = None;
-            let n = ring.len();
-            for i in 0..n {
-                let (a, c) = (ring[i], ring[(i + 1) % n]);
-                if (a.y > hp.y) == (c.y > hp.y) {
-                    continue;
-                }
-                let x = a.x + (hp.y - a.y) * (c.x - a.x) / (c.y - a.y);
-                if x <= hp.x && best.is_none_or(|b| x > b.1) {
-                    best = Some((i, x));
-                }
-            }
-            let Some((ei, x)) = best else { continue };
-            let bridge = P::new(x, hp.y);
-            let mut new = Vec::with_capacity(ring.len() + h.len() + 3);
-            new.extend_from_slice(&ring[..=ei]);
-            new.push(bridge);
-            for k in 0..=h.len() {
-                new.push(h[(hi + k) % h.len()]);
-            }
-            new.push(bridge);
-            new.extend_from_slice(&ring[ei + 1..]);
-            ring = new;
-        }
-        if ring.len() >= 3 {
-            out.push(ring);
-        }
-    }
-    out
+    islands(polys).into_iter().filter_map(|(outer, holes)| fracture_island(outer, holes)).collect()
 }
 
 /// Build a set from rings.
