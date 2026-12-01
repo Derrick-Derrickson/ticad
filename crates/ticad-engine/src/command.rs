@@ -90,15 +90,6 @@ impl Engine {
     }
     /// Run the command `id` (or one of its aliases) with `params`.
     pub fn invoke(&mut self, id: &str, params: Params) -> Reply {
-        // The outermost command runs on the engine's pool, so its parallel steps use the thread
-        // limit and no other pool is built (REQ_UI_294).
-        if self.invoke_depth == 0 && rayon::current_thread_index().is_none() {
-            return self.in_pool(|e| e.invoke_here(id, params));
-        }
-        self.invoke_here(id, params)
-    }
-
-    fn invoke_here(&mut self, id: &str, params: Params) -> Reply {
         // Only the outermost command may answer later: a command run by another command (a
         // script, a plugin) needs its reply in hand, and the outer reply must stay its own.
         let saved = self.defer_ok;

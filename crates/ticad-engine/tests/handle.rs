@@ -162,32 +162,16 @@ fn handle_two_boards_two_commit_threads() {
     let (e2, _d2) = engine_on_new_board("two-b");
     let h1 = EngineHandle::spawn(e1);
     let h2 = EngineHandle::spawn(e2);
-    // `query` runs on the commit thread itself; commands run on the job pool, whose workers two
-    // boards may share.
-    let t1 = h1.query(|_| thread::current().id()).unwrap();
-    let t2 = h2.query(|_| thread::current().id()).unwrap();
+    let t1 = h1.invoke_wait("thread", Params::new()).text;
+    let t2 = h2.invoke_wait("thread", Params::new()).text;
     assert_ne!(t1, t2, "each board has its own commit thread");
-    assert_ne!(t1, thread::current().id());
+    assert_ne!(t1, format!("{:?}", thread::current().id()));
     // Each board keeps its own revision count.
     assert_eq!(h1.invoke_wait("commit", commit(1)).text, "1 rev 1");
     assert_eq!(h1.invoke_wait("commit", commit(2)).text, "2 rev 2");
     assert_eq!(h2.invoke_wait("commit", commit(3)).text, "3 rev 1");
     assert_eq!(h1.latest().unwrap().rev, 2);
     assert_eq!(h2.latest().unwrap().rev, 1);
-}
-
-// A command that opens a board waits for the pipeline's stages inside the command, on a pool
-// worker. With one worker the wait must help the pool, or the stage never runs.
-#[test]
-fn command_opens_a_board_on_a_pool_of_one() {
-    let (path, _dir) = write_board("one-thread");
-    let mut e = empty_engine();
-    e.set_jobs(Arc::new(ticad_core::jobs::Jobs::new(1)));
-    let t0 = std::time::Instant::now();
-    let r = e.invoke("open", Params::new().text("path", path.to_str().unwrap()));
-    assert!(!r.is_error, "{}", r.text);
-    assert!(t0.elapsed() < Duration::from_secs(10), "open took {:?}", t0.elapsed());
-    assert!(e.item_index().is_ok());
 }
 
 #[test]

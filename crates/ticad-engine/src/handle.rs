@@ -245,7 +245,7 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                 let _ = reply.send(out);
             }
             Msg::Finish(fin, reply) => {
-                let out = match catch_unwind(AssertUnwindSafe(|| engine.in_pool(fin))) {
+                let out = match catch_unwind(AssertUnwindSafe(|| fin(&mut engine))) {
                     Ok(r) => r,
                     Err(p) => Reply::error(format!("command failed: {}", panic_text(&*p))),
                 };

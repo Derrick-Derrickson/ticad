@@ -22,7 +22,7 @@
 
 mod limit;
 mod supersede;
-pub use limit::{default_threads, set_default_threads, threads_from_env, ENV_THREADS};
+pub use limit::{default_threads, threads_from_env, ENV_THREADS};
 pub use supersede::JobInfo;
 use supersede::{JobState, Registry};
 
@@ -242,9 +242,6 @@ impl<R> JobHandle<R> {
     }
 
     pub fn recv_timeout(&self, d: Duration) -> Option<std::thread::Result<R>> {
-        if rayon::current_thread_index().is_some() {
-            return self.helping_recv(Some(std::time::Instant::now() + d));
-        }
         match self.rx.recv_timeout(d) {
             Ok(r) => self.live(r),
             Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => None,
@@ -253,37 +250,8 @@ impl<R> JobHandle<R> {
 
     /// Block the calling thread until the result is there (never call from the UI thread).
     /// `None` if the job was superseded or never delivered.
-    ///
-    /// Callable on a worker of the pool the job runs on (the engine runs its commands there,
-    /// REQ_UI_294): a worker does not block while it waits, it runs other queued pool work, so a
-    /// pool of one worker still finishes the job it waits for.
     pub fn recv(&self) -> Option<std::thread::Result<R>> {
-        if rayon::current_thread_index().is_some() {
-            return self.helping_recv(None);
-        }
         self.rx.recv().ok().and_then(|r| self.live(r))
-    }
-
-    /// The wait of a rayon worker: take the result if it is there, else run one task of the
-    /// pool (the job's pump) and look again, sleeping briefly when there is none.
-    fn helping_recv(&self, until: Option<std::time::Instant>) -> Option<std::thread::Result<R>> {
-        loop {
-            match self.rx.try_recv() {
-                Ok(r) => return self.live(r),
-                Err(TryRecvError::Disconnected) => return None,
-                Err(TryRecvError::Empty) => {}
-            }
-            if until.is_some_and(|t| std::time::Instant::now() >= t) {
-                return None;
-            }
-            if !matches!(rayon::yield_now(), Some(rayon::Yield::Executed)) {
-                match self.rx.recv_timeout(Duration::from_millis(1)) {
-                    Ok(r) => return self.live(r),
-                    Err(RecvTimeoutError::Disconnected) => return None,
-                    Err(RecvTimeoutError::Timeout) => {}
-                }
-            }
-        }
     }
 }
 
@@ -317,18 +285,6 @@ impl Jobs {
 
     pub fn threads(&self) -> usize {
         self.inner.locked_pool().current_num_threads()
-    }
-
-    /// Run `f` on this scheduler's pool and wait for it, so rayon work inside `f` (`par_iter`,
-    /// `join`) uses these workers and not rayon's global pool (REQ_UI_294). The caller must not
-    /// be a worker of this pool.
-    pub fn install<R, F>(&self, f: F) -> R
-    where
-        R: Send,
-        F: FnOnce() -> R + Send,
-    {
-        let pool = Arc::clone(&self.inner.locked_pool());
-        pool.install(f)
     }
 
     /// Queue `f` as a job of `class`. Returns at once; the caller's thread never joins the pool.

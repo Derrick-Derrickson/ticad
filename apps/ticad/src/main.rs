@@ -99,13 +99,12 @@ fn open(path: &str) -> Engine {
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(n) = take_threads(&mut args) {
-        // Before any work: the engine's jobs are built after this, with the same limit.
-        ticad_engine::set_default_threads(n);
+        // Before any work: the global pool is built once, with the first parallel call.
+        if let Err(err) = rayon::ThreadPoolBuilder::new().num_threads(n).build_global() {
+            eprintln!("ticad: --threads: {err}");
+            std::process::exit(1);
+        }
     }
-    dispatch(args);
-}
-
-fn dispatch(args: Vec<String>) {
     let cmd = args.first().map(String::as_str);
     match cmd {
         Some("mcp") => {
@@ -142,15 +141,15 @@ fn dispatch(args: Vec<String>) {
             }
             say!("{}", r.text);
         }
-        // Test hook, not in USAGE: the worker-thread count of the pool the command runs on (`--threads N`).
-        Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", ticad_engine::run_in_pool(rayon::current_num_threads)),
-        Some("drc") if args.len() >= 2 => say!("{}", open(&args[1]).in_pool(|e| e.drc(None, 1000)).unwrap()),
+        // Test hook, not in USAGE: the worker-thread count of the global pool (`--threads N`).
+        Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", rayon::current_num_threads()),
+        Some("drc") if args.len() >= 2 => say!("{}", open(&args[1]).drc(None, 1000).unwrap()),
         Some("view") if args.len() >= 3 => {
             let mut e = open(&args[1]);
             let tokens = args.get(3).and_then(|t| t.parse().ok());
             let f: Vec<f64> = args.iter().skip(4).filter_map(|s| s.parse().ok()).collect();
             let (c, s) = if f.len() == 4 { (Some((f[0], f[1])), Some((f[2], f[3]))) } else { (None, None) };
-            match e.in_pool(|e| e.view_simple(c, s, tokens, ticad_render::LayerFilter::Default, None)) {
+            match e.view_simple(c, s, tokens, ticad_render::LayerFilter::Default, None) {
                 Ok(r) => {
                     std::fs::write(&args[2], r.png.unwrap()).unwrap();
                     sayln!("{}", r.text);
