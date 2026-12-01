@@ -19,6 +19,11 @@
 //! - Only a scope owner waits for a higher class, and [`JobCtx`] is not `Sync`, so `scope` runs
 //!   on the job's own stack and never inside rayon work. Helpers never wait: they return to the
 //!   pool instead.
+//!
+//! Work pushed straight onto the pool with [`Jobs::install`] (rather than queued as a job with
+//! [`JobCtx::scope`]) is outside the class scheduler and has no yield points. Under a small thread
+//! limit, higher-class jobs (`Interactive`, `Pipeline`) wait until that `install` call finishes;
+//! this is acceptable under a hard worker-thread limit.
 
 mod limit;
 mod supersede;

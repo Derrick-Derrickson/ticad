@@ -54,7 +54,7 @@ fn board_copy(dir: &TempDir, name: &str) -> PathBuf {
 /// The `ticad` binary with no display: a headless run must not need one.
 fn ticad() -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_ticad"));
-    c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
+    c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").env_remove("TICAD_THREADS");
     c
 }
 
@@ -123,12 +123,20 @@ fn cli_threads_option_sets_limit() {
     let out = run_ticad(&["--threads"]);
     assert_eq!(out.status.code(), Some(2), "--threads without a value must be rejected");
 
-    // The limit is applied to the global pool: the debug report shows the pool size.
+    // The limit is applied to the pool: the debug report shows the pool size for both `--threads`
+    // and `TICAD_THREADS`, with `--threads` taking precedence.
     for n in ["1", "3"] {
         let out = run_ticad(&["--threads", n, "debug", "threads"]);
         assert!(out.status.success());
         assert_eq!(stdout(&out).trim(), n, "--threads {n} must set the worker-thread count");
+
+        let out = ticad().env("TICAD_THREADS", n).args(["debug", "threads"]).output().expect("run ticad");
+        assert!(out.status.success());
+        assert_eq!(stdout(&out).trim(), n, "TICAD_THREADS={n} must set the worker-thread count");
     }
+    let out = ticad().env("TICAD_THREADS", "4").args(["--threads", "2", "debug", "threads"]).output().expect("run ticad");
+    assert!(out.status.success());
+    assert_eq!(stdout(&out).trim(), "2", "--threads must override TICAD_THREADS");
 
     // A valid limit leaves the command's output unchanged.
     let plain = run_ticad(&["info", b]);
@@ -206,25 +214,9 @@ fn persistent(seen: &std::collections::HashMap<u32, usize>, min_polls: usize) ->
     seen.values().filter(|&&n| n >= min_polls).count()
 }
 
-// req: REQ_UI_294
-#[test]
-fn req_ui_294_cli_thread_limit_bounds_cpu() {
-    let dir = TempDir::new("limit");
-    let board = dir.path().join("refboard.kicad_pcb");
-    let made = ticad()
-        .args(["bench", "refboard", board.to_str().unwrap(), "--components", "2000", "--tracks", "20000"])
-        .output()
-        .expect("run ticad bench refboard");
-    assert!(made.status.success(), "bench refboard failed: {}", String::from_utf8_lossy(&made.stderr));
-    let threads = 1;
+fn run_bounded(mut cmd: Command, threads: usize, check_cpu: bool, label: &str) {
     let start = Instant::now();
-    let child = ticad()
-        .env("TICAD_DRC", "cpu")
-        .args(["--threads", &threads.to_string(), "drc", board.to_str().unwrap()])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("run ticad");
+    let child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("run ticad");
     let pid = child.id();
 
     let mut cpu = 0.0_f64;
@@ -245,13 +237,44 @@ fn req_ui_294_cli_thread_limit_bounds_cpu() {
     }
     let wall = start.elapsed().as_secs_f64();
     let out = child.wait_with_output().expect("wait for ticad");
-    assert!(out.status.success(), "drc failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{label} failed: {}", String::from_utf8_lossy(&out.stderr));
 
-    assert!(wall > 0.0 && cpu / wall <= 1.15, "--threads {threads}: cpu {cpu:.2} s over wall {wall:.2} s");
+    if check_cpu {
+        assert!(wall > 0.0 && cpu / wall <= 1.15, "{label}: cpu {cpu:.2} s over wall {wall:.2} s");
+    }
     let jobs = persistent(&jobs, 20);
-    let stray = stray_threads(&others, 20);
-    assert!(jobs <= threads, "{jobs} job workers exceed --threads {threads}");
-    assert!(stray.is_empty(), "threads beyond the job pool and the known ones: {stray:?}: a second pool exists");
+    let stray = stray_threads(&others, 5);
+    assert!(jobs <= threads, "{label}: {jobs} job workers exceed limit {threads}");
+    assert!(stray.is_empty(), "{label}: threads beyond the job pool and the known ones: {stray:?}: a second pool exists");
+}
+
+// req: REQ_UI_294
+#[test]
+fn req_ui_294_cli_thread_limit_bounds_cpu() {
+    let dir = TempDir::new("limit");
+    let board = dir.path().join("refboard.kicad_pcb");
+    let made = ticad()
+        .args(["bench", "refboard", board.to_str().unwrap(), "--components", "2000", "--tracks", "20000"])
+        .output()
+        .expect("run ticad bench refboard");
+    assert!(made.status.success(), "bench refboard failed: {}", String::from_utf8_lossy(&made.stderr));
+    let b = board.to_str().unwrap();
+
+    let mut cmd = ticad();
+    cmd.env("TICAD_DRC", "cpu").args(["--threads", "1", "drc", b]);
+    run_bounded(cmd, 1, true, "--threads 1 drc");
+
+    let mut cmd = ticad();
+    cmd.env("TICAD_THREADS", "1").env("TICAD_DRC", "cpu").args(["drc", b]);
+    run_bounded(cmd, 1, true, "TICAD_THREADS=1 drc");
+
+    // `diff` reaches `ticad_conn::ratsnest` (whose MST uses `par_iter`); with `TICAD_THREADS=1`
+    // and no `--threads`, it must still run on the job pool without spawning a global rayon pool.
+    let script = dir.path().join("diff.tl");
+    std::fs::write(&script, "checkpoint.save one\ndiff one\n").unwrap();
+    let mut cmd = ticad();
+    cmd.env("TICAD_THREADS", "1").args(["exec", b, script.to_str().unwrap()]);
+    run_bounded(cmd, 1, false, "TICAD_THREADS=1 exec diff");
 }
 
 #[test]

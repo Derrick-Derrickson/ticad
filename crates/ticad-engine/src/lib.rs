@@ -10,10 +10,10 @@ use ticad_core::{Op, Session};
 pub use ticad_core::jobs::default_threads;
 
 /// Set the worker-thread limit (the `--threads N` option) before any work. It sizes the engine's
-/// `Jobs`, the process's one pool (REQ_UI_294): rayon's global pool is never built. Parallel
-/// compute steps run on that pool (`run_in_pool`), so their `par_iter` calls use it too.
-/// `RAYON_NUM_THREADS` and `LP_NUM_THREADS` are set from the limit, as a bound for any parallel
-/// call outside the pool and for the software GPU adapter's rasteriser threads.
+/// `Jobs`, the process's shared pool (REQ_UI_294). Parallel compute steps run on that pool
+/// (`run_in_pool`), so their `par_iter` calls use it too. `RAYON_NUM_THREADS` and `LP_NUM_THREADS`
+/// are set from the limit, as a bound for any parallel call outside the pool and for the
+/// software GPU adapter's rasteriser threads.
 pub fn set_default_threads(n: usize) {
     ticad_core::jobs::set_default_threads(n);
     let n = n.max(1);
@@ -278,12 +278,6 @@ impl Engine {
     /// its own pool, or a test of a pool of one worker). Call before a board is opened.
     pub fn set_jobs(&mut self, jobs: Arc<ticad_core::jobs::Jobs>) {
         self.jobs = Some(jobs);
-    }
-
-    /// Run `f` on this engine's pool (see [`run_in_pool`]); in place on a worker already.
-    pub fn in_pool<T: Send>(&mut self, f: impl FnOnce(&mut Engine) -> T + Send) -> T {
-        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
-        install_carrying_uuids(&jobs, || f(self))
     }
 
     pub fn s(&self) -> R<&Session> {
@@ -1181,12 +1175,15 @@ impl Engine {
         Ok(format!("restored '{name}'"))
     }
     pub fn diff(&self, name: &str) -> R<String> {
+        let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
+        let now_unrouted = self.connectivity()?.ratsnest.len();
         let s = self.s()?;
         let a = s.checkpoint_board(name).ok_or_else(|| EngineError(format!("no checkpoint '{name}'")))?;
         let b = &s.board;
         let set = |v: &ticad_model::store::Store<Track>| v.iter().map(|t| t.uuid.clone()).collect::<std::collections::HashSet<_>>();
         let (ta, tb) = (set(&a.tracks), set(&b.tracks));
         let moved = a.footprints.iter().zip(&b.footprints).filter(|(x, y)| x.pos != y.pos || x.angle != y.angle).count();
+        let before_unrouted = install_carrying_uuids(&jobs, || ticad_conn::ratsnest(a).len());
         Ok(format!(
             "vs '{name}': tracks +{} -{}, vias {} -> {}, footprints moved {}, unrouted {} -> {}",
             tb.difference(&ta).count(),
@@ -1194,8 +1191,8 @@ impl Engine {
             a.vias.len(),
             b.vias.len(),
             moved,
-            ticad_conn::ratsnest(a).len(),
-            self.connectivity()?.ratsnest.len()
+            before_unrouted,
+            now_unrouted
         ))
     }
 
@@ -1800,68 +1797,75 @@ impl Engine {
         if blockers.is_empty() {
             return reject(self, &push_note);
         }
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         // Board with the blockers removed.
         let mut b2 = b.clone();
         let removed: Vec<Track> = blockers.iter().map(|&t| b.tracks[t as usize].clone()).collect();
         let uuids: std::collections::HashSet<&str> = removed.iter().map(|t| t.uuid.as_str()).collect();
         b2.tracks.retain(|t| !uuids.contains(t.uuid.as_str()));
-        let idx2 = ticad_geom::CopperIndex::build(&b2);
-        let mut r2 = r.clone();
-        let o2 = r2.to(&b2, &idx2, target);
+        let (r2, o2) = install_carrying_uuids(&jobs, || {
+            let idx2 = ticad_geom::CopperIndex::build(&b2);
+            let mut r2 = r.clone();
+            let o2 = r2.to(&b2, &idx2, target);
+            (r2, o2)
+        });
         if !matches!(o2, Outcome::Accepted { .. }) {
             return reject(self, &push_note);
         }
         // Repair the connections the rip-up broke, with our route as an obstacle.
         let nets: std::collections::BTreeSet<NetId> = removed.iter().map(|t| t.net).collect();
         let before: usize = self.connectivity()?.ratsnest.iter().filter(|e| nets.contains(&e.net)).count();
-        let mut b3 = b2.clone();
-        for t in &r2.tracks {
-            b3.tracks.push(t.clone());
-        }
-        for v in &r2.vias {
-            b3.vias.push(v.clone());
-        }
-        let mut repairs: Vec<Op> = Vec::new();
-        for _ in 0..2 {
-            let edges: Vec<_> = ticad_conn::ratsnest(&b3).into_iter().filter(|e| nets.contains(&e.net)).collect();
-            if edges.len() <= before {
-                break;
+        let (repairs, after) = install_carrying_uuids(&jobs, || {
+            let mut b3 = b2.clone();
+            for t in &r2.tracks {
+                b3.tracks.push(t.clone());
             }
-            for e in edges {
-                let idx3 = ticad_geom::CopperIndex::build(&b3);
-                let layer = removed.iter().find(|t| t.net == e.net).map(|t| t.layer).unwrap_or(LayerId::F_CU);
-                let net_name = b3.net_name(e.net).to_owned();
-                let start = match e.a_item {
-                    ItemRef::Pad { fp, pad } => format!("{}.{}", b3.footprints[fp as usize].reference, b3.footprints[fp as usize].pads[pad as usize].number),
-                    _ => String::new(),
-                };
-                let begin = if start.is_empty() {
-                    Route::begin(&b3, &idx3, Start::Point { at: e.a, layer, net: Some(&net_name) }, Some(layer), None)
-                } else {
-                    Route::begin(&b3, &idx3, Start::Pad(&start), None, None)
-                };
-                let Ok(mut rr) = begin else { continue };
-                let tl = idx3.items.iter().find(|it| it.item == e.b_item).map(|it| it.layers.copper()).unwrap_or(LayerSet::single(layer));
-                if ticad_route::auto::autoroute(&b3, &idx3, &mut rr, e.b, tl, &Default::default()).is_ok() {
-                    for op in rr.commit_ops() {
-                        match &op {
-                            Op::AddTrack(t) => {
-                                b3.tracks.push(t.clone());
+            for v in &r2.vias {
+                b3.vias.push(v.clone());
+            }
+            let mut repairs: Vec<Op> = Vec::new();
+            for _ in 0..2 {
+                let edges: Vec<_> = ticad_conn::ratsnest(&b3).into_iter().filter(|e| nets.contains(&e.net)).collect();
+                if edges.len() <= before {
+                    break;
+                }
+                for e in edges {
+                    let idx3 = ticad_geom::CopperIndex::build(&b3);
+                    let layer = removed.iter().find(|t| t.net == e.net).map(|t| t.layer).unwrap_or(LayerId::F_CU);
+                    let net_name = b3.net_name(e.net).to_owned();
+                    let start = match e.a_item {
+                        ItemRef::Pad { fp, pad } => format!("{}.{}", b3.footprints[fp as usize].reference, b3.footprints[fp as usize].pads[pad as usize].number),
+                        _ => String::new(),
+                    };
+                    let begin = if start.is_empty() {
+                        Route::begin(&b3, &idx3, Start::Point { at: e.a, layer, net: Some(&net_name) }, Some(layer), None)
+                    } else {
+                        Route::begin(&b3, &idx3, Start::Pad(&start), None, None)
+                    };
+                    let Ok(mut rr) = begin else { continue };
+                    let tl = idx3.items.iter().find(|it| it.item == e.b_item).map(|it| it.layers.copper()).unwrap_or(LayerSet::single(layer));
+                    if ticad_route::auto::autoroute(&b3, &idx3, &mut rr, e.b, tl, &Default::default()).is_ok() {
+                        for op in rr.commit_ops() {
+                            match &op {
+                                Op::AddTrack(t) => {
+                                    b3.tracks.push(t.clone());
+                                }
+                                Op::AddVia(v) => {
+                                    b3.vias.push(v.clone());
+                                }
+                                _ => {}
                             }
-                            Op::AddVia(v) => {
-                                b3.vias.push(v.clone());
-                            }
-                            _ => {}
+                            repairs.push(op);
                         }
-                        repairs.push(op);
                     }
                 }
             }
-        }
-        let mut b_check = b3.clone();
-        b_check.tracks.retain(|t| !r2.tracks.iter().any(|x| x.uuid == t.uuid));
-        b_check.vias.retain(|v| !r2.vias.iter().any(|x| x.uuid == v.uuid));
-        let after: usize = ticad_conn::ratsnest(&b_check).iter().filter(|e| nets.contains(&e.net)).count();
+            let mut b_check = b3;
+            b_check.tracks.retain(|t| !r2.tracks.iter().any(|x| x.uuid == t.uuid));
+            b_check.vias.retain(|v| !r2.vias.iter().any(|x| x.uuid == v.uuid));
+            let after: usize = ticad_conn::ratsnest(&b_check).iter().filter(|e| nets.contains(&e.net)).count();
+            (repairs, after)
+        });
         if after > before {
             let r = self.route.as_ref().unwrap();
             let _ = r;
@@ -2095,12 +2099,12 @@ pub fn parse_xy(s: &str) -> Option<(f64, f64)> {
 
 /// Number of unrouted connections.
 pub fn unrouted_count(b: &Board) -> usize {
-    ticad_conn::ratsnest(b).len()
+    run_in_pool(|| ticad_conn::ratsnest(b).len())
 }
 
 /// Nets of every unrouted connection (one entry per connection).
 pub fn ratsnest_nets(b: &Board) -> Vec<NetId> {
-    ticad_conn::ratsnest(b).into_iter().map(|e| e.net).collect()
+    run_in_pool(|| ticad_conn::ratsnest(b).into_iter().map(|e| e.net).collect())
 }
 
 /// A copper index with a convenience DRC query (keeps dependents off the geometry crates).
@@ -2108,7 +2112,7 @@ pub struct CopperIndexHandle(pub ticad_geom::CopperIndex);
 
 impl CopperIndexHandle {
     pub fn build(b: &Board) -> Self {
-        CopperIndexHandle(ticad_geom::CopperIndex::build(b))
+        CopperIndexHandle(run_in_pool(|| ticad_geom::CopperIndex::build(b)))
     }
     /// Clearance/short violations that involve tracks or vias of the given nets
     /// (zone fills excluded: they would be refilled).
@@ -2401,7 +2405,7 @@ fn airwires(b: &Board) -> (f64, std::collections::HashMap<String, f64>, usize, u
 
 /// Ratsnest as line segments (for overlays).
 pub fn ratsnest_lines(b: &Board) -> Vec<(Point, Point)> {
-    ticad_conn::ratsnest(b).into_iter().map(|e| (e.a, e.b)).collect()
+    run_in_pool(|| ticad_conn::ratsnest(b).into_iter().map(|e| (e.a, e.b)).collect())
 }
 
 /// The fill ops for `b`'s zones: the zones whose fill differs, and the zones in `stale` (which

@@ -11,8 +11,9 @@
 //!
 //! There is one source of the limit: [`default_threads`], which is the application's `--threads N`
 //! ([`set_default_threads`]), else `TICAD_THREADS`, else the cores the process may use. The
-//! process builds one pool, the engine's shared `Jobs`; rayon's global pool is never built. The
-//! preference `performance.max_threads` is not wired yet: no preferences store exists.
+//! engine shares one `Jobs` pool sized from this limit, and runs its parallel compute on it so
+//! rayon's global pool is not needed. The preference `performance.max_threads` is not wired yet:
+//! no preferences store exists.
 
 use super::{Inner, Jobs};
 use std::sync::atomic::{AtomicUsize, Ordering};
