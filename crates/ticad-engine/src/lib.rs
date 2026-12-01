@@ -6,6 +6,54 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 use ticad_core::{Op, Session};
+
+pub use ticad_core::jobs::default_threads;
+
+/// Set the worker-thread limit (the `--threads N` option) before any work. It sizes the engine's
+/// `Jobs`, the process's one pool (REQ_UI_294): rayon's global pool is never built. Parallel
+/// compute steps run on that pool (`run_in_pool`), so their `par_iter` calls use it too.
+/// `RAYON_NUM_THREADS` and `LP_NUM_THREADS` are set from the limit, as a bound for any parallel
+/// call outside the pool and for the software GPU adapter's rasteriser threads.
+pub fn set_default_threads(n: usize) {
+    ticad_core::jobs::set_default_threads(n);
+    let n = n.max(1);
+    // SAFETY: called from `main` before any thread of ours exists (the option is read first).
+    unsafe {
+        std::env::set_var("RAYON_NUM_THREADS", n.to_string());
+        if std::env::var_os("LP_NUM_THREADS").is_none() {
+            std::env::set_var("LP_NUM_THREADS", n.to_string());
+        }
+    }
+}
+
+/// The process's one scheduler (REQ_UI_294): every engine uses it, so one pool of workers serves
+/// all engine jobs. Built on first use, with the limit in force then ([`default_threads`]).
+pub fn shared_jobs() -> Arc<ticad_core::jobs::Jobs> {
+    static JOBS: std::sync::OnceLock<Arc<ticad_core::jobs::Jobs>> = std::sync::OnceLock::new();
+    JOBS.get_or_init(|| Arc::new(ticad_core::jobs::Jobs::with_default_threads())).clone()
+}
+
+/// Run `f` on the job pool and wait (the caller must not be a worker of that pool), so its
+/// `par_iter` calls use the thread limit. The uuid sequence belongs to a thread: carry the
+/// caller's onto the worker and its advance back.
+fn install_carrying_uuids<T: Send>(jobs: &ticad_core::jobs::Jobs, f: impl FnOnce() -> T + Send) -> T {
+    if rayon::current_thread_index().is_some() {
+        return f();
+    }
+    let seq = ticad_core::uuid_sequence();
+    let (out, after) = jobs.install(|| {
+        ticad_core::set_uuid_sequence(seq);
+        (f(), ticad_core::uuid_sequence())
+    });
+    ticad_core::set_uuid_sequence(after);
+    out
+}
+
+/// Run `f` on the process's pool and wait, so the `par_iter` calls in it use the thread limit.
+/// Does not nest: on a worker already, `f` runs in place.
+pub fn run_in_pool<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    install_carrying_uuids(&shared_jobs(), f)
+}
 use ticad_geom::poly::{Join, Polys, Rule};
 use ticad_geom::prim::P;
 use ticad_geom::{ItemRef, Prim};
@@ -174,13 +222,14 @@ impl Engine {
     /// thread, `done` runs on the commit thread when it finishes, and the reply comes then, so
     /// commits and reads go on meanwhile. Otherwise both run here.
     fn run_or_defer<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         if !self.defer_ok {
-            let out = work();
+            let out = install_carrying_uuids(&jobs, work);
             return done(self, out);
         }
         self.deferred = Some(Deferred {
             wait: Box::new(move || -> Finish {
-                let out = work();
+                let out = install_carrying_uuids(&jobs, work);
                 Box::new(move |e: &mut Engine| done(e, out))
             }),
         });
@@ -225,6 +274,18 @@ impl Engine {
         Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), undo_depth: usize::MAX }
     }
 
+    /// Use `jobs` as this engine's scheduler instead of the process's shared one (an embedder with
+    /// its own pool, or a test of a pool of one worker). Call before a board is opened.
+    pub fn set_jobs(&mut self, jobs: Arc<ticad_core::jobs::Jobs>) {
+        self.jobs = Some(jobs);
+    }
+
+    /// Run `f` on this engine's pool (see [`run_in_pool`]); in place on a worker already.
+    pub fn in_pool<T: Send>(&mut self, f: impl FnOnce(&mut Engine) -> T + Send) -> T {
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        install_carrying_uuids(&jobs, || f(self))
+    }
+
     pub fn s(&self) -> R<&Session> {
         self.session.as_ref().ok_or_else(|| EngineError("no board open (use board_open)".into()))
     }
@@ -250,7 +311,8 @@ impl Engine {
 
     // ------------------------------------------------------------------ board
     pub fn open(&mut self, path: &Path) -> R<String> {
-        let mut s = Session::open(path).map_err(|e| EngineError(e.0))?;
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        let mut s = install_carrying_uuids(&jobs, || Session::open(path)).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
         self.install(s)?;
         // Snapshot existing violations (skipped on very large boards, where it is slow).
@@ -258,7 +320,7 @@ impl Engine {
         let idx = ix.copper();
         if idx.items.len() <= 20_000 {
             let b = &self.session.as_ref().unwrap().board;
-            let v = ticad_drc::run_with(b, &idx, &ticad_drc::DrcOptions::default(), None);
+            let v = install_carrying_uuids(&jobs, || ticad_drc::run_with(b, &idx, &ticad_drc::DrcOptions::default(), None));
             self.drc_baseline = Some(v.iter().map(|x| violation_key(b, x)).collect());
         }
         let mut notes = self.s()?.notes.clone();
@@ -287,7 +349,7 @@ impl Engine {
 
     /// Make `s` the open board: its derived-data pipeline starts, and the per-board state is reset.
     fn install(&mut self, mut s: Session) -> R<()> {
-        let jobs = self.jobs.get_or_insert_with(|| Arc::new(ticad_core::jobs::Jobs::with_default_threads())).clone();
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         // The online DRC stage runs after the index and connectivity stages, on the same workers.
         self.drc_shared = Arc::new(pipeline::drc::DrcShared::default());
         let stages = pipeline::engine_stages(self.drc_shared.clone());
@@ -507,10 +569,12 @@ impl Engine {
             return Ok(v);
         }
         let made: Arc<dyn std::any::Any + Send + Sync> = if key == pipeline::index::KEY {
-            Arc::new(ticad_geom::ItemIndex::build(&snap.board))
+            let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
+            Arc::new(install_carrying_uuids(&jobs, || ticad_geom::ItemIndex::build(&snap.board)))
         } else if key == pipeline::conn::KEY {
             let idx = self.stage_part_frozen::<ticad_geom::ItemIndex>(pipeline::index::KEY, snap)?;
-            Arc::new(ticad_conn::compute(&snap.board, idx.copper()))
+            let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
+            Arc::new(install_carrying_uuids(&jobs, || ticad_conn::compute(&snap.board, idx.copper())))
         } else {
             return err(format!("stage '{key}' is not available on a snapshot reader"));
         };
@@ -915,7 +979,9 @@ impl Engine {
         let rev = self.s()?.rev();
         let o = finish_options(secs, rip, self.auto_layers.clone());
         let t = std::time::Instant::now();
-        let f = route_job_uuids(ticad_core::uuid_sequence(), rev, || ticad_route::finish::finish(&b, &o));
+        let seq = ticad_core::uuid_sequence();
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        let f = install_carrying_uuids(&jobs, || route_job_uuids(seq, rev, || ticad_route::finish::finish(&b, &o)));
         self.finish_apply(f, t.elapsed())
     }
 
@@ -987,7 +1053,8 @@ impl Engine {
     /// Write Gerber X2 + Excellon fabrication files into `dir`.
     pub fn fab_export(&self, dir: &Path) -> R<String> {
         let (board, name, cfg, from) = self.fab_parts()?;
-        let files = ticad_fab::write_fab_with(&board, dir, &name, &cfg.outputs).map_err(EngineError)?;
+        let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
+        let files = install_carrying_uuids(&jobs, || ticad_fab::write_fab_with(&board, dir, &name, &cfg.outputs)).map_err(EngineError)?;
         Ok(fab_message(files.as_slice(), dir, from.as_deref(), cfg.outputs.len()))
     }
 
@@ -1021,7 +1088,11 @@ impl Engine {
     /// refilled too, even when their fill would not change, so the marks clear.
     pub fn fill_zones(&mut self) -> R<String> {
         let stale = self.stale_zones()?;
-        let (ops, msg) = fill_ops(self.board()?, &stale, false);
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        let (ops, msg) = {
+            let b = self.board()?;
+            install_carrying_uuids(&jobs, || fill_ops(b, &stale, false))
+        };
         self.apply(ops)?;
         Ok(msg)
     }
@@ -1054,7 +1125,11 @@ impl Engine {
         if stale.is_empty() {
             return Ok("no zone fill is out of date".into());
         }
-        let (ops, msg) = fill_ops(self.board()?, &stale, true);
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        let (ops, msg) = {
+            let b = self.board()?;
+            install_carrying_uuids(&jobs, || fill_ops(b, &stale, true))
+        };
         self.apply(ops)?;
         Ok(msg)
     }
@@ -1083,7 +1158,8 @@ impl Engine {
         for op in &ops {
             ticad_core::ops::apply(&mut probe, op.clone()).map_err(|e| EngineError(e.0))?;
         }
-        let (fills, msg) = fill_ops(&probe, &std::collections::BTreeSet::new(), false);
+        let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
+        let (fills, msg) = install_carrying_uuids(&jobs, || fill_ops(&probe, &std::collections::BTreeSet::new(), false));
         let mut all = ops;
         all.extend(fills);
         Ok((all, msg))
@@ -1857,7 +1933,9 @@ impl Engine {
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route (route_begin first)".into()))?;
         let t = std::time::Instant::now();
         let o = ticad_route::auto::AutoOptions { layers: self.auto_layers.clone(), ..Default::default() };
-        match ticad_route::auto::autoroute(b, &idx, r, pt, layers, &o) {
+        let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
+        let auto = install_carrying_uuids(&jobs, || ticad_route::auto::autoroute(b, &idx, r, pt, layers, &o));
+        match auto {
             Ok(steps) => {
                 let vias = steps.iter().filter(|s| matches!(s, ticad_route::auto::Step::Via(_))).count();
                 let reached = r.pad_at(b, r.head);
@@ -1895,20 +1973,23 @@ impl Engine {
         }
         params.truncate(count.max(1) * 2);
         let from_spec = from.trim_start_matches('@').to_owned();
-        let mut found: Vec<(f64, usize, usize, Route)> = params
-            .par_iter()
-            .filter_map(|(l, o)| {
-                let mut r = Route::begin(b, &idx, Start::Pad(&from_spec), Some(*l), None).ok()?;
-                let steps = ticad_route::auto::autoroute(b, &idx, &mut r, target.pos, target.layers.copper(), o).ok()?;
-                let len: f64 = r.tracks.iter().map(|t| {
-                    let (a, e) = t.endpoints();
-                    a.dist(e)
-                }).sum();
-                let vias = r.vias.len();
-                let _ = steps;
-                Some((len, vias, r.tracks.len(), r))
-            })
-            .collect();
+        let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
+        let mut found: Vec<(f64, usize, usize, Route)> = install_carrying_uuids(&jobs, || {
+            params
+                .par_iter()
+                .filter_map(|(l, o)| {
+                    let mut r = Route::begin(b, &idx, Start::Pad(&from_spec), Some(*l), None).ok()?;
+                    let steps = ticad_route::auto::autoroute(b, &idx, &mut r, target.pos, target.layers.copper(), o).ok()?;
+                    let len: f64 = r.tracks.iter().map(|t| {
+                        let (a, e) = t.endpoints();
+                        a.dist(e)
+                    }).sum();
+                    let vias = r.vias.len();
+                    let _ = steps;
+                    Some((len, vias, r.tracks.len(), r))
+                })
+                .collect()
+        });
         // Rank: length + via penalty; drop duplicates.
         found.sort_by(|a, c| (a.0 + a.1 as f64 * 2e6).total_cmp(&(c.0 + c.1 as f64 * 2e6)));
         found.dedup_by(|a, c| a.3.tracks.iter().map(|t| t.endpoints()).collect::<Vec<_>>() == c.3.tracks.iter().map(|t| t.endpoints()).collect::<Vec<_>>());

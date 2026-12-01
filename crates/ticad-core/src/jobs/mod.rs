@@ -22,7 +22,7 @@
 
 mod limit;
 mod supersede;
-pub use limit::{default_threads, threads_from_env, ENV_THREADS};
+pub use limit::{default_threads, set_default_threads, threads_from_env, ENV_THREADS};
 pub use supersede::JobInfo;
 use supersede::{JobState, Registry};
 
@@ -285,6 +285,18 @@ impl Jobs {
 
     pub fn threads(&self) -> usize {
         self.inner.locked_pool().current_num_threads()
+    }
+
+    /// Run `f` on this scheduler's pool and wait for it, so rayon work inside `f` (`par_iter`,
+    /// `join`) uses these workers and not rayon's global pool (REQ_UI_294). The caller must not
+    /// be a worker of this pool.
+    pub fn install<R, F>(&self, f: F) -> R
+    where
+        R: Send,
+        F: FnOnce() -> R + Send,
+    {
+        let pool = Arc::clone(&self.inner.locked_pool());
+        pool.install(f)
     }
 
     /// Queue `f` as a job of `class`. Returns at once; the caller's thread never joins the pool.

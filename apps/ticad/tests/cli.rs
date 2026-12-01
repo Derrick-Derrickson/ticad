@@ -2,7 +2,8 @@
 //! the global thread option. Every board is a temporary copy; corpus boards are never written.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 /// A temporary directory removed on drop (`/tmp` is a small RAM disk).
 struct TempDir(PathBuf);
@@ -135,6 +136,122 @@ fn cli_threads_option_sets_limit() {
     let limited = run_ticad(&["--threads", "2", "info", b]);
     assert!(limited.status.success());
     assert_eq!(stdout(&plain), stdout(&limited));
+}
+
+/// Utime + stime of a process in seconds, and its state letter, from /proc. The stat of a zombie
+/// keeps its final CPU times until it is reaped, so a finished child can be read this way.
+fn proc_cpu_seconds(pid: u32) -> Option<(char, f64)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name is in parentheses and may hold spaces: fields resume after the last ')'.
+    let rest = &stat[stat.rfind(')')? + 2..];
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    // f[0] is field 3 (state); utime and stime are fields 14 and 15. Ticks are 1/100 s (USER_HZ).
+    let state = f.first()?.chars().next()?;
+    let ticks: f64 = f.get(11)?.parse::<f64>().ok()? + f.get(12)?.parse::<f64>().ok()?;
+    Some((state, ticks / 100.0))
+}
+
+/// The threads of a process whose name satisfies `pick`, as thread ids.
+fn thread_ids(pid: u32, pick: impl Fn(&str) -> bool) -> Vec<u32> {
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return Vec::new() };
+    tasks
+        .flatten()
+        .filter(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| pick(c.trim_end())))
+        .filter_map(|t| t.file_name().to_str()?.parse().ok())
+        .collect()
+}
+
+/// Worker of the engine's pool: named `ticad-job-<n>` (the short-lived `ticad-job-limit`
+/// settings thread is not one).
+fn is_job_worker(name: &str) -> bool {
+    name.strip_prefix("ticad-job-").is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()))
+}
+
+const KNOWN_ONCE: [&str; 2] = ["ticad", "ticad-commit"];
+
+fn is_driver_thread(name: &str) -> bool {
+    name == "ticad-gpu-open" || name == "gpu-compute" || name.starts_with("[vk") || name.starts_with("llvmpipe") || name.starts_with("ticad:") || name.starts_with("lp-rast")
+}
+
+fn other_threads(pid: u32) -> Vec<(u32, String)> {
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return Vec::new() };
+    tasks
+        .flatten()
+        .filter_map(|t| {
+            let name = std::fs::read_to_string(t.path().join("comm")).ok()?.trim_end().to_string();
+            let tid = t.file_name().to_str()?.parse().ok()?;
+            (!is_job_worker(&name) && !is_driver_thread(&name)).then_some((tid, name))
+        })
+        .collect()
+}
+
+fn stray_threads(seen: &std::collections::HashMap<(u32, String), usize>, min_polls: usize) -> Vec<String> {
+    let mut per_name: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for ((_, name), &n) in seen {
+        if n >= min_polls {
+            *per_name.entry(name.as_str()).or_insert(0) += 1;
+        }
+    }
+    let mut stray = Vec::new();
+    for (name, count) in per_name {
+        let allowed = if KNOWN_ONCE.contains(&name) { 1 } else { 0 };
+        if count > allowed {
+            stray.push(format!("{name} x{count}"));
+        }
+    }
+    stray
+}
+
+fn persistent(seen: &std::collections::HashMap<u32, usize>, min_polls: usize) -> usize {
+    seen.values().filter(|&&n| n >= min_polls).count()
+}
+
+// req: REQ_UI_294
+#[test]
+fn req_ui_294_cli_thread_limit_bounds_cpu() {
+    let dir = TempDir::new("limit");
+    let board = dir.path().join("refboard.kicad_pcb");
+    let made = ticad()
+        .args(["bench", "refboard", board.to_str().unwrap(), "--components", "2000", "--tracks", "20000"])
+        .output()
+        .expect("run ticad bench refboard");
+    assert!(made.status.success(), "bench refboard failed: {}", String::from_utf8_lossy(&made.stderr));
+    let threads = 1;
+    let start = Instant::now();
+    let child = ticad()
+        .env("TICAD_DRC", "cpu")
+        .args(["--threads", &threads.to_string(), "drc", board.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run ticad");
+    let pid = child.id();
+
+    let mut cpu = 0.0_f64;
+    let (mut jobs, mut others) = (std::collections::HashMap::new(), std::collections::HashMap::<(u32, String), usize>::new());
+    loop {
+        let Some((state, seconds)) = proc_cpu_seconds(pid) else { break };
+        cpu = seconds;
+        for t in thread_ids(pid, is_job_worker) {
+            *jobs.entry(t).or_insert(0usize) += 1;
+        }
+        for t in other_threads(pid) {
+            *others.entry(t).or_insert(0usize) += 1;
+        }
+        if state == 'Z' {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let wall = start.elapsed().as_secs_f64();
+    let out = child.wait_with_output().expect("wait for ticad");
+    assert!(out.status.success(), "drc failed: {}", String::from_utf8_lossy(&out.stderr));
+
+    assert!(wall > 0.0 && cpu / wall <= 1.15, "--threads {threads}: cpu {cpu:.2} s over wall {wall:.2} s");
+    let jobs = persistent(&jobs, 20);
+    let stray = stray_threads(&others, 20);
+    assert!(jobs <= threads, "{jobs} job workers exceed --threads {threads}");
+    assert!(stray.is_empty(), "threads beyond the job pool and the known ones: {stray:?}: a second pool exists");
 }
 
 #[test]
