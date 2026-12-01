@@ -5818,7 +5818,7 @@ Performance, platform and help
 
    ticad shall run full DRC, full zone fill, a connectivity rebuild and fabrication output on the largest reference board with a serial fraction of at most 10 per cent for each operation, and with identical results at every thread count.
 
-   The serial fraction is fitted by Amdahl's law to times at 1 thread and at each physical core count of a quiet measuring machine with at least 4 physical cores, threads pinned to separate cores. Ten per cent serial is about 4.0 times on 6 cores, 4.7 on 8 and 6.4 on 16, so the bound does not depend on the measuring machine. KiCad parallelises zone fill and parts of DRC with a thread pool.
+   The serial fraction is fitted by Amdahl's law to times at 1 thread and at each physical core count of a quiet measuring machine with at least 4 physical cores, threads pinned to separate cores. Full DRC includes building the spatial index and excludes board load (file parsing). Ten per cent serial is about 4.0 times on 6 cores, 4.7 on 8 and 6.4 on 16, so the bound does not depend on the measuring machine.
 
    Surveyed as: USR_013, USR_034.
 

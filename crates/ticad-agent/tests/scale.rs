@@ -319,3 +319,88 @@ fn scale_serial_fraction_recorded() {
         assert!(fit <= 0.10, "{op} fitted serial fraction {fit:.3} is above 0.10");
     }
 }
+
+// req: REQ_UI_293
+#[test]
+fn scale_drc_timing_includes_index_build() {
+    let dir = TempDir::new("drc-index");
+    let board: &Path = &dir.0.join("small.kicad_pcb");
+    let spec = RefSpec { components: 40, tracks: 250, layers: 4, seed: 3 };
+    write(&spec, board).unwrap();
+
+    let (b, _) = ticad_model::load(board).unwrap();
+    let idx = CopperIndex::build(&b);
+    let opt = ticad_drc::DrcOptions::default();
+    assert_eq!(
+        ticad_drc::run_board(&b, &opt),
+        ticad_drc::run(&b, &idx, &opt),
+        "run_board must match run with pre-built index"
+    );
+
+    let report = measure(board, &[1], false).unwrap();
+    let text = report.to_text();
+    let index_line = text.lines().find(|l| l.starts_with("index build ")).expect("no index build line");
+    assert!(index_line.contains("included in drc"), "expected index build to be marked as included in drc: {index_line}");
+    assert!(report.rows.iter().any(|r| r.op == "drc" && r.threads == 1 && r.identical));
+}
+
+// req: REQ_UI_293
+#[test]
+fn scale_trend_flag() {
+    // Per-count serial fraction from 2 threads to P:
+    // drc rises by 0.020 (0.040 -> 0.060): not flagged.
+    // zone_fill rises by 0.025 (0.040 -> 0.065): not flagged (<= 0.03).
+    // connectivity rises by 0.050 (0.040 -> 0.090): flagged (> 0.03).
+    // fab_output drops by 0.010 (0.050 -> 0.040): not flagged.
+    let row_for = |op: &'static str, threads: usize, s: f64| {
+        let secs = if threads == 1 { 1.0 } else { s + (1.0 - s) / threads as f64 };
+        let speedup = 1.0 / secs;
+        Row {
+            op,
+            threads,
+            secs,
+            speedup,
+            serial: ticad_agent::scale::amdahl_serial(speedup, threads),
+            identical: true,
+        }
+    };
+    let rows = vec![
+        row_for("drc", 1, 0.0),
+        row_for("drc", 2, 0.040),
+        row_for("drc", 4, 0.050),
+        row_for("drc", 6, 0.060),
+        row_for("zone_fill", 1, 0.0),
+        row_for("zone_fill", 2, 0.040),
+        row_for("zone_fill", 4, 0.055),
+        row_for("zone_fill", 6, 0.065),
+        row_for("connectivity", 1, 0.0),
+        row_for("connectivity", 2, 0.040),
+        row_for("connectivity", 4, 0.070),
+        row_for("connectivity", 6, 0.090),
+        row_for("fab_output", 1, 0.0),
+        row_for("fab_output", 2, 0.050),
+        row_for("fab_output", 4, 0.045),
+        row_for("fab_output", 6, 0.040),
+    ];
+    let scale = Scale { board: "b.kicad_pcb".into(), timed: true, load_secs: 0.0, index_secs: 0.0, cores: 6, rows };
+
+    let drc_trend = scale.serial_trend("drc").expect("drc trend");
+    assert!((drc_trend.0 - 0.040).abs() < 1e-6);
+    assert!((drc_trend.1 - 0.060).abs() < 1e-6);
+    assert!(!drc_trend.2, "0.020 rise should not be flagged");
+
+    let conn_trend = scale.serial_trend("connectivity").expect("connectivity trend");
+    assert!((conn_trend.0 - 0.040).abs() < 1e-6);
+    assert!((conn_trend.1 - 0.090).abs() < 1e-6);
+    assert!(conn_trend.2, "0.050 rise must be flagged");
+
+    let text = scale.fit_text();
+    let conn_line = text.lines().find(|l| l.starts_with("trend connectivity")).expect("connectivity trend line");
+    assert!(conn_line.contains("WARNING"), "expected WARNING on connectivity trend line: {conn_line}");
+    let drc_line = text.lines().find(|l| l.starts_with("trend drc")).expect("drc trend line");
+    assert!(!drc_line.contains("WARNING"), "did not expect WARNING on drc trend line: {drc_line}");
+    let zone_line = text.lines().find(|l| l.starts_with("trend zone_fill")).expect("zone_fill trend line");
+    assert!(!zone_line.contains("WARNING"), "did not expect WARNING on zone_fill trend line: {zone_line}");
+    let fab_line = text.lines().find(|l| l.starts_with("trend fab_output")).expect("fab_output trend line");
+    assert!(!fab_line.contains("WARNING"), "did not expect WARNING on fab_output trend line: {fab_line}");
+}

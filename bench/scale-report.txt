@@ -44,43 +44,48 @@ What the profile showed and what was changed (kernels and the shared code they c
   all          `par_items` now hands out one job per task: neighbouring big tasks had been given to one
                worker in a chunk.
 
-== AFTER (this branch's kernels; strip margin cut to twice the opening radius plus 30 um)
-load samples valid: 173 samples, max foreign cpu busy 10.8 per cent, max foreign run queue 5
+== AFTER (T1.164: DRC includes index build; CopperIndex grid sharded 64-way and FillPart parallelised; after T1.157 and T1.158)
+load samples valid: 235 samples, max foreign cpu busy 10.4 per cent, max foreign run queue 3
 physical cores 6 (logical 12); workers pinned: one physical core each
-board ref.kicad_pcb (timed)
-load 0.831 s (not bounded)
-index build 0.264 s (not bounded)
+board refboard.kicad_pcb (timed)
+load 0.835 s (not bounded)
+index build 0.060 s (included in drc)
 speed-up bound applies at 6 threads (cores available 12)
 operation     threads   time (s)   speed-up  serial frac  identity
-drc                 1      1.689      1.00x            -  same
-zone_fill           1     15.386      1.00x            -  same
-connectivity        1      0.504      1.00x            -  same
-fab_output          1      1.243      1.00x            -  same
-drc                 2      0.898      1.88x        0.063  same
-zone_fill           2      7.873      1.95x        0.023  same
-connectivity        2      0.265      1.90x        0.054  same
-fab_output          2      0.668      1.86x        0.075  same
-drc                 3      0.631      2.68x        0.061  same
-zone_fill           3      5.546      2.77x        0.041  same
-connectivity        3      0.188      2.67x        0.061  same
-fab_output          3      0.474      2.62x        0.072  same
-drc                 4      0.512      3.30x        0.071  same
-zone_fill           4      4.311      3.57x        0.040  same
-connectivity        4      0.163      3.09x        0.099  same
-fab_output          4      0.369      3.37x        0.062  same
-drc                 5      0.440      3.84x        0.076  same
-zone_fill           5      3.690      4.17x        0.050  same
-connectivity        5      0.141      3.56x        0.101  same
-fab_output          5      0.327      3.80x        0.079  same
-drc                 6      0.389      4.34x        0.076  same
-zone_fill           6      3.421      4.50x        0.067  same
-connectivity        6      0.123      4.10x        0.092  same
-fab_output          6      0.284      4.37x        0.074  same
+drc                 1      1.909      1.00x            -  same
+zone_fill           1      7.774      1.00x            -  same
+connectivity        1      0.529      1.00x            -  same
+fab_output          1      1.298      1.00x            -  same
+drc                 2      1.049      1.82x        0.099  same
+zone_fill           2      3.891      2.00x        0.001  same
+connectivity        2      0.273      1.94x        0.032  same
+fab_output          2      0.681      1.91x        0.049  same
+drc                 3      0.746      2.56x        0.086  same
+zone_fill           3      2.642      2.94x        0.010  same
+connectivity        3      0.194      2.72x        0.051  same
+fab_output          3      0.493      2.63x        0.070  same
+drc                 4      0.626      3.05x        0.104  same
+zone_fill           4      2.018      3.85x        0.013  same
+connectivity        4      0.167      3.17x        0.088  same
+fab_output          4      0.390      3.32x        0.068  same
+drc                 5      0.530      3.60x        0.097  same
+zone_fill           5      1.679      4.63x        0.020  same
+connectivity        5      0.142      3.72x        0.086  same
+fab_output          5      0.332      3.91x        0.070  same
+drc                 6      0.465      4.10x        0.093  same
+zone_fill           6      1.445      5.38x        0.023  same
+connectivity        6      0.126      4.20x        0.085  same
+fab_output          6      0.296      4.39x        0.073  same
 serial fraction fitted over threads 1,2,3,4,5,6
-fit drc           0.071
-fit zone_fill     0.048
-fit connectivity  0.087
-fit fab_output    0.073
+fit drc           0.096
+fit zone_fill     0.016
+fit connectivity  0.075
+fit fab_output    0.068
+serial fraction trend (2 to 6 threads, flag rise > 0.03)
+trend drc           0.099 -> 0.093 (-0.007) [0.099, 0.086, 0.104, 0.097, 0.093]
+trend zone_fill     0.001 -> 0.023 (+0.022) [0.001, 0.010, 0.013, 0.020, 0.023]
+trend connectivity  0.032 -> 0.085 (+0.053) [0.032, 0.051, 0.088, 0.086, 0.085]  WARNING: rose by more than 0.03
+trend fab_output    0.049 -> 0.073 (+0.024) [0.049, 0.070, 0.068, 0.070, 0.073]
 
 == BEFORE (main's kernels, same board, same command, same machine state)
 load samples valid: 311 samples, max foreign cpu busy 13.4 per cent, max foreign run queue 3
@@ -156,49 +161,54 @@ of the pre-change serial time, with the fit on the pre-change basis also under 0
 threads.
 
 
-== STAGE 1 GATE RE-MEASUREMENT (2026-11-26, scripts/scale_check.sh, same machine and limits)
-At the gate, one run with REPEATS = 3 fitted connectivity 0.113 and fab_output 0.112: a single
-2-thread connectivity point was 0.301 s against a usual 0.266 s (foreign burst), while two other
-runs passed (connectivity 0.080 and 0.092, fab_output 0.066 and 0.084). Interference only adds
-time, so REPEATS was raised to 7 (crates/ticad-agent/src/scale.rs); the bound stays 0.10. Three
-consecutive runs with REPEATS = 7, all passing:
-  run 1: drc=0.070 zone_fill=0.048 connectivity=0.083 fab_output=0.070
-  run 2: drc=0.062 zone_fill=0.047 connectivity=0.081 fab_output=0.065
-  run 3: drc=0.084 zone_fill=0.054 connectivity=0.087 fab_output=0.071
-The last run in full:
-load samples valid: 375 samples, max foreign cpu busy 17.4 per cent, max foreign run queue 5
+== T1.164 RE-MEASUREMENT (2026-12-01, scripts/scale_check.sh, same machine and limits)
+DRC now includes the spatial index build (`ticad_drc::run_board`). Before parallelising the
+non-fill grid insertion (64 shards) and `FillPart::build` in `crates/ticad-geom/src/index.rs`,
+the initial run failed with `fit drc = 0.123` (1 thread 1.895 s, 6 threads 0.519 s). After
+sharding `CopperIndex::grid` and parallelising `FillPart::build`, three consecutive runs of
+`scripts/scale_check.sh` passed (all identity `same`, all valid under quiet-machine wait):
+  run 1: drc=0.096 zone_fill=0.018 connectivity=0.080 fab_output=0.075 (236 samples, max foreign cpu 18.3%, rq 3)
+  run 2: drc=0.096 zone_fill=0.016 connectivity=0.075 fab_output=0.068 (235 samples, max foreign cpu 10.4%, rq 3)
+  run 3: drc=0.099 zone_fill=0.020 connectivity=0.096 fab_output=0.074 (268 samples, max foreign cpu 14.3%, rq 4)
+Run 2 is shown in full in the `== AFTER` section above. Run 3 in full:
+load samples valid: 268 samples, max foreign cpu busy 14.3 per cent, max foreign run queue 4
 physical cores 6 (logical 12); workers pinned: one physical core each
 board refboard.kicad_pcb (timed)
-load 0.810 s (not bounded)
-index build 0.267 s (not bounded)
+load 0.846 s (not bounded)
+index build 0.062 s (included in drc)
 speed-up bound applies at 6 threads (cores available 12)
 operation     threads   time (s)   speed-up  serial frac  identity
-drc                 1      1.686      1.00x            -  same
-zone_fill           1     15.409      1.00x            -  same
-connectivity        1      0.502      1.00x            -  same
-fab_output          1      1.269      1.00x            -  same
-drc                 2      0.887      1.90x        0.053  same
-zone_fill           2      7.862      1.96x        0.020  same
-connectivity        2      0.263      1.91x        0.047  same
-fab_output          2      0.666      1.91x        0.050  same
-drc                 3      0.643      2.62x        0.072  same
-zone_fill           3      5.552      2.78x        0.040  same
-connectivity        3      0.188      2.67x        0.061  same
-fab_output          3      0.486      2.61x        0.075  same
-drc                 4      0.565      2.98x        0.114  same
-zone_fill           4      4.591      3.36x        0.064  same
-connectivity        4      0.161      3.11x        0.096  same
-fab_output          4      0.374      3.40x        0.059  same
-drc                 5      0.438      3.85x        0.075  same
-zone_fill           5      3.710      4.15x        0.051  same
-connectivity        5      0.140      3.58x        0.099  same
-fab_output          5      0.331      3.83x        0.076  same
-drc                 6      0.405      4.16x        0.088  same
-zone_fill           6      3.460      4.45x        0.069  same
-connectivity        6      0.126      3.99x        0.101  same
-fab_output          6      0.297      4.28x        0.080  same
+drc                 1      1.913      1.00x            -  same
+zone_fill           1      7.732      1.00x            -  same
+connectivity        1      0.526      1.00x            -  same
+fab_output          1      1.298      1.00x            -  same
+drc                 2      1.038      1.84x        0.085  same
+zone_fill           2      3.899      1.98x        0.008  same
+connectivity        2      0.319      1.65x        0.212  same
+fab_output          2      0.696      1.86x        0.073  same
+drc                 3      0.757      2.53x        0.093  same
+zone_fill           3      2.657      2.91x        0.015  same
+connectivity        3      0.195      2.70x        0.056  same
+fab_output          3      0.499      2.60x        0.076  same
+drc                 4      0.614      3.12x        0.095  same
+zone_fill           4      2.020      3.83x        0.015  same
+connectivity        4      0.166      3.16x        0.089  same
+fab_output          4      0.390      3.32x        0.068  same
+drc                 5      0.529      3.62x        0.096  same
+zone_fill           5      1.680      4.60x        0.022  same
+connectivity        5      0.141      3.72x        0.086  same
+fab_output          5      0.333      3.89x        0.071  same
+drc                 6      0.500      3.83x        0.113  same
+zone_fill           6      1.492      5.18x        0.032  same
+connectivity        6      0.130      4.06x        0.096  same
+fab_output          6      0.305      4.25x        0.082  same
 serial fraction fitted over threads 1,2,3,4,5,6
-fit drc           0.084
-fit zone_fill     0.054
-fit connectivity  0.087
-fit fab_output    0.071
+fit drc           0.099
+fit zone_fill     0.020
+fit connectivity  0.096
+fit fab_output    0.074
+serial fraction trend (2 to 6 threads, flag rise > 0.03)
+trend drc           0.085 -> 0.113 (+0.029) [0.085, 0.093, 0.095, 0.096, 0.113]
+trend zone_fill     0.008 -> 0.032 (+0.023) [0.008, 0.015, 0.015, 0.022, 0.032]
+trend connectivity  0.212 -> 0.096 (-0.117) [0.212, 0.056, 0.089, 0.086, 0.096]
+trend fab_output    0.073 -> 0.082 (+0.009) [0.073, 0.076, 0.068, 0.071, 0.082]

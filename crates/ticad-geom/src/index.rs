@@ -149,12 +149,21 @@ impl std::hash::Hasher for FxHasher {
 }
 pub type FastHash = std::hash::BuildHasherDefault<FxHasher>;
 
+const GRID_SHARDS: usize = 64;
+
+fn grid_shard(l: u8, cx: i32, cy: i32) -> usize {
+    let mut h = (l as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    h = (h ^ cx as u32 as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+    h = (h ^ cy as u32 as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+    ((h >> 32) as usize) & (GRID_SHARDS - 1)
+}
+
 pub struct CopperIndex {
     /// Every item: tracks, vias, pads, graphics, then zone fills (from `fills`, at `fill_base`).
     pub items: Vec<CopperItem>,
     cell: i64,
-    /// Grid of the non-fill items.
-    grid: HashMap<(u8, i32, i32), Vec<Entry>, FastHash>,
+    /// Sharded grid of the non-fill items.
+    grid: Vec<HashMap<(u8, i32, i32), Vec<Entry>, FastHash>>,
     /// Zone fills with their own grid (ids relative to `fill_base`). Fills change only when
     /// zones are refilled, so this part is shared between rebuilds after ordinary edits.
     fills: Arc<FillPart>,
@@ -201,60 +210,48 @@ impl FillPart {
             .filter(|(_, z)| z.keepout.is_none())
             .flat_map(|(zi, z)| z.fills.iter().enumerate().filter(|(_, (_, pts))| pts.len() >= 3).map(move |(k, (l, pts))| (zi, k, z, *l, pts)))
             .collect();
-        let items: Vec<CopperItem> = fills
+        let built: Vec<(CopperItem, Vec<((u8, i32, i32), u32)>)> = fills
             .par_iter()
-            .map(|&(zi, k, z, l, pts)| CopperItem {
-                item: ItemRef::ZoneFill { zone: zi as u32, fill: k as u32 },
-                net: z.net,
-                layers: LayerSet::single(l),
-                prims: Vec::new(),
-                fill: Some(Arc::new(FillPoly::new(pts.iter().map(|p| P::from(*p)).collect()))),
-                bbox: Rect::EMPTY,
-                hole_only: false,
-                alt_nets: Vec::new(),
+            .map(|&(zi, k, z, l, pts)| {
+                let fill = Arc::new(FillPoly::new(pts.iter().map(|p| P::from(*p)).collect()));
+                let mut bb = Rect::EMPTY;
+                let mut entries = Vec::new();
+                for e in 0..fill.pts.len() as u32 {
+                    let (a, b) = fill.edge(e);
+                    let r = Prim::Cap { a, b, r: 0.0 }.bbox();
+                    bb = bb.union(&r);
+                    cells(cell, &r, |cx, cy| {
+                        entries.push(((l.0, cx, cy), e));
+                    });
+                }
+                let it = CopperItem {
+                    item: ItemRef::ZoneFill { zone: zi as u32, fill: k as u32 },
+                    net: z.net,
+                    layers: LayerSet::single(l),
+                    prims: Vec::new(),
+                    fill: Some(fill),
+                    bbox: bb,
+                    hole_only: false,
+                    alt_nets: Vec::new(),
+                };
+                (it, entries)
             })
             .collect();
-        let mut part = FillPart { key: fills_key(b), items: Vec::with_capacity(items.len()), grid: HashMap::default(), by_layer: HashMap::new() };
-        for it in items {
+        let mut part = FillPart { key: fills_key(b), items: Vec::with_capacity(built.len()), grid: HashMap::default(), by_layer: HashMap::new() };
+        for (it, entries) in built {
             let id = part.items.len() as u32;
             for l in it.layers.iter() {
                 part.by_layer.entry(l.0).or_default().push(id);
             }
-            let it = insert_item(&mut part.grid, cell, id, it);
+            for (k, e) in entries {
+                part.grid.entry(k).or_default().push((id, e));
+            }
             part.items.push(it);
         }
         part
     }
 }
 
-/// Compute an item's bounding box and add its primitives (or fill edges) to `grid` under `id`.
-fn insert_item(grid: &mut HashMap<(u8, i32, i32), Vec<Entry>, FastHash>, cell: i64, id: u32, mut it: CopperItem) -> CopperItem {
-    let mut bb = Rect::EMPTY;
-    let mut boxes: Vec<(u32, Rect)> = Vec::new();
-    if let Some(f) = &it.fill {
-        for e in 0..f.pts.len() as u32 {
-            let (a, b) = f.edge(e);
-            let r = Prim::Cap { a, b, r: 0.0 }.bbox();
-            bb = bb.union(&r);
-            boxes.push((e, r));
-        }
-    } else {
-        for (k, p) in it.prims.iter().enumerate() {
-            let r = p.bbox();
-            bb = bb.union(&r);
-            boxes.push((k as u32, r));
-        }
-    }
-    it.bbox = bb;
-    for l in it.layers.iter() {
-        for (k, r) in &boxes {
-            cells(cell, r, |cx, cy| {
-                grid.entry((l.0, cx, cy)).or_default().push((id, *k));
-            });
-        }
-    }
-    it
-}
 
 /// Chord tolerance for arcs, nm.
 pub const ARC_ERR: f64 = 1_000.0;
@@ -536,11 +533,11 @@ impl CopperIndex {
             (items, fills)
         })?;
 
-        // 5. Compute bboxes and grid cell entries in parallel chunks, then insert into grid in batches.
+        // 5. Compute bboxes and sharded grid cell entries in parallel chunks, then build shards in parallel.
         let item_ranges: Vec<std::ops::Range<usize>> = (0..items.len()).step_by(GRID_CHUNK).map(|s| s..(s + GRID_CHUNK).min(items.len())).collect();
         let grid_batches = par_items(&item_ranges, ctx, |_, r, _| {
             let mut bboxes = Vec::with_capacity(r.len());
-            let mut entries: Vec<((u8, i32, i32), Entry)> = Vec::new();
+            let mut entries: Vec<Vec<((u8, i32, i32), Entry)>> = vec![Vec::new(); GRID_SHARDS];
             for id in r.clone() {
                 let it = &items[id];
                 let mut bb = Rect::EMPTY;
@@ -554,7 +551,7 @@ impl CopperIndex {
                 for l in it.layers.iter() {
                     for &(k, ref pr) in &boxes {
                         cells(CELL, pr, |cx, cy| {
-                            entries.push(((l.0, cx, cy), (id as u32, k)));
+                            entries[grid_shard(l.0, cx, cy)].push(((l.0, cx, cy), (id as u32, k)));
                         });
                     }
                 }
@@ -562,17 +559,17 @@ impl CopperIndex {
             (bboxes, entries)
         })?;
 
-        let mut grid: HashMap<(u8, i32, i32), Vec<Entry>, FastHash> = HashMap::with_capacity_and_hasher(1 << 16, FastHash::default());
-        // Insert batches in chunks of 1 (~2,000 items per task) so each task stays well under 50 ms.
-        for (bboxes, entries) in grid_batches {
-            let (g, bboxes) = one_task(ctx, move || {
-                let mut g = grid;
-                for (k, e) in entries {
+        let shard_ids: Vec<usize> = (0..GRID_SHARDS).collect();
+        let grid: Vec<HashMap<(u8, i32, i32), Vec<Entry>, FastHash>> = par_items(&shard_ids, ctx, |_, &s, _| {
+            let mut g: HashMap<(u8, i32, i32), Vec<Entry>, FastHash> = HashMap::with_capacity_and_hasher(1024, FastHash::default());
+            for (_, shards) in &grid_batches {
+                for &(k, e) in &shards[s] {
                     g.entry(k).or_default().push(e);
                 }
-                (g, bboxes)
-            })?;
-            grid = g;
+            }
+            g
+        })?;
+        for (bboxes, _) in grid_batches {
             for (id, bb) in bboxes {
                 items[id].bbox = bb;
             }
@@ -621,7 +618,7 @@ impl CopperIndex {
         let fg = &self.fills.grid;
         let base = self.fill_base;
         self.for_cells(r, |cx, cy| {
-            if let Some(v) = self.grid.get(&(layer.0, cx, cy)) {
+            if let Some(v) = self.grid[grid_shard(layer.0, cx, cy)].get(&(layer.0, cx, cy)) {
                 out.extend_from_slice(v);
             }
             if let Some(v) = fg.get(&(layer.0, cx, cy)) {
@@ -633,7 +630,7 @@ impl CopperIndex {
     /// Like `query`, but only non-fill items.
     pub fn query_nonfill(&self, layer: LayerId, r: &Rect, out: &mut Vec<Entry>) {
         self.for_cells(r, |cx, cy| {
-            if let Some(v) = self.grid.get(&(layer.0, cx, cy)) {
+            if let Some(v) = self.grid[grid_shard(layer.0, cx, cy)].get(&(layer.0, cx, cy)) {
                 out.extend_from_slice(v);
             }
         });

@@ -3,9 +3,9 @@
 //!
 //! Each operation (full DRC, full zone fill, connectivity rebuild, fabrication output) runs as one
 //! job on a scheduler with the given number of workers, so the one-thread run is the same code on
-//! a pool of one. Only the operation is timed: load and index build are reported separately and
-//! not bounded. Results are hashed after the timer stops. Timed runs are wrapped in the
-//! quiet-machine wait by the caller (T1.151); this module never waits.
+//! a pool of one. Full DRC includes building the spatial index; board load (file parsing) is
+//! reported separately and not bounded. Results are hashed after the timer stops. Timed runs are
+//! wrapped in the quiet-machine wait by the caller (T1.151); this module never waits.
 //!
 //! Cold-start costs (first-touch page faults, malloc arena growth, cache misses on the freshly
 //! loaded board, `OnceLock` initialisation such as the glyph table) must not land on the
@@ -46,6 +46,9 @@ pub const OPS: [&str; 4] = ["drc", "zone_fill", "connectivity", "fab_output"];
 /// machine one foreign burst can slow every repeat of a short operation (connectivity takes about
 /// 0.13 s at six workers), and interference only ever adds time, so more repeats only remove noise.
 pub const REPEATS: usize = 7;
+
+/// Maximum allowed rise in per-count serial fraction from 2 threads to P before flagging (T1.164).
+pub const TREND_MAX_RISE: f64 = 0.03;
 
 /// One operation at one worker count.
 #[derive(Clone, Debug, PartialEq)]
@@ -163,7 +166,7 @@ impl Scale {
         let mode = if self.timed { "timed" } else { "identity-only" };
         let _ = writeln!(s, "board {} ({mode})", self.board);
         let _ = writeln!(s, "load {:.3} s (not bounded)", self.load_secs);
-        let _ = writeln!(s, "index build {:.3} s (not bounded)", self.index_secs);
+        let _ = writeln!(s, "index build {:.3} s (included in drc)", self.index_secs);
         if self.timed {
             let max = self.bound_threads();
             let _ = writeln!(s, "speed-up bound applies at {max} threads (cores available {})", self.cores);
@@ -186,7 +189,17 @@ impl Scale {
         fit_serial(&points)
     }
 
-    /// One line per operation with its fitted serial fraction, for the report.
+    /// Per-count serial fraction trend from 2 threads to the largest count `P` (`P > 2`) for `op`:
+    /// returns `(s_at_2, s_at_p, flagged)` where `flagged` is true when `s_at_p - s_at_2 > TREND_MAX_RISE`.
+    pub fn serial_trend(&self, op: &str) -> Option<(f64, f64, bool)> {
+        let s2 = self.rows.iter().find(|r| r.op == op && r.threads == 2)?.serial?;
+        let max_row = self.rows.iter().filter(|r| r.op == op && r.threads > 2).max_by_key(|r| r.threads)?;
+        let sp = max_row.serial?;
+        Some((s2, sp, sp - s2 > TREND_MAX_RISE))
+    }
+
+    /// One line per operation with its fitted serial fraction, plus the per-count serial fraction
+    /// trend from 2 threads to P, for the report.
     pub fn fit_text(&self) -> String {
         let counts: Vec<String> = self.rows.iter().filter(|r| r.op == OPS[0]).map(|r| r.threads.to_string()).collect();
         let mut s = format!("serial fraction fitted over threads {}\n", counts.join(","));
@@ -197,6 +210,27 @@ impl Scale {
                 }
                 None => {
                     let _ = writeln!(s, "fit {op:<12}  -");
+                }
+            }
+        }
+        let max = self.bound_threads();
+        if max > 2 {
+            let _ = writeln!(s, "serial fraction trend (2 to {max} threads, flag rise > {TREND_MAX_RISE:.2})");
+            for op in OPS {
+                if let Some((s2, sp, flagged)) = self.serial_trend(op) {
+                    let rise = sp - s2;
+                    let seq: Vec<String> = self
+                        .rows
+                        .iter()
+                        .filter(|r| r.op == op && r.threads >= 2)
+                        .filter_map(|r| r.serial.map(|v| format!("{v:.3}")))
+                        .collect();
+                    let warn = if flagged {
+                        format!("  WARNING: rose by more than {TREND_MAX_RISE:.2}")
+                    } else {
+                        String::new()
+                    };
+                    let _ = writeln!(s, "trend {op:<12}  {s2:.3} -> {sp:.3} ({rise:+.3}) [{}]{warn}", seq.join(", "));
                 }
             }
         }
@@ -337,8 +371,8 @@ fn run_ops(board: &std::sync::Arc<ticad_model::Board>, idx: &std::sync::Arc<Copp
         timings.push(Timing { op, threads, secs, hash: hash_out(&out)? });
         Ok(())
     };
-    let (b, i) = (board.clone(), idx.clone());
-    run("drc", Box::new(move || Ok(Out::Drc(ticad_drc::run(&b, &i, &ticad_drc::DrcOptions::default())))))?;
+    let b = board.clone();
+    run("drc", Box::new(move || Ok(Out::Drc(ticad_drc::run_board(&b, &ticad_drc::DrcOptions::default())))))?;
     let b = board.clone();
     run("zone_fill", Box::new(move || Ok(Out::Fill(ticad_zone::fill_all(&b).0))))?;
     let (b, i) = (board.clone(), idx.clone());
