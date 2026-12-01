@@ -325,8 +325,12 @@ struct Unit {
     gaps: Polys,
     spokes: Polys,
     strips: Vec<Rect>,
-    /// The knockout rings with their vertical extents, kept for the strips of a tall zone.
-    knock_rings: Vec<(f64, f64, Vec<P>)>,
+    /// The knockout rings of a tall zone in groups ([`KnockSet::groups`]), with the vertical
+    /// extent of each group, kept for its strips.
+    knock_rings: Vec<KnockGroup>,
+    /// Whether the groups may be clipped apart (in chunks) and the pieces still unite to the
+    /// clip of all the rings together.
+    knock_split: bool,
     knock_pieces: Vec<Polys>,
     fill: Polys,
     open: Option<OpenStrips>,
@@ -387,24 +391,18 @@ fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, pairs: &[(usize, Laye
     // 1. The knockouts, gaps and spokes of each unit (the strips of a tall zone are cut here).
     let units: Vec<Unit> = par_items(pairs, ctx, |_, &(zi, l), _| prepare_unit(b, idx, res, zi, l, board, done, span))?;
     // 2. Knockout strips of the tall zones, chunked so no single clip task takes thousands of rings.
-    const CLIP_CHUNK: usize = 512;
     let mut tasks: Vec<(usize, usize, Vec<usize>)> = Vec::new();
     for (i, u) in units.iter().enumerate() {
         if !u.tall() {
             continue;
         }
         for (s, rect) in u.strips.iter().enumerate() {
-            let (y0, y1) = (rect.min.y as f64, rect.max.y as f64);
-            let near: Vec<usize> = u.knock_rings.iter().enumerate().filter(|(_, (lo, hi, _))| *hi >= y0 && *lo <= y1).map(|(ri, _)| ri).collect();
-            for chunk in near.chunks(CLIP_CHUNK) {
-                tasks.push((i, s, chunk.to_vec()));
+            for chunk in knock_chunks(&u.knock_rings, u.knock_split, rect) {
+                tasks.push((i, s, chunk));
             }
         }
     }
-    let pieces = par_items(&tasks, ctx, |_, (i, s, ring_ids), _| {
-        let near: Vec<Vec<P>> = ring_ids.iter().map(|&ri| units[*i].knock_rings[ri].2.clone()).collect();
-        poly::intersection(Polys::from(near), Polys::ring(&rect_ring(units[*i].strips[*s])), Rule::NonZero)
-    })?;
+    let pieces = par_items(&tasks, ctx, |_, (i, s, group_ids), _| clip_groups(&units[*i].knock_rings, group_ids, &units[*i].strips[*s]))?;
     let mut units = units;
     for ((i, _, _), piece) in tasks.iter().zip(pieces) {
         units[*i].knock_pieces.push(piece);
@@ -602,6 +600,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
         spokes: Polys::new(),
         strips: Vec::new(),
         knock_rings: Vec::new(),
+        knock_split: false,
         knock_pieces: Vec::new(),
         fill: Polys::new(),
         open: None,
@@ -622,7 +621,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
         }
     }
     let max_clear = res.max_clearance(b).max(5_000_000);
-    let mut knock = Polys::new();
+    let mut knock = KnockSet::default();
     // Thermal-gap rings: removed from the fill but *not* from the spokes that cross them.
     let mut gaps = Polys::new();
     let mut spokes = Polys::new();
@@ -637,7 +636,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
         if it.hole_only {
             let hc = res.hole_clearance(b, zs, false, them, true, Some(l)).max(z.clearance) as f64;
             for p in &it.prims {
-                knock.extend(prim_shape(p, hc));
+                knock.add_prim(p, hc);
             }
             continue;
         }
@@ -650,7 +649,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
                     ZoneConnection::None => {
                         let c = res.clearance(b, zs, them, Some(l)).max(z.clearance) as f64;
                         for pr in &it.prims {
-                            knock.extend(prim_shape(pr, c));
+                            knock.add_prim(pr, c);
                         }
                     }
                     _ => {
@@ -695,7 +694,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
         // An anti-pad replaces the copper inflated by the rule clearance.
         if let Some(ap) = anti_pad_prims(b, it.item, l) {
             for pr in &ap {
-                knock.extend(prim_shape(pr, 0.0));
+                knock.add_prim(pr, 0.0);
             }
             continue;
         }
@@ -710,11 +709,11 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
             _ => None,
         };
         if let Some(bx) = text_box {
-            knock.extend(poly::offset_ring(&bx, c + knock_margin()));
+            knock.add(poly::offset_ring(&bx, c + knock_margin()));
             continue;
         }
         for pr in &it.prims {
-            knock.extend(prim_shape(pr, c));
+            knock.add_prim(pr, c);
         }
     }
     // NPTH holes: hole clearance.
@@ -731,7 +730,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
                 // Pad (or footprint) local clearance wins; otherwise the hole clearance.
                 let me = Subject { item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 }, net: p.net, prims: &[] };
                 let r = d.size.0.min(d.size.1) as f64 / 2.0 + p.effective(f).clearance.unwrap_or_else(|| res.hole_clearance(b, zs, false, me, true, Some(l))) as f64;
-                knock.extend(prim_shape(&Prim::Cap { a: P::from(c), b: P::from(c), r: 0.0 }, r));
+                knock.add_prim(&Prim::Cap { a: P::from(c), b: P::from(c), r: 0.0 }, r);
             }
         }
     }
@@ -740,7 +739,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
         if let Some(k) = &kz.keepout {
             if k.copperpour && kz.layers.contains(l) {
                 for r in &kz.outline {
-                    knock.push_ring(&r.iter().map(|p| P::from(*p)).collect::<Vec<_>>());
+                    knock.add_raw(&r.iter().map(|p| P::from(*p)).collect::<Vec<_>>());
                 }
             }
         }
@@ -753,7 +752,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
             // board minimum), not just their local clearances.
             // +1 um: the inflated polygon's arcs are approximated inside the true curve.
             let c = res.clearance(b, zs, zone_subject(*oz, o), Some(l)).max(z.clearance).max(o.clearance) as f64 + 1_000.0;
-            knock.extend(poly::offset(polys.clone(), c, Join::Round));
+            knock.add(poly::offset(polys.clone(), c, Join::Round));
         }
     }
     // The strip path keeps only the part of the knockouts inside `zb`. That is enough: `region`
@@ -764,9 +763,9 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
         strips = strip_rects(zb, (span / 4).max(1));
     }
     if strips.len() > 1 {
-        unit.knock_rings = ring_extents(std::mem::take(&mut knock));
+        (unit.knock_rings, unit.knock_split) = knock.groups();
     } else {
-        unit.knock = knock;
+        unit.knock = knock.polys;
     }
     unit.region = region;
     unit.gaps = gaps;
@@ -775,10 +774,153 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
     unit
 }
 
-/// Most vertices of the fill that one tile of [`open_plan`] is meant to take.
-const OPEN_STRIP_VERTICES: usize = 75;
-/// Most tiles [`open_plan`] cuts a fill into.
-const OPEN_STRIPS_MAX: usize = 1024;
+/// A group of knockout rings with its vertical extent (lowest and highest y).
+type KnockGroup = (f64, f64, Vec<Vec<P>>);
+
+/// Most knockout rings one clip task of a tall zone's strip takes (a group is never split).
+const CLIP_CHUNK: usize = 512;
+
+/// The knockout rings of one unit, with the source of each run of rings, so that a tall zone can
+/// cut them into groups that are safe to clip apart ([`KnockSet::groups`]).
+#[derive(Default)]
+struct KnockSet {
+    polys: Polys,
+    /// `(end, clean)` for each source, in order: the source's rings end at ring `end`. A clean
+    /// source is Clipper output or a generated circle: its outer rings are positive, simple, and
+    /// its holes lie inside them. Other sources are rings as found in the board (any orientation).
+    srcs: Vec<(usize, bool)>,
+}
+
+impl KnockSet {
+    /// The rings of a Clipper result (or of a generated circle).
+    fn add(&mut self, p: Polys) {
+        self.polys.extend(p);
+        self.srcs.push((self.polys.len(), true));
+    }
+
+    /// One ring as found in the board.
+    fn add_raw(&mut self, ring: &[P]) {
+        self.polys.push_ring(ring);
+        self.srcs.push((self.polys.len(), false));
+    }
+
+    /// [`prim_shape`]`(p, extra)`: a polygon prim that is not inflated is the board's own ring.
+    fn add_prim(&mut self, p: &Prim, extra: f64) {
+        match p {
+            Prim::Poly { pts } if extra <= 0.0 => self.add_raw(pts),
+            _ => self.add(prim_shape(p, extra)),
+        }
+    }
+
+    /// The rings in groups, in source order, and whether the groups may be clipped apart. The
+    /// union of the non-zero clips of a split of the rings equals the non-zero clip of all of them
+    /// when the winding number of every part of the split is never negative. So a group is a
+    /// single positive simple ring, or an outer ring of a Clipper result with the holes inside it
+    /// (a hole clipped without its outer would knock out the hole: T1.158 review). A negative or
+    /// self-crossing ring from the board, or a hole of a Clipper result left without an outer,
+    /// makes the split unsafe (`false`): the strip then clips all its rings in one task.
+    fn groups(self) -> (Vec<KnockGroup>, bool) {
+        let mut rings = self.polys.rings().into_iter();
+        let mut out: Vec<KnockGroup> = Vec::new();
+        let mut split = true;
+        let mut start = 0;
+        let push = |rs: Vec<Vec<P>>, out: &mut Vec<KnockGroup>| {
+            let (lo, hi) = rs.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
+            out.push((lo, hi, rs));
+        };
+        for &(end, clean) in &self.srcs {
+            let src: Vec<Vec<P>> = rings.by_ref().take(end - start).collect();
+            start = end;
+            if !clean {
+                for r in src {
+                    split &= poly::ring_area(&r) > 0.0 && ring_simple(&r);
+                    push(vec![r], &mut out);
+                }
+            } else if src.iter().all(|r| poly::ring_area(r) >= 0.0) {
+                for r in src {
+                    push(vec![r], &mut out);
+                }
+            } else {
+                let n = src.len();
+                let src = Polys::from(src);
+                let isl = poly::islands(&src);
+                let kept: usize = isl.iter().map(|(_, hs)| 1 + hs.len()).sum();
+                if kept != n {
+                    split = false;
+                    push(src.rings(), &mut out);
+                    continue;
+                }
+                for (o, hs) in isl {
+                    let mut g = Vec::with_capacity(1 + hs.len());
+                    g.push(o);
+                    g.extend(hs);
+                    push(g, &mut out);
+                }
+            }
+        }
+        (out, split)
+    }
+}
+
+/// Is the closed ring `pts` simple (no two non-adjacent edges meet)? Rings over 512 vertices
+/// count as not simple: the check is quadratic, and the answer only gates a speed-up.
+fn ring_simple(pts: &[P]) -> bool {
+    let n = pts.len();
+    if n < 3 || n > 512 {
+        return false;
+    }
+    for i in 0..n {
+        let (a, b) = (pts[i], pts[(i + 1) % n]);
+        for j in i + 2..n {
+            if i == 0 && j == n - 1 {
+                continue;
+            }
+            if ticad_geom::prim::seg_intersect(a, b, pts[j], pts[(j + 1) % n]) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// The clip tasks of strip `s` of a tall zone: the indices of the knockout groups whose extent
+/// overlaps it, in chunks of about [`CLIP_CHUNK`] rings (whole groups), or in one chunk when the
+/// groups must not be clipped apart.
+fn knock_chunks(groups: &[KnockGroup], split: bool, s: &Rect) -> Vec<Vec<usize>> {
+    let (y0, y1) = (s.min.y as f64, s.max.y as f64);
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    let mut cur: Vec<usize> = Vec::new();
+    let mut n = 0;
+    for (gi, (lo, hi, rs)) in groups.iter().enumerate() {
+        if *hi < y0 || *lo > y1 {
+            continue;
+        }
+        cur.push(gi);
+        n += rs.len();
+        if split && n >= CLIP_CHUNK {
+            out.push(std::mem::take(&mut cur));
+            n = 0;
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// The part of the knockout groups `ids` inside strip `s`.
+fn clip_groups(groups: &[KnockGroup], ids: &[usize], s: &Rect) -> Polys {
+    let near: Vec<Vec<P>> = ids.iter().flat_map(|&gi| groups[gi].2.iter().cloned()).collect();
+    poly::intersection(Polys::from(near), Polys::ring(&rect_ring(*s)), Rule::NonZero)
+}
+
+/// Most vertices of the fill that one tile of [`open_plan`] is meant to take. The round joins of
+/// the opening turn each corner into many arc points, so a tile's work grows much faster than its
+/// vertex count: at 75 a reference-board tile took 20 to 35 ms, at 15 about 1 ms of CPU (T1.158
+/// review: the scheduler's tasks must stay well under 50 ms).
+const OPEN_STRIP_VERTICES: usize = 15;
+/// Most tiles [`open_plan`] cuts a fill into (the reference board's layers take about 3000).
+const OPEN_STRIPS_MAX: usize = 4096;
 
 /// A fill's opening cut into 2D tiles: the data each tile task reads.
 struct OpenStrips {
@@ -1091,4 +1233,105 @@ fn remove_islands(b: &Board, idx: &CopperIndex, z: &Zone, l: LayerId, fill: Poly
     }
     let _ = b;
     Polys::from(keep)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MM: f64 = 1_000_000.0;
+
+    fn area(p: &Polys) -> f64 {
+        p.rings().iter().map(|r| poly::ring_area(r)).sum()
+    }
+
+    /// Area where `a` and `b` differ.
+    fn xor_area(a: &Polys, b: &Polys) -> f64 {
+        let x = poly::union(poly::difference(a.clone(), b.clone(), Rule::NonZero), poly::difference(b.clone(), a.clone(), Rule::NonZero), Rule::NonZero);
+        x.rings().iter().map(|r| poly::ring_area(r).abs()).sum()
+    }
+
+    /// A 100 x 10 mm higher-priority fill with 125 x 12 square holes, inflated by a clearance as
+    /// `prepare_unit` does: one outer ring and 1500 holes.
+    fn holed_offset() -> Polys {
+        let sq = |x0: f64, y0: f64, s: f64| vec![P::new(x0, y0), P::new(x0 + s, y0), P::new(x0 + s, y0 + s), P::new(x0, y0 + s)];
+        let mut p = Polys::ring(&[P::new(0.0, 0.0), P::new(100.0 * MM, 0.0), P::new(100.0 * MM, 10.0 * MM), P::new(0.0, 10.0 * MM)]);
+        for gy in 0..12 {
+            for gx in 0..125 {
+                let mut h = sq(0.15 * MM + gx as f64 * 0.8 * MM, 0.2 * MM + gy as f64 * 0.8 * MM, 0.5 * MM);
+                h.reverse();
+                p.push_ring(&h);
+            }
+        }
+        poly::offset(poly::union_all(p), 0.1 * MM, Join::Round)
+    }
+
+    /// A knockout set with 300 pad circles, the holed fill, then 300 more circles: well over
+    /// `CLIP_CHUNK` rings, with the fill's outer and holes straddling a chunk boundary of the
+    /// plain ring order.
+    fn knock_set() -> KnockSet {
+        let mut k = KnockSet::default();
+        let circles = |k: &mut KnockSet, seed: u64| {
+            for i in 0..300u64 {
+                let h = (i + seed).wrapping_mul(0x9e3779b97f4a7c15);
+                let (x, y) = ((h % 1000) as f64 * 0.1 * MM, ((h >> 20) % 100) as f64 * 0.1 * MM);
+                let c = P::new(x, y);
+                k.add_prim(&Prim::Cap { a: c, b: c, r: 0.0 }, 0.15 * MM);
+            }
+        };
+        circles(&mut k, 0);
+        k.add(holed_offset());
+        circles(&mut k, 7_000);
+        k
+    }
+
+    // T1.158 review: a hole of a higher-priority fill clipped in another chunk than its outer
+    // knocked out the lower-priority zone's fill inside the hole.
+    #[test]
+    fn knock_chunks_keep_holes_with_their_outer() {
+        let k = knock_set();
+        let flat = k.polys.rings();
+        assert!(flat.len() > 3 * CLIP_CHUNK, "{} rings", flat.len());
+        let strip = Rect { min: Point::new(-1_000_000, 2_000_000), max: Point::new(101_000_000, 6_000_000) };
+        let all: Vec<(f64, f64, Vec<P>)> = ring_extents(k.polys.clone());
+        let (whole, n) = clip_strip(&all, &strip);
+        assert!(n > CLIP_CHUNK, "{n} rings in the strip");
+        let whole = poly::union_all(whole);
+
+        let (groups, split) = k.groups();
+        assert!(split, "the knockouts are Clipper output and circles: safe to split");
+        let chunks = knock_chunks(&groups, split, &strip);
+        assert!(chunks.len() > 1, "the strip is clipped in {} chunks", chunks.len());
+        let mut joined = Polys::new();
+        for c in &chunks {
+            joined.extend(clip_groups(&groups, c, &strip));
+        }
+        let chunked = poly::union_all(joined);
+        let a = area(&whole);
+        assert!(xor_area(&chunked, &whole) <= a * 1e-9, "chunked knockouts differ from the unchunked clip");
+
+        // The plain ring chunking (the bug) loses the holes that land in a chunk of their own.
+        let mut naive = Polys::new();
+        for c in all.chunks(CLIP_CHUNK) {
+            naive.extend(clip_strip(c, &strip).0);
+        }
+        assert!(xor_area(&poly::union_all(naive), &whole) > 0.5 * MM * MM, "the test must catch a split hole");
+    }
+
+    #[test]
+    fn knock_groups_unsafe_for_clockwise_board_rings() {
+        let mut k = KnockSet::default();
+        let ring = vec![P::new(0.0, 0.0), P::new(MM, 0.0), P::new(MM, MM), P::new(0.0, MM)];
+        k.add_raw(&ring);
+        assert!(k.groups().1, "a counter-clockwise square is safe");
+        let mut k = KnockSet::default();
+        k.add_raw(&ring.iter().rev().copied().collect::<Vec<_>>());
+        let (groups, split) = k.groups();
+        assert!(!split, "a clockwise ring must not be clipped apart from the rest");
+        let strip = Rect { min: Point::new(-10, -10), max: Point::new(2_000_000, 2_000_000) };
+        assert_eq!(knock_chunks(&groups, split, &strip).len(), 1);
+        let mut k = KnockSet::default();
+        k.add_raw(&[P::new(0.0, 0.0), P::new(MM, MM), P::new(MM, 0.0), P::new(0.0, MM)]);
+        assert!(!k.groups().1, "a self-crossing ring is not safe");
+    }
 }

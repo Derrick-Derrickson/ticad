@@ -167,7 +167,7 @@ pub fn union_seam(a: Polys, b: Polys, ra: &Rect, rb: &Rect) -> Polys {
 /// Stitches `a` and `b` along a shared horizontal seam `y = coord` (or vertical `x = coord` when
 /// `rotate` is true, using the orientation-preserving 90-degree rotation `(x, y) -> (-y, x)`).
 fn seam_stitch(a: Polys, b: Polys, coord: i64, rotate: bool) -> Polys {
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
     let to_pt = |q: &clipper2::Point<One>| -> (i64, i64) {
         let (x, y) = (q.x() as i64, q.y() as i64);
         if rotate { (-y, x) } else { (x, y) }
@@ -211,7 +211,9 @@ fn seam_stitch(a: Polys, b: Polys, coord: i64, rotate: bool) -> Polys {
     xs.sort_unstable();
     xs.dedup();
 
-    let mut counts: HashMap<(i64, i64), i32> = HashMap::new();
+    // Ordered: the seam edges are pushed in x order, so the ring walk below (whose ties go to the
+    // first candidate edge) does not depend on hash order (ARCH_CORE_009).
+    let mut counts: BTreeMap<(i64, i64), i32> = BTreeMap::new();
     for (p0, p1) in seam_edges {
         let (x_lo, x_hi, dir) = if p0.0 < p1.0 { (p0.0, p1.0, 1) } else { (p1.0, p0.0, -1) };
         let i0 = xs.binary_search(&x_lo).expect("seam endpoint in xs");
@@ -234,6 +236,7 @@ fn seam_stitch(a: Polys, b: Polys, coord: i64, rotate: bool) -> Polys {
         }
     }
 
+    // Lookups only: each vertex's candidate list is in edge order.
     let mut adj: HashMap<(i64, i64), Vec<usize>> = HashMap::with_capacity(edges.len());
     for (idx, &(p0, _)) in edges.iter().enumerate() {
         adj.entry(p0).or_default().push(idx);
@@ -575,5 +578,26 @@ mod tests {
         let vgot = seam_stitch(va, vb_diff, 100, true);
         assert!((total_area(&vgot) - total_area(&vexpected)).abs() < 1e-6, "vert area mismatch");
         assert_eq!(vgot.0.len(), vexpected.0.len(), "vert ring count mismatch");
+    }
+
+    // T1.158 review: the seam edges came from a HashMap in hash order (a new random seed per
+    // map), and the ring walk takes the first of tied candidates. The edges are now in x order;
+    // this guards that repeated stitches give the same rings.
+    #[test]
+    fn seam_stitch_output_does_not_depend_on_hash_order() {
+        // Twenty separate bars crossing the seam at y = 100: twenty seam spans, many rings.
+        let (mut a, mut b) = (Polys::new(), Polys::new());
+        for i in 0..20 {
+            let x = i * 30;
+            a.extend(rect_poly(x, 0, x + 20, 100));
+            b.extend(rect_poly(x, 100, x + 20, 200));
+            b.extend(rect_poly(x + 5, 150, x + 15, 160));
+        }
+        let rings = |p: Polys| p.rings();
+        let first = rings(seam_stitch(a.clone(), b.clone(), 100, false));
+        assert_eq!(first.len(), 40);
+        for _ in 0..20 {
+            assert_eq!(rings(seam_stitch(a.clone(), b.clone(), 100, false)), first);
+        }
     }
 }

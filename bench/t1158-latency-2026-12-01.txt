@@ -1,0 +1,41 @@
+T1.158 review fixes: ticad bench latency on the reference board, 2026-12-01
+==========================================================================
+
+Board: `ticad bench refboard OUT` (20000 components, 200000 tracks, 32 layers, seed 1;
+8 GND zones, min_thickness 0.2 mm, 523 x 266 mm). Release build of branch plan/T1.158 with
+the review fixes (opening tiles OPEN_STRIP_VERTICES 75 -> 15, OPEN_STRIPS_MAX 1024 -> 4096;
+silk chunks 2000/500 -> 400/100/200 items). Machine: 12 logical CPUs (6 physical).
+
+Command (each run):
+  ticad bench latency ref.kicad_pcb --wait-quiet 600 --quiet-cpu 20 --quiet-run-queue 6 --quiet-gpu 100
+
+Strict runs (quiet wait valid every time, no voided attempt), 12 worker threads (the default):
+
+run  snapshot max (idle / loaded)  interactive start max   longest DRC or fill task           bound 50 ms
+1    0.041 / 0.045 ms              12.305 ms (19 jobs)     46.300 ms  ticad-zone lib.rs:382   met
+2    4.753 / 0.057 ms               2.718 ms (20 jobs)     52.282 ms  ticad-drc lib.rs:611    MISSED
+3    0.034 / 0.051 ms               2.467 ms (20 jobs)     54.051 ms  ticad-zone lib.rs:523   MISSED
+
+Diagnostic run, same quiet settings, `--threads 10` (two logical CPUs left for the query and
+interactive threads and the rest of the machine):
+
+10t  0.048 / 0.047 ms              12.149 ms (18 jobs)     27.558 ms  ticad-geom index.rs:472  met
+
+Where the time goes (looser quiet settings, per-task wall time split with
+/proc/thread-self/schedstat into CPU time and run-queue wait; a temporary trace, not committed):
+- Opening tiles (zone lib.rs:523, open_strip): at 75 vertices per tile a tile took 20-35 ms;
+  the round joins turn each corner into hundreds of arc points. At 15 vertices per tile (about
+  3000 tiles per layer) a tile takes about 1 ms of CPU. Its long wall times (20-28 ms) were
+  run-queue waits (e.g. "28.6 ms: cpu 1.0, wait 28.0").
+- Silk footprint chunks (drc silk.rs, 500 footprints) took up to 32 ms; at 100 they are no
+  longer among the long tasks.
+- The longest CPU-bound tasks left are serial stretches of 15-23 ms CPU: the copper index item
+  concatenation (geom index.rs:472), the DRC tile bucketing (drc lib.rs:611), the MST
+  (conn mst.rs:272) and a zone unit's knockout build (zone lib.rs:392).
+- With 12 workers on 12 logical CPUs the process keeps 12-13 threads runnable (sampled), so any
+  other runnable thread on the machine preempts a worker; the over-50 ms tasks above are such
+  waits on top of short tasks. With 10 workers the longest task was 27.6 ms.
+
+Verdict: the per-task bound is NOT met with margin at the default 12 threads (2 of 3 strict
+runs over 50 ms, all from run-queue waits on top of tasks of at most about 23 ms CPU). It is met
+(27.6 ms) when the bench leaves two logical CPUs free.

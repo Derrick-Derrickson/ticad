@@ -8,6 +8,15 @@ use ticad_geom::prim::{gap, pt_in_poly, Prim, P};
 use ticad_geom::ItemRef;
 use ticad_model::*;
 
+/// Board graphics or texts per silk task. The chunks only bound the task length (T1.158: a task
+/// must stay well under the 50 ms the scheduler allows on the reference board); the outputs are
+/// joined in chunk order, so the result does not depend on them.
+const SILK_CHUNK_GRAPHICS: usize = 400;
+/// Footprints per silk task (each holds several silk graphics and pads).
+const SILK_CHUNK_FOOTPRINTS: usize = 100;
+/// Silk items per check task.
+const SILK_CHUNK_ITEMS: usize = 200;
+
 struct SilkItem {
     item: ItemRef,
     layer: LayerId,
@@ -29,7 +38,7 @@ fn outline_font(g: &Graphic) -> bool {
 /// silk item of the board).
 fn silk_items_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<SilkItem>, Cancelled> {
     let silk = |l: LayerId| l == LayerId::F_SILKS || l == LayerId::B_SILKS;
-    let mut v: Vec<SilkItem> = par_chunks(b.graphics.len(), 2000, ctx, |r| {
+    let mut v: Vec<SilkItem> = par_chunks(b.graphics.len(), SILK_CHUNK_GRAPHICS, ctx, |r| {
         let mut out = Vec::new();
         for i in r {
             let g = &b.graphics[i];
@@ -43,7 +52,7 @@ fn silk_items_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<SilkItem>, Cancelle
         }
         out
     })?;
-    v.extend(par_chunks(b.texts.len(), 2000, ctx, |r| {
+    v.extend(par_chunks(b.texts.len(), SILK_CHUNK_GRAPHICS, ctx, |r| {
         let mut out = Vec::new();
         for i in r {
             let t = &b.texts[i];
@@ -57,7 +66,7 @@ fn silk_items_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<SilkItem>, Cancelle
         }
         out
     })?);
-    v.extend(par_chunks(b.footprints.len(), 500, ctx, |r| {
+    v.extend(par_chunks(b.footprints.len(), SILK_CHUNK_FOOTPRINTS, ctx, |r| {
         let mut out = Vec::new();
         for fi in r {
             let f = &b.footprints[fi];
@@ -124,7 +133,7 @@ pub(crate) fn silk_edge_clearance_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec
     }
     let req = b.rules.min_silk_clearance as f64;
     let items = silk_items_in(b, ctx)?;
-    par_chunks(items.len(), 500, ctx, |r| {
+    par_chunks(items.len(), SILK_CHUNK_ITEMS, ctx, |r| {
         let mut out = Vec::new();
         for s in &items[r] {
             let mut best: Option<(f64, ItemRef)> = None;
@@ -162,7 +171,7 @@ pub(crate) fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Vi
     let req = b.rules.min_silk_clearance.max(0) as f64;
     // Mask openings per side: (pad, prims grown by the mask margin, bbox).
     type Opening = (ItemRef, LayerId, Vec<Prim>, Rect);
-    let mut openings: Vec<Opening> = par_chunks(b.footprints.len(), 500, ctx, |r| {
+    let mut openings: Vec<Opening> = par_chunks(b.footprints.len(), SILK_CHUNK_FOOTPRINTS, ctx, |r| {
         let mut out: Vec<Opening> = Vec::new();
         for fi in r {
             let f = &b.footprints[fi];
@@ -201,7 +210,7 @@ pub(crate) fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Vi
         LayerId::B_MASK => Some(LayerId::B_SILKS),
         _ => None,
     };
-    openings.extend(par_chunks(b.graphics.len(), 2000, ctx, |r| {
+    openings.extend(par_chunks(b.graphics.len(), SILK_CHUNK_GRAPHICS, ctx, |r| {
         let mut out = Vec::new();
         for i in r {
             let g = &b.graphics[i];
@@ -214,7 +223,7 @@ pub(crate) fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Vi
         }
         out
     })?);
-    openings.extend(par_chunks(b.texts.len(), 2000, ctx, |r| {
+    openings.extend(par_chunks(b.texts.len(), SILK_CHUNK_GRAPHICS, ctx, |r| {
         let mut out = Vec::new();
         for i in r {
             let t = &b.texts[i];
@@ -227,7 +236,7 @@ pub(crate) fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Vi
         }
         out
     })?);
-    openings.extend(par_chunks(b.footprints.len(), 500, ctx, |r| {
+    openings.extend(par_chunks(b.footprints.len(), SILK_CHUNK_FOOTPRINTS, ctx, |r| {
         let mut out = Vec::new();
         for fi in r {
             let f = &b.footprints[fi];
@@ -247,7 +256,7 @@ pub(crate) fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Vi
     // that order, so its violations come out in the order of the full scan.
     let grid = one_task(ctx, || OpeningGrid::new(&openings, req as Nm + 1))?;
     let items = silk_items_in(b, ctx)?;
-    par_chunks(items.len(), 500, ctx, |r| {
+    par_chunks(items.len(), SILK_CHUNK_ITEMS, ctx, |r| {
         let mut out = Vec::new();
         for s in &items[r] {
             for k in grid.near(s.layer, &s.bbox) {
