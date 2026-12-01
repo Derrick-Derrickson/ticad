@@ -143,6 +143,12 @@ pub fn run(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
     run_with(b, idx, opt, None)
 }
 
+/// Full DRC including the spatial index build.
+pub fn run_board(b: &Board, opt: &DrcOptions) -> Vec<Violation> {
+    let idx = CopperIndex::build(b);
+    run(b, &idx, opt)
+}
+
 /// Full DRC; the copper-clearance search runs on the GPU when `gpu` is given.
 pub fn run_with(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_gpu::CapsuleBroadphase>) -> Vec<Violation> {
     run_core(b, idx, opt, gpu, &NoCtx).expect("no cancellation")
