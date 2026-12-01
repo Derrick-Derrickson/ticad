@@ -94,14 +94,16 @@ impl Pair {
 
 type Seg = (String, (f64, f64), (f64, f64), f64);
 
-fn fingerprint(e: &Engine) -> (Vec<(String, Point, Point, i64, u32)>, usize) {
+type TrackFingerprint = (String, Point, Point, i64, u32);
+
+fn fingerprint(e: &Engine) -> (Vec<TrackFingerprint>, usize) {
     let b = e.board().unwrap();
     let mut t: Vec<_> = b
         .tracks
         .iter()
         .map(|t| {
             let (x, y) = t.endpoints();
-            (t.layer.name(), x, y, t.width, t.net.0 as u32)
+            (t.layer.name(), x, y, t.width, t.net.0)
         })
         .collect();
     t.sort_by_key(|k| format!("{k:?}"));
@@ -376,7 +378,7 @@ fn commands_route_specs_complete() {
             assert_eq!(reg.get(tl).unwrap().id, id);
         }
         for p in &s.params {
-            assert!(p.default.as_ref().map_or(true, |d| !matches!(d, ticad_engine::command::Value::Length(i64::MIN))), "{id}.{}: sentinel default", p.name);
+            assert!(p.default.as_ref().is_none_or(|d| !matches!(d, ticad_engine::command::Value::Length(i64::MIN))), "{id}.{}: sentinel default", p.name);
         }
     }
     let problems: Vec<String> = lint::lint(&reg).into_iter().filter(|l| l.starts_with("route.")).collect();

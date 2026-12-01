@@ -79,11 +79,10 @@ impl TicadServer {
     pub fn tool_list(&self) -> Vec<rmcp::model::Tool> {
         let mut tools = self.tool_router.list_all();
         // The registry is read from the handle on every call, so a reload shows its tools at once.
-        if let Some(d) = self.handle.dispatcher() {
-            if let Some(r) = d.as_any().downcast_ref::<Registry>() {
+        if let Some(d) = self.handle.dispatcher()
+            && let Some(r) = d.as_any().downcast_ref::<Registry>() {
                 tools.extend(generated::tools(r).into_iter().filter(|t| self.tool_router.get(&t.name).is_none()));
             }
-        }
         tools.sort_by(|a, b| a.name.cmp(&b.name));
         tools
     }

@@ -332,7 +332,7 @@ pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, tar
     // The start/target cells sit on our own pads: clear a small disc so we can leave/enter.
     let nl = grid.layers.len();
     let mut blocked = grid.blocked.clone();
-    let clear_r = ((route.width / 2 + 300_000) / pitch) as i64 + 1;
+    let clear_r = ((route.width / 2 + 300_000) / pitch) + 1;
     for &(cx, cy) in &[(sx, sy), (tx, ty)] {
         for dy in -clear_r..=clear_r {
             for dx in -clear_r..=clear_r {
@@ -409,8 +409,8 @@ pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, tar
             }
         }
         if grid.via_ok[cell] || (x == sx && y == sy && !start_tht) {
-            for nl2 in 0..nl {
-                if nl2 == l || blocked[nl2][cell] {
+            for (nl2, blocked_nl2) in blocked.iter().enumerate().take(nl) {
+                if nl2 == l || blocked_nl2[cell] {
                     continue;
                 }
                 let ni = idx_of(x, y, nl2);

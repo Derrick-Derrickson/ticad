@@ -229,10 +229,12 @@ fn named(b: &Board, xn: &XNets) -> Vec<(String, Vec<String>, Vec<usize>)> {
     out
 }
 
+type NamedXNets = Vec<(String, Vec<String>, Vec<usize>)>;
+
 /// Derives over every net order of `nets` and checks that the named result is the same each
 /// time. Returns that result.
-fn derive_under_every_order(nets: &[&'static str], fps: &[(&str, &[&str])], rules: &str) -> Vec<(String, Vec<String>, Vec<usize>)> {
-    let mut first: Option<Vec<(String, Vec<String>, Vec<usize>)>> = None;
+fn derive_under_every_order(nets: &[&'static str], fps: &[(&str, &[&str])], rules: &str) -> NamedXNets {
+    let mut first: Option<NamedXNets> = None;
     for order in permutations(nets.to_vec()) {
         let b = build(&order, fps, rules);
         let xn = XNets::derive(&b, Some(&r_rule()), &[]).unwrap();

@@ -93,8 +93,10 @@ struct Ui {
     selected_fp: Option<String>,
     ck_name: String,
     agent_ctl: Option<Arc<AtomicU8>>,
-    agent_view: Option<((f64, f64), (f64, f64), u32)>,
+    agent_view: Option<AgentViewBox>,
 }
+
+type AgentViewBox = ((f64, f64), (f64, f64), u32);
 
 pub struct App {
     gfx: Option<Gfx>,
@@ -190,11 +192,10 @@ pub fn run_live(board: Option<PathBuf>, live: Live) -> Result<(), Box<dyn std::e
 
 impl ApplicationHandler for App {
     fn exiting(&mut self, _el: &ActiveEventLoop) {
-        if let Some((p, path)) = &self.probe {
-            if let Err(e) = p.write_report(path) {
+        if let Some((p, path)) = &self.probe
+            && let Err(e) = p.write_report(path) {
                 eprintln!("ticad gui: latency report: {e}");
             }
-        }
     }
 
     fn resumed(&mut self, el: &ActiveEventLoop) {
@@ -335,17 +336,16 @@ impl Core {
                 if let Some(v) = ui.canvas(ctx, &resp, rect, ppp, px) {
                     view_for_draw = Some(v);
                 }
-                if let Some((id, size)) = canvas_tex {
-                    if size == px {
+                if let Some((id, size)) = canvas_tex
+                    && size == px {
                         p.painter().image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                     }
-                }
                 ui.overlays(p.painter(), rect, ppp);
             });
         });
         self.canvas_dirty = false;
-        if let Some(px) = want_canvas {
-            if px.0 > 0 && px.1 > 0 {
+        if let Some(px) = want_canvas
+            && px.0 > 0 && px.1 > 0 {
                 let realloc = self.canvas.as_ref().is_none_or(|c| c.0.size != px);
                 if realloc {
                     let t = self.gpu.target(px.0, px.1);
@@ -359,15 +359,13 @@ impl Core {
                     self.canvas = Some((t, id));
                     self.canvas_dirty = true;
                 }
-                if let (Some(v), Some((t, _))) = (&view_for_draw, &self.canvas) {
-                    if let Some(scene) = ui.scene_for_draw() {
+                if let (Some(v), Some((t, _))) = (&view_for_draw, &self.canvas)
+                    && let Some(scene) = ui.scene_for_draw() {
                         let mut v = v.clone();
                         v.px = t.size;
                         self.gpu.draw(&scene, &v, t);
                     }
-                }
             }
-        }
         let jobs = self.egui_ctx.tessellate(out.shapes, out.pixels_per_point);
         for (id, deltas) in &out.textures_delta.set {
             for delta in deltas {
@@ -521,8 +519,8 @@ impl Ui {
         }
         // Move tool: drag a footprint (picked by pad or courtyard under the pointer).
         if self.tool == Tool::Move {
-            if resp.drag_started_by(egui::PointerButton::Primary) {
-                if let Some(cp) = resp.interact_pointer_pos() {
+            if resp.drag_started_by(egui::PointerButton::Primary)
+                && let Some(cp) = resp.interact_pointer_pos() {
                     let (x, y) = self.screen_to_mm(rect, ppp, cp);
                     let at = Point::mm(x, y);
                     let hit = b
@@ -536,19 +534,16 @@ impl Ui {
                         self.drag_now = (x, y);
                     }
                 }
-            }
-            if self.moving.is_some() {
-                if let Some(cp) = resp.interact_pointer_pos().or(resp.hover_pos()) {
+            if self.moving.is_some()
+                && let Some(cp) = resp.interact_pointer_pos().or(resp.hover_pos()) {
                     self.drag_now = self.screen_to_mm(rect, ppp, cp);
                 }
-            }
-            if resp.drag_stopped() {
-                if let Some((r, start, orig)) = self.moving.take() {
+            if resp.drag_stopped()
+                && let Some((r, start, orig)) = self.moving.take() {
                     let (dx, dy) = (self.drag_now.0 - start.0, self.drag_now.1 - start.1);
                     let res = self.engine.place(&r, Some(to_mm(orig.x) + dx), Some(to_mm(orig.y) + dy), None);
                     self.say(res);
                 }
-            }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.engine.route.is_some() {
@@ -569,8 +564,8 @@ impl Ui {
                 self.say(r);
             }
         }
-        if resp.clicked() {
-            if let Some(cp) = resp.interact_pointer_pos() {
+        if resp.clicked()
+            && let Some(cp) = resp.interact_pointer_pos() {
                 let (x, y) = self.screen_to_mm(rect, ppp, cp);
                 if std::env::var("TICAD_UI_TRACE").is_ok() {
                     eprintln!("CLICK px {:.1},{:.1} mm {x:.4},{y:.4}", cp.x, cp.y);
@@ -581,12 +576,11 @@ impl Ui {
                         if let Ok(t) = &r {
                             self.inspect = t.clone();
                             // Highlight the net of the first item found ("... [NET] ...").
-                            if let Some(n) = t.split('[').nth(1).and_then(|s| s.split(']').next()) {
-                                if b.net(n).is_some() {
+                            if let Some(n) = t.split('[').nth(1).and_then(|s| s.split(']').next())
+                                && b.net(n).is_some() {
                                     self.highlight = Some(n.to_owned());
                                     self.net_query = n.to_owned();
                                 }
-                            }
                         }
                         self.say(r);
                     }
@@ -611,7 +605,6 @@ impl Ui {
                     }
                 }
             }
-        }
         let hl = self.highlight.as_ref().and_then(|n| b.net(n)).map(|n| n.0);
         let req = ViewRequest {
             center_mm: Some(self.center),
@@ -640,12 +633,11 @@ impl Ui {
         if self.heat {
             let (tl, br) = (self.screen_to_mm(rect, ppp, rect.left_top()), self.screen_to_mm(rect, ppp, rect.right_bottom()));
             let key = (rev, (tl.0 * 10.0) as i64, (tl.1 * 10.0) as i64, ((br.0 - tl.0) * 10.0) as i64);
-            if self.heat_cache.as_ref().is_none_or(|(k, _)| *k != key) {
-                if let Some(b) = self.board() {
+            if self.heat_cache.as_ref().is_none_or(|(k, _)| *k != key)
+                && let Some(b) = self.board() {
                     let g = ticad_engine::HeatGrid::build(b, tl.0, tl.1, br.0 - tl.0, br.1 - tl.1);
                     self.heat_cache = Some((key, g));
                 }
-            }
             if let Some((_, g)) = &self.heat_cache {
                 for (x0, y0, x1, y1, v) in g.cells() {
                     let c = ticad_engine::HeatGrid::colour(v);
@@ -667,8 +659,8 @@ impl Ui {
             painter.circle_stroke(h, 6.0, egui::Stroke::new(2.0, egui::Color32::from_rgb(0, 255, 255)));
         }
         // Footprint being moved: its courtyard at the new position, red if it would overlap.
-        if let (Some((r, start, _)), Some(b)) = (&self.moving, self.board()) {
-            if let Some(f) = b.footprint(r) {
+        if let (Some((r, start, _)), Some(b)) = (&self.moving, self.board())
+            && let Some(f) = b.footprint(r) {
                 let cy = ticad_engine::courtyard(f);
                 if !cy.is_empty() {
                     let (dx, dy) = (self.drag_now.0 - start.0, self.drag_now.1 - start.1);
@@ -681,7 +673,6 @@ impl Ui {
                     painter.text(sr.left_top() - egui::vec2(0.0, 14.0), egui::Align2::LEFT_TOP, format!("{r} {:+.2},{:+.2} mm", dx, dy), egui::FontId::monospace(12.0), c);
                 }
             }
-        }
         // What the agent is looking at, with its vision-token budget.
         if let Some(((cx, cy), (w, h), tok)) = self.agent_view {
             let sr = egui::Rect::from_two_pos(self.mm_to_screen(rect, ppp, cx - w / 2.0, cy - h / 2.0), self.mm_to_screen(rect, ppp, cx + w / 2.0, cy + h / 2.0));
@@ -755,11 +746,8 @@ impl Ui {
             let mut seen_view = None;
             for _ in 0..max {
                 // Pause / step / stop between turns.
-                loop {
-                    match ctl.load(Ordering::Relaxed) {
-                        AGENT_PAUSE => std::thread::sleep(std::time::Duration::from_millis(50)),
-                        _ => break,
-                    }
+                while ctl.load(Ordering::Relaxed) == AGENT_PAUSE {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
                 }
                 if ctl.load(Ordering::Relaxed) == AGENT_STOP {
                     let _ = tx.send(AgentMsg::Log("agent stopped by user".into()));

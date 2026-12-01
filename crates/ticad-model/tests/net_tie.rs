@@ -117,7 +117,7 @@ fn req_lib_023_net_tie_groups_round_trip() {
     assert_eq!(groups_of(&tmp.path("nt_out.kicad_pcb")), want);
 
     // A changed group list is written as KiCad's token, one string per group.
-    let mut s = Session::open(&tmp.path("nt_out.kicad_pcb")).unwrap();
+    let mut s = Session::open(tmp.path("nt_out.kicad_pcb")).unwrap();
     s.board.footprints[0].net_tie_groups = strs(&[&["2", "5"]]);
     let changed = tmp.path("nt_changed.kicad_pcb");
     s.save(Some(&changed)).unwrap();
@@ -145,7 +145,7 @@ fn req_lib_023_net_tie_groups_round_trip_corpus_copy() {
     // The writer's first save is the reference: an unchanged board saved again gives the same bytes.
     let (first, second) = save_twice(&tmp, &src, "out.kicad_pcb", "again.kicad_pcb");
     assert_eq!(first, second);
-    let (back, _) = ticad_model::load(&tmp.path("out.kicad_pcb")).unwrap();
+    let (back, _) = ticad_model::load(tmp.path("out.kicad_pcb")).unwrap();
     assert_eq!(back.footprints[fp].net_tie_groups, want);
     // The token line of the original board must survive the save unchanged.
     let original = std::fs::read_to_string(&src).unwrap();
@@ -168,7 +168,7 @@ fn req_lib_023_jumper_groups_round_trip() {
     assert!(first.contains(JUMPER_TOKEN), "{first}");
     assert_eq!(jumpers_of(&tmp.path("ju_out.kicad_pcb")), want);
 
-    let mut s = Session::open(&tmp.path("ju_out.kicad_pcb")).unwrap();
+    let mut s = Session::open(tmp.path("ju_out.kicad_pcb")).unwrap();
     s.board.footprints[0].jumper_groups.clear();
     let cleared = tmp.path("ju_cleared.kicad_pcb");
     s.save(Some(&cleared)).unwrap();

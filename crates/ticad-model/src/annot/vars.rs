@@ -121,11 +121,10 @@ fn lookup(board: &Board, fp: Option<&Footprint>, layer: LayerId, name: &str) -> 
         "THICKNESS" => format!("{}mm", fmt_mm(board.thickness())),
         "LAYER" => board.layers.iter().find(|d| d.id == layer).map(|d| d.name()).unwrap_or_else(|| layer.name()),
         _ => {
-            if let Some(n) = upper.strip_prefix("COMMENT").and_then(|n| n.parse::<usize>().ok()) {
-                if (1..=COMMENT_LINES).contains(&n) {
+            if let Some(n) = upper.strip_prefix("COMMENT").and_then(|n| n.parse::<usize>().ok())
+                && (1..=COMMENT_LINES).contains(&n) {
                     return Some(v.comments[n - 1].clone());
                 }
-            }
             return user_value(board, name);
         }
     };
@@ -188,11 +187,10 @@ pub fn read(b: &mut Board, root: &Sexpr) {
         for c in tb.children("comment") {
             let n = c.arg(0).and_then(Sexpr::as_str).and_then(|n| n.parse::<usize>().ok());
             let v = c.arg(1).and_then(Sexpr::as_str);
-            if let (Some(n), Some(v)) = (n, v) {
-                if (1..=COMMENT_LINES).contains(&n) {
+            if let (Some(n), Some(v)) = (n, v)
+                && (1..=COMMENT_LINES).contains(&n) {
                     vars.comments[n - 1] = v.to_string();
                 }
-            }
         }
     }
     let text = |key: &str| ext::get(root, key).unwrap_or_default();

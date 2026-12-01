@@ -17,8 +17,7 @@ pub fn rasterise(src: &str, x0: f64, y0: f64, span_mm: f64, w: u32, h: u32) -> V
     let s = w as f64 / span_mm;
     // Gerber y-up -> image y-down.
     let tf = Transform::from_row(s as f32, 0.0, 0.0, -(s as f32), (-x0 * s) as f32, (h as f64 + y0 * s) as f32);
-    let mut paint = Paint::default();
-    paint.anti_alias = false;
+    let mut paint = Paint { anti_alias: false, ..Default::default() };
     let mut dx = 6u32;
     let mut aps: std::collections::HashMap<u32, Ap> = Default::default();
     let mut cur_ap: Option<Ap> = None;
@@ -67,13 +66,12 @@ pub fn rasterise(src: &str, x0: f64, y0: f64, span_mm: f64, w: u32, h: u32) -> V
             continue;
         }
         if t.starts_with("G37") {
-            if let Some(pb) = region.take() {
-                if let Some(path) = pb.finish() {
+            if let Some(pb) = region.take()
+                && let Some(path) = pb.finish() {
                     paint.set_color_rgba8(255, 255, 255, if dark { 255 } else { 0 });
                     paint.blend_mode = if dark { tiny_skia::BlendMode::SourceOver } else { tiny_skia::BlendMode::Clear };
                     pm.fill_path(&path, &paint, FillRule::EvenOdd, tf, None);
                 }
-            }
             continue;
         }
         let mut t = t;
@@ -84,11 +82,10 @@ pub fn rasterise(src: &str, x0: f64, y0: f64, span_mm: f64, w: u32, h: u32) -> V
             }
         }
         if t.starts_with('D') && !t.contains('X') && !t.contains('Y') {
-            if let Ok(code) = t[1..].parse::<u32>() {
-                if code >= 10 {
+            if let Ok(code) = t[1..].parse::<u32>()
+                && code >= 10 {
                     cur_ap = aps.get(&code).copied();
                 }
-            }
             continue;
         }
         if !(t.contains("D01") || t.contains("D02") || t.contains("D03")) {

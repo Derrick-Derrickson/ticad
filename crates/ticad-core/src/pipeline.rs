@@ -220,11 +220,10 @@ impl Pipeline {
         let t0 = Instant::now();
         let mut st = self.shared.lock();
         loop {
-            if let Some(rev) = st.rev {
-                if st.ready(idx, rev) {
+            if let Some(rev) = st.rev
+                && st.ready(idx, rev) {
                     return true;
                 }
-            }
             let Some(left) = timeout.checked_sub(t0.elapsed()).filter(|d| !d.is_zero()) else {
                 return false;
             };

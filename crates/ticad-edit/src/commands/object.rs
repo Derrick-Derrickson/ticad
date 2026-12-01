@@ -452,14 +452,13 @@ pub(crate) fn resolve(b: &Board, t: &str) -> Result<Target, String> {
             return Ok(Target::Object(ItemRef::new(kind, t)));
         }
     }
-    if let Some((fp_ref, pad_no)) = t.split_once('.') {
-        if let Some(f) = b.footprints.iter().find(|f| f.reference == fp_ref) {
+    if let Some((fp_ref, pad_no)) = t.split_once('.')
+        && let Some(f) = b.footprints.iter().find(|f| f.reference == fp_ref) {
             return match f.pads.iter().find(|p| p.number == pad_no) {
                 Some(p) => Ok(Target::Object(ItemRef::new(ItemKind::Pad, p.uuid.clone()))),
                 None => Err(format!("no pad {pad_no} on {fp_ref}")),
             };
         }
-    }
     if let Some(f) = b.footprints.iter().find(|f| f.reference == t) {
         return Ok(Target::Object(ItemRef::new(ItemKind::Footprint, f.uuid.clone())));
     }
@@ -468,11 +467,10 @@ pub(crate) fn resolve(b: &Board, t: &str) -> Result<Target, String> {
             continue;
         }
         for id in b.item_ids(kind) {
-            if let Some(item) = b.item(id) {
-                if matches!(reflected_get(&item, "Name"), Ok(Value::Str(ref s)) if s.as_str() == t) {
+            if let Some(item) = b.item(id)
+                && matches!(reflected_get(&item, "Name"), Ok(Value::Str(ref s)) if s.as_str() == t) {
                     return Ok(Target::Object(ItemRef::new(kind, item.uuid())));
                 }
-            }
         }
     }
     Err(format!("no object '{t}' (give a UUID, a reference such as U3 or U3.7, a name, 'design' or 'stack:<layer>')"))
@@ -728,13 +726,13 @@ fn new_item(kind: ItemKind, uuid: String, dim_defaults: &DimStyle) -> Option<Ite
             net: NetId::NONE,
             uuid,
         }),
-        ItemKind::Stackup => Item::Stackup(Stackup { uuid, ..Default::default() }),
+        ItemKind::Stackup => Item::Stackup(Stackup { uuid }),
         ItemKind::Padstack => Item::Padstack(Padstack { uuid, ..Default::default() }),
-        ItemKind::PadShape => Item::PadShape(PadShapeDef { uuid, ..Default::default() }),
-        ItemKind::Area => Item::Area(Area { uuid, ..Default::default() }),
+        ItemKind::PadShape => Item::PadShape(PadShapeDef { uuid }),
+        ItemKind::Area => Item::Area(Area { uuid }),
         ItemKind::Variant => Item::Variant(Variant { uuid, ..Default::default() }),
         ItemKind::Group => Item::Group(Group { uuid, ..Default::default() }),
-        ItemKind::FabNote => Item::FabNote(FabNote { uuid, ..Default::default() }),
+        ItemKind::FabNote => Item::FabNote(FabNote { uuid }),
         ItemKind::Region => Item::Region(BoardRegion { uuid, ..Default::default() }),
         ItemKind::Text => Item::Text(TextItem { uuid, ..Default::default() }),
         ItemKind::Dimension => Item::Dimension(Dimension { uuid, style: dim_defaults.clone(), ..Default::default() }),

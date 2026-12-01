@@ -276,7 +276,7 @@ impl Resolver {
                 (v, Level::ZoneClearance)
             }
             None => {
-                if let Some(r) = rec.as_deref_mut() {
+                if let Some(r) = rec {
                     r.source = base_src;
                 }
                 (v, level)
@@ -301,11 +301,10 @@ impl Resolver {
         }
         let ctx = Ctx { b, a, bb: None, layer: None, cache: Some(&self.areas), maybe: None };
         for r in self.custom.iter() {
-            if let Some(m) = r.bound(&RuleKind::Clearance).or_else(|| r.bound(&RuleKind::HoleClearance)) {
-                if r.condition.as_ref().is_none_or(|e| ctx.could_match(e)) {
+            if let Some(m) = r.bound(&RuleKind::Clearance).or_else(|| r.bound(&RuleKind::HoleClearance))
+                && r.condition.as_ref().is_none_or(|e| ctx.could_match(e)) {
                     v = v.max(m);
                 }
-            }
         }
         // The *other* item's netclass may be larger; the pair threshold is max(bound_a, bound_b),
         // and bound_b covers it. Pad local overrides are included above.
@@ -373,11 +372,10 @@ impl Resolver {
         let mut v = cell.unwrap_or(b.rules.min_hole_clearance);
         let ctx = Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas), maybe: None };
         for r in self.custom.iter() {
-            if let Some(m) = r.value_on(&RuleKind::HoleClearance, layer, b).and_then(|v| v.min) {
-                if r.enabled && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+            if let Some(m) = r.value_on(&RuleKind::HoleClearance, layer, b).and_then(|v| v.min)
+                && r.enabled && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
                     v = m;
                 }
-            }
         }
         v
     }
@@ -688,11 +686,10 @@ fn class_source(b: &Board, net: NetId) -> String {
 fn pad_override(b: &Board, items: &[ItemRef]) -> Option<(Nm, String)> {
     let mut best: Option<(Nm, ItemRef)> = None;
     for &it in items {
-        if let Some(l) = Resolver::local(b, it) {
-            if best.is_none_or(|(m, _)| l > m) {
+        if let Some(l) = Resolver::local(b, it)
+            && best.is_none_or(|(m, _)| l > m) {
                 best = Some((l, it));
             }
-        }
     }
     let (raw, who) = best?;
     let min = b.rules.min_clearance;

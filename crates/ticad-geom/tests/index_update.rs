@@ -243,8 +243,9 @@ fn index_update_shares_tiles_for_via_graphic_and_text_edits() {
     let before = ItemIndex::build(&load("pic_programmer"));
     let total = before.tile_contents().len();
     let d = Point::new(1_000_000, 0);
+    type MutateFn<'a> = dyn Fn(&mut Board) -> (Vec<(LayerId, Rect)>, Vec<u32>) + 'a;
     // Each case moves the first item of one kind by 1 mm, with the ids and dirty area the commit reports.
-    let check = |what: &str, mutate: &dyn Fn(&mut Board) -> (Vec<(LayerId, Rect)>, Vec<u32>)| {
+    let check = |what: &str, mutate: &MutateFn<'_>| {
         let mut b = load("pic_programmer");
         let (dirty, changed) = mutate(&mut b);
         let after = before.update(&b, Some(&dirty_map(&dirty)), Some(&changed));

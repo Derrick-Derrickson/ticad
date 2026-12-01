@@ -221,8 +221,7 @@ fn run_bounded(mut cmd: Command, threads: usize, check_cpu: bool, label: &str) {
 
     let mut cpu = 0.0_f64;
     let (mut jobs, mut others) = (std::collections::HashMap::new(), std::collections::HashMap::<(u32, String), usize>::new());
-    loop {
-        let Some((state, seconds)) = proc_cpu_seconds(pid) else { break };
+    while let Some((state, seconds)) = proc_cpu_seconds(pid) {
         cpu = seconds;
         for t in thread_ids(pid, is_job_worker) {
             *jobs.entry(t).or_insert(0usize) += 1;

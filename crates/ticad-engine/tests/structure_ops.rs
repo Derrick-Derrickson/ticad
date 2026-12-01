@@ -125,9 +125,9 @@ fn req_ui_174_structural_edits_undo_and_redo() {
     }
     assert_eq!(e.undo().unwrap(), "nothing to undo", "no undo step is left over the original board");
     // Redo forward, each one step, to the same end files.
-    for i in 1..=5 {
+    for (i, state) in states.iter().enumerate().skip(1) {
         assert_eq!(e.redo().unwrap(), "redone");
-        assert!(saved(&mut e, &board) == states[i], "one redo gives back the state after edit {i}");
+        assert!(saved(&mut e, &board) == *state, "one redo gives back the state after edit {i}");
     }
     assert_eq!(e.redo().unwrap(), "nothing to redo");
 }

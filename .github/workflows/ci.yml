@@ -70,6 +70,22 @@ jobs:
         run: scripts/parity-checks.sh drc
       - name: Pick-and-place parity with KiCad
         run: scripts/parity-checks.sh pos
+      - name: Stage gate (stage 1)
+        # REQ_UI_293 (multi-core scaling) is measured by scale.yml on the self-hosted performance
+        # machine; hosted runners have fewer than 4 physical cores or are noisy, so exclude it here.
+        # Reuse the release build (with ticad-script/python) rather than rebuilding in debug.
+        shell: bash
+        run: |
+          grep -vxF REQ_UI_293 docs/plan/parts/stage1.txt > stage1-ci-reqs.txt
+          python3 scripts/stage_gate.py 1 --reqs stage1-ci-reqs.txt --test-cmd 'cargo test --release --workspace --features ticad-script/python --no-fail-fast' | tee stage-gate-report.txt
+      - name: Upload the stage gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-gate-run-report-${{ github.sha }}
+          path: stage-gate-report.txt
+          if-no-files-found: warn
+          retention-days: 30
       - name: Package the binary (built on Ubuntu 24.04, glibc 2.39)
         run: |
           d=ticad-linux-x86_64
@@ -113,11 +129,10 @@ jobs:
 
   clippy:
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets --features ticad-script/python
+      - run: cargo clippy --workspace --all-targets --features ticad-script/python -- -D warnings

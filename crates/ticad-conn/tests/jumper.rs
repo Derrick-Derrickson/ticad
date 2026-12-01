@@ -13,7 +13,7 @@ const BOARDS: [&str; 3] = ["ecc83/ecc83-pp.kicad_pcb", "pic_programmer/pic_progr
 
 fn load(name: &str) -> Board {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards");
-    ticad_model::load(&root.join(name)).unwrap().0
+    ticad_model::load(root.join(name)).unwrap().0
 }
 
 /// The index id of the copper item of pad `pad` of footprint `fp` (not its drill).

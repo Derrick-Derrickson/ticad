@@ -16,13 +16,11 @@ fn main() {
             continue;
         }
         let mut suffix = n.trim_start_matches("board-").trim_end_matches(".gbr").to_string();
-        if let Some(l) = ticad_model::LayerId::from_name(&suffix.replace('_', ".")) {
-            if let Some(d) = b.layers.iter().find(|d| d.id == l) {
-                if let Some(u) = &d.user_name {
+        if let Some(l) = ticad_model::LayerId::from_name(&suffix.replace('_', "."))
+            && let Some(d) = b.layers.iter().find(|d| d.id == l)
+                && let Some(u) = &d.user_name {
                     suffix = u.replace('.', "_");
                 }
-            }
-        }
         let suffix = suffix.as_str();
         let Some(k) = std::fs::read_dir(&a[2]).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.file_name().unwrap().to_string_lossy().contains(&format!("-{suffix}."))) else {
             println!("{suffix:<14} (no kicad file)");

@@ -468,12 +468,11 @@ fn engine_methods(dir: &Path) -> BTreeSet<String> {
                 inside = true;
             } else if inside && line == "}" {
                 inside = false;
-            } else if inside {
-                if let Some(rest) = line.strip_prefix("    pub fn ") {
+            } else if inside
+                && let Some(rest) = line.strip_prefix("    pub fn ") {
                     let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
                     out.insert(name);
                 }
-            }
         }
     }
     out

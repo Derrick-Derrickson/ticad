@@ -43,7 +43,7 @@ fn main() {
     }
     println!("{} ours, {} confirmed by KiCad; disagreements:", ours.len().min(max), agree);
     let mut v: Vec<_> = buckets.into_iter().collect();
-    v.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+    v.sort_by_key(|b| std::cmp::Reverse(b.1 .0));
     for (k, (n, ex)) in v.iter().take(15) {
         println!("{n:>5} {k}\n        e.g. {ex}");
     }

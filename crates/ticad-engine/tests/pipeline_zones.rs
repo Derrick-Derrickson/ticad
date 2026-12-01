@@ -133,7 +133,8 @@ fn fill_stale_equals_fill_all_result() {
     all.fill_zones().unwrap();
     assert!(one.stale_zones().unwrap().is_empty(), "a refill clears the marks");
     assert!(all.stale_zones().unwrap().is_empty(), "a full refill clears the marks");
-    let fills = |e: &Engine| -> Vec<(String, Vec<(LayerId, Vec<Point>)>)> {
+    type ZoneFillSnapshot = (String, Vec<(LayerId, Vec<Point>)>);
+    let fills = |e: &Engine| -> Vec<ZoneFillSnapshot> {
         e.board().unwrap().zones.iter().map(|z| (z.uuid.clone(), z.fills.to_vec())).collect()
     };
     assert_eq!(fills(&one), fills(&all));

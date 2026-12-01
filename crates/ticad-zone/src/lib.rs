@@ -196,14 +196,16 @@ fn effective_connection(z: &Zone, f: &Footprint, p: &Pad) -> ZoneConnection {
     }
 }
 
+pub type ZoneFills = Vec<Vec<(LayerId, Vec<Point>)>>;
+
 /// Fill every (non-keepout) zone of the board; returns new fills per zone index.
-pub fn fill_all(b: &Board) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
+pub fn fill_all(b: &Board) -> (ZoneFills, FillStats) {
     fill_all_with_span(b, STRIP_SPAN)
 }
 
 /// `fill_all` with the strip span given: zones whose bounding box is taller than `span` merge
 /// their knockouts strip by strip. `i64::MAX` never splits, which is the unsplit reference.
-pub fn fill_all_with_span(orig: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Point>)>>, FillStats) {
+pub fn fill_all_with_span(orig: &Board, span: i64) -> (ZoneFills, FillStats) {
     fill_all_core(orig, span, &NoCtx).expect("no cancellation")
 }
 
@@ -211,16 +213,16 @@ pub fn fill_all_with_span(orig: &Board, span: i64) -> (Vec<Vec<(LayerId, Vec<Poi
 /// of a tall one, is its own task of the scope, so a scheduler's higher class waits for one small
 /// task and never for a whole zone layer (ARCH_CORE_004, T1.158). The output is the one `fill_all`
 /// gives. Returns `Err(Cancelled)` if the context cancels the fill before every task ran.
-pub fn fill_all_in(orig: &Board, ctx: &dyn TaskCtx) -> Result<(Vec<Vec<(LayerId, Vec<Point>)>>, FillStats), Cancelled> {
+pub fn fill_all_in(orig: &Board, ctx: &dyn TaskCtx) -> Result<(ZoneFills, FillStats), Cancelled> {
     fill_all_core(orig, STRIP_SPAN, ctx)
 }
 
 /// `fill_all_in` with the strip span given (see [`fill_all_with_span`]).
-pub fn fill_all_in_with_span(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(Vec<Vec<(LayerId, Vec<Point>)>>, FillStats), Cancelled> {
+pub fn fill_all_in_with_span(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(ZoneFills, FillStats), Cancelled> {
     fill_all_core(orig, span, ctx)
 }
 
-fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(Vec<Vec<(LayerId, Vec<Point>)>>, FillStats), Cancelled> {
+fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(ZoneFills, FillStats), Cancelled> {
     // Footprint keep-outs take part as zones of a board view (REQ_LIB_045); the view's extra
     // entries have no fill of their own here, so the output is cut back to the board's zones.
     // Limitation (follow-up): copper zones inside a footprint are read and kept but not filled;
@@ -359,7 +361,8 @@ fn tree_merge(mut per_unit: Vec<Vec<(Rect, Polys)>>, ctx: &dyn TaskCtx) -> Resul
                 }
             }
         }
-        let pair_cells: Vec<std::sync::Mutex<Option<(usize, Rect, Polys, Rect, Polys)>>> = pairs.into_iter().map(|p| std::sync::Mutex::new(Some(p))).collect();
+        type MergePair = (usize, Rect, Polys, Rect, Polys);
+        let pair_cells: Vec<std::sync::Mutex<Option<MergePair>>> = pairs.into_iter().map(|p| std::sync::Mutex::new(Some(p))).collect();
         let merged = par_items(&pair_cells, ctx, |_, c, _| {
             let (i, ra, pa, rb, pb) = c.lock().unwrap().take().expect("one task per pair");
             let rab = ra.union(&rb);
@@ -743,13 +746,12 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
     }
     // Keepouts that forbid copper pours on this layer.
     for kz in &b.zones {
-        if let Some(k) = &kz.keepout {
-            if k.copperpour && kz.layers.contains(l) {
+        if let Some(k) = &kz.keepout
+            && k.copperpour && kz.layers.contains(l) {
                 for r in &kz.outline {
                     knock.add_raw(&r.iter().map(|p| P::from(*p)).collect::<Vec<_>>());
                 }
             }
-        }
     }
     // Already-filled higher-priority zones of other nets on this layer.
     for (oz, ol, polys) in done {
@@ -873,7 +875,7 @@ impl KnockSet {
 /// count as not simple: the check is quadratic, and the answer only gates a speed-up.
 fn ring_simple(pts: &[P]) -> bool {
     let n = pts.len();
-    if n < 3 || n > 512 {
+    if !(3..=512).contains(&n) {
         return false;
     }
     for i in 0..n {

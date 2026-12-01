@@ -16,6 +16,7 @@
 //! - A chamfered pad moves its chamfer to the mirrored corner: top_left and bottom_left trade
 //!   places, as do top_right and bottom_right (both axes).
 //! - A trapezoid pad's delta is mirrored top-bottom in its own frame.
+//!
 //! Datasheet, Description and ki_fp_filters are KiCad's own fields that ticad keeps as footprint
 //! strings, so they are left out of the comparison.
 //! The comparison below runs the same flip through pcbnew and through ticad and compares a text

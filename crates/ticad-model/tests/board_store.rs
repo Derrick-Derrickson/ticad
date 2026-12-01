@@ -128,10 +128,10 @@ fn filled_board(n: usize) -> Board {
         b.zones.push(zone_n(i));
         b.graphics.push(graphic_n(i));
         b.tracks.push(track(i as i64));
-        b.stackups.push(Stackup { uuid: format!("s{i}"), ..Default::default() });
+        b.stackups.push(Stackup { uuid: format!("s{i}") });
         b.padstacks.push(Padstack { uuid: format!("ps{i}"), ..Default::default() });
         b.variants.push(Variant { uuid: format!("v{i}"), ..Default::default() });
-        b.areas.push(Area { uuid: format!("a{i}"), ..Default::default() });
+        b.areas.push(Area { uuid: format!("a{i}") });
         b.groups.push(Group { uuid: format!("gr{i}"), ..Default::default() });
     }
     b

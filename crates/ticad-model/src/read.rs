@@ -295,7 +295,7 @@ fn child_pt(e: &Sexpr, head: &str) -> Option<Point> {
 
 fn yes(e: &Sexpr, head: &str) -> bool {
     match e.child(head) {
-        Some(c) => c.arg(0).and_then(|a| a.as_str()).map_or(true, |s| s == "yes"),
+        Some(c) => c.arg(0).and_then(|a| a.as_str()).is_none_or(|s| s == "yes"),
         None => e.has_flag(head),
     }
 }
@@ -467,6 +467,7 @@ struct Piece {
     nets: Vec<String>,
 }
 
+#[allow(clippy::large_enum_variant)] // short-lived private parser enum
 enum TopItem {
     Track(Track),
     Via(Via),
@@ -696,7 +697,7 @@ fn read_field(ctx: &Ctx, p: &Sexpr, name: &str, text: String) -> Field {
     let eff = p.child("effects");
     let font = eff.and_then(|f| f.child("font"));
     let justify = eff.and_then(|f| f.child("justify"));
-    let flag = |n: &Sexpr, w: &str| n.has_flag(w) || n.child(w).is_some_and(|c| c.arg(0).and_then(|a| a.as_str()).map_or(true, |s| s == "yes"));
+    let flag = |n: &Sexpr, w: &str| n.has_flag(w) || n.child(w).is_some_and(|c| c.arg(0).and_then(|a| a.as_str()).is_none_or(|s| s == "yes"));
     Field {
         name: name.to_owned(),
         text,
@@ -1011,11 +1012,10 @@ fn zone_to_footprint_frame(mut z: Zone, xf: Xf) -> Zone {
 
 fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
     let mut layers = ctx.layers(e);
-    if layers.is_empty() {
-        if let Some(l) = e.child_str("layer") {
+    if layers.is_empty()
+        && let Some(l) = e.child_str("layer") {
             layers.add_spec(l, ctx.copper);
         }
-    }
     let outline = e
         .children("polygon")
         .filter_map(|p| p.child("pts"))
@@ -1084,7 +1084,7 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
 /// `ticad-project`, which owns the project files).
 pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
     let mm = crate::units::mm_f64;
-    std::sync::Arc::make_mut(&mut b.rules).ignored = s.ignored_checks.iter().cloned().collect();
+    std::sync::Arc::make_mut(&mut b.rules).ignored = s.ignored_checks.to_vec();
     let m = &s.minimums;
     let set = |dst: &mut Nm, v: Option<f64>| {
         if let Some(n) = v {
@@ -1134,13 +1134,4 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
         r.via_size = d.via_diameter.unwrap_or(r.via_size);
         r.via_drill = d.via_drill.unwrap_or(r.via_drill);
     }
-}
-
-/// The padstack of a pad or via node `e`: its `(padstack ...)` node and its KiCad protection
-/// nodes (`tenting`, `covering`, ...). The extension values are applied later by the padstack
-/// module's `read_footprint` and `read_board`.
-fn read_padstack(e: &Sexpr, fallback: &PadShape) -> crate::padstack::Padstack {
-    let mut p = e.child("padstack").map(|n| crate::padstack::Padstack::from_node(n, fallback)).unwrap_or_default();
-    p.protection = crate::padstack::Protection::from_node(e);
-    p
 }

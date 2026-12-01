@@ -70,7 +70,7 @@ fn req_rte_135_overlapping_same_net_copper_is_connected() {
     z2.fills = Arc::new(vec![(LayerId::F_CU, rect(32 * MM / 10, -MM / 4, 7 * MM, MM / 4))]);
     b.zones.push(z2);
     // The pad is a footprint pad built from a copy of a corpus footprint's pad.
-    let (corpus, _) = ticad_model::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb")).unwrap();
+    let (corpus, _) = ticad_model::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb")).unwrap();
     let mut fp = corpus.footprints.iter().find(|f| !f.pads.is_empty()).expect("a footprint with pads").clone();
     let mut pad = fp.pads[0].clone();
     pad.kind = PadKind::Smd;

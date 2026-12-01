@@ -193,7 +193,7 @@ fn conn_matches_previous_result_without_routing() {
 fn conn_net_tie_joins_nets() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards");
     for name in ["ecc83/ecc83-pp.kicad_pcb", "pic_programmer/pic_programmer.kicad_pcb", "cm5_minima/CM5_MINIMA_3.kicad_pcb"] {
-        let (b, _) = ticad_model::load(&root.join(name)).unwrap();
+        let (b, _) = ticad_model::load(root.join(name)).unwrap();
         let base = CopperIndex::build(&b);
         for i in 0..base.items.len() {
             for j in i + 1..base.items.len() {

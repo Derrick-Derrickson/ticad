@@ -199,6 +199,7 @@ pub struct Deferred {
 
 /// The last step of a deferred command, run on the commit thread with the engine.
 pub type Finish = Box<dyn FnOnce(&mut Engine) -> Reply + Send>;
+type DrcJobResult = Option<std::thread::Result<Option<(Arc<pipeline::drc::DrcOut>, String)>>>;
 
 /// How a DRC check of one snapshot stands.
 enum CheckStart {
@@ -314,7 +315,7 @@ impl Engine {
         let idx = ix.copper();
         if idx.items.len() <= 20_000 {
             let b = &self.session.as_ref().unwrap().board;
-            let v = install_carrying_uuids(&jobs, || ticad_drc::run_with(b, &idx, &ticad_drc::DrcOptions::default(), None));
+            let v = install_carrying_uuids(&jobs, || ticad_drc::run_with(b, idx, &ticad_drc::DrcOptions::default(), None));
             self.drc_baseline = Some(v.iter().map(|x| violation_key(b, x)).collect());
         }
         let mut notes = self.s()?.notes.clone();
@@ -482,11 +483,10 @@ impl Engine {
         let mut o = String::new();
         let mut n = 0;
         for f in &b.footprints {
-            if let Some(q) = filter {
-                if !f.reference.contains(q) && !f.value.contains(q) && !f.lib_id.contains(q) {
+            if let Some(q) = filter
+                && !f.reference.contains(q) && !f.value.contains(q) && !f.lib_id.contains(q) {
                     continue;
                 }
-            }
             n += 1;
             if n > limit {
                 continue;
@@ -1258,7 +1258,7 @@ impl Engine {
                 let s = self.drc_report(&snap, region, limit, out, note, t.elapsed())?;
                 return Ok(Some(self.drc_text_reply(s)));
             }
-            let finish = move |e: &mut Engine, r: Option<std::thread::Result<Option<(Arc<pipeline::drc::DrcOut>, String)>>>| -> Reply {
+            let finish = move |e: &mut Engine, r: DrcJobResult| -> Reply {
                 let same_board = e.s().is_ok_and(|s| Arc::ptr_eq(&s.latest(), &on));
                 if !same_board {
                     return Reply::error("the board was replaced while the DRC check ran");
@@ -1397,7 +1397,7 @@ impl Engine {
     }
 
     /// The outcome of a check job: its result becomes the cache when it covered the whole board.
-    fn check_end(&mut self, region: Option<Rect>, r: Option<std::thread::Result<Option<(Arc<pipeline::drc::DrcOut>, String)>>>) -> R<(Arc<pipeline::drc::DrcOut>, String)> {
+    fn check_end(&mut self, region: Option<Rect>, r: DrcJobResult) -> R<(Arc<pipeline::drc::DrcOut>, String)> {
         let (out, note) = match r {
             Some(Ok(Some(r))) => r,
             Some(Ok(None)) | None => return err("the DRC check was cancelled"),
@@ -1507,11 +1507,10 @@ impl Engine {
 
     fn scene(&mut self) -> R<Arc<GpuScene>> {
         let rev = self.s()?.rev();
-        if let Some((r, s)) = &self.scene {
-            if *r == rev && self.route.is_none() {
+        if let Some((r, s)) = &self.scene
+            && *r == rev && self.route.is_none() {
                 return Ok(s.clone());
             }
-        }
         let gpu = self.gpu()?;
         // Include the pending route so the model sees what it is drawing.
         let mut b = self.board()?.clone();
@@ -1596,11 +1595,11 @@ impl Engine {
         } else {
             Start::Pad(from.trim_start_matches('@'))
         };
-        let mut r = Route::begin(b, &idx, start, layer, width.map(mm_f64)).map_err(|e| EngineError(e.0))?;
+        let mut r = Route::begin(b, idx, start, layer, width.map(mm_f64)).map_err(|e| EngineError(e.0))?;
         // With no explicit layer, prefer one shared with the nearest unrouted target pad
         // (e.g. a THT start pad going to an SMD pad on the bottom).
-        if layer.is_none() {
-            if let Some(spec) = r.start_pad.clone() {
+        if layer.is_none()
+            && let Some(spec) = r.start_pad.clone() {
                 let (fi, pi) = b.find_pad(&spec).unwrap();
                 let start_layers = b.footprints[fi].pads[pi].layers.copper();
                 let mut best: Option<(f64, LayerId)> = None;
@@ -1624,7 +1623,6 @@ impl Engine {
                     r.layer = l;
                 }
             }
-        }
         let msg = format!(
             "route started at {} on {} net [{}] width {} via {}/{}{}",
             r.head,
@@ -1709,15 +1707,14 @@ impl Engine {
         let pad = &b.footprints[fi].pads[pi];
         let p = pad.pos;
         let cur = self.route.as_ref().map(|r| r.layer);
-        if let Some(cur) = cur {
-            if !pad.layers.contains(cur) {
+        if let Some(cur) = cur
+            && !pad.layers.contains(cur) {
                 let on: Vec<String> = pad.layers.copper().iter().map(|l| l.name()).collect();
                 return Ok(Reply::error(format!(
                     "pad {spec} is on {} but the route is on {cur}: route_via to its layer first (not moved)",
                     on.join("+")
                 )));
             }
-        }
         self.route_to_pt(p)
     }
 
@@ -1726,7 +1723,7 @@ impl Engine {
         let idx = ix.copper();
         let s = self.session.as_ref().unwrap();
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route (route_begin first)".into()))?;
-        let out = r.to(&s.board, &idx, p);
+        let out = r.to(&s.board, idx, p);
         self.outcome_reply(out)
     }
 
@@ -1739,7 +1736,7 @@ impl Engine {
         let idx = ix.copper();
         let b = self.session.as_ref().unwrap().board.clone();
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
-        let first = r.to(&b, &idx, target);
+        let first = r.to(&b, idx, target);
         if matches!(first, Outcome::Accepted { .. }) {
             return self.outcome_reply(first);
         }
@@ -1758,7 +1755,7 @@ impl Engine {
                 let idx2 = ix2.copper();
                 let b2 = self.session.as_ref().unwrap().board.clone();
                 let r = self.route.as_mut().unwrap();
-                let o = r.to(&b2, &idx2, target);
+                let o = r.to(&b2, idx2, target);
                 if matches!(o, Outcome::Accepted { .. }) {
                     let names: Vec<String> = p.nets.iter().map(|n| b2.net_name(*n).to_owned()).collect();
                     let (head, lyr) = (r.head, r.layer);
@@ -1791,7 +1788,7 @@ impl Engine {
             }
             Ok(rep)
         };
-        let Some(blockers) = r.movable_blockers(&b, &idx, &prim) else {
+        let Some(blockers) = r.movable_blockers(&b, idx, &prim) else {
             return reject(self, &push_note);
         };
         if blockers.is_empty() {
@@ -1890,7 +1887,7 @@ impl Engine {
         let idx = ix.copper();
         let s = self.session.as_ref().unwrap();
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
-        let out = r.via(&s.board, &idx, l);
+        let out = r.via(&s.board, idx, l);
         self.outcome_reply(out)
     }
 
@@ -1938,7 +1935,7 @@ impl Engine {
         let t = std::time::Instant::now();
         let o = ticad_route::auto::AutoOptions { layers: self.auto_layers.clone(), ..Default::default() };
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
-        let auto = install_carrying_uuids(&jobs, || ticad_route::auto::autoroute(b, &idx, r, pt, layers, &o));
+        let auto = install_carrying_uuids(&jobs, || ticad_route::auto::autoroute(b, idx, r, pt, layers, &o));
         match auto {
             Ok(steps) => {
                 let vias = steps.iter().filter(|s| matches!(s, ticad_route::auto::Step::Via(_))).count();
@@ -1982,8 +1979,8 @@ impl Engine {
             params
                 .par_iter()
                 .filter_map(|(l, o)| {
-                    let mut r = Route::begin(b, &idx, Start::Pad(&from_spec), Some(*l), None).ok()?;
-                    let steps = ticad_route::auto::autoroute(b, &idx, &mut r, target.pos, target.layers.copper(), o).ok()?;
+                    let mut r = Route::begin(b, idx, Start::Pad(&from_spec), Some(*l), None).ok()?;
+                    let steps = ticad_route::auto::autoroute(b, idx, &mut r, target.pos, target.layers.copper(), o).ok()?;
                     let len: f64 = r.tracks.iter().map(|t| {
                         let (a, e) = t.endpoints();
                         a.dist(e)
@@ -2343,10 +2340,12 @@ pub fn courtyard_missing_refs(b: &Board) -> Vec<&str> {
     b.footprints.iter().filter(|f| f.courtyard(LayerId::F_CRTYD).is_none() && f.courtyard(LayerId::B_CRTYD).is_none() && !courtyard_is_open(f)).map(|f| f.reference.as_str()).collect()
 }
 
+pub type AirwireEdge = (Point, Point, usize, usize);
+
 /// Airwires: per non-plane net, the minimum spanning tree over its pad centres.
 /// Returns (total mm, mm per footprint, nets counted, plane nets skipped) and is the basis
 /// of the placement score and heatmap.
-pub fn airwire_edges(b: &Board) -> (Vec<(Point, Point, usize, usize)>, usize, usize) {
+pub fn airwire_edges(b: &Board) -> (Vec<AirwireEdge>, usize, usize) {
     let mut by_net: std::collections::HashMap<NetId, Vec<(Point, usize)>> = Default::default();
     for (fi, f) in b.footprints.iter().enumerate() {
         // Aperture-only pads have no copper, so they take no part in a ratsnest (as CopperIndex).

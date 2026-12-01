@@ -158,12 +158,17 @@ fn grid_shard(l: u8, cx: i32, cy: i32) -> usize {
     ((h >> 32) as usize) & (GRID_SHARDS - 1)
 }
 
+type GridKey = (u8, i32, i32);
+type GridShard = HashMap<GridKey, Vec<Entry>, FastHash>;
+type EndKey = (NetId, u8, i64, i64);
+type EndBucket = HashMap<EndKey, Vec<Point>>;
+
 pub struct CopperIndex {
     /// Every item: tracks, vias, pads, graphics, then zone fills (from `fills`, at `fill_base`).
     pub items: Vec<CopperItem>,
     cell: i64,
     /// Sharded grid of the non-fill items.
-    grid: Vec<HashMap<(u8, i32, i32), Vec<Entry>, FastHash>>,
+    grid: Vec<GridShard>,
     /// Zone fills with their own grid (ids relative to `fill_base`). Fills change only when
     /// zones are refilled, so this part is shared between rebuilds after ordinary edits.
     fills: Arc<FillPart>,
@@ -175,7 +180,7 @@ struct FillPart {
     /// Fingerprint of the zone fills this was built from.
     key: u64,
     items: Vec<CopperItem>,
-    grid: HashMap<(u8, i32, i32), Vec<Entry>, FastHash>,
+    grid: GridShard,
     /// Fill ids (relative) per layer, for containment queries.
     by_layer: HashMap<u8, Vec<u32>>,
 }
@@ -210,7 +215,7 @@ impl FillPart {
             .filter(|(_, z)| z.keepout.is_none())
             .flat_map(|(zi, z)| z.fills.iter().enumerate().filter(|(_, (_, pts))| pts.len() >= 3).map(move |(k, (l, pts))| (zi, k, z, *l, pts)))
             .collect();
-        let built: Vec<(CopperItem, Vec<((u8, i32, i32), u32)>)> = fills
+        let built: Vec<(CopperItem, Vec<(GridKey, u32)>)> = fills
             .par_iter()
             .map(|&(zi, k, z, l, pts)| {
                 let fill = Arc::new(FillPoly::new(pts.iter().map(|p| P::from(*p)).collect()));
@@ -294,7 +299,7 @@ impl CopperIndex {
         let track_ranges: Vec<std::ops::Range<usize>> = (0..b.tracks.len()).step_by(TRACK_CHUNK).map(|s| s..(s + TRACK_CHUNK).min(b.tracks.len())).collect();
         let track_parts = par_items(&track_ranges, ctx, |_, r, _| {
             let mut its = Vec::with_capacity(r.len());
-            let mut pts: [Vec<((NetId, u8, i64, i64), Point)>; ENDS_SHARDS] = std::array::from_fn(|_| Vec::new());
+            let mut pts: [Vec<(EndKey, Point)>; ENDS_SHARDS] = std::array::from_fn(|_| Vec::new());
             for i in r.clone() {
                 let t = &b.tracks[i];
                 its.push(CopperItem {
@@ -317,8 +322,8 @@ impl CopperIndex {
         })?;
 
         let shards: Vec<usize> = (0..ENDS_SHARDS).collect();
-        let ends: Vec<HashMap<(NetId, u8, i64, i64), Vec<Point>>> = par_items(&shards, ctx, |_, &s, _| {
-            let mut m: HashMap<(NetId, u8, i64, i64), Vec<Point>> = HashMap::new();
+        let ends: Vec<EndBucket> = par_items(&shards, ctx, |_, &s, _| {
+            let mut m: EndBucket = HashMap::new();
             for (_, pts) in &track_parts {
                 for &(k, q) in &pts[s] {
                     m.entry(k).or_default().push(q);
@@ -497,19 +502,17 @@ impl CopperIndex {
             }
             // Copper barcodes are drawn as their dark cells, with the net of text and graphics: none.
             for (bi, bc) in b.barcodes.iter().enumerate() {
-                if bc.layer.is_copper() {
-                    if let Ok(l) = bc.layout_in(b, None) {
+                if bc.layer.is_copper()
+                    && let Ok(l) = bc.layout_in(b, None) {
                         items.push(barcode_item(ItemRef::Barcode(bi as u32), &l));
                     }
-                }
             }
             for (fi, f) in b.footprints.iter().enumerate() {
                 for (bi, bc) in f.barcodes.iter().enumerate() {
-                    if bc.layer.is_copper() {
-                        if let Ok(l) = bc.layout_in(b, Some(f)) {
+                    if bc.layer.is_copper()
+                        && let Ok(l) = bc.layout_in(b, Some(f)) {
                             items.push(barcode_item(ItemRef::FpBarcode { fp: fi as u32, idx: bi as u32 }, &l));
                         }
-                    }
                 }
             }
             for (gi, g) in b.graphics.iter().enumerate() {
@@ -537,7 +540,7 @@ impl CopperIndex {
         let item_ranges: Vec<std::ops::Range<usize>> = (0..items.len()).step_by(GRID_CHUNK).map(|s| s..(s + GRID_CHUNK).min(items.len())).collect();
         let grid_batches = par_items(&item_ranges, ctx, |_, r, _| {
             let mut bboxes = Vec::with_capacity(r.len());
-            let mut entries: Vec<Vec<((u8, i32, i32), Entry)>> = vec![Vec::new(); GRID_SHARDS];
+            let mut entries: Vec<Vec<(GridKey, Entry)>> = vec![Vec::new(); GRID_SHARDS];
             for id in r.clone() {
                 let it = &items[id];
                 let mut bb = Rect::EMPTY;
@@ -560,8 +563,8 @@ impl CopperIndex {
         })?;
 
         let shard_ids: Vec<usize> = (0..GRID_SHARDS).collect();
-        let grid: Vec<HashMap<(u8, i32, i32), Vec<Entry>, FastHash>> = par_items(&shard_ids, ctx, |_, &s, _| {
-            let mut g: HashMap<(u8, i32, i32), Vec<Entry>, FastHash> = HashMap::with_capacity_and_hasher(1024, FastHash::default());
+        let grid: Vec<GridShard> = par_items(&shard_ids, ctx, |_, &s, _| {
+            let mut g: GridShard = HashMap::with_capacity_and_hasher(1024, FastHash::default());
             for (_, shards) in &grid_batches {
                 for &(k, e) in &shards[s] {
                     g.entry(k).or_default().push(e);
@@ -1175,7 +1178,7 @@ impl ItemIndex {
         }
         for (l, ks) in &keys {
             let mut lt = layers.remove(l).unwrap_or_default();
-            update_layer(&mut lt, &new_meta, LayerId(*l), ks, &changed, tile);
+            update_layer(&mut lt, new_meta, LayerId(*l), ks, &changed, tile);
             if !lt.tiles.is_empty() {
                 layers.insert(*l, lt);
             }

@@ -436,7 +436,7 @@ fn save_writes_pad_zone_and_footprint_changes_inside_their_node() {
         let (bs, be) = top_node(&before, uuid).unwrap();
         assert!(bs <= p && p + old.len() <= be, "{name}: old lines outside the node {uuid}");
         // Written and read back: the board is the one that was saved.
-        let back = Session::open(&scratch.file(&format!("{name}_after.kicad_pcb"))).unwrap();
+        let back = Session::open(scratch.file(&format!("{name}_after.kicad_pcb"))).unwrap();
         assert_eq!(back.board.footprints, s.board.footprints, "{name}: footprints after a reload");
         assert_eq!(back.board.zones, s.board.zones, "{name}: zones after a reload");
     }

@@ -535,12 +535,11 @@ fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> String {
     for op in ops.iter().flatten() {
         if let Op::Function(f) = op {
             func = *f;
-        } else if let Some(d) = op.aperture() {
-            if !codes.contains_key(&(d, func)) {
-                codes.insert((d, func), next_d);
+        } else if let Some(d) = op.aperture()
+            && let std::collections::btree_map::Entry::Vacant(e) = codes.entry((d, func)) {
+                e.insert(next_d);
                 next_d += 1;
             }
-        }
     }
     // The aperture and function a chunk starts with are the last ones in force before it.
     let mut entry = Vec::with_capacity(ops.len());
@@ -598,7 +597,8 @@ pub fn gerber_layer(b: &Board, l: LayerId, name: &str) -> String {
 
 /// Excellon drill file (plated or non-plated holes).
 pub fn excellon(b: &Board, plated: bool) -> String {
-    let mut holes: Vec<(Nm, Point, Option<(Point, Point)>)> = Vec::new();
+    type DrillHole = (Nm, Point, Option<(Point, Point)>);
+    let mut holes: Vec<DrillHole> = Vec::new();
     if plated {
         for v in &b.vias {
             holes.push((v.drill, v.pos, None));

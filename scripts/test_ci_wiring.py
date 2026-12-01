@@ -59,6 +59,36 @@ class CiWiring(unittest.TestCase):
         self.assertEqual(up[0]["with"]["path"], report)
         self.assertEqual(up[0].get("if"), "always()")
 
+    def test_enforcing_stage_gate_in_test_job(self):
+        wf = workflow()
+        job = wf["jobs"]["test"]
+        self.assertFalse(job.get("continue-on-error", False))
+        steps = job["steps"]
+        gate = [s for s in steps if "scripts/stage_gate.py" in s.get("run", "")]
+        self.assertEqual(len(gate), 1)
+        run = gate[0]["run"]
+        self.assertNotIn("--list", run, "test job must run the enforcing gate, not --list")
+        self.assertFalse(gate[0].get("continue-on-error", False))
+        self.assertEqual(gate[0].get("shell"), "bash", "bash -eo pipefail so the script's status counts")
+        self.assertIn("--reqs", run)
+        self.assertIn("REQ_UI_293", run, "hosted runner excludes REQ_UI_293 explicitly (measured by scale.yml)")
+        self.assertIn("--test-cmd", run)
+        self.assertIn("--release", run)
+        self.assertIn("--features ticad-script/python", run)
+        report = re.search(r"tee (\S+)", run).group(1)
+        up = [s for s in steps
+              if str(s.get("uses", "")).startswith("actions/upload-artifact")
+              and s.get("with", {}).get("path") == report]
+        self.assertEqual(len(up), 1)
+        self.assertEqual(up[0].get("if"), "always()")
+
+        # actions/upload-artifact@v4 forbids duplicate artifact names in the same workflow run.
+        names = [s["with"]["name"]
+                 for j in wf["jobs"].values()
+                 for s in j.get("steps", [])
+                 if str(s.get("uses", "")).startswith("actions/upload-artifact")]
+        self.assertEqual(len(names), len(set(names)), f"duplicate upload-artifact names: {names}")
+
     def test_req_checks_commands_exist(self):
         checks = tomllib.loads((ROOT / "tests/req_checks.toml").read_text())
         for rid, ent in checks.items():

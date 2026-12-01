@@ -36,7 +36,7 @@ impl LayerId {
         LayerId(37 + 2 * n)
     }
     pub fn is_copper(self) -> bool {
-        self.0 % 2 == 0 && self.0 <= 62
+        self.0.is_multiple_of(2) && self.0 <= 62
     }
     pub fn is_front(self) -> bool {
         matches!(self, Self::F_CU | Self::F_MASK | Self::F_SILKS | Self::F_ADHES | Self::F_PASTE | Self::F_CRTYD | Self::F_FAB)

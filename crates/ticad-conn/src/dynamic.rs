@@ -138,11 +138,10 @@ impl DynamicRatsnest {
                 }
                 let Some(v) = self.cells.get(&(net, x, y)) else { return };
                 for a in v {
-                    if let ItemRef::Pad { fp, .. } = a.item {
-                        if moved.contains(&fp) {
+                    if let ItemRef::Pad { fp, .. } = a.item
+                        && moved.contains(&fp) {
                             continue;
                         }
-                    }
                     let d = q.dist(a.at);
                     if d > reach {
                         continue;

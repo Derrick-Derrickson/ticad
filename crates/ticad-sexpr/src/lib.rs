@@ -421,10 +421,7 @@ pub fn prettify(src: &str, mode: FormatMode) -> String {
                 if f.is_empty() {
                     f.push(b'(');
                     column += 1;
-                } else if in_xy && cur_xy && column < XY_LIMIT {
-                    f.extend_from_slice(b" (");
-                    column += 2;
-                } else if in_short || in_lib {
+                } else if (in_xy && cur_xy && column < XY_LIMIT) || in_short || in_lib {
                     f.extend_from_slice(b" (");
                     column += 2;
                 } else {

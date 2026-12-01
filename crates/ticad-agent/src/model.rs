@@ -120,12 +120,11 @@ impl Model for Anthropic {
                 "error" => return Err(format!("stream error: {}", v["error"])),
                 _ => None,
             };
-            if let Some(ev) = ev {
-                if !on(ev) {
+            if let Some(ev) = ev
+                && !on(ev) {
                     // Dropping the reader closes the connection: generation stops server-side.
                     return Ok(usage);
                 }
-            }
         }
         Ok(usage)
     }

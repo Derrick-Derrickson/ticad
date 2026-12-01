@@ -35,10 +35,10 @@ fn token(n: &Sexpr) -> Option<&str> {
 /// The value of every `(uuid V)` form under `n`, in tree order.
 fn defined_uuids(n: &Sexpr, out: &mut Vec<String>) {
     if let Some(items) = n.as_list() {
-        if n.is("uuid") {
-            if let Some(v) = n.arg(0).and_then(token) {
-                out.push(v.to_owned());
-            }
+        if n.is("uuid")
+            && let Some(v) = n.arg(0).and_then(token)
+        {
+            out.push(v.to_owned());
         }
         for c in items {
             defined_uuids(c, out);
@@ -91,7 +91,7 @@ pub fn fresh_uuids_with(text: &str, fresh: &mut dyn FnMut() -> String) -> Result
     defined_uuids(&tree, &mut old);
     let mut map: HashMap<String, String> = HashMap::new();
     for u in old {
-        map.entry(u).or_insert_with(|| fresh());
+        map.entry(u).or_insert_with(&mut *fresh);
     }
     remap(&mut tree, &map);
     Ok(ticad_sexpr::to_kicad_string(&tree, FormatMode::Normal))
@@ -263,10 +263,10 @@ pub fn strip_for_template(board: &str) -> Result<String, TemplateError> {
         _ => true,
     });
     for n in items.iter_mut() {
-        if n.is("zone") {
-            if let Some(z) = n.as_list_mut() {
-                z.retain(|c| !c.is("net") && !c.is("net_name"));
-            }
+        if n.is("zone")
+            && let Some(z) = n.as_list_mut()
+        {
+            z.retain(|c| !c.is("net") && !c.is("net_name"));
         }
         if n.is("footprint") {
             for pad in n.as_list_mut().into_iter().flatten().filter(|c| c.is("pad")) {

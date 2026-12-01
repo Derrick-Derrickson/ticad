@@ -293,8 +293,8 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 out.push(it.clone());
                 last_net_decl = Some(out.len());
             }
-            Some("segment") | Some("arc") => match cur_tracks.get(uuid) {
-                Some(t) => {
+            Some("segment") | Some("arc") => {
+                if let Some(t) = cur_tracks.get(uuid) {
                     seen.insert(uuid.to_owned());
                     if orig_tracks.get(uuid).is_some_and(|o| *o == *t) {
                         out.push(it.clone());
@@ -302,18 +302,14 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                         out.push(track_node(b, t, &nf));
                     }
                 }
-                None => {} // removed
-            },
-            Some("via") => match cur_vias.get(uuid) {
-                Some(v) => {
-                    seen.insert(uuid.to_owned());
-                    if orig_vias.get(uuid).is_some_and(|o| *o == *v && !drills_stale(&orig_board.stack, &b.stack, &v.padstack)) {
-                        out.push(it.clone());
-                    } else {
-                        out.push(via_node(b, v, &nf));
-                    }
+            }
+            Some("via") => if let Some(v) = cur_vias.get(uuid) {
+                seen.insert(uuid.to_owned());
+                if orig_vias.get(uuid).is_some_and(|o| *o == *v && !drills_stale(&orig_board.stack, &b.stack, &v.padstack)) {
+                    out.push(it.clone());
+                } else {
+                    out.push(via_node(b, v, &nf));
                 }
-                None => {}
             },
             // A group node is kept as loaded unless that group changed; a removed group is dropped.
             // Groups added since the load are placed after the loop.
@@ -390,8 +386,8 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             },
             // Board graphics: a loaded graphic is kept unless it changed or was removed; a graphic
             // this writer cannot produce keeps its loaded node.
-            Some(h) if h.starts_with("gr_") && orig_graphics.contains_key(uuid) => match cur_graphics.get(uuid) {
-                Some(g) => {
+            Some(h) if h.starts_with("gr_") && orig_graphics.contains_key(uuid) => {
+                if let Some(g) = cur_graphics.get(uuid) {
                     seen_graphics.insert(uuid.to_owned());
                     if orig_graphics.get(uuid).is_some_and(|o| *o == *g) {
                         out.push(it.clone());
@@ -399,8 +395,7 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                         out.push(graphic_node(b, &nf, g, Some(it)).unwrap_or_else(|| it.clone()));
                     }
                 }
-                None => {} // removed
-            },
+            }
             _ => out.push(it.clone()),
         }
     }
@@ -442,17 +437,17 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
         }
     }
     for d in &b.dimensions {
-        if !seen.contains(&d.uuid) {
-            if let Some(r) = cur_dims.get(d.uuid.as_str()) {
-                new.push((d.uuid.clone(), r.to_node()));
-            }
+        if !seen.contains(&d.uuid)
+            && let Some(r) = cur_dims.get(d.uuid.as_str())
+        {
+            new.push((d.uuid.clone(), r.to_node()));
         }
     }
     for l in b.leaders.iter() {
-        if !seen.contains(&l.uuid) {
-            if let Some(r) = cur_leaders.get(l.uuid.as_str()) {
-                new.push((l.uuid.clone(), r.to_node()));
-            }
+        if !seen.contains(&l.uuid)
+            && let Some(r) = cur_leaders.get(l.uuid.as_str())
+        {
+            new.push((l.uuid.clone(), r.to_node()));
         }
     }
     for t in &b.tables {
@@ -461,10 +456,10 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
         }
     }
     for g in &b.graphics {
-        if !seen_graphics.contains(&g.uuid) && !orig_graphics.contains_key(g.uuid.as_str()) {
-            if let Some(n) = graphic_node(b, &nf, g, None) {
-                new.push((g.uuid.clone(), n));
-            }
+        if !seen_graphics.contains(&g.uuid) && !orig_graphics.contains_key(g.uuid.as_str())
+            && let Some(n) = graphic_node(b, &nf, g, None)
+        {
+            new.push((g.uuid.clone(), n));
         }
     }
     place_new(&mut out, new);
@@ -588,7 +583,7 @@ fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String
             if let Some(p) = f.pads.iter().find(|p| custom(p)) {
                 return Err(format!("pad {}: a custom pad shape cannot be written", p.number));
             }
-            return Ok(());
+            Ok(())
         }
         Some(o) => {
             let m = match_by_uuid(&o.pads, &f.pads, |p| &p.uuid);
@@ -1374,10 +1369,10 @@ fn footprint_node(b: &Board, nf: &NetFmtHandle, f: &Footprint) -> Sexpr {
         match &g.geom {
             // A visible field is written as its property; any other text is a user text.
             GraphicGeom::Text { item, .. } => {
-                if !fields.iter().any(|x| x.visible && x.text == item.text && x.layer == g.layer) {
-                    if let GraphicGeom::Text { item, .. } = &local.geom {
-                        n.as_list_mut().unwrap().push(item.to_fp_node());
-                    }
+                if !fields.iter().any(|x| x.visible && x.text == item.text && x.layer == g.layer)
+                    && let GraphicGeom::Text { item, .. } = &local.geom
+                {
+                    n.as_list_mut().unwrap().push(item.to_fp_node());
                 }
             }
             _ => {
@@ -1464,7 +1459,7 @@ fn patch_footprint_attrs(n: &mut Sexpr, f: &Footprint, o: Option<&Footprint>) {
         let v = if f.jumper_groups.is_empty() {
             vec![]
         } else {
-            vec![l([vec![a("jumper_pad_groups")], f.jumper_groups.iter().map(|g| l(g.iter().map(|p| st(p)).collect())).collect()].concat())]
+            vec![l([vec![a("jumper_pad_groups")], f.jumper_groups.iter().map(|g| l(g.iter().map(st).collect())).collect()].concat())]
         };
         put(n, &["jumper_pad_groups"], v, &FP_TAIL[5..]);
     }

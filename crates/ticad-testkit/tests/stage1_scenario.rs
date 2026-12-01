@@ -189,7 +189,7 @@ impl Front for McpFront {
     }
 
     fn entries(&mut self) -> usize {
-        self.handle.query(|e| history_len(e)).unwrap_or(0)
+        self.handle.query(history_len).unwrap_or(0)
     }
 }
 

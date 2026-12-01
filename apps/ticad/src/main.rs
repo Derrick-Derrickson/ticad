@@ -116,12 +116,11 @@ fn main() {
                 v
             };
             let mut e = ticad_dsl::front_end_engine();
-            if let Some(p) = args.get(1) {
-                if let Err(err) = e.open(&PathBuf::from(p)) {
+            if let Some(p) = args.get(1)
+                && let Err(err) = e.open(&PathBuf::from(p)) {
                     eprintln!("ticad: {err}");
                     std::process::exit(1);
                 }
-            }
             let rt = tokio::runtime::Runtime::new().expect("tokio");
             let served = match http {
                 Some(addr) => rt.block_on(ticad_mcp::serve_http(e, &addr)),
@@ -470,18 +469,16 @@ fn bench_scale(args: &[String]) {
     if timed {
         say!("{}", report.fit_text());
     }
-    if check {
-        if let Err(e) = report.check(min_speedup) {
+    if check
+        && let Err(e) = report.check(min_speedup) {
             eprintln!("ticad bench scale: {e}");
             std::process::exit(1)
         }
-    }
-    if let Some(max) = max_serial {
-        if let Err(e) = report.check_serial(max) {
+    if let Some(max) = max_serial
+        && let Err(e) = report.check_serial(max) {
             eprintln!("ticad bench scale: {e}");
             std::process::exit(1)
         }
-    }
 }
 
 /// ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--out DIR] [--wait-quiet [S]]
@@ -578,14 +575,13 @@ fn quiet_spec(args: &[String]) -> Result<ticad_agent::quiet::QuietSpec, String> 
         q.settle = secs(v);
     }
     // `--wait-quiet` takes an optional timeout; the value is the next argument unless that is a flag.
-    if let Some(i) = args.iter().position(|a| a == "--wait-quiet") {
-        if let Some(v) = args.get(i + 1).filter(|v| !v.starts_with("--")) {
+    if let Some(i) = args.iter().position(|a| a == "--wait-quiet")
+        && let Some(v) = args.get(i + 1).filter(|v| !v.starts_with("--")) {
             match v.parse::<f64>() {
                 Ok(t) if t.is_finite() && t >= 0.0 => q.timeout = secs(t),
                 _ => return Err(format!("--wait-quiet: `{v}` is not a timeout in seconds")),
             }
         }
-    }
     q.require_gpu = args.iter().any(|a| a == "--require-gpu");
     Ok(q)
 }

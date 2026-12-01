@@ -334,7 +334,7 @@ impl Protection {
             ])
         };
         let whole = |head: &str, f: fn(&SideProtection) -> bool| {
-            let on = sides.iter().flatten().any(|x| f(x));
+            let on = sides.iter().flatten().any(&f);
             Sexpr::List(vec![a(head), a(if on { "yes" } else { "no" })])
         };
         vec![
@@ -825,11 +825,10 @@ fn copper_depths(stack: &LayerStack) -> Vec<(LayerUid, LayerId, Nm)> {
     let mut depth = 0;
     let mut out = Vec::new();
     for l in &stack.layers {
-        if l.kind == StackKind::Copper {
-            if let Some(id) = LayerId::from_name(&l.name) {
+        if l.kind == StackKind::Copper
+            && let Some(id) = LayerId::from_name(&l.name) {
                 out.push((l.uid, id, depth));
             }
-        }
         if matches!(l.kind, StackKind::Copper | StackKind::Dielectric) {
             depth += l.thickness();
         }
@@ -849,10 +848,10 @@ fn backdrill_from_node(c: &Sexpr, stack: &LayerStack) -> Option<(Face, BackDrill
     let size = c.child("size").and_then(|s| s.arg(0)).and_then(|a| a.as_str()).and_then(parse_mm)?;
     let names: Vec<&str> = c.child("layers")?.args().iter().filter_map(|a| a.as_str()).collect();
     let (face, stop) = match names[..] {
-        [f, s] if f == "F.Cu" => (Face::Top, s),
-        [f, s] if f == "B.Cu" => (Face::Bottom, s),
-        [s, f] if f == "F.Cu" => (Face::Top, s),
-        [s, f] if f == "B.Cu" => (Face::Bottom, s),
+        ["F.Cu", s] => (Face::Top, s),
+        ["B.Cu", s] => (Face::Bottom, s),
+        [s, "F.Cu"] => (Face::Top, s),
+        [s, "B.Cu"] => (Face::Bottom, s),
         _ => return None,
     };
     // KiCad's layer is the last one cut; the stop keeps its copper, one copper layer further in.
