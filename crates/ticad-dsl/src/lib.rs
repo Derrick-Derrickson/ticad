@@ -257,7 +257,12 @@ pub fn exec_line_filtered<X: Tl + ?Sized>(e: &mut X, line: &str, manual: bool, d
             Some("auto-routing is disabled in this session: route manually with > segments and v vias".to_string())
         } else if denied {
             Some(format!("'{c}' is not available in this session"))
-        } else { deny.iter().filter_map(|d| d.strip_prefix('~')).find(|d| l.contains(d)).map(|d| format!("'{d}' is not available in this session")) };
+        } else {
+            deny.iter()
+                .filter_map(|d| d.strip_prefix('~'))
+                .find(|d| l.contains(d))
+                .map(|d| format!("'{d}' is not available in this session"))
+        };
         if let Some(m) = msg {
             let mut r = need(Reply::error(m));
             r.line = l.to_owned();

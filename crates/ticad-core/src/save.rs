@@ -438,15 +438,17 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     }
     for d in &b.dimensions {
         if !seen.contains(&d.uuid)
-            && let Some(r) = cur_dims.get(d.uuid.as_str()) {
-                new.push((d.uuid.clone(), r.to_node()));
-            }
+            && let Some(r) = cur_dims.get(d.uuid.as_str())
+        {
+            new.push((d.uuid.clone(), r.to_node()));
+        }
     }
     for l in b.leaders.iter() {
         if !seen.contains(&l.uuid)
-            && let Some(r) = cur_leaders.get(l.uuid.as_str()) {
-                new.push((l.uuid.clone(), r.to_node()));
-            }
+            && let Some(r) = cur_leaders.get(l.uuid.as_str())
+        {
+            new.push((l.uuid.clone(), r.to_node()));
+        }
     }
     for t in &b.tables {
         if !seen.contains(&t.uuid) && !orig_tables.contains_key(t.uuid.as_str()) {
@@ -455,9 +457,10 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     }
     for g in &b.graphics {
         if !seen_graphics.contains(&g.uuid) && !orig_graphics.contains_key(g.uuid.as_str())
-            && let Some(n) = graphic_node(b, &nf, g, None) {
-                new.push((g.uuid.clone(), n));
-            }
+            && let Some(n) = graphic_node(b, &nf, g, None)
+        {
+            new.push((g.uuid.clone(), n));
+        }
     }
     place_new(&mut out, new);
     let mut root = Sexpr::List(out);
@@ -1367,9 +1370,10 @@ fn footprint_node(b: &Board, nf: &NetFmtHandle, f: &Footprint) -> Sexpr {
             // A visible field is written as its property; any other text is a user text.
             GraphicGeom::Text { item, .. } => {
                 if !fields.iter().any(|x| x.visible && x.text == item.text && x.layer == g.layer)
-                    && let GraphicGeom::Text { item, .. } = &local.geom {
-                        n.as_list_mut().unwrap().push(item.to_fp_node());
-                    }
+                    && let GraphicGeom::Text { item, .. } = &local.geom
+                {
+                    n.as_list_mut().unwrap().push(item.to_fp_node());
+                }
             }
             _ => {
                 if let Some(gn) = graphic_node_as("fp_", b, nf, &local, None) {

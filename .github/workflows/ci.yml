@@ -71,14 +71,18 @@ jobs:
       - name: Pick-and-place parity with KiCad
         run: scripts/parity-checks.sh pos
       - name: Stage gate (stage 1)
-        env:
-          SCALE_WAIT_S: "5"
-        run: python3 scripts/stage_gate.py 1 | tee stage-gate-report.txt
+        # REQ_UI_293 (multi-core scaling) is measured by scale.yml on the self-hosted performance
+        # machine; hosted runners have fewer than 4 physical cores or are noisy, so exclude it here.
+        # Reuse the release build (with ticad-script/python) rather than rebuilding in debug.
+        shell: bash
+        run: |
+          grep -vxF REQ_UI_293 docs/plan/parts/stage1.txt > stage1-ci-reqs.txt
+          python3 scripts/stage_gate.py 1 --reqs stage1-ci-reqs.txt --test-cmd 'cargo test --release --workspace --features ticad-script/python --no-fail-fast' | tee stage-gate-report.txt
       - name: Upload the stage gate report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: stage-gate-report-${{ github.sha }}
+          name: stage-gate-run-report-${{ github.sha }}
           path: stage-gate-report.txt
           if-no-files-found: warn
           retention-days: 30
