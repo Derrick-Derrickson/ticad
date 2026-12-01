@@ -89,3 +89,30 @@ fn scheduled_strip_fill_identical_at_any_thread_count() {
         assert_eq!(scheduled, plain, "strip fill differs from the plain run at {threads} threads");
     }
 }
+
+// Infrastructure test (ARCH_CORE_009 identity rule); no requirement ID.
+#[test]
+fn scheduled_conn_big_net_identical_at_any_thread_count() {
+    // A lowered par_min and split_min exercise net_final_in's chunked path, the !scheduled switch
+    // in net_join, and (with 300+ GND pads/clusters) mst_edges_in's k-d tree scheduled branches.
+    const SPLIT_MIN: usize = 16;
+    const PAR_MIN: usize = 16;
+    let dir = TempDir::new("conn_big_net");
+    let path = dir.0.join("big_net.kicad_pcb");
+    write(&RefSpec { components: 300, tracks: 1200, layers: 8, seed: 7 }, &path).unwrap();
+    let board = Arc::new(Session::open(&path).unwrap().board);
+    let idx = Arc::new(CopperIndex::build(&board));
+    let plain = ticad_conn::compute_with_limits(&board, &idx, SPLIT_MIN, PAR_MIN);
+    assert!(!plain.ratsnest.is_empty(), "the board has no ratsnest edges");
+    for threads in [1, 2, 8] {
+        let jobs = Jobs::new(threads);
+        let (b, i) = (board.clone(), idx.clone());
+        let job = jobs.spawn(JobClass::Foreground, "identity-conn", move |ctx| {
+            ticad_conn::compute_in_with_limits(&b, &i, SPLIT_MIN, PAR_MIN, &ctx.tasks()).expect("not cancelled")
+        });
+        let scheduled = job.recv().unwrap().unwrap();
+        assert_eq!(scheduled.cluster, plain.cluster, "cluster differs from plain run at {threads} threads");
+        assert_eq!(scheduled.ratsnest, plain.ratsnest, "ratsnest differs from plain run at {threads} threads");
+        assert_eq!(scheduled.dangling, plain.dangling, "dangling differs from plain run at {threads} threads");
+    }
+}

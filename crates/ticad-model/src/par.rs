@@ -17,6 +17,7 @@ pub trait TaskCtx: Sync {
     /// cancellation, when the tasks not yet started are skipped). A scheduler runs them as its
     /// own tasks, so that a higher class waits for at most one of them (ARCH_CORE_004). The
     /// default fans them out on the rayon pool.
+    #[track_caller]
     fn run_tasks(&self, n: usize, f: &(dyn Fn(usize) + Sync)) {
         (0..n).into_par_iter().with_max_len(1).for_each(|i| f(i));
     }
@@ -105,6 +106,7 @@ thread_local! {
 /// Runs `f` as one task of `ctx`, so a scheduler times it and a higher class waits for it at most
 /// (T1.158). A plain context calls `f` directly. Use it for a serial stretch of a kernel (a whole
 /// board operation, or a stage that calls rayon itself): its length is then the length of one task.
+#[track_caller]
 pub fn one_task<R: Send>(ctx: &dyn TaskCtx, f: impl FnOnce() -> R + Send) -> Result<R, Cancelled> {
     if !ctx.scheduled() {
         return Ok(f());
@@ -114,6 +116,7 @@ pub fn one_task<R: Send>(ctx: &dyn TaskCtx, f: impl FnOnce() -> R + Send) -> Res
     Ok(out.pop().expect("one task, one result"))
 }
 
+#[track_caller]
 fn run<T: Sync, R: Send>(
     tasks: &[T],
     ctx: &dyn TaskCtx,
@@ -144,6 +147,7 @@ fn run<T: Sync, R: Send>(
 }
 
 /// Run `f(tile_index, tile, scratch)` over the tiles of `region`; results in tile order.
+#[track_caller]
 pub fn par_tiles<R: Send>(
     region: Rect,
     tile_size: Nm,
@@ -155,6 +159,7 @@ pub fn par_tiles<R: Send>(
 }
 
 /// Run `f(index, item, scratch)` once per item; results in item order.
+#[track_caller]
 pub fn par_items<T: Sync, R: Send>(
     items: &[T],
     ctx: &dyn TaskCtx,
@@ -165,6 +170,7 @@ pub fn par_items<T: Sync, R: Send>(
 
 /// Map each item in parallel, then fold the outputs sequentially in item order (so a float
 /// fold is reproducible).
+#[track_caller]
 pub fn par_reduce<T: Sync, R: Send, A>(
     items: &[T],
     ctx: &dyn TaskCtx,

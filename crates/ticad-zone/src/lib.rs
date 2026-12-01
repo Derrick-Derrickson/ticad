@@ -359,13 +359,7 @@ fn tree_merge(mut per_unit: Vec<Vec<(Rect, Polys)>>, ctx: &dyn TaskCtx) -> Resul
         let merged = par_items(&pair_cells, ctx, |_, c, _| {
             let (i, ra, pa, rb, pb) = c.lock().unwrap().take().expect("one task per pair");
             let rab = ra.union(&rb);
-            let (hit_a, miss_a) = poly::partition_by_rect(pa, &rb.inflate(1));
-            let (hit_b, miss_b) = poly::partition_by_rect(pb, &ra.inflate(1));
-            let mut touching = hit_a;
-            touching.extend(hit_b);
-            let mut res = poly::union_all(touching);
-            res.extend(miss_a);
-            res.extend(miss_b);
+            let res = poly::union_seam(pa, pb, &ra, &rb);
             (i, rab, res)
         })?;
         for (i, r, p) in merged {
@@ -392,12 +386,28 @@ fn stage(units: Vec<Unit>, ctx: &dyn TaskCtx, f: impl Fn(Unit) -> Unit + Sync) -
 fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, pairs: &[(usize, LayerId)], board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64, ctx: &dyn TaskCtx) -> Result<Vec<Polys>, Cancelled> {
     // 1. The knockouts, gaps and spokes of each unit (the strips of a tall zone are cut here).
     let units: Vec<Unit> = par_items(pairs, ctx, |_, &(zi, l), _| prepare_unit(b, idx, res, zi, l, board, done, span))?;
-    // 2. Knockout strips of the tall zones, one task each, over all units.
-    let tasks: Vec<(usize, usize)> = units.iter().enumerate().filter(|(_, u)| u.tall()).flat_map(|(i, u)| (0..u.strips.len()).map(move |s| (i, s))).collect();
-    let pieces = par_items(&tasks, ctx, |_, &(i, s), _| clip_strip(&units[i].knock_rings, &units[i].strips[s]).0)?;
+    // 2. Knockout strips of the tall zones, chunked so no single clip task takes thousands of rings.
+    const CLIP_CHUNK: usize = 512;
+    let mut tasks: Vec<(usize, usize, Vec<usize>)> = Vec::new();
+    for (i, u) in units.iter().enumerate() {
+        if !u.tall() {
+            continue;
+        }
+        for (s, rect) in u.strips.iter().enumerate() {
+            let (y0, y1) = (rect.min.y as f64, rect.max.y as f64);
+            let near: Vec<usize> = u.knock_rings.iter().enumerate().filter(|(_, (lo, hi, _))| *hi >= y0 && *lo <= y1).map(|(ri, _)| ri).collect();
+            for chunk in near.chunks(CLIP_CHUNK) {
+                tasks.push((i, s, chunk.to_vec()));
+            }
+        }
+    }
+    let pieces = par_items(&tasks, ctx, |_, (i, s, ring_ids), _| {
+        let near: Vec<Vec<P>> = ring_ids.iter().map(|&ri| units[*i].knock_rings[ri].2.clone()).collect();
+        poly::intersection(Polys::from(near), Polys::ring(&rect_ring(units[*i].strips[*s])), Rule::NonZero)
+    })?;
     let mut units = units;
-    for (&(i, _), piece) in tasks.iter().zip(pieces) {
-        units[i].knock_pieces.push(piece);
+    for ((i, _, _), piece) in tasks.iter().zip(pieces) {
+        units[*i].knock_pieces.push(piece);
     }
     // 3. The union of the knockouts (skipped for tall zones without spokes: `diff_tasks`
     // consumes `knock_pieces` directly in step 4).

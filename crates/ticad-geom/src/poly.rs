@@ -128,6 +128,199 @@ pub fn union_all(a: Polys) -> Polys {
     union(a, Polys::new(), Rule::NonZero)
 }
 
+/// Union of `a` (inside `ra`) and `b` (inside `rb`) where `ra` and `rb` are adjacent rectangles
+/// sharing a single axis-aligned seam. Cancels opposite collinear edges on the seam directly
+/// instead of running a full Clipper2 sweep over thousands of off-seam vertices (T1.158).
+pub fn union_seam(a: Polys, b: Polys, ra: &Rect, rb: &Rect) -> Polys {
+    #[derive(Clone, Copy)]
+    enum Seam {
+        Horiz(i64),
+        Vert(i64),
+    }
+    let seam = if ra.max.y == rb.min.y || rb.max.y == ra.min.y {
+        Some(Seam::Horiz(if ra.max.y == rb.min.y { ra.max.y } else { rb.max.y }))
+    } else if ra.max.x == rb.min.x || rb.max.x == ra.min.x {
+        Some(Seam::Vert(if ra.max.x == rb.min.x { ra.max.x } else { rb.max.x }))
+    } else {
+        None
+    };
+    let (hit_a, miss_a) = partition_by_rect(a, &rb.inflate(1));
+    let (hit_b, miss_b) = partition_by_rect(b, &ra.inflate(1));
+    let total_verts: usize = hit_a.0.iter().chain(hit_b.0.iter()).map(|p| p.len()).sum();
+    let Some(seam) = seam.filter(|_| total_verts > 2000 && !hit_a.is_empty() && !hit_b.is_empty()) else {
+        let mut touching = hit_a;
+        touching.extend(hit_b);
+        let mut res = union_all(touching);
+        res.extend(miss_a);
+        res.extend(miss_b);
+        return res;
+    };
+    let mut res = match seam {
+        Seam::Horiz(y) => seam_stitch(hit_a, hit_b, y, false),
+        Seam::Vert(x) => seam_stitch(hit_a, hit_b, x, true),
+    };
+    res.extend(miss_a);
+    res.extend(miss_b);
+    res
+}
+
+/// Stitches `a` and `b` along a shared horizontal seam `y = coord` (or vertical `x = coord` when
+/// `rotate` is true, using the orientation-preserving 90-degree rotation `(x, y) -> (-y, x)`).
+fn seam_stitch(a: Polys, b: Polys, coord: i64, rotate: bool) -> Polys {
+    use std::collections::HashMap;
+    let to_pt = |q: &clipper2::Point<One>| -> (i64, i64) {
+        let (x, y) = (q.x() as i64, q.y() as i64);
+        if rotate { (-y, x) } else { (x, y) }
+    };
+    let from_pt = |(x, y): (i64, i64)| -> P {
+        if rotate { P::new(y as f64, (-x) as f64) } else { P::new(x as f64, y as f64) }
+    };
+
+    let mut seam_edges: Vec<((i64, i64), (i64, i64))> = Vec::new();
+    let mut other_edges: Vec<((i64, i64), (i64, i64))> = Vec::new();
+    let mut xs: Vec<i64> = Vec::new();
+
+    for path in a.0.iter().chain(b.0.iter()) {
+        let n = path.len();
+        if n < 3 {
+            continue;
+        }
+        let pts: Vec<(i64, i64)> = path.iter().map(to_pt).collect();
+        for i in 0..n {
+            let p0 = pts[i];
+            let p1 = pts[(i + 1) % n];
+            if p0 == p1 {
+                continue;
+            }
+            if p0.1 == coord && p1.1 == coord {
+                seam_edges.push((p0, p1));
+                xs.push(p0.0);
+                xs.push(p1.0);
+            } else {
+                if p0.1 == coord {
+                    xs.push(p0.0);
+                }
+                if p1.1 == coord {
+                    xs.push(p1.0);
+                }
+                other_edges.push((p0, p1));
+            }
+        }
+    }
+
+    xs.sort_unstable();
+    xs.dedup();
+
+    let mut counts: HashMap<(i64, i64), i32> = HashMap::new();
+    for (p0, p1) in seam_edges {
+        let (x_lo, x_hi, dir) = if p0.0 < p1.0 { (p0.0, p1.0, 1) } else { (p1.0, p0.0, -1) };
+        let i0 = xs.binary_search(&x_lo).expect("seam endpoint in xs");
+        let i1 = xs.binary_search(&x_hi).expect("seam endpoint in xs");
+        for k in i0..i1 {
+            *counts.entry((xs[k], xs[k + 1])).or_insert(0) += dir;
+        }
+    }
+
+    let mut edges: Vec<((i64, i64), (i64, i64))> = other_edges;
+    for ((x0, x1), c) in counts {
+        if c > 0 {
+            for _ in 0..c {
+                edges.push(((x0, coord), (x1, coord)));
+            }
+        } else if c < 0 {
+            for _ in 0..-c {
+                edges.push(((x1, coord), (x0, coord)));
+            }
+        }
+    }
+
+    let mut adj: HashMap<(i64, i64), Vec<usize>> = HashMap::with_capacity(edges.len());
+    for (idx, &(p0, _)) in edges.iter().enumerate() {
+        adj.entry(p0).or_default().push(idx);
+    }
+    let mut used = vec![false; edges.len()];
+    let mut rings: Vec<Path<One>> = Vec::new();
+
+    let cw_rank = |rx: i128, ry: i128, dx: i128, dy: i128| -> (u8, i128, i128) {
+        let cross = rx * dy - ry * dx;
+        let dot = rx * dx + ry * dy;
+        let bucket = if cross < 0 {
+            0
+        } else if cross == 0 && dot < 0 {
+            1
+        } else if cross > 0 {
+            2
+        } else {
+            3
+        };
+        (bucket, dx, dy)
+    };
+
+    for start_idx in 0..edges.len() {
+        if used[start_idx] {
+            continue;
+        }
+        let mut ring: Vec<(i64, i64)> = Vec::new();
+        let mut cur_idx = start_idx;
+        loop {
+            used[cur_idx] = true;
+            let (p0, p1) = edges[cur_idx];
+            ring.push(p0);
+            if p1 == edges[start_idx].0 {
+                break;
+            }
+            let Some(cands) = adj.get(&p1) else { break };
+            let rx = (p0.0 - p1.0) as i128;
+            let ry = (p0.1 - p1.1) as i128;
+            let mut best: Option<usize> = None;
+            let mut best_rank: Option<(u8, i128, i128)> = None;
+            for &ni in cands {
+                if used[ni] {
+                    continue;
+                }
+                let q = edges[ni].1;
+                let dx = (q.0 - p1.0) as i128;
+                let dy = (q.1 - p1.1) as i128;
+                let r = cw_rank(rx, ry, dx, dy);
+                let better = match best_rank {
+                    None => true,
+                    Some(br) => {
+                        if r.0 != br.0 {
+                            r.0 < br.0
+                        } else {
+                            // Within the same half-plane, `r` is more CW than `br` when `r x br < 0`.
+                            r.1 * br.2 - r.2 * br.1 < 0
+                        }
+                    }
+                };
+                if better {
+                    best = Some(ni);
+                    best_rank = Some(r);
+                }
+            }
+            let Some(next_idx) = best else { break };
+            cur_idx = next_idx;
+        }
+        // Collapse collinear intermediate vertices on the seam.
+        let mut cleaned: Vec<(i64, i64)> = Vec::with_capacity(ring.len());
+        let m = ring.len();
+        for i in 0..m {
+            let prev = ring[(i + m - 1) % m];
+            let curr = ring[i];
+            let next = ring[(i + 1) % m];
+            if prev.1 == coord && curr.1 == coord && next.1 == coord && (curr.0 - prev.0).signum() == (next.0 - curr.0).signum() {
+                continue;
+            }
+            cleaned.push(curr);
+        }
+        if cleaned.len() >= 3 {
+            let pts: Vec<P> = cleaned.into_iter().map(from_pt).collect();
+            rings.push(path(&pts));
+        }
+    }
+    Polys(rings)
+}
+
 /// `a` minus `b`.
 pub fn difference(a: Polys, b: Polys, r: Rule) -> Polys {
     Polys::from_paths(clipper2::difference::<One>(a.paths(), b.paths(), rule(r)).unwrap_or_else(|_| Paths::new(vec![])))
@@ -337,5 +530,50 @@ pub fn fracture(polys: &Polys) -> Vec<Vec<P>> {
 impl From<Vec<Vec<P>>> for Polys {
     fn from(v: Vec<Vec<P>>) -> Polys {
         Polys(v.iter().map(|r| path(r)).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect_poly(x0: i64, y0: i64, x1: i64, y1: i64) -> Polys {
+        Polys::ring(&[P::new(x0 as f64, y0 as f64), P::new(x1 as f64, y0 as f64), P::new(x1 as f64, y1 as f64), P::new(x0 as f64, y1 as f64)])
+    }
+
+    fn total_area(p: &Polys) -> f64 {
+        p.0.iter().map(ring_area_path).sum()
+    }
+
+    #[test]
+    fn seam_stitch_matches_union_all() {
+        // Horizontal seam at y = 100 with a hole straddling the seam and a pinch corner.
+        let a = difference(
+            rect_poly(0, 0, 200, 100),
+            rect_poly(50, 80, 100, 100),
+            Rule::NonZero,
+        );
+        let b = difference(
+            rect_poly(0, 100, 200, 200),
+            rect_poly(50, 100, 100, 120),
+            Rule::NonZero,
+        );
+        let mut both = a.clone();
+        both.extend(b.clone());
+        let expected = union_all(both);
+        let got = seam_stitch(a, b, 100, false);
+        assert!((total_area(&got) - total_area(&expected)).abs() < 1e-6, "horiz area mismatch");
+        assert_eq!(got.0.len(), expected.0.len(), "horiz ring count mismatch");
+
+        // Vertical seam at x = 100 with partial overlap and corner touch.
+        let va = rect_poly(0, 0, 100, 150);
+        let vb = union(rect_poly(100, 50, 200, 200), rect_poly(100, 0, 150, 50), Rule::NonZero);
+        let vb_diff = difference(vb, rect_poly(100, 20, 120, 40), Rule::NonZero);
+        let mut vboth = va.clone();
+        vboth.extend(vb_diff.clone());
+        let vexpected = union_all(vboth);
+        let vgot = seam_stitch(va, vb_diff, 100, true);
+        assert!((total_area(&vgot) - total_area(&vexpected)).abs() < 1e-6, "vert area mismatch");
+        assert_eq!(vgot.0.len(), vexpected.0.len(), "vert ring count mismatch");
     }
 }

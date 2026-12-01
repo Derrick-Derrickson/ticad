@@ -286,7 +286,7 @@ impl CopperIndex {
         const TRACK_CHUNK: usize = 1_000;
         const VIA_CHUNK: usize = 1_000;
         const FP_CHUNK: usize = 250;
-        const GRID_CHUNK: usize = 1_500;
+        const GRID_CHUNK: usize = 500;
         const ENDS_SHARDS: usize = 16;
 
         let copper = b.copper_layers();

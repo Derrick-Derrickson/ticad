@@ -442,6 +442,8 @@ pub struct LatencyRun {
     pub interactive_start_ns: Vec<u64>,
     /// The longest DRC or zone fill task that finished during the loaded run, in ns.
     pub task_max_ns: u64,
+    /// Source location of the longest task (`file:line`), if any ran.
+    pub task_max_label: String,
 }
 
 impl LatencyRun {
@@ -461,7 +463,7 @@ impl LatencyRun {
             fails.push(format!("a snapshot answer took {} ns under load; bound {SNAPSHOT_MAX_NS} ns", self.loaded.max_ns));
         }
         if self.task_max_ns > TASK_MAX_NS {
-            fails.push(format!("the longest DRC or fill task took {} ns; bound {TASK_MAX_NS} ns", self.task_max_ns));
+            fails.push(format!("the longest DRC or fill task took {} ns ({}); bound {TASK_MAX_NS} ns", self.task_max_ns, self.task_max_label));
         }
         let bound = self.task_max_ns + START_SLACK_NS;
         for &d in &self.interactive_start_ns {
@@ -485,7 +487,7 @@ impl LatencyRun {
             "board {} threads {} (cores {})\n\
              idle answers: max {:.3} ms over {} answers\n\
              loaded answers: max {:.3} ms over {} answers\n\
-             interactive job start: max {:.3} ms over {} jobs; longest DRC or fill task {:.3} ms\n",
+             interactive job start: max {:.3} ms over {} jobs; longest DRC or fill task {:.3} ms ({})\n",
             self.board,
             self.threads,
             self.cores,
@@ -496,6 +498,7 @@ impl LatencyRun {
             ms(start_max),
             self.interactive_start_ns.len(),
             ms(self.task_max_ns),
+            self.task_max_label,
         )
     }
 }
@@ -578,17 +581,30 @@ fn short_route_search() -> usize {
 }
 
 /// Runs `f` and records its duration as a candidate for the longest task.
-fn timed(max: &AtomicU64, f: impl FnOnce()) {
+fn timed(max: &TaskMax, label: String, f: impl FnOnce()) {
     let t = Instant::now();
     f();
-    max.fetch_max(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    let ns = t.elapsed().as_nanos() as u64;
+    if ns > max.ns.load(Ordering::Relaxed) {
+        let mut guard = max.lock.lock().unwrap();
+        if ns > max.ns.load(Ordering::Relaxed) {
+            max.ns.store(ns, Ordering::Relaxed);
+            *guard = label;
+        }
+    }
+}
+
+#[derive(Default)]
+struct TaskMax {
+    ns: AtomicU64,
+    lock: Mutex<String>,
 }
 
 /// A task runner that passes every task to `inner` and records each task's duration in `max`.
 /// The longest of them is the longest tile or zone task a higher class can have to wait for.
 struct TimedTasks<'a> {
     inner: &'a dyn TaskCtx,
-    max: &'a AtomicU64,
+    max: &'a TaskMax,
 }
 
 impl TaskCtx for TimedTasks<'_> {
@@ -600,8 +616,11 @@ impl TaskCtx for TimedTasks<'_> {
         self.inner.scheduled()
     }
 
+    #[track_caller]
     fn run_tasks(&self, n: usize, f: &(dyn Fn(usize) + Sync)) {
-        self.inner.run_tasks(n, &|i| timed(self.max, || f(i)));
+        let loc = std::panic::Location::caller();
+        let label = format!("{}:{}", loc.file(), loc.line());
+        self.inner.run_tasks(n, &|i| timed(self.max, label.clone(), || f(i)));
     }
 }
 
@@ -636,7 +655,7 @@ pub fn measure_latency(board: &Path, threads: usize, queries: usize) -> Result<L
     // Loaded: DRC and zone fill saturate the pool; interactive jobs are spawned during the queries.
     let jobs = Jobs::new(threads);
     let stop = Arc::new(AtomicBool::new(false));
-    let task_max = Arc::new(AtomicU64::new(0));
+    let task_max = Arc::new(TaskMax::default());
     let load: Vec<_> = (0..threads)
         .map(|k| {
             let (b, idx, stop, tm) = (snap.board.clone(), idx.clone(), stop.clone(), task_max.clone());
@@ -680,6 +699,7 @@ pub fn measure_latency(board: &Path, threads: usize, queries: usize) -> Result<L
         let _ = h.recv();
     }
     let interactive_start_ns = std::mem::take(&mut *starts.lock().unwrap());
+    let task_max_label = task_max.lock.lock().unwrap().clone();
     Ok(LatencyRun {
         board: board.file_name().unwrap_or_default().to_string_lossy().into_owned(),
         threads,
@@ -688,6 +708,7 @@ pub fn measure_latency(board: &Path, threads: usize, queries: usize) -> Result<L
         loaded_latencies: loaded_probe.latencies().to_vec(),
         idle,
         interactive_start_ns,
-        task_max_ns: task_max.load(Ordering::Relaxed),
+        task_max_ns: task_max.ns.load(Ordering::Relaxed),
+        task_max_label,
     })
 }

@@ -12,7 +12,7 @@ pub mod silk;
 
 use ticad_model::annot::vars::resolved_graphic;
 use rayon::prelude::*;
-use ticad_geom::par::{one_task, par_items, par_tiles, Cancelled, NoCtx, TaskCtx};
+use ticad_geom::par::{one_task, par_items, tile_list, Cancelled, NoCtx, TaskCtx};
 use ticad_geom::prim::{gap, seg_seg, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
@@ -97,6 +97,7 @@ pub(crate) fn fan_vecs<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> Vec<R> +
 }
 
 /// Maps `f` over contiguous index ranges of `0..len` (size `chunk`) through `ctx`, flattening in order.
+#[track_caller]
 pub(crate) fn par_chunks<R: Send>(len: usize, chunk: usize, ctx: &dyn TaskCtx, f: impl Fn(std::ops::Range<usize>) -> Vec<R> + Sync) -> Result<Vec<R>, Cancelled> {
     if len == 0 {
         return Ok(Vec::new());
@@ -227,10 +228,14 @@ fn run_core(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_g
             })
             .collect()
     })?;
-    let mut out = one_task(ctx, move || {
-        out.extend(extra_unconnected);
-        out
-    })?;
+    let mut out = if out.is_empty() {
+        extra_unconnected
+    } else {
+        one_task(ctx, move || {
+            out.extend(extra_unconnected);
+            out
+        })?
+    };
     sort_violations_in(b, &mut out, ctx)?;
     Ok(out)
 }
@@ -620,12 +625,16 @@ fn cpu_pairs(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &
         }
         (region, by_tile, loose)
     })?;
-    let per_tile = par_tiles(region, tile, ctx, |_, rect, _| {
+    const TILE_ITEMS: usize = 64;
+    let chunks: Vec<&[u32]> = tile_list(region, tile)
+        .into_iter()
+        .filter_map(|rect| by_tile.get(&(rect.min.x.div_euclid(tile), rect.min.y.div_euclid(tile))))
+        .flat_map(|list| list.chunks(TILE_ITEMS))
+        .collect();
+    let per_tile = par_items(&chunks, ctx, |_, chunk, _| {
         let mut v = Vec::new();
-        if let Some(list) = by_tile.get(&(rect.min.x.div_euclid(tile), rect.min.y.div_euclid(tile))) {
-            for &i in list {
-                cpu_item(b, idx, res, max_clear, opt, skip_capsule_pairs, i, &mut v);
-            }
+        for &i in *chunk {
+            cpu_item(b, idx, res, max_clear, opt, skip_capsule_pairs, i, &mut v);
         }
         v
     })?;
@@ -769,34 +778,31 @@ pub(crate) fn edge_clearance_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, 
     let mut fill_v: Vec<Violation> = if opt.region.is_some() {
         Vec::new()
     } else {
-        par_chunks(idx.items.len(), 2000, ctx, |r| {
-            let mut out = Vec::new();
-            for it in &idx.items[r] {
-                let Some(f) = it.fill.as_ref() else { continue };
-                let req = res.edge_clearance(b, it.item, false);
-                let mut best = f64::INFINITY;
-                for (e, eb) in edges.iter().zip(&ebox) {
-                    if !eb.inflate(reach).intersects(&it.bbox) {
-                        continue;
-                    }
-                    for k in 0..f.pts.len() as u32 {
-                        let (a, c) = f.edge(k);
-                        best = best.min(ticad_geom::gap(&Prim::Cap { a, b: c, r: 0.0 }, e));
-                    }
+        let fill_ids: Vec<usize> = idx.items.iter().enumerate().filter_map(|(i, it)| it.fill.as_ref().map(|_| i)).collect();
+        let parts = par_items(&fill_ids, ctx, |_, &fi, _| {
+            let it = &idx.items[fi];
+            let Some(f) = it.fill.as_ref() else { return None };
+            let req = res.edge_clearance(b, it.item, false);
+            let mut best = f64::INFINITY;
+            for (e, eb) in edges.iter().zip(&ebox) {
+                if !eb.inflate(reach).intersects(&it.bbox) {
+                    continue;
                 }
-                if violates(best, req) {
-                    out.push(Violation {
-                        kind: "copper_edge_clearance",
-                        items: vec![it.item],
-                        pos: Point::new(f.pts[0].x as i64, f.pts[0].y as i64),
-                        layer: it.layers.iter().next(),
-                        required: Some(req),
-                        actual: Some(best.max(0.0) as Nm),
-                    });
+                for k in 0..f.pts.len() as u32 {
+                    let (a, c) = f.edge(k);
+                    best = best.min(ticad_geom::gap(&Prim::Cap { a, b: c, r: 0.0 }, e));
                 }
             }
-            out
-        })?
+            violates(best, req).then(|| Violation {
+                kind: "copper_edge_clearance",
+                items: vec![it.item],
+                pos: Point::new(f.pts[0].x as i64, f.pts[0].y as i64),
+                layer: it.layers.iter().next(),
+                required: Some(req),
+                actual: Some(best.max(0.0) as Nm),
+            })
+        })?;
+        parts.into_iter().flatten().collect()
     };
     let mut v: Vec<Violation> = par_chunks(idx.items.len(), 2000, ctx, |r| {
         let mut out = Vec::new();

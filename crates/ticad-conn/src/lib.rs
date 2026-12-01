@@ -495,18 +495,88 @@ pub(crate) fn run(b: &Board, idx: &CopperIndex, scope: &Scope) -> Joined {
 }
 
 pub(crate) fn run_in(b: &Board, idx: &CopperIndex, scope: &Scope, ctx: &dyn TaskCtx) -> Result<Joined, Cancelled> {
-    let (nets, net_ids, dirs, units, net_units) = one_task(ctx, || {
-        // The nets in NetId order, each with its items in index order (one linear pass).
-        let mut pairs: Vec<(u32, u32)> = if ctx.scheduled() {
-            idx.items.iter().enumerate().filter_map(|(i, it)| (it.net.0 != 0).then_some((it.net.0, i as u32))).collect()
-        } else {
-            idx.items.par_iter().enumerate().filter_map(|(i, it)| (it.net.0 != 0).then_some((it.net.0, i as u32))).collect()
-        };
-        if ctx.scheduled() {
+    let dirs: &[Dir] = if scope.reverse { &[Dir::Forward, Dir::Reverse] } else { &[Dir::Forward] };
+    let (nets, net_ids, units, net_units) = if ctx.scheduled() {
+        const BUCKETS: usize = 64;
+        let item_ranges: Vec<std::ops::Range<usize>> = (0..idx.items.len()).step_by(16384).map(|s| s..(s + 16384).min(idx.items.len())).collect();
+        let chunk_buckets = par_items(&item_ranges, ctx, |_, r, _| {
+            let mut out = vec![Vec::<(u32, u32)>::new(); BUCKETS];
+            for i in r.clone() {
+                let net = idx.items[i].net.0;
+                if net != 0 {
+                    out[(net as usize) & (BUCKETS - 1)].push((net, i as u32));
+                }
+            }
+            out
+        })?;
+        let bucket_ids: Vec<usize> = (0..BUCKETS).collect();
+        let bucket_nets = par_items(&bucket_ids, ctx, |_, &bk, _| {
+            let total: usize = chunk_buckets.iter().map(|c| c[bk].len()).sum();
+            let mut pairs = Vec::with_capacity(total);
+            for c in &chunk_buckets {
+                pairs.extend_from_slice(&c[bk]);
+            }
             pairs.sort_unstable();
-        } else {
-            pairs.par_sort_unstable();
-        }
+            let mut out: Vec<(NetId, Vec<u32>)> = Vec::new();
+            let mut at = 0;
+            while at < pairs.len() {
+                let k = pairs[at].0;
+                let end = at + pairs[at..].iter().take_while(|p| p.0 == k).count();
+                if scope.nets.map_or(true, |s| s.contains(&NetId(k))) {
+                    out.push((NetId(k), pairs[at..end].iter().map(|p| p.1).collect()));
+                }
+                at = end;
+            }
+            out
+        })?;
+        let (nets, net_ids, big_nets) = one_task(ctx, move || {
+            let mut nets: Vec<(NetId, Vec<u32>)> = bucket_nets.into_iter().flatten().collect();
+            nets.sort_unstable_by_key(|(n, _)| *n);
+            let net_ids: Vec<NetId> = nets.iter().map(|(n, _)| *n).collect();
+            let big_nets: Vec<usize> = (0..nets.len()).filter(|&k| nets[k].1.len() >= scope.split_min).collect();
+            (nets, net_ids, big_nets)
+        })?;
+        let big_units = par_items(&big_nets, ctx, |_, &k, _| {
+            let members = &nets[k].1;
+            let mut by_layer: Vec<Vec<u32>> = vec![Vec::new(); 128];
+            for (li, &i) in members.iter().enumerate() {
+                for l in idx.items[i as usize].layers.iter() {
+                    by_layer[l.0 as usize].push(li as u32);
+                }
+            }
+            let mut out = Vec::new();
+            for (l_idx, lis) in by_layer.into_iter().enumerate() {
+                if lis.is_empty() {
+                    continue;
+                }
+                let filter = LayerSet::single(LayerId(l_idx as u8));
+                for chunk in lis.chunks(UNIT_MEMBERS) {
+                    out.push(Unit { net: k, filter, lis: chunk.to_vec() });
+                }
+            }
+            out
+        })?;
+        let net_lens: Vec<usize> = nets.iter().map(|(_, m)| m.len()).collect();
+        let (units, net_units) = one_task(ctx, move || {
+            let mut big_iter = big_units.into_iter();
+            let mut units: Vec<Unit> = Vec::new();
+            let mut net_units: Vec<std::ops::Range<usize>> = Vec::with_capacity(net_lens.len());
+            for (k, len) in net_lens.into_iter().enumerate() {
+                let start = units.len();
+                if len < scope.split_min {
+                    units.push(Unit { net: k, filter: LayerSet(u128::MAX), lis: (0..len as u32).collect() });
+                } else {
+                    units.extend(big_iter.next().expect("one unit list per big net"));
+                }
+                net_units.push(start..units.len());
+            }
+            (units, net_units)
+        })?;
+        (nets, net_ids, units, net_units)
+    } else {
+        // The nets in NetId order, each with its items in index order (one linear pass).
+        let mut pairs: Vec<(u32, u32)> = idx.items.par_iter().enumerate().filter_map(|(i, it)| (it.net.0 != 0).then_some((it.net.0, i as u32))).collect();
+        pairs.par_sort_unstable();
         let mut nets: Vec<(NetId, Vec<u32>)> = Vec::new();
         let mut at = 0;
         while at < pairs.len() {
@@ -518,7 +588,6 @@ pub(crate) fn run_in(b: &Board, idx: &CopperIndex, scope: &Scope, ctx: &dyn Task
             at = end;
         }
         let net_ids: Vec<NetId> = nets.iter().map(|(n, _)| *n).collect();
-        let dirs: &[Dir] = if scope.reverse { &[Dir::Forward, Dir::Reverse] } else { &[Dir::Forward] };
 
         // Contact tasks: one per net, or one per (net, layer) for a net of at least `scope.split_min` items.
         let mut units: Vec<Unit> = Vec::new();
@@ -531,17 +600,10 @@ pub(crate) fn run_in(b: &Board, idx: &CopperIndex, scope: &Scope, ctx: &dyn Task
                 // The members on each layer, one task per layer present, in ascending layer order.
                 let present = members.iter().fold(0u128, |acc, &i| acc | idx.items[i as usize].layers.0);
                 let layers: Vec<LayerId> = LayerSet(present).iter().collect();
-                let by_layer: Vec<(LayerId, Vec<u32>)> = if ctx.scheduled() {
-                    layers
-                        .into_iter()
-                        .map(|l| (l, members.iter().enumerate().filter(|&(_, &i)| idx.items[i as usize].layers.contains(l)).map(|(li, _)| li as u32).collect()))
-                        .collect()
-                } else {
-                    layers
-                        .into_par_iter()
-                        .map(|l| (l, members.iter().enumerate().filter(|&(_, &i)| idx.items[i as usize].layers.contains(l)).map(|(li, _)| li as u32).collect()))
-                        .collect()
-                };
+                let by_layer: Vec<(LayerId, Vec<u32>)> = layers
+                    .into_par_iter()
+                    .map(|l| (l, members.iter().enumerate().filter(|&(_, &i)| idx.items[i as usize].layers.contains(l)).map(|(li, _)| li as u32).collect()))
+                    .collect();
                 // A layer of a big net is cut into chunks of members, in member order: the units of a
                 // layer come one after the other, so a member's contacts keep their order (T1.153: one
                 // task per layer left a few long tasks at the end of the pool's work).
@@ -553,8 +615,8 @@ pub(crate) fn run_in(b: &Board, idx: &CopperIndex, scope: &Scope, ctx: &dyn Task
             }
             net_units.push(start..units.len());
         }
-        (nets, net_ids, dirs, units, net_units)
-    })?;
+        (nets, net_ids, units, net_units)
+    };
     let unit_out = par_items(&units, ctx, |_, u, _| unit_contacts(idx, &nets[u.net].1, u, dirs))?;
 
     // Contacts of the net-less items with the netted items (reverse runs only). Each is routed to
@@ -688,12 +750,19 @@ pub fn compute(b: &Board, idx: &CopperIndex) -> Connectivity {
 
 /// [`compute`] whose tasks run through `ctx` (T1.158).
 pub fn compute_in(b: &Board, idx: &CopperIndex, ctx: &dyn TaskCtx) -> Result<Connectivity, Cancelled> {
-    let j = run_in(b, idx, &Scope { nets: None, reverse: false, netless: &[], split_min: SPLIT_MIN_ITEMS, par_min: PAR_NET_MIN }, ctx)?;
+    compute_in_with_limits(b, idx, SPLIT_MIN_ITEMS, PAR_NET_MIN, ctx)
+}
+
+/// [`compute_with_limits`] whose tasks run through `ctx` (T1.158).
+pub fn compute_in_with_limits(b: &Board, idx: &CopperIndex, split_min: usize, par_min: usize, ctx: &dyn TaskCtx) -> Result<Connectivity, Cancelled> {
+    let j = run_in(b, idx, &Scope { nets: None, reverse: false, netless: &[], split_min, par_min }, ctx)?;
     one_task(ctx, move || {
         let n = idx.items.len();
         let mut cluster: Vec<u32> = (0..n as u32).collect();
-        let mut ratsnest = Vec::new();
-        let mut dangling = Vec::new();
+        let total_rats: usize = j.nets.iter().map(|(_, _, f)| f.ratsnest.len()).sum();
+        let total_dang: usize = j.nets.iter().map(|(_, _, f)| f.dangling.len()).sum::<usize>() + j.netless_dangling.len();
+        let mut ratsnest = Vec::with_capacity(total_rats);
+        let mut dangling = Vec::with_capacity(total_dang);
         for (_, members, f) in j.nets {
             for (&i, l) in members.iter().zip(f.labels) {
                 cluster[i as usize] = l;
@@ -721,7 +790,8 @@ pub fn compute_in(b: &Board, idx: &CopperIndex, ctx: &dyn TaskCtx) -> Result<Con
 pub fn ratsnest_in(b: &Board, idx: &CopperIndex, ctx: &dyn TaskCtx) -> Result<Vec<RatsnestEdge>, Cancelled> {
     let j = run_in(b, idx, &Scope { nets: None, reverse: false, netless: &[], split_min: SPLIT_MIN_ITEMS, par_min: PAR_NET_MIN }, ctx)?;
     one_task(ctx, move || {
-        let mut ratsnest = Vec::new();
+        let total: usize = j.nets.iter().map(|(_, _, f)| f.ratsnest.len()).sum();
+        let mut ratsnest = Vec::with_capacity(total);
         for (_, _, f) in j.nets {
             ratsnest.extend(f.ratsnest);
         }
