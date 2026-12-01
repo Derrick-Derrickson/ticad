@@ -287,7 +287,8 @@ impl CopperIndex {
         const VIA_CHUNK: usize = 1_000;
         const FP_CHUNK: usize = 250;
         const GRID_CHUNK: usize = 500;
-        const ENDS_SHARDS: usize = 16;
+        // 64 shards: on the reference board (400 000 track ends) a shard is about 6000 inserts.
+        const ENDS_SHARDS: usize = 64;
 
         let copper = b.copper_layers();
         let stack = b.copper_stack();

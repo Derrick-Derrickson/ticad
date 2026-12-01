@@ -35,7 +35,9 @@ USAGE:
   ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--wait-quiet [S]]
                                     snapshot answers (probe, pick) and interactive job start while
                                     DRC and zone fill saturate the pool; the report is the maximum
-                                    (timed runs wait for a quiet machine; exit 3 = not measured)
+                                    (timed runs wait for a quiet machine; exit 3 = not measured;
+                                    exit 1 = a bound missed); the pool defaults to the logical
+                                    CPUs less two, left to the query and engine threads
   ticad exittest views|route [ARGS] live plan exit tests (Phase 2 vision, Phase 3 full re-route)
   ticad serve PORT BOARD            persistent engine on 127.0.0.1:PORT (tl over TCP)
   ticad send PORT < script.tl       run tl on a serve'd engine; views saved as PNG files
@@ -500,7 +502,8 @@ fn bench_latency(args: &[String]) {
             .map_or(default, |v| (v as usize).max(1))
     };
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let threads = count("--threads", cores);
+    // The default leaves CPUs for the threads outside the pool (see `LATENCY_RESERVED_CPUS`).
+    let threads = count("--threads", ticad_agent::scale::latency_threads(cores));
     let queries = count("--queries", 200);
     // `--report FILE` is the latency report, not the quiet-run directory: keep it out of the
     // quiet-wait arguments so `write_quiet` never reads it.

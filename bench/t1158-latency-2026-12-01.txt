@@ -39,3 +39,32 @@ Where the time goes (looser quiet settings, per-task wall time split with
 Verdict: the per-task bound is NOT met with margin at the default 12 threads (2 of 3 strict
 runs over 50 ms, all from run-queue waits on top of tasks of at most about 23 ms CPU). It is met
 (27.6 ms) when the bench leaves two logical CPUs free.
+
+Second review fixes (same day): the default pool and the simplified opening
+=========================================================================
+
+Changes measured: `ticad bench latency` now defaults to the logical CPUs less two
+(`LATENCY_RESERVED_CPUS`, 10 workers here; the reason is in ARCH_CORE_004, "Measuring the
+one-task bound"); the opening tiles of a fill over 22000 vertices are still simplified by up to
+2 um, but the simplified rings are now intersected with the exact tile, so the fill only ever
+shrinks (never comes closer to other-net copper); the track-end shards of the copper index
+went from 16 to 64.
+
+Without any simplification (removed outright, 12 workers): the longest task was a tile merge,
+97.7 ms (ticad-zone lib.rs:363, union_seam), so the simplification stays, made one-sided.
+
+Strict runs of the final build (quiet wait valid every time), default pool (10 workers):
+
+run  snapshot max (idle / loaded)  interactive start max   longest DRC or fill task           bound 50 ms
+1    4.543 / 0.045 ms              10.958 ms (19 jobs)     34.721 ms  ticad-geom index.rs:323  met
+2    4.616 / 0.046 ms               5.685 ms (19 jobs)     21.861 ms  ticad-geom index.rs:323  met
+3    0.040 / 0.047 ms               5.165 ms (20 jobs)     30.616 ms  ticad-geom index.rs:323  met
+
+All three exit 0. Interactive starts are within the longest task plus 5 ms in every run.
+
+For comparison, the one-sided simplification before the shard change, `--threads 12` (every
+logical CPU in the pool): 77.5 ms (ticad-zone lib.rs:274, an island fracture) and 50.7 ms
+(lib.rs:523, an opening tile: about 1 ms of CPU in the first round, CPU not
+split out here); `--threads 10`: 34.1 ms, 46.0 ms,
+39.1 ms, 22.6 ms. A full-machine pool still exceeds 50 ms through run-queue waits of nice-10
+workers behind normal-priority threads, as measured in the first round above.

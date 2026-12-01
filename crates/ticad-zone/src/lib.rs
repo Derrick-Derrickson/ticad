@@ -528,40 +528,9 @@ fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, pairs: &[(usize, Laye
     for (&(i, _), piece) in tasks.iter().zip(pieces) {
         units[i].open_pieces.push(piece);
     }
-    // Pairwise tree union of each unit's open tiles: merge columns within each row first, then
-    // merge rows, so pairs are always adjacent rectangles and never wrap across row boundaries.
-    let total_rows: usize = units.iter().map(|u| u.open.as_ref().map_or(0, |o| o.rows)).sum();
-    let mut row_buckets: Vec<Vec<(Rect, Polys)>> = vec![Vec::new(); total_rows];
-    let mut unit_row_range: Vec<std::ops::Range<usize>> = Vec::with_capacity(units.len());
-    let mut r_off = 0;
-    for u in &mut units {
-        if let Some(plan) = &u.open {
-            let r_end = r_off + plan.rows;
-            for (idx, piece) in std::mem::take(&mut u.open_pieces).into_iter().enumerate() {
-                let row = idx / plan.cols;
-                row_buckets[r_off + row].push(piece);
-            }
-            unit_row_range.push(r_off..r_end);
-            r_off = r_end;
-        } else {
-            unit_row_range.push(r_off..r_off);
-        }
-    }
-    let mut merged_rows: Vec<Option<Polys>> = tree_merge(row_buckets, ctx)?.into_iter().map(Some).collect();
-    let mut per_unit: Vec<Vec<(Rect, Polys)>> = vec![Vec::new(); units.len()];
-    for (ui, (u, rr)) in units.iter().zip(unit_row_range).enumerate() {
-        if let Some(plan) = &u.open {
-            for (ri, r_idx) in rr.enumerate() {
-                let y0 = plan.strips[ri * plan.cols].min.y;
-                let y1 = plan.strips[ri * plan.cols].max.y;
-                let x0 = plan.strips[ri * plan.cols].min.x;
-                let x1 = plan.strips[ri * plan.cols + plan.cols - 1].max.x;
-                let rect = Rect { min: Point::new(x0, y0), max: Point::new(x1, y1) };
-                per_unit[ui].push((rect, merged_rows[r_idx].take().expect("one row each")));
-            }
-        }
-    }
-    let merged = tree_merge(per_unit, ctx)?;
+    let pieces: Vec<Vec<(Rect, Polys)>> = units.iter_mut().map(|u| std::mem::take(&mut u.open_pieces)).collect();
+    let plans: Vec<Option<&OpenStrips>> = units.iter().map(|u| u.open.as_ref()).collect();
+    let merged = merge_open_tiles(&plans, pieces, ctx)?;
     for (u, fill) in units.iter_mut().zip(merged) {
         if u.open.take().is_some() {
             u.fill = fill;
@@ -584,6 +553,44 @@ fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, pairs: &[(usize, Laye
         u
     })?;
     Ok(units.into_iter().map(|u| u.fill).collect())
+}
+
+/// Pairwise tree union of each unit's open tiles (`pieces[u]` in tile order, for the units with a
+/// plan): columns are merged within each row first, then rows, so pairs are always adjacent
+/// rectangles and never wrap across row boundaries. One empty set per unit without a plan.
+fn merge_open_tiles(plans: &[Option<&OpenStrips>], mut pieces: Vec<Vec<(Rect, Polys)>>, ctx: &dyn TaskCtx) -> Result<Vec<Polys>, Cancelled> {
+    let total_rows: usize = plans.iter().map(|o| o.map_or(0, |o| o.rows)).sum();
+    let mut row_buckets: Vec<Vec<(Rect, Polys)>> = vec![Vec::new(); total_rows];
+    let mut unit_row_range: Vec<std::ops::Range<usize>> = Vec::with_capacity(plans.len());
+    let mut r_off = 0;
+    for (plan, unit_pieces) in plans.iter().zip(&mut pieces) {
+        if let Some(plan) = plan {
+            let r_end = r_off + plan.rows;
+            for (idx, piece) in std::mem::take(unit_pieces).into_iter().enumerate() {
+                let row = idx / plan.cols;
+                row_buckets[r_off + row].push(piece);
+            }
+            unit_row_range.push(r_off..r_end);
+            r_off = r_end;
+        } else {
+            unit_row_range.push(r_off..r_off);
+        }
+    }
+    let mut merged_rows: Vec<Option<Polys>> = tree_merge(row_buckets, ctx)?.into_iter().map(Some).collect();
+    let mut per_unit: Vec<Vec<(Rect, Polys)>> = vec![Vec::new(); plans.len()];
+    for (ui, (plan, rr)) in plans.iter().zip(unit_row_range).enumerate() {
+        if let Some(plan) = plan {
+            for (ri, r_idx) in rr.enumerate() {
+                let y0 = plan.strips[ri * plan.cols].min.y;
+                let y1 = plan.strips[ri * plan.cols].max.y;
+                let x0 = plan.strips[ri * plan.cols].min.x;
+                let x1 = plan.strips[ri * plan.cols + plan.cols - 1].max.x;
+                let rect = Rect { min: Point::new(x0, y0), max: Point::new(x1, y1) };
+                per_unit[ui].push((rect, merged_rows[r_idx].take().expect("one row each")));
+            }
+        }
+    }
+    tree_merge(per_unit, ctx)
 }
 
 /// The first stage of a unit's fill: the outline region and the knockouts, gaps and spokes.
@@ -922,6 +929,11 @@ const OPEN_STRIP_VERTICES: usize = 15;
 /// Most tiles [`open_plan`] cuts a fill into (the reference board's layers take about 3000).
 const OPEN_STRIPS_MAX: usize = 4096;
 
+/// Fills with more vertices than this have their opened tiles simplified (see [`open_strip`]).
+const SIMPLIFY_ABOVE: usize = 22_000;
+/// Tolerance of that simplification, in nm. The fill only shrinks by it, never grows.
+const SIMPLIFY_TOL: f64 = 2_000.0;
+
 /// A fill's opening cut into 2D tiles: the data each tile task reads.
 struct OpenStrips {
     half: f64,
@@ -988,35 +1000,50 @@ fn open_plan(fill: Polys, half: f64) -> Result<OpenStrips, Polys> {
         // Too little fill to be worth cutting: the plain opening.
         return Err(poly::offset(poly::offset(fill, -half, Join::Round), half, Join::Round));
     }
-    let simplify_tol = if ys.len() > 22_000 { 2_000.0 } else { 0.0 };
+    // A large fill's tiles are simplified (by at most 2 um, and only ever inward: see
+    // `open_strip`) so the merges of their round-join arcs stay short tasks.
+    let simplify_tol = if ys.len() > SIMPLIFY_ABOVE { SIMPLIFY_TOL } else { 0.0 };
     Ok(OpenStrips { half, margin, simplify_tol, rings, strips, rows, cols })
 }
 
-/// Ramer-Douglas-Peucker simplification of a closed ring with tolerance `tol` nm, preserving
-/// sharp corners while collapsing sub-tolerance arc tessellation from `Join::Round`.
-fn simplify_ring(pts: &[P], tol: f64) -> Vec<P> {
-    if pts.len() <= 4 {
+/// Ramer-Douglas-Peucker simplification of a closed ring with tolerance `tol` nm. The vertices
+/// for which `pinned` is true are always kept (a tile keeps the vertices on its border, so the
+/// pieces of neighbouring tiles still meet exactly on their shared edge). The result is NOT a
+/// subset of the ring's region: a chord across a concave run (where the fill wraps around a
+/// knockout) cuts up to `tol` into the knockout, so [`open_strip`] intersects the simplified
+/// rings with the exact piece and keeps only the part inside both.
+fn simplify_ring(pts: &[P], tol: f64, pinned: impl Fn(P) -> bool) -> Vec<P> {
+    let n = pts.len();
+    if n <= 4 {
         return pts.to_vec();
     }
     let tol2 = tol * tol;
     let norm2 = |v: P| v.dot(v);
-    let mut keep = vec![false; pts.len()];
-    keep[0] = true;
-    let mid = (1..pts.len()).max_by(|&a, &b| norm2(pts[a].sub(pts[0])).total_cmp(&norm2(pts[b].sub(pts[0])))).unwrap();
-    keep[mid] = true;
-    let mut stack = vec![(0, mid), (mid, pts.len())];
+    let mut anchors: Vec<usize> = (0..n).filter(|&i| pinned(pts[i])).collect();
+    if anchors.len() < 2 {
+        let a = anchors.first().copied().unwrap_or(0);
+        let far = (0..n).max_by(|&i, &j| norm2(pts[i].sub(pts[a])).total_cmp(&norm2(pts[j].sub(pts[a])))).unwrap();
+        anchors = if far == a { vec![a] } else { vec![a.min(far), a.max(far)] };
+    }
+    let mut keep = vec![false; n];
+    for &a in &anchors {
+        keep[a] = true;
+    }
+    // Indices run past `n` on the closing span and are taken modulo `n`.
+    let mut stack: Vec<(usize, usize)> = anchors.windows(2).map(|w| (w[0], w[1])).collect();
+    stack.push((anchors[anchors.len() - 1], anchors[0] + n));
     while let Some((lo, hi)) = stack.pop() {
         if hi <= lo + 1 {
             continue;
         }
-        let a = pts[lo];
-        let b = pts[hi % pts.len()];
+        let a = pts[lo % n];
+        let b = pts[hi % n];
         let ab = b.sub(a);
         let ab2 = norm2(ab);
         let mut best_i = None;
         let mut best_d2 = tol2;
         for i in lo + 1..hi {
-            let p = pts[i];
+            let p = pts[i % n];
             let d2 = if ab2 == 0.0 {
                 norm2(p.sub(a))
             } else {
@@ -1029,7 +1056,7 @@ fn simplify_ring(pts: &[P], tol: f64) -> Vec<P> {
             }
         }
         if let Some(i) = best_i {
-            keep[i] = true;
+            keep[i % n] = true;
             stack.push((lo, i));
             stack.push((i, hi));
         }
@@ -1048,12 +1075,19 @@ fn open_strip(plan: &OpenStrips, i: usize) -> Polys {
     }
     let part = poly::intersection(Polys::from(near), Polys::ring(&rect_ring(window)), Rule::NonZero);
     let opened = poly::offset(poly::offset(part, -half, Join::Round), half, Join::Round);
-    let opened = if plan.simplify_tol > 0.0 {
-        Polys::from(opened.rings().into_iter().map(|r| simplify_ring(&r, plan.simplify_tol)).filter(|r| r.len() >= 3).collect::<Vec<_>>())
-    } else {
-        opened
-    };
-    poly::intersection(opened, Polys::ring(&rect_ring(*s)), Rule::NonZero)
+    let piece = poly::intersection(opened, Polys::ring(&rect_ring(*s)), Rule::NonZero);
+    if plan.simplify_tol <= 0.0 {
+        return piece;
+    }
+    // Fewer vertices for the merges, never more fill: the simplified rings are intersected with
+    // the exact piece, so the result lies inside it and the fill only ever moves away from the
+    // knockouts (T1.158 review). Where a chord is inside the piece (a convex run: the round
+    // joins of the opening) it is kept; where it would cut into a knockout (a concave run) the
+    // piece's own edges are kept.
+    let (tx0, tx1, ty0, ty1) = (s.min.x as f64, s.max.x as f64, s.min.y as f64, s.max.y as f64);
+    let on_border = |p: P| p.x == tx0 || p.x == tx1 || p.y == ty0 || p.y == ty1;
+    let simple: Vec<Vec<P>> = piece.rings().into_iter().map(|r| simplify_ring(&r, plan.simplify_tol, on_border)).filter(|r| r.len() >= 3).collect();
+    poly::intersection(Polys::from(simple), piece, Rule::NonZero)
 }
 
 /// The rings of `p` with their vertical extents (lowest and highest y), computed once before a fan-out.
@@ -1333,5 +1367,106 @@ mod tests {
         let mut k = KnockSet::default();
         k.add_raw(&[P::new(0.0, 0.0), P::new(MM, MM), P::new(MM, 0.0), P::new(0.0, MM)]);
         assert!(!k.groups().1, "a self-crossing ring is not safe");
+    }
+
+    /// A fill above `SIMPLIFY_ABOVE` vertices: a 24 x 15 mm rectangle less 600 pairs of
+    /// overlapping circles (the knockouts of via pairs). The opening rounds the cusps where two
+    /// circles meet, so the fill has both convex arcs and concave runs around the knockouts.
+    fn big_holed_fill() -> (Polys, Polys) {
+        let circle = |cx: f64, cy: f64, r: f64| -> Vec<P> { (0..24).map(|k| { let a = k as f64 * std::f64::consts::TAU / 24.0; P::new((cx + r * a.cos()).round(), (cy + r * a.sin()).round()) }).collect() };
+        let mut knock = Polys::new();
+        for gy in 0..25 {
+            for gx in 0..24 {
+                let (x, y) = (0.5 * MM + gx as f64 * MM, 0.4 * MM + gy as f64 * 0.6 * MM + (gx % 3) as f64 * 1_000.0);
+                knock.push_ring(&circle(x, y, 0.2 * MM));
+                knock.push_ring(&circle(x + 0.3 * MM, y, 0.2 * MM));
+            }
+        }
+        let knock = poly::union_all(knock);
+        let region = Polys::ring(&[P::new(0.0, 0.0), P::new(24.0 * MM, 0.0), P::new(24.0 * MM, 15.0 * MM), P::new(0.0, 15.0 * MM)]);
+        (poly::difference(region, knock.clone(), Rule::NonZero), knock)
+    }
+
+    /// Each ring without repeated or collinear vertices, starting at its least vertex; the rings
+    /// sorted. Two sets with the same normal form are the same rings.
+    fn normal_rings(p: &Polys) -> Vec<Vec<(i64, i64)>> {
+        let mut out: Vec<Vec<(i64, i64)>> = Vec::new();
+        for r in p.rings() {
+            let mut v: Vec<(i64, i64)> = r.iter().map(|q| (q.x as i64, q.y as i64)).collect();
+            v.dedup();
+            while v.len() > 1 && v.first() == v.last() {
+                v.pop();
+            }
+            loop {
+                let n = v.len();
+                let drop = (0..n).find(|&i| {
+                    let (a, b, c) = (v[(i + n - 1) % n], v[i], v[(i + 1) % n]);
+                    (b.0 - a.0) as i128 * (c.1 - b.1) as i128 - (b.1 - a.1) as i128 * (c.0 - b.0) as i128 == 0
+                });
+                match drop {
+                    Some(i) if n > 3 => {
+                        v.remove(i);
+                    }
+                    _ => break,
+                }
+            }
+            let start = (0..v.len()).min_by_key(|&i| v[i]).unwrap_or(0);
+            v.rotate_left(start);
+            out.push(v);
+        }
+        out.sort();
+        out
+    }
+
+    // T1.158 review: the opened tiles of a large fill are simplified by up to 2 um. The merged
+    // fill must lie inside the exact (unsimplified, untiled) opening, so it never comes closer to
+    // the knockouts; the tiles must still meet (no gaps along the seams).
+    #[test]
+    fn simplified_opening_never_grows_the_fill() {
+        let (fill, knock) = big_holed_fill();
+        let n: usize = fill.rings().iter().map(|r| r.len()).sum();
+        assert!(n > SIMPLIFY_ABOVE, "the fill must be simplified: {n} vertices");
+        let half = 0.05 * MM;
+        let exact = poly::offset(poly::offset(fill.clone(), -half, Join::Round), half, Join::Round);
+        let plan = open_plan(fill, half).ok().expect("a tiled plan");
+        assert!(plan.simplify_tol > 0.0);
+        let pieces: Vec<(Rect, Polys)> = (0..plan.strips.len()).map(|i| (plan.strips[i], open_strip(&plan, i))).collect();
+        let tiled = merge_open_tiles(&[Some(&plan)], vec![pieces], &NoCtx).unwrap().pop().unwrap();
+        let tiled_n: usize = tiled.rings().iter().map(|r| r.len()).sum();
+        let exact_n: usize = exact.rings().iter().map(|r| r.len()).sum();
+        assert!(tiled_n < exact_n, "the simplification must remove vertices: {tiled_n} of {exact_n}");
+        // Inside the exact opening: at most rounding (half a nm) along the edges.
+        let grown: f64 = poly::difference(tiled.clone(), exact.clone(), Rule::NonZero).rings().iter().map(|r| poly::ring_area(r).abs()).sum();
+        let perimeter: f64 = exact.rings().iter().map(|r| (0..r.len()).map(|i| r[(i + 1) % r.len()].sub(r[i]).dot(r[(i + 1) % r.len()].sub(r[i])).sqrt()).sum::<f64>()).sum();
+        assert!(grown <= perimeter * 1.0, "the tiled fill grows past the exact opening by {grown} nm2 (perimeter {perimeter} nm)");
+        // No deeper into the knockouts than the exact opening goes (its arc tolerance).
+        let into = |p: &Polys| -> f64 { poly::intersection(p.clone(), knock.clone(), Rule::NonZero).rings().iter().map(|r| poly::ring_area(r).abs()).sum() };
+        let (into_t, into_e) = (into(&tiled), into(&exact));
+        assert!(into_t <= into_e + perimeter * 1.0, "the tiled fill enters the knockouts by {into_t} nm2, the exact opening by {into_e}");
+        // It shrinks by at most the tolerance along the edges, and leaves no gap along a seam.
+        let lost = area(&exact) - area(&tiled);
+        assert!(lost >= 0.0 && lost <= perimeter * SIMPLIFY_TOL, "lost {lost} nm2 for perimeter {perimeter} nm");
+        assert_eq!(tiled.rings().len(), exact.rings().len(), "same islands and holes");
+    }
+
+    // T1.158 review: the merges of a tall fill's tiles stitch along their seams (`union_seam`)
+    // above 2000 seam vertices instead of a Clipper union. On a fill well over that, the stitched
+    // fill must be the same rings and area as a plain union of the same tiles.
+    #[test]
+    fn stitched_tile_merge_matches_plain_union() {
+        let (fill, _) = big_holed_fill();
+        let plan = open_plan(fill, 0.05 * MM).ok().expect("a tiled plan");
+        let pieces: Vec<(Rect, Polys)> = (0..plan.strips.len()).map(|i| (plan.strips[i], open_strip(&plan, i))).collect();
+        let mut all = Polys::new();
+        for (_, p) in &pieces {
+            all.extend(p.clone());
+        }
+        let plain = poly::union_all(all);
+        let tiled = merge_open_tiles(&[Some(&plan)], vec![pieces], &NoCtx).unwrap().pop().unwrap();
+        // The last merges see the whole outer ring of the fill: far above the 2000-vertex switch.
+        let outer = plain.rings().iter().map(|r| r.len()).max().unwrap();
+        assert!(outer > 2000, "the merge must reach the seam stitch: {outer}");
+        assert!((area(&tiled) - area(&plain)).abs() <= area(&plain) * 1e-12, "area {} vs {}", area(&tiled), area(&plain));
+        assert_eq!(normal_rings(&tiled), normal_rings(&plain));
     }
 }

@@ -600,4 +600,79 @@ mod tests {
             assert_eq!(rings(seam_stitch(a.clone(), b.clone(), 100, false)), first);
         }
     }
+
+    /// Each ring without repeated or collinear vertices, starting at its least vertex; the rings
+    /// sorted. Two sets with the same normal form are the same rings.
+    fn normal_rings(p: &Polys) -> Vec<Vec<(i64, i64)>> {
+        let mut out: Vec<Vec<(i64, i64)>> = Vec::new();
+        for r in p.rings() {
+            let mut v: Vec<(i64, i64)> = r.iter().map(|q| (q.x as i64, q.y as i64)).collect();
+            v.dedup();
+            while v.len() > 1 && v.first() == v.last() {
+                v.pop();
+            }
+            loop {
+                let n = v.len();
+                let drop = (0..n).find(|&i| {
+                    let (a, b, c) = (v[(i + n - 1) % n], v[i], v[(i + 1) % n]);
+                    (b.0 - a.0) as i128 * (c.1 - b.1) as i128 - (b.1 - a.1) as i128 * (c.0 - b.0) as i128 == 0
+                });
+                match drop {
+                    Some(i) if n > 3 => {
+                        v.remove(i);
+                    }
+                    _ => break,
+                }
+            }
+            let start = (0..v.len()).min_by_key(|&i| v[i]).unwrap_or(0);
+            v.rotate_left(start);
+            out.push(v);
+        }
+        out.sort();
+        out
+    }
+
+    // T1.158 review: above 2000 seam vertices `union_seam` stitches along the seam instead of
+    // calling Clipper. A fill-like region (a plate less 120 circles across the seam, some with a
+    // vertex on it, and 120 away from it) cut at the seam must stitch back to the same rings and
+    // area as `union_all`, for a horizontal and a vertical seam.
+    #[test]
+    fn union_seam_matches_union_all_above_2000_seam_vertices() {
+        let circle = |cx: i64, cy: i64, r: f64| -> Vec<P> {
+            (0..32).map(|k| {
+                let a = k as f64 * std::f64::consts::TAU / 32.0;
+                P::new((cx as f64 + r * a.cos()).round(), (cy as f64 + r * a.sin()).round())
+            }).collect()
+        };
+        let seam = 5_000_000;
+        let mut holes = Polys::new();
+        for i in 0..120 {
+            let x = 100_000 + i * 160_000;
+            // Centres on the seam (vertices at angle 0 and 180 lie on it) and a little off it.
+            let dy = [0, 20_000, -30_000][(i % 3) as usize];
+            holes.push_ring(&circle(x, seam + dy, 60_000.0));
+            holes.push_ring(&circle(x + 80_000, seam + 600_000, 50_000.0));
+        }
+        let plate = rect_poly(0, 0, 19_400_000, 2 * seam);
+        let region = difference(plate, union_all(holes), Rule::NonZero);
+        let swap = |p: &Polys| Polys::from(p.rings().into_iter().map(|r| r.into_iter().rev().map(|q| P::new(q.y, q.x)).collect()).collect::<Vec<_>>());
+        for vertical in [false, true] {
+            let region = if vertical { swap(&region) } else { region.clone() };
+            let (ra, rb) = if vertical {
+                (Rect { min: Point::new(0, 0), max: Point::new(seam, 19_400_000) }, Rect { min: Point::new(seam, 0), max: Point::new(2 * seam, 19_400_000) })
+            } else {
+                (Rect { min: Point::new(0, 0), max: Point::new(19_400_000, seam) }, Rect { min: Point::new(0, seam), max: Point::new(19_400_000, 2 * seam) })
+            };
+            let clip = |r: &Rect| intersection(region.clone(), rect_poly(r.min.x, r.min.y, r.max.x, r.max.y), Rule::NonZero);
+            let (a, b) = (clip(&ra), clip(&rb));
+            let seam_verts: usize = a.0.iter().chain(b.0.iter()).map(|p| p.len()).sum();
+            assert!(seam_verts > 2000, "the stitch must be used: {seam_verts} vertices");
+            let mut both = a.clone();
+            both.extend(b.clone());
+            let expected = union_all(both);
+            let got = union_seam(a, b, &ra, &rb);
+            assert!((total_area(&got) - total_area(&expected)).abs() < 1e-6, "vertical {vertical}: area {} vs {}", total_area(&got), total_area(&expected));
+            assert_eq!(normal_rings(&got), normal_rings(&expected), "vertical {vertical}");
+        }
+    }
 }

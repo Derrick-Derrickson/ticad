@@ -631,6 +631,27 @@ pub const TASK_MAX_NS: u64 = 50_000_000;
 /// Slack on top of the longest task for an interactive job's start (T1.158).
 pub const START_SLACK_NS: u64 = 5_000_000;
 
+/// Logical CPUs that `ticad bench latency` leaves outside the worker pool by default.
+///
+/// The UI thread is outside the pool (ARCH_CORE_004); in the bench the query loop stands in for
+/// it, and the engine thread answers it. The workers run at reduced priority (nice 10), so a
+/// worker that shares a CPU with any normal-priority thread gets about a tenth of that CPU, and a
+/// tile task of a millisecond or two of CPU can take tens of milliseconds of wall time: the
+/// other thread's time, not the task's. A pool as large as the machine always shares: the query
+/// loop and the engine thread are two more runnable threads, and the quiet-machine wait still
+/// admits other work up to its CPU limit (20 % in the reference runs, two logical CPUs of 12).
+/// So the bench leaves two logical CPUs to them and measures the tasks themselves. Measured on
+/// the reference board (bench/t1158-latency-2026-12-01.txt): with 12 workers on 12 logical CPUs
+/// most runs had a task over 50 ms (51 to 77 ms, on tasks of at most about 23 ms of CPU); with
+/// 10 workers every run stayed under 50 ms. `--threads N` still sets any pool size.
+pub const LATENCY_RESERVED_CPUS: usize = 2;
+
+/// The default worker count of `ticad bench latency` on a machine with `cores` logical CPUs:
+/// all but [`LATENCY_RESERVED_CPUS`], and at least one.
+pub fn latency_threads(cores: usize) -> usize {
+    cores.saturating_sub(LATENCY_RESERVED_CPUS).max(1)
+}
+
 /// Measures snapshot-query latency and interactive start latency on `board` with `threads`
 /// workers, issuing `queries` answers per phase. Timings are meaningful only when the caller has
 /// waited for a quiet machine (T1.151); this function never waits.

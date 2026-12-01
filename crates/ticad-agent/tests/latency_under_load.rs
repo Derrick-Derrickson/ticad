@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use ticad_agent::quiet::{self, QuietSpec};
 use ticad_agent::refboard::{write, RefSpec};
-use ticad_agent::scale::{measure_latency, START_SLACK_NS};
+use ticad_agent::scale::{latency_threads, measure_latency, LATENCY_RESERVED_CPUS, START_SLACK_NS};
 use ticad_core::latency::LatencyReport;
 
 /// Held by every test that measures: the timing tests run one at a time.
@@ -108,4 +108,15 @@ fn report_uses_latency_format() {
     let max = run.loaded_latencies.iter().copied().max().unwrap_or(0);
     assert_eq!(run.loaded.max_ns, max, "the report must give the maximum, not a percentile");
     assert_eq!(run.loaded.events, run.loaded_latencies.len() as u64);
+}
+
+// The bench's default pool leaves logical CPUs to the threads outside it (the query loop, the
+// engine thread), so a worker's task time is its own and not another thread's (T1.158 review).
+#[test]
+fn bench_pool_leaves_cpus_for_threads_outside_it() {
+    assert_eq!(LATENCY_RESERVED_CPUS, 2);
+    assert_eq!(latency_threads(12), 10);
+    assert_eq!(latency_threads(3), 1);
+    assert_eq!(latency_threads(2), 1);
+    assert_eq!(latency_threads(1), 1);
 }
