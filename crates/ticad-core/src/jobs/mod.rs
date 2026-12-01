@@ -16,9 +16,12 @@
 //! - A job starts only while no higher class is pending. A job stays pending until it returns,
 //!   so none of the work beneath a starting job belongs to a higher class; higher-class work
 //!   that arrives later can only run above it.
-//! - Only a scope owner waits for a higher class, and [`JobCtx`] is not `Sync`, so `scope` runs
-//!   on the job's own stack and never inside rayon work. Helpers never wait: they return to the
-//!   pool instead.
+//! - Only a scope owner waits for a higher class. The owner is the job's own thread: [`JobCtx`]
+//!   is not `Sync`, so `scope` runs on the job's stack, and [`JobTasks`], the `Sync` handle that
+//!   kernels take as a `TaskCtx`, records the owner thread when it is made. Its `run_tasks` on any
+//!   other thread (a task of the job that rayon ran on a pool worker, or a nested call from one)
+//!   fans out on the pool and never runs the owner loop, so it never waits for a higher class.
+//!   Helpers never wait: they return to the pool instead.
 //!
 //! Work pushed straight onto the pool with [`Jobs::install`] (rather than queued as a job with
 //! [`JobCtx::scope`]) is outside the class scheduler and has no yield points. Under a small thread
@@ -30,6 +33,7 @@ mod supersede;
 pub use limit::{default_threads, set_default_threads, threads_from_env, ENV_THREADS};
 pub use supersede::JobInfo;
 use supersede::{JobState, Registry};
+use ticad_model::par::TaskCtx;
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -455,6 +459,18 @@ impl JobCtx {
         self.inner.higher_waiting(self.class)
     }
 
+    /// The job's task runner, for kernels that take a [`TaskCtx`]: their tasks then run as this
+    /// job's scope tasks, so a higher class waits for one task at most (ARCH_CORE_004).
+    pub fn tasks(&self) -> JobTasks {
+        JobTasks {
+            inner: self.inner.clone(),
+            class: self.class,
+            generation: self.generation,
+            state: self.state.clone(),
+            owner: std::thread::current().id(),
+        }
+    }
+
     /// Fan tasks out onto the pool and return when all have run. Tasks start in the order
     /// spawned. Before each task a lower-class job yields to any higher class that is waiting.
     ///
@@ -467,8 +483,57 @@ impl JobCtx {
     {
         let mut ts = TaskScope { tasks: Vec::new() };
         f(&mut ts);
-        self.state.add_known(ts.tasks.len());
-        let queue: Mutex<VecDeque<Box<dyn FnOnce() + Send + 's>>> = Mutex::new(ts.tasks.into());
+        self.tasks().run(ts.tasks);
+    }
+}
+
+/// The task runner of one job: a `Sync` handle on the job's scope, and the [`TaskCtx`] that
+/// kernels run their tasks through. On the job's own thread its `run_tasks` is [`JobCtx::scope`]
+/// with one task per index. On any other thread it fans out on the pool (see the module docs):
+/// the owner loop, which waits for higher classes, never runs there.
+#[derive(Clone)]
+pub struct JobTasks {
+    inner: Arc<Inner>,
+    class: JobClass,
+    generation: usize,
+    state: Arc<JobState>,
+    /// The thread that made this handle (the job's thread).
+    owner: std::thread::ThreadId,
+}
+
+impl TaskCtx for JobTasks {
+    fn cancelled(&self) -> bool {
+        self.state.cancelled()
+    }
+
+    fn scheduled(&self) -> bool {
+        true
+    }
+
+    fn run_tasks(&self, n: usize, f: &(dyn Fn(usize) + Sync)) {
+        if std::thread::current().id() == self.owner {
+            let tasks: Vec<Box<dyn FnOnce() + Send + '_>> = (0..n).map(|i| Box::new(move || f(i)) as Box<dyn FnOnce() + Send + '_>).collect();
+            self.run(tasks);
+            return;
+        }
+        // Not the owner: fan out on the pool, as the plain path does, but never run the owner loop
+        // (which waits for higher classes). A cancelled job skips the tasks not yet started.
+        use rayon::prelude::*;
+        self.state.add_known(n);
+        (0..n).into_par_iter().with_max_len(1).for_each(|i| {
+            if !self.state.cancelled() {
+                f(i);
+                self.state.add_done();
+            }
+        });
+    }
+}
+
+impl JobTasks {
+    /// Runs `tasks` on the job's scope: see [`JobCtx::scope`].
+    fn run<'s>(&self, tasks: Vec<Box<dyn FnOnce() + Send + 's>>) {
+        self.state.add_known(tasks.len());
+        let queue: Mutex<VecDeque<Box<dyn FnOnce() + Send + 's>>> = Mutex::new(tasks.into());
         let state = &self.state;
         // A cancelled job starts no further tasks.
         let next = || {
@@ -570,6 +635,24 @@ impl<F: FnMut()> Drop for Defer<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Off the owner thread a job's tasks all run, from pool workers, without the owner loop.
+    #[test]
+    fn tasks_off_the_owner_thread_all_run() {
+        let jobs = Jobs::new(2);
+        let h = jobs.spawn(JobClass::Foreground, "off-owner", |ctx| {
+            let tasks = ctx.tasks();
+            let hits = AtomicUsize::new(0);
+            let t = &tasks;
+            std::thread::scope(|s| {
+                s.spawn(|| t.run_tasks(5, &|_| {
+                    hits.fetch_add(1, Ordering::Relaxed);
+                }));
+            });
+            hits.load(Ordering::Relaxed)
+        });
+        assert_eq!(h.recv().unwrap().unwrap(), 5);
+    }
 
     /// A supersede that lands after the result was sent but before it is read hides the result.
     #[test]

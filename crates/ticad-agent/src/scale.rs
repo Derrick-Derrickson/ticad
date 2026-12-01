@@ -35,6 +35,7 @@ use ticad_drc::{DrcOptions, Violation};
 use ticad_engine::handle::EngineHandle;
 use ticad_engine::Engine;
 use ticad_geom::prim::P;
+use ticad_geom::par::TaskCtx;
 use ticad_geom::CopperIndex;
 use ticad_model::{Board, LayerId, Point, Rect, TrackGeom};
 
@@ -441,9 +442,43 @@ pub struct LatencyRun {
     pub interactive_start_ns: Vec<u64>,
     /// The longest DRC or zone fill task that finished during the loaded run, in ns.
     pub task_max_ns: u64,
+    /// Source location of the longest task (`file:line`), if any ran.
+    pub task_max_label: String,
 }
 
 impl LatencyRun {
+    /// Judges this run against the T1.158 bounds: a snapshot answer under load within
+    /// [`SNAPSHOT_MAX_NS`], the longest task within [`TASK_MAX_NS`], and every interactive job's
+    /// start within the longest task plus [`START_SLACK_NS`]. The bounds are only meaningful when
+    /// the run was measured on a quiet machine (T1.151); the caller waits for one.
+    pub fn check(&self) -> Result<(), String> {
+        let mut fails = Vec::new();
+        if self.interactive_start_ns.is_empty() {
+            fails.push("no interactive job was started".to_string());
+        }
+        if self.task_max_ns == 0 {
+            fails.push("no DRC or fill task finished: the load is not real".to_string());
+        }
+        if self.loaded.max_ns > SNAPSHOT_MAX_NS {
+            fails.push(format!("a snapshot answer took {} ns under load; bound {SNAPSHOT_MAX_NS} ns", self.loaded.max_ns));
+        }
+        if self.task_max_ns > TASK_MAX_NS {
+            fails.push(format!("the longest DRC or fill task took {} ns ({}); bound {TASK_MAX_NS} ns", self.task_max_ns, self.task_max_label));
+        }
+        let bound = self.task_max_ns + START_SLACK_NS;
+        for &d in &self.interactive_start_ns {
+            if d > bound {
+                fails.push(format!("an interactive job waited {d} ns to start; bound {bound} ns (longest task {} ns)", self.task_max_ns));
+                break;
+            }
+        }
+        if fails.is_empty() {
+            Ok(())
+        } else {
+            Err(fails.join("; "))
+        }
+    }
+
     /// A short human summary for the terminal.
     pub fn summary(&self) -> String {
         let ms = |ns: u64| ns as f64 / 1e6;
@@ -452,7 +487,7 @@ impl LatencyRun {
             "board {} threads {} (cores {})\n\
              idle answers: max {:.3} ms over {} answers\n\
              loaded answers: max {:.3} ms over {} answers\n\
-             interactive job start: max {:.3} ms over {} jobs; longest DRC or fill task {:.3} ms\n",
+             interactive job start: max {:.3} ms over {} jobs; longest DRC or fill task {:.3} ms ({})\n",
             self.board,
             self.threads,
             self.cores,
@@ -463,6 +498,7 @@ impl LatencyRun {
             ms(start_max),
             self.interactive_start_ns.len(),
             ms(self.task_max_ns),
+            self.task_max_label,
         )
     }
 }
@@ -545,10 +581,75 @@ fn short_route_search() -> usize {
 }
 
 /// Runs `f` and records its duration as a candidate for the longest task.
-fn timed(max: &AtomicU64, f: impl FnOnce()) {
+fn timed(max: &TaskMax, label: String, f: impl FnOnce()) {
     let t = Instant::now();
     f();
-    max.fetch_max(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    let ns = t.elapsed().as_nanos() as u64;
+    if ns > max.ns.load(Ordering::Relaxed) {
+        let mut guard = max.lock.lock().unwrap();
+        if ns > max.ns.load(Ordering::Relaxed) {
+            max.ns.store(ns, Ordering::Relaxed);
+            *guard = label;
+        }
+    }
+}
+
+#[derive(Default)]
+struct TaskMax {
+    ns: AtomicU64,
+    lock: Mutex<String>,
+}
+
+/// A task runner that passes every task to `inner` and records each task's duration in `max`.
+/// The longest of them is the longest tile or zone task a higher class can have to wait for.
+struct TimedTasks<'a> {
+    inner: &'a dyn TaskCtx,
+    max: &'a TaskMax,
+}
+
+impl TaskCtx for TimedTasks<'_> {
+    fn cancelled(&self) -> bool {
+        self.inner.cancelled()
+    }
+
+    fn scheduled(&self) -> bool {
+        self.inner.scheduled()
+    }
+
+    #[track_caller]
+    fn run_tasks(&self, n: usize, f: &(dyn Fn(usize) + Sync)) {
+        let loc = std::panic::Location::caller();
+        let label = format!("{}:{}", loc.file(), loc.line());
+        self.inner.run_tasks(n, &|i| timed(self.max, label.clone(), || f(i)));
+    }
+}
+
+/// Snapshot answers under load: at most this many ns (UIG-107, absolute).
+pub const SNAPSHOT_MAX_NS: u64 = 1_000_000;
+/// The longest DRC or fill task, serial stretches included: at most this many ns (T1.158).
+pub const TASK_MAX_NS: u64 = 50_000_000;
+/// Slack on top of the longest task for an interactive job's start (T1.158).
+pub const START_SLACK_NS: u64 = 5_000_000;
+
+/// Logical CPUs that `ticad bench latency` leaves outside the worker pool by default.
+///
+/// The UI thread is outside the pool (ARCH_CORE_004); in the bench the query loop stands in for
+/// it, and the engine thread answers it. The workers run at reduced priority (nice 10), so a
+/// worker that shares a CPU with any normal-priority thread gets about a tenth of that CPU, and a
+/// tile task of a millisecond or two of CPU can take tens of milliseconds of wall time: the
+/// other thread's time, not the task's. A pool as large as the machine always shares: the query
+/// loop and the engine thread are two more runnable threads, and the quiet-machine wait still
+/// admits other work up to its CPU limit (20 % in the reference runs, two logical CPUs of 12).
+/// So the bench leaves two logical CPUs to them and measures the tasks themselves. Measured on
+/// the reference board (bench/t1158-latency-2026-12-01.txt): with 12 workers on 12 logical CPUs
+/// most runs had a task over 50 ms (51 to 77 ms, on tasks of at most about 23 ms of CPU); with
+/// 10 workers every run stayed under 50 ms. `--threads N` still sets any pool size.
+pub const LATENCY_RESERVED_CPUS: usize = 2;
+
+/// The default worker count of `ticad bench latency` on a machine with `cores` logical CPUs:
+/// all but [`LATENCY_RESERVED_CPUS`], and at least one.
+pub fn latency_threads(cores: usize) -> usize {
+    cores.saturating_sub(LATENCY_RESERVED_CPUS).max(1)
 }
 
 /// Measures snapshot-query latency and interactive start latency on `board` with `threads`
@@ -575,14 +676,18 @@ pub fn measure_latency(board: &Path, threads: usize, queries: usize) -> Result<L
     // Loaded: DRC and zone fill saturate the pool; interactive jobs are spawned during the queries.
     let jobs = Jobs::new(threads);
     let stop = Arc::new(AtomicBool::new(false));
-    let task_max = Arc::new(AtomicU64::new(0));
+    let task_max = Arc::new(TaskMax::default());
     let load: Vec<_> = (0..threads)
         .map(|k| {
             let (b, idx, stop, tm) = (snap.board.clone(), idx.clone(), stop.clone(), task_max.clone());
             jobs.spawn(JobClass::Foreground, format!("latency-load-{k}"), move |ctx| {
+                // DRC and fill run their tile and zone tasks through the job's scope, so the
+                // interactive jobs wait for one task at most (ARCH_CORE_004).
+                let tasks = ctx.tasks();
+                let timed_tasks = TimedTasks { inner: &tasks, max: &tm };
                 while !stop.load(Ordering::Relaxed) && !ctx.cancelled() {
-                    ctx.scope(|s| s.spawn(|| timed(&tm, || drop(ticad_drc::run(&b, &idx, &DrcOptions::default())))));
-                    ctx.scope(|s| s.spawn(|| timed(&tm, || drop(ticad_zone::fill_all(&b)))));
+                    drop(ticad_drc::run_in(&b, &idx, &DrcOptions::default(), &timed_tasks));
+                    drop(ticad_zone::fill_all_in(&b, &timed_tasks));
                 }
             })
         })
@@ -590,13 +695,20 @@ pub fn measure_latency(board: &Path, threads: usize, queries: usize) -> Result<L
     let starts = Arc::new(Mutex::new(Vec::new()));
     let mut interactive = Vec::new();
     let mut loaded_probe = LatencyProbe::new(queries);
+    // At most one interactive job in flight at a time so start-latency measures yielding from the
+    // lower-class load rather than interactive jobs queuing behind each other (e.g. unoptimized
+    // debug builds where `short_route_search` takes longer than the 5 ms query interval).
+    let interactive_active = Arc::new(AtomicBool::new(false));
     query_loop(&handle, &idx, &points, queries, &mut loaded_probe, |i| {
-        if i % 10 == 5 {
+        if i % 10 == 5 && interactive_active.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok() {
             let spawned = Instant::now();
             let starts = starts.clone();
+            let active = interactive_active.clone();
             interactive.push(jobs.spawn(JobClass::Interactive, format!("latency-route-{i}"), move |_| {
                 starts.lock().unwrap().push(spawned.elapsed().as_nanos() as u64);
-                short_route_search()
+                let res = short_route_search();
+                active.store(false, Ordering::Release);
+                res
             }));
         }
     });
@@ -608,6 +720,7 @@ pub fn measure_latency(board: &Path, threads: usize, queries: usize) -> Result<L
         let _ = h.recv();
     }
     let interactive_start_ns = std::mem::take(&mut *starts.lock().unwrap());
+    let task_max_label = task_max.lock.lock().unwrap().clone();
     Ok(LatencyRun {
         board: board.file_name().unwrap_or_default().to_string_lossy().into_owned(),
         threads,
@@ -616,6 +729,7 @@ pub fn measure_latency(board: &Path, threads: usize, queries: usize) -> Result<L
         loaded_latencies: loaded_probe.latencies().to_vec(),
         idle,
         interactive_start_ns,
-        task_max_ns: task_max.load(Ordering::Relaxed),
+        task_max_ns: task_max.ns.load(Ordering::Relaxed),
+        task_max_label,
     })
 }

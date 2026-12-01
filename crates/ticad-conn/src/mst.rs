@@ -16,6 +16,7 @@
 
 use crate::RatsnestEdge;
 use rayon::prelude::*;
+use ticad_geom::par::{one_task, par_items, Cancelled, NoCtx, TaskCtx};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use ticad_geom::ItemRef;
@@ -210,66 +211,105 @@ fn nearest(t: &Tree, n: usize, u: (i64, i64), own: u32, near: &mut Near) {
 /// Minimum spanning tree over the clusters of one net (Prim, nearest anchors), in cluster order.
 /// The edges and their order are those of [`mst_naive`].
 pub(crate) fn mst_edges(net: NetId, cl: &[&Cluster]) -> Vec<RatsnestEdge> {
+    mst_edges_in(net, cl, &NoCtx).expect("no cancellation")
+}
+
+pub(crate) fn mst_edges_in(net: NetId, cl: &[&Cluster], ctx: &dyn TaskCtx) -> Result<Vec<RatsnestEdge>, Cancelled> {
     let k = cl.len();
     if k < TREE_MIN {
-        return mst_naive(net, cl);
+        return Ok(mst_naive(net, cl));
     }
-    let pts: Vec<(i64, i64, u32)> = cl.iter().enumerate().flat_map(|(m, c)| c.iter().map(move |a| (a.0.x, a.0.y, m as u32))).collect();
-    let tree = Tree::build(pts.clone());
+    let (pts, tree) = one_task(ctx, || {
+        let pts: Vec<(i64, i64, u32)> = cl.iter().enumerate().flat_map(|(m, c)| c.iter().map(move |a| (a.0.x, a.0.y, m as u32))).collect();
+        let tree = Tree::build(pts.clone());
+        (pts, tree)
+    })?;
     // The sparse graph: every cluster pair that is the nearest, in some sector, for one of the
     // anchors of one of them.
-    let mut pairs: Vec<(u32, u32)> = pts
-        .par_iter()
-        .with_min_len(256)
-        .map(|&(x, y, own)| {
-            let mut near = Near { d: [f64::INFINITY; 8], found: Vec::new() };
-            nearest(&tree, 0, (x, y), own, &mut near);
-            near.found.into_iter().map(|(_, m)| (own.min(m), own.max(m))).collect::<Vec<_>>()
-        })
-        .flatten()
-        .collect();
-    pairs.par_sort_unstable();
-    pairs.dedup();
-    let weights: Vec<f64> = pairs.par_iter().with_min_len(1024).map(|&(a, b)| closest(cl[a as usize], cl[b as usize]).0).collect();
-    let mut adj: Vec<Vec<(u32, f64)>> = vec![Vec::new(); k];
-    for (&(a, b), &d) in pairs.iter().zip(&weights) {
-        adj[a as usize].push((b, d));
-        adj[b as usize].push((a, d));
-    }
-    // Prim on the sparse graph: the heap holds (distance, candidate, tree member); an entry is
-    // current when it is the candidate's best (a tie keeps the earlier member, as the plain loop).
-    let mut in_tree = vec![false; k];
-    let mut best: Vec<(f64, usize)> = vec![(f64::INFINITY, 0); k];
-    let mut heap: BinaryHeap<Reverse<(u64, u32, u32)>> = BinaryHeap::new();
-    let mut out = Vec::with_capacity(k - 1);
-    let mut j = 0usize;
-    loop {
-        in_tree[j] = true;
-        for &(m, d) in &adj[j] {
-            let m = m as usize;
-            if !in_tree[m] && d < best[m].0 {
-                best[m] = (d, j);
-                heap.push(Reverse((d.to_bits(), m as u32, j as u32)));
-            }
-        }
-        let next = loop {
-            match heap.pop() {
-                None => break None,
-                Some(Reverse((bits, m, from))) => {
-                    let m = m as usize;
-                    if !in_tree[m] && best[m] == (f64::from_bits(bits), from as usize) {
-                        break Some(m);
-                    }
+    let mut pairs: Vec<(u32, u32)> = if ctx.scheduled() {
+        let ranges: Vec<std::ops::Range<usize>> = (0..pts.len()).step_by(1000).map(|s| s..(s + 1000).min(pts.len())).collect();
+        let parts = par_items(&ranges, ctx, |_, r, _| {
+            let mut out = Vec::new();
+            for &(x, y, own) in &pts[r.clone()] {
+                let mut near = Near { d: [f64::INFINITY; 8], found: Vec::new() };
+                nearest(&tree, 0, (x, y), own, &mut near);
+                for (_, m) in near.found {
+                    out.push((own.min(m), own.max(m)));
                 }
             }
-        };
-        let Some(m) = next else { break };
-        j = m;
-        out.push(edge(net, cl, best[j].1, j));
-    }
-    if out.len() + 1 != k {
-        // Not reached for finite distances; the plain loop is the answer if it ever is.
-        return mst_naive(net, cl);
-    }
-    out
+            out
+        })?;
+        parts.into_iter().flatten().collect()
+    } else {
+        pts.par_iter()
+            .with_min_len(256)
+            .map(|&(x, y, own)| {
+                let mut near = Near { d: [f64::INFINITY; 8], found: Vec::new() };
+                nearest(&tree, 0, (x, y), own, &mut near);
+                near.found.into_iter().map(|(_, m)| (own.min(m), own.max(m))).collect::<Vec<_>>()
+            })
+            .flatten()
+            .collect()
+    };
+    let pairs = one_task(ctx, move || {
+        if ctx.scheduled() {
+            pairs.sort_unstable();
+        } else {
+            pairs.par_sort_unstable();
+        }
+        pairs.dedup();
+        pairs
+    })?;
+    let weights: Vec<f64> = if ctx.scheduled() {
+        let ranges: Vec<std::ops::Range<usize>> = (0..pairs.len()).step_by(2000).map(|s| s..(s + 2000).min(pairs.len())).collect();
+        let parts = par_items(&ranges, ctx, |_, r, _| {
+            pairs[r.clone()].iter().map(|&(a, b)| closest(cl[a as usize], cl[b as usize]).0).collect::<Vec<_>>()
+        })?;
+        parts.into_iter().flatten().collect()
+    } else {
+        pairs.par_iter().with_min_len(1024).map(|&(a, b)| closest(cl[a as usize], cl[b as usize]).0).collect()
+    };
+    one_task(ctx, move || {
+        let mut adj: Vec<Vec<(u32, f64)>> = vec![Vec::new(); k];
+        for (&(a, b), &d) in pairs.iter().zip(&weights) {
+            adj[a as usize].push((b, d));
+            adj[b as usize].push((a, d));
+        }
+        // Prim on the sparse graph: the heap holds (distance, candidate, tree member); an entry is
+        // current when it is the candidate's best (a tie keeps the earlier member, as the plain loop).
+        let mut in_tree = vec![false; k];
+        let mut best: Vec<(f64, usize)> = vec![(f64::INFINITY, 0); k];
+        let mut heap: BinaryHeap<Reverse<(u64, u32, u32)>> = BinaryHeap::new();
+        let mut out = Vec::with_capacity(k - 1);
+        let mut j = 0usize;
+        loop {
+            in_tree[j] = true;
+            for &(m, d) in &adj[j] {
+                let m = m as usize;
+                if !in_tree[m] && d < best[m].0 {
+                    best[m] = (d, j);
+                    heap.push(Reverse((d.to_bits(), m as u32, j as u32)));
+                }
+            }
+            let next = loop {
+                match heap.pop() {
+                    None => break None,
+                    Some(Reverse((bits, m, from))) => {
+                        let m = m as usize;
+                        if !in_tree[m] && best[m] == (f64::from_bits(bits), from as usize) {
+                            break Some(m);
+                        }
+                    }
+                }
+            };
+            let Some(m) = next else { break };
+            j = m;
+            out.push(edge(net, cl, best[j].1, j));
+        }
+        if out.len() + 1 != k {
+            // Not reached for finite distances; the plain loop is the answer if it ever is.
+            return mst_naive(net, cl);
+        }
+        out
+    })
 }

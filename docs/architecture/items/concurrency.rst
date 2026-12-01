@@ -112,6 +112,16 @@ the model as a whole and how each subsystem divides its work; these items are th
    its background work takes what is left. GPU compute does not count against the limit; the
    software rasteriser's threads do.
 
+   *Measuring the one-task bound.* ``ticad bench latency`` times every DRC and fill task in
+   wall time while interactive jobs are started. Because workers run at reduced priority, a
+   worker sharing a logical CPU with any normal-priority thread gets about a tenth of it, and
+   a task of a millisecond or two of CPU then takes tens of milliseconds: time that belongs to
+   the other thread, not to the task. The bench therefore runs its pool at the logical CPUs
+   less two by default, leaving them to the threads outside the pool (the query loop that
+   stands in for the UI thread, the engine thread) and to the other work a quiet machine still
+   admits; ``--threads N`` sets any other size. Its bounds are absolute: no task over 50 ms,
+   an interactive start within the longest task plus 5 ms, snapshot answers within 1 ms.
+
    *Progress and cancel.* Every job reports progress as tasks done over tasks known, which
    is what makes progress determinate; cancel sets the flag tasks check.
 

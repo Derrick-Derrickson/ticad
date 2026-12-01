@@ -1,5 +1,6 @@
 //! Spatial index of every copper object on a board, per copper layer.
 
+use crate::par::{one_task, par_items, Cancelled, NoCtx, TaskCtx};
 use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use crate::prim::*;
 use crate::tiles::{build_layers, remap_tiles, Remap, tile_cells, tile_of, update_layer, LayerTiles, TileKey, TILE_NM};
@@ -260,13 +261,18 @@ pub const ARC_ERR: f64 = 1_000.0;
 
 impl CopperIndex {
     pub fn build(b: &Board) -> CopperIndex {
-        Self::build_reusing(b, None)
+        Self::build_reusing_in(b, None, &NoCtx).expect("no cancellation")
+    }
+
+    /// Build the index for `b`, running its chunked tasks through `ctx` (T1.158).
+    pub fn build_in(b: &Board, ctx: &dyn TaskCtx) -> Result<CopperIndex, Cancelled> {
+        Self::build_reusing_in(b, None, ctx)
     }
 
     /// Build the index for `b`, reusing the zone-fill part of `prev` when the fills are
     /// unchanged (the common case after an edit: only tracks, vias or footprints moved).
     pub fn rebuild(&self, b: &Board) -> CopperIndex {
-        Self::build_reusing(b, Some(self))
+        Self::build_reusing_in(b, Some(self), &NoCtx).expect("no cancellation")
     }
 
     /// Did the last build reuse `prev`'s fills? (For tests.)
@@ -274,220 +280,307 @@ impl CopperIndex {
         Arc::ptr_eq(&self.fills, &other.fills)
     }
 
-    fn build_reusing(b: &Board, prev: Option<&CopperIndex>) -> CopperIndex {
+    fn build_reusing_in(b: &Board, prev: Option<&CopperIndex>, ctx: &dyn TaskCtx) -> Result<CopperIndex, Cancelled> {
         const CELL: i64 = 1_000_000;
-        let mut items = Vec::new();
+        const EC: i64 = 2_000_000;
+        const TRACK_CHUNK: usize = 1_000;
+        const VIA_CHUNK: usize = 1_000;
+        const FP_CHUNK: usize = 250;
+        const GRID_CHUNK: usize = 500;
+        // 64 shards: on the reference board (400 000 track ends) a shard is about 6000 inserts.
+        const ENDS_SHARDS: usize = 64;
+
         let copper = b.copper_layers();
         let stack = b.copper_stack();
-        for (i, t) in b.tracks.iter().enumerate() {
-            items.push(CopperItem {
-                item: ItemRef::Track(i as u32),
-                net: t.net,
-                layers: LayerSet::single(t.layer),
-                prims: track_prims(t),
-                fill: None,
-                bbox: Rect::EMPTY,
-                hole_only: false,
-                alt_nets: Vec::new(),
-            });
-        }
-        // Track endpoints per (net, layer) for "remove unused layers" flashing decisions.
-        // Bucketed by 2 mm cell so a lookup checks only nearby endpoints (big nets have thousands).
-        const EC: i64 = 2_000_000;
-        let mut ends: HashMap<(NetId, u8, i64, i64), Vec<Point>> = HashMap::new();
-        for t in &b.tracks {
-            let (a, e) = t.endpoints();
-            for q in [a, e] {
-                ends.entry((t.net, t.layer.0, q.x.div_euclid(EC), q.y.div_euclid(EC))).or_default().push(q);
-            }
-        }
-        let touches = |net: NetId, l: LayerId, p: Point, r: i64| {
-            let (x0, x1, y0, y1) = ((p.x - r).div_euclid(EC), (p.x + r).div_euclid(EC), (p.y - r).div_euclid(EC), (p.y + r).div_euclid(EC));
-            (x0..=x1).any(|cx| (y0..=y1).any(|cy| ends.get(&(net, l.0, cx, cy)).is_some_and(|v| v.iter().any(|q| q.dist(p) <= r as f64))))
-        };
-        for (i, v) in b.vias.iter().enumerate() {
-            let span = via_layers(&stack, v);
-            let (flash, holes) = split_flash(span, &v.unused, (v.layers.0, v.layers.1), |l| touches(v.net, l, v.pos, v.size_on(l) / 2));
-            // One item per layer when the padstack gives layers different sizes.
-            let groups: Vec<(LayerSet, Nm)> = if v.padstack.is_per_layer() {
-                flash.iter().map(|l| (LayerSet::single(l), v.size_on(l))).collect()
-            } else {
-                vec![(flash, v.size)]
-            };
-            for (layers, size) in groups {
-                items.push(CopperItem {
-                    item: ItemRef::Via(i as u32),
-                    net: v.net,
-                    layers,
-                    prims: vec![Prim::cap(v.pos, v.pos, size / 2)],
+
+        // 1. Tracks and track-endpoint buckets (chunked).
+        let track_ranges: Vec<std::ops::Range<usize>> = (0..b.tracks.len()).step_by(TRACK_CHUNK).map(|s| s..(s + TRACK_CHUNK).min(b.tracks.len())).collect();
+        let track_parts = par_items(&track_ranges, ctx, |_, r, _| {
+            let mut its = Vec::with_capacity(r.len());
+            let mut pts: [Vec<((NetId, u8, i64, i64), Point)>; ENDS_SHARDS] = std::array::from_fn(|_| Vec::new());
+            for i in r.clone() {
+                let t = &b.tracks[i];
+                its.push(CopperItem {
+                    item: ItemRef::Track(i as u32),
+                    net: t.net,
+                    layers: LayerSet::single(t.layer),
+                    prims: track_prims(t),
                     fill: None,
                     bbox: Rect::EMPTY,
                     hole_only: false,
                     alt_nets: Vec::new(),
                 });
-            }
-            if !holes.is_empty() {
-                items.push(CopperItem {
-                    item: ItemRef::Via(i as u32),
-                    net: v.net,
-                    layers: holes,
-                    prims: vec![Prim::cap(v.pos, v.pos, v.drill / 2)],
-                    fill: None,
-                    bbox: Rect::EMPTY,
-                    hole_only: true,
-                alt_nets: Vec::new(),
-                });
-            }
-        }
-        for (fi, f) in b.footprints.iter().enumerate() {
-            for (pi, p) in f.pads.iter().enumerate() {
-                let layers = p.layers.intersect(copper);
-                if layers.is_empty() || p.kind == PadKind::NpThruHole || p.kind.is_aperture_only() {
-                    continue;
+                let (a, e) = t.endpoints();
+                let shard = (t.net.0 as usize) % ENDS_SHARDS;
+                for q in [a, e] {
+                    pts[shard].push(((t.net, t.layer.0, q.x.div_euclid(EC), q.y.div_euclid(EC)), q));
                 }
-                let ends_pair = (stack[0], *stack.last().unwrap());
-                let (flash, holes) = if p.kind == PadKind::ThruHole {
-                    split_flash(layers, &p.unused, ends_pair, |l| {
-                        let sz = p.size_on(l);
-                        touches(p.net, l, p.pos, sz.0.max(sz.1) / 2)
-                    })
+            }
+            (its, pts)
+        })?;
+
+        let shards: Vec<usize> = (0..ENDS_SHARDS).collect();
+        let ends: Vec<HashMap<(NetId, u8, i64, i64), Vec<Point>>> = par_items(&shards, ctx, |_, &s, _| {
+            let mut m: HashMap<(NetId, u8, i64, i64), Vec<Point>> = HashMap::new();
+            for (_, pts) in &track_parts {
+                for &(k, q) in &pts[s] {
+                    m.entry(k).or_default().push(q);
+                }
+            }
+            m
+        })?;
+        let touches = |net: NetId, l: LayerId, p: Point, r: i64| {
+            let m = &ends[(net.0 as usize) % ENDS_SHARDS];
+            let (x0, x1, y0, y1) = ((p.x - r).div_euclid(EC), (p.x + r).div_euclid(EC), (p.y - r).div_euclid(EC), (p.y + r).div_euclid(EC));
+            (x0..=x1).any(|cx| (y0..=y1).any(|cy| m.get(&(net, l.0, cx, cy)).is_some_and(|v| v.iter().any(|q| q.dist(p) <= r as f64))))
+        };
+
+        // 2. Vias (chunked).
+        let via_ranges: Vec<std::ops::Range<usize>> = (0..b.vias.len()).step_by(VIA_CHUNK).map(|s| s..(s + VIA_CHUNK).min(b.vias.len())).collect();
+        let via_parts = par_items(&via_ranges, ctx, |_, r, _| {
+            let mut out = Vec::with_capacity(r.len());
+            for i in r.clone() {
+                let v = &b.vias[i];
+                let span = via_layers(&stack, v);
+                let (flash, holes) = split_flash(span, &v.unused, (v.layers.0, v.layers.1), |l| touches(v.net, l, v.pos, v.size_on(l) / 2));
+                let groups: Vec<(LayerSet, Nm)> = if v.padstack.is_per_layer() {
+                    flash.iter().map(|l| (LayerSet::single(l), v.size_on(l))).collect()
                 } else {
-                    (layers, LayerSet::EMPTY)
+                    vec![(flash, v.size)]
                 };
-                let groups: Vec<(LayerSet, Vec<Prim>)> = if p.padstack.is_per_layer() {
-                    flash.iter().map(|l| (LayerSet::single(l), pad_prims(&p.on_layer(l)))).collect()
-                } else {
-                    vec![(flash, pad_prims(p))]
-                };
-                for (layers, prims) in groups {
-                    items.push(CopperItem {
-                        item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 },
-                        net: p.net,
+                for (layers, size) in groups {
+                    out.push(CopperItem {
+                        item: ItemRef::Via(i as u32),
+                        net: v.net,
                         layers,
-                        prims,
+                        prims: vec![Prim::cap(v.pos, v.pos, size / 2)],
                         fill: None,
                         bbox: Rect::EMPTY,
                         hole_only: false,
                         alt_nets: Vec::new(),
                     });
                 }
-                if let (false, Some(d)) = (holes.is_empty(), &p.drill) {
-                    let c = p.pos + d.offset.rotated(p.angle);
-                    let (w, h) = d.size;
-                    let half = Point::new((w - w.min(h)) / 2, (h - h.min(w)) / 2).rotated(p.angle);
-                    items.push(CopperItem {
-                        item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 },
-                        net: p.net,
+                if !holes.is_empty() {
+                    out.push(CopperItem {
+                        item: ItemRef::Via(i as u32),
+                        net: v.net,
                         layers: holes,
-                        prims: vec![Prim::cap(c - half, c + half, w.min(h) / 2)],
+                        prims: vec![Prim::cap(v.pos, v.pos, v.drill / 2)],
                         fill: None,
                         bbox: Rect::EMPTY,
                         hole_only: true,
-                alt_nets: Vec::new(),
+                        alt_nets: Vec::new(),
                     });
                 }
             }
-            for (gi, g) in f.board_graphics() {
-                if g.layer.is_copper() {
-                    let prims = graphic_prims(&resolved_graphic(b, Some(f), g));
-                    // Net-tie footprints: a copper graphic joins the nets of the pads it touches, but only
-                    // when every pad it touches is a member of one net-tie group of the footprint.
-                    let mut nets: Vec<NetId> = Vec::new();
-                    let mut touched: Vec<&Pad> = Vec::new();
-                    if !f.net_tie_groups.is_empty() {
-                        for p in f.pads.iter().filter(|p| p.layers.contains(g.layer) && !p.net.is_none()) {
-                            let pp = pad_prims(p);
-                            if prims.iter().any(|a| pp.iter().any(|b| crate::prim::gap(a, b) <= 1.0)) {
-                                touched.push(p);
+            out
+        })?;
+
+        // 3. Footprints: pads and footprint graphics (chunked).
+        let fp_ranges: Vec<std::ops::Range<usize>> = (0..b.footprints.len()).step_by(FP_CHUNK).map(|s| s..(s + FP_CHUNK).min(b.footprints.len())).collect();
+        let fp_parts = par_items(&fp_ranges, ctx, |_, r, _| {
+            let mut out = Vec::new();
+            for fi in r.clone() {
+                let f = &b.footprints[fi];
+                for (pi, p) in f.pads.iter().enumerate() {
+                    let layers = p.layers.intersect(copper);
+                    if layers.is_empty() || p.kind == PadKind::NpThruHole || p.kind.is_aperture_only() {
+                        continue;
+                    }
+                    let ends_pair = (stack[0], *stack.last().unwrap());
+                    let (flash, holes) = if p.kind == PadKind::ThruHole {
+                        split_flash(layers, &p.unused, ends_pair, |l| {
+                            let sz = p.size_on(l);
+                            touches(p.net, l, p.pos, sz.0.max(sz.1) / 2)
+                        })
+                    } else {
+                        (layers, LayerSet::EMPTY)
+                    };
+                    let groups: Vec<(LayerSet, Vec<Prim>)> = if p.padstack.is_per_layer() {
+                        flash.iter().map(|l| (LayerSet::single(l), pad_prims(&p.on_layer(l)))).collect()
+                    } else {
+                        vec![(flash, pad_prims(p))]
+                    };
+                    for (layers, prims) in groups {
+                        out.push(CopperItem {
+                            item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 },
+                            net: p.net,
+                            layers,
+                            prims,
+                            fill: None,
+                            bbox: Rect::EMPTY,
+                            hole_only: false,
+                            alt_nets: Vec::new(),
+                        });
+                    }
+                    if let (false, Some(d)) = (holes.is_empty(), &p.drill) {
+                        let c = p.pos + d.offset.rotated(p.angle);
+                        let (w, h) = d.size;
+                        let half = Point::new((w - w.min(h)) / 2, (h - h.min(w)) / 2).rotated(p.angle);
+                        out.push(CopperItem {
+                            item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 },
+                            net: p.net,
+                            layers: holes,
+                            prims: vec![Prim::cap(c - half, c + half, w.min(h) / 2)],
+                            fill: None,
+                            bbox: Rect::EMPTY,
+                            hole_only: true,
+                            alt_nets: Vec::new(),
+                        });
+                    }
+                }
+                for (gi, g) in f.board_graphics() {
+                    if g.layer.is_copper() {
+                        let prims = graphic_prims(&resolved_graphic(b, Some(f), g));
+                        // Net-tie footprints: a copper graphic joins the nets of the pads it touches, but only
+                        // when every pad it touches is a member of one net-tie group of the footprint.
+                        let mut nets: Vec<NetId> = Vec::new();
+                        let mut touched: Vec<&Pad> = Vec::new();
+                        if !f.net_tie_groups.is_empty() {
+                            for p in f.pads.iter().filter(|p| p.layers.contains(g.layer) && !p.net.is_none()) {
+                                let pp = pad_prims(p);
+                                if prims.iter().any(|a| pp.iter().any(|b| crate::prim::gap(a, b) <= 1.0)) {
+                                    touched.push(p);
+                                }
                             }
-                        }
-                        let one_group = f.net_tie_groups.iter().any(|grp| touched.iter().all(|p| grp.contains(&p.number)));
-                        if one_group {
-                            for p in &touched {
-                                if !nets.contains(&p.net) {
-                                    nets.push(p.net);
+                            let one_group = f.net_tie_groups.iter().any(|grp| touched.iter().all(|p| grp.contains(&p.number)));
+                            if one_group {
+                                for p in &touched {
+                                    if !nets.contains(&p.net) {
+                                        nets.push(p.net);
+                                    }
                                 }
                             }
                         }
+                        let net = if g.net.is_none() { nets.first().copied().unwrap_or(NetId::NONE) } else { g.net };
+                        out.push(CopperItem {
+                            item: ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 },
+                            net,
+                            alt_nets: nets,
+                            layers: LayerSet::single(g.layer),
+                            prims,
+                            fill: None,
+                            bbox: Rect::EMPTY,
+                            hole_only: false,
+                        });
                     }
-                    let net = if g.net.is_none() { nets.first().copied().unwrap_or(NetId::NONE) } else { g.net };
+                }
+            }
+            out
+        })?;
+
+        // 4. Texts, barcodes, board graphics, and fills.
+        let (mut items, fills) = one_task(ctx, move || {
+            let cap = track_parts.iter().map(|(v, _)| v.len()).sum::<usize>()
+                + via_parts.iter().map(|v| v.len()).sum::<usize>()
+                + fp_parts.iter().map(|v| v.len()).sum::<usize>();
+            let mut items = Vec::with_capacity(cap);
+            for (its, _) in track_parts {
+                items.extend(its);
+            }
+            for part in via_parts {
+                items.extend(part);
+            }
+            for part in fp_parts {
+                items.extend(part);
+            }
+            for (ti, t) in b.texts.iter().enumerate() {
+                if t.layer.is_copper() {
                     items.push(CopperItem {
-                        item: ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 },
-                        net,
-                        alt_nets: nets,
-                        layers: LayerSet::single(g.layer),
-                        prims,
+                        item: ItemRef::Text(ti as u32),
+                        net: NetId::NONE,
+                        layers: LayerSet::single(t.layer),
+                        prims: text_prims(&resolved_text(b, None, t)),
                         fill: None,
                         bbox: Rect::EMPTY,
                         hole_only: false,
+                        alt_nets: Vec::new(),
                     });
                 }
             }
-        }
-        for (ti, t) in b.texts.iter().enumerate() {
-            if t.layer.is_copper() {
-                items.push(CopperItem {
-                    item: ItemRef::Text(ti as u32),
-                    net: NetId::NONE,
-                    layers: LayerSet::single(t.layer),
-                    prims: text_prims(&resolved_text(b, None, t)),
-                    fill: None,
-                    bbox: Rect::EMPTY,
-                    hole_only: false,
-                    alt_nets: Vec::new(),
-                });
-            }
-        }
-        // Copper barcodes are drawn as their dark cells, with the net of text and graphics: none.
-        for (bi, bc) in b.barcodes.iter().enumerate() {
-            if bc.layer.is_copper() {
-                if let Ok(l) = bc.layout_in(b, None) {
-                    items.push(barcode_item(ItemRef::Barcode(bi as u32), &l));
-                }
-            }
-        }
-        for (fi, f) in b.footprints.iter().enumerate() {
-            for (bi, bc) in f.barcodes.iter().enumerate() {
+            // Copper barcodes are drawn as their dark cells, with the net of text and graphics: none.
+            for (bi, bc) in b.barcodes.iter().enumerate() {
                 if bc.layer.is_copper() {
-                    if let Ok(l) = bc.layout_in(b, Some(f)) {
-                        items.push(barcode_item(ItemRef::FpBarcode { fp: fi as u32, idx: bi as u32 }, &l));
+                    if let Ok(l) = bc.layout_in(b, None) {
+                        items.push(barcode_item(ItemRef::Barcode(bi as u32), &l));
                     }
                 }
             }
-        }
-        for (gi, g) in b.graphics.iter().enumerate() {
-            if g.layer.is_copper() {
-                items.push(CopperItem {
-                    item: ItemRef::Graphic(gi as u32),
-                    net: g.net,
-                    layers: LayerSet::single(g.layer),
-                    prims: graphic_prims(&resolved_graphic(b, None, g)),
-                    fill: None,
-                    bbox: Rect::EMPTY,
-                    hole_only: false,
-                alt_nets: Vec::new(),
-                });
+            for (fi, f) in b.footprints.iter().enumerate() {
+                for (bi, bc) in f.barcodes.iter().enumerate() {
+                    if bc.layer.is_copper() {
+                        if let Ok(l) = bc.layout_in(b, Some(f)) {
+                            items.push(barcode_item(ItemRef::FpBarcode { fp: fi as u32, idx: bi as u32 }, &l));
+                        }
+                    }
+                }
+            }
+            for (gi, g) in b.graphics.iter().enumerate() {
+                if g.layer.is_copper() {
+                    items.push(CopperItem {
+                        item: ItemRef::Graphic(gi as u32),
+                        net: g.net,
+                        layers: LayerSet::single(g.layer),
+                        prims: graphic_prims(&resolved_graphic(b, None, g)),
+                        fill: None,
+                        bbox: Rect::EMPTY,
+                        hole_only: false,
+                        alt_nets: Vec::new(),
+                    });
+                }
+            }
+            let fills = match prev {
+                Some(p) if p.cell == CELL && p.fills.key == fills_key(b) => p.fills.clone(),
+                _ => Arc::new(FillPart::build(b, CELL)),
+            };
+            (items, fills)
+        })?;
+
+        // 5. Compute bboxes and grid cell entries in parallel chunks, then insert into grid in batches.
+        let item_ranges: Vec<std::ops::Range<usize>> = (0..items.len()).step_by(GRID_CHUNK).map(|s| s..(s + GRID_CHUNK).min(items.len())).collect();
+        let grid_batches = par_items(&item_ranges, ctx, |_, r, _| {
+            let mut bboxes = Vec::with_capacity(r.len());
+            let mut entries: Vec<((u8, i32, i32), Entry)> = Vec::new();
+            for id in r.clone() {
+                let it = &items[id];
+                let mut bb = Rect::EMPTY;
+                let mut boxes: Vec<(u32, Rect)> = Vec::with_capacity(it.prims.len());
+                for (k, p) in it.prims.iter().enumerate() {
+                    let pr = p.bbox();
+                    bb = bb.union(&pr);
+                    boxes.push((k as u32, pr));
+                }
+                bboxes.push((id, bb));
+                for l in it.layers.iter() {
+                    for &(k, ref pr) in &boxes {
+                        cells(CELL, pr, |cx, cy| {
+                            entries.push(((l.0, cx, cy), (id as u32, k)));
+                        });
+                    }
+                }
+            }
+            (bboxes, entries)
+        })?;
+
+        let mut grid: HashMap<(u8, i32, i32), Vec<Entry>, FastHash> = HashMap::with_capacity_and_hasher(1 << 16, FastHash::default());
+        // Insert batches in chunks of 1 (~2,000 items per task) so each task stays well under 50 ms.
+        for (bboxes, entries) in grid_batches {
+            let (g, bboxes) = one_task(ctx, move || {
+                let mut g = grid;
+                for (k, e) in entries {
+                    g.entry(k).or_default().push(e);
+                }
+                (g, bboxes)
+            })?;
+            grid = g;
+            for (id, bb) in bboxes {
+                items[id].bbox = bb;
             }
         }
-        let fills = match prev {
-            Some(p) if p.cell == CELL && p.fills.key == fills_key(b) => p.fills.clone(),
-            _ => Arc::new(FillPart::build(b, CELL)),
-        };
-        let mut idx = CopperIndex { items: Vec::with_capacity(items.len() + fills.items.len()), cell: CELL, grid: HashMap::with_capacity_and_hasher(1 << 16, FastHash::default()), fills: fills.clone(), fill_base: 0 };
-        for it in items {
-            idx.insert(it);
-        }
-        idx.fill_base = idx.items.len() as u32;
-        idx.items.extend(fills.items.iter().cloned());
-        idx
-    }
 
-    fn insert(&mut self, it: CopperItem) -> u32 {
-        debug_assert!(it.fill.is_none());
-        let id = self.items.len() as u32;
-        let it = insert_item(&mut self.grid, self.cell, id, it);
-        self.items.push(it);
-        id
+        let fill_base = items.len() as u32;
+        items.extend(fills.items.iter().cloned());
+        Ok(CopperIndex { items, cell: CELL, grid, fills, fill_base })
     }
 
     fn for_cells(&self, r: &Rect, f: impl FnMut(i32, i32)) {
