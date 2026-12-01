@@ -14,8 +14,7 @@ fn load(name: &str) -> ticad_model::Board {
     ticad_model::load(&p).unwrap().0
 }
 
-// req: REQ_BRD_230
-// req: REQ_LIB_049
+// req: REQ_BRD_230, REQ_LIB_049
 #[test]
 fn silk_text_outline_uses_render_cache() {
     let b = load("tiny_tapeout/tinytapeout-demo");
@@ -37,9 +36,9 @@ fn silk_text_outline_uses_render_cache() {
     }
 }
 
-// req: REQ_BRD_230
 // A footprint text's render cache is in absolute board coordinates: its outline bbox is the
 // cache polygons' own bbox, not offset by the text's anchor.
+// req: REQ_BRD_230
 #[test]
 fn footprint_text_outline_is_in_board_coordinates() {
     let b = load("tiny_tapeout/tinytapeout-demo");
