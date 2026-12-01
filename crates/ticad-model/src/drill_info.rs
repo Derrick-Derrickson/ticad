@@ -30,11 +30,10 @@ fn encode(info: &DrillInfo) -> Option<Value> {
 /// non-negative; anything else reads as no tolerance.
 fn decode(m: &BTreeMap<String, Value>) -> DrillInfo {
     let mut info = DrillInfo::default();
-    if let (Some(Value::Length(plus)), Some(Value::Length(minus))) = (m.get("tol_plus"), m.get("tol_minus")) {
-        if *plus >= 0 && *minus >= 0 {
+    if let (Some(Value::Length(plus)), Some(Value::Length(minus))) = (m.get("tol_plus"), m.get("tol_minus"))
+        && *plus >= 0 && *minus >= 0 {
             info.tolerance = Some((*plus, *minus));
         }
-    }
     if let Some(Value::Str(s)) = m.get("symbol") {
         info.symbol = s.clone();
     }
@@ -46,18 +45,16 @@ fn entries(b: &Board) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
     for p in b.footprints.iter().flat_map(|f| f.pads.iter()) {
         let Some(d) = &p.drill else { continue };
-        if let Some(v) = encode(&d.info) {
-            if !p.uuid.is_empty() {
+        if let Some(v) = encode(&d.info)
+            && !p.uuid.is_empty() {
                 out.insert(p.uuid.clone(), v);
             }
-        }
     }
     for v in &b.vias {
-        if let Some(e) = encode(&v.drill_info) {
-            if !v.uuid.is_empty() {
+        if let Some(e) = encode(&v.drill_info)
+            && !v.uuid.is_empty() {
                 out.insert(v.uuid.clone(), e);
             }
-        }
     }
     out
 }

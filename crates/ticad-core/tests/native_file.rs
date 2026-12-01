@@ -17,7 +17,7 @@ use ticad_core::*;
 use ticad_model::annot::{Barcode, Dimension, Leader, Table, TextItem};
 use ticad_model::area::Area;
 use ticad_model::board::{
-    Drill, DrillInfo, Graphic, GraphicGeom, Keepout, NetId, PadKind, PadShape, UnusedLayers, Zone, ZoneConnection,
+    Drill, DrillInfo, Keepout, NetId, PadKind, PadShape, UnusedLayers, Zone, ZoneConnection,
 };
 use ticad_model::fab::FabNote;
 use ticad_model::footprint::{Footprint, FootprintOverrides};
@@ -445,7 +445,6 @@ fn build_fixture(dir: &TempDir) -> PathBuf {
     let ops = vec![
         Op::Add(Item::Stackup(Stackup {
             uuid: "stk1".into(),
-            ..Default::default()
         })),
         // The standalone padstack item keeps its layers and mode; the back drill, post machining,
         // protection and test point of a padstack are held on the pads and vias that use them.
@@ -457,7 +456,6 @@ fn build_fixture(dir: &TempDir) -> PathBuf {
         })),
         Op::Add(Item::PadShape(PadShapeDef {
             uuid: "sh1".into(),
-            ..Default::default()
         })),
         Op::Add(Item::Zone(area_zone)),
         Op::Add(Item::Area(Area { uuid: "ar1".into() })),
@@ -475,7 +473,6 @@ fn build_fixture(dir: &TempDir) -> PathBuf {
         })),
         Op::Add(Item::FabNote(FabNote {
             uuid: "fn1".into(),
-            ..Default::default()
         })),
         Op::Add(Item::Region(BoardRegion {
             uuid: "rg1".into(),
@@ -552,7 +549,7 @@ fn fixture_file_is_helper_output() {
 /// save that dropped one would make the byte tests below pass vacuously.
 #[test]
 fn fixture_extension_properties_survive_reload() {
-    let s = Session::open(&committed_fixture()).unwrap();
+    let s = Session::open(committed_fixture()).unwrap();
     let b = &s.board;
     let ps = b
         .padstacks
@@ -904,7 +901,8 @@ fn req_lib_112_board_opens_and_fabricates_without_libraries() {
         "KICAD10_FOOTPRINT_DIR",
         "KISYSMOD",
     ];
-    let mut results: Vec<Vec<(String, Vec<u8>, Vec<(String, Vec<u8>)>)>> = Vec::new();
+    type SaveSnapshot = (String, Vec<u8>, Vec<(String, Vec<u8>)>);
+    let mut results: Vec<Vec<SaveSnapshot>> = Vec::new();
     for case in ["without", "with"] {
         let root = dir.file(case);
         let home = root.join("home");

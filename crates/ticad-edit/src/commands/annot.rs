@@ -317,7 +317,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         length("size", 1_000_000),
         ParamSpec::optional("rotation", ParamType::Angle, Value::Angle(0.0)).unit("deg"),
     ];
-    r.register(s, Box::new(|e, p| done(text_add(e, "text.add", &p))))?;
+    r.register(s, Box::new(|e, p| done(text_add(e, "text.add", p))))?;
 
     let mut s = spec(
         "table.add",
@@ -340,7 +340,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             done(table_add(
                 e,
                 "table.add",
-                &p,
+                p,
                 p.int("rows").unwrap_or(0),
                 p.int("cols").unwrap_or(0),
                 TableSource::None,
@@ -373,7 +373,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                         "table.add_generated: unknown source '{other}' (stack or characteristics)"
                     ))),
                 };
-            done(table_add(e, "table.add_generated", &p, 0, 0, source))
+            done(table_add(e, "table.add_generated", p, 0, 0, source))
         }),
     )?;
 
@@ -385,7 +385,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         length("y", 0),
         ParamSpec::optional("layer", ParamType::Text, Value::Text("F.SilkS".into())),
     ];
-    r.register(s, Box::new(|e, p| done(barcode_add(e, "barcode.add", &p))))?;
+    r.register(s, Box::new(|e, p| done(barcode_add(e, "barcode.add", p))))?;
 
     let mut s = spec("dimension.add", "Add a dimension", "Place a linear, ordinate, radius or diameter dimension between two anchors, each a pad or a feature of a board item.", "Place/Dimension", "dimension.add kind=aligned from=U1.1 to=U1.2", &["dimension", "measure", "linear", "radius"]);
     s.params = vec![
@@ -399,7 +399,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     ];
     r.register(
         s,
-        Box::new(|e, p| done(dimension_add(e, "dimension.add", &p))),
+        Box::new(|e, p| done(dimension_add(e, "dimension.add", p))),
     )?;
 
     let mut s = spec(
@@ -416,7 +416,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     ];
     r.register(
         s,
-        Box::new(|e, p| done(centre_mark_add(e, "dimension.centre_mark", &p))),
+        Box::new(|e, p| done(centre_mark_add(e, "dimension.centre_mark", p))),
     )?;
 
     let mut s = spec(
@@ -436,6 +436,6 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         layer(),
         length("size", 1_000_000),
     ];
-    r.register(s, Box::new(|e, p| done(leader_add(e, "leader.add", &p))))?;
+    r.register(s, Box::new(|e, p| done(leader_add(e, "leader.add", p))))?;
     Ok(())
 }

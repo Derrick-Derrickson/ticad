@@ -576,11 +576,10 @@ pub fn read(b: &mut Board, root: &Sexpr, general: Nm) {
                 let Some(Value::Str(name)) = e.get("name") else { continue };
                 let Some(l) = st.layer_mut(name) else { continue };
                 l.weight = getf(e, "weight");
-                if let (Some(Value::Str(r)), Some(f)) = (e.get("roughness"), getf(e, "factor")) {
-                    if let Some(model) = RoughnessModel::parse(r) {
+                if let (Some(Value::Str(r)), Some(f)) = (e.get("roughness"), getf(e, "factor"))
+                    && let Some(model) = RoughnessModel::parse(r) {
                         l.roughness = Roughness { model, factor: f };
                     }
-                }
             }
         }
         if let Some(Value::List(fs)) = m.get("finish") {
@@ -602,15 +601,14 @@ pub fn read(b: &mut Board, root: &Sexpr, general: Nm) {
         }
     }
     st.assign_uids();
-    if let Some(Value::Map(m)) = ext::get_value(root, "stack") {
-        if let Some(Value::List(ss)) = m.get("spans") {
+    if let Some(Value::Map(m)) = ext::get_value(root, "stack")
+        && let Some(Value::List(ss)) = m.get("spans") {
             for e in ss {
                 if let Value::Map(e) = e {
                     read_span(&mut st, e);
                 }
             }
         }
-    }
     b.stack = st;
 }
 

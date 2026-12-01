@@ -223,11 +223,10 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
 pub fn read(b: &mut Board, root: &Sexpr) {
     for l in b.leaders.iter_mut() {
         let Some(Value::Map(m)) = ext::get_value(root, &key(&l.uuid)) else { continue };
-        if let Some(Value::Str(s)) = m.get("callout") {
-            if let Some(t) = ticad_sexpr::parse(s).ok().and_then(|n| TextItem::from_node(&n)) {
+        if let Some(Value::Str(s)) = m.get("callout")
+            && let Some(t) = ticad_sexpr::parse(s).ok().and_then(|n| TextItem::from_node(&n)) {
                 l.callout = t;
             }
-        }
         if let Some(Value::Str(s)) = m.get("anchor") {
             l.target = Anchor::decode(s);
         }

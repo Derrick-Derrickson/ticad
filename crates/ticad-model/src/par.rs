@@ -19,7 +19,7 @@ pub trait TaskCtx: Sync {
     /// default fans them out on the rayon pool.
     #[track_caller]
     fn run_tasks(&self, n: usize, f: &(dyn Fn(usize) + Sync)) {
-        (0..n).into_par_iter().with_max_len(1).for_each(|i| f(i));
+        (0..n).into_par_iter().with_max_len(1).for_each(f);
     }
     /// True when this context is a scheduler's job scope. Its tasks are timed and yield to higher
     /// classes, so a kernel runs its serial stretches as tasks of the scope (see [`one_task`]) and

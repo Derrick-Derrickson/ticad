@@ -70,6 +70,18 @@ jobs:
         run: scripts/parity-checks.sh drc
       - name: Pick-and-place parity with KiCad
         run: scripts/parity-checks.sh pos
+      - name: Stage gate (stage 1)
+        env:
+          SCALE_WAIT_S: "5"
+        run: python3 scripts/stage_gate.py 1 | tee stage-gate-report.txt
+      - name: Upload the stage gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-gate-report-${{ github.sha }}
+          path: stage-gate-report.txt
+          if-no-files-found: warn
+          retention-days: 30
       - name: Package the binary (built on Ubuntu 24.04, glibc 2.39)
         run: |
           d=ticad-linux-x86_64
@@ -113,11 +125,10 @@ jobs:
 
   clippy:
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets --features ticad-script/python
+      - run: cargo clippy --workspace --all-targets --features ticad-script/python -- -D warnings

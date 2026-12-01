@@ -869,11 +869,10 @@ impl Session {
 
     /// Copper index for the current revision (rebuilt lazily).
     pub fn index(&mut self) -> Arc<CopperIndex> {
-        if let Some((r, i)) = &self.index {
-            if *r == self.rev {
+        if let Some((r, i)) = &self.index
+            && *r == self.rev {
                 return i.clone();
             }
-        }
         // Reuse what the previous index can share (zone fills, unless they changed).
         let i = Arc::new(match &self.index {
             Some((_, prev)) => prev.rebuild(&self.board),

@@ -81,11 +81,10 @@ fn two_footprints(e: &Engine) -> (String, String, String, String) {
     let b = e.board().expect("board open");
     let mut found: Vec<(String, String)> = Vec::new();
     for f in b.footprints.iter() {
-        if let Some(p) = f.pads.first() {
-            if !found.iter().any(|(r, _)| *r == f.reference) {
+        if let Some(p) = f.pads.first()
+            && !found.iter().any(|(r, _)| *r == f.reference) {
                 found.push((f.reference.clone(), p.number.clone()));
             }
-        }
         if found.len() == 2 {
             break;
         }

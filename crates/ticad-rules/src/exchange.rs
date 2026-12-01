@@ -81,24 +81,20 @@ impl From<ClassFile> for NetClass {
 fn named_refs(e: &Expr, prop: &str, funcs: &[&str], out: &mut Vec<String>) {
     match e {
         Expr::Bin(l, op, r) => {
-            if op == "==" || op == "!=" {
-                if let (Expr::Prop(_, n), Expr::Str(s)) | (Expr::Str(s), Expr::Prop(_, n)) =
+            if (op == "==" || op == "!=")
+                && let (Expr::Prop(_, n), Expr::Str(s)) | (Expr::Str(s), Expr::Prop(_, n)) =
                     (&**l, &**r)
-                {
-                    if n == prop {
+                    && n == prop {
                         out.push(s.clone());
                     }
-                }
-            }
             named_refs(l, prop, funcs, out);
             named_refs(r, prop, funcs, out);
         }
         Expr::Call(_, n, args) => {
-            if funcs.contains(&n.as_str()) {
-                if let Some(Expr::Str(s)) = args.first() {
+            if funcs.contains(&n.as_str())
+                && let Some(Expr::Str(s)) = args.first() {
                     out.push(s.clone());
                 }
-            }
             args.iter().for_each(|a| named_refs(a, prop, funcs, out));
         }
         Expr::Not(x) => named_refs(x, prop, funcs, out),

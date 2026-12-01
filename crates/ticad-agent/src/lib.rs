@@ -356,7 +356,7 @@ impl<M: Model> Agent<M> {
             if self.cfg.verbose {
                 log(&summary);
             }
-            let unrouted = engine.board().map(|b| ticad_engine::unrouted_count(b)).unwrap_or(0);
+            let unrouted = engine.board().map(ticad_engine::unrouted_count).unwrap_or(0);
             if done {
                 self.stats.finished = true;
                 self.stats.stop = format!("model done; {unrouted} unrouted");
@@ -369,8 +369,7 @@ impl<M: Model> Agent<M> {
             } else {
                 summary
             };
-            if engine.route.is_some() {
-                let r = engine.route.as_ref().unwrap();
+            if let Some(r) = engine.route.as_ref() {
                 text.push_str(&format!("[route active: head {} on {}, {} pending steps]\n", r.head, r.layer, r.pending_len()));
             }
             text.push_str(&format!("[board: {unrouted} unrouted]\n"));

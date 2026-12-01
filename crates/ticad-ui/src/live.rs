@@ -69,9 +69,9 @@ fn follow(port: &str, tx: Sender<Result<PathBuf, String>>) {
                 let mut it = r.trim().splitn(2, ' ');
                 let generation: u64 = it.next().and_then(|g| g.parse().ok()).unwrap_or(0);
                 let src = it.next().map(PathBuf::from);
-                if last != Some(generation) {
-                    if let Ok(b) = serve::request(port, "@@board") {
-                        if let Some((g, text)) = b.split_once('\n') {
+                if last != Some(generation)
+                    && let Ok(b) = serve::request(port, "@@board")
+                        && let Some((g, text)) = b.split_once('\n') {
                             if !text.is_empty() {
                                 // Keep the source's file stem (and its project file: netclasses).
                                 let stem = src.as_ref().and_then(|s| s.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "board".into());
@@ -85,8 +85,6 @@ fn follow(port: &str, tx: Sender<Result<PathBuf, String>>) {
                             }
                             last = g.trim().parse().ok().or(Some(generation));
                         }
-                    }
-                }
                 std::thread::sleep(Duration::from_millis(250));
             }
             Err(e) => {

@@ -199,12 +199,11 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
                 return false;
             }
         }
-        if let (Some(now), Ok(s)) = (&now, engine.s_mut()) {
-            if !Arc::ptr_eq(now, &sub.on) {
+        if let (Some(now), Ok(s)) = (&now, engine.s_mut())
+            && !Arc::ptr_eq(now, &sub.on) {
                 sub.feed = s.subscribe();
                 sub.on = now.clone();
             }
-        }
         true
     });
 }

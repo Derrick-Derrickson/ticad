@@ -100,10 +100,10 @@ fn req_lib_048_outline_text_renders_to_the_golden_image() {
     let (w2, h2, got) = decode(&png_bytes);
     assert_eq!((w, h), (w2, h2));
     let bg = [got[0], got[1], got[2]];
-    assert!(got.chunks_exact(3).any(|p| p != bg), "image is blank");
+    assert!(got.as_chunks::<3>().0.iter().any(|p| p != &bg), "image is blank");
     let sum: u64 = gold.iter().zip(&got).map(|(a, b)| a.abs_diff(*b) as u64).sum();
     let mean = sum as f64 / gold.len() as f64;
-    let bad = gold.chunks_exact(3).zip(got.chunks_exact(3)).filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 48)).count();
+    let bad = gold.as_chunks::<3>().0.iter().zip(got.as_chunks::<3>().0).filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 48)).count();
     assert!(mean < 2.0, "mean channel difference {mean}");
     assert!((bad as f64) < 0.01 * (w * h) as f64, "{bad} pixels differ strongly");
 }

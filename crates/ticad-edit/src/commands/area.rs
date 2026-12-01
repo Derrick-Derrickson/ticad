@@ -149,5 +149,5 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         list("points", ParamType::PointList).doc("Or a polygon [[x, y], ...] in mm."),
     ];
     s.example = Some("area.add room F.Cu 2,2 8,8 class=Analog".into());
-    r.register(s, Box::new(|e, p| add(e, p)))
+    r.register(s, Box::new(add))
 }

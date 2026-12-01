@@ -47,14 +47,13 @@ fn edited(dir: &Scratch, text: Option<&str>) -> Session {
     let fp = s.board.footprints.iter_mut().next().unwrap();
     fp.pos = fp.pos + d;
     for g in fp.graphics.iter_mut() {
-        if let GraphicGeom::Text { item, .. } = &mut g.geom {
-            if item.text == "PART" {
+        if let GraphicGeom::Text { item, .. } = &mut g.geom
+            && item.text == "PART" {
                 item.at = item.at + d;
                 if let Some(t) = text {
                     item.text = t.to_owned();
                 }
             }
-        }
     }
     fp.graphics.retain(|g| !matches!(&g.geom, GraphicGeom::Text { item, .. } if item.text == "R1"));
     fp.fields.iter_mut().find(|f| f.name == "Reference").unwrap().visible = false;

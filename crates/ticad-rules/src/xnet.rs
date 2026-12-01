@@ -127,10 +127,10 @@ impl XNets {
 
         // Paths: series elements joined at interior nets, grouped by union-find over edge indices.
         let mut parent: Vec<usize> = (0..edges.len()).collect();
-        for net in 0..n {
+        for (net, edges_at) in adj.iter().enumerate().take(n) {
             if interior(net) {
-                let r1 = find(&mut parent, adj[net][0]);
-                let r2 = find(&mut parent, adj[net][1]);
+                let r1 = find(&mut parent, edges_at[0]);
+                let r2 = find(&mut parent, edges_at[1]);
                 parent[r1.max(r2)] = r1.min(r2);
             }
         }

@@ -336,8 +336,8 @@ fn line_of(b: &Board, start: usize) -> Line {
     let (fwd_pts, fwd_ts) = walk(a, start);
     let mut pts = fwd_pts;
     let mut tracks = fwd_ts;
-    if !joint(a) {
-        if let Some(&prev) = at.get(&a).and_then(|v| v.iter().find(|&&j| j != start)) {
+    if !joint(a)
+        && let Some(&prev) = at.get(&a).and_then(|v| v.iter().find(|&&j| j != start)) {
             let (back_pts, back_ts) = walk(a, prev);
             let mut bp: Vec<Point> = back_pts.into_iter().rev().collect();
             bp.pop(); // `a` is already the first point of the forward walk
@@ -347,7 +347,6 @@ fn line_of(b: &Board, start: usize) -> Line {
             bt.extend(tracks);
             tracks = bt;
         }
-    }
     let _ = e;
     Line { tracks, pts }
 }

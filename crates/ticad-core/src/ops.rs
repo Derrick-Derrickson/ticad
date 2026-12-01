@@ -393,7 +393,8 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
         }
         Op::SetPadPin { reference, pad, function, pin_type } => {
             let f = b.footprints.iter_mut().find(|f| f.reference == reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
-            let mut old: Vec<(usize, (Option<String>, Option<String>))> = Vec::new();
+            type OldPinProps = (usize, (Option<String>, Option<String>));
+            let mut old: Vec<OldPinProps> = Vec::new();
             for (i, p) in f.pads.iter_mut().enumerate().filter(|(_, p)| p.number == pad) {
                 old.push((i, (p.pin_function.clone(), p.pin_type.clone())));
                 p.pin_function = function.clone();
@@ -433,15 +434,14 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
                 Some(slot) => restore_store_item(b, item, slot)?,
                 None => insert_item(b, item, parent, Pos::After(after, skip_unnamed))?,
             };
-            if let Some(gs) = group {
-                if let Err(e) = join_group(b, &uuid, &gs) {
+            if let Some(gs) = group
+                && let Err(e) = join_group(b, &uuid, &gs) {
                     // Undo the insertion without touching groups: another group may hold this uuid now.
                     if let Op::Remove(r) = inv {
                         let _ = remove_unlinked(b, r);
                     }
                     return Err(e);
                 }
-            }
             Ok(inv)
         }
         Op::Remove(r) => remove_item(b, r),
@@ -632,11 +632,10 @@ fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> R
     // Only pads and footprint graphics have a position in a list. Every other kind is appended to
     // its persistent store, so a position in it cannot be honoured and is refused, not ignored.
     let in_list = kind == ItemKind::Pad || (kind == ItemKind::Graphic && parent.is_some());
-    if let (false, Pos::After(after, skip)) = (in_list, &pos) {
-        if after.is_some() || *skip > 0 {
+    if let (false, Pos::After(after, skip)) = (in_list, &pos)
+        && (after.is_some() || *skip > 0) {
             return Err(OpError(format!("a {} is kept in a store and is only appended; it has no position to insert after", kind.name())));
         }
-    }
     let owner = |b: &Board, parent: &Option<String>| -> Result<ItemId, OpError> {
         let p = parent.as_deref().ok_or_else(|| OpError(format!("a {} belongs to a footprint", kind.name())))?;
         footprint_where(b, |f| f.uuid == p).ok_or_else(|| OpError(format!("no footprint {p}")))
@@ -676,15 +675,14 @@ fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> R
         };
     }
     item_vec_only!(push);
-    if kind == ItemKind::Group {
-        if let Err(e) = b.check_groups() {
+    if kind == ItemKind::Group
+        && let Err(e) = b.check_groups() {
             if let Some(i) = b.group_index_of_uuid(&uuid) {
                 let id = b.groups.id_at(i).expect("group index in range");
                 b.groups.remove(id);
             }
             return Err(OpError(format!("group {uuid}: {e}")));
         }
-    }
     Ok(Op::Remove(ItemRef::new(kind, uuid)))
 }
 

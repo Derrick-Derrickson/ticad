@@ -180,12 +180,14 @@ impl std::fmt::Debug for TableCache {
     }
 }
 
+type CachedNetTable = ((u64, usize), Arc<NetTable>);
+
 thread_local! {
     /// The table this thread last used, with its stamp. A lookup that finds its stamp here touches
     /// no shared state: the shared cache is a lock and a reference count, and a pair search that
     /// asks it once per pair from every worker spent most of its time moving that cache line
     /// between cores (T1.153).
-    static LOCAL: std::cell::RefCell<Option<((u64, usize), Arc<NetTable>)>> = const { std::cell::RefCell::new(None) };
+    static LOCAL: std::cell::RefCell<Option<CachedNetTable>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The current table of `b`, built first if needed (the shared cache, behind its lock).

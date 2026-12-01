@@ -122,7 +122,7 @@ impl RuleArea {
                 footprint: k.footprints,
             },
             keep_in: k.keep_in,
-            height: k.height.clone(),
+            height: k.height,
             room: None,
         })
     }

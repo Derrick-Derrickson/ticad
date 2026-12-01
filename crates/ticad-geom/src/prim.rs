@@ -16,12 +16,15 @@ impl P {
     pub fn new(x: f64, y: f64) -> P {
         P { x, y }
     }
+    #[allow(clippy::should_implement_trait)] // P uses method syntax across crates
     pub fn sub(self, o: P) -> P {
         P::new(self.x - o.x, self.y - o.y)
     }
+    #[allow(clippy::should_implement_trait)] // P uses method syntax across crates
     pub fn add(self, o: P) -> P {
         P::new(self.x + o.x, self.y + o.y)
     }
+    #[allow(clippy::should_implement_trait)] // P uses method syntax across crates
     pub fn mul(self, k: f64) -> P {
         P::new(self.x * k, self.y * k)
     }

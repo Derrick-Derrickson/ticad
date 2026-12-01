@@ -144,8 +144,8 @@ pub fn load(path: &Path) -> Result<Config, String> {
 
 /// The project config next to a board: `ticad.toml` in its folder, if any.
 pub fn project_config_path(board: &Path) -> Option<PathBuf> {
-    let p = board.parent().map(|d| d.join("ticad.toml")).filter(|p| p.exists());
-    p
+    
+    board.parent().map(|d| d.join("ticad.toml")).filter(|p| p.exists())
 }
 
 /// One template, parsed.

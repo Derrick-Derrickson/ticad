@@ -246,7 +246,7 @@ impl Image {
             enc.set_depth(png::BitDepth::Eight);
             enc.set_compression(png::Compression::Fast);
             let mut w = enc.write_header().expect("png header");
-            let rgb: Vec<u8> = self.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+            let rgb: Vec<u8> = self.rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
             w.write_image_data(&rgb).expect("png data");
         }
         out
@@ -260,8 +260,8 @@ impl Image {
             return;
         }
         let i = ((y as u32 * self.width + x as u32) * 4) as usize;
-        for k in 0..3 {
-            self.rgba[i + k] = (self.rgba[i + k] as f32 * (1.0 - a) + c[k] as f32 * a).round() as u8;
+        for (dst, &src) in self.rgba[i..i + 3].iter_mut().zip(&c) {
+            *dst = (*dst as f32 * (1.0 - a) + src as f32 * a).round() as u8;
         }
     }
 }

@@ -62,7 +62,7 @@ fn private_layer_graphics_not_on_board_scene() {
     let with = load_text("priv", &board_text(r#"(private_layers "User.9")"#, priv_gfx));
     assert_eq!(with.footprints[0].private_layers, vec![LayerId::user(9)]);
     let s = Scene::build(&with, &ticad_model::font::FontDb::none());
-    assert!(s.layers.get(&SceneLayer::Board(LayerId::user(9))).is_none(), "private graphic not in the scene");
+    assert!(!s.layers.contains_key(&SceneLayer::Board(LayerId::user(9))), "private graphic not in the scene");
     // The same board without the private graphic has the same scene for every visible layer.
     let without = Scene::build(&load_text("priv-none", &board_text("", "")), &ticad_model::font::FontDb::none());
     for (k, v) in &without.layers {

@@ -104,11 +104,10 @@ fn patch_field_node(node: &mut Sexpr, f: &Field, o: Option<&Field>) {
     }
     if ch(&|o| o.visible != f.visible) {
         set_flag(v, "hide", !f.visible);
-        if f.visible {
-            if let Some(e) = v.iter_mut().find(|x| x.is("effects")) {
+        if f.visible
+            && let Some(e) = v.iter_mut().find(|x| x.is("effects")) {
                 set_flag(e.as_list_mut().unwrap(), "hide", false);
             }
-        }
     }
     let font_changed = ch(&|o| o.size != f.size || o.style.thickness != f.style.thickness || o.style.bold != f.style.bold || o.style.italic != f.style.italic);
     let just_changed = ch(&|o| o.style.justify != f.style.justify || o.style.mirror != f.style.mirror);
@@ -184,13 +183,12 @@ pub fn patch_fields(node: &Sexpr, fields: &[Field], origs: &[Field]) -> Sexpr {
         }
         i += 1;
     }
-    let mut at = last.or_else(|| v.iter().rposition(|x| x.is("at") || x.is("layer"))).map_or(v.len(), |p| p + 1);
+    let at = last.or_else(|| v.iter().rposition(|x| x.is("at") || x.is("layer"))).map_or(v.len(), |p| p + 1);
     let owner = node.child_str("uuid").unwrap_or("").to_owned();
     for (j, f) in fields[k..].iter().enumerate() {
-        let mut nd = l(vec![a("property"), st(""), st(""), l(vec![a("uuid"), st(&derived_uuid(&owner, k + j))])]);
+        let mut nd = l(vec![a("property"), st(""), st(""), l(vec![a("uuid"), st(derived_uuid(&owner, k + j))])]);
         patch_field_node(&mut nd, f, None);
-        v.insert(at, nd);
-        at += 1;
+        v.insert(at + j, nd);
     }
     n
 }

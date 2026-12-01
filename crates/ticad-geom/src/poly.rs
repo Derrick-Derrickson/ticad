@@ -416,11 +416,10 @@ pub fn islands(polys: &Polys) -> Vec<Island> {
         // Smallest outer containing the hole.
         let mut best: Option<(usize, f64)> = None;
         for (i, o) in outers.iter().enumerate() {
-            if probe.x >= o.min_x && probe.x <= o.max_x && probe.y >= o.min_y && probe.y <= o.max_y && pt_in_poly(probe, &o.pts) {
-                if best.is_none_or(|b| o.area < b.1) {
+            if probe.x >= o.min_x && probe.x <= o.max_x && probe.y >= o.min_y && probe.y <= o.max_y && pt_in_poly(probe, &o.pts)
+                && best.is_none_or(|b| o.area < b.1) {
                     best = Some((i, o.area));
                 }
-            }
         }
         if let Some((i, _)) = best {
             outers[i].holes.push(hp);

@@ -136,8 +136,7 @@ fn req_brd_145_rule_area_forbids_chosen_object_types() {
         }
     }
     // A shape that only partly overlaps the keep-out still counts as overlapping it.
-    let mut k = Keepout::default();
-    k.footprints = true;
+    let k = Keepout { footprints: true, ..Default::default() };
     let mut b = Board::new();
     b.zones.push(keepout_zone(LayerSet::single(LayerId::F_CU), k));
     let area = &b.rule_areas()[0];

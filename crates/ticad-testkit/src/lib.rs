@@ -180,7 +180,7 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
         let handle = ticad_mcp::spawn_engine(e);
         // The uuid sequence is per thread: seed it on the commit thread, where the commands run.
         handle.query(|_| reseed());
-        let before = handle.query(|e| history_len(e)).unwrap_or(0);
+        let before = handle.query(history_len).unwrap_or(0);
         let server = TicadServer::shared(handle.clone());
         let result = server.call_generated(&name, args.as_ref()).unwrap_or_else(|| {
             eprintln!("parity: MCP tool '{name}' for {id} is hand-written and shadows the generated tool; checking the generated tool");
@@ -188,8 +188,8 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
         });
         let v = serde_json::to_value(&result).expect("tool result serialises");
         let text = v["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
-        let steps = handle.query(|e| history_len(e)).unwrap_or(0) - before;
-        let rules = handle.query(|e| rules_state(e)).unwrap_or_default();
+        let steps = handle.query(history_len).unwrap_or(0) - before;
+        let rules = handle.query(rules_state).unwrap_or_default();
         Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, has_image(&v), steps, handle_saved_bytes(&handle), rules)
     };
 
@@ -299,14 +299,14 @@ pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str
         let handle = ticad_mcp::spawn_engine(e);
         // The uuid sequence is per thread: seed it on the commit thread, where the commands run.
         handle.query(|_| reseed());
-        let base = handle.query(|e| history_len(e)).unwrap_or(0);
+        let base = handle.query(history_len).unwrap_or(0);
         let server = TicadServer::shared(handle.clone());
         let result = server.call_generated(&name, args.as_ref()).unwrap_or_else(|| {
             ticad_mcp::generated::call(&reg, &handle, &name, args.as_ref()).unwrap_or_else(|| panic!("no MCP tool {name} for {id}"))
         });
         let v = serde_json::to_value(&result).expect("tool result serialises");
         let text = v["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
-        let history = handle.query(|e| history_len(e)).unwrap_or(0) - base;
+        let history = handle.query(history_len).unwrap_or(0) - base;
         Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, has_image(&v), history, handle_saved_bytes(&handle), String::new())
     };
     assert!(!registry_leg.is_error, "registry refused '{id}': {}", registry_leg.text);

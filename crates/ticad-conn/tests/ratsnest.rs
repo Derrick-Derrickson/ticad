@@ -20,7 +20,7 @@ const TIMED_BOARDS: [&str; 3] = ["cm5_minima/CM5_MINIMA_3.kicad_pcb", "video/vid
 
 fn load(name: &str) -> Board {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards");
-    ticad_model::load(&root.join(name)).unwrap().0
+    ticad_model::load(root.join(name)).unwrap().0
 }
 
 fn connectivity(b: &Board) -> (CopperIndex, Connectivity) {

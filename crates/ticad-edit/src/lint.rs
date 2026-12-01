@@ -23,14 +23,14 @@ pub fn lint(r: &Registry) -> Vec<String> {
         if s.keywords.is_empty() || s.keywords.iter().any(|k| k.trim().is_empty()) {
             out.push(format!("{id}: no keywords"));
         }
-        if s.menu.as_deref().map_or(true, |m| m.trim().is_empty()) {
+        if s.menu.as_deref().is_none_or(|m| m.trim().is_empty()) {
             out.push(format!("{id}: no menu location"));
         }
-        if s.example.as_deref().map_or(true, |m| m.trim().is_empty()) {
+        if s.example.as_deref().is_none_or(|m| m.trim().is_empty()) {
             out.push(format!("{id}: no example"));
         }
         for p in &s.params {
-            if matches!(p.ty, ParamType::Length | ParamType::Angle) && p.unit.as_deref().map_or(true, str::is_empty) {
+            if matches!(p.ty, ParamType::Length | ParamType::Angle) && p.unit.as_deref().is_none_or(str::is_empty) {
                 out.push(format!("{id}: parameter '{}' is a {} without a unit", p.name, p.ty.name()));
             }
         }

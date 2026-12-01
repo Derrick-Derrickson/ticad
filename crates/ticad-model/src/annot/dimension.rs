@@ -344,11 +344,10 @@ impl Dimension {
     /// carries its kind's mark (`R`, `∅`).
     fn node_style(&self) -> DimStyle {
         let mut st = self.style.clone();
-        if st.prefix.is_empty() {
-            if let Some(m) = prefix_for(self.kind) {
+        if st.prefix.is_empty()
+            && let Some(m) = prefix_for(self.kind) {
                 st.prefix = m.to_owned();
             }
-        }
         st
     }
 
@@ -366,8 +365,8 @@ impl Dimension {
             "radial" => DimKind::Radius,
             "center" => DimKind::CentreMark,
             "orthogonal" => match e.child("orientation").and_then(|o| o.arg(0)).and_then(Sexpr::as_f64) {
-                Some(o) if o == 0.0 => DimKind::Horizontal,
-                Some(o) if o == 1.0 => DimKind::Vertical,
+                Some(0.0) => DimKind::Horizontal,
+                Some(1.0) => DimKind::Vertical,
                 _ => return None,
             },
             _ => return None,
@@ -546,11 +545,10 @@ pub fn patch_style(orig: &Sexpr, st: &DimStyle) -> Sexpr {
     }
     let mut n = orig.clone();
     let mut node_st = st.clone();
-    if node_st.prefix.is_empty() {
-        if let Some(m) = loaded_mark(orig) {
+    if node_st.prefix.is_empty()
+        && let Some(m) = loaded_mark(orig) {
             node_st.prefix = m.to_owned();
         }
-    }
     for fresh in [format_node(&node_st), style_node(st)] {
         let Some(parent) = fresh.head().map(str::to_owned) else { continue };
         match n.child_mut(&parent) {
@@ -619,8 +617,8 @@ fn native_style(e: &Sexpr) -> DimStyle {
         }
         st.suffix = f.child_str("suffix").unwrap_or("").to_owned();
         st.unit = match f.child_f64("units") {
-            Some(u) if u == 0.0 => LengthUnit::In,
-            Some(u) if u == 1.0 => LengthUnit::Mil,
+            Some(0.0) => LengthUnit::In,
+            Some(1.0) => LengthUnit::Mil,
             _ => LengthUnit::Mm,
         };
         st.precision = f.child_f64("precision").map(|p| {

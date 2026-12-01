@@ -150,12 +150,11 @@ impl Parser {
     }
     fn cmp(&mut self) -> Result<Expr, String> {
         let l = self.unary()?;
-        if let Some(Tok::Op(op)) = self.peek().cloned() {
-            if ["==", "!=", "<", ">", "<=", ">="].contains(&op.as_str()) {
+        if let Some(Tok::Op(op)) = self.peek().cloned()
+            && ["==", "!=", "<", ">", "<=", ">="].contains(&op.as_str()) {
                 self.i += 1;
                 return Ok(Expr::Bin(Box::new(l), op, Box::new(self.unary()?)));
             }
-        }
         Ok(l)
     }
     fn unary(&mut self) -> Result<Expr, String> {
@@ -271,11 +270,10 @@ pub type AreaCache = std::collections::HashMap<(ItemRef, String), Membership>;
 pub fn area_names(e: &Expr, out: &mut Vec<String>) {
     match e {
         Expr::Call(_, name, args) => {
-            if matches!(name.as_str(), "intersectsArea" | "enclosedByArea" | "insideArea") {
-                if let Some(Expr::Str(s)) = args.first() {
+            if matches!(name.as_str(), "intersectsArea" | "enclosedByArea" | "insideArea")
+                && let Some(Expr::Str(s)) = args.first() {
                     out.push(s.clone());
                 }
-            }
             for a in args {
                 area_names(a, out);
             }
@@ -323,23 +321,20 @@ pub fn targets_net_group(e: &Expr, group: &str) -> bool {
 pub fn net_group_names(e: &Expr, out: &mut Vec<String>) {
     match e {
         Expr::Call(_, n, args) => {
-            if n == "inNetGroup" {
-                if let Some(Expr::Str(s)) = args.first() {
+            if n == "inNetGroup"
+                && let Some(Expr::Str(s)) = args.first() {
                     out.push(s.clone());
                 }
-            }
             for a in args {
                 net_group_names(a, out);
             }
         }
         Expr::Bin(l, op, r) => {
-            if op == "==" {
-                if let (Expr::Prop('A', n), Expr::Str(s)) | (Expr::Str(s), Expr::Prop('A', n)) = (&**l, &**r) {
-                    if n == "NetGroup" {
+            if op == "=="
+                && let (Expr::Prop('A', n), Expr::Str(s)) | (Expr::Str(s), Expr::Prop('A', n)) = (&**l, &**r)
+                    && n == "NetGroup" {
                         out.push(s.clone());
                     }
-                }
-            }
             net_group_names(l, out);
             net_group_names(r, out);
         }

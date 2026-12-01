@@ -174,7 +174,7 @@ impl Scale {
                 let _ = writeln!(s, "WARNING: {max} threads is more than the {} cores; its speed-up is not a scaling measure", self.cores);
             }
         }
-        let _ = writeln!(s, "{:<12}  {:>7}  {:>9}  {:>9}  {:>11}  {}", "operation", "threads", "time (s)", "speed-up", "serial frac", "identity");
+        let _ = writeln!(s, "{:<12}  {:>7}  {:>9}  {:>9}  {:>11}  identity", "operation", "threads", "time (s)", "speed-up", "serial frac");
         for r in &self.rows {
             let serial = r.serial.map_or("-".to_string(), |f| format!("{f:.3}"));
             let same = if r.identical { "same" } else { "DIFFERENT" };
@@ -272,7 +272,7 @@ impl Scale {
             if max <= 1 {
                 return Err("--check needs a thread count above 1".into());
             }
-            for r in self.rows.iter().filter(|r| r.threads == max && !(r.speedup >= min_speedup)) {
+            for r in self.rows.iter().filter(|r| r.threads == max && (r.speedup < min_speedup || r.speedup.is_nan())) {
                 bad.push(format!("{} speed-up {:.2} at {} threads is below {:.2}", r.op, r.speedup, max, min_speedup));
             }
         }
@@ -588,7 +588,7 @@ fn query_loop(handle: &EngineHandle, idx: &CopperIndex, points: &[Point], n: usi
 /// with a fixed obstacle pattern.
 fn short_route_search() -> usize {
     const N: usize = 256;
-    let blocked = |x: usize, y: usize| (x * 7 + y * 13) % 11 == 0 && (x, y) != (0, 0) && (x, y) != (N - 1, N - 1);
+    let blocked = |x: usize, y: usize| (x * 7 + y * 13).is_multiple_of(11) && (x, y) != (0, 0) && (x, y) != (N - 1, N - 1);
     let mut dist = vec![u32::MAX; N * N];
     let mut queue = std::collections::VecDeque::new();
     dist[0] = 0;

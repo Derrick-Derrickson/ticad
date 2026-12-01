@@ -42,7 +42,7 @@ fn open(name: &str) -> (Session, Tmp) {
     std::fs::create_dir_all(&d).unwrap();
     let t = Tmp(d);
     std::fs::write(t.0.join("b.kicad_pcb"), BOARD).unwrap();
-    (Session::open(&t.0.join("b.kicad_pcb")).unwrap(), t)
+    (Session::open(t.0.join("b.kicad_pcb")).unwrap(), t)
 }
 
 fn reload(s: &mut Session, t: &Tmp) -> Board {

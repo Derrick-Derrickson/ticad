@@ -44,8 +44,10 @@ fn count(text: &str, needle: &str) -> usize {
     text.matches(needle).count()
 }
 
+type RuleSummary = (String, RuleKind, Vec<(ticad_rules::LayerSel, MinOptMax)>, Severity, bool);
+
 /// The (name, kind, values, severity, enabled) of every rule of `set` from `source`.
-fn from_source(set: &[Rule], source: &str) -> Vec<(String, RuleKind, Vec<(ticad_rules::LayerSel, MinOptMax)>, Severity, bool)> {
+fn from_source(set: &[Rule], source: &str) -> Vec<RuleSummary> {
     set.iter()
         .filter(|r| source_of(r) == Some(source))
         .map(|r| (r.name.clone(), r.kind.clone(), r.values.0.clone(), r.severity, r.enabled))

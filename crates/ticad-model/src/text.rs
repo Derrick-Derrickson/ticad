@@ -67,8 +67,8 @@ fn runs(line: &str) -> Vec<(String, f64, f64, bool)> {
     let mut i = 0;
     while i < cs.len() {
         let c = cs[i];
-        if matches!(c, '_' | '^' | '~') && cs.get(i + 1) == Some(&'{') {
-            if let Some(end) = cs[i + 2..].iter().position(|&x| x == '}') {
+        if matches!(c, '_' | '^' | '~') && cs.get(i + 1) == Some(&'{')
+            && let Some(end) = cs[i + 2..].iter().position(|&x| x == '}') {
                 if !cur.is_empty() {
                     out.push((std::mem::take(&mut cur), 1.0, 0.0, false));
                 }
@@ -81,7 +81,6 @@ fn runs(line: &str) -> Vec<(String, f64, f64, bool)> {
                 i += end + 3;
                 continue;
             }
-        }
         cur.push(c);
         i += 1;
     }

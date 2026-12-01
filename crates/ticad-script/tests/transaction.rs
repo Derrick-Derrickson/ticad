@@ -100,10 +100,12 @@ impl Host for EngineHost {
         Ok(self.ask(Req::Begin))
     }
     fn end_commit(&self, title: &str) -> Result<(), String> {
-        Ok(self.ask(|reply| Req::End(title.to_string(), reply)))
+        self.ask(|reply| Req::End(title.to_string(), reply));
+        Ok(())
     }
     fn abort_commit(&self, mark: usize) -> Result<(), String> {
-        Ok(self.ask(|reply| Req::Abort(mark, reply)))
+        self.ask(|reply| Req::Abort(mark, reply));
+        Ok(())
     }
 }
 

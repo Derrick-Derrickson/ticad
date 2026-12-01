@@ -80,11 +80,10 @@ pub fn read_netlist(path: &Path) -> R<Netlist> {
             }
             if let Some(f) = comp.child("fields") {
                 for fl in f.children("field") {
-                    if let (Some(n), Some(v)) = (fl.child_str("name"), fl.arg(1).and_then(|x| x.as_str())) {
-                        if !props.iter().any(|(k, _)| k == n) {
+                    if let (Some(n), Some(v)) = (fl.child_str("name"), fl.arg(1).and_then(|x| x.as_str()))
+                        && !props.iter().any(|(k, _)| k == n) {
                             props.push((n.to_owned(), v.to_owned()));
                         }
-                    }
                 }
             }
             let source = comp.child("libsource");
@@ -117,8 +116,10 @@ pub fn read_netlist(path: &Path) -> R<Netlist> {
         }
     }
     // Library parts are identified by (lib, part): the same part name in two libraries is two parts.
-    let mut no_connect: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
-    let mut part_pins: BTreeMap<(String, String), Vec<(String, Option<String>, Option<String>)>> = BTreeMap::new();
+    type LibPartKey = (String, String);
+    type LibPinInfo = (String, Option<String>, Option<String>);
+    let mut no_connect: BTreeMap<LibPartKey, BTreeSet<String>> = BTreeMap::new();
+    let mut part_pins: BTreeMap<LibPartKey, Vec<LibPinInfo>> = BTreeMap::new();
     if let Some(lp) = tree.child("libparts") {
         for part in lp.children("libpart") {
             let Some(name) = part.child_str("part") else { continue };
@@ -342,11 +343,10 @@ fn set_props(node: &mut Sexpr, props: &[(String, String)]) {
     for (k, v) in props {
         match list.iter_mut().find(|x| x.is("property") && x.arg(0).and_then(|a| a.as_str()).is_some_and(|n| n.eq_ignore_ascii_case(k))) {
             Some(p) => {
-                if let Some(pl) = p.as_list_mut() {
-                    if pl.len() > 2 {
+                if let Some(pl) = p.as_list_mut()
+                    && pl.len() > 2 {
                         pl[2] = st(v);
                     }
-                }
             }
             None => {
                 let pos = list.iter().rposition(|x| x.is("property")).map(|i| i + 1).unwrap_or(list.len());
@@ -386,11 +386,10 @@ fn footprint_node(m: &Sexpr, c: &NetComp, pos: (f64, f64), fields: &ticad_fab::o
                     "Value" => Some(c.value.as_str()),
                     _ => c.props.iter().find(|(k, _)| k.eq_ignore_ascii_case(&name)).map(|(_, v)| v.as_str()),
                 };
-                if let (Some(v), Some(list)) = (v, p.as_list_mut()) {
-                    if list.len() > 2 {
+                if let (Some(v), Some(list)) = (v, p.as_list_mut())
+                    && list.len() > 2 {
                         list[2] = st(v);
                     }
-                }
                 out.push(p);
                 continue;
             }
@@ -796,8 +795,8 @@ impl Engine {
         let edge = || l(vec![at("layer"), st("Edge.Cuts")]);
         let line = |a: (f64, f64), b: (f64, f64)| l(vec![at("gr_line"), xy("start", a.0, a.1), xy("end", b.0, b.1), stroke(), edge(), uuid_node()]);
         let mut new = Vec::new();
-        let desc;
-        match &shape {
+        
+        let desc = match &shape {
             Outline::Rect { x0, y0, x1, y1, r } => {
                 let (x0, x1, y0, y1) = (x0.min(*x1), x0.max(*x1), y0.min(*y1), y0.max(*y1));
                 let r = r.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
@@ -815,7 +814,7 @@ impl Engine {
                     new.push(arc((x0 + r, y1), (x0 + k, y1 - k), (x0, y1 - r)));
                     new.push(arc((x0, y0 + r), (x0 + k, y0 + k), (x0 + r, y0)));
                 }
-                desc = format!("{}x{} mm rectangle at {},{}{}", fmt_num(x1 - x0), fmt_num(y1 - y0), fmt_num(x0), fmt_num(y0), if r > 0.0 { format!(", corner radius {}", fmt_num(r)) } else { String::new() });
+                format!("{}x{} mm rectangle at {},{}{}", fmt_num(x1 - x0), fmt_num(y1 - y0), fmt_num(x0), fmt_num(y0), if r > 0.0 { format!(", corner radius {}", fmt_num(r)) } else { String::new() })
             }
             Outline::Poly(pts) => {
                 if pts.len() < 3 {
@@ -824,9 +823,9 @@ impl Engine {
                 for i in 0..pts.len() {
                     new.push(line(pts[i], pts[(i + 1) % pts.len()]));
                 }
-                desc = format!("{}-sided polygon", pts.len());
+                format!("{}-sided polygon", pts.len())
             }
-        }
+        };
         for n in &new {
             let item = self.s_mut()?.item_from_node(n, &numbers).ok_or_else(|| EngineError("an outline item did not read back".into()))?;
             ops.push(Op::Add(item));
@@ -856,18 +855,17 @@ fn template_source(t: &Path, vars: &PathVars) -> R<PathBuf> {
     if resolved.is_dir() || !bare {
         return Ok(resolved);
     }
-    if let Some(d) = ticad_platform::data_dir().map(|b| b.join("ticad").join("templates").join(t)) {
-        if d.is_dir() {
+    if let Some(d) = ticad_platform::data_dir().map(|b| b.join("ticad").join("templates").join(t))
+        && d.is_dir() {
             return Ok(d);
         }
-    }
     Err(EngineError(format!("template {}: not a directory, and not in the user template folder ({})", t.display(), ticad_platform::data_dir().map_or("no data dir".into(), |b| b.join("ticad").join("templates").display().to_string()))))
 }
 
 /// An empty KiCad 10 board with `copper` copper layers (2, 4, 6, ...). Inner layers named in
 /// `planes` are typed `power` (kept free of auto-routed tracks).
 pub fn board_template(copper: usize, planes: &[String]) -> Result<String, String> {
-    if copper < 1 || copper > 32 || (copper > 1 && copper % 2 == 1) {
+    if !(1..=32).contains(&copper) || (copper > 1 && copper % 2 == 1) {
         return Err(format!("{copper} copper layers: use 1, 2, 4, 6, ... 32"));
     }
     let mut cu: Vec<(u32, String)> = vec![(0, "F.Cu".into())];
@@ -1108,7 +1106,7 @@ impl ZoneSettings {
     }
 }
 
-fn child_list<'a>(list: &'a mut Vec<Sexpr>, head: &str) -> Option<&'a mut Vec<Sexpr>> {
+fn child_list<'a>(list: &'a mut [Sexpr], head: &str) -> Option<&'a mut Vec<Sexpr>> {
     list.iter_mut().find(|x| x.is(head)).and_then(|x| x.as_list_mut())
 }
 
@@ -1190,8 +1188,8 @@ fn apply_zone_settings(node: &mut Sexpr, z: &ZoneSettings) {
         }
     }
     let ko = [("tracks", z.allow_tracks), ("vias", z.allow_vias), ("pads", z.allow_pads), ("copperpour", z.allow_pour), ("footprints", z.allow_footprints)];
-    if ko.iter().any(|(_, v)| v.is_some()) {
-        if let Some(k) = child_list(list, "keepout") {
+    if ko.iter().any(|(_, v)| v.is_some())
+        && let Some(k) = child_list(list, "keepout") {
             for (h, v) in ko {
                 if let Some(v) = v {
                     let val = at(if v { "allowed" } else { "not_allowed" });
@@ -1202,7 +1200,6 @@ fn apply_zone_settings(node: &mut Sexpr, z: &ZoneSettings) {
                 }
             }
         }
-    }
 }
 
 /// Which zone a selector names: "NAME", "NET@LAYER", "NET", or a uuid prefix.
@@ -1255,11 +1252,10 @@ impl Engine {
             }
             lids.push(id);
         }
-        if let Some(n) = net {
-            if b.net(n).is_none() {
+        if let Some(n) = net
+            && b.net(n).is_none() {
                 return Err(EngineError(format!("no net '{n}' on the board (import the netlist first)")));
             }
-        }
         let pts: Vec<(f64, f64)> = match shape {
             Some(Outline::Poly(p)) => p,
             Some(Outline::Rect { x0, y0, x1, y1, .. }) => vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
@@ -1351,15 +1347,14 @@ impl Engine {
         };
         let mut fill = if net.is_some() { format!("; {fill_msg}") } else { String::new() };
         // The new zone is the last one in file order.
-        if let Some(zn) = self.board()?.zones.iter().last() {
-            if net.is_some() && zn.fills.is_empty() {
+        if let Some(zn) = self.board()?.zones.iter().last()
+            && net.is_some() && zn.fills.is_empty() {
                 fill.push_str(if zn.island_removal == 1 {
                     "\n  the fill is empty: nothing of the zone's area is left after clearances"
                 } else {
                     "\n  the fill is empty: copper not connected to a pad or via of the net is removed as an island (islands=remove); add vias to the net's pads, or set islands=keep"
                 });
             }
-        }
         Ok(format!("added {what} on {} ({} corners){fill}. One undo step.", layers.join(", "), pts.len()))
     }
 

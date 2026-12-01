@@ -92,11 +92,10 @@ impl Profile {
             return Err(ProfileError(format!("profile name {:?} must be letters, digits, - _ or .", raw.name)));
         }
         let l = raw.limits;
-        if let Some(r) = l.max_aspect_ratio {
-            if !(r.is_finite() && r > 0.0) {
+        if let Some(r) = l.max_aspect_ratio
+            && !(r.is_finite() && r > 0.0) {
                 return Err(ProfileError(format!("limit max_aspect_ratio: {r} is not positive")));
             }
-        }
         Ok(Profile {
             name: raw.name,
             description: raw.description,

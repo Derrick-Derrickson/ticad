@@ -125,7 +125,7 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
 fn req_brd_140_room_bound_to_sheet_class_or_group() {
     let dir = TmpDir::new("bind");
     std::fs::write(dir.board_path(), BOARD).unwrap();
-    let mut s = Session::open(&dir.board_path()).unwrap();
+    let mut s = Session::open(dir.board_path()).unwrap();
 
     // One room per binding: two sheet instances of the same sheet file, a class and a group.
     for uuid in ["z-ch1", "z-ch2", "z-class", "z-group"] {
@@ -158,10 +158,10 @@ fn req_brd_140_room_bound_to_sheet_class_or_group() {
     for uuid in ["fp-u1", "fp-r1", "fp-c1", "fp-new"] {
         assert!(!stored.contains(uuid), "no footprint uuid may be stored in the rooms property: {stored}");
     }
-    let back = Session::open(&dir.board_path()).unwrap().board;
+    let back = Session::open(dir.board_path()).unwrap().board;
     assert_eq!(back.rooms, s.board.rooms);
     assert_eq!(area(&back, "z-ch1").components(&back), vec!["fp-u1", "fp-new"]);
-    let mut again = Session::open(&dir.board_path()).unwrap();
+    let mut again = Session::open(dir.board_path()).unwrap();
     again.save(Some(dir.board_path().as_path())).unwrap();
     assert_eq!(std::fs::read_to_string(dir.board_path()).unwrap(), text);
 }
@@ -173,7 +173,7 @@ fn room_group_binding_is_by_uuid() {
     let dir = TmpDir::new("group");
     let renamed = BOARD.replacen(r#"(group "grp" (uuid "g-1")"#, r#"(group "renamed" (uuid "g-1")"#, 1);
     std::fs::write(dir.board_path(), renamed).unwrap();
-    let mut s = Session::open(&dir.board_path()).unwrap();
+    let mut s = Session::open(dir.board_path()).unwrap();
     s.board.zones.push(room_zone("z-g1"));
     s.board.zones.push(room_zone("z-g2"));
     s.board.rooms.insert("z-g1".into(), RoomBinding::Group("g-1".into()));
@@ -225,7 +225,7 @@ fn room_sheet_binding_reads_sheetname_token() {
 )
 "#;
     std::fs::write(dir.board_path(), board).unwrap();
-    let mut s = Session::open(&dir.board_path()).unwrap();
+    let mut s = Session::open(dir.board_path()).unwrap();
     for (z, path) in [("z1", "/Ch1/"), ("z2", "/Ch2/"), ("z3", "/Top/Ch1/")] {
         s.board.zones.push(room_zone(z));
         s.board.rooms.insert(z.into(), RoomBinding::Sheet(path.into()));

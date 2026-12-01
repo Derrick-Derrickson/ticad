@@ -163,11 +163,10 @@ pub fn read(b: &mut Board, root: &Sexpr) {
     if let Some(Value::List(defs)) = ext::get_value(root, "layers") {
         for d in defs {
             let Value::Map(m) = d else { continue };
-            if let (Some(Value::Int(id)), Some(Value::Str(f))) = (m.get("id"), m.get("function")) {
-                if let Some(l) = b.layers.iter_mut().find(|l| l.id.0 as i64 == *id) {
+            if let (Some(Value::Int(id)), Some(Value::Str(f))) = (m.get("id"), m.get("function"))
+                && let Some(l) = b.layers.iter_mut().find(|l| l.id.0 as i64 == *id) {
                     l.function = Some(f.clone());
                 }
-            }
         }
     }
     if let Some(Value::List(pairs)) = ext::get_value(root, "layer_pairs") {
@@ -184,24 +183,21 @@ pub fn read(b: &mut Board, root: &Sexpr) {
                 .collect(),
         );
     }
-    if let Some(Value::Map(o)) = ext::get_value(root, "origins") {
-        if let Some(Value::List(v)) = o.get("drill") {
-            if let [Value::Length(x), Value::Length(y)] = v.as_slice() {
+    if let Some(Value::Map(o)) = ext::get_value(root, "origins")
+        && let Some(Value::List(v)) = o.get("drill")
+            && let [Value::Length(x), Value::Length(y)] = v.as_slice() {
                 b.origins.drill = Point { x: *x, y: *y };
             }
-        }
-    }
 }
 
 /// Write the layer definitions into `root` (the `kicad_pcb` node): user names and new layers in
 /// `(layers)`, the grid and auxiliary origins in `(setup)`, and function, pairs and drill origin
 /// as extension properties. KiCad's own layer numbering is untouched.
 pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ext::ExtError> {
-    if root.child("layers").is_none() {
-        if let Some(items) = root.as_list_mut() {
+    if root.child("layers").is_none()
+        && let Some(items) = root.as_list_mut() {
             items.push(Sexpr::list(vec![Sexpr::atom("layers")]));
         }
-    }
     if let Some(ls) = root.child_mut("layers").and_then(Sexpr::as_list_mut) {
         for d in &b.layers {
             let canon = d.id.name();
@@ -225,11 +221,10 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ext::ExtError> {
             }
         }
     }
-    if root.child("setup").is_none() {
-        if let Some(items) = root.as_list_mut() {
+    if root.child("setup").is_none()
+        && let Some(items) = root.as_list_mut() {
             items.push(Sexpr::list(vec![Sexpr::atom("setup")]));
         }
-    }
     if let Some(setup) = root.child_mut("setup") {
         set_child(setup, "aux_axis_origin", point_node("aux_axis_origin", b.origins.aux));
         set_child(setup, "grid_origin", point_node("grid_origin", b.origins.grid));

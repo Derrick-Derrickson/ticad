@@ -133,10 +133,10 @@ impl PathVars {
         let project_entries = self.project.iter().filter(|(name, _)| name.as_str() != PROJECT_DIR_VAR);
         let user_entries = self.user.iter().filter(|(name, _)| name.as_str() != PROJECT_DIR_VAR && !self.project.contains_key(name.as_str()));
         for (name, v) in project_entries.chain(user_entries) {
-            if let Ok(base) = self.expand(v, &no_env, 1) {
-                if !base.is_empty() {
-                    anchors.push((name.clone(), PathBuf::from(base)));
-                }
+            if let Ok(base) = self.expand(v, &no_env, 1)
+                && !base.is_empty()
+            {
+                anchors.push((name.clone(), PathBuf::from(base)));
             }
         }
         let mut best: Option<(usize, String, PathBuf)> = None;

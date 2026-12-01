@@ -58,7 +58,7 @@ fn poly_offset_with_holes() {
     let grown = poly::offset(p.clone(), 1.0 * MM, Join::Square);
     assert_eq!(dump(&grown), exp(GROWN));
 
-    let shrunk = poly::offset(p.clone(), -1.0 * MM, Join::Square);
+    let shrunk = poly::offset(p.clone(), -MM, Join::Square);
     assert_eq!(dump(&shrunk), exp(SHRUNK));
     // The hole is outside the set, its growth shrinks it away from the point 3.5 mm from the edge.
     assert!(!poly::contains(&p, P::new(5.0 * MM, 5.0 * MM)));

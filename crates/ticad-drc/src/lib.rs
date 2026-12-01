@@ -302,11 +302,10 @@ fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out:
         return;
     }
     // KiCad: graphics of one footprint are compound shapes; never checked against each other.
-    if let (ItemRef::FpGraphic { fp: f1, .. }, ItemRef::FpGraphic { fp: f2, .. }) = (it.item, jt.item) {
-        if f1 == f2 {
+    if let (ItemRef::FpGraphic { fp: f1, .. }, ItemRef::FpGraphic { fp: f2, .. }) = (it.item, jt.item)
+        && f1 == f2 {
             return;
         }
-    }
     let hole = it.hole_only || jt.hole_only;
     for l in it.layers.intersect(jt.layers).iter() {
         let req = if hole { res.hole_clearance(b, subj(it), it.hole_only, subj(jt), jt.hole_only, Some(l)) } else { res.clearance(b, subj(it), subj(jt), Some(l)) };
@@ -493,11 +492,10 @@ fn judge_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, g: f
         return;
     }
     // KiCad: graphics of one footprint are compound shapes; never checked against each other.
-    if let (ItemRef::FpGraphic { fp: f1, .. }, ItemRef::FpGraphic { fp: f2, .. }) = (it.item, jt.item) {
-        if f1 == f2 {
+    if let (ItemRef::FpGraphic { fp: f1, .. }, ItemRef::FpGraphic { fp: f2, .. }) = (it.item, jt.item)
+        && f1 == f2 {
             return;
         }
-    }
     let hole = it.hole_only || jt.hole_only;
     for l in it.layers.intersect(jt.layers).iter() {
         let req = if hole { res.hole_clearance(b, subj(it), it.hole_only, subj(jt), jt.hole_only, Some(l)) } else { res.clearance(b, subj(it), subj(jt), Some(l)) };
@@ -610,6 +608,7 @@ fn cpu_item(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &D
 /// ARCH_DRC_001 sketches: an item's candidates are found once for all its layers, and a pair
 /// shared by several layers is still judged by its one owning item. The result is the same; the
 /// unit of work is the tile.
+#[allow(clippy::too_many_arguments)] // private helper dispatching tiled DRC pairs
 fn cpu_pairs(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &DrcOptions, skip_capsule_pairs: bool, tile: Nm, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     // The tiles scheduled: the whole board, or in a region check the boxes of the non-fill items
     // the run processes (`cpu_item` skips the rest). A processed item's box lies in this region, so
@@ -726,7 +725,7 @@ fn chain(segs: &[(P, P)], start: usize, close: &impl Fn(P, P) -> bool) -> Option
             pts.pop();
             return Some(pts);
         }
-        let Some((i, rev)) = segs.iter().enumerate().find_map(|(i, s)| {
+        let (i, rev) = segs.iter().enumerate().find_map(|(i, s)| {
             if used[i] {
                 None
             } else if close(s.0, last) {
@@ -736,9 +735,7 @@ fn chain(segs: &[(P, P)], start: usize, close: &impl Fn(P, P) -> bool) -> Option
             } else {
                 None
             }
-        }) else {
-            return None;
-        };
+        })?;
         used[i] = true;
         pts.push(if rev { segs[i].0 } else { segs[i].1 });
     }
@@ -787,7 +784,7 @@ pub(crate) fn edge_clearance_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, 
         let fill_ids: Vec<usize> = idx.items.iter().enumerate().filter_map(|(i, it)| it.fill.as_ref().map(|_| i)).collect();
         let parts = par_items(&fill_ids, ctx, |_, &fi, _| {
             let it = &idx.items[fi];
-            let Some(f) = it.fill.as_ref() else { return None };
+            let f = it.fill.as_ref()?;
             let req = res.edge_clearance(b, it.item, false);
             let mut best = f64::INFINITY;
             for (e, eb) in edges.iter().zip(&ebox) {
@@ -959,7 +956,8 @@ pub fn starved_thermals(b: &Board) -> Vec<Violation> {
         if z.keepout.is_some() || z.net.is_none() {
             continue;
         }
-        let fills: Vec<(usize, LayerId, &Vec<Point>, Rect, Vec<P>)> = z
+        type ZoneFillGeom<'a> = (usize, LayerId, &'a Vec<Point>, Rect, Vec<P>);
+        let fills: Vec<ZoneFillGeom<'_>> = z
             .fills
             .iter()
             .enumerate()
@@ -967,7 +965,7 @@ pub fn starved_thermals(b: &Board) -> Vec<Violation> {
             .map(|(k, (l, pts))| (k, *l, pts, pts.iter().fold(Rect::EMPTY, |r, p| r.union(&Rect::from_points(*p, *p))), pts.iter().map(|q| P::from(*q)).collect()))
             .collect();
         for &l in fills.iter().map(|f| &f.1).collect::<std::collections::BTreeSet<_>>() {
-            let layer_fills: Vec<&(usize, LayerId, &Vec<Point>, Rect, Vec<P>)> = fills.iter().filter(|f| f.1 == l).collect();
+            let layer_fills: Vec<&ZoneFillGeom<'_>> = fills.iter().filter(|f| f.1 == l).collect();
             let zb = layer_fills.iter().fold(Rect::EMPTY, |r, f| r.union(&f.3));
             for (fi, f) in b.footprints.iter().enumerate() {
                 for (pi, p) in f.pads.iter().enumerate() {
@@ -999,11 +997,10 @@ pub fn starved_thermals(b: &Board) -> Vec<Violation> {
                                 continue;
                             }
                             for j in 0..outline.len() {
-                                if let Some(x) = seg_intersection(a, c, outline[j], outline[(j + 1) % outline.len()]) {
-                                    if !uniq.contains(&x) {
+                                if let Some(x) = seg_intersection(a, c, outline[j], outline[(j + 1) % outline.len()])
+                                    && !uniq.contains(&x) {
                                         uniq.push(x);
                                     }
-                                }
                             }
                         }
                         if uniq.len() >= 2 {

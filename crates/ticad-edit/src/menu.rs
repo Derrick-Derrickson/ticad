@@ -120,11 +120,10 @@ impl Layout {
                 c.insert((*index).min(c.len()), Node::Separator);
             }
             Op::RemoveSeparator { path, index } => {
-                if let Some(c) = find_children(&mut self.tree, path) {
-                    if matches!(c.get(*index), Some(Node::Separator)) {
+                if let Some(c) = find_children(&mut self.tree, path)
+                    && matches!(c.get(*index), Some(Node::Separator)) {
                         c.remove(*index);
                     }
-                }
             }
         }
     }

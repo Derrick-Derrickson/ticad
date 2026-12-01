@@ -54,9 +54,8 @@ fn read(p: &Path) -> String {
 /// Every UUID token that is referenced (not defined by a `(uuid ..)` form) in a board text.
 fn references_outside_uuid_forms(text: &str) -> Vec<String> {
     let tree = ticad_sexpr::parse(text).unwrap();
-    let defined = uuids_in(text);
     let mut out = Vec::new();
-    fn walk(n: &ticad_sexpr::Sexpr, defined: &[String], out: &mut Vec<String>) {
+    fn walk(n: &ticad_sexpr::Sexpr, out: &mut Vec<String>) {
         if let Some(items) = n.as_list() {
             if n.is("members") {
                 for c in n.args() {
@@ -66,11 +65,11 @@ fn references_outside_uuid_forms(text: &str) -> Vec<String> {
                 }
             }
             for c in items {
-                walk(c, defined, out);
+                walk(c, out);
             }
         }
     }
-    walk(&tree, &defined, &mut out);
+    walk(&tree, &mut out);
     out
 }
 

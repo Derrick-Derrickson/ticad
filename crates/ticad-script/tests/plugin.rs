@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use ticad_edit::commands::registry_with;
 use ticad_edit::commands::script::PluginState;
 use ticad_edit::{MenuModel, Registry, ToolbarModel};

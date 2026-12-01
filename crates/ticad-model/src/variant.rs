@@ -109,11 +109,10 @@ impl Board {
     /// Make the variant `id` the active one (`None` selects the base board). Returns false if
     /// no variant has that uuid; the selection is then unchanged.
     pub fn set_active_variant(&mut self, id: Option<&str>) -> bool {
-        if let Some(id) = id {
-            if self.variant(id).is_none() {
+        if let Some(id) = id
+            && self.variant(id).is_none() {
                 return false;
             }
-        }
         for v in self.variants.iter_mut() {
             v.active = id == Some(v.uuid.as_str());
         }

@@ -35,6 +35,7 @@ fn count(p: &Params, cmd: &str, name: &str) -> Result<usize, String> {
     usize::try_from(v).map_err(|_| format!("{cmd}: parameter '{name}' must not be negative, got {v}"))
 }
 
+#[allow(clippy::too_many_arguments)] // private command-spec builder
 fn spec(id: &str, title: &str, desc: &str, tl: &str, mcp: &str, aliases: &[&str], params: Vec<ParamSpec>, menu: &str, example: &str) -> CommandSpec {
     let mut s = CommandSpec::new(id, title);
     s.description = desc.into();
@@ -252,11 +253,10 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         ),
         Box::new(|e, p| {
             let saved = e.auto_layers.clone();
-            if let Some(l) = opt(p, "on") {
-                if let Err(err) = e.set_auto_layers(Some(l)) {
+            if let Some(l) = opt(p, "on")
+                && let Err(err) = e.set_auto_layers(Some(l)) {
                     return Reply::error(err.0);
                 }
-            }
             let r = e.finish_reply(p.num("seconds").unwrap(), p.bool("rip").unwrap());
             e.auto_layers = saved;
             r

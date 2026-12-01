@@ -54,7 +54,7 @@ fn footprint_text_outline_is_in_board_coordinates() {
     let mut r = Rect::EMPTY;
     let mut n = 0;
     for part in src[rc..end].split("(xy ").skip(1) {
-        let mut it = part.split(|c: char| c == ' ' || c == ')');
+        let mut it = part.split([' ', ')']);
         let x: f64 = it.next().unwrap().parse().unwrap();
         let y: f64 = it.next().unwrap().parse().unwrap();
         r.add_point(Point::new((x * 1e6).round() as i64, (y * 1e6).round() as i64));
@@ -64,8 +64,8 @@ fn footprint_text_outline_is_in_board_coordinates() {
     let mut found = 0;
     for f in b.footprints.iter() {
         for g in &f.graphics {
-            if let ticad_model::GraphicGeom::Text { item, .. } = &g.geom {
-                if item.text == "ES0000??" && item.outline.is_some() {
+            if let ticad_model::GraphicGeom::Text { item, .. } = &g.geom
+                && item.text == "ES0000??" && item.outline.is_some() {
                     found += 1;
                     let l = item.layout(Point::ZERO, 0.0);
                     let mut o = Rect::EMPTY;
@@ -75,7 +75,6 @@ fn footprint_text_outline_is_in_board_coordinates() {
                     assert_eq!((o.min, o.max), (r.min, r.max));
                     assert!(text_prims(item).iter().any(|p| matches!(p, Prim::Poly { .. })));
                 }
-            }
         }
     }
     assert_eq!(found, 1);

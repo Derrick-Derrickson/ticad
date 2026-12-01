@@ -174,13 +174,12 @@ fn contacts_of(idx: &CopperIndex, i: usize, filter: LayerSet, dir: Dir) -> Vec<(
             }
         }
         // Fills fully containing this item (no edge in its cells).
-        if forward && it.fill.is_none() {
-            if let Some(p) = it.prims.first() {
+        if forward && it.fill.is_none()
+            && let Some(p) = it.prims.first() {
                 for f in idx.net_fills_containing(l, it.net, p.anchor()) {
                     out.push((i as u32, f));
                 }
             }
-        }
     }
     out
 }
@@ -271,6 +270,7 @@ struct NetFinal {
 
 /// One net's labels, dangling items and ratsnest, after the net ties (`tie` maps a touched
 /// cluster root to its final root; `class_padded` holds the final roots whose class has a pad).
+#[allow(clippy::too_many_arguments)] // private helper joining per-net cluster state
 fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJoin, tie: &HashMap<u32, u32>, class_padded: &HashMap<u32, bool>, par_min: usize) -> NetFinal {
     // Every cluster with an anchor participates (KiCad also links stray track/via clusters).
     let label_of = |li: usize| -> (u32, bool) {
@@ -282,12 +282,13 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
     };
     let mut labels = Vec::with_capacity(members.len());
     let mut dangling = Vec::new();
-    let owned: Vec<Vec<(Point, ItemRef)>>;
-    if members.len() >= par_min {
+    
+    let owned: Vec<Vec<(Point, ItemRef)>> = if members.len() >= par_min {
         // One task per member for its label and anchors; the clusters are then the anchors grouped
         // by label in ascending label order, each in member order, which is what the map below
         // gives (T1.153: this pass was serial for a ground net of tens of thousands of members).
-        let rows: Vec<(u32, bool, Vec<(Point, ItemRef)>)> = members
+        type MemberRow = (u32, bool, Vec<(Point, ItemRef)>);
+        let rows: Vec<MemberRow> = members
             .par_iter()
             .enumerate()
             .map(|(li, &i)| {
@@ -313,7 +314,7 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
             }
             groups.last_mut().expect("a group was just added").extend(rows[k].2.iter().copied());
         }
-        owned = groups;
+        groups
     } else {
         let mut clusters: BTreeMap<u32, Vec<(Point, ItemRef)>> = BTreeMap::new();
         for (li, &i) in members.iter().enumerate() {
@@ -331,8 +332,8 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
                 entry.push((a, it.item));
             }
         }
-        owned = clusters.into_values().collect();
-    }
+        clusters.into_values().collect()
+    };
     let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().filter(|v| !v.is_empty()).collect();
     let mut ratsnest = mst_edges(net, &cl);
     // A stable sort by length within the net equals the (net, length) sort over all nets.
@@ -419,11 +420,10 @@ fn jumper_contacts(b: &Board, idx: &CopperIndex, nets: &[(NetId, Vec<u32>)], ext
     }
     let mut pad_item: HashMap<(u32, u32), u32> = HashMap::new();
     for (i, it) in idx.items.iter().enumerate() {
-        if let ItemRef::Pad { fp, pad } = it.item {
-            if !it.hole_only {
+        if let ItemRef::Pad { fp, pad } = it.item
+            && !it.hole_only {
                 pad_item.insert((fp, pad), i as u32);
             }
-        }
     }
     let net_ids: Vec<NetId> = nets.iter().map(|(n, _)| *n).collect();
     for (fi, f) in b.footprints.iter().enumerate() {
@@ -522,7 +522,7 @@ pub(crate) fn run_in(b: &Board, idx: &CopperIndex, scope: &Scope, ctx: &dyn Task
             while at < pairs.len() {
                 let k = pairs[at].0;
                 let end = at + pairs[at..].iter().take_while(|p| p.0 == k).count();
-                if scope.nets.map_or(true, |s| s.contains(&NetId(k))) {
+                if scope.nets.is_none_or(|s| s.contains(&NetId(k))) {
                     out.push((NetId(k), pairs[at..end].iter().map(|p| p.1).collect()));
                 }
                 at = end;
@@ -582,7 +582,7 @@ pub(crate) fn run_in(b: &Board, idx: &CopperIndex, scope: &Scope, ctx: &dyn Task
         while at < pairs.len() {
             let k = pairs[at].0;
             let end = at + pairs[at..].iter().take_while(|p| p.0 == k).count();
-            if scope.nets.map_or(true, |s| s.contains(&NetId(k))) {
+            if scope.nets.is_none_or(|s| s.contains(&NetId(k))) {
                 nets.push((NetId(k), pairs[at..end].iter().map(|p| p.1).collect()));
             }
             at = end;

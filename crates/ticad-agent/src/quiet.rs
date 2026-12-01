@@ -389,13 +389,11 @@ pub fn read_proc_table() -> ProcTable {
     let mut m = ProcTable::new();
     if let Ok(rd) = std::fs::read_dir("/proc") {
         for e in rd.flatten() {
-            if let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) {
-                if let Ok(t) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-                    if let Some(x) = parse_pid_stat(&t) {
+            if let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok())
+                && let Ok(t) = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                    && let Some(x) = parse_pid_stat(&t) {
                         m.insert(pid, x);
                     }
-                }
-            }
         }
     }
     m
@@ -425,11 +423,10 @@ pub fn own_running_threads(tree: &HashSet<u32>) -> u32 {
         let Ok(rd) = std::fs::read_dir(format!("/proc/{pid}/task")) else { continue };
         for t in rd.flatten() {
             let Some(tid) = t.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
-            if let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat")) {
-                if parse_pid_stat(&text).is_some_and(|x| x.2 == 'R') {
+            if let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat"))
+                && parse_pid_stat(&text).is_some_and(|x| x.2 == 'R') {
                     n += 1;
                 }
-            }
         }
     }
     n
