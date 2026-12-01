@@ -46,11 +46,28 @@ fn registry() -> Arc<Registry> {
     Arc::new(commands::registry())
 }
 
-/// A scratch directory with the board file (and an optional sibling `.kicad_dru`), opened.
-fn open(tag: &str, board: &str, dru: Option<&str>) -> (Engine, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("ticad-profile-{}-{tag}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+/// A scratch directory, removed when the guard drops (also on panic).
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// A scratch directory with the board file (and an optional sibling `.kicad_dru`), opened. The
+/// guard keeps the directory until the test ends.
+fn open(tag: &str, board: &str, dru: Option<&str>) -> (Engine, Scratch) {
+    let dir = Scratch(std::env::temp_dir().join(format!("ticad-profile-{}-{tag}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
     let path = dir.join("p.kicad_pcb");
     std::fs::write(&path, board).unwrap();
     if let Some(d) = dru {
@@ -113,7 +130,7 @@ fn req_rul_023_loaded_profile_limits_are_enforced_by_drc() {
     }
 
     // The generic profile loads on the bad board and its track limit is enforced.
-    let (mut b, _) = open("bad", BAD_BOARD, None);
+    let (mut b, _dir) = open("bad", BAD_BOARD, None);
     let (text, err) = load(&mut b, &PathBuf::from(PROFILE));
     assert!(!err, "{text}");
     assert!(text.contains("generic-class2"), "{text}");
@@ -123,19 +140,18 @@ fn req_rul_023_loaded_profile_limits_are_enforced_by_drc() {
     assert!(!k.iter().any(|x| x == "mask_web" || x == "aspect_ratio"), "{k:?}");
 
     // A board that meets every limit passes.
-    let (mut g, _) = open("good", GOOD_BOARD, None);
+    let (mut g, _dir) = open("good", GOOD_BOARD, None);
     assert!(!load(&mut g, &PathBuf::from(PROFILE)).1);
     let k = kinds(&mut g);
     for not in kinds_checked {
         assert!(!k.iter().any(|x| x == not), "{not} reported on a board that meets the profile: {k:?}");
     }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // req: REQ_RUL_023
 #[test]
 fn req_rul_023_profile_load_is_one_undoable_commit_and_twice_is_one_copy() {
-    let (mut e, dir) = open("twice", BAD_BOARD, Some(USER_RULE));
+    let (mut e, _dir) = open("twice", BAD_BOARD, Some(USER_RULE));
     let before = e.board().unwrap().custom_rules.clone();
     assert_eq!(before, USER_RULE, "the sibling .kicad_dru is the board's own rules");
     let profile = PathBuf::from(PROFILE);
@@ -158,7 +174,6 @@ fn req_rul_023_profile_load_is_one_undoable_commit_and_twice_is_one_copy() {
     // One undo removes the whole load and leaves the user's rules as they were.
     e.undo().unwrap();
     assert_eq!(e.board().unwrap().custom_rules, before);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 // req: REQ_RUL_023
@@ -182,7 +197,6 @@ fn req_rul_023_second_profile_sits_beside_the_first() {
     assert_eq!(e.board().unwrap().custom_rules, with_other, "undo takes back only the reload");
     e.undo().unwrap();
     assert_eq!(e.board().unwrap().custom_rules, both, "and the next undo takes back the second load");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -194,5 +208,4 @@ fn rules_load_profile_reports_a_bad_file_without_a_commit() {
     let (msg, err) = load(&mut e, &bad);
     assert!(err, "{msg}");
     assert_eq!(e.s().unwrap().rev(), rev);
-    let _ = std::fs::remove_dir_all(dir);
 }

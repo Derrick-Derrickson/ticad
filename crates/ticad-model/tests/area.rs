@@ -79,10 +79,25 @@ fn keepout_zone_with(layers: LayerSet, k: Keepout, outline: Vec<Vec<Point>>) -> 
     }
 }
 
-fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("ticad-area-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d.join("b.kicad_pcb")
+/// A directory for one test's board, removed when the guard drops (also on panic).
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new(name: &str) -> Tmp {
+        let d = std::env::temp_dir().join(format!("ticad-area-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Tmp(d)
+    }
+    fn board(&self) -> PathBuf {
+        self.0.join("b.kicad_pcb")
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 const ALL_KINDS: [ObjectKind; 5] =
@@ -295,7 +310,8 @@ fn set_mark(s: &mut Session, uuid: &str, k: Option<KeepIn>) {
 // req: REQ_BRD_146, REQ_BRD_147
 #[test]
 fn keep_ins_round_trip_through_kicad_file() {
-    let p = tmp("keep-in");
+    let dir = Tmp::new("keep-in");
+    let p = dir.board();
     std::fs::write(&p, BOARD).unwrap();
     let mut s = Session::open(&p).unwrap();
     assert_eq!(s.board.rule_areas().len(), 2);

@@ -246,7 +246,8 @@ fn dump(b: &Board, reference: &str) -> Vec<String> {
     out
 }
 
-/// The same dump computed by pcbnew after `Flip`. Exit status 3 means pcbnew is not importable.
+/// The same dump computed by pcbnew after `Flip` (axis "lr" or "tb"), or of the file as it is
+/// (axis "none"). Exit status 3 means pcbnew is not importable.
 const KICAD_DUMP: &str = r#"
 import math, sys
 try:
@@ -256,13 +257,15 @@ except ImportError:
 path, ref, axis = sys.argv[1], sys.argv[2], sys.argv[3]
 b = pcbnew.LoadBoard(path)
 fp = [f for f in b.GetFootprints() if f.GetReference() == ref][0]
-direction = pcbnew.FLIP_DIRECTION_LEFT_RIGHT if axis == "lr" else pcbnew.FLIP_DIRECTION_TOP_BOTTOM
-fp.Flip(fp.GetPosition(), direction)
+if axis != "none":
+    direction = pcbnew.FLIP_DIRECTION_LEFT_RIGHT if axis == "lr" else pcbnew.FLIP_DIRECTION_TOP_BOTTOM
+    fp.Flip(fp.GetPosition(), direction)
 def canon(n):
     n = n.replace("Silkscreen", "SilkS").replace("Adhesive", "Adhes").replace("Courtyard", "CrtYd")
     return {"top_cu": "F.Cu", "bottom_cu": "B.Cu", "User.Drawings": "Dwgs.User"}.get(n, n)
 def lname(i):
-    return canon(b.GetLayerName(i))
+    # The standard name: a board may rename a layer (pic_programmer calls F.Cu "top_layer").
+    return canon(pcbnew.BOARD.GetStandardLayerName(i))
 def um(nm):
     return math.floor(nm / 1000.0 + 0.5)
 def md(a):
@@ -327,7 +330,8 @@ fn assert_same(ours: &[String], theirs: &[String], what: &str) {
     assert!(only_ours.is_empty() && only_theirs.is_empty(), "{what} differs from KiCad\n  ticad only: {only_ours:#?}\n  KiCad only: {only_theirs:#?}");
 }
 
-/// The pcbnew dump of `reference` after the flip, or None when pcbnew is not available.
+/// The pcbnew dump of `reference` after the flip `axis`, or None when pcbnew is not available.
+/// `axis` "none" reads the file as it is.
 fn kicad_dump(path: &Path, reference: &str, axis: &str) -> Option<Vec<String>> {
     let out = Command::new("python3").args(["-I", "-c", KICAD_DUMP]).arg(path).arg(reference).arg(axis).output().ok()?;
     if out.status.code() == Some(3) {
@@ -359,29 +363,43 @@ fn req_lib_040_flip_swaps_top_and_bottom_layer_pairs() {
         assert!(f.graphics.iter().any(|g| g.layer == LayerId::F_FAB), "B.Fab segment moves to F.Fab");
         let ours = dump(&s.board, "U1");
         match kicad_dump(&dir.file("t.kicad_pcb"), "U1", name) {
-            None => eprintln!("pcbnew not importable; KiCad comparison for {name} skipped"),
+            None => skip_or_fail("req_lib_040_flip_swaps_top_and_bottom_layer_pairs", "pcbnew not importable"),
             Some(theirs) => assert_same(&ours, &theirs, &format!("flip {name}")),
         }
     }
 }
 
+/// A test that found no corpus board or no pcbnew: fails, unless `TICAD_NO_CORPUS=1` is set, in
+/// which case the skip is printed. A test never passes silently without its input.
+fn skip_or_fail(test: &str, why: &str) {
+    if std::env::var_os("TICAD_NO_CORPUS").is_some() {
+        eprintln!("{test}: {why}; skipped because TICAD_NO_CORPUS is set");
+        return;
+    }
+    panic!("{test}: {why}; provide the corpus (or pcbnew) or set TICAD_NO_CORPUS=1 to skip");
+}
+
 /// The corpus board `rel` under `corpus/boards`, searched upwards from this crate so that a
 /// worktree finds the main checkout's corpus. `TICAD_CORPUS` names the boards directory instead.
-/// Panics when it is missing: the flip test must not pass without running.
-fn corpus_board(rel: &str) -> PathBuf {
+/// `None` when the board is not there; `TICAD_CORPUS` naming a missing board is a misconfiguration and panics.
+fn corpus_board(rel: &str) -> Option<PathBuf> {
     if let Some(root) = std::env::var_os("TICAD_CORPUS") {
         let p = PathBuf::from(root).join(rel);
         assert!(p.exists(), "corpus board {} missing", p.display());
-        return p;
+        return Some(p);
     }
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    here.ancestors().map(|a| a.join("corpus/boards").join(rel)).find(|p| p.exists()).unwrap_or_else(|| panic!("corpus board {rel} not found"))
+    here.ancestors().map(|a| a.join("corpus/boards").join(rel)).find(|p| p.exists())
 }
 
 // req: REQ_LIB_040
 #[test]
 fn req_lib_040_flip_swaps_top_and_bottom_layer_pairs_corpus() {
-    let text = std::fs::read_to_string(corpus_board("ecc83/ecc83-pp.kicad_pcb")).unwrap();
+    let Some(src) = corpus_board("ecc83/ecc83-pp.kicad_pcb") else {
+        skip_or_fail("req_lib_040_flip_swaps_top_and_bottom_layer_pairs_corpus", "corpus board not found");
+        return;
+    };
+    let text = std::fs::read_to_string(src).unwrap();
     let dir = TempDir::new("corpus");
     let mut s = open_text(&dir, &text);
     let before = dump(&s.board, "C1");
@@ -390,7 +408,7 @@ fn req_lib_040_flip_swaps_top_and_bottom_layer_pairs_corpus() {
     assert_ne!(dump(&s.board, "C1"), before);
     // pcbnew reads the untouched copy and flips it itself.
     match kicad_dump(&dir.file("t.kicad_pcb"), "C1", "tb") {
-        None => eprintln!("pcbnew not importable; corpus comparison skipped"),
+        None => skip_or_fail("req_lib_040_flip_swaps_top_and_bottom_layer_pairs_corpus", "pcbnew not importable"),
         Some(theirs) => assert_same(&dump(&s.board, "C1"), &theirs, "C1 flip"),
     }
 }
@@ -410,6 +428,116 @@ fn req_lib_040_flip_twice_restores_file_byte_for_byte() {
         s.save(Some(again.as_path())).unwrap();
         assert!(std::fs::read(&again).unwrap() == orig, "{axis:?} twice changes the file");
     }
+}
+
+/// ticad's own DRC of a board, as sorted lines of kind, layer, position and measured values.
+fn ticad_drc_lines(b: &Board) -> Vec<String> {
+    let idx = ticad_geom::CopperIndex::build(b);
+    let mut lines: Vec<String> = ticad_drc::run(b, &idx, &ticad_drc::DrcOptions::default())
+        .iter()
+        .map(|v| format!("{} {:?} {:?} {:?} {:?}", v.kind, v.layer, v.pos, v.required, v.actual))
+        .collect();
+    lines.sort();
+    lines
+}
+
+/// kicad-cli opens the board and writes its DRC report. Panics when it fails; does nothing when
+/// kicad-cli is not installed.
+fn kicad_cli_opens(board: &Path, report: &Path) {
+    match Command::new("kicad-cli").args(["pcb", "drc", "--format", "json", "--output"]).arg(report).arg(board).output() {
+        Ok(out) => assert!(out.status.success() && report.exists(), "kicad-cli cannot open {}: {}", board.display(), String::from_utf8_lossy(&out.stderr)),
+        Err(e) => eprintln!("kicad-cli not available, its check is skipped: {e}"),
+    }
+}
+
+// req: REQ_LIB_040
+#[test]
+fn req_lib_040_flip_save_reload_matches() {
+    // A copy of the corpus board: the test never writes the corpus itself.
+    let Some(src) = corpus_board("pic_programmer/pic_programmer.kicad_pcb") else {
+        eprintln!("skipped: the corpus board is not present");
+        return;
+    };
+    let text = std::fs::read_to_string(src).unwrap();
+    let dir = TempDir::new("save-reload");
+    let mut s = open_text(&dir, &text);
+    flip(&mut s, "U1", FlipAxis::TopBottom);
+    let flipped = dump(&s.board, "U1");
+    let drc = ticad_drc_lines(&s.board);
+    let out = dir.file("flipped.kicad_pcb");
+    s.save(Some(out.as_path())).expect("a flipped footprint with texts is written");
+    // Reloaded, the board is the flipped board: the pads, the drawings and every text (layer,
+    // mirror, anchor and angle), and its DRC is the DRC of the flipped board.
+    let back = Session::open(&out).unwrap();
+    assert_on_back(&back.board, "U1");
+    assert_eq!(dump(&back.board, "U1"), flipped, "the reloaded footprint is the flipped one");
+    assert_eq!(ticad_drc_lines(&back.board), drc, "the DRC of the saved board is the DRC of the flipped board");
+    // KiCad reads the saved file itself: its footprint is the flipped one, text for text.
+    match kicad_dump(&out, "U1", "none") {
+        None => eprintln!("pcbnew not importable; KiCad reading of the saved file skipped"),
+        Some(theirs) => assert_same(&flipped, &theirs, "the saved file as KiCad reads it"),
+    }
+    kicad_cli_opens(&out, &dir.file("kicad-drc.json"));
+}
+
+// req: REQ_LIB_040
+#[test]
+fn req_lib_040_flip_save_refuses_text_without_uuid() {
+    // A KiCad 7 board (version 20221018) names its texts by tstamp, which the reader does not
+    // take as an id. A flipped text would have no node to be written to, so the save is refused
+    // and nothing is written: before, the texts stayed on F.SilkS and F.Fab.
+    let legacy = format!(
+        r#"(kicad_pcb (version 20221018) (generator pcbnew)
+  (general (thickness 1.6))
+  (paper "A4")
+  {LAYERS}
+  (net 0 "")
+  (footprint "Lib:Test" (layer "F.Cu") (tstamp "fp-1") (at 10 10)
+    (fp_text reference "R1" (at 0 -2) (layer "F.SilkS") (tstamp "t-ref") (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text value "V" (at 0 2) (layer "F.Fab") (tstamp "t-val") (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text user "TXT" (at 2 3) (layer "F.SilkS") (tstamp "t-txt") (effects (font (size 1 1) (thickness 0.15))))
+    (fp_line (start -1 -1) (end 1 -1) (layer "F.SilkS") (stroke (width 0.12) (type solid)) (tstamp "g-1"))
+    (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste") (tstamp "pad-1"))
+  )
+)
+"#
+    );
+    let dir = TempDir::new("tstamp");
+    let mut s = open_text(&dir, &legacy);
+    flip(&mut s, "R1", FlipAxis::TopBottom);
+    assert_eq!(s.board.footprint("R1").unwrap().layer, LayerId::B_CU);
+    let out = dir.file("flipped.kicad_pcb");
+    let err = s.save(Some(out.as_path())).expect_err("a flipped text without a uuid is refused");
+    assert!(err.to_string().contains("has no uuid"), "{err}");
+    assert!(!out.exists(), "a refused save writes nothing");
+}
+
+// req: REQ_LIB_040
+#[test]
+fn req_lib_040_rotate_save_tstamp_board_succeeds() {
+    // A plain rotation of a footprint whose texts have only a tstamp is written (the texts turn
+    // with it); only a change the text patch alone could write is refused.
+    let legacy = format!(
+        r#"(kicad_pcb (version 20221018) (generator pcbnew)
+  (general (thickness 1.6))
+  (paper "A4")
+  {LAYERS}
+  (net 0 "")
+  (footprint "Lib:Test" (layer "F.Cu") (tstamp "fp-1") (at 10 10)
+    (fp_text reference "R1" (at 0 -2) (layer "F.SilkS") (tstamp "t-ref") (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text value "V" (at 0 2) (layer "F.Fab") (tstamp "t-val") (effects (font (size 1 1) (thickness 0.15))))
+    (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste") (tstamp "pad-1"))
+  )
+)
+"#
+    );
+    let dir = TempDir::new("tstamp-rot");
+    let mut s = open_text(&dir, &legacy);
+    s.apply(vec![Op::PlaceFootprint { reference: "R1".into(), pos: Point::new(20_000_000, 20_000_000), angle: 90.0 }]).unwrap();
+    let out = dir.file("rotated.kicad_pcb");
+    s.save(Some(out.as_path())).expect("a rotation saves");
+    let back = Session::open(&out).unwrap();
+    assert_eq!(back.board.footprint("R1").unwrap().angle, 90.0);
 }
 
 // req: REQ_LIB_040

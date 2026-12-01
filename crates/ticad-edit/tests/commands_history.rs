@@ -12,11 +12,8 @@ fn board() -> PathBuf {
 
 /// The board as saved KiCad text (the in-memory board has hash maps with no stable order).
 fn state(e: &mut Engine) -> String {
-    let p = std::env::temp_dir().join(format!("ticad_commands_history_{}_{:p}.kicad_pcb", std::process::id(), e));
-    e.save(Some(&p)).unwrap();
-    let s = std::fs::read_to_string(&p).unwrap();
-    std::fs::remove_file(&p).ok();
-    s
+    // The saved board and the project files beside it are removed by the testkit.
+    String::from_utf8(ticad_testkit::saved_bytes(e)).unwrap()
 }
 
 fn same_board(a: &mut Engine, b: &mut Engine) {

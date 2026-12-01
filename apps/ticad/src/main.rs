@@ -99,11 +99,8 @@ fn open(path: &str) -> Engine {
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(n) = take_threads(&mut args) {
-        // Before any work: the global pool is built once, with the first parallel call.
-        if let Err(err) = rayon::ThreadPoolBuilder::new().num_threads(n).build_global() {
-            eprintln!("ticad: --threads: {err}");
-            std::process::exit(1);
-        }
+        // Before any work: the engine's jobs are built after this, with the same limit.
+        ticad_engine::set_default_threads(n);
     }
     let cmd = args.first().map(String::as_str);
     match cmd {
@@ -141,8 +138,8 @@ fn main() {
             }
             say!("{}", r.text);
         }
-        // Test hook, not in USAGE: the worker-thread count of the global pool (`--threads N`).
-        Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", rayon::current_num_threads()),
+        // Test hook, not in USAGE: the worker-thread count of the pool (`--threads N`).
+        Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", ticad_engine::run_in_pool(rayon::current_num_threads)),
         Some("drc") if args.len() >= 2 => say!("{}", open(&args[1]).drc(None, 1000).unwrap()),
         Some("view") if args.len() >= 3 => {
             let mut e = open(&args[1]);

@@ -20,6 +20,7 @@ fn text(s: &str) -> TextItem {
         style: TextStyle::default(),
         frame: None,
         font: None,
+        outline: None,
     }
 }
 

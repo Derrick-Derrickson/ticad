@@ -13,6 +13,15 @@ fn unmodified_save_is_canonical() {
     assert_eq!(s.to_kicad_string(), ticad_sexpr::prettify(&src, ticad_sexpr::FormatMode::Normal));
 }
 
+/// A scratch directory, removed when the guard drops (also on panic).
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn edit_undo_redo_and_reload() {
     let mut s = Session::open(board("pic_programmer/pic_programmer.kicad_pcb")).unwrap();
@@ -39,9 +48,9 @@ fn edit_undo_redo_and_reload() {
     assert!(s.redo());
 
     // Save and reload: edits survive.
-    let dir = std::env::temp_dir().join("ticad_core_test");
-    std::fs::create_dir_all(&dir).unwrap();
-    let out = dir.join("edited.kicad_pcb");
+    let dir = Scratch(std::env::temp_dir().join(format!("ticad_core_session_{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let out = dir.0.join("edited.kicad_pcb");
     s.save(Some(&out)).unwrap();
     let (b2, _) = ticad_model::load(&out).unwrap();
     assert_eq!(b2.tracks.len(), n0);

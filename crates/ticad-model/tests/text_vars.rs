@@ -24,6 +24,7 @@ fn item(s: &str, layer: LayerId) -> TextItem {
         style: TextStyle::default(),
         font: None,
         frame: None,
+        outline: None,
     }
 }
 

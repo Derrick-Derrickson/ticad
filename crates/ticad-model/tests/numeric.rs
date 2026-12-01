@@ -35,14 +35,9 @@ fn locale_child() {
     if std::env::var_os("TICAD_LOCALE_CHILD").is_none() {
         return;
     }
-    let applied = unsafe { libc::setlocale(libc::LC_ALL, c"".as_ptr()) };
-    if applied.is_null() {
+    let Some(decimal) = ticad_platform::apply_environment_locale() else {
         println!("LOCALE_NOT_INSTALLED");
         return;
-    }
-    let decimal = unsafe {
-        let lc = libc::localeconv();
-        std::ffi::CStr::from_ptr((*lc).decimal_point).to_string_lossy().into_owned()
     };
     println!("LOCALE_CHECKED DECIMAL={decimal}");
     check_all();

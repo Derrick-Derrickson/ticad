@@ -36,21 +36,71 @@ impl Drop for Eng {
     }
 }
 
+/// The files one test writes (fixture tl files, saved boards), in a directory removed on drop.
+struct Scratch(PathBuf);
+
+static SCRATCH: AtomicUsize = AtomicUsize::new(0);
+
+impl Scratch {
+    fn new() -> Scratch {
+        let n = SCRATCH.fetch_add(1, Ordering::Relaxed);
+        let d = std::env::temp_dir().join(format!("ticad_short_{}_scratch{n}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        Scratch(d)
+    }
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 static COPIES: AtomicUsize = AtomicUsize::new(0);
 
-fn engine() -> Eng {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/multichannel/multichannel_mixer-unrouted.kicad_pcb");
+/// A test that found no corpus board: fails, unless `TICAD_NO_CORPUS=1` is set, in which case the
+/// skip is printed. A test never passes silently without its input.
+fn skip_or_fail(test: &str, why: &str) {
+    if std::env::var_os("TICAD_NO_CORPUS").is_some() {
+        eprintln!("{test}: {why}; skipped because TICAD_NO_CORPUS is set");
+        return;
+    }
+    panic!("{test}: {why}; provide the corpus or set TICAD_NO_CORPUS=1 to skip");
+}
+
+/// The corpus board `rel` under `corpus/boards`, searched upwards from this crate so that a
+/// worktree finds the main checkout's corpus. `TICAD_CORPUS` names the boards directory instead.
+/// `None` when the board is not there; `TICAD_CORPUS` naming a missing board is a misconfiguration and panics.
+fn corpus_board(rel: &str) -> Option<PathBuf> {
+    if let Some(root) = std::env::var_os("TICAD_CORPUS") {
+        let p = PathBuf::from(root).join(rel);
+        assert!(p.exists(), "corpus board {} missing", p.display());
+        return Some(p);
+    }
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    here.ancestors().map(|a| a.join("corpus/boards").join(rel)).find(|p| p.exists())
+}
+
+/// An engine on a copy of the multichannel corpus board; `None` (after `skip_or_fail`) when the
+/// corpus is not there.
+fn engine(test: &str) -> Option<Eng> {
+    let Some(src) = corpus_board("multichannel/multichannel_mixer-unrouted.kicad_pcb") else {
+        skip_or_fail(test, "corpus board multichannel_mixer-unrouted not found");
+        return None;
+    };
     let n = COPIES.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("ticad_short_{}_board{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    // The guard exists before the copy, so a failed copy or open still removes the directory.
+    let mut eng = Eng { e: Engine::new(), dir: dir.clone() };
     let board = dir.join("multichannel_mixer-unrouted.kicad_pcb");
     std::fs::copy(&src, &board).unwrap();
-    let mut e = Engine::new();
-    e.open(&board).unwrap();
-    Eng { e, dir }
+    eng.e.open(&board).unwrap();
+    Some(eng)
 }
-
-static SAVED: AtomicUsize = AtomicUsize::new(0);
 
 /// A reply with its timings ("in 47ms", "in 5µs", "in 1.2s") removed: they differ between two runs
 /// of one check. A timing is a number directly followed by `ms`, `µs` or `s` and then a non-letter.
@@ -96,9 +146,9 @@ fn script<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
     lines.iter().map(|l| l.as_ref().to_owned()).collect()
 }
 
-/// A tl file in the temp directory, for the commands that read one.
-fn fixture(name: &str, text: &str) -> String {
-    let p: PathBuf = std::env::temp_dir().join(format!("ticad_short_{}_{name}", std::process::id()));
+/// A tl file in the scratch directory, for the commands that read one.
+fn fixture(scratch: &Scratch, name: &str, text: &str) -> String {
+    let p = scratch.file(name);
     std::fs::write(&p, text).unwrap();
     p.display().to_string()
 }
@@ -107,7 +157,8 @@ fn fixture(name: &str, text: &str) -> String {
 /// (text, error flag, image) and the saved boards byte for byte.
 fn same_script(short: &[String], long: &[String]) {
     assert_eq!(short.len(), long.len(), "scripts of different length: {short:?} and {long:?}");
-    let (mut a, mut b) = (engine(), engine());
+    let scratch = Scratch::new();
+    let (Some(mut a), Some(mut b)) = (engine("same_script"), engine("same_script")) else { return };
     for (sl, ll) in short.iter().zip(long) {
         let (ra, rb): (Option<LineResult>, Option<LineResult>) = (exec_line(&mut *a, sl), exec_line(&mut *b, ll));
         match (ra, rb) {
@@ -122,9 +173,7 @@ fn same_script(short: &[String], long: &[String]) {
             _ => panic!("`{sl}` and `{ll}` do not both run"),
         }
     }
-    let n = SAVED.fetch_add(1, Ordering::Relaxed);
-    let pa: PathBuf = std::env::temp_dir().join(format!("ticad_short_{}_{n}_a.kicad_pcb", std::process::id()));
-    let pb: PathBuf = std::env::temp_dir().join(format!("ticad_short_{}_{n}_b.kicad_pcb", std::process::id()));
+    let (pa, pb) = (scratch.file("a.kicad_pcb"), scratch.file("b.kicad_pcb"));
     exec_line(&mut *a, &format!("save {}", pa.display())).expect("save");
     exec_line(&mut *b, &format!("save {}", pb.display())).expect("save");
     // Items made by the same command get fresh random UUIDs on each run; the lines carrying them
@@ -134,16 +183,14 @@ fn same_script(short: &[String], long: &[String]) {
     };
     let (fa, fb) = (text(&pa), text(&pb));
     assert!(fa == fb, "board after `{short:?}` differs from `{long:?}`: {} and {}", pa.display(), pb.display());
-    let _ = std::fs::remove_file(&pa);
-    let _ = std::fs::remove_file(&pb);
 }
 
 /// Every pair: a tl script and the same work written with registry long names. Route words need
 /// a sequence (begin, then to/via/commit), so each pair is a whole script.
-fn cases() -> Vec<(Vec<String>, Vec<String>)> {
-    let netlist = fixture("netlist.net", "(export (version D)\n (components)\n (nets))\n");
-    let table = fixture("place.csv", "ref,x,y,rot\nC10,50,50,90\n");
-    let save = std::env::temp_dir().join(format!("ticad_short_{}_save.kicad_pcb", std::process::id())).display().to_string();
+fn cases(scratch: &Scratch) -> Vec<(Vec<String>, Vec<String>)> {
+    let netlist = fixture(scratch, "netlist.net", "(export (version D)\n (components)\n (nets))\n");
+    let table = fixture(scratch, "place.csv", "ref,x,y,rot\nC10,50,50,90\n");
+    let save = scratch.file("save.kicad_pcb").display().to_string();
     vec![
         // Routing: begin with layer, width and net; abs and rel segments; via; undo; commit.
         (
@@ -274,7 +321,8 @@ fn timed_cases() -> Vec<(Vec<String>, Vec<String>)> {
 
 #[test]
 fn short_forms_and_long_names_give_same_board() {
-    for (short, long) in cases() {
+    let scratch = Scratch::new();
+    for (short, long) in cases(&scratch) {
         same_script(&short, &long);
     }
 }
@@ -282,7 +330,7 @@ fn short_forms_and_long_names_give_same_board() {
 #[test]
 fn timed_pairs_run_the_same_command() {
     for (short, long) in timed_cases() {
-        let (mut a, mut b) = (engine(), engine());
+        let (Some(mut a), Some(mut b)) = (engine("timed_pairs_run_the_same_command"), engine("timed_pairs_run_the_same_command")) else { return };
         for (sl, ll) in short.iter().zip(&long) {
             let ra = exec_line(&mut *a, sl).expect("a line");
             let rb = exec_line(&mut *b, ll).expect("a line");
@@ -297,7 +345,8 @@ fn timed_pairs_run_the_same_command() {
 #[test]
 fn every_short_form_is_tested_and_runs_its_registry_id() {
     let mut covered = BTreeSet::new();
-    for (short, _) in cases().into_iter().chain(timed_cases()) {
+    let scratch = Scratch::new();
+    for (short, _) in cases(&scratch).into_iter().chain(timed_cases()) {
         for line in &short {
             let mut toks = line.split_whitespace();
             let word = toks.next().unwrap();
@@ -323,7 +372,7 @@ fn short_form_ids_are_registry_commands() {
 
 #[test]
 fn deny_list_refuses_short_forms_ids_and_aliases_alike() {
-    let mut e = engine();
+    let Some(mut e) = engine("deny_list_refuses_short_forms_ids_and_aliases_alike") else { return };
     let deny = vec!["?p".to_string(), "mv".to_string()];
     for line in ["?p 50,50", "query.probe x=50mm y=50mm", "probe x=50mm y=50mm", "rot C10 45", "place.move C10 x=50mm y=50mm"] {
         let r = exec_line_filtered(&mut *e, line, false, &deny).expect("a line");
@@ -343,7 +392,7 @@ fn deny_list_refuses_short_forms_ids_and_aliases_alike() {
 
 #[test]
 fn manual_mode_refuses_auto_routing_by_id_and_word() {
-    let mut e = engine();
+    let Some(mut e) = engine("manual_mode_refuses_auto_routing_by_id_and_word") else { return };
     let refused = [
         ">>", ">!", "?alt", "pick", "fin", "route.auto C1.2", "route.shove x=50mm y=50mm", "route.variants C10.1 C11.1", "route.pick index=0",
         "route.finish",

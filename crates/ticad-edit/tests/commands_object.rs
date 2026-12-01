@@ -32,13 +32,10 @@ fn call(e: &mut Engine, id: &str, args: &[(&str, &str)]) -> Reply {
     e.invoke(id, p)
 }
 
-/// The board as saved KiCad text, to compare states byte for byte.
-fn saved(e: &mut Engine, name: &str) -> String {
-    let path = std::env::temp_dir().join(format!("ticad_object_{}_{name}.kicad_pcb", std::process::id()));
-    e.save(Some(path.as_path())).unwrap();
-    let s = std::fs::read_to_string(&path).unwrap();
-    let _ = std::fs::remove_file(&path);
-    s
+/// The board as saved KiCad text, to compare states byte for byte. The testkit removes the saved
+/// board and the project files beside it.
+fn saved(e: &mut Engine) -> String {
+    String::from_utf8(ticad_testkit::saved_bytes(e)).unwrap()
 }
 
 /// The UUID the add reply reports (its last word).
@@ -103,31 +100,31 @@ fn object_set_rejects_unknown_property_with_list() {
 #[test]
 fn object_commands_are_single_undo_steps() {
     let mut e = engine();
-    let before = saved(&mut e, "a");
+    let before = saved(&mut e);
 
     let uuid = added_uuid(&call(&mut e, "object.add", &[("kind", "track"), ("props", "Width=0.3mm")]));
-    let after_add = saved(&mut e, "b");
+    let after_add = saved(&mut e);
     assert_ne!(before, after_add);
     // One add (with its property values) is one undo step.
     assert!(e.undo().is_ok());
-    assert_eq!(saved(&mut e, "c"), before);
+    assert_eq!(saved(&mut e), before);
     assert!(e.redo().is_ok());
-    assert_eq!(saved(&mut e, "d"), after_add);
+    assert_eq!(saved(&mut e), after_add);
 
     // Several properties in one set are one undo step.
     let r = call(&mut e, "object.set", &[("target", &uuid), ("props", "Width=0.4 Layer=B.Cu Locked=true")]);
     assert!(!r.is_error, "{}", r.text);
-    let after_set = saved(&mut e, "e");
+    let after_set = saved(&mut e);
     assert_ne!(after_add, after_set);
     e.undo().unwrap();
-    assert_eq!(saved(&mut e, "f"), after_add);
+    assert_eq!(saved(&mut e), after_add);
 
     let r = call(&mut e, "object.remove", &[("target", &uuid)]);
     assert!(!r.is_error, "{}", r.text);
     e.undo().unwrap();
-    assert_eq!(saved(&mut e, "g"), after_add);
+    assert_eq!(saved(&mut e), after_add);
     e.undo().unwrap();
-    assert_eq!(saved(&mut e, "h"), before);
+    assert_eq!(saved(&mut e), before);
 }
 
 #[test]

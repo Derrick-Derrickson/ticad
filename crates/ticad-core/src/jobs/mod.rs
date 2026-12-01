@@ -22,10 +22,15 @@
 //!   other thread (a task of the job that rayon ran on a pool worker, or a nested call from one)
 //!   fans out on the pool and never runs the owner loop, so it never waits for a higher class.
 //!   Helpers never wait: they return to the pool instead.
+//!
+//! Work pushed straight onto the pool with [`Jobs::install`] (rather than queued as a job with
+//! [`JobCtx::scope`]) is outside the class scheduler and has no yield points. Under a small thread
+//! limit, higher-class jobs (`Interactive`, `Pipeline`) wait until that `install` call finishes;
+//! this is acceptable under a hard worker-thread limit.
 
 mod limit;
 mod supersede;
-pub use limit::{default_threads, threads_from_env, ENV_THREADS};
+pub use limit::{default_threads, set_default_threads, threads_from_env, ENV_THREADS};
 pub use supersede::JobInfo;
 use supersede::{JobState, Registry};
 use ticad_model::par::TaskCtx;
@@ -289,6 +294,18 @@ impl Jobs {
 
     pub fn threads(&self) -> usize {
         self.inner.locked_pool().current_num_threads()
+    }
+
+    /// Run `f` on this scheduler's pool and wait for it, so rayon work inside `f` (`par_iter`,
+    /// `join`) uses these workers and not rayon's global pool (REQ_UI_294). The caller must not
+    /// be a worker of this pool.
+    pub fn install<R, F>(&self, f: F) -> R
+    where
+        R: Send,
+        F: FnOnce() -> R + Send,
+    {
+        let pool = Arc::clone(&self.inner.locked_pool());
+        pool.install(f)
     }
 
     /// Queue `f` as a job of `class`. Returns at once; the caller's thread never joins the pool.
