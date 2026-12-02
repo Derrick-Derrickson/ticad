@@ -8,6 +8,7 @@
 //! when any front-end refuses the command, so it cannot pass vacuously.
 
 pub mod boards;
+pub mod drc;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
