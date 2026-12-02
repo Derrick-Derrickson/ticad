@@ -336,7 +336,7 @@ fn route_edge(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions,
 }
 
 /// Geometry of a planned path from `r`'s head (tracks and vias of the route's net).
-fn path_geometry(b: &Board, r: &Route, steps: &[Step]) -> (Vec<Track>, Vec<Via>) {
+fn path_geometry(b: &Board, r: &Route, steps: &[Step]) -> Result<(Vec<Track>, Vec<Via>), String> {
     let (mut head, mut layer) = (r.head, r.layer);
     let (mut ts, mut vs) = (Vec::new(), Vec::new());
     for s in steps {
@@ -348,18 +348,17 @@ fn path_geometry(b: &Board, r: &Route, steps: &[Step]) -> (Vec<Track>, Vec<Via>)
                 head = *p;
             }
             Step::Via(l) => {
-                if let Ok(mut pad) = crate::via::via_for_board(b, r.net, layer, *l, head) {
-                    if let crate::settings::ViaChoice::Fixed { size, drill } = r.settings.via_choice {
-                        pad.size = size;
-                        pad.drill = drill;
-                    }
-                    vs.push(pad.to_via(head, r.net, String::new()));
+                let mut pad = crate::via::via_for_board(b, r.net, layer, *l, head).map_err(|e| e.0)?;
+                if let crate::settings::ViaChoice::Fixed { size, drill } = r.settings.via_choice {
+                    pad.size = size;
+                    pad.drill = drill;
                 }
+                vs.push(pad.to_via(head, r.net, String::new()));
                 layer = *l;
             }
         }
     }
-    (ts, vs)
+    Ok((ts, vs))
 }
 
 /// Items (index ids) the planned path would collide with.
@@ -574,7 +573,7 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
         }
     }
     let (r, steps) = planned.ok_or("no path even through other nets")?;
-    let (ts, vs) = path_geometry(b, &r, &steps);
+    let (ts, vs) = path_geometry(b, &r, &steps)?;
     let hit = collisions(b, idx, e.net, &ts, &vs);
     let (mut rt, mut rv): (HashSet<String>, HashSet<String>) = (HashSet::new(), HashSet::new());
     for &j in &hit {

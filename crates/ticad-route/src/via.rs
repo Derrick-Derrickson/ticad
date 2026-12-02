@@ -158,33 +158,43 @@ pub(crate) fn span_for_board(
         )));
     }
     let (lo_idx, hi_idx) = (from_idx.min(to_idx), from_idx.max(to_idx));
-    let top_layer = copper[lo_idx].0;
-    let bot_layer = copper[hi_idx].0;
+
+    if b.stack.spans.is_empty() {
+        // With no explicit span table (e.g. imported KiCad boards), a through via connects
+        // every copper layer and spans the outermost top and bottom copper layers.
+        let outer = (copper[0].0, copper[copper.len() - 1].0);
+        return Ok((ViaKind::Through, "through".to_owned(), outer));
+    }
+
     let from_uid = copper[from_idx].1;
     let to_uid = copper[to_idx].1;
-
-    if !b.stack.spans.is_empty() {
-        let matching = b.stack.spans_between(from_uid, to_uid);
-        if let Some(span) = matching.first() {
-            return Ok((span.kind, span.name.clone(), (top_layer, bot_layer)));
-        }
-        return Err(RouteError(format!(
-            "via span {}..{} is not permitted by the layer stack; permitted spans: {}",
-            b.layer_name(top_layer),
-            b.layer_name(bot_layer),
-            format_permitted_spans(b, &copper)
-        )));
+    let matching = b.stack.spans_between(from_uid, to_uid);
+    if let Some(span) = matching.first() {
+        return Ok((span.kind, span.name.clone(), (copper[lo_idx].0, copper[hi_idx].0)));
     }
 
-    // When the stack defines no explicit spans (e.g. default 2-layer boards), only a through
-    // via between the outermost copper layers of the stack is permitted.
-    if lo_idx == 0 && hi_idx + 1 == copper.len() {
-        return Ok((ViaKind::Through, "through".to_owned(), (top_layer, bot_layer)));
+    // Fall back to the smallest permitted span that covers both layers (a through span
+    // covers all copper layers).
+    let pos_uid = |uid: LayerUid| copper.iter().position(|(_, u, _)| *u == uid);
+    let covering = b
+        .stack
+        .spans
+        .iter()
+        .filter(|s| b.stack.spans_between(s.from, s.to).iter().any(|v| std::ptr::eq(*v, *s)))
+        .filter_map(|s| {
+            let (a, c) = (pos_uid(s.from)?, pos_uid(s.to)?);
+            let (s_lo, s_hi) = (a.min(c), a.max(c));
+            (s_lo <= lo_idx && hi_idx <= s_hi).then_some((s_hi - s_lo, s, s_lo, s_hi))
+        })
+        .min_by_key(|(len, _, _, _)| *len);
+    if let Some((_, span, s_lo, s_hi)) = covering {
+        return Ok((span.kind, span.name.clone(), (copper[s_lo].0, copper[s_hi].0)));
     }
+
     Err(RouteError(format!(
         "via span {}..{} is not permitted by the layer stack; permitted spans: {}",
-        b.layer_name(top_layer),
-        b.layer_name(bot_layer),
+        b.layer_name(copper[lo_idx].0),
+        b.layer_name(copper[hi_idx].0),
         format_permitted_spans(b, &copper)
     )))
 }

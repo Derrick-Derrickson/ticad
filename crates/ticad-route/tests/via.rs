@@ -80,20 +80,20 @@ fn req_brd_041_via_on_unpermitted_span_refused() {
         1_600_000,
     );
     let uid = |name: &str| b.stack.layer(name).unwrap().uid;
-    let (f, i1, bcu) = (uid("F.Cu"), uid("In1.Cu"), uid("B.Cu"));
-    b.stack.add_span(ViaSpan { name: "through".into(), kind: ViaKind::Through, from: f, to: bcu }).unwrap();
+    let (f, i1, i2, bcu) = (uid("F.Cu"), uid("In1.Cu"), uid("In2.Cu"), uid("B.Cu"));
     b.stack.add_span(ViaSpan { name: "micro_top".into(), kind: ViaKind::Micro, from: f, to: i1 }).unwrap();
+    b.stack.add_span(ViaSpan { name: "micro_bot".into(), kind: ViaKind::Micro, from: i2, to: bcu }).unwrap();
     let net = b.intern_net("SIG");
 
     let idx = Arc::new(CopperIndex::build(&b));
     let snap = Snapshot::new(1, Arc::new(b)).with_part(1, Part::Index(idx));
     let pos = Point::new(5 * MM, 5 * MM);
 
-    // Buried In1.Cu..In2.Cu is not in the permitted spans.
+    // Buried In1.Cu..In2.Cu is not covered by any permitted span.
     let err = via_for(&snap, net, LayerId::inner(1), LayerId::inner(2), pos).unwrap_err();
     let msg = err.to_string();
-    assert!(msg.contains("through") && msg.contains("micro_top"), "expected permitted spans in message, got: {msg}");
-    assert!(msg.contains("F.Cu") && msg.contains("B.Cu") && msg.contains("In1.Cu"), "expected layer names in message, got: {msg}");
+    assert!(msg.contains("micro_top") && msg.contains("micro_bot"), "expected permitted spans in message, got: {msg}");
+    assert!(msg.contains("F.Cu") && msg.contains("B.Cu") && msg.contains("In1.Cu") && msg.contains("In2.Cu"), "expected layer names in message, got: {msg}");
 
     // Route session also refuses the unpermitted span with the permitted spans in the blocker message.
     let mut r = Route::begin_on(
@@ -106,7 +106,7 @@ fn req_brd_041_via_on_unpermitted_span_refused() {
     .unwrap();
     match r.via_on_snapshot(LayerId::inner(2)) {
         Outcome::Rejected { blocker, .. } => {
-            assert!(blocker.what.contains("through") && blocker.what.contains("micro_top"), "got: {}", blocker.what);
+            assert!(blocker.what.contains("micro_top") && blocker.what.contains("micro_bot"), "got: {}", blocker.what);
         }
         other => panic!("expected rejection, got {other:?}"),
     }
@@ -239,4 +239,70 @@ fn req_rul_067_router_via_uses_style_of_net_and_region() {
     autoroute(&snap.board, &idx, &mut r_bga, Point::new(22 * MM, 0), LayerSet::single(LayerId::B_CU), &AutoOptions::default()).unwrap();
     assert!(!r_bga.vias.is_empty());
     assert_eq!((r_bga.vias[0].size, r_bga.vias[0].drill), (450_000, 220_000));
+}
+
+#[test]
+fn through_via_on_four_layer_board_without_span_table() {
+    let mut b = Board::new();
+    for id in [LayerId::F_CU, LayerId::inner(1), LayerId::inner(2), LayerId::B_CU] {
+        b.layers.push(LayerDef { id, kind: "signal".into(), user_name: None, function: None });
+    }
+    b.stack = LayerStack::default_for(
+        &["F.Cu".to_owned(), "In1.Cu".to_owned(), "In2.Cu".to_owned(), "B.Cu".to_owned()],
+        1_600_000,
+    );
+    assert!(b.stack.spans.is_empty());
+    let net = b.intern_net("SIG");
+
+    let idx = Arc::new(CopperIndex::build(&b));
+    let snap = Arc::new(Snapshot::new(1, Arc::new(b)).with_part(1, Part::Index(idx)));
+    let pos = Point::new(5 * MM, 5 * MM);
+
+    let pad = via_for(&snap, net, LayerId::F_CU, LayerId::inner(1), pos).unwrap();
+    assert_eq!(pad.kind, ViaKind::Through);
+    assert_eq!(pad.layers, (LayerId::F_CU, LayerId::B_CU));
+
+    let mut r = Route::begin_on(
+        snap,
+        Start::Point { at: pos, layer: LayerId::F_CU, net: Some("SIG") },
+        None,
+        None,
+        RouteSettings::default(),
+    )
+    .unwrap();
+    assert!(matches!(r.via_on_snapshot(LayerId::inner(1)), Outcome::Accepted { .. }));
+    assert_eq!(r.vias.len(), 1);
+    assert_eq!(r.vias[0].layers, (LayerId::F_CU, LayerId::B_CU));
+}
+
+#[test]
+fn explicit_spans_fall_back_to_smallest_covering_span() {
+    let mut b = Board::new();
+    for id in [LayerId::F_CU, LayerId::inner(1), LayerId::inner(2), LayerId::B_CU] {
+        b.layers.push(LayerDef { id, kind: "signal".into(), user_name: None, function: None });
+    }
+    b.stack = LayerStack::default_for(
+        &["F.Cu".to_owned(), "In1.Cu".to_owned(), "In2.Cu".to_owned(), "B.Cu".to_owned()],
+        1_600_000,
+    );
+    let uid = |name: &str| b.stack.layer(name).unwrap().uid;
+    let (f, i2, bcu) = (uid("F.Cu"), uid("In2.Cu"), uid("B.Cu"));
+    b.stack.add_span(ViaSpan { name: "through".into(), kind: ViaKind::Through, from: f, to: bcu }).unwrap();
+    b.stack.add_span(ViaSpan { name: "blind".into(), kind: ViaKind::Blind, from: f, to: i2 }).unwrap();
+    let net = b.intern_net("SIG");
+
+    let idx = Arc::new(CopperIndex::build(&b));
+    let snap = Snapshot::new(1, Arc::new(b)).with_part(1, Part::Index(idx));
+    let pos = Point::new(5 * MM, 5 * MM);
+
+    // In1.Cu..In2.Cu is covered by both blind (F.Cu..In2.Cu) and through (F.Cu..B.Cu);
+    // the smaller blind span is preferred.
+    let inner = via_for(&snap, net, LayerId::inner(1), LayerId::inner(2), pos).unwrap();
+    assert_eq!(inner.kind, ViaKind::Blind);
+    assert_eq!(inner.layers, (LayerId::F_CU, LayerId::inner(2)));
+
+    // In2.Cu..B.Cu is only covered by through (F.Cu..B.Cu).
+    let bot = via_for(&snap, net, LayerId::inner(2), LayerId::B_CU, pos).unwrap();
+    assert_eq!(bot.kind, ViaKind::Through);
+    assert_eq!(bot.layers, (LayerId::F_CU, LayerId::B_CU));
 }
