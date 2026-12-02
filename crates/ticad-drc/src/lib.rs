@@ -6,12 +6,17 @@
 //! annular ring [annular_width], minimum hole [drill_out_of_range], hole-to-hole
 //! [hole_to_hole], unconnected [unconnected_items].
 
+pub mod check;
+pub mod checks;
 pub mod rules;
 pub use ticad_rules::Resolver;
 pub mod silk;
+pub mod violation;
+
+pub use violation::{describe, fmt_mm_readout, item_uuid, Severity, Violation, ViolationKey, ViolationState};
+pub(crate) use violation::sort_violations_in;
 
 use ticad_model::annot::vars::resolved_graphic;
-use rayon::prelude::*;
 use ticad_geom::par::{one_task, par_items, tile_list, Cancelled, NoCtx, TaskCtx};
 use ticad_geom::prim::{gap, seg_seg, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
@@ -22,18 +27,6 @@ pub const DRC_EPSILON: f64 = 500.0;
 
 /// Edge of the square tiles the pairwise checks are scheduled in (nm, 5 mm).
 pub const DRC_TILE: Nm = 5_000_000;
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Violation {
-    pub kind: &'static str,
-    pub items: Vec<ItemRef>,
-    pub pos: Point,
-    pub layer: Option<LayerId>,
-    /// Required value (nm), if applicable.
-    pub required: Option<Nm>,
-    /// Actual value (nm), if applicable.
-    pub actual: Option<Nm>,
-}
 
 #[derive(Default, Clone, Debug)]
 pub struct DrcOptions {
@@ -57,18 +50,9 @@ fn is_short(b: &Board, it: &ticad_geom::CopperItem, jt: &ticad_geom::CopperItem)
     if !graphic(a) && !graphic(c) && !track(a) && !track(c) {
         return !it.net.is_none() && !jt.net.is_none();
     }
-    let (ua, uc) = (item_uuid_any(b, a), item_uuid_any(b, c));
+    let (ua, uc) = (item_uuid(b, a).unwrap_or_default(), item_uuid(b, c).unwrap_or_default());
     let other = if ua > uc { a } else { c };
     connectable(other)
-}
-
-fn item_uuid_any(b: &Board, i: ItemRef) -> String {
-    match i {
-        ItemRef::Graphic(g) => b.graphics[g as usize].uuid.clone(),
-        ItemRef::FpGraphic { fp, idx } => b.footprints[fp as usize].graphics[idx as usize].uuid.clone(),
-        ItemRef::Text(t) => b.texts[t as usize].uuid.clone(),
-        _ => item_uuid(b, i).unwrap_or_default(),
-    }
 }
 
 /// Items KiCad treats as connected (BOARD_CONNECTED_ITEM with a real shape).
@@ -163,113 +147,35 @@ pub fn run_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, ctx: &dyn TaskCtx)
 }
 
 fn run_core(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_gpu::CapsuleBroadphase>, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    let out = match gpu {
-        Some(bp) => copper_clearance_gpu(b, idx, bp, opt),
-        None => copper_clearance_in(b, idx, opt, DRC_TILE, ctx)?,
-    };
-    // KiCad reports an item pair once, not once per shared layer. The entry kept is the first in
-    // the stable key order, so it does not depend on the order the tasks finished in.
-    let mut out = out;
-    sort_violations_in(b, &mut out, ctx)?;
-    let out = one_task(ctx, move || {
-        let mut out = out;
-        let mut seen = std::collections::HashSet::new();
-        out.retain(|v| {
-            let mut k = v.items.clone();
-            k.sort();
-            seen.insert((v.kind, k))
-        });
-        out
-    })?;
-    // The rule checks after the clearance search are independent of each other, and so is the
-    // unconnected-items pass. The results are appended in the fixed order below, so the list is
-    // the one the serial sequence gave (T1.153).
-    let (parts, unconnected) = if ctx.scheduled() {
-        // Under a scheduler each rule check chunks its work through `ctx`, and the unconnected
-        // pass runs its net tasks through `ctx` (ARCH_CORE_004, T1.158).
-        let parts = vec![
-            edge_clearance_in(b, idx, opt, ctx)?,
-            sizes_in(b, ctx)?,
-            hole_to_hole_in(b, ctx)?,
-            one_task(ctx, || starved_thermals(b))?,
-            silk::silk_edge_clearance_in(b, ctx)?,
-            silk::silk_over_copper_in(b, ctx)?,
-        ];
-        let unconnected = if opt.skip_unconnected { Vec::new() } else { ticad_conn::ratsnest_in(b, idx, ctx)? };
-        (parts, unconnected)
-    } else {
-        let misc: [&(dyn Fn() -> Vec<Violation> + Sync); 6] = [
-            &|| edge_clearance(b, idx, opt),
-            &|| sizes(b),
-            &|| hole_to_hole(b),
-            &|| starved_thermals(b),
-            &|| silk::silk_edge_clearance(b),
-            &|| silk::silk_over_copper(b),
-        ];
-        let unconnected_pass = || if opt.skip_unconnected { Vec::new() } else { ticad_conn::compute(b, idx).ratsnest };
-        // The plain path overlaps the rule checks with the unconnected pass on the pool.
-        // `ctx` is passed on, so a cancellable but unscheduled context still stops the checks.
-        let (parts, unconnected) = rayon::join(|| par_items(&misc, ctx, |_, t, _| t()), unconnected_pass);
-        (parts?, unconnected)
-    };
-    let mut out = one_task(ctx, move || {
-        let mut out = out;
-        for part in parts {
-            out.extend(part);
-        }
-        // Kinds the project sets to "ignore" are never reported (KiCad rule_severities).
-        out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
-        out
-    })?;
-    let extra_unconnected = par_chunks(unconnected.len(), 2000, ctx, |r| {
-        unconnected[r]
-            .iter()
-            .map(|e| Violation {
-                kind: "unconnected_items",
-                items: vec![e.a_item, e.b_item],
-                pos: e.a,
-                layer: None,
-                required: None,
-                actual: Some(e.length as Nm),
-            })
-            .collect()
-    })?;
-    let mut out = if out.is_empty() {
-        extra_unconnected
-    } else {
-        one_task(ctx, move || {
-            out.extend(extra_unconnected);
-            out
-        })?
-    };
-    sort_violations_in(b, &mut out, ctx)?;
-    Ok(out)
+    let c = check::Ctx::new(b, idx, opt).with_gpu(gpu).with_task(ctx);
+    check::Registry::default_checks().run_in(&c, opt.region)
 }
 
-/// Key of a violation for the stable order of the list: check, layer, position, item UUIDs and
-/// the values. Items without a UUID (or with a repeated one) are told apart by their reference,
-/// so two different violations never tie and the order does not depend on the merge order.
-type ViolationKey = (&'static str, i32, Nm, Nm, Vec<String>, Option<Nm>, Option<Nm>, Vec<ItemRef>);
-
-fn violation_key(b: &Board, v: &Violation) -> ViolationKey {
-    (v.kind, v.layer.map_or(-1, |l| l.0 as i32), v.pos.x, v.pos.y, v.items.iter().map(|i| item_uuid_any(b, *i)).collect(), v.required, v.actual, v.items.clone())
-}
-
-/// Sorts violations by `violation_key`. The sort is stable, so equal keys keep their merge order.
-fn sort_violations_in(b: &Board, v: &mut Vec<Violation>, ctx: &dyn TaskCtx) -> Result<(), Cancelled> {
-    if v.len() <= 1 {
-        return Ok(());
+#[allow(clippy::too_many_arguments)]
+fn clearance_rule_name(
+    b: &Board,
+    res: &Resolver,
+    it: &ticad_geom::CopperItem,
+    jt: &ticad_geom::CopperItem,
+    l: LayerId,
+    hole: bool,
+    short: bool,
+    level: Option<ticad_rules::precedence::Level>,
+    custom_rule: Option<&str>,
+) -> String {
+    if short {
+        return "shorting items".to_owned();
     }
-    let keys: Vec<ViolationKey> = par_chunks(v.len(), 512, ctx, |r| v[r].iter().map(|x| violation_key(b, x)).collect())?;
-    let mut order: Vec<usize> = (0..v.len()).collect();
-    if ctx.scheduled() {
-        order.sort_by(|&i, &j| keys[i].cmp(&keys[j]));
-    } else {
-        order.par_sort_by(|&i, &j| keys[i].cmp(&keys[j]));
+    if let Some(name) = custom_rule {
+        return name.to_owned();
     }
-    let mut taken: Vec<Option<Violation>> = std::mem::take(v).into_iter().map(Some).collect();
-    *v = order.into_iter().map(|i| taken[i].take().expect("each index once")).collect();
-    Ok(())
+    if hole {
+        return "hole clearance".to_owned();
+    }
+    if let Some(lt) = res.explain_clearance(b, it, jt).layers.into_iter().find(|x| x.layer == l) {
+        return lt.source;
+    }
+    level.map_or_else(|| "clearance".to_owned(), |lvl| lvl.name().to_owned())
 }
 
 fn is_capsule_item(it: &ticad_geom::CopperItem) -> bool {
@@ -308,21 +214,36 @@ fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out:
         }
     let hole = it.hole_only || jt.hole_only;
     for l in it.layers.intersect(jt.layers).iter() {
-        let req = if hole { res.hole_clearance(b, subj(it), it.hole_only, subj(jt), jt.hole_only, Some(l)) } else { res.clearance(b, subj(it), subj(jt), Some(l)) };
-        if !it.bbox.inflate(req).intersects(&jt.bbox) {
+        let (req, level, custom_rule, sev) = if hole {
+            let (v, cr) = res.hole_clearance_rule(b, subj(it), it.hole_only, subj(jt), jt.hole_only, Some(l));
+            let sev = cr.map_or(rules::Severity::Error, |(_, s)| s);
+            (v, None, cr.map(|(n, _)| n), sev)
+        } else {
+            let (v, lvl, cr) = res.clearance_rule(b, subj(it), subj(jt), Some(l));
+            let sev = cr.map_or(rules::Severity::Error, |(_, s)| s);
+            (v, Some(lvl), cr.map(|(n, _)| n), sev)
+        };
+        if sev == rules::Severity::Ignore || !it.bbox.inflate(req).intersects(&jt.bbox) {
             continue;
         }
         let g = idx.gap_items(i, j, l, req as f64);
         if g < req as f64 - DRC_EPSILON {
             let short = !hole && g <= 0.0 && is_short(b, it, jt);
-            out.push(Violation {
-                kind: if hole { "hole_clearance" } else if short { "shorting_items" } else { "clearance" },
-                items: vec![it.item, jt.item],
-                pos: anchor(if it.fill.is_none() { &it.prims } else { &jt.prims }),
-                layer: Some(l),
-                required: Some(req),
-                actual: Some(g.max(0.0) as Nm),
-            });
+            let kind = if hole { "hole_clearance" } else if short { "shorting_items" } else { "clearance" };
+            let rule = clearance_rule_name(b, res, it, jt, l, hole, short, level, custom_rule);
+            out.push(
+                Violation::new(
+                    b,
+                    kind,
+                    rule,
+                    vec![it.item, jt.item],
+                    anchor(if it.fill.is_none() { &it.prims } else { &jt.prims }),
+                    Some(l),
+                    Some(req),
+                    Some(g.max(0.0) as Nm),
+                )
+                .with_severity(sev),
+            );
         }
     }
 }
@@ -498,17 +419,32 @@ fn judge_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, g: f
         }
     let hole = it.hole_only || jt.hole_only;
     for l in it.layers.intersect(jt.layers).iter() {
-        let req = if hole { res.hole_clearance(b, subj(it), it.hole_only, subj(jt), jt.hole_only, Some(l)) } else { res.clearance(b, subj(it), subj(jt), Some(l)) };
-        if g < req as f64 - DRC_EPSILON {
+        let (req, level, custom_rule, sev) = if hole {
+            let (v, cr) = res.hole_clearance_rule(b, subj(it), it.hole_only, subj(jt), jt.hole_only, Some(l));
+            let sev = cr.map_or(rules::Severity::Error, |(_, s)| s);
+            (v, None, cr.map(|(n, _)| n), sev)
+        } else {
+            let (v, lvl, cr) = res.clearance_rule(b, subj(it), subj(jt), Some(l));
+            let sev = cr.map_or(rules::Severity::Error, |(_, s)| s);
+            (v, Some(lvl), cr.map(|(n, _)| n), sev)
+        };
+        if sev != rules::Severity::Ignore && g < req as f64 - DRC_EPSILON {
             let short = !hole && g <= 0.0 && is_short(b, it, jt);
-            out.push(Violation {
-                kind: if hole { "hole_clearance" } else if short { "shorting_items" } else { "clearance" },
-                items: vec![it.item, jt.item],
-                pos: anchor(if it.fill.is_none() { &it.prims } else { &jt.prims }),
-                layer: Some(l),
-                required: Some(req),
-                actual: Some(g.max(0.0) as Nm),
-            });
+            let kind = if hole { "hole_clearance" } else if short { "shorting_items" } else { "clearance" };
+            let rule = clearance_rule_name(b, res, it, jt, l, hole, short, level, custom_rule);
+            out.push(
+                Violation::new(
+                    b,
+                    kind,
+                    rule,
+                    vec![it.item, jt.item],
+                    anchor(if it.fill.is_none() { &it.prims } else { &jt.prims }),
+                    Some(l),
+                    Some(req),
+                    Some(g.max(0.0) as Nm),
+                )
+                .with_severity(sev),
+            );
         }
     }
 }
@@ -676,69 +612,7 @@ pub fn copper_clearance_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, tile:
 /// Edge.Cuts segments approximated as capsules of zero radius.
 /// Closed board outline polygon, if the Edge.Cuts form a single loop we can chain.
 pub fn board_outline_poly(b: &Board) -> Option<Vec<P>> {
-    let edges = edge_prims(b);
-    let segs: Vec<(P, P)> = edges
-        .iter()
-        .flat_map(|e| match e {
-            Prim::Cap { a, b, .. } => vec![(*a, *b)],
-            Prim::Arc { .. } => {
-                // Chain arcs by their end points (outline polygon approximates the arc chord).
-                let c = e.arc_c().unwrap();
-                (0..16).map(|i| (c.point(i as f64 / 16.0), c.point((i + 1) as f64 / 16.0))).collect()
-            }
-            _ => vec![],
-        })
-        .collect();
-    if segs.len() < 3 {
-        return None;
-    }
-    // Chain greedily from the first segment, matching endpoints within 10 µm.
-    let close = |p: P, q: P| (p.x - q.x).abs() < 10_000.0 && (p.y - q.y).abs() < 10_000.0;
-    // Try each starting segment; return the largest closed loop (the outer outline).
-    let mut best: Option<Vec<P>> = None;
-    for start in 0..segs.len() {
-        if let Some(l) = chain(&segs, start, &close) {
-            let area = poly_area(&l).abs();
-            if best.as_ref().is_none_or(|b| poly_area(b).abs() < area) {
-                best = Some(l);
-            }
-        }
-        if start > 64 {
-            break;
-        }
-    }
-    best
-}
-
-fn poly_area(p: &[P]) -> f64 {
-    let n = p.len();
-    (0..n).map(|i| p[i].cross(p[(i + 1) % n])).sum::<f64>() / 2.0
-}
-
-fn chain(segs: &[(P, P)], start: usize, close: &impl Fn(P, P) -> bool) -> Option<Vec<P>> {
-    let mut used = vec![false; segs.len()];
-    let mut pts = vec![segs[start].0, segs[start].1];
-    used[start] = true;
-    loop {
-        let last = *pts.last().unwrap();
-        if close(last, pts[0]) && pts.len() > 3 {
-            pts.pop();
-            return Some(pts);
-        }
-        let (i, rev) = segs.iter().enumerate().find_map(|(i, s)| {
-            if used[i] {
-                None
-            } else if close(s.0, last) {
-                Some((i, false))
-            } else if close(s.1, last) {
-                Some((i, true))
-            } else {
-                None
-            }
-        })?;
-        used[i] = true;
-        pts.push(if rev { segs[i].0 } else { segs[i].1 });
-    }
+    ticad_geom::contour::chain(b).bodies.into_iter().next().map(|body| body.outer)
 }
 
 pub fn edge_prims(b: &Board) -> Vec<Prim> {
@@ -796,13 +670,17 @@ pub(crate) fn edge_clearance_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, 
                     best = best.min(ticad_geom::gap(&Prim::Cap { a, b: c, r: 0.0 }, e));
                 }
             }
-            violates(best, req).then(|| Violation {
-                kind: "copper_edge_clearance",
-                items: vec![it.item],
-                pos: Point::new(f.pts[0].x as i64, f.pts[0].y as i64),
-                layer: it.layers.iter().next(),
-                required: Some(req),
-                actual: Some(best.max(0.0) as Nm),
+            violates(best, req).then(|| {
+                Violation::new(
+                    b,
+                    "copper_edge_clearance",
+                    "copper to edge clearance",
+                    vec![it.item],
+                    Point::new(f.pts[0].x as i64, f.pts[0].y as i64),
+                    it.layers.iter().next(),
+                    Some(req),
+                    Some(best.max(0.0) as Nm),
+                )
             })
         })?;
         parts.into_iter().flatten().collect()
@@ -824,14 +702,16 @@ pub(crate) fn edge_clearance_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, 
                 }
             }
             if violates(best, req) {
-                out.push(Violation {
-                    kind: "copper_edge_clearance",
-                    items: vec![it.item],
-                    pos: anchor(&it.prims),
-                    layer: it.layers.iter().next(),
-                    required: Some(req),
-                    actual: Some(best.max(0.0) as Nm),
-                });
+                out.push(Violation::new(
+                    b,
+                    "copper_edge_clearance",
+                    "copper to edge clearance",
+                    vec![it.item],
+                    anchor(&it.prims),
+                    it.layers.iter().next(),
+                    Some(req),
+                    Some(best.max(0.0) as Nm),
+                ));
             }
         }
         out
@@ -854,11 +734,24 @@ pub(crate) fn sizes_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, C
             "annular_width" => rules::RuleKind::AnnularWidth,
             _ => rules::RuleKind::HoleSize,
         };
-        let (min, max) = res.item_limits(b, &rk, s, layer);
+        let (min, max, custom_rule, sev) = res.item_limits_rule(b, &rk, s, layer);
         let bad_min = min.is_some_and(|m| (actual as f64) < m as f64 - DRC_EPSILON);
         let bad_max = max.is_some_and(|m| (actual as f64) > m as f64 + DRC_EPSILON);
-        if (bad_min || bad_max) && res.severity(b, &rk, s, layer) != rules::Severity::Ignore {
-            v.push(Violation { kind, items: vec![it], pos, layer, required: if bad_min { min } else { max }, actual: Some(actual) });
+        if (bad_min || bad_max) && sev != rules::Severity::Ignore {
+            let rule = custom_rule.unwrap_or_else(|| match (kind, bad_min) {
+                ("track_width", true) => "minimum track width",
+                ("track_width", false) => "maximum track width",
+                ("via_diameter", true) => "minimum via diameter",
+                ("via_diameter", false) => "maximum via diameter",
+                ("annular_width", true) => "minimum annular width",
+                ("annular_width", false) => "maximum annular width",
+                (_, true) => "minimum hole size",
+                (_, false) => "maximum hole size",
+            });
+            v.push(
+                Violation::new(b, kind, rule, vec![it], pos, layer, if bad_min { min } else { max }, Some(actual))
+                    .with_severity(sev),
+            );
         }
     };
     let mut v = par_chunks(b.tracks.len(), 4000, ctx, |r| {
@@ -1022,14 +915,16 @@ pub fn starved_thermals(b: &Board) -> Vec<Violation> {
                         }
                     }
                     if spokes < min_spokes {
-                        out.push(Violation {
-                            kind: "starved_thermal",
-                            items: vec![ItemRef::ZoneFill { zone: zi as u32, fill: fill_k as u32 }, ItemRef::Pad { fp: fi as u32, pad: pi as u32 }],
-                            pos: p.pos,
-                            layer: Some(l),
-                            required: Some(min_spokes as Nm),
-                            actual: Some(spokes as Nm),
-                        });
+                        out.push(Violation::new(
+                            b,
+                            "starved_thermal",
+                            "starved thermal",
+                            vec![ItemRef::ZoneFill { zone: zi as u32, fill: fill_k as u32 }, ItemRef::Pad { fp: fi as u32, pad: pi as u32 }],
+                            p.pos,
+                            Some(l),
+                            Some(min_spokes as Nm),
+                            Some(spokes as Nm),
+                        ));
                     }
                 }
             }
@@ -1126,86 +1021,19 @@ pub(crate) fn hole_to_hole_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violat
                 let d = seg_seg(hs[i].1, hs[i].2, hs[j].1, hs[j].2) - hs[i].3 - hs[j].3;
                 // Co-located identical holes are a different check (holes_co_located); skip them.
                 if d < req - DRC_EPSILON && seg_seg(hs[i].1, hs[i].2, hs[j].1, hs[j].2) > 1.0 {
-                    v.push(Violation {
-                        kind: "hole_to_hole",
-                        items: vec![hs[i].0, hs[j].0],
-                        pos: Point::new(hs[i].1.x as i64, hs[i].1.y as i64),
-                        layer: None,
-                        required: Some(req as Nm),
-                        actual: Some(d.max(0.0) as Nm),
-                    });
+                    v.push(Violation::new(
+                        b,
+                        "hole_to_hole",
+                        "hole to hole clearance",
+                        vec![hs[i].0, hs[j].0],
+                        Point::new(hs[i].1.x as i64, hs[i].1.y as i64),
+                        None,
+                        Some(req as Nm),
+                        Some(d.max(0.0) as Nm),
+                    ));
                 }
             }
         }
         v
-    })
-}
-
-/// Human-readable description of an item for reports and tool results.
-pub fn describe(b: &Board, it: ItemRef) -> String {
-    match it {
-        ItemRef::Track(i) => {
-            let t = &b.tracks[i as usize];
-            let (a, e) = t.endpoints();
-            format!("track [{}] {} {}->{} w{}", b.net_name(t.net), t.layer, a, e, fmt_mm(t.width))
-        }
-        ItemRef::Via(i) => {
-            let v = &b.vias[i as usize];
-            format!("via [{}] at {} d{}", b.net_name(v.net), v.pos, fmt_mm(v.size))
-        }
-        ItemRef::Pad { fp, pad } => {
-            let f = &b.footprints[fp as usize];
-            let p = &f.pads[pad as usize];
-            format!("pad {}.{} [{}] at {}", f.reference, p.number, b.net_name(p.net), p.pos)
-        }
-        ItemRef::ZoneFill { zone, .. } => {
-            let z = &b.zones[zone as usize];
-            format!("zone [{}] {}", b.net_name(z.net), z.name)
-        }
-        ItemRef::Graphic(i) => format!("{} on {}", graphic_kind(&b.graphics[i as usize]), b.graphics[i as usize].layer),
-        ItemRef::Text(i) => {
-            let t = &b.texts[i as usize];
-            format!("text \"{}\" on {}", t.text.chars().take(24).collect::<String>(), t.layer)
-        }
-        ItemRef::FpGraphic { fp, idx } => {
-            let f = &b.footprints[fp as usize];
-            let g = &f.graphics[idx as usize];
-            format!("{} of {} on {}", graphic_kind(g), f.reference, g.layer)
-        }
-        ItemRef::Barcode(i) => {
-            let c = &b.barcodes[i as usize];
-            format!("{} barcode on {}", c.kind.name(), c.layer)
-        }
-        ItemRef::FpBarcode { fp, idx } => {
-            let f = &b.footprints[fp as usize];
-            let c = &f.barcodes[idx as usize];
-            format!("{} barcode of {} on {}", c.kind.name(), f.reference, c.layer)
-        }
-    }
-}
-
-fn graphic_kind(g: &Graphic) -> String {
-    match &g.geom {
-        GraphicGeom::Text { item, .. } => format!("text \"{}\"", item.text.chars().take(24).collect::<String>()),
-        GraphicGeom::Simple(Shape::Segment { .. }) => "line".into(),
-        GraphicGeom::Simple(Shape::Arc { .. }) => "arc".into(),
-        GraphicGeom::Simple(Shape::Circle { .. }) => "circle".into(),
-        GraphicGeom::Simple(Shape::Rect { .. }) => "rectangle".into(),
-        GraphicGeom::Poly(_) => "polygon".into(),
-    }
-}
-
-/// Stable KiCad uuid for an item (for cross-checking with KiCad).
-pub fn item_uuid(b: &Board, it: ItemRef) -> Option<String> {
-    Some(match it {
-        ItemRef::Track(i) => b.tracks.nth(i as usize)?.uuid.clone(),
-        ItemRef::Via(i) => b.vias.nth(i as usize)?.uuid.clone(),
-        ItemRef::Pad { fp, pad } => b.footprints.nth(fp as usize)?.pads.get(pad as usize)?.uuid.clone(),
-        ItemRef::ZoneFill { zone, .. } => b.zones.nth(zone as usize)?.uuid.clone(),
-        ItemRef::Graphic(i) => b.graphics.nth(i as usize)?.uuid.clone(),
-        ItemRef::FpGraphic { fp, idx } => b.footprints.nth(fp as usize)?.graphics.get(idx as usize)?.uuid.clone(),
-        ItemRef::Text(t) => b.texts.nth(t as usize)?.uuid.clone(),
-        ItemRef::Barcode(i) => b.barcodes.nth(i as usize)?.uuid.clone(),
-        ItemRef::FpBarcode { fp, idx } => b.footprints.nth(fp as usize)?.barcodes.get(idx as usize)?.uuid.clone(),
     })
 }

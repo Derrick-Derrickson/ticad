@@ -8,6 +8,7 @@
 //! chunks are numbered and written in order, so the bytes do not depend on the thread count
 //! (ARCH_OUT_001, ARCH_CORE_009).
 
+pub mod drill;
 pub mod framework;
 pub mod gerber_read;
 pub mod legacy;
@@ -20,7 +21,6 @@ use std::path::{Path, PathBuf};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::geom::{arc_points, pad_polygon};
-use ticad_model::pad::{resolve_mask_paste, MaskPasteValues};
 use ticad_model::*;
 
 /// Drawing items per parallel chunk. A fixed count, so the split depends only on the board.
@@ -204,92 +204,6 @@ fn copper_of(l: LayerId) -> LayerId {
     }
 }
 
-/// The pad on copper layer `layer` (its padstack's shape and size there), grown by `d` on every
-/// side (a negative `d` shrinks it). Returned as is when nothing changes.
-fn grow_pad(p: &Pad, layer: LayerId, d: Nm) -> Cow<'_, Pad> {
-    if d == 0 && p.padstack.layer_shape(layer).is_none() {
-        return Cow::Borrowed(p);
-    }
-    let base = p.on_layer(layer);
-    let (shape, size) = grow_shape(&base.shape, base.size, d);
-    Cow::Owned(Pad { shape, size, ..base })
-}
-
-/// A pad outline grown by `d`, as KiCad grows a pad for a mask or paste expansion. The size grows
-/// by `2d`. A corner radius that is set grows with it (radius + `d`), so rounded corners keep
-/// their round rather than scaling with the size. A chamfer leg grows by `d * (2 - sqrt 2)`, the
-/// exact offset of its 45-degree cut. Sharp corners stay sharp. Custom primitives grow too.
-fn grow_shape(shape: &PadShape, size: (Nm, Nm), d: Nm) -> (PadShape, (Nm, Nm)) {
-    if d == 0 {
-        return (shape.clone(), size);
-    }
-    let grown = ((size.0 + 2 * d).max(0), (size.1 + 2 * d).max(0));
-    let short = size.0.min(size.1) as f64;
-    let short2 = grown.0.min(grown.1) as f64;
-    let df = d as f64;
-    // An absolute corner length on the new short side, as a ratio of it (at most half).
-    let ratio = |len: f64| if short2 > 0.0 { (len.max(0.0) / short2).min(0.5) } else { 0.0 };
-    // A corner radius grows with the margin; a sharp corner (radius 0) stays sharp.
-    let radius = |r: f64| if r > 0.0 { (r + df).max(0.0) } else { 0.0 };
-    let shape = match shape {
-        PadShape::RoundRect { rratio } => PadShape::RoundRect { rratio: ratio(radius(rratio.clamp(0.0, 0.5) * short)) },
-        PadShape::ChamferedRect { rratio, chamfer_ratio, corners } => {
-            let leg = chamfer_ratio * short;
-            let leg = if leg > 0.0 { (leg + df * (2.0 - std::f64::consts::SQRT_2)).max(0.0) } else { 0.0 };
-            PadShape::ChamferedRect { rratio: ratio(radius(rratio * short)), chamfer_ratio: ratio(leg), corners: *corners }
-        }
-        PadShape::RoundRectAbs { radius: r } => PadShape::RoundRectAbs { radius: (radius(*r as f64).round() as Nm).max(0) },
-        PadShape::Custom { anchor_circle, prims } => {
-            PadShape::Custom { anchor_circle: *anchor_circle, prims: prims.iter().flat_map(|g| grow_prim(g, d)).collect() }
-        }
-        other => other.clone(),
-    };
-    (shape, grown)
-}
-
-/// A custom pad primitive grown by `d`, as the outline it covers after the expansion. An outline
-/// grows by `d` on each side (its width by `2d`). A filled circle's radius grows by `d`. A filled
-/// rectangle or polygon is offset as a polygon (a filled polygon also covers half its outline
-/// width, so its offset includes that half). Text is not copper and is kept.
-fn grow_prim(g: &Graphic, d: Nm) -> Vec<Graphic> {
-    let half = g.width.max(1) as f64 / 2.0;
-    let poly = |rings: Vec<Vec<ticad_geom::prim::P>>| {
-        rings
-            .into_iter()
-            .map(|r| {
-                let pts = r.into_iter().map(|q| Point::new(q.x.round() as Nm, q.y.round() as Nm)).collect();
-                Graphic { geom: GraphicGeom::Poly(pts), filled: true, width: 0, ..g.clone() }
-            })
-            .collect()
-    };
-    let stroke = |w: Nm| if w > 0 { vec![Graphic { width: w, ..g.clone() }] } else { vec![] };
-    let width2d = g.width.max(1) + 2 * d;
-    match &g.geom {
-        GraphicGeom::Text { .. } => vec![g.clone()],
-        GraphicGeom::Simple(Shape::Circle { center, radius }) if g.filled => {
-            let r = radius + d;
-            if r > 0 {
-                vec![Graphic { geom: GraphicGeom::Simple(Shape::Circle { center: *center, radius: r }), ..g.clone() }]
-            } else {
-                vec![]
-            }
-        }
-        GraphicGeom::Simple(Shape::Rect { a, b }) if g.filled => {
-            let c: Vec<ticad_geom::prim::P> =
-                [*a, Point::new(b.x, a.y), *b, Point::new(a.x, b.y)].into_iter().map(ticad_geom::prim::P::from).collect();
-            let reach = d as f64 + if g.width > 0 { half } else { 0.0 };
-            poly(ticad_geom::poly::offset_ring(&c, reach).rings())
-        }
-        GraphicGeom::Poly(pts) => {
-            // A custom polygon is always filled (see `pad`), its outline included.
-            let c: Vec<ticad_geom::prim::P> = pts.iter().copied().map(ticad_geom::prim::P::from).collect();
-            let reach = d as f64 + if g.width > 0 { half } else { 0.0 };
-            poly(ticad_geom::poly::offset_ring(&c, reach).rings())
-        }
-        _ => stroke(width2d),
-    }
-}
-
 fn pad(out: &mut Vec<Op>, p: &Pad) {
     match p.shape {
         PadShape::Circle => out.push(Op::Flash { c: p.pos, dia: p.size.0 }),
@@ -314,6 +228,12 @@ fn pad(out: &mut Vec<Op>, p: &Pad) {
     }
 }
 
+/// Resolved mask and paste expansions (in nm) on front (index 0) and back (index 1) for a pad.
+struct PadOpenings {
+    mask: [Option<Nm>; 2],
+    paste: [Option<Nm>; 2],
+}
+
 /// A board item that may be drawn on some layer, in the order the Gerber writer draws them.
 enum Work<'a> {
     Zone(LayerId, &'a [Point]),
@@ -323,8 +243,8 @@ enum Work<'a> {
     /// A copper barcode or QR code (board or footprint) with its layout in board coordinates. It
     /// is plotted from the same cells the copper index uses (REQ_OUT_126).
     Barcode(ticad_model::annot::BarcodeLayout),
-    /// A pad with its resolved mask and paste values (see `resolve_mask_paste`).
-    Pad(&'a Pad, MaskPasteValues),
+    /// A pad with its resolved mask and paste expansions from `ticad_rules::openings`.
+    Pad(&'a Pad, PadOpenings),
     Track(&'a Track),
     /// A via and its position in `Board::vias`, which indexes the per-mask-layer openings.
     Via(&'a Via, usize),
@@ -344,9 +264,26 @@ pub(crate) fn work_items(b: &Board) -> Vec<Work<'_>> {
         Work::Text(t, layer)
     }));
     w.extend(b.barcodes.iter().filter(|c| c.layer.is_copper()).filter_map(|c| c.layout_in(b, None).ok()).map(Work::Barcode));
-    for f in &b.footprints {
+    let res = ticad_rules::Resolver::new(b);
+    let stored = ticad_rules::stored::stored_rules(b);
+    for (fi, f) in b.footprints.iter().enumerate() {
         w.extend(f.board_graphics().map(|(_, g)| Work::Graphic(resolved_graphic(b, Some(f), g))));
-        w.extend(f.pads.iter().map(|p| Work::Pad(p, resolve_mask_paste(b, f, p))));
+        w.extend(f.pads.iter().enumerate().map(|(pi, p)| {
+            let item = ticad_geom::ItemRef::Pad { fp: fi as u32, pad: pi as u32 };
+            Work::Pad(
+                p,
+                PadOpenings {
+                    mask: [
+                        res.mask_expansion_for(b, item, ticad_rules::Side::Top, &stored),
+                        res.mask_expansion_for(b, item, ticad_rules::Side::Bottom, &stored),
+                    ],
+                    paste: [
+                        res.paste_expansion_for(b, item, ticad_rules::Side::Top),
+                        res.paste_expansion_for(b, item, ticad_rules::Side::Bottom),
+                    ],
+                },
+            )
+        }));
         w.extend(f.barcodes.iter().filter(|c| c.layer.is_copper()).filter_map(|c| c.layout_in(b, Some(f)).ok()).map(Work::Barcode));
     }
     w.extend(b.tracks.iter().map(Work::Track));
@@ -355,18 +292,18 @@ pub(crate) fn work_items(b: &Board) -> Vec<Work<'_>> {
 }
 
 /// The solder mask opening diameter of each via of `b` on mask layer `l`, indexed as
-/// `Board::vias`; `None` where the via is tented or does not reach that side. An opening is
-/// the via's size plus the board's mask expansion on each side.
+/// `Board::vias`; `None` where the via is tented, does not reach that side, or is shrunk away.
 fn via_mask_openings(b: &Board, l: LayerId) -> Vec<Option<Nm>> {
+    let res = ticad_rules::Resolver::new(b);
     let stored = ticad_rules::stored::stored_rules(b);
-    let expansion = 2 * b.rules.pad_to_mask;
+    let side = if l == LayerId::F_MASK { ticad_rules::Side::Top } else { ticad_rules::Side::Bottom };
     b.vias
         .iter()
         .enumerate()
         .map(|(i, v)| {
-            let reaches = if l == LayerId::F_MASK { v.layers.0 == LayerId::F_CU } else { v.layers.1 == LayerId::B_CU };
-            let open = reaches && ticad_rules::Resolver::via_mask_open(b, &stored, i as u32, l);
-            open.then(|| v.size() + expansion)
+            let exp = res.mask_expansion_for(b, ticad_geom::ItemRef::Via(i as u32), side, &stored)?;
+            let dia = v.size() + 2 * exp;
+            (dia > 0).then_some(dia)
         })
         .collect()
 }
@@ -404,19 +341,25 @@ fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], openings: &[Option<Nm>], ou
                 }
             }
         }
-        Work::Pad(p, mp) => {
-            // Mask and paste openings follow the resolved values: the expansion grows the pad's
-            // copper on its side (per layer), and a switched-off side draws nothing. The paste
-            // ratio is taken on the smaller side of that copper.
+        Work::Pad(p, op) => {
+            // Mask and paste openings follow the resolved expansions from `ticad_rules::openings`.
             let back = matches!(l, LayerId::B_MASK | LayerId::B_PASTE) as usize;
             let cu = copper_of(l);
             let p: Cow<Pad> = match l {
-                LayerId::F_MASK | LayerId::B_MASK if mp.mask_on[back] => grow_pad(p, cu, mp.mask_margin),
-                LayerId::F_PASTE | LayerId::B_PASTE if mp.paste_on[back] => {
-                    let short = p.size_on(cu).0.min(p.size_on(cu).1) as f64;
-                    grow_pad(p, cu, mp.paste_margin + (mp.paste_ratio * short).round() as Nm)
-                }
-                LayerId::F_MASK | LayerId::B_MASK | LayerId::F_PASTE | LayerId::B_PASTE => return,
+                LayerId::F_MASK | LayerId::B_MASK => match op.mask[back] {
+                    Some(exp) => match ticad_rules::openings::grow_pad_checked(p, cu, exp) {
+                        Some(g) => g,
+                        None => return,
+                    },
+                    None => return,
+                },
+                LayerId::F_PASTE | LayerId::B_PASTE => match op.paste[back] {
+                    Some(exp) => match ticad_rules::openings::grow_pad_checked(p, cu, exp) {
+                        Some(g) => g,
+                        None => return,
+                    },
+                    None => return,
+                },
                 _ => Cow::Borrowed(p),
             };
             if p.layers.contains(l) && !(l.is_copper() && (p.kind == PadKind::NpThruHole || p.kind.is_aperture_only())) {
@@ -597,54 +540,45 @@ pub fn gerber_layer(b: &Board, l: LayerId, name: &str) -> String {
     layer_gerber(b, &work_items(b), l, name)
 }
 
-/// Excellon drill file (plated or non-plated holes).
+/// Excellon drill file (plated or non-plated holes), reading from [`drill::DrillTable`].
 pub fn excellon(b: &Board, plated: bool) -> String {
-    type DrillHole = (Nm, Point, Option<(Point, Point)>);
-    let mut holes: Vec<DrillHole> = Vec::new();
-    if plated {
-        for v in &b.vias {
-            holes.push((v.drill, v.pos, None));
+    excellon_with_allowance(b, plated, 0)
+}
+
+/// Excellon drill file (plated or non-plated holes) with a plating allowance (in nm) added to
+/// finished sizes for plated tools.
+///
+/// Note: tools are merged and renumbered by `tool_size` (so `T` numbers here may differ from
+/// `DrillTool::number` when tools differ only by tolerance or symbol), keeping corpus Excellon
+/// output byte-identical. A drill-chart generator must either map by `tool_size` or use the
+/// Excellon numbering when cross-referencing `.drl` tool numbers.
+pub fn excellon_with_allowance(b: &Board, plated: bool, plating_allowance: Nm) -> String {
+    let table = drill::DrillTable::from_board(b, plating_allowance);
+    let mut by_tool_size: BTreeMap<Nm, Vec<&drill::DrillHit>> = BTreeMap::new();
+    for tool in table.tools() {
+        if tool.plated != plated || tool.back_drill.is_some() {
+            continue;
         }
+        by_tool_size.entry(tool.tool_size).or_default().extend(tool.hits.iter());
     }
-    for f in &b.footprints {
-        for p in &f.pads {
-            let Some(d) = &p.drill else { continue };
-            let is_plated = p.kind != PadKind::NpThruHole;
-            if is_plated != plated || d.size.0 <= 0 {
-                continue;
-            }
-            let c = p.pos + d.offset.rotated(p.angle);
-            let (w, h) = d.size;
-            if w == h {
-                holes.push((w, c, None));
-            } else {
-                let half = Point::new((w - w.min(h)) / 2, (h - h.min(w)) / 2).rotated(p.angle);
-                holes.push((w.min(h), c, Some((c - half, c + half))));
-            }
-        }
-    }
-    let mut tools: BTreeMap<Nm, usize> = BTreeMap::new();
-    for h in &holes {
-        let n = tools.len() + 1;
-        tools.entry(h.0).or_insert(n);
-    }
-    // Renumber in size order.
-    let tools: BTreeMap<Nm, usize> = tools.keys().enumerate().map(|(i, k)| (*k, i + 1)).collect();
     let mut s = String::new();
     s.push_str("M48\n; DRILL file {ticad} \n");
     let _ = writeln!(s, "; #@! TF.FileFunction,{},1,{},PTH", if plated { "Plated" } else { "NonPlated" }, b.copper_stack().len());
     s.push_str("FMAT,2\nMETRIC\n");
-    for (d, t) in &tools {
+    for (idx, d) in by_tool_size.keys().enumerate() {
+        let t = idx + 1;
         let _ = writeln!(s, "T{t}C{}", fmt_mm(*d));
     }
     s.push_str("%\nG90\nG05\n");
     let f = |n: Nm| fmt_mm(n);
-    for (d, t) in &tools {
+    for (idx, mut hits) in by_tool_size.into_values().enumerate() {
+        hits.sort_by_key(|h| h.order);
+        let t = idx + 1;
         let _ = writeln!(s, "T{t}");
-        for (_, c, slot) in holes.iter().filter(|h| h.0 == *d) {
-            match slot {
+        for hit in hits {
+            match hit.slot {
                 None => {
-                    let _ = writeln!(s, "X{}Y{}", f(c.x), f(-c.y));
+                    let _ = writeln!(s, "X{}Y{}", f(hit.pos.x), f(-hit.pos.y));
                 }
                 Some((a, e)) => {
                     let _ = writeln!(s, "X{}Y{}G85X{}Y{}", f(a.x), f(-a.y), f(e.x), f(-e.y));
@@ -850,6 +784,12 @@ mod grow_tests {
             fab_property: Default::default(),
             uuid: "p".into(),
         }
+    }
+
+    use ticad_rules::openings::{grow_pad_checked, grow_prim, grow_shape};
+
+    fn grow_pad<'a>(p: &'a Pad, layer: LayerId, d: Nm) -> Cow<'a, Pad> {
+        grow_pad_checked(p, layer, d).expect("non-empty pad in test")
     }
 
     fn close(a: f64, b: f64) -> bool {

@@ -9,6 +9,7 @@ ticad-engine = { path = "../ticad-engine" }
 ticad-render = { path = "../ticad-render" }
 ticad-model = { path = "../ticad-model" }
 ticad-dsl = { path = "../ticad-dsl" }
+ticad-edit = { path = "../ticad-edit" }
 ticad-agent = { path = "../ticad-agent" }
 ticad-core = { path = "../ticad-core" }
 wgpu = "30"
@@ -16,4 +17,5 @@ winit = "0.30"
 egui = { version = "0.37", features = ["default_fonts"] }
 egui-wgpu = "0.37"
 egui-winit = "0.37"
+egui_tiles = "0.18"
 pollster = "1"

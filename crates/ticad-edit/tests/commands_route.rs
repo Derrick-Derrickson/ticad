@@ -384,3 +384,71 @@ fn commands_route_specs_complete() {
     let problems: Vec<String> = lint::lint(&reg).into_iter().filter(|l| l.starts_with("route.")).collect();
     assert!(problems.is_empty(), "{problems:?}");
 }
+
+#[test]
+fn route_options_reads_and_writes_route_settings() {
+    let mut e = engine();
+    // Bare call reads current settings.
+    let bare = e.invoke("route.options", Params::new());
+    assert!(!bare.is_error, "{}", bare.text);
+    assert!(bare.text.contains("settings: mode=reject"), "{}", bare.text);
+    assert!(bare.text.contains("width=rule"), "{}", bare.text);
+    assert!(bare.text.contains("via=rule"), "{}", bare.text);
+    assert!(bare.text.contains("arc_radius=auto"), "{}", bare.text);
+
+    // Changing only image/terse options does not append the settings line (MCP compat).
+    let img = e.invoke("route.options", Params::new().text("terse_px", "20"));
+    assert!(!img.is_error, "{}", img.text);
+    assert!(!img.text.contains("\nsettings:"), "{}", img.text);
+
+    let r = e.invoke(
+        "route.options",
+        Params::new()
+            .text("mode", "walkaround")
+            .text("corner", "90")
+            .text("posture", "straight_first")
+            .text("width", "0.25")
+            .text("via", "0.6/0.3")
+            .text("arc_radius", "1.0")
+            .text("shove_vias", "off")
+            .text("loop_removal", "false")
+            .text("optimiser", "high"),
+    );
+    assert!(!r.is_error, "{}", r.text);
+    assert!(r.text.contains("mode=walkaround"), "{}", r.text);
+    assert!(r.text.contains("corner=90"), "{}", r.text);
+    assert!(r.text.contains("width=0.25mm"), "{}", r.text);
+    assert!(r.text.contains("via=0.6/0.3mm"), "{}", r.text);
+    assert!(r.text.contains("arc_radius=1mm"), "{}", r.text);
+    assert_eq!(e.route_settings.conflict_mode, ticad_engine::ConflictMode::Walkaround);
+    assert_eq!(e.route_settings.corner_style, ticad_engine::CornerStyle::Ortho90);
+    assert_eq!(e.route_settings.posture, ticad_engine::Posture::StraightFirst);
+    assert_eq!(e.route_settings.width_choice, ticad_engine::WidthChoice::Fixed(ticad_model::mm_f64(0.25)));
+    assert_eq!(
+        e.route_settings.via_choice,
+        ticad_engine::ViaChoice::Fixed { size: ticad_model::mm_f64(0.6), drill: ticad_model::mm_f64(0.3) }
+    );
+    assert_eq!(e.route_settings.arc_radius, Some(ticad_model::mm_f64(1.0)));
+    assert!(!e.route_settings.shove_vias);
+    assert!(!e.route_settings.loop_removal);
+    assert_eq!(e.route_settings.optimiser_effort, ticad_engine::OptimiserEffort::High);
+
+    // Resetting width, via, and arc_radius back to rule/auto.
+    let reset = e.invoke(
+        "route.options",
+        Params::new().text("width", "rule").text("via", "rule").text("arc_radius", "auto"),
+    );
+    assert!(!reset.is_error, "{}", reset.text);
+    assert_eq!(e.route_settings.width_choice, ticad_engine::WidthChoice::Rule);
+    assert_eq!(e.route_settings.via_choice, ticad_engine::ViaChoice::Rule);
+    assert_eq!(e.route_settings.arc_radius, None);
+
+    // An invalid value leaves route_settings unchanged.
+    let before = e.route_settings.clone();
+    let bad = e.invoke("route.options", Params::new().text("mode", "bogus").text("corner", "any"));
+    assert!(bad.is_error);
+    assert_eq!(e.route_settings, before);
+    let bad_via = e.invoke("route.options", Params::new().text("via", "0.3/0.6"));
+    assert!(bad_via.is_error);
+    assert_eq!(e.route_settings, before);
+}

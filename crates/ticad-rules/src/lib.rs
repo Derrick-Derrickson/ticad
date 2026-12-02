@@ -24,6 +24,7 @@ pub mod groups;
 pub mod file;
 pub mod model;
 pub mod netclass;
+pub mod openings;
 pub mod profile;
 pub mod reflect;
 pub mod precedence;

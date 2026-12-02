@@ -92,3 +92,44 @@ fn vs_tri(@location(0) p: vec2<f32>, @location(1) net: u32) -> TriOut {
 fn fs_tri(i: TriOut) -> @location(0) vec4<f32> {
     return shade(i.net);
 }
+
+// ---------------- layer compositing ----------------
+struct CompU {
+    uv_offset: vec2<f32>,
+    uv_scale: vec2<f32>,
+    tint: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> comp_u: CompU;
+@group(0) @binding(1) var comp_tex: texture_2d<f32>;
+@group(0) @binding(2) var comp_samp: sampler;
+
+struct CompOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_comp(@builtin(vertex_index) vi: u32) -> CompOut {
+    var pos = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0)
+    );
+    var uvs = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 1.0), vec2<f32>(1.0, 0.0),
+        vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 0.0)
+    );
+    var o: CompOut;
+    o.pos = vec4<f32>(pos[vi], 0.0, 1.0);
+    o.uv = uvs[vi] * comp_u.uv_scale + comp_u.uv_offset;
+    return o;
+}
+
+@fragment
+fn fs_comp(i: CompOut) -> @location(0) vec4<f32> {
+    let s = textureSample(comp_tex, comp_samp, i.uv);
+    if (i.uv.x < 0.0 || i.uv.x > 1.0 || i.uv.y < 0.0 || i.uv.y > 1.0) {
+        discard;
+    }
+    return vec4<f32>(s.rgb * comp_u.tint.rgb, s.a * comp_u.tint.a);
+}

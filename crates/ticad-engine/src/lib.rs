@@ -60,6 +60,7 @@ use ticad_geom::{ItemRef, Prim};
 use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
 use ticad_route::{Outcome, Route, Start};
+pub use ticad_route::{ConflictMode, CornerStyle, OptimiserEffort, Posture, RouteSettings, ViaChoice, WidthChoice};
 
 /// How long a query waits for a pipeline stage before it reports a stall.
 const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -160,6 +161,7 @@ pub struct Engine {
     pub route: Option<Route>,
     pub tokens: TokenModel,
     pub route_image: RouteImage,
+    pub route_settings: ticad_route::RouteSettings,
     /// Copper layers the auto-routers (`>>`, `?alt`, `fin`) may put tracks on; None = the
     /// board's routing layers (every layer not typed `power`).
     pub auto_layers: Option<Vec<LayerId>>,
@@ -175,7 +177,7 @@ pub struct Engine {
     /// Candidate routes from the last `route_variants` call.
     pub variants: Vec<Route>,
     /// Violations present when the board was opened, so `drc` can tell new ones from old.
-    drc_baseline: Option<std::collections::HashSet<String>>,
+    drc_baseline: Option<std::collections::HashSet<ticad_drc::ViolationKey>>,
     /// The DRC stage's cache and rules epoch (see `pipeline::drc`).
     drc_shared: Arc<pipeline::drc::DrcShared>,
     /// Command registry hook (see `command.rs`).
@@ -245,13 +247,6 @@ impl Default for Engine {
     }
 }
 
-/// Identity of a violation that survives edits elsewhere (item indices shift; descriptions do not).
-fn violation_key(b: &Board, x: &ticad_drc::Violation) -> String {
-    let mut items: Vec<String> = x.items.iter().map(|i| ticad_drc::describe(b, *i)).collect();
-    items.sort();
-    format!("{}|{}", x.kind, items.join("|"))
-}
-
 pub fn mm(nm: Nm) -> String {
     fmt_mm(nm)
 }
@@ -272,7 +267,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), undo_depth: usize::MAX }
     }
 
     /// Use `jobs` as this engine's scheduler instead of the process's shared one (an embedder with
@@ -316,7 +311,7 @@ impl Engine {
         if idx.items.len() <= 20_000 {
             let b = &self.session.as_ref().unwrap().board;
             let v = install_carrying_uuids(&jobs, || ticad_drc::run_with(b, idx, &ticad_drc::DrcOptions::default(), None));
-            self.drc_baseline = Some(v.iter().map(|x| violation_key(b, x)).collect());
+            self.drc_baseline = Some(v.iter().map(ticad_drc::Violation::key).collect());
         }
         let mut notes = self.s()?.notes.clone();
         {
@@ -1211,7 +1206,7 @@ impl Engine {
     // ------------------------------------------------------------------ DRC
     /// `check.drc`: the violations of the current board.
     pub fn drc(&mut self, region: Option<Rect>, limit: usize) -> R<String> {
-        let snap = self.checked_snapshot()?;
+        let snap = self.route_snapshot()?;
         self.drc_at(&snap, region, limit)
     }
 
@@ -1258,7 +1253,7 @@ impl Engine {
     /// is then named in the reply. Without a commit thread the call waits for the check.
     pub fn drc_reply(&mut self, region: Option<Rect>, limit: usize) -> Reply {
         let r = (|| -> R<Option<Reply>> {
-            let snap = self.checked_snapshot()?;
+            let snap = self.route_snapshot()?;
             let t = std::time::Instant::now();
             let on = self.s()?.latest();
             let handle = match self.check_begin(&snap, region, true)? {
@@ -1298,12 +1293,23 @@ impl Engine {
         Ok(self.s()?.snapshot())
     }
 
-    /// The newest snapshot, once the index and connectivity stages have their results for it. The
-    /// checks read those from the snapshot, so they never compute them on this thread.
-    fn checked_snapshot(&self) -> R<Arc<ticad_core::Snapshot>> {
-        self.item_index()?;
-        self.connectivity()?;
-        Ok(self.s()?.snapshot())
+    /// The newest checked snapshot with `Part::Index` and `Part::Connectivity` attached from
+    /// the pipeline stages so `Route::begin_on` never rebuilds the copper index on this thread.
+    fn route_snapshot(&self) -> R<Arc<ticad_core::Snapshot>> {
+        let ix = self.item_index()?;
+        let conn = self.connectivity()?;
+        let snap = self.s()?.snapshot();
+        if snap.index().is_some() && snap.connectivity().is_some() {
+            return Ok(snap);
+        }
+        let mut s = (*snap).clone();
+        if s.index().is_none() {
+            s = s.with_part(s.rev, ticad_core::snapshot::Part::Index(ix.copper_arc()));
+        }
+        if s.connectivity().is_none() {
+            s = s.with_part(s.rev, ticad_core::snapshot::Part::Connectivity(conn));
+        }
+        Ok(Arc::new(s))
     }
 
     /// `check.drc` on snapshot `snap`. The check runs as a foreground job on a worker. The report
@@ -1327,7 +1333,7 @@ impl Engine {
         }
         // New violations first; ones already present when the board was opened are marked. The
         // sort is stable, so each group keeps the stable key order of the check.
-        let old = |x: &pipeline::drc::Found| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&x.key()));
+        let old = |x: &pipeline::drc::Found| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&x.violation_key));
         v.sort_by_key(|x| old(x));
         let n_old = v.iter().filter(|x| old(x)).count();
         let split = if self.drc_baseline.is_some() {
@@ -1441,7 +1447,7 @@ impl Engine {
     /// Keys of every violation a full-board check reports now (for tests and differential runs).
     /// `incremental` runs the cached, incremental check; otherwise a full check.
     pub fn drc_keys(&mut self, incremental: bool) -> R<std::collections::BTreeSet<String>> {
-        let snap = self.checked_snapshot()?;
+        let snap = self.route_snapshot()?;
         let (out, _) = self.check_snapshot(&snap, None, incremental)?;
         Ok(out.all.iter().map(|f| f.key()).collect())
     }
@@ -1599,15 +1605,14 @@ impl Engine {
             Some(l) => Some(self.layer(l)?),
             None => None,
         };
-        let ix = self.item_index()?;
-        let idx = ix.copper();
-        let b = self.board()?;
+        let snap = self.route_snapshot()?;
+        let b = &snap.board;
         let start = if let Some((x, y)) = parse_xy(from) {
             Start::Point { at: Point::mm(x, y), layer: layer.unwrap_or(LayerId::F_CU), net }
         } else {
             Start::Pad(from.trim_start_matches('@'))
         };
-        let mut r = Route::begin(b, idx, start, layer, width.map(mm_f64)).map_err(|e| EngineError(e.0))?;
+        let mut r = Route::begin_on(snap.clone(), start, layer, width.map(mm_f64), self.route_settings.clone()).map_err(|e| EngineError(e.0))?;
         // With no explicit layer, prefer one shared with the nearest unrouted target pad
         // (e.g. a THT start pad going to an SMD pad on the bottom).
         if layer.is_none()
@@ -1763,10 +1768,12 @@ impl Engine {
                 ops.extend(p.added.iter().cloned().map(Op::AddTrack));
                 ops.extend(p.added_vias.iter().cloned().map(Op::AddVia));
                 self.apply(ops)?;
+                let snap2 = self.route_snapshot()?;
                 let ix2 = self.item_index()?;
                 let idx2 = ix2.copper();
                 let b2 = self.session.as_ref().unwrap().board.clone();
                 let r = self.route.as_mut().unwrap();
+                r.set_snapshot(snap2);
                 let o = r.to(&b2, idx2, target);
                 if matches!(o, Outcome::Accepted { .. }) {
                     let names: Vec<String> = p.nets.iter().map(|n| b2.net_name(*n).to_owned()).collect();
@@ -1886,7 +1893,10 @@ impl Engine {
         let n_rep = repairs.len();
         ops.extend(repairs);
         self.apply(ops)?;
-        *self.route.as_mut().unwrap() = r2;
+        let snap2 = self.route_snapshot()?;
+        let r_mut = self.route.as_mut().unwrap();
+        *r_mut = r2;
+        r_mut.set_snapshot(snap2);
         let names: Vec<String> = nets.iter().map(|n| b.net_name(*n).to_owned()).collect();
         let head = self.route.as_ref().unwrap().head;
         let lyr = self.route.as_ref().unwrap().layer;

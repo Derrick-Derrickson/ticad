@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::annot::dimstyle::{parse_tolerance, tolerance_text, Tolerance};
 use crate::annot::{Barcode, Leader};
 use crate::area::Area;
 use crate::component;
@@ -705,10 +706,32 @@ impl Reflect for Track {
     }
 }
 
+fn drill_tol_get(tol: Option<(Nm, Nm)>) -> String {
+    match tol {
+        None => "none".to_owned(),
+        Some((p, m)) if p == m => tolerance_text(Tolerance::Symmetric(p)),
+        Some((plus, minus)) => tolerance_text(Tolerance::Asymmetric { plus, minus }),
+    }
+}
+
+fn drill_tol_set(property: &'static str, s: &str) -> Result<Option<(Nm, Nm)>, ValueError> {
+    let trimmed = s.trim();
+    if trimmed == "-" {
+        return Ok(None);
+    }
+    let parsed = parse_tolerance(trimmed)
+        .ok_or_else(|| invalid(property, "expected none, ±<mm>, or +<mm>/-<mm>"))?;
+    Ok(match parsed {
+        Tolerance::None => None,
+        Tolerance::Symmetric(x) => Some((x, x)),
+        Tolerance::Asymmetric { plus, minus } => Some((plus, minus)),
+    })
+}
+
 impl Reflect for Via {
     const KIND: ItemKind = ItemKind::Via;
     fn properties() -> &'static [Property<Via>] {
-        static P: [Property<Via>; 18] = [
+        static P: [Property<Via>; 20] = [
             rw!("Position", Point, Length, pos),
             rw!("Diameter", Length, Length, size),
             rw!("Drill", Length, Length, drill),
@@ -770,6 +793,28 @@ impl Reflect for Via {
                     Ok(())
                 }),
             },
+            Property {
+                name: "Drill_Tolerance",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(drill_tol_get(t.drill_info.tolerance)),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Drill_Tolerance", ValueType::Str)) };
+                    t.drill_info.tolerance = drill_tol_set("Drill_Tolerance", &s)?;
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "Drill_Symbol",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(t.drill_info.symbol.clone()),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Drill_Symbol", ValueType::Str)) };
+                    t.drill_info.symbol = s;
+                    Ok(())
+                }),
+            },
         ];
         &P
     }
@@ -778,7 +823,7 @@ impl Reflect for Via {
 impl Reflect for Pad {
     const KIND: ItemKind = ItemKind::Pad;
     fn properties() -> &'static [Property<Pad>] {
-        static P: [Property<Pad>; 33] = [
+        static P: [Property<Pad>; 35] = [
             rw!("Number", Str, None, number),
             Property {
                 name: "Pad_Type",
@@ -893,6 +938,37 @@ impl Reflect for Pad {
                     }
                     let d = t.drill.as_mut().ok_or_else(|| invalid("Drill_Offset", "the pad has no hole; set Drill_Size first"))?;
                     d.offset = p;
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "Drill_Tolerance",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(drill_tol_get(t.drill.as_ref().and_then(|d| d.info.tolerance))),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Drill_Tolerance", ValueType::Str)) };
+                    let tol = drill_tol_set("Drill_Tolerance", &s)?;
+                    if t.drill.is_none() && tol.is_none() {
+                        return Ok(());
+                    }
+                    let d = t.drill.as_mut().ok_or_else(|| invalid("Drill_Tolerance", "the pad has no hole; set Drill_Size first"))?;
+                    d.info.tolerance = tol;
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "Drill_Symbol",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(t.drill.as_ref().map_or_else(String::new, |d| d.info.symbol.clone())),
+                set: Some(|t, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Drill_Symbol", ValueType::Str)) };
+                    if t.drill.is_none() && s.is_empty() {
+                        return Ok(());
+                    }
+                    let d = t.drill.as_mut().ok_or_else(|| invalid("Drill_Symbol", "the pad has no hole; set Drill_Size first"))?;
+                    d.info.symbol = s;
                     Ok(())
                 }),
             },

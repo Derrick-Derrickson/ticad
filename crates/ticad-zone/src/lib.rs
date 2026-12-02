@@ -5,6 +5,8 @@
 //! gaps + spokes, then island removal and min-width opening; results are fractured into
 //! single outlines (KiCad's `filled_polygon` form).
 
+pub mod job;
+
 use ticad_geom::par::{one_task, par_items, Cancelled, NoCtx, TaskCtx};
 use ticad_rules::Resolver;
 use ticad_rules::Subject;
@@ -223,6 +225,10 @@ pub fn fill_all_in_with_span(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Resu
 }
 
 fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(ZoneFills, FillStats), Cancelled> {
+    fill_selected_core(orig, None, span, ctx)
+}
+
+pub(crate) fn fill_selected_core(orig: &Board, selected: Option<&std::collections::BTreeSet<&str>>, span: i64, ctx: &dyn TaskCtx) -> Result<(ZoneFills, FillStats), Cancelled> {
     // Footprint keep-outs take part as zones of a board view (REQ_LIB_045); the view's extra
     // entries have no fill of their own here, so the output is cut back to the board's zones.
     // Limitation (follow-up): copper zones inside a footprint are read and kept but not filled;
@@ -243,13 +249,34 @@ fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(ZoneFill
         let edge_clear = b.rules.min_copper_edge_clearance as f64;
         let board_inset = board.as_ref().map(|r| poly::offset(r.clone(), -edge_clear, Join::Round));
         // Higher priority first; other-net zones of higher priority are knocked out.
-        let mut order: Vec<usize> = (0..b.zones.len()).filter(|&i| b.zones[i].keepout.is_none()).collect();
+        let mut order: Vec<usize> = (0..b.zones.len())
+            .filter(|&i| b.zones[i].keepout.is_none() && selected.is_none_or(|s| s.contains(b.zones[i].uuid.as_str())))
+            .collect();
         order.sort_by_key(|&i| std::cmp::Reverse(b.zones[i].priority));
         (board_inset, order)
     })?;
+    if order.is_empty() {
+        return Ok((vec![Vec::new(); orig.zones.len()], FillStats::default()));
+    }
     // Zones are filled priority wave by priority wave. The unit of work is one (zone, layer)
-    // pair; a wave's pairs run in parallel and see only the fills of earlier waves.
+    // pair; a wave's pairs run in parallel and see only the fills of earlier waves (plus existing
+    // fills of higher-priority zones not in `selected`).
     let mut done: Vec<(usize, LayerId, Polys)> = Vec::new();
+    if let Some(sel) = selected {
+        for (zi, z) in orig.zones.iter().enumerate() {
+            if z.keepout.is_some() || sel.contains(z.uuid.as_str()) || z.fills.is_empty() {
+                continue;
+            }
+            let mut by_layer: std::collections::BTreeMap<LayerId, Vec<Vec<P>>> = std::collections::BTreeMap::new();
+            for (l, ring) in z.fills.iter() {
+                by_layer.entry(*l).or_default().push(ring.iter().map(|p| P::from(*p)).collect());
+            }
+            for (l, rings) in by_layer {
+                done.push((zi, l, Polys::from(rings)));
+            }
+        }
+    }
+    let filled_start = done.len();
     let mut k = 0;
     while k < order.len() {
         let pri = b.zones[order[k]].priority;
@@ -264,8 +291,9 @@ fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(ZoneFill
         let results = fill_wave(b, &idx, &res, &units, board_inset.as_ref(), &done, span, ctx)?;
         done.extend(results.into_iter().zip(&units).map(|(p, &(zi, l))| (zi, l, p)));
     }
+    let newly_done = &done[filled_start..];
     // Each (zone, layer) result's islands are grouped, then each island is fractured by its own task.
-    let island_sets: Vec<Vec<poly::Island>> = par_items(&done, ctx, |_, (_, _, polys), _| poly::islands(polys))?;
+    let island_sets: Vec<Vec<poly::Island>> = par_items(newly_done, ctx, |_, (_, _, polys), _| poly::islands(polys))?;
     let mut flat_islands: Vec<(usize, poly::Island)> = Vec::new();
     for (di, set) in island_sets.into_iter().enumerate() {
         for isl in set {
@@ -277,7 +305,7 @@ fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(ZoneFill
         let (di, (outer, holes)) = c.lock().unwrap().take().expect("one task per island");
         (di, poly::fracture_island(outer, holes))
     })?;
-    let mut fractured: Vec<Vec<Vec<Point>>> = vec![Vec::new(); done.len()];
+    let mut fractured: Vec<Vec<Vec<Point>>> = vec![Vec::new(); newly_done.len()];
     for (di, ring) in fractured_islands {
         if let Some(r) = ring {
             fractured[di].push(r.into_iter().map(|p| Point::new(p.x.round() as i64, p.y.round() as i64)).collect());
@@ -288,7 +316,7 @@ fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(ZoneFill
     one_task(ctx, move || {
         let mut out: Vec<Vec<(LayerId, Vec<Point>)>> = vec![Vec::new(); total_zones];
         let mut stats = FillStats::default();
-        for ((zi, l, _), outlines) in done.iter().zip(fractured) {
+        for ((zi, l, _), outlines) in done[filled_start..].iter().zip(fractured) {
             stats.zones += 1;
             for outline in outlines {
                 stats.polygons += 1;
@@ -756,7 +784,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
     // Already-filled higher-priority zones of other nets on this layer.
     for (oz, ol, polys) in done {
         let o = &b.zones[*oz];
-        if *ol == l && o.net != z.net {
+        if *ol == l && o.net != z.net && o.priority > z.priority {
             // The clearance the rules require between the two zones (netclasses, custom rules,
             // board minimum), not just their local clearances.
             // +1 um: the inflated polygon's arcs are approximated inside the true curve.

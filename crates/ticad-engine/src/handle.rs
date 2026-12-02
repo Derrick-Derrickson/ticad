@@ -44,10 +44,13 @@ enum Msg {
     Subscribe(Sender<Option<Receiver<Arc<ChangeSet>>>>),
     /// The last step of a command whose work ran on a worker, with the caller's reply channel.
     Finish(Finish, Sender<Reply>),
+    /// Register a callback invoked after the commit thread publishes a new state.
+    SetWake(Arc<dyn Fn() + Send + Sync>),
 }
 
 /// The caller's end of one board's commit thread. Dropping the last handle stops the thread
 /// once its queue is empty.
+#[derive(Clone)]
 pub struct EngineHandle {
     tx: Sender<Msg>,
     /// What the commit thread publishes after every command: the newest latest-snapshot pointer
@@ -170,6 +173,12 @@ impl EngineHandle {
         self.tx.send(Msg::Subscribe(reply)).ok()?;
         rx.recv().ok()?
     }
+
+    /// Register a callback invoked on the commit thread after every published command or deferred
+    /// completion, so a UI event loop can wake from `ControlFlow::Wait`.
+    pub fn set_wake(&self, f: impl Fn() + Send + Sync + 'static) {
+        let _ = self.tx.send(Msg::SetWake(Arc::new(f)));
+    }
 }
 
 /// The newest latest-snapshot pointer of the board, if one is open.
@@ -214,6 +223,7 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
 /// of that command.
 fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
     let mut subs: Vec<Sub> = Vec::new();
+    let mut wake: Option<Arc<dyn Fn() + Send + Sync>> = None;
     while let Ok(msg) = rx.recv() {
         match msg {
             Msg::Run(cmd) => {
@@ -242,6 +252,9 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                 pump(&mut engine, &published, &mut subs);
                 // The caller may have gone away; its reply is then dropped.
                 let _ = reply.send(out);
+                if let Some(w) = &wake {
+                    w();
+                }
             }
             Msg::Finish(fin, reply) => {
                 let out = match catch_unwind(AssertUnwindSafe(|| fin(&mut engine))) {
@@ -250,6 +263,9 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                 };
                 pump(&mut engine, &published, &mut subs);
                 let _ = reply.send(out);
+                if let Some(w) = &wake {
+                    w();
+                }
             }
             Msg::Query(q, reply) => {
                 // A panic in a query is not a command: the reply channel is dropped and the
@@ -268,6 +284,9 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                     _ => None,
                 };
                 let _ = reply.send(answer);
+            }
+            Msg::SetWake(w) => {
+                wake = Some(w);
             }
         }
     }
