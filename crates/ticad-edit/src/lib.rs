@@ -23,6 +23,7 @@ pub mod state;
 pub mod theme;
 pub mod tl;
 pub mod tool;
+pub mod tools;
 pub mod units;
 pub mod view;
 
@@ -41,5 +42,6 @@ pub use tool::{
     Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Schema, Tool,
     ToolCommand, ToolOutcome, ToolStack, ToolStep,
 };
+pub use tools::{LeftDragMode, SelectTool};
 pub use units::{DisplayUnits, UnitsHandle};
 pub use view::{ScreenPoint, ViewportSize};

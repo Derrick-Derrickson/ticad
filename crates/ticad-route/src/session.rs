@@ -6,7 +6,7 @@ use ticad_geom::prim::{gap, pt_in_poly, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
-use crate::settings::{CornerStyle, Posture, RouteOptions, RouteSettings, ViaChoice, WidthChoice};
+use crate::settings::{ConflictMode, CornerStyle, Posture, RouteOptions, RouteSettings, ViaChoice, WidthChoice};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blocker {
@@ -408,48 +408,7 @@ impl Route {
     /// Plan waypoints from `self.head` to `to` according to [`RouteSettings::corner_style`]
     /// and [`RouteSettings::posture`].
     pub fn plan_to(&self, to: Point) -> Vec<Point> {
-        let dx = to.x - self.head.x;
-        let dy = to.y - self.head.y;
-        if dx == 0 && dy == 0 {
-            return Vec::new();
-        }
-        match self.settings.corner_style {
-            CornerStyle::AnyAngle => vec![to],
-            CornerStyle::Ortho90 | CornerStyle::Arc90 => {
-                if dx == 0 || dy == 0 {
-                    vec![to]
-                } else {
-                    let corner = match self.settings.posture {
-                        Posture::StraightFirst => Point::new(self.head.x, to.y),
-                        Posture::Auto | Posture::DiagonalFirst => Point::new(to.x, self.head.y),
-                    };
-                    vec![corner, to]
-                }
-            }
-            CornerStyle::Deg45 | CornerStyle::Arc45 => {
-                let ax = dx.abs();
-                let ay = dy.abs();
-                if ax == 0 || ay == 0 || ax == ay {
-                    vec![to]
-                } else {
-                    let diag = ax.min(ay);
-                    let sx = dx.signum();
-                    let sy = dy.signum();
-                    let corner = match self.settings.posture {
-                        Posture::Auto | Posture::DiagonalFirst => Point::new(self.head.x + sx * diag, self.head.y + sy * diag),
-                        Posture::StraightFirst => {
-                            let straight = ax.max(ay) - diag;
-                            if ax > ay {
-                                Point::new(self.head.x + sx * straight, self.head.y)
-                            } else {
-                                Point::new(self.head.x, self.head.y + sy * straight)
-                            }
-                        }
-                    };
-                    vec![corner, to]
-                }
-            }
-        }
+        plan_waypoints(self.head, to, self.settings.corner_style, self.settings.posture)
     }
 
     fn check_segment(&self, b: &Board, idx: &CopperIndex, from: Point, to: Point) -> Result<(), (Blocker, Point)> {
@@ -478,6 +437,28 @@ impl Route {
 
     /// Rule-checked preview of the planned segments from `self.head` to `to`, without mutating `self`.
     pub fn preview_to(&self, b: &Board, idx: &CopperIndex, to: Point) -> Result<Vec<Track>, (Blocker, Point)> {
+        if self.settings.conflict_mode == ConflictMode::Walkaround {
+            let pending = crate::walk::Pending::from_route(self);
+            let walked = if let Some(snap) = &self.snapshot {
+                crate::walk::around(snap, &pending, self.head, to, &self.settings)
+            } else {
+                crate::walk::around_board(b, idx, &pending, self.head, to, &self.settings)
+            };
+            return if walked.reached {
+                Ok(walked.tracks)
+            } else {
+                Err((
+                    walked.blocker.unwrap_or_else(|| Blocker {
+                        item: None,
+                        what: "blocked".into(),
+                        required: 0,
+                        actual: 0,
+                        at: walked.head,
+                    }),
+                    walked.head,
+                ))
+            };
+        }
         let wps = self.plan_to(to);
         let mut out = Vec::with_capacity(wps.len());
         let mut cur = self.head;
@@ -509,6 +490,42 @@ impl Route {
     /// Extend the route to `to` using the session's step planner (`settings.corner_style` and
     /// `settings.posture`), checking every segment against the design rules.
     pub fn step_to(&mut self, b: &Board, idx: &CopperIndex, to: Point) -> Outcome {
+        if self.settings.conflict_mode == ConflictMode::Walkaround {
+            let walked = {
+                let pending = crate::walk::Pending::from_route(self);
+                if let Some(snap) = &self.snapshot {
+                    crate::walk::around(snap, &pending, self.head, to, &self.settings)
+                } else {
+                    crate::walk::around_board(b, idx, &pending, self.head, to, &self.settings)
+                }
+            };
+            return if walked.reached {
+                for tr in walked.tracks {
+                    let next_head = match tr.geom {
+                        TrackGeom::Segment { b, .. } => b,
+                        TrackGeom::Arc { end, .. } => end,
+                    };
+                    self.tracks.push(tr);
+                    self.steps.push((false, self.head, self.layer));
+                    self.head = next_head;
+                }
+                Outcome::Accepted {
+                    head: self.head,
+                    reached_pad: self.pad_at(b, self.head),
+                }
+            } else {
+                Outcome::Rejected {
+                    blocker: walked.blocker.unwrap_or_else(|| Blocker {
+                        item: None,
+                        what: "blocked".into(),
+                        required: 0,
+                        actual: 0,
+                        at: walked.head,
+                    }),
+                    furthest: walked.head,
+                }
+            };
+        }
         let wps = self.plan_to(to);
         if wps.is_empty() {
             return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, to) };
@@ -657,4 +674,50 @@ impl Route {
 /// Closed board outline polygon, if the Edge.Cuts form a single loop we can chain.
 pub fn board_outline(b: &Board) -> Option<Vec<P>> {
     ticad_drc::board_outline_poly(b)
+}
+
+/// Plan corner waypoints from `head` to `to` according to `corner_style` and `posture`.
+pub(crate) fn plan_waypoints(head: Point, to: Point, corner_style: CornerStyle, posture: Posture) -> Vec<Point> {
+    let dx = to.x - head.x;
+    let dy = to.y - head.y;
+    if dx == 0 && dy == 0 {
+        return Vec::new();
+    }
+    match corner_style {
+        CornerStyle::AnyAngle => vec![to],
+        CornerStyle::Ortho90 | CornerStyle::Arc90 => {
+            if dx == 0 || dy == 0 {
+                vec![to]
+            } else {
+                let corner = match posture {
+                    Posture::StraightFirst => Point::new(head.x, to.y),
+                    Posture::Auto | Posture::DiagonalFirst => Point::new(to.x, head.y),
+                };
+                vec![corner, to]
+            }
+        }
+        CornerStyle::Deg45 | CornerStyle::Arc45 => {
+            let ax = dx.abs();
+            let ay = dy.abs();
+            if ax == 0 || ay == 0 || ax == ay {
+                vec![to]
+            } else {
+                let diag = ax.min(ay);
+                let sx = dx.signum();
+                let sy = dy.signum();
+                let corner = match posture {
+                    Posture::Auto | Posture::DiagonalFirst => Point::new(head.x + sx * diag, head.y + sy * diag),
+                    Posture::StraightFirst => {
+                        let straight = ax.max(ay) - diag;
+                        if ax > ay {
+                            Point::new(head.x + sx * straight, head.y)
+                        } else {
+                            Point::new(head.x, head.y + sy * straight)
+                        }
+                    }
+                };
+                vec![corner, to]
+            }
+        }
+    }
 }

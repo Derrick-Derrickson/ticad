@@ -46,3 +46,11 @@ cmd-ui-theme-desc = Set the application chrome theme to system, light or dark.
 
 cmd-ui-language-title = Set UI language
 cmd-ui-language-desc = Switch the application UI language without restarting.
+
+## Item table widget
+
+table-filter-hint = Filter…
+table-filter-clear = Clear filter
+table-filter-clear-glyph = ×
+table-filter-empty = No rows match "{ $query }".
+table-empty-default = No items to display.
