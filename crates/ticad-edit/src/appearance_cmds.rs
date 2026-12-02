@@ -1,0 +1,180 @@
+//! Appearance commands: `view.show` and `view.fill` control per-object-class visibility and
+//! filled/outline display mode. Changes editor appearance state only and makes no commit.
+
+use crate::appearance::{FillMode, ObjectClass};
+use crate::params::{ParamSpec, ParamType};
+use crate::registry::{CommandSpec, Registry};
+use ticad_engine::{Engine, Reply};
+
+const CLASS_NAMES_DOC: &str = "Object class: track, via, pad_front, pad_back, pad_thru, zone, \
+    graphic, text, reference, value, footprint_front, footprint_back, ratsnest, drc_marker, or image.";
+
+fn parse_object_class(s: &str) -> Result<ObjectClass, String> {
+    let norm = s.trim().to_ascii_lowercase().replace('-', "_");
+    match norm.as_str() {
+        "track" => Ok(ObjectClass::Track),
+        "via" => Ok(ObjectClass::Via),
+        "pad_front" => Ok(ObjectClass::PadFront),
+        "pad_back" => Ok(ObjectClass::PadBack),
+        "pad_thru" => Ok(ObjectClass::PadThru),
+        "zone" => Ok(ObjectClass::Zone),
+        "graphic" => Ok(ObjectClass::Graphic),
+        "text" => Ok(ObjectClass::Text),
+        "reference" => Ok(ObjectClass::Reference),
+        "value" => Ok(ObjectClass::Value),
+        "footprint_front" => Ok(ObjectClass::FootprintFront),
+        "footprint_back" => Ok(ObjectClass::FootprintBack),
+        "ratsnest" => Ok(ObjectClass::Ratsnest),
+        "drc_marker" => Ok(ObjectClass::DrcMarker),
+        "image" => Ok(ObjectClass::Image),
+        _ => Err(format!("unknown object class '{s}'")),
+    }
+}
+
+fn class_name(c: ObjectClass) -> &'static str {
+    match c {
+        ObjectClass::Track => "track",
+        ObjectClass::Via => "via",
+        ObjectClass::PadFront => "pad_front",
+        ObjectClass::PadBack => "pad_back",
+        ObjectClass::PadThru => "pad_thru",
+        ObjectClass::Zone => "zone",
+        ObjectClass::Graphic => "graphic",
+        ObjectClass::Text => "text",
+        ObjectClass::Reference => "reference",
+        ObjectClass::Value => "value",
+        ObjectClass::FootprintFront => "footprint_front",
+        ObjectClass::FootprintBack => "footprint_back",
+        ObjectClass::Ratsnest => "ratsnest",
+        ObjectClass::DrcMarker => "drc_marker",
+        ObjectClass::Image => "image",
+    }
+}
+
+/// Register `view.show` and `view.fill`.
+pub fn register(r: &mut Registry) -> Result<(), String> {
+    let appearance = r.appearance();
+
+    let mut show = CommandSpec::new("view.show", "Show or hide object class");
+    show.description = "Show or hide an object class independently of layers.".into();
+    show.keywords = vec![
+        "show".into(),
+        "hide".into(),
+        "visibility".into(),
+        "object".into(),
+        "class".into(),
+    ];
+    show.menu = Some("View/Objects".into());
+    show.example = Some("view.show track off".into());
+    show.read_only = true;
+    show.params = vec![
+        ParamSpec::required("class", ParamType::Text).doc(CLASS_NAMES_DOC),
+        ParamSpec::required("visible", ParamType::Bool)
+            .doc("Whether the class is visible (on/off, true/false)."),
+    ];
+
+    let app_show = appearance.clone();
+    r.register(
+        show,
+        Box::new(move |_: &mut Engine, p| {
+            let raw = p.str("class").unwrap_or_default();
+            let cls = match parse_object_class(raw) {
+                Ok(c) => c,
+                Err(e) => return Reply::error(format!("view.show: {e}")),
+            };
+            let visible = p.bool("visible").unwrap_or(true);
+            app_show.set_class_visible(cls, visible);
+            let state = if visible { "on" } else { "off" };
+            Reply::text(format!("{} {state}", class_name(cls)))
+        }),
+    )?;
+
+    let mut fill = CommandSpec::new("view.fill", "Set object class fill mode");
+    fill.description = "Switch an object class between filled and outline display modes.".into();
+    fill.keywords = vec![
+        "fill".into(),
+        "outline".into(),
+        "mode".into(),
+        "object".into(),
+        "class".into(),
+    ];
+    fill.menu = Some("View/Objects".into());
+    fill.example = Some("view.fill track outline".into());
+    fill.read_only = true;
+    fill.params = vec![
+        ParamSpec::required("class", ParamType::Text).doc(CLASS_NAMES_DOC),
+        ParamSpec::required("mode", ParamType::Text).doc("Display mode: filled or outline."),
+    ];
+
+    r.register(
+        fill,
+        Box::new(move |_: &mut Engine, p| {
+            let raw = p.str("class").unwrap_or_default();
+            let cls = match parse_object_class(raw) {
+                Ok(c) => c,
+                Err(e) => return Reply::error(format!("view.fill: {e}")),
+            };
+            let mode_raw = p.str("mode").unwrap_or_default().trim().to_ascii_lowercase();
+            let mode = match mode_raw.as_str() {
+                "filled" => FillMode::Filled,
+                "outline" => FillMode::Outline,
+                _ => {
+                    return Reply::error(format!(
+                        "view.fill: unknown mode '{mode_raw}' (expected filled or outline)"
+                    ))
+                }
+            };
+            appearance.set_class_fill_mode(cls, mode);
+            Reply::text(format!("{} {mode_raw}", class_name(cls)))
+        }),
+    )?;
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::registry;
+    use ticad_engine::command::{Params, Value};
+    use ticad_engine::Engine;
+
+    fn call(reg: &Registry, eng: &mut Engine, id: &str, kvs: &[(&str, &str)]) -> Reply {
+        let mut p = Params::new();
+        for (k, v) in kvs {
+            p.0.insert((*k).to_owned(), Value::Text((*v).to_owned()));
+        }
+        reg.invoke(eng, id, p)
+    }
+
+    #[test]
+    fn view_show_and_fill_update_appearance_table() {
+        let reg = registry();
+        let mut eng = Engine::new();
+
+        let out = call(&reg, &mut eng, "view.show", &[("class", "track"), ("visible", "off")]);
+        assert!(!out.is_error, "{}", out.text);
+        assert_eq!(out.text, "track off");
+        let app = reg.appearance().get();
+        assert!(!app.is_class_visible(ObjectClass::Track));
+        assert!(!app.to_class_table().is_visible(ticad_render::ObjectClass::Track));
+
+        let out = call(&reg, &mut eng, "view.show", &[("class", "track"), ("visible", "on")]);
+        assert!(!out.is_error, "{}", out.text);
+        assert_eq!(out.text, "track on");
+        assert!(reg.appearance().get().is_class_visible(ObjectClass::Track));
+
+        let out = call(&reg, &mut eng, "view.fill", &[("class", "via"), ("mode", "outline")]);
+        assert!(!out.is_error, "{}", out.text);
+        assert_eq!(out.text, "via outline");
+        let app = reg.appearance().get();
+        assert_eq!(app.class_fill_mode(ObjectClass::Via), FillMode::Outline);
+        assert_eq!(
+            app.to_class_table().fill_mode(ticad_render::ObjectClass::Via),
+            ticad_render::FillMode::Outline
+        );
+
+        assert!(call(&reg, &mut eng, "view.show", &[("class", "nope"), ("visible", "off")]).is_error);
+        assert!(call(&reg, &mut eng, "view.fill", &[("class", "track"), ("mode", "bogus")]).is_error);
+    }
+}

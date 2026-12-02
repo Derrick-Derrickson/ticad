@@ -2,6 +2,7 @@
 //! and, later, the interactive UI.
 
 pub mod aa;
+pub mod classes;
 pub mod composite;
 pub mod cull;
 pub mod gpu;
@@ -12,6 +13,7 @@ pub mod update;
 pub mod view;
 
 pub use aa::{Antialiasing, PREF_ANTIALIASING};
+pub use classes::{ClassStyle, ClassTable, FillMode, ObjectClass};
 pub use composite::{CompositeLayerParam, CompositeParams, LayerCache, PassStats};
 pub use cull::DrawStats;
 pub use gpu::{Gpu, GpuError, GpuScene, Target};
