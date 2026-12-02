@@ -52,6 +52,7 @@ fn shortcut_table_kicad_is_well_formed() {
         vec![
             "tool_version",
             "context",
+            "platform",
             "command",
             "key",
             "meaning",
@@ -59,7 +60,7 @@ fn shortcut_table_kicad_is_well_formed() {
         ]
     );
 
-    let mut seen_context_keys: HashSet<(String, KeySequence)> = HashSet::new();
+    let mut seen_context_platform_keys: HashSet<(String, String, KeySequence)> = HashSet::new();
     let mut row_count = 0usize;
 
     for (idx, line) in lines.enumerate() {
@@ -68,8 +69,8 @@ fn shortcut_table_kicad_is_well_formed() {
             .unwrap_or_else(|e| panic!("row {row_num} failed to parse: {e}"));
         assert_eq!(
             cols.len(),
-            6,
-            "row {row_num} must have 6 columns, got {}",
+            7,
+            "row {row_num} must have 7 columns, got {}",
             cols.len()
         );
         for (c_idx, col) in cols.iter().enumerate() {
@@ -81,11 +82,16 @@ fn shortcut_table_kicad_is_well_formed() {
 
         let version = &cols[0];
         let context = &cols[1];
-        let _command = &cols[2];
-        let key = &cols[3];
-        let _meaning = &cols[4];
-        let source_url = &cols[5];
+        let platform = &cols[2];
+        let _command = &cols[3];
+        let key = &cols[4];
+        let _meaning = &cols[5];
+        let source_url = &cols[6];
 
+        assert!(
+            matches!(platform.as_str(), "all" | "macos" | "non-macos"),
+            "row {row_num} platform must be all, macos, or non-macos: {platform:?}"
+        );
         assert!(
             version.contains("KiCad"),
             "row {row_num} tool_version must state KiCad version: {version:?}"
@@ -98,8 +104,8 @@ fn shortcut_table_kicad_is_well_formed() {
             .unwrap_or_else(|e| panic!("row {row_num} invalid key {key:?}: {e}"));
 
         assert!(
-            seen_context_keys.insert((context.clone(), seq)),
-            "row {row_num} has duplicate key {key:?} ({seq}) in context {context:?}"
+            seen_context_platform_keys.insert((context.clone(), platform.clone(), seq)),
+            "row {row_num} has duplicate key {key:?} ({seq}) in context {context:?} for platform {platform:?}"
         );
 
         row_count += 1;
