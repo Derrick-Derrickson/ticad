@@ -113,6 +113,9 @@ view.show
 view.theme
 view.toggle_units
 view.units
+view.zoom
+view.zoom_in
+view.zoom_out
 zone.add
 zone.fill_all
 zone.fill_stale

@@ -13,7 +13,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ticad_core::{ChangeSet, Snapshot};
 use ticad_edit::commands::board::{PREF_AUTOSAVE_HISTORY, PREF_AUTOSAVE_SECS};
 use ticad_edit::prefs::PrefsHandle;
-use ticad_edit::{EditorState, LanguageHandle, Registry, ThemeHandle, ThemePreference};
+use ticad_edit::view_zoom::{ZoomSettings, zoom_percent};
+use ticad_edit::{EditorState, LanguageHandle, Registry, ThemeHandle, ThemePreference, ViewHandle};
 use ticad_engine::Reply;
 use ticad_engine::command::Params;
 use ticad_engine::handle::EngineHandle;
@@ -94,6 +95,8 @@ pub struct ShellState {
     theme_dirty: bool,
     language_handle: Option<LanguageHandle>,
     prefs_handle: Option<PrefsHandle>,
+    pub(crate) view_handle: Option<ViewHandle>,
+    pub(crate) last_view_rev: u64,
     pub scale: DisplayScale,
     pub antialiasing: Antialiasing,
     pub journal_size: Option<u64>,
@@ -166,6 +169,9 @@ impl ShellState {
         let prefs_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.prefs()));
+        let view_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.view()));
         let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
@@ -202,6 +208,8 @@ impl ShellState {
             theme_dirty: true,
             language_handle,
             prefs_handle,
+            view_handle,
+            last_view_rev: 0,
             scale,
             antialiasing,
             journal_size,
@@ -382,6 +390,37 @@ impl ShellState {
         }
     }
 
+    /// Read the active wheel-zoom settings from preferences.
+    pub(crate) fn zoom_settings(&self) -> ZoomSettings {
+        self.prefs_handle
+            .as_ref()
+            .map(ZoomSettings::from_prefs)
+            .unwrap_or_default()
+    }
+
+    /// Push local `editor.view` changes to the shared [`ViewHandle`] and update status zoom.
+    pub(crate) fn push_view_to_handle(&mut self) {
+        if let Some(vh) = &self.view_handle {
+            self.last_view_rev = vh.set_state(self.editor.view.clone());
+        }
+        self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+    }
+
+    fn sync_view_from_handle(&mut self) -> bool {
+        let Some(vh) = &self.view_handle else {
+            return false;
+        };
+        let rev = vh.rev();
+        if rev != self.last_view_rev {
+            self.editor.view = vh.state();
+            self.last_view_rev = rev;
+            self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+            true
+        } else {
+            false
+        }
+    }
+
     /// Send a registry command to the commit thread without blocking the UI thread.
     pub fn send_command(&mut self, id: &str, params: Params) {
         let rx = self.handle.invoke(id, params);
@@ -440,6 +479,9 @@ impl ShellState {
             changed = true;
         }
         if self.sync_antialiasing() {
+            changed = true;
+        }
+        if self.sync_view_from_handle() {
             changed = true;
         }
         if changed {
