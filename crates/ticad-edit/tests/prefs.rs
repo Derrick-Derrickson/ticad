@@ -410,3 +410,20 @@ anti_alias = false
         Err(PrefError::Migration(_))
     ));
 }
+
+#[test]
+fn prefs_load_or_default_accepts_empty_and_unversioned_files() {
+    let dir = TempDir::new("unversioned");
+
+    let empty_path = dir.0.join("empty.toml");
+    std::fs::write(&empty_path, "").unwrap();
+    let empty = Prefs::load_or_default(sample_schema(), &empty_path).unwrap();
+    assert_eq!(empty.get("display.anti_alias"), Some(&PrefValue::Bool(true)));
+    assert_eq!(empty.get("editor.autosave_secs"), Some(&PrefValue::Int(60)));
+
+    let unversioned_path = dir.0.join("unversioned.toml");
+    std::fs::write(&unversioned_path, "[display]\nanti_alias = false\n").unwrap();
+    let unversioned = Prefs::load_or_default(sample_schema(), &unversioned_path).unwrap();
+    assert_eq!(unversioned.get("display.anti_alias"), Some(&PrefValue::Bool(false)));
+    assert_eq!(unversioned.get("display.theme"), Some(&PrefValue::String("dark".into())));
+}

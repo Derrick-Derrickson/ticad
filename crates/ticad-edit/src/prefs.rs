@@ -718,7 +718,7 @@ impl Prefs {
     pub fn from_toml_str(schema: Schema, s: &str) -> Result<Self, PrefError> {
         let mut table: toml::Table = toml::from_str(s).map_err(|e| PrefError::Toml(e.to_string()))?;
         let file_version = match table.remove(SCHEMA_VERSION_KEY) {
-            None => 0,
+            None => schema.version(),
             Some(toml::Value::Integer(v)) if v >= 0 => v as u32,
             Some(other) => {
                 return Err(PrefError::Toml(format!(

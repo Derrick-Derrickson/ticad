@@ -120,6 +120,8 @@ matched.delete
 matched.set
 keys.bind
 keys.unbind
+ui.language
+ui.theme
 prefs.get
 prefs.reset
 prefs.set
