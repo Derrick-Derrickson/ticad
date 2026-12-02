@@ -1301,6 +1301,7 @@ impl<'a> WinitViewportHost<'a> {
         if let Some(info) = raw.viewports.get_mut(&vp_id) {
             info.events.append(&mut child.viewport_info.events);
             child.viewport_info = info.clone();
+            child.viewport_info.events.clear();
         } else {
             raw.viewports
                 .insert(vp_id, std::mem::take(&mut child.viewport_info));
