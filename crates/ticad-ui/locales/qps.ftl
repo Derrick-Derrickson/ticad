@@ -56,6 +56,47 @@ table-filter-clear-glyph = [× ··]
 table-filter-empty = [Ńǿ řǿẇş ḿȧŧċħ "{ $query }". ·········]
 table-empty-default = [Ńǿ īŧḗḿş ŧǿ ƌīşƥŀȧẏ. ·········]
 
+## Status bar and message bar (T2.006)
+
+# Cursor coordinates in the status bar
+status-cursor = [Ẋ: { $x }  Ŷ: { $y } ····]
+
+# Cursor coordinates placeholder in the status bar when cursor is outside the canvas
+status-cursor-empty = [Ẋ: --  Ŷ: -- ····]
+
+# Relative cursor delta and distance in the status bar
+status-delta = [ƌẊ: { $dx }  ƌŶ: { $dy }  Ɗ: { $dist } ····]
+
+# Active snap grid spacing in the status bar
+status-grid = [Ɠřīƌ: { $grid } ····]
+
+# Status bar label when snap grid is disabled
+status-grid-off = [Ɠřīƌ: Ǿƒƒ ····]
+
+# Default active tool or mode label in the status bar when no tool is active
+status-mode-select = [Şḗŀḗċŧ ····]
+
+# Number of unrouted nets shown in the status bar
+status-unrouted = [Ŭƞřǿŭŧḗƌ: { $count } ·····]
+
+# Status bar indicator when running with a software GPU renderer
+status-software-renderer = [Şǿƒŧẇȧřḗ řḗƞƌḗřḗř ········]
+
+# Button in the status bar to cancel a running background job
+status-job-cancel = [Ƈȧƞċḗŀ ····]
+
+# Severity badge for an informational message bar
+msg-badge-info = [Īƞƒǿ ···]
+
+# Severity badge for a warning message bar
+msg-badge-warning = [Ẇȧřƞīƞɠ ····]
+
+# Severity badge for an error message bar
+msg-badge-error = [Ḗřřǿř ···]
+
+# Button to dismiss a non-modal message bar
+msg-dismiss = [Ɗīşḿīşş ····]
+
 ## Shell regions and accessibility (T2.036)
 
 region-menubar = [Mḗƞŭ ƀȧř ···]
