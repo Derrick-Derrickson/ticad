@@ -18,6 +18,7 @@ pub mod pick;
 pub mod props;
 pub mod registry;
 pub mod repeat;
+pub mod rotation;
 pub mod selection;
 pub mod state;
 pub mod theme;
