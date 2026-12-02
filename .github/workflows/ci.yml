@@ -56,6 +56,8 @@ jobs:
         run: python3 scripts/reqs_lint.py docs/requirements/source/*.md
       - name: Operating-system code only in the platform layer
         run: python3 scripts/platform_lint.py
+      - name: UI design guide lint for colours and strings
+        run: python3 scripts/uig_lint.py
       - name: Architecture covers every requirement
         run: python3 scripts/arch_coverage.py
       - name: Build (with the python feature, so the scripting path compiles)
