@@ -165,3 +165,74 @@ fn pan_recomposites_without_geometry_pass() {
     let bg = img.pixel(0, 0);
     assert!(img.rgba.as_chunks::<4>().0.iter().any(|p| p != &bg), "pending composite is blank");
 }
+
+#[test]
+fn pan_under_tight_budget_recomposites_without_geometry_pass() {
+    let Some(gpu) = open_gpu() else { return };
+    let (board, _) = ticad_model::load(BOARD).expect("load board");
+    let scene = Scene::build(&board, &ticad_model::font::FontDb::none());
+    let gs = gpu.upload(&scene);
+    let view0 = ViewRequest { tokens: Some(400), ..Default::default() }.resolve(&board, &TokenModel::default());
+    let params = CompositeParams::from_view(&view0);
+    let target = gpu.target(view0.px.0, view0.px.1);
+
+    // Count active geometry layers by doing a warm-up draw with an unbounded cache.
+    let mut probe = LayerCache::new();
+    let active_layers = probe.draw(&gpu, &gs, &view0, &params, &target).geometry_passes as usize;
+    assert!(active_layers >= 4, "expected multiple geometry layers, got {active_layers}");
+
+    let base_bytes = active_layers * (view0.px.0 as usize) * (view0.px.1 as usize) * 4;
+
+    // 1. Reduced-resolution regime (budget < base_bytes, scale ~ 0.5 < SMALL_ZOOM_MIN):
+    // panning must still re-composite with 0 geometry passes and stay within budget.
+    let tight_budget = (base_bytes / 4).max(4096);
+    let mut tight_cache = LayerCache::with_budget(tight_budget);
+    let mut view = view0.clone();
+    let s1 = tight_cache.draw(&gpu, &gs, &view, &params, &target);
+    assert_eq!(s1.geometry_passes as usize, active_layers);
+    assert!(tight_cache.memory_bytes() <= tight_budget);
+
+    view.center_mm.0 += view.mm_per_px() * 2.0;
+    view.center_mm.1 += view.mm_per_px() * 2.0;
+    let s2 = tight_cache.draw(&gpu, &gs, &view, &params, &target);
+    assert_eq!(s2.geometry_passes, 0, "pan under reduced-resolution budget should not redraw geometry");
+    assert_eq!(s2.composite_passes, 1);
+
+    // 2. Tight-overscan regime (base_bytes < budget < full overscan):
+    // panning by 1 px must still re-composite with 0 geometry passes.
+    let mid_budget = base_bytes + base_bytes / 4;
+    let mut mid_cache = LayerCache::with_budget(mid_budget);
+    let mut view_mid = view0.clone();
+    let m1 = mid_cache.draw(&gpu, &gs, &view_mid, &params, &target);
+    assert_eq!(m1.geometry_passes as usize, active_layers);
+    assert!(mid_cache.memory_bytes() <= mid_budget);
+
+    view_mid.center_mm.0 += view_mid.mm_per_px();
+    view_mid.center_mm.1 += view_mid.mm_per_px();
+    let m2 = mid_cache.draw(&gpu, &gs, &view_mid, &params, &target);
+    assert_eq!(m2.geometry_passes, 0, "1 px pan under tight overscan budget should not redraw geometry");
+    assert_eq!(m2.composite_passes, 1);
+}
+
+#[test]
+fn reupload_scene_invalidates_stale_cache() {
+    let Some(gpu) = open_gpu() else { return };
+    let (board, _) = ticad_model::load(BOARD).expect("load board");
+    let scene = Scene::build(&board, &ticad_model::font::FontDb::none());
+    let gs1 = gpu.upload(&scene);
+    let view = ViewRequest { tokens: Some(400), ..Default::default() }.resolve(&board, &TokenModel::default());
+    let params = CompositeParams::from_view(&view);
+    let target = gpu.target(view.px.0, view.px.1);
+
+    let mut cache = LayerCache::new();
+    let s1 = cache.draw(&gpu, &gs1, &view, &params, &target);
+    assert!(s1.geometry_passes > 0);
+
+    let s2 = cache.draw(&gpu, &gs1, &view, &params, &target);
+    assert_eq!(s2.geometry_passes, 0);
+
+    // Re-uploading a GpuScene must automatically invalidate cached textures.
+    let gs2 = gpu.upload(&scene);
+    let s3 = cache.draw(&gpu, &gs2, &view, &params, &target);
+    assert!(s3.geometry_passes > 0, "re-uploaded GpuScene should re-render cached layers");
+}

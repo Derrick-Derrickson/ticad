@@ -66,8 +66,13 @@ struct GpuLayer {
     tris: Option<(wgpu::Buffer, u32)>,
 }
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_SCENE_GEN: AtomicU64 = AtomicU64::new(1);
+
 /// A scene resident on the GPU.
 pub struct GpuScene {
+    pub(crate) generation: u64,
     layers: Vec<GpuLayer>,
 }
 
@@ -170,7 +175,7 @@ impl Gpu {
                 GpuLayer { key: *k, caps, tris }
             })
             .collect();
-        GpuScene { layers }
+        GpuScene { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), layers }
     }
 
     /// Render a view offscreen and read back RGBA8 pixels.

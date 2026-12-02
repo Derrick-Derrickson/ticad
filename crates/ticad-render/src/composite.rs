@@ -73,6 +73,7 @@ struct MsaaScratch {
 struct CachedLayer {
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
+    scene_gen: u64,
     px: (u32, u32),
     center_mm: (f64, f64),
     size_mm: (f64, f64),
@@ -127,12 +128,19 @@ impl LayerCache {
     }
 
     /// Drop all cached layer textures.
+    ///
+    /// Note that [`LayerCache::draw`] automatically detects newly uploaded [`GpuScene`] instances
+    /// via their scene generation, so manual invalidation is only needed to release GPU memory
+    /// early or force a full re-render.
     pub fn invalidate(&mut self) {
         self.entries.clear();
         self.total_bytes = 0;
     }
 
     /// Render dirty layers to their cached textures (if needed) and composite to `target`.
+    ///
+    /// Cached entries are keyed on the [`GpuScene`] generation as well as view/highlight state,
+    /// so re-uploading a modified scene automatically triggers re-rendering of its layers.
     pub fn draw(&mut self, gpu: &Gpu, scene: &GpuScene, view: &View, params: &CompositeParams, target: &Target) -> PassStats {
         let visible = params.ordered_visible();
         let active: Vec<(&CompositeLayerParam, usize)> = visible
@@ -141,6 +149,7 @@ impl LayerCache {
             .collect();
 
         let (cache_px, cache_size_mm) = plan_cache_region(view, active.len(), self.memory_budget_bytes);
+        let planned_px_mm = cache_size_mm.0 / cache_px.0 as f64;
         let mut stats = PassStats::default();
         let mut enc = gpu.device.create_command_encoder(&Default::default());
 
@@ -152,7 +161,7 @@ impl LayerCache {
             let valid = self
                 .entries
                 .get(&param.layer)
-                .is_some_and(|e| is_entry_valid(e, view, param.color));
+                .is_some_and(|e| is_entry_valid(e, scene.generation, view, planned_px_mm, param.color));
             if valid {
                 if let Some(e) = self.entries.get_mut(&param.layer) {
                     e.last_used = clock;
@@ -166,7 +175,7 @@ impl LayerCache {
             self.ensure_msaa(gpu, cache_px);
             let msaa_view = &self.msaa.as_ref().expect("msaa scratch").view;
 
-            let px_mm = (cache_size_mm.0 / cache_px.0 as f64) as f32;
+            let px_mm = planned_px_mm as f32;
             let origin = [
                 (view.center_mm.0 - cache_size_mm.0 / 2.0) as f32,
                 (view.center_mm.1 - cache_size_mm.1 / 2.0) as f32,
@@ -174,6 +183,10 @@ impl LayerCache {
             let scale = [(2.0 / cache_size_mm.0) as f32, (-2.0 / cache_size_mm.1) as f32];
 
             for (param, idx) in dirty {
+                // When highlight is off, cache layers in opaque white and tint during compositing
+                // so colour/opacity changes avoid re-rendering geometry. Note: if a layer colour
+                // has alpha < 1, overlapping shapes within that layer will not accumulate alpha
+                // the way the direct render path does.
                 let (color, baked_color) = if view.highlight_net != 0 {
                     (param.color, Some(param.color))
                 } else {
@@ -189,7 +202,7 @@ impl LayerCache {
                     dim_others: view.dim_others,
                     _pad: 0.0,
                 };
-                let entry = create_cached_layer(gpu, cache_px, view, cache_size_mm, baked_color, clock);
+                let entry = create_cached_layer(gpu, scene.generation, cache_px, view, cache_size_mm, baked_color, clock);
                 gpu.encode_layer_pass(&mut enc, scene, idx, &lu, msaa_view, &entry.view);
                 stats.geometry_passes += 1;
                 if let Some(old) = self.entries.insert(param.layer, entry) {
@@ -251,7 +264,7 @@ impl LayerCache {
             .filter(|(_, e)| e.last_used < current_clock)
             .map(|(k, e)| (e.last_used, *k))
             .collect();
-        candidates.sort_by_key(|(used, _)| *used);
+        candidates.sort_by_key(|(used, layer)| (*used, *layer));
         for (_, key) in candidates {
             if self.total_bytes <= self.memory_budget_bytes {
                 break;
@@ -292,6 +305,7 @@ impl LayerCache {
 
 fn create_cached_layer(
     gpu: &Gpu,
+    scene_gen: u64,
     px: (u32, u32),
     view: &View,
     size_mm: (f64, f64),
@@ -312,6 +326,7 @@ fn create_cached_layer(
     CachedLayer {
         _tex: tex,
         view: tex_view,
+        scene_gen,
         px,
         center_mm: view.center_mm,
         size_mm,
@@ -343,17 +358,32 @@ pub(crate) fn plan_cache_region(view: &View, active_layers: usize, budget_bytes:
 
     let base_bytes = n.saturating_mul(w as usize).saturating_mul(h as usize).saturating_mul(4);
     if base_bytes <= budget_bytes {
-        return ((w, h), view.size_mm);
+        // Budget allows full view resolution with a smaller overscan margin.
+        let scale = (budget_bytes as f64 / base_bytes as f64).sqrt();
+        let cw = ((w as f64 * scale).floor() as u32).clamp(w, ow);
+        let ch = ((h as f64 * scale).floor() as u32).clamp(h, oh);
+        let sx = view.size_mm.0 * (cw as f64 / w as f64);
+        let sy = view.size_mm.1 * (ch as f64 / h as f64);
+        return ((cw, ch), (sx, sy));
     }
 
-    let scale = (budget_bytes as f64 / base_bytes as f64).sqrt();
-    let cw = ((w as f64 * scale).floor() as u32).max(1);
-    let ch = ((h as f64 * scale).floor() as u32).max(1);
-    ((cw, ch), view.size_mm)
+    // Budget forces reduced resolution: keep a modest overscan margin so panning
+    // still re-composites without redrawing geometry.
+    let tight_pad_x = (w / 20).max(1).min(MAX_OVERSCAN_PX / 2);
+    let tight_pad_y = (h / 20).max(1).min(MAX_OVERSCAN_PX / 2);
+    let tw = w + 2 * tight_pad_x;
+    let th = h + 2 * tight_pad_y;
+    let tight_bytes = n.saturating_mul(tw as usize).saturating_mul(th as usize).saturating_mul(4);
+    let scale = (budget_bytes as f64 / tight_bytes as f64).sqrt();
+    let cw = ((tw as f64 * scale).floor() as u32).max(1);
+    let ch = ((th as f64 * scale).floor() as u32).max(1);
+    let sx = view.size_mm.0 * (tw as f64 / w as f64);
+    let sy = view.size_mm.1 * (th as f64 / h as f64);
+    ((cw, ch), (sx, sy))
 }
 
-fn is_entry_valid(entry: &CachedLayer, view: &View, color: [f32; 4]) -> bool {
-    if entry.highlight_net != view.highlight_net {
+fn is_entry_valid(entry: &CachedLayer, scene_gen: u64, view: &View, planned_px_mm: f64, color: [f32; 4]) -> bool {
+    if entry.scene_gen != scene_gen || entry.highlight_net != view.highlight_net {
         return false;
     }
     if view.highlight_net != 0
@@ -365,8 +395,7 @@ fn is_entry_valid(entry: &CachedLayer, view: &View, color: [f32; 4]) -> bool {
     }
 
     let entry_px_mm = entry.size_mm.0 / entry.px.0 as f64;
-    let view_px_mm = view.size_mm.0 / view.px.0.max(1) as f64;
-    let zoom_ratio = view_px_mm / entry_px_mm;
+    let zoom_ratio = planned_px_mm / entry_px_mm;
     if !(SMALL_ZOOM_MIN..=SMALL_ZOOM_MAX).contains(&zoom_ratio) {
         return false;
     }
@@ -438,9 +467,32 @@ mod tests {
             highlight_color: [1.0; 4],
             dim_others: 0.6,
         };
-        let ((cw, ch), _) = plan_cache_region(&view, 50, DEFAULT_MEMORY_BUDGET_BYTES);
+        let ((cw, ch), (sx, sy)) = plan_cache_region(&view, 50, DEFAULT_MEMORY_BUDGET_BYTES);
         let total = 50usize * (cw as usize) * (ch as usize) * 4;
         assert!(total <= DEFAULT_MEMORY_BUDGET_BYTES, "total {total} exceeds budget");
+        assert!(cw < view.px.0 && ch < view.px.1, "expected reduced resolution");
+        assert!(sx > view.size_mm.0 && sy > view.size_mm.1, "expected overscan margin");
+    }
+
+    #[test]
+    fn tight_overscan_uses_remaining_budget() {
+        let view = View {
+            center_mm: (0.0, 0.0),
+            size_mm: (100.0, 100.0),
+            px: (1920, 1080),
+            layers: vec![],
+            background: [0.0; 3],
+            highlight_net: 0,
+            highlight_color: [1.0; 4],
+            dim_others: 0.6,
+        };
+        // 20 layers at 1080p: base is ~166 MB, full overscan is ~310 MB, so 256 MiB
+        // fits base resolution plus a smaller overscan margin.
+        let ((cw, ch), (sx, sy)) = plan_cache_region(&view, 20, DEFAULT_MEMORY_BUDGET_BYTES);
+        let total = 20usize * (cw as usize) * (ch as usize) * 4;
+        assert!(total <= DEFAULT_MEMORY_BUDGET_BYTES, "total {total} exceeds budget");
+        assert!(cw > view.px.0 && ch > view.px.1, "expected partial overscan, got {cw}x{ch}");
+        assert!(sx > view.size_mm.0 && sy > view.size_mm.1, "expected overscan margin in mm");
     }
 
     #[test]
