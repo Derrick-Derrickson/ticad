@@ -66,8 +66,7 @@ impl JournalFs for RealJournalFs {
     fn create_new(&self, path: &Path) -> io::Result<Box<dyn JournalFile>> {
         let f = OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .open(path)?;
         Ok(Box::new(RealJournalFile(f)))
     }
@@ -290,10 +289,11 @@ impl Journal {
         })
     }
 
-    /// Check whether an existing journal beside `board_path` is safe to overwrite/append to:
-    /// returns `Ok(())` when absent (without creating any file), removes an empty matching
-    /// leftover journal, and returns `Err` (leaving the file untouched) if corrupt, mismatched,
-    /// or containing unrecovered records.
+    /// Check whether an existing journal beside `board_path` is safe to replace:
+    /// returns `Ok(())` when absent (without creating any file), removes a header-only or
+    /// torn/short header-only leftover journal (which holds no records to recover), and returns
+    /// `Err` (leaving the file untouched) if it has records/trailing bytes or a corrupt header
+    /// with trailing bytes.
     pub fn check_existing_with_fs(
         board_path: impl AsRef<Path>,
         board_hash: [u8; 32],
@@ -306,6 +306,9 @@ impl Journal {
         let bytes = fs
             .read_all(&path)
             .map_err(|e| JournalError::Io(path.clone(), e))?;
+        if bytes.len() <= HEADER_LEN {
+            return Self::remove_with_fs(board_path, fs);
+        }
         let header = decode_header(&bytes)?;
         if header.board_hash != board_hash {
             return Err(JournalError::BoardMismatch {
@@ -314,10 +317,7 @@ impl Journal {
                 actual: header.board_hash,
             });
         }
-        if bytes.len() > HEADER_LEN {
-            return Err(JournalError::UnrecoveredRecords { path });
-        }
-        Self::remove_with_fs(board_path, fs)
+        Err(JournalError::UnrecoveredRecords { path })
     }
 
     pub fn path(&self) -> &Path {
@@ -378,6 +378,11 @@ impl Journal {
             start_rev: new_rev,
         });
         {
+            if self.fs.exists(&tmp_path) {
+                self.fs
+                    .remove_file(&tmp_path)
+                    .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
+            }
             let mut tmp_file = self
                 .fs
                 .create_new(&tmp_path)
