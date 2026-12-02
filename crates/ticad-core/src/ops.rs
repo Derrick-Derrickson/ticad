@@ -943,6 +943,10 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             Value::Str(std::mem::replace(&mut b.stack.copper_finish, text))
         }
         "stack.via_plating" => length!(b.stack.via_plating),
+        "stack.symmetric" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            Value::Bool(std::mem::replace(&mut b.stack.symmetric, v))
+        }
         // The board's custom design rules (`.kicad_dru` text), replaced as a whole.
         "rules.custom_text" => {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
