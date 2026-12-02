@@ -196,6 +196,8 @@ fn reflect_round_trip_existing_kinds() {
         ("Anti_Pad", "F.Cu:circle:1.4mm"),
         ("Thermal_Shape", "F.Cu:rect:1.6x1.2mm"),
         ("Keepout_Shape", "F.Cu:oval:1.8x1.2mm"),
+        ("Drill_Tolerance", "+0.05/-0.02"),
+        ("Drill_Symbol", "X"),
     ] {
         v.set(k, Value::Str(val.into())).unwrap();
     }
@@ -238,6 +240,8 @@ fn reflect_round_trip_existing_kinds() {
     }
     p.set("Drill_Size", Value::Size(3, 4)).unwrap();
     p.set("Drill_Offset", Value::Point(Point { x: 1, y: 2 })).unwrap();
+    p.set("Drill_Tolerance", Value::Str("+0.05/-0.02".into())).unwrap();
+    p.set("Drill_Symbol", Value::Str("X".into())).unwrap();
     transfer(&pad(), &p);
     transfer(&p, &pad());
 

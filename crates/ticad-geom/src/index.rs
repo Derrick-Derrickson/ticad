@@ -1205,6 +1205,11 @@ impl ItemIndex {
         &self.copper
     }
 
+    /// Shared handle to the copper index this item index was built over.
+    pub fn copper_arc(&self) -> Arc<CopperIndex> {
+        Arc::clone(&self.copper)
+    }
+
     /// Number of copper items; they have ids `0..copper_count()`.
     pub fn copper_count(&self) -> usize {
         self.copper.items.len()
