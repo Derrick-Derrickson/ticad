@@ -87,6 +87,64 @@ fn first_via(tb: &TempBoard) -> String {
     b.vias.iter().next().expect("board has a via").uuid.clone()
 }
 
+fn set_undo_redo_and_reload(tb: &TempBoard, target: &str, prop: &str, value: &str, expected: &str) {
+    let reg = Arc::new(registry());
+    let mut e = open(&tb.file);
+    e.set_dispatch(reg.clone());
+    let before = get(&tb.file, target, prop);
+    let reply = reg.invoke(&mut e, "object.set", Params::new().text("target", target).text("props", &format!("{prop}={value}")));
+    assert!(!reply.is_error, "object.set {target} {prop}={value}: {}", reply.text);
+    assert_eq!(reg.invoke(&mut e, "object.get", Params::new().text("target", target).text("prop", prop)).text, expected);
+    e.undo().expect("undo");
+    assert_eq!(reg.invoke(&mut e, "object.get", Params::new().text("target", target).text("prop", prop)).text, before);
+    e.redo().expect("redo");
+    assert_eq!(reg.invoke(&mut e, "object.get", Params::new().text("target", target).text("prop", prop)).text, expected);
+    let saved = tb.dir.join("reloaded.kicad_pcb");
+    e.save(Some(&saved)).expect("save");
+    assert_eq!(get(&saved, target, prop), expected);
+}
+
+// req: REQ_LIB_006
+#[test]
+fn req_lib_006_set_anti_pad_by_command() {
+    let tb = TempBoard::copy_of(BOARD);
+    let via = first_via(&tb);
+    assert_eq!(set_then_read(&tb, "U3.7", "Anti_Pad=F.Cu:circle:1.4mm,B.Cu:rect:1.6x1.2mm", "Anti_Pad"), "F.Cu:circle:1.4,B.Cu:rect:1.6x1.2");
+    assert_eq!(set_then_read(&tb, &via, "Anti_Pad=F.Cu:roundrect:1.5x1.5:0.25", "Anti_Pad"), "F.Cu:roundrect:1.5:0.25");
+    assert_eq!(set_then_read(&tb, "U3.7", "Anti_Pad=F.Cu:circle:1.4mm Anti_Pad=", "Anti_Pad"), "");
+    assert!(set_refused(&tb, "U3.7", "Anti_Pad=F.Mask:circle:1.4mm").contains("Anti_Pad"));
+    assert!(set_refused(&tb, "U3.7", "Anti_Pad=F.Cu:star:1.4mm").contains("Anti_Pad"));
+    set_undo_redo_and_reload(&tb, "U3.7", "Anti_Pad", "F.Cu:circle:1.4mm", "F.Cu:circle:1.4");
+}
+
+// req: REQ_LIB_007
+#[test]
+fn req_lib_007_set_thermal_shape_by_command() {
+    let tb = TempBoard::copy_of(BOARD);
+    let via = first_via(&tb);
+    assert_eq!(set_then_read(&tb, "U3.7", "Thermal_Shape=F.Cu:rect:1.6x1.6mm", "Thermal_Shape"), "F.Cu:rect:1.6");
+    assert_eq!(set_then_read(&tb, &via, "Thermal_Shape=B.Cu:oval:1.8x1.2mm", "Thermal_Shape"), "B.Cu:oval:1.8x1.2");
+    assert_eq!(set_then_read(&tb, "U3.7", "Thermal_Shape=F.Cu:rect:1.6mm Thermal_Shape=", "Thermal_Shape"), "");
+    assert!(set_refused(&tb, "U3.7", "Thermal_Shape=F.SilkS:rect:1.6mm").contains("Thermal_Shape"));
+    set_undo_redo_and_reload(&tb, &via, "Thermal_Shape", "B.Cu:oval:1.8x1.2mm", "B.Cu:oval:1.8x1.2");
+}
+
+// req: REQ_LIB_008
+#[test]
+fn req_lib_008_set_keepout_shape_by_command() {
+    let tb = TempBoard::copy_of(BOARD);
+    let via = first_via(&tb);
+    assert_eq!(
+        set_then_read(&tb, "U3.7", "Keepout_Shape=F.Cu:chamfered_rect:2x1.5mm:0.25:0.1:15", "Keepout_Shape"),
+        "F.Cu:chamfered_rect:2x1.5:0.25:0.1:15"
+    );
+    assert_eq!(set_then_read(&tb, &via, "Keepout_Shape=F.Cu:circle:2.0mm", "Keepout_Shape"), "F.Cu:circle:2");
+    // Setting one extra shape leaves the others on the same layer intact.
+    assert_eq!(set_then_read(&tb, "U3.7", "Anti_Pad=F.Cu:circle:1.4mm Keepout_Shape=F.Cu:rect:2mm", "Anti_Pad"), "F.Cu:circle:1.4");
+    assert!(set_refused(&tb, "U3.7", "Keepout_Shape=Edge.Cuts:circle:2mm").contains("Keepout_Shape"));
+    set_undo_redo_and_reload(&tb, "U3.7", "Keepout_Shape", "F.Cu:circle:2.0mm", "F.Cu:circle:2");
+}
+
 // req: REQ_LIB_005
 #[test]
 fn req_lib_005_set_padstack_mode_by_command() {
@@ -210,7 +268,7 @@ fn check_padstack<T: Reflect>(ps: &Padstack) {
     let fields: &[(&str, Cover)] = &[
         ("mode", Cover::Prop("Padstack_Mode")),
         ("layers", Cover::Prop("Layer_Size")),
-        ("extra", Cover::Exempt("per-layer anti-pad, thermal and keep-out shapes are REQ_LIB_006 (T1.083), with no property in this stage")),
+        ("extra", Cover::Prop("Anti_Pad")),
         ("back_drill.top", Cover::Prop("Backdrill_Top")),
         ("back_drill.bottom", Cover::Prop("Backdrill_Bottom")),
         ("post_machining.top", Cover::Prop("Post_Machining_Top")),
@@ -225,6 +283,9 @@ fn check_padstack<T: Reflect>(ps: &Padstack) {
             Cover::Prop(p) => assert!(T::property(p).is_some(), "padstack field {field}: {} has no property {p}", std::any::type_name::<T>()),
             Cover::Exempt(why) => assert!(!why.is_empty(), "padstack field {field} is exempt without a reason"),
         }
+    }
+    for p in ["Thermal_Shape", "Keepout_Shape"] {
+        assert!(T::property(p).is_some(), "padstack field extra: {} has no property {p}", std::any::type_name::<T>());
     }
 }
 

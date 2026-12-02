@@ -12,7 +12,7 @@ use crate::item::ItemKind;
 use crate::layer::{LayerId, LayerSet};
 use crate::numeric::{parse_length, LengthUnit};
 use crate::padshape::PadShapeDef;
-use crate::padstack::{BackDrillCut, BackDrillStop, Face, LayerShape, Padstack, PadstackMode, PostMachining, PostMachiningMode, TestPoint, TestPointKind};
+use crate::padstack::{BackDrillCut, BackDrillStop, Face, LayerExtra, LayerShape, Padstack, PadstackMode, PostMachining, PostMachiningMode, TestPoint, TestPointKind};
 use crate::region::BoardRegion;
 use crate::stack::{LayerUid, Stackup};
 use crate::variant::Variant;
@@ -501,6 +501,155 @@ fn mark_parse(property: &'static str, s: &str) -> Result<Option<TestPoint>, Valu
     Ok(Some(TestPoint { kind, layer }))
 }
 
+#[derive(Clone, Copy)]
+enum ExtraKind {
+    AntiPad,
+    Thermal,
+    Keepout,
+}
+
+fn extra_slot(e: &mut LayerExtra, kind: ExtraKind) -> &mut Option<LayerShape> {
+    match kind {
+        ExtraKind::AntiPad => &mut e.anti_pad,
+        ExtraKind::Thermal => &mut e.thermal,
+        ExtraKind::Keepout => &mut e.keepout,
+    }
+}
+
+fn extra_slot_ref(e: &LayerExtra, kind: ExtraKind) -> Option<&LayerShape> {
+    match kind {
+        ExtraKind::AntiPad => e.anti_pad.as_ref(),
+        ExtraKind::Thermal => e.thermal.as_ref(),
+        ExtraKind::Keepout => e.keepout.as_ref(),
+    }
+}
+
+fn fmt_ratio(x: f64) -> String {
+    let s = format!("{x:.6}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() || s == "-0" { "0".to_owned() } else { s.to_owned() }
+}
+
+fn format_layer_shape(s: &LayerShape) -> String {
+    let size = if s.size.0 == s.size.1 { fmt_mm(s.size.0) } else { format!("{}x{}", fmt_mm(s.size.0), fmt_mm(s.size.1)) };
+    match &s.shape {
+        PadShape::Circle => format!("circle:{size}"),
+        PadShape::Oval => format!("oval:{size}"),
+        PadShape::RoundRect { rratio } => format!("roundrect:{size}:{}", fmt_ratio(*rratio)),
+        PadShape::ChamferedRect { rratio, chamfer_ratio, corners } => {
+            format!("chamfered_rect:{size}:{}:{}:{corners}", fmt_ratio(*rratio), fmt_ratio(*chamfer_ratio))
+        }
+        _ => format!("rect:{size}"),
+    }
+}
+
+/// Per-layer anti-pad, thermal or keep-out shapes as `F.Cu:circle:1.4,B.Cu:rect:1.6x1.2`
+/// (REQ_LIB_006, REQ_LIB_007, REQ_LIB_008). Empty when unset.
+fn extra_shapes_get(ps: &Padstack, kind: ExtraKind) -> String {
+    ps.extra
+        .iter()
+        .filter_map(|(l, e)| extra_slot_ref(e, kind).map(|s| format!("{}:{}", l.name(), format_layer_shape(s))))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn parse_shape_size(property: &'static str, s: &str) -> Result<(Nm, Nm), ValueError> {
+    let dims = match s.split_once('x') {
+        Some((w, h)) => (len_parse(property, w)?, len_parse(property, h)?),
+        None => {
+            let d = len_parse(property, s)?;
+            (d, d)
+        }
+    };
+    if dims.0 <= 0 || dims.1 <= 0 {
+        return Err(invalid(property, s));
+    }
+    Ok(dims)
+}
+
+fn parse_ratio(property: &'static str, s: &str) -> Result<f64, ValueError> {
+    s.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(|| invalid(property, s))
+}
+
+fn parse_layer_shape(property: &'static str, spec: &str) -> Result<LayerShape, ValueError> {
+    let parts: Vec<&str> = spec.split(':').collect();
+    let (shape, sz) = match parts.as_slice() {
+        ["circle", sz] => (PadShape::Circle, sz),
+        ["rect", sz] => (PadShape::Rect, sz),
+        ["oval", sz] => (PadShape::Oval, sz),
+        ["roundrect", sz] => (PadShape::RoundRect { rratio: 0.25 }, sz),
+        ["roundrect", sz, rr] => (PadShape::RoundRect { rratio: parse_ratio(property, rr)? }, sz),
+        ["chamfered_rect", sz, rr, cr] => {
+            (PadShape::ChamferedRect { rratio: parse_ratio(property, rr)?, chamfer_ratio: parse_ratio(property, cr)?, corners: 0 }, sz)
+        }
+        ["chamfered_rect", sz, rr, cr, c] => {
+            let corners = c.parse::<u8>().map_err(|_| invalid(property, spec))?;
+            (PadShape::ChamferedRect { rratio: parse_ratio(property, rr)?, chamfer_ratio: parse_ratio(property, cr)?, corners }, sz)
+        }
+        _ => return Err(invalid(property, spec)),
+    };
+    Ok(LayerShape { shape, size: parse_shape_size(property, sz)? })
+}
+
+fn extra_shapes_set(property: &'static str, ps: &mut Padstack, kind: ExtraKind, s: &str) -> Result<(), ValueError> {
+    let mut parsed = Vec::new();
+    if !s.is_empty() {
+        for part in s.split(',') {
+            let (name, spec) = part.split_once(':').ok_or_else(|| invalid(property, s))?;
+            let layer = LayerId::from_name(name).filter(|l| l.is_copper()).ok_or_else(|| invalid(property, s))?;
+            let shape = parse_layer_shape(property, spec)?;
+            parsed.retain(|(l, _)| *l != layer);
+            parsed.push((layer, shape));
+        }
+    }
+    for (_, e) in &mut ps.extra {
+        *extra_slot(e, kind) = None;
+    }
+    for (layer, shape) in parsed {
+        if let Some((_, e)) = ps.extra.iter_mut().find(|(l, _)| *l == layer) {
+            *extra_slot(e, kind) = Some(shape);
+        } else {
+            let mut e = LayerExtra::default();
+            *extra_slot(&mut e, kind) = Some(shape);
+            ps.extra.push((layer, e));
+        }
+    }
+    ps.extra.retain(|(_, e)| *e != LayerExtra::default());
+    Ok(())
+}
+
+/// Per-layer extra shape (`Anti_Pad`, `Thermal_Shape`, `Keepout_Shape`) on a pad or via.
+macro_rules! extra_shape {
+    ($name:literal, $f:ident, $kind:expr) => {
+        Property {
+            name: $name,
+            ty: ValueType::Str,
+            unit: Unit::None,
+            get: |t| Value::Str(extra_shapes_get(&t.$f, $kind)),
+            set: Some(|t, v| {
+                let Value::Str(s) = v else { return Err(wrong($name, ValueType::Str)) };
+                extra_shapes_set($name, &mut t.$f, $kind, &s)
+            }),
+        }
+    };
+}
+
+/// Per-layer extra shape directly on `Padstack`.
+macro_rules! padstack_extra_shape {
+    ($name:literal, $kind:expr) => {
+        Property {
+            name: $name,
+            ty: ValueType::Str,
+            unit: Unit::None,
+            get: |t| Value::Str(extra_shapes_get(t, $kind)),
+            set: Some(|t, v| {
+                let Value::Str(s) = v else { return Err(wrong($name, ValueType::Str)) };
+                extra_shapes_set($name, t, $kind, &s)
+            }),
+        }
+    };
+}
+
 impl Reflect for Track {
     const KIND: ItemKind = ItemKind::Track;
     fn properties() -> &'static [Property<Track>] {
@@ -546,7 +695,7 @@ impl Reflect for Track {
 impl Reflect for Via {
     const KIND: ItemKind = ItemKind::Via;
     fn properties() -> &'static [Property<Via>] {
-        static P: [Property<Via>; 15] = [
+        static P: [Property<Via>; 18] = [
             rw!("Position", Point, Length, pos),
             rw!("Diameter", Length, Length, size),
             rw!("Drill", Length, Length, drill),
@@ -594,6 +743,9 @@ impl Reflect for Via {
             backdrill!("Backdrill_Bottom", padstack, bottom),
             post_machining!("Post_Machining_Top", padstack, Face::Top),
             post_machining!("Post_Machining_Bottom", padstack, Face::Bottom),
+            extra_shape!("Anti_Pad", padstack, ExtraKind::AntiPad),
+            extra_shape!("Thermal_Shape", padstack, ExtraKind::Thermal),
+            extra_shape!("Keepout_Shape", padstack, ExtraKind::Keepout),
             Property {
                 name: "Test_Point",
                 ty: ValueType::Str,
@@ -613,7 +765,7 @@ impl Reflect for Via {
 impl Reflect for Pad {
     const KIND: ItemKind = ItemKind::Pad;
     fn properties() -> &'static [Property<Pad>] {
-        static P: [Property<Pad>; 30] = [
+        static P: [Property<Pad>; 33] = [
             rw!("Number", Str, None, number),
             Property {
                 name: "Pad_Type",
@@ -735,6 +887,9 @@ impl Reflect for Pad {
             backdrill!("Backdrill_Bottom", padstack, bottom),
             post_machining!("Post_Machining_Top", padstack, Face::Top),
             post_machining!("Post_Machining_Bottom", padstack, Face::Bottom),
+            extra_shape!("Anti_Pad", padstack, ExtraKind::AntiPad),
+            extra_shape!("Thermal_Shape", padstack, ExtraKind::Thermal),
+            extra_shape!("Keepout_Shape", padstack, ExtraKind::Keepout),
             // A pad's mark is its fab property (`test_point`); the padstack holds the side and kind.
             Property {
                 name: "Test_Point",
@@ -963,7 +1118,7 @@ uuid_only! {
 impl Reflect for Padstack {
     const KIND: ItemKind = ItemKind::Padstack;
     fn properties() -> &'static [Property<Padstack>] {
-        static P: [Property<Padstack>; 2] = [
+        static P: [Property<Padstack>; 5] = [
             Property {
                 name: "Padstack_Mode",
                 ty: ValueType::Str,
@@ -975,6 +1130,9 @@ impl Reflect for Padstack {
                     Ok(())
                 }),
             },
+            padstack_extra_shape!("Anti_Pad", ExtraKind::AntiPad),
+            padstack_extra_shape!("Thermal_Shape", ExtraKind::Thermal),
+            padstack_extra_shape!("Keepout_Shape", ExtraKind::Keepout),
             ro_uuid!(),
         ];
         &P
