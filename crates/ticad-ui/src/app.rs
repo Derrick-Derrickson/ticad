@@ -330,6 +330,7 @@ pub struct Shell {
     canvas_overlay_slot: Option<CanvasOverlaySlot>,
     pub regions: RegionRects,
     pub latency: ShellLatency,
+    pub palette: crate::palette::CommandPalette,
 }
 
 impl Shell {
@@ -366,6 +367,7 @@ impl Shell {
             canvas_overlay_slot: None,
             regions: RegionRects::default(),
             latency,
+            palette: crate::palette::CommandPalette::new(),
         }
     }
 
@@ -808,10 +810,25 @@ impl Core {
         let mut view_changed = false;
 
         let mut out = self.egui_ctx.clone().run_ui(raw, |root| {
+            let open_palette = root.ctx().input_mut(|i| {
+                i.consume_key(
+                    egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+                    egui::Key::P,
+                ) || i.consume_key(
+                    egui::Modifiers::CTRL | egui::Modifiers::ALT,
+                    egui::Key::I,
+                )
+            });
+            if open_palette {
+                shell.palette.open();
+            }
             let (wc, vd, vc) = shell.draw_ui(root, canvas_tex);
             want_canvas = wc;
             view_for_draw = vd;
             view_changed = vc;
+            shell
+                .palette
+                .draw(root.ctx(), &mut shell.state, &shell.regions);
             if shell.latency.overlay_visible() {
                 shell
                     .latency

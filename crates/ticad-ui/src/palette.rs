@@ -1,0 +1,882 @@
+//! Command palette overlay and parameter stepping (T2.033, REQ_UI_198, UIG-076..079, UIG-081).
+
+use crate::app::{RegionRects, ShellState};
+use crate::tokens::Tokens;
+use ticad_edit::params::bind;
+use ticad_edit::tl::usage;
+use ticad_edit::{CommandSpec, ParamSpec, ParamType, Registry};
+use ticad_engine::command::{Params, Value};
+
+const PALETTE_GRID_WIDTH: f32 = 36.0;
+const MAX_RECENT: usize = 32;
+const MAX_LIST_HEIGHT: f32 = 340.0;
+
+/// One rendered row in the command palette results list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaletteRow {
+    pub id: String,
+    pub title: String,
+    pub menu: Option<String>,
+    pub bindings: Vec<String>,
+    pub tl_form: String,
+    pub icon: Option<String>,
+    pub enabled: bool,
+    pub disabled_reason: Option<String>,
+    pub score: u32,
+}
+
+/// Active parameter-stepping state when running a command with parameters (UIG-079).
+#[derive(Clone, Debug)]
+pub struct ParamStepping {
+    pub cmd_id: String,
+    pub cmd_title: String,
+    pub params: Vec<ParamSpec>,
+    pub values: Vec<String>,
+    pub current: usize,
+    focus_requested: bool,
+    pub error: Option<String>,
+}
+
+impl ParamStepping {
+    fn from_spec(spec: &CommandSpec) -> Self {
+        let values = spec.params.iter().map(default_value_text).collect();
+        Self {
+            cmd_id: spec.id.clone(),
+            cmd_title: spec.title.clone(),
+            params: spec.params.clone(),
+            values,
+            current: 0,
+            focus_requested: true,
+            error: None,
+        }
+    }
+
+    fn build_params(&self) -> Params {
+        let mut given = Params::new();
+        for (spec, val) in self.params.iter().zip(&self.values) {
+            let trimmed = val.trim();
+            if trimmed.is_empty() && (spec.default.is_some() || spec.keep) {
+                continue;
+            }
+            if !trimmed.is_empty() {
+                given.0.insert(spec.name.clone(), Value::Text(val.clone()));
+            }
+        }
+        given
+    }
+}
+
+fn default_value_text(p: &ParamSpec) -> String {
+    match &p.default {
+        Some(Value::Text(s)) => s.clone(),
+        Some(Value::Int(i)) => i.to_string(),
+        Some(Value::Num(n)) | Some(Value::Angle(n)) => n.to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        Some(Value::Length(nm)) => ticad_model::units::fmt_mm(*nm),
+        None => String::new(),
+    }
+}
+
+/// Command palette overlay state (ARCH_UI_003, UIG-076..079).
+pub struct CommandPalette {
+    open: bool,
+    query: String,
+    selected: usize,
+    matches: Vec<PaletteRow>,
+    last_query: Option<String>,
+    last_snap_rev: Option<u64>,
+    just_opened: bool,
+    stepping: Option<ParamStepping>,
+    recent: Vec<String>,
+    last_rect: Option<egui::Rect>,
+}
+
+impl Default for CommandPalette {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CommandPalette {
+    pub fn new() -> Self {
+        Self {
+            open: false,
+            query: String::new(),
+            selected: 0,
+            matches: Vec::new(),
+            last_query: None,
+            last_snap_rev: None,
+            just_opened: false,
+            stepping: None,
+            recent: Vec::new(),
+            last_rect: None,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn open(&mut self) {
+        self.open = true;
+        self.query.clear();
+        self.selected = 0;
+        self.last_query = None;
+        self.just_opened = true;
+        self.stepping = None;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.just_opened = false;
+        self.stepping = None;
+    }
+
+    pub fn toggle(&mut self) {
+        if self.open {
+            self.close();
+        } else {
+            self.open();
+        }
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    pub fn set_query(&mut self, q: &str) {
+        self.query = q.to_string();
+        self.selected = 0;
+        self.last_query = None;
+    }
+
+    pub fn matches(&self) -> &[PaletteRow] {
+        &self.matches
+    }
+
+    pub fn selected_index(&self) -> usize {
+        self.selected
+    }
+
+    pub fn stepping(&self) -> Option<&ParamStepping> {
+        self.stepping.as_ref()
+    }
+
+    pub fn rect(&self) -> Option<egui::Rect> {
+        self.last_rect
+    }
+
+    pub fn recent(&self) -> &[String] {
+        &self.recent
+    }
+
+    pub fn record_recent(&mut self, id: &str) {
+        self.recent.retain(|r| r != id);
+        self.recent.insert(0, id.to_string());
+        self.recent.truncate(MAX_RECENT);
+    }
+
+    /// Recompute `matches` from the registry and latest snapshot on the calling thread.
+    pub fn refresh_matches(&mut self, state: &ShellState) {
+        let query = &self.query;
+        let recent = &self.recent;
+        let rows = state.handle.read(|engine| {
+            let dispatcher = engine.dispatcher();
+            let Some(reg) = dispatcher
+                .as_ref()
+                .and_then(|d| d.as_any().downcast_ref::<Registry>())
+            else {
+                return Vec::new();
+            };
+            let mut raw = ticad_edit::palette::search(reg, query, engine);
+            // UIG-077: also include commands whose menu path matches when query is non-empty
+            // if not already matched.
+            let mut out: Vec<PaletteRow> = raw
+                .drain(..)
+                .filter_map(|m| {
+                    let spec = reg.get(&m.id)?;
+                    Some(PaletteRow {
+                        id: m.id,
+                        title: m.title,
+                        menu: spec.menu.clone(),
+                        bindings: spec.bindings.clone(),
+                        tl_form: usage(spec),
+                        icon: spec.icon.clone(),
+                        enabled: m.enabled,
+                        disabled_reason: m.disabled_reason,
+                        score: m.score,
+                    })
+                })
+                .collect();
+
+            // UIG-077 & UIG-078: enabled first, disabled last; higher score first;
+            // recently used first on ties and empty query; then alphabetical by ID.
+            out.sort_by(|a, b| {
+                b.enabled
+                    .cmp(&a.enabled)
+                    .then_with(|| b.score.cmp(&a.score))
+                    .then_with(|| {
+                        let ra = recent.iter().position(|r| r == &a.id);
+                        let rb = recent.iter().position(|r| r == &b.id);
+                        match (ra, rb) {
+                            (Some(ia), Some(ib)) => ia.cmp(&ib),
+                            (Some(_), None) => std::cmp::Ordering::Less,
+                            (None, Some(_)) => std::cmp::Ordering::Greater,
+                            (None, None) => std::cmp::Ordering::Equal,
+                        }
+                    })
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            out
+        });
+
+        self.matches = rows;
+        self.last_query = Some(self.query.clone());
+        self.last_snap_rev = state.snapshot.as_ref().map(|s| s.rev);
+        if self.matches.is_empty() {
+            self.selected = 0;
+        } else if self.selected >= self.matches.len() {
+            self.selected = self.matches.len() - 1;
+        }
+    }
+
+    /// Draw the palette overlay if open, handling keyboard and pointer interaction.
+    pub fn draw(&mut self, ctx: &egui::Context, state: &mut ShellState, regions: &RegionRects) {
+        if !self.open {
+            self.last_rect = None;
+            return;
+        }
+
+        // Close on Escape (UIG-076).
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.close();
+            return;
+        }
+
+        let snap_rev = state.snapshot.as_ref().map(|s| s.rev);
+        if self.stepping.is_none()
+            && (self.last_query.as_deref() != Some(self.query.as_str())
+                || self.last_snap_rev != snap_rev)
+        {
+            self.refresh_matches(state);
+        }
+
+        let tokens = &state.ui_tokens;
+        let anchor_rect = regions
+            .canvas
+            .or(regions.dock_area)
+            .unwrap_or_else(|| ctx.content_rect());
+        let width = (PALETTE_GRID_WIDTH * tokens.grid)
+            .min((anchor_rect.width() - 2.0 * tokens.space_l).max(200.0));
+        let top_left = egui::pos2(
+            anchor_rect.center().x - width * 0.5,
+            anchor_rect.top() + tokens.space_l,
+        );
+
+        let mut invoke_cmd: Option<(String, Params)> = None;
+        let mut enter_step_for: Option<String> = None;
+        let mut clicked_outside = false;
+
+        let area_resp = egui::Area::new(egui::Id::unique("command_palette_overlay"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(top_left)
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                let frame_resp = egui::Frame::new()
+                    .fill(tokens.bg_tooltip)
+                    .stroke(egui::Stroke::new(1.0, tokens.border_control))
+                    .corner_radius(tokens.radius)
+                    .inner_margin(tokens.space_m)
+                    .show(ui, |ui| {
+                        ui.set_width(width - 2.0 * tokens.space_m);
+                        if self.stepping.is_some() {
+                            self.draw_stepping(ui, state, &mut invoke_cmd);
+                        } else {
+                            self.draw_search(ui, state, &mut invoke_cmd, &mut enter_step_for);
+                        }
+                    });
+                frame_resp.response.rect
+            });
+
+        let frame_rect = area_resp.inner;
+        self.last_rect = Some(frame_rect);
+
+        // Close on click outside (UIG-076), ignoring the frame on which it opened.
+        if !self.just_opened
+            && ctx.input(|i| i.pointer.any_pressed())
+            && let Some(pos) = ctx.input(|i| i.pointer.interact_pos())
+            && !frame_rect.contains(pos)
+        {
+            clicked_outside = true;
+        }
+        self.just_opened = false;
+
+        if clicked_outside {
+            self.close();
+            return;
+        }
+
+        if let Some(cmd_id) = enter_step_for {
+            let spec = state.handle.dispatcher().and_then(|d| {
+                d.as_any()
+                    .downcast_ref::<Registry>()
+                    .and_then(|r| r.get(&cmd_id).cloned())
+            });
+            if let Some(spec) = spec {
+                self.stepping = Some(ParamStepping::from_spec(&spec));
+            }
+        }
+
+        if let Some((cmd_id, params)) = invoke_cmd {
+            state.send_command(&cmd_id, params);
+            self.record_recent(&cmd_id);
+            self.close();
+        }
+    }
+
+    fn draw_search(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &ShellState,
+        invoke_cmd: &mut Option<(String, Params)>,
+        enter_step_for: &mut Option<String>,
+    ) {
+        let tokens = &state.ui_tokens;
+
+        // Handle Up/Down/Enter before TextEdit consumes or ignores them.
+        let (up, down, enter) = ui.input_mut(|i| {
+            let u = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
+            let d = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
+            let e = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
+            (u, d, e)
+        });
+
+        let edit_resp = ui.add(
+            egui::TextEdit::singleline(&mut self.query)
+                .id(egui::Id::unique("command_palette_query"))
+                .desired_width(f32::INFINITY)
+                .hint_text("Type a command name, keyword, or description…")
+                .font(tokens.text_body.clone()),
+        );
+        if self.just_opened {
+            edit_resp.request_focus();
+        }
+        if edit_resp.changed() {
+            self.selected = 0;
+            self.refresh_matches(state);
+        }
+
+        if !self.matches.is_empty() {
+            if down {
+                self.selected = (self.selected + 1) % self.matches.len();
+            }
+            if up {
+                self.selected = if self.selected == 0 {
+                    self.matches.len() - 1
+                } else {
+                    self.selected - 1
+                };
+            }
+        }
+
+        if enter
+            && let Some(row) = self.matches.get(self.selected).cloned()
+            && row.enabled
+        {
+            self.activate_row(state, &row.id, invoke_cmd, enter_step_for);
+            return;
+        }
+
+        ui.add_space(tokens.space_s);
+        ui.separator();
+        ui.add_space(tokens.space_s);
+
+        if self.matches.is_empty() {
+            ui.label(
+                egui::RichText::new("No matching commands")
+                    .font(tokens.text_small.clone())
+                    .color(tokens.fg_inactive),
+            );
+            return;
+        }
+
+        let row_h = tokens.row * 1.65;
+        let query_lower = self.query.to_lowercase();
+        let query_words: Vec<&str> = query_lower.split_whitespace().collect();
+        let mut clicked_id: Option<String> = None;
+
+        egui::ScrollArea::vertical()
+            .max_height(MAX_LIST_HEIGHT)
+            .auto_shrink([false, true])
+            .show_rows(ui, row_h, self.matches.len(), |ui, range| {
+                for idx in range {
+                    let row = &self.matches[idx];
+                    let is_selected = idx == self.selected;
+                    let clicked = draw_palette_row(
+                        ui,
+                        tokens,
+                        row,
+                        is_selected,
+                        &query_words,
+                        row_h,
+                    );
+                    if clicked {
+                        self.selected = idx;
+                        if row.enabled {
+                            clicked_id = Some(row.id.clone());
+                        }
+                    }
+                }
+            });
+
+        if let Some(cmd_id) = clicked_id {
+            self.activate_row(state, &cmd_id, invoke_cmd, enter_step_for);
+        }
+    }
+
+    fn activate_row(
+        &self,
+        state: &ShellState,
+        cmd_id: &str,
+        invoke_cmd: &mut Option<(String, Params)>,
+        enter_step_for: &mut Option<String>,
+    ) {
+        let has_params = state
+            .handle
+            .dispatcher()
+            .and_then(|d| {
+                d.as_any()
+                    .downcast_ref::<Registry>()
+                    .and_then(|r| r.get(cmd_id).map(|s| !s.params.is_empty()))
+            })
+            .unwrap_or(false);
+
+        if has_params {
+            *enter_step_for = Some(cmd_id.to_string());
+        } else {
+            *invoke_cmd = Some((cmd_id.to_string(), Params::new()));
+        }
+    }
+
+    fn draw_stepping(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &ShellState,
+        invoke_cmd: &mut Option<(String, Params)>,
+    ) {
+        let tokens = &state.ui_tokens;
+        let Some(step) = &mut self.stepping else {
+            return;
+        };
+
+        let (tab, shift_tab, enter) = ui.input_mut(|i| {
+            let st = i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab);
+            let t = i.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
+            let e = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
+            (t, st, e)
+        });
+
+        let total = step.params.len();
+        if shift_tab && total > 0 {
+            step.current = if step.current == 0 {
+                total - 1
+            } else {
+                step.current - 1
+            };
+            step.focus_requested = true;
+            step.error = None;
+        } else if tab && total > 0 {
+            step.current = (step.current + 1) % total;
+            step.focus_requested = true;
+            step.error = None;
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(&step.cmd_title)
+                    .font(tokens.text_heading.clone())
+                    .color(tokens.fg_text),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!("Step {} / {total}", step.current + 1))
+                        .font(tokens.text_small.clone())
+                        .color(tokens.fg_inactive),
+                );
+            });
+        });
+        ui.add_space(tokens.space_s);
+
+        // Breadcrumb strip of all parameters so the user sees what is filled / remaining.
+        ui.horizontal_wrapped(|ui| {
+            for (idx, p) in step.params.iter().enumerate() {
+                let val_preview = if step.values[idx].is_empty() {
+                    "…"
+                } else {
+                    step.values[idx].as_str()
+                };
+                let label = format!("{}: {val_preview}", p.name);
+                let color = if idx == step.current {
+                    tokens.accent
+                } else {
+                    tokens.fg_inactive
+                };
+                ui.label(
+                    egui::RichText::new(label)
+                        .font(tokens.text_small.clone())
+                        .color(color),
+                );
+            }
+        });
+        ui.add_space(tokens.space_s);
+
+        let param = &step.params[step.current];
+        let req_tag = if param.is_required() {
+            "required"
+        } else {
+            "optional"
+        };
+        let unit_tag = param
+            .unit
+            .as_deref()
+            .map(|u| format!(", {u}"))
+            .unwrap_or_default();
+        ui.label(
+            egui::RichText::new(format!(
+                "{} ({}{unit_tag}, {req_tag})",
+                param.name,
+                param.ty.name()
+            ))
+            .font(tokens.text_body.clone())
+            .color(tokens.fg_text),
+        );
+        if !param.doc.is_empty() {
+            ui.label(
+                egui::RichText::new(&param.doc)
+                    .font(tokens.text_small.clone())
+                    .color(tokens.fg_inactive),
+            );
+        }
+
+        let edit_resp = ui.add(
+            egui::TextEdit::singleline(&mut step.values[step.current])
+                .id(egui::Id::unique(("command_palette_param", step.current)))
+                .desired_width(f32::INFINITY)
+                .font(tokens.text_body.clone()),
+        );
+        if step.focus_requested {
+            edit_resp.request_focus();
+            step.focus_requested = false;
+        }
+        if edit_resp.changed() {
+            step.error = None;
+        }
+
+        if let Some(err) = &step.error {
+            ui.add_space(tokens.space_s);
+            ui.label(
+                egui::RichText::new(err)
+                    .font(tokens.text_small.clone())
+                    .color(tokens.fg_negative),
+            );
+        }
+
+        ui.add_space(tokens.space_s);
+        ui.label(
+            egui::RichText::new("Tab / Shift+Tab: step parameters · Enter: run · Esc: cancel")
+                .font(tokens.text_small.clone())
+                .color(tokens.fg_inactive),
+        );
+
+        if enter {
+            let given = step.build_params();
+            let bound = state.handle.dispatcher().and_then(|d| {
+                d.as_any().downcast_ref::<Registry>().map(|r| {
+                    bind(&step.cmd_id, &step.params, &given, &r.units().get())
+                })
+            });
+            match bound {
+                Some(Ok(params)) => {
+                    *invoke_cmd = Some((step.cmd_id.clone(), params));
+                }
+                Some(Err(err)) => {
+                    // If a later required parameter is still empty, step to it instead of failing.
+                    if let Some(next_missing) = ((step.current + 1)..total).find(|&i| {
+                        step.params[i].is_required() && step.values[i].trim().is_empty()
+                    }) && (!step.params[step.current].is_required()
+                        || !step.values[step.current].trim().is_empty()
+                        || step.params[step.current].ty == ParamType::Text)
+                    {
+                        step.current = next_missing;
+                        step.focus_requested = true;
+                        step.error = None;
+                    } else {
+                        step.error = Some(err);
+                        step.focus_requested = true;
+                    }
+                }
+                None => {
+                    *invoke_cmd = Some((step.cmd_id.clone(), given));
+                }
+            }
+        }
+    }
+}
+
+fn draw_palette_row(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    row: &PaletteRow,
+    selected: bool,
+    query_words: &[&str],
+    row_height: f32,
+) -> bool {
+    let avail_w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(avail_w, row_height),
+        egui::Sense::click(),
+    );
+    resp.widget_info(|| {
+        let mut label = row.title.clone();
+        if !row.bindings.is_empty() {
+            label.push_str(&format!(" ({})", row.bindings.join(", ")));
+        }
+        if let Some(reason) = &row.disabled_reason {
+            label.push_str(&format!(" [Disabled: {reason}]"));
+        }
+        egui::WidgetInfo::labeled(egui::Role::Button, row.enabled, label)
+    });
+
+    let bg = if selected {
+        tokens.sel_bg
+    } else if resp.hovered() {
+        tokens.bg_view_alt
+    } else {
+        tokens.bg_tooltip
+    };
+    ui.painter().rect_filled(rect, tokens.radius, bg);
+
+    let fg_primary = if !row.enabled {
+        tokens.fg_inactive
+    } else if selected {
+        tokens.sel_fg
+    } else {
+        tokens.fg_text
+    };
+    let fg_secondary = if selected && row.enabled {
+        tokens.sel_fg
+    } else {
+        tokens.fg_inactive
+    };
+
+    let mut child_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(egui::vec2(tokens.space_m, tokens.space_s * 0.5)))
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+
+    // Top line: 16px icon badge + highlighted title + menu path + key bindings.
+    child_ui.horizontal(|ui| {
+        // 16x16 icon slot (UIG-035, UIG-078).
+        let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+        let glyph = icon_glyph(row.icon.as_deref(), &row.id);
+        ui.painter().rect_stroke(
+            icon_rect,
+            2.0,
+            egui::Stroke::new(1.0, fg_secondary),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(
+            icon_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            glyph,
+            tokens.text_small.clone(),
+            fg_primary,
+        );
+
+        let title_job = highlighted_title(
+            &row.title,
+            query_words,
+            &tokens.text_body,
+            fg_primary,
+            tokens.accent,
+        );
+        ui.label(title_job);
+
+        if let Some(menu) = &row.menu {
+            ui.label(
+                egui::RichText::new(menu)
+                    .font(tokens.text_small.clone())
+                    .color(fg_secondary),
+            );
+        }
+
+        if !row.bindings.is_empty() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(row.bindings.join(", "))
+                        .font(tokens.text_mono.clone())
+                        .color(fg_primary),
+                );
+            });
+        }
+    });
+
+    // Bottom line: tl form + optional disabled reason.
+    child_ui.horizontal(|ui| {
+        ui.add_space(16.0 + tokens.space_s);
+        ui.label(
+            egui::RichText::new(&row.tl_form)
+                .font(tokens.text_mono.clone())
+                .color(fg_secondary),
+        );
+        if let Some(reason) = &row.disabled_reason {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!("Disabled: {reason}"))
+                        .font(tokens.text_small.clone())
+                        .color(tokens.fg_inactive),
+                );
+            });
+        }
+    });
+
+    resp.clicked()
+}
+
+fn icon_glyph(icon: Option<&str>, id: &str) -> String {
+    let source = icon.unwrap_or(id);
+    source
+        .chars()
+        .find(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase().to_string())
+        .unwrap_or_else(|| "·".to_string())
+}
+
+fn highlighted_title(
+    title: &str,
+    query_words: &[&str],
+    font: &egui::FontId,
+    normal_color: egui::Color32,
+    highlight_color: egui::Color32,
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    if query_words.is_empty() {
+        job.append(
+            title,
+            0.0,
+            egui::TextFormat {
+                font_id: font.clone(),
+                color: normal_color,
+                ..Default::default()
+            },
+        );
+        return job;
+    }
+
+    let chars: Vec<char> = title.chars().collect();
+    let lower_chars: Vec<char> = title.to_lowercase().chars().collect();
+    let mut matched = vec![false; chars.len()];
+
+    for qw in query_words {
+        let q_chars: Vec<char> = qw.chars().collect();
+        if q_chars.is_empty() {
+            continue;
+        }
+        // Prefer contiguous substring match; fall back to subsequence match.
+        let mut found_substr = false;
+        if q_chars.len() <= lower_chars.len() {
+            for start in 0..=lower_chars.len() - q_chars.len() {
+                if lower_chars[start..start + q_chars.len()] == q_chars[..] {
+                    for m in &mut matched[start..start + q_chars.len()] {
+                        *m = true;
+                    }
+                    found_substr = true;
+                    break;
+                }
+            }
+        }
+        if !found_substr {
+            let mut qi = 0;
+            for (ci, &lc) in lower_chars.iter().enumerate() {
+                if qi < q_chars.len() && lc == q_chars[qi] {
+                    matched[ci] = true;
+                    qi += 1;
+                }
+            }
+        }
+    }
+
+    let mut i = 0;
+    while i < chars.len() {
+        let is_hl = matched[i];
+        let start = i;
+        while i < chars.len() && matched[i] == is_hl {
+            i += 1;
+        }
+        let seg: String = chars[start..i].iter().collect();
+        job.append(
+            &seg,
+            0.0,
+            egui::TextFormat {
+                font_id: font.clone(),
+                color: if is_hl { highlight_color } else { normal_color },
+                ..Default::default()
+            },
+        );
+    }
+    job
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_value_text_formats_all_types() {
+        assert_eq!(
+            default_value_text(&ParamSpec::optional("a", ParamType::Text, Value::Text("top".into()))),
+            "top"
+        );
+        assert_eq!(
+            default_value_text(&ParamSpec::optional("b", ParamType::Int, Value::Int(42))),
+            "42"
+        );
+        assert_eq!(
+            default_value_text(&ParamSpec::optional("c", ParamType::Bool, Value::Bool(true))),
+            "true"
+        );
+        assert_eq!(
+            default_value_text(&ParamSpec::optional("d", ParamType::Length, Value::Length(1_500_000))),
+            "1.5"
+        );
+        assert_eq!(
+            default_value_text(&ParamSpec::required("e", ParamType::Text)),
+            ""
+        );
+    }
+
+    #[test]
+    fn highlighted_title_marks_matched_segments() {
+        let font = egui::FontId::proportional(13.0);
+        let normal = egui::Color32::WHITE;
+        let hl = egui::Color32::LIGHT_BLUE;
+        let job = highlighted_title("Move Footprint", &["fp"], &font, normal, hl);
+        let hl_text: String = job
+            .sections
+            .iter()
+            .filter(|s| s.format.color == hl)
+            .map(|s| &job.text[s.byte_range.start.0..s.byte_range.end.0])
+            .collect();
+        assert_eq!(hl_text, "Fp");
+    }
+
+    #[test]
+    fn record_recent_moves_latest_to_front() {
+        let mut p = CommandPalette::new();
+        p.record_recent("a.one");
+        p.record_recent("b.two");
+        p.record_recent("a.one");
+        assert_eq!(p.recent(), ["a.one", "b.two"]);
+    }
+}
