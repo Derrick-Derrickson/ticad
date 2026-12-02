@@ -1,0 +1,508 @@
+//! Status bar and non-modal message bar API (T2.006, ARCH_UI_013, UIG-015, UIG-024,
+//! UIG-110, UIG-113 to UIG-116, UIG-133).
+
+use std::time::{Duration, Instant};
+
+use egui::{Align, CornerRadius, Frame, Layout, Margin, ProgressBar, RichText, Stroke, Ui, Vec2};
+use ticad_core::jobs::JobInfo;
+use ticad_edit::state::EditorState;
+use ticad_model::numeric::{format_length, LengthUnit};
+use ticad_model::units::{Nm, Point};
+
+use crate::tokens::Tokens;
+
+/// Default duration for transient status-bar messages (UIG-113 level 2).
+const TRANSIENT_MESSAGE_TTL: Duration = Duration::from_secs(5);
+
+/// Fixed widths (in logical pixels) for status-bar cells so values do not shift (UIG-015).
+const W_CURSOR: f32 = 170.0;
+const W_DELTA: f32 = 180.0;
+const W_GRID: f32 = 96.0;
+const W_ZOOM: f32 = 56.0;
+const W_LAYER: f32 = 76.0;
+const W_UNITS: f32 = 40.0;
+const W_MODE: f32 = 90.0;
+
+/// Background job progress shown in the status bar (UIG-110).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JobProgress {
+    pub key: String,
+    pub title: String,
+    pub progress: Option<(usize, usize)>,
+    pub cancelled: bool,
+}
+
+impl From<&JobInfo> for JobProgress {
+    fn from(info: &JobInfo) -> Self {
+        Self {
+            key: info.key.clone(),
+            title: info.title.clone(),
+            progress: info.progress,
+            cancelled: info.cancelled,
+        }
+    }
+}
+
+/// A brief status-bar message (UIG-113 level 2).
+#[derive(Clone, Debug)]
+pub struct TransientMessage {
+    pub text: String,
+    pub expires_at: Instant,
+}
+
+/// Event emitted when the user interacts with the status bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StatusBarEvent {
+    CancelJob { key: String },
+}
+
+/// Status bar fields state and renderer (ARCH_UI_013, UIG-015).
+#[derive(Clone, Debug)]
+pub struct StatusBarState {
+    pub cursor: Option<Point>,
+    pub delta: Option<Point>,
+    pub grid: Option<Nm>,
+    pub zoom_pct: Option<f64>,
+    pub layer: Option<String>,
+    pub units: LengthUnit,
+    pub mode: String,
+    pub pending_keys: Option<String>,
+    pub unrouted_count: Option<usize>,
+    pub live_indicator: Option<String>,
+    pub software_renderer: bool,
+    pub transient: Option<TransientMessage>,
+    pub jobs: Vec<JobProgress>,
+}
+
+impl Default for StatusBarState {
+    fn default() -> Self {
+        Self {
+            cursor: None,
+            delta: None,
+            grid: None,
+            zoom_pct: Some(100.0),
+            layer: None,
+            units: LengthUnit::Mm,
+            mode: "Select".to_owned(),
+            pending_keys: None,
+            unrouted_count: None,
+            live_indicator: None,
+            software_renderer: false,
+            transient: None,
+            jobs: Vec::new(),
+        }
+    }
+}
+
+impl StatusBarState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Update status fields from headless [`EditorState`] and current view/cursor values.
+    pub fn update_from_editor(
+        &mut self,
+        editor: &EditorState,
+        cursor: Option<Point>,
+        grid: Option<Nm>,
+        zoom_pct: Option<f64>,
+        layer: Option<&str>,
+        units: LengthUnit,
+    ) {
+        self.cursor = cursor;
+        self.grid = grid;
+        self.zoom_pct = zoom_pct;
+        self.layer = layer.map(str::to_owned);
+        self.units = units;
+        self.mode = editor
+            .active_tool()
+            .map(|t| t.title().to_owned())
+            .unwrap_or_else(|| "Select".to_owned());
+    }
+
+    /// Replace the displayed background jobs from `ticad_core::jobs::Jobs::list`.
+    pub fn sync_from_jobs(&mut self, infos: &[JobInfo]) {
+        self.jobs = infos.iter().map(JobProgress::from).collect();
+    }
+
+    /// Set the displayed background jobs directly.
+    pub fn set_jobs(&mut self, jobs: Vec<JobProgress>) {
+        self.jobs = jobs;
+    }
+
+    /// Show a one-sentence transient status message for 5 seconds (UIG-113 level 2).
+    pub fn set_transient(&mut self, text: impl Into<String>) {
+        self.transient = Some(TransientMessage {
+            text: text.into(),
+            expires_at: Instant::now() + TRANSIENT_MESSAGE_TTL,
+        });
+    }
+
+    /// Clear any expired transient message; returns `true` if one was cleared.
+    pub fn expire_transient(&mut self, now: Instant) -> bool {
+        if let Some(msg) = &self.transient
+            && now >= msg.expires_at
+        {
+            self.transient = None;
+            return true;
+        }
+        false
+    }
+
+    /// Render the status bar left-to-right with fixed-width fields (UIG-015).
+    pub fn show(&mut self, ui: &mut Ui, tokens: &Tokens) -> Vec<StatusBarEvent> {
+        self.expire_transient(Instant::now());
+        let mut events = Vec::new();
+        let precision = unit_precision(self.units);
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens.space_s;
+
+            // 1. Cursor position
+            let cursor_text = match self.cursor {
+                Some(p) => format!(
+                    "X: {}  Y: {}",
+                    format_length(p.x, self.units, precision),
+                    format_length(p.y, self.units, precision)
+                ),
+                None => "X: --  Y: --".to_owned(),
+            };
+            fixed_cell(ui, W_CURSOR, &cursor_text, tokens, false);
+
+            // 2. Relative position (dx, dy, dist) when active
+            if let Some(d) = self.delta {
+                let dist = ((d.x as f64).hypot(d.y as f64)).round() as Nm;
+                let delta_text = format!(
+                    "dX: {}  dY: {}  D: {}",
+                    format_length(d.x, self.units, precision),
+                    format_length(d.y, self.units, precision),
+                    format_length(dist, self.units, precision)
+                );
+                fixed_cell(ui, W_DELTA, &delta_text, tokens, false);
+            }
+
+            // 3. Active grid
+            let grid_text = match self.grid {
+                Some(g) => format!("Grid: {}", format_length(g, self.units, precision)),
+                None => "Grid: Off".to_owned(),
+            };
+            fixed_cell(ui, W_GRID, &grid_text, tokens, false);
+
+            // 4. Zoom
+            let zoom_text = match self.zoom_pct {
+                Some(z) => format!("{z:.0}%"),
+                None => "--%".to_owned(),
+            };
+            fixed_cell(ui, W_ZOOM, &zoom_text, tokens, false);
+
+            // 5. Active layer
+            let layer_text = self.layer.as_deref().unwrap_or("--");
+            fixed_cell(ui, W_LAYER, layer_text, tokens, false);
+
+            // 6. Unit system
+            fixed_cell(ui, W_UNITS, self.units.suffix(), tokens, false);
+
+            // 7. Active tool / mode
+            fixed_cell(ui, W_MODE, &self.mode, tokens, false);
+
+            // 8. Pending key sequence (UIG-015)
+            if let Some(keys) = &self.pending_keys {
+                ui.label(
+                    RichText::new(keys)
+                        .font(tokens.text_mono.clone())
+                        .color(tokens.accent),
+                );
+            }
+
+            // Unrouted count (ARCH_UI_013)
+            if let Some(unrouted) = self.unrouted_count {
+                ui.label(
+                    RichText::new(format!("Unrouted: {unrouted}"))
+                        .font(tokens.text_small.clone())
+                        .color(tokens.fg_inactive),
+                );
+            }
+
+            // Transient message (UIG-113 level 2)
+            if let Some(msg) = &self.transient {
+                ui.label(
+                    RichText::new(&msg.text)
+                        .font(tokens.text_small.clone())
+                        .color(tokens.fg_text),
+                );
+            }
+
+            // Right-aligned indicators and background job progress (UIG-024, UIG-110)
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if self.software_renderer {
+                    ui.label(
+                        RichText::new("Software renderer")
+                            .font(tokens.text_small.clone())
+                            .color(tokens.fg_neutral),
+                    );
+                }
+                if let Some(live) = &self.live_indicator {
+                    ui.label(
+                        RichText::new(live)
+                            .font(tokens.text_small.clone())
+                            .color(tokens.accent),
+                    );
+                }
+                for job in &self.jobs {
+                    if !job.cancelled && ui.small_button("Cancel").clicked() {
+                        events.push(StatusBarEvent::CancelJob {
+                            key: job.key.clone(),
+                        });
+                    }
+                    let frac = match job.progress {
+                        Some((done, total)) if total > 0 => {
+                            (done as f32 / total as f32).clamp(0.0, 1.0)
+                        }
+                        _ => 0.0,
+                    };
+                    let mut bar = ProgressBar::new(frac).desired_width(80.0);
+                    if let Some((done, total)) = job.progress {
+                        bar = bar.text(format!("{done}/{total}"));
+                    }
+                    ui.add(bar);
+                    ui.label(
+                        RichText::new(&job.title)
+                            .font(tokens.text_small.clone())
+                            .color(tokens.fg_text),
+                    );
+                }
+            });
+        });
+
+        events
+    }
+}
+
+fn unit_precision(unit: LengthUnit) -> u32 {
+    match unit {
+        LengthUnit::Mm | LengthUnit::In => 2,
+        LengthUnit::Mil | LengthUnit::Um => 1,
+    }
+}
+
+fn fixed_cell(ui: &mut Ui, width: f32, text: &str, tokens: &Tokens, muted: bool) {
+    let color = if muted {
+        tokens.fg_inactive
+    } else {
+        tokens.fg_text
+    };
+    ui.allocate_ui_with_layout(
+        Vec2::new(width, tokens.row),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            ui.label(
+                RichText::new(text)
+                    .font(tokens.text_mono.clone())
+                    .color(color),
+            );
+        },
+    );
+}
+
+/// Severity of an inline message bar (ARCH_UI_013, UIG-113).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageSeverity {
+    Info,
+    Warning,
+    Error,
+}
+
+/// An action button offered on a message bar (UIG-114, UIG-119).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageAction {
+    pub id: String,
+    pub label: String,
+}
+
+/// A non-modal inline message bar entry (ARCH_UI_013, UIG-113 level 4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    pub id: u64,
+    pub key: Option<String>,
+    pub severity: MessageSeverity,
+    pub text: String,
+    pub actions: Vec<MessageAction>,
+    pub dismissible: bool,
+}
+
+impl Message {
+    pub fn info(text: impl Into<String>) -> Self {
+        Self::new(MessageSeverity::Info, text)
+    }
+
+    pub fn warning(text: impl Into<String>) -> Self {
+        Self::new(MessageSeverity::Warning, text)
+    }
+
+    pub fn error(text: impl Into<String>) -> Self {
+        Self::new(MessageSeverity::Error, text)
+    }
+
+    pub fn new(severity: MessageSeverity, text: impl Into<String>) -> Self {
+        Self {
+            id: 0,
+            key: None,
+            severity,
+            text: text.into(),
+            actions: Vec::new(),
+            dismissible: true,
+        }
+    }
+
+    /// Deduplication key: notifying with the same key updates the existing bar in place.
+    pub fn with_key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    /// Attach an action button (imperative verb label per UIG-119).
+    pub fn with_action(mut self, id: impl Into<String>, label: impl Into<String>) -> Self {
+        self.actions.push(MessageAction {
+            id: id.into(),
+            label: label.into(),
+        });
+        self
+    }
+
+    /// Control whether the user can dismiss this bar directly.
+    pub fn dismissible(mut self, dismissible: bool) -> Self {
+        self.dismissible = dismissible;
+        self
+    }
+}
+
+/// Event emitted when the user clicks an action or dismisses a message bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MessageBarEvent {
+    Action { id: u64, action_id: String },
+    Dismissed { id: u64 },
+}
+
+/// Non-modal inline message bar stack shown above the canvas or panel (ARCH_UI_013).
+#[derive(Clone, Debug, Default)]
+pub struct MessageBar {
+    messages: Vec<Message>,
+    next_id: u64,
+}
+
+impl MessageBar {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Post a message bar (ARCH_UI_013 `notify(Message)`).
+    /// If `msg.key` matches an existing message, it is updated in place and its id is returned.
+    pub fn notify(&mut self, mut msg: Message) -> u64 {
+        if let Some(key) = &msg.key
+            && let Some(existing) = self
+                .messages
+                .iter_mut()
+                .find(|m| m.key.as_deref() == Some(key.as_str()))
+        {
+            msg.id = existing.id;
+            *existing = msg;
+            return existing.id;
+        }
+        self.next_id += 1;
+        msg.id = self.next_id;
+        let id = msg.id;
+        self.messages.push(msg);
+        id
+    }
+
+    /// Dismiss a message by its assigned id. Returns `true` if a message was removed.
+    pub fn dismiss(&mut self, id: u64) -> bool {
+        let before = self.messages.len();
+        self.messages.retain(|m| m.id != id);
+        self.messages.len() != before
+    }
+
+    /// Dismiss any message matching `key`. Returns `true` if a message was removed.
+    pub fn dismiss_key(&mut self, key: &str) -> bool {
+        let before = self.messages.len();
+        self.messages.retain(|m| m.key.as_deref() != Some(key));
+        self.messages.len() != before
+    }
+
+    pub fn clear(&mut self) {
+        self.messages.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.messages.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.messages.len()
+    }
+
+    pub fn messages(&self) -> &[Message] {
+        &self.messages
+    }
+
+    /// Render all active message bars non-modally and return user interactions.
+    pub fn show(&mut self, ui: &mut Ui, tokens: &Tokens) -> Vec<MessageBarEvent> {
+        let mut events = Vec::new();
+        let mut to_dismiss = Vec::new();
+
+        for msg in &self.messages {
+            let (badge, accent) = match msg.severity {
+                MessageSeverity::Info => ("Info", tokens.accent),
+                MessageSeverity::Warning => ("Warning", tokens.fg_neutral),
+                MessageSeverity::Error => ("Error", tokens.fg_negative),
+            };
+            let frame = Frame::new()
+                .fill(tokens.bg_window_alt)
+                .stroke(Stroke::new(1.0, accent))
+                .corner_radius(CornerRadius::same(tokens.radius.round() as u8))
+                .inner_margin(Margin::symmetric(
+                    tokens.space_m.round() as i8,
+                    tokens.space_s.round() as i8,
+                ));
+
+            frame.show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = tokens.space_m;
+                    ui.label(
+                        RichText::new(badge)
+                            .font(tokens.text_body.clone())
+                            .color(accent)
+                            .strong(),
+                    );
+                    ui.label(
+                        RichText::new(&msg.text)
+                            .font(tokens.text_body.clone())
+                            .color(tokens.fg_text),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if msg.dismissible && ui.small_button("Dismiss").clicked() {
+                            to_dismiss.push(msg.id);
+                            events.push(MessageBarEvent::Dismissed { id: msg.id });
+                        }
+                        for action in msg.actions.iter().rev() {
+                            if ui.small_button(&action.label).clicked() {
+                                events.push(MessageBarEvent::Action {
+                                    id: msg.id,
+                                    action_id: action.id.clone(),
+                                });
+                            }
+                        }
+                    });
+                });
+            });
+        }
+
+        for id in to_dismiss {
+            self.dismiss(id);
+        }
+
+        events
+    }
+}

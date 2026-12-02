@@ -88,6 +88,8 @@ pub struct ShellState {
     theme_dirty: bool,
     language_handle: Option<LanguageHandle>,
     pub frame_ms: f32,
+    pub status: crate::status::StatusBarState,
+    pub messages: crate::status::MessageBar,
 }
 
 impl ShellState {
@@ -170,7 +172,14 @@ impl ShellState {
             theme_dirty: true,
             language_handle,
             frame_ms: 0.0,
+            status: crate::status::StatusBarState::new(),
+            messages: crate::status::MessageBar::new(),
         }
+    }
+
+    /// Post a non-modal inline message bar (ARCH_UI_013).
+    pub fn notify(&mut self, msg: crate::status::Message) -> u64 {
+        self.messages.notify(msg)
     }
 
     pub(crate) fn sync_theme(&mut self) -> bool {
@@ -516,6 +525,8 @@ impl Shell {
             .show(root, |ui| {
                 if let Some(slot) = &mut self.status_bar_slot {
                     slot(ui, &mut self.state);
+                } else {
+                    self.state.status.show(ui, &self.state.ui_tokens);
                 }
             });
         self.regions.status_bar = Some(r.response.rect);
@@ -581,6 +592,9 @@ impl Shell {
         let dock_resp = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(root, |ui| {
+                if !self.state.messages.is_empty() {
+                    self.state.messages.show(ui, &self.state.ui_tokens);
+                }
                 self.regions.dock_area = Some(ui.available_rect_before_wrap());
                 let mut behavior = DockBehavior {
                     state: &mut self.state,
