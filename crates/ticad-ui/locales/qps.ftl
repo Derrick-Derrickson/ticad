@@ -52,5 +52,6 @@ cmd-ui-language-desc = [Şẇīŧċħ ŧħḗ ȧƥƥŀīċȧŧīǿƞ ŬĪ ŀȧƞ
 
 table-filter-hint = [Ƒīŀŧḗř… ····]
 table-filter-clear = [Ƈŀḗȧř ƒīŀŧḗř ·····]
+table-filter-clear-glyph = [× ··]
 table-filter-empty = [Ńǿ řǿẇş ḿȧŧċħ "{ $query }". ·········]
 table-empty-default = [Ńǿ īŧḗḿş ŧǿ ƌīşƥŀȧẏ. ·········]
