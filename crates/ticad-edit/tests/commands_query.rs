@@ -119,7 +119,14 @@ fn commands_query_make_no_commit() {
                 .expect("register test preference");
         })
         .expect("register preference schema");
+    struct TempFile(std::path::PathBuf);
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
     let net_path = std::env::temp_dir().join(format!("ticad_commands_query_{}.net", std::process::id()));
+    let _net_guard = TempFile(net_path.clone());
     std::fs::write(
         &net_path,
         "(export (version \"E\")\n  (design (source \"query\") (date \"\") (tool \"query\"))\n  (components)\n  (nets (net (code \"1\") (name \"GND\"))))\n",
@@ -185,5 +192,4 @@ fn commands_query_make_no_commit() {
         assert_eq!(rev(&mut e), before, "{id} changed the revision");
         assert_eq!(e.s_mut().unwrap().history().len(), hist, "{id} added history");
     }
-    let _ = std::fs::remove_file(&net_path);
 }

@@ -23,8 +23,8 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 /// The materials library the stack.set_material example reads.
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
-/// A KiCad netlist with a net for `netlist.plan` / `netlist.apply`.
-const NETLIST_SRC: &str = "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components)\n  (nets (net (code \"1\") (name \"SWEEP_NET\"))))\n";
+/// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -212,6 +212,7 @@ fn swept_examples(reg: &Registry) -> Vec<(String, String)> {
 struct Words {
     uuids: [String; 2],
     r0: String,
+    r0_pad: String,
     nets: [String; 2],
     np: String,
     pads: [String; 2],
@@ -236,9 +237,11 @@ fn words(e: &Engine) -> Words {
     let np = pads.iter().map(|(n, _)| n.clone()).find(|n| pads.iter().filter(|(m, _)| m == n).count() >= 2).unwrap_or_default();
     let on: Vec<String> = pads.iter().filter(|(n, _)| *n == np).map(|(_, p)| p.clone()).collect();
     let pad = |i: usize| on.get(i).cloned().unwrap_or_default();
+    let first_fp = b.footprints.iter().next();
     Words {
         uuids: [uuid(0), uuid(1)],
-        r0: b.footprints.iter().next().map_or(String::new(), |f| f.reference.clone()),
+        r0: first_fp.map_or(String::new(), |f| f.reference.clone()),
+        r0_pad: first_fp.and_then(|f| f.pads.first()).map_or_else(|| "1".to_owned(), |p| p.number.clone()),
         nets: [named.first().cloned().unwrap_or_default(), named.get(1).cloned().unwrap_or_default()],
         np,
         pads: [pad(0), pad(1)],
@@ -268,10 +271,14 @@ struct Step {
 
 /// The steps of the swept commands on `e`'s board: each case's lines, or the registry example.
 fn steps(reg: &Registry, e: &Engine, dir: &Scratch) -> Vec<Step> {
-    let netlist_path = dir.0.join("board.net");
-    std::fs::write(&netlist_path, NETLIST_SRC).expect("write netlist");
-    let netlist = netlist_path.display().to_string();
     let w = words(e);
+    let netlist_src = format!(
+        "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components)\n  (nets (net (code \"1\") (name \"SWEEP_NET\") (node (ref \"{}\") (pin \"{}\")))))\n",
+        w.r0, w.r0_pad
+    );
+    let netlist_path = dir.0.join("sweep.net");
+    std::fs::write(&netlist_path, netlist_src).expect("write netlist");
+    let netlist = netlist_path.display().to_string();
     swept_examples(reg)
         .into_iter()
         .map(|(id, example)| match CASES.iter().find(|c| c.id == id.as_str()) {
@@ -547,6 +554,12 @@ fn req_ui_174_every_design_change_undoes_and_redoes() {
     let on_corpus = sweep(&mut board, &corpus_dir, CORPUS_BOARD, &corpus_steps);
 
     check_coverage(&on_fixture, &on_corpus);
+    for id in MUST_CHANGE {
+        let any_changed = [&on_fixture, &on_corpus]
+            .iter()
+            .any(|l| l.iter().find(|(x, _)| x == id).map(|(_, o)| *o) == Some(Outcome::Changed));
+        assert!(any_changed, "{id} must change the design on at least one board");
+    }
     let changed = |l: &[(String, Outcome)]| l.iter().filter(|(_, o)| *o == Outcome::Changed).count();
     assert!(changed(&on_fixture) > 0 && changed(&on_corpus) > 0, "the sweep changed nothing");
 }
