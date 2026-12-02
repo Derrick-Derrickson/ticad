@@ -105,6 +105,7 @@ variant.remove
 variant.select
 variant.set
 view.render
+view.theme
 view.toggle_units
 view.units
 zone.add

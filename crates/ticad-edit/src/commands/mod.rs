@@ -28,6 +28,7 @@ pub mod stack;
 pub mod ui;
 pub mod units;
 pub mod variant;
+pub mod view;
 pub mod zone;
 
 pub mod query;
@@ -65,6 +66,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     group::register(&mut reg).expect("group command family");
     silk::register(&mut reg).expect("silk command family");
     units::register(&mut reg).expect("units command family");
+    view::register(&mut reg).expect("view command family");
     ui::register(&mut reg).expect("ui command family");
     stack::register(&mut reg).expect("stack command family");
     layers::register(&mut reg).expect("layer and origin command family");

@@ -1,6 +1,7 @@
 //! Editing commands: the command registry (stable IDs, specs as plain data, typed parameters).
 
 pub mod appearance;
+pub mod canvas_theme;
 pub mod commands;
 pub mod context;
 pub mod group_scope;

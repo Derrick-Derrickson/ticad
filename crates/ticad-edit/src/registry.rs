@@ -1,6 +1,7 @@
 //! The command registry. A `CommandSpec` is plain data that tl, MCP, menus, the palette and
 //! plugins read; the handler is separate and gets the engine and typed parameters.
 
+use crate::appearance::AppearanceHandle;
 use crate::keymap::KeymapHandle;
 use crate::language::LanguageHandle;
 use crate::params::{bind, ParamSpec};
@@ -62,6 +63,7 @@ pub struct Registry {
     entries: BTreeMap<String, Entry>,
     aliases: BTreeMap<String, String>,
     units: UnitsHandle,
+    appearance: AppearanceHandle,
     keymap: KeymapHandle,
     prefs: PrefsHandle,
     theme: ThemeHandle,
@@ -94,6 +96,11 @@ impl Registry {
     /// The display unit state; clone the handle into handlers that write lengths.
     pub fn units(&self) -> UnitsHandle {
         self.units.clone()
+    }
+
+    /// The per-view appearance state; clone the handle into handlers that update view settings.
+    pub fn appearance(&self) -> AppearanceHandle {
+        self.appearance.clone()
     }
 
     /// The keymap state; clone the handle into handlers that bind or unbind keys.
