@@ -57,6 +57,10 @@ pub enum RuleKind {
     ThermalSpokeCount,
     /// Thermal relief spoke angle (`thermal_spoke_angle`), in millidegrees.
     ThermalSpokeAngle,
+    /// Neck-down minimum track width (`neck_width`), in nanometres.
+    NeckWidth,
+    /// Maximum continuous length of a neck-down stretch (`neck_length`), in nanometres.
+    NeckLength,
     Other(String),
 }
 
@@ -86,6 +90,8 @@ impl RuleKind {
             RuleKind::ThermalSpokeWidth => "thermal_spoke_width",
             RuleKind::ThermalSpokeCount => "thermal_spoke_count",
             RuleKind::ThermalSpokeAngle => "thermal_spoke_angle",
+            RuleKind::NeckWidth => "neck_width",
+            RuleKind::NeckLength => "neck_length",
             RuleKind::Other(s) => s,
         }
     }
@@ -118,6 +124,8 @@ impl std::str::FromStr for RuleKind {
             "thermal_spoke_width" => RuleKind::ThermalSpokeWidth,
             "thermal_spoke_count" => RuleKind::ThermalSpokeCount,
             "thermal_spoke_angle" => RuleKind::ThermalSpokeAngle,
+            "neck_width" => RuleKind::NeckWidth,
+            "neck_length" => RuleKind::NeckLength,
             o => RuleKind::Other(o.to_owned()),
         })
     }

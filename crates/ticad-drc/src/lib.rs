@@ -119,7 +119,9 @@ pub fn board_outline_poly(b: &Board) -> Option<Vec<P>> {
 pub use checks::edge::{edge_clearance, edge_prims};
 
 pub fn sizes(b: &Board) -> Vec<Violation> {
-    sizes_in(b, &NoCtx).expect("no cancellation")
+    let mut v = checks::width::track_width_in(b, &NoCtx).expect("no cancellation");
+    v.extend(sizes_in(b, &NoCtx).expect("no cancellation"));
+    v
 }
 
 pub(crate) fn sizes_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
@@ -127,7 +129,6 @@ pub(crate) fn sizes_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, C
     let check_one = |v: &mut Vec<Violation>, kind: &'static str, it: ItemRef, prims: &[Prim], net: NetId, pos: Point, layer: Option<LayerId>, actual: Nm| {
         let s = rules::Subject { item: it, net, prims };
         let rk = match kind {
-            "track_width" => rules::RuleKind::TrackWidth,
             "via_diameter" => rules::RuleKind::ViaDiameter,
             "annular_width" => rules::RuleKind::AnnularWidth,
             _ => rules::RuleKind::HoleSize,
@@ -137,8 +138,6 @@ pub(crate) fn sizes_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, C
         let bad_max = max.is_some_and(|m| (actual as f64) > m as f64 + DRC_EPSILON);
         if (bad_min || bad_max) && sev != rules::Severity::Ignore {
             let rule = custom_rule.unwrap_or(match (kind, bad_min) {
-                ("track_width", true) => "minimum track width",
-                ("track_width", false) => "maximum track width",
                 ("via_diameter", true) => "minimum via diameter",
                 ("via_diameter", false) => "maximum via diameter",
                 ("annular_width", true) => "minimum annular width",
@@ -152,17 +151,7 @@ pub(crate) fn sizes_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, C
             );
         }
     };
-    let mut v = par_chunks(b.tracks.len(), 4000, ctx, |r| {
-        let mut out = Vec::new();
-        for i in r {
-            let t = &b.tracks[i];
-            let (a, _) = t.endpoints();
-            let prims = ticad_geom::index::track_prims(t);
-            check_one(&mut out, "track_width", ItemRef::Track(i as u32), &prims, t.net, a, Some(t.layer), t.width);
-        }
-        out
-    })?;
-    v.extend(par_chunks(b.vias.len(), 2000, ctx, |r| {
+    let mut v = par_chunks(b.vias.len(), 2000, ctx, |r| {
         let mut out = Vec::new();
         for i in r {
             let via = &b.vias[i];
@@ -175,7 +164,7 @@ pub(crate) fn sizes_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, C
             check_one(&mut out, "drill_out_of_range", it, &prims, via.net, via.pos, None, via.drill);
         }
         out
-    })?);
+    })?;
     let stack = b.copper_stack();
     v.extend(par_chunks(b.footprints.len(), 500, ctx, |r| {
         let mut out = Vec::new();

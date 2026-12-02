@@ -4,6 +4,7 @@ pub mod clearance;
 pub mod edge;
 pub mod holes;
 pub mod legacy;
+pub mod width;
 
 use crate::check::Registry;
 
@@ -13,4 +14,5 @@ pub fn register(reg: &mut Registry) {
     edge::register(reg);
     holes::register(reg);
     legacy::register(reg);
+    width::register(reg);
 }
