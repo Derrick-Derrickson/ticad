@@ -239,21 +239,21 @@ fn collect_copper_item(
         }
         ItemRef::Pad { fp, pad } => {
             if let Some(f) = board.footprints.nth(fp as usize) {
-                if filter.pads {
-                    if let Some(p) = f.pads.get(pad as usize) {
-                        let cls = pad_class(p);
-                        if appearance.is_class_visible(cls) {
-                            insert_candidate(
-                                board,
-                                ItemId::pad(fp, pad),
-                                p.uuid.clone(),
-                                layer,
-                                layer == active_layer,
-                                rect_area_nm2(bbox),
-                                filter,
-                                map,
-                            );
-                        }
+                if filter.pads
+                    && let Some(p) = f.pads.get(pad as usize)
+                {
+                    let cls = pad_class(p);
+                    if appearance.is_class_visible(cls) {
+                        insert_candidate(
+                            board,
+                            ItemId::pad(fp, pad),
+                            p.uuid.clone(),
+                            layer,
+                            layer == active_layer,
+                            rect_area_nm2(bbox),
+                            filter,
+                            map,
+                        );
                     }
                 }
                 insert_footprint_candidate(board, fp, f, active_layer, filter, appearance, map);

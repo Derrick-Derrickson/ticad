@@ -161,7 +161,7 @@ fn copy_omits_footprint_model_paths() {
     let snap = e.snapshot().unwrap();
     let fp_uuid = snap.board.footprints[0].uuid.clone();
 
-    let text = clipboard::copy(&snap, &[fp_uuid.clone()]);
+    let text = clipboard::copy(&snap, std::slice::from_ref(&fp_uuid));
     assert!(!text.contains("/home/alice"), "clipboard must not carry absolute model paths");
     assert!(!text.contains("alice"), "clipboard must not carry user names from model paths");
     assert!(!text.contains("part.step"), "clipboard must omit unmodeled 3D model nodes");
