@@ -109,7 +109,7 @@ fn via_unused_nodes(b: &Board, u: &ticad_model::board::UnusedLayers) -> Vec<Sexp
 
 /// Children of a loaded graphic node that the writer generates itself. Any other child (for
 /// example `(locked yes)`) is carried over from the loaded node.
-const GRAPHIC_GENERATED: [&str; 11] = ["start", "end", "mid", "center", "pts", "stroke", "width", "fill", "layer", "net", "uuid"];
+const GRAPHIC_GENERATED: [&str; 12] = ["start", "end", "mid", "center", "pts", "stroke", "width", "fill", "layer", "net", "uuid", "locked"];
 
 /// A board-level graphic (`gr_line`, `gr_rect`, `gr_circle`, `gr_arc`, `gr_poly`) as KiCad writes
 /// it, in the file version's syntax. `loaded` is the node the graphic was read from, if any: its
@@ -166,10 +166,13 @@ fn graphic_node_as(prefix: &str, b: &Board, nf: &NetFmtHandle, g: &Graphic, load
     }
     if let Some(n) = loaded {
         for c in n.as_list().unwrap_or(&[]).iter().skip(1) {
-            if !c.head().is_some_and(|h| GRAPHIC_GENERATED.contains(&h)) {
+            if !c.head().is_some_and(|h| GRAPHIC_GENERATED.contains(&h)) && c.as_str() != Some("locked") {
                 v.push(c.clone());
             }
         }
+    }
+    if b.locks.contains(&g.uuid) {
+        v.push(yes_node("locked"));
     }
     v.push(l(vec![a("uuid"), st(&g.uuid)]));
     Some(l(v))
@@ -315,9 +318,10 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             // Groups added since the load are placed after the loop.
             Some("group") => {
                 let guuid = ticad_model::group::Group::from_node(it).uuid;
+                let lock_changed = b.locks.contains(&guuid) != orig_board.locks.contains(&guuid);
                 match (cur_groups.get(guuid.as_str()), orig_groups.get(guuid.as_str())) {
-                    (Some(g), Some(o)) if g == o => out.push(it.clone()),
-                    (Some(g), _) => out.push(g.to_node_for(b.version)),
+                    (Some(g), Some(o)) if g == o && !lock_changed => out.push(it.clone()),
+                    (Some(g), _) => out.push(set_node_locked(g.to_node_for(b.version), b.locks.contains(&guuid), &[])),
                     (None, _) => {}
                 }
                 seen_groups.insert(guuid);
@@ -327,10 +331,11 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             Some("gr_text") | Some("gr_text_box") => match cur_texts.get(uuid) {
                 Some(t) => {
                     seen.insert(uuid.to_owned());
-                    if orig_texts.get(uuid).is_some_and(|o| *o == *t) {
+                    let lock_changed = b.locks.contains(uuid) != orig_board.locks.contains(uuid);
+                    if orig_texts.get(uuid).is_some_and(|o| *o == *t) && !lock_changed {
                         out.push(it.clone());
                     } else {
-                        out.push(t.to_node());
+                        out.push(set_node_locked(t.to_node(), b.locks.contains(uuid), &["uuid", "effects", "render_cache"]));
                     }
                 }
                 None if orig_texts.contains_key(uuid) => {}
@@ -343,19 +348,26 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             Some("dimension") => match (cur_leaders.get(uuid), cur_dims.get(uuid)) {
                 (Some(l), _) => {
                     seen.insert(uuid.to_owned());
-                    if orig_leaders.get(uuid).is_some_and(|o| **o == *l) {
+                    let lock_changed = b.locks.contains(uuid) != orig_board.locks.contains(uuid);
+                    if orig_leaders.get(uuid).is_some_and(|o| **o == *l) && !lock_changed {
                         out.push(it.clone());
                     } else {
-                        out.push(l.to_node());
+                        out.push(set_node_locked(l.to_node(), b.locks.contains(uuid), &["uuid", "format", "style"]));
                     }
                 }
                 (None, Some(d)) => {
                     seen.insert(uuid.to_owned());
-                    if orig_dims.get(uuid).is_some_and(|o| **o == *d) {
-                        out.push(annot::dimension::patch_style(it, &d.style));
+                    let lock_changed = b.locks.contains(uuid) != orig_board.locks.contains(uuid);
+                    let node = if orig_dims.get(uuid).is_some_and(|o| **o == *d) {
+                        annot::dimension::patch_style(it, &d.style)
                     } else {
-                        out.push(patch_dimension_node(it, d));
-                    }
+                        patch_dimension_node(it, d)
+                    };
+                    out.push(if lock_changed {
+                        set_node_locked(node, b.locks.contains(uuid), &["uuid", "format", "style"])
+                    } else {
+                        node
+                    });
                 }
                 (None, None) if orig_leaders.contains_key(uuid) || orig_dims.contains_key(uuid) => {}
                 (None, None) => out.push(it.clone()),
@@ -364,17 +376,20 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             Some("table") => match cur_tables.get(uuid) {
                 Some(t) => {
                     seen.insert(uuid.to_owned());
-                    if orig_tables.get(uuid).is_some_and(|o| *o == *t) {
+                    let lock_changed = b.locks.contains(uuid) != orig_board.locks.contains(uuid);
+                    if orig_tables.get(uuid).is_some_and(|o| *o == *t) && !lock_changed {
                         out.push(it.clone());
                     } else {
-                        out.push(t.to_node());
+                        out.push(set_node_locked(t.to_node(), b.locks.contains(uuid), &[]));
                     }
                 }
                 None if orig_tables.contains_key(uuid) => {}
                 None => out.push(it.clone()),
             },
             Some("zone") => match (cur_zones.get(uuid), orig_zones.get(uuid)) {
-                (Some(z), Some(o)) if z != o => out.push(zone_node(b, &nf, z, Some((it, o)))),
+                (Some(z), Some(o)) if z != o || b.locks.contains(uuid) != orig_board.locks.contains(uuid) => {
+                    out.push(zone_node(b, &nf, z, Some((it, o))));
+                }
                 (None, Some(_)) => {} // removed
                 _ => out.push(it.clone()),
             },
@@ -389,7 +404,8 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
             Some(h) if h.starts_with("gr_") && orig_graphics.contains_key(uuid) => {
                 if let Some(g) = cur_graphics.get(uuid) {
                     seen_graphics.insert(uuid.to_owned());
-                    if orig_graphics.get(uuid).is_some_and(|o| *o == *g) {
+                    let lock_changed = b.locks.contains(uuid) != orig_board.locks.contains(uuid);
+                    if orig_graphics.get(uuid).is_some_and(|o| *o == *g) && !lock_changed {
                         out.push(it.clone());
                     } else {
                         out.push(graphic_node(b, &nf, g, Some(it)).unwrap_or_else(|| it.clone()));
@@ -428,31 +444,31 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     }
     for g in &b.groups {
         if !seen_groups.contains(&g.uuid) {
-            new.push((g.uuid.clone(), g.to_node_for(b.version)));
+            new.push((g.uuid.clone(), set_node_locked(g.to_node_for(b.version), b.locks.contains(&g.uuid), &[])));
         }
     }
     for t in &b.texts {
         if !seen.contains(&t.uuid) {
-            new.push((t.uuid.clone(), t.to_node()));
+            new.push((t.uuid.clone(), set_node_locked(t.to_node(), b.locks.contains(&t.uuid), &["uuid", "effects", "render_cache"])));
         }
     }
     for d in &b.dimensions {
         if !seen.contains(&d.uuid)
             && let Some(r) = cur_dims.get(d.uuid.as_str())
         {
-            new.push((d.uuid.clone(), r.to_node()));
+            new.push((d.uuid.clone(), set_node_locked(r.to_node(), b.locks.contains(&d.uuid), &["uuid", "format", "style"])));
         }
     }
     for l in b.leaders.iter() {
         if !seen.contains(&l.uuid)
             && let Some(r) = cur_leaders.get(l.uuid.as_str())
         {
-            new.push((l.uuid.clone(), r.to_node()));
+            new.push((l.uuid.clone(), set_node_locked(r.to_node(), b.locks.contains(&l.uuid), &["uuid", "format", "style"])));
         }
     }
     for t in &b.tables {
         if !seen.contains(&t.uuid) && !orig_tables.contains_key(t.uuid.as_str()) {
-            new.push((t.uuid.clone(), t.to_node()));
+            new.push((t.uuid.clone(), set_node_locked(t.to_node(), b.locks.contains(&t.uuid), &[])));
         }
     }
     for g in &b.graphics {
@@ -687,6 +703,24 @@ fn yes_node(head: &str) -> Sexpr {
     l(vec![a(head), a("yes")])
 }
 
+fn node_has_locked(n: &Sexpr) -> bool {
+    match n.child("locked") {
+        Some(c) => c.arg(0).and_then(|a| a.as_str()).is_none_or(|s| s == "yes"),
+        None => n.has_flag("locked"),
+    }
+}
+
+fn set_node_locked(mut n: Sexpr, locked: bool, tail: &[&str]) -> Sexpr {
+    if !locked && !node_has_locked(&n) {
+        return n;
+    }
+    if let Some(v) = n.as_list_mut() {
+        v.retain(|c| c.as_str() != Some("locked"));
+    }
+    put(&mut n, &["locked"], if locked { vec![yes_node("locked")] } else { vec![] }, tail);
+    n
+}
+
 /// Set the position and/or the angle of an `(at x y [angle])` child, keeping the rest. A zero
 /// angle is not written.
 fn set_at(node: &mut Sexpr, pos: Option<Point>, angle: Option<f64>) {
@@ -838,6 +872,13 @@ fn zone_node(b: &Board, nf: &NetFmtHandle, z: &Zone, loaded: Option<(&Sexpr, &Zo
     if ch(&|o| o.fills != z.fills) {
         let fills = z.fills.iter().map(|(ly, pts)| l(vec![a("filled_polygon"), l(vec![a("layer"), st(ly.name())]), pts_node(pts)])).collect();
         put(&mut n, &["filled_polygon"], fills, &[]);
+    }
+    let locked = b.locks.contains(&z.uuid);
+    if locked != node_has_locked(&n) {
+        if let Some(v) = n.as_list_mut() {
+            v.retain(|c| c.as_str() != Some("locked"));
+        }
+        put(&mut n, &["locked"], if locked { vec![yes_node("locked")] } else { vec![] }, &ZONE_TAIL);
     }
     n
 }

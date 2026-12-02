@@ -576,6 +576,9 @@ pub struct Board {
     pub rule_sets: String,
     /// Net groups, matched groups and group rules the user defined (REQ_RUL_038, REQ_RTE_069).
     pub net_groups: crate::netgroup::NetGroups,
+    /// Netlist/object locks by item UUID (for item kinds without a dedicated `locked` field,
+    /// kept in sync with `Track::locked`, `Via::locked`, and `Footprint::locked`).
+    pub locks: std::collections::BTreeSet<String>,
     /// Per-net class membership and effective values, built once per state of the rules and
     /// net list (see `netclass::NetTable`).
     pub(crate) netclass_table: crate::netclass::TableCache,
