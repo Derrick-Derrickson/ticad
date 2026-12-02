@@ -109,3 +109,65 @@ fn copy_is_deterministic() {
     let third = clipboard::copy(&snap, &rev);
     assert_eq!(first, third);
 }
+
+#[test]
+fn copy_prunes_unselected_group_members() {
+    let tb = TempBoard::copy_of("pic_programmer");
+    let mut e = Engine::new();
+    e.open(&tb.file).unwrap();
+
+    let (fp0_uuid, fp1_uuid) = {
+        let b = e.board().unwrap();
+        (b.footprints[0].uuid.clone(), b.footprints[1].uuid.clone())
+    };
+    let group_uuid = "11111111-2222-4333-8444-555555555555".to_owned();
+    e.apply(vec![ticad_core::ops::Op::Add(ticad_model::item::Item::Group(
+        ticad_model::group::Group {
+            name: "G1".to_owned(),
+            uuid: group_uuid.clone(),
+            members: vec![fp0_uuid.clone(), fp1_uuid.clone()],
+        },
+    ))])
+    .unwrap();
+
+    let snap = e.snapshot().unwrap();
+    let text = clipboard::copy(&snap, &[group_uuid.clone(), fp0_uuid.clone()]);
+    assert!(!text.contains(&fp1_uuid), "unselected member UUID must not appear in clipboard text");
+
+    let tree = ticad_sexpr::parse(&text).expect("clipboard text must parse");
+    let parsed = from_sexpr(&tree).expect("clipboard tree must parse as Board");
+    assert_eq!(parsed.groups.len(), 1);
+    assert_eq!(parsed.groups[0].uuid, group_uuid);
+    assert_eq!(parsed.groups[0].members, vec![fp0_uuid]);
+}
+
+#[test]
+fn copy_omits_footprint_model_paths() {
+    let tb = TempBoard::copy_of("pic_programmer");
+    let raw = std::fs::read_to_string(&tb.file).unwrap();
+    let needle = "(footprint ";
+    let idx = raw.find(needle).expect("footprint in pic_programmer");
+    // Insert a 3D model node with an absolute user path right before the closing paren of the board?
+    // Better: insert inside the first footprint right after `(footprint "..."`.
+    let after_head = raw[idx..].find('\n').map(|o| idx + o + 1).expect("footprint newline");
+    let mut with_model = String::with_capacity(raw.len() + 128);
+    with_model.push_str(&raw[..after_head]);
+    with_model.push_str("    (model \"/home/alice/models/part.step\" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))\n");
+    with_model.push_str(&raw[after_head..]);
+    std::fs::write(&tb.file, with_model).unwrap();
+
+    let mut e = Engine::new();
+    e.open(&tb.file).unwrap();
+    let snap = e.snapshot().unwrap();
+    let fp_uuid = snap.board.footprints[0].uuid.clone();
+
+    let text = clipboard::copy(&snap, &[fp_uuid.clone()]);
+    assert!(!text.contains("/home/alice"), "clipboard must not carry absolute model paths");
+    assert!(!text.contains("alice"), "clipboard must not carry user names from model paths");
+    assert!(!text.contains("part.step"), "clipboard must omit unmodeled 3D model nodes");
+
+    let tree = ticad_sexpr::parse(&text).expect("clipboard text must parse");
+    let parsed = from_sexpr(&tree).expect("clipboard tree must parse as Board");
+    assert_eq!(parsed.footprints.len(), 1);
+    assert_eq!(parsed.footprints[0].uuid, fp_uuid);
+}

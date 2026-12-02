@@ -64,8 +64,21 @@ fn req_ui_168_copy_data_lists_properties_as_text() {
     assert!(r.text.contains(&fp0.reference));
     assert!(r.text.contains(&fp1.uuid));
     assert!(r.text.contains(&fp1.reference));
-    // Track section should include the track UUID and width/net/layer.
-    assert!(r.text.contains(&tr0.uuid));
+    // Track section should include the track UUID and reflected properties (width/net/layer).
+    let b = e.board().unwrap();
+    let tr_width = ticad_engine::mm(tr0.width);
+    let tr_layer = tr0.layer.name();
+    let tr_net = b.net_name(tr0.net);
+    let track_row = r
+        .text
+        .lines()
+        .find(|l| l.starts_with("track\t") && l.contains(&tr0.uuid))
+        .unwrap_or_else(|| panic!("expected track row for {} in:\n{}", tr0.uuid, r.text));
+    assert!(track_row.contains(&tr_width), "expected width '{tr_width}' in track row: {track_row}");
+    assert!(track_row.contains(&tr_layer), "expected layer '{tr_layer}' in track row: {track_row}");
+    if !tr_net.is_empty() {
+        assert!(track_row.contains(tr_net), "expected net '{tr_net}' in track row: {track_row}");
+    }
 }
 
 #[test]
@@ -92,4 +105,30 @@ fn edit_copy_returns_parseable_board_text() {
     let parsed = from_sexpr(&tree).expect("edit.copy output must parse as Board");
     assert_eq!(parsed.footprints.len(), 1);
     assert_eq!(parsed.footprints[0].reference, "U1");
+}
+
+#[test]
+fn edit_copy_rejects_pad_and_non_board_kinds() {
+    let tb = TempBoard::copy_of("pic_programmer");
+    let mut e = Engine::new();
+    e.open(&tb.file).unwrap();
+    e.set_dispatch(Arc::new(registry()));
+
+    let pad_ref = {
+        let b = e.board().unwrap();
+        let fp = b.footprints.iter().find(|f| !f.pads.is_empty()).expect("footprint with pads");
+        format!("{}.{}", fp.reference, fp.pads[0].number)
+    };
+
+    let r = e.invoke("edit.copy", Params::new().text("items", &pad_ref));
+    assert!(r.is_error, "edit.copy on pad {pad_ref} must fail: {}", r.text);
+    assert!(r.text.contains("pad"), "error should mention pad: {}", r.text);
+
+    let r_stack = e.invoke("edit.copy", Params::new().text("items", "stackup"));
+    assert!(r_stack.is_error, "edit.copy on stackup must fail: {}", r_stack.text);
+
+    // edit.copy_data still supports pads.
+    let r_data = e.invoke("edit.copy_data", Params::new().text("items", &pad_ref));
+    assert!(!r_data.is_error, "edit.copy_data on pad {pad_ref} should succeed: {}", r_data.text);
+    assert!(r_data.text.contains("pad\t"), "expected pad row: {}", r_data.text);
 }

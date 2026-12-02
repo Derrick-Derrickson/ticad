@@ -3,6 +3,10 @@
 //! Serializes selected board items as standard `.kicad_pcb` s-expression text
 //! using the stage 1 file writers so the output is deterministic, parseable
 //! back into equal items, and free of absolute paths or user names.
+//!
+//! Serialization starts from a fresh `base_tree` rather than the source board's
+//! raw s-expression tree, so unmodeled source nodes (such as 3D `(model ...)`
+//! paths on footprints) are omitted and cannot leak host paths or user names.
 
 use std::collections::HashSet;
 use ticad_core::save::update_tree;
@@ -123,10 +127,12 @@ pub fn copy(snapshot: &Snapshot, selection: &[String]) -> String {
     }
     for g in &b.groups {
         if selected.contains(g.uuid.as_str()) {
-            if b.locks.contains(&g.uuid) {
-                sub.locks.insert(g.uuid.clone());
+            let mut gc = g.clone();
+            gc.members.retain(|m| selected.contains(m.as_str()));
+            if b.locks.contains(&gc.uuid) {
+                sub.locks.insert(gc.uuid.clone());
             }
-            sub.groups.push(g.clone());
+            sub.groups.push(gc);
         }
     }
     for a in &b.areas {

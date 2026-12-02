@@ -9,7 +9,18 @@ use ticad_core::ops::{find_item, ItemRef};
 use ticad_engine::{Engine, EngineError};
 use ticad_model::item::{Item, ItemKind};
 
-fn resolve_items(e: &Engine, raw: &str) -> Result<Vec<ItemRef>, EngineError> {
+fn is_copyable_kind(kind: ItemKind) -> bool {
+    !matches!(
+        kind,
+        ItemKind::Pad
+            | ItemKind::Stackup
+            | ItemKind::Padstack
+            | ItemKind::PadShape
+            | ItemKind::Variant
+    )
+}
+
+fn resolve_items(e: &Engine, raw: &str, board_items_only: bool) -> Result<Vec<ItemRef>, EngineError> {
     let b = e.board()?;
     let tokens: Vec<&str> = raw
         .split(|c: char| c.is_whitespace() || c == ',')
@@ -23,6 +34,16 @@ fn resolve_items(e: &Engine, raw: &str) -> Result<Vec<ItemRef>, EngineError> {
     for tok in tokens {
         match resolve(b, tok).map_err(EngineError)? {
             Target::Object(r) => {
+                if board_items_only && !is_copyable_kind(r.kind) {
+                    return Err(EngineError(if r.kind == ItemKind::Pad {
+                        format!("cannot copy pad '{tok}': copy its parent footprint instead")
+                    } else {
+                        format!(
+                            "cannot copy {} '{tok}': clipboard only carries board items",
+                            r.kind.name()
+                        )
+                    }));
+                }
                 if seen.insert(r.clone()) {
                     out.push(r);
                 }
@@ -34,7 +55,7 @@ fn resolve_items(e: &Engine, raw: &str) -> Result<Vec<ItemRef>, EngineError> {
 }
 
 fn copy_board_text(e: &Engine, raw: &str) -> Result<String, EngineError> {
-    let items = resolve_items(e, raw)?;
+    let items = resolve_items(e, raw, true)?;
     let snap = e.snapshot()?;
     let uuids: Vec<String> = items.into_iter().map(|r| r.uuid).collect();
     Ok(ticad_engine::clipboard::copy(&snap, &uuids))
@@ -45,7 +66,7 @@ fn sanitize_cell(s: &str) -> String {
 }
 
 fn copy_data_text(e: &Engine, raw: &str) -> Result<String, EngineError> {
-    let refs = resolve_items(e, raw)?;
+    let refs = resolve_items(e, raw, false)?;
     let b = e.board()?;
 
     let mut groups: Vec<(ItemKind, Vec<Item>)> = Vec::new();
@@ -86,11 +107,12 @@ fn copy_data_text(e: &Engine, raw: &str) -> Result<String, EngineError> {
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let items_param = || {
-        ParamSpec::required("items", ParamType::Text)
-            .rest()
-            .doc("Space-separated object UUIDs, footprint references (e.g. U1), or pad references (e.g. U1.1).")
-    };
+    let copy_items_param = ParamSpec::required("items", ParamType::Text)
+        .rest()
+        .doc("Space-separated board object UUIDs or footprint references (e.g. U1).");
+    let data_items_param = ParamSpec::required("items", ParamType::Text)
+        .rest()
+        .doc("Space-separated object UUIDs, footprint references (e.g. U1), or pad references (e.g. U1.1).");
     let ctx = ContextSpec {
         selection: SelectionState::NonEmpty,
         ..Default::default()
@@ -105,7 +127,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("edit_copy".into());
     s.example = Some("edit.copy U1".into());
     s.context = Some(ctx.clone());
-    s.params = vec![items_param()];
+    s.params = vec![copy_items_param];
     r.register(s, Box::new(|e, p| reply(copy_board_text(e, p.str("items").unwrap_or("")))))?;
 
     let mut s = CommandSpec::new("edit.copy_data", "Copy object data as text");
@@ -117,7 +139,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("edit_copy_data".into());
     s.example = Some("edit.copy_data U1".into());
     s.context = Some(ctx);
-    s.params = vec![items_param()];
+    s.params = vec![data_items_param];
     r.register(s, Box::new(|e, p| reply(copy_data_text(e, p.str("items").unwrap_or("")))))?;
 
     Ok(())
