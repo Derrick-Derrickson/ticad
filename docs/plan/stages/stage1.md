@@ -2874,6 +2874,70 @@ Run one at a time: T1.164 takes timed measurements and needs the machine to itse
 - Tests: clippy exit 0 with -D warnings; the full workspace tests pass; stage_gate.py 1 passes.
 - Review focus: no behaviour change; no `#[allow]` blanket attributes to silence warnings.
 
+### Wave 10
+
+Gate review of 2026-12-02 (FAIL): findings 1 to 4. T1.171 and T1.172 both touch the padstack and
+footprint property reflection and run one after the other.
+
+#### T1.169 Palette search well inside its 1 ms budget [S]
+- Requirements: none (infrastructure; gate item 2)
+- Architecture: ARCH_UI_007
+- Depends on: T1.166
+- Files: crates/ticad-edit/src/palette.rs; crates/ticad-edit/tests/palette.rs
+- Do: Gate review 2 finding 1. `search` (palette.rs:77) lowercases title, ID, description and every
+  keyword into new Strings for every command on every query, taking about 0.98 ms of the 1 ms
+  budget for 400 commands, so CI's test step fails (1216 us) and every later CI step, the stage
+  gate included, is skipped. Store the lowercased fields once (at registration or in a palette
+  index kept in step with the registry) and reject commands that cannot match before the
+  edit-distance pass. Keep the 1000 us budget and the best-of-20; do not add retries. Results
+  and their order must not change.
+- Tests: palette_search_under_one_millisecond (unchanged budget) passes with a clear margin (aim
+  under 300 us in release); the existing ranking tests in palette.rs pass unchanged.
+- Review focus: identical results and order; the index cannot go stale when commands are
+  registered or reloaded (plugins).
+
+#### T1.170 Locale tests run under a real comma-decimal locale [S]
+- Requirements: REQ_UI_262, REQ_UI_259
+- Architecture: ARCH_UNIT_001
+- Depends on: T1.165
+- Files: crates/ticad-model/tests/numeric.rs; crates/ticad-core/tests/native_file.rs;
+  .github/workflows/ci.yml
+- Do: Gate review 2 finding 2 and note on REQ_UI_259. numeric.rs:48-69 tries only de_DE.UTF-8,
+  which is not installed on the gate machine or in CI, so the test prints SKIPPED and passes.
+  Try a list of comma-decimal locales (de_DE.UTF-8, en_DK.utf8, fr_FR.UTF-8, ...) and panic if
+  none is installed unless TICAD_ALLOW_NO_LOCALE=1 is set. Add `sudo locale-gen de_DE.UTF-8` (and
+  update-locale if needed) to the CI jobs that run tests. The REQ_UI_259 child at
+  native_file.rs:680 never calls setlocale, so its locale leg does nothing: make it call
+  setlocale(LC_ALL, "") under the comma-decimal locale and check the bytes are unchanged.
+- Tests: req_ui_262_parse_same_under_any_locale and the REQ_UI_259 test run (not skip) here,
+  under en_DK.utf8.
+- Review focus: no silent skip remains; the child really runs with the locale applied.
+
+#### T1.171 Anti-pad, thermal and keep-out shapes as padstack properties [S]
+- Requirements: REQ_LIB_006, REQ_LIB_007, REQ_LIB_008
+- Architecture: ARCH_LIB_002
+- Depends on: T1.166
+- Files: crates/ticad-model (padstack Reflect); crates/ticad-testkit/tests/accept_pads.rs
+- Do: Gate review 2 finding 3. `Padstack.extra` (per-layer anti-pad, thermal and keep-out shapes)
+  is exempted at accept_pads.rs:213 ("no property in this stage"), so only hand-editing the file
+  can create one. Reflect the per-layer shapes so `object.set` / `object.get` reach them like
+  every other model field, remove the exemption, and keep the file format unchanged.
+- Tests: set each shape by object.set through tl, MCP and the command API with identical results
+  (the three-front-end parity helper), save and reload, undo and redo.
+- Review focus: the stage convention that every model field implements Reflect; file round trip.
+
+#### T1.172 Component heights as footprint properties [S]
+- Requirements: REQ_LIB_043
+- Architecture: ARCH_LIB_003
+- Depends on: T1.166
+- Files: crates/ticad-model (footprint Reflect); crates/ticad-testkit/tests/accept_pads.rs
+- Do: Gate review 2 finding 4. `Footprint.heights` is exempted at accept_pads.rs:381 as "T1.099
+  parameters", but T1.099 added no height parameter and the test writes the struct directly.
+  Reflect minimum, maximum and per-region heights on Footprint, remove the exemption.
+- Tests: as T1.171 (parity across front ends, reload, undo).
+- Review focus: as T1.171. Run after T1.171 (same files).
+
+
 ### Gate
 
 Stage 1 ends when every item below holds on `main`.
