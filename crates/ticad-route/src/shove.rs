@@ -13,7 +13,8 @@
 //! pushes whatever it then hits, like a moved line.
 
 use std::collections::HashSet;
-use ticad_core::new_uuid;
+use std::sync::Arc;
+use ticad_core::{new_uuid, Op, Snapshot};
 use ticad_geom::{CopperIndex, ItemRef};
 use ticad_model::*;
 use crate::line::{self, f, pt, Line, ReshapeError};
@@ -109,6 +110,28 @@ pub fn push(b: &Board, pending: &[Track], pending_vias: &[Via], seg: &Track, max
             }
             let added: Vec<Track> = work.tracks.iter().filter(|t| movers.contains(&t.uuid) && t.uuid != seg_uuid).cloned().collect();
             let added_vias: Vec<Via> = work.vias.iter().filter(|v| movers.contains(&v.uuid)).cloned().collect();
+            let snap = Snapshot::new(0, Arc::new(b.clone()));
+            let mut ops_list: Vec<Op> = Vec::new();
+            for u in &removed {
+                ops_list.push(Op::RemoveTrack { uuid: u.clone() });
+            }
+            for u in &removed_vias {
+                ops_list.push(Op::RemoveVia { uuid: u.clone() });
+            }
+            for t in work.tracks.iter().filter(|t| fixed.contains(&t.uuid) || movers.contains(&t.uuid)) {
+                ops_list.push(Op::AddTrack(t.clone()));
+            }
+            for v in work.vias.iter().filter(|v| fixed.contains(&v.uuid) || movers.contains(&v.uuid)) {
+                ops_list.push(Op::AddVia(v.clone()));
+            }
+            let viols = line::verify(&snap, &ops_list, area.inflate(1_000_000))?;
+            if let Some(v) = viols
+                .iter()
+                .filter(|v| !v.items.iter().any(|i| matches!(i, ItemRef::ZoneFill { .. })))
+                .find(|v| v.item_uuids.iter().any(|u| movers.contains(u)))
+            {
+                return Err(format!("push verification failed: {}", v.describe()));
+            }
             return Ok(Pushed { removed, added, nets, lines, removed_vias, added_vias });
         };
         // The pushing item as a track (a via pushes as a dot as wide as its pad).
@@ -147,7 +170,7 @@ pub fn push(b: &Board, pending: &[Track], pending_vias: &[Via], seg: &Track, max
         if lines + vias_moved >= max_lines {
             return Err(format!("would need to push more than {max_lines} lines"));
         }
-        let line = Line::assemble(&work, oi as usize);
+        let line = Line::assemble_segments(&work, oi as usize);
         let new_pts = match line::reshape(&line, &pusher, req) {
             Ok(p) => p,
             Err(ReshapeError::EndHeld(end)) => {

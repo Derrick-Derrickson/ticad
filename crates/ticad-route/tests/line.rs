@@ -8,6 +8,7 @@ use ticad_model::{
     TrackGeom, Via,
 };
 use ticad_route::line::{self, Line};
+use ticad_route::shove;
 
 fn pt(x_mm: f64, y_mm: f64) -> Point {
     Point::new((x_mm * 1_000_000.0).round() as i64, (y_mm * 1_000_000.0).round() as i64)
@@ -207,7 +208,7 @@ fn line_hull_clears_obstacle_by_exact_clearance() {
         ops.push(Op::AddTrack(t));
     }
     let region = Rect::from_points(pt(-1.0, -5.0), pt(21.0, 5.0));
-    let viols = line::verify(&snap, &ops, region);
+    let viols = line::verify(&snap, &ops, region).expect("verify should succeed");
     assert!(viols.is_empty(), "expected 0 violations after reshape, got: {viols:?}");
 }
 
@@ -220,6 +221,81 @@ fn verify_reports_violations_in_region() {
     // Adding a track on NetId(2) only 0.1 mm away (needs 0.2 mm clearance + 0.2 mm width = 0.4 mm center-to-center).
     let bad = seg(pt(0.0, 0.1), pt(10.0, 0.1), NetId(2), LayerId::F_CU, 200_000, false, "t-bad");
     let region = Rect::from_points(pt(-1.0, -1.0), pt(11.0, 1.0));
-    let viols = line::verify(&snap, &[Op::AddTrack(bad)], region);
+    let viols = line::verify(&snap, &[Op::AddTrack(bad)], region).expect("verify should succeed");
     assert!(!viols.is_empty(), "expected clearance violation");
+}
+
+#[test]
+fn verify_returns_error_on_invalid_op() {
+    let board = make_board();
+    let snap = Snapshot::new(1, Arc::new(board));
+    let region = Rect::from_points(pt(-1.0, -1.0), pt(11.0, 1.0));
+    let res = line::verify(&snap, &[Op::RemoveTrack { uuid: "missing-uuid".to_string() }], region);
+    assert!(res.is_err(), "expected Err for invalid op, got: {res:?}");
+}
+
+#[test]
+fn line_assemble_uses_first_track_width_for_mixed_widths() {
+    let mut b = make_board();
+    let net = NetId(1);
+    let layer = LayerId::F_CU;
+    b.tracks.push(seg(pt(0.0, 0.0), pt(5.0, 0.0), net, layer, 400_000, false, "t-first"));
+    b.tracks.push(seg(pt(5.0, 0.0), pt(10.0, 0.0), net, layer, 200_000, false, "t-second"));
+
+    let line = Line::assemble(&b, 1);
+    assert_eq!(line.tracks, vec![0, 1]);
+    assert_eq!(line.width, 400_000, "width must come from the line's first track");
+}
+
+#[test]
+fn shove_push_preserves_arc_joined_to_pushed_segment() {
+    let mut b = make_board();
+    let net = NetId(1);
+    let layer = LayerId::F_CU;
+    let w = 250_000;
+
+    // Segment (0,0)-(10,0) joined to arc (10,0)-(12,2)-(14,0) joined to segment (14,0)-(20,0).
+    let s0 = seg(pt(0.0, 0.0), pt(10.0, 0.0), net, layer, w, false, "seg-0");
+    let a1 = arc(pt(10.0, 0.0), pt(12.0, 2.0), pt(14.0, 0.0), net, layer, w, false, "arc-1");
+    let s2 = seg(pt(14.0, 0.0), pt(20.0, 0.0), net, layer, w, false, "seg-2");
+    b.tracks.push(s0);
+    b.tracks.push(a1);
+    b.tracks.push(s2);
+
+    // Push seg-0 near x=5 (away from the arc at x=10..14).
+    let pusher = seg(pt(5.0, -2.0), pt(5.0, 2.0), NetId(2), layer, w, false, "pusher");
+    let pushed = shove::push(&b, &[], &[], &pusher, 6).expect("push should succeed");
+
+    assert!(pushed.removed.contains(&"seg-0".to_string()), "seg-0 should be reshaped");
+    assert!(!pushed.removed.contains(&"arc-1".to_string()), "arc-1 must not be removed or flattened");
+    assert!(!pushed.removed.contains(&"seg-2".to_string()), "seg-2 beyond the arc must stay untouched");
+    assert!(!pushed.added.is_empty(), "reshaped segments should be added");
+    assert!(
+        pushed.added.iter().all(|t| matches!(t.geom, TrackGeom::Segment { .. })),
+        "only seg-0 should be replaced by segments"
+    );
+}
+
+#[test]
+fn shove_push_stops_at_locked_track_boundary() {
+    let mut b = make_board();
+    let net = NetId(1);
+    let layer = LayerId::F_CU;
+    let w = 250_000;
+
+    let unlocked = seg(pt(0.0, 0.0), pt(10.0, 0.0), net, layer, w, false, "seg-unlocked");
+    let locked = seg(pt(10.0, 0.0), pt(20.0, 0.0), net, layer, w, true, "seg-locked");
+    b.tracks.push(unlocked);
+    b.tracks.push(locked);
+
+    // Push the unlocked segment: must succeed and leave the locked segment untouched.
+    let pusher = seg(pt(5.0, -2.0), pt(5.0, 2.0), NetId(2), layer, w, false, "pusher-ok");
+    let pushed = shove::push(&b, &[], &[], &pusher, 6).expect("pushing unlocked segment should succeed");
+    assert!(pushed.removed.contains(&"seg-unlocked".to_string()));
+    assert!(!pushed.removed.contains(&"seg-locked".to_string()), "locked track must not be removed");
+
+    // Pushing directly across the locked segment must fail.
+    let pusher_locked = seg(pt(15.0, -2.0), pt(15.0, 2.0), NetId(2), layer, w, false, "pusher-bad");
+    let err = shove::push(&b, &[], &[], &pusher_locked, 6).expect_err("pushing locked track must fail");
+    assert!(err.contains("locked"), "expected locked-track error, got: {err}");
 }

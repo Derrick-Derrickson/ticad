@@ -50,18 +50,31 @@ pub struct Line {
     pub net: NetId,
     /// Copper layer of the line.
     pub layer: LayerId,
-    /// Width of the line's starting track.
+    /// Width of the line's first track.
     pub width: Nm,
 }
 
 impl Line {
-    /// Assemble the line containing `board.tracks[start]`.
+    /// Assemble the line containing `board.tracks[start]` (segments and arcs).
     ///
     /// Locked tracks, vias, pads, branch points, and free ends are fixed points that terminate
     /// the line. If `board.tracks[start]` itself is locked, returns an empty `Line`.
     pub fn assemble(b: &Board, start: usize) -> Line {
+        Self::assemble_inner(b, start, false)
+    }
+
+    /// Assemble the segment-only line containing `board.tracks[start]`.
+    ///
+    /// Same fixed-point rules as [`Line::assemble`], except arcs are not indexed so any
+    /// segment-arc junction acts as a fixed point. Used by `shove::push` so pushing a
+    /// segment never flattens an adjacent arc into chords.
+    pub fn assemble_segments(b: &Board, start: usize) -> Line {
+        Self::assemble_inner(b, start, true)
+    }
+
+    fn assemble_inner(b: &Board, start: usize, segments_only: bool) -> Line {
         let t0 = &b.tracks[start];
-        let (net, layer, width) = (t0.net, t0.layer, t0.width);
+        let (net, layer) = (t0.net, t0.layer);
         if t0.locked {
             return Line {
                 tracks: Vec::new(),
@@ -69,13 +82,13 @@ impl Line {
                 geoms: Vec::new(),
                 net,
                 layer,
-                width,
+                width: t0.width,
             };
         }
 
         let mut at: HashMap<Point, Vec<usize>> = HashMap::new();
         for (i, t) in b.tracks.iter().enumerate() {
-            if t.net == net && t.layer == layer {
+            if t.net == net && t.layer == layer && (!segments_only || matches!(t.geom, TrackGeom::Segment { .. })) {
                 let (a, e) = t.endpoints();
                 at.entry(a).or_default().push(i);
                 at.entry(e).or_default().push(i);
@@ -147,6 +160,7 @@ impl Line {
             geoms = bg;
         }
 
+        let width = tracks.first().map_or(t0.width, |&i| b.tracks[i].width);
         Line { tracks, pts, geoms, net, layer, width }
     }
 
@@ -338,15 +352,15 @@ pub fn reshape(line: &Line, pusher: &Track, req: Nm) -> Result<Vec<Point>, Resha
 }
 
 /// Apply `ops` to a copy of `snapshot`'s board and run exact region DRC on `region`.
-pub fn verify(snapshot: &Snapshot, ops_list: &[Op], region: Rect) -> Vec<Violation> {
+pub fn verify(snapshot: &Snapshot, ops_list: &[Op], region: Rect) -> Result<Vec<Violation>, String> {
     let mut board = (*snapshot.board).clone();
     for op in ops_list {
-        ops::apply(&mut board, op.clone()).expect("kernel operation applies cleanly");
+        ops::apply(&mut board, op.clone()).map_err(|e| format!("kernel operation failed: {e}"))?;
     }
     let idx = CopperIndex::build(&board);
     let opt = DrcOptions {
         region: Some(region),
         skip_unconnected: true,
     };
-    ticad_drc::run(&board, &idx, &opt)
+    Ok(ticad_drc::run(&board, &idx, &opt))
 }
