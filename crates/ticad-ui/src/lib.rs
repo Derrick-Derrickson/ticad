@@ -2,6 +2,7 @@
 //! shared renderer. The UI thread holds only editor state and the latest immutable board
 //! snapshot; every board change is a registry command sent to the commit thread (ARCH_CORE_005).
 
+pub mod a11y;
 pub mod app;
 pub mod i18n;
 pub mod latency;
