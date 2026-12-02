@@ -46,3 +46,29 @@ cmd-ui-theme-desc = [Şḗŧ ŧħḗ ȧƥƥŀīċȧŧīǿƞ ċħřǿḿḗ ŧħ�
 
 cmd-ui-language-title = [Şḗŧ ŬĪ ŀȧƞɠŭȧɠḗ ·········]
 cmd-ui-language-desc = [Şẇīŧċħ ŧħḗ ȧƥƥŀīċȧŧīǿƞ ŬĪ ŀȧƞɠŭȧɠḗ ẇīŧħǿŭŧ řḗşŧȧřŧīƞɠ. ······················]
+
+
+## Item table widget
+
+table-filter-hint = [Ƒīŀŧḗř… ····]
+table-filter-clear = [Ƈŀḗȧř ƒīŀŧḗř ·····]
+table-filter-clear-glyph = [× ··]
+table-filter-empty = [Ńǿ řǿẇş ḿȧŧċħ "{ $query }". ·········]
+table-empty-default = [Ńǿ īŧḗḿş ŧǿ ƌīşƥŀȧẏ. ·········]
+
+## Shell regions and accessibility (T2.036)
+
+region-menubar = [Mḗƞŭ ƀȧř ···]
+region-toolbar = [Mȧīƞ ŧǿǿŀƀȧř ····]
+region-tool-options = [Ŧǿǿŀ ǿƥŧīǿƞş ····]
+region-toolbox = [Ŧǿǿŀƀǿẋ ···]
+region-dock-area = [Ẇǿřķşƥȧċḗ ····]
+region-bottom-dock = [Ɓǿŧŧǿḿ ƥȧƞḗŀş ····]
+region-command-line = [Ƈǿḿḿȧƞƌ ŀīƞḗ ····]
+region-status-bar = [Şŧȧŧŭş ƀȧř ····]
+canvas-name = [Ɓǿȧřƌ ċȧƞṽȧş ····]
+tool-select = [Şḗŀḗċŧ ···]
+canvas-state = { $count ->
+    [one] [Ŧǿǿŀ: { $tool }, 1 īŧḗḿ şḗŀḗċŧḗƌ ········]
+   *[other] [Ŧǿǿŀ: { $tool }, { $count } īŧḗḿş şḗŀḗċŧḗƌ ········]
+}

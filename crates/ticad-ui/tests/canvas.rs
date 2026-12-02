@@ -1,0 +1,601 @@
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use ticad_core::Snapshot;
+use ticad_edit::tool::{
+    Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Tool, ToolStep,
+};
+use ticad_edit::view::{ScreenPoint, ViewportSize};
+use ticad_model::units::{Point, mm_f64};
+use ticad_ui::app::HeadlessShell;
+
+fn make_temp_board(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("ticad-ui-canvas-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pcb = dir.join("board.kicad_pcb");
+    (dir, pcb)
+}
+
+fn setup_board_via_tl(shell: &mut HeadlessShell, pcb: &std::path::Path) {
+    let cmds = [
+        format!("board.new path=\"{}\"", pcb.display()),
+        "outline 0,0 40,30".to_string(),
+        "track F.Cu 0.5 5,5 35,25".to_string(),
+    ];
+    for line in &cmds {
+        let r = ticad_dsl::exec_line(&mut &shell.shell.state.handle, line).expect("exec tl");
+        assert!(!r.reply.is_error, "tl '{line}' failed: {}", r.reply.text);
+    }
+    shell.shell.state.poll_changes();
+}
+
+fn sample_rgba(rgba: &[u8], width: u32, height: u32, pos: egui::Pos2) -> [u8; 4] {
+    let x = (pos.x.round() as u32).min(width.saturating_sub(1));
+    let y = (pos.y.round() as u32).min(height.saturating_sub(1));
+    let idx = ((y * width + x) * 4) as usize;
+    [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]]
+}
+
+fn non_bg_bounds(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    rect: egui::Rect,
+    bg: [u8; 4],
+) -> Option<(u32, u32, u32, u32)> {
+    let x0 = (rect.min.x.ceil() as u32).saturating_add(4);
+    let y0 = (rect.min.y.ceil() as u32).saturating_add(4);
+    let x1 = (rect.max.x.floor() as u32).saturating_sub(4).min(width);
+    let y1 = (rect.max.y.floor() as u32).saturating_sub(4).min(height);
+    let mut min_x = u32::MAX;
+    let mut min_y = u32::MAX;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let idx = ((y * width + x) * 4) as usize;
+            let px = [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]];
+            let diff = (px[0] as i32 - bg[0] as i32).abs()
+                + (px[1] as i32 - bg[1] as i32).abs()
+                + (px[2] as i32 - bg[2] as i32).abs();
+            if diff > 12 {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    if min_x <= max_x && min_y <= max_y {
+        Some((min_x, min_y, max_x, max_y))
+    } else {
+        None
+    }
+}
+
+struct OverlayPreviewTool {
+    overlay: Overlay,
+    inputs: Arc<Mutex<Vec<Input>>>,
+}
+
+impl Tool for OverlayPreviewTool {
+    fn id(&self) -> &str {
+        "test.overlay"
+    }
+
+    fn on_input(&mut self, input: &Input, _snapshot: &Snapshot) -> ToolStep {
+        self.inputs.lock().unwrap().push(input.clone());
+        ToolStep::cont()
+    }
+
+    fn cancel(&mut self) -> ToolStep {
+        self.inputs.lock().unwrap().push(Input::Key {
+            key: Key::Escape,
+            modifiers: Modifiers::default(),
+        });
+        ToolStep::cont()
+    }
+
+    fn preview(&self) -> Overlay {
+        self.overlay.clone()
+    }
+}
+
+// Infrastructure test, no requirement (T2.037: canvas draws composited board image and overlay pass).
+#[test]
+fn canvas_shows_board_and_overlay() {
+    let size = [960u32, 640u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("board-overlay");
+    setup_board_via_tl(&mut shell, &pcb);
+
+    let mut overlay = Overlay::new();
+    let overlay_color = OverlayColor::rgb(0, 255, 128);
+    overlay.push(OverlayPrimitive::Line {
+        a: Point::mm(5.0, 25.0),
+        b: Point::mm(35.0, 5.0),
+        width_nm: mm_f64(1.0),
+        color: overlay_color,
+    });
+    let inputs = Arc::new(Mutex::new(Vec::new()));
+    let snap = shell.shell.state.snapshot.clone().expect("snapshot");
+    shell
+        .shell
+        .state
+        .editor
+        .activate_tool(Box::new(OverlayPreviewTool { overlay, inputs }), &snap);
+
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region present");
+    let rgba = shell.screenshot_rgba();
+    let bg = shell.shell.state.ui_tokens.bg_view.to_array();
+
+    // Board geometry must be visible inside the canvas.
+    let bounds = non_bg_bounds(&rgba, size[0], size[1], canvas_rect, bg);
+    assert!(
+        bounds.is_some(),
+        "board geometry should be visible on canvas"
+    );
+
+    // Layer cache must have been used to composite the board.
+    assert!(
+        shell.cached_layer_count() >= 1,
+        "canvas must render through LayerCache"
+    );
+    assert!(
+        shell.last_canvas_stats().composite_passes >= 1,
+        "canvas must composite cached layers"
+    );
+
+    // The tool overlay line passes through (20mm, 15mm) — verify green overlay pixel there.
+    let viewport = ViewportSize::new(canvas_rect.width() as f64, canvas_rect.height() as f64);
+    let sp = shell
+        .shell
+        .state
+        .editor
+        .view
+        .board_to_screen(Point::mm(20.0, 15.0), viewport);
+    let overlay_px = sample_rgba(
+        &rgba,
+        size[0],
+        size[1],
+        egui::pos2(
+            canvas_rect.min.x + sp.x as f32,
+            canvas_rect.min.y + sp.y as f32,
+        ),
+    );
+    assert!(
+        overlay_px[1] > 200 && overlay_px[0] < 80,
+        "expected green overlay pixel at midpoint, got {overlay_px:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.037 / UIG-108: pan presents shifted previous image without geometry pass).
+#[test]
+fn canvas_pan_presents_shifted_previous_image() {
+    let size = [960u32, 640u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("pan-pending");
+    setup_board_via_tl(&mut shell, &pcb);
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let before_rgba = shell.screenshot_rgba();
+    let bg = sample_rgba(
+        &before_rgba,
+        size[0],
+        size[1],
+        egui::pos2(canvas_rect.min.x + 8.0, canvas_rect.min.y + 8.0),
+    );
+    let before_bounds = non_bg_bounds(&before_rgba, size[0], size[1], canvas_rect, bg)
+        .expect("board visible before pan");
+
+    let start = canvas_rect.center();
+    let drag_dx = 40.0f32;
+    let drag_dy = 20.0f32;
+    let end = egui::pos2(start.x + drag_dx, start.y + drag_dy);
+
+    shell.step_input(egui::Event::PointerMoved(start), Duration::from_millis(100));
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Middle,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(116),
+    );
+    shell.step_input(egui::Event::PointerMoved(end), Duration::from_millis(132));
+
+    // Panning must present the shifted previous image immediately with 0 geometry passes.
+    let stats = shell.last_canvas_stats();
+    assert_eq!(
+        stats.geometry_passes, 0,
+        "pan frame must not run geometry passes"
+    );
+    assert_eq!(
+        stats.composite_passes, 1,
+        "pan frame must composite cached layers"
+    );
+    assert!(
+        shell.is_canvas_rerender_pending(),
+        "pan frame must mark layer re-render as pending"
+    );
+
+    let after_rgba = shell.screenshot_rgba();
+    let after_bounds = non_bg_bounds(&after_rgba, size[0], size[1], canvas_rect, bg)
+        .expect("board visible after pan");
+
+    let shift_x = after_bounds.0 as i32 - before_bounds.0 as i32;
+    let shift_y = after_bounds.1 as i32 - before_bounds.1 as i32;
+    assert!(
+        (shift_x - drag_dx as i32).abs() <= 3 && (shift_y - drag_dy as i32).abs() <= 3,
+        "expected board image shifted by ({drag_dx}, {drag_dy}), got ({shift_x}, {shift_y}) (before={before_bounds:?}, after={after_bounds:?})"
+    );
+
+    // Release middle button and let pending re-render complete on idle.
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: end,
+            button: egui::PointerButton::Middle,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(148),
+    );
+    for i in 0..8 {
+        shell.step_idle(Duration::from_millis(164 + i * 16));
+    }
+    assert!(
+        !shell.is_canvas_rerender_pending(),
+        "pending re-render should complete on idle"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.037: pointer positions pass through view transform to active tool).
+#[test]
+fn canvas_tool_receives_board_coordinates() {
+    let size = [960u32, 640u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("tool-coords");
+    setup_board_via_tl(&mut shell, &pcb);
+
+    let inputs = Arc::new(Mutex::new(Vec::new()));
+    let snap = shell.shell.state.snapshot.clone().expect("snapshot");
+    shell.shell.state.editor.activate_tool(
+        Box::new(OverlayPreviewTool {
+            overlay: Overlay::new(),
+            inputs: inputs.clone(),
+        }),
+        &snap,
+    );
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let target_pos = egui::pos2(canvas_rect.center().x + 50.0, canvas_rect.center().y - 30.0);
+    let viewport = ViewportSize::new(canvas_rect.width() as f64, canvas_rect.height() as f64);
+    let expected = shell.shell.state.editor.view.screen_to_board(
+        ScreenPoint::new(
+            (target_pos.x - canvas_rect.min.x) as f64,
+            (target_pos.y - canvas_rect.min.y) as f64,
+        ),
+        viewport,
+    );
+
+    shell.step_input(
+        egui::Event::PointerMoved(target_pos),
+        Duration::from_millis(100),
+    );
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: target_pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(116),
+    );
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: target_pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(132),
+    );
+
+    let recorded = inputs.lock().unwrap();
+    let has_move = recorded
+        .iter()
+        .any(|i| matches!(i, Input::PointerMove { point, .. } if *point == expected));
+    let has_down = recorded.iter().any(|i| matches!(i, Input::PointerDown { point, button: MouseButton::Left, .. } if *point == expected));
+    let has_up = recorded.iter().any(|i| matches!(i, Input::PointerUp { point, button: MouseButton::Left, .. } if *point == expected));
+
+    assert!(
+        has_move,
+        "tool did not receive PointerMove at {expected:?}; got {recorded:?}"
+    );
+    assert!(
+        has_down,
+        "tool did not receive PointerDown at {expected:?}; got {recorded:?}"
+    );
+    assert!(
+        has_up,
+        "tool did not receive PointerUp at {expected:?}; got {recorded:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.037 / UIG-041: 2px focus frame inside canvas edge).
+#[test]
+fn canvas_shows_focus_frame_when_focused() {
+    let size = [800u32, 600u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let click = canvas_rect.center();
+    shell.step_input(egui::Event::PointerMoved(click), Duration::from_millis(100));
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: click,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(116),
+    );
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: click,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(132),
+    );
+
+    let rgba = shell.screenshot_rgba();
+    let edge_px = sample_rgba(
+        &rgba,
+        size[0],
+        size[1],
+        egui::pos2(canvas_rect.min.x + 1.0, canvas_rect.min.y + 12.0),
+    );
+    let focus = shell.shell.state.ui_tokens.focus.to_array();
+    assert_eq!(
+        edge_px, focus,
+        "focused canvas must show 2px focus frame inside its edge"
+    );
+}
+
+// Infrastructure test, no requirement (T2.037: mouse wheel zoom acts on View only).
+#[test]
+fn canvas_wheel_zoom_acts_on_view_only() {
+    let size = [800u32, 600u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("wheel-zoom");
+    setup_board_via_tl(&mut shell, &pcb);
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let anchor_pos = egui::pos2(canvas_rect.center().x + 60.0, canvas_rect.center().y - 40.0);
+    let viewport = ViewportSize::new(canvas_rect.width() as f64, canvas_rect.height() as f64);
+    let screen_anchor = ScreenPoint::new(
+        (anchor_pos.x - canvas_rect.min.x) as f64,
+        (anchor_pos.y - canvas_rect.min.y) as f64,
+    );
+
+    let before_scale = shell.shell.state.editor.view.nm_per_px;
+    let before_rev = shell.shell.state.snapshot.as_ref().unwrap().rev;
+    let before_board = shell
+        .shell
+        .state
+        .editor
+        .view
+        .screen_to_board(screen_anchor, viewport);
+
+    shell.step_input(
+        egui::Event::PointerMoved(anchor_pos),
+        Duration::from_millis(100),
+    );
+    shell.step_input(
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 120.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        },
+        Duration::from_millis(116),
+    );
+
+    let after_scale = shell.shell.state.editor.view.nm_per_px;
+    let after_rev = shell.shell.state.snapshot.as_ref().unwrap().rev;
+    let after_board = shell
+        .shell
+        .state
+        .editor
+        .view
+        .screen_to_board(screen_anchor, viewport);
+
+    assert!(
+        after_scale < before_scale,
+        "scroll up must zoom in (smaller nm_per_px)"
+    );
+    assert_eq!(
+        after_rev, before_rev,
+        "zoom must act on View only without committing"
+    );
+    assert!(
+        (after_board.x - before_board.x).abs() <= after_scale.ceil() as i64
+            && (after_board.y - before_board.y).abs() <= after_scale.ceil() as i64,
+        "board point under cursor should stay anchored: before={before_board:?}, after={after_board:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.037: Escape reaches focused canvas tool and preserves focus).
+#[test]
+fn canvas_escape_reaches_tool_and_keeps_focus() {
+    let size = [800u32, 600u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("escape-focus");
+    setup_board_via_tl(&mut shell, &pcb);
+
+    let inputs = Arc::new(Mutex::new(Vec::new()));
+    let snap = shell.shell.state.snapshot.clone().expect("snapshot");
+    shell.shell.state.editor.activate_tool(
+        Box::new(OverlayPreviewTool {
+            overlay: Overlay::new(),
+            inputs: inputs.clone(),
+        }),
+        &snap,
+    );
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let click = canvas_rect.center();
+    shell.step_input(egui::Event::PointerMoved(click), Duration::from_millis(100));
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: click,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(116),
+    );
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: click,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(132),
+    );
+    shell.step_idle(Duration::from_millis(140));
+
+    shell.step_input(
+        egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(148),
+    );
+
+    let recorded = inputs.lock().unwrap();
+    let has_escape = recorded.iter().any(|i| {
+        matches!(
+            i,
+            Input::Key {
+                key: Key::Escape,
+                modifiers: Modifiers {
+                    shift: false,
+                    ctrl: false,
+                    alt: false,
+                }
+            }
+        )
+    });
+    assert!(
+        has_escape,
+        "tool did not receive Input::Key{{Escape}}; got {recorded:?}"
+    );
+
+    let rgba = shell.screenshot_rgba();
+    let edge_px = sample_rgba(
+        &rgba,
+        size[0],
+        size[1],
+        egui::pos2(canvas_rect.min.x + 1.0, canvas_rect.min.y + 12.0),
+    );
+    let focus = shell.shell.state.ui_tokens.focus.to_array();
+    assert_eq!(
+        edge_px, focus,
+        "canvas must keep focus (2px focus frame) after Escape"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.037 / UIG-130: Tab moves focus off the canvas).
+#[test]
+fn canvas_tab_moves_focus_off_canvas() {
+    let size = [800u32, 600u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let click = canvas_rect.center();
+    shell.step_input(egui::Event::PointerMoved(click), Duration::from_millis(100));
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: click,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(116),
+    );
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: click,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(132),
+    );
+    shell.step_idle(Duration::from_millis(140));
+
+    let focus = shell.shell.state.ui_tokens.focus.to_array();
+    let before_rgba = shell.screenshot_rgba();
+    let before_edge_px = sample_rgba(
+        &before_rgba,
+        size[0],
+        size[1],
+        egui::pos2(canvas_rect.min.x + 1.0, canvas_rect.min.y + 12.0),
+    );
+    assert_eq!(
+        before_edge_px, focus,
+        "canvas must be focused before pressing Tab"
+    );
+
+    shell.step_input(
+        egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(148),
+    );
+    // Focus transfer happens at end_pass, so step one idle frame to render the unfocused state.
+    shell.step_idle(Duration::from_millis(164));
+
+    let after_rgba = shell.screenshot_rgba();
+    let after_edge_px = sample_rgba(
+        &after_rgba,
+        size[0],
+        size[1],
+        egui::pos2(canvas_rect.min.x + 1.0, canvas_rect.min.y + 12.0),
+    );
+    assert_ne!(
+        after_edge_px, focus,
+        "Tab must move focus off the canvas (no keyboard trap)"
+    );
+}

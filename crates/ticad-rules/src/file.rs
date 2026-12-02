@@ -58,6 +58,16 @@ pub(crate) fn parse_ratio(s: &str) -> Option<Nm> {
     s.parse::<f64>().ok().map(|v| (v * 1_000_000.0).round() as Nm)
 }
 
+/// An integer count (e.g. thermal spoke count).
+pub(crate) fn parse_count(s: &str) -> Option<Nm> {
+    s.parse::<i64>().ok()
+}
+
+/// An angle in degrees stored in millidegrees (`45` or `45deg` -> `45_000`).
+pub(crate) fn parse_angle(s: &str) -> Option<Nm> {
+    s.strip_suffix("deg").unwrap_or(s).parse::<f64>().ok().map(|d| (d * 1000.0).round() as Nm)
+}
+
 pub fn parse_rules(src: &str) -> Vec<Rule> {
     parse_file(src).0
 }
@@ -129,18 +139,31 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                 for x in c.args().iter().skip(1) {
                     let text = x.arg(0).and_then(|a| a.as_str());
                     // Delay is in picoseconds; relative paste margin is a ratio/percentage;
-                    // every other constraint is a length.
-                    let val = text.and_then(|t| match kind {
+                    // spoke count is an integer; spoke angle is in millidegrees; every other
+                    // constraint is a length.
+                    let parse_val = |t: &str| match kind {
                         RuleKind::Delay => parse_ps(t),
                         RuleKind::SolderPasteRelMargin => parse_ratio(t),
+                        RuleKind::ThermalSpokeCount => parse_count(t),
+                        RuleKind::ThermalSpokeAngle => parse_angle(t),
                         _ => parse_len(t),
-                    });
+                    };
+                    let val = text.and_then(parse_val);
                     match x.head() {
                         Some("min") => v.min = val,
-                        Some("opt") => v.opt = val,
+                        Some("opt") | Some("value") => v.opt = val,
                         Some("max") => v.max = val,
                         // `(allowed top bottom)` and `(allowed 0 90)`: words, kept as written.
                         Some("allowed") => choices.extend(x.args().iter().filter_map(|w| w.as_str().map(str::to_owned))),
+                        None => {
+                            if let Some(atom) = x.as_str() {
+                                if kind == RuleKind::ZoneConnection {
+                                    choices.push(atom.to_owned());
+                                } else if matches!(kind, RuleKind::ThermalSpokeCount | RuleKind::ThermalSpokeAngle) {
+                                    v.opt = parse_val(atom);
+                                }
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -223,6 +246,10 @@ fn bad_choice(kind: &RuleKind, words: &[String]) -> Option<String> {
         RuleKind::AllowedRotation => {
             words.iter().find(|w| w.parse::<f64>().is_err()).map(|w| format!("allowed rotation {w:?} is not a number"))
         }
+        RuleKind::ZoneConnection => words
+            .iter()
+            .find(|w| !matches!(w.as_str(), "solid" | "full" | "thermal" | "none" | "thru_hole_only" | "tht_thermal"))
+            .map(|w| format!("zone_connection {w:?} is not solid, thermal, none or thru_hole_only")),
         _ => None,
     }
 }
@@ -444,7 +471,11 @@ fn block(r: &Rule, sel: &LayerSel, cons: &[(&RuleKind, &MinOptMax, &Vec<String>)
             }
         }
         if !choices.is_empty() {
-            s += &format!(" (allowed {})", choices.join(" "));
+            if **kind == RuleKind::ZoneConnection && choices.len() == 1 {
+                s += &format!(" {}", choices[0]);
+            } else {
+                s += &format!(" (allowed {})", choices.join(" "));
+            }
         }
         s += ")\n";
     }
@@ -464,6 +495,12 @@ fn value_text(kind: &RuleKind, n: Nm) -> String {
     }
     if *kind == RuleKind::SolderPasteRelMargin {
         return format!("{}%", n as f64 / 10_000.0);
+    }
+    if *kind == RuleKind::ThermalSpokeCount {
+        return format!("{n}");
+    }
+    if *kind == RuleKind::ThermalSpokeAngle {
+        return format!("{}", n as f64 / 1000.0);
     }
     mm_text(n)
 }

@@ -1,6 +1,7 @@
 //! Editing commands: the command registry (stable IDs, specs as plain data, typed parameters).
 
 pub mod appearance;
+pub mod appearance_cmds;
 pub mod canvas_theme;
 pub mod commands;
 pub mod context;
@@ -22,6 +23,7 @@ pub mod state;
 pub mod theme;
 pub mod tl;
 pub mod tool;
+pub mod tools;
 pub mod units;
 pub mod view;
 pub mod workspace;
@@ -40,6 +42,7 @@ pub use tool::{
     Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Schema, Tool,
     ToolCommand, ToolOutcome, ToolStack, ToolStep,
 };
+pub use tools::{LeftDragMode, SelectTool};
 pub use units::{DisplayUnits, UnitsHandle};
 pub use view::{ScreenPoint, ViewportSize};
 pub use workspace::{PanelToggleEntry, WorkspaceHandle};

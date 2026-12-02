@@ -2,13 +2,19 @@
 //! shared renderer. The UI thread holds only editor state and the latest immutable board
 //! snapshot; every board change is a registry command sent to the commit thread (ARCH_CORE_005).
 
+pub mod a11y;
 pub mod app;
+pub mod canvas;
 pub mod i18n;
-pub use ticad_core::latency;
+pub mod latency;
 mod live;
 pub use live::Live;
 pub mod panels;
+pub mod present;
 pub mod tokens;
+pub mod widgets;
 pub mod workspace;
+#[cfg(feature = "testkit")]
+pub mod testkit;
 
 pub use app::{run, run_live, snapshot, App};

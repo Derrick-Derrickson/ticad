@@ -3,11 +3,32 @@
 
 use crate::canvas_theme::CanvasTheme;
 use crate::params::{ParamSpec, ParamType};
+use crate::prefs::{PrefType, PrefValue, Schema as PrefSchema, SettingDef};
 use crate::registry::{CommandSpec, Registry};
 use ticad_engine::{Engine, Reply};
+use ticad_render::{Antialiasing, PREF_ANTIALIASING};
 
-/// Register `view.theme`.
+/// Register display view settings (`display.antialiasing`) into a preference [`PrefSchema`].
+pub fn register_view_prefs(schema: &mut PrefSchema) {
+    if schema.get(PREF_ANTIALIASING).is_none() {
+        let _ = schema.register(
+            SettingDef::new(
+                PREF_ANTIALIASING,
+                "Display",
+                "Canvas antialiasing",
+                "Choose the canvas antialiasing level: off (fastest, binary edges), fast (1x shader SDF), or high (4x MSAA + smoothstep).",
+                PrefValue::String(Antialiasing::default().as_str().into()),
+            )
+            .with_type(PrefType::Enum(
+                Antialiasing::ALL.iter().map(|a| a.as_str().into()).collect(),
+            )),
+        );
+    }
+}
+
+/// Register `view.theme` and the display view preference schema.
 pub fn register(r: &mut Registry) -> Result<(), String> {
+    let _ = r.prefs().register_schema(register_view_prefs);
     let appearance = r.appearance();
 
     let mut theme = CommandSpec::new("view.theme", "Set canvas colour theme");

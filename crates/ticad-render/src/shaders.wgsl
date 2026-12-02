@@ -1,3 +1,10 @@
+struct ClassU {
+    visible: u32,
+    outline: u32,
+    opacity: f32,
+    _pad: f32,
+};
+
 struct LayerU {
     // mm -> NDC: ndc = (p - origin) * scale + vec2(-1, 1) with y flipped in scale
     origin: vec2<f32>,
@@ -8,7 +15,8 @@ struct LayerU {
     px_mm: f32,      // size of one pixel in mm
     hl_net: u32,     // 0 = no highlight
     dim_others: f32, // 0..1 how much to fade non-highlighted items when hl_net != 0
-    _pad: f32,
+    aa_mode: u32,    // 0 = off, 1 = fast, 2 = high
+    classes: array<ClassU, 16>,
 };
 
 @group(0) @binding(0) var<uniform> u: LayerU;
@@ -36,14 +44,25 @@ struct CapOut {
     @location(2) @interpolate(flat) b: vec2<f32>,
     @location(3) @interpolate(flat) r: f32,
     @location(4) @interpolate(flat) net: u32,
+    @location(5) @interpolate(flat) class_flags: u32,
 };
 
 @vertex
 fn vs_cap(@builtin(vertex_index) vi: u32,
           @location(0) a: vec2<f32>, @location(1) b: vec2<f32>,
-          @location(2) r: f32, @location(3) net: u32) -> CapOut {
-    // Expand an oriented quad around the capsule, padded by 1.5 px for AA.
-    let pad = r + 1.5 * u.px_mm;
+          @location(2) r: f32, @location(3) net: u32, @location(4) class_flags: u32) -> CapOut {
+    let cls = min(class_flags & 0xffu, 15u);
+    let cs = u.classes[cls];
+    let outline_only = (class_flags & 0x100u) != 0u;
+    var o: CapOut;
+    if (cs.visible == 0u || cs.opacity <= 0.0 || (outline_only && cs.outline == 0u)) {
+        o.pos = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        o.p = vec2<f32>(0.0, 0.0); o.a = a; o.b = b; o.r = r; o.net = net; o.class_flags = class_flags;
+        return o;
+    }
+    // Expand an oriented quad around the capsule; Off needs only a small margin for binary coverage.
+    let aa_pad = select(1.5, 0.5, u.aa_mode == 0u);
+    let pad = r + aa_pad * u.px_mm;
     var dir = b - a;
     let len = length(dir);
     if (len < 1e-9) { dir = vec2<f32>(1.0, 0.0); } else { dir = dir / len; }
@@ -54,43 +73,80 @@ fn vs_cap(@builtin(vertex_index) vi: u32,
     let c = corners[vi];
     let along = select(a - dir * pad, b + dir * pad, c.x > 0.0);
     let p = along + nrm * pad * c.y;
-    var o: CapOut;
     o.pos = to_ndc(p);
-    o.p = p; o.a = a; o.b = b; o.r = r; o.net = net;
+    o.p = p; o.a = a; o.b = b; o.r = r; o.net = net; o.class_flags = class_flags;
     return o;
 }
 
 @fragment
 fn fs_cap(i: CapOut) -> @location(0) vec4<f32> {
+    let cls = min(i.class_flags & 0xffu, 15u);
+    let cs = u.classes[cls];
+    let outline_only = (i.class_flags & 0x100u) != 0u;
+    if (cs.visible == 0u || cs.opacity <= 0.0) { discard; }
+    if (outline_only && cs.outline == 0u) { discard; }
+
     let ab = i.b - i.a;
     let l2 = dot(ab, ab);
     var t = 0.0;
     if (l2 > 0.0) { t = clamp(dot(i.p - i.a, ab) / l2, 0.0, 1.0); }
-    let d = length(i.p - (i.a + ab * t)) - i.r;
-    // Thin features are kept at least ~1px visible so the model never loses them.
-    let cov = clamp(0.5 - d / max(u.px_mm, 1e-6), 0.0, 1.0);
-    if (cov <= 0.0) { discard; }
+    let dist_center = length(i.p - (i.a + ab * t));
+    let px = max(u.px_mm, 1e-6);
+
+    var cov = 1.0;
+    if (cs.outline != 0u) {
+        if (outline_only) {
+            cov = clamp(1.0 - dist_center / px, 0.0, 1.0);
+        } else {
+            let d = dist_center - i.r;
+            cov = clamp(1.0 - abs(d) / px, 0.0, 1.0);
+            // Track (0) and Via (1) show a 1px centre line in outline mode.
+            if (cls == 0u || cls == 1u) {
+                let center_cov = clamp(1.0 - dist_center / px, 0.0, 1.0);
+                cov = max(cov, center_cov);
+            }
+        }
+        if (cov <= 0.0) { discard; }
+    } else {
+        let d = dist_center - i.r;
+        if (u.aa_mode == 0u) {
+            if (d > 0.0) { discard; }
+        } else if (u.aa_mode == 1u) {
+            // Thin features are kept at least ~1px visible so the model never loses them.
+            cov = clamp(0.5 - d / px, 0.0, 1.0);
+            if (cov <= 0.0) { discard; }
+        } else {
+            let w = 0.75 * px;
+            cov = 1.0 - smoothstep(-w, w, d);
+            if (cov <= 0.0) { discard; }
+        }
+    }
     let c = shade(i.net);
-    return vec4<f32>(c.rgb, c.a * cov);
+    return vec4<f32>(c.rgb, c.a * cs.opacity * cov);
 }
 
 // ---------------- triangles ----------------
 struct TriOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) @interpolate(flat) net: u32,
+    @location(1) @interpolate(flat) class_id: u32,
 };
 
 @vertex
-fn vs_tri(@location(0) p: vec2<f32>, @location(1) net: u32) -> TriOut {
+fn vs_tri(@location(0) p: vec2<f32>, @location(1) net: u32, @location(2) class_id: u32) -> TriOut {
     var o: TriOut;
     o.pos = to_ndc(p);
     o.net = net;
+    o.class_id = class_id;
     return o;
 }
 
 @fragment
 fn fs_tri(i: TriOut) -> @location(0) vec4<f32> {
-    return shade(i.net);
+    let cs = u.classes[min(i.class_id, 15u)];
+    if (cs.visible == 0u || cs.opacity <= 0.0 || cs.outline != 0u) { discard; }
+    let c = shade(i.net);
+    return vec4<f32>(c.rgb, c.a * cs.opacity);
 }
 
 // ---------------- layer compositing ----------------
