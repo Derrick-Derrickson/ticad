@@ -254,6 +254,12 @@ impl JournalWriter {
     pub fn size_bytes(&self) -> u64 {
         self.size_bytes.load(Ordering::Relaxed)
     }
+
+    /// Shared atomic journal size in bytes so lock-free readers can observe updates without
+    /// querying the commit thread.
+    pub fn size_bytes_atomic(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.size_bytes)
+    }
 }
 
 impl Drop for JournalWriter {

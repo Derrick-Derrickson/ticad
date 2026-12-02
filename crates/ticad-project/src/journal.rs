@@ -480,8 +480,28 @@ impl AutosaveHistoryPolicy {
         }
     }
 
+    /// Check whether an autosave history version is due at `now_ms`.
+    ///
+    /// Resets the interval baseline when disabled or clean, and arms the baseline on the first
+    /// unsaved check so the first autosave version is recorded after `interval_ms` rather than
+    /// immediately.
+    pub fn should_record(&mut self, now_ms: u64, has_unsaved_changes: bool) -> bool {
+        if !self.enabled || !has_unsaved_changes {
+            self.last_recorded_ms = None;
+            return false;
+        }
+        match self.last_recorded_ms {
+            None => {
+                self.last_recorded_ms = Some(now_ms);
+                false
+            }
+            Some(prev) => now_ms.saturating_sub(prev) >= self.interval_ms,
+        }
+    }
+
     /// Record an [`HistoryKind::Autosave`] entry if enabled, `has_unsaved_changes` is true, and
-    /// `interval_ms` has elapsed since the previous autosave history entry.
+    /// `interval_ms` has elapsed since the previous autosave history entry (or since the first
+    /// unsaved check).
     pub fn maybe_record(
         &mut self,
         now_ms: u64,
@@ -489,12 +509,7 @@ impl AutosaveHistoryPolicy {
         board_text: impl FnOnce() -> String,
         history: &History,
     ) -> Result<Option<HistoryEntry>, HistoryError> {
-        if !self.enabled || !has_unsaved_changes {
-            return Ok(None);
-        }
-        if let Some(prev) = self.last_recorded_ms
-            && now_ms.saturating_sub(prev) < self.interval_ms
-        {
+        if !self.should_record(now_ms, has_unsaved_changes) {
             return Ok(None);
         }
         let entry = history.record(&board_text(), HistoryKind::Autosave)?;

@@ -513,3 +513,65 @@ fn engine_save_as_moves_journal_to_new_path() {
     assert_eq!(replayed.commits_replayed, 1);
     assert_eq!(replayed.board.tracks.len(), 2);
 }
+
+#[test]
+fn autosave_history_skips_history_open_when_disabled_or_clean_or_before_interval() {
+    let dir = tmp("autosave_no_dir");
+    let path = dir.join("demo.kicad_pcb");
+    std::fs::write(&path, minimal_board_text()).unwrap();
+    let hist_dir = ticad_project::History::dir_for_board(&path);
+
+    let mut engine = Engine::new();
+    engine.open(&path).unwrap();
+    engine.set_autosave_history(true, 60_000);
+
+    // Clean board: must not create history directory.
+    assert!(engine.maybe_record_autosave_history(100_000).unwrap().is_none());
+    assert!(!hist_dir.exists());
+
+    // Unsaved edit, but disabled: must not create history directory.
+    engine.apply(vec![track_op("t1", 0, 0, 1_000_000, 0)]).unwrap();
+    engine.set_autosave_history(false, 60_000);
+    assert!(engine.maybe_record_autosave_history(150_000).unwrap().is_none());
+    assert!(!hist_dir.exists());
+
+    // Enabled, first unsaved tick arms the interval: must not create history directory yet.
+    engine.set_autosave_history(true, 60_000);
+    assert!(engine.maybe_record_autosave_history(200_000).unwrap().is_none());
+    assert!(!hist_dir.exists());
+
+    // Once the interval elapses, history directory is opened and entry is recorded.
+    assert!(engine.maybe_record_autosave_history(260_000).unwrap().is_some());
+    assert!(hist_dir.exists());
+    engine.close_clean().unwrap();
+}
+
+#[test]
+fn engine_reopen_same_path_clean_closes_old_journal_and_stays_journaled() {
+    let dir = tmp("reopen_same");
+    let path = dir.join("demo.kicad_pcb");
+    std::fs::write(&path, minimal_board_text()).unwrap();
+
+    let mut engine = Engine::new();
+    engine.open(&path).unwrap();
+    engine.apply(vec![track_op("discarded", 0, 0, 1_000_000, 0)]).unwrap();
+    engine.flush_journal();
+
+    // Reloading the same path discards edits and starts a fresh journal rather than running
+    // unjournaled against the old writer's file.
+    let msg = engine.open(&path).unwrap();
+    assert!(!msg.contains("WARNING:"), "unexpected warning: {msg}");
+    assert!(engine.journal_size().is_some(), "reloaded session should stay journaled");
+
+    engine.apply(vec![track_op("kept", 0, 1_000_000, 1_000_000, 1_000_000)]).unwrap();
+    engine.flush_journal();
+
+    let saved_bytes = std::fs::read(&path).unwrap();
+    let saved_session = Session::open(&path).unwrap();
+    let replayed = replay_journal_on_board(&path, &saved_bytes, saved_session.board)
+        .unwrap()
+        .expect("fresh journal should exist");
+    assert_eq!(replayed.commits_replayed, 1);
+    assert_eq!(replayed.board.tracks.len(), 1);
+    engine.close_clean().unwrap();
+}

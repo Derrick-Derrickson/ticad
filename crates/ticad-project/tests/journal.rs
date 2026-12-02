@@ -303,7 +303,17 @@ fn req_ui_183_autosaved_versions_added_to_history_only_when_enabled() {
     );
     assert!(hist.list().unwrap().is_empty());
 
-    // With unsaved changes and interval elapsed, an Autosave entry is added.
+    // First unsaved check arms the interval timer without recording immediately.
+    assert!(
+        enabled
+            .maybe_record(now.load(Ordering::Relaxed), true, || "(kicad_pcb v1)".into(), &hist)
+            .unwrap()
+            .is_none()
+    );
+    assert!(hist.list().unwrap().is_empty());
+
+    // Once the interval elapses, an Autosave entry is added.
+    now.store(1_180_000, Ordering::Relaxed);
     let entry = enabled
         .maybe_record(now.load(Ordering::Relaxed), true, || "(kicad_pcb v1)".into(), &hist)
         .unwrap()
@@ -312,7 +322,7 @@ fn req_ui_183_autosaved_versions_added_to_history_only_when_enabled() {
     assert_eq!(hist.list().unwrap().len(), 1);
 
     // Before the next interval elapses, no duplicate entry is added.
-    now.store(1_150_000, Ordering::Relaxed);
+    now.store(1_210_000, Ordering::Relaxed);
     assert!(
         enabled
             .maybe_record(now.load(Ordering::Relaxed), true, || "(kicad_pcb v2)".into(), &hist)
@@ -321,7 +331,7 @@ fn req_ui_183_autosaved_versions_added_to_history_only_when_enabled() {
     );
 
     // Once the interval elapses again, another entry is added.
-    now.store(1_180_000, Ordering::Relaxed);
+    now.store(1_240_000, Ordering::Relaxed);
     let entry2 = enabled
         .maybe_record(now.load(Ordering::Relaxed), true, || "(kicad_pcb v2)".into(), &hist)
         .unwrap()

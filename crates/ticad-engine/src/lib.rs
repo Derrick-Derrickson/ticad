@@ -337,7 +337,16 @@ impl Engine {
 
     // ------------------------------------------------------------------ board
     pub fn open(&mut self, path: &Path) -> R<String> {
-        self.journal = None;
+        // Reloading the same path discards in-memory edits; clean-close the old writer so its
+        // records don't block starting a fresh journal for the reloaded session.
+        // TODO(T2.553, T2.455): when restore/revert lands, handle stale/mismatched journals via
+        // restore/discard rather than running the session unjournaled.
+        let same_path = self.board_path().as_deref() == Some(path);
+        if let Some(jw) = self.journal.take()
+            && same_path
+        {
+            let _ = jw.clean_close();
+        }
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         let board_bytes = std::fs::read(path).map_err(|e| EngineError(format!("read {}: {e}", path.display())))?;
         let hash = ticad_project::board_hash(&board_bytes);
@@ -455,6 +464,9 @@ impl Engine {
             return Ok(None);
         };
         let unsaved = s.unsaved();
+        if !self.autosave_policy.should_record(now_ms, unsaved) {
+            return Ok(None);
+        }
         let history = ticad_project::History::open(path)
             .map_err(|e| EngineError(format!("open history {}: {e}", path.display())))?;
         self.autosave_policy
@@ -472,6 +484,13 @@ impl Engine {
     /// Current size in bytes of the active recovery journal (for status bar details).
     pub fn journal_size(&self) -> Option<u64> {
         self.journal.as_ref().map(|j| j.size_bytes())
+    }
+
+    /// Shared atomic journal size in bytes for lock-free UI/handle reads.
+    pub fn journal_size_atomic(&self) -> Option<Arc<std::sync::atomic::AtomicU64>> {
+        self.journal
+            .as_ref()
+            .map(journal_writer::JournalWriter::size_bytes_atomic)
     }
 
     /// Cleanly close the current board: if nothing is unsaved, remove the recovery journal.

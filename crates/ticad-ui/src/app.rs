@@ -98,6 +98,7 @@ pub struct ShellState {
     pub antialiasing: Antialiasing,
     pub journal_size: Option<u64>,
     last_autosave_check_ms: Option<u64>,
+    pending_autosave: Option<Receiver<Result<bool, String>>>,
     pub frame_ms: f32,
     pub status: crate::status::StatusBarState,
     pub messages: crate::status::MessageBar,
@@ -203,6 +204,7 @@ impl ShellState {
             antialiasing,
             journal_size,
             last_autosave_check_ms: None,
+            pending_autosave: None,
             frame_ms: 0.0,
             status: crate::status::StatusBarState::new(),
             messages: crate::status::MessageBar::new(),
@@ -327,19 +329,39 @@ impl ShellState {
         (enabled, secs.saturating_mul(1_000))
     }
 
-    /// Drive periodic autosave history recording from user preferences (REQ_UI_183).
+    /// Drive periodic autosave history recording from user preferences without blocking the UI
+    /// thread (REQ_UI_183).
+    ///
+    /// Returns `true` when a previously queued autosave check completed and recorded a version.
     pub fn sync_autosave_history_at(&mut self, now_ms: u64) -> bool {
-        let (enabled, interval_ms) = Self::read_autosave_prefs(self.prefs_handle.as_ref());
+        let mut recorded = false;
+        if let Some(rx) = &self.pending_autosave {
+            match rx.try_recv() {
+                Ok(res) => {
+                    self.pending_autosave = None;
+                    recorded = matches!(res, Ok(true));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.pending_autosave = None;
+                }
+            }
+        }
+        if self.board_path.is_none() {
+            return recorded;
+        }
         if let Some(prev) = self.last_autosave_check_ms
             && now_ms.saturating_sub(prev) < 1_000
         {
-            return false;
+            return recorded;
         }
         self.last_autosave_check_ms = Some(now_ms);
-        matches!(
-            self.handle.maybe_autosave_history(now_ms, enabled, interval_ms),
-            Ok(true)
-        )
+        let (enabled, interval_ms) = Self::read_autosave_prefs(self.prefs_handle.as_ref());
+        self.pending_autosave = Some(
+            self.handle
+                .trigger_autosave_history(now_ms, enabled, interval_ms),
+        );
+        recorded
     }
 
     /// Human-readable details shown in the status bar (including active journal size).
