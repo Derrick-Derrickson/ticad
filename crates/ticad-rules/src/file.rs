@@ -50,6 +50,14 @@ pub(crate) fn parse_ps(s: &str) -> Option<Nm> {
     s.strip_suffix("ps").unwrap_or(s).parse::<i64>().ok()
 }
 
+/// A relative margin (ratio or percentage) stored in parts per million (`1%` = `10_000`, `1.0` = `1_000_000`).
+pub(crate) fn parse_ratio(s: &str) -> Option<Nm> {
+    if let Some(p) = s.strip_suffix('%') {
+        return p.parse::<f64>().ok().map(|v| (v * 10_000.0).round() as Nm);
+    }
+    s.parse::<f64>().ok().map(|v| (v * 1_000_000.0).round() as Nm)
+}
+
 pub fn parse_rules(src: &str) -> Vec<Rule> {
     parse_file(src).0
 }
@@ -120,8 +128,13 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                 let mut choices = Vec::new();
                 for x in c.args().iter().skip(1) {
                     let text = x.arg(0).and_then(|a| a.as_str());
-                    // Delay is in picoseconds; every other constraint is a length.
-                    let val = text.and_then(|t| if kind == RuleKind::Delay { parse_ps(t) } else { parse_len(t) });
+                    // Delay is in picoseconds; relative paste margin is a ratio/percentage;
+                    // every other constraint is a length.
+                    let val = text.and_then(|t| match kind {
+                        RuleKind::Delay => parse_ps(t),
+                        RuleKind::SolderPasteRelMargin => parse_ratio(t),
+                        _ => parse_len(t),
+                    });
                     match x.head() {
                         Some("min") => v.min = val,
                         Some("opt") => v.opt = val,
@@ -448,6 +461,9 @@ fn quote(s: &str) -> String {
 fn value_text(kind: &RuleKind, n: Nm) -> String {
     if *kind == RuleKind::Delay {
         return format!("{n}ps");
+    }
+    if *kind == RuleKind::SolderPasteRelMargin {
+        return format!("{}%", n as f64 / 10_000.0);
     }
     mm_text(n)
 }
