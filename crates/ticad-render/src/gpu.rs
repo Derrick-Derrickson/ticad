@@ -1,5 +1,6 @@
 //! wgpu renderer: uploads a [`Scene`] once, renders any [`View`] offscreen.
 
+use crate::classes::ClassUniform;
 use crate::scene::{Capsule, Scene, SceneLayer};
 use crate::view::{Image, View};
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use wgpu::util::DeviceExt;
 
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub(crate) const MSAA: u32 = 4;
-const U_STRIDE: u64 = 256;
+const U_STRIDE: u64 = 512;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -21,6 +22,7 @@ pub(crate) struct LayerU {
     pub(crate) hl_net: u32,
     pub(crate) dim_others: f32,
     pub(crate) _pad: f32,
+    pub(crate) classes: [ClassUniform; 16],
 }
 
 #[repr(C)]
@@ -36,6 +38,7 @@ pub(crate) struct CompU {
 struct TriVertex {
     p: [f32; 2],
     net: u32,
+    class: u32,
 }
 
 /// Shared GPU device + pipelines. Cheap to clone.
@@ -64,6 +67,7 @@ struct GpuLayer {
     key: SceneLayer,
     caps: Option<(wgpu::Buffer, u32)>,
     tris: Option<(wgpu::Buffer, u32)>,
+    classes_present: u32,
 }
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -84,6 +88,10 @@ impl GpuScene {
     pub(crate) fn layer_has_geom(&self, idx: usize) -> bool {
         let l = &self.layers[idx];
         l.caps.is_some() || l.tris.is_some()
+    }
+
+    pub(crate) fn layer_classes_present(&self, idx: usize) -> u32 {
+        self.layers[idx].classes_present
     }
 }
 
@@ -164,7 +172,13 @@ impl Gpu {
                     (b, g.caps.len() as u32)
                 });
                 let tris = (!g.tris.is_empty()).then(|| {
-                    let v: Vec<TriVertex> = g.tris.iter().zip(&g.tri_nets).map(|(p, n)| TriVertex { p: *p, net: *n }).collect();
+                    let v: Vec<TriVertex> = g
+                        .tris
+                        .iter()
+                        .zip(&g.tri_nets)
+                        .zip(&g.tri_classes)
+                        .map(|((p, n), c)| TriVertex { p: *p, net: *n, class: *c })
+                        .collect();
                     let b = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("tris"),
                         contents: bytemuck::cast_slice(&v),
@@ -172,7 +186,7 @@ impl Gpu {
                     });
                     (b, v.len() as u32)
                 });
-                GpuLayer { key: *k, caps, tris }
+                GpuLayer { key: *k, caps, tris, classes_present: g.classes_present }
             })
             .collect();
         GpuScene { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), layers }
@@ -199,6 +213,7 @@ impl Gpu {
         let origin = [(view.center_mm.0 - view.size_mm.0 / 2.0) as f32, (view.center_mm.1 - view.size_mm.1 / 2.0) as f32];
         let scale = [(2.0 / view.size_mm.0) as f32, (-2.0 / view.size_mm.1) as f32];
         let mut udata = vec![0u8; (order.len().max(1) as u64 * U_STRIDE) as usize];
+        let class_uniforms = view.classes.to_uniforms();
         for (slot, (_, color)) in order.iter().enumerate() {
             let lu = LayerU {
                 origin,
@@ -209,6 +224,7 @@ impl Gpu {
                 hl_net: view.highlight_net,
                 dim_others: view.dim_others,
                 _pad: 0.0,
+                classes: class_uniforms,
             };
             let off = slot * U_STRIDE as usize;
             udata[off..off + std::mem::size_of::<LayerU>()].copy_from_slice(bytemuck::bytes_of(&lu));
@@ -466,7 +482,7 @@ impl Pipelines {
         let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
         let target = [Some(wgpu::ColorTargetState { format: FORMAT, blend, write_mask: wgpu::ColorWrites::ALL })];
         let ms = wgpu::MultisampleState { count: MSAA, mask: !0, alpha_to_coverage_enabled: false };
-        let cap_attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Uint32];
+        let cap_attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Uint32, 4 => Uint32];
         let cap = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("capsules"),
             layout: Some(&layout),
@@ -492,7 +508,7 @@ impl Pipelines {
             multiview_mask: None,
             cache: None,
         });
-        let tri_attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint32];
+        let tri_attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint32, 2 => Uint32];
         let tri = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("triangles"),
             layout: Some(&layout),

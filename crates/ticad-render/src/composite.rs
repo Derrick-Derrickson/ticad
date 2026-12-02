@@ -1,5 +1,6 @@
 //! Per-layer cached texture rendering and compositing (ARCH_REND_002, UIG-108).
 
+use crate::classes::ClassTable;
 use crate::gpu::{CompU, Gpu, GpuScene, LayerU, Target, FORMAT, MSAA};
 use crate::scene::SceneLayer;
 use crate::view::{Image, View};
@@ -81,6 +82,7 @@ struct CachedLayer {
     highlight_color: [f32; 4],
     dim_others: f32,
     baked_color: Option<[f32; 4]>,
+    classes: ClassTable,
     bytes: usize,
     last_used: u64,
 }
@@ -158,10 +160,11 @@ impl LayerCache {
 
         let mut dirty: Vec<(&CompositeLayerParam, usize)> = Vec::new();
         for &(param, idx) in &active {
+            let classes_present = scene.layer_classes_present(idx);
             let valid = self
                 .entries
                 .get(&param.layer)
-                .is_some_and(|e| is_entry_valid(e, scene.generation, view, planned_px_mm, param.color));
+                .is_some_and(|e| is_entry_valid(e, scene.generation, view, planned_px_mm, param.color, classes_present));
             if valid {
                 if let Some(e) = self.entries.get_mut(&param.layer) {
                     e.last_used = clock;
@@ -201,6 +204,7 @@ impl LayerCache {
                     hl_net: view.highlight_net,
                     dim_others: view.dim_others,
                     _pad: 0.0,
+                    classes: view.classes.to_uniforms(),
                 };
                 let entry = create_cached_layer(gpu, scene.generation, cache_px, view, cache_size_mm, baked_color, clock);
                 gpu.encode_layer_pass(&mut enc, scene, idx, &lu, msaa_view, &entry.view);
@@ -334,6 +338,7 @@ fn create_cached_layer(
         highlight_color: view.highlight_color,
         dim_others: view.dim_others,
         baked_color,
+        classes: view.classes.clone(),
         bytes: (px.0 as usize) * (px.1 as usize) * 4,
         last_used,
     }
@@ -382,8 +387,12 @@ pub(crate) fn plan_cache_region(view: &View, active_layers: usize, budget_bytes:
     ((cw, ch), (sx, sy))
 }
 
-fn is_entry_valid(entry: &CachedLayer, scene_gen: u64, view: &View, planned_px_mm: f64, color: [f32; 4]) -> bool {
+fn is_entry_valid(entry: &CachedLayer, scene_gen: u64, view: &View, planned_px_mm: f64, color: [f32; 4], classes_present: u32) -> bool {
     if entry.scene_gen != scene_gen || entry.highlight_net != view.highlight_net {
+        return false;
+    }
+    let changed_mask = entry.classes.diff_mask(&view.classes);
+    if (classes_present & changed_mask) != 0 {
         return false;
     }
     if view.highlight_net != 0
@@ -466,6 +475,7 @@ mod tests {
             highlight_net: 0,
             highlight_color: [1.0; 4],
             dim_others: 0.6,
+            classes: ClassTable::default(),
         };
         let ((cw, ch), (sx, sy)) = plan_cache_region(&view, 50, DEFAULT_MEMORY_BUDGET_BYTES);
         let total = 50usize * (cw as usize) * (ch as usize) * 4;
@@ -485,6 +495,7 @@ mod tests {
             highlight_net: 0,
             highlight_color: [1.0; 4],
             dim_others: 0.6,
+            classes: ClassTable::default(),
         };
         // 20 layers at 1080p: base is ~166 MB, full overscan is ~310 MB, so 256 MiB
         // fits base resolution plus a smaller overscan margin.

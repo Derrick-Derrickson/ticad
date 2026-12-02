@@ -1,6 +1,7 @@
 //! Overlays drawn over cached layer images: display list primitives, UI guide tokens,
 //! stroke patterns, and the legacy labelled mm grid / markers / text labels.
 
+use crate::classes::ObjectClass;
 use crate::view::{Image, View};
 
 /// Theme variant for resolving UI guide overlay colour tokens.
@@ -386,6 +387,20 @@ pub fn render_over(
     out
 }
 
+fn overlay_class(prim: &OverlayPrimitive) -> Option<ObjectClass> {
+    match prim {
+        OverlayPrimitive::Line { color: OverlayColor::Token(OverlayToken::Ratsnest), .. }
+        | OverlayPrimitive::Polyline { color: OverlayColor::Token(OverlayToken::Ratsnest), .. } => {
+            Some(ObjectClass::Ratsnest)
+        }
+        OverlayPrimitive::GlyphMarker {
+            color: OverlayColor::Token(OverlayToken::Error | OverlayToken::Warning),
+            ..
+        } => Some(ObjectClass::DrcMarker),
+        _ => None,
+    }
+}
+
 /// Draw all primitives in `list` onto `img` using `view` and `palette`.
 pub fn draw_overlays(
     img: &mut Image,
@@ -397,6 +412,11 @@ pub fn draw_overlays(
         return;
     }
     for prim in &list.primitives {
+        if let Some(cls) = overlay_class(prim)
+            && (!view.classes.is_visible(cls) || view.classes.opacity(cls) <= 0.0)
+        {
+            continue;
+        }
         match prim {
             OverlayPrimitive::Line { a_mm, b_mm, color, width_px, pattern } => {
                 let a = mm_to_px_f32(view, *a_mm);
@@ -902,6 +922,7 @@ mod tests {
             highlight_net: 0,
             highlight_color: [1.0, 1.0, 1.0, 1.0],
             dim_others: 0.6,
+            classes: Default::default(),
         };
         let mut img = Image { width: 64, height: 64, rgba: vec![0; 64 * 64 * 4] };
         let mut list = OverlayList::new();
