@@ -586,7 +586,7 @@ impl Keymap {
         if cmd.trim().is_empty() {
             return Err(BindError::InvalidCommand("command ID cannot be empty".into()));
         }
-        if ctx == Context::TextField && seq.strokes()[0].modifiers.is_unmodified_for_text() {
+        if ctx == Context::TextField && seq.strokes().iter().any(|s| s.modifiers.is_unmodified_for_text()) {
             return Err(BindError::BareKeyInTextField { sequence: seq });
         }
         if !allow_duplicate {
@@ -695,7 +695,7 @@ impl Keymap {
 
         // Unmodified keys (and Shift+char typing) never trigger shortcuts in a text field (UIG-072).
         if context == Context::TextField && event.modifiers.is_unmodified_for_text() {
-            if event.key == Key::Escape && !self.pending.is_empty() {
+            if !self.pending.is_empty() {
                 self.cancel_pending();
             }
             return Resolve::Nothing;
@@ -746,15 +746,18 @@ impl Keymap {
     }
 
     /// Serialize the keymap (preset name and user overrides) to text.
+    ///
+    /// Unbinds are written before binds so that replacing a preset binding with a
+    /// sequence that would otherwise prefix-conflict with it reloads cleanly.
     pub fn to_text(&self) -> String {
         let mut out = String::new();
         out.push_str("# ticad keymap\n");
         out.push_str(&format!("preset {}\n", self.preset_name));
-        for ((ctx, seq), cmd) in &self.overrides_bind {
-            out.push_str(&format!("bind {} \"{}\" {}\n", ctx, escape_quoted(&seq.to_string()), cmd));
-        }
         for (ctx, seq) in &self.overrides_unbind {
             out.push_str(&format!("unbind {} \"{}\"\n", ctx, escape_quoted(&seq.to_string())));
+        }
+        for ((ctx, seq), cmd) in &self.overrides_bind {
+            out.push_str(&format!("bind {} \"{}\" {}\n", ctx, escape_quoted(&seq.to_string()), cmd));
         }
         out
     }
@@ -811,12 +814,16 @@ impl Keymap {
 
         let base = preset_loader(&preset_name);
         let mut km = Self::with_preset(preset_name, base);
+        // Apply all unbinds before binds so a user override that replaces a preset
+        // binding with a longer/shorter sequence does not hit a transient prefix conflict.
+        for action in &actions {
+            if let TextAction::Unbind(ctx, seq) = action {
+                km.unbind(*ctx, *seq);
+            }
+        }
         for action in actions {
-            match action {
-                TextAction::Bind(ctx, seq, cmd) => km.rebind(ctx, seq, cmd).map_err(|e| e.to_string())?,
-                TextAction::Unbind(ctx, seq) => {
-                    km.unbind(ctx, seq);
-                }
+            if let TextAction::Bind(ctx, seq, cmd) = action {
+                km.rebind(ctx, seq, cmd).map_err(|e| e.to_string())?;
             }
         }
         Ok(km)
@@ -826,6 +833,11 @@ impl Keymap {
         std::fs::write(path, self.to_text()).map_err(|e| format!("failed to write keymap '{}': {e}", path.display()))
     }
 
+    /// Load a keymap from a file.
+    ///
+    /// Note: this uses [`Self::from_text`] with an empty preset base, so a saved keymap
+    /// that names a preset loses that preset's base bindings until a preset loader is
+    /// wired in via [`Self::from_text_with_preset`].
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("failed to read keymap '{}': {e}", path.display()))?;
         Self::from_text(&text)
@@ -906,6 +918,10 @@ impl KeymapHandle {
 }
 
 /// Register `keys.bind` and `keys.unbind` in the command registry.
+///
+/// Note: `keys.bind` validates that the command ID is non-empty, not that it is already
+/// registered in `Registry` (command handlers do not hold a `Registry` reference, and
+/// plugin commands may be registered later).
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let keymap = r.keymap();
 

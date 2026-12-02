@@ -133,8 +133,32 @@ fn req_ui_206_single_unmodified_key() {
         km.resolve(KeyEvent::with_text(Key::Char('q'), Modifiers::SHIFT, Some('Q')), Context::TextField),
         Resolve::Nothing
     );
-    // Binding an unmodified key directly in TextField is refused.
+    // Binding an unmodified key directly or anywhere in a sequence in TextField is refused.
     assert!(km.bind(Context::TextField, KeySequence::parse("q").unwrap(), "view.toggle_units").is_err());
+    assert!(matches!(
+        km.bind(Context::TextField, KeySequence::parse("Ctrl+K, A").unwrap(), "edit.copy"),
+        Err(BindError::BareKeyInTextField { .. })
+    ));
+
+    // Modified multi-key sequences still act in TextField, and typing a bare key clears pending.
+    km.bind(Context::TextField, KeySequence::parse("Ctrl+K, Ctrl+L").unwrap(), "edit.clear").unwrap();
+    assert!(matches!(
+        km.resolve(KeyEvent::new(Key::Char('k'), Modifiers::CTRL), Context::TextField),
+        Resolve::Pending(_)
+    ));
+    assert_eq!(km.resolve(KeyEvent::char('a'), Context::TextField), Resolve::Nothing);
+    assert_eq!(
+        km.resolve(KeyEvent::new(Key::Char('l'), Modifiers::CTRL), Context::TextField),
+        Resolve::Nothing
+    );
+    assert!(matches!(
+        km.resolve(KeyEvent::new(Key::Char('k'), Modifiers::CTRL), Context::TextField),
+        Resolve::Pending(_)
+    ));
+    assert_eq!(
+        km.resolve(KeyEvent::new(Key::Char('l'), Modifiers::CTRL), Context::TextField),
+        Resolve::Command("edit.clear")
+    );
 
     // Modified shortcuts still act in TextField when bound there.
     assert_eq!(
@@ -216,4 +240,34 @@ fn prefix_conflict_refused() {
 
     // Rebind also refuses prefix conflicts (UIG-070).
     assert!(km.rebind(Context::Canvas, KeySequence::parse("J").unwrap(), "jump.menu").is_err());
+}
+
+#[test]
+fn preset_plus_overrides_round_trip_with_prefix_replacement() {
+    let preset = vec![
+        (Context::Canvas, KeySequence::parse("G").unwrap(), "place.move".to_string()),
+        (Context::Canvas, KeySequence::parse("Ctrl+Z").unwrap(), "edit.undo".to_string()),
+    ];
+    let mut km = Keymap::with_preset("ticad", preset.clone());
+    // User unbinds preset 'G' and binds 'G, X' (would prefix-conflict if binds ran before unbinds).
+    assert!(km.unbind(Context::Canvas, KeySequence::parse("G").unwrap()));
+    km.bind(Context::Canvas, KeySequence::parse("G, X").unwrap(), "view.grid").unwrap();
+
+    let saved = km.to_text();
+    let mut reloaded = Keymap::from_text_with_preset(&saved, |name| {
+        assert_eq!(name, "ticad");
+        preset.clone()
+    })
+    .unwrap();
+
+    assert_eq!(reloaded.preset_name(), "ticad");
+    assert_eq!(reloaded.resolve(KeyEvent::new(Key::Char('z'), Modifiers::CTRL), Context::Canvas), Resolve::Command("edit.undo"));
+    assert!(matches!(reloaded.resolve(KeyEvent::char('g'), Context::Canvas), Resolve::Pending(_)));
+    assert_eq!(reloaded.resolve(KeyEvent::char('x'), Context::Canvas), Resolve::Command("view.grid"));
+
+    // Even if a file lists bind before unbind, from_text_with_preset applies unbinds first.
+    let bind_first = "preset ticad\nbind canvas \"G, X\" view.grid\nunbind canvas \"G\"\n";
+    let mut reloaded_legacy = Keymap::from_text_with_preset(bind_first, |_| preset.clone()).unwrap();
+    assert!(matches!(reloaded_legacy.resolve(KeyEvent::char('g'), Context::Canvas), Resolve::Pending(_)));
+    assert_eq!(reloaded_legacy.resolve(KeyEvent::char('x'), Context::Canvas), Resolve::Command("view.grid"));
 }
