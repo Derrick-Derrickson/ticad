@@ -28,6 +28,7 @@ use winit::window::{Window, WindowId};
 use crate::a11y::{FocusManager, FrameRegions};
 use crate::latency::{DEFAULT_PROBE_CAPACITY, ShellLatency};
 use crate::live::{Live, Remote};
+use crate::scale::{register_scale_prefs, DisplayScale};
 use crate::tokens::{PortalColorScheme, ThemeMode, ThemeResolver, Tokens};
 
 /// A dockable panel that later tasks register without editing `app.rs` (ARCH_UI_002).
@@ -93,6 +94,7 @@ pub struct ShellState {
     theme_dirty: bool,
     language_handle: Option<LanguageHandle>,
     prefs_handle: Option<PrefsHandle>,
+    pub scale: DisplayScale,
     pub antialiasing: Antialiasing,
     pub frame_ms: f32,
     pub status: crate::status::StatusBarState,
@@ -168,7 +170,13 @@ impl ShellState {
         if let Some(lh) = &language_handle {
             crate::i18n::set_locale(&lh.get());
         }
-        let ui_tokens = Tokens::for_theme(theme_resolver.resolve());
+        let mut scale = DisplayScale::default();
+        if let Some(ph) = &prefs_handle {
+            let _ = ph.register_schema(register_scale_prefs);
+            scale.sync_from_prefs(ph);
+        }
+        let ui_tokens =
+            Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
         Self {
             handle,
             snapshot,
@@ -188,6 +196,7 @@ impl ShellState {
             theme_dirty: true,
             language_handle,
             prefs_handle,
+            scale,
             antialiasing,
             frame_ms: 0.0,
             status: crate::status::StatusBarState::new(),
@@ -244,7 +253,8 @@ impl ShellState {
                     self.theme_resolver.refresh_portal();
                 }
                 self.theme_resolver.set_preference(pref);
-                let next = Tokens::for_theme(self.theme_resolver.resolve());
+                let next = Tokens::for_theme(self.theme_resolver.resolve())
+                    .with_font_scale(self.scale.effective_font_scale());
                 if next != self.ui_tokens {
                     self.ui_tokens = next;
                     self.theme_dirty = true;
@@ -253,6 +263,24 @@ impl ShellState {
             }
         }
         false
+    }
+
+    pub(crate) fn sync_scale(&mut self, window_scale: f32) -> bool {
+        let mut changed = (self.scale.window_scale - window_scale).abs() > 1e-4;
+        self.scale.window_scale = window_scale;
+        if let Some(ph) = &self.prefs_handle {
+            let prev_font = self.scale.effective_font_scale();
+            if self.scale.sync_from_prefs(ph) {
+                changed = true;
+                let next_font = self.scale.effective_font_scale();
+                if (next_font - prev_font).abs() > 1e-4 {
+                    self.ui_tokens =
+                        Tokens::for_theme(self.theme_resolver.resolve()).with_font_scale(next_font);
+                    self.theme_dirty = true;
+                }
+            }
+        }
+        changed
     }
 
     pub(crate) fn sync_language(&mut self) -> bool {
@@ -561,9 +589,15 @@ impl Shell {
                 .inner_margin(egui::Margin::symmetric(6, 2))
         };
 
+        let menubar_h = (24.0_f32).max(self.state.ui_tokens.text_body.size + 8.0);
+        let toolbar_h = (28.0_f32).max(self.state.ui_tokens.text_body.size + 12.0);
+        let tool_options_h = (26.0_f32).max(self.state.ui_tokens.text_body.size + 10.0);
+        let status_bar_h = (22.0_f32).max(self.state.ui_tokens.text_body.size + 8.0);
+        let command_line_h = (24.0_f32).max(self.state.ui_tokens.text_mono.size + 8.0);
+
         // 1. Menubar (UIG-007)
         let r = egui::Panel::top("menubar")
-            .exact_size(24.0)
+            .min_size(menubar_h)
             .frame(bar_frame(chrome_fill))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
@@ -583,7 +617,7 @@ impl Shell {
 
         // 2. Main toolbar (UIG-007)
         let r = egui::Panel::top("toolbar")
-            .exact_size(28.0)
+            .min_size(toolbar_h)
             .frame(bar_frame(bar_alt))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
@@ -603,7 +637,7 @@ impl Shell {
 
         // 3. Tool options bar (UIG-007, UIG-012: present even when empty)
         let r = egui::Panel::top("tool_options")
-            .exact_size(26.0)
+            .min_size(tool_options_h)
             .frame(bar_frame(bar_alt))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
@@ -623,7 +657,7 @@ impl Shell {
 
         // 4. Status bar at the very bottom (UIG-007)
         let r = egui::Panel::bottom("status_bar")
-            .exact_size(22.0)
+            .min_size(status_bar_h)
             .frame(bar_frame(chrome_fill))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
@@ -651,7 +685,7 @@ impl Shell {
 
         // 5. Command line immediately above the status bar (UIG-007, UIG-014)
         let r = egui::Panel::bottom("command_line")
-            .exact_size(24.0)
+            .min_size(command_line_h)
             .frame(bar_frame(view_fill))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
@@ -1006,6 +1040,7 @@ impl Core {
         let t0 = Instant::now();
         shell.state.sync_theme();
         shell.state.sync_language();
+        shell.state.sync_scale(self.egui_ctx.pixels_per_point());
         shell.state.sync_antialiasing();
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
@@ -1313,6 +1348,10 @@ impl ApplicationHandler for App {
                 self.redraw.mark_change();
                 g.window.request_redraw();
             }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                self.redraw.mark_change();
+                g.window.request_redraw();
+            }
             WindowEvent::RedrawRequested => {
                 let _ = self.redraw.take_should_draw();
                 self.frame();
@@ -1388,6 +1427,7 @@ pub struct HeadlessShell {
     tex: wgpu::Texture,
     view: wgpu::TextureView,
     size: [u32; 2],
+    scale_factor: f32,
 }
 
 impl HeadlessShell {
@@ -1460,7 +1500,21 @@ impl HeadlessShell {
             tex,
             view,
             size,
+            scale_factor: 1.0,
         })
+    }
+
+    /// Set the simulated display scale factor (`pixels_per_point`) for headless high-DPI testing.
+    pub fn set_scale_factor(&mut self, scale: f32) {
+        let s = scale.clamp(crate::scale::MIN_SCALE_FACTOR, crate::scale::MAX_SCALE_FACTOR);
+        self.scale_factor = s;
+        self.shell.state.sync_scale(s);
+        self.redraw.mark_change();
+    }
+
+    /// Current physical pixel dimensions of the offscreen canvas target, if allocated.
+    pub fn canvas_target_size(&self) -> Option<(u32, u32)> {
+        self.core.canvas.texture().map(|(_, sz)| sz)
     }
 
     pub fn regions(&self) -> &RegionRects {
@@ -1599,15 +1653,20 @@ impl HeadlessShell {
     }
 
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
-        let raw = egui::RawInput {
+        let ppp = self.scale_factor;
+        let mut raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(self.size[0] as f32, self.size[1] as f32),
+                egui::vec2(self.size[0] as f32 / ppp, self.size[1] as f32 / ppp),
             )),
             time: Some(time.as_secs_f64()),
             events,
             ..Default::default()
         };
+        raw.viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(ppp);
         let state_changed = self.shell.state.poll_changes();
         let (_out, egui_next_repaint) =
             self.core
