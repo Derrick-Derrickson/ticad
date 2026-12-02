@@ -407,6 +407,9 @@ impl Engine {
         let saved_text = self.s()?.to_kicad_string();
         let rev = self.s()?.rev();
         let mut out = format!("saved {}", p.display());
+        if let Some(w) = self.take_journal_warning() {
+            out.push_str(&format!("\n{w}"));
+        }
         let saved_to_new_path = old_path.as_deref() != Some(p.as_path());
         if let Ok(disk_bytes) = std::fs::read(&p) {
             let hash = ticad_project::board_hash(&disk_bytes);
@@ -481,7 +484,26 @@ impl Engine {
 
     /// Current size in bytes of the active recovery journal (for status bar details).
     pub fn journal_size(&self) -> Option<u64> {
-        self.journal.as_ref().map(|j| j.size_bytes())
+        self.journal
+            .as_ref()
+            .filter(|j| j.error().is_none())
+            .map(|j| j.size_bytes())
+    }
+
+    /// Take any pending background journal failure warning (`"WARNING: ..."`), stopping the
+    /// failed writer so the session continues unjournaled.
+    pub fn take_journal_warning(&mut self) -> Option<String> {
+        let err = self.journal.as_ref()?.take_error()?;
+        self.journal = None;
+        Some(format!("WARNING: {err}"))
+    }
+
+    /// Inspect any pending background journal failure warning (`"WARNING: ..."`).
+    pub fn journal_warning(&self) -> Option<String> {
+        self.journal
+            .as_ref()?
+            .error()
+            .map(|err| format!("WARNING: {err}"))
     }
 
     /// Shared atomic journal size in bytes for lock-free UI/handle reads.

@@ -37,20 +37,32 @@ fn registry() -> Registry {
     r
 }
 
-fn engine() -> Engine {
+struct TempDir(std::path::PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn engine() -> (TempDir, Engine) {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = TempDir(std::env::temp_dir().join(format!("ticad_palette_{}_{n}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../bench/exittest-route/ecc83-pp.kicad_pcb");
+    let dst = dir.0.join("ecc83-pp.kicad_pcb");
+    std::fs::copy(&src, &dst).unwrap();
     let mut e = Engine::new();
-    e.open(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../bench/exittest-route/ecc83-pp.kicad_pcb"),
-    )
-    .unwrap();
+    e.open(&dst).unwrap();
     e.set_dispatch(Arc::new(registry()));
-    e
+    (dir, e)
 }
 
 #[test]
 fn palette_finds_by_name_description_keyword_and_runs() {
-    let mut e = engine();
+    let (_dir, mut e) = engine();
     let reg = registry();
     for q in [
         "nudge",
@@ -88,7 +100,7 @@ fn palette_finds_by_name_description_keyword_and_runs() {
 
 #[test]
 fn palette_ranking_is_deterministic() {
-    let e = engine();
+    let (_dir, e) = engine();
     let mut r = Registry::new();
     // identical titles: ties fall back to ID order whatever the registration order
     for id in ["b.same", "c.same", "a.same"] {

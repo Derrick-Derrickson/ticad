@@ -97,12 +97,21 @@ impl Engine {
             self.defer_ok = false;
         }
         self.invoke_depth += 1;
-        let out = match self.dispatch.clone() {
+        let mut out = match self.dispatch.clone() {
             Some(d) => d.dispatch(self, id, params),
             None => Reply::error(format!("no command registry installed; cannot run '{id}'")),
         };
         self.invoke_depth -= 1;
         self.defer_ok = saved;
+        if self.invoke_depth == 0
+            && self.deferred.is_none()
+            && let Some(w) = self.take_journal_warning()
+        {
+            out.warning = Some(match out.warning {
+                Some(existing) => format!("{existing}\n{w}"),
+                None => w,
+            });
+        }
         out
     }
 }
