@@ -21,6 +21,7 @@ dimension.add
 dimension.centre_mark
 edit.delete_at
 edit.redo
+edit.repeat
 edit.rip_net
 edit.undo
 fab.export

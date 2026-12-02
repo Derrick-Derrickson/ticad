@@ -48,9 +48,15 @@ impl RepeatState {
 
 /// Returns `true` if a command with canonical ID `id` should be remembered for `edit.repeat`.
 ///
-/// View, selection, and `edit.repeat` itself are excluded.
+/// View, selection, history, board-open/new, and `edit.repeat` itself are excluded.
 pub fn is_repeatable(id: &str) -> bool {
     id != "edit.repeat"
+        && id != "edit.undo"
+        && id != "edit.redo"
+        && id != "board.open"
+        && id != "board.new"
+        && !id.starts_with("checkpoint.")
+        && !id.starts_with("history.")
         && !id.starts_with("view.")
         && !id.starts_with("select.")
         && !id.starts_with("selection.")
@@ -63,6 +69,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.keywords = vec!["repeat".into(), "again".into(), "last".into()];
     s.menu = Some("Edit/Repeat".into());
     s.aliases = vec!["repeat".into()];
+    s.bindings = vec!["Ctrl+.".into()];
     s.tl_short = Some("repeat".into());
     s.example = Some("edit.repeat".into());
     r.register(

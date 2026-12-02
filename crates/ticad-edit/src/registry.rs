@@ -224,8 +224,12 @@ impl Registry {
                 s.end_scope(&title);
             }
         }
-        if !reply.is_error && crate::repeat::is_repeatable(&e.spec.id) {
-            self.repeat.record(&e.spec.id, &bound);
+        if !reply.is_error {
+            if matches!(e.spec.id.as_str(), "board.open" | "board.new") {
+                self.repeat.clear();
+            } else if !e.spec.read_only && crate::repeat::is_repeatable(&e.spec.id) {
+                self.repeat.record(&e.spec.id, &bound);
+            }
         }
         reply
     }
