@@ -18,6 +18,7 @@ fn test_view() -> View {
         highlight_color: [1.0, 1.0, 1.0, 1.0],
         dim_others: 0.6,
         classes: Default::default(),
+        antialiasing: Default::default(),
     }
 }
 

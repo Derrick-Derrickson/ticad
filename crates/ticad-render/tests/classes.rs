@@ -111,6 +111,7 @@ fn test_view(classes: ClassTable) -> View {
         highlight_color: [1.0, 1.0, 1.0, 1.0],
         dim_others: 0.6,
         classes,
+        antialiasing: Default::default(),
     }
 }
 
@@ -255,6 +256,11 @@ fn req_ui_006_filled_or_outline_per_class() {
     assert!(!is_non_bg(&outline_graphic_img, 45.0, 30.0), "outline Graphic interior should be hollow");
     let (gx0, gy0, gx1, gy1) = region_for_mm(&base_view, 45.0, 30.0, 2.5);
     assert!(non_bg_pixels(&outline_graphic_img, gx0, gy0, gx1, gy1) > 0, "outline Graphic border must still be visible");
+
+    classes.set_fill_mode(ObjectClass::Text, FillMode::Outline);
+    let outline_text_img = gpu.render(&gs, &test_view(classes));
+    let (tx0, ty0, tx1, ty1) = region_for_mm(&base_view, 60.0, 30.0, 2.5);
+    assert!(non_bg_pixels(&outline_text_img, tx0, ty0, tx1, ty1) > 0, "outline Text must still be visible");
 }
 
 // req: REQ_RTE_167
@@ -292,6 +298,7 @@ fn req_rte_167_track_and_via_outline_mode() {
         highlight_color: [1.0, 1.0, 1.0, 1.0],
         dim_others: 0.6,
         classes,
+        antialiasing: Default::default(),
     };
 
     let img = gpu.render(&gs, &view);

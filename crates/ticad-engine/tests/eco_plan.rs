@@ -841,11 +841,8 @@ const STAGE1_SIX_LAYER_MAIN_GOLDEN: &str = "\
 )
 ";
 
-#[cfg(unix)]
 #[test]
 fn save_last_netlist_failure_warns_without_failing_apply() {
-    use std::os::unix::fs::PermissionsExt;
-
     let d = Scratch::new("ro_last_net");
     let libs = setup_lib(&d);
     let ro_dir = d.join("ro_board");
@@ -866,10 +863,12 @@ fn save_last_netlist_failure_warns_without_failing_apply() {
     struct RestorePerms(PathBuf);
     impl Drop for RestorePerms {
         fn drop(&mut self) {
-            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            let _ = ticad_platform::set_dir_write_protected(&self.0, false);
         }
     }
-    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if !ticad_platform::set_dir_write_protected(&ro_dir, true).unwrap() {
+        return; // no write-protected directories on this platform
+    }
     let _guard = RestorePerms(ro_dir.clone());
 
     let mut e = Engine::new();

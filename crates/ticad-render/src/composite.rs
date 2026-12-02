@@ -1,7 +1,8 @@
 //! Per-layer cached texture rendering and compositing (ARCH_REND_002, UIG-108).
 
+use crate::aa::Antialiasing;
 use crate::classes::ClassTable;
-use crate::gpu::{CompU, Gpu, GpuScene, LayerU, Target, FORMAT, MSAA};
+use crate::gpu::{CompU, Gpu, GpuScene, LayerU, Target, FORMAT};
 use crate::scene::SceneLayer;
 use crate::view::{Image, View};
 use std::collections::HashMap;
@@ -67,6 +68,7 @@ pub struct PassStats {
 
 struct MsaaScratch {
     size: (u32, u32),
+    sample_count: u32,
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
 }
@@ -74,13 +76,14 @@ struct MsaaScratch {
 struct CachedLayer {
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
-    scene_gen: u64,
+    layer_gen: u64,
     px: (u32, u32),
     center_mm: (f64, f64),
     size_mm: (f64, f64),
     highlight_net: u32,
     highlight_color: [f32; 4],
     dim_others: f32,
+    antialiasing: Antialiasing,
     baked_color: Option<[f32; 4]>,
     classes: ClassTable,
     bytes: usize,
@@ -131,9 +134,9 @@ impl LayerCache {
 
     /// Drop all cached layer textures.
     ///
-    /// Note that [`LayerCache::draw`] automatically detects newly uploaded [`GpuScene`] instances
-    /// via their scene generation, so manual invalidation is only needed to release GPU memory
-    /// early or force a full re-render.
+    /// Note that [`LayerCache::draw`] automatically detects newly uploaded or updated [`GpuScene`]
+    /// layers via their per-layer generations, so manual invalidation is only needed to release GPU
+    /// memory early or force a full re-render.
     pub fn invalidate(&mut self) {
         self.entries.clear();
         self.total_bytes = 0;
@@ -141,8 +144,9 @@ impl LayerCache {
 
     /// Render dirty layers to their cached textures (if needed) and composite to `target`.
     ///
-    /// Cached entries are keyed on the [`GpuScene`] generation as well as view/highlight state,
-    /// so re-uploading a modified scene automatically triggers re-rendering of its layers.
+    /// Cached entries are keyed on each layer's [`GpuScene`] generation as well as view/highlight
+    /// state, so re-uploading or incrementally updating a layer automatically triggers re-rendering
+    /// of only the modified layers.
     pub fn draw(&mut self, gpu: &Gpu, scene: &GpuScene, view: &View, params: &CompositeParams, target: &Target) -> PassStats {
         let visible = params.ordered_visible();
         let active: Vec<(&CompositeLayerParam, usize)> = visible
@@ -164,7 +168,7 @@ impl LayerCache {
             let valid = self
                 .entries
                 .get(&param.layer)
-                .is_some_and(|e| is_entry_valid(e, scene.generation, view, planned_px_mm, param.color, classes_present));
+                .is_some_and(|e| is_entry_valid(e, scene.layer_generation(idx), view, planned_px_mm, param.color, classes_present));
             if valid {
                 if let Some(e) = self.entries.get_mut(&param.layer) {
                     e.last_used = clock;
@@ -175,8 +179,15 @@ impl LayerCache {
         }
 
         if !dirty.is_empty() {
-            self.ensure_msaa(gpu, cache_px);
-            let msaa_view = &self.msaa.as_ref().expect("msaa scratch").view;
+            let sample_count = view.antialiasing.sample_count();
+            let aa_mode = view.antialiasing.shader_mode();
+            let msaa = if view.antialiasing.uses_msaa() {
+                self.ensure_msaa(gpu, cache_px, sample_count);
+                Some((&self.msaa.as_ref().expect("msaa scratch").view, sample_count))
+            } else {
+                self.msaa = None;
+                None
+            };
 
             let px_mm = planned_px_mm as f32;
             let origin = [
@@ -203,11 +214,11 @@ impl LayerCache {
                     px_mm,
                     hl_net: view.highlight_net,
                     dim_others: view.dim_others,
-                    _pad: 0.0,
+                    aa_mode,
                     classes: view.classes.to_uniforms(),
                 };
-                let entry = create_cached_layer(gpu, scene.generation, cache_px, view, cache_size_mm, baked_color, clock);
-                gpu.encode_layer_pass(&mut enc, scene, idx, &lu, msaa_view, &entry.view);
+                let entry = create_cached_layer(gpu, scene.layer_generation(idx), cache_px, view, cache_size_mm, baked_color, clock);
+                gpu.encode_layer_pass(&mut enc, scene, idx, &lu, msaa, &entry.view);
                 stats.geometry_passes += 1;
                 if let Some(old) = self.entries.insert(param.layer, entry) {
                     self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
@@ -240,22 +251,22 @@ impl LayerCache {
         gpu.read(&target)
     }
 
-    fn ensure_msaa(&mut self, gpu: &Gpu, size: (u32, u32)) {
-        if self.msaa.as_ref().is_some_and(|m| m.size == size) {
+    fn ensure_msaa(&mut self, gpu: &Gpu, size: (u32, u32), sample_count: u32) {
+        if self.msaa.as_ref().is_some_and(|m| m.size == size && m.sample_count == sample_count) {
             return;
         }
         let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("layer cache msaa"),
             size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
             mip_level_count: 1,
-            sample_count: MSAA,
+            sample_count,
             dimension: wgpu::TextureDimension::D2,
             format: FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
         let view = tex.create_view(&Default::default());
-        self.msaa = Some(MsaaScratch { size, _tex: tex, view });
+        self.msaa = Some(MsaaScratch { size, sample_count, _tex: tex, view });
     }
 
     fn evict_over_budget(&mut self, current_clock: u64) {
@@ -309,7 +320,7 @@ impl LayerCache {
 
 fn create_cached_layer(
     gpu: &Gpu,
-    scene_gen: u64,
+    layer_gen: u64,
     px: (u32, u32),
     view: &View,
     size_mm: (f64, f64),
@@ -330,13 +341,14 @@ fn create_cached_layer(
     CachedLayer {
         _tex: tex,
         view: tex_view,
-        scene_gen,
+        layer_gen,
         px,
         center_mm: view.center_mm,
         size_mm,
         highlight_net: view.highlight_net,
         highlight_color: view.highlight_color,
         dim_others: view.dim_others,
+        antialiasing: view.antialiasing,
         baked_color,
         classes: view.classes.clone(),
         bytes: (px.0 as usize) * (px.1 as usize) * 4,
@@ -387,8 +399,8 @@ pub(crate) fn plan_cache_region(view: &View, active_layers: usize, budget_bytes:
     ((cw, ch), (sx, sy))
 }
 
-fn is_entry_valid(entry: &CachedLayer, scene_gen: u64, view: &View, planned_px_mm: f64, color: [f32; 4], classes_present: u32) -> bool {
-    if entry.scene_gen != scene_gen || entry.highlight_net != view.highlight_net {
+fn is_entry_valid(entry: &CachedLayer, layer_gen: u64, view: &View, planned_px_mm: f64, color: [f32; 4], classes_present: u32) -> bool {
+    if entry.layer_gen != layer_gen || entry.highlight_net != view.highlight_net || entry.antialiasing != view.antialiasing {
         return false;
     }
     let changed_mask = entry.classes.diff_mask(&view.classes);
@@ -476,6 +488,7 @@ mod tests {
             highlight_color: [1.0; 4],
             dim_others: 0.6,
             classes: ClassTable::default(),
+            antialiasing: Antialiasing::default(),
         };
         let ((cw, ch), (sx, sy)) = plan_cache_region(&view, 50, DEFAULT_MEMORY_BUDGET_BYTES);
         let total = 50usize * (cw as usize) * (ch as usize) * 4;
@@ -496,6 +509,7 @@ mod tests {
             highlight_color: [1.0; 4],
             dim_others: 0.6,
             classes: ClassTable::default(),
+            antialiasing: Antialiasing::default(),
         };
         // 20 layers at 1080p: base is ~166 MB, full overscan is ~310 MB, so 256 MiB
         // fits base resolution plus a smaller overscan margin.

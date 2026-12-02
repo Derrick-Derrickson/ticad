@@ -1,6 +1,7 @@
 //! View specification: region, token budget, layers, theme, highlight. Plus the image type,
 //! token math and PNG encoding.
 
+use crate::aa::Antialiasing;
 use crate::classes::ClassTable;
 use crate::scene::SceneLayer;
 use ticad_model::{Board, LayerId};
@@ -51,6 +52,7 @@ pub struct View {
     pub highlight_color: [f32; 4],
     pub dim_others: f32,
     pub classes: ClassTable,
+    pub antialiasing: Antialiasing,
 }
 
 impl View {
@@ -228,6 +230,7 @@ impl ViewRequest {
             highlight_color: [1.0, 1.0, 1.0, 1.0],
             dim_others: 0.6,
             classes: ClassTable::default(),
+            antialiasing: Antialiasing::default(),
         }
     }
 }

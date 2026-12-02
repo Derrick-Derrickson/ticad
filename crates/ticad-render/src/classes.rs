@@ -176,6 +176,18 @@ impl ClassTable {
         mask
     }
 
+    /// Bitmask of classes that are visible (opacity > 0) and set to [`FillMode::Outline`].
+    pub fn outline_mask(&self) -> u32 {
+        let mut mask = 0u32;
+        for &cls in ObjectClass::ALL {
+            let s = self.entries[cls as usize];
+            if s.visible && s.opacity > 0.0 && s.fill == FillMode::Outline {
+                mask |= cls.bit();
+            }
+        }
+        mask
+    }
+
     /// Pack into 16-element uniform array for the GPU shader.
     pub fn to_uniforms(&self) -> [ClassUniform; 16] {
         let mut out = [ClassUniform {
