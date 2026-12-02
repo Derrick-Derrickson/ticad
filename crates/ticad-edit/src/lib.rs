@@ -21,6 +21,7 @@ pub mod props;
 pub mod registry;
 pub mod repeat;
 pub mod rotation;
+pub mod select_all;
 pub mod select_slots;
 pub mod selection;
 pub mod state;

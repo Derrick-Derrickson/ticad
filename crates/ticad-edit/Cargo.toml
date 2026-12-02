@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 ticad-core = { path = "../ticad-core" }
+ticad-conn = { path = "../ticad-conn" }
 ticad-engine = { path = "../ticad-engine" }
 ticad-model = { path = "../ticad-model" }
 ticad-render = { path = "../ticad-render" }
