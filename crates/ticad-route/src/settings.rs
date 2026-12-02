@@ -1,0 +1,232 @@
+//! Plain-data routing settings shared by the UI tool options bar, tl, and MCP.
+
+use std::fmt;
+use ticad_model::Nm;
+
+/// Low-level obstacle/edge check flags for a [`crate::Route`] session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteOptions {
+    /// Treat zone fills of other nets as obstacles (KiCad's router ignores them; they refill).
+    pub zones_are_obstacles: bool,
+    pub check_edges: bool,
+}
+
+impl Default for RouteOptions {
+    fn default() -> Self {
+        RouteOptions { zones_are_obstacles: false, check_edges: true }
+    }
+}
+
+/// How the interactive router responds when a proposed segment hits an obstacle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConflictMode {
+    /// Refuse the colliding step with blocker details and furthest legal point.
+    #[default]
+    Reject,
+    /// End the segment at the last legal point before the first obstacle.
+    Stop,
+    /// Place the segment as drawn and return every clearance violation created.
+    Ignore,
+    /// Route around obstacles along their clearance hulls without moving them.
+    Walkaround,
+    /// Push other nets' unlocked tracks (and optionally vias) aside.
+    Shove,
+}
+
+impl ConflictMode {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "reject" | "highlight" => Ok(Self::Reject),
+            "stop" => Ok(Self::Stop),
+            "ignore" => Ok(Self::Ignore),
+            "walkaround" | "walk" => Ok(Self::Walkaround),
+            "shove" => Ok(Self::Shove),
+            _ => Err(format!("unknown conflict mode '{s}' (expected reject, stop, ignore, walkaround, shove)")),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Reject => "reject",
+            Self::Stop => "stop",
+            Self::Ignore => "ignore",
+            Self::Walkaround => "walkaround",
+            Self::Shove => "shove",
+        }
+    }
+}
+
+impl fmt::Display for ConflictMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Corner geometry used by the session's step planner.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CornerStyle {
+    /// Constrain segments to multiples of 45 degrees (default).
+    #[default]
+    Deg45,
+    /// Constrain segments to 0 and 90 degrees only.
+    Ortho90,
+    /// Straight segment at any angle.
+    AnyAngle,
+    /// 45-degree segments with tangent arc corners.
+    Arc45,
+    /// 90-degree segments with tangent arc corners.
+    Arc90,
+}
+
+impl CornerStyle {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "45" | "deg45" | "45deg" => Ok(Self::Deg45),
+            "90" | "ortho" | "ortho90" | "deg90" => Ok(Self::Ortho90),
+            "any" | "any_angle" | "any-angle" => Ok(Self::AnyAngle),
+            "arc45" | "45arc" | "45_arc" => Ok(Self::Arc45),
+            "arc90" | "90arc" | "90_arc" => Ok(Self::Arc90),
+            _ => Err(format!("unknown corner style '{s}' (expected 45, 90, any, arc45, arc90)")),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Deg45 => "45",
+            Self::Ortho90 => "90",
+            Self::AnyAngle => "any",
+            Self::Arc45 => "arc45",
+            Self::Arc90 => "arc90",
+        }
+    }
+}
+
+impl fmt::Display for CornerStyle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Two-segment corner posture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Posture {
+    /// Infer posture from cursor motion (defaults to diagonal-first when static).
+    #[default]
+    Auto,
+    /// Diagonal (or first-axis) segment first, then straight.
+    DiagonalFirst,
+    /// Straight segment first, then diagonal (or second-axis).
+    StraightFirst,
+}
+
+impl Posture {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "diagonal" | "diagonal_first" | "diagonal-first" | "diag" => Ok(Self::DiagonalFirst),
+            "straight" | "straight_first" | "straight-first" => Ok(Self::StraightFirst),
+            _ => Err(format!("unknown posture '{s}' (expected auto, diagonal_first, straight_first)")),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::DiagonalFirst => "diagonal_first",
+            Self::StraightFirst => "straight_first",
+        }
+    }
+}
+
+impl fmt::Display for Posture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// How track width is chosen for a route.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WidthChoice {
+    /// Use the preferred width from the net class and design rules.
+    #[default]
+    Rule,
+    /// Use an explicit width in nanometres (still validated against rule limits).
+    Fixed(Nm),
+}
+
+/// How via size and drill are chosen for a route.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ViaChoice {
+    /// Use the preferred via diameter and drill from the net class and design rules.
+    #[default]
+    Rule,
+    /// Use an explicit via diameter and drill in nanometres.
+    Fixed { size: Nm, drill: Nm },
+}
+
+/// Effort level for live route optimisation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OptimiserEffort {
+    Off,
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
+impl OptimiserEffort {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" | "none" => Ok(Self::Off),
+            "low" | "weak" => Ok(Self::Low),
+            "medium" | "med" | "normal" => Ok(Self::Medium),
+            "high" | "strong" => Ok(Self::High),
+            _ => Err(format!("unknown optimiser effort '{s}' (expected off, low, medium, high)")),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
+impl fmt::Display for OptimiserEffort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Plain-data settings for an interactive route session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteSettings {
+    pub conflict_mode: ConflictMode,
+    pub corner_style: CornerStyle,
+    pub posture: Posture,
+    pub width_choice: WidthChoice,
+    pub via_choice: ViaChoice,
+    pub arc_radius: Option<Nm>,
+    pub shove_vias: bool,
+    pub loop_removal: bool,
+    pub optimiser_effort: OptimiserEffort,
+}
+
+impl Default for RouteSettings {
+    fn default() -> Self {
+        Self {
+            conflict_mode: ConflictMode::default(),
+            corner_style: CornerStyle::default(),
+            posture: Posture::default(),
+            width_choice: WidthChoice::default(),
+            via_choice: ViaChoice::default(),
+            arc_radius: None,
+            shove_vias: true,
+            loop_removal: true,
+            optimiser_effort: OptimiserEffort::default(),
+        }
+    }
+}
