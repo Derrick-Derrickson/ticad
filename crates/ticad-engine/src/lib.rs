@@ -2498,10 +2498,13 @@ fn run_fab_job(
         "fab.export",
         "Export fabrication outputs",
         move |ctx| {
+            let prev_seq = ticad_core::uuid_sequence();
             ticad_core::set_uuid_sequence(seq);
             let tasks = ctx.tasks();
             let res = ticad_fab::framework::write_outputs_ctx(&snap, &dir, &registry, &defs, &tasks, None);
-            (res, ticad_core::uuid_sequence())
+            let after = ticad_core::uuid_sequence();
+            ticad_core::set_uuid_sequence(prev_seq);
+            (res, after)
         },
     );
     match handle.recv() {
