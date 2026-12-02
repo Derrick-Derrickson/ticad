@@ -4,6 +4,7 @@
 
 pub mod a11y;
 pub mod app;
+pub mod canvas;
 pub mod i18n;
 pub mod latency;
 mod live;
@@ -11,5 +12,7 @@ pub use live::Live;
 pub mod present;
 pub mod tokens;
 pub mod widgets;
+#[cfg(feature = "testkit")]
+pub mod testkit;
 
 pub use app::{run, run_live, snapshot, App};

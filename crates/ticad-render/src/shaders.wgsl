@@ -8,7 +8,7 @@ struct LayerU {
     px_mm: f32,      // size of one pixel in mm
     hl_net: u32,     // 0 = no highlight
     dim_others: f32, // 0..1 how much to fade non-highlighted items when hl_net != 0
-    _pad: f32,
+    aa_mode: u32,    // 0 = off, 1 = fast, 2 = high
 };
 
 @group(0) @binding(0) var<uniform> u: LayerU;
@@ -42,8 +42,9 @@ struct CapOut {
 fn vs_cap(@builtin(vertex_index) vi: u32,
           @location(0) a: vec2<f32>, @location(1) b: vec2<f32>,
           @location(2) r: f32, @location(3) net: u32) -> CapOut {
-    // Expand an oriented quad around the capsule, padded by 1.5 px for AA.
-    let pad = r + 1.5 * u.px_mm;
+    // Expand an oriented quad around the capsule; Off needs only a small margin for binary coverage.
+    let aa_pad = select(1.5, 0.5, u.aa_mode == 0u);
+    let pad = r + aa_pad * u.px_mm;
     var dir = b - a;
     let len = length(dir);
     if (len < 1e-9) { dir = vec2<f32>(1.0, 0.0); } else { dir = dir / len; }
@@ -67,9 +68,18 @@ fn fs_cap(i: CapOut) -> @location(0) vec4<f32> {
     var t = 0.0;
     if (l2 > 0.0) { t = clamp(dot(i.p - i.a, ab) / l2, 0.0, 1.0); }
     let d = length(i.p - (i.a + ab * t)) - i.r;
-    // Thin features are kept at least ~1px visible so the model never loses them.
-    let cov = clamp(0.5 - d / max(u.px_mm, 1e-6), 0.0, 1.0);
-    if (cov <= 0.0) { discard; }
+    var cov = 1.0;
+    if (u.aa_mode == 0u) {
+        if (d > 0.0) { discard; }
+    } else if (u.aa_mode == 1u) {
+        // Thin features are kept at least ~1px visible so the model never loses them.
+        cov = clamp(0.5 - d / max(u.px_mm, 1e-6), 0.0, 1.0);
+        if (cov <= 0.0) { discard; }
+    } else {
+        let w = 0.75 * max(u.px_mm, 1e-6);
+        cov = 1.0 - smoothstep(-w, w, d);
+        if (cov <= 0.0) { discard; }
+    }
     let c = shade(i.net);
     return vec4<f32>(c.rgb, c.a * cov);
 }

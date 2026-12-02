@@ -85,7 +85,9 @@ impl FocusManager {
                         && (!modifiers.any() || modifiers.shift_only())
                         && !current.is_some_and(|id| self.multiline_inputs.contains(&id))
                     {
-                        if let Some(target) = self.next_tab_target(current, modifiers.shift) {
+                        if let Some(target) = self.next_tab_target(current, modifiers.shift)
+                            && Some(target) != current
+                        {
                             requested_target = Some(target);
                             consumed_indices.push(idx);
                             self.keyboard_focus_visible = true;

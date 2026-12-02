@@ -11,12 +11,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ticad_core::{ChangeSet, Snapshot};
-use ticad_edit::{LanguageHandle, Registry, ThemeHandle, ThemePreference};
+use ticad_edit::prefs::PrefsHandle;
+use ticad_edit::{EditorState, LanguageHandle, Registry, ThemeHandle, ThemePreference};
 use ticad_engine::command::Params;
 use ticad_engine::handle::EngineHandle;
 use ticad_engine::Reply;
-use ticad_model::to_mm;
-use ticad_render::{Gpu, GpuScene, LayerFilter, Scene, Target, TokenModel, View, ViewRequest};
+use ticad_render::{
+    Antialiasing, Gpu, GpuScene, LayerFilter, PassStats, Scene, TokenModel, View,
+    PREF_ANTIALIASING,
+};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -80,8 +83,7 @@ pub struct ShellState {
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
     scene_cache: Option<(u64, Arc<GpuScene>)>,
-    pub center: (f64, f64),
-    pub mm_per_px: f64,
+    pub editor: EditorState,
     pub fitted: bool,
     pub filter: LayerFilter,
     pub tokens: TokenModel,
@@ -90,6 +92,8 @@ pub struct ShellState {
     theme_resolver: ThemeResolver,
     theme_dirty: bool,
     language_handle: Option<LanguageHandle>,
+    prefs_handle: Option<PrefsHandle>,
+    pub antialiasing: Antialiasing,
     pub frame_ms: f32,
     pub active_tool: String,
     pub selection_count: usize,
@@ -149,6 +153,10 @@ impl ShellState {
         let language_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.language()));
+        let prefs_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.prefs()));
+        let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
         }
@@ -165,8 +173,7 @@ impl ShellState {
             log,
             remote,
             scene_cache: None,
-            center: (0.0, 0.0),
-            mm_per_px: 0.1,
+            editor: EditorState::new(),
             fitted: false,
             filter: LayerFilter::Default,
             tokens: TokenModel::default(),
@@ -175,6 +182,8 @@ impl ShellState {
             theme_resolver,
             theme_dirty: true,
             language_handle,
+            prefs_handle,
+            antialiasing,
             frame_ms: 0.0,
             active_tool: crate::tr!("tool-select", context: "Default active tool name"),
             selection_count: 0,
@@ -206,6 +215,22 @@ impl ShellState {
             if next != crate::i18n::locale() && crate::i18n::set_locale(&next) {
                 return true;
             }
+        }
+        false
+    }
+
+    fn read_antialiasing(prefs: Option<&PrefsHandle>) -> Antialiasing {
+        prefs
+            .and_then(|p| p.get(PREF_ANTIALIASING))
+            .and_then(|v| v.as_str().and_then(Antialiasing::parse))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn sync_antialiasing(&mut self) -> bool {
+        let next = Self::read_antialiasing(self.prefs_handle.as_ref());
+        if next != self.antialiasing {
+            self.antialiasing = next;
+            return true;
         }
         false
     }
@@ -259,6 +284,9 @@ impl ShellState {
         if prev_rev != next_rev || (self.snapshot.is_none() && latest.is_some()) {
             self.snapshot = latest;
             self.board_path = self.handle.path();
+            if let Some(snap) = &self.snapshot {
+                self.editor.sync_snapshot(snap);
+            }
             changed = true;
         }
 
@@ -266,6 +294,9 @@ impl ShellState {
             changed = true;
         }
         if self.sync_language() {
+            changed = true;
+        }
+        if self.sync_antialiasing() {
             changed = true;
         }
 
@@ -473,7 +504,7 @@ impl Shell {
         &mut self,
         root: &mut egui::Ui,
         canvas_tex: Option<(egui::TextureId, (u32, u32))>,
-    ) -> (Option<(u32, u32)>, Option<View>) {
+    ) -> (Option<(u32, u32)>, Option<View>, bool) {
         self.frame_regions = FrameRegions::default();
         let chrome_fill = self.state.ui_tokens.bg_window;
         let bar_alt = self.state.ui_tokens.bg_window_alt;
@@ -590,12 +621,14 @@ impl Shell {
             let mut want_bottom_canvas = None;
             let mut bottom_view = None;
             let mut bottom_canvas_rect = None;
+            let mut bottom_view_changed = false;
             let mut behavior = DockBehavior {
                 state: &mut self.state,
                 panels: &mut self.panels,
                 canvas_tex: None,
                 want_canvas: &mut want_bottom_canvas,
                 view_for_draw: &mut bottom_view,
+                view_changed: &mut bottom_view_changed,
                 canvas_rect: &mut bottom_canvas_rect,
                 overlay_slot: &mut self.canvas_overlay_slot,
                 frame_regions: &mut self.frame_regions,
@@ -644,6 +677,7 @@ impl Shell {
         // 8. Central row (`egui_tiles`) holding the canvas and center/trailing dockable panels.
         let mut want_canvas = None;
         let mut view_for_draw = None;
+        let mut view_changed = false;
         let mut canvas_rect = None;
 
         let dock_resp = egui::CentralPanel::default()
@@ -656,6 +690,7 @@ impl Shell {
                     canvas_tex,
                     want_canvas: &mut want_canvas,
                     view_for_draw: &mut view_for_draw,
+                    view_changed: &mut view_changed,
                     canvas_rect: &mut canvas_rect,
                     overlay_slot: &mut self.canvas_overlay_slot,
                     frame_regions: &mut self.frame_regions,
@@ -674,7 +709,7 @@ impl Shell {
         );
         self.regions.canvas = canvas_rect;
 
-        (want_canvas, view_for_draw)
+        (want_canvas, view_for_draw, view_changed)
     }
 }
 
@@ -684,6 +719,7 @@ struct DockBehavior<'a> {
     canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     want_canvas: &'a mut Option<(u32, u32)>,
     view_for_draw: &'a mut Option<View>,
+    view_changed: &'a mut bool,
     canvas_rect: &'a mut Option<egui::Rect>,
     overlay_slot: &'a mut Option<CanvasOverlaySlot>,
     frame_regions: &'a mut FrameRegions,
@@ -718,69 +754,21 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
     ) -> egui_tiles::UiResponse {
         match pane {
             Pane::Canvas => {
-                let rect = ui.available_rect_before_wrap();
-                *self.canvas_rect = Some(rect);
-                let ppp = ui.ctx().pixels_per_point();
-                let px = (
-                    (rect.width() * ppp).max(0.0) as u32,
-                    (rect.height() * ppp).max(0.0) as u32,
-                );
-                *self.want_canvas = Some(px);
-                let canvas_resp = ui.allocate_rect(rect, egui::Sense::click_and_drag());
-                if canvas_resp.clicked() {
-                    canvas_resp.request_focus();
+                let out = crate::canvas::canvas_ui(ui, self.state, self.canvas_tex, self.overlay_slot);
+                if out.response.clicked() {
+                    out.response.request_focus();
                 }
                 crate::a11y::label_canvas(
-                    &canvas_resp,
+                    &out.response,
                     &self.state.active_tool,
                     self.state.selection_count,
                 );
-                self.frame_regions.canvas = Some(canvas_resp.id);
-                self.frame_regions.canvas_rect = Some(rect);
-                ui.painter().rect_filled(rect, 0.0, self.state.ui_tokens.bg_view);
-
-                if let Some(snap) = &self.state.snapshot {
-                    if !self.state.fitted && px.0 > 0 && px.1 > 0 {
-                        let bb = snap.board.bbox();
-                        self.state.center = (to_mm(bb.center().x), to_mm(bb.center().y));
-                        self.state.mm_per_px = (to_mm(bb.width()) / px.0 as f64)
-                            .max(to_mm(bb.height()) / px.1 as f64)
-                            * 1.08;
-                        self.state.fitted = true;
-                    }
-                    let req = ViewRequest {
-                        center_mm: Some(self.state.center),
-                        size_mm: Some((
-                            px.0 as f64 * self.state.mm_per_px,
-                            px.1 as f64 * self.state.mm_per_px,
-                        )),
-                        tokens: None,
-                        px: Some(px),
-                        layers: self.state.filter.clone(),
-                        active: None,
-                        highlight_net: None,
-                        grid: false,
-                        heat: false,
-                        labels: false,
-                    };
-                    *self.view_for_draw = Some(req.resolve(&snap.board, &self.state.tokens));
-                }
-
-                if let Some((id, size)) = self.canvas_tex
-                    && size == px
-                    && self.state.snapshot.is_some()
-                {
-                    ui.painter().image(
-                        id,
-                        rect,
-                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                        self.state.ui_tokens.image_tint,
-                    );
-                }
-
-                if let Some(slot) = self.overlay_slot {
-                    slot(ui.painter(), rect, ppp, self.state);
-                }
+                self.frame_regions.canvas = Some(out.response.id);
+                self.frame_regions.canvas_rect = Some(out.rect);
+                *self.canvas_rect = Some(out.rect);
+                *self.want_canvas = out.want_px;
+                *self.view_for_draw = out.view;
+                *self.view_changed = out.view_changed;
             }
             Pane::Panel(id) => {
                 if let Some(panel) = self.panels.get_mut(id) {
@@ -859,11 +847,11 @@ pub(crate) struct Core {
     pub(crate) gpu: Gpu,
     egui_ctx: egui::Context,
     egui_renderer: egui_wgpu::Renderer,
-    canvas: Option<(Target, egui::TextureId)>,
+    canvas: crate::canvas::CanvasRenderer,
     pub(crate) canvas_dirty: bool,
     last_frame_texts: Vec<String>,
     focus: FocusManager,
-    last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
+    pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
 }
 
 fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
@@ -900,7 +888,7 @@ impl Core {
             gpu,
             egui_ctx,
             egui_renderer,
-            canvas: None,
+            canvas: crate::canvas::CanvasRenderer::new(),
             canvas_dirty: false,
             last_frame_texts: Vec::new(),
             focus: FocusManager::default(),
@@ -918,18 +906,21 @@ impl Core {
         let t0 = Instant::now();
         shell.state.sync_theme();
         shell.state.sync_language();
+        shell.state.sync_antialiasing();
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
         self.focus.preprocess_input(&self.egui_ctx, &mut raw);
-        let canvas_tex = self.canvas.as_ref().map(|c| (c.1, c.0.size));
+        let canvas_tex = self.canvas.texture();
         let mut want_canvas: Option<(u32, u32)> = None;
         let mut view_for_draw: Option<View> = None;
+        let mut view_changed = false;
 
         let mut out = self.egui_ctx.clone().run_ui(raw, |root| {
-            let (wc, vd) = shell.draw_ui(root, canvas_tex);
+            let (wc, vd, vc) = shell.draw_ui(root, canvas_tex);
             want_canvas = wc;
             view_for_draw = vd;
+            view_changed = vc;
             self.focus.paint_focus_ring(
                 root.ctx(),
                 &shell.state.ui_tokens,
@@ -942,46 +933,22 @@ impl Core {
                     .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
             }
         });
-        if let Some(update) = &out.platform_output.accesskit_update {
-            self.focus.update_from_accesskit(&shell.frame_regions, update);
-            self.last_accesskit_update = Some(update.clone());
+        if let Some(update) = out.platform_output.accesskit_update.take() {
+            self.focus.update_from_accesskit(&shell.frame_regions, &update);
+            self.last_accesskit_update = Some(update);
         }
 
-        self.canvas_dirty = false;
-        if let Some(px) = want_canvas
-            && px.0 > 0
-            && px.1 > 0
-        {
-            let realloc = self.canvas.as_ref().is_none_or(|c| c.0.size != px);
-            if realloc {
-                let t = self.gpu.target(px.0, px.1);
-                let id = match self.canvas.take() {
-                    Some((_, id)) => {
-                        self.egui_renderer.update_egui_texture_from_wgpu_texture(
-                            &self.gpu.device,
-                            &t.view,
-                            wgpu::FilterMode::Nearest,
-                            id,
-                        );
-                        id
-                    }
-                    None => self.egui_renderer.register_native_texture(
-                        &self.gpu.device,
-                        &t.view,
-                        wgpu::FilterMode::Nearest,
-                    ),
-                };
-                self.canvas = Some((t, id));
-                self.canvas_dirty = true;
-            }
-            if let (Some(v), Some((t, _))) = (&view_for_draw, &self.canvas)
-                && let Some(scene) = shell.state.scene_for_draw(&self.gpu)
-            {
-                let mut v = v.clone();
-                v.px = t.size;
-                self.gpu.draw(&scene, &v, t);
-            }
-        }
+        let scene = shell.state.scene_for_draw(&self.gpu);
+        let snap_rev = shell.state.snapshot.as_ref().map(|s| s.rev);
+        self.canvas_dirty = self.canvas.render(
+            &self.gpu,
+            &mut self.egui_renderer,
+            scene.as_deref(),
+            view_for_draw.as_ref(),
+            snap_rev,
+            want_canvas,
+            view_changed,
+        );
 
         self.last_frame_texts.clear();
         for clipped in &out.shapes {
@@ -1306,7 +1273,7 @@ pub struct HeadlessShell {
 
 impl HeadlessShell {
     pub fn new(board: Option<PathBuf>, size: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::new_with_live(board, size, Live::default())
+        Self::new_with_live_and_adapter(board, size, Live::default(), None)
     }
 
     pub fn new_with_live(
@@ -1314,7 +1281,24 @@ impl HeadlessShell {
         size: [u32; 2],
         live: Live,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let gpu = Gpu::new(None)?;
+        Self::new_with_live_and_adapter(board, size, live, None)
+    }
+
+    pub fn new_with_adapter(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        prefer_adapter: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_with_live_and_adapter(board, size, Live::default(), prefer_adapter)
+    }
+
+    pub fn new_with_live_and_adapter(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        live: Live,
+        prefer_adapter: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let gpu = Gpu::new(prefer_adapter)?;
         let mut engine = ticad_dsl::front_end_engine();
         if let Some(p) = board {
             engine.open(&p)?;
@@ -1399,6 +1383,26 @@ impl HeadlessShell {
         self.redraw.frames_presented()
     }
 
+    pub fn adapter_kind(&self) -> ticad_render::gpu::DeviceKind {
+        self.core.gpu.kind()
+    }
+
+    pub fn adapter_name(&self) -> &str {
+        &self.core.gpu.adapter_name
+    }
+
+    pub fn cached_layer_count(&self) -> usize {
+        self.core.canvas.cached_layer_count()
+    }
+
+    pub fn last_canvas_stats(&self) -> PassStats {
+        self.core.canvas.last_stats()
+    }
+
+    pub fn is_canvas_rerender_pending(&self) -> bool {
+        self.core.canvas.is_rerender_pending()
+    }
+
     /// Render initial frames until layout and canvas texture settle, then enter idle state.
     pub fn render_initial(&mut self) {
         for i in 0..4 {
@@ -1437,13 +1441,25 @@ impl HeadlessShell {
 
     /// Deliver one input event and present the resulting frame.
     pub fn step_input(&mut self, event: egui::Event, time: Duration) -> bool {
-        self.shell.latency.on_input();
+        self.step_inputs(vec![event], time)
+    }
+
+    /// Deliver a batch of input events and present the resulting frame.
+    pub fn step_inputs(&mut self, events: Vec<egui::Event>, time: Duration) -> bool {
+        for _ in &events {
+            self.shell.latency.on_input();
+        }
         self.redraw.mark_input();
         if !self.redraw.take_should_draw() {
             return false;
         }
-        self.draw_frame(vec![event], time);
+        self.draw_frame(events, time);
         true
+    }
+
+    #[cfg(feature = "testkit")]
+    pub(crate) fn take_accesskit_update(&mut self) -> Option<egui::accesskit::TreeUpdate> {
+        self.core.last_accesskit_update.take()
     }
 
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
