@@ -148,12 +148,20 @@ impl Resolver {
     /// The clearance and the precedence level that supplied it (see `precedence`). This is the
     /// only place the clearance order is coded; `clearance` returns its value.
     pub fn clearance_source(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>) -> (Nm, Level) {
-        self.clearance_inner(b, a, c, layer, None)
+        let (v, lvl, _) = self.clearance_inner(b, a, c, layer, None);
+        (v, lvl)
+    }
+
+    /// Like [`Resolver::clearance_source`], also returning the winning custom rule's name and
+    /// severity when [`Level::CustomRule`] supplied the clearance.
+    pub fn clearance_rule(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>) -> (Nm, Level, Option<(&str, Severity)>) {
+        let (v, lvl, rule) = self.clearance_inner(b, a, c, layer, None);
+        (v, lvl, rule.map(|i| (self.custom[i].name.as_str(), self.custom[i].severity)))
     }
 
     /// `clearance_source` with the steps and the rules considered noted into `rec` (see `trace`).
     /// The value and the level are the same with or without recording.
-    fn clearance_inner(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>, mut rec: Rec) -> (Nm, Level) {
+    fn clearance_inner(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>, mut rec: Rec) -> (Nm, Level, Option<usize>) {
         let min = b.rules.min_clearance;
         if let Some((v, src)) = pad_override(b, &[a.item, c.item]) {
             if let Some(r) = rec.as_deref_mut() {
@@ -161,7 +169,7 @@ impl Resolver {
             }
             step(&mut rec, Level::PadOverride, Some(v), true);
             skip_below(&mut rec, Level::PadOverride);
-            return (v, Level::PadOverride);
+            return (v, Level::PadOverride, None);
         }
         step(&mut rec, Level::PadOverride, None, false);
         let mut hit = None;
@@ -209,7 +217,7 @@ impl Resolver {
             }
             step(&mut rec, Level::CustomRule, Some(v), true);
             skip_below(&mut rec, Level::CustomRule);
-            return (v, Level::CustomRule);
+            return (v, Level::CustomRule, Some(i));
         }
         step(&mut rec, Level::CustomRule, None, false);
         // The diff-pair gap of the first net of the pair that sets one (a, then c).
@@ -265,7 +273,7 @@ impl Resolver {
                 r.source = "board minimum clearance".to_owned();
             }
             step(&mut rec, Level::BoardMinimum, Some(min), true);
-            return (min, Level::BoardMinimum);
+            return (min, Level::BoardMinimum, None);
         }
         step(&mut rec, Level::BoardMinimum, None, false);
         match zone {
@@ -273,13 +281,13 @@ impl Resolver {
                 if let Some(r) = rec.as_deref_mut() {
                     r.source = format!("zone {} clearance", b.zones[z].name);
                 }
-                (v, Level::ZoneClearance)
+                (v, Level::ZoneClearance, None)
             }
             None => {
                 if let Some(r) = rec {
                     r.source = base_src;
                 }
-                (v, level)
+                (v, level, None)
             }
         }
     }
@@ -364,20 +372,28 @@ impl Resolver {
     /// is the hole (a via or pad drill, `CopperItem::hole_only`). The table cell for (hole, the
     /// other side's type) replaces the board hole-clearance default; custom rules still override.
     pub fn hole_clearance(&self, b: &Board, a: Subject, a_hole: bool, c: Subject, c_hole: bool, layer: Option<LayerId>) -> Nm {
+        self.hole_clearance_rule(b, a, a_hole, c, c_hole, layer).0
+    }
+
+    /// Like [`Resolver::hole_clearance`], also returning the winning custom rule's name and
+    /// severity when a custom `hole_clearance` rule supplied the value.
+    pub fn hole_clearance_rule(&self, b: &Board, a: Subject, a_hole: bool, c: Subject, c_hole: bool, layer: Option<LayerId>) -> (Nm, Option<(&str, Severity)>) {
         let ty = |it: ItemRef, hole: bool| if hole { Some(ObjectType::Hole) } else { object_type(b, it) };
         let cell = match (ty(a.item, a_hole), ty(c.item, c_hole)) {
             (Some(x), Some(y)) if a_hole != c_hole => self.pairs.get(x, y),
             _ => None,
         };
         let mut v = cell.unwrap_or(b.rules.min_hole_clearance);
+        let mut hit = None;
         let ctx = Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas), maybe: None };
-        for r in self.custom.iter() {
+        for (i, r) in self.custom.iter().enumerate() {
             if let Some(m) = r.value_on(&RuleKind::HoleClearance, layer, b).and_then(|v| v.min)
                 && r.enabled && r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
                     v = m;
+                    hit = Some(i);
                 }
         }
-        v
+        (v, hit.map(|i| (self.custom[i].name.as_str(), self.custom[i].severity)))
     }
 }
 
@@ -584,9 +600,17 @@ impl Resolver {
 
     /// The (min, max) limits DRC enforces for `kind` on `it`; the same resolution as `value`.
     pub fn item_limits(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> (Option<Nm>, Option<Nm>) {
+        let (min, max, _, _) = self.item_limits_rule(b, kind, it, layer);
+        (min, max)
+    }
+
+    /// Like [`Resolver::item_limits`], also returning the winning custom rule's name (if any) and
+    /// severity.
+    pub fn item_limits_rule(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> (Option<Nm>, Option<Nm>, Option<&str>, Severity) {
         let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
-        let (v, _) = self.overlay(&ctx, Self::default_limits(b, kind), kind, layer, None);
-        (v.min, v.max)
+        let (v, w) = self.overlay(&ctx, Self::default_limits(b, kind), kind, layer, None);
+        let (name, sev) = w.limit.map_or((None, Severity::Error), |(i, _)| (Some(self.custom[i].name.as_str()), self.custom[i].severity));
+        (v.min, v.max, name, sev)
     }
 
     /// Severity of the rule supplying the limits of `kind` (`Error` when none matches).
@@ -608,7 +632,7 @@ impl Resolver {
             .iter()
             .map(|l| {
                 let mut rec = Recording::default();
-                let (value, level) = self.clearance_inner(b, copper_subject(a), copper_subject(c), Some(l), Some(&mut rec));
+                let (value, level, _) = self.clearance_inner(b, copper_subject(a), copper_subject(c), Some(l), Some(&mut rec));
                 LayerTrace { layer: l, value, level, source: rec.source, steps: rec.steps, considered: rec.considered }
             })
             .collect();
