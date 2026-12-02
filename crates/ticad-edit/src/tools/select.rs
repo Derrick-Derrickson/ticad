@@ -19,8 +19,7 @@ use ticad_core::Snapshot;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::pipeline::index::KEY as INDEX_STAGE_KEY;
 use ticad_geom::{ItemIndex, ItemKind as ExtraKind, ItemRef};
-use ticad_model::item::ItemKind;
-use ticad_model::{Board, LayerId, Nm, PadKind, Point, Rect};
+use ticad_model::{Board, Footprint, LayerId, Nm, PadKind, Point, Rect};
 
 /// Preference path controlling whether a left-drag draws a selection rectangle or moves the
 /// object under the cursor (REQ_UI_125).
@@ -89,10 +88,8 @@ pub fn register_select_prefs(schema: &mut PrefSchema) {
 
 #[derive(Clone, Debug)]
 struct MoveTarget {
-    uuid: String,
-    kind: ItemKind,
-    footprint_ref: Option<String>,
-    footprint_pos: Option<Point>,
+    reference: String,
+    pos: Point,
 }
 
 #[derive(Clone, Debug)]
@@ -273,23 +270,33 @@ impl SelectTool {
             return None;
         }
         let cand = hit?;
+        let board = &snapshot.board;
+        let hit_fp = resolve_footprint_for_uuid(&cand.uuid, board)?;
+
         let mut sel = self.selection.lock().unwrap();
-        let is_selected = sel.contains(&cand.uuid);
+        let is_selected = sel.contains(&cand.uuid) || sel.contains(&hit_fp.uuid);
         if !is_selected {
             if !self.drag_unselected() {
                 return None;
             }
             if modifiers.shift {
-                sel.add(cand.uuid.clone());
+                sel.add(hit_fp.uuid.clone());
             } else {
-                sel.replace([cand.uuid.clone()]);
+                sel.replace([hit_fp.uuid.clone()]);
             }
         }
-        let targets: Vec<MoveTarget> = sel
-            .items()
-            .iter()
-            .map(|uuid| move_target_for_uuid(uuid, cand, &snapshot.board))
-            .collect();
+
+        let mut seen = BTreeSet::new();
+        let mut targets = Vec::new();
+        for uuid in sel.items() {
+            let fp = resolve_footprint_for_uuid(uuid, board)?;
+            if seen.insert(fp.uuid.clone()) {
+                targets.push(MoveTarget {
+                    reference: fp.reference.clone(),
+                    pos: fp.pos,
+                });
+            }
+        }
         if targets.is_empty() {
             None
         } else {
@@ -328,7 +335,11 @@ impl SelectTool {
                 if dx == 0 && dy == 0 {
                     return ToolStep::cont();
                 }
-                ToolStep::emit(build_move_command(&targets, dx, dy))
+                let mut step = ToolStep::cont();
+                for cmd in build_move_commands(&targets, dx, dy) {
+                    step = step.with_command(cmd);
+                }
+                step
             }
         }
     }
@@ -423,45 +434,26 @@ impl Tool for SelectTool {
     }
 }
 
-fn move_target_for_uuid(uuid: &str, hit: &Candidate, board: &Board) -> MoveTarget {
-    if let Some(fp) = board.footprints.iter().find(|f| f.uuid == uuid) {
-        return MoveTarget {
-            uuid: uuid.to_string(),
-            kind: ItemKind::Footprint,
-            footprint_ref: Some(fp.reference.clone()),
-            footprint_pos: Some(fp.pos),
-        };
-    }
-    let kind = if uuid == hit.uuid { hit.kind } else { ItemKind::Track };
-    MoveTarget {
-        uuid: uuid.to_string(),
-        kind,
-        footprint_ref: None,
-        footprint_pos: None,
-    }
+fn resolve_footprint_for_uuid<'a>(uuid: &str, board: &'a Board) -> Option<&'a Footprint> {
+    board
+        .footprints
+        .iter()
+        .find(|f| f.uuid == uuid || f.pads.iter().any(|p| p.uuid == uuid))
 }
 
-fn build_move_command(targets: &[MoveTarget], dx: Nm, dy: Nm) -> ToolCommand {
-    if targets.len() == 1
-        && targets[0].kind == ItemKind::Footprint
-        && let (Some(reference), Some(pos)) = (&targets[0].footprint_ref, targets[0].footprint_pos)
-    {
-        return ToolCommand::new(
-            "place.move",
-            Params::new()
-                .text("reference", reference)
-                .with("x", Value::Length(pos.x + dx))
-                .with("y", Value::Length(pos.y + dy)),
-        );
-    }
-    let uuids: Vec<String> = targets.iter().map(|t| t.uuid.clone()).collect();
-    ToolCommand::new(
-        "edit.move",
-        Params::new()
-            .with("dx", Value::Length(dx))
-            .with("dy", Value::Length(dy))
-            .with("targets", Value::Text(uuids.join(","))),
-    )
+fn build_move_commands(targets: &[MoveTarget], dx: Nm, dy: Nm) -> Vec<ToolCommand> {
+    targets
+        .iter()
+        .map(|t| {
+            ToolCommand::new(
+                "place.move",
+                Params::new()
+                    .text("reference", &t.reference)
+                    .with("x", Value::Length(t.pos.x + dx))
+                    .with("y", Value::Length(t.pos.y + dy)),
+            )
+        })
+        .collect()
 }
 
 fn rect_matches(outer: &Rect, inner: &Rect, enclosing: bool) -> bool {

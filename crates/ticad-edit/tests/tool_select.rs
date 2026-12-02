@@ -8,12 +8,14 @@ use ticad_edit::prefs::{PrefValue, PrefsHandle};
 use ticad_edit::tools::select::{
     LeftDragMode, SelectTool, PREF_DRAG_UNSELECTED, PREF_LEFT_DRAG_MODE,
 };
+use ticad_edit::commands::registry;
 use ticad_edit::{
     EditorState, Input, Key, Modifiers, MouseButton, OverlayPrimitive, Selection, Tool,
     ToolCommand, ToolOutcome, ToolStep,
 };
-use ticad_engine::command::Params;
+use ticad_engine::command::{Params, Value};
 use ticad_engine::Engine;
+use ticad_model::item::ItemKind;
 use ticad_model::units::Point;
 use ticad_model::Board;
 
@@ -248,7 +250,8 @@ fn req_ui_210_select_tool_when_no_other_tool() {
 // req: REQ_UI_125
 #[test]
 fn req_ui_125_left_drag_rectangle_or_move() {
-    let (_dir, _engine, snap) = open_corpus_copy("left_drag_mode");
+    let (_dir, mut engine, snap) = open_corpus_copy("left_drag_mode");
+    let reg = registry();
     let selection = Arc::new(Mutex::new(Selection::new()));
     let appearance = AppearanceHandle::default();
     let prefs = PrefsHandle::default();
@@ -257,9 +260,17 @@ fn req_ui_125_left_drag_rectangle_or_move() {
     assert_eq!(select.left_drag_mode(), LeftDragMode::Rectangle);
     let mut state = EditorState::with_default_tool(Box::new(select));
 
-    let fp = snap.board.footprints.iter().next().expect("corpus board has footprints");
+    let fp = snap
+        .board
+        .footprints
+        .iter()
+        .find(|f| !f.locked)
+        .expect("corpus board has unlocked footprints")
+        .clone();
+    let dx = 5_000_000;
+    let dy = 3_000_000;
     let start = fp.pos;
-    let end = Point::new(start.x + 5_000_000, start.y + 3_000_000);
+    let end = Point::new(start.x + dx, start.y + dy);
     let picked = pick(start, 500_000, &Filter::all(), &appearance.get(), &snap);
     assert!(!picked.is_empty());
     selection.lock().unwrap().replace([picked[0].uuid.clone()]);
@@ -301,7 +312,7 @@ fn req_ui_125_left_drag_rectangle_or_move() {
         "rectangle drag must not emit a move command"
     );
 
-    // Mode 2: Move — dragging over a selected object emits the registry's move command.
+    // Mode 2: Move — dragging over a selected object emits the registry's `place.move` command.
     prefs
         .set(PREF_LEFT_DRAG_MODE, PrefValue::String("move".into()))
         .unwrap();
@@ -309,17 +320,28 @@ fn req_ui_125_left_drag_rectangle_or_move() {
     let move_step = drag(&mut state, start, end, &snap);
     assert_eq!(move_step.commands.len(), 1);
     let cmd = &move_step.commands[0];
-    assert!(
-        cmd.id == "place.move" || cmd.id == "edit.move",
-        "unexpected command id: {}",
-        cmd.id
-    );
+    assert_eq!(cmd.id, "place.move");
+    assert_eq!(cmd.params.str("reference"), Some(fp.reference.as_str()));
+    assert_eq!(cmd.params.get("x"), Some(&Value::Length(fp.pos.x + dx)));
+    assert_eq!(cmd.params.get("y"), Some(&Value::Length(fp.pos.y + dy)));
+
+    let reply = reg.invoke(&mut engine, &cmd.id, cmd.params.clone());
+    assert!(!reply.is_error, "place.move failed: {}", reply.text);
+    let moved_snap = engine.snapshot().unwrap();
+    let moved_fp = moved_snap
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.reference == fp.reference)
+        .unwrap();
+    assert_eq!(moved_fp.pos, Point::new(fp.pos.x + dx, fp.pos.y + dy));
 }
 
 // req: REQ_UI_126
 #[test]
 fn req_ui_126_drag_unselected_object_setting() {
-    let (_dir, _engine, snap) = open_corpus_copy("drag_unselected");
+    let (_dir, mut engine, snap) = open_corpus_copy("drag_unselected");
+    let reg = registry();
     let selection = Arc::new(Mutex::new(Selection::new()));
     let appearance = AppearanceHandle::default();
     let prefs = PrefsHandle::default();
@@ -332,9 +354,17 @@ fn req_ui_126_drag_unselected_object_setting() {
         .set(PREF_LEFT_DRAG_MODE, PrefValue::String("move".into()))
         .unwrap();
 
-    let fp = snap.board.footprints.iter().next().expect("corpus board has footprints");
+    let fp = snap
+        .board
+        .footprints
+        .iter()
+        .find(|f| !f.locked)
+        .expect("corpus board has unlocked footprints")
+        .clone();
+    let dx = 4_000_000;
+    let dy = -2_000_000;
     let start = fp.pos;
-    let end = Point::new(start.x + 4_000_000, start.y - 2_000_000);
+    let end = Point::new(start.x + dx, start.y + dy);
 
     // Ensure nothing is selected.
     selection.lock().unwrap().clear();
@@ -347,15 +377,164 @@ fn req_ui_126_drag_unselected_object_setting() {
         "dragging unselected object with drag_unselected=false must not emit move command"
     );
 
-    // Setting = true: dragging an unselected object moves it via the registry's move command.
+    // Setting = true: dragging an unselected object moves it via the registry's `place.move` command.
     selection.lock().unwrap().clear();
     prefs.set(PREF_DRAG_UNSELECTED, PrefValue::Bool(true)).unwrap();
     let step_yes = drag(&mut state, start, end, &snap);
     assert_eq!(step_yes.commands.len(), 1);
     let cmd = &step_yes.commands[0];
+    assert_eq!(cmd.id, "place.move");
+    assert_eq!(cmd.params.str("reference"), Some(fp.reference.as_str()));
+    assert_eq!(cmd.params.get("x"), Some(&Value::Length(fp.pos.x + dx)));
+    assert_eq!(cmd.params.get("y"), Some(&Value::Length(fp.pos.y + dy)));
+
+    let reply = reg.invoke(&mut engine, &cmd.id, cmd.params.clone());
+    assert!(!reply.is_error, "place.move failed: {}", reply.text);
+    let moved_snap = engine.snapshot().unwrap();
+    let moved_fp = moved_snap
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.reference == fp.reference)
+        .unwrap();
+    assert_eq!(moved_fp.pos, Point::new(fp.pos.x + dx, fp.pos.y + dy));
+}
+
+#[test]
+fn move_drag_pad_hit_resolves_to_parent_footprint() {
+    let (_dir, mut engine, snap) = open_corpus_copy("pad_hit_move");
+    let reg = registry();
+    let selection = Arc::new(Mutex::new(Selection::new()));
+    let appearance = AppearanceHandle::default();
+    let prefs = PrefsHandle::default();
+    let select = SelectTool::new(selection.clone(), appearance.clone(), prefs.clone());
+    let mut state = EditorState::with_default_tool(Box::new(select));
+    prefs
+        .set(PREF_LEFT_DRAG_MODE, PrefValue::String("move".into()))
+        .unwrap();
+
+    // Find an unlocked footprint with a pad whose position picks as Pad.
+    let (fp, pad_pt) = snap
+        .board
+        .footprints
+        .iter()
+        .filter(|f| !f.locked)
+        .find_map(|f| {
+            f.pads.iter().find_map(|p| {
+                let pt = p.pos;
+                let picked = pick(pt, 500_000, &Filter::all(), &appearance.get(), &snap);
+                if picked.first().is_some_and(|c| c.kind == ItemKind::Pad && c.uuid == p.uuid) {
+                    Some((f.clone(), pt))
+                } else {
+                    None
+                }
+            })
+        })
+        .expect("expected a pickable pad on an unlocked footprint");
+
+    // Parent footprint is selected, drag starts on its pad.
+    selection.lock().unwrap().replace([fp.uuid.clone()]);
+    let dx = 2_000_000;
+    let dy = 1_500_000;
+    let step = drag(&mut state, pad_pt, Point::new(pad_pt.x + dx, pad_pt.y + dy), &snap);
+    assert_eq!(step.commands.len(), 1);
+    let cmd = &step.commands[0];
+    assert_eq!(cmd.id, "place.move");
+    assert_eq!(cmd.params.str("reference"), Some(fp.reference.as_str()));
+    assert_eq!(cmd.params.get("x"), Some(&Value::Length(fp.pos.x + dx)));
+    assert_eq!(cmd.params.get("y"), Some(&Value::Length(fp.pos.y + dy)));
+
+    let reply = reg.invoke(&mut engine, &cmd.id, cmd.params.clone());
+    assert!(!reply.is_error, "place.move failed: {}", reply.text);
+    let moved_snap = engine.snapshot().unwrap();
+    let moved_fp = moved_snap
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.reference == fp.reference)
+        .unwrap();
+    assert_eq!(moved_fp.pos, Point::new(fp.pos.x + dx, fp.pos.y + dy));
+}
+
+#[test]
+fn move_drag_multi_footprint_emits_one_place_move_each() {
+    let (_dir, mut engine, snap) = open_corpus_copy("multi_fp_move");
+    let reg = registry();
+    let selection = Arc::new(Mutex::new(Selection::new()));
+    let appearance = AppearanceHandle::default();
+    let prefs = PrefsHandle::default();
+    let select = SelectTool::new(selection.clone(), appearance.clone(), prefs.clone());
+    let mut state = EditorState::with_default_tool(Box::new(select));
+    prefs
+        .set(PREF_LEFT_DRAG_MODE, PrefValue::String("move".into()))
+        .unwrap();
+
+    let fps: Vec<_> = snap
+        .board
+        .footprints
+        .iter()
+        .filter(|f| !f.locked)
+        .take(2)
+        .cloned()
+        .collect();
+    assert_eq!(fps.len(), 2, "expected at least two unlocked footprints");
+
+    selection
+        .lock()
+        .unwrap()
+        .replace([fps[0].uuid.clone(), fps[1].uuid.clone()]);
+    let dx = 3_000_000;
+    let dy = -1_000_000;
+    let start = fps[0].pos;
+    let end = Point::new(start.x + dx, start.y + dy);
+    let step = drag(&mut state, start, end, &snap);
+    assert_eq!(step.commands.len(), 2);
+
+    for (cmd, fp) in step.commands.iter().zip(fps.iter()) {
+        assert_eq!(cmd.id, "place.move");
+        assert_eq!(cmd.params.str("reference"), Some(fp.reference.as_str()));
+        let reply = reg.invoke(&mut engine, &cmd.id, cmd.params.clone());
+        assert!(!reply.is_error, "place.move failed: {}", reply.text);
+    }
+
+    let moved_snap = engine.snapshot().unwrap();
+    for fp in &fps {
+        let moved = moved_snap
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.reference == fp.reference)
+            .unwrap();
+        assert_eq!(moved.pos, Point::new(fp.pos.x + dx, fp.pos.y + dy));
+    }
+}
+
+#[test]
+fn move_drag_non_footprint_falls_back_to_rectangle() {
+    let (_dir, _engine, snap) = open_corpus_copy("non_fp_fallback");
+    let selection = Arc::new(Mutex::new(Selection::new()));
+    let appearance = AppearanceHandle::default();
+    let prefs = PrefsHandle::default();
+    let select = SelectTool::new(selection.clone(), appearance.clone(), prefs.clone());
+    let mut state = EditorState::with_default_tool(Box::new(select));
+    prefs
+        .set(PREF_LEFT_DRAG_MODE, PrefValue::String("move".into()))
+        .unwrap();
+    prefs.set(PREF_DRAG_UNSELECTED, PrefValue::Bool(true)).unwrap();
+
+    let track = snap
+        .board
+        .tracks
+        .iter()
+        .next()
+        .expect("corpus board has tracks");
+    let (start, _) = track.endpoints();
+    let end = Point::new(start.x + 2_000_000, start.y + 2_000_000);
+
+    selection.lock().unwrap().replace([track.uuid.clone()]);
+    let step = drag(&mut state, start, end, &snap);
     assert!(
-        cmd.id == "place.move" || cmd.id == "edit.move",
-        "unexpected command id: {}",
-        cmd.id
+        step.commands.is_empty(),
+        "dragging a non-footprint without edit.move must fall back to rectangle and emit no commands"
     );
 }
