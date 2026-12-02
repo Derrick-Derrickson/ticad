@@ -21,10 +21,12 @@ fn diagonal_scene() -> Scene {
     let mut scene = Scene::default();
     let mut geom = LayerGeom::default();
     // Diagonal track capsule from (1.5, 1.5) to (8.5, 8.5), radius 1.2 mm.
-    geom.caps.push(Capsule { a: [1.5, 1.5], b: [8.5, 8.5], radius: 1.2, net: 1 });
+    geom.caps.push(Capsule { a: [1.5, 1.5], b: [8.5, 8.5], radius: 1.2, net: 1, class_flags: 0 });
     // Angled triangle so MSAA vs non-MSAA polygon edges are also exercised.
     geom.tris.extend_from_slice(&[[1.0, 6.0], [3.5, 9.0], [1.2, 9.0]]);
     geom.tri_nets.extend_from_slice(&[1, 1, 1]);
+    geom.tri_classes.extend_from_slice(&[0, 0, 0]);
+    geom.classes_present = 1;
     scene.layers.insert(SceneLayer::Board(LayerId::F_CU), geom);
     scene
 }
@@ -40,6 +42,7 @@ fn test_view(aa: Antialiasing) -> View {
         highlight_color: [1.0, 1.0, 1.0, 1.0],
         dim_others: 0.6,
         antialiasing: aa,
+        classes: Default::default(),
     }
 }
 

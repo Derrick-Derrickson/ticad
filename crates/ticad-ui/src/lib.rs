@@ -2,13 +2,17 @@
 //! shared renderer. The UI thread holds only editor state and the latest immutable board
 //! snapshot; every board change is a registry command sent to the commit thread (ARCH_CORE_005).
 
+pub mod a11y;
 pub mod app;
 pub mod canvas;
 pub mod i18n;
 pub mod latency;
 mod live;
 pub use live::Live;
+pub mod palette;
 pub mod present;
+pub mod scale;
+pub mod status;
 pub mod tokens;
 pub mod widgets;
 #[cfg(feature = "testkit")]
