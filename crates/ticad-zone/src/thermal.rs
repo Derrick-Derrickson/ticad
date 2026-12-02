@@ -151,13 +151,37 @@ fn spokes_bbox(spokes: &[Polys]) -> Option<(f64, f64, f64, f64)> {
     x0.is_finite().then_some((x0 - 1.0, x1 + 1.0, y0 - 1.0, y1 + 1.0))
 }
 
+/// A ring of a same-net copper item: `(item, min_x, max_x, min_y, max_y, pts)`.
+pub(crate) type SameCopperRing = (ticad_geom::ItemRef, f64, f64, f64, f64, Vec<P>);
+
+/// Collect polygon rings of a same-net copper item into `out`.
+pub(crate) fn collect_same_copper(it: &CopperItem, out: &mut Vec<SameCopperRing>) {
+    for pr in &it.prims {
+        for pts in prim_shape(pr, 0.0).rings() {
+            let (mut x0, mut x1, mut y0, mut y1) =
+                (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+            for pt in &pts {
+                x0 = x0.min(pt.x);
+                x1 = x1.max(pt.x);
+                y0 = y0.min(pt.y);
+                y1 = y1.max(pt.y);
+            }
+            if x0.is_finite() {
+                out.push((it.item, x0, x1, y0, y1, pts));
+            }
+        }
+    }
+}
+
 /// Clip each pad's candidate spokes to `region` outside `knock`, drop spokes that do not connect
-/// to `fill`, union the surviving spokes into `fill`, and return the updated fill along with the
-/// remaining spoke count for each `(fp, pad)`.
+/// to `fill` or to other same-net copper, union the surviving spokes into `fill`, and return the
+/// updated fill along with the remaining spoke count for each `(fp, pad)`.
 ///
-/// Drop rule ("touches fill"): a spoke is kept when its clipped geometry (`region` minus `knock`)
-/// intersects `fill` — i.e., it reaches and connects to zone copper, even if its outer tip extends
-/// into another net's clearance or outside the zone. Spokes that never reach `fill` are dropped.
+/// Drop rule ("touches fill or same-net copper"): a spoke is kept when its clipped geometry
+/// (`region` minus `knock`) intersects `fill` or another same-net copper item — i.e., it reaches
+/// and connects to zone copper or an adjacent same-net pad/track/via (e.g. across overlapping
+/// thermal gaps), even if its outer tip extends into another net's clearance or outside the zone.
+/// Spokes that never reach `fill` or same-net copper are dropped.
 ///
 /// To avoid running polygon booleans against full-zone geometry per spoke, `fill`, `region`, and
 /// `knock` are cropped once per pad to that pad's spoke bounding box, and all surviving spokes are
@@ -166,9 +190,10 @@ pub(crate) fn apply_spokes(
     pad_spokes: Vec<PadSpokes>,
     region: &Polys,
     knock: &Polys,
+    same_copper: &[SameCopperRing],
     mut fill: Polys,
 ) -> (Polys, SpokeCounts) {
-    if fill.is_empty() || region.is_empty() {
+    if region.is_empty() || (fill.is_empty() && same_copper.is_empty()) {
         let counts = pad_spokes.into_iter().map(|ps| ((ps.fp, ps.pad), 0)).collect();
         return (fill, counts);
     }
@@ -184,9 +209,13 @@ pub(crate) fn apply_spokes(
             counts.push(((ps.fp, ps.pad), 0));
             continue;
         };
+        let self_item = ticad_geom::ItemRef::Pad { fp: ps.fp, pad: ps.pad };
         let box_poly = Polys::ring(&[P::new(x0, y0), P::new(x1, y0), P::new(x1, y1), P::new(x0, y1)]);
         let local_fill = fill_idx.crop(&box_poly, x0, x1, y0, y1);
-        if local_fill.is_empty() {
+        let has_other_same = same_copper
+            .iter()
+            .any(|(it, lx, hx, ly, hy, _)| *it != self_item && *hx >= x0 && *lx <= x1 && *hy >= y0 && *ly <= y1);
+        if local_fill.is_empty() && !has_other_same {
             counts.push(((ps.fp, ps.pad), 0));
             continue;
         }
@@ -196,6 +225,7 @@ pub(crate) fn apply_spokes(
             continue;
         }
         let local_knock = knock_idx.crop(&box_poly, x0, x1, y0, y1);
+        let mut local_other_same: Option<Polys> = None;
 
         let mut remaining = 0u32;
         for sp in ps.spokes {
@@ -205,7 +235,25 @@ pub(crate) fn apply_spokes(
             } else {
                 poly::difference(s, local_knock.clone(), Rule::NonZero)
             };
-            if !s.is_empty() && !poly::intersection(s, local_fill.clone(), Rule::NonZero).is_empty() {
+            if s.is_empty() {
+                continue;
+            }
+            let touches_fill = !local_fill.is_empty()
+                && !poly::intersection(s.clone(), local_fill.clone(), Rule::NonZero).is_empty();
+            let touches_other = !touches_fill && has_other_same && {
+                let other = local_other_same.get_or_insert_with(|| {
+                    let near: Vec<Vec<P>> = same_copper
+                        .iter()
+                        .filter(|(it, lx, hx, ly, hy, _)| {
+                            *it != self_item && *hx >= x0 && *lx <= x1 && *hy >= y0 && *ly <= y1
+                        })
+                        .map(|(_, _, _, _, _, r)| r.clone())
+                        .collect();
+                    Polys::from(near)
+                });
+                !poly::intersection(s, other.clone(), Rule::NonZero).is_empty()
+            };
+            if touches_fill || touches_other {
                 accepted.extend(sp);
                 remaining += 1;
             }

@@ -78,14 +78,15 @@ fn req_lib_011_round_and_slotted_holes_with_offset_and_plating() {
     // Hole to copper. The copper index holds a plated hole's drill only where the pad's unused
     // layers are removed, so the slot pad is given `remove_unused_layers`: its copper is then
     // gone and its drill is the hole item. A track 1.2 mm from the hole centre, along the slot's
-    // long axis, is 0.1 mm from its edge. The slot's hole reaches 0.5 mm from the centre (0.25 mm
-    // of slot end cap beyond the 0.25 mm centre-line end), so the gap is 1.2 - 0.1 - 0.5 = 0.6 mm.
-    // A round hole at the copper centre (radius 0.25 at x = 0.2) would give 0.65 mm; one at the
+    // long axis (on the side away from pad 2 at x = 2 mm), is 0.6 mm from its edge. The slot's
+    // hole reaches 0.5 mm from the centre (0.25 mm of slot end cap beyond the 0.25 mm centre-line
+    // end), so the gap is 1.2 - 0.1 - 0.5 = 0.6 mm.
+    // A round hole at the copper centre (radius 0.25 at x = 0.2) would give 1.05 mm; one at the
     // hole centre would give 0.85 mm.
     let unused = PAD_HOLES.replace("(layers \"*.Cu\") (net 1", "(layers \"*.Cu\") (remove_unused_layers yes) (net 1");
     assert_ne!(unused, PAD_HOLES, "the slot pad is the one edited");
     let body = format!(
-        "{unused}  (segment (start 1.2 -5) (end 1.2 5) (width 0.2) (layer \"F.Cu\") (net 0) (uuid \"aaaaaaaa-0000-4000-8000-000000000020\"))\n"
+        "{unused}  (segment (start -1.2 -5) (end -1.2 5) (width 0.2) (layer \"F.Cu\") (net 0) (uuid \"aaaaaaaa-0000-4000-8000-000000000020\"))\n"
     );
     let mut c = board(&body);
     Arc::make_mut(&mut c.rules).min_hole_clearance = 1_000_000;

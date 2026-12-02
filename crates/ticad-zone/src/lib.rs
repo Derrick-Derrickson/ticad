@@ -360,6 +360,7 @@ struct Unit {
     knock: Polys,
     gaps: Polys,
     pad_spokes: Vec<thermal::PadSpokes>,
+    same_copper: Vec<thermal::SameCopperRing>,
     spoke_counts: thermal::SpokeCounts,
     strips: Vec<Rect>,
     /// The knockout rings of a tall zone in groups ([`KnockSet::groups`]), with the vertical
@@ -580,6 +581,7 @@ fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, pairs: &[(usize, Laye
                 std::mem::take(&mut u.pad_spokes),
                 &std::mem::take(&mut u.region),
                 &std::mem::take(&mut u.knock),
+                &std::mem::take(&mut u.same_copper),
                 std::mem::take(&mut u.fill),
             );
             u.fill = fill;
@@ -609,6 +611,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
         knock: Polys::new(),
         gaps: Polys::new(),
         pad_spokes: Vec::new(),
+        same_copper: Vec::new(),
         spoke_counts: Vec::new(),
         strips: Vec::new(),
         knock_rings: Vec::new(),
@@ -637,6 +640,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
     // Thermal-gap rings: removed from the fill but *not* from the spokes that cross them.
     let mut gaps = Polys::new();
     let mut pad_spokes = Vec::new();
+    let mut same_copper = Vec::new();
     let zs = zone_subject(zi, z);
     for j in idx.query_items(l, &zb.inflate(max_clear)) {
         let it = &idx.items[j as usize];
@@ -653,6 +657,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
             continue;
         }
         if same {
+            thermal::collect_same_copper(it, &mut same_copper);
             if let ItemRef::Pad { fp, pad } = it.item {
                 thermal::add_pad_connection(b, res, zi, z, l, fp, pad, it, them, &mut knock, &mut gaps, &mut pad_spokes);
             }
@@ -737,6 +742,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
     unit.region = region;
     unit.gaps = gaps;
     unit.pad_spokes = pad_spokes;
+    unit.same_copper = same_copper;
     unit.strips = strips;
     unit
 }

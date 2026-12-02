@@ -305,3 +305,26 @@ fn spoke_partly_crossing_fill_is_kept_even_when_tip_is_in_clearance() {
     assert!(filled_at(f, LayerId::F_CU, (11.1, 10.0)), "East spoke reaches fill before clearance");
     assert!(!filled_at(f, LayerId::F_CU, (11.4, 10.0)), "SIG clearance still respected");
 }
+
+#[test]
+fn spokes_connecting_adjacent_same_net_pads_are_kept() {
+    // Two GND pads at 2.3mm pitch, 1.7x1.7mm, thermal_gap 0.508mm -> overlapping thermal gaps
+    // (1.7 + 2*0.508 = 2.716 > 2.3) with no fill between them. The spoke bridging them is kept.
+    let pads = r#"
+      (footprint "U1" (layer "F.Cu") (at 10 10) (uuid "f1")
+        (pad "1" smd rect (at 0 0) (size 1.7 1.7) (layers "F.Cu") (net 1 "GND") (uuid "p1")))
+      (footprint "U2" (layer "F.Cu") (at 12.3 10) (uuid "f2")
+        (pad "1" smd rect (at 0 0) (size 1.7 1.7) (layers "F.Cu") (net 1 "GND") (uuid "p2")))"#;
+    let mut b = board_from_text(pads);
+    outline(&mut b);
+    let gnd = b.intern_net("GND");
+    b.zones.push(zone(gnd, "z", ZoneConnection::Thermal, 508_000, 508_000));
+    b.footprints[0].pads[0].thermal_bridge_angle = Some(0.0);
+    b.footprints[1].pads[0].thermal_bridge_angle = Some(0.0);
+
+    let (fills, stats) = ticad_zone::fill_all(&b);
+    let f = &fills[0];
+    assert_eq!(stats.spokes(0, LayerId::F_CU, 0, 0), Some(4), "all 4 spokes kept on U1.1");
+    assert_eq!(stats.spokes(0, LayerId::F_CU, 1, 0), Some(4), "all 4 spokes kept on U2.1");
+    assert!(filled_at(f, LayerId::F_CU, (11.15, 10.0)), "pad-to-pad thermal bridge present");
+}
