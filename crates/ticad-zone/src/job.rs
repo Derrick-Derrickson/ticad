@@ -89,6 +89,12 @@ impl Stage for ZoneStage {
         &[]
     }
 
+    // `Engine::stale_zones` (and `fill_zones`, `fill_stale_zones`, `drc_warning`) waits
+    // synchronously on this stage, so it stays `JobClass::Pipeline` (the default).
+    fn class(&self) -> ticad_core::jobs::JobClass {
+        ticad_core::jobs::JobClass::Pipeline
+    }
+
     fn run(&self, _ctx: &JobCtx, snap: &Snapshot, dirty: &ChangeSet, previous: Option<&Part>) -> Part {
         let prev = match previous {
             Some(Part::Stage(_, v)) => v.downcast_ref::<Stale>().cloned().unwrap_or_default(),
