@@ -141,6 +141,7 @@ prefs.set
 edit.copy
 edit.copy_data
 edit.lock
+edit.rotation_step
 edit.unlock
 setup.get
 setup.origin
