@@ -46,3 +46,11 @@ cmd-ui-theme-desc = [Şḗŧ ŧħḗ ȧƥƥŀīċȧŧīǿƞ ċħřǿḿḗ ŧħ�
 
 cmd-ui-language-title = [Şḗŧ ŬĪ ŀȧƞɠŭȧɠḗ ·········]
 cmd-ui-language-desc = [Şẇīŧċħ ŧħḗ ȧƥƥŀīċȧŧīǿƞ ŬĪ ŀȧƞɠŭȧɠḗ ẇīŧħǿŭŧ řḗşŧȧřŧīƞɠ. ······················]
+
+
+## Item table widget
+
+table-filter-hint = [Ƒīŀŧḗř… ····]
+table-filter-clear = [Ƈŀḗȧř ƒīŀŧḗř ·····]
+table-filter-empty = [Ńǿ řǿẇş ḿȧŧċħ "{ $query }". ·········]
+table-empty-default = [Ńǿ īŧḗḿş ŧǿ ƌīşƥŀȧẏ. ·········]
