@@ -336,7 +336,7 @@ fn route_edge(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions,
 }
 
 /// Geometry of a planned path from `r`'s head (tracks and vias of the route's net).
-fn path_geometry(r: &Route, steps: &[Step]) -> (Vec<Track>, Vec<Via>) {
+fn path_geometry(b: &Board, r: &Route, steps: &[Step]) -> (Vec<Track>, Vec<Via>) {
     let (mut head, mut layer) = (r.head, r.layer);
     let (mut ts, mut vs) = (Vec::new(), Vec::new());
     for s in steps {
@@ -348,7 +348,13 @@ fn path_geometry(r: &Route, steps: &[Step]) -> (Vec<Track>, Vec<Via>) {
                 head = *p;
             }
             Step::Via(l) => {
-                vs.push(Via { pos: head, size: r.via_size, drill: r.via_drill, layers: (LayerId::F_CU, LayerId::B_CU), net: r.net, locked: false, unused: Default::default(), padstack: Default::default(), uuid: String::new(), drill_info: Default::default() });
+                if let Ok(mut pad) = crate::via::via_for_board(b, r.net, layer, *l, head) {
+                    if let crate::settings::ViaChoice::Fixed { size, drill } = r.settings.via_choice {
+                        pad.size = size;
+                        pad.drill = drill;
+                    }
+                    vs.push(pad.to_via(head, r.net, String::new()));
+                }
                 layer = *l;
             }
         }
@@ -362,7 +368,7 @@ fn collisions(b: &Board, idx: &CopperIndex, net: NetId, ts: &[Track], vs: &[Via]
     let stack = b.copper_stack();
     let mut prims: Vec<(Prim, Vec<LayerId>)> = ts.iter().flat_map(|t| ticad_geom::index::track_prims(t).into_iter().map(move |p| (p, vec![t.layer]))).collect();
     for v in vs {
-        prims.push((Prim::cap(v.pos, v.pos, v.size / 2), stack.clone()));
+        prims.push((Prim::cap(v.pos, v.pos, v.size / 2), crate::via::span_layers_of(&stack, v.layers)));
     }
     let cands: Vec<u32> = prims.iter().flat_map(|(p, layers)| layers.iter().flat_map(move |&l| idx.query_items(l, &p.bbox().inflate(2_000_000)))).collect();
     res.prime_items(b, idx, &cands);
@@ -568,7 +574,7 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
         }
     }
     let (r, steps) = planned.ok_or("no path even through other nets")?;
-    let (ts, vs) = path_geometry(&r, &steps);
+    let (ts, vs) = path_geometry(b, &r, &steps);
     let hit = collisions(b, idx, e.net, &ts, &vs);
     let (mut rt, mut rv): (HashSet<String>, HashSet<String>) = (HashSet::new(), HashSet::new());
     for &j in &hit {
