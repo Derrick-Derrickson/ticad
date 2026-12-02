@@ -1,7 +1,7 @@
 use std::time::Duration;
 use ticad_ui::app::{HeadlessShell, RegionRects};
 
-fn assert_regions_ordered(r: &RegionRects, w: f32, h: f32) {
+fn assert_regions_ordered(r: &RegionRects) {
     let menubar = r.menubar.expect("menubar region present");
     let toolbar = r.toolbar.expect("toolbar region present");
     let tool_options = r.tool_options.expect("tool_options region present");
@@ -32,14 +32,6 @@ fn assert_regions_ordered(r: &RegionRects, w: f32, h: f32) {
     assert!(toolbox.right() <= dock_area.left() + 0.5, "toolbox {toolbox:?} left of dock_area {dock_area:?}");
     assert!(dock_area.bottom() <= command_line.top() + 0.5, "dock_area {dock_area:?} above command_line {command_line:?}");
     assert!(command_line.bottom() <= status_bar.top() + 0.5, "command_line {command_line:?} above status_bar {status_bar:?}");
-
-    // UIG-013: canvas occupies at least 60% of the window area in the default layout.
-    let canvas_area = canvas.width() * canvas.height();
-    let window_area = w * h;
-    assert!(
-        canvas_area >= 0.60 * window_area,
-        "canvas area {canvas_area} is less than 60% of window area {window_area}"
-    );
 }
 
 fn sample_rgba(rgba: &[u8], width: u32, height: u32, pos: egui::Pos2) -> [u8; 4] {
@@ -57,7 +49,16 @@ fn shell_starts_headless_on_lavapipe() {
     shell.render_initial();
 
     let regions = shell.regions().clone();
-    assert_regions_ordered(&regions, size[0] as f32, size[1] as f32);
+    assert_regions_ordered(&regions);
+
+    // UIG-013: canvas occupies at least 60% of the window area in the default layout.
+    let canvas = regions.canvas.unwrap();
+    let canvas_area = canvas.width() * canvas.height();
+    let window_area = size[0] as f32 * size[1] as f32;
+    assert!(
+        canvas_area >= 0.60 * window_area,
+        "canvas area {canvas_area} is less than 60% of window area {window_area}"
+    );
 
     let rgba = shell.screenshot_rgba();
     assert_eq!(rgba.len(), (size[0] * size[1] * 4) as usize);
@@ -206,21 +207,49 @@ fn dock_panel_layout_is_order_independent() {
             shell.add_panel(Box::new(DummyPanel("bottom_p")), ticad_ui::app::DockSide::Bottom);
         }
         let root_id = shell.tree.root.expect("root");
-        let egui_tiles::Tile::Container(egui_tiles::Container::Linear(root_lin)) =
-            shell.tree.tiles.get(root_id).expect("root tile")
-        else {
-            panic!("root must be vertical Linear");
-        };
-        assert_eq!(root_lin.dir, egui_tiles::LinearDir::Vertical);
-        assert_eq!(root_lin.children.len(), 2);
         let egui_tiles::Tile::Container(egui_tiles::Container::Linear(row_lin)) =
-            shell.tree.tiles.get(root_lin.children[0]).expect("row tile")
+            shell.tree.tiles.get(root_id).expect("row tile")
         else {
-            panic!("top child of root must be horizontal Linear (central row)");
+            panic!("root of central tree must be horizontal Linear (central row)");
         };
         assert_eq!(row_lin.dir, egui_tiles::LinearDir::Horizontal);
         assert_eq!(row_lin.children.len(), 2);
+        assert!(shell.bottom_tree.is_some(), "bottom dock tree must be present");
     };
     make(true);
     make(false);
+}
+
+#[test]
+fn bottom_dock_sits_below_toolbox_and_central_row() {
+    let size = [1280u32, 800u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    shell.shell.add_panel(Box::new(DummyPanel("bottom_p")), ticad_ui::app::DockSide::Bottom);
+    shell.shell.add_panel(Box::new(DummyPanel("trailing_p")), ticad_ui::app::DockSide::Trailing);
+    shell.render_initial();
+
+    let r = shell.regions();
+    assert_regions_ordered(r);
+
+    let toolbox = r.toolbox.expect("toolbox");
+    let dock_area = r.dock_area.expect("dock_area");
+    let bottom_dock = r.bottom_dock.expect("bottom_dock region present");
+    let command_line = r.command_line.expect("command_line");
+
+    assert!(
+        toolbox.bottom() <= bottom_dock.top() + 0.5,
+        "toolbox {toolbox:?} must sit above bottom_dock {bottom_dock:?}"
+    );
+    assert!(
+        dock_area.bottom() <= bottom_dock.top() + 0.5,
+        "dock_area {dock_area:?} must sit above bottom_dock {bottom_dock:?}"
+    );
+    assert!(
+        bottom_dock.bottom() <= command_line.top() + 0.5,
+        "bottom_dock {bottom_dock:?} must sit above command_line {command_line:?}"
+    );
+    assert!(
+        bottom_dock.left() <= toolbox.left() + 0.5,
+        "bottom_dock {bottom_dock:?} must span under toolbox {toolbox:?}"
+    );
 }

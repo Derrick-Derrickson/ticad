@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use ticad_dsl::serve::{self, ServeState};
 use ticad_engine::handle::EngineHandle;
@@ -39,13 +39,11 @@ impl Remote {
         let (tx, rx) = channel::<String>();
         let p = port.to_owned();
         let st = Arc::new(ServeState::new(port));
-        let handle = Mutex::new(handle);
         std::thread::spawn(move || {
             let port_tag = p.clone();
             let res = serve::listen(&p, move |text| {
                 let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_owned();
-                let h = handle.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                let out = serve::handle(&mut &h, &st, &text);
+                let out = serve::handle(&mut &handle, &st, &text);
                 if !first.starts_with("@@") {
                     let n = text.lines().filter(|l| !l.trim().is_empty()).count();
                     let _ = tx.send(format!(
@@ -82,7 +80,7 @@ impl Remote {
 
     pub(crate) fn next_poll(&self) -> Option<Instant> {
         match self {
-            Remote::Watch { next, .. } => Some(*next),
+            Remote::Watch { next, pending: None, .. } => Some(*next),
             _ => None,
         }
     }
@@ -186,6 +184,7 @@ pub(crate) fn pump_remote(state: &mut crate::app::ShellState) -> bool {
                 }
                 if let Some(p) = latest {
                     let params = ticad_engine::command::Params::new().text("path", &p.to_string_lossy());
+                    // Dropping any earlier pending receiver is intentional: the newer board supersedes it.
                     *pending = Some(state.handle.invoke("board.open", params));
                     changed = true;
                 }
@@ -203,9 +202,13 @@ pub(crate) fn pump_remote(state: &mut crate::app::ShellState) -> bool {
                             }
                             changed = true;
                             *pending = None;
+                            *next = Instant::now() + Duration::from_millis(500);
                         }
                         Err(TryRecvError::Empty) => continue,
-                        Err(TryRecvError::Disconnected) => *pending = None,
+                        Err(TryRecvError::Disconnected) => {
+                            *pending = None;
+                            *next = Instant::now() + Duration::from_millis(500);
+                        }
                     }
                 }
                 if Instant::now() < *next {
@@ -412,5 +415,21 @@ mod tests {
         assert!(state.log.iter().any(|l| l.contains("reloading ")));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn watch_next_poll_is_none_while_open_pending() {
+        let (_tx, rx) = channel::<Reply>();
+        let r = Remote::Watch {
+            mtime: None,
+            rules_mtime: None,
+            next: Instant::now() - Duration::from_secs(1),
+            warned: false,
+            pending: Some((SystemTime::now(), PathBuf::from("board.kicad_pcb"), rx)),
+        };
+        assert!(r.next_poll().is_none(), "pending reload must not schedule a past-due poll");
+
+        let r_idle = Remote::watch();
+        assert!(r_idle.next_poll().is_some(), "idle watcher must schedule next poll");
     }
 }

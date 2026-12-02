@@ -61,6 +61,7 @@ pub struct RegionRects {
     pub tool_options: Option<egui::Rect>,
     pub toolbox: Option<egui::Rect>,
     pub dock_area: Option<egui::Rect>,
+    pub bottom_dock: Option<egui::Rect>,
     pub canvas: Option<egui::Rect>,
     pub command_line: Option<egui::Rect>,
     pub status_bar: Option<egui::Rect>,
@@ -205,11 +206,10 @@ impl ShellState {
 pub struct Shell {
     pub state: ShellState,
     pub tree: egui_tiles::Tree<Pane>,
+    pub bottom_tree: Option<egui_tiles::Tree<Pane>>,
     center_tile: egui_tiles::TileId,
     trailing_tile: Option<egui_tiles::TileId>,
-    bottom_tile: Option<egui_tiles::TileId>,
     row_container: Option<egui_tiles::TileId>,
-    root_container: Option<egui_tiles::TileId>,
     panels: HashMap<String, Box<dyn Panel>>,
     menubar_slot: Option<RegionSlot>,
     toolbar_slot: Option<RegionSlot>,
@@ -233,11 +233,10 @@ impl Shell {
         Self {
             state,
             tree,
+            bottom_tree: None,
             center_tile: canvas,
             trailing_tile: None,
-            bottom_tile: None,
             row_container: None,
-            root_container: None,
             panels: HashMap::new(),
             menubar_slot: None,
             toolbar_slot: None,
@@ -250,18 +249,18 @@ impl Shell {
         }
     }
 
-    fn push_to_tabs(
-        &mut self,
+    fn push_to_tabs_in(
+        tiles: &mut egui_tiles::Tiles<Pane>,
         target: egui_tiles::TileId,
         pane_id: egui_tiles::TileId,
     ) -> egui_tiles::TileId {
         if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) =
-            self.tree.tiles.get_mut(target)
+            tiles.get_mut(target)
         {
             tabs.add_child(pane_id);
             target
         } else {
-            self.tree.tiles.insert_tab_tile(vec![target, pane_id])
+            tiles.insert_tab_tile(vec![target, pane_id])
         }
     }
 
@@ -292,7 +291,7 @@ impl Shell {
 
     fn rebuild_dock_layout(&mut self) {
         let mut row_slot = self.row_container;
-        let central_row = match self.trailing_tile {
+        self.tree.root = Some(match self.trailing_tile {
             Some(trailing) => self.set_linear_pair(
                 &mut row_slot,
                 egui_tiles::LinearDir::Horizontal,
@@ -300,45 +299,50 @@ impl Shell {
                 trailing,
             ),
             None => self.center_tile,
-        };
-        self.row_container = row_slot;
-
-        let mut root_slot = self.root_container;
-        self.tree.root = Some(match self.bottom_tile {
-            Some(bottom) => self.set_linear_pair(
-                &mut root_slot,
-                egui_tiles::LinearDir::Vertical,
-                central_row,
-                bottom,
-            ),
-            None => central_row,
         });
-        self.root_container = root_slot;
+        self.row_container = row_slot;
     }
 
     /// Register a dockable panel without modifying `app.rs`.
     pub fn add_panel(&mut self, panel: Box<dyn Panel>, side: DockSide) {
         let id = panel.id().to_owned();
         self.panels.insert(id.clone(), panel);
-        let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id));
         match side {
             DockSide::Center => {
-                self.center_tile = self.push_to_tabs(self.center_tile, pane_id);
+                let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id));
+                self.center_tile = Self::push_to_tabs_in(&mut self.tree.tiles, self.center_tile, pane_id);
+                self.rebuild_dock_layout();
             }
             DockSide::Trailing => {
+                let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id));
                 self.trailing_tile = Some(match self.trailing_tile {
-                    Some(t) => self.push_to_tabs(t, pane_id),
+                    Some(t) => Self::push_to_tabs_in(&mut self.tree.tiles, t, pane_id),
                     None => self.tree.tiles.insert_tab_tile(vec![pane_id]),
                 });
+                self.rebuild_dock_layout();
             }
             DockSide::Bottom => {
-                self.bottom_tile = Some(match self.bottom_tile {
-                    Some(b) => self.push_to_tabs(b, pane_id),
-                    None => self.tree.tiles.insert_tab_tile(vec![pane_id]),
-                });
+                if let Some(bottom_tree) = &mut self.bottom_tree {
+                    let pane_id = bottom_tree.tiles.insert_pane(Pane::Panel(id));
+                    if let Some(root) = bottom_tree.root {
+                        bottom_tree.root = Some(Self::push_to_tabs_in(
+                            &mut bottom_tree.tiles,
+                            root,
+                            pane_id,
+                        ));
+                    }
+                } else {
+                    let mut tiles = egui_tiles::Tiles::default();
+                    let pane_id = tiles.insert_pane(Pane::Panel(id));
+                    let tabs = tiles.insert_tab_tile(vec![pane_id]);
+                    self.bottom_tree = Some(egui_tiles::Tree::new(
+                        egui::Id::unique("ticad_bottom_dock"),
+                        tabs,
+                        tiles,
+                    ));
+                }
             }
         }
-        self.rebuild_dock_layout();
     }
 
     pub fn set_menubar(&mut self, slot: RegionSlot) {
@@ -436,7 +440,35 @@ impl Shell {
             });
         self.regions.command_line = Some(r.response.rect);
 
-        // 6. Vertical toolbox on the leading edge of the central row (UIG-007, UIG-011)
+        // 6. Bottom dock band spanning full width above the command line (UIG-007).
+        if let Some(bottom_tree) = &mut self.bottom_tree {
+            let default_h = (root.available_rect_before_wrap().height() * 0.25).max(80.0);
+            let mut want_bottom_canvas = None;
+            let mut bottom_view = None;
+            let mut bottom_canvas_rect = None;
+            let mut behavior = DockBehavior {
+                state: &mut self.state,
+                panels: &mut self.panels,
+                canvas_tex: None,
+                want_canvas: &mut want_bottom_canvas,
+                view_for_draw: &mut bottom_view,
+                canvas_rect: &mut bottom_canvas_rect,
+                overlay_slot: &mut self.canvas_overlay_slot,
+            };
+            let r = egui::Panel::bottom("bottom_dock")
+                .resizable(true)
+                .default_size(default_h)
+                .min_size(60.0)
+                .frame(egui::Frame::NONE)
+                .show(root, |ui| {
+                    bottom_tree.ui(&mut behavior, ui);
+                });
+            self.regions.bottom_dock = Some(r.response.rect);
+        } else {
+            self.regions.bottom_dock = None;
+        }
+
+        // 7. Vertical toolbox on the leading edge of the central row (UIG-007, UIG-011)
         let r = egui::Panel::left("toolbox")
             .exact_size(38.0)
             .frame(bar_frame(egui::Color32::from_rgb(34, 36, 43)))
@@ -447,7 +479,7 @@ impl Shell {
             });
         self.regions.toolbox = Some(r.response.rect);
 
-        // 7. Central dock area (`egui_tiles`) holding the canvas and dockable panels.
+        // 8. Central row (`egui_tiles`) holding the canvas and center/trailing dockable panels.
         let mut want_canvas = None;
         let mut view_for_draw = None;
         let mut canvas_rect = None;
