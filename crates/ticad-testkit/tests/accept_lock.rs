@@ -230,7 +230,7 @@ fn req_brd_110_bulk_lock_is_one_undo_step() {
     while items.len() < 50 {
         i += 1;
         let uuid = format!("accept-bulk-extra-{i}");
-        if i % 2 == 0 {
+        if i.is_multiple_of(2) {
             add_ops.push(Op::Add(Item::Zone(Zone {
                 net,
                 layers: LayerSet::single(LayerId::F_CU),

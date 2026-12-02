@@ -168,13 +168,15 @@ fn req_ui_107_click_selects_most_likely_object() {
 
     // Add a board-level TextItem on F.SilkS at `text_pos` overlapping `fp`.
     let text_uuid = "test-text-on-fp".to_string();
-    let mut text = TextItem::default();
-    text.uuid = text_uuid.clone();
-    text.layer = LayerId::F_SILKS;
-    text.at = text_pos;
-    text.text = "U_TEST".to_string();
-    text.size = (1_000_000, 1_000_000);
-    text.thickness = 150_000;
+    let text = TextItem {
+        uuid: text_uuid.clone(),
+        layer: LayerId::F_SILKS,
+        at: text_pos,
+        text: "U_TEST".to_string(),
+        size: (1_000_000, 1_000_000),
+        thickness: 150_000,
+        ..Default::default()
+    };
     next_board.texts.push(text);
 
     // Case D setup: 0.8 mm via (bbox 0.64 mm²) at the end of a short 2.0 mm x 0.25 mm horizontal
@@ -398,8 +400,7 @@ fn active_layer_and_unlocked_rank_first() {
     assert_eq!(hits_locked[1].uuid, "track-b-cu");
 
     // With include_locked = false, locked item is excluded.
-    let mut f_no_lock = Filter::default();
-    f_no_lock.include_locked = false;
+    let f_no_lock = Filter { include_locked: false, ..Default::default() };
     let hits_filtered = pick(mid, 200_000, &f_no_lock, &app, &snap_locked);
     assert_eq!(hits_filtered.len(), 1);
     assert_eq!(hits_filtered[0].uuid, "track-f-cu");
@@ -459,8 +460,7 @@ fn filter_layer_excludes_mismatched_footprint_layer() {
         .expect("corpus board has an F.Cu footprint with a thru-hole pad");
 
     let app = Appearance::default();
-    let mut filter = Filter::default();
-    filter.layer = Some(LayerId::B_CU);
+    let filter = Filter { layer: Some(LayerId::B_CU), ..Default::default() };
 
     let hits = pick(pad_pos, 250_000, &filter, &app, &snap);
     assert!(

@@ -358,9 +358,7 @@ impl XdgPortal {
 
 impl PortalSource for XdgPortal {
     fn color_scheme(&self) -> Option<PortalColorScheme> {
-        if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
-            return None;
-        }
+        std::env::var_os("DBUS_SESSION_BUS_ADDRESS")?;
         Self::query_method("org.freedesktop.portal.Settings.ReadOne")
             .or_else(|| Self::query_method("org.freedesktop.portal.Settings.Read"))
     }

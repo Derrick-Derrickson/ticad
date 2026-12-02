@@ -25,6 +25,7 @@ fn seg(a: Point, b: Point, net: NetId, layer: LayerId, width: i64, locked: bool,
     }
 }
 
+#[allow(clippy::too_many_arguments)] // test helper constructing a TrackGeom::Arc Track
 fn arc(
     start: Point,
     mid: Point,
@@ -113,6 +114,7 @@ fn line_assembles_and_splits_back_to_same_tracks() {
         heights: Default::default(),
         overrides: Default::default(),
         sheet_path: String::new(),
+        symbol_path: String::new(),
         uuid: "fp-1".to_string(),
     });
 

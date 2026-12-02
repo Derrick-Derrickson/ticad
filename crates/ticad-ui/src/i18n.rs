@@ -234,8 +234,6 @@ impl Catalogue {
                         if next == "}" {
                             break;
                         }
-                    } else if next.trim().is_empty() {
-                        break;
                     } else {
                         break;
                     }
