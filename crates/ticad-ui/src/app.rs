@@ -1,0 +1,1220 @@
+//! Application shell, frame loop, and dockable workspace (ARCH_UI_001, ARCH_UI_002, UIG-007, UIG-109).
+//!
+//! The UI thread holds only editor state and the latest immutable board snapshot; every board
+//! change is a registry command sent to the commit thread via [`EngineHandle`] (ARCH_CORE_005).
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ticad_core::{ChangeSet, Snapshot};
+use ticad_engine::command::Params;
+use ticad_engine::handle::EngineHandle;
+use ticad_engine::Reply;
+use ticad_model::to_mm;
+use ticad_render::{Gpu, GpuScene, LayerFilter, Scene, Target, TokenModel, View, ViewRequest};
+use winit::application::ApplicationHandler;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::window::{Window, WindowId};
+
+use crate::latency::LatencyProbe;
+use crate::live::{Live, Remote};
+
+/// A dockable panel that later tasks register without editing `app.rs` (ARCH_UI_002).
+pub trait Panel {
+    fn id(&self) -> &str;
+    fn title(&self) -> &str;
+    fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState);
+}
+
+/// Where a newly registered panel is docked in the `egui_tiles` tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockSide {
+    Trailing,
+    Bottom,
+    Center,
+}
+
+/// A leaf pane inside the `egui_tiles` dock tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pane {
+    Canvas,
+    Panel(String),
+}
+
+/// Callback type for filling a fixed chrome region (menubar, toolbar, tool options, toolbox,
+/// command line, status bar) without editing `app.rs`.
+pub type RegionSlot = Box<dyn FnMut(&mut egui::Ui, &mut ShellState)>;
+
+/// Callback type for drawing overlays onto the canvas rect.
+pub type CanvasOverlaySlot = Box<dyn FnMut(&egui::Painter, egui::Rect, f32, &mut ShellState)>;
+
+/// Screen-space rectangles of each shell region, recorded every frame for layout verification.
+#[derive(Clone, Debug, Default)]
+pub struct RegionRects {
+    pub menubar: Option<egui::Rect>,
+    pub toolbar: Option<egui::Rect>,
+    pub tool_options: Option<egui::Rect>,
+    pub toolbox: Option<egui::Rect>,
+    pub dock_area: Option<egui::Rect>,
+    pub bottom_dock: Option<egui::Rect>,
+    pub canvas: Option<egui::Rect>,
+    pub command_line: Option<egui::Rect>,
+    pub status_bar: Option<egui::Rect>,
+}
+
+/// UI-thread editor state and latest board snapshot. Holds no `Engine` (ARCH_CORE_005).
+pub struct ShellState {
+    pub handle: EngineHandle,
+    pub snapshot: Option<Arc<Snapshot>>,
+    pub board_path: Option<PathBuf>,
+    changes_rx: Option<Receiver<Arc<ChangeSet>>>,
+    pending_replies: Vec<Receiver<Reply>>,
+    pub log: Vec<String>,
+    pub(crate) remote: Vec<Remote>,
+    scene_cache: Option<(u64, Arc<GpuScene>)>,
+    pub center: (f64, f64),
+    pub mm_per_px: f64,
+    pub fitted: bool,
+    pub filter: LayerFilter,
+    pub tokens: TokenModel,
+    pub frame_ms: f32,
+}
+
+impl ShellState {
+    /// Create `ShellState` backed by an `EngineHandle` on its commit thread.
+    pub fn new(handle: EngineHandle, live: Live) -> Self {
+        Self::new_with_wake(handle, live, Arc::new(|| {}))
+    }
+
+    /// Create `ShellState` with a wakeup callback invoked when background state changes.
+    pub(crate) fn new_with_wake(
+        handle: EngineHandle,
+        live: Live,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        let wake_commit = wake.clone();
+        handle.set_wake(move || wake_commit());
+        let snapshot = handle.latest();
+        let board_path = handle.path();
+        let changes_rx = handle.changes();
+        let has_board = snapshot.is_some() || board_path.is_some();
+        let mut remote = Vec::new();
+        let mut log = Vec::new();
+        if let Some(port) = &live.serve {
+            remote.push(Remote::serve(port, handle.clone(), wake.clone()));
+            log.push(format!("serving this board on 127.0.0.1:{port}"));
+        }
+        if let Some(port) = &live.attach {
+            remote.push(Remote::attach(port, wake.clone()));
+            log.push(format!("following ticad serve :{port}"));
+        } else if live.watch && has_board {
+            remote.push(Remote::watch());
+        }
+        Self {
+            handle,
+            snapshot,
+            board_path,
+            changes_rx,
+            pending_replies: Vec::new(),
+            log,
+            remote,
+            scene_cache: None,
+            center: (0.0, 0.0),
+            mm_per_px: 0.1,
+            fitted: false,
+            filter: LayerFilter::Default,
+            tokens: TokenModel::default(),
+            frame_ms: 0.0,
+        }
+    }
+
+    pub(crate) fn next_watch_poll(&self) -> Option<Instant> {
+        self.remote.iter().filter_map(Remote::next_poll).min()
+    }
+
+    /// Send a registry command to the commit thread without blocking the UI thread.
+    pub fn send_command(&mut self, id: &str, params: Params) {
+        let rx = self.handle.invoke(id, params);
+        self.pending_replies.push(rx);
+    }
+
+    /// Poll for commit-thread snapshot updates, command replies, and remote updates.
+    /// Returns `true` if any state changed and a redraw is needed.
+    pub fn poll_changes(&mut self) -> bool {
+        let mut changed = false;
+
+        if self.changes_rx.is_none() {
+            self.changes_rx = self.handle.changes();
+        }
+        if let Some(rx) = &self.changes_rx {
+            while rx.try_recv().is_ok() {
+                changed = true;
+            }
+        }
+
+        let mut remaining = Vec::with_capacity(self.pending_replies.len());
+        for rx in self.pending_replies.drain(..) {
+            match rx.try_recv() {
+                Ok(reply) => {
+                    if !reply.text.is_empty() {
+                        self.log.push(reply.text);
+                    }
+                    changed = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => remaining.push(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => changed = true,
+            }
+        }
+        self.pending_replies = remaining;
+
+        if crate::live::pump_remote(self) {
+            changed = true;
+        }
+
+        let latest = self.handle.latest();
+        let prev_rev = self.snapshot.as_ref().map(|s| s.rev);
+        let next_rev = latest.as_ref().map(|s| s.rev);
+        if prev_rev != next_rev || (self.snapshot.is_none() && latest.is_some()) {
+            self.snapshot = latest;
+            self.board_path = self.handle.path();
+            changed = true;
+        }
+
+        changed
+    }
+
+    fn scene_for_draw(&mut self, gpu: &Gpu) -> Option<Arc<GpuScene>> {
+        let snap = self.snapshot.as_ref()?;
+        if let Some((rev, scene)) = &self.scene_cache
+            && *rev == snap.rev
+        {
+            return Some(scene.clone());
+        }
+        let built = Scene::build(&snap.board, ticad_model::font::FontDb::system());
+        let uploaded = Arc::new(gpu.upload(&built));
+        self.scene_cache = Some((snap.rev, uploaded.clone()));
+        Some(uploaded)
+    }
+}
+
+/// The application shell: fixed chrome regions + `egui_tiles` dock area.
+pub struct Shell {
+    pub state: ShellState,
+    pub tree: egui_tiles::Tree<Pane>,
+    pub bottom_tree: Option<egui_tiles::Tree<Pane>>,
+    center_tile: egui_tiles::TileId,
+    trailing_tile: Option<egui_tiles::TileId>,
+    row_container: Option<egui_tiles::TileId>,
+    panels: HashMap<String, Box<dyn Panel>>,
+    menubar_slot: Option<RegionSlot>,
+    toolbar_slot: Option<RegionSlot>,
+    tool_options_slot: Option<RegionSlot>,
+    toolbox_slot: Option<RegionSlot>,
+    command_line_slot: Option<RegionSlot>,
+    status_bar_slot: Option<RegionSlot>,
+    canvas_overlay_slot: Option<CanvasOverlaySlot>,
+    pub regions: RegionRects,
+}
+
+impl Shell {
+    pub fn new(handle: EngineHandle, live: Live) -> Self {
+        Self::with_state(ShellState::new(handle, live))
+    }
+
+    pub(crate) fn with_state(state: ShellState) -> Self {
+        let mut tiles = egui_tiles::Tiles::default();
+        let canvas = tiles.insert_pane(Pane::Canvas);
+        let tree = egui_tiles::Tree::new(egui::Id::unique("ticad_dock"), canvas, tiles);
+        Self {
+            state,
+            tree,
+            bottom_tree: None,
+            center_tile: canvas,
+            trailing_tile: None,
+            row_container: None,
+            panels: HashMap::new(),
+            menubar_slot: None,
+            toolbar_slot: None,
+            tool_options_slot: None,
+            toolbox_slot: None,
+            command_line_slot: None,
+            status_bar_slot: None,
+            canvas_overlay_slot: None,
+            regions: RegionRects::default(),
+        }
+    }
+
+    fn push_to_tabs_in(
+        tiles: &mut egui_tiles::Tiles<Pane>,
+        target: egui_tiles::TileId,
+        pane_id: egui_tiles::TileId,
+    ) -> egui_tiles::TileId {
+        if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) =
+            tiles.get_mut(target)
+        {
+            tabs.add_child(pane_id);
+            target
+        } else {
+            tiles.insert_tab_tile(vec![target, pane_id])
+        }
+    }
+
+    fn set_linear_pair(
+        &mut self,
+        slot: &mut Option<egui_tiles::TileId>,
+        dir: egui_tiles::LinearDir,
+        first: egui_tiles::TileId,
+        second: egui_tiles::TileId,
+    ) -> egui_tiles::TileId {
+        if let Some(id) = *slot
+            && let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(linear))) =
+                self.tree.tiles.get_mut(id)
+        {
+            linear.dir = dir;
+            linear.children = vec![first, second];
+            linear.shares.set_share(first, 3.0);
+            linear.shares.set_share(second, 1.0);
+            return id;
+        }
+        let mut linear = egui_tiles::Linear::new(dir, vec![first, second]);
+        linear.shares.set_share(first, 3.0);
+        linear.shares.set_share(second, 1.0);
+        let id = self.tree.tiles.insert_container(linear);
+        *slot = Some(id);
+        id
+    }
+
+    fn rebuild_dock_layout(&mut self) {
+        let mut row_slot = self.row_container;
+        self.tree.root = Some(match self.trailing_tile {
+            Some(trailing) => self.set_linear_pair(
+                &mut row_slot,
+                egui_tiles::LinearDir::Horizontal,
+                self.center_tile,
+                trailing,
+            ),
+            None => self.center_tile,
+        });
+        self.row_container = row_slot;
+    }
+
+    /// Register a dockable panel without modifying `app.rs`.
+    pub fn add_panel(&mut self, panel: Box<dyn Panel>, side: DockSide) {
+        let id = panel.id().to_owned();
+        self.panels.insert(id.clone(), panel);
+        match side {
+            DockSide::Center => {
+                let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id));
+                self.center_tile = Self::push_to_tabs_in(&mut self.tree.tiles, self.center_tile, pane_id);
+                self.rebuild_dock_layout();
+            }
+            DockSide::Trailing => {
+                let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id));
+                self.trailing_tile = Some(match self.trailing_tile {
+                    Some(t) => Self::push_to_tabs_in(&mut self.tree.tiles, t, pane_id),
+                    None => self.tree.tiles.insert_tab_tile(vec![pane_id]),
+                });
+                self.rebuild_dock_layout();
+            }
+            DockSide::Bottom => {
+                if let Some(bottom_tree) = &mut self.bottom_tree {
+                    let pane_id = bottom_tree.tiles.insert_pane(Pane::Panel(id));
+                    if let Some(root) = bottom_tree.root {
+                        bottom_tree.root = Some(Self::push_to_tabs_in(
+                            &mut bottom_tree.tiles,
+                            root,
+                            pane_id,
+                        ));
+                    }
+                } else {
+                    let mut tiles = egui_tiles::Tiles::default();
+                    let pane_id = tiles.insert_pane(Pane::Panel(id));
+                    let tabs = tiles.insert_tab_tile(vec![pane_id]);
+                    self.bottom_tree = Some(egui_tiles::Tree::new(
+                        egui::Id::unique("ticad_bottom_dock"),
+                        tabs,
+                        tiles,
+                    ));
+                }
+            }
+        }
+    }
+
+    pub fn set_menubar(&mut self, slot: RegionSlot) {
+        self.menubar_slot = Some(slot);
+    }
+
+    pub fn set_toolbar(&mut self, slot: RegionSlot) {
+        self.toolbar_slot = Some(slot);
+    }
+
+    pub fn set_tool_options(&mut self, slot: RegionSlot) {
+        self.tool_options_slot = Some(slot);
+    }
+
+    pub fn set_toolbox(&mut self, slot: RegionSlot) {
+        self.toolbox_slot = Some(slot);
+    }
+
+    pub fn set_command_line(&mut self, slot: RegionSlot) {
+        self.command_line_slot = Some(slot);
+    }
+
+    pub fn set_status_bar(&mut self, slot: RegionSlot) {
+        self.status_bar_slot = Some(slot);
+    }
+
+    pub fn set_canvas_overlay(&mut self, slot: CanvasOverlaySlot) {
+        self.canvas_overlay_slot = Some(slot);
+    }
+
+    fn draw_ui(
+        &mut self,
+        root: &mut egui::Ui,
+        canvas_tex: Option<(egui::TextureId, (u32, u32))>,
+    ) -> (Option<(u32, u32)>, Option<View>) {
+        let chrome_fill = egui::Color32::from_rgb(30, 32, 38);
+        let bar_frame = |fill: egui::Color32| {
+            egui::Frame::new()
+                .fill(fill)
+                .inner_margin(egui::Margin::symmetric(6, 2))
+        };
+
+        // 1. Menubar (UIG-007)
+        let r = egui::Panel::top("menubar")
+            .exact_size(24.0)
+            .frame(bar_frame(chrome_fill))
+            .show(root, |ui| {
+                if let Some(slot) = &mut self.menubar_slot {
+                    slot(ui, &mut self.state);
+                }
+            });
+        self.regions.menubar = Some(r.response.rect);
+
+        // 2. Main toolbar (UIG-007)
+        let r = egui::Panel::top("toolbar")
+            .exact_size(28.0)
+            .frame(bar_frame(egui::Color32::from_rgb(34, 36, 43)))
+            .show(root, |ui| {
+                if let Some(slot) = &mut self.toolbar_slot {
+                    slot(ui, &mut self.state);
+                }
+            });
+        self.regions.toolbar = Some(r.response.rect);
+
+        // 3. Tool options bar (UIG-007, UIG-012: present even when empty)
+        let r = egui::Panel::top("tool_options")
+            .exact_size(26.0)
+            .frame(bar_frame(egui::Color32::from_rgb(38, 40, 48)))
+            .show(root, |ui| {
+                if let Some(slot) = &mut self.tool_options_slot {
+                    slot(ui, &mut self.state);
+                }
+            });
+        self.regions.tool_options = Some(r.response.rect);
+
+        // 4. Status bar at the very bottom (UIG-007)
+        let r = egui::Panel::bottom("status_bar")
+            .exact_size(22.0)
+            .frame(bar_frame(chrome_fill))
+            .show(root, |ui| {
+                if let Some(slot) = &mut self.status_bar_slot {
+                    slot(ui, &mut self.state);
+                }
+            });
+        self.regions.status_bar = Some(r.response.rect);
+
+        // 5. Command line immediately above the status bar (UIG-007, UIG-014)
+        let r = egui::Panel::bottom("command_line")
+            .exact_size(24.0)
+            .frame(bar_frame(egui::Color32::from_rgb(26, 28, 34)))
+            .show(root, |ui| {
+                if let Some(slot) = &mut self.command_line_slot {
+                    slot(ui, &mut self.state);
+                }
+            });
+        self.regions.command_line = Some(r.response.rect);
+
+        // 6. Bottom dock band spanning full width above the command line (UIG-007).
+        if let Some(bottom_tree) = &mut self.bottom_tree {
+            let default_h = (root.available_rect_before_wrap().height() * 0.25).max(80.0);
+            let mut want_bottom_canvas = None;
+            let mut bottom_view = None;
+            let mut bottom_canvas_rect = None;
+            let mut behavior = DockBehavior {
+                state: &mut self.state,
+                panels: &mut self.panels,
+                canvas_tex: None,
+                want_canvas: &mut want_bottom_canvas,
+                view_for_draw: &mut bottom_view,
+                canvas_rect: &mut bottom_canvas_rect,
+                overlay_slot: &mut self.canvas_overlay_slot,
+            };
+            let r = egui::Panel::bottom("bottom_dock")
+                .resizable(true)
+                .default_size(default_h)
+                .min_size(60.0)
+                .frame(egui::Frame::NONE)
+                .show(root, |ui| {
+                    bottom_tree.ui(&mut behavior, ui);
+                });
+            self.regions.bottom_dock = Some(r.response.rect);
+        } else {
+            self.regions.bottom_dock = None;
+        }
+
+        // 7. Vertical toolbox on the leading edge of the central row (UIG-007, UIG-011)
+        let r = egui::Panel::left("toolbox")
+            .exact_size(38.0)
+            .frame(bar_frame(egui::Color32::from_rgb(34, 36, 43)))
+            .show(root, |ui| {
+                if let Some(slot) = &mut self.toolbox_slot {
+                    slot(ui, &mut self.state);
+                }
+            });
+        self.regions.toolbox = Some(r.response.rect);
+
+        // 8. Central row (`egui_tiles`) holding the canvas and center/trailing dockable panels.
+        let mut want_canvas = None;
+        let mut view_for_draw = None;
+        let mut canvas_rect = None;
+
+        let dock_resp = egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(root, |ui| {
+                self.regions.dock_area = Some(ui.available_rect_before_wrap());
+                let mut behavior = DockBehavior {
+                    state: &mut self.state,
+                    panels: &mut self.panels,
+                    canvas_tex,
+                    want_canvas: &mut want_canvas,
+                    view_for_draw: &mut view_for_draw,
+                    canvas_rect: &mut canvas_rect,
+                    overlay_slot: &mut self.canvas_overlay_slot,
+                };
+                self.tree.ui(&mut behavior, ui);
+            });
+        if self.regions.dock_area.is_none() {
+            self.regions.dock_area = Some(dock_resp.response.rect);
+        }
+        self.regions.canvas = canvas_rect;
+
+        (want_canvas, view_for_draw)
+    }
+}
+
+struct DockBehavior<'a> {
+    state: &'a mut ShellState,
+    panels: &'a mut HashMap<String, Box<dyn Panel>>,
+    canvas_tex: Option<(egui::TextureId, (u32, u32))>,
+    want_canvas: &'a mut Option<(u32, u32)>,
+    view_for_draw: &'a mut Option<View>,
+    canvas_rect: &'a mut Option<egui::Rect>,
+    overlay_slot: &'a mut Option<CanvasOverlaySlot>,
+}
+
+impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
+    fn tab_title_for_pane(&mut self, pane: &Pane) -> egui::WidgetText {
+        match pane {
+            Pane::Canvas => "Board".into(),
+            Pane::Panel(id) => self
+                .panels
+                .get(id)
+                .map(|p| p.title().to_owned())
+                .unwrap_or_else(|| id.clone())
+                .into(),
+        }
+    }
+
+    fn tab_bar_height(&self, _style: &egui::Style) -> f32 {
+        // UIG-016: with one board/pane, hide the tab bar until multiple tabs exist.
+        0.0
+    }
+
+    fn pane_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        _tile_id: egui_tiles::TileId,
+        pane: &mut Pane,
+    ) -> egui_tiles::UiResponse {
+        match pane {
+            Pane::Canvas => {
+                let rect = ui.available_rect_before_wrap();
+                *self.canvas_rect = Some(rect);
+                let ppp = ui.ctx().pixels_per_point();
+                let px = (
+                    (rect.width() * ppp).max(0.0) as u32,
+                    (rect.height() * ppp).max(0.0) as u32,
+                );
+                *self.want_canvas = Some(px);
+                ui.allocate_rect(rect, egui::Sense::click_and_drag());
+                ui.painter().rect_filled(rect, 0.0, egui::Color32::from_rgb(16, 18, 22));
+
+                if let Some(snap) = &self.state.snapshot {
+                    if !self.state.fitted && px.0 > 0 && px.1 > 0 {
+                        let bb = snap.board.bbox();
+                        self.state.center = (to_mm(bb.center().x), to_mm(bb.center().y));
+                        self.state.mm_per_px = (to_mm(bb.width()) / px.0 as f64)
+                            .max(to_mm(bb.height()) / px.1 as f64)
+                            * 1.08;
+                        self.state.fitted = true;
+                    }
+                    let req = ViewRequest {
+                        center_mm: Some(self.state.center),
+                        size_mm: Some((
+                            px.0 as f64 * self.state.mm_per_px,
+                            px.1 as f64 * self.state.mm_per_px,
+                        )),
+                        tokens: None,
+                        px: Some(px),
+                        layers: self.state.filter.clone(),
+                        active: None,
+                        highlight_net: None,
+                        grid: false,
+                        heat: false,
+                        labels: false,
+                    };
+                    *self.view_for_draw = Some(req.resolve(&snap.board, &self.state.tokens));
+                }
+
+                if let Some((id, size)) = self.canvas_tex
+                    && size == px
+                    && self.state.snapshot.is_some()
+                {
+                    ui.painter().image(
+                        id,
+                        rect,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                }
+
+                if let Some(slot) = self.overlay_slot {
+                    slot(ui.painter(), rect, ppp, self.state);
+                }
+            }
+            Pane::Panel(id) => {
+                if let Some(panel) = self.panels.get_mut(id) {
+                    panel.ui(ui, self.state);
+                }
+            }
+        }
+        egui_tiles::UiResponse::None
+    }
+}
+
+/// Tracks whether a frame needs to be drawn and presented (UIG-109: redraw on input or change only).
+#[derive(Debug)]
+pub struct RedrawTracker {
+    dirty: bool,
+    frames_presented: u64,
+}
+
+impl Default for RedrawTracker {
+    fn default() -> Self {
+        Self {
+            dirty: true,
+            frames_presented: 0,
+        }
+    }
+}
+
+impl RedrawTracker {
+    pub fn mark_input(&mut self) {
+        self.dirty = true;
+    }
+
+    pub fn mark_change(&mut self) {
+        self.dirty = true;
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn frames_presented(&self) -> u64 {
+        self.frames_presented
+    }
+
+    /// Consume the dirty flag before presenting a frame. Returns `false` if idle.
+    pub fn take_should_draw(&mut self) -> bool {
+        let draw = self.dirty;
+        self.dirty = false;
+        draw
+    }
+
+    pub fn record_presented(&mut self, canvas_dirty: bool, egui_repaint_zero: bool, state_changed: bool) {
+        self.frames_presented += 1;
+        if canvas_dirty || egui_repaint_zero || state_changed {
+            self.dirty = true;
+        }
+    }
+}
+
+/// Window-independent rendering core (shared by the windowed app and headless snapshots).
+pub(crate) struct Core {
+    pub(crate) gpu: Gpu,
+    egui_ctx: egui::Context,
+    egui_renderer: egui_wgpu::Renderer,
+    canvas: Option<(Target, egui::TextureId)>,
+    pub(crate) canvas_dirty: bool,
+}
+
+impl Core {
+    pub(crate) fn new(gpu: Gpu, format: wgpu::TextureFormat) -> Self {
+        let egui_ctx = egui::Context::default();
+        egui_ctx.set_visuals(egui::Visuals::dark());
+        let egui_renderer = egui_wgpu::Renderer::new(
+            &gpu.device,
+            format,
+            egui_wgpu::RendererOptions::default(),
+        );
+        Self {
+            gpu,
+            egui_ctx,
+            egui_renderer,
+            canvas: None,
+            canvas_dirty: false,
+        }
+    }
+
+    fn run(
+        &mut self,
+        shell: &mut Shell,
+        raw: egui::RawInput,
+        target_view: &wgpu::TextureView,
+        size: [u32; 2],
+    ) -> (egui::PlatformOutput, bool) {
+        let t0 = Instant::now();
+        let canvas_tex = self.canvas.as_ref().map(|c| (c.1, c.0.size));
+        let mut want_canvas: Option<(u32, u32)> = None;
+        let mut view_for_draw: Option<View> = None;
+
+        let mut out = self.egui_ctx.clone().run_ui(raw, |root| {
+            let (wc, vd) = shell.draw_ui(root, canvas_tex);
+            want_canvas = wc;
+            view_for_draw = vd;
+        });
+
+        self.canvas_dirty = false;
+        if let Some(px) = want_canvas
+            && px.0 > 0
+            && px.1 > 0
+        {
+            let realloc = self.canvas.as_ref().is_none_or(|c| c.0.size != px);
+            if realloc {
+                let t = self.gpu.target(px.0, px.1);
+                let id = match self.canvas.take() {
+                    Some((_, id)) => {
+                        self.egui_renderer.update_egui_texture_from_wgpu_texture(
+                            &self.gpu.device,
+                            &t.view,
+                            wgpu::FilterMode::Nearest,
+                            id,
+                        );
+                        id
+                    }
+                    None => self.egui_renderer.register_native_texture(
+                        &self.gpu.device,
+                        &t.view,
+                        wgpu::FilterMode::Nearest,
+                    ),
+                };
+                self.canvas = Some((t, id));
+                self.canvas_dirty = true;
+            }
+            if let (Some(v), Some((t, _))) = (&view_for_draw, &self.canvas)
+                && let Some(scene) = shell.state.scene_for_draw(&self.gpu)
+            {
+                let mut v = v.clone();
+                v.px = t.size;
+                self.gpu.draw(&scene, &v, t);
+            }
+        }
+
+        let jobs = self.egui_ctx.tessellate(out.shapes, out.pixels_per_point);
+        for (id, deltas) in &out.textures_delta.set {
+            for delta in deltas {
+                self.egui_renderer
+                    .update_texture(&self.gpu.device, &self.gpu.queue, *id, delta);
+            }
+        }
+        let sd = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: size,
+            pixels_per_point: out.pixels_per_point,
+        };
+        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        let extra = self.egui_renderer.update_buffers(
+            &self.gpu.device,
+            &self.gpu.queue,
+            &mut enc,
+            &jobs,
+            &sd,
+        );
+        {
+            let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("egui"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.06,
+                            g: 0.07,
+                            b: 0.09,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            let mut pass = pass.forget_lifetime();
+            self.egui_renderer.render(&mut pass, &jobs, &sd);
+        }
+        self.gpu.queue.submit(extra.into_iter().chain([enc.finish()]));
+        for id in &out.textures_delta.free {
+            self.egui_renderer.free_texture(id);
+        }
+        out.textures_delta.clear();
+        shell.state.frame_ms = shell.state.frame_ms * 0.9 + t0.elapsed().as_secs_f32() * 100.0;
+        let egui_repaint_zero = out
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .is_some_and(|v| v.repaint_delay.is_zero());
+        (out.platform_output, egui_repaint_zero)
+    }
+}
+
+struct Gfx {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    egui_state: egui_winit::State,
+    core: Core,
+}
+
+/// The windowed application shell (`winit` + `egui` on `wgpu`).
+pub struct App {
+    gfx: Option<Gfx>,
+    pub shell: Shell,
+    redraw: RedrawTracker,
+    probe: Option<(LatencyProbe, PathBuf)>,
+    events_in: u64,
+    events_out: u64,
+}
+
+impl App {
+    pub fn new(board: Option<PathBuf>) -> App {
+        Self::with_live(board, Live::default())
+    }
+
+    pub fn with_live(board: Option<PathBuf>, live: Live) -> App {
+        Self::with_live_and_wake(board, live, Arc::new(|| {}))
+    }
+
+    fn with_live_and_wake(
+        board: Option<PathBuf>,
+        live: Live,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> App {
+        std::thread::spawn(|| ticad_model::font::FontDb::system().prepare());
+        let mut engine = ticad_dsl::front_end_engine();
+        if let Some(p) = board
+            && let Err(e) = engine.open(&p)
+        {
+            eprintln!("ticad-ui: open failed: {e}");
+        }
+        let handle = EngineHandle::spawn(engine);
+        let probe = live
+            .latency_report
+            .clone()
+            .map(|p| (LatencyProbe::new(1 << 16), p));
+        App {
+            gfx: None,
+            shell: Shell::with_state(ShellState::new_with_wake(handle, live, wake)),
+            redraw: RedrawTracker::default(),
+            probe,
+            events_in: 0,
+            events_out: 0,
+        }
+    }
+
+    fn frame(&mut self) {
+        let g = self.gfx.as_mut().unwrap();
+        let raw = g.egui_state.take_egui_input(&g.window);
+        let frame = match g.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(f)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+            _ => {
+                g.surface.configure(&g.core.gpu.device, &g.config);
+                return;
+            }
+        };
+        let view = frame.texture.create_view(&Default::default());
+        let state_changed = self.shell.state.poll_changes();
+        let (out, egui_repaint_zero) =
+            g.core
+                .run(&mut self.shell, raw, &view, [g.config.width, g.config.height]);
+        g.egui_state.handle_platform_output(&g.window, out);
+        g.core.gpu.queue.present(frame);
+        if let Some((p, _)) = self.probe.as_mut() {
+            while self.events_out < self.events_in {
+                p.presented(self.events_out);
+                self.events_out += 1;
+            }
+        }
+        self.redraw
+            .record_presented(g.core.canvas_dirty, egui_repaint_zero, state_changed);
+        if self.redraw.is_dirty() {
+            g.window.request_redraw();
+        }
+    }
+}
+
+impl ApplicationHandler for App {
+    fn exiting(&mut self, _el: &ActiveEventLoop) {
+        if let Some((p, path)) = &self.probe
+            && let Err(e) = p.write_report(path)
+        {
+            eprintln!("ticad gui: latency report: {e}");
+        }
+    }
+
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.gfx.is_some() {
+            return;
+        }
+        let window = Arc::new(
+            el.create_window(
+                Window::default_attributes()
+                    .with_title("ticad")
+                    .with_inner_size(winit::dpi::LogicalSize::new(1500.0, 950.0)),
+            )
+            .expect("window"),
+        );
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let surface = instance.create_surface(window.clone()).expect("surface");
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .expect("adapter");
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("ticad-ui"),
+            required_limits: wgpu::Limits {
+                max_buffer_size: adapter.limits().max_buffer_size,
+                ..wgpu::Limits::default()
+            },
+            ..Default::default()
+        }))
+        .expect("device");
+        let size = window.inner_size();
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| !f.is_srgb())
+            .unwrap_or(caps.formats[0]);
+        // UIG-109: lowest-latency present mode (mailbox, else immediate, else FIFO with frame latency 1).
+        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
+            wgpu::PresentMode::Immediate
+        } else {
+            wgpu::PresentMode::Fifo
+        };
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+            desired_maximum_frame_latency: 1,
+            color_space: Default::default(),
+        };
+        surface.configure(&device, &config);
+        let gpu = Gpu::from_device(device.clone(), queue, &adapter.get_info());
+        let core = Core::new(gpu, format);
+        let egui_state = egui_winit::State::new(
+            core.egui_ctx.clone(),
+            egui::ViewportId::ROOT,
+            &window,
+            Some(window.scale_factor() as f32),
+            None,
+            None,
+        );
+        self.gfx = Some(Gfx {
+            window,
+            surface,
+            config,
+            egui_state,
+            core,
+        });
+        self.redraw.mark_change();
+        if let Some(g) = &self.gfx {
+            g.window.request_redraw();
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let Some(g) = self.gfx.as_mut() else { return };
+        let resp = g.egui_state.on_window_event(&g.window, &event);
+        let is_input = matches!(
+            event,
+            WindowEvent::KeyboardInput { .. }
+                | WindowEvent::ModifiersChanged(_)
+                | WindowEvent::Ime(_)
+                | WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::PinchGesture { .. }
+                | WindowEvent::PanGesture { .. }
+                | WindowEvent::Touch(_)
+        );
+        if let (Some((p, _)), true) = (self.probe.as_mut(), is_input) {
+            p.input(self.events_in);
+            self.events_in += 1;
+        }
+        match event {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(s) => {
+                g.config.width = s.width.max(1);
+                g.config.height = s.height.max(1);
+                g.surface.configure(&g.core.gpu.device, &g.config);
+                self.redraw.mark_change();
+                g.window.request_redraw();
+            }
+            WindowEvent::RedrawRequested => {
+                let _ = self.redraw.take_should_draw();
+                self.frame();
+            }
+            _ => {
+                if is_input || resp.repaint {
+                    self.redraw.mark_input();
+                    g.window.request_redraw();
+                }
+            }
+        }
+    }
+
+    fn user_event(&mut self, _el: &ActiveEventLoop, _event: ()) {
+        if self.shell.state.poll_changes() {
+            self.redraw.mark_change();
+            if let Some(g) = &self.gfx {
+                g.window.request_redraw();
+            }
+        }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.shell.state.poll_changes() {
+            self.redraw.mark_change();
+            if let Some(g) = &self.gfx {
+                g.window.request_redraw();
+            }
+        }
+        el.set_control_flow(match self.shell.state.next_watch_poll() {
+            Some(next) => ControlFlow::WaitUntil(next),
+            None => ControlFlow::Wait,
+        });
+    }
+}
+
+pub fn run(board: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
+    run_live(
+        board,
+        Live {
+            watch: true,
+            ..Default::default()
+        },
+    )
+}
+
+/// The GUI, optionally serving tl, following a server, or watching its file (see [`Live`]).
+pub fn run_live(board: Option<PathBuf>, live: Live) -> Result<(), Box<dyn std::error::Error>> {
+    let el = EventLoop::new()?;
+    let proxy = el.create_proxy();
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let _ = proxy.send_event(());
+    });
+    let mut app = App::with_live_and_wake(board, live, wake);
+    el.run_app(&mut app)?;
+    Ok(())
+}
+
+/// Headless shell driver for lavapipe UI tests and `snapshot`.
+pub struct HeadlessShell {
+    core: Core,
+    pub shell: Shell,
+    redraw: RedrawTracker,
+    woken: Arc<AtomicBool>,
+    tex: wgpu::Texture,
+    view: wgpu::TextureView,
+    size: [u32; 2],
+}
+
+impl HeadlessShell {
+    pub fn new(board: Option<PathBuf>, size: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
+        let gpu = Gpu::new(None)?;
+        let mut engine = ticad_dsl::front_end_engine();
+        if let Some(p) = board {
+            engine.open(&p)?;
+        }
+        let handle = EngineHandle::spawn(engine);
+        let fmt = wgpu::TextureFormat::Rgba8Unorm;
+        let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("headless-shell"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: fmt,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&Default::default());
+        let core = Core::new(gpu, fmt);
+        let woken = Arc::new(AtomicBool::new(false));
+        let wake_flag = woken.clone();
+        let state = ShellState::new_with_wake(
+            handle,
+            Live::default(),
+            Arc::new(move || wake_flag.store(true, Ordering::Release)),
+        );
+        let shell = Shell::with_state(state);
+        Ok(Self {
+            core,
+            shell,
+            redraw: RedrawTracker::default(),
+            woken,
+            tex,
+            view,
+            size,
+        })
+    }
+
+    pub fn regions(&self) -> &RegionRects {
+        &self.shell.regions
+    }
+
+    pub fn frames_presented(&self) -> u64 {
+        self.redraw.frames_presented()
+    }
+
+    /// Render initial frames until layout and canvas texture settle, then enter idle state.
+    pub fn render_initial(&mut self) {
+        for i in 0..4 {
+            self.redraw.mark_change();
+            self.draw_frame(Vec::new(), Duration::from_millis(i * 16));
+        }
+        // Clear any trailing egui settle flag and initial wake so idle starts cleanly.
+        let _ = self.redraw.take_should_draw();
+        self.woken.store(false, Ordering::Release);
+    }
+
+    /// Returns `true` if a background wake signal arrived since the last check.
+    pub fn is_woken(&self) -> bool {
+        self.woken.load(Ordering::Acquire)
+    }
+
+    /// Simulate `ControlFlow::Wait`: only polls and draws if a background wake signal arrived.
+    pub fn step_if_woken(&mut self, time: Duration) -> bool {
+        if !self.woken.swap(false, Ordering::AcqRel) {
+            return false;
+        }
+        self.step_idle(time)
+    }
+
+    /// Advance one idle tick with no input. Presents a frame only if a background change arrived.
+    pub fn step_idle(&mut self, time: Duration) -> bool {
+        if self.shell.state.poll_changes() {
+            self.redraw.mark_change();
+        }
+        if !self.redraw.take_should_draw() {
+            return false;
+        }
+        self.draw_frame(Vec::new(), time);
+        true
+    }
+
+    /// Deliver one input event and present the resulting frame.
+    pub fn step_input(&mut self, event: egui::Event, time: Duration) -> bool {
+        self.redraw.mark_input();
+        if !self.redraw.take_should_draw() {
+            return false;
+        }
+        self.draw_frame(vec![event], time);
+        true
+    }
+
+    fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(self.size[0] as f32, self.size[1] as f32),
+            )),
+            time: Some(time.as_secs_f64()),
+            events,
+            ..Default::default()
+        };
+        let state_changed = self.shell.state.poll_changes();
+        let (_out, egui_repaint_zero) =
+            self.core
+                .run(&mut self.shell, raw, &self.view, self.size);
+        self.redraw
+            .record_presented(self.core.canvas_dirty, egui_repaint_zero, state_changed);
+    }
+
+    pub fn screenshot_rgba(&self) -> Vec<u8> {
+        ticad_render::gpu::read_texture(&self.core.gpu, &self.tex, self.size[0], self.size[1]).rgba
+    }
+
+    pub fn screenshot_png(&self) -> Vec<u8> {
+        ticad_render::gpu::read_texture(&self.core.gpu, &self.tex, self.size[0], self.size[1])
+            .to_png()
+    }
+}
+
+/// Render the UI headlessly (no window) and save a PNG.
+pub fn snapshot(
+    board: Option<PathBuf>,
+    out: &std::path::Path,
+    size: [u32; 2],
+    tl: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut headless = HeadlessShell::new(board, size)?;
+    for script in tl {
+        for line in script.lines() {
+            if let Some(r) = ticad_dsl::exec_line(&mut &headless.shell.state.handle, line)
+                && r.reply.is_error
+            {
+                eprintln!("ticad gui --snapshot --tl '{line}': {}", r.reply.text);
+            }
+        }
+    }
+    headless.render_initial();
+    std::fs::write(out, headless.screenshot_png())?;
+    Ok(())
+}

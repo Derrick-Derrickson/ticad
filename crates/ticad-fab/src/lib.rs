@@ -8,6 +8,7 @@
 //! chunks are numbered and written in order, so the bytes do not depend on the thread count
 //! (ARCH_OUT_001, ARCH_CORE_009).
 
+pub mod drill;
 pub mod framework;
 pub mod gerber_read;
 pub mod legacy;
@@ -597,54 +598,45 @@ pub fn gerber_layer(b: &Board, l: LayerId, name: &str) -> String {
     layer_gerber(b, &work_items(b), l, name)
 }
 
-/// Excellon drill file (plated or non-plated holes).
+/// Excellon drill file (plated or non-plated holes), reading from [`drill::DrillTable`].
 pub fn excellon(b: &Board, plated: bool) -> String {
-    type DrillHole = (Nm, Point, Option<(Point, Point)>);
-    let mut holes: Vec<DrillHole> = Vec::new();
-    if plated {
-        for v in &b.vias {
-            holes.push((v.drill, v.pos, None));
+    excellon_with_allowance(b, plated, 0)
+}
+
+/// Excellon drill file (plated or non-plated holes) with a plating allowance (in nm) added to
+/// finished sizes for plated tools.
+///
+/// Note: tools are merged and renumbered by `tool_size` (so `T` numbers here may differ from
+/// `DrillTool::number` when tools differ only by tolerance or symbol), keeping corpus Excellon
+/// output byte-identical. A drill-chart generator must either map by `tool_size` or use the
+/// Excellon numbering when cross-referencing `.drl` tool numbers.
+pub fn excellon_with_allowance(b: &Board, plated: bool, plating_allowance: Nm) -> String {
+    let table = drill::DrillTable::from_board(b, plating_allowance);
+    let mut by_tool_size: BTreeMap<Nm, Vec<&drill::DrillHit>> = BTreeMap::new();
+    for tool in table.tools() {
+        if tool.plated != plated || tool.back_drill.is_some() {
+            continue;
         }
+        by_tool_size.entry(tool.tool_size).or_default().extend(tool.hits.iter());
     }
-    for f in &b.footprints {
-        for p in &f.pads {
-            let Some(d) = &p.drill else { continue };
-            let is_plated = p.kind != PadKind::NpThruHole;
-            if is_plated != plated || d.size.0 <= 0 {
-                continue;
-            }
-            let c = p.pos + d.offset.rotated(p.angle);
-            let (w, h) = d.size;
-            if w == h {
-                holes.push((w, c, None));
-            } else {
-                let half = Point::new((w - w.min(h)) / 2, (h - h.min(w)) / 2).rotated(p.angle);
-                holes.push((w.min(h), c, Some((c - half, c + half))));
-            }
-        }
-    }
-    let mut tools: BTreeMap<Nm, usize> = BTreeMap::new();
-    for h in &holes {
-        let n = tools.len() + 1;
-        tools.entry(h.0).or_insert(n);
-    }
-    // Renumber in size order.
-    let tools: BTreeMap<Nm, usize> = tools.keys().enumerate().map(|(i, k)| (*k, i + 1)).collect();
     let mut s = String::new();
     s.push_str("M48\n; DRILL file {ticad} \n");
     let _ = writeln!(s, "; #@! TF.FileFunction,{},1,{},PTH", if plated { "Plated" } else { "NonPlated" }, b.copper_stack().len());
     s.push_str("FMAT,2\nMETRIC\n");
-    for (d, t) in &tools {
+    for (idx, d) in by_tool_size.keys().enumerate() {
+        let t = idx + 1;
         let _ = writeln!(s, "T{t}C{}", fmt_mm(*d));
     }
     s.push_str("%\nG90\nG05\n");
     let f = |n: Nm| fmt_mm(n);
-    for (d, t) in &tools {
+    for (idx, mut hits) in by_tool_size.into_values().enumerate() {
+        hits.sort_by_key(|h| h.order);
+        let t = idx + 1;
         let _ = writeln!(s, "T{t}");
-        for (_, c, slot) in holes.iter().filter(|h| h.0 == *d) {
-            match slot {
+        for hit in hits {
+            match hit.slot {
                 None => {
-                    let _ = writeln!(s, "X{}Y{}", f(c.x), f(-c.y));
+                    let _ = writeln!(s, "X{}Y{}", f(hit.pos.x), f(-hit.pos.y));
                 }
                 Some((a, e)) => {
                     let _ = writeln!(s, "X{}Y{}G85X{}Y{}", f(a.x), f(-a.y), f(e.x), f(-e.y));
