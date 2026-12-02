@@ -10,6 +10,7 @@ pub mod lint;
 pub mod menu;
 pub mod palette;
 pub mod params;
+pub mod prefs;
 pub mod pick;
 pub mod props;
 pub mod registry;
