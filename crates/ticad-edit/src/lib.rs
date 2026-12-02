@@ -9,6 +9,7 @@ pub mod menu;
 pub mod palette;
 pub mod params;
 pub mod registry;
+pub mod repeat;
 pub mod selection;
 pub mod state;
 pub mod tl;
@@ -20,6 +21,7 @@ pub use menu::{MenuModel, Node, ToolbarModel};
 pub use context::{context_menu, tooltip, ContextMenu, ContextMenuItem, ContextSpec, SelectionState, Tooltip};
 pub use params::{ParamSpec, ParamType};
 pub use registry::{CommandSpec, Handler, Registry};
+pub use repeat::{RecordedCommand, RepeatState};
 pub use selection::{Selection, SelectionChanged, SelectionFilter, SelectionListener};
 pub use state::{EditorState, RuleMode, ViewState};
 pub use tool::{

@@ -125,5 +125,7 @@ them about the footprint origin, with `axis` top-bottom (mirror y, the angle bec
     s.mcp_name = Some("rip_net".into());
     s.example = Some("edit.rip_net GND".into());
     s.params = vec![ParamSpec::required("net", ParamType::Text).doc("Net name exactly as on the board, e.g. \"GND\" or \"/CH1/OUT\".")];
-    r.register(s, Box::new(|e, p| reply(e.rip_net(p.str("net").unwrap_or("")))))
+    r.register(s, Box::new(|e, p| reply(e.rip_net(p.str("net").unwrap_or("")))))?;
+
+    crate::repeat::register(r)
 }
