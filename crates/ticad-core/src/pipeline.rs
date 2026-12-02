@@ -77,6 +77,8 @@ struct Shared {
 
 #[derive(Default)]
 struct State {
+    /// Set when the owning `Pipeline` is dropped so in-flight jobs stop and no new ones start.
+    closed: bool,
     /// Revision of the newest commit seen.
     rev: Option<u64>,
     /// Changes not yet covered by every stage's published result, in revision order.
@@ -202,7 +204,7 @@ impl Pipeline {
         st.log.push(changes);
         for idx in 0..sh.stages.len() {
             if sh.deps[idx].iter().all(|&d| st.ready(d, rev)) {
-                sh.start(idx, rev);
+                sh.start(&st, idx, rev);
             } else {
                 // A result for an older revision is no longer wanted.
                 sh.jobs.cancel(&sh.job_key(idx));
@@ -241,7 +243,7 @@ impl Pipeline {
         let Some(rev) = st.rev else { return };
         let Some(idx) = sh.stages.iter().position(|s| s.key() == key) else { return };
         if sh.deps[idx].iter().all(|&d| st.ready(d, rev)) {
-            sh.start(idx, rev);
+            sh.start(&st, idx, rev);
         }
     }
 
@@ -259,6 +261,21 @@ impl Pipeline {
     }
 }
 
+impl Drop for Pipeline {
+    /// Mark the pipeline closed and cancel all of its stage jobs on the shared scheduler so a
+    /// dropped session does not leave work queued or running behind newer sessions.
+    fn drop(&mut self) {
+        let sh = &self.shared;
+        {
+            let mut st = sh.lock();
+            st.closed = true;
+        }
+        for idx in 0..sh.stages.len() {
+            sh.jobs.cancel(&sh.job_key(idx));
+        }
+    }
+}
+
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap()
@@ -269,7 +286,10 @@ impl Shared {
     }
 
     /// Queue stage `idx` for revision `rev`. Called with the state lock held.
-    fn start(self: &Arc<Self>, idx: usize, rev: u64) {
+    fn start(self: &Arc<Self>, st: &State, idx: usize, rev: u64) {
+        if st.closed {
+            return;
+        }
         let me = self.clone();
         let _handle = self.jobs.spawn_titled(
             JobClass::Pipeline,
@@ -285,7 +305,7 @@ impl Shared {
         // change) is built after it is released, so `on_commit` never waits for it.
         let (changes, previous) = {
             let st = self.lock();
-            if st.rev != Some(rev) || ctx.cancelled() {
+            if st.closed || st.rev != Some(rev) || ctx.cancelled() {
                 return;
             }
             let base = st.done[idx].as_ref().map(|d| d.0);
@@ -315,7 +335,7 @@ impl Shared {
     /// Publish the result of stage `idx` for `rev`, then start the dependents that are now ready.
     fn finish(self: &Arc<Self>, idx: usize, rev: u64, part: Part) {
         let mut st = self.lock();
-        if st.rev != Some(rev) || !self.latest.attach_if_current(rev, part.clone()) {
+        if st.closed || st.rev != Some(rev) || !self.latest.attach_if_current(rev, part.clone()) {
             return;
         }
         st.done[idx] = Some((rev, part));
@@ -323,7 +343,7 @@ impl Shared {
         self.published.notify_all();
         for &d in &self.dependents[idx] {
             if self.deps[d].iter().all(|&p| st.ready(p, rev)) {
-                self.start(d, rev);
+                self.start(&st, d, rev);
             }
         }
     }
