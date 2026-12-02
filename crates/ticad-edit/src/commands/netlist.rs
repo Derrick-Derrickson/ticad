@@ -1,0 +1,92 @@
+//! Netlist ECO commands: `netlist.plan` and `netlist.apply`.
+
+use super::reply;
+use crate::params::{ParamSpec, ParamType};
+use crate::registry::{CommandSpec, Registry};
+use std::path::{Path, PathBuf};
+use ticad_engine::command::Value;
+use ticad_engine::Engine;
+
+fn spec(id: &str, title: &str, description: &str) -> CommandSpec {
+    let mut s = CommandSpec::new(id, title);
+    s.description = description.into();
+    s
+}
+
+pub fn register(reg: &mut Registry) -> Result<(), String> {
+    let mut s = spec(
+        "netlist.plan",
+        "Plan netlist update",
+        "Compute the Engineering Change Order (ECO) for a netlist (.net) against the current board without modifying the board, and print the typed change list.",
+    );
+    s.keywords = ["netlist", "plan", "eco", "diff", "schematic"]
+        .iter()
+        .map(|k| k.to_string())
+        .collect();
+    s.menu = Some("File/Plan netlist update".into());
+    s.params = vec![
+        ParamSpec::required("path", ParamType::Text).doc("Path to the .net file."),
+        ParamSpec::optional_keep("libs", ParamType::TextList)
+            .doc("Extra footprint folders (.pretty libraries, or folders holding them or .kicad_mod files)."),
+        ParamSpec::optional("remove_extra", ParamType::Bool, Value::Bool(false))
+            .doc("Plan removal of board footprints absent from the netlist."),
+        ParamSpec::optional("replace_footprints", ParamType::Bool, Value::Bool(false))
+            .doc("Plan replacement of footprints whose library ID differs from the netlist."),
+    ];
+    s.mcp_name = Some("netlist_plan".into());
+    s.read_only = true;
+    s.example = Some("netlist.plan path=board.net".into());
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p| {
+            let libs: Vec<PathBuf> = p
+                .str("libs")
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(PathBuf::from)
+                .collect();
+            let remove_extra = p.bool("remove_extra").unwrap_or(false);
+            let replace_footprints = p.bool("replace_footprints").unwrap_or(false);
+            reply(e.plan_netlist_with(
+                Path::new(p.str("path").unwrap_or_default()),
+                &libs,
+                remove_extra,
+                replace_footprints,
+            ))
+        }),
+    )?;
+
+    let mut s = spec(
+        "netlist.apply",
+        "Apply planned netlist update",
+        "Apply the last planned netlist ECO (from netlist.plan) to the board in one commit.",
+    );
+    s.keywords = ["netlist", "apply", "eco", "schematic"]
+        .iter()
+        .map(|k| k.to_string())
+        .collect();
+    s.menu = Some("File/Apply netlist update".into());
+    s.params = vec![
+        ParamSpec::optional_keep("exclude", ParamType::TextList)
+            .doc("Comma-separated change IDs from netlist.plan to exclude."),
+    ];
+    s.mcp_name = Some("netlist_apply".into());
+    s.example = Some("netlist.apply".into());
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p| {
+            let exclude_owned: Vec<String> = p
+                .str("exclude")
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(str::to_owned)
+                .collect();
+            let exclude: Vec<&str> = exclude_owned.iter().map(String::as_str).collect();
+            reply(e.apply_netlist(&exclude))
+        }),
+    )
+}

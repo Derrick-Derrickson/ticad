@@ -49,9 +49,12 @@ pub struct NetComp {
     /// `libparts`. A part name alone is not unique across libraries.
     pub lib: String,
     pub part: String,
+    /// Persistent hierarchical symbol path (from `(path ...)` or `(sheetpath (tstamps ...))` + `(tstamps ...)`).
+    pub symbol_path: String,
 }
 
 /// A parsed KiCad netlist (`.net`).
+#[derive(Debug, Clone)]
 pub struct Netlist {
     pub comps: Vec<NetComp>,
     /// (ref, pin) -> net name.
@@ -63,6 +66,30 @@ pub struct Netlist {
     /// netlist gives it there (KiCad 6+ writes `pinfunction` and `pintype` on each node), else from
     /// the component's library part. Covers unconnected pins too. `~` and empty names are left out.
     pub pin_info: BTreeMap<(String, String), (Option<String>, Option<String>)>,
+    /// Net name -> net class name (from `(class "...")` on `(net ...)`).
+    pub net_classes: BTreeMap<String, String>,
+    /// Raw netlist text as read from disk, for keeping the last imported netlist with the project.
+    pub source_text: String,
+}
+
+fn comp_symbol_path(comp: &Sexpr) -> String {
+    if let Some(p) = comp.child_str("path").filter(|s| !s.is_empty()) {
+        return p.to_owned();
+    }
+    let Some(ts) = comp.child_str("tstamps").or_else(|| comp.child_str("tstamp")).filter(|s| !s.is_empty()) else {
+        return String::new();
+    };
+    if ts.starts_with('/') {
+        return ts.to_owned();
+    }
+    let sheet_ts = comp.child("sheetpath").and_then(|s| s.child_str("tstamps")).unwrap_or("/");
+    if sheet_ts.is_empty() {
+        format!("/{ts}")
+    } else if sheet_ts.ends_with('/') {
+        format!("{sheet_ts}{ts}")
+    } else {
+        format!("{sheet_ts}/{ts}")
+    }
 }
 
 pub fn read_netlist(path: &Path) -> R<Netlist> {
@@ -94,16 +121,23 @@ pub fn read_netlist(path: &Path) -> R<Netlist> {
                 props,
                 lib: source.and_then(|l| l.child_str("lib")).unwrap_or("").to_owned(),
                 part: source.and_then(|l| l.child_str("part")).unwrap_or("").to_owned(),
+                symbol_path: comp_symbol_path(comp),
             });
         }
     }
     // A pin's function and type as the netlist gives them: `~` and empty names are no name.
     let clean = |v: Option<&str>| v.filter(|s| !s.is_empty() && *s != "~").map(str::to_owned);
     let mut pins = BTreeMap::new();
+    let mut net_classes = BTreeMap::new();
     let mut node_pin_info: BTreeMap<(String, String), (Option<String>, Option<String>)> = BTreeMap::new();
     if let Some(nets) = tree.child("nets") {
         for net in nets.children("net") {
             let name = net.child_str("name").unwrap_or("").to_owned();
+            if !name.is_empty()
+                && let Some(cls) = net.child_str("class").filter(|s| !s.is_empty())
+            {
+                net_classes.insert(name.clone(), cls.to_owned());
+            }
             for node in net.children("node") {
                 if let (Some(r), Some(p)) = (node.child_str("ref"), node.child_str("pin")) {
                     pins.insert((r.to_owned(), p.to_owned()), name.clone());
@@ -143,7 +177,7 @@ pub fn read_netlist(path: &Path) -> R<Netlist> {
             pin_info.entry((c.reference.clone(), num.clone())).or_insert((function.clone(), ty.clone()));
         }
     }
-    Ok(Netlist { comps, pins, no_connect, pin_info })
+    Ok(Netlist { comps, pins, no_connect, pin_info, net_classes, source_text: src })
 }
 
 
@@ -337,27 +371,8 @@ fn reference_node(reference: &str) -> Sexpr {
     ])
 }
 
-/// Set (or add) properties on an existing board footprint node.
-fn set_props(node: &mut Sexpr, props: &[(String, String)]) {
-    let Some(list) = node.as_list_mut() else { return };
-    for (k, v) in props {
-        match list.iter_mut().find(|x| x.is("property") && x.arg(0).and_then(|a| a.as_str()).is_some_and(|n| n.eq_ignore_ascii_case(k))) {
-            Some(p) => {
-                if let Some(pl) = p.as_list_mut()
-                    && pl.len() > 2 {
-                        pl[2] = st(v);
-                    }
-            }
-            None => {
-                let pos = list.iter().rposition(|x| x.is("property")).map(|i| i + 1).unwrap_or(list.len());
-                list.insert(pos, prop_node(k, v));
-            }
-        }
-    }
-}
-
 /// A board `(footprint ...)` node for a library footprint.
-fn footprint_node(m: &Sexpr, c: &NetComp, pos: (f64, f64), fields: &ticad_fab::outputs::Fields) -> Result<Sexpr, String> {
+pub(crate) fn footprint_node(m: &Sexpr, c: &NetComp, pos: (f64, f64), fields: &ticad_fab::outputs::Fields) -> Result<Sexpr, String> {
     let mut m = m.clone();
     refresh_uuids(&mut m);
     let list = m.as_list().ok_or("not a footprint file")?;
@@ -397,8 +412,8 @@ fn footprint_node(m: &Sexpr, c: &NetComp, pos: (f64, f64), fields: &ticad_fab::o
                 let mut p = ch.clone();
                 let kind = p.arg(0).and_then(|x| x.as_str()).unwrap_or("").to_owned();
                 // KiCad 6/7 text: an `fp_text reference` is the footprint's designator.
-                if kind == "reference" {
-                    have.insert("reference".to_owned());
+                if kind == "reference" || kind == "value" {
+                    have.insert(kind.clone());
                 }
                 if let Some(list) = p.as_list_mut() {
                     if kind == "reference" && list.len() > 2 {
@@ -426,296 +441,75 @@ fn footprint_node(m: &Sexpr, c: &NetComp, pos: (f64, f64), fields: &ticad_fab::o
     if !have.contains("reference") {
         extra.push(reference_node(&c.reference));
     }
+    if !have.contains("value") && !c.value.is_empty() {
+        extra.push(prop_node("Value", &c.value));
+    }
     for (k, v) in c.props.iter().filter(|(k, _)| fields.carries(k) && !have.contains(&k.to_ascii_lowercase())) {
         extra.push(prop_node(k, v));
     }
     for (k, e) in extra.into_iter().enumerate() {
         out.insert(insert_at + k, e);
     }
+    if !c.symbol_path.is_empty() {
+        let path_at = out.iter().rposition(|x| x.is("property")).map(|i| i + 1).unwrap_or(out.len());
+        out.insert(path_at, l(vec![at("path"), st(&c.symbol_path)]));
+    }
     Ok(l(out))
 }
 
 impl Engine {
-    /// Update the board from a netlist: add footprints it lacks (from `libs`, the board's
-    /// folder and KiCad's footprint libraries), set every pad net, and check netlist pins
-    /// against footprint pads.
+    /// Plan a netlist update against the current board snapshot without modifying the board,
+    /// storing the resulting [`crate::eco::Eco`] as `pending_eco` and returning its summary.
+    pub fn plan_netlist_with(
+        &mut self,
+        path: &Path,
+        libs: &[PathBuf],
+        remove_extra: bool,
+        replace_footprints: bool,
+    ) -> R<String> {
+        let nl = read_netlist(path)?;
+        let (cfg, _) = self.project_config()?;
+        let board_path = self.s()?.path.clone();
+        let snap = self.snapshot()?;
+        let opts = crate::eco::PlanOptions {
+            libs: libs.to_vec(),
+            board_path,
+            fields: cfg.fields,
+            remove_extra,
+            replace_footprints,
+        };
+        let eco = crate::eco::plan_update(&snap, &nl, &opts)?;
+        let summary = eco.summary();
+        self.pending_eco = Some(eco);
+        Ok(summary)
+    }
+
+    /// Apply the pending netlist ECO (from `plan_netlist_with`) in one commit, optionally
+    /// excluding specific change IDs.
+    pub fn apply_netlist(&mut self, exclude: &[&str]) -> R<String> {
+        let mut eco = self
+            .pending_eco
+            .take()
+            .ok_or_else(|| EngineError("no planned netlist update; run netlist.plan first".into()))?;
+        eco.exclude(exclude);
+        eco.apply(self)
+    }
+
+    /// Update the board from a netlist: plan the update and apply it in one commit.
     pub fn import_netlist_with(&mut self, path: &Path, libs: &[PathBuf]) -> R<String> {
         let nl = read_netlist(path)?;
         let (cfg, _) = self.project_config()?;
-        let mut seen_refs: BTreeMap<&str, usize> = BTreeMap::new();
-        for c in &nl.comps {
-            *seen_refs.entry(c.reference.as_str()).or_default() += 1;
-        }
-        let dup_refs: Vec<String> = seen_refs.iter().filter(|(_, n)| **n > 1).map(|(r, n)| format!("{r} ({n}x)")).collect();
         let board_path = self.s()?.path.clone();
-        let b = self.board()?;
-        let on_board: BTreeSet<String> = b.footprints.iter().map(|f| f.reference.clone()).collect();
-        let missing: Vec<&NetComp> = nl.comps.iter().filter(|c| !on_board.contains(&c.reference)).collect();
-        let mut o = String::new();
-        let mut added: Vec<String> = Vec::new();
-        let mut not_found: Vec<String> = Vec::new();
-        // Footprint -> (references, why) for the ones that could not be added.
-        let mut failed: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
-        // Everything this import changes, as operations: one commit, one undo step.
-        let mut group: Vec<Op> = Vec::new();
-        let numbers = self.s_mut()?.legacy_nets();
-        if !missing.is_empty() {
-            let fl = FootprintLibs::new(libs, board_path.as_deref());
-            let mut cache: BTreeMap<String, Result<Sexpr, String>> = BTreeMap::new();
-            let mut added_fps: Vec<Footprint> = Vec::new();
-            for c in &missing {
-                if c.footprint.is_empty() {
-                    not_found.push(format!("{} (the netlist gives no footprint)", c.reference));
-                    continue;
-                }
-                let m = cache.entry(c.footprint.clone()).or_insert_with(|| match fl.find(&c.footprint) {
-                    Ok(p) => std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display())).and_then(|s| ticad_sexpr::parse(&s).map_err(|e| format!("{}: {e}", p.display()))),
-                    Err(tried) => Err(format!("not found (looked in {}){}", tried.iter().take(4).map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "), fl.undefined_note())),
-                });
-                match m {
-                    Ok(m) => match footprint_node(m, c, (0.0, 0.0), &cfg.fields) {
-                        Ok(n) => {
-                            let Some(Item::Footprint(f)) = self.s_mut()?.item_from_node(&n, &numbers) else {
-                                return Err(EngineError(format!("{}: the library footprint did not read back", c.footprint)));
-                            };
-                            added_fps.push(f);
-                            added.push(c.reference.clone());
-                        }
-                        Err(e) => failed.entry(c.footprint.clone()).or_insert_with(|| (Vec::new(), e)).0.push(c.reference.clone()),
-                    },
-                    Err(e) => failed.entry(c.footprint.clone()).or_insert_with(|| (Vec::new(), e.clone())).0.push(c.reference.clone()),
-                }
-            }
-            for (fp, (refs, why)) in failed {
-                not_found.push(format!("{fp} for {}: {why}", refs.join(" ")));
-            }
-            if !added_fps.is_empty() {
-                group.extend(added_fps.iter().map(|f| Op::Add(Item::Footprint(f.clone()))));
-                group.extend(self.arrange_ops(&added_fps)?);
-            }
-        }
-        // Netlist fields onto footprints already on the board ([fields] chooses which).
-        let b = self.board()?;
-        let mut updates: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-        for c in &nl.comps {
-            let Some(f) = b.footprint(&c.reference) else { continue };
-            let ch: Vec<(String, String)> = c.props.iter().filter(|(k, v)| cfg.fields.carries(k) && f.prop(k) != Some(v.as_str())).cloned().collect();
-            if !ch.is_empty() {
-                updates.insert(f.uuid.clone(), ch);
-            }
-        }
-        let fields_updated = updates.len();
-        if !updates.is_empty() {
-            let s = self.s_mut()?;
-            let numbers = s.legacy_nets();
-            let mut tree = s.current_tree();
-            if let Some(list) = tree.as_list_mut() {
-                for n in list.iter_mut().filter(|x| x.is("footprint")) {
-                    if let Some(ch) = n.child_str("uuid").and_then(|u| updates.get(u)).cloned() {
-                        set_props(n, &ch);
-                        let item = s.item_from_node(n, &numbers).ok_or_else(|| EngineError("a footprint did not read back after its fields changed".into()))?;
-                        group.push(Op::Replace(item));
-                    }
-                }
-            }
-        }
-        // Pad nets, planned on the board as the commit below will leave it.
-        let mut planned = self.board()?.clone();
-        for op in &group {
-            ticad_core::ops::apply(&mut planned, op.clone()).map_err(|e| EngineError(e.0))?;
-        }
-        let b = &planned;
-        let mut ops = Vec::new();
-        let mut pins_without_pad: Vec<String> = Vec::new();
-        // Pin function and type: every pad sharing a number is compared with the netlist, not only
-        // the first, and each differing pad is set by its index so that no other pad is touched.
-        for ((r, p), (function, pin_type)) in &nl.pin_info {
-            for (fi, pi) in b.find_pads(&format!("{r}.{p}")) {
-                let pad = &b.footprints[fi].pads[pi];
-                if pad.pin_function != *function || pad.pin_type != *pin_type {
-                    ops.push(Op::SetPadPinAt { reference: r.clone(), index: pi, function: function.clone(), pin_type: pin_type.clone() });
-                }
-            }
-        }
-        for ((r, p), net) in &nl.pins {
-            match b.find_pad(&format!("{r}.{p}")) {
-                Some((fi, pi)) => {
-                    if b.net_name(b.footprints[fi].pads[pi].net) != net {
-                        ops.push(Op::SetPadNet { reference: r.clone(), pad: p.clone(), net: net.clone() });
-                    }
-                }
-                None if on_board.contains(r) || added.contains(r) => pins_without_pad.push(format!("{r}.{p}")),
-                None => {}
-            }
-        }
-        // Pads the netlist never mentions, and footprints that differ from the netlist's.
-        let netlisted: BTreeMap<&str, &NetComp> = nl.comps.iter().map(|c| (c.reference.as_str(), c)).collect();
-        // Jumper groups (REQ_LIB_024): a pad the netlist does not mention but whose group has a
-        // netlisted member is internally connected to it, so it takes that member's net. It is
-        // neither unused nor cleared.
-        let mut jumper_fill: BTreeMap<(String, String), String> = BTreeMap::new();
-        for f in &b.footprints {
-            if !netlisted.contains_key(f.reference.as_str()) {
-                continue;
-            }
-            for group in &f.jumper_groups {
-                let Some(net) = group.iter().find_map(|num| nl.pins.get(&(f.reference.clone(), num.clone()))) else { continue };
-                for p in f.pads.iter().filter(|p| group.contains(&p.number) && !nl.pins.contains_key(&(f.reference.clone(), p.number.clone()))) {
-                    jumper_fill.insert((f.reference.clone(), p.number.clone()), net.clone());
-                }
-            }
-        }
-        for ((r, p), net) in &jumper_fill {
-            for (fi, pi) in b.find_pads(&format!("{r}.{p}")) {
-                if b.net_name(b.footprints[fi].pads[pi].net) != net {
-                    ops.push(Op::SetPadNet { reference: r.clone(), pad: p.clone(), net: net.clone() });
-                }
-            }
-        }
-        let mut unused_pads: Vec<String> = Vec::new();
-        let mut fp_mismatch: Vec<String> = Vec::new();
-        for f in &b.footprints {
-            let Some(c) = netlisted.get(f.reference.as_str()) else { continue };
-            if !c.footprint.is_empty() && c.footprint != f.lib_id && !f.lib_id.ends_with(&format!(":{}", c.footprint.rsplit(':').next().unwrap_or(""))) {
-                fp_mismatch.push(format!("{} (netlist {}, board {})", f.reference, c.footprint, f.lib_id));
-            }
-            let mut seen: BTreeSet<&str> = BTreeSet::new();
-            for p in &f.pads {
-                if p.number.is_empty() || p.kind == PadKind::NpThruHole || !seen.insert(p.number.as_str()) {
-                    continue;
-                }
-                let nc = nl.no_connect.get(&(c.lib.clone(), c.part.clone())).is_some_and(|s| s.contains(&p.number));
-                if !nl.pins.contains_key(&(f.reference.clone(), p.number.clone())) && !nc && !p.number.starts_with("MP") && !jumper_fill.contains_key(&(f.reference.clone(), p.number.clone())) {
-                    unused_pads.push(format!("{}.{}", f.reference, p.number));
-                }
-            }
-        }
-        // Pads of a netlisted footprint whose pin data the netlist no longer gives lose their
-        // function and type, as their net is cleared below.
-        for f in &b.footprints {
-            if !netlisted.contains_key(f.reference.as_str()) {
-                continue;
-            }
-            for (pi, p) in f.pads.iter().enumerate() {
-                if p.number.is_empty() || (p.pin_function.is_none() && p.pin_type.is_none()) {
-                    continue;
-                }
-                if !nl.pin_info.contains_key(&(f.reference.clone(), p.number.clone())) {
-                    ops.push(Op::SetPadPinAt { reference: f.reference.clone(), index: pi, function: None, pin_type: None });
-                }
-            }
-        }
-        // Pads the netlist no longer connects lose their old net (as KiCad's update does).
-        let mut cleared: Vec<String> = Vec::new();
-        for f in &b.footprints {
-            if !netlisted.contains_key(f.reference.as_str()) {
-                continue;
-            }
-            let mut done: BTreeSet<&str> = BTreeSet::new();
-            for p in &f.pads {
-                if p.number.is_empty() || p.net.is_none() || !done.insert(p.number.as_str()) {
-                    continue;
-                }
-                if !nl.pins.contains_key(&(f.reference.clone(), p.number.clone())) && !jumper_fill.contains_key(&(f.reference.clone(), p.number.clone())) {
-                    ops.push(Op::SetPadNet { reference: f.reference.clone(), pad: p.number.clone(), net: String::new() });
-                    cleared.push(format!("{}.{} (was {})", f.reference, p.number, b.net_name(p.net)));
-                }
-            }
-        }
-        // Net changes and pin-data changes are counted apart; both are in one undo step.
-        let n = ops.iter().filter(|o| matches!(o, Op::SetPadNet { .. })).count();
-        let n_pins = ops.iter().filter(|o| matches!(o, Op::SetPadPinAt { .. })).count();
-        group.extend(ops);
-        let touched = !group.is_empty();
-        self.apply(group)?;
-        if touched {
-            self.scene = None;
-            self.route = None;
-            self.invalidate_drc();
-        }
-        let comps: BTreeSet<&str> = nl.comps.iter().map(|c| c.reference.as_str()).collect();
-        let b = self.board()?;
-        // Board-only footprints (mounting holes, logos, ...) are not netlist parts: kept, not reported.
-        let extra: Vec<&str> = b.footprints.iter().filter(|f| !f.is_board_only()).map(|f| f.reference.as_str()).filter(|r| !comps.contains(r) && !r.starts_with('#') && !r.is_empty()).collect();
-        let _ = writeln_s(&mut o, format!("netlist: {} components, {} pin assignments; {} pad nets changed", nl.comps.len(), nl.pins.len(), n));
-        if n_pins > 0 {
-            let _ = writeln_s(&mut o, format!("  {n_pins} pad pin function/type value(s) changed"));
-        }
-        if !dup_refs.is_empty() {
-            let _ = writeln_s(&mut o, format!("  WARNING: the netlist gives several components the same reference: {}. Only one footprint per reference is placed; fix the schematic.", dup_refs.join(", ")));
-        }
-        let list = |v: &[String]| {
-            let mut s = v.iter().take(30).cloned().collect::<Vec<_>>().join(" ");
-            if v.len() > 30 {
-                s.push_str(&format!(" ... (+{})", v.len() - 30));
-            }
-            s
+        let snap = self.snapshot()?;
+        let opts = crate::eco::PlanOptions {
+            libs: libs.to_vec(),
+            board_path,
+            fields: cfg.fields,
+            remove_extra: false,
+            replace_footprints: false,
         };
-        if !added.is_empty() {
-            let _ = writeln_s(&mut o, format!("  added {} footprint(s) beside the board, ready to place: {}", added.len(), list(&added)));
-        }
-        if !cleared.is_empty() {
-            let _ = writeln_s(&mut o, format!("  nets cleared from {} pad(s) the netlist no longer connects: {}", cleared.len(), list(&cleared)));
-        }
-        if fields_updated > 0 {
-            let _ = writeln_s(&mut o, format!("  netlist fields updated on {fields_updated} footprint(s) ([fields] in ticad.toml chooses which)"));
-        }
-        if !not_found.is_empty() {
-            let n: usize = nl.comps.len() - on_board.len().min(nl.comps.len()) - added.len();
-            let _ = writeln_s(&mut o, format!("  NOT ADDED ({n} components):"));
-            for x in not_found.iter().take(20) {
-                let _ = writeln_s(&mut o, format!("    {x}"));
-            }
-            o.push_str("    (pass --lib DIR for project footprint folders or .pretty libraries)\n");
-        }
-        if !pins_without_pad.is_empty() {
-            let _ = writeln_s(&mut o, format!("  PIN/PAD MISMATCH: netlist pins with no pad on the footprint ({}): {}", pins_without_pad.len(), list(&pins_without_pad)));
-        }
-        if !unused_pads.is_empty() {
-            let _ = writeln_s(&mut o, format!("  pads the netlist does not use and the part does not mark no-connect ({}): {}", unused_pads.len(), list(&unused_pads)));
-        }
-        if !fp_mismatch.is_empty() {
-            let _ = writeln_s(&mut o, format!("  footprint differs from the netlist ({}): {}", fp_mismatch.len(), fp_mismatch.join("; ")));
-        }
-        if !extra.is_empty() {
-            let e: Vec<String> = extra.iter().map(|s| s.to_string()).collect();
-            let _ = writeln_s(&mut o, format!("  on the board but not in the netlist ({}): {}", e.len(), list(&e)));
-        }
-        o.push_str(&format!("  unrouted now: {}", self.connectivity()?.ratsnest.len()));
-        Ok(o)
-    }
-
-    /// Placements that lay newly added footprints (not yet on the board) out in rows to the right
-    /// of the board, by courtyard size.
-    fn arrange_ops(&self, added: &[Footprint]) -> R<Vec<Op>> {
-        let b = self.board()?;
-        let new: BTreeSet<&str> = added.iter().map(|f| f.reference.as_str()).collect();
-        let others = b.footprints.iter().filter(|f| !new.contains(f.reference.as_str()));
-        let mut area = b.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS).fold(Rect::EMPTY, |r, g| r.union(&ticad_model::geom::graphic_bbox(g)));
-        if area.is_empty() {
-            area = others.fold(Rect::EMPTY, |r, f| r.union(&crate::courtyard(f)));
-        }
-        let (x0, y0, row_w) = if area.is_empty() { (0, 0, 80_000_000) } else { (area.max.x + 5_000_000, area.min.y, area.width().max(area.height()).max(60_000_000)) };
-        let mut items: Vec<(&Footprint, Rect)> = added.iter().map(|f| (f, crate::courtyard(f))).collect();
-        items.sort_by_key(|(f, r)| (std::cmp::Reverse(r.height()), f.reference.clone()));
-        let gap = 1_000_000;
-        let (mut x, mut y, mut row_h) = (x0, y0, 0);
-        let mut ops = Vec::new();
-        for (f, r) in items {
-            let (w, h) = (r.width().max(1_000_000), r.height().max(1_000_000));
-            if x > x0 && x + w > x0 + row_w {
-                x = x0;
-                y += row_h + gap;
-                row_h = 0;
-            }
-            // Courtyard's top-left corner at (x, y).
-            let off = Point::new(f.pos.x - r.min.x, f.pos.y - r.min.y);
-            let p = if r.is_empty() { Point::new(x, y) } else { Point::new(x + off.x, y + off.y) };
-            ops.push(Op::PlaceFootprint { reference: f.reference.clone(), pos: p, angle: f.angle });
-            x += w + gap;
-            row_h = row_h.max(h);
-        }
-        Ok(ops)
+        let eco = crate::eco::plan_update(&snap, &nl, &opts)?;
+        eco.apply(self)
     }
 
     /// Place footprints from a table: CSV/TSV with a header naming ref, x, y and optionally
@@ -1001,12 +795,6 @@ impl Engine {
 pub enum Outline {
     Rect { x0: f64, y0: f64, x1: f64, y1: f64, r: f64 },
     Poly(Vec<(f64, f64)>),
-}
-
-fn writeln_s(o: &mut String, s: String) -> std::fmt::Result {
-    o.push_str(&s);
-    o.push('\n');
-    Ok(())
 }
 
 /// What makes a rule area more than a keep-out: its keep-in mark, its height limits and its room

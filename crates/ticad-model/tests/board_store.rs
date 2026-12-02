@@ -40,6 +40,7 @@ fn footprint_n(n: usize) -> Footprint {
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),
+        symbol_path: String::new(),
         lib_id: "R:0603".into(),
         reference: format!("R{n}"),
         value: "10k".into(),

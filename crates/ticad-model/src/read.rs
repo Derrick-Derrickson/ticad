@@ -807,6 +807,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             ..Default::default()
         },
         sheet_path: e.child_str("sheetname").unwrap_or("").to_owned(),
+        symbol_path: e.child_str("path").unwrap_or("").to_owned(),
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,
         value,

@@ -436,6 +436,7 @@ fn reflect_covers_every_pad_and_footprint_field() {
         heights: _,
         overrides: _,
         sheet_path: _,
+        symbol_path: _,
         uuid: _,
     } = fp;
     let fp_fields: &[(&str, Cover)] = &[
@@ -463,9 +464,10 @@ fn reflect_covers_every_pad_and_footprint_field() {
         ("heights", Cover::Prop("Height_Min")),
         ("overrides", Cover::Prop("Mask_Margin")),
         ("sheet_path", Cover::Exempt("read from the file, not set by the user")),
+        ("symbol_path", Cover::Exempt("persistent schematic symbol link, managed by netlist import")),
         ("uuid", Cover::Prop("UUID")),
     ];
-    assert_eq!(fp_fields.len(), 25, "every Footprint field is listed");
+    assert_eq!(fp_fields.len(), 26, "every Footprint field is listed");
     for (field, cover) in fp_fields {
         match cover {
             Cover::Prop(p) => assert!(Footprint::property(p).is_some(), "Footprint field {field}: no property {p}"),
