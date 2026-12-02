@@ -1046,36 +1046,48 @@ impl Engine {
 
     /// Write Gerber X2 + Excellon fabrication files into `dir`.
     pub fn fab_export(&self, dir: &Path) -> R<String> {
-        let (board, name, cfg, from) = self.fab_parts()?;
+        let (snap, defs, user_count, from) = self.fab_parts()?;
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
-        let files = install_carrying_uuids(&jobs, || ticad_fab::write_fab_with(&board, dir, &name, &cfg.outputs)).map_err(EngineError)?;
-        Ok(fab_message(files.as_slice(), dir, from.as_deref(), cfg.outputs.len()))
+        let files = run_fab_job(&jobs, snap, dir.to_path_buf(), defs).map_err(EngineError)?;
+        Ok(fab_message(files.as_slice(), dir, from.as_deref(), user_count))
     }
 
-    /// `fab.export` as a command reply. The files are written off the commit thread.
+    /// `fab.export` as a command reply. The files are written off the commit thread as a
+    /// foreground job with progress.
     pub fn fab_export_reply(&mut self, dir: std::path::PathBuf) -> Reply {
-        let (board, name, cfg, from) = match self.fab_parts() {
+        let (snap, defs, user_count, from) = match self.fab_parts() {
             Ok(p) => p,
             Err(e) => return Reply::error(e.0),
         };
-        let n = cfg.outputs.len();
+        let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
         let shown = dir.clone();
         self.run_or_defer(
-            move || ticad_fab::write_fab_with(&board, &dir, &name, &cfg.outputs),
+            move || run_fab_job(&jobs, snap, dir, defs),
             move |_e, out| match out {
-                Ok(files) => Reply::text(fab_message(files.as_slice(), &shown, from.as_deref(), n)),
+                Ok(files) => Reply::text(fab_message(files.as_slice(), &shown, from.as_deref(), user_count)),
                 Err(err) => Reply::error(err),
             },
         )
     }
 
-    /// What a fabrication export reads: a copy of the board, the file base name, the project
-    /// configuration and the file it came from.
-    fn fab_parts(&self) -> R<(Board, String, ticad_fab::outputs::Config, Option<std::path::PathBuf>)> {
+    /// What a fabrication export reads: an immutable board snapshot, the output definitions,
+    /// the count of user-defined outputs, and the config file path it came from.
+    fn fab_parts(&self) -> R<(ticad_fab::framework::Snapshot, Vec<ticad_fab::framework::OutputDef>, usize, Option<std::path::PathBuf>)> {
         let s = self.s()?;
         let name = s.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "board".into());
-        let (cfg, from) = self.project_config()?;
-        Ok((s.board.clone(), name, cfg, from))
+        let path = match &self.config_path {
+            Some(p) => Some(p.clone()),
+            None => s.path.as_deref().and_then(ticad_fab::outputs::project_config_path),
+        };
+        let reg = ticad_fab::framework::Registry::with_defaults();
+        let user_defs = match &path {
+            Some(p) => ticad_fab::framework::load_outputs(p, &reg).map_err(EngineError)?,
+            None => Vec::new(),
+        };
+        let user_count = user_defs.len();
+        let defs = ticad_fab::framework::merge_with_defaults(user_defs);
+        let snap = ticad_fab::framework::Snapshot::new(Arc::new(s.board.clone()), name);
+        Ok((snap, defs, user_count, path))
     }
 
     /// Refill all zones with the native filler (one undo step). Zones marked out of date are
@@ -2421,6 +2433,30 @@ fn text_reply(r: R<String>) -> Reply {
 /// The routing options `route.finish` runs with.
 fn finish_options(secs: f64, rip: bool, layers: Option<Vec<LayerId>>) -> ticad_route::finish::FinishOptions {
     ticad_route::finish::FinishOptions { budget: std::time::Duration::from_secs_f64(secs.max(1.0)), rip, layers, ..Default::default() }
+}
+
+/// Run fabrication export as a foreground job with progress reporting.
+fn run_fab_job(
+    jobs: &Arc<ticad_core::jobs::Jobs>,
+    snap: ticad_fab::framework::Snapshot,
+    dir: std::path::PathBuf,
+    defs: Vec<ticad_fab::framework::OutputDef>,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    let registry = ticad_fab::framework::Registry::with_defaults();
+    let handle = jobs.spawn_titled(
+        ticad_core::jobs::JobClass::Foreground,
+        "fab.export",
+        "Export fabrication outputs",
+        move |ctx| {
+            let tasks = ctx.tasks();
+            ticad_fab::framework::write_outputs_ctx(&snap, &dir, &registry, &defs, &tasks, None)
+        },
+    );
+    match handle.recv() {
+        Some(Ok(res)) => res,
+        Some(Err(_)) => Err("fabrication export panicked".into()),
+        None => Err("fabrication export was cancelled".into()),
+    }
 }
 
 /// The report of a fabrication export: where the files went and which came from templates.

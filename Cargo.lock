@@ -3755,6 +3755,7 @@ dependencies = [
 name = "ticad-edit"
 version = "0.2.0"
 dependencies = [
+ "serde",
  "serde_json",
  "ticad-core",
  "ticad-engine",
@@ -3768,6 +3769,7 @@ dependencies = [
  "ticad-script",
  "ticad-sexpr",
  "ticad-testkit",
+ "toml",
 ]
 
 [[package]]
