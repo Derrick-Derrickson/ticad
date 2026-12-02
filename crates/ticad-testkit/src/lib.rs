@@ -56,17 +56,41 @@ pub fn handle_saved_bytes(h: &EngineHandle) -> Vec<u8> {
     })
 }
 
+/// History directory beside `board_path` (mirrors `ticad_project::History::dir_for_board`).
+fn history_dir_for_board(board_path: &Path) -> PathBuf {
+    let parent = board_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = board_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("board");
+    let stem = file_name
+        .strip_suffix(".kicad_pcb")
+        .or_else(|| file_name.rsplit_once('.').map(|(s, _)| s))
+        .filter(|s| !s.is_empty())
+        .unwrap_or("board");
+    parent.join(format!(".{stem}.ticad-history"))
+}
+
+/// Remove a scratch board, its sidecar project files, and its local history directory.
+pub(crate) fn remove_scratch_board(board_path: &Path) {
+    // A save also writes the project files and local history store next to the board; they are
+    // scratch files too, so they go with it.
+    for ext in ["kicad_pcb", "kicad_pro", "kicad_prl", "kicad_dru"] {
+        std::fs::remove_file(board_path.with_extension(ext)).ok();
+    }
+    std::fs::remove_dir_all(history_dir_for_board(board_path)).ok();
+}
+
 /// `save` writes the board to the path it is given; the bytes are read back and the files removed.
 fn saved_bytes_with(save: impl FnOnce(&Path) -> Result<(), String>) -> Vec<u8> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let p = std::env::temp_dir().join(format!("ticad_testkit_{}_{}.kicad_pcb", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     save(&p).unwrap_or_else(|err| panic!("save failed: {err}"));
     let bytes = std::fs::read(&p).expect("saved board readable");
-    // A save also writes the project files next to the board when they changed; they are
-    // scratch files too, so they go with it.
-    for ext in ["kicad_pcb", "kicad_pro", "kicad_prl", "kicad_dru"] {
-        std::fs::remove_file(p.with_extension(ext)).ok();
-    }
+    remove_scratch_board(&p);
     bytes
 }
 
