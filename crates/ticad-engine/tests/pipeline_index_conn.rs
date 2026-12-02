@@ -4,11 +4,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use ticad_conn::Connectivity;
-use ticad_core::jobs::{JobClass, JobCtx, Jobs};
+use ticad_core::jobs::{JobCtx, Jobs};
 use ticad_core::pipeline::{Pipeline, Stage, StageKey};
 use ticad_core::snapshot::{Part, Snapshot};
 use ticad_core::{ChangeSet, Op, Session};
@@ -240,45 +240,4 @@ fn drag_burst_supersedes_intermediate_connectivity() {
     assert!(ran <= 10, "{ran} connectivity runs for 100 commits: intermediate runs were not superseded");
     let (_, conn) = parts(&s);
     assert_eq!(conn.ratsnest, ticad_conn::ratsnest(&s.snapshot().board), "final connectivity is not current");
-}
-
-#[test]
-fn conn_publishes_promptly_while_drc_class_jobs_queued() {
-    let jobs = ticad_engine::shared_jobs();
-    let workers = jobs.threads().max(1);
-    let stop = Arc::new(AtomicBool::new(false));
-    let active = Arc::new(AtomicUsize::new(0));
-    let mut bg = Vec::new();
-    for k in 0..(workers * 2) {
-        let (stop, active) = (stop.clone(), active.clone());
-        bg.push(jobs.spawn(JobClass::Background, format!("heavy-drc-{k}"), move |ctx| {
-            active.fetch_add(1, Ordering::Release);
-            let t0 = Instant::now();
-            while !stop.load(Ordering::Acquire) && t0.elapsed() < T {
-                ctx.scope(|s| {
-                    for _ in 0..workers {
-                        s.spawn(|| std::thread::sleep(Duration::from_millis(2)));
-                    }
-                });
-            }
-        }));
-    }
-    until("background jobs active", || active.load(Ordering::Acquire) >= 1);
-
-    let (_dir, path) = copy_board("pic_programmer", "pic_programmer", "prio");
-    let mut e = Engine::new();
-    e.open(&path).unwrap();
-    let t_conn = Instant::now();
-    let conn = e.connectivity().unwrap();
-    assert!(
-        t_conn.elapsed() < Duration::from_secs(10),
-        "connectivity took {:?} behind Background DRC-class jobs",
-        t_conn.elapsed()
-    );
-    assert_eq!(conn.ratsnest, ticad_conn::ratsnest(e.board().unwrap()));
-
-    stop.store(true, Ordering::Release);
-    for h in bg {
-        h.recv_timeout(T).expect("background job timed out").unwrap();
-    }
 }

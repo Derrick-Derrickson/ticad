@@ -4,9 +4,9 @@
 //! stage whose dependencies have no result yet for the new revision is cancelled, and every
 //! stage without dependencies is spawned as a job (defaulting to [`JobClass::Pipeline`]) keyed by
 //! its stage key, which supersedes a still-running job of the same stage. A stage job reads the
-//! it starts (so it sees the results of its dependencies), runs, and hands its result back. The
-//! result is attached to the newest snapshot only if it is still for the revision the job ran
-//! on (see [`Latest::attach_if_current`]); a finished stage then starts its dependents.
+//! newest snapshot when it starts (so it sees the results of its dependencies), runs, and hands its
+//! result back. The result is attached to the newest snapshot only if it is still for the revision
+//! the job ran on (see [`Latest::attach_if_current`]); a finished stage then starts its dependents.
 //!
 //! A stage restarts from the union of the changes since its last published result, and gets that
 //! result back as `previous`, so it can keep what did not change.
