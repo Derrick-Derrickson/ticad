@@ -27,7 +27,7 @@ use winit::window::{Window, WindowId};
 use crate::a11y::{FocusManager, FrameRegions};
 use crate::latency::{DEFAULT_PROBE_CAPACITY, ShellLatency};
 use crate::live::{Live, Remote};
-use crate::scale::{register_scale_prefs, DisplayScale};
+use crate::scale::{DisplayScale, register_scale_prefs};
 use crate::tokens::{PortalColorScheme, ThemeMode, ThemeResolver, Tokens};
 
 /// A dockable panel that later tasks register without editing `app.rs` (ARCH_UI_002).
@@ -174,8 +174,8 @@ impl ShellState {
             let _ = ph.register_schema(register_scale_prefs);
             scale.sync_from_prefs(ph);
         }
-        let ui_tokens =
-            Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
+        let ui_tokens = Tokens::for_theme(theme_resolver.resolve())
+            .with_font_scale(scale.effective_font_scale());
         Self {
             handle,
             snapshot,
@@ -412,6 +412,8 @@ pub struct Shell {
     pub palette: crate::palette::CommandPalette,
     pub menus: crate::menus::MenuChrome,
     pub menubar_visible: bool,
+    prev_menubar_visible: bool,
+    menubar_restored_once: bool,
 }
 
 impl Shell {
@@ -452,6 +454,8 @@ impl Shell {
             palette: crate::palette::CommandPalette::new(),
             menus: crate::menus::MenuChrome::new(),
             menubar_visible: true,
+            prev_menubar_visible: true,
+            menubar_restored_once: false,
         }
     }
 
@@ -598,6 +602,20 @@ impl Shell {
         let status_bar_h = (22.0_f32).max(self.state.ui_tokens.text_body.size + 8.0);
         let command_line_h = (24.0_f32).max(self.state.ui_tokens.text_mono.size + 8.0);
 
+        // Toggle menubar visibility via Ctrl+M when no text field has keyboard focus (UIG-010).
+        if !text_input_focused(root.ctx())
+            && root
+                .ctx()
+                .input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::M))
+        {
+            self.menubar_visible = !self.menubar_visible;
+        }
+        if self.menubar_visible && !self.prev_menubar_visible {
+            self.menubar_restored_once = true;
+        }
+        self.state.status.show_menubar_hint = !self.menubar_visible && !self.menubar_restored_once;
+        self.prev_menubar_visible = self.menubar_visible;
+
         // 1. Menubar (UIG-007, UIG-008, UIG-010)
         if self.menubar_visible {
             let r = egui::Panel::top("menubar")
@@ -608,7 +626,8 @@ impl Shell {
                         if let Some(slot) = &mut self.menubar_slot {
                             slot(ui, &mut self.state);
                         } else {
-                            self.menus.draw_menubar(ui, &mut self.state);
+                            self.menus
+                                .draw_menubar(ui, &mut self.state, &mut self.menubar_visible);
                         }
                     });
                     crate::a11y::label_response(
@@ -635,7 +654,7 @@ impl Shell {
                         slot(ui, &mut self.state);
                     } else {
                         self.menus
-                            .draw_toolbar(ui, &mut self.state, !self.menubar_visible);
+                            .draw_toolbar(ui, &mut self.state, &mut self.menubar_visible);
                     }
                 });
                 crate::a11y::label_response(
@@ -886,18 +905,19 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                 *self.view_for_draw = out.view;
                 *self.view_changed = out.view_changed;
 
-                let menu_hotkey = ui.ctx().input_mut(|i| {
-                    i.consume_key(egui::Modifiers::NONE, egui::Key::Menu)
-                        || i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10)
-                });
+                let text_focused = text_input_focused(ui.ctx());
+                let focused_id = ui.ctx().memory(|m| m.focused());
+                let canvas_active =
+                    !text_focused && (out.response.has_focus() || focused_id.is_none());
                 if out.response.secondary_clicked() {
+                    out.response.request_focus();
                     let pos = out
                         .response
                         .interact_pointer_pos()
                         .unwrap_or_else(|| out.rect.center());
                     self.menus
                         .open_canvas_context_menu(pos, out.rect, self.state);
-                } else if menu_hotkey {
+                } else if canvas_active && consume_context_menu_hotkey(ui.ctx()) {
                     let pos = ui
                         .input(|i| i.pointer.hover_pos())
                         .filter(|p| out.rect.contains(*p))
@@ -923,9 +943,25 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                             && ui.input(|i| {
                                 i.pointer.button_released(egui::PointerButton::Secondary)
                             }));
+                    let text_focused = text_input_focused(ui.ctx());
+                    let focused_rect = if !text_focused {
+                        ui.ctx()
+                            .memory(|m| m.focused())
+                            .and_then(|fid| ui.ctx().read_response(fid))
+                            .map(|r| r.rect)
+                            .filter(|r| panel_rect.intersects(*r))
+                    } else {
+                        None
+                    };
+                    let panel_focused = resp.response.has_focus() || focused_rect.is_some();
                     if right_click {
                         let pos = ui
                             .input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()))
+                            .unwrap_or_else(|| panel_rect.center());
+                        self.menus.open_panel_context_menu(pos, self.state);
+                    } else if panel_focused && consume_context_menu_hotkey(ui.ctx()) {
+                        let pos = focused_rect
+                            .map(|r| r.center())
                             .unwrap_or_else(|| panel_rect.center());
                         self.menus.open_panel_context_menu(pos, self.state);
                     }
@@ -940,6 +976,18 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
         }
         egui_tiles::UiResponse::None
     }
+}
+
+fn text_input_focused(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.focused())
+        .is_some_and(|fid| egui::TextEdit::load_state(ctx, fid).is_some())
+}
+
+fn consume_context_menu_hotkey(ctx: &egui::Context) -> bool {
+    ctx.input_mut(|i| {
+        i.consume_key(egui::Modifiers::NONE, egui::Key::Menu)
+            || i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10)
+    })
 }
 
 /// Tracks whether a frame needs to be drawn and presented (UIG-109: redraw on input or change only).
@@ -1118,9 +1166,7 @@ impl Core {
             want_canvas = wc;
             view_for_draw = vd;
             view_changed = vc;
-            shell
-                .menus
-                .draw_context_menu(root.ctx(), &mut shell.state);
+            shell.menus.draw_context_menu(root.ctx(), &mut shell.state);
             shell
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
@@ -1293,9 +1339,12 @@ impl App {
         };
         let view = frame.texture.create_view(&Default::default());
         let state_changed = self.shell.state.poll_changes();
-        let (out, egui_next_repaint) =
-            g.core
-                .run(&mut self.shell, raw, &view, [g.config.width, g.config.height]);
+        let (out, egui_next_repaint) = g.core.run(
+            &mut self.shell,
+            raw,
+            &view,
+            [g.config.width, g.config.height],
+        );
         g.egui_state.handle_platform_output(&g.window, out);
         g.core.gpu.queue.present(frame);
         self.shell.latency.on_presented();
@@ -1456,7 +1505,10 @@ impl ApplicationHandler for App {
         {
             g.window.request_redraw();
         }
-        let deadline = match (self.shell.state.next_watch_poll(), self.redraw.next_repaint()) {
+        let deadline = match (
+            self.shell.state.next_watch_poll(),
+            self.redraw.next_repaint(),
+        ) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
@@ -1621,7 +1673,10 @@ impl HeadlessShell {
 
     /// Set the simulated display scale factor (`pixels_per_point`) for headless high-DPI testing.
     pub fn set_scale_factor(&mut self, scale: f32) {
-        let s = scale.clamp(crate::scale::MIN_SCALE_FACTOR, crate::scale::MAX_SCALE_FACTOR);
+        let s = scale.clamp(
+            crate::scale::MIN_SCALE_FACTOR,
+            crate::scale::MAX_SCALE_FACTOR,
+        );
         self.scale_factor = s;
         self.shell.state.sync_scale(s);
         self.redraw.mark_change();
@@ -1783,9 +1838,7 @@ impl HeadlessShell {
             .or_default()
             .native_pixels_per_point = Some(ppp);
         let state_changed = self.shell.state.poll_changes();
-        let (_out, egui_next_repaint) =
-            self.core
-                .run(&mut self.shell, raw, &self.view, self.size);
+        let (_out, egui_next_repaint) = self.core.run(&mut self.shell, raw, &self.view, self.size);
         self.shell.latency.on_presented();
         self.redraw
             .record_presented(self.core.canvas_dirty, egui_next_repaint, state_changed);

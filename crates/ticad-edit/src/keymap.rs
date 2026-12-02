@@ -529,6 +529,7 @@ pub struct Keymap {
     pending_context: Option<Context>,
     last_press: Option<Instant>,
     timeout: Option<Duration>,
+    generation: u64,
 }
 
 impl Default for Keymap {
@@ -563,7 +564,13 @@ impl Keymap {
             pending_context: None,
             last_press: None,
             timeout: None,
+            generation: 0,
         }
+    }
+
+    /// Monotonic counter incremented whenever effective bindings change.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn preset_name(&self) -> &str {
@@ -621,6 +628,7 @@ impl Keymap {
             self.overrides_bind.insert((ctx, seq), cmd.clone());
         }
         self.effective.insert((ctx, seq), cmd);
+        self.generation = self.generation.wrapping_add(1);
     }
 
     /// Bind `(ctx, seq)` to `cmd`. Refuses duplicates and prefix conflicts (UIG-070).
@@ -649,6 +657,7 @@ impl Keymap {
             if self.preset_bindings.contains_key(&(ctx, seq)) {
                 self.overrides_unbind.insert((ctx, seq));
             }
+            self.generation = self.generation.wrapping_add(1);
         }
         existed
     }

@@ -6,15 +6,12 @@ mod common;
 use std::collections::HashMap;
 use ticad_edit::context::SelectionState;
 use ticad_edit::tool::{Input, Overlay, Tool, ToolStep};
-use ticad_edit::{
-    CommandSpec, ContextSpec, MenuModel, Node, Registry,
-};
+use ticad_edit::{CommandSpec, ContextSpec, MenuModel, Node, Registry};
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
 use ticad_model::units::Point;
 use ticad_ui::menus::{
-    command_tooltip, format_tooltip_text, normalize_guide_menus, ToolEntry, ToolStage,
-    GUIDE_MENUS,
+    GUIDE_MENUS, ToolEntry, ToolStage, command_tooltip, format_tooltip_text, normalize_guide_menus,
 };
 use ticad_ui::testkit::UiTestKit;
 
@@ -291,14 +288,15 @@ fn req_ui_195_right_click_and_hotkey_open_context_menu_for_object_selection_and_
     engine.set_dispatch(std::sync::Arc::new(reg));
 
     // Copy corpus board to a temp dir so corpus/boards stays untouched.
-    let temp_dir = std::env::temp_dir().join(format!(
-        "ticad-ui-menus-195-{}",
-        std::process::id()
-    ));
+    let temp_dir = std::env::temp_dir().join(format!("ticad-ui-menus-195-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp_dir);
     std::fs::create_dir_all(&temp_dir).unwrap();
     let board_copy = temp_dir.join("ecc83-pp.kicad_pcb");
-    std::fs::copy(common::corpus_board("ecc83/ecc83-pp.kicad_pcb"), &board_copy).unwrap();
+    std::fs::copy(
+        common::corpus_board("ecc83/ecc83-pp.kicad_pcb"),
+        &board_copy,
+    )
+    .unwrap();
     engine.open(&board_copy).expect("open copied corpus board");
 
     let mut kit = UiTestKit::with_engine(engine, UiTestKit::DEFAULT_SIZE)
@@ -502,7 +500,10 @@ fn req_ui_268_hover_shows_tooltip_with_description_and_hotkey() {
         .into_iter()
         .find(|n| !tb_bounds.intersects(n.bounds.unwrap_or(egui::Rect::NOTHING)))
         .expect("Run Tip Action menu entry visible in open Tools menu");
-    hover_at(&mut kit, menu_item.bounds.expect("menu entry bounds").center());
+    hover_at(
+        &mut kit,
+        menu_item.bounds.expect("menu entry bounds").center(),
+    );
     let menu_tip = kit
         .shell()
         .menus
@@ -518,12 +519,16 @@ fn req_ui_268_hover_shows_tooltip_with_description_and_hotkey() {
 
     // 3. Rebind the command and verify the tooltip updates to the new hotkey.
     let mut bind_params = Params::new();
-    bind_params.0.insert("context".into(), Value::Text("canvas".into()));
-    bind_params.0.insert("key".into(), Value::Text("Ctrl+Alt+T".into()));
-    bind_params.0.insert("command".into(), Value::Text("test.tip_action".into()));
-    kit.shell_mut()
-        .state
-        .send_command("keys.bind", bind_params);
+    bind_params
+        .0
+        .insert("context".into(), Value::Text("canvas".into()));
+    bind_params
+        .0
+        .insert("key".into(), Value::Text("Ctrl+Alt+T".into()));
+    bind_params
+        .0
+        .insert("command".into(), Value::Text("test.tip_action".into()));
+    kit.shell_mut().state.send_command("keys.bind", bind_params);
     kit.step_frames(6);
 
     hover_at(&mut kit, tb_bounds.center());
@@ -554,17 +559,158 @@ fn toolbox_shows_registered_tools_and_checks_active_tool() {
     });
     kit.render_initial();
 
+    let toolbox_rect = kit.regions().toolbox.expect("toolbox region present");
     let select_btn = kit
-        .find_by_name("Select")
+        .find_all_by_name("Select")
+        .into_iter()
+        .find(|n| n.bounds.is_some_and(|b| toolbox_rect.intersects(b)))
         .expect("Select tool button present in toolbox");
     let route_btn = kit
-        .find_by_name("Route")
+        .find_all_by_name("Route")
+        .into_iter()
+        .find(|n| n.bounds.is_some_and(|b| toolbox_rect.intersects(b)))
         .expect("Route tool button present in toolbox");
-    let toolbox_rect = kit.regions().toolbox.expect("toolbox region present");
     assert!(toolbox_rect.intersects(select_btn.bounds.expect("Select bounds")));
-    assert!(toolbox_rect.intersects(route_btn.bounds.expect("Route bounds")));
+    let route_bounds = route_btn.bounds.expect("Route bounds");
+    assert!(toolbox_rect.intersects(route_bounds));
 
     // Clicking Route makes it the active tool.
-    kit.click_by_name("Route").expect("click Route tool");
+    kit.click_pos(route_bounds.center());
     assert_eq!(kit.shell().state.active_tool, "Route");
+}
+
+#[test]
+fn menubar_toggle_and_status_hint() {
+    let mut kit = common::start_shell(UiTestKit::DEFAULT_SIZE);
+    kit.render_initial();
+    assert!(kit.shell().menubar_visible);
+    assert!(kit.regions().menubar.is_some());
+
+    // Open Settings -> Show Menubar to hide the menubar (UIG-010).
+    kit.click_by_name("Settings").expect("open Settings menu");
+    kit.click_by_name("Show Menubar")
+        .expect("toggle Show Menubar off");
+    assert!(!kit.shell().menubar_visible);
+    assert!(kit.regions().menubar.is_none());
+    assert!(kit.find_by_name("Menu").is_some());
+    assert!(kit.shell().state.status.show_menubar_hint);
+    assert!(
+        collect_menu_texts(&kit)
+            .iter()
+            .any(|s| s.contains("Ctrl+M") && s.contains("Show Menubar")),
+        "status bar must explain how to show the menubar again"
+    );
+
+    // Restore via Ctrl+M -> menubar returns and status bar hint disappears.
+    kit.feed_event(key_event(egui::Key::M, egui::Modifiers::CTRL));
+    kit.settle();
+    assert!(kit.shell().menubar_visible);
+    assert!(kit.regions().menubar.is_some());
+    assert!(!kit.shell().state.status.show_menubar_hint);
+    assert!(
+        !collect_menu_texts(&kit)
+            .iter()
+            .any(|s| s.contains("Menubar hidden")),
+        "status bar hint must clear once menubar is restored"
+    );
+
+    // Hiding a second time does not show the hint again ("until the user does so once").
+    kit.feed_event(key_event(egui::Key::M, egui::Modifiers::CTRL));
+    kit.settle();
+    assert!(!kit.shell().menubar_visible);
+    assert!(!kit.shell().state.status.show_menubar_hint);
+}
+
+#[test]
+fn late_registered_command_appears_in_menus() {
+    let mut kit = common::start_shell(UiTestKit::DEFAULT_SIZE);
+    kit.render_initial();
+
+    // Swap in a registry with an extra command after the first frame (simulating plugin_reload).
+    let mut engine2 = ticad_dsl::front_end_engine();
+    let mut reg2 = ticad_edit::commands::registry();
+    let mut late = CommandSpec::new("test.late_plugin_cmd", "Late Plugin Action");
+    late.description = "Added after startup.".into();
+    late.keywords = vec!["late".into()];
+    late.menu = Some("Tools/Late Plugin Action".into());
+    late.example = Some("test.late_plugin_cmd".into());
+    late.read_only = true;
+    reg2.register(late, Box::new(|_, _| Reply::text("ok")))
+        .expect("register late command");
+    engine2.set_dispatch(std::sync::Arc::new(reg2));
+
+    kit.shell_mut().state.handle = ticad_engine::handle::EngineHandle::spawn(engine2);
+    kit.feed_event(egui::Event::PointerMoved(egui::pos2(10.0, 10.0)));
+    kit.settle();
+
+    let mut counts = HashMap::new();
+    count_commands_in_tree(kit.shell().menus.menu_tree(), &mut counts);
+    assert_eq!(
+        counts.get("test.late_plugin_cmd").copied().unwrap_or(0),
+        1,
+        "command registered after first frame must appear in menu tree"
+    );
+}
+
+struct FocusTestPanel {
+    cmd_text: String,
+}
+
+impl ticad_ui::app::Panel for FocusTestPanel {
+    fn id(&self) -> &str {
+        "focus_panel"
+    }
+
+    fn title(&self) -> &str {
+        "Focus Panel"
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _state: &mut ticad_ui::app::ShellState) {
+        let btn = ui.button("Panel Button");
+        ticad_ui::a11y::label_response(&btn, egui::accesskit::Role::Button, "Panel Button");
+        let input = ui.text_edit_singleline(&mut self.cmd_text);
+        ticad_ui::a11y::label_response(&input, egui::accesskit::Role::TextInput, "Panel Input");
+    }
+}
+
+#[test]
+fn panel_and_text_field_menu_key_handling() {
+    let mut engine = ticad_dsl::front_end_engine();
+    let mut reg = ticad_edit::commands::registry();
+    register_test_context_commands(&mut reg);
+    engine.set_dispatch(std::sync::Arc::new(reg));
+
+    let mut kit =
+        UiTestKit::with_engine(engine, UiTestKit::DEFAULT_SIZE).expect("UiTestKit starts");
+    kit.shell_mut().add_panel(
+        Box::new(FocusTestPanel {
+            cmd_text: String::new(),
+        }),
+        ticad_ui::app::DockSide::Trailing,
+    );
+    kit.render_initial();
+
+    // F6 twice: Canvas -> Panel ("Panel Button"), then Menu key opens panel context menu.
+    kit.feed_event(key_event(egui::Key::F6, egui::Modifiers::NONE));
+    kit.settle();
+    kit.feed_event(key_event(egui::Key::F6, egui::Modifiers::NONE));
+    kit.settle();
+    kit.feed_event(key_event(egui::Key::Menu, egui::Modifiers::NONE));
+    kit.settle();
+    assert!(
+        kit.shell().menus.is_context_menu_open(),
+        "Menu key in panel must open panel context menu"
+    );
+    kit.feed_event(key_event(egui::Key::Escape, egui::Modifiers::NONE));
+    kit.settle();
+
+    // Tab to the text input, then press Shift+F10 -> must NOT open canvas/panel context menu.
+    kit.feed_event(key_event(egui::Key::Tab, egui::Modifiers::NONE));
+    kit.settle();
+    kit.feed_event(key_event(egui::Key::F10, egui::Modifiers::SHIFT));
+    kit.settle();
+    assert!(
+        !kit.shell().menus.is_context_menu_open(),
+        "Shift+F10 in text input must not open context menu"
+    );
 }

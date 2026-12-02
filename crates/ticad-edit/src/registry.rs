@@ -69,6 +69,7 @@ pub struct Registry {
     prefs: PrefsHandle,
     theme: ThemeHandle,
     language: LanguageHandle,
+    generation: u64,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -130,6 +131,11 @@ impl Registry {
         self.language.clone()
     }
 
+    /// Monotonic counter incremented whenever a command is registered.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
     pub fn register(&mut self, spec: CommandSpec, handler: Handler) -> Result<(), String> {
         self.register_with(spec, handler, None)
@@ -149,6 +155,7 @@ impl Registry {
         }
         let palette = crate::palette::PaletteEntry::new(&spec);
         self.entries.insert(spec.id.clone(), Entry { spec, palette, handler, enabled });
+        self.generation = self.generation.wrapping_add(1);
         Ok(())
     }
 
