@@ -308,7 +308,7 @@ fn resolved_clearance(b: &Board, id: ItemId) -> Option<Nm> {
         ItemKind::Pad => {
             let fp = b.footprints.nth(i)?;
             let p = fp.pads.get(id.sub as usize)?;
-            (ItemRef::Pad { fp: id.index, pad: id.sub as u32 }, p.net, pad_prims(p))
+            (ItemRef::Pad { fp: id.index, pad: id.sub }, p.net, pad_prims(p))
         }
         ItemKind::Zone => {
             let z = b.zones.nth(i)?;

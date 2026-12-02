@@ -422,7 +422,7 @@ pub fn parse_outputs(
 ) -> Result<Vec<OutputDef>, String> {
     let doc: SpannedConfig = toml::from_str(src).map_err(|e| {
         let offset = e.span().map_or(0, |r| r.start);
-        format_loc(path, src, offset, &e.message().to_string())
+        format_loc(path, src, offset, e.message())
     })?;
 
     let mut defs = Vec::with_capacity(doc.output.len());

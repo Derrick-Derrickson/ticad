@@ -125,20 +125,20 @@ fn prefs_migrates_older_version() {
 
     // v1 -> v2: rename display.antialias -> display.anti_alias
     schema.add_migration(1, 2, Arc::new(|tbl| {
-        if let Some(toml::Value::Table(display)) = tbl.get_mut("display") {
-            if let Some(v) = display.remove("antialias") {
-                display.insert("anti_alias".into(), v);
-            }
+        if let Some(toml::Value::Table(display)) = tbl.get_mut("display")
+            && let Some(v) = display.remove("antialias")
+        {
+            display.insert("anti_alias".into(), v);
         }
         Ok(())
     }));
 
     // v2 -> v3: convert display.grid_opacity from 0..100 integer percent to 0.0..1.0 float
     schema.add_migration(2, 3, Arc::new(|tbl| {
-        if let Some(toml::Value::Table(display)) = tbl.get_mut("display") {
-            if let Some(toml::Value::Integer(pct)) = display.get("grid_opacity").cloned() {
-                display.insert("grid_opacity".into(), toml::Value::Float(pct as f64 / 100.0));
-            }
+        if let Some(toml::Value::Table(display)) = tbl.get_mut("display")
+            && let Some(toml::Value::Integer(pct)) = display.get("grid_opacity").cloned()
+        {
+            display.insert("grid_opacity".into(), toml::Value::Float(pct as f64 / 100.0));
         }
         Ok(())
     }));

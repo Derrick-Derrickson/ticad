@@ -124,11 +124,8 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             let mut r = Rect::EMPTY;
             for item_ref in items {
                 if let Some(item) = crate::ops::find_item(b, item_ref) {
-                    if let Some(ir) = item_bounds(&item) {
-                        r = r.union(&ir);
-                    } else {
-                        return None;
-                    }
+                    let ir = item_bounds(&item)?;
+                    r = r.union(&ir);
                 }
             }
             r

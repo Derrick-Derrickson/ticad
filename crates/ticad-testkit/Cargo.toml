@@ -9,6 +9,7 @@ ticad-core = { path = "../ticad-core" }
 ticad-edit = { path = "../ticad-edit" }
 ticad-model = { path = "../ticad-model" }
 ticad-engine = { path = "../ticad-engine" }
+ticad-project = { path = "../ticad-project" }
 ticad-dsl = { path = "../ticad-dsl" }
 ticad-mcp = { path = "../ticad-mcp" }
 ticad-rules = { path = "../ticad-rules" }
