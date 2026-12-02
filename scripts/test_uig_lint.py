@@ -123,3 +123,90 @@ class UigLintTest(unittest.TestCase):
             rc, out, _ = run_lint(["--root", str(root)])
             self.assertEqual(rc, 1)
             self.assertIn("UIG-127", out)
+
+    def test_cfg_test_without_braces_does_not_skip_next_item(self):
+        """#[cfg(test)] on `mod tests;` or `use ...;` must not swallow following items."""
+        for item in ("mod tests;", "use crate::x;"):
+            with self.subTest(item=item), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                make_fixture(
+                    root,
+                    {
+                        "crates/ticad-ui/src/lib.rs": "\n".join(
+                            [
+                                "#[cfg(test)]",
+                                item,
+                                "",
+                                "fn draw(ui: &mut egui::Ui) {",
+                                '    ui.label("Hardcoded");',
+                                "    let _c = egui::Color32::RED;",
+                                "}",
+                                "",
+                                "#[cfg(test)]",
+                                "mod inline_tests {",
+                                "    fn t() { let _c = egui::Color32::BLUE; }",
+                                "}",
+                            ]
+                        )
+                        + "\n",
+                    },
+                )
+                rc, out, _ = run_lint(["--root", str(root)])
+                self.assertEqual(rc, 1, out)
+                self.assertIn("crates/ticad-ui/src/lib.rs:5: UIG-127", out)
+                self.assertIn("crates/ticad-ui/src/lib.rs:6: UIG-027", out)
+                self.assertNotIn("lib.rs:11:", out)
+
+    def test_multiline_calls_are_checked(self):
+        """Calls formatted across multiple lines still trigger UIG-127 and support waivers."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_fixture(
+                root,
+                {
+                    "crates/ticad-ui/src/multi.rs": "\n".join(
+                        [
+                            "fn draw(ui: &mut egui::Ui) {",
+                            "    ui.label(",
+                            '        "Hardcoded",',
+                            "    );",
+                            "    ui.label(",
+                            '        "Waived", // UIG-127',
+                            "    );",
+                            "}",
+                        ]
+                    )
+                    + "\n",
+                },
+            )
+            rc, out, _ = run_lint(["--root", str(root)])
+            self.assertEqual(rc, 1, out)
+            self.assertIn("crates/ticad-ui/src/multi.rs:2: UIG-127", out)
+            self.assertNotIn("multi.rs:5:", out)
+
+    def test_advanced_rule_matches_label_named_advanced_only(self):
+        """UIG-104 flags labels named 'Advanced', not phrases containing 'advanced'."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_fixture(
+                root,
+                {
+                    "crates/ticad-ui/src/adv.rs": "\n".join(
+                        [
+                            "fn draw(ui: &mut egui::Ui) {",
+                            '    ui.collapsing("Advanced", |_| {}); // UIG-127',
+                            '    ui.collapsing("Advanced routing options", |_| {}); // UIG-127',
+                            "}",
+                        ]
+                    )
+                    + "\n",
+                    "crates/ticad-ui/locales/en.ftl": (
+                        "cmd-route-desc = Set advanced routing options.\n"
+                    ),
+                },
+            )
+            rc, out, _ = run_lint(["--root", str(root)])
+            self.assertEqual(rc, 1, out)
+            self.assertIn("adv.rs:2: UIG-104", out)
+            self.assertNotIn("adv.rs:3:", out)
+            self.assertNotIn("en.ftl", out)

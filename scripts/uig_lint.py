@@ -4,7 +4,8 @@
 Checked rules:
   UIG-027  No colour literals outside token and theme files.
   UIG-104  No label named "Advanced".
-  UIG-120  Menu and button labels follow ellipsis rules ('…', not '...'; no '…' on menu buttons).
+  UIG-120  Menu and button labels follow ellipsis rules ('…', not '...'; no '…' on menu buttons;
+           whether a CommandSpec menu label needs '…' from its params is not checked).
   UIG-121  Interactive labels are at most 4 words and 30 characters in English.
   UIG-127  No user-visible string literals outside tr!.
 
@@ -12,6 +13,7 @@ False positives can be waived only with a comment naming the rule (e.g. `// UIG-
 Usage: uig_lint.py [--root DIR ...] [--selftest]
 """
 import argparse
+import bisect
 import re
 import sys
 import tempfile
@@ -50,7 +52,7 @@ FORMAT_CALL_RE = re.compile(
 )
 
 SPEC_MENU_RE = re.compile(r'\.menu\s*=\s*Some\(\s*"([^"]*)"')
-ADVANCED_RE = re.compile(r'\badvanced\b', re.IGNORECASE)
+ADVANCED_RE = re.compile(r'^\s*advanced\s*[….:]*\s*$', re.IGNORECASE)
 RULE_TAG_RE = re.compile(r'\bUIG-\d{3}\b')
 FTL_INTERACTIVE_KEY_RE = re.compile(r'^(?:cmd-[a-z0-9-]+-title|menu-[a-z0-9-]+|btn-[a-z0-9-]+)$')
 
@@ -107,16 +109,19 @@ def check_interactive_label(
 def scan_rust_file(path: Path, rel: Path) -> list[str]:
     errs = []
     token_file = is_token_or_theme_file(rel)
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    code_lines: list[str] = []
+    waived_by_line: dict[int, set[str]] = {}
     prev_comment_waivers: set[str] = set()
     in_cfg_test = False
     pending_cfg_test = False
     test_brace_depth = 0
 
-    for lineno, raw in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+    for lineno, raw in enumerate(lines, 1):
         code, comment = split_rust_comment(raw)
         stripped = code.strip()
 
-        # Skip #[cfg(test)] blocks in src/ files.
+        # Skip #[cfg(test)] items in src/ files.
         if not in_cfg_test:
             if stripped.startswith("#[cfg(test)]"):
                 pending_cfg_test = True
@@ -129,50 +134,85 @@ def scan_rust_file(path: Path, rel: Path) -> list[str]:
                     test_brace_depth = opens - closes
                     if test_brace_depth <= 0:
                         in_cfg_test = False
+                elif stripped.endswith(";"):
+                    pending_cfg_test = False
+                code_lines.append("")
+                waived_by_line[lineno] = set()
+                prev_comment_waivers = set()
                 continue
         else:
             test_brace_depth += code.count("{") - code.count("}")
             if test_brace_depth <= 0:
                 in_cfg_test = False
+            code_lines.append("")
+            waived_by_line[lineno] = set()
+            prev_comment_waivers = set()
             continue
 
         line_waivers = set(RULE_TAG_RE.findall(comment))
-        waived = prev_comment_waivers | line_waivers
+        waived_by_line[lineno] = prev_comment_waivers | line_waivers
         prev_comment_waivers = line_waivers if not stripped else set()
+        code_lines.append(code)
 
-        if not stripped:
-            continue
+    clean_text = "\n".join(code_lines)
+    line_starts: list[int] = [0]
+    for ln in code_lines[:-1]:
+        line_starts.append(line_starts[-1] + len(ln) + 1)
 
-        # UIG-027: colour literals outside token and theme files
-        if not token_file and "UIG-027" not in waived:
-            if any(p.search(code) for p in COLOUR_PATTERNS):
-                errs.append(f"{rel}:{lineno}: UIG-027: colour literal outside token/theme file")
+    def offset_to_line(offset: int) -> int:
+        return bisect.bisect_right(line_starts, offset)
 
-        # UIG-127: format! passed directly to a UI text widget
-        if "UIG-127" not in waived and FORMAT_CALL_RE.search(code):
+    def match_waivers(m: re.Match[str]) -> set[str]:
+        start_line = offset_to_line(m.start())
+        end_line = offset_to_line(max(m.start(), m.end() - 1))
+        waived: set[str] = set()
+        for ln in range(start_line, end_line + 1):
+            waived |= waived_by_line.get(ln, set())
+        return waived
+
+    # UIG-027: colour literals outside token and theme files
+    if not token_file:
+        reported_027_lines: set[int] = set()
+        for pat in COLOUR_PATTERNS:
+            for m in pat.finditer(clean_text):
+                lineno = offset_to_line(m.start())
+                if lineno in reported_027_lines:
+                    continue
+                if "UIG-027" not in match_waivers(m):
+                    reported_027_lines.add(lineno)
+                    errs.append(f"{rel}:{lineno}: UIG-027: colour literal outside token/theme file")
+
+    # UIG-127: format! passed directly to a UI text widget
+    for m in FORMAT_CALL_RE.finditer(clean_text):
+        if "UIG-127" not in match_waivers(m):
+            lineno = offset_to_line(m.start())
             errs.append(f"{rel}:{lineno}: UIG-127: user-visible formatted string outside tr!")
 
-        # Widget text calls: UIG-127, UIG-104, UIG-120, UIG-121
-        for regex, is_interactive, is_menu_button in TEXT_CALL_SPECS:
-            for m in regex.finditer(code):
-                label = m.group(1)
-                if "UIG-127" not in waived:
-                    errs.append(f"{rel}:{lineno}: UIG-127: user-visible string literal {label!r} outside tr!")
-                if ADVANCED_RE.search(label) and "UIG-104" not in waived:
-                    errs.append(f"{rel}:{lineno}: UIG-104: label must not be named 'Advanced' ({label!r})")
-                if is_interactive:
-                    errs.extend(check_interactive_label(rel, lineno, label, waived, is_menu_button))
+    # Widget text calls: UIG-127, UIG-104, UIG-120, UIG-121
+    for regex, is_interactive, is_menu_button in TEXT_CALL_SPECS:
+        for m in regex.finditer(clean_text):
+            lineno = offset_to_line(m.start())
+            waived = match_waivers(m)
+            label = m.group(1)
+            if "UIG-127" not in waived:
+                errs.append(f"{rel}:{lineno}: UIG-127: user-visible string literal {label!r} outside tr!")
+            if ADVANCED_RE.search(label) and "UIG-104" not in waived:
+                errs.append(f"{rel}:{lineno}: UIG-104: label must not be named 'Advanced' ({label!r})")
+            if is_interactive:
+                errs.extend(check_interactive_label(rel, lineno, label, waived, is_menu_button))
 
-        # CommandSpec menu paths: UIG-104, UIG-120, UIG-121
-        for m in SPEC_MENU_RE.finditer(code):
-            menu_path = m.group(1)
-            for seg in menu_path.split("/"):
-                seg = seg.strip()
-                if not seg:
-                    continue
-                if ADVANCED_RE.search(seg) and "UIG-104" not in waived:
-                    errs.append(f"{rel}:{lineno}: UIG-104: menu label must not be named 'Advanced' ({seg!r})")
-                errs.extend(check_interactive_label(rel, lineno, seg, waived))
+    # CommandSpec menu paths: UIG-104, UIG-120, UIG-121
+    for m in SPEC_MENU_RE.finditer(clean_text):
+        lineno = offset_to_line(m.start())
+        waived = match_waivers(m)
+        menu_path = m.group(1)
+        for seg in menu_path.split("/"):
+            seg = seg.strip()
+            if not seg:
+                continue
+            if ADVANCED_RE.search(seg) and "UIG-104" not in waived:
+                errs.append(f"{rel}:{lineno}: UIG-104: menu label must not be named 'Advanced' ({seg!r})")
+            errs.extend(check_interactive_label(rel, lineno, seg, waived))
 
     return errs
 
