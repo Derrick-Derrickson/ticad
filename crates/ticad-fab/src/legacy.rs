@@ -5,7 +5,7 @@
 
 use crate::framework::{Generator, OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
 use crate::outputs::{render_output, OutputSpec};
-use crate::{excellon, layer_gerber, position_csv, work_items};
+use crate::{excellon_with_allowance, layer_gerber, position_csv, work_items};
 use serde::Deserialize;
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_model::LayerId;
@@ -89,6 +89,7 @@ impl Generator for ExcellonGenerator {
     fn settings(&self) -> Schema {
         Schema::new()
             .field("plated", SettingKind::Bool, "Emit only PTH (true) or NPTH (false); omit for both")
+            .field("plating_allowance", SettingKind::Float, "Plating allowance in mm added to finished size for plated holes")
             .field("name", SettingKind::Text, "Optional output label")
     }
 
@@ -101,13 +102,17 @@ impl Generator for ExcellonGenerator {
         let b = &snapshot.board;
         let name = &snapshot.name;
         let which = settings.get_bool("plated");
+        let allowance_nm = settings
+            .get_float("plating_allowance")
+            .map(|mm| (mm * 1_000_000.0).round() as ticad_model::Nm)
+            .unwrap_or(0);
         let jobs: Vec<bool> = match which {
             Some(p) => vec![p],
             None => vec![true, false],
         };
         let rendered: Vec<(String, String)> = par_items(&jobs, &NoCtx, |_, &plated, _| {
             let suffix = if plated { "PTH" } else { "NPTH" };
-            (format!("{name}-{suffix}.drl"), excellon(b, plated))
+            (format!("{name}-{suffix}.drl"), excellon_with_allowance(b, plated, allowance_nm))
         })
         .expect("no cancellation");
 
