@@ -11,7 +11,7 @@
 
 use crate::command::{Dispatch, Params};
 use crate::{Engine, Finish, Reply};
-use arc_swap::ArcSwapOption;
+use arc_swap::{ArcSwap, ArcSwapOption};
 use std::any::Any;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -67,12 +67,14 @@ struct Published {
     dispatch: ArcSwapOption<Arc<dyn Dispatch>>,
     /// The file of the current board (None: no board, or one that has no file).
     path: ArcSwapOption<std::path::PathBuf>,
+    /// The background job scheduler used by the engine.
+    jobs: ArcSwap<ticad_core::jobs::Jobs>,
 }
 
 impl EngineHandle {
     /// Move `engine` onto a new commit thread and return a handle to it.
     pub fn spawn(engine: Engine) -> EngineHandle {
-        let published = Arc::new(Published { latest: ArcSwapOption::new(current(&engine)), dispatch: ArcSwapOption::new(engine.dispatcher().map(Arc::new)), path: ArcSwapOption::new(engine.board_path().map(Arc::new)) });
+        let published = Arc::new(Published { latest: ArcSwapOption::new(current(&engine)), dispatch: ArcSwapOption::new(engine.dispatcher().map(Arc::new)), path: ArcSwapOption::new(engine.board_path().map(Arc::new)), jobs: ArcSwap::from(engine.jobs()) });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
         thread::Builder::new()
@@ -164,6 +166,12 @@ impl EngineHandle {
         self.published.path.load_full().map(|p| (*p).clone())
     }
 
+    /// The background job scheduler used by the engine. Takes no lock and does not wait for the
+    /// commit thread.
+    pub fn jobs(&self) -> Arc<ticad_core::jobs::Jobs> {
+        self.published.jobs.load_full()
+    }
+
     /// Subscribe to the change sets of every later revision, in revision order. The commit
     /// thread answers the subscription, so this waits for it. None when no board is open.
     /// The subscription follows the board: after a `board.open` through this handle, the change
@@ -202,6 +210,7 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
     published.latest.store(now.clone());
     published.dispatch.store(engine.dispatcher().map(Arc::new));
     published.path.store(engine.board_path().map(Arc::new));
+    published.jobs.store(engine.jobs());
     subs.retain_mut(|sub| {
         while let Ok(cs) = sub.feed.try_recv() {
             if sub.out.send(cs).is_err() {

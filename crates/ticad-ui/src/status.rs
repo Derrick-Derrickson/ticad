@@ -129,9 +129,14 @@ impl StatusBarState {
 
     /// Show a one-sentence transient status message for 5 seconds (UIG-113 level 2).
     pub fn set_transient(&mut self, text: impl Into<String>) {
+        self.set_transient_for(text, TRANSIENT_MESSAGE_TTL);
+    }
+
+    /// Show a one-sentence transient status message for `ttl`.
+    pub fn set_transient_for(&mut self, text: impl Into<String>, ttl: Duration) {
         self.transient = Some(TransientMessage {
             text: text.into(),
-            expires_at: Instant::now() + TRANSIENT_MESSAGE_TTL,
+            expires_at: Instant::now() + ttl,
         });
     }
 

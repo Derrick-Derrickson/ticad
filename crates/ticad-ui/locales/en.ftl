@@ -95,3 +95,21 @@ msg-badge-error = Error
 
 # Button to dismiss a non-modal message bar
 msg-dismiss = Dismiss
+
+## Shell regions and accessibility (T2.036)
+
+region-menubar = Menu bar
+region-toolbar = Main toolbar
+region-tool-options = Tool options
+region-toolbox = Toolbox
+region-dock-area = Workspace
+region-bottom-dock = Bottom panels
+region-command-line = Command line
+region-status-bar = Status bar
+canvas-name = Board canvas
+tool-select = Select
+canvas-state = { $count ->
+    [one] Tool: { $tool }, 1 item selected
+   *[other] Tool: { $tool }, { $count } items selected
+}
+>>>>>>> main

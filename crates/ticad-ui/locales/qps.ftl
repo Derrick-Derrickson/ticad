@@ -96,3 +96,21 @@ msg-badge-error = [Ḗřřǿř ···]
 
 # Button to dismiss a non-modal message bar
 msg-dismiss = [Ɗīşḿīşş ····]
+
+## Shell regions and accessibility (T2.036)
+
+region-menubar = [Mḗƞŭ ƀȧř ···]
+region-toolbar = [Mȧīƞ ŧǿǿŀƀȧř ····]
+region-tool-options = [Ŧǿǿŀ ǿƥŧīǿƞş ····]
+region-toolbox = [Ŧǿǿŀƀǿẋ ···]
+region-dock-area = [Ẇǿřķşƥȧċḗ ····]
+region-bottom-dock = [Ɓǿŧŧǿḿ ƥȧƞḗŀş ····]
+region-command-line = [Ƈǿḿḿȧƞƌ ŀīƞḗ ····]
+region-status-bar = [Şŧȧŧŭş ƀȧř ····]
+canvas-name = [Ɓǿȧřƌ ċȧƞṽȧş ····]
+tool-select = [Şḗŀḗċŧ ···]
+canvas-state = { $count ->
+    [one] [Ŧǿǿŀ: { $tool }, 1 īŧḗḿ şḗŀḗċŧḗƌ ········]
+   *[other] [Ŧǿǿŀ: { $tool }, { $count } īŧḗḿş şḗŀḗċŧḗƌ ········]
+}
+>>>>>>> main

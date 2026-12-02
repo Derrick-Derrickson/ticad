@@ -305,3 +305,106 @@ fn status_fields_do_not_shift_when_delta_appears() {
         grid_after.min.x
     );
 }
+
+// Infrastructure test, no requirement (T2.006: transient message schedules wake and clears without input).
+#[test]
+fn transient_message_clears_without_input_when_ttl_expires() {
+    let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+
+    shell
+        .shell
+        .state
+        .status
+        .set_transient_for("DRC complete", Duration::from_millis(250));
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+        Duration::from_millis(100),
+    );
+    // Drain any immediate egui layout/hover settle frames before entering idle wait.
+    let mut t_ms = 116;
+    while shell.next_repaint().is_none() && t_ms < 200 {
+        if !shell.step_idle(Duration::from_millis(t_ms)) {
+            break;
+        }
+        t_ms += 16;
+    }
+    assert!(
+        shell.visible_strings().iter().any(|s| s == "DRC complete"),
+        "transient message missing after input frame: {:?}",
+        shell.visible_strings()
+    );
+    assert!(
+        shell.next_repaint().is_some(),
+        "shell did not schedule a repaint for transient message expiry"
+    );
+    assert!(
+        !shell.step_idle(Duration::from_millis(t_ms + 5)),
+        "idle shell should not redraw before transient expiry"
+    );
+
+    std::thread::sleep(Duration::from_millis(270));
+    assert!(
+        shell.step_idle(Duration::from_millis(t_ms + 280)),
+        "idle shell should redraw once transient expiry deadline arrives"
+    );
+    assert!(
+        !shell.visible_strings().iter().any(|s| s == "DRC complete"),
+        "transient message should clear without input after TTL: {:?}",
+        shell.visible_strings()
+    );
+    assert!(
+        shell.next_repaint().is_none(),
+        "no further repaint should be scheduled after transient clears"
+    );
+}
+
+// Infrastructure test, no requirement (T2.006 / UIG-110: default status bar auto-syncs background jobs).
+#[test]
+fn status_bar_auto_syncs_background_jobs() {
+    let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let job_handle = shell.shell.state.jobs().spawn_titled(
+        JobClass::Foreground,
+        "fill.auto",
+        "Filling Zones",
+        move |_ctx| {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        },
+    );
+    started_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("background job started");
+
+    // Without calling sync_from_jobs manually, the default status bar shows the job and Cancel button.
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+        Duration::from_millis(100),
+    );
+    let texts = shell.visible_strings().join("\n");
+    assert!(
+        texts.contains("Filling Zones"),
+        "auto-synced job missing from status bar: {texts}"
+    );
+    assert!(
+        shell.find_text_rect("Cancel").is_some(),
+        "Cancel button missing for auto-synced job: {texts}"
+    );
+
+    let _ = release_tx.send(());
+    let _ = job_handle.recv_timeout(Duration::from_secs(2));
+
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(12.0, 12.0)),
+        Duration::from_millis(150),
+    );
+    let after = shell.visible_strings().join("\n");
+    assert!(
+        !after.contains("Filling Zones"),
+        "finished job should clear automatically: {after}"
+    );
+}
