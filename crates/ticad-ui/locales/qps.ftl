@@ -72,3 +72,13 @@ canvas-state = { $count ->
     [one] [Ŧǿǿŀ: { $tool }, 1 īŧḗḿ şḗŀḗċŧḗƌ ········]
    *[other] [Ŧǿǿŀ: { $tool }, { $count } īŧḗḿş şḗŀḗċŧḗƌ ········]
 }
+
+## Command palette (T2.033)
+
+palette-search-hint = [Ŧẏƥḗ ȧ ċǿḿḿȧƞƌ ƞȧḿḗ, ķḗẏẇǿřƌ, ǿř ƌḗşċřīƥŧīǿƞ… ·······················]
+palette-no-matches = [Ńǿ ḿȧŧċħīƞɠ ċǿḿḿȧƞƌş ··········]
+palette-step-progress = [Şŧḗƥ { $current } / { $total } ······]
+palette-param-required = [řḗɋŭīřḗƌ ····]
+palette-param-optional = [ǿƥŧīǿƞȧŀ ····]
+palette-step-help = [Ŧȧƀ / Şħīƒŧ+Ŧȧƀ: şŧḗƥ ƥȧřȧḿḗŧḗřş · Ḗƞŧḗř: řŭƞ · Ḗşċ: ċȧƞċḗŀ ······························]
+palette-disabled-reason = [Ḓīşȧƀŀḗƌ: { $reason } ·········]
