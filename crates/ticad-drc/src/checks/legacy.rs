@@ -7,6 +7,7 @@ use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{par_chunks, DrcOptions, Violation};
 
 pub use crate::checks::clearance::CopperClearanceCheck;
+pub use crate::checks::holes::{HoleClearanceCheck, HoleToHoleCheck};
 
 /// Copper-to-board-edge clearance.
 pub struct EdgeClearanceCheck;
@@ -48,27 +49,6 @@ impl Check for SizesCheck {
 
     fn run_in(&self, ctx: &Ctx<'_>, _scope: Region) -> Result<Vec<Violation>, Cancelled> {
         crate::sizes_in(ctx.board, ctx.task)
-    }
-}
-
-/// Hole-to-hole clearance.
-pub struct HoleToHoleCheck;
-
-impl Check for HoleToHoleCheck {
-    fn id(&self) -> &'static str {
-        "hole_to_hole"
-    }
-
-    fn unit(&self) -> Unit {
-        Unit::Board
-    }
-
-    fn run(&self, ctx: &Ctx<'_>, scope: Region) -> Vec<Violation> {
-        self.run_in(ctx, scope).expect("no cancellation")
-    }
-
-    fn run_in(&self, ctx: &Ctx<'_>, _scope: Region) -> Result<Vec<Violation>, Cancelled> {
-        crate::hole_to_hole_in(ctx.board, ctx.task)
     }
 }
 
@@ -166,7 +146,6 @@ impl Check for UnconnectedItemsCheck {
 pub fn register(reg: &mut Registry) {
     reg.register(EdgeClearanceCheck);
     reg.register(SizesCheck);
-    reg.register(HoleToHoleCheck);
     reg.register(StarvedThermalsCheck);
     reg.register(SilkscreenCheck);
     reg.register(UnconnectedItemsCheck);
