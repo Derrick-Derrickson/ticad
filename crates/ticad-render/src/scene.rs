@@ -37,6 +37,12 @@ pub struct LayerGeom {
     /// Triangle list positions (mm) + net per vertex.
     pub tris: Vec<[f32; 2]>,
     pub tri_nets: Vec<u32>,
+    /// `(range_in_caps, text_height_mm)` for text stroke/frame capsules.
+    pub(crate) text_cap_ranges: Vec<(std::ops::Range<usize>, f32)>,
+    /// `(tri_index_range, text_height_mm)` for text glyph/knockout triangles.
+    pub(crate) text_tri_ranges: Vec<(std::ops::Range<usize>, f32)>,
+    /// Per-tile bounds and LOD-bucket index built with the scene.
+    pub tiles: crate::cull::TileIndex,
 }
 
 #[derive(Default)]
@@ -129,6 +135,9 @@ impl Scene {
                 let g = s.layer(SceneLayer::ZoneFill(*l));
                 fill_poly(g, &[pts.as_slice()], z.net);
             }
+        }
+        for g in s.layers.values_mut() {
+            g.tiles = crate::cull::TileIndex::build(g);
         }
         s
     }
