@@ -156,6 +156,42 @@ fn req_rul_057_neck_within_maximum_length_allowed_and_longer_neck_flagged() {
 }
 
 #[test]
+fn neck_width_without_neck_length_flagged() {
+    let src = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (general (thickness 1.6))
+  (layers
+    (0 "F.Cu" signal)
+    (44 "Edge.Cuts" user)
+  )
+  (setup (pad_to_mask_clearance 0))
+  (net 0 "")
+  (net 1 "SIG")
+  (gr_rect (start -20 -20) (end 20 20) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000099"))
+
+  ;; Narrow segment (0.12mm < track_width min 0.25mm) with neck_width set but no neck_length: must be flagged
+  (segment (start 0 0) (end 1.0 0) (width 0.12) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000101"))
+  ;; Normal segment (0.25mm): legal
+  (segment (start 1.0 0) (end 3.0 0) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000102"))
+)
+"#;
+    let mut b = board_from_sexpr(src);
+    b.custom_rules = r#"(version 1)
+(rule "neck_without_length"
+  (constraint track_width (min 0.25mm))
+  (constraint neck_width (min 0.12mm)))
+"#
+    .to_owned();
+
+    let got: Vec<String> = run_drc(&b)
+        .into_iter()
+        .filter(|v| v.kind == "track_width")
+        .map(|v| v.item_uuids[0].clone())
+        .collect();
+
+    assert_eq!(got, vec!["00000000-0000-0000-0000-000000000101".to_owned()]);
+}
+
+#[test]
 fn kicad_agrees_on_the_width_fixtures() {
     if Command::new("kicad-cli").arg("--version").output().is_err() {
         panic!("kicad-cli not found in PATH");

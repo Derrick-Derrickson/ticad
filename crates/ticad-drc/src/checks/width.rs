@@ -39,7 +39,7 @@ pub fn register(reg: &mut Registry) {
 
 struct NeckCandidate {
     idx: usize,
-    max_len: Option<Nm>,
+    max_len: Nm,
     rule: Option<String>,
     sev: rules::Severity,
     len: f64,
@@ -85,9 +85,16 @@ pub(crate) fn track_width_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violati
             if bad_min {
                 let (nw_min, _, _, _) = res.item_limits_rule(b, &RuleKind::NeckWidth, s, Some(t.layer));
                 let neck_min = nw_min.or_else(|| res.value(b, &RuleKind::NeckWidth, s, Some(t.layer)).opt);
-                if neck_min.is_some_and(|nm| (t.width as f64) >= nm as f64 - DRC_EPSILON) {
-                    let (_, nl_max, nl_rule, nl_sev) = res.item_limits_rule(b, &RuleKind::NeckLength, s, Some(t.layer));
+                let neck_len = if neck_min.is_some_and(|nm| (t.width as f64) >= nm as f64 - DRC_EPSILON) {
+                    let (_, nl_max, nl_rule, nl_sev) =
+                        res.item_limits_rule(b, &RuleKind::NeckLength, s, Some(t.layer));
                     let max_len = nl_max.or_else(|| res.value(b, &RuleKind::NeckLength, s, Some(t.layer)).opt);
+                    max_len.map(|ml| (ml, nl_rule, nl_sev))
+                } else {
+                    None
+                };
+
+                if let Some((max_len, nl_rule, nl_sev)) = neck_len {
                     necks.push(NeckCandidate {
                         idx: i,
                         max_len,
@@ -114,7 +121,7 @@ pub(crate) fn track_width_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violati
         necks.extend(n);
     }
 
-    if necks.iter().any(|n| n.max_len.is_some()) {
+    if !necks.is_empty() {
         let neck_viols = one_task(ctx, move || check_neck_components(b, &necks))?;
         violations.extend(neck_viols);
     }
@@ -123,6 +130,9 @@ pub(crate) fn track_width_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violati
 }
 
 fn check_neck_components(b: &Board, necks: &[NeckCandidate]) -> Vec<Violation> {
+    // Note: joins only exact-matching endpoints on the same (layer, net) (no connectivity
+    // tolerance or T-joint mid-segment splits), and sums all segments in a connected component
+    // rather than finding the longest simple path on branching necks.
     let mut by_endpoint: HashMap<(LayerId, NetId, Point), Vec<usize>> = HashMap::new();
     for (ni, c) in necks.iter().enumerate() {
         let t = &b.tracks[c.idx];
@@ -165,7 +175,7 @@ fn check_neck_components(b: &Board, necks: &[NeckCandidate]) -> Vec<Violation> {
         let total_len: f64 = comp.iter().map(|&ni| necks[ni].len).sum();
         for &ni in &comp {
             let c = &necks[ni];
-            let Some(max_len) = c.max_len else { continue };
+            let max_len = c.max_len;
             if c.sev == rules::Severity::Ignore {
                 continue;
             }
