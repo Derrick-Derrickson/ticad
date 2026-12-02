@@ -3,13 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use ticad_edit::appearance::Appearance;
 use ticad_edit::pick::{pick, Filter};
-use ticad_edit::Registry;
-use ticad_edit::commands::object;
-use ticad_engine::command::{Params, Value};
 use ticad_engine::Engine;
 use ticad_model::{
     annot::TextItem,
-    board::{DrillInfo, Track, TrackGeom, UnusedLayers, Via, Zone, ZoneConnection},
+    board::{DrillInfo, PadKind, PadShape, Track, TrackGeom, UnusedLayers, Via, Zone, ZoneConnection},
     item::ItemKind,
     padstack::Padstack,
     LayerId, LayerSet, NetId, Point,
@@ -53,21 +50,9 @@ fn open_corpus_copy(name: &str) -> (TempDir, Engine) {
     let dst = dir.path.join("pic_programmer.kicad_pcb");
     fs::copy(corpus_board_src(), &dst).unwrap();
 
-    let mut reg = Registry::new();
-    object::register(&mut reg).unwrap();
     let mut e = Engine::new();
     e.open(&dst).unwrap();
-    e.set_dispatch(Arc::new(reg));
     (dir, e)
-}
-
-fn call(e: &mut Engine, id: &str, args: &[(&str, &str)]) {
-    let mut p = Params::new();
-    for (k, v) in args {
-        p = p.with(k, Value::Text((*v).to_string()));
-    }
-    let r = e.invoke(id, p);
-    assert!(!r.is_error, "{id} failed: {}", r.text);
 }
 
 // req: REQ_UI_107
@@ -192,6 +177,69 @@ fn req_ui_107_click_selects_most_likely_object() {
     text.thickness = 150_000;
     next_board.texts.push(text);
 
+    // Case D setup: 0.8 mm via (bbox 0.64 mm²) at the end of a short 2.0 mm x 0.25 mm horizontal
+    // stub track (bbox ~0.56 mm² < via bbox).
+    let stub_start = Point::new(500_000_000, 500_000_000);
+    let stub_via_pos = Point::new(502_000_000, 500_000_000);
+    let stub_track_uuid = "test-short-stub-track".to_string();
+    let stub_via_uuid = "test-via-on-short-stub".to_string();
+    next_board.tracks.push(Track {
+        geom: TrackGeom::Segment { a: stub_start, b: stub_via_pos },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: NetId::NONE,
+        locked: false,
+        uuid: stub_track_uuid.clone(),
+    });
+    next_board.vias.push(Via {
+        pos: stub_via_pos,
+        size: 800_000,
+        drill: 400_000,
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: NetId::NONE,
+        locked: false,
+        unused: UnusedLayers::default(),
+        padstack: Padstack::default(),
+        uuid: stub_via_uuid.clone(),
+        drill_info: DrillInfo::default(),
+    });
+
+    // Case E setup: 1.0 x 1.5 mm SMD pad (1.5 mm²) where a short 3.0 mm x 0.25 mm horizontal
+    // track (bbox ~0.81 mm² < pad bbox) ends.
+    let short_pad_pos = Point::new(520_000_000, 500_000_000);
+    let short_pad_track_start = Point::new(517_000_000, 500_000_000);
+    let short_pad_track_uuid = "test-short-track-to-pad".to_string();
+    let short_pad_uuid = "test-smd-pad-short-track".to_string();
+    let mut short_pad = pad.clone();
+    short_pad.kind = PadKind::Smd;
+    short_pad.shape = PadShape::Rect;
+    short_pad.pos = short_pad_pos;
+    short_pad.angle = 0.0;
+    short_pad.size = (1_000_000, 1_500_000);
+    short_pad.drill = None;
+    short_pad.layers = LayerSet::single(LayerId::F_CU);
+    short_pad.padstack = Padstack::default();
+    short_pad.uuid = short_pad_uuid.clone();
+    let mut short_fp = fp.clone();
+    short_fp.pos = short_pad_pos;
+    short_fp.layer = LayerId::F_CU;
+    short_fp.locked = false;
+    short_fp.pads = vec![short_pad];
+    short_fp.graphics.clear();
+    short_fp.barcodes.clear();
+    short_fp.zones.clear();
+    short_fp.uuid = "test-fp-short-pad".to_string();
+    let short_fp_idx = next_board.footprints.len();
+    next_board.footprints.push(short_fp);
+    next_board.tracks.push(Track {
+        geom: TrackGeom::Segment { a: short_pad_track_start, b: short_pad_pos },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: NetId::NONE,
+        locked: false,
+        uuid: short_pad_track_uuid.clone(),
+    });
+
     // Apply via Engine::replace_board or write & reopen? Let's check if we can build a Snapshot
     // directly or use Engine. Using Snapshot::new with ItemIndex::build is also valid, or let's
     // test with a Snapshot that has the pipeline index attached.
@@ -238,7 +286,41 @@ fn req_ui_107_click_selects_most_likely_object() {
         "underlying footprint should also be a candidate"
     );
 
-    let _ = call;
+    // Case D: via at the end of a short horizontal stub track (track bbox < via bbox) -> Via before Track
+    let stub_hits = pick(stub_via_pos, radius, &filter, &app, &snap);
+    assert!(!stub_hits.is_empty(), "via_on_short_stub should yield candidates");
+    assert_eq!(
+        stub_hits[0].kind,
+        ItemKind::Via,
+        "via should rank first over short horizontal stub track: {stub_hits:?}"
+    );
+    assert_eq!(stub_hits[0].uuid, stub_via_uuid);
+    assert!(
+        stub_hits.iter().any(|c| c.kind == ItemKind::Track && c.uuid == stub_track_uuid),
+        "short horizontal stub track should also be a candidate"
+    );
+
+    // Case E: SMD pad where a short horizontal track ends (track bbox < pad bbox) -> Pad before Track and Footprint
+    let short_pad_hits = pick(short_pad_pos, radius, &filter, &app, &snap);
+    assert!(!short_pad_hits.is_empty(), "pad_on_short_track should yield candidates");
+    assert_eq!(
+        short_pad_hits[0].kind,
+        ItemKind::Pad,
+        "pad should rank first over short horizontal track: {short_pad_hits:?}"
+    );
+    assert_eq!(short_pad_hits[0].uuid, short_pad_uuid);
+    assert!(
+        short_pad_hits
+            .iter()
+            .any(|c| c.kind == ItemKind::Track && c.uuid == short_pad_track_uuid),
+        "short track ending on pad should also be a candidate"
+    );
+    assert!(
+        short_pad_hits
+            .iter()
+            .any(|c| c.kind == ItemKind::Footprint && c.id.index == short_fp_idx as u32),
+        "parent footprint should also be a candidate"
+    );
 }
 
 #[test]
@@ -356,4 +438,38 @@ fn deterministic_order_for_equal_rank() {
         let again = pick(mid, 200_000, &filter, &app, &snap);
         assert_eq!(again, first);
     }
+}
+
+#[test]
+fn filter_layer_excludes_mismatched_footprint_layer() {
+    let (_dir, e) = open_corpus_copy("filter_layer_fp");
+    let snap = e.snapshot().unwrap();
+    let (fp_idx, fp, pad_pos) = snap
+        .board
+        .footprints
+        .iter()
+        .enumerate()
+        .find_map(|(i, f)| {
+            if f.layer != LayerId::F_CU {
+                return None;
+            }
+            let th_pad = f.pads.iter().find(|p| p.kind == PadKind::ThruHole)?;
+            Some((i, f, th_pad.pos))
+        })
+        .expect("corpus board has an F.Cu footprint with a thru-hole pad");
+    let _ = fp;
+
+    let app = Appearance::default();
+    let mut filter = Filter::default();
+    filter.layer = Some(LayerId::B_CU);
+
+    let hits = pick(pad_pos, 250_000, &filter, &app, &snap);
+    assert!(
+        hits.iter().any(|c| c.kind == ItemKind::Pad),
+        "thru-hole pad should still be picked on B.Cu: {hits:?}"
+    );
+    assert!(
+        !hits.iter().any(|c| c.kind == ItemKind::Footprint && c.id.index == fp_idx as u32),
+        "F.Cu footprint must not be returned when Filter.layer is B.Cu: {hits:?}"
+    );
 }

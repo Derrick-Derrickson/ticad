@@ -76,7 +76,8 @@ pub struct Candidate {
 /// Pick all visible, filter-matching objects within `radius` of `point` using the spatial index,
 /// ranked so the most likely object is first:
 /// 1. Unlocked before locked
-/// 2. Foreground items (pads, vias, tracks, text, graphics) before containers/areas (footprints, zones, rule areas)
+/// 2. Pads and vias before other foreground items (tracks, text, barcodes, graphics), and
+///    foreground items before containers/areas (footprints, zones, rule areas)
 /// 3. Active layer before other visible layers
 /// 4. Smaller objects before larger ones
 /// 5. Deterministic tie-break by kind, [`ItemId`], and UUID
@@ -101,6 +102,7 @@ pub fn pick(
 
     let mut map: BTreeMap<ItemId, Candidate> = BTreeMap::new();
     let copper_count = idx.copper_count();
+    let areas = board.areas();
 
     for layer in appearance.visible_layers() {
         if filter.layer.is_some_and(|fl| fl != layer) {
@@ -142,7 +144,7 @@ pub fn pick(
                                 .nth(fp as usize)
                                 .is_some_and(|f| courtyard_contains(f, layer, point))
                         }
-                        ExtraKind::Area(ai) => area_contains(board, ai, point),
+                        ExtraKind::Area(ai) => area_contains(&areas, ai, point),
                         _ => false,
                     };
                 if !prim_hit && !inside_hit {
@@ -150,6 +152,7 @@ pub fn pick(
                 }
                 collect_extra_item(
                     board,
+                    &areas,
                     extra.kind,
                     &extra.bbox,
                     layer,
@@ -251,6 +254,7 @@ fn collect_copper_item(
                     }
                 }
                 if filter.footprints
+                    && filter.layer.is_none_or(|fl| fl == f.layer)
                     && appearance.is_layer_visible(f.layer)
                     && appearance.is_class_visible(footprint_class(f))
                 {
@@ -363,6 +367,7 @@ fn collect_copper_item(
 #[allow(clippy::too_many_arguments)]
 fn collect_extra_item(
     board: &Board,
+    areas: &[ticad_model::area::RuleArea],
     kind: ExtraKind,
     bbox: &Rect,
     layer: LayerId,
@@ -429,11 +434,11 @@ fn collect_extra_item(
             if !filter.rule_areas || !appearance.is_class_visible(ObjectClass::Zone) {
                 return;
             }
-            if let Some(a) = board.areas().into_iter().nth(ai as usize) {
+            if let Some(a) = areas.get(ai as usize) {
                 insert_candidate(
                     board,
                     ItemId::new(ItemKind::Area, ai),
-                    a.uuid,
+                    a.uuid.clone(),
                     layer,
                     layer == active_layer,
                     rect_area_nm2(bbox),
@@ -481,8 +486,9 @@ fn insert_candidate(
 
 fn tier(kind: ItemKind) -> u8 {
     match kind {
-        ItemKind::Footprint | ItemKind::Zone | ItemKind::Area => 1,
-        _ => 0,
+        ItemKind::Pad | ItemKind::Via => 0,
+        ItemKind::Footprint | ItemKind::Zone | ItemKind::Area => 2,
+        _ => 1,
     }
 }
 
@@ -546,8 +552,8 @@ fn courtyard_contains(f: &Footprint, layer: LayerId, point: Point) -> bool {
     rings_contain(&poly.rings, point)
 }
 
-fn area_contains(board: &Board, ai: u32, point: Point) -> bool {
-    let Some(a) = board.areas().into_iter().nth(ai as usize) else {
+fn area_contains(areas: &[ticad_model::area::RuleArea], ai: u32, point: Point) -> bool {
+    let Some(a) = areas.get(ai as usize) else {
         return false;
     };
     rings_contain(&a.outline, point)
