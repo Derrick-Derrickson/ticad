@@ -262,7 +262,10 @@ impl std::fmt::Display for OpError {
 }
 impl std::error::Error for OpError {}
 
-pub use ticad_model::uuids::{new_uuid, set_uuid_sequence, uuid_sequence, with_uuid_sequence};
+pub use ticad_model::uuids::{
+    capture_uuid_sequence, new_uuid, set_uuid_sequence, uuid_sequence,
+    with_captured_uuid_sequence, with_uuid_sequence, UuidSequence,
+};
 
 /// Apply one op, returning its inverse.
 pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
