@@ -10,7 +10,7 @@ use ticad_edit::commands::registry;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::Engine;
 use ticad_mcp::TicadServer;
-use ticad_model::board::{Graphic, GraphicGeom, Shape, Track, TrackGeom, Zone};
+use ticad_model::board::{Graphic, GraphicGeom, Shape, Zone};
 use ticad_model::item::Item;
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::units::Point;
@@ -86,49 +86,106 @@ fn req_ui_169_locked_item_rejects_move_and_delete() {
     let mv_res = ticad_mcp::generated::call(&reg, &handle, "place", mv_args.as_object()).unwrap();
     let mv_v = serde_json::to_value(&mv_res).unwrap();
     assert!(mv_v["isError"].as_bool().unwrap_or(false), "MCP move of locked footprint must fail");
+    let mv_text = mv_v["content"][0]["text"].as_str().unwrap_or("");
+    assert!(
+        mv_text.contains(&fp.reference) || mv_text.contains(&fp.uuid),
+        "MCP move error should name item: {mv_text}"
+    );
 
     let del_args = serde_json::json!({ "target": fp.uuid });
     let del_res = ticad_mcp::generated::call(&reg, &handle, "object_remove", del_args.as_object()).unwrap();
     let del_v = serde_json::to_value(&del_res).unwrap();
     assert!(del_v["isError"].as_bool().unwrap_or(false), "MCP delete of locked footprint must fail");
+    let del_text = del_v["content"][0]["text"].as_str().unwrap_or("");
+    assert!(
+        del_text.contains(&fp.reference) || del_text.contains(&fp.uuid),
+        "MCP delete error should name item: {del_text}"
+    );
     drop(server);
     drop(handle);
 
     // 3. Route shove treats locked track as fixed and rejects shoving it.
     let tb2 = TempBoard::copy_of("pic_programmer");
-    let mut e2 = open_engine(&tb2);
-    let (net1, net2_name) = {
-        let b = e2.board().unwrap();
-        let n1 = b.tracks[0].net;
-        let n2 = b.tracks.iter().find(|t| t.net != n1 && !t.net.is_none()).unwrap().net;
-        (n1, b.net_name(n2).to_owned())
+    let (blocker_uuid, blocker_geom, layer_name, start_s, target_x, target_y, w_new, other_name) = {
+        let mut probe = open_engine(&tb2);
+        let b = probe.board().unwrap().clone();
+        let other_name = b
+            .nets
+            .iter()
+            .find(|n| !n.is_empty() && n.contains("GND"))
+            .or_else(|| b.nets.iter().find(|n| !n.is_empty()))
+            .unwrap()
+            .clone();
+        let clr = ticad_model::to_mm(b.rules.clearance);
+        let w_new = ticad_model::to_mm(b.rules.min_track_width.max(150_000));
+        let mut found = None;
+        for t in b.tracks.iter() {
+            let (a, c) = t.endpoints();
+            if (t.layer == LayerId::B_CU || t.layer == LayerId::F_CU)
+                && a.y == c.y
+                && (a.x - c.x).abs() > 8_000_000
+                && b.net_name(t.net) != other_name
+            {
+                let x0 = ticad_model::to_mm(a.x.min(c.x)) + 2.0;
+                let y = ticad_model::to_mm(a.y);
+                let t_clr = clr.max(ticad_model::to_mm(b.net_clearance(t.net)));
+                let off = 0.5 * (t_clr + ticad_model::to_mm(t.width) / 2.0 + w_new / 2.0);
+                for dir in [-1.0, 1.0] {
+                    let start = format!("{x0:.4},{:.4}", y + dir * 3.0);
+                    let lname = t.layer.name();
+                    if probe.route_begin(&start, Some(&lname), Some(w_new), Some(&other_name)).is_ok() {
+                        let res = probe.route_to_shove(x0, y + dir * off);
+                        let ok = res.as_ref().is_ok_and(|r| !r.is_error && r.text.contains("PUSHED"));
+                        let _ = probe.route_abort();
+                        if ok {
+                            found = Some((t.uuid.clone(), t.geom.clone(), lname, start, x0, y + dir * off, w_new, other_name.clone()));
+                            break;
+                        }
+                    }
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        found.expect("pic_programmer must have at least one shoveable track")
     };
-    let blocker_uuid = "shove-locked-blocker".to_string();
-    e2.apply(vec![Op::AddTrack(Track {
-        geom: TrackGeom::Segment {
-            a: Point::mm(50.0, 48.0),
-            b: Point::mm(50.0, 52.0),
-        },
-        width: 250_000,
-        layer: LayerId::F_CU,
-        net: net1,
-        locked: false,
-        uuid: blocker_uuid.clone(),
-    })])
-    .unwrap();
 
+    let mut e2 = open_engine(&tb2);
     let r = e2.invoke("edit.lock", Params::new().text("items", &blocker_uuid));
     assert!(!r.is_error, "{}", r.text);
 
-    // Route net2 across the locked net1 track using shove.
-    let begin = e2.route_begin("48,50", Some("F.Cu"), None, Some(&net2_name)).unwrap();
+    // Route across the locked track using shove: must be blocked by the lock.
+    let begin = e2.route_begin(&start_s, Some(&layer_name), Some(w_new), Some(&other_name)).unwrap();
     assert!(!begin.is_error, "{}", begin.text);
-    let shove_res = e2.route_to_shove(52.0, 50.0);
-    let rejected = match shove_res {
-        Err(_) => true,
-        Ok(rep) => rep.is_error,
+    let shove_err = match e2.route_to_shove(target_x, target_y) {
+        Err(err) => err.0,
+        Ok(rep) => {
+            assert!(rep.is_error, "route shove must not move locked track: {}", rep.text);
+            rep.text
+        }
     };
-    assert!(rejected, "route shove must not move locked track");
+    assert!(
+        shove_err.contains("locked"),
+        "route shove error must report locked blocker: {shove_err}"
+    );
+    let after_blocker = e2
+        .board()
+        .unwrap()
+        .tracks
+        .iter()
+        .find(|t| t.uuid == blocker_uuid)
+        .expect("blocker track must still exist");
+    assert_eq!(after_blocker.geom, blocker_geom, "locked blocker track must remain unchanged");
+
+    // Control: unlocking the blocker allows the exact same shove to succeed.
+    e2.route_abort().unwrap();
+    let r = e2.invoke("edit.unlock", Params::new().text("items", &blocker_uuid));
+    assert!(!r.is_error, "{}", r.text);
+    let begin = e2.route_begin(&start_s, Some(&layer_name), Some(w_new), Some(&other_name)).unwrap();
+    assert!(!begin.is_error, "{}", begin.text);
+    let shove_ok = e2.route_to_shove(target_x, target_y).expect("shove should succeed once unlocked");
+    assert!(!shove_ok.is_error, "shove should succeed once unlocked: {}", shove_ok.text);
 }
 
 // req: REQ_UI_169

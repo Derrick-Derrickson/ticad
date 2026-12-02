@@ -1,7 +1,7 @@
 //! Object locking and commit-path enforcement (T2.401, REQ_UI_169, REQ_BRD_110).
 
 use crate::ops::{find_item, ItemRef, Op, OpError};
-use ticad_model::item::ItemKind;
+use ticad_model::item::{Item, ItemKind};
 use ticad_model::Board;
 
 /// Returns whether the item with `uuid` is currently locked on `b`.
@@ -30,13 +30,38 @@ pub fn is_locked(b: &Board, uuid: &str) -> bool {
     false
 }
 
+/// Whether `kind`'s lock state is persisted in the board file.
+pub fn is_lock_persisted(kind: ItemKind) -> bool {
+    matches!(
+        kind,
+        ItemKind::Track
+            | ItemKind::Via
+            | ItemKind::Footprint
+            | ItemKind::Zone
+            | ItemKind::Graphic
+            | ItemKind::Text
+            | ItemKind::Dimension
+            | ItemKind::Leader
+            | ItemKind::Table
+            | ItemKind::Group
+    )
+}
+
 /// Sets the lock state of the item `uuid` on `b`, returning `true` if its state changed.
 pub fn set_locked(b: &mut Board, uuid: &str, locked: bool) -> Result<bool, OpError> {
-    let exists = ItemKind::ALL
+    let found_kind = ItemKind::ALL
         .iter()
-        .any(|&kind| find_item(b, &ItemRef::new(kind, uuid)).is_some());
-    if !exists {
+        .copied()
+        .find(|&kind| find_item(b, &ItemRef::new(kind, uuid)).is_some());
+    let Some(kind) = found_kind else {
         return Err(OpError(format!("no object {uuid}")));
+    };
+    if locked && !is_lock_persisted(kind) {
+        return Err(OpError(format!(
+            "cannot lock {}: lock state is not persisted for {} items",
+            describe_item(b, Some(kind), uuid),
+            kind.name()
+        )));
     }
     let was = is_locked(b, uuid);
     if locked {
@@ -105,6 +130,60 @@ fn owning_footprint_locked<'a>(b: &'a Board, kind: ItemKind, uuid: &str) -> Opti
     }
 }
 
+fn is_move_or_reshape(old: &Item, new: &Item) -> bool {
+    match (old, new) {
+        (Item::Track(a), Item::Track(b)) => a.geom != b.geom || a.width != b.width || a.layer != b.layer,
+        (Item::Via(a), Item::Via(b)) => {
+            a.pos != b.pos || a.size != b.size || a.drill != b.drill || a.layers != b.layers || a.padstack != b.padstack
+        }
+        (Item::Footprint(a), Item::Footprint(b)) => {
+            a.pos != b.pos
+                || a.angle != b.angle
+                || a.layer != b.layer
+                || a.pads != b.pads
+                || a.graphics != b.graphics
+                || a.zones != b.zones
+        }
+        (Item::Zone(a), Item::Zone(b)) => a.outline != b.outline || a.layers != b.layers,
+        (Item::Graphic(a), Item::Graphic(b)) => {
+            a.geom != b.geom || a.layer != b.layer || a.width != b.width || a.filled != b.filled
+        }
+        (Item::Text(a), Item::Text(b)) => {
+            a.at != b.at
+                || a.angle != b.angle
+                || a.layer != b.layer
+                || a.size != b.size
+                || a.thickness != b.thickness
+                || a.frame != b.frame
+        }
+        (Item::Dimension(a), Item::Dimension(b)) => {
+            a.kind != b.kind
+                || a.layer != b.layer
+                || a.a != b.a
+                || a.b != b.b
+                || a.c != b.c
+                || a.height != b.height
+                || a.last != b.last
+                || a.last_c != b.last_c
+        }
+        (Item::Leader(a), Item::Leader(b)) => {
+            a.target != b.target || a.callout.at != b.callout.at || a.callout.layer != b.callout.layer || a.last != b.last
+        }
+        (Item::Table(a), Item::Table(b)) => {
+            a.at != b.at || a.layer != b.layer || a.column_widths != b.column_widths || a.row_heights != b.row_heights
+        }
+        (Item::Pad(a), Item::Pad(b)) => {
+            a.pos != b.pos
+                || a.angle != b.angle
+                || a.size != b.size
+                || a.shape != b.shape
+                || a.drill != b.drill
+                || a.layers != b.layers
+        }
+        _ => true,
+    }
+}
+
 /// Checks whether `op` would move, reshape, or delete a locked item on `b`.
 pub fn check_op(b: &Board, op: &Op) -> Result<(), OpError> {
     match op {
@@ -147,11 +226,19 @@ pub fn check_op(b: &Board, op: &Op) -> Result<(), OpError> {
         Op::Replace(item) => {
             let uuid = item.uuid();
             let kind = item.kind();
-            if is_locked(b, uuid) {
-                return Err(locked_err(b, Some(kind), uuid));
-            }
-            if let Some(fp_uuid) = owning_footprint_locked(b, kind, uuid) {
-                return Err(locked_err(b, Some(ItemKind::Footprint), fp_uuid));
+            let locked = is_locked(b, uuid);
+            let fp_locked = owning_footprint_locked(b, kind, uuid);
+            if locked || fp_locked.is_some() {
+                let changed_geom = find_item(b, &ItemRef::new(kind, uuid))
+                    .is_none_or(|old| is_move_or_reshape(&old, item));
+                if changed_geom {
+                    if locked {
+                        return Err(locked_err(b, Some(kind), uuid));
+                    }
+                    if let Some(fp_uuid) = fp_locked {
+                        return Err(locked_err(b, Some(ItemKind::Footprint), fp_uuid));
+                    }
+                }
             }
             Ok(())
         }

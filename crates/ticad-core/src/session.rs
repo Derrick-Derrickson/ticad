@@ -630,7 +630,8 @@ impl Session {
     fn commit_flip(&mut self, user: u32, flip: Vec<Op>, title: String, kind: Kind) -> Result<(), SessionError> {
         // Names interned since history last moved belong to no entry: drop them first.
         self.board.truncate_nets(self.net_mark);
-        let (inv, changes) = self.apply_group(flip, false)?;
+        // Undoing or redoing an already-applied history entry is never lock-gated.
+        let (inv, changes) = self.apply_group(flip, true)?;
         let nets = self.new_net_names();
         self.hist.push(title, user, inv, nets, touched_of(&changes), kind);
         self.touch(changes);
