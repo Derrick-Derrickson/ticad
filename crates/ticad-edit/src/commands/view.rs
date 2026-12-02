@@ -81,7 +81,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         "color".into(),
         "visibility".into(),
     ];
-    config_save.menu = Some("View/Save Configuration...".into());
+    config_save.menu = Some("View/Save Configuration…".into());
     config_save.example = Some("view.config_save view.toml".into());
     config_save.read_only = true;
     let mut save_file = ParamSpec::required("file", ParamType::Text);
@@ -128,7 +128,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         "color".into(),
         "visibility".into(),
     ];
-    config_load.menu = Some("View/Load Configuration...".into());
+    config_load.menu = Some("View/Load Configuration…".into());
     config_load.example = Some("view.config_load view.toml".into());
     config_load.read_only = true;
     let mut load_file = ParamSpec::required("file", ParamType::Text);

@@ -119,5 +119,15 @@ palette-no-matches = No matching commands
 palette-step-progress = Step { $current } / { $total }
 palette-param-required = required
 palette-param-optional = optional
+palette-param-header = { $name } ({ $ty }, { $req })
+palette-param-header-unit = { $name } ({ $ty }, { $unit }, { $req })
 palette-step-help = Tab / Shift+Tab: step parameters · Enter: run · Esc: cancel
 palette-disabled-reason = Disabled: { $reason }
+
+## Latency debug overlay
+
+latency-headline = { $count ->
+    [one] Latency: max { $max_ms } ms (1 event)
+   *[other] Latency: max { $max_ms } ms ({ $count } events)
+}
+latency-histogram-axis = 1us .. 5ms .. 33ms (log2)
