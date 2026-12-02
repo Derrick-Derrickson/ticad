@@ -16,4 +16,5 @@ winit = "0.30"
 egui = { version = "0.37", features = ["default_fonts"] }
 egui-wgpu = "0.37"
 egui-winit = "0.37"
+egui_tiles = "0.18"
 pollster = "1"
