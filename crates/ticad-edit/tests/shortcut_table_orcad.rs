@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
+use ticad_edit::keymap::KeySequence;
 
 fn parse_csv_line(line: &str) -> Result<Vec<String>, String> {
     let mut fields = Vec::new();
@@ -37,66 +38,6 @@ fn parse_csv_line(line: &str) -> Result<Vec<String>, String> {
     Ok(fields)
 }
 
-fn is_valid_base_key(key: &str) -> bool {
-    if key.len() == 1 {
-        let ch = key.chars().next().unwrap();
-        return ch.is_ascii_uppercase()
-            || ch.is_ascii_digit()
-            || matches!(ch, '=' | '-' | '/' | '+' | '.' | ',' | ';' | '[' | ']');
-    }
-    if let Some(num) = key.strip_prefix('F') {
-        if let Ok(n) = num.parse::<u8>() {
-            return (1..=12).contains(&n);
-        }
-    }
-    matches!(
-        key,
-        "Esc"
-            | "Delete"
-            | "Backspace"
-            | "Tab"
-            | "Enter"
-            | "Space"
-            | "Home"
-            | "End"
-            | "PageUp"
-            | "PageDown"
-            | "Insert"
-            | "Up"
-            | "Down"
-            | "Left"
-            | "Right"
-    )
-}
-
-fn validate_keymap_key_syntax(seq: &str) -> Result<(), String> {
-    let presses: Vec<&str> = seq.split(' ').collect();
-    if presses.is_empty() || presses.len() > 4 {
-        return Err(format!("key sequence must have 1..=4 presses: {seq:?}"));
-    }
-    for press in presses {
-        if press.is_empty() {
-            return Err(format!("empty press in key sequence: {seq:?}"));
-        }
-        let parts: Vec<&str> = press.split('+').collect();
-        let (mods, base) = parts.split_at(parts.len() - 1);
-        let base_key = base[0];
-        let mut seen_mods = HashSet::new();
-        for &m in mods {
-            if !matches!(m, "Ctrl" | "Shift" | "Alt") {
-                return Err(format!("invalid or disallowed modifier {m:?} in {seq:?}"));
-            }
-            if !seen_mods.insert(m) {
-                return Err(format!("duplicate modifier {m:?} in {seq:?}"));
-            }
-        }
-        if !is_valid_base_key(base_key) {
-            return Err(format!("invalid base key {base_key:?} in {seq:?}"));
-        }
-    }
-    Ok(())
-}
-
 #[test]
 fn shortcut_table_orcad_is_well_formed() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -118,7 +59,7 @@ fn shortcut_table_orcad_is_well_formed() {
         ]
     );
 
-    let mut seen_context_keys = HashSet::new();
+    let mut seen_context_keys: HashSet<(String, KeySequence)> = HashSet::new();
     let mut row_count = 0usize;
 
     for (idx, line) in lines.enumerate() {
@@ -153,12 +94,12 @@ fn shortcut_table_orcad_is_well_formed() {
             source_url.starts_with("https://"),
             "row {row_num} source_url must be an https:// URL: {source_url:?}"
         );
-        validate_keymap_key_syntax(key)
-            .unwrap_or_else(|e| panic!("row {row_num} invalid key: {e}"));
+        let seq = KeySequence::parse(key)
+            .unwrap_or_else(|e| panic!("row {row_num} invalid key {key:?}: {e}"));
 
         assert!(
-            seen_context_keys.insert((context.clone(), key.clone())),
-            "row {row_num} has duplicate key {key:?} in context {context:?}"
+            seen_context_keys.insert((context.clone(), seq)),
+            "row {row_num} has duplicate key {key:?} ({seq}) in context {context:?}"
         );
 
         row_count += 1;
