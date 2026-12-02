@@ -1,0 +1,48 @@
+tool_version,context,command,key,meaning,source_url
+OrCAD X Presto 2024,general,Copy,Ctrl+C,Copy the selected objects,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Paste,Ctrl+V,Paste copied objects,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Paste Special,Ctrl+D,Paste objects with layer or shape options,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Delete,Delete,Delete the selected objects,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Undo,Ctrl+Z,Undo the last action,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Cancel,Esc,Cancel the active command or deselect,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Backup,Backspace,Undo the last step within an active command,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Find,Ctrl+F,Open the find dialog or search for objects,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Cycle Stacked Objects,Tab,Cycle selection through overlapping objects,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Zoom In,=,Zoom in on the board canvas,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Zoom Out,-,Zoom out on the board canvas,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Zoom Fit,Ctrl+0,Fit the entire board in the canvas view,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Pan Up,Up,Pan the board canvas up,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Pan Down,Down,Pan the board canvas down,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Pan Left,Left,Pan the board canvas left,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Pan Right,Right,Pan the board canvas right,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Toggle Command Window at Cursor,X,Show or hide the command window at the cursor,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,general,Toggle Command Window at Stored Location,Ctrl+X,Show or hide the command window at its stored location,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,layout,Slide,S,Slide traces or vias while maintaining connectivity,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,layout,Via Array,V,Place an array of vias,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,layout,Fanout,F,Create fanout traces and vias from component pins,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,layout,Mirror,M,Mirror the selected component or object to the opposite side,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,layout,Rotate Right,R,Rotate the selected object clockwise,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,layout,Rotate Left,L,Rotate the selected object counterclockwise,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,routing,Add Connect,F3,Start interactive trace routing,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,routing,Add Via,V,Insert a via while routing,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,routing,Route From Target,Ctrl+T,Route from the target pin or net,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,routing,Flip 45 Angle,T,Flip the 45-degree bend angle while routing,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,routing,Change Via Pattern,Shift+P,Cycle through via patterns while routing,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,routing,Guide Trace Previous,P,Select the previous guide trace while routing,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,routing,Guide Trace Next,N,Select the next guide trace while routing,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,routing,Slide Etch On/Off,Shift+E,Toggle slide-etch mode on or off,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,shape,Add Void in Shape,Shift+S,Add a void cutout inside a copper shape,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,shape,Edge Slide (Change Behavior),T,Change edge slide behavior while editing a shape,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,shape,Finish Shape,Enter,Complete and close the polygon or shape boundary,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,visibility,All Layers Off,0,Turn off visibility for all layers,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,visibility,All Layers On,9,Turn on visibility for all layers,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,visibility,Show Connections,F7,Display ratsnest connection lines,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,visibility,Hide Connections,F8,Hide ratsnest connection lines,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,3d,3D View Top,1,Switch 3D view to top orientation,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,3d,3D View Bottom,2,Switch 3D view to bottom orientation,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,3d,3D View Front,3,Switch 3D view to front orientation,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,3d,3D View Back,4,Switch 3D view to back orientation,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,3d,3D View Left,5,Switch 3D view to left orientation,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,3d,3D View Right,6,Switch 3D view to right orientation,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,3d,3D View Top Isometric,7,Switch 3D view to top isometric orientation,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
+OrCAD X Presto 2024,3d,3D View Bottom Isometric,8,Switch 3D view to bottom isometric orientation,https://www.ema-eda.com/wp-content/uploads/2024/05/EMA-OrCADXPresto2024-KeyboardShortcuts.pdf
