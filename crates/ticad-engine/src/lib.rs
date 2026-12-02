@@ -65,6 +65,7 @@ pub use ticad_route::{ConflictMode, CornerStyle, OptimiserEffort, Posture, Route
 /// How long a query waits for a pipeline stage before it reports a stall.
 const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+pub mod clipboard;
 pub mod command;
 pub mod eco;
 pub mod handle;
