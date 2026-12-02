@@ -129,9 +129,9 @@ impl LayerCache {
 
     /// Drop all cached layer textures.
     ///
-    /// Note that [`LayerCache::draw`] automatically detects newly uploaded [`GpuScene`] instances
-    /// via their scene generation, so manual invalidation is only needed to release GPU memory
-    /// early or force a full re-render.
+    /// Note that [`LayerCache::draw`] automatically detects newly uploaded or updated [`GpuScene`]
+    /// layers via their per-layer generations, so manual invalidation is only needed to release GPU
+    /// memory early or force a full re-render.
     pub fn invalidate(&mut self) {
         self.entries.clear();
         self.total_bytes = 0;
@@ -139,8 +139,9 @@ impl LayerCache {
 
     /// Render dirty layers to their cached textures (if needed) and composite to `target`.
     ///
-    /// Cached entries are keyed on the [`GpuScene`] generation as well as view/highlight state,
-    /// so re-uploading a modified scene automatically triggers re-rendering of its layers.
+    /// Cached entries are keyed on each layer's [`GpuScene`] generation as well as view/highlight
+    /// state, so re-uploading or incrementally updating a layer automatically triggers re-rendering
+    /// of only the modified layers.
     pub fn draw(&mut self, gpu: &Gpu, scene: &GpuScene, view: &View, params: &CompositeParams, target: &Target) -> PassStats {
         let visible = params.ordered_visible();
         let active: Vec<(&CompositeLayerParam, usize)> = visible

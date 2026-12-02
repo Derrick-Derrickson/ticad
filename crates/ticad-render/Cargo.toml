@@ -15,6 +15,7 @@ bytemuck = { version = "1", features = ["derive"] }
 lyon_tessellation = "1"
 png = "0.18"
 font8x8 = "0.3"
+rayon = "1"
 
 [dev-dependencies]
 ticad-sexpr = { path = "../ticad-sexpr" }

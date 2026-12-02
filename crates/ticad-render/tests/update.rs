@@ -103,6 +103,25 @@ fn incremental_scene_equals_full_rebuild() {
     let gpu = open_gpu();
     let mut gs = gpu.as_ref().map(|g| g.upload(&inc_scene));
 
+    let step_check = |step: &str,
+                      session: &Session,
+                      inc_scene: &mut Scene,
+                      gs: &mut Option<GpuScene>| {
+        let changes = rx.try_recv().unwrap_or_else(|e| panic!("missing changeset at {step}: {e}"));
+        assert!(rx.try_recv().is_err(), "unexpected extra changeset at {step}");
+        let upd = prepare_update(&session.board, &fonts, &changes);
+        if let (Some(g), Some(scene_gpu)) = (&gpu, gs.as_mut()) {
+            assert!(inc_scene.apply_update(upd.clone()), "apply_update rejected rev at {step}");
+            upload_all(g, scene_gpu, upd);
+        } else {
+            assert!(inc_scene.apply_update(upd), "apply_update rejected rev at {step}");
+        }
+        let full_scene = Scene::build(&session.board, &fonts);
+        assert_eq!(inc_scene.bbox_mm, full_scene.bbox_mm, "scene bbox mismatch at {step}");
+        assert_eq!(inc_scene.layers, full_scene.layers, "incremental scene layers differ at {step}");
+        full_scene
+    };
+
     // 1. Add a track on F.Cu
     let net = session.board.intern_net("N1");
     let track = Track {
@@ -114,6 +133,7 @@ fn incremental_scene_equals_full_rebuild() {
         uuid: "t2024-track-1".into(),
     };
     session.apply(vec![Op::AddTrack(track)]).expect("add track");
+    step_check("add track", &session, &mut inc_scene, &mut gs);
 
     // 2. Add a via spanning F.Cu..B.Cu
     let via = Via {
@@ -129,6 +149,7 @@ fn incremental_scene_equals_full_rebuild() {
         drill_info: Default::default(),
     };
     session.apply(vec![Op::AddVia(via)]).expect("add via");
+    step_check("add via", &session, &mut inc_scene, &mut gs);
 
     // 3. Add a graphic on B.SilkS
     let gr = Graphic {
@@ -140,27 +161,17 @@ fn incremental_scene_equals_full_rebuild() {
         uuid: "t2024-gr-1".into(),
     };
     session.apply(vec![Op::Add(Item::Graphic(gr))]).expect("add graphic");
+    step_check("add graphic", &session, &mut inc_scene, &mut gs);
 
     // 4. Remove the graphic
     session
         .apply(vec![Op::Remove(ticad_core::ops::ItemRef::new(ItemKind::Graphic, "t2024-gr-1"))])
         .expect("remove graphic");
+    step_check("remove graphic", &session, &mut inc_scene, &mut gs);
 
     // 5. Undo the remove
     assert!(session.undo(), "undo remove");
-
-    // Apply all incremental updates in commit order.
-    while let Ok(changes) = rx.try_recv() {
-        let upd = prepare_update(&session.board, &fonts, &changes);
-        inc_scene.apply_update(&upd);
-        if let (Some(g), Some(scene_gpu)) = (&gpu, &mut gs) {
-            upload_all(g, scene_gpu, upd);
-        }
-    }
-
-    let full_scene = Scene::build(&session.board, &fonts);
-    assert_eq!(inc_scene.bbox_mm, full_scene.bbox_mm, "scene bbox mismatch");
-    assert_eq!(inc_scene.layers, full_scene.layers, "incremental scene layers differ from full rebuild");
+    let full_scene = step_check("undo remove", &session, &mut inc_scene, &mut gs);
 
     if let (Some(g), Some(scene_gpu)) = (&gpu, &gs) {
         let view = ViewRequest { tokens: Some(400), ..Default::default() }.resolve(&session.board, &TokenModel::default());
@@ -247,4 +258,23 @@ fn untouched_layers_not_rerendered() {
     let s2 = cache.draw(&gpu, &gs, &view, &params, &target);
     assert_eq!(s2.geometry_passes, 1, "only the 1 touched layer (F.Cu) should be re-rendered");
     assert_eq!(s2.composite_passes, 1);
+}
+
+#[test]
+fn stale_gpu_upload_is_skipped() {
+    let Some(gpu) = open_gpu() else { return };
+    let (session, _tmp) = open_corpus_copy("stale");
+    let fonts = FontDb::none();
+
+    let mut gs = GpuScene::empty();
+    let u2 = prepare_update(&session.board, &fonts, &ChangeSet::whole_board(2));
+    upload_all(&gpu, &mut gs, u2);
+
+    // An older revision (1) must be skipped immediately without uploading bytes.
+    let u1 = prepare_update(&session.board, &fonts, &ChangeSet::whole_board(1));
+    let mut stale_uploader = SceneUploader::new(u1, DEFAULT_UPLOAD_BYTES_PER_FRAME);
+    let stats = stale_uploader.step(&gpu, &mut gs);
+    assert!(stats.done);
+    assert_eq!(stats.bytes_uploaded, 0);
+    assert_eq!(stats.layers_completed, 0);
 }

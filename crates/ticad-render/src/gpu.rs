@@ -79,13 +79,14 @@ pub(crate) fn next_layer_gen() -> u64 {
 /// A scene resident on the GPU.
 pub struct GpuScene {
     pub(crate) generation: u64,
+    pub(crate) last_rev: Option<u64>,
     layers: Vec<GpuLayer>,
 }
 
 impl GpuScene {
     /// An empty GPU scene ready to be populated incrementally.
     pub fn empty() -> Self {
-        Self { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), layers: Vec::new() }
+        Self { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), last_rev: None, layers: Vec::new() }
     }
 
     pub(crate) fn layer_index(&self, key: SceneLayer) -> Option<usize> {
@@ -219,7 +220,7 @@ impl Gpu {
                 GpuLayer { key: *k, generation: next_layer_gen(), caps, tris }
             })
             .collect();
-        GpuScene { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), layers }
+        GpuScene { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), last_rev: scene.last_rev, layers }
     }
 
     /// Render a view offscreen and read back RGBA8 pixels.

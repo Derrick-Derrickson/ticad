@@ -46,6 +46,7 @@ pub struct LayerGeom {
 pub struct Scene {
     pub layers: std::collections::BTreeMap<SceneLayer, LayerGeom>,
     pub bbox_mm: [f32; 4],
+    pub last_rev: Option<u64>,
 }
 
 fn mm(p: Point) -> [f32; 2] {
@@ -295,7 +296,7 @@ impl Scene {
             .into_iter()
             .filter(|(_, g)| !g.caps.is_empty() || !g.tris.is_empty())
             .collect();
-        Scene { layers, bbox_mm: board_bbox_mm(b) }
+        Scene { layers, bbox_mm: board_bbox_mm(b), last_rev: None }
     }
 }
 
