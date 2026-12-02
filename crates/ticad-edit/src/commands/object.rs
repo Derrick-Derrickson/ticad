@@ -42,9 +42,9 @@ fn done(r: Result<String, String>) -> Reply {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PropInfo {
     pub(crate) name: &'static str,
-    ty: ValueType,
-    unit: Unit,
-    writable: bool,
+    pub(crate) ty: ValueType,
+    pub(crate) unit: Unit,
+    pub(crate) writable: bool,
 }
 
 fn infos<T: Reflect>() -> Vec<PropInfo> {
