@@ -5,6 +5,8 @@ use crate::canvas_theme::CanvasTheme;
 use crate::params::{ParamSpec, ParamType};
 use crate::prefs::{PrefType, PrefValue, Schema as PrefSchema, SettingDef};
 use crate::registry::{CommandSpec, Registry};
+use crate::view_config::ViewConfig;
+use std::path::Path;
 use ticad_engine::{Engine, Reply};
 use ticad_render::{Antialiasing, PREF_ANTIALIASING};
 
@@ -60,6 +62,98 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     "view.theme: unknown theme '{name}' (expected one of: {})",
                     CanvasTheme::builtin_names().join(", ")
                 ))
+            }
+        }),
+    )?;
+
+    let app_save = r.appearance();
+    let mut config_save = CommandSpec::new("view.config_save", "Save view configuration");
+    config_save.description =
+        "Save the current layer colours, visibilities, opacities and display modes to a view configuration file."
+            .into();
+    config_save.keywords = vec![
+        "view".into(),
+        "config".into(),
+        "save".into(),
+        "export".into(),
+        "layers".into(),
+        "colour".into(),
+        "color".into(),
+        "visibility".into(),
+    ];
+    config_save.menu = Some("View/Save Configuration...".into());
+    config_save.example = Some("view.config_save view.toml".into());
+    config_save.read_only = true;
+    let mut save_file = ParamSpec::required("file", ParamType::Text);
+    save_file.doc = "Path to the view configuration file to write.".into();
+    config_save.params = vec![save_file];
+
+    r.register(
+        config_save,
+        Box::new(move |e: &mut Engine, p| {
+            let file = p.str("file").unwrap_or_default().trim();
+            if file.is_empty() {
+                return Reply::error("view.config_save: file path must not be empty");
+            }
+            let path = Path::new(file);
+            let name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::to_owned);
+            let board = e.board().ok();
+            let app = app_save.get();
+            let cfg = ViewConfig::from_appearance(&app, board, name);
+            match cfg.save_to_file(path) {
+                Ok(()) => Reply::text(format!(
+                    "saved view config to {file} ({} layers)",
+                    cfg.layers.len()
+                )),
+                Err(err) => Reply::error(format!("view.config_save: {err}")),
+            }
+        }),
+    )?;
+
+    let app_load = r.appearance();
+    let mut config_load = CommandSpec::new("view.config_load", "Load view configuration");
+    config_load.description =
+        "Load layer colours, visibilities, opacities and display modes from a view configuration file."
+            .into();
+    config_load.keywords = vec![
+        "view".into(),
+        "config".into(),
+        "load".into(),
+        "import".into(),
+        "layers".into(),
+        "colour".into(),
+        "color".into(),
+        "visibility".into(),
+    ];
+    config_load.menu = Some("View/Load Configuration...".into());
+    config_load.example = Some("view.config_load view.toml".into());
+    config_load.read_only = true;
+    let mut load_file = ParamSpec::required("file", ParamType::Text);
+    load_file.doc = "Path to the view configuration file to read.".into();
+    config_load.params = vec![load_file];
+
+    r.register(
+        config_load,
+        Box::new(move |e: &mut Engine, p| {
+            let file = p.str("file").unwrap_or_default().trim();
+            if file.is_empty() {
+                return Reply::error("view.config_load: file path must not be empty");
+            }
+            let cfg = match ViewConfig::load_from_file(Path::new(file)) {
+                Ok(c) => c,
+                Err(err) => return Reply::error(format!("view.config_load: {err}")),
+            };
+            let board = e.board().ok();
+            let mut app = app_load.get();
+            match cfg.apply_to_appearance(&mut app, board) {
+                Ok(report) => {
+                    app_load.set(app);
+                    Reply::text(report.format_message(file))
+                }
+                Err(err) => Reply::error(format!("view.config_load: {err}")),
             }
         }),
     )?;
