@@ -3992,6 +3992,7 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "egui_tiles",
+ "png 0.18.1",
  "pollster",
  "ticad-agent",
  "ticad-core",

@@ -747,6 +747,7 @@ pub(crate) struct Core {
     canvas: Option<(Target, egui::TextureId)>,
     pub(crate) canvas_dirty: bool,
     last_frame_texts: Vec<String>,
+    pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
 }
 
 fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
@@ -785,6 +786,7 @@ impl Core {
             canvas: None,
             canvas_dirty: false,
             last_frame_texts: Vec::new(),
+            last_accesskit_update: None,
         }
     }
 
@@ -810,6 +812,7 @@ impl Core {
             want_canvas = wc;
             view_for_draw = vd;
         });
+        self.last_accesskit_update = out.platform_output.accesskit_update.take();
 
         self.canvas_dirty = false;
         if let Some(px) = want_canvas
@@ -1285,12 +1288,21 @@ impl HeadlessShell {
 
     /// Deliver one input event and present the resulting frame.
     pub fn step_input(&mut self, event: egui::Event, time: Duration) -> bool {
+        self.step_inputs(vec![event], time)
+    }
+
+    /// Deliver a batch of input events and present the resulting frame.
+    pub fn step_inputs(&mut self, events: Vec<egui::Event>, time: Duration) -> bool {
         self.redraw.mark_input();
         if !self.redraw.take_should_draw() {
             return false;
         }
-        self.draw_frame(vec![event], time);
+        self.draw_frame(events, time);
         true
+    }
+
+    pub(crate) fn take_accesskit_update(&mut self) -> Option<egui::accesskit::TreeUpdate> {
+        self.core.last_accesskit_update.take()
     }
 
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {

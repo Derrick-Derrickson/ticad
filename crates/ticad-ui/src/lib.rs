@@ -9,5 +9,6 @@ mod live;
 pub use live::Live;
 pub mod tokens;
 pub mod widgets;
+pub mod testkit;
 
 pub use app::{run, run_live, snapshot, App};
