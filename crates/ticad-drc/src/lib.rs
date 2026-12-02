@@ -6,6 +6,8 @@
 //! annular ring [annular_width], minimum hole [drill_out_of_range], hole-to-hole
 //! [hole_to_hole], unconnected [unconnected_items].
 
+pub mod check;
+pub mod checks;
 pub mod rules;
 pub use ticad_rules::Resolver;
 pub mod silk;
@@ -163,87 +165,8 @@ pub fn run_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, ctx: &dyn TaskCtx)
 }
 
 fn run_core(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_gpu::CapsuleBroadphase>, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    let out = match gpu {
-        Some(bp) => copper_clearance_gpu(b, idx, bp, opt),
-        None => copper_clearance_in(b, idx, opt, DRC_TILE, ctx)?,
-    };
-    // KiCad reports an item pair once, not once per shared layer. The entry kept is the first in
-    // the stable key order, so it does not depend on the order the tasks finished in.
-    let mut out = out;
-    sort_violations_in(b, &mut out, ctx)?;
-    let out = one_task(ctx, move || {
-        let mut out = out;
-        let mut seen = std::collections::HashSet::new();
-        out.retain(|v| {
-            let mut k = v.items.clone();
-            k.sort();
-            seen.insert((v.kind, k))
-        });
-        out
-    })?;
-    // The rule checks after the clearance search are independent of each other, and so is the
-    // unconnected-items pass. The results are appended in the fixed order below, so the list is
-    // the one the serial sequence gave (T1.153).
-    let (parts, unconnected) = if ctx.scheduled() {
-        // Under a scheduler each rule check chunks its work through `ctx`, and the unconnected
-        // pass runs its net tasks through `ctx` (ARCH_CORE_004, T1.158).
-        let parts = vec![
-            edge_clearance_in(b, idx, opt, ctx)?,
-            sizes_in(b, ctx)?,
-            hole_to_hole_in(b, ctx)?,
-            one_task(ctx, || starved_thermals(b))?,
-            silk::silk_edge_clearance_in(b, ctx)?,
-            silk::silk_over_copper_in(b, ctx)?,
-        ];
-        let unconnected = if opt.skip_unconnected { Vec::new() } else { ticad_conn::ratsnest_in(b, idx, ctx)? };
-        (parts, unconnected)
-    } else {
-        let misc: [&(dyn Fn() -> Vec<Violation> + Sync); 6] = [
-            &|| edge_clearance(b, idx, opt),
-            &|| sizes(b),
-            &|| hole_to_hole(b),
-            &|| starved_thermals(b),
-            &|| silk::silk_edge_clearance(b),
-            &|| silk::silk_over_copper(b),
-        ];
-        let unconnected_pass = || if opt.skip_unconnected { Vec::new() } else { ticad_conn::compute(b, idx).ratsnest };
-        // The plain path overlaps the rule checks with the unconnected pass on the pool.
-        // `ctx` is passed on, so a cancellable but unscheduled context still stops the checks.
-        let (parts, unconnected) = rayon::join(|| par_items(&misc, ctx, |_, t, _| t()), unconnected_pass);
-        (parts?, unconnected)
-    };
-    let mut out = one_task(ctx, move || {
-        let mut out = out;
-        for part in parts {
-            out.extend(part);
-        }
-        // Kinds the project sets to "ignore" are never reported (KiCad rule_severities).
-        out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
-        out
-    })?;
-    let extra_unconnected = par_chunks(unconnected.len(), 2000, ctx, |r| {
-        unconnected[r]
-            .iter()
-            .map(|e| Violation {
-                kind: "unconnected_items",
-                items: vec![e.a_item, e.b_item],
-                pos: e.a,
-                layer: None,
-                required: None,
-                actual: Some(e.length as Nm),
-            })
-            .collect()
-    })?;
-    let mut out = if out.is_empty() {
-        extra_unconnected
-    } else {
-        one_task(ctx, move || {
-            out.extend(extra_unconnected);
-            out
-        })?
-    };
-    sort_violations_in(b, &mut out, ctx)?;
-    Ok(out)
+    let c = check::Ctx::new(b, idx, opt).with_gpu(gpu).with_task(ctx);
+    check::Registry::default_checks().run_in(&c, opt.region)
 }
 
 /// Key of a violation for the stable order of the list: check, layer, position, item UUIDs and
