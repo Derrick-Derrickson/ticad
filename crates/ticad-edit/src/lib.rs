@@ -11,6 +11,7 @@ pub mod menu;
 pub mod palette;
 pub mod params;
 pub mod pick;
+pub mod props;
 pub mod registry;
 pub mod selection;
 pub mod state;
