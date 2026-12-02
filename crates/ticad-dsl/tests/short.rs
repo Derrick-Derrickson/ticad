@@ -114,7 +114,7 @@ fn untimed(s: &str) -> String {
             while j < c.len() && (c[j].is_ascii_digit() || c[j] == '.') {
                 j += 1;
             }
-            let unit = if c.get(j) == Some(&'m') && c.get(j + 1) == Some(&'s') || c.get(j) == Some(&'µ') && c.get(j + 1) == Some(&'s') {
+            let unit = if matches!(c.get(j), Some('m' | 'µ' | 'n')) && c.get(j + 1) == Some(&'s') {
                 2
             } else if c.get(j) == Some(&'s') {
                 1
@@ -137,8 +137,8 @@ fn untimed(s: &str) -> String {
 }
 
 #[test]
-fn untimed_strips_ms_us_and_seconds_only() {
-    assert_eq!(untimed("ok in 47ms; in 5µs; in 1.2s; in 1s."), "ok in <t>; in <t>; in <t>; in <t>.");
+fn untimed_strips_ms_us_ns_and_seconds_only() {
+    assert_eq!(untimed("ok in 47ms; in 5µs; in 888ns; in 1.2s; in 1s."), "ok in <t>; in <t>; in <t>; in <t>; in <t>.");
     assert_eq!(untimed("3 segments, 2 vias, R1.2s, U3 10mm"), "3 segments, 2 vias, R1.2s, U3 10mm");
 }
 
