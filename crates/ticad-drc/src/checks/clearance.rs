@@ -111,21 +111,7 @@ fn connectable(i: ItemRef) -> bool {
     )
 }
 
-fn centreline_prim(p: &Prim) -> Prim {
-    match p {
-        Prim::Cap { a, b, .. } => Prim::Cap { a: *a, b: *b, r: 0.0 },
-        Prim::Arc { c, rad, a0, sweep, .. } => Prim::Arc {
-            c: *c,
-            rad: *rad,
-            a0: *a0,
-            sweep: *sweep,
-            w: 0.0,
-        },
-        other => other.clone(),
-    }
-}
-
-/// Returns true when both items are tracks of different nets whose centrelines intersect.
+/// Returns true when both items are straight-segment tracks of different nets whose centrelines intersect.
 fn tracks_cross(it: &ticad_geom::CopperItem, jt: &ticad_geom::CopperItem) -> bool {
     if !matches!(it.item, ItemRef::Track(_)) || !matches!(jt.item, ItemRef::Track(_)) {
         return false;
@@ -134,9 +120,12 @@ fn tracks_cross(it: &ticad_geom::CopperItem, jt: &ticad_geom::CopperItem) -> boo
         return false;
     }
     for p in &it.prims {
-        let cp = centreline_prim(p);
+        let Prim::Cap { a, b, .. } = p else { continue };
+        let cp = Prim::Cap { a: *a, b: *b, r: 0.0 };
         for q in &jt.prims {
-            if gap(&cp, &centreline_prim(q)) <= 0.0 {
+            let Prim::Cap { a: qa, b: qb, .. } = q else { continue };
+            let cq = Prim::Cap { a: *qa, b: *qb, r: 0.0 };
+            if gap(&cp, &cq) <= 0.0 {
                 return true;
             }
         }

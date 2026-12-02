@@ -402,15 +402,16 @@ fn req_rul_041_crossing_tracks_reported_separately_from_clearance() {
     assert_eq!(v.len(), 1);
     assert_eq!(v[0].kind, "shorting_items");
 
-    // 6. Arc track crossing a segment track of a different net -> `tracks_crossing`.
+    // 6. Arc track crossing a segment track of a different net -> `shorting_items` (KiCad only flags
+    //    `tracks_crossing` for two straight segments).
     b.tracks[1].geom = TrackGeom::Arc {
         start: Point::new(0, -3 * MM),
         mid: Point::new(2 * MM, 0),
         end: Point::new(0, 3 * MM),
     };
     let v = run_clearance_check(&b);
-    assert_eq!(v.len(), 1, "expected arc/segment crossing, got {v:?}");
-    assert_eq!(v[0].kind, "tracks_crossing");
+    assert_eq!(v.len(), 1, "expected arc/segment shorting, got {v:?}");
+    assert_eq!(v[0].kind, "shorting_items");
 }
 
 #[test]
@@ -448,6 +449,14 @@ fn kicad_agrees_on_the_fixtures() {
   (segment (start -5 8.1) (end 6 8.1) (width 0.2) (layer "F.Cu") (net 2) (uuid "00000000-0000-0000-0000-000000000004"))
   (segment (start -5 12) (end 5 12) (width 0.2) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000005"))
   (segment (start -5 12.3) (end 5 12.3) (width 0.2) (layer "F.Cu") (net 2) (uuid "00000000-0000-0000-0000-000000000006"))
+  (footprint "R" (layer "F.Cu") (at -5 -12) (uuid "00000000-0000-0000-0000-000000000031")
+    (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (net 1 "A") (uuid "00000000-0000-0000-0000-000000000032")))
+  (footprint "R" (layer "F.Cu") (at 0 -17) (uuid "00000000-0000-0000-0000-000000000033")
+    (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (net 2 "B") (uuid "00000000-0000-0000-0000-000000000034")))
+  (footprint "R" (layer "F.Cu") (at 0 -7) (uuid "00000000-0000-0000-0000-000000000035")
+    (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (net 2 "B") (uuid "00000000-0000-0000-0000-000000000036")))
+  (segment (start -5 -12) (end 5 -12) (width 0.2) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000007"))
+  (arc (start 0 -17) (mid 2 -12) (end 0 -7) (width 0.2) (layer "F.Cu") (net 2) (uuid "00000000-0000-0000-0000-000000000008"))
 )
 "#;
     let dir = std::env::temp_dir().join(format!("ticad_t2_497_{}", std::process::id()));
@@ -468,49 +477,50 @@ fn kicad_agrees_on_the_fixtures() {
     let _ = std::fs::remove_dir_all(&dir);
 
     let viols = run_clearance_check(&board);
-    let mut ours: Vec<(&str, Vec<String>)> = viols
+    let mut ours: Vec<(String, Vec<String>)> = viols
         .iter()
         .filter(|v| matches!(v.kind, "tracks_crossing" | "shorting_items" | "clearance"))
         .map(|v| {
             let mut u = v.item_uuids.clone();
             u.sort();
-            (v.kind, u)
+            (v.kind.to_owned(), u)
         })
         .collect();
     ours.sort();
 
-    // Check that KiCad reported the exact same three pairs with the same types.
-    for (kind, uuids) in &ours {
-        assert!(
-            kicad_out.contains(&format!("\"type\": \"{kind}\"")),
-            "kicad-cli output missing type {kind}: {kicad_out}"
-        );
-        for u in uuids {
-            assert!(
-                kicad_out.contains(u),
-                "kicad-cli output missing uuid {u} for {kind}"
-            );
-        }
-    }
+    let mut kicad_viols: Vec<(String, Vec<String>)> = parse_kicad_violations(&kicad_out)
+        .into_iter()
+        .filter(|(k, _)| matches!(k.as_str(), "tracks_crossing" | "shorting_items" | "clearance"))
+        .collect();
+    kicad_viols.sort();
+    assert_eq!(kicad_viols, ours, "kicad-cli violations disagree with ticad: {kicad_out}");
+
     assert_eq!(
         ours,
         vec![
             (
-                "clearance",
+                "clearance".into(),
                 vec![
                     "00000000-0000-0000-0000-000000000005".into(),
                     "00000000-0000-0000-0000-000000000006".into(),
                 ]
             ),
             (
-                "shorting_items",
+                "shorting_items".into(),
                 vec![
                     "00000000-0000-0000-0000-000000000003".into(),
                     "00000000-0000-0000-0000-000000000004".into(),
                 ]
             ),
             (
-                "tracks_crossing",
+                "shorting_items".into(),
+                vec![
+                    "00000000-0000-0000-0000-000000000007".into(),
+                    "00000000-0000-0000-0000-000000000008".into(),
+                ]
+            ),
+            (
+                "tracks_crossing".into(),
                 vec![
                     "00000000-0000-0000-0000-000000000001".into(),
                     "00000000-0000-0000-0000-000000000002".into(),
@@ -518,4 +528,84 @@ fn kicad_agrees_on_the_fixtures() {
             ),
         ]
     );
+}
+
+/// Extract `(type, sorted_uuids)` for each object in the `"violations": [...]` array of kicad-cli JSON.
+fn parse_kicad_violations(json: &str) -> Vec<(String, Vec<String>)> {
+    let key = "\"violations\"";
+    let start = json.find(key).expect("missing violations key");
+    let rest = &json[start + key.len()..];
+    let arr_open = rest.find('[').expect("missing violations array");
+    let body = &rest[arr_open + 1..];
+
+    let mut out = Vec::new();
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    let mut in_str = false;
+    let mut esc = false;
+    let mut depth = 0usize;
+    let mut obj_start = None;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if esc {
+                esc = false;
+            } else if b == b'\\' {
+                esc = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'{' => {
+                if depth == 0 {
+                    obj_start = Some(i);
+                }
+                depth += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                if depth == 0
+                    && let Some(s) = obj_start.take()
+                {
+                    let obj = &body[s..=i];
+                    let kind = extract_json_str_values(obj, "type")
+                        .into_iter()
+                        .last()
+                        .unwrap_or_default();
+                    let mut uuids = extract_json_str_values(obj, "uuid");
+                    uuids.sort();
+                    out.push((kind, uuids));
+                }
+            }
+            b']' if depth == 0 => break,
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+fn extract_json_str_values(obj: &str, field: &str) -> Vec<String> {
+    let pat = format!("\"{field}\"");
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while let Some(idx) = obj[pos..].find(&pat) {
+        let after = &obj[pos + idx + pat.len()..];
+        let trimmed = after.trim_start();
+        if let Some(after_colon) = trimmed.strip_prefix(':') {
+            let v = after_colon.trim_start();
+            if let Some(rest) = v.strip_prefix('"')
+                && let Some(end) = rest.find('"')
+            {
+                out.push(rest[..end].to_owned());
+            }
+        }
+        pos += idx + pat.len();
+    }
+    out
 }

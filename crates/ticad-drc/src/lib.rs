@@ -1,10 +1,11 @@
 //! Native DRC engine.
 //!
 //! Checks (KiCad violation type names in brackets):
-//! copper clearance [clearance], shorts [shorting_items], board-edge clearance
-//! [copper_edge_clearance], track width [track_width], via diameter [via_diameter],
-//! annular ring [annular_width], minimum hole [drill_out_of_range], hole-to-hole
-//! [hole_to_hole], unconnected [unconnected_items].
+//! copper clearance [clearance], shorts [shorting_items], crossing tracks
+//! [tracks_crossing], board-edge clearance [copper_edge_clearance], track width
+//! [track_width], via diameter [via_diameter], annular ring [annular_width],
+//! minimum hole [drill_out_of_range], hole-to-hole [hole_to_hole], unconnected
+//! [unconnected_items].
 
 pub mod check;
 pub mod checks;
