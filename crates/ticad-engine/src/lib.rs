@@ -34,19 +34,15 @@ pub fn shared_jobs() -> Arc<ticad_core::jobs::Jobs> {
 }
 
 /// Run `f` on the job pool and wait (the caller must not be a worker of that pool), so its
-/// `par_iter` calls use the thread limit. The uuid sequence belongs to a thread: carry the
-/// caller's onto the worker and its advance back.
+/// `par_iter` calls use the thread limit. The caller's uuid sequence handle is shared with the
+/// worker for the duration of `f` (never forked) and the worker's prior sequence is restored on
+/// exit, even if `f` panics or another task is stolen onto the same worker.
 fn install_carrying_uuids<T: Send>(jobs: &ticad_core::jobs::Jobs, f: impl FnOnce() -> T + Send) -> T {
     if rayon::current_thread_index().is_some() {
         return f();
     }
-    let seq = ticad_core::uuid_sequence();
-    let (out, after) = jobs.install(|| {
-        ticad_core::set_uuid_sequence(seq);
-        (f(), ticad_core::uuid_sequence())
-    });
-    ticad_core::set_uuid_sequence(after);
-    out
+    let seq = ticad_core::capture_uuid_sequence();
+    jobs.install(|| ticad_core::with_captured_uuid_sequence(seq, f))
 }
 
 /// Run `f` on the process's pool and wait, so the `par_iter` calls in it use the thread limit.
@@ -2633,26 +2629,20 @@ fn run_fab_job(
     defs: Vec<ticad_fab::framework::OutputDef>,
 ) -> Result<Vec<std::path::PathBuf>, String> {
     let registry = ticad_fab::framework::Registry::with_defaults();
-    let seq = ticad_core::uuid_sequence();
+    let seq = ticad_core::capture_uuid_sequence();
     let handle = jobs.spawn_titled(
         ticad_core::jobs::JobClass::Foreground,
         "fab.export",
         "Export fabrication outputs",
         move |ctx| {
-            let prev_seq = ticad_core::uuid_sequence();
-            ticad_core::set_uuid_sequence(seq);
-            let tasks = ctx.tasks();
-            let res = ticad_fab::framework::write_outputs_ctx(&snap, &dir, &registry, &defs, &tasks, None);
-            let after = ticad_core::uuid_sequence();
-            ticad_core::set_uuid_sequence(prev_seq);
-            (res, after)
+            ticad_core::with_captured_uuid_sequence(seq, || {
+                let tasks = ctx.tasks();
+                ticad_fab::framework::write_outputs_ctx(&snap, &dir, &registry, &defs, &tasks, None)
+            })
         },
     );
     match handle.recv() {
-        Some(Ok((res, after))) => {
-            ticad_core::set_uuid_sequence(after);
-            res
-        }
+        Some(Ok(res)) => res,
         Some(Err(_)) => Err("fabrication export panicked".into()),
         None => Err("fabrication export was cancelled".into()),
     }
@@ -2688,4 +2678,55 @@ fn fill_ops(b: &Board, stale: &std::collections::BTreeSet<String>, only_stale: b
         .collect();
     let msg = format!("filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}", st.zones, st.polygons, ops.len(), t.elapsed());
     (ops, msg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Barrier;
+
+    #[test]
+    fn install_carrying_uuids_does_not_fork_or_leak_under_work_stealing() {
+        let jobs = Arc::new(ticad_core::jobs::Jobs::new(1));
+        let entered = Arc::new(Barrier::new(2));
+        let b_done = Arc::new(AtomicBool::new(false));
+
+        let jobs_b = jobs.clone();
+        let entered_b = entered.clone();
+        let b_done_b = b_done.clone();
+
+        let t_b = std::thread::spawn(move || {
+            entered_b.wait();
+            ticad_core::with_uuid_sequence((0xB, 0), || {
+                install_carrying_uuids(&jobs_b, || {
+                    let u = ticad_core::new_uuid();
+                    b_done_b.store(true, Ordering::Release);
+                    u
+                });
+                assert_eq!(ticad_core::uuid_sequence(), Some((0xB, 1)));
+            });
+        });
+
+        ticad_core::with_uuid_sequence((0xA, 100), || {
+            install_carrying_uuids(&jobs, || {
+                entered.wait();
+                // Yield on the 1-worker pool so rayon steals t_b's install task onto this worker.
+                while !b_done.load(Ordering::Acquire) {
+                    let _ = rayon::yield_now();
+                }
+            });
+            assert_eq!(
+                ticad_core::uuid_sequence(),
+                Some((0xA, 100)),
+                "caller's uuid sequence was clobbered by another caller's stolen install"
+            );
+        });
+
+        t_b.join().unwrap();
+
+        // Worker thread must not retain either caller's sequence.
+        let leftover = jobs.install(ticad_core::uuid_sequence);
+        assert_eq!(leftover, None, "worker thread retained a caller's uuid sequence");
+    }
 }
