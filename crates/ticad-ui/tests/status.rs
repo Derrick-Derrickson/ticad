@@ -107,7 +107,8 @@ fn message_bar_shows_and_dismisses() {
 // Infrastructure test, no requirement (T2.006: status bar fields update from editor state and background jobs).
 #[test]
 fn status_fields_update_from_editor_state() {
-    let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
+    let mut shell =
+        HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
 
     // Activate a tool in EditorState and update status fields from it.
@@ -199,7 +200,8 @@ fn click_at(shell: &mut HeadlessShell, pos: egui::Pos2, t_ms: u64) {
 // Infrastructure test, no requirement (T2.006: clicking message bar action and status bar Cancel delivers events and cancels job).
 #[test]
 fn message_action_and_job_cancel_deliver_events() {
-    let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
+    let mut shell =
+        HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
 
     // 1. Post a message with an action button and click it in HeadlessShell.
@@ -309,14 +311,15 @@ fn status_fields_do_not_shift_when_delta_appears() {
 // Infrastructure test, no requirement (T2.006: transient message schedules wake and clears without input).
 #[test]
 fn transient_message_clears_without_input_when_ttl_expires() {
-    let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
+    let mut shell =
+        HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
 
     shell
         .shell
         .state
         .status
-        .set_transient_for("DRC complete", Duration::from_millis(250));
+        .set_transient_for("DRC complete", Duration::from_secs(2));
     shell.step_input(
         egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
         Duration::from_millis(100),
@@ -343,9 +346,9 @@ fn transient_message_clears_without_input_when_ttl_expires() {
         "idle shell should not redraw before transient expiry"
     );
 
-    std::thread::sleep(Duration::from_millis(270));
+    std::thread::sleep(Duration::from_millis(2050));
     assert!(
-        shell.step_idle(Duration::from_millis(t_ms + 280)),
+        shell.step_idle(Duration::from_millis(t_ms + 2060)),
         "idle shell should redraw once transient expiry deadline arrives"
     );
     assert!(
@@ -362,7 +365,8 @@ fn transient_message_clears_without_input_when_ttl_expires() {
 // Infrastructure test, no requirement (T2.006 / UIG-110: default status bar auto-syncs background jobs).
 #[test]
 fn status_bar_auto_syncs_background_jobs() {
-    let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
+    let mut shell =
+        HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
 
     let (started_tx, started_rx) = mpsc::channel();
@@ -385,6 +389,14 @@ fn status_bar_auto_syncs_background_jobs() {
         egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
         Duration::from_millis(100),
     );
+    // Drain any immediate egui layout/hover settle frames before checking the 250 ms poll schedule.
+    let mut t_ms = 116;
+    while shell.next_repaint().is_none() && t_ms < 200 {
+        if !shell.step_idle(Duration::from_millis(t_ms)) {
+            break;
+        }
+        t_ms += 16;
+    }
     let texts = shell.visible_strings().join("\n");
     assert!(
         texts.contains("Filling Zones"),
@@ -394,17 +406,27 @@ fn status_bar_auto_syncs_background_jobs() {
         shell.find_text_rect("Cancel").is_some(),
         "Cancel button missing for auto-synced job: {texts}"
     );
+    assert!(
+        shell.next_repaint().is_some(),
+        "shell should schedule a repaint while background jobs are listed"
+    );
 
     let _ = release_tx.send(());
     let _ = job_handle.recv_timeout(Duration::from_secs(2));
 
-    shell.step_input(
-        egui::Event::PointerMoved(egui::pos2(12.0, 12.0)),
-        Duration::from_millis(150),
+    // Wait past the 250 ms job-poll interval and verify an idle frame clears the finished job without input.
+    std::thread::sleep(Duration::from_millis(270));
+    assert!(
+        shell.step_idle(Duration::from_millis(t_ms + 280)),
+        "idle shell should redraw to poll and clear finished jobs"
     );
     let after = shell.visible_strings().join("\n");
     assert!(
         !after.contains("Filling Zones"),
-        "finished job should clear automatically: {after}"
+        "finished job should clear automatically without input: {after}"
+    );
+    assert!(
+        shell.next_repaint().is_none(),
+        "no further job-poll repaint should be scheduled after all jobs finish"
     );
 }

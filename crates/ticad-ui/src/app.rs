@@ -669,6 +669,11 @@ impl Shell {
                             self.state.status.sync_from_jobs(&live_jobs);
                             self.state.synced_jobs = !live_jobs.is_empty();
                         }
+                        if !self.state.status.jobs.is_empty() {
+                            // Poll job progress/completion while background jobs are listed so an
+                            // idle window updates and clears finished jobs without waiting for input.
+                            ui.ctx().request_repaint_after(Duration::from_millis(250));
+                        }
                         let events = self.state.status.show(ui, &self.state.ui_tokens);
                         self.state.handle_status_events(events);
                     }
@@ -1457,9 +1462,36 @@ impl HeadlessShell {
         live: Live,
         prefer_adapter: Option<&str>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_inner(board, size, live, prefer_adapter, None)
+    }
+
+    /// Build a headless shell with an isolated private `Jobs` scheduler so concurrent tests
+    /// sharing the process do not inject foreign jobs into this shell's status bar.
+    pub fn new_with_private_jobs(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_inner(
+            board,
+            size,
+            Live::default(),
+            None,
+            Some(Arc::new(ticad_core::jobs::Jobs::new(2))),
+        )
+    }
+
+    fn new_inner(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        live: Live,
+        prefer_adapter: Option<&str>,
+        private_jobs: Option<Arc<ticad_core::jobs::Jobs>>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let gpu = Gpu::new(prefer_adapter)?;
         let mut engine = ticad_dsl::front_end_engine();
-        engine.set_jobs(Arc::new(ticad_core::jobs::Jobs::new(2)));
+        if let Some(jobs) = private_jobs {
+            engine.set_jobs(jobs);
+        }
         if let Some(p) = board {
             engine.open(&p)?;
         }
