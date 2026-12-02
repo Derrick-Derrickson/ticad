@@ -63,7 +63,6 @@ const NOT_EXERCISED: &[(&str, &str)] = &[
     ("edit.copy", "copies to the clipboard without changing the design; example names U1, which neither board has"),
     ("edit.copy_data", "copies object data to the clipboard without changing the design; example names U1, which neither board has"),
     ("edit.delete_at", "no track or via lies at the example's point on either board"),
-    ("netlist.apply", "needs an open netlist plan from netlist.plan, whose board.net does not exist"),
     ("netlist.import", "reads board.net from the working directory, which does not exist"),
     ("place.table", "reads positions.csv from the working directory, which does not exist"),
     ("region.bend_line", "names the region flex_tail, which neither board has"),
