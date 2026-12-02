@@ -5,21 +5,16 @@
 //! display order) and a small set of read-only derived properties (`Length`, `Area`, `NetClass`,
 //! `Resolved_Clearance`). Editing goes through `object.set` (or part B's `edit.set`).
 
+use crate::commands::object;
 use ticad_core::Snapshot;
-use ticad_geom::prim::ArcC;
-use ticad_model::annot::{Barcode, Dimension, Leader, Table, TextItem};
-use ticad_model::area::Area;
-use ticad_model::board::{Board, Footprint, Graphic, NetId, Pad, Track, TrackGeom, Via, Zone};
-use ticad_model::fab::FabNote;
-use ticad_model::group::Group;
+use ticad_geom::index::{graphic_prims, pad_prims, track_prims};
+use ticad_geom::prim::{ArcC, Prim};
+use ticad_geom::ItemRef;
+use ticad_model::board::{Board, NetId, Track, TrackGeom, Zone};
 use ticad_model::item::{ItemId, ItemKind};
-use ticad_model::padshape::PadShapeDef;
-use ticad_model::padstack::Padstack;
-use ticad_model::reflect::{back_drill_name, Reflect, Unit, Value, ValueError, ValueType};
-use ticad_model::region::BoardRegion;
-use ticad_model::stack::Stackup;
+use ticad_model::reflect::{Unit, Value, ValueError, ValueType};
 use ticad_model::units::{Nm, Point};
-use ticad_model::variant::Variant;
+use ticad_rules::{Resolver, Subject};
 
 /// Presentation descriptor for one property of an [`ItemKind`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,7 +193,8 @@ fn derived_descriptors(kind: ItemKind) -> &'static [PropertyDesc] {
         d("Resolved_Clearance", "Resolved Clearance", "Electrical", 25, ValueType::Length, Unit::Length),
     ];
     const ZONE: [PropertyDesc; 3] = [
-        d("Area", "Area", "Geometry", 35, ValueType::Float, Unit::None),
+        // `ticad_model::reflect::Unit` has no area variant; `Area` is returned in mm².
+        d("Area", "Area (mm²)", "Geometry", 35, ValueType::Float, Unit::None),
         d("NetClass", "Net Class", "Electrical", 15, ValueType::Str, Unit::None),
         d("Resolved_Clearance", "Resolved Clearance", "Electrical", 25, ValueType::Length, Unit::Length),
     ];
@@ -215,53 +211,32 @@ fn derived_descriptors(kind: ItemKind) -> &'static [PropertyDesc] {
     }
 }
 
-fn build_reflect_descriptors<T: Reflect>() -> Vec<PropertyDesc> {
-    T::properties()
-        .iter()
-        .map(|p| {
-            let (title, section, order) = try_presentation(T::KIND, p.name).unwrap_or((p.name, "General", 999));
-            PropertyDesc {
-                name: p.name,
-                title,
-                section,
-                order,
-                ty: p.ty,
-                unit: p.unit,
-                read_only: p.set.is_none(),
-                derived: false,
-            }
-        })
-        .collect()
-}
-
 /// True when `name` has explicit presentation metadata (or is a derived property) for `kind`.
 pub fn has_explicit_descriptor(kind: ItemKind, name: &str) -> bool {
     try_presentation(kind, name).is_some() || derived_descriptors(kind).iter().any(|d| d.name == name)
 }
 
-/// All property descriptors for `kind`, in deterministic section and order sequence.
+/// All property descriptors for `kind`, built from stage 1's `object::kind_props` table
+/// plus derived read-only properties, in deterministic section and order sequence.
 pub fn descriptors(kind: ItemKind) -> Vec<PropertyDesc> {
-    let mut out = match kind {
-        ItemKind::Track => build_reflect_descriptors::<Track>(),
-        ItemKind::Via => build_reflect_descriptors::<Via>(),
-        ItemKind::Pad => build_reflect_descriptors::<Pad>(),
-        ItemKind::Footprint => build_reflect_descriptors::<Footprint>(),
-        ItemKind::Zone => build_reflect_descriptors::<Zone>(),
-        ItemKind::Graphic => build_reflect_descriptors::<Graphic>(),
-        ItemKind::Stackup => build_reflect_descriptors::<Stackup>(),
-        ItemKind::Padstack => build_reflect_descriptors::<Padstack>(),
-        ItemKind::PadShape => build_reflect_descriptors::<PadShapeDef>(),
-        ItemKind::Area => build_reflect_descriptors::<Area>(),
-        ItemKind::Variant => build_reflect_descriptors::<Variant>(),
-        ItemKind::Group => build_reflect_descriptors::<Group>(),
-        ItemKind::FabNote => build_reflect_descriptors::<FabNote>(),
-        ItemKind::Region => build_reflect_descriptors::<BoardRegion>(),
-        ItemKind::Text => build_reflect_descriptors::<TextItem>(),
-        ItemKind::Dimension => build_reflect_descriptors::<Dimension>(),
-        ItemKind::Table => build_reflect_descriptors::<Table>(),
-        ItemKind::Barcode => build_reflect_descriptors::<Barcode>(),
-        ItemKind::Leader => build_reflect_descriptors::<Leader>(),
-    };
+    let mut out: Vec<PropertyDesc> = Vec::new();
+    for p in object::kind_props(kind) {
+        // `kind_props` prepends `UUID`, and most `Reflect` tables also include `UUID`.
+        if out.iter().any(|d| d.name == p.name) {
+            continue;
+        }
+        let (title, section, order) = try_presentation(kind, p.name).unwrap_or((p.name, "General", 999));
+        out.push(PropertyDesc {
+            name: p.name,
+            title,
+            section,
+            order,
+            ty: p.ty,
+            unit: p.unit,
+            read_only: !p.writable,
+            derived: false,
+        });
+    }
     out.extend_from_slice(derived_descriptors(kind));
     out.sort_by_key(|d| (section_rank(d.section), d.order, d.name));
     out
@@ -314,107 +289,82 @@ fn net_class_name(b: &Board, net: NetId) -> String {
     b.netclass_for(net).map_or_else(|| "Default".to_owned(), |c| c.name.clone())
 }
 
-fn base_net_clearance(b: &Board, net: NetId) -> Nm {
-    b.net_clearance(net).max(b.rules.min_clearance)
+/// Resolve `Resolved_Clearance` for one item through [`ticad_rules::Resolver::clearance_bound`].
+///
+/// Policy: for a single item without a second-item counterpart, `clearance_bound` gives the
+/// upper-bound clearance required by board minimums, net class, pad/zone overrides, the
+/// object-pair table, and matching custom/area rules.
+fn resolved_clearance(b: &Board, id: ItemId) -> Option<Nm> {
+    let i = id.index as usize;
+    let (item, net, prims): (ItemRef, NetId, Vec<Prim>) = match id.kind {
+        ItemKind::Track => {
+            let t = b.tracks.nth(i)?;
+            (ItemRef::Track(id.index), t.net, track_prims(t))
+        }
+        ItemKind::Via => {
+            let v = b.vias.nth(i)?;
+            (ItemRef::Via(id.index), v.net, vec![Prim::cap(v.pos, v.pos, v.size / 2)])
+        }
+        ItemKind::Pad => {
+            let fp = b.footprints.nth(i)?;
+            let p = fp.pads.get(id.sub as usize)?;
+            (ItemRef::Pad { fp: id.index, pad: id.sub as u32 }, p.net, pad_prims(p))
+        }
+        ItemKind::Zone => {
+            let z = b.zones.nth(i)?;
+            let prims = z
+                .outline
+                .first()
+                .map(|pts| vec![Prim::Poly { pts: pts.iter().map(|p| (*p).into()).collect() }])
+                .unwrap_or_default();
+            (ItemRef::ZoneFill { zone: id.index, fill: 0 }, z.net, prims)
+        }
+        ItemKind::Graphic => {
+            let g = b.graphics.nth(i)?;
+            (ItemRef::Graphic(id.index), g.net, graphic_prims(g))
+        }
+        _ => return None,
+    };
+    let subject = Subject { item, net, prims: &prims };
+    Some(Resolver::new(b).clearance_bound(b, subject))
 }
 
-/// Read one property of an item from `snapshot`, delegating `Reflect` properties to stage 1
-/// and computing derived read-only properties in bounded time.
+/// Read one property of an item from `snapshot`, delegating stage 1 properties to
+/// `object::prop_value` and computing derived read-only properties in bounded time.
 pub fn get(snapshot: &Snapshot, id: ItemId, name: &str) -> Result<Value, ValueError> {
     let b = &snapshot.board;
     let i = id.index as usize;
-    match id.kind {
-        ItemKind::Track => {
+    match (id.kind, name) {
+        (ItemKind::Track, "Length") => {
             let item = b.tracks.nth(i).ok_or_else(|| missing_item(id))?;
-            match name {
-                "Length" => Ok(Value::Length(track_length(item))),
-                "NetClass" => Ok(Value::Str(net_class_name(b, item.net))),
-                "Resolved_Clearance" => Ok(Value::Length(base_net_clearance(b, item.net))),
-                _ => item.get(name),
-            }
+            return Ok(Value::Length(track_length(item)));
         }
-        ItemKind::Via => {
-            let item = b.vias.nth(i).ok_or_else(|| missing_item(id))?;
-            match name {
-                "NetClass" => Ok(Value::Str(net_class_name(b, item.net))),
-                "Resolved_Clearance" => Ok(Value::Length(base_net_clearance(b, item.net))),
-                _ => item.get(name),
-            }
-        }
-        ItemKind::Pad => {
-            let fp = b.footprints.nth(i).ok_or_else(|| missing_item(id))?;
-            let item = fp.pads.get(id.sub as usize).ok_or_else(|| missing_item(id))?;
-            match name {
-                "NetClass" => Ok(Value::Str(net_class_name(b, item.net))),
-                "Resolved_Clearance" => {
-                    let clr = item.effective(fp).clearance.unwrap_or_else(|| base_net_clearance(b, item.net));
-                    Ok(Value::Length(clr))
-                }
-                _ => item.get(name),
-            }
-        }
-        ItemKind::Footprint => b.footprints.nth(i).ok_or_else(|| missing_item(id))?.get(name),
-        ItemKind::Zone => {
+        (ItemKind::Zone, "Area") => {
             let item = b.zones.nth(i).ok_or_else(|| missing_item(id))?;
-            match name {
-                "Area" => Ok(Value::Float(zone_area_mm2(item))),
-                "NetClass" => Ok(Value::Str(net_class_name(b, item.net))),
-                "Resolved_Clearance" => Ok(Value::Length(item.clearance.max(base_net_clearance(b, item.net)))),
-                _ => item.get(name),
-            }
+            return Ok(Value::Float(zone_area_mm2(item)));
         }
-        ItemKind::Graphic => {
-            let item = b.graphics.nth(i).ok_or_else(|| missing_item(id))?;
-            match name {
-                "NetClass" => Ok(Value::Str(net_class_name(b, item.net))),
-                "Resolved_Clearance" => Ok(Value::Length(base_net_clearance(b, item.net))),
-                _ => item.get(name),
-            }
+        (ItemKind::Track | ItemKind::Via | ItemKind::Pad | ItemKind::Zone | ItemKind::Graphic, "NetClass") => {
+            let net = match id.kind {
+                ItemKind::Track => b.tracks.nth(i).ok_or_else(|| missing_item(id))?.net,
+                ItemKind::Via => b.vias.nth(i).ok_or_else(|| missing_item(id))?.net,
+                ItemKind::Pad => b.footprints.nth(i).and_then(|fp| fp.pads.get(id.sub as usize)).ok_or_else(|| missing_item(id))?.net,
+                ItemKind::Zone => b.zones.nth(i).ok_or_else(|| missing_item(id))?.net,
+                ItemKind::Graphic => b.graphics.nth(i).ok_or_else(|| missing_item(id))?.net,
+                _ => unreachable!(),
+            };
+            return Ok(Value::Str(net_class_name(b, net)));
         }
-        ItemKind::Stackup => b.stackups.nth(i).ok_or_else(|| missing_item(id))?.get(name),
-        ItemKind::Padstack => b.padstacks.nth(i).ok_or_else(|| missing_item(id))?.get(name),
-        ItemKind::PadShape => b.pad_shapes.nth(i).ok_or_else(|| missing_item(id))?.get(name),
-        ItemKind::Area => b.areas.nth(i).ok_or_else(|| missing_item(id))?.get(name),
-        ItemKind::Variant => b.variants.nth(i).ok_or_else(|| missing_item(id))?.get(name),
-        ItemKind::Group => b.groups.nth(i).ok_or_else(|| missing_item(id))?.get(name),
-        ItemKind::FabNote => b.fab_notes.nth(i).ok_or_else(|| missing_item(id))?.get(name),
-        ItemKind::Region => b.regions.nth(i).ok_or_else(|| missing_item(id))?.get(name),
-        ItemKind::Text => b.texts.nth(i).ok_or_else(|| missing_item(id))?.get(name),
-        ItemKind::Dimension => {
-            let item = b.dimensions.nth(i).ok_or_else(|| missing_item(id))?;
-            if name == "UUID" {
-                Ok(Value::Str(item.uuid.clone()))
-            } else {
-                item.get(name)
-            }
+        (ItemKind::Track | ItemKind::Via | ItemKind::Pad | ItemKind::Zone | ItemKind::Graphic, "Resolved_Clearance") => {
+            let clr = resolved_clearance(b, id).ok_or_else(|| missing_item(id))?;
+            return Ok(Value::Length(clr));
         }
-        ItemKind::Table => b.tables.nth(i).ok_or_else(|| missing_item(id))?.get(name),
-        ItemKind::Barcode => b.barcodes.nth(i).ok_or_else(|| missing_item(id))?.get(name),
-        ItemKind::Leader => b.leaders.nth(i).ok_or_else(|| missing_item(id))?.get(name),
+        _ => {}
     }
+    let item = b.item(id).ok_or_else(|| missing_item(id))?;
+    object::prop_value(b, &item, name).map_err(|_| ValueError::UnknownProperty(name.to_owned()))
 }
 
-/// Format a [`Value`] for display, matching `object.get` output.
-pub fn format_value(board: &Board, name: &str, value: &Value) -> String {
-    let mm = ticad_engine::mm;
-    match value {
-        Value::Bool(x) => x.to_string(),
-        Value::Int(n) => n.to_string(),
-        Value::Float(f) => f.to_string(),
-        Value::Str(s) if matches!(name, "Backdrill_Top" | "Backdrill_Bottom") => {
-            back_drill_name(s, |uid| board.stack.layer_by_uid(uid).map(|l| l.name.clone()))
-        }
-        Value::Str(s) => s.clone(),
-        Value::Length(n) => mm(*n),
-        Value::OptLength(o) => o.map_or_else(|| "-".to_owned(), mm),
-        Value::Angle(a) => a.to_string(),
-        Value::OptAngle(o) => o.map_or_else(|| "-".to_owned(), |a| a.to_string()),
-        Value::OptFloat(o) => o.map_or_else(|| "-".to_owned(), |f| f.to_string()),
-        Value::Point(p) => format!("{} {}", mm(p.x), mm(p.y)),
-        Value::Size(x, y) => format!("{} {}", mm(*x), mm(*y)),
-        Value::Net(id) => board.nets.get(id.0 as usize).cloned().unwrap_or_default(),
-        Value::Layer(l) => l.name(),
-        Value::Layers(s) => s.iter().map(|l| l.name()).collect::<Vec<_>>().join(","),
-    }
+/// Format a [`Value`] for display, delegating to `object::show`.
+pub fn format_value(board: &Board, value: &Value) -> String {
+    object::show(board, value)
 }
-
