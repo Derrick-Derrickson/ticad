@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ticad-core = { path = "../ticad-core" }
 ticad-model = { path = "../ticad-model" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-gpu = { path = "../ticad-gpu" }
@@ -14,7 +15,7 @@ bytemuck = { version = "1", features = ["derive"] }
 lyon_tessellation = "1"
 png = "0.18"
 font8x8 = "0.3"
+rayon = "1"
 
 [dev-dependencies]
-ticad-core = { path = "../ticad-core" }
 ticad-sexpr = { path = "../ticad-sexpr" }

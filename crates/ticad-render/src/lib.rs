@@ -8,6 +8,7 @@ pub mod gpu;
 pub mod overlay;
 pub mod scene;
 pub mod text;
+pub mod update;
 pub mod view;
 
 pub use aa::{Antialiasing, PREF_ANTIALIASING};
