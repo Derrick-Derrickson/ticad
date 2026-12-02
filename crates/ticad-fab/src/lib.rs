@@ -605,6 +605,11 @@ pub fn excellon(b: &Board, plated: bool) -> String {
 
 /// Excellon drill file (plated or non-plated holes) with a plating allowance (in nm) added to
 /// finished sizes for plated tools.
+///
+/// Note: tools are merged and renumbered by `tool_size` (so `T` numbers here may differ from
+/// `DrillTool::number` when tools differ only by tolerance or symbol), keeping corpus Excellon
+/// output byte-identical. A drill-chart generator must either map by `tool_size` or use the
+/// Excellon numbering when cross-referencing `.drl` tool numbers.
 pub fn excellon_with_allowance(b: &Board, plated: bool, plating_allowance: Nm) -> String {
     let table = drill::DrillTable::from_board(b, plating_allowance);
     let mut by_tool_size: BTreeMap<Nm, Vec<&drill::DrillHit>> = BTreeMap::new();
