@@ -26,6 +26,7 @@ pub mod tool;
 pub mod tools;
 pub mod units;
 pub mod view;
+pub mod vis_presets;
 
 pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};
 pub use menu::{MenuModel, Node, ToolbarModel};

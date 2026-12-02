@@ -143,3 +143,9 @@ grid.edit
 grid.move
 grid.remove
 grid.set
+view.preset
+view.preset_cycle
+view.preset_export
+view.preset_import
+view.preset_list
+view.preset_save
