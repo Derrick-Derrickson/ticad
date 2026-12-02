@@ -1363,6 +1363,9 @@ fn footprint_node(b: &Board, nf: &NetFmtHandle, f: &Footprint) -> Sexpr {
         fields.push(Field::user("Datasheet", &f.datasheet));
     }
     n = crate::save_fields::patch_fields(&n, &fields, &[]);
+    if !f.symbol_path().is_empty() {
+        put(&mut n, &["path"], vec![l(vec![a("path"), st(f.symbol_path())])], &["attr", "net_tie_pad_groups", "fp_", "pad", "model", "zone", "group"]);
+    }
     patch_footprint_attrs(&mut n, f, None);
     for g in &f.graphics {
         let local = localize(g, f.pos, f.angle);
@@ -1493,6 +1496,10 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
     }
     if ff != of {
         n = crate::save_fields::patch_fields(&n, &ff, &of);
+    }
+    if f.symbol_path() != o.symbol_path() {
+        let repl = if f.symbol_path().is_empty() { vec![] } else { vec![l(vec![a("path"), st(f.symbol_path())])] };
+        put(&mut n, &["path"], repl, &["attr", "net_tie_pad_groups", "fp_", "pad", "model", "zone", "group"]);
     }
     patch_footprint_attrs(&mut n, f, Some(o));
     patch_footprint_pads(&mut n, b, nf, f, o, os);

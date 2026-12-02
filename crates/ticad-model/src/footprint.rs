@@ -226,16 +226,36 @@ impl Footprint {
         self.user_fields().find(|f| f.name.eq_ignore_ascii_case(name)).map(|f| f.text.as_str())
     }
     /// The user-defined fields, in file order. The component's own records (a parameter's type
-    /// and the alternate parts, see `component`) are saved but are not user fields, so outputs
-    /// and `prop()` never list them.
+    /// and the alternate parts, see `component`) and the persistent symbol path are saved
+    /// separately and are not user fields, so outputs and `prop()` never list them.
     pub fn user_fields(&self) -> impl Iterator<Item = &Field> {
-        self.fields.iter().filter(|f| !f.is_fixed() && !crate::component::is_record_name(&f.name))
+        self.fields.iter().filter(|f| !f.is_fixed() && f.name != SYMBOL_PATH_FIELD && !crate::component::is_record_name(&f.name))
     }
     /// Set a user property's text, adding a hidden field if it does not exist.
     pub fn set_prop(&mut self, name: &str, text: &str) {
         match self.fields.iter_mut().find(|f| !f.is_fixed() && f.name.eq_ignore_ascii_case(name)) {
             Some(f) => f.text = text.to_owned(),
             None => self.fields.push(Field::user(name, text)),
+        }
+    }
+    /// The persistent unique-identifier path to this footprint's schematic symbol (KiCad's `(path ...)`).
+    pub fn symbol_path(&self) -> &str {
+        self.fields
+            .iter()
+            .find(|f| f.name == SYMBOL_PATH_FIELD)
+            .map(|f| f.text.as_str())
+            .unwrap_or("")
+    }
+    /// Store the persistent unique-identifier path to this footprint's schematic symbol.
+    pub fn set_symbol_path(&mut self, path: &str) {
+        match self.fields.iter_mut().find(|f| f.name == SYMBOL_PATH_FIELD) {
+            Some(_) if path.is_empty() => {
+                let idx = self.fields.iter().position(|x| x.name == SYMBOL_PATH_FIELD).unwrap();
+                self.fields.remove(idx);
+            }
+            Some(f) => f.text = path.to_owned(),
+            None if !path.is_empty() => self.fields.push(Field::user(SYMBOL_PATH_FIELD, path)),
+            None => {}
         }
     }
     /// The field with this exact name (Reference, Value or a user field).
@@ -247,7 +267,7 @@ impl Footprint {
     }
     /// The fields as they are saved: Reference and Value text taken from `reference`, `value`.
     pub fn fields_for_save(&self) -> Vec<Field> {
-        let mut v = self.fields.clone();
+        let mut v: Vec<Field> = self.fields.iter().filter(|f| f.name != SYMBOL_PATH_FIELD).cloned().collect();
         for f in &mut v {
             match f.name.as_str() {
                 "Reference" => f.text = self.reference.clone(),
@@ -258,6 +278,8 @@ impl Footprint {
         v
     }
 }
+
+const SYMBOL_PATH_FIELD: &str = "ticad:symbol_path";
 
 /// How a footprint is mounted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

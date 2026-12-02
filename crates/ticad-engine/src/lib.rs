@@ -65,6 +65,7 @@ use ticad_route::{Outcome, Route, Start};
 const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub mod command;
+pub mod eco;
 pub mod handle;
 pub mod pipeline;
 pub mod silk;
@@ -188,6 +189,8 @@ pub struct Engine {
     deferred: Option<Deferred>,
     /// Groups entered for editing, outermost first (editor state, not part of the board).
     pub group_scope: Vec<String>,
+    /// Last planned netlist ECO awaiting `netlist.apply`, if any.
+    pub pending_eco: Option<eco::Eco>,
 }
 
 /// A command's answer that is still being computed on a worker. `wait` blocks (on the handle's
@@ -272,7 +275,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, undo_depth: usize::MAX }
     }
 
     /// Use `jobs` as this engine's scheduler instead of the process's shared one (an embedder with
