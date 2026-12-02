@@ -246,7 +246,7 @@ fn without_timings(text: &str) -> String {
                 j += 1;
             }
             let unit: String = c.get(j..j + 2).unwrap_or(&[]).iter().collect();
-            if matches!(unit.as_str(), "ms" | "us" | "µs") {
+            if matches!(unit.as_str(), "ms" | "us" | "µs" | "ns") {
                 out.push_str("Nms");
                 i = j + 2;
             } else {
