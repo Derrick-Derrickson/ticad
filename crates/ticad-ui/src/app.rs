@@ -1133,6 +1133,7 @@ struct ChildViewport {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     egui_state: egui_winit::State,
+    viewport_info: egui::ViewportInfo,
 }
 
 struct WinitViewportHost<'a> {
@@ -1177,6 +1178,7 @@ impl<'a> WinitViewportHost<'a> {
                     surface,
                     config,
                     egui_state,
+                    viewport_info: egui::ViewportInfo::default(),
                 },
             );
         }
@@ -1184,7 +1186,14 @@ impl<'a> WinitViewportHost<'a> {
         let Some(child) = self.children.get_mut(&vp_id) else {
             return;
         };
-        let raw = child.egui_state.take_egui_input(&child.window);
+        let mut raw = child.egui_state.take_egui_input(&child.window);
+        if let Some(info) = raw.viewports.get_mut(&vp_id) {
+            info.events.append(&mut child.viewport_info.events);
+            child.viewport_info = info.clone();
+        } else {
+            raw.viewports
+                .insert(vp_id, std::mem::take(&mut child.viewport_info));
+        }
         let mut out = ctx.run_ui(raw, |ui| (viewport.viewport_ui_cb)(ui));
         let frame = match child.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
@@ -1207,15 +1216,17 @@ impl<'a> WinitViewportHost<'a> {
             .egui_state
             .handle_platform_output(&child.window, out.platform_output);
         if let Some(vo) = out.viewport_output.get(&vp_id) {
-            let mut info = egui::ViewportInfo::default();
             let mut actions = Vec::new();
             egui_winit::process_viewport_commands(
                 ctx,
-                &mut info,
+                &mut child.viewport_info,
                 vo.commands.clone(),
                 &child.window,
                 &mut actions,
             );
+            if !child.viewport_info.events.is_empty() {
+                ctx.request_repaint();
+            }
         }
         self.gpu.queue.present(frame);
     }
@@ -1449,6 +1460,7 @@ impl ApplicationHandler for App {
             let resp = child.egui_state.on_window_event(&child.window, &event);
             match event {
                 WindowEvent::CloseRequested => {
+                    child.viewport_info.events.push(egui::ViewportEvent::Close);
                     self.redraw.mark_change();
                     g.window.request_redraw();
                 }

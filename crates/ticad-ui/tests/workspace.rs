@@ -342,3 +342,135 @@ fn default_tab_groups_are_separate_and_capped_at_five() {
         "tab group exceeded 5 panels: {max_tabs}"
     );
 }
+
+fn collect_layout_panels(
+    node: &ticad_ui::workspace::LayoutNode,
+    panels: &mut std::collections::BTreeSet<String>,
+    has_canvas: &mut bool,
+) {
+    match node {
+        ticad_ui::workspace::LayoutNode::Canvas => *has_canvas = true,
+        ticad_ui::workspace::LayoutNode::Panel(id) => {
+            panels.insert(id.clone());
+        }
+        ticad_ui::workspace::LayoutNode::Tabs { children, .. }
+        | ticad_ui::workspace::LayoutNode::Linear { children, .. } => {
+            for child in children {
+                collect_layout_panels(child, panels, has_canvas);
+            }
+        }
+    }
+}
+
+fn assert_all_docked_panels_reachable(shell: &ticad_ui::app::Shell) {
+    let snap = shell.layout_snapshot();
+    let mut in_tree = std::collections::BTreeSet::new();
+    let mut has_canvas = false;
+    if let Some(ref main_tree) = snap.main_tree {
+        collect_layout_panels(main_tree, &mut in_tree, &mut has_canvas);
+    }
+    assert!(has_canvas, "canvas must remain reachable in main_tree");
+    if let Some(ref bottom_tree) = snap.bottom_tree {
+        let mut dummy = false;
+        collect_layout_panels(bottom_tree, &mut in_tree, &mut dummy);
+    }
+    for id in shell.registered_panel_ids() {
+        if shell.is_panel_visible(id) && !shell.is_panel_floating(id) {
+            assert!(
+                in_tree.contains(id),
+                "visible non-floating panel '{id}' was orphaned from the dock tree! snapshot={snap:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn user_shaped_tree_siblings_survive_dock_and_hide() {
+    let mut headless = HeadlessShell::new(None, [1500, 950]).expect("headless shell starts");
+    register_sample_panels(&mut headless.shell);
+    headless.shell.add_panel_with_default(
+        Box::new(TestPanel::new("extra_top", "Extra Top")),
+        DefaultPlacement::docked(DockEdge::Top),
+    );
+    headless.shell.add_panel_with_default(
+        Box::new(TestPanel::new("extra_side", "Extra Side")),
+        DefaultPlacement::docked(DockEdge::Trailing),
+    );
+    headless.render_initial();
+
+    // Simulate user dragging `properties` onto the bottom half of the canvas:
+    // replace the canvas tile in-place with Vertical[canvas, properties], while `extra_top` is
+    // already above the canvas in the center column.
+    let tree = &mut headless.shell.workspace.tree;
+    let prop_tile = tree
+        .tiles
+        .iter()
+        .find_map(|(tid, tile)| match tile {
+            egui_tiles::Tile::Pane(ticad_ui::workspace::Pane::Panel(id)) if id == "properties" => {
+                Some(*tid)
+            }
+            _ => None,
+        })
+        .expect("properties tile present");
+    let extra_side_tile = tree
+        .tiles
+        .iter()
+        .find_map(|(tid, tile)| match tile {
+            egui_tiles::Tile::Pane(ticad_ui::workspace::Pane::Panel(id)) if id == "extra_side" => {
+                Some(*tid)
+            }
+            _ => None,
+        })
+        .expect("extra_side tile present");
+    let canvas_tile = tree
+        .tiles
+        .iter()
+        .find_map(|(tid, tile)| match tile {
+            egui_tiles::Tile::Pane(ticad_ui::workspace::Pane::Canvas) => Some(*tid),
+            _ => None,
+        })
+        .expect("canvas tile present");
+
+    // Detach properties and extra_side from their current parents.
+    let container_ids: Vec<_> = tree.tiles.iter().map(|(id, _)| *id).collect();
+    for cid in container_ids {
+        if let Some(egui_tiles::Tile::Container(c)) = tree.tiles.get_mut(cid) {
+            c.retain(|child| child != prop_tile && child != extra_side_tile);
+        }
+    }
+    // Insert `properties` after `canvas_tile` in the Vertical center column, and add `extra_side`
+    // as a second sibling on the trailing side of the root Horizontal.
+    let mut found_vertical = false;
+    let container_ids: Vec<_> = tree.tiles.iter().map(|(id, _)| *id).collect();
+    for cid in container_ids {
+        if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(lin))) =
+            tree.tiles.get_mut(cid)
+        {
+            if lin.dir == egui_tiles::LinearDir::Vertical && lin.children.contains(&canvas_tile) {
+                lin.children.push(prop_tile);
+                found_vertical = true;
+            } else if lin.dir == egui_tiles::LinearDir::Horizontal && Some(cid) == tree.root {
+                lin.children.push(extra_side_tile);
+            }
+        }
+    }
+    assert!(found_vertical, "expected Vertical center column with top + canvas");
+    // Render so egui_tiles runs its layout/GC pass on the user-shaped tree.
+    headless.render_initial();
+    assert_all_docked_panels_reachable(&headless.shell);
+
+    // Now run programmatic hide, dock, and show operations — none of the user-placed siblings
+    // (`properties` below canvas, `extra_top` above canvas, `extra_side` next to trailing) may be
+    // dropped or orphaned.
+    assert!(headless.shell.hide_panel("layers"));
+    headless.render_initial();
+    assert_all_docked_panels_reachable(&headless.shell);
+
+    assert!(headless.shell.dock_panel("search", DockEdge::Leading));
+    headless.render_initial();
+    assert_all_docked_panels_reachable(&headless.shell);
+
+    assert!(headless.shell.show_panel("objects"));
+    headless.render_initial();
+    assert_all_docked_panels_reachable(&headless.shell);
+}

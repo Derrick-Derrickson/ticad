@@ -38,29 +38,33 @@ impl WorkspaceHandle {
     }
 
     /// Queue a `panel.show <id>` request when a UI workspace is attached.
-    /// Returns an error if `id` is empty or if `id` is not among the attached workspace's panels.
-    /// When no UI workspace is attached, the request is a no-op and is not queued.
-    pub fn request_show(&self, id: &str) -> Result<(), String> {
+    /// Returns `Ok(true)` if queued, `Ok(false)` when no UI workspace is attached,
+    /// or `Err` if `id` is empty or unknown to the attached workspace.
+    pub fn request_show(&self, id: &str) -> Result<bool, String> {
         let id = id.trim();
         if id.is_empty() {
             return Err("panel.show: panel id must not be empty".into());
         }
         let mut guard = self.0.lock().unwrap();
         if !guard.attached {
-            return Ok(());
+            return Ok(false);
         }
         if !guard.panels.iter().any(|p| p.id == id) {
             return Err(format!("panel.show: unknown panel '{id}'"));
         }
         guard.pending_shows.push(id.to_owned());
-        Ok(())
+        Ok(true)
     }
 
     /// Queue a `workspace.reset` request when a UI workspace is attached.
-    pub fn request_reset(&self) {
+    /// Returns `true` if queued, or `false` when no UI workspace is attached.
+    pub fn request_reset(&self) -> bool {
         let mut guard = self.0.lock().unwrap();
         if guard.attached {
             guard.pending_reset = true;
+            true
+        } else {
+            false
         }
     }
 
@@ -80,9 +84,9 @@ mod tests {
     #[test]
     fn unattached_workspace_does_not_queue_requests() {
         let handle = WorkspaceHandle::default();
-        assert!(handle.request_show("properties").is_ok());
-        assert!(handle.request_show("layers").is_ok());
-        handle.request_reset();
+        assert_eq!(handle.request_show("properties"), Ok(false));
+        assert_eq!(handle.request_show("layers"), Ok(false));
+        assert!(!handle.request_reset());
         let (shows, reset) = handle.take_requests();
         assert!(shows.is_empty());
         assert!(!reset);
@@ -96,9 +100,9 @@ mod tests {
             title: "Properties".into(),
             visible: true,
         }]);
-        assert!(handle.request_show("properties").is_ok());
+        assert_eq!(handle.request_show("properties"), Ok(true));
         assert!(handle.request_show("unknown").is_err());
-        handle.request_reset();
+        assert!(handle.request_reset());
         let (shows, reset) = handle.take_requests();
         assert_eq!(shows, vec!["properties"]);
         assert!(reset);

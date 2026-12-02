@@ -91,7 +91,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         Box::new(move |_, p| {
             let id = p.str("id").unwrap_or_default().trim();
             match workspace_show.request_show(id) {
-                Ok(()) => Reply::text(format!("panel show {id}")),
+                Ok(true) => Reply::text(format!("panel show {id}")),
+                Ok(false) => Reply::text(format!("panel show {id}: no workspace attached")),
                 Err(e) => Reply::error(e),
             }
         }),
@@ -113,8 +114,11 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(
         reset_spec,
         Box::new(move |_, _| {
-            workspace_reset.request_reset();
-            Reply::text("workspace reset")
+            if workspace_reset.request_reset() {
+                Reply::text("workspace reset")
+            } else {
+                Reply::text("workspace reset: no workspace attached")
+            }
         }),
     )?;
 
