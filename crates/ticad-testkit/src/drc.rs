@@ -126,9 +126,7 @@ impl TempBoardFiles {
 
 impl Drop for TempBoardFiles {
     fn drop(&mut self) {
-        for ext in ["kicad_pcb", "kicad_pro", "kicad_prl", "kicad_dru"] {
-            let _ = std::fs::remove_file(self.pcb.with_extension(ext));
-        }
+        crate::remove_scratch_board(&self.pcb);
     }
 }
 

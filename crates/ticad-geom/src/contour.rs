@@ -156,7 +156,7 @@ fn chain_segs(segs: Vec<Seg>) -> Outline {
 
     let mut neighbors: Vec<[Vec<(usize, usize)>; 2]> = vec![[Vec::new(), Vec::new()]; n];
     for (i, s) in segs.iter().enumerate() {
-        for e in 0..2 {
+        for (e, nb_slot) in neighbors[i].iter_mut().enumerate() {
             let p = s.end(e);
             let (cx, cy) = cell(p);
             let mut list = Vec::new();
@@ -173,7 +173,7 @@ fn chain_segs(segs: Vec<Seg>) -> Outline {
             }
             list.sort_unstable();
             list.dedup();
-            neighbors[i][e] = list;
+            *nb_slot = list;
         }
     }
 
@@ -181,8 +181,8 @@ fn chain_segs(segs: Vec<Seg>) -> Outline {
 
     // 2. Report OpenEnd for every endpoint with no neighboring segment.
     for (i, s) in segs.iter().enumerate() {
-        for e in 0..2 {
-            if neighbors[i][e].is_empty() {
+        for (e, nb_list) in neighbors[i].iter().enumerate() {
+            if nb_list.is_empty() {
                 defects.push(Defect { kind: DefectKind::OpenEnd, pos: s.end(e) });
             }
         }
@@ -192,8 +192,8 @@ fn chain_segs(segs: Vec<Seg>) -> Outline {
     let mut alive = vec![true; n];
     let mut deg: Vec<[usize; 2]> = neighbors.iter().map(|nb| [nb[0].len(), nb[1].len()]).collect();
     let mut queue = VecDeque::new();
-    for i in 0..n {
-        if deg[i][0] == 0 || deg[i][1] == 0 {
+    for (i, d) in deg.iter().enumerate() {
+        if d[0] == 0 || d[1] == 0 {
             queue.push_back(i);
         }
     }
@@ -202,8 +202,8 @@ fn chain_segs(segs: Vec<Seg>) -> Outline {
             continue;
         }
         alive[i] = false;
-        for e in 0..2 {
-            for &(j, ej) in &neighbors[i][e] {
+        for nb_list in &neighbors[i] {
+            for &(j, ej) in nb_list {
                 if alive[j] && deg[j][ej] > 0 {
                     deg[j][ej] -= 1;
                     if deg[j][ej] == 0 {
@@ -258,11 +258,9 @@ fn chain_segs(segs: Vec<Seg>) -> Outline {
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&a, &b| bboxes[a].0.total_cmp(&bboxes[b].0));
 
-    for idx_a in 0..order.len() {
-        let i = order[idx_a];
+    for (idx_a, &i) in order.iter().enumerate() {
         let bi = bboxes[i];
-        for idx_b in (idx_a + 1)..order.len() {
-            let j = order[idx_b];
+        for &j in &order[(idx_a + 1)..] {
             let bj = bboxes[j];
             if bj.0 > bi.1 + 1.0 {
                 break;
@@ -382,7 +380,7 @@ fn group_bodies(loops: Vec<Vec<P>>) -> Vec<Body> {
         }
 
         let mut pts = ranked[i].0.clone();
-        if depth % 2 == 0 {
+        if depth.is_multiple_of(2) {
             if ring_area(&pts) < 0.0 {
                 pts.reverse();
             }

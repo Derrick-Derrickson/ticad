@@ -384,13 +384,13 @@ impl Schema {
                 def.path
             )));
         }
-        if let PrefType::Enum(choices) = &def.ty {
-            if choices.is_empty() {
-                return Err(PrefError::InvalidDefinition(format!(
-                    "enum preference '{}' has no choices",
-                    def.path
-                )));
-            }
+        if let PrefType::Enum(choices) = &def.ty
+            && choices.is_empty()
+        {
+            return Err(PrefError::InvalidDefinition(format!(
+                "enum preference '{}' has no choices",
+                def.path
+            )));
         }
         if !def.default.matches_type(&def.ty) {
             return Err(PrefError::TypeMismatch {
@@ -480,6 +480,8 @@ pub struct PrefChanged {
 
 /// Callback invoked immediately when a preference changes.
 pub type PrefSubscriber = Arc<dyn Fn(&PrefChanged) + Send + Sync>;
+
+type CollectedSet = (Option<PrefChanged>, Vec<(usize, PrefSubscriber)>);
 
 /// In-memory preference store backed by a `Schema`, with TOML persistence and change subscribers.
 #[derive(Clone)]
@@ -599,7 +601,7 @@ impl Prefs {
         &mut self,
         path: &str,
         value: PrefValue,
-    ) -> Result<(Option<PrefChanged>, Vec<(usize, PrefSubscriber)>), PrefError> {
+    ) -> Result<CollectedSet, PrefError> {
         let def = self
             .schema
             .get(path)
@@ -787,11 +789,11 @@ impl Prefs {
 }
 
 fn write_atomic(path: &Path, text: &str) -> Result<(), PrefError> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| PrefError::Io(format!("create dir {}: {e}", parent.display())))?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| PrefError::Io(format!("create dir {}: {e}", parent.display())))?;
     }
     let tmp = path.with_extension(format!("toml.tmp.{}", std::process::id()));
     std::fs::write(&tmp, text)

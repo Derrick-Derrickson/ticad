@@ -329,12 +329,12 @@ impl Gpu {
         }
     }
 
-    pub(crate) fn encode_composite_pass<'a>(
+    pub(crate) fn encode_composite_pass(
         &self,
         enc: &mut wgpu::CommandEncoder,
         target: &Target,
         background: [f32; 3],
-        draws: &[(&'a wgpu::TextureView, CompU)],
+        draws: &[(&wgpu::TextureView, CompU)],
     ) {
         let d = &self.device;
         let bgs: Vec<wgpu::BindGroup> = draws
