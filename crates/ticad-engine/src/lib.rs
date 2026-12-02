@@ -332,9 +332,22 @@ impl Engine {
         Ok(if notes.is_empty() { info } else { format!("{}\n{info}", notes.join("\n")) })
     }
 
+    /// Save the open board to `path` (or its current path when `None`) and record a timestamped
+    /// `Save` entry in the local history store beside the saved file (REQ_UI_182).
+    ///
+    /// If recording the history entry fails after the board file was written, the save still
+    /// succeeds and a `WARNING:` line is appended to the returned status message rather than
+    /// failing the save.
     pub fn save(&mut self, path: Option<&Path>) -> R<String> {
         let p = self.s_mut()?.save(path).map_err(|e| EngineError(e.0))?;
-        Ok(format!("saved {}", p.display()))
+        let saved_text = self.s()?.to_kicad_string();
+        let mut out = format!("saved {}", p.display());
+        if let Err(e) = ticad_project::History::open(&p)
+            .and_then(|h| h.record(&saved_text, ticad_project::HistoryKind::Save))
+        {
+            out.push_str(&format!("\nWARNING: local history not recorded: {e}"));
+        }
+        Ok(out)
     }
 
     /// Make `s` the open board: its derived-data pipeline starts, and the per-board state is reset.

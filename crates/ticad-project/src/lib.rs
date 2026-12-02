@@ -2,12 +2,14 @@
 //! next to a board, `<name>.kicad_pro`, `<name>.kicad_dru` and `ticad.toml`. User preferences
 //! are never read or written here.
 
+pub mod history;
 pub mod materials;
 mod pathvars;
 mod project;
 mod settings;
 mod template;
 
+pub use history::{History, HistoryEntry, HistoryError, HistoryKind, HistoryLimits};
 pub use pathvars::{PROJECT_DIR_VAR, PathVarError, PathVars, read_user_vars, vars_from_table};
 pub use project::{Project, ProjectError};
 pub use settings::{ClearancePairSetting, LayerPreset, Minimums, NetClassSetting, Settings, grid_choices, settings_from_json};
