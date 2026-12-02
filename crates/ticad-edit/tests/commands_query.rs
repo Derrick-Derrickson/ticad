@@ -163,6 +163,8 @@ fn commands_query_make_no_commit() {
         ("view.zoom_fit_board", Params::new()),
         ("view.zoom_fit_selection", Params::new()),
         ("view.zoom_rect", Params::new()),
+        ("view.show", Params::new().text("class", "track").text("visible", "off")),
+        ("view.fill", Params::new().text("class", "track").text("mode", "outline")),
         ("board.info", Params::new()),
         ("plugin.list", Params::new()),
         ("plugin.reload", Params::new()),

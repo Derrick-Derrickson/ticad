@@ -5,6 +5,7 @@
 //!   round/oval pads, vias, holes;
 //! * **triangles** (lyon-tessellated): polygon pads, zone fills, filled graphics.
 
+use crate::classes::ObjectClass;
 use lyon_tessellation::geom::point;
 use lyon_tessellation::path::Path;
 use lyon_tessellation::{BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, VertexBuffers};
@@ -15,6 +16,8 @@ use ticad_model::par::{par_items, NoCtx};
 use ticad_model::store::ItemId;
 use ticad_model::{Board, Graphic, GraphicGeom, LayerId, NetId, PadKind, PadShape, Point, Shape, TrackGeom};
 
+pub const OUTLINE_ONLY_FLAG: u32 = 0x100;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Capsule {
@@ -23,6 +26,8 @@ pub struct Capsule {
     pub radius: f32,
     /// Net id (for highlight) as f32-encoded bits; 0 = none.
     pub net: u32,
+    /// Low 8 bits = [`ObjectClass`], bit 8 (`0x100`) = outline-only edge.
+    pub class_flags: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -37,15 +42,41 @@ pub enum SceneLayer {
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct LayerGeom {
     pub caps: Vec<Capsule>,
-    /// Triangle list positions (mm) + net per vertex.
+    /// Outline-only edges of filled polygons, drawn only when the class is in outline mode.
+    pub outline_caps: Vec<Capsule>,
+    /// Triangle list positions (mm) + net + object class per vertex.
     pub tris: Vec<[f32; 2]>,
     pub tri_nets: Vec<u32>,
+    pub tri_classes: Vec<u32>,
+    /// Bitmask of [`ObjectClass`] values present in this layer.
+    pub classes_present: u32,
+    /// Bitmask of [`ObjectClass`] values that have `outline_caps` in this layer.
+    pub outline_classes_present: u32,
     /// `(range_in_caps, text_height_mm)` for text stroke/frame capsules.
     pub(crate) text_cap_ranges: Vec<(std::ops::Range<usize>, f32)>,
     /// `(tri_index_range, text_height_mm)` for text glyph/knockout triangles.
     pub(crate) text_tri_ranges: Vec<(std::ops::Range<usize>, f32)>,
     /// Per-tile bounds and LOD-bucket index built with the scene.
     pub tiles: crate::cull::TileIndex,
+}
+
+impl LayerGeom {
+    pub(crate) fn push_cap(&mut self, a: Point, b: Point, r: f32, net: NetId, class: ObjectClass) {
+        self.classes_present |= class.bit();
+        self.caps.push(cap(a, b, r, net, class));
+    }
+
+    pub(crate) fn push_outline_cap(&mut self, a: Point, b: Point, net: NetId, class: ObjectClass) {
+        self.classes_present |= class.bit();
+        self.outline_classes_present |= class.bit();
+        self.outline_caps.push(Capsule {
+            a: mm(a),
+            b: mm(b),
+            radius: 0.0,
+            net: net.0,
+            class_flags: (class as u32) | OUTLINE_ONLY_FLAG,
+        });
+    }
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -222,8 +253,12 @@ pub fn build_layers(
         let cap_off = dst.caps.len();
         let tri_idx_off = dst.tris.len() / 3;
         dst.caps.extend(g.caps);
+        dst.outline_caps.extend(g.outline_caps);
         dst.tris.extend(g.tris);
         dst.tri_nets.extend(g.tri_nets);
+        dst.tri_classes.extend(g.tri_classes);
+        dst.classes_present |= g.classes_present;
+        dst.outline_classes_present |= g.outline_classes_present;
         for (r, h) in g.text_cap_ranges {
             dst.text_cap_ranges.push((r.start + cap_off..r.end + cap_off, h));
         }
@@ -245,31 +280,49 @@ fn tessellate_item(b: &Board, fonts: &ticad_model::font::FontDb, item: DrawItem,
             let t = b.tracks.get(idx).expect("valid track index");
             let r = (t.width as f64 / 2e6) as f32;
             match t.geom {
-                TrackGeom::Segment { a, b } => g.caps.push(cap(a, b, r, t.net)),
+                TrackGeom::Segment { a, b } => g.push_cap(a, b, r, t.net, ObjectClass::Track),
                 TrackGeom::Arc { start, mid, end } => {
                     for w in arc_points(start, mid, end, ARC_ERR).windows(2) {
-                        g.caps.push(cap(w[0], w[1], r, t.net));
+                        g.push_cap(w[0], w[1], r, t.net, ObjectClass::Track);
                     }
                 }
             }
         }
         DrawItem::ViaLayer(idx, l) => {
             let v = b.vias.get(idx).expect("valid via index");
-            g.caps.push(cap(v.pos, v.pos, (v.size_on(l) as f64 / 2e6) as f32, v.net));
+            g.push_cap(v.pos, v.pos, (v.size_on(l) as f64 / 2e6) as f32, v.net, ObjectClass::Via);
         }
         DrawItem::ViaHole(idx) => {
             let v = b.vias.get(idx).expect("valid via index");
-            g.caps.push(cap(v.pos, v.pos, (v.drill as f64 / 2e6) as f32, NetId::NONE));
+            g.push_cap(v.pos, v.pos, (v.drill as f64 / 2e6) as f32, NetId::NONE, ObjectClass::Via);
         }
         DrawItem::FpGraphic(fp_idx, g_idx) => {
             let f = b.footprints.get(fp_idx).expect("valid footprint index");
+            let fp_class = if f.layer == LayerId::B_CU {
+                ObjectClass::FootprintBack
+            } else {
+                ObjectClass::FootprintFront
+            };
             let gr = &f.graphics[g_idx];
-            add_graphic_to(g, &resolved_graphic(b, Some(f), gr), fonts);
+            let resolved = resolved_graphic(b, Some(f), gr);
+            let cls = match &resolved.geom {
+                GraphicGeom::Text { item, .. } => {
+                    if !f.reference.is_empty() && (item.text == f.reference || item.text == "${REFERENCE}") {
+                        ObjectClass::Reference
+                    } else if !f.value.is_empty() && item.text == f.value {
+                        ObjectClass::Value
+                    } else {
+                        ObjectClass::Text
+                    }
+                }
+                _ => fp_class,
+            };
+            add_graphic_to(g, &resolved, fonts, cls);
         }
         DrawItem::FpPadLayer(fp_idx, p_idx, l) => {
             let f = b.footprints.get(fp_idx).expect("valid footprint index");
             let p = &f.pads[p_idx];
-            add_pad_to(g, p, l, fonts);
+            add_pad_to(g, p, l, fonts, pad_class(p));
         }
         DrawItem::FpPadHole(fp_idx, p_idx) => {
             let f = b.footprints.get(fp_idx).expect("valid footprint index");
@@ -278,33 +331,39 @@ fn tessellate_item(b: &Board, fonts: &ticad_model::font::FontDb, item: DrawItem,
                 let c = p.pos + d.offset.rotated(p.angle);
                 let (w, h) = d.size;
                 let half = Point::new((w - w.min(h)) / 2, (h - h.min(w)) / 2).rotated(p.angle);
-                g.caps.push(cap(c - half, c + half, (w.min(h) as f64 / 2e6) as f32, NetId::NONE));
+                g.push_cap(c - half, c + half, (w.min(h) as f64 / 2e6) as f32, NetId::NONE, pad_class(p));
             }
         }
         DrawItem::Graphic(idx) => {
             let gr = b.graphics.get(idx).expect("valid graphic index");
-            add_graphic_to(g, &resolved_graphic(b, None, gr), fonts);
+            let resolved = resolved_graphic(b, None, gr);
+            let cls = if matches!(resolved.geom, GraphicGeom::Text { .. }) {
+                ObjectClass::Text
+            } else {
+                ObjectClass::Graphic
+            };
+            add_graphic_to(g, &resolved, fonts, cls);
         }
         DrawItem::Text(idx) => {
             let t = b.texts.get(idx).expect("valid text index");
             let t = resolved_text(b, None, t);
-            crate::text::text_item(fonts, g, &t, Point::ZERO, 0.0);
+            crate::text::text_item(fonts, g, &t, Point::ZERO, 0.0, ObjectClass::Text);
         }
         DrawItem::Table(idx) => {
             let tb = b.tables.get(idx).expect("valid table index");
             let lay = tb.layout(b);
             let r = (lay.line_width as f64 / 2e6) as f32;
             for (a, c) in &lay.lines {
-                g.caps.push(cap(*a, *c, r, NetId::NONE));
+                g.push_cap(*a, *c, r, NetId::NONE, ObjectClass::Graphic);
             }
             for t in &lay.texts {
-                crate::text::text_layout(g, t);
+                crate::text::text_layout(g, t, ObjectClass::Text);
             }
         }
         DrawItem::ZoneFill(idx, fill_idx) => {
             let z = b.zones.get(idx).expect("valid zone index");
             let (_, pts) = &z.fills[fill_idx];
-            fill_poly(g, &[pts.as_slice()], z.net);
+            fill_poly(g, &[pts.as_slice()], z.net, ObjectClass::Zone);
         }
     }
 }
@@ -313,13 +372,13 @@ impl Scene {
     pub fn build(b: &Board, fonts: &ticad_model::font::FontDb) -> Scene {
         let layers = build_layers(b, fonts, None)
             .into_iter()
-            .filter(|(_, g)| !g.caps.is_empty() || !g.tris.is_empty())
+            .filter(|(_, g)| !g.caps.is_empty() || !g.tris.is_empty() || !g.outline_caps.is_empty())
             .collect();
         Scene { layers, bbox_mm: board_bbox_mm(b), last_rev: None }
     }
 }
 
-fn add_pad_to(g: &mut LayerGeom, p: &ticad_model::Pad, l: LayerId, fonts: &ticad_model::font::FontDb) {
+fn add_pad_to(g: &mut LayerGeom, p: &ticad_model::Pad, l: LayerId, fonts: &ticad_model::font::FontDb, class: ObjectClass) {
     let owned;
     let p = if p.padstack.is_per_layer() {
         owned = p.on_layer(l);
@@ -328,15 +387,15 @@ fn add_pad_to(g: &mut LayerGeom, p: &ticad_model::Pad, l: LayerId, fonts: &ticad
         p
     };
     match &p.shape {
-        PadShape::Circle => g.caps.push(cap(p.pos, p.pos, (p.size.0 as f64 / 2e6) as f32, p.net)),
+        PadShape::Circle => g.push_cap(p.pos, p.pos, (p.size.0 as f64 / 2e6) as f32, p.net, class),
         PadShape::Oval => {
             let (w, h) = p.size;
             let r = w.min(h) / 2;
             let half = Point::new(w / 2 - r, h / 2 - r).rotated(p.angle);
-            g.caps.push(cap(p.pos - half, p.pos + half, (r as f64 / 1e6) as f32, p.net));
+            g.push_cap(p.pos - half, p.pos + half, (r as f64 / 1e6) as f32, p.net, class);
         }
         PadShape::Custom { prims, .. } => {
-            fill_poly(g, &[pad_polygon(p, ARC_ERR).as_slice()], p.net);
+            fill_poly(g, &[pad_polygon(p, ARC_ERR).as_slice()], p.net, class);
             for prim in prims {
                 let mut prim = prim.clone();
                 prim.layer = l;
@@ -344,60 +403,70 @@ fn add_pad_to(g: &mut LayerGeom, p: &ticad_model::Pad, l: LayerId, fonts: &ticad
                 if matches!(prim.geom, GraphicGeom::Poly(_)) {
                     prim.filled = true;
                 }
-                add_graphic_to(g, &prim, fonts);
+                add_graphic_to(g, &prim, fonts, class);
             }
         }
-        _ => fill_poly(g, &[pad_polygon(p, ARC_ERR).as_slice()], p.net),
+        _ => fill_poly(g, &[pad_polygon(p, ARC_ERR).as_slice()], p.net, class),
     }
 }
 
-fn add_graphic_to(g: &mut LayerGeom, gr: &Graphic, fonts: &ticad_model::font::FontDb) {
+fn add_graphic_to(g: &mut LayerGeom, gr: &Graphic, fonts: &ticad_model::font::FontDb, class: ObjectClass) {
     let r = (gr.width as f64 / 2e6) as f32;
     let net = gr.net;
     match &gr.geom {
-        GraphicGeom::Simple(Shape::Segment { a, b }) => g.caps.push(cap(*a, *b, r, net)),
+        GraphicGeom::Simple(Shape::Segment { a, b }) => g.push_cap(*a, *b, r, net, class),
         GraphicGeom::Simple(Shape::Arc { start, mid, end }) => {
             for w in arc_points(*start, *mid, *end, ARC_ERR).windows(2) {
-                g.caps.push(cap(w[0], w[1], r, net));
+                g.push_cap(w[0], w[1], r, net, class);
             }
         }
         GraphicGeom::Simple(Shape::Circle { center, radius }) => {
             if gr.filled {
-                g.caps.push(cap(*center, *center, (*radius as f64 / 1e6) as f32 + r, net));
+                g.push_cap(*center, *center, (*radius as f64 / 1e6) as f32 + r, net, class);
             } else {
                 let pts = circle(*center, *radius);
                 for i in 0..pts.len() {
-                    g.caps.push(cap(pts[i], pts[(i + 1) % pts.len()], r, net));
+                    g.push_cap(pts[i], pts[(i + 1) % pts.len()], r, net, class);
                 }
             }
         }
         GraphicGeom::Simple(Shape::Rect { a, b }) => {
             let c = [*a, Point::new(b.x, a.y), *b, Point::new(a.x, b.y)];
             if gr.filled {
-                fill_poly(g, &[&c], net);
+                fill_poly(g, &[&c], net, class);
             }
             if r > 0.0 || !gr.filled {
                 for i in 0..4 {
-                    g.caps.push(cap(c[i], c[(i + 1) % 4], r, net));
+                    g.push_cap(c[i], c[(i + 1) % 4], r, net, class);
                 }
             }
         }
         GraphicGeom::Poly(pts) => {
             if gr.filled {
-                fill_poly(g, &[pts.as_slice()], net);
+                fill_poly(g, &[pts.as_slice()], net, class);
             }
             if r > 0.0 {
                 for i in 0..pts.len() {
-                    g.caps.push(cap(pts[i], pts[(i + 1) % pts.len()], r, net));
+                    g.push_cap(pts[i], pts[(i + 1) % pts.len()], r, net, class);
                 }
             }
         }
-        GraphicGeom::Text { item, .. } => crate::text::text_item(fonts, g, item, Point::ZERO, 0.0),
+        GraphicGeom::Text { item, .. } => crate::text::text_item(fonts, g, item, Point::ZERO, 0.0, class),
     }
 }
 
-pub(crate) fn cap(a: Point, b: Point, r: f32, net: NetId) -> Capsule {
-    Capsule { a: mm(a), b: mm(b), radius: r, net: net.0 }
+fn pad_class(p: &ticad_model::Pad) -> ObjectClass {
+    match p.kind {
+        PadKind::ThruHole | PadKind::NpThruHole => ObjectClass::PadThru,
+        _ if p.layers.contains(LayerId::B_CU) && !p.layers.contains(LayerId::F_CU) => {
+            ObjectClass::PadBack
+        }
+        _ => ObjectClass::PadFront,
+    }
+}
+
+pub(crate) fn cap(a: Point, b: Point, r: f32, net: NetId, class: ObjectClass) -> Capsule {
+    Capsule { a: mm(a), b: mm(b), radius: r, net: net.0, class_flags: class as u32 }
 }
 
 fn circle(c: Point, r: i64) -> Vec<Point> {
@@ -410,11 +479,15 @@ fn circle(c: Point, r: i64) -> Vec<Point> {
         .collect()
 }
 
-pub(crate) fn fill_poly(g: &mut LayerGeom, rings: &[&[Point]], net: NetId) {
+pub(crate) fn fill_poly(g: &mut LayerGeom, rings: &[&[Point]], net: NetId, class: ObjectClass) {
+    g.classes_present |= class.bit();
     let mut pb = Path::builder();
     for ring in rings {
         if ring.len() < 3 {
             continue;
+        }
+        for i in 0..ring.len() {
+            g.push_outline_cap(ring[i], ring[(i + 1) % ring.len()], net, class);
         }
         let p0 = mm(ring[0]);
         pb.begin(point(p0[0], p0[1]));
@@ -437,5 +510,6 @@ pub(crate) fn fill_poly(g: &mut LayerGeom, rings: &[&[Point]], net: NetId) {
     for i in buf.indices {
         g.tris.push(buf.vertices[i as usize]);
         g.tri_nets.push(net.0);
+        g.tri_classes.push(class as u32);
     }
 }

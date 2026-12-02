@@ -51,5 +51,33 @@ cmd-ui-language-desc = Switch the application UI language without restarting.
 
 table-filter-hint = Filter…
 table-filter-clear = Clear filter
+table-filter-clear-glyph = ×
 table-filter-empty = No rows match "{ $query }".
 table-empty-default = No items to display.
+
+## Shell regions and accessibility (T2.036)
+
+region-menubar = Menu bar
+region-toolbar = Main toolbar
+region-tool-options = Tool options
+region-toolbox = Toolbox
+region-dock-area = Workspace
+region-bottom-dock = Bottom panels
+region-command-line = Command line
+region-status-bar = Status bar
+canvas-name = Board canvas
+tool-select = Select
+canvas-state = { $count ->
+    [one] Tool: { $tool }, 1 item selected
+   *[other] Tool: { $tool }, { $count } items selected
+}
+
+## Command palette (T2.033)
+
+palette-search-hint = Type a command name, keyword, or description…
+palette-no-matches = No matching commands
+palette-step-progress = Step { $current } / { $total }
+palette-param-required = required
+palette-param-optional = optional
+palette-step-help = Tab / Shift+Tab: step parameters · Enter: run · Esc: cancel
+palette-disabled-reason = Disabled: { $reason }

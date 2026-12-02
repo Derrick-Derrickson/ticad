@@ -52,5 +52,33 @@ cmd-ui-language-desc = [Şẇīŧċħ ŧħḗ ȧƥƥŀīċȧŧīǿƞ ŬĪ ŀȧƞ
 
 table-filter-hint = [Ƒīŀŧḗř… ····]
 table-filter-clear = [Ƈŀḗȧř ƒīŀŧḗř ·····]
+table-filter-clear-glyph = [× ··]
 table-filter-empty = [Ńǿ řǿẇş ḿȧŧċħ "{ $query }". ·········]
 table-empty-default = [Ńǿ īŧḗḿş ŧǿ ƌīşƥŀȧẏ. ·········]
+
+## Shell regions and accessibility (T2.036)
+
+region-menubar = [Mḗƞŭ ƀȧř ···]
+region-toolbar = [Mȧīƞ ŧǿǿŀƀȧř ····]
+region-tool-options = [Ŧǿǿŀ ǿƥŧīǿƞş ····]
+region-toolbox = [Ŧǿǿŀƀǿẋ ···]
+region-dock-area = [Ẇǿřķşƥȧċḗ ····]
+region-bottom-dock = [Ɓǿŧŧǿḿ ƥȧƞḗŀş ····]
+region-command-line = [Ƈǿḿḿȧƞƌ ŀīƞḗ ····]
+region-status-bar = [Şŧȧŧŭş ƀȧř ····]
+canvas-name = [Ɓǿȧřƌ ċȧƞṽȧş ····]
+tool-select = [Şḗŀḗċŧ ···]
+canvas-state = { $count ->
+    [one] [Ŧǿǿŀ: { $tool }, 1 īŧḗḿ şḗŀḗċŧḗƌ ········]
+   *[other] [Ŧǿǿŀ: { $tool }, { $count } īŧḗḿş şḗŀḗċŧḗƌ ········]
+}
+
+## Command palette (T2.033)
+
+palette-search-hint = [Ŧẏƥḗ ȧ ċǿḿḿȧƞƌ ƞȧḿḗ, ķḗẏẇǿřƌ, ǿř ƌḗşċřīƥŧīǿƞ… ·······················]
+palette-no-matches = [Ńǿ ḿȧŧċħīƞɠ ċǿḿḿȧƞƌş ··········]
+palette-step-progress = [Şŧḗƥ { $current } / { $total } ······]
+palette-param-required = [řḗɋŭīřḗƌ ····]
+palette-param-optional = [ǿƥŧīǿƞȧŀ ····]
+palette-step-help = [Ŧȧƀ / Şħīƒŧ+Ŧȧƀ: şŧḗƥ ƥȧřȧḿḗŧḗřş · Ḗƞŧḗř: řŭƞ · Ḗşċ: ċȧƞċḗŀ ······························]
+palette-disabled-reason = [Ḓīşȧƀŀḗƌ: { $reason } ·········]

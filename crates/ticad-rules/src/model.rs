@@ -47,6 +47,16 @@ pub enum RuleKind {
     SolderPasteAbsMargin,
     /// Solder paste relative margin (`solder_paste_rel_margin`), in parts per million (1% = 10_000).
     SolderPasteRelMargin,
+    /// Pad-to-zone connection style (`zone_connection`: `solid`, `thermal`, `none`, `thru_hole_only`).
+    ZoneConnection,
+    /// Thermal relief gap (`thermal_relief_gap`), in nanometres.
+    ThermalReliefGap,
+    /// Thermal relief spoke width (`thermal_spoke_width`), in nanometres.
+    ThermalSpokeWidth,
+    /// Thermal relief spoke count (`thermal_spoke_count`).
+    ThermalSpokeCount,
+    /// Thermal relief spoke angle (`thermal_spoke_angle`), in millidegrees.
+    ThermalSpokeAngle,
     Other(String),
 }
 
@@ -71,6 +81,11 @@ impl RuleKind {
             RuleKind::SolderMaskExpansion => "solder_mask_expansion",
             RuleKind::SolderPasteAbsMargin => "solder_paste_abs_margin",
             RuleKind::SolderPasteRelMargin => "solder_paste_rel_margin",
+            RuleKind::ZoneConnection => "zone_connection",
+            RuleKind::ThermalReliefGap => "thermal_relief_gap",
+            RuleKind::ThermalSpokeWidth => "thermal_spoke_width",
+            RuleKind::ThermalSpokeCount => "thermal_spoke_count",
+            RuleKind::ThermalSpokeAngle => "thermal_spoke_angle",
             RuleKind::Other(s) => s,
         }
     }
@@ -98,6 +113,11 @@ impl std::str::FromStr for RuleKind {
             "solder_mask_expansion" => RuleKind::SolderMaskExpansion,
             "solder_paste_abs_margin" => RuleKind::SolderPasteAbsMargin,
             "solder_paste_rel_margin" => RuleKind::SolderPasteRelMargin,
+            "zone_connection" => RuleKind::ZoneConnection,
+            "thermal_relief_gap" => RuleKind::ThermalReliefGap,
+            "thermal_spoke_width" => RuleKind::ThermalSpokeWidth,
+            "thermal_spoke_count" => RuleKind::ThermalSpokeCount,
+            "thermal_spoke_angle" => RuleKind::ThermalSpokeAngle,
             o => RuleKind::Other(o.to_owned()),
         })
     }

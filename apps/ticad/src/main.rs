@@ -312,9 +312,9 @@ fn main() {
             }
         }
         Some("gui") => {
-            // ticad gui [BOARD] [--serve PORT] [--attach PORT] [--no-watch] [--latency-report FILE]
+            // ticad gui [BOARD] [--serve PORT] [--attach PORT] [--no-watch] [--latency-report FILE] [--latency-overlay]
             let board = args.iter().enumerate().skip(1).find(|(i, a)| !a.starts_with("--") && !matches!(args[i - 1].as_str(), "--serve" | "--attach" | "--latency-report")).map(|(_, a)| PathBuf::from(a));
-            let live = ticad_ui::Live { serve: flag(&args, "--serve"), attach: flag(&args, "--attach"), watch: !args.iter().any(|a| a == "--no-watch"), latency_report: flag(&args, "--latency-report").map(PathBuf::from) };
+            let live = ticad_ui::Live { serve: flag(&args, "--serve"), attach: flag(&args, "--attach"), watch: !args.iter().any(|a| a == "--no-watch"), latency_report: flag(&args, "--latency-report").map(PathBuf::from), latency_overlay: args.iter().any(|a| a == "--latency-overlay") };
             if live.attach.is_none() && board.is_none() && live.serve.is_some() {
                 eprintln!("ticad gui --serve needs a BOARD");
                 std::process::exit(1);

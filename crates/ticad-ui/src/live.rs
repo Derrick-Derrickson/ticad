@@ -20,6 +20,8 @@ pub struct Live {
     pub watch: bool,
     /// Write the input-to-present latency report here on exit (`--latency-report FILE`).
     pub latency_report: Option<std::path::PathBuf>,
+    /// Show the input-to-present latency histogram debug overlay (`--latency-overlay`).
+    pub latency_overlay: bool,
 }
 
 pub(crate) enum Remote {

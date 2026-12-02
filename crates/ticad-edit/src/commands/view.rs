@@ -3,6 +3,7 @@
 
 use crate::canvas_theme::CanvasTheme;
 use crate::params::{ParamSpec, ParamType};
+use crate::prefs::{PrefType, PrefValue, Schema as PrefSchema, SettingDef};
 use crate::registry::{CommandSpec, Registry};
 use crate::view_fit::{
     fit_margin_from_prefs, register_view_fit_prefs, zoom_fit_all, zoom_fit_board,
@@ -10,14 +11,34 @@ use crate::view_fit::{
 };
 use ticad_engine::{Engine, Reply};
 use ticad_model::units::{Point, Rect};
+use ticad_render::{Antialiasing, PREF_ANTIALIASING};
 
 fn apply_fit(view: &ViewHandle, outcome: FitOutcome) -> Reply {
     view.apply_outcome(&outcome);
     Reply::text(outcome.status)
 }
 
-/// Register `view.theme` and zoom-to-fit / zoom-rectangle commands.
+/// Register display view settings (`display.antialiasing`) into a preference [`PrefSchema`].
+pub fn register_view_prefs(schema: &mut PrefSchema) {
+    if schema.get(PREF_ANTIALIASING).is_none() {
+        let _ = schema.register(
+            SettingDef::new(
+                PREF_ANTIALIASING,
+                "Display",
+                "Canvas antialiasing",
+                "Choose the canvas antialiasing level: off (fastest, binary edges), fast (1x shader SDF), or high (4x MSAA + smoothstep).",
+                PrefValue::String(Antialiasing::default().as_str().into()),
+            )
+            .with_type(PrefType::Enum(
+                Antialiasing::ALL.iter().map(|a| a.as_str().into()).collect(),
+            )),
+        );
+    }
+}
+
+/// Register `view.theme`, display view preferences, and zoom-to-fit / zoom-rectangle commands.
 pub fn register(r: &mut Registry) -> Result<(), String> {
+    let _ = r.prefs().register_schema(register_view_prefs);
     let appearance = r.appearance();
     let view = r.view();
     let prefs = r.prefs();

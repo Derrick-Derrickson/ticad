@@ -180,6 +180,20 @@ impl Tokens {
         )
     }
 
+    /// Return a copy of these tokens with all five typography sizes scaled by `font_scale`.
+    pub fn with_font_scale(mut self, font_scale: f32) -> Self {
+        let s = font_scale.clamp(
+            crate::scale::MIN_SCALE_FACTOR,
+            crate::scale::MAX_SCALE_FACTOR,
+        );
+        self.text_body.size *= s;
+        self.text_small.size *= s;
+        self.text_mono.size *= s;
+        self.text_heading.size *= s;
+        self.text_title.size *= s;
+        self
+    }
+
     /// Apply colour, spacing, size and text-style tokens to `ctx`.
     pub fn apply(&self, ctx: &egui::Context) {
         let egui_theme = match self.mode {
@@ -193,7 +207,10 @@ impl Tokens {
         style.spacing.window_margin = Margin::same(self.space_l as i8);
         style.spacing.menu_margin = Margin::same(self.space_s as i8);
         style.spacing.button_padding = Vec2::new(self.space_m, self.space_s);
-        style.spacing.interact_size = Vec2::new(self.row, self.control);
+        let min_hit_h = (self.text_body.size + self.space_s * 2.0)
+            .max(self.control)
+            .max(24.0);
+        style.spacing.interact_size = Vec2::new(self.row.max(24.0), min_hit_h);
 
         style
             .text_styles
@@ -271,6 +288,12 @@ impl Tokens {
 }
 
 /// WCAG 2.2 relative luminance of an sRGB colour.
+/// A colour the user typed (for example in a colour field's swatch), not a theme colour. It is
+/// built here so that colour construction stays in the token file (UIG-027).
+pub fn user_colour([r, g, b, a]: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
 pub fn relative_luminance(c: Color32) -> f32 {
     let channel = |v: u8| -> f32 {
         let s = v as f32 / 255.0;
