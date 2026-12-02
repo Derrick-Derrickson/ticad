@@ -67,6 +67,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     silk::register(&mut reg).expect("silk command family");
     units::register(&mut reg).expect("units command family");
     view::register(&mut reg).expect("view command family");
+    crate::view_flip::register(&mut reg).expect("view flip command family");
     crate::appearance_cmds::register(&mut reg).expect("appearance command family");
     ui::register(&mut reg).expect("ui command family");
     stack::register(&mut reg).expect("stack command family");

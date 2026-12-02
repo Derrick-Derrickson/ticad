@@ -161,6 +161,7 @@ fn commands_query_make_no_commit() {
         ("view.theme", Params::new().text("name", "standard-dark")),
         ("view.show", Params::new().text("class", "track").text("visible", "off")),
         ("view.fill", Params::new().text("class", "track").text("mode", "outline")),
+        ("view.flip", Params::new()),
         ("board.info", Params::new()),
         ("plugin.list", Params::new()),
         ("plugin.reload", Params::new()),

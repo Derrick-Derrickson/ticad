@@ -106,6 +106,7 @@ variant.remove
 variant.select
 variant.set
 view.fill
+view.flip
 view.render
 view.show
 view.theme
