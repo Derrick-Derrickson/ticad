@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub use ticad_core::latency::{LatencyProbe, LatencyReport};
 
+use crate::app::RegionRects;
 use crate::tokens::Tokens;
 
 /// Default per-event latency buffer capacity (65,536 events, allocated once at startup).
@@ -14,6 +15,9 @@ pub const DEFAULT_PROBE_CAPACITY: usize = 1 << 16;
 
 /// 5 ms budget in nanoseconds (UIG-106).
 const BUDGET_NS: u64 = 5_000_000;
+
+/// Power-of-two bucket index containing `BUDGET_NS` (bucket 23 covers 4.2..8.4 ms, straddling 5 ms).
+const BUDGET_BUCKET: usize = (u64::BITS - BUDGET_NS.leading_zeros()) as usize;
 
 /// Power-of-two histogram bucket range displayed in the debug overlay:
 /// bucket 10 = 512..1024 ns (~1 µs) through bucket 25 = 16.8..33.6 ms.
@@ -91,7 +95,7 @@ impl ShellLatency {
     }
 
     /// Draw the debug overlay showing the headline maximum latency and power-of-two histogram.
-    pub fn draw_overlay(&self, ctx: &egui::Context, tokens: &Tokens) {
+    pub fn draw_overlay(&self, ctx: &egui::Context, tokens: &Tokens, regions: &RegionRects) {
         let report = self.probe.report();
         let max_ms = report.max_ns as f64 / 1_000_000.0;
         let headline_color = if report.max_ns <= BUDGET_NS {
@@ -99,9 +103,16 @@ impl ShellLatency {
         } else {
             tokens.fg_negative
         };
+        let top_base = regions
+            .dock_area
+            .or(regions.canvas)
+            .map(|r| r.top())
+            .or_else(|| regions.tool_options.map(|r| r.bottom()))
+            .unwrap_or(0.0);
+        let top_offset = top_base + tokens.space_m;
 
         egui::Area::new(egui::Id::unique("latency_debug_overlay"))
-            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-tokens.space_l, 84.0))
+            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-tokens.space_l, top_offset))
             .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::new()
@@ -146,8 +157,10 @@ impl ShellLatency {
                             );
                             let color = if count == 0 {
                                 tokens.border_subtle
-                            } else if bucket_idx <= 22 {
+                            } else if bucket_idx < BUDGET_BUCKET {
                                 tokens.fg_positive
+                            } else if bucket_idx == BUDGET_BUCKET {
+                                tokens.fg_neutral
                             } else {
                                 tokens.fg_negative
                             };
@@ -162,5 +175,26 @@ impl ShellLatency {
                         );
                     });
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_bucket_matches_budget_ns() {
+        assert_eq!(BUDGET_BUCKET, 23);
+        let lo = 1u64 << (BUDGET_BUCKET - 1);
+        let hi = (1u64 << BUDGET_BUCKET) - 1;
+        assert!(lo <= BUDGET_NS && BUDGET_NS <= hi);
+    }
+
+    #[test]
+    fn shell_latency_tracks_overlay_visibility() {
+        let mut lat = ShellLatency::new(16, None);
+        assert!(!lat.overlay_visible());
+        lat.set_overlay_visible(true);
+        assert!(lat.overlay_visible());
     }
 }

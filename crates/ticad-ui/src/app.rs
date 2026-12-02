@@ -304,17 +304,20 @@ pub struct Shell {
 impl Shell {
     pub fn new(handle: EngineHandle, live: Live) -> Self {
         let report_path = live.latency_report.clone();
-        Self::with_state_and_report(ShellState::new(handle, live), report_path)
+        let overlay_visible = live.latency_overlay;
+        Self::with_state_and_latency(ShellState::new(handle, live), report_path, overlay_visible)
     }
 
-    pub(crate) fn with_state(state: ShellState) -> Self {
-        Self::with_state_and_report(state, None)
-    }
-
-    pub(crate) fn with_state_and_report(state: ShellState, report_path: Option<PathBuf>) -> Self {
+    pub(crate) fn with_state_and_latency(
+        state: ShellState,
+        report_path: Option<PathBuf>,
+        overlay_visible: bool,
+    ) -> Self {
         let mut tiles = egui_tiles::Tiles::default();
         let canvas = tiles.insert_pane(Pane::Canvas);
         let tree = egui_tiles::Tree::new(egui::Id::unique("ticad_dock"), canvas, tiles);
+        let mut latency = ShellLatency::new(DEFAULT_PROBE_CAPACITY, report_path);
+        latency.set_overlay_visible(overlay_visible);
         Self {
             state,
             tree,
@@ -331,7 +334,7 @@ impl Shell {
             status_bar_slot: None,
             canvas_overlay_slot: None,
             regions: RegionRects::default(),
-            latency: ShellLatency::new(DEFAULT_PROBE_CAPACITY, report_path),
+            latency,
         }
     }
 
@@ -817,7 +820,9 @@ impl Core {
             want_canvas = wc;
             view_for_draw = vd;
             if shell.latency.overlay_visible() {
-                shell.latency.draw_overlay(root.ctx(), &shell.state.ui_tokens);
+                shell
+                    .latency
+                    .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
             }
         });
 
@@ -958,11 +963,13 @@ impl App {
         }
         let handle = EngineHandle::spawn(engine);
         let report_path = live.latency_report.clone();
+        let overlay_visible = live.latency_overlay;
         App {
             gfx: None,
-            shell: Shell::with_state_and_report(
+            shell: Shell::with_state_and_latency(
                 ShellState::new_with_wake(handle, live, wake),
                 report_path,
+                overlay_visible,
             ),
             redraw: RedrawTracker::default(),
         }
@@ -1178,6 +1185,14 @@ pub struct HeadlessShell {
 
 impl HeadlessShell {
     pub fn new(board: Option<PathBuf>, size: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_with_live(board, size, Live::default())
+    }
+
+    pub fn new_with_live(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        live: Live,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let gpu = Gpu::new(None)?;
         let mut engine = ticad_dsl::front_end_engine();
         if let Some(p) = board {
@@ -1203,13 +1218,15 @@ impl HeadlessShell {
         let core = Core::new_with_mode(gpu, fmt, ThemeMode::Dark);
         let woken = Arc::new(AtomicBool::new(false));
         let wake_flag = woken.clone();
+        let report_path = live.latency_report.clone();
+        let overlay_visible = live.latency_overlay;
         let state = ShellState::new_with_wake_and_resolver(
             handle,
-            Live::default(),
+            live,
             Arc::new(move || wake_flag.store(true, Ordering::Release)),
             ThemeResolver::fixed(PortalColorScheme::PreferDark),
         );
-        let shell = Shell::with_state(state);
+        let shell = Shell::with_state_and_latency(state, report_path, overlay_visible);
         Ok(Self {
             core,
             shell,
