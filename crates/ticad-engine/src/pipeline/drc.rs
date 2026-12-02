@@ -390,7 +390,7 @@ impl Check {
         let local = local_violations(b, idx, &bbox, scope, gpu, stop)?;
         if let Some(bp) = &self.diff {
             let opts = ticad_drc::DrcOptions { region: self.region, skip_unconnected: false };
-            let cpu: BTreeSet<String> = local.iter().filter(|x| matches!(x.kind, "clearance" | "shorting_items" | "hole_clearance")).map(Found::key).collect();
+            let cpu: BTreeSet<String> = local.iter().filter(|x| matches!(x.kind, "clearance" | "shorting_items" | "tracks_crossing" | "hole_clearance")).map(Found::key).collect();
             let g: BTreeSet<String> = ticad_drc::copper_clearance_gpu(b, idx, bp, &opts).into_iter().map(|v| Found::new(b, &bbox, v).key()).collect();
             note = format!(" | gpu differential: {} cpu-only, {} gpu-only", cpu.difference(&g).count(), g.difference(&cpu).count());
         }

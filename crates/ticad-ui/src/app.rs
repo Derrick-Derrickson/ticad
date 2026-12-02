@@ -5,20 +5,19 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ticad_core::{ChangeSet, Snapshot};
 use ticad_edit::prefs::PrefsHandle;
 use ticad_edit::{EditorState, LanguageHandle, Registry, ThemeHandle, ThemePreference};
+use ticad_engine::Reply;
 use ticad_engine::command::Params;
 use ticad_engine::handle::EngineHandle;
-use ticad_engine::Reply;
 use ticad_render::{
-    Antialiasing, Gpu, GpuScene, LayerFilter, PassStats, Scene, TokenModel, View,
-    PREF_ANTIALIASING,
+    Antialiasing, Gpu, GpuScene, LayerFilter, PREF_ANTIALIASING, PassStats, Scene, TokenModel, View,
 };
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -410,6 +409,7 @@ pub struct Shell {
     pub regions: RegionRects,
     pub(crate) frame_regions: FrameRegions,
     pub latency: ShellLatency,
+    pub palette: crate::palette::CommandPalette,
 }
 
 impl Shell {
@@ -447,6 +447,7 @@ impl Shell {
             regions: RegionRects::default(),
             frame_regions: FrameRegions::default(),
             latency,
+            palette: crate::palette::CommandPalette::new(),
         }
     }
 
@@ -511,7 +512,8 @@ impl Shell {
         match side {
             DockSide::Center => {
                 let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id));
-                self.center_tile = Self::push_to_tabs_in(&mut self.tree.tiles, self.center_tile, pane_id);
+                self.center_tile =
+                    Self::push_to_tabs_in(&mut self.tree.tiles, self.center_tile, pane_id);
                 self.rebuild_dock_layout();
             }
             DockSide::Trailing => {
@@ -526,11 +528,8 @@ impl Shell {
                 if let Some(bottom_tree) = &mut self.bottom_tree {
                     let pane_id = bottom_tree.tiles.insert_pane(Pane::Panel(id));
                     if let Some(root) = bottom_tree.root {
-                        bottom_tree.root = Some(Self::push_to_tabs_in(
-                            &mut bottom_tree.tiles,
-                            root,
-                            pane_id,
-                        ));
+                        bottom_tree.root =
+                            Some(Self::push_to_tabs_in(&mut bottom_tree.tiles, root, pane_id));
                     }
                 } else {
                     let mut tiles = egui_tiles::Tiles::default();
@@ -851,7 +850,8 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
     ) -> egui_tiles::UiResponse {
         match pane {
             Pane::Canvas => {
-                let out = crate::canvas::canvas_ui(ui, self.state, self.canvas_tex, self.overlay_slot);
+                let out =
+                    crate::canvas::canvas_ui(ui, self.state, self.canvas_tex, self.overlay_slot);
                 if out.response.clicked() {
                     out.response.request_focus();
                 }
@@ -1017,11 +1017,8 @@ impl Core {
         let egui_ctx = egui::Context::default();
         egui_ctx.enable_accesskit();
         Tokens::for_theme(initial_mode).apply(&egui_ctx);
-        let egui_renderer = egui_wgpu::Renderer::new(
-            &gpu.device,
-            format,
-            egui_wgpu::RendererOptions::default(),
-        );
+        let egui_renderer =
+            egui_wgpu::Renderer::new(&gpu.device, format, egui_wgpu::RendererOptions::default());
         Self {
             gpu,
             egui_ctx,
@@ -1050,17 +1047,29 @@ impl Core {
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
-        self.focus.preprocess_input(&self.egui_ctx, &mut raw);
+        if !shell.palette.is_open() {
+            self.focus.preprocess_input(&self.egui_ctx, &mut raw);
+        }
         let canvas_tex = self.canvas.texture();
         let mut want_canvas: Option<(u32, u32)> = None;
         let mut view_for_draw: Option<View> = None;
         let mut view_changed = false;
 
         let mut out = self.egui_ctx.clone().run_ui(raw, |root| {
+            let open_palette = root.ctx().input_mut(|i| {
+                i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::P)
+                    || i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::ALT, egui::Key::I)
+            });
+            if open_palette {
+                shell.palette.open();
+            }
             let (wc, vd, vc) = shell.draw_ui(root, canvas_tex);
             want_canvas = wc;
             view_for_draw = vd;
             view_changed = vc;
+            shell
+                .palette
+                .draw(root.ctx(), &mut shell.state, &shell.regions);
             self.focus.paint_focus_ring(
                 root.ctx(),
                 &shell.state.ui_tokens,
@@ -1074,7 +1083,8 @@ impl Core {
             }
         });
         if let Some(update) = out.platform_output.accesskit_update.take() {
-            self.focus.update_from_accesskit(&shell.frame_regions, &update);
+            self.focus
+                .update_from_accesskit(&shell.frame_regions, &update);
             self.last_accesskit_update = Some(update);
         }
 
@@ -1144,7 +1154,9 @@ impl Core {
             let mut pass = pass.forget_lifetime();
             self.egui_renderer.render(&mut pass, &jobs, &sd);
         }
-        self.gpu.queue.submit(extra.into_iter().chain([enc.finish()]));
+        self.gpu
+            .queue
+            .submit(extra.into_iter().chain([enc.finish()]));
         for id in &out.textures_delta.free {
             self.egui_renderer.free_texture(id);
         }

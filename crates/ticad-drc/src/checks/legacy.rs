@@ -4,44 +4,9 @@ use ticad_geom::par::{one_task, Cancelled};
 use ticad_model::Nm;
 
 use crate::check::{Check, Ctx, Region, Registry, Unit};
-use crate::{par_chunks, sort_violations_in, DrcOptions, Violation, DRC_TILE};
+use crate::{par_chunks, DrcOptions, Violation};
 
-/// Copper clearance (CPU tiled or GPU broad phase), shorts, and hole clearance.
-pub struct CopperClearanceCheck;
-
-impl Check for CopperClearanceCheck {
-    fn id(&self) -> &'static str {
-        "copper_clearance"
-    }
-
-    fn unit(&self) -> Unit {
-        Unit::Tile
-    }
-
-    fn run(&self, ctx: &Ctx<'_>, scope: Region) -> Vec<Violation> {
-        self.run_in(ctx, scope).expect("no cancellation")
-    }
-
-    fn run_in(&self, ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancelled> {
-        let opts = DrcOptions { region: scope, ..ctx.options.clone() };
-        let mut out = match ctx.gpu {
-            Some(bp) => crate::copper_clearance_gpu(ctx.board, ctx.index, bp, &opts),
-            None => crate::copper_clearance_in(ctx.board, ctx.index, &opts, DRC_TILE, ctx.task)?,
-        };
-        // KiCad reports an item pair once, not once per shared layer. The entry kept is the first in
-        // the stable key order, so it does not depend on the order the tasks finished in.
-        sort_violations_in(ctx.board, &mut out, ctx.task)?;
-        one_task(ctx.task, move || {
-            let mut seen = std::collections::HashSet::new();
-            out.retain(|v| {
-                let mut k = v.items.clone();
-                k.sort();
-                seen.insert((v.kind, k))
-            });
-            out
-        })
-    }
-}
+pub use crate::checks::clearance::CopperClearanceCheck;
 
 /// Copper-to-board-edge clearance.
 pub struct EdgeClearanceCheck;
@@ -199,7 +164,6 @@ impl Check for UnconnectedItemsCheck {
 
 /// Registers all legacy Stage 1 checks.
 pub fn register(reg: &mut Registry) {
-    reg.register(CopperClearanceCheck);
     reg.register(EdgeClearanceCheck);
     reg.register(SizesCheck);
     reg.register(HoleToHoleCheck);

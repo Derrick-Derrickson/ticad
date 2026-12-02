@@ -112,4 +112,12 @@ canvas-state = { $count ->
     [one] Tool: { $tool }, 1 item selected
    *[other] Tool: { $tool }, { $count } items selected
 }
->>>>>>> main
+## Command palette (T2.033)
+
+palette-search-hint = Type a command name, keyword, or description…
+palette-no-matches = No matching commands
+palette-step-progress = Step { $current } / { $total }
+palette-param-required = required
+palette-param-optional = optional
+palette-step-help = Tab / Shift+Tab: step parameters · Enter: run · Esc: cancel
+palette-disabled-reason = Disabled: { $reason }
