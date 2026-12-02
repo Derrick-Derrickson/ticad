@@ -457,3 +457,34 @@ fn extract_uuids(obj: &str) -> Vec<String> {
     }
     out
 }
+
+#[test]
+fn annular_ring_reports_both_min_and_max_across_layers() {
+    let mut b = board_from_sexpr(
+        r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (general (thickness 1.6))
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (44 "Edge.Cuts" user)
+  )
+  (setup (pad_to_mask_clearance 0))
+  (net 0 "")
+  (net 1 "N1")
+  (via (at 10 10) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu")
+    (padstack (mode custom)
+      (layer "F.Cu" (shape circle) (size 1.1 1.1))
+      (layer "B.Cu" (shape circle) (size 0.4 0.4))
+    )
+    (net 1) (uuid "00000000-0000-0000-0000-000000000301"))
+  (gr_rect (start 0 0) (end 20 20) (layer "Edge.Cuts") (stroke (width 0.1) (type solid)) (uuid "00000000-0000-0000-0000-000000000302"))
+)"#,
+    );
+    b.custom_rules = "(version 1)\n(rule \"ann\" (constraint annular_width (min 0.10mm) (max 0.30mm)))".into();
+
+    let v = run_drc(&b);
+    let ann: Vec<_> = v.iter().filter(|x| x.kind == "annular_width").collect();
+    assert_eq!(ann.len(), 2, "expected both max on F.Cu and min on B.Cu: {ann:?}");
+    assert!(ann.iter().any(|x| x.layer == Some(LayerId::F_CU) && x.actual == Some(400_000)), "{ann:?}");
+    assert!(ann.iter().any(|x| x.layer == Some(LayerId::B_CU) && x.actual == Some(50_000)), "{ann:?}");
+}

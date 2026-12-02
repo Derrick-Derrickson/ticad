@@ -40,7 +40,7 @@ const BASELINE: [(&str, usize, u64); 19] = [
     ("tiny_tapeout/tinytapeout-demo", 240, 8694228444918015253),
     ("video/video", 0, 14695981039346656037),
     ("vme-wren/vme-wren", 0, 14695981039346656037),
-    ("royalblue54L_feather/RoyalBlue54L-Feather", 227, 14976534774044013587),
+    ("royalblue54L_feather/RoyalBlue54L-Feather", 227, 4434735565866903323),
 ];
 
 fn load(name: &str) -> Board {

@@ -120,9 +120,15 @@ pub use checks::edge::{edge_clearance, edge_prims};
 
 pub fn sizes(b: &Board) -> Vec<Violation> {
     let idx = CopperIndex::build(b);
+    sizes_with_index(b, &idx)
+}
+
+/// Runs per-item size, annular ring, drill size, and aspect ratio checks using a prebuilt
+/// [`CopperIndex`].
+pub fn sizes_with_index(b: &Board, idx: &CopperIndex) -> Vec<Violation> {
     let mut v = checks::width::track_width_in(b, &NoCtx).expect("no cancellation");
     v.extend(sizes_in(b, &NoCtx).expect("no cancellation"));
-    v.extend(checks::drill::annular_ring_in(b, &idx, &NoCtx).expect("no cancellation"));
+    v.extend(checks::drill::annular_ring_in(b, idx, &NoCtx).expect("no cancellation"));
     v.extend(checks::drill::drill_size_in(b, &NoCtx).expect("no cancellation"));
     v.extend(checks::drill::aspect_ratio_in(b, &NoCtx).expect("no cancellation"));
     v

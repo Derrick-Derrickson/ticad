@@ -33,6 +33,9 @@ impl Check for AnnularRingCheck {
 }
 
 /// Drill and slot size limits for through vias, blind/buried vias, microvias, and pad holes.
+///
+/// Microvias use the ticad-only `microvia_hole_size` custom constraint when present (there is no
+/// board-setup default for microvia drills; without that constraint they fall back to `hole_size`).
 pub struct DrillSizeCheck;
 
 impl Check for DrillSizeCheck {
@@ -113,14 +116,14 @@ struct LimitTarget<'a> {
     layer: Option<LayerId>,
 }
 
-fn check_limit(
+fn check_limit_kind(
     b: &Board,
     res: &Resolver,
     kind: &'static str,
     rk: &RuleKind,
     t: LimitTarget<'_>,
     actual: Nm,
-) -> Option<Violation> {
+) -> Option<(bool, Violation)> {
     let s = rules::Subject { item: t.item, net: t.net, prims: t.prims };
     let (min, max, custom_rule, sev) = res.item_limits_rule(b, rk, s, t.layer);
     let bad_min = min.is_some_and(|m| (actual as f64) < m as f64 - DRC_EPSILON);
@@ -132,12 +135,55 @@ fn check_limit(
             (_, true) => "minimum hole size",
             (_, false) => "maximum hole size",
         });
-        Some(
+        Some((
+            bad_min,
             Violation::new(b, kind, rule, vec![t.item], t.pos, t.layer, if bad_min { min } else { max }, Some(actual))
                 .with_severity(sev),
-        )
+        ))
     } else {
         None
+    }
+}
+
+fn check_limit(
+    b: &Board,
+    res: &Resolver,
+    kind: &'static str,
+    rk: &RuleKind,
+    t: LimitTarget<'_>,
+    actual: Nm,
+) -> Option<Violation> {
+    check_limit_kind(b, res, kind, rk, t, actual).map(|(_, v)| v)
+}
+
+/// Checks annular ring across an item's flashed layers, keeping at most the worst min and worst
+/// max violation so an earlier-layer max failure never shadows a later-layer min failure.
+fn check_annular_layers(
+    b: &Board,
+    res: &Resolver,
+    base: LimitTarget<'_>,
+    layers_and_rings: impl IntoIterator<Item = (LayerId, Nm)>,
+    out: &mut Vec<Violation>,
+) {
+    let mut worst_min: Option<(Nm, Violation)> = None;
+    let mut worst_max: Option<(Nm, Violation)> = None;
+    for (l, ring) in layers_and_rings {
+        let target = LimitTarget { item: base.item, prims: base.prims, net: base.net, pos: base.pos, layer: Some(l) };
+        if let Some((is_min, viol)) = check_limit_kind(b, res, "annular_width", &RuleKind::AnnularWidth, target, ring) {
+            if is_min {
+                if worst_min.as_ref().is_none_or(|(best, _)| ring < *best) {
+                    worst_min = Some((ring, viol));
+                }
+            } else if worst_max.as_ref().is_none_or(|(best, _)| ring > *best) {
+                worst_max = Some((ring, viol));
+            }
+        }
+    }
+    if let Some((_, v)) = worst_min {
+        out.push(v);
+    }
+    if let Some((_, v)) = worst_max {
+        out.push(v);
     }
 }
 
@@ -156,14 +202,13 @@ pub(crate) fn annular_ring_in(b: &Board, index: &CopperIndex, ctx: &dyn TaskCtx)
             let via = &b.vias[i];
             let it = ItemRef::Via(i as u32);
             let prims = [Prim::cap(via.pos, via.pos, via.size / 2)];
-            for l in layers.iter() {
-                let ring = (via.size_on(l) - via.drill) / 2;
-                let target = LimitTarget { item: it, prims: &prims, net: via.net, pos: via.pos, layer: Some(l) };
-                if let Some(viol) = check_limit(b, &res, "annular_width", &RuleKind::AnnularWidth, target, ring) {
-                    v.push(viol);
-                    break;
-                }
-            }
+            check_annular_layers(
+                b,
+                &res,
+                LimitTarget { item: it, prims: &prims, net: via.net, pos: via.pos, layer: None },
+                layers.iter().map(|l| (l, (via.size_on(l) - via.drill) / 2)),
+                &mut v,
+            );
         }
         v
     })?;
@@ -198,7 +243,7 @@ pub(crate) fn annular_ring_in(b: &Board, index: &CopperIndex, ctx: &dyn TaskCtx)
                 });
                 let it = ItemRef::Pad { fp: fi as u32, pad: pi as u32 };
                 let prims = ticad_geom::index::pad_prims(p);
-                for l in layers.iter() {
+                let rings = layers.iter().filter_map(|l| {
                     let shape = p.shape_on(l);
                     if !matches!(
                         shape,
@@ -209,7 +254,7 @@ pub(crate) fn annular_ring_in(b: &Board, index: &CopperIndex, ctx: &dyn TaskCtx)
                             | PadShape::RoundRectAbs { .. }
                             | PadShape::ChamferedRect { .. }
                     ) {
-                        continue;
+                        return None;
                     }
                     let ring = if covered {
                         0
@@ -217,12 +262,15 @@ pub(crate) fn annular_ring_in(b: &Board, index: &CopperIndex, ctx: &dyn TaskCtx)
                         let s = p.size_on(l);
                         (s.0.min(s.1) - m) / 2
                     };
-                    let target = LimitTarget { item: it, prims: &prims, net: p.net, pos: p.pos, layer: Some(l) };
-                    if let Some(viol) = check_limit(b, &res, "annular_width", &RuleKind::AnnularWidth, target, ring) {
-                        v.push(viol);
-                        break;
-                    }
-                }
+                    Some((l, ring))
+                });
+                check_annular_layers(
+                    b,
+                    &res,
+                    LimitTarget { item: it, prims: &prims, net: p.net, pos: p.pos, layer: None },
+                    rings,
+                    &mut v,
+                );
             }
         }
         v
