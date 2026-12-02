@@ -1,10 +1,13 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
+use ticad_core::jobs::JobClass;
 use ticad_core::Snapshot;
 use ticad_edit::tool::{Input, Overlay, Tool, ToolStep};
 use ticad_model::numeric::LengthUnit;
 use ticad_model::units::{mm_f64, Point};
 use ticad_ui::app::HeadlessShell;
-use ticad_ui::status::{JobProgress, Message, MessageSeverity};
+use ticad_ui::status::{JobProgress, Message, MessageBarEvent, MessageSeverity, StatusBarEvent};
 
 struct StubRouteTool;
 
@@ -138,7 +141,10 @@ fn status_fields_update_from_editor_state() {
     assert!(texts.contains("-4.00mm"), "cursor Y missing: {texts}");
     assert!(texts.contains("F.Cu"), "active layer missing: {texts}");
     assert!(texts.contains("1.00mm"), "grid missing: {texts}");
-    assert!(texts.contains("mm"), "units missing: {texts}");
+    assert!(
+        shell.visible_strings().iter().any(|s| s == "mm"),
+        "units cell missing: {texts}"
+    );
     assert!(texts.contains("Route"), "active tool/mode missing: {texts}");
     assert!(texts.contains("Running DRC"), "job progress missing: {texts}");
 
@@ -159,8 +165,143 @@ fn status_fields_update_from_editor_state() {
         Duration::from_millis(120),
     );
     let updated = shell.visible_strings().join("\n");
-    assert!(updated.contains("mil"), "updated units missing: {updated}");
+    assert!(
+        shell.visible_strings().iter().any(|s| s == "mil"),
+        "updated units cell missing: {updated}"
+    );
     assert!(updated.contains("B.Cu"), "updated layer missing: {updated}");
     assert!(updated.contains("Select"), "default mode missing: {updated}");
     assert!(!updated.contains("Running DRC"), "cleared job still shown: {updated}");
+}
+
+fn click_at(shell: &mut HeadlessShell, pos: egui::Pos2, t_ms: u64) {
+    shell.step_input(egui::Event::PointerMoved(pos), Duration::from_millis(t_ms));
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(t_ms + 16),
+    );
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(t_ms + 32),
+    );
+}
+
+// Infrastructure test, no requirement (T2.006: clicking message bar action and status bar Cancel delivers events and cancels job).
+#[test]
+fn message_action_and_job_cancel_deliver_events() {
+    let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+
+    // 1. Post a message with an action button and click it in HeadlessShell.
+    let msg_id = shell.shell.state.notify(
+        Message::info("Zone fills are out of date.")
+            .with_action("fill_zones", "Fill All Zones"),
+    );
+
+    // 2. Spawn a real background job on the engine's Jobs scheduler and sync the status bar.
+    let observed_cancel = Arc::new(AtomicBool::new(false));
+    let observed_cancel_bg = observed_cancel.clone();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let job_handle = shell.shell.state.jobs().spawn_titled(
+        JobClass::Foreground,
+        "drc.test",
+        "Running DRC",
+        move |ctx| {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            observed_cancel_bg.store(ctx.cancelled(), Ordering::Release);
+        },
+    );
+    started_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("background job started");
+    shell
+        .shell
+        .state
+        .status
+        .sync_from_jobs(&shell.shell.state.jobs().list());
+
+    // Render one frame so both buttons are laid out and visible.
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+        Duration::from_millis(100),
+    );
+
+    let action_rect = shell
+        .find_text_rect("Fill All Zones")
+        .expect("action button rect present");
+    click_at(&mut shell, action_rect.center(), 120);
+
+    let msg_events = shell.shell.state.drain_message_events();
+    assert_eq!(
+        msg_events,
+        vec![MessageBarEvent::Action {
+            id: msg_id,
+            action_id: "fill_zones".to_owned(),
+        }]
+    );
+    assert!(shell.shell.state.drain_message_events().is_empty());
+
+    let cancel_rect = shell
+        .find_text_rect("Cancel")
+        .expect("Cancel button rect present");
+    click_at(&mut shell, cancel_rect.center(), 200);
+
+    let status_events = shell.shell.state.drain_status_events();
+    assert_eq!(
+        status_events,
+        vec![StatusBarEvent::CancelJob {
+            key: "drc.test".to_owned(),
+        }]
+    );
+
+    let _ = release_tx.send(());
+    let _ = job_handle.recv_timeout(Duration::from_secs(2));
+    assert!(
+        observed_cancel.load(Ordering::Acquire),
+        "Jobs::cancel was not propagated to the running job"
+    );
+}
+
+// Infrastructure test, no requirement (T2.006 / UIG-015: status bar fields do not shift when delta appears).
+#[test]
+fn status_fields_do_not_shift_when_delta_appears() {
+    let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+
+    shell.shell.state.status.delta = None;
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+        Duration::from_millis(100),
+    );
+    let grid_before = shell
+        .find_text_rect("Grid: Off")
+        .expect("grid label without delta");
+
+    shell.shell.state.status.delta = Some(Point::new(mm_f64(1.5), mm_f64(-2.0)));
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(12.0, 12.0)),
+        Duration::from_millis(120),
+    );
+    let grid_after = shell
+        .find_text_rect("Grid: Off")
+        .expect("grid label with delta");
+
+    assert!(
+        (grid_before.min.x - grid_after.min.x).abs() < 0.5,
+        "grid cell shifted when delta appeared: before={} after={}",
+        grid_before.min.x,
+        grid_after.min.x
+    );
 }

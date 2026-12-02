@@ -96,6 +96,9 @@ pub struct ShellState {
     pub frame_ms: f32,
     pub status: crate::status::StatusBarState,
     pub messages: crate::status::MessageBar,
+    jobs: Arc<ticad_core::jobs::Jobs>,
+    status_events: Vec<crate::status::StatusBarEvent>,
+    message_events: Vec<crate::status::MessageBarEvent>,
 }
 
 impl ShellState {
@@ -162,6 +165,9 @@ impl ShellState {
         if let Some(lh) = &language_handle {
             crate::i18n::set_locale(&lh.get());
         }
+        let jobs = handle
+            .query(|e| e.jobs())
+            .unwrap_or_else(ticad_engine::shared_jobs);
         let ui_tokens = Tokens::for_theme(theme_resolver.resolve());
         Self {
             handle,
@@ -186,12 +192,46 @@ impl ShellState {
             frame_ms: 0.0,
             status: crate::status::StatusBarState::new(),
             messages: crate::status::MessageBar::new(),
+            jobs,
+            status_events: Vec::new(),
+            message_events: Vec::new(),
         }
     }
 
     /// Post a non-modal inline message bar (ARCH_UI_013).
     pub fn notify(&mut self, msg: crate::status::Message) -> u64 {
         self.messages.notify(msg)
+    }
+
+    /// The background job scheduler used by the attached engine.
+    pub fn jobs(&self) -> &Arc<ticad_core::jobs::Jobs> {
+        &self.jobs
+    }
+
+    /// Drain status bar interaction events emitted since the last call.
+    pub fn drain_status_events(&mut self) -> Vec<crate::status::StatusBarEvent> {
+        std::mem::take(&mut self.status_events)
+    }
+
+    /// Drain message bar interaction events emitted since the last call.
+    pub fn drain_message_events(&mut self) -> Vec<crate::status::MessageBarEvent> {
+        std::mem::take(&mut self.message_events)
+    }
+
+    fn handle_status_events(&mut self, events: Vec<crate::status::StatusBarEvent>) {
+        for event in events {
+            match &event {
+                crate::status::StatusBarEvent::CancelJob { key } => {
+                    self.jobs.cancel(key);
+                    for job in &mut self.status.jobs {
+                        if job.key == *key {
+                            job.cancelled = true;
+                        }
+                    }
+                }
+            }
+            self.status_events.push(event);
+        }
     }
 
     pub(crate) fn sync_theme(&mut self) -> bool {
@@ -557,7 +597,8 @@ impl Shell {
                 if let Some(slot) = &mut self.status_bar_slot {
                     slot(ui, &mut self.state);
                 } else {
-                    self.state.status.show(ui, &self.state.ui_tokens);
+                    let events = self.state.status.show(ui, &self.state.ui_tokens);
+                    self.state.handle_status_events(events);
                 }
             });
         self.regions.status_bar = Some(r.response.rect);
@@ -624,7 +665,8 @@ impl Shell {
             .frame(egui::Frame::NONE)
             .show(root, |ui| {
                 if !self.state.messages.is_empty() {
-                    self.state.messages.show(ui, &self.state.ui_tokens);
+                    let events = self.state.messages.show(ui, &self.state.ui_tokens);
+                    self.state.message_events.extend(events);
                 }
                 self.regions.dock_area = Some(ui.available_rect_before_wrap());
                 let mut behavior = DockBehavior {
@@ -759,15 +801,25 @@ pub(crate) struct Core {
     canvas: crate::canvas::CanvasRenderer,
     pub(crate) canvas_dirty: bool,
     last_frame_texts: Vec<String>,
+    last_frame_text_rects: Vec<(String, egui::Rect)>,
     pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
 }
 
-fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+fn collect_shape_texts(
+    shape: &egui::epaint::Shape,
+    texts: &mut Vec<String>,
+    rects: &mut Vec<(String, egui::Rect)>,
+) {
     match shape {
-        egui::epaint::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+        egui::epaint::Shape::Text(t) => {
+            let text = t.galley.text().to_owned();
+            let rect = t.visual_bounding_rect();
+            texts.push(text.clone());
+            rects.push((text, rect));
+        }
         egui::epaint::Shape::Vec(v) => {
             for s in v {
-                collect_shape_texts(s, out);
+                collect_shape_texts(s, texts, rects);
             }
         }
         _ => {}
@@ -798,6 +850,7 @@ impl Core {
             canvas: crate::canvas::CanvasRenderer::new(),
             canvas_dirty: false,
             last_frame_texts: Vec::new(),
+            last_frame_text_rects: Vec::new(),
             last_accesskit_update: None,
         }
     }
@@ -847,8 +900,13 @@ impl Core {
         );
 
         self.last_frame_texts.clear();
+        self.last_frame_text_rects.clear();
         for clipped in &out.shapes {
-            collect_shape_texts(&clipped.shape, &mut self.last_frame_texts);
+            collect_shape_texts(
+                &clipped.shape,
+                &mut self.last_frame_texts,
+                &mut self.last_frame_text_rects,
+            );
         }
 
         let jobs = self.egui_ctx.tessellate(out.shapes, out.pixels_per_point);
@@ -1249,6 +1307,15 @@ impl HeadlessShell {
 
     pub fn visible_strings(&self) -> &[String] {
         &self.core.last_frame_texts
+    }
+
+    /// Bounding rectangle of the first visible text matching `needle` in the last frame.
+    pub fn find_text_rect(&self, needle: &str) -> Option<egui::Rect> {
+        self.core
+            .last_frame_text_rects
+            .iter()
+            .find(|(text, _)| text == needle)
+            .map(|(_, rect)| *rect)
     }
 
     pub fn frames_presented(&self) -> u64 {

@@ -16,7 +16,7 @@ const TRANSIENT_MESSAGE_TTL: Duration = Duration::from_secs(5);
 
 /// Fixed widths (in logical pixels) for status-bar cells so values do not shift (UIG-015).
 const W_CURSOR: f32 = 170.0;
-const W_DELTA: f32 = 180.0;
+const W_DELTA: f32 = 280.0;
 const W_GRID: f32 = 96.0;
 const W_ZOOM: f32 = 56.0;
 const W_LAYER: f32 = 76.0;
@@ -65,7 +65,7 @@ pub struct StatusBarState {
     pub zoom_pct: Option<f64>,
     pub layer: Option<String>,
     pub units: LengthUnit,
-    pub mode: String,
+    pub mode: Option<String>,
     pub pending_keys: Option<String>,
     pub unrouted_count: Option<usize>,
     pub live_indicator: Option<String>,
@@ -83,7 +83,7 @@ impl Default for StatusBarState {
             zoom_pct: Some(100.0),
             layer: None,
             units: LengthUnit::Mm,
-            mode: "Select".to_owned(),
+            mode: None,
             pending_keys: None,
             unrouted_count: None,
             live_indicator: None,
@@ -114,10 +114,7 @@ impl StatusBarState {
         self.zoom_pct = zoom_pct;
         self.layer = layer.map(str::to_owned);
         self.units = units;
-        self.mode = editor
-            .active_tool()
-            .map(|t| t.title().to_owned())
-            .unwrap_or_else(|| "Select".to_owned());
+        self.mode = editor.active_tool().map(|t| t.title().to_owned());
     }
 
     /// Replace the displayed background jobs from `ticad_core::jobs::Jobs::list`.
@@ -151,7 +148,8 @@ impl StatusBarState {
 
     /// Render the status bar left-to-right with fixed-width fields (UIG-015).
     pub fn show(&mut self, ui: &mut Ui, tokens: &Tokens) -> Vec<StatusBarEvent> {
-        self.expire_transient(Instant::now());
+        let now = Instant::now();
+        self.expire_transient(now);
         let mut events = Vec::new();
         let precision = unit_precision(self.units);
 
@@ -160,31 +158,46 @@ impl StatusBarState {
 
             // 1. Cursor position
             let cursor_text = match self.cursor {
-                Some(p) => format!(
-                    "X: {}  Y: {}",
-                    format_length(p.x, self.units, precision),
-                    format_length(p.y, self.units, precision)
+                Some(p) => crate::tr!(
+                    "status-cursor",
+                    context: "Cursor coordinates in the status bar",
+                    x = format_length(p.x, self.units, precision),
+                    y = format_length(p.y, self.units, precision)
                 ),
-                None => "X: --  Y: --".to_owned(),
+                None => crate::tr!(
+                    "status-cursor-empty",
+                    context: "Cursor coordinates placeholder in the status bar when cursor is outside the canvas"
+                ),
             };
             fixed_cell(ui, W_CURSOR, &cursor_text, tokens, false);
 
-            // 2. Relative position (dx, dy, dist) when active
-            if let Some(d) = self.delta {
-                let dist = ((d.x as f64).hypot(d.y as f64)).round() as Nm;
-                let delta_text = format!(
-                    "dX: {}  dY: {}  D: {}",
-                    format_length(d.x, self.units, precision),
-                    format_length(d.y, self.units, precision),
-                    format_length(dist, self.units, precision)
-                );
-                fixed_cell(ui, W_DELTA, &delta_text, tokens, false);
-            }
+            // 2. Relative position (dx, dy, dist); reserve W_DELTA even when inactive (UIG-015)
+            let delta_text = match self.delta {
+                Some(d) => {
+                    let dist = ((d.x as f64).hypot(d.y as f64)).round() as Nm;
+                    crate::tr!(
+                        "status-delta",
+                        context: "Relative cursor delta and distance in the status bar",
+                        dx = format_length(d.x, self.units, precision),
+                        dy = format_length(d.y, self.units, precision),
+                        dist = format_length(dist, self.units, precision)
+                    )
+                }
+                None => String::new(),
+            };
+            fixed_cell(ui, W_DELTA, &delta_text, tokens, false);
 
             // 3. Active grid
             let grid_text = match self.grid {
-                Some(g) => format!("Grid: {}", format_length(g, self.units, precision)),
-                None => "Grid: Off".to_owned(),
+                Some(g) => crate::tr!(
+                    "status-grid",
+                    context: "Active snap grid spacing in the status bar",
+                    grid = format_length(g, self.units, precision)
+                ),
+                None => crate::tr!(
+                    "status-grid-off",
+                    context: "Status bar label when snap grid is disabled"
+                ),
             };
             fixed_cell(ui, W_GRID, &grid_text, tokens, false);
 
@@ -203,7 +216,14 @@ impl StatusBarState {
             fixed_cell(ui, W_UNITS, self.units.suffix(), tokens, false);
 
             // 7. Active tool / mode
-            fixed_cell(ui, W_MODE, &self.mode, tokens, false);
+            let mode_text = match &self.mode {
+                Some(m) => m.clone(),
+                None => crate::tr!(
+                    "status-mode-select",
+                    context: "Default active tool or mode label in the status bar when no tool is active"
+                ),
+            };
+            fixed_cell(ui, W_MODE, &mode_text, tokens, false);
 
             // 8. Pending key sequence (UIG-015)
             if let Some(keys) = &self.pending_keys {
@@ -216,8 +236,13 @@ impl StatusBarState {
 
             // Unrouted count (ARCH_UI_013)
             if let Some(unrouted) = self.unrouted_count {
+                let unrouted_text = crate::tr!(
+                    "status-unrouted",
+                    context: "Number of unrouted nets shown in the status bar",
+                    count = unrouted
+                );
                 ui.label(
-                    RichText::new(format!("Unrouted: {unrouted}"))
+                    RichText::new(unrouted_text)
                         .font(tokens.text_small.clone())
                         .color(tokens.fg_inactive),
                 );
@@ -225,6 +250,10 @@ impl StatusBarState {
 
             // Transient message (UIG-113 level 2)
             if let Some(msg) = &self.transient {
+                let remaining = msg.expires_at.saturating_duration_since(now);
+                if !remaining.is_zero() {
+                    ui.ctx().request_repaint_after(remaining);
+                }
                 ui.label(
                     RichText::new(&msg.text)
                         .font(tokens.text_small.clone())
@@ -235,8 +264,12 @@ impl StatusBarState {
             // Right-aligned indicators and background job progress (UIG-024, UIG-110)
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if self.software_renderer {
+                    let sw_text = crate::tr!(
+                        "status-software-renderer",
+                        context: "Status bar indicator when running with a software GPU renderer"
+                    );
                     ui.label(
-                        RichText::new("Software renderer")
+                        RichText::new(sw_text)
                             .font(tokens.text_small.clone())
                             .color(tokens.fg_neutral),
                     );
@@ -249,7 +282,11 @@ impl StatusBarState {
                     );
                 }
                 for job in &self.jobs {
-                    if !job.cancelled && ui.small_button("Cancel").clicked() {
+                    let cancel_label = crate::tr!(
+                        "status-job-cancel",
+                        context: "Button in the status bar to cancel a running background job"
+                    );
+                    if !job.cancelled && ui.small_button(cancel_label).clicked() {
                         events.push(StatusBarEvent::CancelJob {
                             key: job.key.clone(),
                         });
@@ -297,10 +334,13 @@ fn fixed_cell(ui: &mut Ui, width: f32, text: &str, tokens: &Tokens, muted: bool)
         |ui| {
             ui.set_min_width(width);
             ui.set_max_width(width);
-            ui.label(
-                RichText::new(text)
-                    .font(tokens.text_mono.clone())
-                    .color(color),
+            ui.add(
+                egui::Label::new(
+                    RichText::new(text)
+                        .font(tokens.text_mono.clone())
+                        .color(color),
+                )
+                .truncate(),
             );
         },
     );
@@ -454,9 +494,27 @@ impl MessageBar {
 
         for msg in &self.messages {
             let (badge, accent) = match msg.severity {
-                MessageSeverity::Info => ("Info", tokens.accent),
-                MessageSeverity::Warning => ("Warning", tokens.fg_neutral),
-                MessageSeverity::Error => ("Error", tokens.fg_negative),
+                MessageSeverity::Info => (
+                    crate::tr!(
+                        "msg-badge-info",
+                        context: "Severity badge for an informational message bar"
+                    ),
+                    tokens.accent,
+                ),
+                MessageSeverity::Warning => (
+                    crate::tr!(
+                        "msg-badge-warning",
+                        context: "Severity badge for a warning message bar"
+                    ),
+                    tokens.fg_neutral,
+                ),
+                MessageSeverity::Error => (
+                    crate::tr!(
+                        "msg-badge-error",
+                        context: "Severity badge for an error message bar"
+                    ),
+                    tokens.fg_negative,
+                ),
             };
             let frame = Frame::new()
                 .fill(tokens.bg_window_alt)
@@ -482,7 +540,11 @@ impl MessageBar {
                             .color(tokens.fg_text),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if msg.dismissible && ui.small_button("Dismiss").clicked() {
+                        let dismiss_label = crate::tr!(
+                            "msg-dismiss",
+                            context: "Button to dismiss a non-modal message bar"
+                        );
+                        if msg.dismissible && ui.small_button(dismiss_label).clicked() {
                             to_dismiss.push(msg.id);
                             events.push(MessageBarEvent::Dismissed { id: msg.id });
                         }

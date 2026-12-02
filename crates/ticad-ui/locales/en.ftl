@@ -54,3 +54,44 @@ table-filter-clear = Clear filter
 table-filter-clear-glyph = ×
 table-filter-empty = No rows match "{ $query }".
 table-empty-default = No items to display.
+
+## Status bar and message bar (T2.006)
+
+# Cursor coordinates in the status bar
+status-cursor = X: { $x }  Y: { $y }
+
+# Cursor coordinates placeholder in the status bar when cursor is outside the canvas
+status-cursor-empty = X: --  Y: --
+
+# Relative cursor delta and distance in the status bar
+status-delta = dX: { $dx }  dY: { $dy }  D: { $dist }
+
+# Active snap grid spacing in the status bar
+status-grid = Grid: { $grid }
+
+# Status bar label when snap grid is disabled
+status-grid-off = Grid: Off
+
+# Default active tool or mode label in the status bar when no tool is active
+status-mode-select = Select
+
+# Number of unrouted nets shown in the status bar
+status-unrouted = Unrouted: { $count }
+
+# Status bar indicator when running with a software GPU renderer
+status-software-renderer = Software renderer
+
+# Button in the status bar to cancel a running background job
+status-job-cancel = Cancel
+
+# Severity badge for an informational message bar
+msg-badge-info = Info
+
+# Severity badge for a warning message bar
+msg-badge-warning = Warning
+
+# Severity badge for an error message bar
+msg-badge-error = Error
+
+# Button to dismiss a non-modal message bar
+msg-dismiss = Dismiss
