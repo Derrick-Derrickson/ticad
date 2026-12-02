@@ -289,6 +289,34 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup edit.lock: {}", r.text);
             Params::new().text("items", "U3")
         }
+        "edit.copy" | "edit.copy_data" => Params::new().text("items", "U3"),
+        "grid.add" => grid_add_params("fine", 100_000, 200_000),
+        "grid.edit" => {
+            let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
+            assert!(!r.is_error, "setup grid.add: {}", r.text);
+            Params::new().text("name", "fine").with("x", EValue::Length(250_000))
+        }
+        "grid.remove" => {
+            let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
+            assert!(!r.is_error, "setup grid.add: {}", r.text);
+            Params::new().text("name", "fine")
+        }
+        "grid.move" => {
+            let r = e.invoke("grid.add", grid_add_params("coarse", 1_000_000, 1_000_000));
+            assert!(!r.is_error, "setup grid.add coarse: {}", r.text);
+            let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
+            assert!(!r.is_error, "setup grid.add fine: {}", r.text);
+            Params::new().text("name", "fine").with("to", EValue::Int(0))
+        }
+        "grid.set" => {
+            let r = e.invoke("grid.add", grid_add_params("coarse", 1_000_000, 1_000_000));
+            assert!(!r.is_error, "setup grid.add coarse: {}", r.text);
+            let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
+            assert!(!r.is_error, "setup grid.add fine: {}", r.text);
+            Params::new().text("name", "fine")
+        }
+        "setup.set" => Params::new().text("name", "sheet.size").text("value", "A3 portrait"),
+        "setup.origin" => Params::new().text("kind", "drill").text("at", "10,20"),
         "text.add" => Params::new().text("text", "REV A"),
         "table.add" => Params::new().text("rows", "2").text("cols", "2"),
         "table.add_generated" => Params::new().text("source", "stack"),
@@ -303,6 +331,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
 /// A dielectric layer insertion, the setup of the stack commands that act on an existing layer.
 fn core_layer_params() -> Params {
     Params::new().text("name", "Core 1").text("kind", "dielectric").with("thickness", EValue::Length(200_000)).with("at", EValue::Int(1))
+}
+
+/// Parameters for adding a named Cartesian grid.
+fn grid_add_params(name: &str, x_nm: i64, y_nm: i64) -> Params {
+    Params::new().text("name", name).with("x", EValue::Length(x_nm)).with("y", EValue::Length(y_nm))
 }
 
 fn generic_library() -> String {
@@ -354,7 +387,7 @@ fn req_ui_176_each_operation_is_one_undo_step() {
         edited.push(id.to_string());
     }
     assert!(failures.is_empty(), "editing commands failed with their arguments:\n{}", failures.join("\n"));
-    for id in ["object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref"] {
+    for id in ["object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref", "grid.add", "setup.set"] {
         assert!(edited.iter().any(|e| e == id), "{id} did not edit the board: {edited:?}");
     }
 }
