@@ -64,7 +64,8 @@ const CORPUS: &[&str] = &[
     "multichannel/multichannel_mixer-unrouted.kicad_pcb",
 ];
 
-// Golden values from before the (zone, layer) task split; the same as corpus_fill.rs.
+// Golden values updated for T2.457 (stub spokes that do not reach the fill are now dropped);
+// the same as corpus_fill.rs.
 const GOLDEN: &[(&str, u64, usize)] = &[
     ("ecc83/ecc83-pp.kicad_pcb", 0x504059470f438959, 3390),
     ("interf_u/interf_u.kicad_pcb", 0x91983cc8ed00b0ee, 19916),

@@ -279,3 +279,29 @@ fn spokes_ending_in_clearance_are_dropped_and_remaining_count_recorded() {
     assert_eq!(count_spokes_at_radius(f, LayerId::F_CU, 10.0, 10.0, 0.7), 3, "only 3 spokes in fill");
     assert!(!filled_at(f, LayerId::F_CU, (10.55, 10.0)), "dropped East spoke leaves no stub in gap");
 }
+
+#[test]
+fn spoke_partly_crossing_fill_is_kept_even_when_tip_is_in_clearance() {
+    // Tall GND pad (1.0 x 3.0 mm) at (10,10): reach = 1.5 + 0.4 + 0.2 = 2.1 mm, so East spoke
+    // extends to x = 12.1 mm, while the thermal gap along 0 deg ends at x = 10.9 mm.
+    // SIG pad (0.8 x 0.8 mm, clearance 0.2 mm) at (11.9, 10.0) puts its knockout at x >= 11.3 mm:
+    // the East spoke's tip (12.1 mm) ends in SIG's clearance, yet the spoke crosses fill at
+    // [10.9, 11.3] mm and connects the pad to the zone, so it is kept.
+    let pads = r#"
+      (footprint "U1" (layer "F.Cu") (at 10 10) (uuid "f1")
+        (pad "1" smd rect (at 0 0) (size 1.0 3.0) (layers "F.Cu") (net 1 "GND") (uuid "p1")))
+      (footprint "U2" (layer "F.Cu") (at 11.9 10) (uuid "f2")
+        (pad "1" smd rect (at 0 0) (size 0.8 0.8) (layers "F.Cu") (net 2 "SIG") (uuid "p2")))"#;
+    let mut b = board_from_text(pads);
+    outline(&mut b);
+    let gnd = b.intern_net("GND");
+    b.zones.push(zone(gnd, "z", ZoneConnection::Thermal, 400_000, 250_000));
+    b.footprints[0].pads[0].thermal_bridge_angle = Some(0.0);
+
+    let (fills, stats) = ticad_zone::fill_all(&b);
+    let f = &fills[0];
+    assert_eq!(stats.spokes(0, LayerId::F_CU, 0, 0), Some(4), "all 4 spokes connect to fill");
+    assert!(filled_at(f, LayerId::F_CU, (10.7, 10.0)), "East spoke kept across gap");
+    assert!(filled_at(f, LayerId::F_CU, (11.1, 10.0)), "East spoke reaches fill before clearance");
+    assert!(!filled_at(f, LayerId::F_CU, (11.4, 10.0)), "SIG clearance still respected");
+}

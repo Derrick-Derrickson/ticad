@@ -442,6 +442,10 @@ impl Resolver {
 
     /// Thermal relief of pad `pad` of footprint `fp` connected to `zone` (without custom rule
     /// context; prefer [`Resolver::resolve_thermal`] when a `Resolver` and layer are available).
+    ///
+    /// Note: when `b.custom_rules` is non-empty, this constructs a fresh [`Resolver`] on every
+    /// call. Per-pad callers (such as zone fill or DRC) should construct one `Resolver` and call
+    /// [`Resolver::resolve_thermal`] or [`Resolver::resolve_thermal_subject`] instead.
     pub fn thermal(b: &Board, fp: u32, pad: u32, zone: &Zone) -> Thermal {
         if b.custom_rules.is_empty() {
             let f = &b.footprints[fp as usize];

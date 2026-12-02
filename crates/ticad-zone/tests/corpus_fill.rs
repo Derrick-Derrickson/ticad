@@ -42,6 +42,7 @@ fn fill_hash(rel: &str) -> (u64, usize) {
     (h, n)
 }
 
+// Golden values updated for T2.457: stub spokes that do not reach the fill are now dropped.
 const GOLDEN: &[(&str, u64, usize)] = &[
     ("ecc83/ecc83-pp.kicad_pcb", 0x504059470f438959, 3390),
     ("interf_u/interf_u.kicad_pcb", 0x91983cc8ed00b0ee, 19916),
