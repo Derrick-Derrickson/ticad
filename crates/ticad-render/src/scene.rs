@@ -40,6 +40,12 @@ pub struct LayerGeom {
     /// Triangle list positions (mm) + net per vertex.
     pub tris: Vec<[f32; 2]>,
     pub tri_nets: Vec<u32>,
+    /// `(range_in_caps, text_height_mm)` for text stroke/frame capsules.
+    pub(crate) text_cap_ranges: Vec<(std::ops::Range<usize>, f32)>,
+    /// `(tri_index_range, text_height_mm)` for text glyph/knockout triangles.
+    pub(crate) text_tri_ranges: Vec<(std::ops::Range<usize>, f32)>,
+    /// Per-tile bounds and LOD-bucket index built with the scene.
+    pub tiles: crate::cull::TileIndex,
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -213,9 +219,22 @@ pub fn build_layers(
     }
     for (((layer, _, _), _), g) in tasks.into_iter().zip(built) {
         let dst = out.entry(layer).or_default();
+        let cap_off = dst.caps.len();
+        let tri_idx_off = dst.tris.len() / 3;
         dst.caps.extend(g.caps);
         dst.tris.extend(g.tris);
         dst.tri_nets.extend(g.tri_nets);
+        for (r, h) in g.text_cap_ranges {
+            dst.text_cap_ranges.push((r.start + cap_off..r.end + cap_off, h));
+        }
+        for (r, h) in g.text_tri_ranges {
+            dst.text_tri_ranges.push((r.start + tri_idx_off..r.end + tri_idx_off, h));
+        }
+    }
+    for g in out.values_mut() {
+        if !g.caps.is_empty() || !g.tris.is_empty() {
+            g.tiles = crate::cull::TileIndex::build(g);
+        }
     }
     out
 }

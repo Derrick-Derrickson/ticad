@@ -2,6 +2,7 @@
 //! and, later, the interactive UI.
 
 pub mod composite;
+pub mod cull;
 pub mod gpu;
 pub mod overlay;
 pub mod scene;
@@ -10,6 +11,7 @@ pub mod update;
 pub mod view;
 
 pub use composite::{CompositeLayerParam, CompositeParams, LayerCache, PassStats};
+pub use cull::DrawStats;
 pub use gpu::{Gpu, GpuError, GpuScene, Target};
 pub use scene::{Scene, SceneLayer};
 pub use view::{Image, LayerFilter, TokenModel, View, ViewRequest};

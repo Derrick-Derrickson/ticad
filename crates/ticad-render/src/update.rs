@@ -72,24 +72,34 @@ pub struct PreparedLayer {
 }
 
 impl PreparedLayer {
-    fn from_geom(geom: LayerGeom) -> Self {
+    fn from_geom(mut geom: LayerGeom) -> Self {
+        if geom.tiles.tiles.is_empty() && (!geom.caps.is_empty() || !geom.tris.is_empty()) {
+            geom.tiles = crate::cull::TileIndex::build(&geom);
+        }
         let caps_bytes = if geom.caps.is_empty() {
             Vec::new()
         } else {
-            bytemuck::cast_slice(&geom.caps).to_vec()
+            let mut bytes = Vec::with_capacity(geom.tiles.cap_order.len() * std::mem::size_of::<Capsule>());
+            for &i in &geom.tiles.cap_order {
+                bytes.extend_from_slice(bytemuck::bytes_of(&geom.caps[i as usize]));
+            }
+            bytes
         };
         let tris_bytes = if geom.tris.is_empty() {
             Vec::new()
         } else {
-            let mut bytes = Vec::with_capacity(geom.tris.len() * std::mem::size_of::<TriVertex>());
-            for (p, n) in geom.tris.iter().zip(&geom.tri_nets) {
-                let v = TriVertex { p: *p, net: *n };
-                bytes.extend_from_slice(bytemuck::bytes_of(&v));
+            let mut bytes = Vec::with_capacity(geom.tiles.tri_order.len() * 3 * std::mem::size_of::<TriVertex>());
+            for &t_i in &geom.tiles.tri_order {
+                let base = (t_i as usize) * 3;
+                for k in 0..3 {
+                    let v = TriVertex { p: geom.tris[base + k], net: geom.tri_nets[base + k] };
+                    bytes.extend_from_slice(bytemuck::bytes_of(&v));
+                }
             }
             bytes
         };
-        let caps_count = geom.caps.len() as u32;
-        let tris_count = geom.tris.len() as u32;
+        let caps_count = geom.tiles.cap_order.len() as u32;
+        let tris_count = (geom.tiles.tri_order.len() * 3) as u32;
         Self {
             geom,
             caps_bytes,
@@ -200,6 +210,7 @@ struct PendingLayerUpload {
     tris_count: u32,
     tris_buf: Option<wgpu::Buffer>,
     tris_off: usize,
+    tiles: Vec<crate::cull::Tile>,
 }
 
 impl PendingLayerUpload {
@@ -214,6 +225,7 @@ impl PendingLayerUpload {
             tris_count: prepared.tris_count,
             tris_buf: None,
             tris_off: 0,
+            tiles: prepared.geom.tiles.tiles,
         }
     }
 
@@ -316,7 +328,7 @@ impl SceneUploader {
                 let done_layer = self.queue.pop_front().expect("front exists");
                 let caps = done_layer.caps_buf.map(|b| (b, done_layer.caps_count));
                 let tris = done_layer.tris_buf.map(|b| (b, done_layer.tris_count));
-                target.set_layer(done_layer.key, caps, tris);
+                target.set_layer(done_layer.key, caps, tris, done_layer.tiles);
                 layers_completed += 1;
             } else {
                 break;

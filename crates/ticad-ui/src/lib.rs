@@ -8,5 +8,6 @@ pub use ticad_core::latency;
 mod live;
 pub use live::Live;
 pub mod tokens;
+pub mod widgets;
 
 pub use app::{run, run_live, snapshot, App};

@@ -1,0 +1,1164 @@
+//! Generic virtualised item table widget (T2.072, ARCH_UI_010, UIG-034, UIG-040,
+//! UIG-100 to UIG-103).
+//!
+//! Only visible rows are laid out per frame, so a 200,000-row table costs the same per frame as
+//! a 20-row table. Selection is owned by the caller and passed in immutably; the widget emits
+//! selection-change intents in [`TableOutput`].
+
+use std::collections::{BTreeMap, HashSet};
+use std::ops::Range;
+use std::sync::{Arc, Mutex};
+
+use egui::{Align2, CornerRadius, FontId, Id, Key, Pos2, Rect, Sense, Stroke, Vec2};
+
+use crate::tokens::Tokens;
+use crate::tr;
+
+/// Stable caller-assigned identifier for a table row.
+pub type RowId = u64;
+
+const MIN_COLUMN_WIDTH: f32 = 40.0;
+const SELECTION_BAR_WIDTH: f32 = 3.0;
+
+/// Column data type, controlling alignment, typography, and editing behaviour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColumnKind {
+    Text,
+    Number,
+    Check,
+}
+
+/// Column definition for [`TableModel`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableColumn {
+    pub id: String,
+    pub title: String,
+    /// Optional unit displayed in the header for numeric columns (UIG-101), e.g. `"mm"`.
+    pub unit: Option<String>,
+    pub kind: ColumnKind,
+    pub editable: bool,
+    pub default_width: f32,
+}
+
+impl TableColumn {
+    /// Header label including the unit suffix when present (UIG-101).
+    pub fn header_label(&self) -> String {
+        match &self.unit {
+            Some(unit) if !unit.is_empty() => format!("{} ({unit})", self.title),
+            _ => self.title.clone(),
+        }
+    }
+}
+
+/// Cell value stored in a [`TableRow`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum CellValue {
+    Text(String),
+    Number { value: f64, display: String },
+    Bool(bool),
+}
+
+impl CellValue {
+    /// Text representation used for filtering, grouping, and TSV export.
+    pub fn display_str(&self) -> &str {
+        match self {
+            Self::Text(s) => s.as_str(),
+            Self::Number { display, .. } => display.as_str(),
+            Self::Bool(true) => "true",
+            Self::Bool(false) => "false",
+        }
+    }
+
+    fn cmp_for_sort(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (Self::Number { value: a, .. }, Self::Number { value: b, .. }) => {
+                a.total_cmp(b)
+            }
+            (Self::Bool(a), Self::Bool(b)) => a.cmp(b),
+            _ => {
+                let a = self.display_str();
+                let b = other.display_str();
+                a.to_ascii_lowercase()
+                    .cmp(&b.to_ascii_lowercase())
+                    .then_with(|| a.cmp(b))
+            }
+        }
+    }
+}
+
+/// A single row in [`TableModel`].
+#[derive(Clone, Debug)]
+pub struct TableRow {
+    pub id: RowId,
+    pub cells: Vec<CellValue>,
+    /// Optional per-cell editability overrides; when `None`, column editability applies.
+    pub editable_cells: Option<Vec<bool>>,
+}
+
+impl TableRow {
+    fn is_cell_editable(&self, col: usize, columns: &[TableColumn]) -> bool {
+        if let Some(flags) = &self.editable_cells
+            && let Some(&flag) = flags.get(col)
+        {
+            return flag;
+        }
+        columns.get(col).is_some_and(|c| c.editable)
+    }
+}
+
+/// Immutable snapshot of table data, computed off the UI thread and swapped in.
+#[derive(Clone, Debug, Default)]
+pub struct TableModel {
+    pub version: u64,
+    pub columns: Vec<TableColumn>,
+    pub rows: Vec<TableRow>,
+    /// One-line placeholder shown when `rows` is empty (UIG-103).
+    pub empty_message: String,
+}
+
+/// Thread-safe slot allowing a background worker to publish a new [`TableModel`] snapshot.
+#[derive(Clone, Debug)]
+pub struct TableModelSlot {
+    inner: Arc<Mutex<Arc<TableModel>>>,
+}
+
+impl TableModelSlot {
+    pub fn new(initial: TableModel) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(Arc::new(initial))),
+        }
+    }
+
+    /// Replace the current model snapshot with one built off the UI thread.
+    pub fn swap(&self, model: TableModel) {
+        *self.inner.lock().unwrap() = Arc::new(model);
+    }
+
+    /// Read the latest immutable snapshot on the UI thread.
+    pub fn snapshot(&self) -> Arc<TableModel> {
+        Arc::clone(&self.inner.lock().unwrap())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortDirection {
+    Ascending,
+    Descending,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SortSpec {
+    pub col: usize,
+    pub dir: SortDirection,
+}
+
+/// Entry in the projected (filtered, sorted, grouped) display list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DisplayEntry {
+    Group {
+        key: String,
+        count: usize,
+        collapsed: bool,
+    },
+    Row {
+        row_idx: usize,
+    },
+}
+
+/// Active inline cell edit state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveEdit {
+    pub row_id: RowId,
+    pub col: usize,
+    pub buffer: String,
+    pub just_started: bool,
+}
+
+/// Emitted when the user commits an in-cell edit or toggles a check cell.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CellEdit {
+    pub row_id: RowId,
+    pub col: usize,
+    pub value: CellValue,
+}
+
+/// Events produced by [`ItemTable::show`] for the caller to apply.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TableOutput {
+    pub selection_change: Option<HashSet<RowId>>,
+    pub edited_cell: Option<CellEdit>,
+    pub copied_tsv: Option<String>,
+    pub activated_row: Option<RowId>,
+}
+
+/// Persistent UI state and cached projection for an [`ItemTable`].
+#[derive(Clone, Debug)]
+pub struct ItemTableState {
+    pub id: Id,
+    pub filter: String,
+    pub sort: Option<SortSpec>,
+    pub group_by: Option<usize>,
+    pub collapsed_groups: HashSet<String>,
+    pub column_widths: Vec<f32>,
+    pub focused_row: Option<usize>,
+    pub focused_col: usize,
+    pub editing: Option<ActiveEdit>,
+    anchor_row: Option<RowId>,
+    last_rendered_range: Range<usize>,
+    // Projection cache keys:
+    cached_version: Option<u64>,
+    cached_row_count: usize,
+    cached_filter: String,
+    cached_sort: Option<SortSpec>,
+    cached_group_by: Option<usize>,
+    cached_collapsed: HashSet<String>,
+    entries: Vec<DisplayEntry>,
+}
+
+impl ItemTableState {
+    pub fn new(id: Id) -> Self {
+        Self {
+            id,
+            filter: String::new(),
+            sort: None,
+            group_by: None,
+            collapsed_groups: HashSet::new(),
+            column_widths: Vec::new(),
+            focused_row: None,
+            focused_col: 0,
+            editing: None,
+            anchor_row: None,
+            last_rendered_range: 0..0,
+            cached_version: None,
+            cached_row_count: 0,
+            cached_filter: String::new(),
+            cached_sort: None,
+            cached_group_by: None,
+            cached_collapsed: HashSet::new(),
+            entries: Vec::new(),
+        }
+    }
+
+    /// Widget ID used for keyboard focus on the table body.
+    pub fn body_id(&self) -> Id {
+        self.id.with("body")
+    }
+
+    /// Current projected entries (group headers and visible row indices).
+    pub fn entries(&self) -> &[DisplayEntry] {
+        &self.entries
+    }
+
+    /// Range of `entries` laid out in the most recent frame.
+    pub fn last_rendered_range(&self) -> Range<usize> {
+        self.last_rendered_range.clone()
+    }
+
+    /// Toggle whether a group header is collapsed.
+    pub fn toggle_group(&mut self, key: &str) {
+        if !self.collapsed_groups.remove(key) {
+            self.collapsed_groups.insert(key.to_owned());
+        }
+    }
+
+    fn sync_column_widths(&mut self, columns: &[TableColumn]) {
+        if self.column_widths.len() != columns.len() {
+            self.column_widths = columns
+                .iter()
+                .map(|c| c.default_width.max(MIN_COLUMN_WIDTH))
+                .collect();
+        }
+    }
+
+    fn ensure_projected(&mut self, model: &TableModel) {
+        let up_to_date = self.cached_version == Some(model.version)
+            && self.cached_row_count == model.rows.len()
+            && self.cached_filter == self.filter
+            && self.cached_sort == self.sort
+            && self.cached_group_by == self.group_by
+            && self.cached_collapsed == self.collapsed_groups;
+        if up_to_date {
+            return;
+        }
+
+        self.entries = build_projection(
+            model,
+            &self.filter,
+            self.sort,
+            self.group_by,
+            &self.collapsed_groups,
+        );
+        self.cached_version = Some(model.version);
+        self.cached_row_count = model.rows.len();
+        self.cached_filter = self.filter.clone();
+        self.cached_sort = self.sort;
+        self.cached_group_by = self.group_by;
+        self.cached_collapsed = self.collapsed_groups.clone();
+
+        if let Some(idx) = self.focused_row {
+            if self.entries.is_empty() {
+                self.focused_row = None;
+            } else if idx >= self.entries.len() {
+                self.focused_row = Some(self.entries.len() - 1);
+            }
+        }
+    }
+}
+
+fn build_projection(
+    model: &TableModel,
+    filter: &str,
+    sort: Option<SortSpec>,
+    group_by: Option<usize>,
+    collapsed_groups: &HashSet<String>,
+) -> Vec<DisplayEntry> {
+    let query = filter.trim().to_ascii_lowercase();
+    let mut matching: Vec<usize> = if query.is_empty() {
+        (0..model.rows.len()).collect()
+    } else {
+        model
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                row.cells
+                    .iter()
+                    .any(|c| c.display_str().to_ascii_lowercase().contains(&query))
+            })
+            .map(|(i, _)| i)
+            .collect()
+    };
+
+    if let Some(SortSpec { col, dir }) = sort
+        && col < model.columns.len()
+    {
+        matching.sort_by(|&a, &b| {
+            let ord = match (model.rows[a].cells.get(col), model.rows[b].cells.get(col)) {
+                (Some(ca), Some(cb)) => ca.cmp_for_sort(cb),
+                (Some(_), None) => std::cmp::Ordering::Greater,
+                (None, Some(_)) => std::cmp::Ordering::Less,
+                (None, None) => std::cmp::Ordering::Equal,
+            };
+            match dir {
+                SortDirection::Ascending => ord,
+                SortDirection::Descending => ord.reverse(),
+            }
+        });
+    }
+
+    if let Some(group_col) = group_by
+        && group_col < model.columns.len()
+    {
+        let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for idx in matching {
+            let key = model.rows[idx]
+                .cells
+                .get(group_col)
+                .map(|c| c.display_str().to_owned())
+                .unwrap_or_default();
+            groups.entry(key).or_default().push(idx);
+        }
+
+        let mut entries = Vec::with_capacity(groups.len() + model.rows.len().min(1024));
+        for (key, indices) in groups {
+            let collapsed = collapsed_groups.contains(&key);
+            let count = indices.len();
+            entries.push(DisplayEntry::Group {
+                key,
+                count,
+                collapsed,
+            });
+            if !collapsed {
+                for row_idx in indices {
+                    entries.push(DisplayEntry::Row { row_idx });
+                }
+            }
+        }
+        return entries;
+    }
+
+    matching
+        .into_iter()
+        .map(|row_idx| DisplayEntry::Row { row_idx })
+        .collect()
+}
+
+/// Virtualised generic table widget.
+pub struct ItemTable;
+
+impl ItemTable {
+    /// Draw the filter bar, sticky header, and virtualised rows.
+    pub fn show(
+        ui: &mut egui::Ui,
+        tokens: &Tokens,
+        model: &TableModel,
+        state: &mut ItemTableState,
+        selection: &HashSet<RowId>,
+    ) -> TableOutput {
+        let mut output = TableOutput::default();
+        state.sync_column_widths(&model.columns);
+        state.ensure_projected(model);
+
+        let filter_has_focus = draw_filter_bar(ui, tokens, state);
+        ui.add_space(tokens.space_s);
+
+        // Re-ensure in case filter was cleared/edited this frame.
+        state.ensure_projected(model);
+
+        let total_width = state
+            .column_widths
+            .iter()
+            .sum::<f32>()
+            .max(ui.available_width());
+
+        draw_header_row(ui, tokens, model, state, total_width);
+
+        let body_id = state.body_id();
+        let has_focus = ui.ctx().memory(|m| m.has_focus(body_id));
+
+        if !filter_has_focus && has_focus {
+            handle_keyboard(ui, model, state, selection, &mut output);
+            // Re-ensure if Enter/Space toggled a group.
+            state.ensure_projected(model);
+        }
+
+        if state.entries.is_empty() {
+            let empty_rect = draw_empty_state(ui, tokens, model, state);
+            ui.interact(empty_rect, body_id, Sense::focusable_noninteractive());
+            state.last_rendered_range = 0..0;
+            return output;
+        }
+
+        let row_height = tokens.row;
+        let total_entries = state.entries.len();
+
+        let scroll_out = egui::ScrollArea::vertical()
+            .id_salt(state.id.with("scroll"))
+            .auto_shrink([false, false])
+            .show_rows(ui, row_height, total_entries, |ui, row_range| {
+                state.last_rendered_range = row_range.clone();
+                let mut toggle_group_key: Option<String> = None;
+
+                for entry_idx in row_range {
+                    let entry = state.entries[entry_idx].clone();
+                    match entry {
+                        DisplayEntry::Group {
+                            key,
+                            count,
+                            collapsed,
+                        } => {
+                            let toggled = draw_group_row(
+                                ui,
+                                tokens,
+                                &key,
+                                count,
+                                collapsed,
+                                total_width,
+                                row_height,
+                                state.focused_row == Some(entry_idx) && has_focus,
+                            );
+                            if toggled {
+                                ui.ctx().memory_mut(|m| m.request_focus(body_id));
+                                state.focused_row = Some(entry_idx);
+                                toggle_group_key = Some(key);
+                            }
+                        }
+                        DisplayEntry::Row { row_idx } => {
+                            draw_item_row(
+                                ui,
+                                tokens,
+                                model,
+                                state,
+                                selection,
+                                entry_idx,
+                                row_idx,
+                                total_width,
+                                row_height,
+                                has_focus,
+                                &mut output,
+                            );
+                        }
+                    }
+                }
+
+                if let Some(key) = toggle_group_key {
+                    state.toggle_group(&key);
+                }
+            });
+
+        ui.interact(scroll_out.inner_rect, body_id, Sense::focusable_noninteractive());
+
+        output
+    }
+}
+
+fn draw_filter_bar(ui: &mut egui::Ui, tokens: &Tokens, state: &mut ItemTableState) -> bool {
+    let mut filter_focused = false;
+    ui.horizontal(|ui| {
+        let hint = tr!(
+            "table-filter-hint",
+            context: "Placeholder in table filter input"
+        );
+        let edit = egui::TextEdit::singleline(&mut state.filter)
+            .id(state.id.with("filter"))
+            .hint_text(hint)
+            .desired_width((ui.available_width() - tokens.control - tokens.space_s).max(120.0));
+        let resp = ui.add(edit);
+        filter_focused = resp.has_focus();
+
+        if !state.filter.is_empty() {
+            let clear_tip = tr!(
+                "table-filter-clear",
+                context: "Tooltip for clearing table filter"
+            );
+            if ui
+                .add_sized(Vec2::splat(tokens.control), egui::Button::new("×"))
+                .on_hover_text(clear_tip)
+                .clicked()
+            {
+                state.filter.clear();
+            }
+        }
+    });
+    filter_focused
+}
+
+fn draw_header_row(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    model: &TableModel,
+    state: &mut ItemTableState,
+    total_width: f32,
+) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(total_width, tokens.row), Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, CornerRadius::ZERO, tokens.bg_window_alt);
+    painter.line_segment(
+        [
+            Pos2::new(rect.left(), rect.bottom()),
+            Pos2::new(rect.right(), rect.bottom()),
+        ],
+        Stroke::new(1.0, tokens.border_subtle),
+    );
+
+    let mut x = rect.left();
+    for (col_idx, col) in model.columns.iter().enumerate() {
+        let width = state
+            .column_widths
+            .get(col_idx)
+            .copied()
+            .unwrap_or(col.default_width);
+        let cell_rect = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(width, tokens.row));
+        let click_rect = Rect::from_min_size(
+            cell_rect.min,
+            Vec2::new((width - 6.0).max(16.0), tokens.row),
+        );
+        let resp = ui.interact(
+            click_rect,
+            state.id.with(("hdr", col_idx)),
+            Sense::click(),
+        );
+        if resp.clicked() {
+            state.sort = match state.sort {
+                Some(SortSpec {
+                    col: c,
+                    dir: SortDirection::Ascending,
+                }) if c == col_idx => Some(SortSpec {
+                    col: col_idx,
+                    dir: SortDirection::Descending,
+                }),
+                Some(SortSpec {
+                    col: c,
+                    dir: SortDirection::Descending,
+                }) if c == col_idx => None,
+                _ => Some(SortSpec {
+                    col: col_idx,
+                    dir: SortDirection::Ascending,
+                }),
+            };
+        }
+
+        let sort_suffix = match state.sort {
+            Some(SortSpec {
+                col: c,
+                dir: SortDirection::Ascending,
+            }) if c == col_idx => " ▲",
+            Some(SortSpec {
+                col: c,
+                dir: SortDirection::Descending,
+            }) if c == col_idx => " ▼",
+            _ => "",
+        };
+        let label = format!("{}{sort_suffix}", col.header_label());
+        let text_rect = cell_rect.shrink2(Vec2::new(tokens.space_m, 0.0));
+        let align = match col.kind {
+            ColumnKind::Number => Align2::RIGHT_CENTER,
+            ColumnKind::Text | ColumnKind::Check => Align2::LEFT_CENTER,
+        };
+        let pos = match align {
+            Align2::RIGHT_CENTER => Pos2::new(text_rect.right(), text_rect.center().y),
+            _ => Pos2::new(text_rect.left(), text_rect.center().y),
+        };
+        ui.painter_at(cell_rect).text(
+            pos,
+            align,
+            label,
+            tokens.text_heading.clone(),
+            tokens.fg_text,
+        );
+
+        // Column divider & resize handle.
+        let div_x = cell_rect.right();
+        painter.line_segment(
+            [
+                Pos2::new(div_x, rect.top() + tokens.space_s),
+                Pos2::new(div_x, rect.bottom() - tokens.space_s),
+            ],
+            Stroke::new(1.0, tokens.border_subtle),
+        );
+        let handle_rect = Rect::from_center_size(
+            Pos2::new(div_x, rect.center().y),
+            Vec2::new(6.0, tokens.row),
+        );
+        let drag = ui.interact(
+            handle_rect,
+            state.id.with(("resize", col_idx)),
+            Sense::drag(),
+        );
+        if drag.dragged()
+            && let Some(w) = state.column_widths.get_mut(col_idx)
+        {
+            *w = (*w + drag.drag_delta().x).max(MIN_COLUMN_WIDTH);
+        }
+
+        x += width;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_group_row(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    key: &str,
+    count: usize,
+    collapsed: bool,
+    total_width: f32,
+    row_height: f32,
+    focused: bool,
+) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(total_width, row_height), Sense::click());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, CornerRadius::ZERO, tokens.bg_window_alt);
+    painter.line_segment(
+        [
+            Pos2::new(rect.left(), rect.bottom()),
+            Pos2::new(rect.right(), rect.bottom()),
+        ],
+        Stroke::new(1.0, tokens.border_subtle),
+    );
+    if focused {
+        painter.rect_stroke(
+            rect.shrink(1.0),
+            CornerRadius::ZERO,
+            Stroke::new(1.0, tokens.focus),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    let glyph = if collapsed { "▸" } else { "▾" };
+    let text = format!("{glyph} {key} ({count})");
+    painter.text(
+        Pos2::new(rect.left() + tokens.space_l, rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        tokens.text_heading.clone(),
+        tokens.fg_text,
+    );
+
+    resp.clicked()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_item_row(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    model: &TableModel,
+    state: &mut ItemTableState,
+    selection: &HashSet<RowId>,
+    entry_idx: usize,
+    row_idx: usize,
+    total_width: f32,
+    row_height: f32,
+    has_focus: bool,
+    output: &mut TableOutput,
+) {
+    let row = &model.rows[row_idx];
+    let selected = selection.contains(&row.id);
+
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(total_width, row_height), Sense::click());
+    let painter = ui.painter_at(rect);
+
+    // Background (UIG-040 selection vs UIG-101 alternate row backgrounds).
+    let bg = if selected {
+        if has_focus {
+            tokens.sel_bg
+        } else {
+            tokens.bg_window_alt
+        }
+    } else if entry_idx % 2 == 1 {
+        tokens.bg_view_alt
+    } else {
+        tokens.bg_view
+    };
+    painter.rect_filled(rect, CornerRadius::ZERO, bg);
+
+    // UIG-040: 3 px accent bar on leading edge of selected rows regardless of focus.
+    if selected {
+        let bar = Rect::from_min_size(rect.min, Vec2::new(SELECTION_BAR_WIDTH, row_height));
+        painter.rect_filled(bar, CornerRadius::ZERO, tokens.accent);
+    }
+
+    let text_color = if selected && has_focus {
+        tokens.sel_fg
+    } else {
+        tokens.fg_text
+    };
+
+    let mut x = rect.left();
+    let mut clicked_col: Option<usize> = None;
+    let mut double_clicked_col: Option<usize> = None;
+
+    for (col_idx, col) in model.columns.iter().enumerate() {
+        let width = state
+            .column_widths
+            .get(col_idx)
+            .copied()
+            .unwrap_or(col.default_width);
+        let cell_rect = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(width, row_height));
+        let is_focused_cell =
+            has_focus && state.focused_row == Some(entry_idx) && state.focused_col == col_idx;
+
+        if is_focused_cell {
+            painter.rect_stroke(
+                cell_rect.shrink(1.0),
+                CornerRadius::ZERO,
+                Stroke::new(1.0, tokens.focus),
+                egui::StrokeKind::Inside,
+            );
+        }
+
+        let is_editing = state
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.row_id == row.id && e.col == col_idx);
+
+        if is_editing {
+            draw_inline_editor(ui, model, state, row, col_idx, cell_rect, output);
+        } else if let Some(cell) = row.cells.get(col_idx) {
+            match (col.kind, cell) {
+                (ColumnKind::Check, CellValue::Bool(checked)) => {
+                    let editable = row.is_cell_editable(col_idx, &model.columns);
+                    let mut val = *checked;
+                    let cb_rect = Rect::from_center_size(
+                        cell_rect.center(),
+                        Vec2::splat(tokens.grid),
+                    );
+                    let cb_resp = ui.put(
+                        cb_rect,
+                        egui::Checkbox::without_text(&mut val),
+                    );
+                    if editable && cb_resp.changed() {
+                        output.edited_cell = Some(CellEdit {
+                            row_id: row.id,
+                            col: col_idx,
+                            value: CellValue::Bool(val),
+                        });
+                    }
+                }
+                (ColumnKind::Number, _) => {
+                    // UIG-034 & UIG-101: right-aligned tabular digits.
+                    let text_rect = cell_rect.shrink2(Vec2::new(tokens.space_m, 0.0));
+                    ui.painter_at(cell_rect).text(
+                        Pos2::new(text_rect.right(), text_rect.center().y),
+                        Align2::RIGHT_CENTER,
+                        cell.display_str(),
+                        tokens.text_mono.clone(),
+                        text_color,
+                    );
+                }
+                _ => {
+                    let text_rect = cell_rect.shrink2(Vec2::new(tokens.space_m, 0.0));
+                    let font: FontId = tokens.text_body.clone();
+                    ui.painter_at(cell_rect).text(
+                        Pos2::new(text_rect.left(), text_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        cell.display_str(),
+                        font,
+                        text_color,
+                    );
+                }
+            }
+        }
+
+        if resp.clicked()
+            && let Some(pos) = resp.interact_pointer_pos()
+            && cell_rect.contains(pos)
+        {
+            clicked_col = Some(col_idx);
+        }
+        if resp.double_clicked()
+            && let Some(pos) = resp.interact_pointer_pos()
+            && cell_rect.contains(pos)
+        {
+            double_clicked_col = Some(col_idx);
+        }
+
+        x += width;
+    }
+
+    if resp.clicked() {
+        ui.ctx().memory_mut(|m| m.request_focus(state.body_id()));
+        state.focused_row = Some(entry_idx);
+        if let Some(col) = clicked_col {
+            state.focused_col = col;
+        }
+        let modifiers = ui.input(|i| i.modifiers);
+        let new_sel = compute_click_selection(model, state, selection, entry_idx, row.id, modifiers);
+        output.selection_change = Some(new_sel);
+    }
+
+    if resp.double_clicked() {
+        let col = double_clicked_col.unwrap_or(state.focused_col);
+        if row.is_cell_editable(col, &model.columns)
+            && !matches!(model.columns.get(col).map(|c| c.kind), Some(ColumnKind::Check))
+        {
+            start_cell_edit(model, state, row, col);
+        } else {
+            output.activated_row = Some(row.id);
+        }
+    }
+}
+
+fn draw_inline_editor(
+    ui: &mut egui::Ui,
+    model: &TableModel,
+    state: &mut ItemTableState,
+    row: &TableRow,
+    col_idx: usize,
+    cell_rect: Rect,
+    output: &mut TableOutput,
+) {
+    let enter_pressed = ui.input(|i| i.key_pressed(Key::Enter));
+    let escape_pressed = ui.input(|i| i.key_pressed(Key::Escape));
+
+    if escape_pressed {
+        state.editing = None;
+        ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+        ui.ctx().memory_mut(|m| m.request_focus(state.body_id()));
+        return;
+    }
+
+    let mut commit = false;
+    if let Some(edit) = state.editing.as_mut() {
+        let was_just_started = edit.just_started;
+        let edit_id = state.id.with(("cell_edit", row.id, col_idx));
+        let align = match model.columns.get(col_idx).map(|c| c.kind) {
+            Some(ColumnKind::Number) => Align2::RIGHT_CENTER,
+            _ => Align2::LEFT_CENTER,
+        };
+        let widget = egui::TextEdit::singleline(&mut edit.buffer)
+            .id(edit_id)
+            .align(align)
+            .desired_width(cell_rect.width());
+        let resp = ui.put(cell_rect.shrink(1.0), widget);
+        if edit.just_started {
+            resp.request_focus();
+            edit.just_started = false;
+        }
+        if enter_pressed && !was_just_started {
+            commit = true;
+        }
+    }
+
+    if commit && let Some(edit) = state.editing.take() {
+        if let Some(val) = parse_edited_value(model, edit.col, &edit.buffer) {
+            output.edited_cell = Some(CellEdit {
+                row_id: edit.row_id,
+                col: edit.col,
+                value: val,
+            });
+        }
+        ui.ctx().memory_mut(|m| m.request_focus(state.body_id()));
+    }
+}
+
+fn parse_edited_value(model: &TableModel, col: usize, buffer: &str) -> Option<CellValue> {
+    match model.columns.get(col).map(|c| c.kind)? {
+        ColumnKind::Text => Some(CellValue::Text(buffer.to_owned())),
+        ColumnKind::Number => {
+            let trimmed = buffer.trim();
+            let value = trimmed.parse::<f64>().ok()?;
+            Some(CellValue::Number {
+                value,
+                display: trimmed.to_owned(),
+            })
+        }
+        ColumnKind::Check => match buffer.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" => Some(CellValue::Bool(true)),
+            "false" | "0" | "no" => Some(CellValue::Bool(false)),
+            _ => None,
+        },
+    }
+}
+
+fn compute_click_selection(
+    model: &TableModel,
+    state: &mut ItemTableState,
+    current: &HashSet<RowId>,
+    entry_idx: usize,
+    row_id: RowId,
+    modifiers: egui::Modifiers,
+) -> HashSet<RowId> {
+    if modifiers.shift
+        && let Some(anchor_id) = state.anchor_row
+        && let Some(anchor_idx) = state.entries.iter().position(|e| {
+            matches!(e, DisplayEntry::Row { row_idx } if model.rows[*row_idx].id == anchor_id)
+        })
+    {
+        let (lo, hi) = if anchor_idx <= entry_idx {
+            (anchor_idx, entry_idx)
+        } else {
+            (entry_idx, anchor_idx)
+        };
+        let mut next = if modifiers.command {
+            current.clone()
+        } else {
+            HashSet::new()
+        };
+        for e in &state.entries[lo..=hi] {
+            if let DisplayEntry::Row { row_idx } = e {
+                next.insert(model.rows[*row_idx].id);
+            }
+        }
+        return next;
+    }
+
+    state.anchor_row = Some(row_id);
+    if modifiers.command {
+        let mut next = current.clone();
+        if !next.remove(&row_id) {
+            next.insert(row_id);
+        }
+        next
+    } else {
+        HashSet::from([row_id])
+    }
+}
+
+fn start_cell_edit(model: &TableModel, state: &mut ItemTableState, row: &TableRow, col: usize) {
+    let initial = row
+        .cells
+        .get(col)
+        .map(|c| c.display_str().to_owned())
+        .unwrap_or_default();
+    let _ = model;
+    state.editing = Some(ActiveEdit {
+        row_id: row.id,
+        col,
+        buffer: initial,
+        just_started: true,
+    });
+}
+
+fn handle_keyboard(
+    ui: &mut egui::Ui,
+    model: &TableModel,
+    state: &mut ItemTableState,
+    selection: &HashSet<RowId>,
+    output: &mut TableOutput,
+) {
+    if state.editing.is_some() {
+        return;
+    }
+
+    let total = state.entries.len();
+    let col_count = model.columns.len();
+
+    let (down, up, left, right, home, end, page_up, page_down, enter, f2, space, copy) =
+        ui.input(|i| {
+            (
+                i.key_pressed(Key::ArrowDown),
+                i.key_pressed(Key::ArrowUp),
+                i.key_pressed(Key::ArrowLeft),
+                i.key_pressed(Key::ArrowRight),
+                i.key_pressed(Key::Home),
+                i.key_pressed(Key::End),
+                i.key_pressed(Key::PageUp),
+                i.key_pressed(Key::PageDown),
+                i.key_pressed(Key::Enter),
+                i.key_pressed(Key::F2),
+                i.key_pressed(Key::Space),
+                i.events.iter().any(|e| match e {
+                    egui::Event::Copy => true,
+                    egui::Event::Key {
+                        key: Key::C,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => modifiers.ctrl || modifiers.command,
+                    _ => false,
+                }) || ((i.modifiers.command || i.modifiers.ctrl) && i.key_pressed(Key::C)),
+            )
+        });
+
+    if col_count > 0 {
+        if left && state.focused_col > 0 {
+            state.focused_col -= 1;
+        }
+        if right && state.focused_col + 1 < col_count {
+            state.focused_col += 1;
+        }
+    }
+
+    if total > 0 {
+        let page = state.last_rendered_range.len().max(10);
+        let next_row = if down {
+            Some(state.focused_row.map_or(0, |r| (r + 1).min(total - 1)))
+        } else if up {
+            Some(state.focused_row.map_or(0, |r| r.saturating_sub(1)))
+        } else if home {
+            Some(0)
+        } else if end {
+            Some(total - 1)
+        } else if page_down {
+            Some(state.focused_row.map_or(0, |r| (r + page).min(total - 1)))
+        } else if page_up {
+            Some(state.focused_row.map_or(0, |r| r.saturating_sub(page)))
+        } else {
+            None
+        };
+
+        if let Some(idx) = next_row {
+            state.focused_row = Some(idx);
+            if let DisplayEntry::Row { row_idx } = state.entries[idx] {
+                let row_id = model.rows[row_idx].id;
+                state.anchor_row = Some(row_id);
+                output.selection_change = Some(HashSet::from([row_id]));
+            }
+        }
+    }
+
+    if (enter || f2 || space)
+        && let Some(entry_idx) = state.focused_row
+        && let Some(entry) = state.entries.get(entry_idx).cloned()
+    {
+        match entry {
+            DisplayEntry::Group { key, .. } if enter || space => {
+                state.toggle_group(&key);
+            }
+            DisplayEntry::Row { row_idx } => {
+                let row = &model.rows[row_idx];
+                let col = state.focused_col;
+                let kind = model.columns.get(col).map(|c| c.kind);
+                let editable = row.is_cell_editable(col, &model.columns);
+                if space && kind == Some(ColumnKind::Check) && editable {
+                    if let Some(CellValue::Bool(v)) = row.cells.get(col) {
+                        output.edited_cell = Some(CellEdit {
+                            row_id: row.id,
+                            col,
+                            value: CellValue::Bool(!v),
+                        });
+                    }
+                } else if enter || f2 {
+                    if editable && kind != Some(ColumnKind::Check) {
+                        start_cell_edit(model, state, row, col);
+                    } else if enter {
+                        output.activated_row = Some(row.id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if copy && let Some(tsv) = format_selection_as_tsv(model, state, selection) {
+        ui.ctx().copy_text(tsv.clone());
+        output.copied_tsv = Some(tsv);
+    }
+}
+
+fn format_selection_as_tsv(
+    model: &TableModel,
+    state: &ItemTableState,
+    selection: &HashSet<RowId>,
+) -> Option<String> {
+    let mut lines = Vec::new();
+    for entry in &state.entries {
+        if let DisplayEntry::Row { row_idx } = entry {
+            let row = &model.rows[*row_idx];
+            if selection.contains(&row.id) {
+                lines.push(row_to_tsv(row));
+            }
+        }
+    }
+    if lines.is_empty()
+        && let Some(idx) = state.focused_row
+        && let Some(DisplayEntry::Row { row_idx }) = state.entries.get(idx)
+    {
+        lines.push(row_to_tsv(&model.rows[*row_idx]));
+    }
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join("\n"))
+    }
+}
+
+fn row_to_tsv(row: &TableRow) -> String {
+    row.cells
+        .iter()
+        .map(|cell| {
+            cell.display_str()
+                .replace(['\t', '\n', '\r'], " ")
+        })
+        .collect::<Vec<_>>()
+        .join("\t")
+}
+
+fn draw_empty_state(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    model: &TableModel,
+    state: &ItemTableState,
+) -> Rect {
+    let msg = if model.rows.is_empty() {
+        if model.empty_message.is_empty() {
+            tr!(
+                "table-empty-default",
+                context: "Default empty table message"
+            )
+        } else {
+            model.empty_message.clone()
+        }
+    } else {
+        tr!(
+            "table-filter-empty",
+            context: "Empty table message when filter matches nothing",
+            query = state.filter.as_str()
+        )
+    };
+
+    let avail = ui.available_size();
+    let (rect, _) = ui.allocate_exact_size(
+        Vec2::new(avail.x.max(1.0), (tokens.row * 3.0).min(avail.y.max(tokens.row))),
+        Sense::hover(),
+    );
+    ui.painter_at(rect).text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        msg,
+        tokens.text_body.clone(),
+        tokens.fg_inactive,
+    );
+    rect
+}
