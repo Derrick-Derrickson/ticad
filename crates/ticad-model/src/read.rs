@@ -795,7 +795,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     if yes(e, "duplicate_pad_numbers_are_jumpers") {
         jumper_groups.extend(crate::footprint::duplicate_number_groups(&pads));
     }
-    let mut fp = Footprint {
+    Footprint {
         barcodes: Vec::new(),
         heights: Default::default(),
         jumper_groups,
@@ -807,6 +807,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             ..Default::default()
         },
         sheet_path: e.child_str("sheetname").unwrap_or("").to_owned(),
+        symbol_path: e.child_str("path").unwrap_or("").to_owned(),
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,
         value,
@@ -835,11 +836,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
         // file holds them in board coordinates, as KiCad writes them.
         zones: e.children("zone").map(|z| zone_to_footprint_frame(read_zone(ctx, z), xf)).collect(),
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
-    };
-    if let Some(p) = e.child_str("path").filter(|s| !s.is_empty()) {
-        fp.set_symbol_path(p);
     }
-    fp
 }
 
 /// A paste margin ratio (`solder_paste_margin_ratio`; KiCad's footprint-level `solder_paste_ratio`

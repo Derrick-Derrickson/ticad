@@ -678,6 +678,7 @@ fn new_item(kind: ItemKind, uuid: String, dim_defaults: &DimStyle) -> Option<Ite
             zones: Vec::new(),
             heights: Default::default(),
             sheet_path: String::new(),
+            symbol_path: String::new(),
             lib_id: String::new(),
             reference: String::new(),
             value: String::new(),

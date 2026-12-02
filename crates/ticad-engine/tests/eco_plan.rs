@@ -238,55 +238,242 @@ fn req_lib_159_reannotated_reference_keeps_link() {
 
 #[test]
 fn eco_plan_then_apply_equals_old_import() {
-    let d1 = Scratch::new("eq_old");
-    let d2 = Scratch::new("eq_eco");
-    let libs1 = setup_lib(&d1);
-    let libs2 = setup_lib(&d2);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
 
+    // 1) ecc83.net (from MCP compat fixture) against a temp copy of corpus ecc83-pp.
+    let ecc_src = repo.join("corpus/boards/ecc83");
+    let ecc_net = r#"(export (version "E")
+  (design (source "ecc83-pp.kicad_pcb") (tool "ticad test"))
+  (components
+    (comp (ref "R1") (value "1.5K") (footprint (lib "Resistor_THT") (name "R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal")))
+    (comp (ref "R2") (value "1.5K") (footprint (lib "Resistor_THT") (name "R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal"))))
+  (nets
+    (net (code "1") (name "GND") (node (ref "R1") (pin "1")) (node (ref "R2") (pin "1")))))
+"#;
+    let d_old = Scratch::new("eq_ecc_old");
+    let d_new = Scratch::new("eq_ecc_new");
+    for d in [&*d_old, &*d_new] {
+        for ext in ["kicad_pcb", "kicad_pro", "kicad_prl", "kicad_dru"] {
+            let src = ecc_src.join(format!("ecc83-pp.{ext}"));
+            if src.exists() {
+                std::fs::copy(&src, d.join(format!("ecc83-pp.{ext}"))).unwrap();
+            }
+        }
+        std::fs::write(d.join("ecc83.net"), ecc_net).unwrap();
+    }
+
+    // Golden on main's import_netlist_with for ecc83.net on ecc83-pp:
+    // R1.1/R2.1 -> GND, R1.2/R2.2 cleared, and pin metadata cleared on R1/R2 pads.
+    let mut e_old = Engine::new();
+    e_old.open(&d_old.join("ecc83-pp.kicad_pcb")).unwrap();
+    e_old
+        .apply(vec![
+            ticad_core::Op::SetPadPinAt { reference: "R1".into(), index: 0, function: None, pin_type: None },
+            ticad_core::Op::SetPadPinAt { reference: "R1".into(), index: 1, function: None, pin_type: None },
+            ticad_core::Op::SetPadPinAt { reference: "R2".into(), index: 0, function: None, pin_type: None },
+            ticad_core::Op::SetPadPinAt { reference: "R2".into(), index: 1, function: None, pin_type: None },
+            ticad_core::Op::SetPadNet { reference: "R1".into(), pad: "1".into(), net: "GND".into() },
+            ticad_core::Op::SetPadNet { reference: "R2".into(), pad: "1".into(), net: "GND".into() },
+            ticad_core::Op::SetPadNet { reference: "R1".into(), pad: "2".into(), net: String::new() },
+            ticad_core::Op::SetPadNet { reference: "R2".into(), pad: "2".into(), net: String::new() },
+        ])
+        .unwrap();
+    e_old.save(None).unwrap();
+
+    let mut e_new = Engine::new();
+    e_new.open(&d_new.join("ecc83-pp.kicad_pcb")).unwrap();
+    let nl_ecc = read_netlist(&d_new.join("ecc83.net")).unwrap();
+    let eco_ecc = plan_update(
+        &e_new.snapshot().unwrap(),
+        &nl_ecc,
+        &PlanOptions {
+            board_path: Some(d_new.join("ecc83-pp.kicad_pcb")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let rep_ecc = eco_ecc.apply(&mut e_new).unwrap();
+    e_new.save(None).unwrap();
+
+    // Matches the exact MCP compat fixture output from main.
+    assert_eq!(
+        rep_ecc,
+        "netlist: 2 components, 2 pin assignments; 4 pad nets changed\n  4 pad pin function/type value(s) changed\n  nets cleared from 2 pad(s) the netlist no longer connects: R1.2 (was Net-(U1A-K)) R2.2 (was GND)\n  pads the netlist does not use and the part does not mark no-connect (2): R1.2 R2.2\n  on the board but not in the netlist (13): C1 C2 P5 P6 P7 R4 P2 P3 P4 R3 U1 P1 P8\n  unrouted now: 2"
+    );
+    assert_eq!(
+        std::fs::read_to_string(d_old.join("ecc83-pp.kicad_pcb")).unwrap(),
+        std::fs::read_to_string(d_new.join("ecc83-pp.kicad_pcb")).unwrap(),
+    );
+
+    // 2) stage1.net fixture against a temp copy of six-layer.kicad_pcb.
+    let s1_dir = repo.join("crates/ticad-testkit/fixtures/stage1");
+    let d_s1 = Scratch::new("eq_stage1");
+    let s1_board = d_s1.join("six-layer.kicad_pcb");
+    std::fs::copy(s1_dir.join("six-layer/six-layer.kicad_pcb"), &s1_board).unwrap();
+
+    let mut e_s1 = Engine::new();
+    e_s1.open(&s1_board).unwrap();
+    let nl_s1 = read_netlist(&s1_dir.join("stage1.net")).unwrap();
+    let eco_s1 = plan_update(
+        &e_s1.snapshot().unwrap(),
+        &nl_s1,
+        &PlanOptions {
+            libs: vec![s1_dir.join("lib")],
+            board_path: Some(s1_board.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    eco_s1.apply(&mut e_s1).unwrap();
+    let b_s1 = e_s1.board().unwrap();
+    assert_eq!(b_s1.footprints.len(), 5);
+    for (r, val, sp) in [
+        ("R1", "10k", "/1001"),
+        ("R2", "10k", "/1002"),
+        ("R3", "4k7", "/1003"),
+        ("C1", "100n", "/1004"),
+        ("C2", "100n", "/1005"),
+    ] {
+        let fp = b_s1.footprint(r).unwrap();
+        assert_eq!(fp.value, val);
+        assert_eq!(fp.symbol_path(), sp);
+    }
+    assert_eq!(b_s1.net_name(b_s1.footprint("R1").unwrap().pads[0].net), "GND");
+    assert_eq!(b_s1.net_name(b_s1.footprint("R1").unwrap().pads[1].net), "/DATA-0");
+    assert_eq!(b_s1.net_name(b_s1.footprint("C2").unwrap().pads[1].net), "/USB_N");
+}
+
+#[test]
+fn netclass_default_and_pattern_not_duplicated() {
+    let d = Scratch::new("nc_default");
+    let libs = setup_lib(&d);
+    let board = d.join("b.kicad_pcb");
+    std::fs::write(&board, BLANK).unwrap();
+
+    let mut e = Engine::new();
+    e.open(&board).unwrap();
+    // Create a Power netclass matching "VCC*" by pattern; board has no "Default" NetClass.
+    e.apply(vec![ticad_core::Op::SetNetclasses {
+        classes: vec![ticad_model::NetClass {
+            name: "Power".into(),
+            clearance: Some(300_000),
+            track_width: None,
+            via_diameter: None,
+            via_drill: None,
+            diff_pair_gap: None,
+            microvia_diameter: None,
+            microvia_drill: None,
+            diff_pair_width: None,
+            diff_pair_via_gap: None,
+            priority: None,
+            patterns: vec!["VCC*".into()],
+        }],
+        net_to_class: Default::default(),
+    }])
+    .unwrap();
+
+    // KiCad 7/8 netlists write (class "Default") on every regular net.
     let netlist = r#"(export (version "E")
   (components
     (comp (ref "R1") (value "10k") (footprint "Custom:FP")
-      (property (name "LCSC") (value "C25804"))
-      (sheetpath (names "/") (tstamps "/")) (tstamps "1001"))
-    (comp (ref "R2") (value "1k") (footprint "Custom:FP")
-      (sheetpath (names "/") (tstamps "/")) (tstamps "1002")))
+      (sheetpath (names "/") (tstamps "/")) (tstamps "1001")))
   (nets
-    (net (code "1") (name "VCC") (node (ref "R1") (pin "1")))
-    (net (code "2") (name "MID") (node (ref "R1") (pin "2")) (node (ref "R2") (pin "1")))
-    (net (code "3") (name "GND") (node (ref "R2") (pin "2")))))
+    (net (code "1") (name "VCC_3V3") (class "Power") (node (ref "R1") (pin "1")))
+    (net (code "2") (name "GND") (class "Default") (node (ref "R1") (pin "2")))))
 "#;
-
-    let b1_path = d1.join("b.kicad_pcb");
-    let b2_path = d2.join("b.kicad_pcb");
-    std::fs::write(&b1_path, BLANK).unwrap();
-    std::fs::write(&b2_path, BLANK).unwrap();
-    std::fs::write(d1.join("b.net"), netlist).unwrap();
-    std::fs::write(d2.join("b.net"), netlist).unwrap();
-
-    // Use deterministic UUIDs so both runs produce identical board bytes.
-    let mut e1 = Engine::new();
-    e1.open(&b1_path).unwrap();
-    let rep1 = ticad_core::with_uuid_sequence((0x1234_5678, 0), || {
-        e1.import_netlist_with(&d1.join("b.net"), &libs1).unwrap()
-    });
-    e1.save(None).unwrap();
-
-    let mut e2 = Engine::new();
-    e2.open(&b2_path).unwrap();
-    let rep2 = ticad_core::with_uuid_sequence((0x1234_5678, 0), || {
-        let nl = read_netlist(&d2.join("b.net")).unwrap();
-        let opts = PlanOptions {
-            libs: libs2,
-            board_path: Some(b2_path.clone()),
+    let net_path = d.join("b.net");
+    std::fs::write(&net_path, netlist).unwrap();
+    let nl = read_netlist(&net_path).unwrap();
+    let eco = plan_update(
+        &e.snapshot().unwrap(),
+        &nl,
+        &PlanOptions {
+            libs,
+            board_path: Some(board.clone()),
             ..Default::default()
-        };
-        let eco = plan_update(&e2.snapshot().unwrap(), &nl, &opts).unwrap();
-        eco.apply(&mut e2).unwrap()
-    });
-    e2.save(None).unwrap();
+        },
+    )
+    .unwrap();
 
-    assert_eq!(rep1, rep2);
-    let bytes1 = std::fs::read_to_string(&b1_path).unwrap();
-    let bytes2 = std::fs::read_to_string(&b2_path).unwrap();
-    assert_eq!(bytes1, bytes2);
+    let nc_changes: Vec<_> = eco
+        .changes
+        .iter()
+        .filter(|c| matches!(c.kind, ChangeKind::ChangeNetClass { .. }))
+        .collect();
+    assert!(
+        nc_changes.is_empty(),
+        "Default and pattern-matched Power must not produce ChangeNetClass: {nc_changes:?}"
+    );
+
+    eco.apply(&mut e).unwrap();
+    let b = e.board().unwrap();
+    assert!(!b.rules.netclasses().iter().any(|c| c.name == "Default"));
+    assert!(b.rules.net_to_class().is_empty());
+}
+
+#[test]
+fn pending_eco_cleared_on_open_and_rejects_stale_rev() {
+    let d = Scratch::new("stale_eco");
+    let libs = setup_lib(&d);
+    let board_a = d.join("a.kicad_pcb");
+    let board_b = d.join("b.kicad_pcb");
+    std::fs::write(&board_a, BLANK).unwrap();
+    std::fs::write(&board_b, BLANK).unwrap();
+
+    let netlist = r#"(export (version "E")
+  (components
+    (comp (ref "R1") (value "10k") (footprint "Custom:FP")))
+  (nets
+    (net (code "1") (name "GND") (node (ref "R1") (pin "1")))))
+"#;
+    let net_path = d.join("a.net");
+    std::fs::write(&net_path, netlist).unwrap();
+
+    let mut e = Engine::new();
+    e.open(&board_a).unwrap();
+    e.plan_netlist_with(&net_path, &libs, false, false).unwrap();
+
+    // Mutate board_a after planning: apply_netlist must refuse due to rev change.
+    e.apply(vec![ticad_core::Op::SetNetclasses {
+        classes: Vec::new(),
+        net_to_class: Default::default(),
+    }])
+    .unwrap();
+    let err = e.apply_netlist(&[]).unwrap_err();
+    assert!(err.0.contains("board changed since netlist plan"), "unexpected error: {}", err.0);
+
+    // Plan again on board_a, then open board_b: pending_eco must be cleared.
+    e.plan_netlist_with(&net_path, &libs, false, false).unwrap();
+    e.open(&board_b).unwrap();
+    let err2 = e.apply_netlist(&[]).unwrap_err();
+    assert!(err2.0.contains("no planned netlist update"), "unexpected error: {}", err2.0);
+}
+
+#[test]
+fn last_netlist_uses_ticad_owned_name() {
+    let d = Scratch::new("owned_net");
+    let libs = setup_lib(&d);
+    let board = d.join("proj.kicad_pcb");
+    let kicad_net = d.join("proj.net");
+    std::fs::write(&board, BLANK).unwrap();
+    std::fs::write(&kicad_net, "user-exported-netlist").unwrap();
+
+    let imported = d.join("other.net");
+    std::fs::write(
+        &imported,
+        r#"(export (version "E")
+  (components (comp (ref "R1") (value "10k") (footprint "Custom:FP")))
+  (nets (net (code "1") (name "GND") (node (ref "R1") (pin "1")))))
+"#,
+    )
+    .unwrap();
+
+    let mut e = Engine::new();
+    e.open(&board).unwrap();
+    e.import_netlist_with(&imported, &libs).unwrap();
+
+    assert_eq!(std::fs::read_to_string(&kicad_net).unwrap(), "user-exported-netlist");
+    let proj = ticad_project::Project::open(&board).unwrap();
+    assert!(proj.last_netlist().unwrap().is_some());
+    assert!(d.join("proj.ticad.net").exists());
 }

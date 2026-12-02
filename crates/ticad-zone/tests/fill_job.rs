@@ -561,6 +561,7 @@ fn req_rul_101_widened_dependencies_mark_zone_out_of_date() {
         heights: Default::default(),
         overrides: Default::default(),
         sheet_path: String::new(),
+        symbol_path: String::new(),
         uuid: "fp-hole".into(),
     };
     s.apply(vec![Op::Add(ticad_model::Item::Footprint(fp))]).unwrap();

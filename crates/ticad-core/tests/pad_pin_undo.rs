@@ -41,6 +41,7 @@ fn board() -> Board {
         mask_paste: Default::default(),
         heights: Default::default(),
         sheet_path: String::new(),
+        symbol_path: String::new(),
         zones: vec![],
         lib_id: "L:X".into(),
         reference: "U1".into(),

@@ -68,5 +68,12 @@
 
 - `code`: integer or string net code.
 - `name`: net name (empty string `""` for unconnected).
-- `class` (optional): net class name to assign to this net (e.g. `"Power"`).
+- `class` (optional): net class name to assign to this net (e.g. `"Power"`). `"Default"` (or empty) is treated as no explicit assignment and never creates a `Default` class; nets already in the requested class via a pattern are left unchanged.
 - `node` (repeatable): connects `(ref, pin)` to this net. Optional `pinfunction` and `pintype` override the corresponding `libpart` pin metadata (`"~"` or `""` means unnamed).
+
+## Update behaviour
+
+- Existing footprints are matched by persistent `symbol_path` first, falling back to `ref`.
+- On matched footprints, `plan_update` / `netlist.import` updates `Reference` (when re-annotated with a matching `symbol_path`), `Value`, configured user fields, pad nets, pad pin metadata, and missing `symbol_path` links (`(path ...)`).
+- Newly added footprints receive a `Value` property even when the library `.kicad_mod` has none.
+- The last imported netlist text is saved beside the board as `<board>.ticad.net` so it never overwrites a KiCad-exported `<board>.net`.

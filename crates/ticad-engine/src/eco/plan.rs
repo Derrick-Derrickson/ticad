@@ -162,6 +162,7 @@ impl Change {
 /// the board, inspectable by panels, `tl`, and MCP, and applied in one commit by [`Eco::apply`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Eco {
+    pub base_rev: u64,
     pub changes: Vec<Change>,
     pub comp_count: usize,
     pub pin_count: usize,
@@ -227,6 +228,13 @@ impl Eco {
 
     /// Apply all included changes to `engine` in a single commit (one undo step).
     pub fn apply(&self, engine: &mut Engine) -> R<String> {
+        let current_rev = engine.snapshot()?.rev;
+        if current_rev != self.base_rev {
+            return Err(crate::EngineError(format!(
+                "board changed since netlist plan (planned at rev {}, now rev {current_rev}); run netlist.plan again",
+                self.base_rev
+            )));
+        }
         let board = engine.board()?.clone();
         let mut group: Vec<Op> = Vec::new();
 
@@ -325,7 +333,11 @@ impl Eco {
             .iter()
             .filter(|c| c.included)
             .filter_map(|c| match &c.kind {
-                ChangeKind::ChangeNetClass { net, new_class, .. } => Some((net.as_str(), new_class.as_str())),
+                ChangeKind::ChangeNetClass { net, new_class, .. }
+                    if new_class != "Default" && !new_class.is_empty() =>
+                {
+                    Some((net.as_str(), new_class.as_str()))
+                }
                 _ => None,
             })
             .collect();
@@ -369,13 +381,14 @@ impl Eco {
             engine.invalidate_drc();
         }
 
-        // Keep the last imported netlist with the project.
+        // Keep the last imported netlist with the project under a ticad-owned filename.
         if !self.source_text.is_empty()
             && let Ok(s) = engine.s()
             && let Some(bp) = s.path.as_deref()
             && let Ok(proj) = Project::open_lenient(bp)
         {
-            let _ = proj.save_last_netlist(&self.source_text);
+            proj.save_last_netlist(&self.source_text)
+                .map_err(|e| crate::EngineError(format!("save last netlist: {e}")))?;
         }
 
         Ok(self.format_apply_report(engine))
@@ -1039,29 +1052,34 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
         }
     }
 
-    // Netclass assignments from the netlist.
+    // Netclass assignments from the netlist. "Default" (or empty) means no assignment.
     for (net, cls) in &nl.net_classes {
-        let current = planned
-            .rules
-            .net_to_class()
-            .get(net)
-            .and_then(|indices| indices.first())
-            .and_then(|&ci| planned.rules.netclasses().get(ci))
-            .map(|c| c.name.as_str());
-        if current != Some(cls.as_str()) {
-            changes.push(Change {
-                id: ChangeId(format!("netclass:{net}")),
-                kind: ChangeKind::ChangeNetClass {
-                    net: net.clone(),
-                    old_class: current.map(str::to_owned),
-                    new_class: cls.clone(),
-                },
-                included: true,
-            });
+        if cls == "Default" || cls.is_empty() {
+            continue;
         }
+        let classes = ticad_model::netclass::classes_of(&planned, net);
+        let cs = planned.rules.netclasses();
+        if classes.iter().any(|&ci| cs[ci].name == *cls) {
+            continue;
+        }
+        let current = classes
+            .first()
+            .and_then(|&ci| cs.get(ci))
+            .map(|c| c.name.as_str())
+            .filter(|&name| name != "Default");
+        changes.push(Change {
+            id: ChangeId(format!("netclass:{net}")),
+            kind: ChangeKind::ChangeNetClass {
+                net: net.clone(),
+                old_class: current.map(str::to_owned),
+                new_class: cls.clone(),
+            },
+            included: true,
+        });
     }
 
     Ok(Eco {
+        base_rev: snapshot.rev,
         changes,
         comp_count: nl.comps.len(),
         pin_count: nl.pins.len(),

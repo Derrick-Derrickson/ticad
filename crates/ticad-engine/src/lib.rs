@@ -360,6 +360,7 @@ impl Engine {
         self.drc_baseline = None;
         // The group stack holds UUIDs of the board that was open; they mean nothing here.
         self.group_scope.clear();
+        self.pending_eco = None;
         Ok(())
     }
 
