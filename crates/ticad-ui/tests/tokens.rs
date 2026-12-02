@@ -1,8 +1,9 @@
 use std::sync::{Arc, Mutex};
 use ticad_edit::theme::ThemePreference;
 use ticad_engine::handle::EngineHandle;
+use ticad_ui::app::HeadlessShell;
 use ticad_ui::tokens::{
-    contrast_ratio, PortalColorScheme, PortalSource, ThemeMode, ThemeResolver, Tokens,
+    contrast_ratio, PortalColorScheme, PortalSource, ThemeMode, ThemeResolver, Tokens, PT_TO_PX,
 };
 
 struct FakePortal {
@@ -95,6 +96,60 @@ fn req_ui_091_follows_system_theme() {
     resolver.set_preference(ThemePreference::System);
     resolver.refresh_portal();
     assert_eq!(resolver.resolve(), ThemeMode::Light);
+
+    // Drive ui.theme through HeadlessShell so ShellState::sync_theme and Core::run apply tokens
+    // to the live egui::Context. HeadlessShell always starts deterministically in Dark mode.
+    let mut headless = HeadlessShell::new(None, [640, 480]).expect("headless shell starts");
+    headless.render_initial();
+    assert_eq!(headless.shell.state.ui_tokens.mode, ThemeMode::Dark);
+    let active = headless.egui_ctx().style_of(headless.egui_ctx().theme());
+    assert!(active.visuals.dark_mode);
+    assert_eq!(active.visuals.window_fill, Tokens::dark().bg_window);
+
+    let set_theme = |shell: &mut HeadlessShell, value: &str| {
+        let mut params = ticad_engine::command::Params::default();
+        params.0.insert(
+            "theme".into(),
+            ticad_engine::command::Value::Text(value.into()),
+        );
+        let reply = shell
+            .shell
+            .state
+            .handle
+            .invoke_tl("ui.theme", params)
+            .recv()
+            .unwrap();
+        assert!(!reply.is_error, "ui.theme {value} failed: {}", reply.text);
+        shell.render_initial();
+    };
+
+    set_theme(&mut headless, "light");
+    assert_eq!(headless.shell.state.ui_tokens.mode, ThemeMode::Light);
+    let active = headless.egui_ctx().style_of(headless.egui_ctx().theme());
+    assert!(!active.visuals.dark_mode);
+    assert_eq!(active.visuals.window_fill, Tokens::light().bg_window);
+
+    set_theme(&mut headless, "dark");
+    assert_eq!(headless.shell.state.ui_tokens.mode, ThemeMode::Dark);
+    let active = headless.egui_ctx().style_of(headless.egui_ctx().theme());
+    assert!(active.visuals.dark_mode);
+    assert_eq!(active.visuals.window_fill, Tokens::dark().bg_window);
+}
+
+// UIG-033: no UI text smaller than 8 pt at 100 % (converted to logical px at 96 dpi).
+#[test]
+fn tokens_text_sizes_respect_minimum() {
+    for tokens in [Tokens::dark(), Tokens::light()] {
+        assert!(
+            tokens.text_small.size >= 8.0 * PT_TO_PX && tokens.text_small.size >= 10.66,
+            "text_small ({}) must be at least 8 pt in px",
+            tokens.text_small.size
+        );
+        assert!((tokens.text_body.size - 10.0 * PT_TO_PX).abs() < 1e-4);
+        assert!((tokens.text_mono.size - 10.0 * PT_TO_PX).abs() < 1e-4);
+        assert!((tokens.text_heading.size - 10.0 * PT_TO_PX).abs() < 1e-4);
+        assert!((tokens.text_title.size - 13.0 * PT_TO_PX).abs() < 1e-4);
+    }
 }
 
 // UIG-128 & UIG-129: every text token pair is at least 4.5:1, control borders and focus at least 3:1.

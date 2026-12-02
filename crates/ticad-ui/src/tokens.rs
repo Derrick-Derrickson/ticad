@@ -9,6 +9,9 @@ use std::process::Command;
 use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Stroke, TextStyle, Vec2};
 use ticad_edit::ThemePreference;
 
+/// Conversion factor from typographic points (1/72 in) to egui logical pixels (1/96 in at 96 dpi).
+pub const PT_TO_PX: f32 = 4.0 / 3.0;
+
 /// Resolved appearance theme (dark or light).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemeMode {
@@ -156,11 +159,14 @@ impl Tokens {
             grid: 18.0,
             row: 24.0,
             control: 26.0,
-            text_body: FontId::new(10.0, FontFamily::Proportional),
-            text_small: FontId::new(8.0, FontFamily::Proportional),
-            text_mono: FontId::new(10.0, FontFamily::Monospace),
-            text_heading: FontId::new(10.0, FontFamily::Proportional),
-            text_title: FontId::new(13.0, FontFamily::Proportional),
+            text_body: FontId::new(10.0 * PT_TO_PX, FontFamily::Proportional),
+            text_small: FontId::new(8.0 * PT_TO_PX, FontFamily::Proportional),
+            text_mono: FontId::new(10.0 * PT_TO_PX, FontFamily::Monospace),
+            // TODO(follow-up): UIG-033 specifies 10 pt bold for text_heading; egui's default
+            // FontDefinitions only bundles regular proportional fonts, so switching to a bold
+            // FontFamily is deferred to a later font-loading task (Noto Sans Bold).
+            text_heading: FontId::new(10.0 * PT_TO_PX, FontFamily::Proportional),
+            text_title: FontId::new(13.0 * PT_TO_PX, FontFamily::Proportional),
         }
     }
 
@@ -329,6 +335,8 @@ impl XdgPortal {
             .args([
                 "call",
                 "--session",
+                "--timeout",
+                "1",
                 "--dest",
                 "org.freedesktop.portal.Desktop",
                 "--object-path",
@@ -377,6 +385,17 @@ impl ThemeResolver {
 
     pub fn system() -> Self {
         Self::new(Box::new(XdgPortal))
+    }
+
+    /// Resolver backed by a fixed portal scheme (used by headless/snapshot mode for determinism).
+    pub fn fixed(scheme: PortalColorScheme) -> Self {
+        struct StaticPortal(PortalColorScheme);
+        impl PortalSource for StaticPortal {
+            fn color_scheme(&self) -> Option<PortalColorScheme> {
+                Some(self.0)
+            }
+        }
+        Self::new(Box::new(StaticPortal(scheme)))
     }
 
     pub fn preference(&self) -> ThemePreference {

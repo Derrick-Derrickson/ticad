@@ -24,7 +24,7 @@ use winit::window::{Window, WindowId};
 
 use crate::latency::LatencyProbe;
 use crate::live::{Live, Remote};
-use crate::tokens::{ThemeResolver, Tokens};
+use crate::tokens::{PortalColorScheme, ThemeMode, ThemeResolver, Tokens};
 
 /// A dockable panel that later tasks register without editing `app.rs` (ARCH_UI_002).
 pub trait Panel {
@@ -103,6 +103,16 @@ impl ShellState {
         live: Live,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
+        Self::new_with_wake_and_resolver(handle, live, wake, ThemeResolver::system())
+    }
+
+    /// Create `ShellState` with an explicit wakeup callback and [`ThemeResolver`].
+    pub(crate) fn new_with_wake_and_resolver(
+        handle: EngineHandle,
+        live: Live,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        mut theme_resolver: ThemeResolver,
+    ) -> Self {
         let wake_commit = wake.clone();
         handle.set_wake(move || wake_commit());
         let snapshot = handle.latest();
@@ -124,7 +134,6 @@ impl ShellState {
         let theme_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.theme()));
-        let mut theme_resolver = ThemeResolver::system();
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
         }
@@ -710,8 +719,16 @@ pub(crate) struct Core {
 
 impl Core {
     pub(crate) fn new(gpu: Gpu, format: wgpu::TextureFormat) -> Self {
+        Self::new_with_mode(gpu, format, ThemeResolver::system().resolve())
+    }
+
+    pub(crate) fn new_with_mode(
+        gpu: Gpu,
+        format: wgpu::TextureFormat,
+        initial_mode: ThemeMode,
+    ) -> Self {
         let egui_ctx = egui::Context::default();
-        Tokens::for_theme(ThemeResolver::system().resolve()).apply(&egui_ctx);
+        Tokens::for_theme(initial_mode).apply(&egui_ctx);
         let egui_renderer = egui_wgpu::Renderer::new(
             &gpu.device,
             format,
@@ -1142,13 +1159,14 @@ impl HeadlessShell {
             view_formats: &[],
         });
         let view = tex.create_view(&Default::default());
-        let core = Core::new(gpu, fmt);
+        let core = Core::new_with_mode(gpu, fmt, ThemeMode::Dark);
         let woken = Arc::new(AtomicBool::new(false));
         let wake_flag = woken.clone();
-        let state = ShellState::new_with_wake(
+        let state = ShellState::new_with_wake_and_resolver(
             handle,
             Live::default(),
             Arc::new(move || wake_flag.store(true, Ordering::Release)),
+            ThemeResolver::fixed(PortalColorScheme::PreferDark),
         );
         let shell = Shell::with_state(state);
         Ok(Self {
@@ -1164,6 +1182,10 @@ impl HeadlessShell {
 
     pub fn regions(&self) -> &RegionRects {
         &self.shell.regions
+    }
+
+    pub fn egui_ctx(&self) -> &egui::Context {
+        &self.core.egui_ctx
     }
 
     pub fn frames_presented(&self) -> u64 {
