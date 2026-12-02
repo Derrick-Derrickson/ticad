@@ -261,9 +261,7 @@ impl BoardBuilder {
         engine
             .new_board(&path, self.copper_layers, &self.planes, self.outline)
             .expect("create synthetic board");
-        for ext in ["kicad_pcb", "kicad_pro", "kicad_prl", "kicad_dru"] {
-            std::fs::remove_file(path.with_extension(ext)).ok();
-        }
+        crate::remove_scratch_board(&path);
 
         let copper = engine.board().expect("open board").copper_layers();
         for fp in self.footprints {
@@ -561,6 +559,7 @@ fn build_footprint(reference: &str, shape: FootprintShape, x: f64, y: f64, coppe
         heights: Heights::default(),
         overrides: FootprintOverrides::default(),
         sheet_path: String::new(),
+        symbol_path: String::new(),
         uuid: new_uuid(),
     }
 }

@@ -5,7 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+flate2 = "1"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.11"
 toml = { version = "0.8", features = ["preserve_order"] }
 ticad-sexpr = { path = "../ticad-sexpr" }
 uuid = { version = "1", features = ["v4"] }

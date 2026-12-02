@@ -3887,7 +3887,9 @@ dependencies = [
 name = "ticad-project"
 version = "0.2.0"
 dependencies = [
+ "flate2",
  "serde_json",
+ "sha2",
  "ticad-model",
  "ticad-sexpr",
  "toml",
@@ -3974,6 +3976,7 @@ dependencies = [
  "ticad-geom",
  "ticad-mcp",
  "ticad-model",
+ "ticad-project",
  "ticad-rules",
  "ticad-script",
  "ticad-sexpr",

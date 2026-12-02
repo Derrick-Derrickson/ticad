@@ -175,8 +175,28 @@ impl Project {
     pub fn rules_path(&self) -> PathBuf {
         self.sibling("kicad_dru")
     }
+    pub fn netlist_path(&self) -> PathBuf {
+        self.sibling("ticad.net")
+    }
     pub fn config_path(&self) -> PathBuf {
         self.dir.join("ticad.toml")
+    }
+
+    /// Read the last imported netlist stored with the project (`<name>.ticad.net`), if present.
+    pub fn last_netlist(&self) -> Result<Option<String>, ProjectError> {
+        read_opt(&self.netlist_path())
+    }
+
+    /// Store the last imported netlist text with the project (`<name>.ticad.net`), skipping the
+    /// write if the file already holds identical text.
+    pub fn save_last_netlist(&self, text: &str) -> Result<(), ProjectError> {
+        let p = self.netlist_path();
+        if let Ok(Some(existing)) = read_opt(&p)
+            && existing == text
+        {
+            return Ok(());
+        }
+        write_atomic(&p, text)
     }
 
     /// Directory holding the design's files.

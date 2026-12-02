@@ -58,7 +58,9 @@ const CASES: &[Case] = &[
     Case { id: "history.jump", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: Some("history.jump 1") },
     Case { id: "keys.unbind", pre: &["keys.bind command=view.toggle_units key=Q"], line: None },
     Case { id: "netgroup.define", pre: &[], line: Some("netgroup.define DDR_DQ /DATA-RB7,/CLOCK-RB6") },
+    Case { id: "netlist.apply", pre: &["netlist.plan {DIR}/board.net"], line: None },
     Case { id: "netlist.import", pre: &[], line: Some("netlist.import {DIR}/board.net") },
+    Case { id: "netlist.plan", pre: &[], line: Some("netlist.plan {DIR}/board.net") },
     Case { id: "object.remove", pre: &[], line: Some("object.remove {C9UUID}") },
     Case { id: "object.set", pre: &[], line: Some("object.set U1.7 Number=A1 Size=0.5mm 0.6mm") },
     Case { id: "pinpair.define", pre: &[], line: Some("pinpair.define clk_pads {NP} {P0} {P1}") },
@@ -102,6 +104,19 @@ const EXEMPT: &[(&str, &str)] = &[
 /// The command a test plugin registers: swept like the core commands.
 fn plugin_registry() -> Registry {
     let mut r = standard_registry();
+    r.prefs()
+        .register_schema(|schema| {
+            schema
+                .register(ticad_edit::prefs::SettingDef::new(
+                    "display.anti_alias",
+                    "Display",
+                    "Anti-aliasing",
+                    "Smooth edges on the 2D board canvas.",
+                    ticad_edit::prefs::PrefValue::Bool(true),
+                ))
+                .expect("register test preference");
+        })
+        .expect("register preference schema");
     let mut s = CommandSpec::new("test.plugin_echo", "Echo a text");
     s.description = "Returns the text it is given, as a plugin command does.".into();
     s.keywords = vec!["echo".into(), "test".into()];

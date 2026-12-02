@@ -56,17 +56,23 @@ pub fn handle_saved_bytes(h: &EngineHandle) -> Vec<u8> {
     })
 }
 
+/// Remove a scratch board, its sidecar project files, and its local history directory.
+pub(crate) fn remove_scratch_board(board_path: &Path) {
+    // A save also writes the project files and local history store next to the board; they are
+    // scratch files too, so they go with it.
+    for ext in ["kicad_pcb", "kicad_pro", "kicad_prl", "kicad_dru"] {
+        std::fs::remove_file(board_path.with_extension(ext)).ok();
+    }
+    std::fs::remove_dir_all(ticad_project::History::dir_for_board(board_path)).ok();
+}
+
 /// `save` writes the board to the path it is given; the bytes are read back and the files removed.
 fn saved_bytes_with(save: impl FnOnce(&Path) -> Result<(), String>) -> Vec<u8> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let p = std::env::temp_dir().join(format!("ticad_testkit_{}_{}.kicad_pcb", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     save(&p).unwrap_or_else(|err| panic!("save failed: {err}"));
     let bytes = std::fs::read(&p).expect("saved board readable");
-    // A save also writes the project files next to the board when they changed; they are
-    // scratch files too, so they go with it.
-    for ext in ["kicad_pcb", "kicad_pro", "kicad_prl", "kicad_dru"] {
-        std::fs::remove_file(p.with_extension(ext)).ok();
-    }
+    remove_scratch_board(&p);
     bytes
 }
 

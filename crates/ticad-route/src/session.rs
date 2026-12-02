@@ -550,23 +550,31 @@ impl Route {
 
     /// Place a via at the head and switch to `layer`.
     pub fn via(&mut self, b: &Board, idx: &CopperIndex, layer: LayerId) -> Outcome {
-        let stack = b.copper_stack();
-        if !stack.contains(&layer) {
-            return Outcome::Rejected {
-                blocker: Blocker { item: None, what: format!("{layer} is not a copper layer"), required: 0, actual: 0, at: self.head },
-                furthest: self.head,
-            };
+        let mut pad = match crate::via::via_for_board(b, self.net, self.layer, layer, self.head) {
+            Ok(p) => p,
+            Err(e) => {
+                return Outcome::Rejected {
+                    blocker: Blocker { item: None, what: e.0, required: 0, actual: 0, at: self.head },
+                    furthest: self.head,
+                };
+            }
+        };
+        if let ViaChoice::Fixed { size, drill } = self.settings.via_choice {
+            pad.size = size;
+            pad.drill = drill;
         }
-        let prim = Prim::cap(self.head, self.head, self.via_size / 2);
-        if let Some(blocker) = self.check_item(b, idx, &prim, &stack, true) {
+        let stack = b.copper_stack();
+        let via_layers = pad.span_layers(&stack);
+        let prim = Prim::cap(self.head, self.head, pad.size / 2);
+        if let Some(blocker) = self.check_item(b, idx, &prim, &via_layers, true) {
             return Outcome::Rejected { blocker, furthest: self.head };
         }
         // Hole-to-hole against board holes and pending vias.
         let min_h2h = b.rules.min_hole_to_hole as f64;
         let hp = P::from(self.head);
         for (it, a, c, r) in ticad_drc::holes(b) {
-            let d = ticad_geom::prim::pt_seg(hp, a, c) - r - self.via_drill as f64 / 2.0;
-            if d < min_h2h - ticad_drc::DRC_EPSILON && d > -(r + self.via_drill as f64) {
+            let d = ticad_geom::prim::pt_seg(hp, a, c) - r - pad.drill as f64 / 2.0;
+            if d < min_h2h - ticad_drc::DRC_EPSILON && d > -(r + pad.drill as f64) {
                 let same = match it {
                     ItemRef::Via(i) => b.vias[i as usize].net == self.net,
                     _ => false,
@@ -582,7 +590,7 @@ impl Route {
         for pv in &self.vias {
             let vp = P::from(pv.pos);
             let r = pv.drill as f64 / 2.0;
-            let d = ticad_geom::prim::pt_seg(hp, vp, vp) - r - self.via_drill as f64 / 2.0;
+            let d = ticad_geom::prim::pt_seg(hp, vp, vp) - r - pad.drill as f64 / 2.0;
             if d < 0.0 {
                 return Outcome::Rejected {
                     blocker: Blocker { item: None, what: "pending via hole".into(), required: 0, actual: 0, at: self.head },
@@ -590,7 +598,7 @@ impl Route {
                 };
             }
         }
-        self.vias.push(Via { pos: self.head, size: self.via_size, drill: self.via_drill, layers: (LayerId::F_CU, LayerId::B_CU), net: self.net, locked: false, unused: Default::default(), padstack: Default::default(), uuid: new_uuid(), drill_info: Default::default() });
+        self.vias.push(pad.to_via(self.head, self.net, new_uuid()));
         self.steps.push((true, self.head, self.layer));
         self.layer = layer;
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }

@@ -8,11 +8,12 @@ use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_core::ops::{find_item, BoardPart, ItemRef};
 use ticad_core::{new_uuid, Op};
 use ticad_engine::command::Value as EValue;
+use ticad_engine::setup::{plan_design_set, setting_get, unknown_setting, SETTINGS};
 use ticad_engine::{Engine, Reply};
 use ticad_model::annot::{Barcode, DimStyle, Dimension, Leader, Table, TextItem};
 use ticad_model::area::Area;
 use ticad_model::board::{Board, Footprint, Graphic, GraphicGeom, NetId, Pad, Shape, Track, TrackGeom, UnusedLayers, Via, Zone, ZoneConnection};
-use ticad_model::fab::{EdgeConnector, FabNote};
+use ticad_model::fab::FabNote;
 use ticad_model::footprint::Attrs;
 use ticad_model::group::Group;
 use ticad_model::item::{Item, ItemKind};
@@ -39,11 +40,11 @@ fn done(r: Result<String, String>) -> Reply {
 
 /// One property of a kind, as far as the commands need it.
 #[derive(Clone, Copy, Debug)]
-struct PropInfo {
-    name: &'static str,
-    ty: ValueType,
-    unit: Unit,
-    writable: bool,
+pub(crate) struct PropInfo {
+    pub(crate) name: &'static str,
+    pub(crate) ty: ValueType,
+    pub(crate) unit: Unit,
+    pub(crate) writable: bool,
 }
 
 fn infos<T: Reflect>() -> Vec<PropInfo> {
@@ -103,7 +104,7 @@ reflected! {
 }
 
 /// Every property of a kind, the read-only UUID first.
-fn kind_props(kind: ItemKind) -> Vec<PropInfo> {
+pub(crate) fn kind_props(kind: ItemKind) -> Vec<PropInfo> {
     let mut v = vec![PropInfo {
         name: "UUID",
         ty: ValueType::Str,
@@ -113,42 +114,6 @@ fn kind_props(kind: ItemKind) -> Vec<PropInfo> {
     v.extend(reflected_infos(kind));
     v
 }
-
-/// The design settings reachable as `object.set design path=value`, with their types.
-const SETTINGS: [(&str, ValueType); 32] = [
-    ("rules.clearance", ValueType::Length),
-    ("rules.track_width", ValueType::Length),
-    ("rules.via_size", ValueType::Length),
-    ("rules.via_drill", ValueType::Length),
-    ("rules.min_track_width", ValueType::Length),
-    ("rules.min_clearance", ValueType::Length),
-    ("rules.min_via_diameter", ValueType::Length),
-    ("rules.min_through_hole", ValueType::Length),
-    ("rules.min_hole_clearance", ValueType::Length),
-    ("rules.min_copper_edge_clearance", ValueType::Length),
-    ("rules.min_hole_to_hole", ValueType::Length),
-    ("rules.min_annular_ring", ValueType::Length),
-    ("rules.pad_to_mask", ValueType::Length),
-    ("rules.min_silk_clearance", ValueType::Length),
-    ("board.thickness", ValueType::Length),
-    ("rules.min_resolved_spokes", ValueType::Int),
-    ("stack.copper_finish", ValueType::Str),
-    ("stack.via_plating", ValueType::Length),
-    ("fab.plated_edge", ValueType::Bool),
-    ("fab.castellation", ValueType::Bool),
-    ("fab.press_fit", ValueType::Bool),
-    ("fab.edge_connector", ValueType::Str),
-    ("fab.edge_bevel_deg", ValueType::OptAngle),
-    ("dimension.unit", ValueType::Str),
-    ("dimension.precision", ValueType::Int),
-    ("dimension.prefix", ValueType::Str),
-    ("dimension.suffix", ValueType::Str),
-    ("dimension.arrow", ValueType::Str),
-    ("dimension.arrow_size", ValueType::Length),
-    ("dimension.text_size", ValueType::Length),
-    ("dimension.text_offset", ValueType::Length),
-    ("dimension.text_orientation", ValueType::Str),
-];
 
 /// The properties of one stack layer, reached as `object.set stack:<layer> name=value`.
 const LAYER_SETTINGS: [(&str, ValueType); 7] = [
@@ -163,29 +128,6 @@ const LAYER_SETTINGS: [(&str, ValueType); 7] = [
 
 fn layer_setting_type(name: &str) -> Option<ValueType> {
     LAYER_SETTINGS.iter().find(|(p, _)| *p == name).map(|(_, t)| *t)
-}
-
-/// The edge connector as its setting text.
-fn connector_text(c: &EdgeConnector) -> &'static str {
-    match c {
-        EdgeConnector::Plain => "plain",
-        EdgeConnector::Bevelled { .. } => "bevelled",
-    }
-}
-
-/// The edge connector a setting text names. Bevelled keeps the angle the connector had.
-fn connector_from(text: &str, current: Option<&EdgeConnector>) -> Result<Option<EdgeConnector>, String> {
-    Ok(match text {
-        "none" => None,
-        "plain" => Some(EdgeConnector::Plain),
-        "bevelled" => Some(EdgeConnector::Bevelled {
-            angle_deg: match current {
-                Some(EdgeConnector::Bevelled { angle_deg }) => *angle_deg,
-                _ => None,
-            },
-        }),
-        _ => return Err(format!("object.set: fab.edge_connector: expected none, plain or bevelled, got '{text}'")),
-    })
 }
 
 /// The value of one stack layer property, as `object.get stack:<layer> name` shows it.
@@ -233,58 +175,6 @@ fn layer_set(l: &mut StackLayer, name: &str, v: Value) -> Result<(), String> {
         _ => return Err(bad("unknown property")),
     }
     Ok(())
-}
-
-fn setting_type(path: &str) -> Option<ValueType> {
-    SETTINGS.iter().find(|(p, _)| *p == path).map(|(_, t)| *t)
-}
-
-fn setting_get(b: &Board, path: &str) -> Option<Value> {
-    let r = &b.rules;
-    // Fabrication flags are unset (None) until a value is given, and an unset one is not shown.
-    match path {
-        "fab.plated_edge" => return b.fab.plated_edge.map(Value::Bool),
-        "fab.castellation" => return b.fab.castellation.map(Value::Bool),
-        "fab.press_fit" => return b.fab.press_fit.map(Value::Bool),
-        "fab.edge_connector" => return b.fab.edge_connector.as_ref().map(|c| Value::Str(connector_text(c).to_owned())),
-        "fab.edge_bevel_deg" => {
-            return match &b.fab.edge_connector {
-                Some(EdgeConnector::Bevelled { angle_deg: Some(a) }) => Some(Value::OptAngle(Some(*a as f64))),
-                _ => None,
-            }
-        }
-        _ => {}
-    }
-    Some(match path {
-        "stack.copper_finish" => Value::Str(b.stack.copper_finish.clone()),
-        "stack.via_plating" => Value::Length(b.stack.via_plating),
-        "rules.clearance" => Value::Length(r.clearance),
-        "rules.track_width" => Value::Length(r.track_width),
-        "rules.via_size" => Value::Length(r.via_size),
-        "rules.via_drill" => Value::Length(r.via_drill),
-        "rules.min_track_width" => Value::Length(r.min_track_width),
-        "rules.min_clearance" => Value::Length(r.min_clearance),
-        "rules.min_via_diameter" => Value::Length(r.min_via_diameter),
-        "rules.min_through_hole" => Value::Length(r.min_through_hole),
-        "rules.min_hole_clearance" => Value::Length(r.min_hole_clearance),
-        "rules.min_copper_edge_clearance" => Value::Length(r.min_copper_edge_clearance),
-        "rules.min_hole_to_hole" => Value::Length(r.min_hole_to_hole),
-        "rules.min_annular_ring" => Value::Length(r.min_annular_ring),
-        "rules.pad_to_mask" => Value::Length(r.pad_to_mask),
-        "rules.min_silk_clearance" => Value::Length(r.min_silk_clearance),
-        "board.thickness" => Value::Length(b.stack.total_thickness()),
-        "rules.min_resolved_spokes" => Value::Int(i64::from(r.min_resolved_spokes)),
-        "dimension.unit" => Value::Str(ticad_model::annot::dimension::unit_name(b.dim_defaults.unit).to_owned()),
-        "dimension.precision" => Value::Int(ticad_model::annot::dimension::precision_int(b.dim_defaults.precision)),
-        "dimension.prefix" => Value::Str(b.dim_defaults.prefix.clone()),
-        "dimension.suffix" => Value::Str(b.dim_defaults.suffix.clone()),
-        "dimension.arrow" => Value::Str(ticad_model::annot::dimstyle::arrow_name(b.dim_defaults.arrow).to_owned()),
-        "dimension.arrow_size" => Value::Length(b.dim_defaults.arrow_size),
-        "dimension.text_size" => Value::Length(b.dim_defaults.text_size),
-        "dimension.text_offset" => Value::Length(b.dim_defaults.text_offset),
-        "dimension.text_orientation" => Value::Str(ticad_model::annot::dimstyle::orientation_name(b.dim_defaults.text_orientation).to_owned()),
-        _ => return None,
-    })
 }
 
 /// A target after resolution: the design settings, one stack layer, one item by kind and UUID, or a rule object.
@@ -481,11 +371,6 @@ fn unknown_prop(cmd: &str, name: &str, kind: ItemKind) -> String {
     format!("{cmd}: unknown property '{name}' for {} (valid: {})", kind.name(), valid.join(", "))
 }
 
-fn unknown_setting(cmd: &str, name: &str) -> String {
-    let valid: Vec<String> = SETTINGS.iter().map(|(p, ty)| format!("{p} [{}]", type_name(*ty))).collect();
-    format!("{cmd}: unknown setting '{name}' (valid: {})", valid.join(", "))
-}
-
 fn type_name(ty: ValueType) -> &'static str {
     match ty {
         ValueType::Bool => "bool (true or false)",
@@ -562,7 +447,7 @@ fn parse_value(e: &Engine, ty: ValueType, text: &str) -> Result<Value, String> {
 }
 
 /// Text form of a value, the inverse of `parse_value`.
-fn show(b: &Board, v: &Value) -> String {
+pub(crate) fn show(b: &Board, v: &Value) -> String {
     let mm = ticad_engine::mm;
     let opt = |o: &Option<Nm>| o.map_or("-".to_owned(), mm);
     match v {
@@ -584,7 +469,7 @@ fn show(b: &Board, v: &Value) -> String {
 }
 
 /// The value of one property of an item (UUID included).
-fn prop_value(b: &Board, item: &Item, name: &str) -> Result<Value, String> {
+pub(crate) fn prop_value(b: &Board, item: &Item, name: &str) -> Result<Value, String> {
     if name == "UUID" {
         return Ok(Value::Str(item.uuid().to_owned()));
     }
@@ -678,6 +563,7 @@ fn new_item(kind: ItemKind, uuid: String, dim_defaults: &DimStyle) -> Option<Ite
             zones: Vec::new(),
             heights: Default::default(),
             sheet_path: String::new(),
+            symbol_path: String::new(),
             lib_id: String::new(),
             reference: String::new(),
             value: String::new(),
@@ -759,47 +645,7 @@ fn add(e: &mut Engine, kind: &str, props: &str) -> Result<String, String> {
 fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>, String> {
     let b = board(e)?;
     match resolve(b, target)? {
-        Target::Design => {
-            // Fabrication parameters are whole-part edits: each one is a new `FabParams` (the
-            // values the list has already set are kept), so one undo restores them all.
-            let mut fab = b.fab.clone();
-            let mut fab_touched = false;
-            let mut bevel: Option<Option<f64>> = None;
-            let mut ops = Vec::new();
-            for (name, text) in list {
-                let ty = setting_type(name).ok_or_else(|| unknown_setting("object.set", name))?;
-                let value = parse_value(e, ty, text).map_err(|m| format!("object.set: {name}: {m}"))?;
-                match (*name, &value) {
-                    ("fab.plated_edge", Value::Bool(v)) => fab.plated_edge = Some(*v),
-                    ("fab.castellation", Value::Bool(v)) => fab.castellation = Some(*v),
-                    ("fab.press_fit", Value::Bool(v)) => fab.press_fit = Some(*v),
-                    ("fab.edge_connector", Value::Str(t)) => fab.edge_connector = connector_from(t, fab.edge_connector.as_ref())?,
-                    // The bevel angle is applied after the whole list, so the order of the
-                    // words does not matter.
-                    ("fab.edge_bevel_deg", Value::OptAngle(a)) => bevel = Some(*a),
-                    _ => {
-                        ops.push(Op::SetSetting { path: (*name).to_owned(), value });
-                        continue;
-                    }
-                }
-                fab_touched = true;
-            }
-            if let Some(angle) = bevel {
-                let Some(EdgeConnector::Bevelled { angle_deg }) = fab.edge_connector.as_mut() else {
-                    return Err("object.set: fab.edge_bevel_deg needs fab.edge_connector=bevelled".into());
-                };
-                *angle_deg = match angle {
-                    None => None,
-                    Some(a) if a.fract() == 0.0 && (0.0..=90.0).contains(&a) => Some(a as i64),
-                    Some(_) => return Err("object.set: fab.edge_bevel_deg: the bevel angle is whole degrees from 0 to 90".into()),
-                };
-                fab_touched = true;
-            }
-            if fab_touched {
-                ops.push(Op::SetBoardPart(BoardPart::Fab(fab)));
-            }
-            Ok(ops)
-        }
+        Target::Design => plan_design_set(b, "object.set", list),
         Target::Layer(name) => {
             // One new stack per command: every property of the layer is one whole-stack edit.
             let mut stack = b.stack.clone();

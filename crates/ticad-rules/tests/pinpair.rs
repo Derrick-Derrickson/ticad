@@ -51,6 +51,7 @@ fn footprint(reference: &str, uuid: &str, pads: Vec<Pad>) -> Footprint {
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),
+        symbol_path: String::new(),
         lib_id: "X:Y".into(),
         reference: reference.into(),
         value: String::new(),

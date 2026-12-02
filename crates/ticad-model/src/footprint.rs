@@ -154,6 +154,8 @@ pub struct Footprint {
     /// `(sheetname "/Ch1/")` token (full path, slashes included). Empty when the file has no
     /// such token; see [`Footprint::sheet_path`] for the path with the old-file fallback.
     pub sheet_path: String,
+    /// Persistent unique-identifier path to this footprint's schematic symbol (KiCad's `(path ...)`).
+    pub symbol_path: String,
     pub uuid: String,
 }
 
@@ -226,8 +228,8 @@ impl Footprint {
         self.user_fields().find(|f| f.name.eq_ignore_ascii_case(name)).map(|f| f.text.as_str())
     }
     /// The user-defined fields, in file order. The component's own records (a parameter's type
-    /// and the alternate parts, see `component`) are saved but are not user fields, so outputs
-    /// and `prop()` never list them.
+    /// and the alternate parts, see `component`) are saved separately and are not user fields, so
+    /// outputs and `prop()` never list them.
     pub fn user_fields(&self) -> impl Iterator<Item = &Field> {
         self.fields.iter().filter(|f| !f.is_fixed() && !crate::component::is_record_name(&f.name))
     }
@@ -237,6 +239,14 @@ impl Footprint {
             Some(f) => f.text = text.to_owned(),
             None => self.fields.push(Field::user(name, text)),
         }
+    }
+    /// The persistent unique-identifier path to this footprint's schematic symbol (KiCad's `(path ...)`).
+    pub fn symbol_path(&self) -> &str {
+        &self.symbol_path
+    }
+    /// Store the persistent unique-identifier path to this footprint's schematic symbol.
+    pub fn set_symbol_path(&mut self, path: &str) {
+        self.symbol_path = path.to_owned();
     }
     /// The field with this exact name (Reference, Value or a user field).
     pub fn field(&self, name: &str) -> Option<&Field> {
