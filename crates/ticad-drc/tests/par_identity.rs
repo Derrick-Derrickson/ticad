@@ -37,7 +37,7 @@ const BASELINE: [(&str, usize, u64); 19] = [
     ("pic_programmer/pic_programmer", 0, 14695981039346656037),
     ("sonde_xilinx/sonde xilinx", 0, 14695981039346656037),
     ("stickhub/StickHub", 0, 14695981039346656037),
-    ("tiny_tapeout/tinytapeout-demo", 430, 10448462639822297839),
+    ("tiny_tapeout/tinytapeout-demo", 446, 4443726312049461293),
     ("video/video", 0, 14695981039346656037),
     ("vme-wren/vme-wren", 454, 16266628855969409302),
     ("royalblue54L_feather/RoyalBlue54L-Feather", 227, 4434735565866903323),
