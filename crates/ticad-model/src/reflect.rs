@@ -2,11 +2,14 @@
 //! getter and setter. Property names follow the rule scope language where both exist
 //! (`Layer`, `Reference`, `Pad_Type`); lengths are `Nm`, never floats.
 
+use std::collections::BTreeMap;
+
 use crate::annot::{Barcode, Leader};
 use crate::area::Area;
 use crate::component;
 use crate::board::{Drill, DrillInfo, FabProperty, Footprint, Graphic, NetId, Pad, PadKind, PadShape, Track, TrackGeom, Via, Zone, ZoneConnection};
 use crate::fab::FabNote;
+use crate::footprint::{Height, Heights};
 use crate::group::Group;
 use crate::item::ItemKind;
 use crate::layer::{LayerId, LayerSet};
@@ -926,7 +929,7 @@ impl Reflect for Pad {
 impl Reflect for Footprint {
     const KIND: ItemKind = ItemKind::Footprint;
     fn properties() -> &'static [Property<Footprint>] {
-        static P: [Property<Footprint>; 23] = [
+        static P: [Property<Footprint>; 26] = [
             rw!("Reference", Str, None, reference),
             rw!("Value", Str, None, value),
             rw!("Library_Id", Str, None, lib_id),
@@ -1013,9 +1016,99 @@ impl Reflect for Footprint {
                     _ => Err(wrong("Jumper_Groups", ValueType::Str)),
                 }),
             },
+            // Component heights (REQ_LIB_043): footprint min/max and per-region heights.
+            Property {
+                name: "Height_Min",
+                ty: ValueType::OptLength,
+                unit: Unit::Length,
+                get: |t| footprint_height_get(&t.heights, false),
+                set: Some(|t, v| footprint_height_set("Height_Min", &mut t.heights, false, v)),
+            },
+            Property {
+                name: "Height_Max",
+                ty: ValueType::OptLength,
+                unit: Unit::Length,
+                get: |t| footprint_height_get(&t.heights, true),
+                set: Some(|t, v| footprint_height_set("Height_Max", &mut t.heights, true, v)),
+            },
+            Property {
+                name: "Region_Heights",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(region_heights_get(&t.heights)),
+                set: Some(|t, v| match v {
+                    Value::Str(s) => region_heights_set("Region_Heights", &mut t.heights, &s),
+                    _ => Err(wrong("Region_Heights", ValueType::Str)),
+                }),
+            },
         ];
         &P
     }
+}
+
+fn footprint_height_get(h: &Heights, is_max: bool) -> Value {
+    Value::OptLength(h.footprint.map(|x| if is_max { x.max } else { x.min }))
+}
+
+fn footprint_height_set(property: &'static str, h: &mut Heights, is_max: bool, v: Value) -> Result<(), ValueError> {
+    let Value::OptLength(x) = v else {
+        return Err(wrong(property, ValueType::OptLength));
+    };
+    match x {
+        Some(len) => {
+            if len < 0 {
+                return Err(invalid(property, &fmt_mm(len)));
+            }
+            let mut cur = h.footprint.unwrap_or_default();
+            if is_max { cur.max = len } else { cur.min = len }
+            h.footprint = Some(cur);
+        }
+        None => {
+            if let Some(mut cur) = h.footprint {
+                let other = if is_max { cur.min } else { cur.max };
+                if other == 0 {
+                    h.footprint = None;
+                } else {
+                    if is_max { cur.max = 0 } else { cur.min = 0 }
+                    h.footprint = Some(cur);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Per-region component heights as `name:min:max,...` (REQ_LIB_043). Empty when unset.
+fn region_heights_get(h: &Heights) -> String {
+    h.regions
+        .iter()
+        .map(|(name, v)| format!("{name}:{}:{}", fmt_mm(v.min), fmt_mm(v.max)))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn region_heights_set(property: &'static str, h: &mut Heights, s: &str) -> Result<(), ValueError> {
+    let mut map = BTreeMap::new();
+    if !s.is_empty() {
+        for part in s.split(',') {
+            let parts: Vec<&str> = part.split(':').collect();
+            let [name, min_s, max_s] = parts.as_slice() else {
+                return Err(invalid(property, s));
+            };
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(invalid(property, s));
+            }
+            let min = len_parse(property, min_s)?;
+            let max = len_parse(property, max_s)?;
+            if min < 0 || max < 0 || min > max {
+                return Err(invalid(property, s));
+            }
+            map.insert(name.to_owned(), Height { min, max });
+        }
+    }
+    h.regions = map;
+    Ok(())
 }
 
 /// Pad groups as text: `1, 2; 3, 4, 5`.

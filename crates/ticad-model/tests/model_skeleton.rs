@@ -258,6 +258,10 @@ fn reflect_round_trip_existing_kinds() {
     // The net-tie and jumper pad groups (REQ_LIB_023) differ from the destination too.
     src.net_tie_groups = vec![vec!["1".into(), "2".into()]];
     src.jumper_groups = vec![vec!["3".into()], vec!["4".into(), "5".into()]];
+    src.heights = ticad_model::footprint::Heights {
+        footprint: Some(ticad_model::footprint::Height { min: 100_000, max: 1_500_000 }),
+        regions: [("body".to_owned(), ticad_model::footprint::Height { min: 200_000, max: 1_200_000 })].into_iter().collect(),
+    };
     src.mask_paste = ticad_model::pad::MaskPaste {
         paste_margin: None,
         paste_ratio: Some(-0.125),
