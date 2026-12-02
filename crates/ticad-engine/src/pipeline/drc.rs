@@ -288,7 +288,16 @@ fn global_checks(b: &Board, conn: &Connectivity) -> Vec<ticad_drc::Violation> {
     out.extend(ticad_drc::silk::silk_edge_clearance(b));
     out.extend(ticad_drc::silk::silk_over_copper(b));
     for e in &conn.ratsnest {
-        out.push(ticad_drc::Violation { kind: "unconnected_items", items: vec![e.a_item, e.b_item], pos: e.a, layer: None, required: None, actual: Some(e.length as Nm) });
+        out.push(ticad_drc::Violation::new(
+            b,
+            "unconnected_items",
+            "unconnected items",
+            vec![e.a_item, e.b_item],
+            e.a,
+            None,
+            None,
+            Some(e.length as Nm),
+        ));
     }
     out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
     out

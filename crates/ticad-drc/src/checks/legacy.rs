@@ -180,13 +180,17 @@ impl Check for UnconnectedItemsCheck {
         par_chunks(unconnected.len(), 2000, ctx.task, |r| {
             unconnected[r]
                 .iter()
-                .map(|e| Violation {
-                    kind: "unconnected_items",
-                    items: vec![e.a_item, e.b_item],
-                    pos: e.a,
-                    layer: None,
-                    required: None,
-                    actual: Some(e.length as Nm),
+                .map(|e| {
+                    Violation::new(
+                        ctx.board,
+                        "unconnected_items",
+                        "unconnected items",
+                        vec![e.a_item, e.b_item],
+                        e.a,
+                        None,
+                        None,
+                        Some(e.length as Nm),
+                    )
                 })
                 .collect()
         })
