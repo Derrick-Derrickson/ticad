@@ -175,6 +175,8 @@ fn commands_query_make_no_commit() {
         ("setup.get", Params::new().text("name", "sheet.size")),
         ("ui.theme", Params::new().text("theme", "dark")),
         ("ui.language", Params::new().text("language", "en")),
+        ("panel.show", Params::new().text("id", "properties")),
+        ("workspace.reset", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

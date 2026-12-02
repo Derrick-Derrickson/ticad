@@ -7,6 +7,8 @@ pub mod i18n;
 pub use ticad_core::latency;
 mod live;
 pub use live::Live;
+pub mod panels;
 pub mod tokens;
+pub mod workspace;
 
 pub use app::{run, run_live, snapshot, App};

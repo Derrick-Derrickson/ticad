@@ -141,3 +141,5 @@ grid.edit
 grid.move
 grid.remove
 grid.set
+panel.show
+workspace.reset

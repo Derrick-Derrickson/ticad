@@ -1,0 +1,72 @@
+//! Dockable panel trait and registration metadata (ARCH_UI_002, REQ_UI_189, UIG-019 to UIG-021).
+//!
+//! Later tasks implement [`Panel`] in their own submodules and register them with
+//! [`crate::workspace::Workspace`] or [`crate::app::Shell::add_panel`] without editing `app.rs`
+//! or `workspace.rs`.
+
+use crate::app::ShellState;
+
+/// A dockable panel that later tasks register without editing `app.rs` or `workspace.rs` (ARCH_UI_002).
+pub trait Panel {
+    /// Stable panel identifier used in saved layouts and `panel.show <id>` (UIG-021).
+    fn id(&self) -> &str;
+
+    /// Title-case noun title shown on tabs, floating window titles, and View > Panels (UIG-021).
+    fn title(&self) -> &str;
+
+    /// Draw the panel's contents.
+    fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState);
+}
+
+/// Which edge (or center) of the workspace a panel is docked to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DockEdge {
+    Leading,
+    Trailing,
+    Top,
+    Bottom,
+    Center,
+}
+
+/// Default placement recorded when a panel is registered, used by `workspace.reset` (REQ_UI_191).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DefaultPlacement {
+    pub edge: DockEdge,
+    /// Optional tab group index within `edge`; panels sharing `(edge, Some(group))` are tabbed together.
+    pub tab_group: Option<usize>,
+    pub visible: bool,
+}
+
+impl DefaultPlacement {
+    /// Docked and visible on `edge` in its own default slot.
+    pub fn docked(edge: DockEdge) -> Self {
+        Self {
+            edge,
+            tab_group: None,
+            visible: true,
+        }
+    }
+
+    /// Hidden by default, restoring to `edge` when shown.
+    pub fn hidden(edge: DockEdge) -> Self {
+        Self {
+            edge,
+            tab_group: None,
+            visible: false,
+        }
+    }
+
+    /// Group this panel into a shared tab group on its default edge (UIG-020: max 5 per group).
+    pub fn with_tab_group(mut self, group: usize) -> Self {
+        self.tab_group = Some(group);
+        self
+    }
+}
+
+/// Entry for View > Panels toggles generated from panel registration (UIG-021).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelToggle {
+    pub id: String,
+    pub title: String,
+    pub visible: bool,
+}

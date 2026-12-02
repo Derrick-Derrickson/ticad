@@ -70,5 +70,53 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    let workspace_show = r.workspace();
+    let mut show_spec = CommandSpec::new("panel.show", "Show panel");
+    show_spec.description = "Show and focus a dockable panel by its identifier.".into();
+    show_spec.keywords = vec![
+        "panel".into(),
+        "show".into(),
+        "dock".into(),
+        "focus".into(),
+    ];
+    show_spec.menu = Some("View/Panels".into());
+    show_spec.example = Some("panel.show properties".into());
+    show_spec.read_only = true;
+    let mut id_param = ParamSpec::required("id", ParamType::Text);
+    id_param.doc = "Stable panel identifier.".into();
+    show_spec.params = vec![id_param];
+
+    r.register(
+        show_spec,
+        Box::new(move |_, p| {
+            let id = p.str("id").unwrap_or_default().trim();
+            match workspace_show.request_show(id) {
+                Ok(()) => Reply::text(format!("panel show {id}")),
+                Err(e) => Reply::error(e),
+            }
+        }),
+    )?;
+
+    let workspace_reset = r.workspace();
+    let mut reset_spec = CommandSpec::new("workspace.reset", "Reset workspace layout");
+    reset_spec.description = "Restore the default panel docking layout.".into();
+    reset_spec.keywords = vec![
+        "workspace".into(),
+        "layout".into(),
+        "reset".into(),
+        "panels".into(),
+    ];
+    reset_spec.menu = Some("View/Panels".into());
+    reset_spec.example = Some("workspace.reset".into());
+    reset_spec.read_only = true;
+
+    r.register(
+        reset_spec,
+        Box::new(move |_, _| {
+            workspace_reset.request_reset();
+            Reply::text("workspace reset")
+        }),
+    )?;
+
     Ok(())
 }

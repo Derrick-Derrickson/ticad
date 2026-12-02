@@ -24,6 +24,7 @@ pub mod tl;
 pub mod tool;
 pub mod units;
 pub mod view;
+pub mod workspace;
 
 pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};
 pub use menu::{MenuModel, Node, ToolbarModel};
@@ -41,3 +42,4 @@ pub use tool::{
 };
 pub use units::{DisplayUnits, UnitsHandle};
 pub use view::{ScreenPoint, ViewportSize};
+pub use workspace::{PanelToggleEntry, WorkspaceHandle};

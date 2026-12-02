@@ -24,14 +24,9 @@ use winit::window::{Window, WindowId};
 
 use crate::latency::LatencyProbe;
 use crate::live::{Live, Remote};
+pub use crate::panels::{DockEdge, Panel};
 use crate::tokens::{PortalColorScheme, ThemeMode, ThemeResolver, Tokens};
-
-/// A dockable panel that later tasks register without editing `app.rs` (ARCH_UI_002).
-pub trait Panel {
-    fn id(&self) -> &str;
-    fn title(&self) -> &str;
-    fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState);
-}
+pub use crate::workspace::{Pane, Workspace};
 
 /// Where a newly registered panel is docked in the `egui_tiles` tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,11 +36,14 @@ pub enum DockSide {
     Center,
 }
 
-/// A leaf pane inside the `egui_tiles` dock tree.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Pane {
-    Canvas,
-    Panel(String),
+impl From<DockSide> for DockEdge {
+    fn from(side: DockSide) -> Self {
+        match side {
+            DockSide::Trailing => DockEdge::Trailing,
+            DockSide::Bottom => DockEdge::Bottom,
+            DockSide::Center => DockEdge::Center,
+        }
+    }
 }
 
 /// Callback type for filling a fixed chrome region (menubar, toolbar, tool options, toolbox,
@@ -281,15 +279,10 @@ impl ShellState {
     }
 }
 
-/// The application shell: fixed chrome regions + `egui_tiles` dock area.
+/// The application shell: fixed chrome regions + `egui_tiles` dockable [`Workspace`].
 pub struct Shell {
     pub state: ShellState,
-    pub tree: egui_tiles::Tree<Pane>,
-    pub bottom_tree: Option<egui_tiles::Tree<Pane>>,
-    center_tile: egui_tiles::TileId,
-    trailing_tile: Option<egui_tiles::TileId>,
-    row_container: Option<egui_tiles::TileId>,
-    panels: HashMap<String, Box<dyn Panel>>,
+    pub workspace: Workspace,
     menubar_slot: Option<RegionSlot>,
     toolbar_slot: Option<RegionSlot>,
     tool_options_slot: Option<RegionSlot>,
@@ -300,23 +293,37 @@ pub struct Shell {
     pub regions: RegionRects,
 }
 
+impl std::ops::Deref for Shell {
+    type Target = Workspace;
+
+    fn deref(&self) -> &Self::Target {
+        &self.workspace
+    }
+}
+
+impl std::ops::DerefMut for Shell {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.workspace
+    }
+}
+
 impl Shell {
     pub fn new(handle: EngineHandle, live: Live) -> Self {
         Self::with_state(ShellState::new(handle, live))
     }
 
     pub(crate) fn with_state(state: ShellState) -> Self {
-        let mut tiles = egui_tiles::Tiles::default();
-        let canvas = tiles.insert_pane(Pane::Canvas);
-        let tree = egui_tiles::Tree::new(egui::Id::unique("ticad_dock"), canvas, tiles);
+        let mut workspace = Workspace::new();
+        if let Some(wh) = state
+            .handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.workspace()))
+        {
+            workspace.attach_handle(wh);
+        }
         Self {
             state,
-            tree,
-            bottom_tree: None,
-            center_tile: canvas,
-            trailing_tile: None,
-            row_container: None,
-            panels: HashMap::new(),
+            workspace,
             menubar_slot: None,
             toolbar_slot: None,
             tool_options_slot: None,
@@ -328,100 +335,9 @@ impl Shell {
         }
     }
 
-    fn push_to_tabs_in(
-        tiles: &mut egui_tiles::Tiles<Pane>,
-        target: egui_tiles::TileId,
-        pane_id: egui_tiles::TileId,
-    ) -> egui_tiles::TileId {
-        if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) =
-            tiles.get_mut(target)
-        {
-            tabs.add_child(pane_id);
-            target
-        } else {
-            tiles.insert_tab_tile(vec![target, pane_id])
-        }
-    }
-
-    fn set_linear_pair(
-        &mut self,
-        slot: &mut Option<egui_tiles::TileId>,
-        dir: egui_tiles::LinearDir,
-        first: egui_tiles::TileId,
-        second: egui_tiles::TileId,
-    ) -> egui_tiles::TileId {
-        if let Some(id) = *slot
-            && let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(linear))) =
-                self.tree.tiles.get_mut(id)
-        {
-            linear.dir = dir;
-            linear.children = vec![first, second];
-            linear.shares.set_share(first, 3.0);
-            linear.shares.set_share(second, 1.0);
-            return id;
-        }
-        let mut linear = egui_tiles::Linear::new(dir, vec![first, second]);
-        linear.shares.set_share(first, 3.0);
-        linear.shares.set_share(second, 1.0);
-        let id = self.tree.tiles.insert_container(linear);
-        *slot = Some(id);
-        id
-    }
-
-    fn rebuild_dock_layout(&mut self) {
-        let mut row_slot = self.row_container;
-        self.tree.root = Some(match self.trailing_tile {
-            Some(trailing) => self.set_linear_pair(
-                &mut row_slot,
-                egui_tiles::LinearDir::Horizontal,
-                self.center_tile,
-                trailing,
-            ),
-            None => self.center_tile,
-        });
-        self.row_container = row_slot;
-    }
-
     /// Register a dockable panel without modifying `app.rs`.
     pub fn add_panel(&mut self, panel: Box<dyn Panel>, side: DockSide) {
-        let id = panel.id().to_owned();
-        self.panels.insert(id.clone(), panel);
-        match side {
-            DockSide::Center => {
-                let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id));
-                self.center_tile = Self::push_to_tabs_in(&mut self.tree.tiles, self.center_tile, pane_id);
-                self.rebuild_dock_layout();
-            }
-            DockSide::Trailing => {
-                let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id));
-                self.trailing_tile = Some(match self.trailing_tile {
-                    Some(t) => Self::push_to_tabs_in(&mut self.tree.tiles, t, pane_id),
-                    None => self.tree.tiles.insert_tab_tile(vec![pane_id]),
-                });
-                self.rebuild_dock_layout();
-            }
-            DockSide::Bottom => {
-                if let Some(bottom_tree) = &mut self.bottom_tree {
-                    let pane_id = bottom_tree.tiles.insert_pane(Pane::Panel(id));
-                    if let Some(root) = bottom_tree.root {
-                        bottom_tree.root = Some(Self::push_to_tabs_in(
-                            &mut bottom_tree.tiles,
-                            root,
-                            pane_id,
-                        ));
-                    }
-                } else {
-                    let mut tiles = egui_tiles::Tiles::default();
-                    let pane_id = tiles.insert_pane(Pane::Panel(id));
-                    let tabs = tiles.insert_tab_tile(vec![pane_id]);
-                    self.bottom_tree = Some(egui_tiles::Tree::new(
-                        egui::Id::unique("ticad_bottom_dock"),
-                        tabs,
-                        tiles,
-                    ));
-                }
-            }
-        }
+        self.workspace.add_panel(panel, side.into());
     }
 
     pub fn set_menubar(&mut self, slot: RegionSlot) {
@@ -457,6 +373,7 @@ impl Shell {
         root: &mut egui::Ui,
         canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     ) -> (Option<(u32, u32)>, Option<View>) {
+        self.workspace.poll_requests();
         let chrome_fill = self.state.ui_tokens.bg_window;
         let bar_alt = self.state.ui_tokens.bg_window_alt;
         let view_fill = self.state.ui_tokens.bg_view;
@@ -522,14 +439,14 @@ impl Shell {
         self.regions.command_line = Some(r.response.rect);
 
         // 6. Bottom dock band spanning full width above the command line (UIG-007).
-        if let Some(bottom_tree) = &mut self.bottom_tree {
-            let default_h = (root.available_rect_before_wrap().height() * 0.25).max(80.0);
+        if let Some(mut bottom_tree) = self.workspace.bottom_tree.take() {
+            let default_h = (root.available_rect_before_wrap().height() * 0.12).max(80.0);
             let mut want_bottom_canvas = None;
             let mut bottom_view = None;
             let mut bottom_canvas_rect = None;
             let mut behavior = DockBehavior {
                 state: &mut self.state,
-                panels: &mut self.panels,
+                panels: self.workspace.panels_mut(),
                 canvas_tex: None,
                 want_canvas: &mut want_bottom_canvas,
                 view_for_draw: &mut bottom_view,
@@ -544,6 +461,7 @@ impl Shell {
                 .show(root, |ui| {
                     bottom_tree.ui(&mut behavior, ui);
                 });
+            self.workspace.bottom_tree = Some(bottom_tree);
             self.regions.bottom_dock = Some(r.response.rect);
         } else {
             self.regions.bottom_dock = None;
@@ -565,25 +483,33 @@ impl Shell {
         let mut view_for_draw = None;
         let mut canvas_rect = None;
 
+        let mut tree = std::mem::replace(
+            &mut self.workspace.tree,
+            egui_tiles::Tree::empty(egui::Id::unique("ticad_dock_tmp")),
+        );
         let dock_resp = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(root, |ui| {
                 self.regions.dock_area = Some(ui.available_rect_before_wrap());
                 let mut behavior = DockBehavior {
                     state: &mut self.state,
-                    panels: &mut self.panels,
+                    panels: self.workspace.panels_mut(),
                     canvas_tex,
                     want_canvas: &mut want_canvas,
                     view_for_draw: &mut view_for_draw,
                     canvas_rect: &mut canvas_rect,
                     overlay_slot: &mut self.canvas_overlay_slot,
                 };
-                self.tree.ui(&mut behavior, ui);
+                tree.ui(&mut behavior, ui);
             });
+        self.workspace.tree = tree;
         if self.regions.dock_area.is_none() {
             self.regions.dock_area = Some(dock_resp.response.rect);
         }
         self.regions.canvas = canvas_rect;
+
+        self.workspace
+            .draw_floating_viewports(root.ctx(), &mut self.state);
 
         (want_canvas, view_for_draw)
     }
