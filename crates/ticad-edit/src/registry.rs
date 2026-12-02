@@ -3,6 +3,7 @@
 
 use crate::keymap::KeymapHandle;
 use crate::params::{bind, ParamSpec};
+use crate::prefs::PrefsHandle;
 use crate::units::UnitsHandle;
 use std::collections::BTreeMap;
 use ticad_engine::command::{Dispatch, Params};
@@ -60,6 +61,7 @@ pub struct Registry {
     aliases: BTreeMap<String, String>,
     units: UnitsHandle,
     keymap: KeymapHandle,
+    prefs: PrefsHandle,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -93,6 +95,11 @@ impl Registry {
     /// The keymap state; clone the handle into handlers that bind or unbind keys.
     pub fn keymap(&self) -> KeymapHandle {
         self.keymap.clone()
+    }
+
+    /// The preferences store; clone the handle into handlers that read or modify preferences.
+    pub fn prefs(&self) -> PrefsHandle {
+        self.prefs.clone()
     }
 
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
