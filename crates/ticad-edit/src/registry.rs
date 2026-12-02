@@ -7,6 +7,8 @@ use crate::keymap::KeymapHandle;
 use crate::language::LanguageHandle;
 use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
+use crate::select_slots::SelectionSlotsHandle;
+use crate::selection::SelectionHandle;
 use crate::theme::ThemeHandle;
 use crate::units::UnitsHandle;
 use crate::view_zoom::ViewHandle;
@@ -73,6 +75,8 @@ pub struct Registry {
     theme: ThemeHandle,
     language: LanguageHandle,
     view: ViewHandle,
+    selection: SelectionHandle,
+    select_slots: SelectionSlotsHandle,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -142,6 +146,16 @@ impl Registry {
     /// The active canvas view handle; clone the handle into handlers that pan or zoom the view.
     pub fn view(&self) -> ViewHandle {
         self.view.clone()
+    }
+
+    /// The active selection handle; clone the handle into handlers that read or update selection.
+    pub fn selection(&self) -> SelectionHandle {
+        self.selection.clone()
+    }
+
+    /// The selection memory slots handle; clone the handle into handlers that store or recall slots.
+    pub fn select_slots(&self) -> SelectionSlotsHandle {
+        self.select_slots.clone()
     }
 
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
@@ -261,6 +275,8 @@ impl Registry {
         if !reply.is_error {
             if matches!(e.spec.id.as_str(), "board.open" | "board.new") {
                 self.repeat.clear();
+                self.select_slots.clear();
+                self.selection.clear();
             } else if !e.spec.read_only && crate::repeat::is_repeatable(&e.spec.id) {
                 self.repeat.record(&e.spec.id, &bound);
             }

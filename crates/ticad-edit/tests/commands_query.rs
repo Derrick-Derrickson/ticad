@@ -466,6 +466,10 @@ fn commands_query_make_no_commit() {
                 .text("name", "query-theme-copy"),
         ),
         ("theme.delete", Params::new().text("name", "query-theme")),
+        ("select.store", Params::new().with("slot", ticad_engine::command::Value::Int(1))),
+        ("select.recall", Params::new().with("slot", ticad_engine::command::Value::Int(1))),
+        ("select.recall_add", Params::new().with("slot", ticad_engine::command::Value::Int(1))),
+        ("select.filter_by", Params::new().with("slot", ticad_engine::command::Value::Int(1))),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
