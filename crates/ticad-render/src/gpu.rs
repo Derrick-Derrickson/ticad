@@ -33,9 +33,9 @@ pub(crate) struct CompU {
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct TriVertex {
-    p: [f32; 2],
-    net: u32,
+pub(crate) struct TriVertex {
+    pub(crate) p: [f32; 2],
+    pub(crate) net: u32,
 }
 
 /// Shared GPU device + pipelines. Cheap to clone.
@@ -62,6 +62,7 @@ struct Pipelines {
 
 struct GpuLayer {
     key: SceneLayer,
+    generation: u64,
     caps: Option<(wgpu::Buffer, u32)>,
     tris: Option<(wgpu::Buffer, u32)>,
     tiles: Vec<crate::cull::Tile>,
@@ -70,14 +71,25 @@ struct GpuLayer {
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_SCENE_GEN: AtomicU64 = AtomicU64::new(1);
+static NEXT_LAYER_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn next_layer_gen() -> u64 {
+    NEXT_LAYER_GEN.fetch_add(1, Ordering::Relaxed)
+}
 
 /// A scene resident on the GPU.
 pub struct GpuScene {
     pub(crate) generation: u64,
+    pub(crate) last_rev: Option<u64>,
     layers: Vec<GpuLayer>,
 }
 
 impl GpuScene {
+    /// An empty GPU scene ready to be populated incrementally.
+    pub fn empty() -> Self {
+        Self { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), last_rev: None, layers: Vec::new() }
+    }
+
     pub(crate) fn layer_index(&self, key: SceneLayer) -> Option<usize> {
         self.layers.iter().position(|l| l.key == key)
     }
@@ -85,6 +97,41 @@ impl GpuScene {
     pub(crate) fn layer_has_geom(&self, idx: usize) -> bool {
         let l = &self.layers[idx];
         l.caps.is_some() || l.tris.is_some()
+    }
+
+    pub(crate) fn layer_generation(&self, idx: usize) -> u64 {
+        self.layers[idx].generation
+    }
+
+    pub(crate) fn set_layer(
+        &mut self,
+        key: SceneLayer,
+        caps: Option<(wgpu::Buffer, u32)>,
+        tris: Option<(wgpu::Buffer, u32)>,
+        tiles: Vec<crate::cull::Tile>,
+    ) {
+        let layer_gen = next_layer_gen();
+        if let Some(pos) = self.layer_index(key) {
+            if caps.is_none() && tris.is_none() {
+                self.layers.remove(pos);
+            } else {
+                self.layers[pos].caps = caps;
+                self.layers[pos].tris = tris;
+                self.layers[pos].tiles = tiles;
+                self.layers[pos].generation = layer_gen;
+            }
+        } else if caps.is_some() || tris.is_some() {
+            self.layers.push(GpuLayer { key, generation: layer_gen, caps, tris, tiles });
+        }
+        self.generation = NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn retain_layers(&mut self, keep: &std::collections::BTreeSet<SceneLayer>) {
+        let before = self.layers.len();
+        self.layers.retain(|l| keep.contains(&l.key));
+        if self.layers.len() != before {
+            self.generation = NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -187,10 +234,10 @@ impl Gpu {
                     });
                     (b, v.len() as u32)
                 });
-                GpuLayer { key: *k, caps, tris, tiles: tile_idx.tiles.clone() }
+                GpuLayer { key: *k, generation: next_layer_gen(), caps, tris, tiles: tile_idx.tiles.clone() }
             })
             .collect();
-        GpuScene { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), layers }
+        GpuScene { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), last_rev: scene.last_rev, layers }
     }
 
     /// Render a view offscreen and read back RGBA8 pixels.

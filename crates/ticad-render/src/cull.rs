@@ -73,7 +73,7 @@ pub fn rects_intersect(a: [f32; 4], b: [f32; 4]) -> bool {
 }
 
 /// One spatial tile of a layer's GPU buffers, with tight bounds and LOD-bucket end offsets.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Tile {
     pub bounds_mm: [f32; 4],
     pub cap_start: u32,
@@ -91,7 +91,7 @@ pub struct Tile {
 }
 
 /// Pre-built tile and LOD index for a [`LayerGeom`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TileIndex {
     pub tiles: Vec<Tile>,
     /// Permutation of `LayerGeom::caps` indices, grouped by tile and LOD bucket.
