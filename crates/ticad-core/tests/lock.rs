@@ -42,7 +42,7 @@ impl Drop for TempBoard {
 
 // req: REQ_UI_169
 #[test]
-fn req_ui_169_locked_item_rejects_move_and_delete() {
+fn req_ui_169_locked_item_rejects_move_and_delete_in_session() {
     let tb = TempBoard::copy_of("pic_programmer");
     let mut s = Session::open(&tb.file).unwrap();
 
@@ -110,7 +110,7 @@ fn req_ui_169_locked_item_rejects_move_and_delete() {
 
 // req: REQ_UI_169
 #[test]
-fn req_ui_169_unlock_restores_editing() {
+fn req_ui_169_unlock_restores_editing_in_session() {
     let tb = TempBoard::copy_of("pic_programmer");
     let mut s = Session::open(&tb.file).unwrap();
 
@@ -159,7 +159,7 @@ fn req_ui_169_unlock_restores_editing() {
 
 // req: REQ_BRD_110
 #[test]
-fn req_brd_110_bulk_lock_is_one_undo_step() {
+fn req_brd_110_bulk_lock_is_one_undo_step_in_session() {
     let tb = TempBoard::copy_of("pic_programmer");
     let mut s = Session::open(&tb.file).unwrap();
 
