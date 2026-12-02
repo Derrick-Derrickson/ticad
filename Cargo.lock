@@ -3963,6 +3963,7 @@ dependencies = [
  "clipper2",
  "rayon",
  "ticad-bridge",
+ "ticad-core",
  "ticad-drc",
  "ticad-geom",
  "ticad-model",

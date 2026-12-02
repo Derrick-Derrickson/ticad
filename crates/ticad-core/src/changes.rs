@@ -292,7 +292,12 @@ fn op_layers(b: &Board, op: &Op, out: &mut LayerSet) -> bool {
     match op {
         Op::AddTrack(t) => out.insert(t.layer),
         Op::AddVia(v) => via_layers(b, v, out),
-        Op::AddPad { pad, .. } => *out = out.union(pad.layers),
+        Op::AddPad { pad, .. } => {
+            *out = out.union(pad.layers);
+            if pad.kind == ticad_model::PadKind::NpThruHole {
+                *out = out.union(LayerSet::all_copper());
+            }
+        }
         Op::RemoveTrack { uuid } | Op::SetNet { uuid, .. } => {
             // The item is on the board now, unless this op removed it (then the inverse carries it).
             if let Some(t) = b.tracks.by_uuid(uuid).and_then(|i| b.tracks.get(i)) {
@@ -350,7 +355,12 @@ fn item_layers(b: &Board, item: &Item, out: &mut LayerSet) -> bool {
     match item {
         Item::Track(t) => out.insert(t.layer),
         Item::Via(v) => via_layers(b, v, out),
-        Item::Pad(p) => *out = out.union(p.layers),
+        Item::Pad(p) => {
+            *out = out.union(p.layers);
+            if p.kind == ticad_model::PadKind::NpThruHole {
+                *out = out.union(LayerSet::all_copper());
+            }
+        }
         Item::Graphic(g) => out.insert(g.layer),
         Item::Footprint(f) => footprint_layers(f, out),
         Item::Zone(z) => {
@@ -369,6 +379,9 @@ fn item_layers(b: &Board, item: &Item, out: &mut LayerSet) -> bool {
 fn footprint_layers(f: &Footprint, out: &mut LayerSet) {
     for p in &f.pads {
         *out = out.union(p.layers);
+        if p.kind == ticad_model::PadKind::NpThruHole {
+            *out = out.union(LayerSet::all_copper());
+        }
     }
     for g in &f.graphics {
         out.insert(g.layer);
