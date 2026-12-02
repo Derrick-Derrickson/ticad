@@ -119,105 +119,43 @@ pub fn board_outline_poly(b: &Board) -> Option<Vec<P>> {
 pub use checks::edge::{edge_clearance, edge_prims};
 
 pub fn sizes(b: &Board) -> Vec<Violation> {
+    let idx = CopperIndex::build(b);
+    sizes_with_index(b, &idx)
+}
+
+/// Runs per-item size, annular ring, drill size, and aspect ratio checks using a prebuilt
+/// [`CopperIndex`].
+pub fn sizes_with_index(b: &Board, idx: &CopperIndex) -> Vec<Violation> {
     let mut v = checks::width::track_width_in(b, &NoCtx).expect("no cancellation");
     v.extend(sizes_in(b, &NoCtx).expect("no cancellation"));
+    v.extend(checks::drill::annular_ring_in(b, idx, &NoCtx).expect("no cancellation"));
+    v.extend(checks::drill::drill_size_in(b, &NoCtx).expect("no cancellation"));
+    v.extend(checks::drill::aspect_ratio_in(b, &NoCtx).expect("no cancellation"));
     v
 }
 
 pub(crate) fn sizes_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let res = Resolver::new(b);
-    let check_one = |v: &mut Vec<Violation>, kind: &'static str, it: ItemRef, prims: &[Prim], net: NetId, pos: Point, layer: Option<LayerId>, actual: Nm| {
-        let s = rules::Subject { item: it, net, prims };
-        let rk = match kind {
-            "via_diameter" => rules::RuleKind::ViaDiameter,
-            "annular_width" => rules::RuleKind::AnnularWidth,
-            _ => rules::RuleKind::HoleSize,
-        };
-        let (min, max, custom_rule, sev) = res.item_limits_rule(b, &rk, s, layer);
-        let bad_min = min.is_some_and(|m| (actual as f64) < m as f64 - DRC_EPSILON);
-        let bad_max = max.is_some_and(|m| (actual as f64) > m as f64 + DRC_EPSILON);
-        if (bad_min || bad_max) && sev != rules::Severity::Ignore {
-            let rule = custom_rule.unwrap_or(match (kind, bad_min) {
-                ("via_diameter", true) => "minimum via diameter",
-                ("via_diameter", false) => "maximum via diameter",
-                ("annular_width", true) => "minimum annular width",
-                ("annular_width", false) => "maximum annular width",
-                (_, true) => "minimum hole size",
-                (_, false) => "maximum hole size",
-            });
-            v.push(
-                Violation::new(b, kind, rule, vec![it], pos, layer, if bad_min { min } else { max }, Some(actual))
-                    .with_severity(sev),
-            );
-        }
-    };
-    let mut v = par_chunks(b.vias.len(), 2000, ctx, |r| {
+    par_chunks(b.vias.len(), 2000, ctx, |r| {
         let mut out = Vec::new();
         for i in r {
             let via = &b.vias[i];
             let it = ItemRef::Via(i as u32);
             let prims = [Prim::cap(via.pos, via.pos, via.size / 2)];
-            check_one(&mut out, "via_diameter", it, &prims, via.net, via.pos, None, via.size);
-            // The ring is the smallest over the layers the via is flashed on.
-            let ring = copper_stack_span(b, via.layers).into_iter().map(|l| (via.size_on(l) - via.drill) / 2).min().unwrap_or((via.size - via.drill) / 2);
-            check_one(&mut out, "annular_width", it, &prims, via.net, via.pos, None, ring);
-            check_one(&mut out, "drill_out_of_range", it, &prims, via.net, via.pos, None, via.drill);
-        }
-        out
-    })?;
-    let stack = b.copper_stack();
-    v.extend(par_chunks(b.footprints.len(), 500, ctx, |r| {
-        let mut out = Vec::new();
-        for fi in r {
-            let f = &b.footprints[fi];
-            for (pi, p) in f.pads.iter().enumerate() {
-                let Some(d) = &p.drill else { continue };
-                let m = d.size.0.min(d.size.1);
-                if m <= 0 {
-                    continue;
-                }
-                let it = ItemRef::Pad { fp: fi as u32, pad: pi as u32 };
-                let prims = ticad_geom::index::pad_prims(p);
-                if p.kind == PadKind::ThruHole {
-                    check_one(&mut out, "drill_out_of_range", it, &prims, p.net, p.pos, None, m);
-                    let mut ring = (p.size.0.min(p.size.1) - m) / 2;
-                    if p.padstack.is_per_layer() {
-                        ring = p.layers.iter().filter(|l| stack.contains(l)).map(|l| {
-                            let s = p.size_on(l);
-                            (s.0.min(s.1) - m) / 2
-                        }).min().unwrap_or(ring);
-                    }
-                    // KiCad aggregates same-number pads and subtracts *their* holes: if another
-                    // same-number pad's hole covers this pad's centre, the ring is 0.
-                    let centre = P::from(p.pos + d.offset.rotated(p.angle));
-                    for (qi, q) in f.pads.iter().enumerate() {
-                        if qi == pi || q.number != p.number {
-                            continue;
-                        }
-                        if let Some(qd) = &q.drill {
-                            let qc = P::from(q.pos + qd.offset.rotated(q.angle));
-                            if ticad_geom::prim::pt_seg(centre, qc, qc) <= qd.size.0.min(qd.size.1) as f64 / 2.0 {
-                                ring = 0;
-                            }
-                        }
-                    }
-                    if matches!(p.shape, PadShape::Circle | PadShape::Oval | PadShape::Rect | PadShape::RoundRect { .. } | PadShape::RoundRectAbs { .. } | PadShape::ChamferedRect { .. }) && d.offset == Point::ZERO {
-                        check_one(&mut out, "annular_width", it, &prims, p.net, p.pos, None, ring);
-                    }
-                }
+            let s = rules::Subject { item: it, net: via.net, prims: &prims };
+            let (min, max, custom_rule, sev) = res.item_limits_rule(b, &rules::RuleKind::ViaDiameter, s, None);
+            let bad_min = min.is_some_and(|m| (via.size as f64) < m as f64 - DRC_EPSILON);
+            let bad_max = max.is_some_and(|m| (via.size as f64) > m as f64 + DRC_EPSILON);
+            if (bad_min || bad_max) && sev != rules::Severity::Ignore {
+                let rule = custom_rule.unwrap_or(if bad_min { "minimum via diameter" } else { "maximum via diameter" });
+                out.push(
+                    Violation::new(b, "via_diameter", rule, vec![it], via.pos, None, if bad_min { min } else { max }, Some(via.size))
+                        .with_severity(sev),
+                );
             }
         }
         out
-    })?);
-    Ok(v)
-}
-
-/// Copper layers from `span.0` to `span.1` inclusive.
-fn copper_stack_span(b: &ticad_model::Board, span: (LayerId, LayerId)) -> Vec<LayerId> {
-    let copper = b.copper_stack();
-    let ti = copper.iter().position(|l| *l == span.0).unwrap_or(0);
-    let bi = copper.iter().position(|l| *l == span.1).unwrap_or(copper.len().saturating_sub(1));
-    copper[ti.min(bi)..=ti.max(bi)].to_vec()
+    })
 }
 
 /// Holes as capsules (centreline + radius).

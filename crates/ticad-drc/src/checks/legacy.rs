@@ -10,7 +10,7 @@ pub use crate::checks::clearance::CopperClearanceCheck;
 pub use crate::checks::edge::{EdgeClearanceCheck, SilkEdgeClearanceCheck};
 pub use crate::checks::holes::{HoleClearanceCheck, HoleToHoleCheck};
 
-/// Track width, via diameter, annular width, and drill-out-of-range checks.
+/// Via diameter check.
 pub struct SizesCheck;
 
 impl Check for SizesCheck {
