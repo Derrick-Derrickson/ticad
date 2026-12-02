@@ -527,6 +527,8 @@ pub struct Board {
     /// Front/back layer pairs (a layer swaps with its partner when a footprint flips).
     pub layer_pairs: crate::layerdefs::LayerPairs,
     pub origins: crate::layerdefs::Origins,
+    /// Ordered board grids and active grid index (REQ_UI_043, REQ_BRD_068).
+    pub grids: crate::grid::GridList,
     /// Net names; index = NetId. `nets[0] == ""`.
     pub nets: std::sync::Arc<Vec<String>>,
     pub net_index: std::sync::Arc<HashMap<String, NetId>>,

@@ -85,6 +85,8 @@ pub enum BoardPart {
     LayerPairs(ticad_model::layerdefs::LayerPairs),
     /// The grid, auxiliary and drill origins (REQ_BRD_063).
     Origins(ticad_model::layerdefs::Origins),
+    /// The ordered board grid list and active grid (REQ_UI_043, REQ_BRD_068).
+    Grids(ticad_model::grid::GridList),
 }
 
 impl BoardPart {
@@ -97,6 +99,7 @@ impl BoardPart {
             BoardPart::BendLines(_) => "bend_lines",
             BoardPart::LayerPairs(_) => "layer_pairs",
             BoardPart::Origins(_) => "origins",
+            BoardPart::Grids(_) => "grids",
         }
     }
 }
@@ -109,6 +112,7 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::BendLines(v) => BoardPart::BendLines(std::mem::replace(&mut b.bend_lines, v)),
         BoardPart::LayerPairs(p) => BoardPart::LayerPairs(std::mem::replace(&mut b.layer_pairs, p)),
         BoardPart::Origins(o) => BoardPart::Origins(std::mem::replace(&mut b.origins, o)),
+        BoardPart::Grids(g) => BoardPart::Grids(std::mem::replace(&mut b.grids, g)),
     }
 }
 

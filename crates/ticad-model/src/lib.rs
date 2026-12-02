@@ -15,6 +15,7 @@ pub mod fab;
 pub mod integrity;
 pub mod footprint;
 pub mod geom;
+pub mod grid;
 pub mod group;
 pub mod item;
 pub mod items;

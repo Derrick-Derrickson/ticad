@@ -3,6 +3,7 @@
 pub mod appearance;
 pub mod commands;
 pub mod context;
+pub mod grid;
 pub mod group_scope;
 pub mod keymap;
 pub mod language;
