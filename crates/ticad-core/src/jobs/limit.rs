@@ -64,6 +64,7 @@ pub(super) fn build_pool_pinned(threads: usize, cpus: Vec<usize>) -> Arc<rayon::
             .num_threads(threads.max(1))
             .thread_name(|i| format!("ticad-job-{i}"))
             .start_handler(move |i| {
+                super::IN_JOBS_POOL.with(|in_pool| in_pool.set(true));
                 if let Some(&cpu) = cpus.get(i) {
                     ticad_platform::pin_current_thread(cpu);
                 }

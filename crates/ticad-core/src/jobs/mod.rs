@@ -266,9 +266,13 @@ impl<R> JobHandle<R> {
     }
 }
 
+thread_local! {
+    pub(super) static IN_JOBS_POOL: Cell<bool> = const { Cell::new(false) };
+}
+
 fn assert_not_on_pool(method: &str) {
     assert!(
-        rayon::current_thread_index().is_none(),
+        !IN_JOBS_POOL.with(Cell::get),
         "JobHandle::{method} called from a rayon pool worker; waiting on a scheduler job from inside the pool can deadlock",
     );
 }

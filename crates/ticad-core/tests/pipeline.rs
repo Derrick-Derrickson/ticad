@@ -442,7 +442,7 @@ fn stage_class_is_used_for_its_job() {
         )],
     );
     s.set_pipeline(p.clone());
-    add_track(&mut s, 10.0);
+    // set_pipeline triggers on_commit, which already queues the BG job.
     until("bg stage running", || running.load(Ordering::SeqCst));
     let list = jobs.list();
     assert_eq!(list.len(), 1);
