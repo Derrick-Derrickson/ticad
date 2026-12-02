@@ -57,6 +57,7 @@ fn footprint(uuid: &str, sheet_file: &str, sheet_name: &str, classes: &[&str]) -
         component_class: classes.iter().map(|c| c.to_string()).collect(),
         heights: Default::default(),
         sheet_path: String::new(),
+        symbol_path: String::new(),
         uuid: uuid.into(),
     }
 }

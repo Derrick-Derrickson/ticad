@@ -121,3 +121,7 @@ matched.delete
 matched.set
 keys.bind
 keys.unbind
+netlist.apply
+netlist.plan
+ui.language
+ui.theme

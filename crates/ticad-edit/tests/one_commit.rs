@@ -172,7 +172,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("target", "pair").text("dx", "1").text("dy", "2")
         }
         "netclass.set" => Params::new().text("name", "Wide").text("settings", "clearance=0.2 width=0.3"),
-        "netlist.import" => Params::new().text("path", dir.join("wf.net").to_str().unwrap()).text("libs", dir.join("libB").to_str().unwrap()),
+        "netlist.import" | "netlist.plan" => Params::new().text("path", dir.join("wf.net").to_str().unwrap()).text("libs", dir.join("libB").to_str().unwrap()),
+        "netlist.apply" => {
+            let r = e.invoke("netlist.plan", Params::new().text("path", dir.join("wf.net").to_str().unwrap()).text("libs", dir.join("libB").to_str().unwrap()));
+            assert!(!r.is_error, "setup netlist.plan: {}", r.text);
+            Params::new()
+        }
         "rules.load_profile" => Params::new().text("file", dir.join("wf.toml").to_str().unwrap()),
         "rules.export" => Params::new().text("file", dir.join("all.kicad_dru").to_str().unwrap()),
         "rules.import" => {

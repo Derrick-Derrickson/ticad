@@ -14,7 +14,9 @@ pub mod check;
 pub mod edit;
 pub mod group;
 pub mod layers;
+pub mod lock;
 pub mod history;
+pub mod netlist;
 pub mod object;
 pub mod rules;
 pub mod route;
@@ -46,6 +48,7 @@ pub fn registry_with(plugins: Arc<script::PluginState>) -> Registry {
 pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option<&Path>) -> Registry {
     let mut reg = Registry::new();
     board::register(&mut reg).expect("board command family");
+    netlist::register(&mut reg).expect("netlist ECO command family");
     annot::register(&mut reg).expect("annotation command family");
     edit::register(&mut reg).expect("edit command family");
     history::register(&mut reg).expect("history command family");
@@ -62,6 +65,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     ui::register(&mut reg).expect("ui command family");
     stack::register(&mut reg).expect("stack command family");
     layers::register(&mut reg).expect("layer and origin command family");
+    lock::register(&mut reg).expect("lock command family");
     rules::register(&mut reg).expect("rules exchange command family");
     crate::keymap::register(&mut reg).expect("keymap command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");

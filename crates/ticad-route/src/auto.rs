@@ -331,6 +331,9 @@ pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, tar
     }
     // The start/target cells sit on our own pads: clear a small disc so we can leave/enter.
     let nl = grid.layers.len();
+    let can_via: Vec<Vec<bool>> = (0..nl)
+        .map(|a| (0..nl).map(|c| a != c && crate::via::span_for_board(b, grid.layers[a], grid.layers[c]).is_ok()).collect())
+        .collect();
     let mut blocked = grid.blocked.clone();
     let clear_r = ((route.width / 2 + 300_000) / pitch) + 1;
     for &(cx, cy) in &[(sx, sy), (tx, ty)] {
@@ -410,7 +413,7 @@ pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, tar
         }
         if grid.via_ok[cell] || (x == sx && y == sy && !start_tht) {
             for (nl2, blocked_nl2) in blocked.iter().enumerate().take(nl) {
-                if nl2 == l || blocked_nl2[cell] {
+                if nl2 == l || !can_via[l][nl2] || blocked_nl2[cell] {
                     continue;
                 }
                 let ni = idx_of(x, y, nl2);
