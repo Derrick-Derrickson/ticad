@@ -1,50 +1,50 @@
 tool_version,context,command,key,meaning,source_url
-Allegro PCB Editor 17.2,general,help,F1,Open Allegro help documentation,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Zoom Fit,F2,Fit the entire design in the canvas view,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Show Element,F4,Display properties of a selected element,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Redraw,F5,Refresh and redraw the board canvas,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Done,F6,Complete the active command,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Next,F7,Advance to the next step or selection,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Oops,F8,Undo the last step within an active command,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Cancel,F9,Cancel the active command,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Grid Toggle,F10,Toggle display of the design grid,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Zoom In,F11,Zoom in on the board canvas,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Zoom Out,F12,Zoom out on the board canvas,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,roam y -$roamInc,Up,Pan the board canvas up,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,roam y $roamInc,Down,Pan the board canvas down,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,roam x -$roamInc,Left,Pan the board canvas left,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,roam x $roamInc,Right,Pan the board canvas right,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Next,Ctrl+F2,Advance to the next step or selection,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Status,Ctrl+Shift+F5,Open the design status dialog,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,ipick 0; ipick_to_gridunit 0 +1,Ctrl+Up,Pick relative point one grid unit up,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,ipick 0; ipick_to_gridunit 0 -1,Ctrl+Down,Pick relative point one grid unit down,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,ipick 0; ipick_to_gridunit -1,Ctrl+Left,Pick relative point one grid unit left,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,ipick 0; ipick_to_gridunit +1,Ctrl+Right,Pick relative point one grid unit right,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,delete,Ctrl+D,Delete the selected objects,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,new,Ctrl+N,Create a new board design,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,open,Ctrl+O,Open an existing board design,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Property Edit,Shift+F2,Edit properties of selected objects,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Show Measure,Shift+F4,Measure distance between selected objects,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Copy,Shift+F5,Copy the selected objects,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Move,Shift+F6,Move the selected objects,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Save_As Temp,Shift+F10,Save the design as a temporary file,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Zoom Previous,Shift+F11,Return to the previous zoom view,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,Zoom World,Shift+F12,Zoom out to the full drawing extents,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,move; ipick_to_gridunit 0 +1,Shift+Up,Move selection one grid unit up,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,move; ipick_to_gridunit 0 -1,Shift+Down,Move selection one grid unit down,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,move; ipick_to_gridunit -1,Shift+Left,Move selection one grid unit left,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,general,move; ipick_to_gridunit +1,Shift+Right,Move selection one grid unit right,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,routing,Add Connect,F3,Start interactive trace routing,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,routing,Slide,Shift+F3,Slide traces or vias while maintaining connectivity,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,routing,Vertex,Shift+F9,Add or edit a vertex on a trace or shape,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,routing,bubset,Ctrl+B,Cycle trace shove and hug bubble modes,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,routing,smoothset,Ctrl+C,Cycle trace smoothing levels,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,visibility,subclass - +,+,Switch to the next active subclass layer,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,visibility,subclass --,-,Switch to the previous active subclass layer,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,visibility,Color192,Ctrl+F5,Open the color and visibility dialog,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,visibility,Layer Priority,Ctrl+F6,Open the layer priority dialog,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,visibility,Dehilight All,Shift+F7,Clear highlighting from all objects,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
-Allegro PCB Editor 17.2,visibility,Hilight Pick,Shift+F8,Highlight the picked object,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,help,F1,Open Allegro help documentation,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Zoom Fit,F2,Fit the entire design in the canvas view,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Show Element,F4,Display properties of a selected element,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Redraw,F5,Refresh and redraw the board canvas,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Done,F6,Complete the active command,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Next,F7,Advance to the next step or selection,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Oops,F8,Undo the last step within an active command,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Cancel,F9,Cancel the active command,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Grid Toggle,F10,Toggle display of the design grid,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Zoom In,F11,Zoom in on the board canvas,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Zoom Out,F12,Zoom out on the board canvas,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,roam y -$roamInc,Up,Pan the board canvas up,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,roam y $roamInc,Down,Pan the board canvas down,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,roam x -$roamInc,Left,Pan the board canvas left,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,roam x $roamInc,Right,Pan the board canvas right,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Next,Ctrl+F2,Advance to the next step or selection,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Status,Ctrl+Shift+F5,Open the design status dialog,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,ipick 0; ipick_to_gridunit 0 +1,Ctrl+Up,Pick relative point one grid unit up,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,ipick 0; ipick_to_gridunit 0 -1,Ctrl+Down,Pick relative point one grid unit down,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,ipick 0; ipick_to_gridunit -1,Ctrl+Left,Pick relative point one grid unit left,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,ipick 0; ipick_to_gridunit +1,Ctrl+Right,Pick relative point one grid unit right,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,delete,Ctrl+D,Delete the selected objects,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,new,Ctrl+N,Create a new board design,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,open,Ctrl+O,Open an existing board design,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Property Edit,Shift+F2,Edit properties of selected objects,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Show Measure,Shift+F4,Measure distance between selected objects,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Copy,Shift+F5,Copy the selected objects,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Move,Shift+F6,Move the selected objects,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Save_As Temp,Shift+F10,Save the design as a temporary file,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Zoom Previous,Shift+F11,Return to the previous zoom view,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Zoom World,Shift+F12,Zoom out to the full drawing extents,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,move; ipick_to_gridunit 0 +1,Shift+Up,Move selection one grid unit up,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,move; ipick_to_gridunit 0 -1,Shift+Down,Move selection one grid unit down,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,move; ipick_to_gridunit -1,Shift+Left,Move selection one grid unit left,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,move; ipick_to_gridunit +1,Shift+Right,Move selection one grid unit right,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),routing,Add Connect,F3,Start interactive trace routing,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),routing,Slide,Shift+F3,Slide traces or vias while maintaining connectivity,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),routing,Vertex,Shift+F9,Add or edit a vertex on a trace or shape,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),routing,bubset,Ctrl+B,Cycle trace shove and hug bubble modes,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),routing,smoothset,Ctrl+C,Cycle trace smoothing levels,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),visibility,subclass - +,+,Switch to the next active subclass layer,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),visibility,subclass --,-,Switch to the previous active subclass layer,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),visibility,Color192,Ctrl+F5,Open the color and visibility dialog,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),visibility,Layer Priority,Ctrl+F6,Open the layer priority dialog,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),visibility,Dehilight All,Shift+F7,Clear highlighting from all objects,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),visibility,Hilight Pick,Shift+F8,Highlight the picked object,https://www.ema-eda.com/wp-content/uploads/files/resources/files/ALLEGRO%201115.pdf
 Allegro X PCB Editor 24.1,3d,3DX Canvas Move Up,Up,Move up in the 3DX Canvas view,https://www.flowcad.de/datasheets/24-1-Whats-New.pdf
 Allegro X PCB Editor 24.1,3d,3DX Canvas Move Down,Down,Move down in the 3DX Canvas view,https://www.flowcad.de/datasheets/24-1-Whats-New.pdf
 Allegro X PCB Editor 24.1,3d,3DX Canvas Move Left,Left,Move left in the 3DX Canvas view,https://www.flowcad.de/datasheets/24-1-Whats-New.pdf
@@ -53,5 +53,5 @@ Allegro X PCB Editor 24.1,3d,3DX Canvas Rotate Up,Shift+Up,Rotate the 3D design 
 Allegro X PCB Editor 24.1,3d,3DX Canvas Rotate Down,Shift+Down,Rotate the 3D design downward in 3DX Canvas,https://www.flowcad.de/datasheets/24-1-Whats-New.pdf
 Allegro X PCB Editor 24.1,3d,3DX Canvas Rotate Left,Shift+Left,Rotate the 3D design left in 3DX Canvas,https://www.flowcad.de/datasheets/24-1-Whats-New.pdf
 Allegro X PCB Editor 24.1,3d,3DX Canvas Rotate Right,Shift+Right,Rotate the 3D design right in 3DX Canvas,https://www.flowcad.de/datasheets/24-1-Whats-New.pdf
-Allegro X PCB Editor 24.1,3d,3DX Canvas Zoom In,=,Zoom in inside the 3DX Canvas view,https://www.flowcad.de/datasheets/24-1-Whats-New.pdf
-Allegro X PCB Editor 24.1,3d,3DX Canvas Zoom Out,_,Zoom out inside the 3DX Canvas view,https://www.flowcad.de/datasheets/24-1-Whats-New.pdf
+Allegro X PCB Editor 24.1,3d,3DX Canvas Zoom In,_,Zoom in inside the 3DX Canvas view (source literally says '_ and = keys to zoom in and out'; = is unshifted + so polarity is ambiguous),https://www.flowcad.de/datasheets/24-1-Whats-New.pdf
+Allegro X PCB Editor 24.1,3d,3DX Canvas Zoom Out,=,Zoom out inside the 3DX Canvas view (source literally says '_ and = keys to zoom in and out'; = is unshifted + so polarity is ambiguous),https://www.flowcad.de/datasheets/24-1-Whats-New.pdf
