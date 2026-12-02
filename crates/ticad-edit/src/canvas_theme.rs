@@ -8,8 +8,15 @@ use ticad_model::LayerId;
 
 const STANDARD_DARK_TOML: &str = include_str!("../assets/themes/standard-dark.toml");
 const STANDARD_LIGHT_TOML: &str = include_str!("../assets/themes/standard-light.toml");
+const COLOUR_BLIND_DARK_TOML: &str = include_str!("../assets/themes/colour-blind-dark.toml");
+const COLOUR_BLIND_LIGHT_TOML: &str = include_str!("../assets/themes/colour-blind-light.toml");
 
-const BUILTIN_NAMES: &[&str] = &["standard-dark", "standard-light"];
+const BUILTIN_NAMES: &[&str] = &[
+    "standard-dark",
+    "standard-light",
+    "colour-blind-dark",
+    "colour-blind-light",
+];
 
 /// Whether a theme is dark or light.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -141,11 +148,25 @@ impl CanvasTheme {
         Self::from_toml_str(STANDARD_LIGHT_TOML).expect("built-in standard-light.toml is valid")
     }
 
-    /// Look up a built-in theme by canonical name (`"standard-dark"` or `"standard-light"`).
+    /// Built-in Colour-blind dark theme.
+    pub fn colour_blind_dark() -> Self {
+        Self::from_toml_str(COLOUR_BLIND_DARK_TOML)
+            .expect("built-in colour-blind-dark.toml is valid")
+    }
+
+    /// Built-in Colour-blind light theme.
+    pub fn colour_blind_light() -> Self {
+        Self::from_toml_str(COLOUR_BLIND_LIGHT_TOML)
+            .expect("built-in colour-blind-light.toml is valid")
+    }
+
+    /// Look up a built-in theme by canonical name.
     pub fn builtin(name: &str) -> Option<Self> {
         match name {
             "standard-dark" => Some(Self::standard_dark()),
             "standard-light" => Some(Self::standard_light()),
+            "colour-blind-dark" => Some(Self::colour_blind_dark()),
+            "colour-blind-light" => Some(Self::colour_blind_light()),
             _ => None,
         }
     }

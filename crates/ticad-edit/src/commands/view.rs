@@ -47,7 +47,9 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     theme.example = Some("view.theme name=standard-light".into());
     theme.read_only = true;
     let mut name_param = ParamSpec::required("name", ParamType::Text);
-    name_param.doc = "Built-in theme name: standard-dark or standard-light.".into();
+    name_param.doc =
+        "Built-in theme name: standard-dark, standard-light, colour-blind-dark, or colour-blind-light."
+            .into();
     theme.params = vec![name_param];
 
     r.register(
