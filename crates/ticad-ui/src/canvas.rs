@@ -96,6 +96,9 @@ impl CanvasRenderer {
         let mut dirty = false;
         let realloc = self.target.as_ref().is_none_or(|(t, _)| t.size != px);
         if realloc {
+            // Re-render cached layers at the new target pixel grid (e.g. after initial layout
+            // settle or pane/window resize) rather than resampling an old-size cache entry.
+            self.layer_cache.invalidate();
             let t = gpu.target(px.0, px.1);
             let id = match self.target.take() {
                 Some((_, id)) => {
