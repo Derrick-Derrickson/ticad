@@ -138,6 +138,7 @@ fn req_ui_091_follows_system_theme() {
 
 // UIG-033: no UI text smaller than 8 pt at 100 % (converted to logical px at 96 dpi).
 #[test]
+#[allow(clippy::redundant_comparisons)] // explicit dual check against PT_TO_PX formula and 10.66 px literal
 fn tokens_text_sizes_respect_minimum() {
     for tokens in [Tokens::dark(), Tokens::light()] {
         assert!(

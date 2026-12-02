@@ -49,6 +49,10 @@ const CASES: &[Case] = &[
     Case { id: "edit.repeat", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "edit.undo", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
+    Case { id: "grid.edit", pre: &["grid.add fine 0.1 0.2"], line: None },
+    Case { id: "grid.move", pre: &["grid.add fine 0.1 0.2"], line: None },
+    Case { id: "grid.remove", pre: &["grid.add fine 0.1 0.2"], line: None },
+    Case { id: "grid.set", pre: &["grid.add fine 0.1 0.2"], line: None },
     Case { id: "group.add", pre: &["group.create pair {U1UUID} {R3UUID}"], line: Some("group.add pair {C9UUID}") },
     Case { id: "group.create", pre: &[], line: Some("group.create pair {U1UUID} {R3UUID}") },
     Case { id: "group.dissolve", pre: &["group.create pair {U1UUID} {R3UUID}"], line: None },
@@ -105,6 +109,19 @@ const EXEMPT: &[(&str, &str)] = &[
 /// The command a test plugin registers: swept like the core commands.
 fn plugin_registry() -> Registry {
     let mut r = standard_registry();
+    r.prefs()
+        .register_schema(|schema| {
+            schema
+                .register(ticad_edit::prefs::SettingDef::new(
+                    "display.anti_alias",
+                    "Display",
+                    "Anti-aliasing",
+                    "Smooth edges on the 2D board canvas.",
+                    ticad_edit::prefs::PrefValue::Bool(true),
+                ))
+                .expect("register test preference");
+        })
+        .expect("register preference schema");
     let mut s = CommandSpec::new("test.plugin_echo", "Echo a text");
     s.description = "Returns the text it is given, as a plugin command does.".into();
     s.keywords = vec!["echo".into(), "test".into()];

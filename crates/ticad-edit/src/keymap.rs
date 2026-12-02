@@ -100,12 +100,11 @@ impl Key {
             "plus" => return Ok(Self::Char('+')),
             _ => {}
         }
-        if let Some(rest) = lower.strip_prefix('f') {
-            if let Ok(n) = rest.parse::<u8>() {
-                if (1..=24).contains(&n) {
-                    return Ok(Self::F(n));
-                }
-            }
+        if let Some(rest) = lower.strip_prefix('f')
+            && let Ok(n) = rest.parse::<u8>()
+            && (1..=24).contains(&n)
+        {
+            return Ok(Self::F(n));
         }
         let mut chars = trimmed.chars();
         if let (Some(ch), None) = (chars.next(), chars.next()) {
@@ -419,10 +418,10 @@ impl KeyEvent {
     }
 
     fn to_stroke(self) -> KeyStroke {
-        if let Some(ch) = self.text {
-            if !ch.is_control() {
-                return KeyStroke::new(Key::Char(ch), self.modifiers);
-            }
+        if let Some(ch) = self.text
+            && !ch.is_control()
+        {
+            return KeyStroke::new(Key::Char(ch), self.modifiers);
         }
         KeyStroke::new(self.key, self.modifiers)
     }
@@ -582,6 +581,7 @@ impl Keymap {
         self.last_press = None;
     }
 
+    #[allow(clippy::result_large_err)] // public error enum with KeySequence fields; boxing would break pattern matching
     fn validate_binding(&self, ctx: Context, seq: KeySequence, cmd: &str, allow_duplicate: bool) -> Result<(), BindError> {
         if cmd.trim().is_empty() {
             return Err(BindError::InvalidCommand("command ID cannot be empty".into()));
@@ -589,13 +589,13 @@ impl Keymap {
         if ctx == Context::TextField && seq.strokes().iter().any(|s| s.modifiers.is_unmodified_for_text()) {
             return Err(BindError::BareKeyInTextField { sequence: seq });
         }
-        if !allow_duplicate {
-            if let Some(existing_command) = self.effective.get(&(ctx, seq)) {
-                return Err(BindError::Duplicate {
-                    sequence: seq,
-                    existing_command: existing_command.clone(),
-                });
-            }
+        if !allow_duplicate
+            && let Some(existing_command) = self.effective.get(&(ctx, seq))
+        {
+            return Err(BindError::Duplicate {
+                sequence: seq,
+                existing_command: existing_command.clone(),
+            });
         }
         // Check if any existing binding in `ctx` is a strict prefix of `seq`, or `seq` is a strict prefix of it.
         for ((c, existing_seq), existing_cmd) in &self.effective {
@@ -624,6 +624,7 @@ impl Keymap {
     }
 
     /// Bind `(ctx, seq)` to `cmd`. Refuses duplicates and prefix conflicts (UIG-070).
+    #[allow(clippy::result_large_err)] // public error enum with KeySequence fields; boxing would break pattern matching
     pub fn bind(&mut self, ctx: Context, seq: KeySequence, cmd: impl Into<String>) -> Result<(), BindError> {
         let cmd = cmd.into();
         self.validate_binding(ctx, seq, &cmd, false)?;
@@ -632,6 +633,7 @@ impl Keymap {
     }
 
     /// Bind `(ctx, seq)` to `cmd`, replacing any existing binding on `(ctx, seq)` while still refusing prefix conflicts.
+    #[allow(clippy::result_large_err)] // public error enum with KeySequence fields; boxing would break pattern matching
     pub fn rebind(&mut self, ctx: Context, seq: KeySequence, cmd: impl Into<String>) -> Result<(), BindError> {
         let cmd = cmd.into();
         self.validate_binding(ctx, seq, &cmd, true)?;
@@ -687,10 +689,10 @@ impl Keymap {
     }
 
     fn resolve_inner(&mut self, event: KeyEvent, context: Context, now: Option<Instant>) -> Resolve<'_> {
-        if let (Some(timeout), Some(last), Some(now)) = (self.timeout, self.last_press, now) {
-            if now.saturating_duration_since(last) > timeout {
-                self.cancel_pending();
-            }
+        if let (Some(timeout), Some(last), Some(now)) = (self.timeout, self.last_press, now)
+            && now.saturating_duration_since(last) > timeout
+        {
+            self.cancel_pending();
         }
 
         // Unmodified keys (and Shift+char typing) never trigger shortcuts in a text field (UIG-072).

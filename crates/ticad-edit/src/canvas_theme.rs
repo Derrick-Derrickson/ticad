@@ -1,0 +1,231 @@
+//! Canvas colour themes (layer colours, overlay colours, and system-item colours) loaded from
+//! TOML, with the built-in Standard dark and Standard light themes.
+
+use crate::appearance::{Color, LayerKey};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeMap;
+use ticad_model::LayerId;
+
+const STANDARD_DARK_TOML: &str = include_str!("../assets/themes/standard-dark.toml");
+const STANDARD_LIGHT_TOML: &str = include_str!("../assets/themes/standard-light.toml");
+
+const BUILTIN_NAMES: &[&str] = &["standard-dark", "standard-light"];
+
+/// Whether a theme is dark or light.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeKind {
+    Dark,
+    Light,
+}
+
+mod hex_color {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(color: &Color, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&color.to_hex())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Color, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        Color::from_hex(&s).map_err(serde::de::Error::custom)
+    }
+}
+
+mod hex_layer_map {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(
+        map: &BTreeMap<LayerKey, Color>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut ser = serializer.serialize_map(Some(map.len()))?;
+        for (k, v) in map {
+            ser.serialize_entry(k, &v.to_hex())?;
+        }
+        ser.end()
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<LayerKey, Color>, D::Error> {
+        let raw: BTreeMap<LayerKey, String> = BTreeMap::deserialize(deserializer)?;
+        let mut out = BTreeMap::new();
+        for (k, v) in raw {
+            let color = Color::from_hex(&v).map_err(serde::de::Error::custom)?;
+            out.insert(k, color);
+        }
+        Ok(out)
+    }
+}
+
+/// Colours for board-level system items not tied to a single layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemColors {
+    #[serde(with = "hex_color")]
+    pub plated_holes: Color,
+    #[serde(with = "hex_color")]
+    pub non_plated_holes: Color,
+}
+
+/// Colours for canvas overlays (cursor, grid, selection, ratsnest, markers).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayColors {
+    #[serde(with = "hex_color")]
+    pub grid: Color,
+    #[serde(with = "hex_color")]
+    pub cursor: Color,
+    #[serde(with = "hex_color")]
+    pub selection: Color,
+    #[serde(with = "hex_color")]
+    pub hover: Color,
+    #[serde(with = "hex_color")]
+    pub ratsnest: Color,
+    #[serde(with = "hex_color")]
+    pub error: Color,
+    #[serde(with = "hex_color")]
+    pub warning: Color,
+    #[serde(with = "hex_color")]
+    pub info: Color,
+    #[serde(with = "hex_color")]
+    pub agent: Color,
+}
+
+/// Complete canvas colour theme loaded from TOML.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanvasTheme {
+    pub name: String,
+    pub title: String,
+    pub kind: ThemeKind,
+    #[serde(with = "hex_color")]
+    pub background: Color,
+    #[serde(with = "hex_color")]
+    pub default_layer: Color,
+    pub system: SystemColors,
+    pub overlay: OverlayColors,
+    #[serde(with = "hex_layer_map")]
+    layers: BTreeMap<LayerKey, Color>,
+}
+
+impl CanvasTheme {
+    /// Parse a theme from TOML.
+    pub fn from_toml_str(s: &str) -> Result<Self, toml::de::Error> {
+        toml::from_str(s)
+    }
+
+    /// Serialise the theme to deterministic TOML.
+    pub fn to_toml_string(&self) -> Result<String, toml::ser::Error> {
+        toml::to_string_pretty(self)
+    }
+
+    /// Built-in Standard dark theme (KiCad default layer colours).
+    pub fn standard_dark() -> Self {
+        Self::from_toml_str(STANDARD_DARK_TOML).expect("built-in standard-dark.toml is valid")
+    }
+
+    /// Built-in Standard light theme.
+    pub fn standard_light() -> Self {
+        Self::from_toml_str(STANDARD_LIGHT_TOML).expect("built-in standard-light.toml is valid")
+    }
+
+    /// Look up a built-in theme by canonical name (`"standard-dark"` or `"standard-light"`).
+    pub fn builtin(name: &str) -> Option<Self> {
+        match name {
+            "standard-dark" => Some(Self::standard_dark()),
+            "standard-light" => Some(Self::standard_light()),
+            _ => None,
+        }
+    }
+
+    /// Names of all built-in canvas themes.
+    pub fn builtin_names() -> &'static [&'static str] {
+        BUILTIN_NAMES
+    }
+
+    /// WCAG relative luminance of the canvas background (`0.0..=1.0`).
+    pub fn background_luminance(&self) -> f32 {
+        self.background.relative_luminance()
+    }
+
+    /// Colour for `layer`.
+    ///
+    /// Inner copper layers beyond the defined inner palette reuse inner colours in order
+    /// (UIG-044, and for the 12-inner-layer Standard palette `In13.Cu`+ repeats `In5.Cu`..`In12.Cu`).
+    pub fn layer_color(&self, layer: LayerId) -> Color {
+        if let Some(&color) = self.layers.get(&LayerKey(layer)) {
+            return color;
+        }
+        if layer.is_copper() && layer != LayerId::F_CU && layer != LayerId::B_CU {
+            let n = layer.0 / 2 - 1;
+            if n >= 13 && self.layers.contains_key(&LayerKey(LayerId::inner(12))) {
+                let reused = 5 + ((n - 13) % 8);
+                if let Some(&color) = self.layers.get(&LayerKey(LayerId::inner(reused))) {
+                    return color;
+                }
+            }
+            let max_inner = (1..=30u8)
+                .take_while(|&i| self.layers.contains_key(&LayerKey(LayerId::inner(i))))
+                .last()
+                .unwrap_or(0);
+            if max_inner > 0 {
+                let reused = 1 + ((n - 1) % max_inner);
+                if let Some(&color) = self.layers.get(&LayerKey(LayerId::inner(reused))) {
+                    return color;
+                }
+            }
+        }
+        self.default_layer
+    }
+
+    /// Iterate over all explicitly defined layer colours in deterministic order.
+    pub fn layers(&self) -> impl Iterator<Item = (LayerId, Color)> + '_ {
+        self.layers.iter().map(|(k, &v)| (k.0, v))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_round_trips_toml() {
+        for name in CanvasTheme::builtin_names() {
+            let theme = CanvasTheme::builtin(name).unwrap();
+            let toml = theme.to_toml_string().expect("serialize theme");
+            let parsed = CanvasTheme::from_toml_str(&toml).expect("deserialize theme");
+            assert_eq!(parsed, theme);
+        }
+    }
+
+    #[test]
+    fn invalid_hex_colour_is_rejected() {
+        let bad = STANDARD_DARK_TOML.replace("#C83434", "not-a-color");
+        assert!(CanvasTheme::from_toml_str(&bad).is_err());
+    }
+
+    #[test]
+    fn ten_inner_layer_theme_reuses_inner_colours_in_order() {
+        let mut theme = CanvasTheme::standard_dark();
+        theme.layers.remove(&LayerKey(LayerId::inner(11)));
+        theme.layers.remove(&LayerKey(LayerId::inner(12)));
+
+        assert_eq!(
+            theme.layer_color(LayerId::inner(11)),
+            theme.layer_color(LayerId::inner(1))
+        );
+        assert_eq!(
+            theme.layer_color(LayerId::inner(12)),
+            theme.layer_color(LayerId::inner(2))
+        );
+    }
+
+    #[test]
+    fn undefined_layer_uses_default_layer_color() {
+        for name in CanvasTheme::builtin_names() {
+            let theme = CanvasTheme::builtin(name).unwrap();
+            assert_eq!(theme.layer_color(LayerId::F_ADHES), theme.default_layer);
+            assert_eq!(theme.layer_color(LayerId::DWGS_USER), theme.default_layer);
+        }
+    }
+}

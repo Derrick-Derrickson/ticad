@@ -65,10 +65,12 @@ pub use ticad_route::{ConflictMode, CornerStyle, OptimiserEffort, Posture, Route
 /// How long a query waits for a pipeline stage before it reports a stall.
 const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+pub mod clipboard;
 pub mod command;
 pub mod eco;
 pub mod handle;
 pub mod pipeline;
+pub mod setup;
 pub mod silk;
 pub mod structure;
 pub mod variants;
@@ -228,14 +230,28 @@ impl Engine {
     /// thread, `done` runs on the commit thread when it finishes, and the reply comes then, so
     /// commits and reads go on meanwhile. Otherwise both run here.
     fn run_or_defer<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
-        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        self.run_or_defer_with(true, work, done)
+    }
+
+    /// Like [`Engine::run_or_defer`], but runs `work` on the calling or helper thread instead of
+    /// installing onto the job pool. Used when `work` queues and waits on its own scheduler job.
+    fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
+        self.run_or_defer_with(false, work, done)
+    }
+
+    fn run_or_defer_with<T: Send + 'static>(&mut self, install: bool, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
+        let jobs = install.then(|| self.jobs.get_or_insert_with(shared_jobs).clone());
+        let run = move || match jobs {
+            Some(jobs) => install_carrying_uuids(&jobs, work),
+            None => work(),
+        };
         if !self.defer_ok {
-            let out = install_carrying_uuids(&jobs, work);
+            let out = run();
             return done(self, out);
         }
         self.deferred = Some(Deferred {
             wait: Box::new(move || -> Finish {
-                let out = install_carrying_uuids(&jobs, work);
+                let out = run();
                 Box::new(move |e: &mut Engine| done(e, out))
             }),
         });
@@ -1079,7 +1095,7 @@ impl Engine {
         };
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
         let shown = dir.clone();
-        self.run_or_defer(
+        self.run_or_defer_uninstalled(
             move || run_fab_job(&jobs, snap, dir, defs),
             move |_e, out| match out {
                 Ok(files) => Reply::text(fab_message(files.as_slice(), &shown, from.as_deref(), user_count)),
@@ -1165,7 +1181,7 @@ impl Engine {
         const UNKNOWN: &str = "zone staleness is not known yet";
         let s = self.s()?;
         let pipe = s.pipeline().ok_or_else(|| EngineError(UNKNOWN.into()))?;
-        if !pipe.wait_current(std::time::Duration::from_secs(10)) {
+        if !pipe.wait_stage(ticad_zone::job::KEY, std::time::Duration::from_secs(10)) {
             return Err(EngineError(UNKNOWN.into()));
         }
         pipeline::zones::stale_in(&s.snapshot()).ok_or_else(|| EngineError(UNKNOWN.into()))
@@ -2476,17 +2492,26 @@ fn run_fab_job(
     defs: Vec<ticad_fab::framework::OutputDef>,
 ) -> Result<Vec<std::path::PathBuf>, String> {
     let registry = ticad_fab::framework::Registry::with_defaults();
+    let seq = ticad_core::uuid_sequence();
     let handle = jobs.spawn_titled(
         ticad_core::jobs::JobClass::Foreground,
         "fab.export",
         "Export fabrication outputs",
         move |ctx| {
+            let prev_seq = ticad_core::uuid_sequence();
+            ticad_core::set_uuid_sequence(seq);
             let tasks = ctx.tasks();
-            ticad_fab::framework::write_outputs_ctx(&snap, &dir, &registry, &defs, &tasks, None)
+            let res = ticad_fab::framework::write_outputs_ctx(&snap, &dir, &registry, &defs, &tasks, None);
+            let after = ticad_core::uuid_sequence();
+            ticad_core::set_uuid_sequence(prev_seq);
+            (res, after)
         },
     );
     match handle.recv() {
-        Some(Ok(res)) => res,
+        Some(Ok((res, after))) => {
+            ticad_core::set_uuid_sequence(after);
+            res
+        }
         Some(Err(_)) => Err("fabrication export panicked".into()),
         None => Err("fabrication export was cancelled".into()),
     }

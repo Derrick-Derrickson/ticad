@@ -358,6 +358,15 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
         for entry in std::fs::read_dir(dir).expect("leg directory readable") {
             let path = entry.expect("directory entry").path();
+            // Skip local history stores (.<stem>.ticad-history): entry filenames are timestamped
+            // per-machine local history, not deterministic board/fab outputs.
+            if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".ticad-history"))
+            {
+                continue;
+            }
             if path.is_dir() {
                 walk(root, &path, out);
             } else {

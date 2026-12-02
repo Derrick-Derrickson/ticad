@@ -106,6 +106,33 @@ fn view_options(e: &mut Engine, r: &Registry, net: &str) {
 #[test]
 fn commands_query_make_no_commit() {
     let (mut e, r) = setup();
+    r.prefs()
+        .register_schema(|schema| {
+            schema
+                .register(ticad_edit::prefs::SettingDef::new(
+                    "display.anti_alias",
+                    "Display",
+                    "Anti-aliasing",
+                    "Smooth edges on the 2D board canvas.",
+                    ticad_edit::prefs::PrefValue::Bool(true),
+                ))
+                .expect("register test preference");
+        })
+        .expect("register preference schema");
+    struct TempFile(std::path::PathBuf);
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let net_path = std::env::temp_dir().join(format!("ticad_commands_query_{}.net", std::process::id()));
+    let _net_guard = TempFile(net_path.clone());
+    std::fs::write(
+        &net_path,
+        "(export (version \"E\")\n  (design (source \"query\") (date \"\") (tool \"query\"))\n  (components)\n  (nets (net (code \"1\") (name \"GND\"))))\n",
+    )
+    .expect("write temp netlist");
+    let net_str = net_path.display().to_string();
     let net = e.board().unwrap().nets[1].clone();
     // The matched group that matched.check reads is defined before the loop, so the check is not a
     // refusal; the definition is a commit made here, not by the check.
@@ -131,6 +158,7 @@ fn commands_query_make_no_commit() {
         ("object.props", Params::new().text("kind", "track")),
         ("view.units", Params::new().text("unit", "mm")),
         ("view.toggle_units", Params::new()),
+        ("view.theme", Params::new().text("name", "standard-dark")),
         ("board.info", Params::new()),
         ("plugin.list", Params::new()),
         ("plugin.reload", Params::new()),
@@ -138,6 +166,15 @@ fn commands_query_make_no_commit() {
         ("rules.explain_item", Params::new().text("target", "U3.1")),
         ("rules.precedence", Params::new()),
         ("matched.check", Params::new().text("group", "wf_bus").text("values", "10.0,10.4,9.0")),
+        ("keys.bind", Params::new().text("command", "view.toggle_units").text("key", "Q")),
+        ("keys.unbind", Params::new().text("key", "Q")),
+        ("netlist.plan", Params::new().text("path", &net_str)),
+        ("prefs.get", Params::new().text("path", "display.anti_alias")),
+        ("prefs.set", Params::new().text("path", "display.anti_alias").text("value", "false")),
+        ("prefs.reset", Params::new().text("path", "display.anti_alias")),
+        ("setup.get", Params::new().text("name", "sheet.size")),
+        ("ui.theme", Params::new().text("theme", "dark")),
+        ("ui.language", Params::new().text("language", "en")),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

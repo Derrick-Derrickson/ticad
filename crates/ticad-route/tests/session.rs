@@ -80,6 +80,7 @@ fn two_net_board() -> Board {
         heights: Default::default(),
         overrides: Default::default(),
         sheet_path: String::new(),
+        symbol_path: String::new(),
         uuid: "u1".into(),
     });
     b.footprints.push(Footprint {
@@ -107,6 +108,7 @@ fn two_net_board() -> Board {
         heights: Default::default(),
         overrides: Default::default(),
         sheet_path: String::new(),
+        symbol_path: String::new(),
         uuid: "u2".into(),
     });
 

@@ -7,10 +7,10 @@ use ticad_model::*;
 
 /// Item-level properties that need board context (net and class tables, the stack); every other
 /// property name is read through the item's `Reflect` table.
-const BOARD_PROPS: [&str; 11] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint", "DiffPair", "DiffPairClass", "NetGroup", "ComponentClass"];
+pub const BOARD_PROPS: [&str; 11] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint", "DiffPair", "DiffPairClass", "NetGroup", "ComponentClass"];
 
 /// Is `name` a property a condition may read (board-aware or in some item's `Reflect` table)?
-fn is_property(name: &str) -> bool {
+pub fn is_property(name: &str) -> bool {
     fn in_table<T: Reflect>(name: &str) -> bool {
         T::property(name).is_some()
     }
