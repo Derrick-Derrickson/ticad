@@ -21,7 +21,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
-use crate::latency::LatencyProbe;
+use crate::latency::{DEFAULT_PROBE_CAPACITY, ShellLatency};
 use crate::live::{Live, Remote};
 use crate::tokens::{PortalColorScheme, ThemeMode, ThemeResolver, Tokens};
 
@@ -298,17 +298,26 @@ pub struct Shell {
     status_bar_slot: Option<RegionSlot>,
     canvas_overlay_slot: Option<CanvasOverlaySlot>,
     pub regions: RegionRects,
+    pub latency: ShellLatency,
 }
 
 impl Shell {
     pub fn new(handle: EngineHandle, live: Live) -> Self {
-        Self::with_state(ShellState::new(handle, live))
+        let report_path = live.latency_report.clone();
+        let overlay_visible = live.latency_overlay;
+        Self::with_state_and_latency(ShellState::new(handle, live), report_path, overlay_visible)
     }
 
-    pub(crate) fn with_state(state: ShellState) -> Self {
+    pub(crate) fn with_state_and_latency(
+        state: ShellState,
+        report_path: Option<PathBuf>,
+        overlay_visible: bool,
+    ) -> Self {
         let mut tiles = egui_tiles::Tiles::default();
         let canvas = tiles.insert_pane(Pane::Canvas);
         let tree = egui_tiles::Tree::new(egui::Id::unique("ticad_dock"), canvas, tiles);
+        let mut latency = ShellLatency::new(DEFAULT_PROBE_CAPACITY, report_path);
+        latency.set_overlay_visible(overlay_visible);
         Self {
             state,
             tree,
@@ -325,6 +334,7 @@ impl Shell {
             status_bar_slot: None,
             canvas_overlay_slot: None,
             regions: RegionRects::default(),
+            latency,
         }
     }
 
@@ -768,6 +778,11 @@ impl Core {
             want_canvas = wc;
             view_for_draw = vd;
             view_changed = vc;
+            if shell.latency.overlay_visible() {
+                shell
+                    .latency
+                    .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
+            }
         });
 
         let scene = shell.state.scene_for_draw(&self.gpu);
@@ -858,9 +873,6 @@ pub struct App {
     gfx: Option<Gfx>,
     pub shell: Shell,
     redraw: RedrawTracker,
-    probe: Option<(LatencyProbe, PathBuf)>,
-    events_in: u64,
-    events_out: u64,
 }
 
 impl App {
@@ -885,17 +897,16 @@ impl App {
             eprintln!("ticad-ui: open failed: {e}");
         }
         let handle = EngineHandle::spawn(engine);
-        let probe = live
-            .latency_report
-            .clone()
-            .map(|p| (LatencyProbe::new(1 << 16), p));
+        let report_path = live.latency_report.clone();
+        let overlay_visible = live.latency_overlay;
         App {
             gfx: None,
-            shell: Shell::with_state(ShellState::new_with_wake(handle, live, wake)),
+            shell: Shell::with_state_and_latency(
+                ShellState::new_with_wake(handle, live, wake),
+                report_path,
+                overlay_visible,
+            ),
             redraw: RedrawTracker::default(),
-            probe,
-            events_in: 0,
-            events_out: 0,
         }
     }
 
@@ -917,12 +928,7 @@ impl App {
                 .run(&mut self.shell, raw, &view, [g.config.width, g.config.height]);
         g.egui_state.handle_platform_output(&g.window, out);
         g.core.gpu.queue.present(frame);
-        if let Some((p, _)) = self.probe.as_mut() {
-            while self.events_out < self.events_in {
-                p.presented(self.events_out);
-                self.events_out += 1;
-            }
-        }
+        self.shell.latency.on_presented();
         self.redraw
             .record_presented(g.core.canvas_dirty, egui_repaint_zero, state_changed);
         if self.redraw.is_dirty() {
@@ -933,9 +939,7 @@ impl App {
 
 impl ApplicationHandler for App {
     fn exiting(&mut self, _el: &ActiveEventLoop) {
-        if let Some((p, path)) = &self.probe
-            && let Err(e) = p.write_report(path)
-        {
+        if let Err(e) = self.shell.latency.flush_report() {
             eprintln!("ticad gui: latency report: {e}");
         }
     }
@@ -982,22 +986,16 @@ impl ApplicationHandler for App {
             .find(|f| !f.is_srgb())
             .unwrap_or(caps.formats[0]);
         // UIG-109: lowest-latency present mode (mailbox, else immediate, else FIFO with frame latency 1).
-        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
-            wgpu::PresentMode::Mailbox
-        } else if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
-            wgpu::PresentMode::Immediate
-        } else {
-            wgpu::PresentMode::Fifo
-        };
+        let present = crate::present::select_present_mode(&caps.present_modes);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             width: size.width.max(1),
             height: size.height.max(1),
-            present_mode,
+            present_mode: present.mode,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
-            desired_maximum_frame_latency: 1,
+            desired_maximum_frame_latency: present.desired_maximum_frame_latency,
             color_space: Default::default(),
         };
         surface.configure(&device, &config);
@@ -1039,9 +1037,8 @@ impl ApplicationHandler for App {
                 | WindowEvent::PanGesture { .. }
                 | WindowEvent::Touch(_)
         );
-        if let (Some((p, _)), true) = (self.probe.as_mut(), is_input) {
-            p.input(self.events_in);
-            self.events_in += 1;
+        if is_input {
+            self.shell.latency.on_input();
         }
         match event {
             WindowEvent::CloseRequested => el.exit(),
@@ -1123,6 +1120,14 @@ pub struct HeadlessShell {
 
 impl HeadlessShell {
     pub fn new(board: Option<PathBuf>, size: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_with_live(board, size, Live::default())
+    }
+
+    pub fn new_with_live(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        live: Live,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let gpu = Gpu::new(None)?;
         let mut engine = ticad_dsl::front_end_engine();
         if let Some(p) = board {
@@ -1148,13 +1153,15 @@ impl HeadlessShell {
         let core = Core::new_with_mode(gpu, fmt, ThemeMode::Dark);
         let woken = Arc::new(AtomicBool::new(false));
         let wake_flag = woken.clone();
+        let report_path = live.latency_report.clone();
+        let overlay_visible = live.latency_overlay;
         let state = ShellState::new_with_wake_and_resolver(
             handle,
-            Live::default(),
+            live,
             Arc::new(move || wake_flag.store(true, Ordering::Release)),
             ThemeResolver::fixed(PortalColorScheme::PreferDark),
         );
-        let shell = Shell::with_state(state);
+        let shell = Shell::with_state_and_latency(state, report_path, overlay_visible);
         Ok(Self {
             core,
             shell,
@@ -1232,6 +1239,7 @@ impl HeadlessShell {
 
     /// Deliver one input event and present the resulting frame.
     pub fn step_input(&mut self, event: egui::Event, time: Duration) -> bool {
+        self.shell.latency.on_input();
         self.redraw.mark_input();
         if !self.redraw.take_should_draw() {
             return false;
@@ -1254,6 +1262,7 @@ impl HeadlessShell {
         let (_out, egui_repaint_zero) =
             self.core
                 .run(&mut self.shell, raw, &self.view, self.size);
+        self.shell.latency.on_presented();
         self.redraw
             .record_presented(self.core.canvas_dirty, egui_repaint_zero, state_changed);
     }
