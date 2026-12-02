@@ -1,0 +1,569 @@
+//! Background journal writer service thread and board replay (REQ_UI_180, ARCH_IO_006).
+//!
+//! Receives [`ChangeSet`]s from the commit thread over an `mpsc` channel, encodes their
+//! operations with [`ticad_core::ops_codec`], appends to [`Journal`], and fsyncs on a
+//! group-commit window (target 250 ms, <= 1 s). Neither the UI thread nor the commit thread ever
+//! writes to or waits on the journal file.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use ticad_core::{ops, ops_codec, ChangeSet};
+use ticad_model::Board;
+use ticad_project::{
+    board_hash, Journal, JournalError, JournalFs, RealJournalFs, RecordPayload,
+};
+
+/// Default group-commit batch window in milliseconds (target 250 ms, well under 1 s).
+pub const DEFAULT_BATCH_WINDOW_MS: u64 = 250;
+
+enum CtrlMsg {
+    Wake,
+    ToolState {
+        tool: String,
+        steps: Vec<u8>,
+    },
+    Tick(Option<Sender<()>>),
+    Flush(Sender<()>),
+    Compact {
+        board_hash: [u8; 32],
+        rev: u64,
+        ack: Sender<Result<(), String>>,
+    },
+    CleanClose(Sender<Result<(), String>>),
+    Shutdown(Sender<()>),
+}
+
+/// Handle to the background `ticad-journal` service thread.
+pub struct JournalWriter {
+    ctrl_tx: Option<Sender<CtrlMsg>>,
+    size_bytes: Arc<AtomicU64>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl JournalWriter {
+    /// Start the journal writer service thread for `board_path` using the real filesystem and
+    /// system clock, with the default 250 ms group-commit window.
+    pub fn start(
+        board_path: PathBuf,
+        initial_hash: [u8; 32],
+        start_rev: u64,
+        change_rx: Receiver<Arc<ChangeSet>>,
+    ) -> Result<Self, JournalError> {
+        Self::start_with(
+            board_path,
+            initial_hash,
+            start_rev,
+            change_rx,
+            Arc::new(RealJournalFs),
+            Arc::new(system_clock_ms),
+            DEFAULT_BATCH_WINDOW_MS,
+        )
+    }
+
+    /// Start the journal writer service thread, subscribing to `session` with an automatic
+    /// wakeup callback so the writer blocks with zero polling while idle.
+    pub fn start_with_session(
+        board_path: PathBuf,
+        initial_hash: [u8; 32],
+        start_rev: u64,
+        session: &mut ticad_core::Session,
+        fs: Arc<dyn JournalFs>,
+        clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+        batch_window_ms: u64,
+    ) -> Result<Self, JournalError> {
+        let (ctrl_tx, ctrl_rx) = mpsc::channel();
+        let wake_tx = ctrl_tx.clone();
+        let change_rx = session.subscribe_wake(Arc::new(move || {
+            let _ = wake_tx.send(CtrlMsg::Wake);
+        }));
+        Self::start_inner(
+            board_path,
+            initial_hash,
+            start_rev,
+            change_rx,
+            ctrl_tx,
+            ctrl_rx,
+            fs,
+            clock,
+            batch_window_ms,
+        )
+    }
+
+    /// Start the journal writer service thread with an injected [`JournalFs`], clock, and batch
+    /// window (for deterministic testing without sleeping).
+    pub fn start_with(
+        board_path: PathBuf,
+        initial_hash: [u8; 32],
+        start_rev: u64,
+        change_rx: Receiver<Arc<ChangeSet>>,
+        fs: Arc<dyn JournalFs>,
+        clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+        batch_window_ms: u64,
+    ) -> Result<Self, JournalError> {
+        let (ctrl_tx, ctrl_rx) = mpsc::channel();
+        Self::start_inner(
+            board_path,
+            initial_hash,
+            start_rev,
+            change_rx,
+            ctrl_tx,
+            ctrl_rx,
+            fs,
+            clock,
+            batch_window_ms,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_inner(
+        board_path: PathBuf,
+        initial_hash: [u8; 32],
+        start_rev: u64,
+        change_rx: Receiver<Arc<ChangeSet>>,
+        ctrl_tx: Sender<CtrlMsg>,
+        ctrl_rx: Receiver<CtrlMsg>,
+        fs: Arc<dyn JournalFs>,
+        clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+        batch_window_ms: u64,
+    ) -> Result<Self, JournalError> {
+        let (init_tx, init_rx) = mpsc::channel::<Result<u64, JournalError>>();
+        let size_bytes = Arc::new(AtomicU64::new(0));
+        let size_shared = size_bytes.clone();
+
+        let thread = thread::Builder::new()
+            .name("ticad-journal".into())
+            .spawn(move || {
+                let mut journal =
+                    match Journal::open_for_append_with_fs(&board_path, initial_hash, start_rev, fs.clone())
+                    {
+                        Ok(j) => {
+                            let sz = j.size_bytes();
+                            size_shared.store(sz, Ordering::Relaxed);
+                            let _ = init_tx.send(Ok(sz));
+                            j
+                        }
+                        Err(e) => {
+                            let _ = init_tx.send(Err(e));
+                            return;
+                        }
+                    };
+
+                run_writer_loop(
+                    &mut journal,
+                    &board_path,
+                    fs.as_ref(),
+                    &change_rx,
+                    &ctrl_rx,
+                    clock.as_ref(),
+                    batch_window_ms,
+                    &size_shared,
+                );
+            })
+            .expect("start ticad-journal thread");
+
+        match init_rx.recv() {
+            Ok(Ok(sz)) => {
+                size_bytes.store(sz, Ordering::Relaxed);
+                Ok(Self {
+                    ctrl_tx: Some(ctrl_tx),
+                    size_bytes,
+                    thread: Some(thread),
+                })
+            }
+            Ok(Err(e)) => {
+                let _ = thread.join();
+                Err(e)
+            }
+            Err(_) => {
+                let _ = thread.join();
+                Err(JournalError::CorruptHeader(
+                    "journal writer thread exited during startup".into(),
+                ))
+            }
+        }
+    }
+
+    /// Record an in-progress tool state (T2.581). Non-blocking.
+    pub fn send_tool_state(&self, tool: String, steps: Vec<u8>) {
+        if let Some(tx) = &self.ctrl_tx {
+            let _ = tx.send(CtrlMsg::ToolState { tool, steps });
+        }
+    }
+
+    /// Advance the writer's group-commit check against the current clock and wait until
+    /// queued commits up to this point have been processed.
+    pub fn tick(&self) {
+        if let Some(ctrl) = &self.ctrl_tx {
+            let (tx, rx) = mpsc::channel();
+            if ctrl.send(CtrlMsg::Tick(Some(tx))).is_ok() {
+                let _ = rx.recv();
+            }
+        }
+    }
+
+    /// Drain all queued commits and fsync them to disk.
+    pub fn flush(&self) {
+        if let Some(ctrl) = &self.ctrl_tx {
+            let (tx, rx) = mpsc::channel();
+            if ctrl.send(CtrlMsg::Flush(tx)).is_ok() {
+                let _ = rx.recv();
+            }
+        }
+    }
+
+    /// Compact the journal to a fresh header matching `new_board_hash` and `new_rev`.
+    pub fn compact(&self, new_board_hash: [u8; 32], new_rev: u64) -> Result<(), String> {
+        let ctrl = self
+            .ctrl_tx
+            .as_ref()
+            .ok_or_else(|| "journal writer stopped".to_owned())?;
+        let (tx, rx) = mpsc::channel();
+        ctrl.send(CtrlMsg::Compact {
+            board_hash: new_board_hash,
+            rev: new_rev,
+            ack: tx,
+        })
+        .map_err(|e| e.to_string())?;
+        rx.recv().map_err(|e| e.to_string())?
+    }
+
+    /// Remove the journal file on a clean close with nothing unsaved, and stop the thread.
+    pub fn clean_close(mut self) -> Result<(), String> {
+        let res = if let Some(ctrl) = self.ctrl_tx.take() {
+            let (tx, rx) = mpsc::channel();
+            if ctrl.send(CtrlMsg::CleanClose(tx)).is_ok() {
+                rx.recv().map_err(|e| e.to_string())?
+            } else {
+                Ok(())
+            }
+        } else {
+            Ok(())
+        };
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+        res
+    }
+
+    /// Current journal file size in bytes (for status bar details).
+    pub fn size_bytes(&self) -> u64 {
+        self.size_bytes.load(Ordering::Relaxed)
+    }
+
+    /// Shared atomic journal size in bytes so lock-free readers can observe updates without
+    /// querying the commit thread.
+    pub fn size_bytes_atomic(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.size_bytes)
+    }
+}
+
+impl Drop for JournalWriter {
+    fn drop(&mut self) {
+        if let Some(ctrl) = self.ctrl_tx.take() {
+            let (tx, rx) = mpsc::channel();
+            if ctrl.send(CtrlMsg::Shutdown(tx)).is_ok() {
+                let _ = rx.recv();
+            }
+            drop(ctrl);
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_writer_loop(
+    journal: &mut Journal,
+    board_path: &Path,
+    fs: &dyn JournalFs,
+    change_rx: &Receiver<Arc<ChangeSet>>,
+    ctrl_rx: &Receiver<CtrlMsg>,
+    clock: &dyn Fn() -> u64,
+    batch_window_ms: u64,
+    size_shared: &AtomicU64,
+) {
+    let mut pending_since: Option<u64> = None;
+
+    let drain_changes = |journal: &mut Journal,
+                         pending_since: &mut Option<u64>,
+                         disconnected: &mut bool| {
+        loop {
+            match change_rx.try_recv() {
+                Ok(cs) => {
+                    append_changeset(journal, &cs, clock(), pending_since, size_shared);
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    *disconnected = true;
+                    break;
+                }
+            }
+        }
+    };
+
+    let handle_ctrl = |msg: CtrlMsg,
+                       journal: &mut Journal,
+                       pending_since: &mut Option<u64>,
+                       disconnected: &mut bool|
+     -> bool {
+        match msg {
+            CtrlMsg::Wake => {}
+            CtrlMsg::ToolState { tool, steps } => {
+                let now = clock();
+                let rec = RecordPayload::ToolState {
+                    timestamp_ms: now,
+                    tool,
+                    steps,
+                };
+                if journal.append_record(&rec).is_ok() {
+                    size_shared.store(journal.size_bytes(), Ordering::Relaxed);
+                    if pending_since.is_none() {
+                        *pending_since = Some(now);
+                    }
+                }
+            }
+            CtrlMsg::Tick(ack) => {
+                drain_changes(journal, pending_since, disconnected);
+                if let Some(t0) = *pending_since {
+                    let now = clock();
+                    if now.saturating_sub(t0) >= batch_window_ms {
+                        let _ = journal.flush_and_sync();
+                        *pending_since = None;
+                    }
+                }
+                if let Some(tx) = ack {
+                    let _ = tx.send(());
+                }
+            }
+            CtrlMsg::Flush(ack) => {
+                drain_changes(journal, pending_since, disconnected);
+                if pending_since.is_some() {
+                    let _ = journal.flush_and_sync();
+                    *pending_since = None;
+                }
+                let _ = ack.send(());
+            }
+            CtrlMsg::Compact {
+                board_hash,
+                rev,
+                ack,
+            } => {
+                while change_rx.try_recv().is_ok() {}
+                *pending_since = None;
+                let res = journal
+                    .compact(board_hash, rev)
+                    .map_err(|e| e.to_string());
+                size_shared.store(journal.size_bytes(), Ordering::Relaxed);
+                let _ = ack.send(res);
+            }
+            CtrlMsg::CleanClose(ack) => {
+                let res = Journal::remove_with_fs(board_path, fs).map_err(|e| e.to_string());
+                size_shared.store(0, Ordering::Relaxed);
+                let _ = ack.send(res);
+                return true;
+            }
+            CtrlMsg::Shutdown(ack) => {
+                drain_changes(journal, pending_since, disconnected);
+                if pending_since.is_some() {
+                    let _ = journal.flush_and_sync();
+                    *pending_since = None;
+                }
+                let _ = ack.send(());
+                return true;
+            }
+        }
+        false
+    };
+
+    loop {
+        let mut disconnected = false;
+        drain_changes(journal, &mut pending_since, &mut disconnected);
+
+        while let Ok(msg) = ctrl_rx.try_recv() {
+            if handle_ctrl(msg, journal, &mut pending_since, &mut disconnected) {
+                return;
+            }
+        }
+
+        if let Some(t0) = pending_since {
+            let now = clock();
+            if now.saturating_sub(t0) >= batch_window_ms {
+                let _ = journal.flush_and_sync();
+                pending_since = None;
+            }
+        }
+
+        if disconnected {
+            if pending_since.is_some() {
+                let _ = journal.flush_and_sync();
+            }
+            return;
+        }
+
+        match pending_since {
+            None => match ctrl_rx.recv() {
+                Ok(msg) => {
+                    if handle_ctrl(msg, journal, &mut pending_since, &mut disconnected) {
+                        return;
+                    }
+                }
+                Err(_) => {
+                    drain_changes(journal, &mut pending_since, &mut disconnected);
+                    if pending_since.is_some() {
+                        let _ = journal.flush_and_sync();
+                    }
+                    return;
+                }
+            },
+            Some(t0) => {
+                let remaining = batch_window_ms.saturating_sub(clock().saturating_sub(t0));
+                match ctrl_rx.recv_timeout(Duration::from_millis(remaining)) {
+                    Ok(msg) => {
+                        if handle_ctrl(msg, journal, &mut pending_since, &mut disconnected) {
+                            return;
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        drain_changes(journal, &mut pending_since, &mut disconnected);
+                        if pending_since.is_some() {
+                            let _ = journal.flush_and_sync();
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn append_changeset(
+    journal: &mut Journal,
+    cs: &ChangeSet,
+    now: u64,
+    pending_since: &mut Option<u64>,
+    size_shared: &AtomicU64,
+) {
+    let rec = if let Some(ref board_kicad) = cs.whole_board_kicad {
+        RecordPayload::WholeBoard {
+            rev: cs.rev,
+            timestamp_ms: now,
+            board_kicad: board_kicad.clone(),
+        }
+    } else if !cs.ops.is_empty() || !cs.added_nets.is_empty() || cs.removed_nets > 0 {
+        let Ok(encoded) = ops_codec::encode_commit(&cs.ops, &cs.added_nets, cs.removed_nets)
+        else {
+            return;
+        };
+        RecordPayload::Commit {
+            rev: cs.rev,
+            timestamp_ms: now,
+            author: cs.author,
+            title: cs.title.clone(),
+            ops: encoded,
+        }
+    } else {
+        return;
+    };
+    if journal.append_record(&rec).is_ok() {
+        size_shared.store(journal.size_bytes(), Ordering::Relaxed);
+        if pending_since.is_none() {
+            *pending_since = Some(now);
+        }
+    }
+}
+
+/// Result of replaying a recovery journal onto a saved board.
+#[derive(Clone, Debug)]
+pub struct ReplayResult {
+    pub board: Board,
+    pub commits_replayed: usize,
+    pub last_tool_state: Option<(String, Vec<u8>)>,
+}
+
+#[derive(Debug)]
+pub enum JournalReplayError {
+    Journal(JournalError),
+    Codec(ops_codec::CodecError),
+    Op(ops::OpError),
+}
+
+impl fmt::Display for JournalReplayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            JournalReplayError::Journal(e) => e.fmt(f),
+            JournalReplayError::Codec(e) => e.fmt(f),
+            JournalReplayError::Op(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for JournalReplayError {}
+
+/// Replay all valid commits from the journal beside `board_path` onto `saved_board`, stopping
+/// cleanly at any torn or corrupt trailing record.
+pub fn replay_journal_on_board(
+    board_path: &Path,
+    saved_board_bytes: &[u8],
+    mut saved_board: Board,
+) -> Result<Option<ReplayResult>, JournalReplayError> {
+    let expected_hash = board_hash(saved_board_bytes);
+    let Some((_, records)) =
+        Journal::read_records(board_path, expected_hash).map_err(JournalReplayError::Journal)?
+    else {
+        return Ok(None);
+    };
+
+    let mut commits_replayed = 0usize;
+    let mut last_tool_state = None;
+    for rec in records {
+        match rec {
+            RecordPayload::Commit { ops, .. } => {
+                let decoded = ops_codec::decode_commit(&ops).map_err(JournalReplayError::Codec)?;
+                for name in &decoded.added_nets {
+                    saved_board.intern_net(name);
+                }
+                for op in decoded.ops {
+                    ops::apply(&mut saved_board, op).map_err(JournalReplayError::Op)?;
+                }
+                if decoded.removed_nets > 0 {
+                    saved_board
+                        .truncate_nets(saved_board.nets.len().saturating_sub(decoded.removed_nets));
+                }
+                ticad_model::annot::dimension::refresh_all(&mut saved_board);
+                ticad_model::annot::leader::refresh_all(&mut saved_board);
+                ticad_model::annot::table_gen::refresh_all(&mut saved_board);
+                commits_replayed += 1;
+            }
+            RecordPayload::WholeBoard { board_kicad, .. } => {
+                let tree = ticad_sexpr::parse(&board_kicad)
+                    .map_err(|e| JournalReplayError::Journal(JournalError::Replay(e.to_string())))?;
+                saved_board = ticad_model::read::board_from_tree(&tree, Some(board_path))
+                    .map_err(|e| JournalReplayError::Journal(JournalError::Replay(e.to_string())))?;
+                commits_replayed += 1;
+            }
+            RecordPayload::ToolState { tool, steps, .. } => {
+                last_tool_state = Some((tool, steps));
+            }
+        }
+    }
+
+    Ok(Some(ReplayResult {
+        board: saved_board,
+        commits_replayed,
+        last_tool_state,
+    }))
+}
+
+/// System wall-clock time in milliseconds since the Unix epoch.
+pub fn system_clock_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}

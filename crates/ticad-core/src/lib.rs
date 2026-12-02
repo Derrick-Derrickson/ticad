@@ -8,6 +8,7 @@ pub mod latency;
 pub mod lock;
 pub mod netfile;
 pub mod ops;
+pub mod ops_codec;
 pub mod pipeline;
 pub mod repair;
 pub mod save;

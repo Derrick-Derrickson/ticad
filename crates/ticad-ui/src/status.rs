@@ -69,6 +69,7 @@ pub struct StatusBarState {
     pub pending_keys: Option<String>,
     pub unrouted_count: Option<usize>,
     pub live_indicator: Option<String>,
+    pub journal_bytes: Option<u64>,
     pub software_renderer: bool,
     pub transient: Option<TransientMessage>,
     pub jobs: Vec<JobProgress>,
@@ -87,6 +88,7 @@ impl Default for StatusBarState {
             pending_keys: None,
             unrouted_count: None,
             live_indicator: None,
+            journal_bytes: None,
             software_renderer: false,
             transient: None,
             jobs: Vec::new(),
@@ -268,6 +270,13 @@ impl StatusBarState {
 
             // Right-aligned indicators and background job progress (UIG-024, UIG-110)
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if let Some(bytes) = self.journal_bytes {
+                    ui.label(
+                        RichText::new(format_journal_size(bytes))
+                            .font(tokens.text_small.clone())
+                            .color(tokens.fg_inactive),
+                    );
+                }
                 if self.software_renderer {
                     let sw_text = crate::tr!(
                         "status-software-renderer",
@@ -324,6 +333,28 @@ fn unit_precision(unit: LengthUnit) -> u32 {
     match unit {
         LengthUnit::Mm | LengthUnit::In => 2,
         LengthUnit::Mil | LengthUnit::Um => 1,
+    }
+}
+
+fn format_journal_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        crate::tr!(
+            "status-journal-mb",
+            context: "Active recovery journal size in megabytes in the status bar",
+            size = format!("{:.1}", bytes as f64 / (1024.0 * 1024.0))
+        )
+    } else if bytes >= 1024 {
+        crate::tr!(
+            "status-journal-kb",
+            context: "Active recovery journal size in kilobytes in the status bar",
+            size = format!("{:.1}", bytes as f64 / 1024.0)
+        )
+    } else {
+        crate::tr!(
+            "status-journal-b",
+            context: "Active recovery journal size in bytes in the status bar",
+            size = bytes
+        )
     }
 }
 
