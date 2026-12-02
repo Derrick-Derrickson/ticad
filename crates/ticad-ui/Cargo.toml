@@ -9,6 +9,7 @@ ticad-engine = { path = "../ticad-engine" }
 ticad-render = { path = "../ticad-render" }
 ticad-model = { path = "../ticad-model" }
 ticad-dsl = { path = "../ticad-dsl" }
+ticad-edit = { path = "../ticad-edit" }
 ticad-agent = { path = "../ticad-agent" }
 ticad-core = { path = "../ticad-core" }
 wgpu = "30"
