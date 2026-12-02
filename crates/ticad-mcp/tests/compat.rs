@@ -211,8 +211,14 @@ fn mcp_call_results_unchanged_on_corpus() {
     let dir = ScratchDir(std::env::temp_dir().join(format!("ticad-mcp-compat-{}", std::process::id())));
     std::fs::create_dir_all(&dir.0).expect("scratch directory");
     // The board and its project files are copied: a command may save them or write the project.
+    // The .kicad_prl (local view settings) is optional: KiCad's demo packages, which CI builds the
+    // corpus from, do not ship it.
     for ext in ["kicad_pcb", "kicad_pro", "kicad_prl"] {
-        std::fs::copy(corpus_dir().join(format!("ecc83-pp.{ext}")), dir.0.join(format!("ecc83-pp.{ext}"))).expect("copy corpus board");
+        let src = corpus_dir().join(format!("ecc83-pp.{ext}"));
+        if ext == "kicad_prl" && !src.exists() {
+            continue;
+        }
+        std::fs::copy(&src, dir.0.join(format!("ecc83-pp.{ext}"))).expect("copy corpus board");
     }
     // Input files of the sequence (a placement table, a netlist), written into the scratch directory.
     for (name, text) in golden["files"].as_object().expect("files") {
