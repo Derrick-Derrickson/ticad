@@ -5,8 +5,9 @@
 
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::{Params, Value};
-use ticad_engine::{Engine, EngineError, Reply};
-use ticad_model::units::{to_mm, Point};
+use ticad_engine::{Engine, EngineError, Reply, ViaChoice, WidthChoice};
+use ticad_model::numeric::{parse_length, LengthUnit};
+use ticad_model::units::{fmt_mm, to_mm, Nm, Point};
 
 fn rp(r: Result<Reply, EngineError>) -> Reply {
     r.unwrap_or_else(|e| Reply::error(e.0))
@@ -232,6 +233,9 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 text("mode").doc("Conflict mode: \"reject\", \"stop\", \"ignore\", \"walkaround\", or \"shove\"."),
                 text("corner").doc("Corner style: \"45\" (default), \"90\", \"any\", \"arc45\", or \"arc90\"."),
                 text("posture").doc("Two-segment posture: \"auto\" (default), \"diagonal_first\", or \"straight_first\"."),
+                text("width").doc("Track width: \"rule\" (default, from netclass) or a length in mm (e.g. \"0.25\")."),
+                text("via").doc("Via size/drill: \"rule\" (default, from netclass) or \"<size>/<drill>\" in mm (e.g. \"0.6/0.3\")."),
+                text("arc_radius").doc("Corner arc radius for arc45/arc90: \"auto\" (default) or a length in mm."),
                 ParamSpec::optional_keep("shove_vias", ParamType::Bool).doc("Allow shoving vias in shove mode (default true)."),
                 ParamSpec::optional_keep("loop_removal", ParamType::Bool).doc("Remove redundant same-net loops automatically (default true)."),
                 text("optimiser").doc("Live route optimiser effort: \"off\", \"low\", \"medium\" (default), or \"high\"."),
@@ -285,6 +289,49 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_width_choice(s: &str) -> Result<WidthChoice, String> {
+    let t = s.trim();
+    if t.eq_ignore_ascii_case("rule") || t.eq_ignore_ascii_case("auto") {
+        return Ok(WidthChoice::Rule);
+    }
+    let nm = parse_length(t, LengthUnit::Mm).map_err(|e| format!("invalid width '{s}': {e}"))?;
+    if nm <= 0 {
+        return Err(format!("width must be positive, got '{s}'"));
+    }
+    Ok(WidthChoice::Fixed(nm))
+}
+
+fn parse_via_choice(s: &str) -> Result<ViaChoice, String> {
+    let t = s.trim();
+    if t.eq_ignore_ascii_case("rule") || t.eq_ignore_ascii_case("auto") {
+        return Ok(ViaChoice::Rule);
+    }
+    let Some((sz, dr)) = t.split_once('/') else {
+        return Err(format!("invalid via '{s}' (expected 'rule' or '<size>/<drill>' in mm, e.g. '0.6/0.3')"));
+    };
+    let size = parse_length(sz.trim(), LengthUnit::Mm).map_err(|e| format!("invalid via size '{sz}': {e}"))?;
+    let drill = parse_length(dr.trim(), LengthUnit::Mm).map_err(|e| format!("invalid via drill '{dr}': {e}"))?;
+    if size <= 0 || drill <= 0 {
+        return Err(format!("via size and drill must be positive, got '{s}'"));
+    }
+    if drill >= size {
+        return Err(format!("via drill must be smaller than size, got '{s}'"));
+    }
+    Ok(ViaChoice::Fixed { size, drill })
+}
+
+fn parse_arc_radius(s: &str) -> Result<Option<Nm>, String> {
+    let t = s.trim();
+    if t.eq_ignore_ascii_case("auto") || t.eq_ignore_ascii_case("none") || t.eq_ignore_ascii_case("rule") {
+        return Ok(None);
+    }
+    let nm = parse_length(t, LengthUnit::Mm).map_err(|e| format!("invalid arc_radius '{s}': {e}"))?;
+    if nm <= 0 {
+        return Err(format!("arc_radius must be positive, got '{s}'"));
+    }
+    Ok(Some(nm))
+}
+
 fn options(e: &mut Engine, p: &Params) -> Reply {
     let (images, terse) = (p.bool("images"), p.bool("terse"));
     let (tokens, px) = (p.int("image_tokens"), p.int("terse_px"));
@@ -307,6 +354,18 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
         Err(err) => return Reply::error(format!("route.options: {err}")),
     };
     let parsed_optimiser = match opt(p, "optimiser").map(ticad_engine::OptimiserEffort::parse).transpose() {
+        Ok(v) => v,
+        Err(err) => return Reply::error(format!("route.options: {err}")),
+    };
+    let parsed_width = match opt(p, "width").map(parse_width_choice).transpose() {
+        Ok(v) => v,
+        Err(err) => return Reply::error(format!("route.options: {err}")),
+    };
+    let parsed_via = match opt(p, "via").map(parse_via_choice).transpose() {
+        Ok(v) => v,
+        Err(err) => return Reply::error(format!("route.options: {err}")),
+    };
+    let parsed_arc_radius = match opt(p, "arc_radius").map(parse_arc_radius).transpose() {
         Ok(v) => v,
         Err(err) => return Reply::error(format!("route.options: {err}")),
     };
@@ -340,6 +399,9 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
         || parsed_corner.is_some()
         || parsed_posture.is_some()
         || parsed_optimiser.is_some()
+        || parsed_width.is_some()
+        || parsed_via.is_some()
+        || parsed_arc_radius.is_some()
         || parsed_shove_vias.is_some()
         || parsed_loop_removal.is_some();
     if let Some(m) = parsed_mode {
@@ -350,6 +412,15 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
     }
     if let Some(po) = parsed_posture {
         e.route_settings.posture = po;
+    }
+    if let Some(w) = parsed_width {
+        e.route_settings.width_choice = w;
+    }
+    if let Some(v) = parsed_via {
+        e.route_settings.via_choice = v;
+    }
+    if let Some(ar) = parsed_arc_radius {
+        e.route_settings.arc_radius = ar;
     }
     if let Some(o) = parsed_optimiser {
         e.route_settings.optimiser_effort = o;
@@ -370,11 +441,23 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
         },
         None => String::new(),
     };
-    let settings_note = if settings_changed {
+    let settings_note = if settings_changed || p.0.is_empty() {
         let s = &e.route_settings;
+        let width_s = match s.width_choice {
+            WidthChoice::Rule => "rule".into(),
+            WidthChoice::Fixed(w) => format!("{}mm", fmt_mm(w)),
+        };
+        let via_s = match s.via_choice {
+            ViaChoice::Rule => "rule".into(),
+            ViaChoice::Fixed { size, drill } => format!("{}/{}mm", fmt_mm(size), fmt_mm(drill)),
+        };
+        let arc_s = match s.arc_radius {
+            None => "auto".into(),
+            Some(r) => format!("{}mm", fmt_mm(r)),
+        };
         format!(
-            "\nsettings: mode={} corner={} posture={} shove_vias={} loop_removal={} optimiser={}",
-            s.conflict_mode, s.corner_style, s.posture, s.shove_vias, s.loop_removal, s.optimiser_effort
+            "\nsettings: mode={} corner={} posture={} width={} via={} arc_radius={} shove_vias={} loop_removal={} optimiser={}",
+            s.conflict_mode, s.corner_style, s.posture, width_s, via_s, arc_s, s.shove_vias, s.loop_removal, s.optimiser_effort
         )
     } else {
         String::new()

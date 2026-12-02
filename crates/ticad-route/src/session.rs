@@ -280,6 +280,11 @@ impl Route {
         self.snapshot.as_ref()
     }
 
+    /// Replace the attached snapshot (e.g. after a shove commit advances the board revision).
+    pub fn set_snapshot(&mut self, snap: Arc<Snapshot>) {
+        self.snapshot = Some(snap);
+    }
+
     /// Required clearance between the new `prim` (an item of kind `me`: a via or a track) and `other`.
     fn clearance_for(&self, b: &Board, res: &ticad_rules::Resolver, me: ItemRef, prim: &Prim, other: &ticad_geom::CopperItem, layer: LayerId) -> Nm {
         let me = ticad_rules::Subject { item: me, net: self.net, prims: std::slice::from_ref(prim) };
@@ -580,7 +585,7 @@ impl Route {
             let d = ticad_geom::prim::pt_seg(hp, vp, vp) - r - self.via_drill as f64 / 2.0;
             if d < 0.0 {
                 return Outcome::Rejected {
-                    blocker: Blocker { item: None, what: "pending via hole".into(), required: min_h2h as Nm, actual: 0, at: self.head },
+                    blocker: Blocker { item: None, what: "pending via hole".into(), required: 0, actual: 0, at: self.head },
                     furthest: self.head,
                 };
             }
