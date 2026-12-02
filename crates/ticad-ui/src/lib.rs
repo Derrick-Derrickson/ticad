@@ -3,6 +3,7 @@
 //! snapshot; every board change is a registry command sent to the commit thread (ARCH_CORE_005).
 
 pub mod app;
+pub mod canvas;
 pub mod i18n;
 pub mod latency;
 mod live;

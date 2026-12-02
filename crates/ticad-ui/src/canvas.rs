@@ -1,0 +1,578 @@
+//! Board canvas widget: composited layer rendering, overlay pass, pointer-to-board tool
+//! dispatch, wheel zoom, middle-drag pan, and UIG-041 focus frame (ARCH_UI_001, ARCH_UI_005,
+//! ARCH_REND_002).
+
+use crate::app::{CanvasOverlaySlot, ShellState};
+use ticad_edit::tool::{
+    Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive,
+};
+use ticad_edit::view::{ScreenPoint, ViewState, ViewportSize};
+use ticad_model::to_mm;
+use ticad_model::units::Point;
+use ticad_render::{
+    CompositeParams, Gpu, GpuScene, LayerCache, PassStats, Target, View, ViewRequest,
+};
+
+/// Output from drawing the canvas widget for one frame.
+pub(crate) struct CanvasFrameOutput {
+    pub want_px: Option<(u32, u32)>,
+    pub view: Option<View>,
+    pub view_changed: bool,
+    pub rect: egui::Rect,
+}
+
+#[derive(Clone, PartialEq)]
+struct ViewKey {
+    rev: u64,
+    center_mm: (f64, f64),
+    size_mm: (f64, f64),
+    px: (u32, u32),
+    layers: Vec<(ticad_render::SceneLayer, [f32; 4])>,
+}
+
+impl ViewKey {
+    fn new(rev: u64, view: &View) -> Self {
+        Self {
+            rev,
+            center_mm: view.center_mm,
+            size_mm: view.size_mm,
+            px: view.px,
+            layers: view.layers.clone(),
+        }
+    }
+}
+
+/// Manages the cached layer textures and offscreen compositing target for the board canvas.
+#[derive(Default)]
+pub(crate) struct CanvasRenderer {
+    layer_cache: LayerCache,
+    target: Option<(Target, egui::TextureId)>,
+    last_view: Option<ViewKey>,
+    rerender_pending: bool,
+    last_stats: PassStats,
+}
+
+impl CanvasRenderer {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn texture(&self) -> Option<(egui::TextureId, (u32, u32))> {
+        self.target.as_ref().map(|(t, id)| (*id, t.size))
+    }
+
+    pub(crate) fn cached_layer_count(&self) -> usize {
+        self.layer_cache.cached_layer_count()
+    }
+
+    pub(crate) fn last_stats(&self) -> PassStats {
+        self.last_stats
+    }
+
+    pub(crate) fn is_rerender_pending(&self) -> bool {
+        self.rerender_pending
+    }
+
+    /// Update the composited canvas texture without blocking on a full geometry rebuild during
+    /// pan/zoom (UIG-108). Returns `true` if the canvas texture was updated this frame.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn render(
+        &mut self,
+        gpu: &Gpu,
+        egui_renderer: &mut egui_wgpu::Renderer,
+        scene: Option<&GpuScene>,
+        view: Option<&View>,
+        snap_rev: Option<u64>,
+        px: Option<(u32, u32)>,
+        view_changed: bool,
+    ) -> bool {
+        let Some(px) = px.filter(|&(w, h)| w > 0 && h > 0) else {
+            return false;
+        };
+
+        let mut dirty = false;
+        let realloc = self.target.as_ref().is_none_or(|(t, _)| t.size != px);
+        if realloc {
+            let t = gpu.target(px.0, px.1);
+            let id = match self.target.take() {
+                Some((_, id)) => {
+                    egui_renderer.update_egui_texture_from_wgpu_texture(
+                        &gpu.device,
+                        &t.view,
+                        wgpu::FilterMode::Nearest,
+                        id,
+                    );
+                    id
+                }
+                None => egui_renderer.register_native_texture(
+                    &gpu.device,
+                    &t.view,
+                    wgpu::FilterMode::Nearest,
+                ),
+            };
+            self.target = Some((t, id));
+            dirty = true;
+        }
+
+        let (Some(scene), Some(view), Some((target, _))) = (scene, view, &self.target) else {
+            return dirty;
+        };
+
+        let mut v = view.clone();
+        v.px = target.size;
+        let key = ViewKey::new(snap_rev.unwrap_or(0), &v);
+        let state_changed = self.last_view.as_ref() != Some(&key);
+        let params = CompositeParams::from_view(&v);
+
+        if self.layer_cache.cached_layer_count() == 0 {
+            self.last_stats = self.layer_cache.draw(gpu, scene, &v, &params, target);
+            self.rerender_pending = false;
+            self.last_view = Some(key);
+            dirty = true;
+        } else if view_changed {
+            // UIG-108: present shifted/scaled previous cached textures immediately, defer full render.
+            self.last_stats = self.layer_cache.draw_pending(gpu, &v, &params, target);
+            self.rerender_pending = true;
+            dirty = true;
+        } else if self.rerender_pending || state_changed {
+            self.last_stats = self.layer_cache.draw(gpu, scene, &v, &params, target);
+            self.rerender_pending = false;
+            self.last_view = Some(key);
+            dirty = true;
+        }
+
+        dirty
+    }
+}
+
+/// Draw the board canvas, handle pan/zoom/tool input, paint overlays and the UIG-041 focus frame.
+pub(crate) fn canvas_ui(
+    ui: &mut egui::Ui,
+    state: &mut ShellState,
+    canvas_tex: Option<(egui::TextureId, (u32, u32))>,
+    overlay_slot: &mut Option<CanvasOverlaySlot>,
+) -> CanvasFrameOutput {
+    let rect = ui.available_rect_before_wrap();
+    let ppp = ui.ctx().pixels_per_point();
+    let px = (
+        (rect.width() * ppp).max(0.0) as u32,
+        (rect.height() * ppp).max(0.0) as u32,
+    );
+    let viewport = ViewportSize::new(rect.width() as f64, rect.height() as f64);
+
+    let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+    if response.has_focus() {
+        if response.gained_focus() {
+            // egui's set_focus_lock_filter requires had_focus_last_frame(id); request one more
+            // frame so the filter is armed before an on-demand event loop goes idle.
+            ui.ctx().request_repaint();
+        }
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                response.id,
+                egui::EventFilter {
+                    escape: true,
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    tab: false,
+                },
+            );
+        });
+    }
+    ui.painter().rect_filled(rect, 0.0, state.ui_tokens.bg_view);
+
+    if !state.fitted
+        && rect.width() > 0.0
+        && rect.height() > 0.0
+        && let Some(snap) = &state.snapshot
+    {
+        state.editor.view = state
+            .editor
+            .view
+            .fit_rect(snap.board.bbox(), viewport, 0.04);
+        state.fitted = true;
+    }
+
+    let mut view_changed = false;
+
+    let pointer_on_canvas = ui.rect_contains_pointer(rect);
+
+    // Mouse wheel zoom about the cursor (acts on View only).
+    let (scroll_y, hover_pos, events) = ui.input(|i| {
+        let mut sy = 0.0f32;
+        for ev in &i.events {
+            if let egui::Event::MouseWheel { unit, delta, .. } = ev {
+                let scale = match unit {
+                    egui::MouseWheelUnit::Point => 1.0,
+                    egui::MouseWheelUnit::Line => 24.0,
+                    egui::MouseWheelUnit::Page => rect.height(),
+                };
+                sy += delta.y * scale;
+            }
+        }
+        (sy, i.pointer.hover_pos(), i.events.clone())
+    });
+
+    if scroll_y != 0.0 && pointer_on_canvas {
+        let anchor_pos = hover_pos.unwrap_or_else(|| rect.center());
+        let anchor = to_screen_point(anchor_pos, rect);
+        let factor = (scroll_y as f64 * 0.002).exp();
+        state.editor.view = state.editor.view.zoom_by(factor, anchor, viewport);
+        view_changed = true;
+    }
+
+    // Middle-mouse drag pan (acts on View only).
+    if response.dragged_by(egui::PointerButton::Middle) {
+        let delta = response.drag_delta();
+        if delta != egui::Vec2::ZERO {
+            state.editor.view = state
+                .editor
+                .view
+                .pan_screen(ScreenPoint::new(delta.x as f64, delta.y as f64));
+            view_changed = true;
+        }
+    }
+
+    // Dispatch pointer and keyboard events through the view transform to the active tool.
+    dispatch_tool_events(ui, &response, rect, viewport, &events, state);
+
+    let view = state.snapshot.as_ref().map(|snap| {
+        let req = ViewRequest {
+            center_mm: Some((
+                to_mm(state.editor.view.center.x),
+                to_mm(state.editor.view.center.y),
+            )),
+            size_mm: Some((
+                viewport.width * state.editor.view.nm_per_px / 1_000_000.0,
+                viewport.height * state.editor.view.nm_per_px / 1_000_000.0,
+            )),
+            tokens: None,
+            px: Some(px),
+            layers: state.filter.clone(),
+            active: None,
+            highlight_net: None,
+            grid: false,
+            heat: false,
+            labels: false,
+        };
+        req.resolve(&snap.board, &state.tokens)
+    });
+
+    if let Some((id, size)) = canvas_tex
+        && size == px
+        && state.snapshot.is_some()
+    {
+        ui.painter().image(
+            id,
+            rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            state.ui_tokens.image_tint,
+        );
+    }
+
+    // Overlay pass on top of the board image.
+    let preview = state.editor.preview();
+    if !preview.is_empty() {
+        let painter = ui.painter().with_clip_rect(rect);
+        paint_overlay(&painter, rect, &state.editor.view, viewport, &preview);
+    }
+    if let Some(slot) = overlay_slot {
+        slot(ui.painter(), rect, ppp, state);
+    }
+
+    // UIG-041: 2 px focus frame inside the canvas edge while it has keyboard focus.
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            0.0,
+            egui::Stroke::new(2.0, state.ui_tokens.focus),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    CanvasFrameOutput {
+        want_px: Some(px),
+        view,
+        view_changed,
+        rect,
+    }
+}
+
+fn to_screen_point(pos: egui::Pos2, rect: egui::Rect) -> ScreenPoint {
+    ScreenPoint::new((pos.x - rect.min.x) as f64, (pos.y - rect.min.y) as f64)
+}
+
+fn to_egui_pos(
+    pt: Point,
+    view: &ViewState,
+    viewport: ViewportSize,
+    rect: egui::Rect,
+) -> egui::Pos2 {
+    let sp = view.board_to_screen(pt, viewport);
+    egui::pos2(rect.min.x + sp.x as f32, rect.min.y + sp.y as f32)
+}
+
+fn map_modifiers(m: egui::Modifiers) -> Modifiers {
+    Modifiers {
+        shift: m.shift,
+        ctrl: m.ctrl || m.command,
+        alt: m.alt,
+    }
+}
+
+fn map_button(b: egui::PointerButton) -> Option<MouseButton> {
+    match b {
+        egui::PointerButton::Primary => Some(MouseButton::Left),
+        egui::PointerButton::Secondary => Some(MouseButton::Right),
+        egui::PointerButton::Middle => None,
+        _ => None,
+    }
+}
+
+fn map_key(k: egui::Key) -> Option<Key> {
+    match k {
+        egui::Key::Escape => Some(Key::Escape),
+        egui::Key::Enter => Some(Key::Enter),
+        egui::Key::Backspace => Some(Key::Backspace),
+        egui::Key::Delete => Some(Key::Delete),
+        egui::Key::Tab => Some(Key::Tab),
+        egui::Key::ArrowUp => Some(Key::Up),
+        egui::Key::ArrowDown => Some(Key::Down),
+        egui::Key::ArrowLeft => Some(Key::Left),
+        egui::Key::ArrowRight => Some(Key::Right),
+        _ => None,
+    }
+}
+
+fn dispatch_tool_events(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    rect: egui::Rect,
+    viewport: ViewportSize,
+    events: &[egui::Event],
+    state: &mut ShellState,
+) {
+    let modifiers = map_modifiers(ui.input(|i| i.modifiers));
+    let pointer_on_canvas = ui.rect_contains_pointer(rect);
+    let mut commands = Vec::new();
+
+    for ev in events {
+        match ev {
+            egui::Event::PointerMoved(pos) => {
+                if (rect.contains(*pos) && pointer_on_canvas) || response.dragged() {
+                    let point = state
+                        .editor
+                        .view
+                        .screen_to_board(to_screen_point(*pos, rect), viewport);
+                    if let Some(snap) = &state.snapshot {
+                        let step = state
+                            .editor
+                            .on_input(&Input::PointerMove { point, modifiers }, snap);
+                        commands.extend(step.commands);
+                    }
+                }
+            }
+            egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: ev_mods,
+            } => {
+                if rect.contains(*pos) && pointer_on_canvas {
+                    if *pressed {
+                        response.request_focus();
+                    }
+                    if let Some(mb) = map_button(*button) {
+                        let point = state
+                            .editor
+                            .view
+                            .screen_to_board(to_screen_point(*pos, rect), viewport);
+                        let mods = map_modifiers(*ev_mods);
+                        let input = if *pressed {
+                            Input::PointerDown {
+                                point,
+                                button: mb,
+                                modifiers: mods,
+                            }
+                        } else {
+                            Input::PointerUp {
+                                point,
+                                button: mb,
+                                modifiers: mods,
+                            }
+                        };
+                        if let Some(snap) = &state.snapshot {
+                            let step = state.editor.on_input(&input, snap);
+                            commands.extend(step.commands);
+                        }
+                    }
+                }
+            }
+            egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers: ev_mods,
+                ..
+            } if response.has_focus() => {
+                if let Some(mapped) = map_key(*key)
+                    && let Some(snap) = &state.snapshot
+                {
+                    let step = state.editor.on_input(
+                        &Input::Key {
+                            key: mapped,
+                            modifiers: map_modifiers(*ev_mods),
+                        },
+                        snap,
+                    );
+                    commands.extend(step.commands);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for cmd in commands {
+        state.send_command(&cmd.id, cmd.params);
+    }
+}
+
+fn overlay_color(c: OverlayColor) -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
+}
+
+fn stroke_px(width_nm: i64, view: &ViewState) -> f32 {
+    if width_nm <= 0 {
+        1.5
+    } else {
+        (width_nm as f64 / view.nm_per_px).max(1.0) as f32
+    }
+}
+
+fn paint_overlay(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    view: &ViewState,
+    viewport: ViewportSize,
+    overlay: &Overlay,
+) {
+    for prim in &overlay.primitives {
+        match prim {
+            OverlayPrimitive::Line {
+                a,
+                b,
+                width_nm,
+                color,
+            } => {
+                let pa = to_egui_pos(*a, view, viewport, rect);
+                let pb = to_egui_pos(*b, view, viewport, rect);
+                painter.line_segment(
+                    [pa, pb],
+                    egui::Stroke::new(stroke_px(*width_nm, view), overlay_color(*color)),
+                );
+            }
+            OverlayPrimitive::Polyline {
+                points,
+                closed,
+                width_nm,
+                color,
+            } => {
+                if points.len() >= 2 {
+                    let pts: Vec<egui::Pos2> = points
+                        .iter()
+                        .map(|p| to_egui_pos(*p, view, viewport, rect))
+                        .collect();
+                    let stroke =
+                        egui::Stroke::new(stroke_px(*width_nm, view), overlay_color(*color));
+                    if *closed {
+                        painter.add(egui::Shape::closed_line(pts, stroke));
+                    } else {
+                        painter.add(egui::Shape::line(pts, stroke));
+                    }
+                }
+            }
+            OverlayPrimitive::Rect {
+                a,
+                b,
+                filled,
+                color,
+            } => {
+                let pa = to_egui_pos(*a, view, viewport, rect);
+                let pb = to_egui_pos(*b, view, viewport, rect);
+                let r = egui::Rect::from_two_pos(pa, pb);
+                let c = overlay_color(*color);
+                if *filled {
+                    painter.rect_filled(r, 0.0, c);
+                } else {
+                    painter.rect_stroke(
+                        r,
+                        0.0,
+                        egui::Stroke::new(1.5, c),
+                        egui::StrokeKind::Middle,
+                    );
+                }
+            }
+            OverlayPrimitive::Circle {
+                center,
+                radius,
+                filled,
+                color,
+            } => {
+                let pc = to_egui_pos(*center, view, viewport, rect);
+                let rad_px = (*radius as f64 / view.nm_per_px).max(1.0) as f32;
+                let c = overlay_color(*color);
+                if *filled {
+                    painter.circle_filled(pc, rad_px, c);
+                } else {
+                    painter.circle_stroke(pc, rad_px, egui::Stroke::new(1.5, c));
+                }
+            }
+            OverlayPrimitive::Arc {
+                start,
+                mid,
+                end,
+                width_nm,
+                color,
+            } => {
+                let p0 = to_egui_pos(*start, view, viewport, rect);
+                let p1 = to_egui_pos(*mid, view, viewport, rect);
+                let p2 = to_egui_pos(*end, view, viewport, rect);
+                painter.add(egui::Shape::line(
+                    vec![p0, p1, p2],
+                    egui::Stroke::new(stroke_px(*width_nm, view), overlay_color(*color)),
+                ));
+            }
+            OverlayPrimitive::Marker { at, label, color } => {
+                let p = to_egui_pos(*at, view, viewport, rect);
+                let c = overlay_color(*color);
+                let r = 5.0;
+                painter.line_segment(
+                    [p - egui::vec2(r, 0.0), p + egui::vec2(r, 0.0)],
+                    egui::Stroke::new(1.5, c),
+                );
+                painter.line_segment(
+                    [p - egui::vec2(0.0, r), p + egui::vec2(0.0, r)],
+                    egui::Stroke::new(1.5, c),
+                );
+                if let Some(txt) = label {
+                    painter.text(
+                        p + egui::vec2(6.0, -6.0),
+                        egui::Align2::LEFT_BOTTOM,
+                        txt,
+                        egui::FontId::proportional(11.0),
+                        c,
+                    );
+                }
+            }
+            OverlayPrimitive::Text { at, text, color } => {
+                let p = to_egui_pos(*at, view, viewport, rect);
+                painter.text(
+                    p,
+                    egui::Align2::LEFT_TOP,
+                    text,
+                    egui::FontId::proportional(12.0),
+                    overlay_color(*color),
+                );
+            }
+        }
+    }
+}
