@@ -328,3 +328,48 @@ fn spokes_connecting_adjacent_same_net_pads_are_kept() {
     assert_eq!(stats.spokes(0, LayerId::F_CU, 1, 0), Some(4), "all 4 spokes kept on U2.1");
     assert!(filled_at(f, LayerId::F_CU, (11.15, 10.0)), "pad-to-pad thermal bridge present");
 }
+
+#[test]
+fn same_net_track_ending_on_pad_does_not_keep_stub_spokes() {
+    // A GND pad near the right edge of the zone has no fill to its East, and a same-net
+    // track ends on its centre. Tracks do not keep stub spokes in the zone filler.
+    let body = r#"
+      (footprint "U1" (layer "F.Cu") (at 10 10) (uuid "f1")
+        (pad "1" smd rect (at 0 0) (size 1.7 1.7) (layers "F.Cu") (net 1 "GND") (uuid "p1")))
+      (segment (start 10 10) (end 14 10) (width 0.3) (layer "F.Cu") (net 1) (uuid "t1"))"#;
+    let mut b = board_from_text(body);
+    outline(&mut b);
+    let gnd = b.intern_net("GND");
+    let mut z = zone(gnd, "z", ZoneConnection::Thermal, 508_000, 508_000);
+    let p = |x: i64, y: i64| Point { x, y };
+    z.outline = vec![vec![p(0, 0), p(10_800_000, 0), p(10_800_000, 20_000_000), p(0, 20_000_000)]];
+    b.zones.push(z);
+    b.footprints[0].pads[0].thermal_bridge_angle = Some(0.0);
+
+    let (fills, stats) = ticad_zone::fill_all(&b);
+    let f = &fills[0];
+    assert_eq!(stats.spokes(0, LayerId::F_CU, 0, 0), Some(3), "East stub spoke dropped despite same-net track");
+    assert!(!filled_at(f, LayerId::F_CU, (10.7, 10.0)), "no stub spoke on East side");
+}
+
+#[test]
+fn misaligned_adjacent_pads_do_not_bridge() {
+    // Same geometry as spokes_connecting_adjacent_same_net_pads_are_kept, but U2.1 is rotated
+    // 45 deg so its spokes do not mutually overlap U1.1's East spoke tip.
+    let pads = r#"
+      (footprint "U1" (layer "F.Cu") (at 10 10) (uuid "f1")
+        (pad "1" smd rect (at 0 0) (size 1.7 1.7) (layers "F.Cu") (net 1 "GND") (uuid "p1")))
+      (footprint "U2" (layer "F.Cu") (at 12.3 10) (uuid "f2")
+        (pad "1" smd rect (at 0 0) (size 1.7 1.7) (layers "F.Cu") (net 1 "GND") (uuid "p2")))"#;
+    let mut b = board_from_text(pads);
+    outline(&mut b);
+    let gnd = b.intern_net("GND");
+    b.zones.push(zone(gnd, "z", ZoneConnection::Thermal, 508_000, 508_000));
+    b.footprints[0].pads[0].thermal_bridge_angle = Some(0.0);
+    b.footprints[1].pads[0].thermal_bridge_angle = Some(45.0);
+
+    let (fills, stats) = ticad_zone::fill_all(&b);
+    let f = &fills[0];
+    assert_eq!(stats.spokes(0, LayerId::F_CU, 0, 0), Some(3), "U1.1 East spoke dropped without mutual bridge");
+    assert!(!filled_at(f, LayerId::F_CU, (11.15, 10.0)), "no pad-to-pad bridge when spokes are misaligned");
+}
