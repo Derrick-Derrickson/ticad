@@ -106,7 +106,7 @@ pub fn stroke(at: Point, text: &str, size: (Nm, Nm), thickness: Nm, angle: f64, 
 pub fn stroke_styled(at: Point, text: &str, size: (Nm, Nm), thickness: Nm, angle: f64, mirror: bool, justify: &str, italic: bool) -> (Vec<Vec<Point>>, [Point; 4]) {
     // KiCad writes (size HEIGHT WIDTH).
     let (sy, sx) = (size.0 as f64, size.1 as f64);
-    let lines: Vec<&str> = text.split('\n').collect();
+    let lines: Vec<&str> = text.lines().collect();
     // KiCad FONT::getLinePositions (stroke font): interline = 1.68 * 0.9583 * h; first line
     // counts 1.17 * h; baseline offset = h - 0.052 * stroke; left text shifts by stroke / 1.52.
     let t_w = thickness as f64;

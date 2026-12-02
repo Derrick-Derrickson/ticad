@@ -321,6 +321,17 @@ fn kicad_agrees() {
     (pad "1" smd rect (at 0 0) (size 2.0 2.0) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "00000000-0000-0000-0000-000000000401"))
   )
   (gr_line (start 13 15) (end 17 15) (stroke (width 0.15) (type solid)) (layer "F.SilkS") (uuid "00000000-0000-0000-0000-000000000402"))
+
+  (gr_text "1V8" (at -15 -15 0) (layer "F.SilkS" knockout) (uuid "00000000-0000-0000-0000-000000000501")
+    (effects (font (size 1.0 1.0) (thickness 0.15))))
+  (gr_line (start -15 -15.65) (end -13 -15.65) (stroke (width 0.15) (type solid)) (layer "F.SilkS") (uuid "00000000-0000-0000-0000-000000000502"))
+
+  (footprint "TINY" (layer "F.Cu") (at 20 -15) (uuid "00000000-0000-0000-0000-000000000600")
+    (property "Reference" "POLY" (at 0 0 0) (layer "F.SilkS") (uuid "00000000-0000-0000-0000-000000000601")
+      (effects (font (size 0.0762 0.0762) (thickness 0.2032))))
+    (property "Value" "VAL**" (at 0 0.25 0) (layer "F.SilkS") (uuid "00000000-0000-0000-0000-000000000602")
+      (effects (font (size 0.0762 0.0762) (thickness 0.2032))))
+  )
 )
 "#;
     let pro = r#"{"board":{"design_settings":{"rules":{"min_silk_clearance":0.2}}}}"#;

@@ -79,11 +79,6 @@ pub(crate) fn bbox_of(prims: &[Prim]) -> Rect {
     prims.iter().fold(Rect::EMPTY, |r, p| r.union(&p.bbox()))
 }
 
-/// Text in an outline font: ticad only has KiCad's stroke font, so its shape is unknown.
-fn outline_font(g: &Graphic) -> bool {
-    matches!(&g.geom, GraphicGeom::Text { face: Some(_), .. })
-}
-
 /// The silk items, in a fixed order (board graphics, board texts, then each footprint's graphics).
 /// Each item's primitives are built by its own task (T1.153: this was one serial loop over every
 /// silk item of the board).
@@ -93,7 +88,7 @@ pub(crate) fn silk_items_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<SilkItem
         let mut out = Vec::new();
         for i in r {
             let g = &b.graphics[i];
-            if !silk(g.layer) || outline_font(g) {
+            if !silk(g.layer) {
                 continue;
             }
             let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, None, g));
@@ -135,7 +130,7 @@ pub(crate) fn silk_items_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<SilkItem
         let mut out = Vec::new();
         for fi in r {
             let f = &b.footprints[fi];
-            for (gi, g) in f.board_graphics().filter(|(_, g)| silk(g.layer) && !outline_font(g)) {
+            for (gi, g) in f.board_graphics().filter(|(_, g)| silk(g.layer)) {
                 let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, Some(f), g));
                 if !prims.is_empty() {
                     out.push(SilkItem {
@@ -332,7 +327,8 @@ pub(crate) fn silk_clearance_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Viol
                     continue;
                 }
                 let g = min_gap(&s.prims, &other.prims);
-                if g < req - crate::DRC_EPSILON {
+                let limit = if req > 0.0 { req - crate::DRC_EPSILON } else { -1.0 };
+                if g < limit {
                     out.push(Violation::new(
                         b,
                         "silk_overlap",
