@@ -1,8 +1,6 @@
 //! Layer stack symmetry check and symmetric editing (T2.419, REQ_BRD_036, REQ_BRD_037).
 
-use crate::{Engine, EngineError, R};
-use ticad_core::ops::BoardPart;
-use ticad_core::Op;
+use crate::{Engine, R};
 use ticad_model::stack::{LayerStack, StackLayer};
 
 /// One asymmetric mirror pair about the stack centre.
@@ -43,14 +41,28 @@ pub fn check_symmetry(stack: &LayerStack) -> Vec<SymmetryMismatch> {
     out
 }
 
-/// Index of the mirror layer for `idx` when `stack.symmetric` is enabled and `idx` is not the
-/// centre layer of an odd-count stack.
+/// Index of the mirror layer for `idx` when `stack.symmetric` is enabled, `idx` is not the
+/// centre layer of an odd-count stack, and the mirror layer has the same `StackKind`.
 pub fn mirror_index(stack: &LayerStack, idx: usize) -> Option<usize> {
     if !stack.symmetric || idx >= stack.layers.len() {
         return None;
     }
     let m = stack.layers.len() - 1 - idx;
-    (m != idx).then_some(m)
+    (m != idx && stack.layers[idx].kind == stack.layers[m].kind).then_some(m)
+}
+
+/// Apply `edit` to layer `idx`, and to its mirror layer when `mirror_index(stack, idx)` is `Some`.
+pub fn edit_layer_and_mirror(
+    stack: &mut LayerStack,
+    idx: usize,
+    mut edit: impl FnMut(&mut StackLayer) -> Result<(), String>,
+) -> Result<(), String> {
+    let mirror = mirror_index(stack, idx);
+    edit(&mut stack.layers[idx])?;
+    if let Some(m) = mirror {
+        edit(&mut stack.layers[m])?;
+    }
+    Ok(())
 }
 
 /// Format symmetry mismatches as one line per asymmetric pair.
@@ -85,25 +97,5 @@ impl Engine {
         } else {
             Ok(format_mismatches(&mismatches))
         }
-    }
-
-    /// Apply a layer edit to `name`, and to its mirror layer when `stack.symmetric` is on, in one commit.
-    pub fn stack_edit_layer(
-        &mut self,
-        name: &str,
-        mut edit: impl FnMut(&mut StackLayer) -> Result<(), String>,
-    ) -> R<()> {
-        let mut stack = self.board()?.stack.clone();
-        let idx = stack
-            .layers
-            .iter()
-            .position(|l| l.name == name)
-            .ok_or_else(|| EngineError(format!("no stack layer named {name}")))?;
-        let mirror = mirror_index(&stack, idx);
-        edit(&mut stack.layers[idx]).map_err(EngineError)?;
-        if let Some(m) = mirror {
-            edit(&mut stack.layers[m]).map_err(EngineError)?;
-        }
-        self.apply(vec![Op::SetBoardPart(BoardPart::Stack(Box::new(stack)))])
     }
 }

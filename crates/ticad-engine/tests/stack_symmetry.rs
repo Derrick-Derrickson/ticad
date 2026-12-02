@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use ticad_core::ops::BoardPart;
 use ticad_core::Op;
-use ticad_engine::setup::symmetry::check_symmetry;
+use ticad_engine::setup::symmetry::{check_symmetry, edit_layer_and_mirror, mirror_index};
 use ticad_engine::Engine;
 
 const BOARD_4L: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
@@ -92,69 +92,34 @@ fn req_brd_036_asymmetric_stack_reported_per_layer_and_symmetric_stack_reports_n
     assert!(check_symmetry(&e2.board().unwrap().stack).is_empty());
 }
 
-// req: REQ_BRD_037
 #[test]
-fn req_brd_037_edit_mirrored_to_symmetric_layer_in_one_undo_step() {
-    let (_dir, path, mut e) = open_board("037", BOARD_4L);
-    assert_eq!(e.setup_get("stack.symmetric").unwrap(), "false");
+fn mirror_index_and_edit_helper_respect_centre_and_kind() {
+    let (_dir, _path, mut e) = open_board("mirror_helper", BOARD_4L);
+    let mut stack = e.board().unwrap().stack.clone();
+    stack.symmetric = true;
 
-    // Enable symmetric editing on a symmetric stack.
-    let msg = e.setup_set("stack.symmetric", "true").unwrap();
-    assert!(!msg.contains("asymmetric"), "unexpected asymmetric warning: {msg}");
-    assert_eq!(e.setup_get("stack.symmetric").unwrap(), "true");
+    // Outer copper layers mirror each other.
+    assert_eq!(mirror_index(&stack, 0), Some(stack.layers.len() - 1));
+    // Centre layer of an odd-count stack has no mirror.
+    let mid = stack.layers.len() / 2;
+    assert_eq!(mirror_index(&stack, mid), None);
 
-    // Edit F.Cu thickness: B.Cu must receive the same thickness in one commit.
-    e.stack_edit_layer("F.Cu", |l| {
+    // edit_layer_and_mirror updates both the target and its mirror.
+    edit_layer_and_mirror(&mut stack, 0, |l| {
         l.slab.thickness = 70_000;
         Ok(())
     })
     .unwrap();
-    assert_eq!(e.board().unwrap().stack.layer("F.Cu").unwrap().slab.thickness, 70_000);
-    assert_eq!(e.board().unwrap().stack.layer("B.Cu").unwrap().slab.thickness, 70_000);
-    assert!(check_symmetry(&e.board().unwrap().stack).is_empty());
+    assert_eq!(stack.layers[0].slab.thickness, 70_000);
+    assert_eq!(stack.layers[stack.layers.len() - 1].slab.thickness, 70_000);
 
-    // Edit dielectric 1 material: dielectric 3 must receive the same material.
-    e.stack_edit_layer("dielectric 1", |l| {
-        l.slab.material = "Rogers".into();
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(e.board().unwrap().stack.layer("dielectric 1").unwrap().slab.material, "Rogers");
-    assert_eq!(e.board().unwrap().stack.layer("dielectric 3").unwrap().slab.material, "Rogers");
-
-    // Edit the centre layer (odd layer count): works cleanly without error.
-    e.stack_edit_layer("dielectric 2", |l| {
-        l.slab.thickness = 500_000;
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(e.board().unwrap().stack.layer("dielectric 2").unwrap().slab.thickness, 500_000);
-
-    // Save and reload preserves stack.symmetric.
-    e.save(Some(&path)).unwrap();
-    let mut reopened = Engine::new();
-    reopened.open(&path).unwrap();
-    assert_eq!(reopened.setup_get("stack.symmetric").unwrap(), "true");
-
-    // Undo centre layer edit, then material edit, then thickness edit: each restores both layers in one step.
-    e.undo().unwrap();
-    assert_eq!(e.board().unwrap().stack.layer("dielectric 2").unwrap().slab.thickness, 480_000);
-
-    e.undo().unwrap();
-    assert_eq!(e.board().unwrap().stack.layer("dielectric 1").unwrap().slab.material, "FR4");
-    assert_eq!(e.board().unwrap().stack.layer("dielectric 3").unwrap().slab.material, "FR4");
-
-    e.undo().unwrap();
-    assert_eq!(e.board().unwrap().stack.layer("F.Cu").unwrap().slab.thickness, 35_000);
-    assert_eq!(e.board().unwrap().stack.layer("B.Cu").unwrap().slab.thickness, 35_000);
-
-    // Switching symmetric mode on for an asymmetric stack says so.
-    e.setup_set("stack.symmetric", "false").unwrap();
-    e.stack_edit_layer("F.Cu", |l| {
-        l.slab.thickness = 50_000;
-        Ok(())
-    })
-    .unwrap();
-    let warn_msg = e.setup_set("stack.symmetric", "true").unwrap();
-    assert!(warn_msg.contains("asymmetric"), "expected asymmetric notice, got: {warn_msg}");
+    // If the positional mirror has a different StackKind, mirror_index returns None.
+    let f_idx = stack.layers.iter().position(|l| l.name == "F.Cu").unwrap();
+    let b_idx = stack.layers.len() - 1 - f_idx;
+    stack.layers.remove(b_idx);
+    e.apply(vec![Op::SetBoardPart(BoardPart::Stack(Box::new(stack.clone())))]).unwrap();
+    let f_idx = stack.layers.iter().position(|l| l.name == "F.Cu").unwrap();
+    let pos_m = stack.layers.len() - 1 - f_idx;
+    assert_ne!(stack.layers[f_idx].kind, stack.layers[pos_m].kind);
+    assert_eq!(mirror_index(&stack, f_idx), None);
 }

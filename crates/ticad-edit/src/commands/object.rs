@@ -654,14 +654,12 @@ fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>
                 .iter()
                 .position(|l| l.name == name)
                 .ok_or_else(|| format!("no stack layer named {name}"))?;
-            let mirror = ticad_engine::setup::symmetry::mirror_index(&stack, idx);
             for (prop, text) in list {
                 let ty = layer_setting_type(prop).ok_or_else(|| unknown_layer_setting(&name, prop))?;
                 let value = parse_value(e, ty, text).map_err(|m| format!("object.set: {prop}: {m}"))?;
-                layer_set(&mut stack.layers[idx], prop, value.clone())?;
-                if let Some(m) = mirror {
-                    layer_set(&mut stack.layers[m], prop, value)?;
-                }
+                ticad_engine::setup::symmetry::edit_layer_and_mirror(&mut stack, idx, |l| {
+                    layer_set(l, prop, value.clone())
+                })?;
             }
             Ok(vec![Op::SetBoardPart(BoardPart::Stack(Box::new(stack)))])
         }
