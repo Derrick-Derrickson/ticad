@@ -729,7 +729,7 @@ fn render_colour_field(
                 let swatch_size = Vec2::splat(tokens.control);
                 let (swatch_rect, _) = ui.allocate_exact_size(swatch_size, egui::Sense::hover());
                 let fill = parse_colour(&state.draft)
-                    .map(|[r, g, b, a]| egui::Color32::from_rgba_unmultiplied(r, g, b, a))
+                    .map(crate::tokens::user_colour)
                     .unwrap_or(tokens.bg_view);
                 ui.painter().rect_filled(swatch_rect, tokens.radius, fill);
                 ui.painter().rect_stroke(
