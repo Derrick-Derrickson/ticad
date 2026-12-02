@@ -14,7 +14,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use ticad_conn::Connectivity;
-use ticad_core::jobs::JobCtx;
+use ticad_core::jobs::{JobClass, JobCtx};
 use ticad_core::pipeline::{Stage, StageKey};
 use ticad_core::snapshot::{Part, Snapshot};
 use ticad_core::ChangeSet;
@@ -135,6 +135,12 @@ impl Stage for DrcStage {
 
     fn after(&self) -> &[StageKey] {
         AFTER
+    }
+
+    /// Online DRC is heavy and no synchronous query waits on it; running it as `Background` keeps
+    /// it from delaying or blocking index and connectivity stages of any board.
+    fn class(&self) -> JobClass {
+        JobClass::Background
     }
 
     fn run(&self, ctx: &JobCtx, snap: &Snapshot, dirty: &ChangeSet, previous: Option<&Part>) -> Part {

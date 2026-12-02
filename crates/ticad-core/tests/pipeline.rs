@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use ticad_core::jobs::{JobCtx, Jobs};
+use ticad_core::jobs::{JobClass, JobCtx, Jobs};
 use ticad_core::pipeline::{Pipeline, Stage, StageKey};
 use ticad_core::snapshot::{Part, Snapshot};
 use ticad_core::{ChangeSet, Op, Session};
@@ -50,6 +50,7 @@ type RunFn = dyn Fn(&JobCtx, &Snapshot, &ChangeSet, Option<&Part>) -> Part + Sen
 struct TestStage {
     key: StageKey,
     after: &'static [StageKey],
+    class: JobClass,
     run: Box<RunFn>,
 }
 
@@ -59,6 +60,9 @@ impl Stage for TestStage {
     }
     fn after(&self) -> &[StageKey] {
         self.after
+    }
+    fn class(&self) -> JobClass {
+        self.class
     }
     fn run(
         &self,
@@ -76,9 +80,19 @@ fn stage(
     after: &'static [StageKey],
     f: impl Fn(&JobCtx, &Snapshot, &ChangeSet, Option<&Part>) -> Part + Send + Sync + 'static,
 ) -> Arc<dyn Stage> {
+    stage_with_class(key, after, JobClass::Pipeline, f)
+}
+
+fn stage_with_class(
+    key: StageKey,
+    after: &'static [StageKey],
+    class: JobClass,
+    f: impl Fn(&JobCtx, &Snapshot, &ChangeSet, Option<&Part>) -> Part + Send + Sync + 'static,
+) -> Arc<dyn Stage> {
     Arc::new(TestStage {
         key,
         after,
+        class,
         run: Box::new(f),
     })
 }
@@ -404,4 +418,37 @@ fn dropped_pipeline_cancels_its_jobs() {
         !b_ran.load(Ordering::SeqCst),
         "stage B must never run after pipeline drop"
     );
+}
+
+#[test]
+fn stage_class_is_used_for_its_job() {
+    let jobs = Arc::new(Jobs::new(2));
+    let (mut s, _dir) = open();
+    let running = Arc::new(AtomicBool::new(false));
+    let gate = Gate::default();
+    let (r, g) = (running.clone(), gate.clone());
+    let p = pipeline(
+        &s,
+        &jobs,
+        vec![stage_with_class(
+            "BG",
+            &[],
+            JobClass::Background,
+            move |_ctx, snap, _dirty, _prev| {
+                r.store(true, Ordering::SeqCst);
+                g.wait();
+                Part::Stage("BG", Arc::new(snap.rev))
+            },
+        )],
+    );
+    s.set_pipeline(p.clone());
+    add_track(&mut s, 10.0);
+    until("bg stage running", || running.load(Ordering::SeqCst));
+    let list = jobs.list();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].class, JobClass::Background);
+    assert_eq!(list[0].title, "BG");
+    gate.open();
+    until("pipeline idle", || p.is_current());
+    until("pipeline jobs gone", || jobs.list().is_empty());
 }

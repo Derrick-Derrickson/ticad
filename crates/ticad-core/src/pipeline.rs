@@ -2,8 +2,8 @@
 //!
 //! After each commit the session calls [`Pipeline::on_commit`]. That call only starts jobs: every
 //! stage whose dependencies have no result yet for the new revision is cancelled, and every
-//! stage without dependencies is spawned as a pipeline-class job keyed by its stage key, which
-//! supersedes a still-running job of the same stage. A stage job reads the newest snapshot when
+//! stage without dependencies is spawned as a job (defaulting to [`JobClass::Pipeline`]) keyed by
+//! its stage key, which supersedes a still-running job of the same stage. A stage job reads the
 //! it starts (so it sees the results of its dependencies), runs, and hands its result back. The
 //! result is attached to the newest snapshot only if it is still for the revision the job ran
 //! on (see [`Latest::attach_if_current`]); a finished stage then starts its dependents.
@@ -29,6 +29,13 @@ pub trait Stage: Send + Sync {
     fn key(&self) -> StageKey;
     /// Stages whose results this stage reads (they are attached to the snapshot first).
     fn after(&self) -> &[StageKey];
+    /// Job class used when scheduling this stage. Defaults to [`JobClass::Pipeline`], so stages
+    /// that synchronous queries wait on (`index`, `conn`) run ahead of background work; heavy
+    /// stages that nothing waits on synchronously (such as online DRC) override this to
+    /// [`JobClass::Background`] so they neither delay nor block them.
+    fn class(&self) -> JobClass {
+        JobClass::Pipeline
+    }
     /// Compute the part for `snap`. `dirty` is the union of the changes since this stage's last
     /// published result; `previous` is that result.
     fn run(
@@ -290,10 +297,14 @@ impl Shared {
         if st.closed {
             return;
         }
+        let key = self.job_key(idx);
+        // Cancel any older run of this stage (even for non-Pipeline classes that `Registry` does
+        // not auto-supersede, e.g. `rerun()` on a `Background` stage).
+        self.jobs.cancel(&key);
         let me = self.clone();
         let _handle = self.jobs.spawn_titled(
-            JobClass::Pipeline,
-            self.job_key(idx),
+            self.stages[idx].class(),
+            key,
             self.stages[idx].key(),
             move |ctx| me.run_stage(ctx, idx, rev),
         );
