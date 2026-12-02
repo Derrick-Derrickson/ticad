@@ -423,3 +423,67 @@ fn settings_descriptors_and_all_field_types() {
     assert!(texts.contains("90°"), "expected '90°' in {texts}");
     assert!(texts.contains("#3DAEE9"), "expected '#3DAEE9' in {texts}");
 }
+
+// Infrastructure test, no requirement (T2.071: focusing a Mixed field and pressing Enter without typing produces no edits).
+#[test]
+fn mixed_text_enter_without_typing_produces_no_edits() {
+    let sections = vec![FormSection::new(
+        "General",
+        vec![
+            FormField::new("Reference", "Reference", FieldKind::Text, FieldValue::Mixed),
+            FormField::new(
+                "Width",
+                "Width",
+                FieldKind::Length {
+                    unit: LengthUnit::Mm,
+                    optional: false,
+                },
+                FieldValue::Mixed,
+            ),
+        ],
+    )];
+
+    let ctx = egui::Context::default();
+    let tokens = Tokens::dark();
+    tokens.apply(&ctx);
+    let mut form = PropertyForm::new("mixed_enter_noop");
+    let opts = PropertyFormOptions::panel(LengthUnit::Mm);
+
+    let _ = run_form_frame(&ctx, egui::RawInput::default(), &mut form, &sections, &tokens, &opts);
+    let ref_rect = form.field_rect("Reference").expect("Reference rect");
+
+    // Focus the Mixed Text field, then press Enter without typing.
+    let mut raw = egui::RawInput::default();
+    raw.events.extend(click_at(ref_rect.center()));
+    let _ = run_form_frame(&ctx, raw, &mut form, &sections, &tokens, &opts);
+
+    let mut raw = egui::RawInput::default();
+    raw.events.push(key_event(egui::Key::Enter));
+    let (edits, _) = run_form_frame(&ctx, raw, &mut form, &sections, &tokens, &opts);
+    assert!(
+        edits.is_empty(),
+        "pressing Enter on an untouched Mixed Text field must produce no edits, got {edits:?}"
+    );
+    assert!(form.field_error("Reference").is_none());
+
+    // Same for an untouched Mixed Length field: no edits and no spurious inline error.
+    let width_rect = form.field_rect("Width").expect("Width rect");
+    let mut raw = egui::RawInput::default();
+    raw.events.extend(click_at(width_rect.center()));
+    let _ = run_form_frame(&ctx, raw, &mut form, &sections, &tokens, &opts);
+
+    let mut raw = egui::RawInput::default();
+    raw.events.push(key_event(egui::Key::Enter));
+    let (edits, _) = run_form_frame(&ctx, raw, &mut form, &sections, &tokens, &opts);
+    assert!(edits.is_empty());
+    assert!(form.field_error("Width").is_none());
+}
+
+// Infrastructure test, no requirement (T2.071: read-only Size readout uses fixed readout precision per unit).
+#[test]
+fn size_readout_uses_fixed_precision() {
+    assert_eq!(
+        ticad_ui::widgets::format_size_readout(50_000_000, 30_000_000, LengthUnit::Mm),
+        "50.0000 × 30.0000 mm"
+    );
+}

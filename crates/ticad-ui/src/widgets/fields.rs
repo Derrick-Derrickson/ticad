@@ -212,10 +212,11 @@ fn format_angle_number(udeg: Udeg) -> String {
     }
 }
 
-/// Format a 2D dimension for a read-only readout using `×` (UIG-124): e.g. `"50 × 30 mm"`.
+/// Format a 2D dimension for a read-only readout using `×` and fixed readout precision (UIG-124,
+/// UIG-126): e.g. `"50.0000 × 30.0000 mm"`.
 pub fn format_size_readout(w: Nm, h: Nm, unit: LengthUnit) -> String {
-    let w_s = format_length_field(w, unit);
-    let h_s = format_length_field(h, unit);
+    let w_s = format_length_readout(w, unit);
+    let h_s = format_length_readout(h, unit);
     let suffix = format!(" {}", display_unit_label(unit));
     match (w_s.strip_suffix(&suffix), h_s.strip_suffix(&suffix)) {
         (Some(wn), Some(hn)) => format!("{wn} × {hn}{suffix}"),
@@ -685,7 +686,7 @@ fn render_pair_field(
         } else {
             let focused = r1.has_focus() || r2.has_focus();
             let lost_focus_outside = (r1.lost_focus() || r2.lost_focus()) && !focused;
-            let should_commit = (enter_pressed && focused) || (lost_focus_outside && state.dirty);
+            let should_commit = state.dirty && ((enter_pressed && focused) || lost_focus_outside);
             if should_commit {
                 try_commit_state(kind, value, state)
             } else {
@@ -812,8 +813,8 @@ fn handle_commit_or_revert(
     }
 
     let commit_on_enter = enter_pressed && (resp.has_focus() || resp.lost_focus());
-    let commit_on_blur = resp.lost_focus() && state.dirty;
-    if commit_on_enter || commit_on_blur {
+    let commit_on_blur = resp.lost_focus();
+    if state.dirty && (commit_on_enter || commit_on_blur) {
         return try_commit_state(kind, value, state);
     }
     None
