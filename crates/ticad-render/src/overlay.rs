@@ -902,6 +902,7 @@ mod tests {
             highlight_net: 0,
             highlight_color: [1.0, 1.0, 1.0, 1.0],
             dim_others: 0.6,
+            antialiasing: crate::aa::Antialiasing::default(),
         };
         let mut img = Image { width: 64, height: 64, rgba: vec![0; 64 * 64 * 4] };
         let mut list = OverlayList::new();

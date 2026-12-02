@@ -19,6 +19,7 @@ pub(crate) struct CanvasFrameOutput {
     pub view: Option<View>,
     pub view_changed: bool,
     pub rect: egui::Rect,
+    pub response: egui::Response,
 }
 
 #[derive(Clone, PartialEq)]
@@ -28,6 +29,7 @@ struct ViewKey {
     size_mm: (f64, f64),
     px: (u32, u32),
     layers: Vec<(ticad_render::SceneLayer, [f32; 4])>,
+    antialiasing: ticad_render::Antialiasing,
 }
 
 impl ViewKey {
@@ -38,6 +40,7 @@ impl ViewKey {
             size_mm: view.size_mm,
             px: view.px,
             layers: view.layers.clone(),
+            antialiasing: view.antialiasing,
         }
     }
 }
@@ -253,7 +256,9 @@ pub(crate) fn canvas_ui(
             heat: false,
             labels: false,
         };
-        req.resolve(&snap.board, &state.tokens)
+        let mut view = req.resolve(&snap.board, &state.tokens);
+        view.antialiasing = state.antialiasing;
+        view
     });
 
     if let Some((id, size)) = canvas_tex
@@ -293,6 +298,7 @@ pub(crate) fn canvas_ui(
         view,
         view_changed,
         rect,
+        response,
     }
 }
 
