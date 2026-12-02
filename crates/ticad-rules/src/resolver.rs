@@ -397,13 +397,26 @@ impl Resolver {
     }
 }
 
-/// Thermal relief of one pad in one zone: the pad's value where it sets one, else the zone's.
+/// Thermal relief and connection style of one pad in one zone, resolved in rule-model
+/// precedence order: pad > footprint > custom design rules > zone defaults.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Thermal {
+    pub connection: ZoneConnection,
     pub gap: Nm,
     pub bridge_width: Nm,
     /// Spoke angle in degrees (KiCad defaults: 45 for round pads, 90 otherwise).
     pub bridge_angle: f64,
+    pub spoke_count: u32,
+}
+
+fn parse_zone_connection(s: &str) -> Option<ZoneConnection> {
+    match s {
+        "solid" | "full" => Some(ZoneConnection::Full),
+        "thermal" => Some(ZoneConnection::Thermal),
+        "none" => Some(ZoneConnection::None),
+        "thru_hole_only" | "tht_thermal" => Some(ZoneConnection::ThtThermal),
+        _ => None,
+    }
 }
 
 impl Resolver {
@@ -427,14 +440,131 @@ impl Resolver {
         }
     }
 
-    /// Thermal relief of pad `pad` of footprint `fp` connected to `zone`.
+    /// Thermal relief of pad `pad` of footprint `fp` connected to `zone` (without custom rule
+    /// context; prefer [`Resolver::resolve_thermal`] when a `Resolver` and layer are available).
     pub fn thermal(b: &Board, fp: u32, pad: u32, zone: &Zone) -> Thermal {
+        if b.custom_rules.is_empty() {
+            let f = &b.footprints[fp as usize];
+            let p = &f.pads[pad as usize];
+            let round = matches!(p.shape, PadShape::Circle);
+            let raw_conn = p.effective(f).zone_connect.unwrap_or(zone.pad_connection);
+            let connection = match raw_conn {
+                ZoneConnection::ThtThermal => {
+                    if p.kind == PadKind::ThruHole { ZoneConnection::Thermal } else { ZoneConnection::Full }
+                }
+                c => c,
+            };
+            Thermal {
+                connection,
+                gap: p.thermal_gap.unwrap_or(zone.thermal_gap),
+                bridge_width: p.thermal_bridge_width.unwrap_or(zone.thermal_bridge_width),
+                bridge_angle: p.thermal_bridge_angle.unwrap_or(if round { 45.0 } else { 90.0 }),
+                spoke_count: 4,
+            }
+        } else {
+            let res = Resolver::new(b);
+            let p = &b.footprints[fp as usize].pads[pad as usize];
+            let sub = Subject { item: ItemRef::Pad { fp, pad }, net: p.net, prims: &[] };
+            res.resolve_thermal_with(b, sub, zone, None, None)
+        }
+    }
+
+    /// Resolve pad connection style and thermal relief parameters for `pad` of footprint `fp`
+    /// against `zone_idx` on `layer`, consulting pad, footprint, custom rules, and zone defaults.
+    pub fn resolve_thermal(&self, b: &Board, fp: u32, pad: u32, zone_idx: usize, layer: LayerId) -> Thermal {
         let p = &b.footprints[fp as usize].pads[pad as usize];
+        let sub = Subject { item: ItemRef::Pad { fp, pad }, net: p.net, prims: &[] };
+        self.resolve_thermal_with(b, sub, &b.zones[zone_idx], Some(zone_idx), Some(layer))
+    }
+
+    /// Like [`Resolver::resolve_thermal`], taking an existing pad [`Subject`] (with primitives).
+    pub fn resolve_thermal_subject(&self, b: &Board, pad_sub: Subject<'_>, zone_idx: usize, layer: LayerId) -> Thermal {
+        self.resolve_thermal_with(b, pad_sub, &b.zones[zone_idx], Some(zone_idx), Some(layer))
+    }
+
+    fn resolve_thermal_with(
+        &self,
+        b: &Board,
+        pad_sub: Subject<'_>,
+        zone: &Zone,
+        zone_idx: Option<usize>,
+        layer: Option<LayerId>,
+    ) -> Thermal {
+        let ItemRef::Pad { fp, pad } = pad_sub.item else {
+            panic!("resolve_thermal_with expects ItemRef::Pad");
+        };
+        let f = &b.footprints[fp as usize];
+        let p = &f.pads[pad as usize];
         let round = matches!(p.shape, PadShape::Circle);
+
+        let mut rule_conn: Option<ZoneConnection> = None;
+        let mut rule_gap: Option<Nm> = None;
+        let mut rule_width: Option<Nm> = None;
+        let mut rule_count: Option<u32> = None;
+        let mut rule_angle: Option<f64> = None;
+
+        if !self.custom.is_empty() {
+            let z_sub = zone_idx.map(|zi| Subject {
+                item: ItemRef::ZoneFill { zone: zi as u32, fill: 0 },
+                net: zone.net,
+                prims: &[],
+            });
+            let ctx = Ctx { b, a: pad_sub, bb: z_sub, layer, cache: Some(&self.areas), maybe: None };
+            for r in self.custom.iter() {
+                if !r.enabled || !r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                    continue;
+                }
+                match r.kind {
+                    RuleKind::ZoneConnection => {
+                        if r.value_on(&RuleKind::ZoneConnection, layer, b).is_some()
+                            && let Some(c) = r.choices.last().and_then(|s| parse_zone_connection(s))
+                        {
+                            rule_conn = Some(c);
+                        }
+                    }
+                    RuleKind::ThermalReliefGap => {
+                        if let Some(v) = r.value_on(&RuleKind::ThermalReliefGap, layer, b).and_then(|v| v.opt.or(v.min).or(v.max)) {
+                            rule_gap = Some(v);
+                        }
+                    }
+                    RuleKind::ThermalSpokeWidth => {
+                        if let Some(v) = r.value_on(&RuleKind::ThermalSpokeWidth, layer, b).and_then(|v| v.opt.or(v.min).or(v.max)) {
+                            rule_width = Some(v);
+                        }
+                    }
+                    RuleKind::ThermalSpokeCount => {
+                        if let Some(v) = r.value_on(&RuleKind::ThermalSpokeCount, layer, b).and_then(|v| v.opt.or(v.min).or(v.max)) {
+                            rule_count = Some(v.max(0) as u32);
+                        }
+                    }
+                    RuleKind::ThermalSpokeAngle => {
+                        if let Some(v) = r.value_on(&RuleKind::ThermalSpokeAngle, layer, b).and_then(|v| v.opt.or(v.min).or(v.max)) {
+                            rule_angle = Some(v as f64 / 1000.0);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let raw_conn = p.effective(f).zone_connect.or(rule_conn).unwrap_or(zone.pad_connection);
+        let connection = match raw_conn {
+            ZoneConnection::ThtThermal => {
+                if p.kind == PadKind::ThruHole {
+                    ZoneConnection::Thermal
+                } else {
+                    ZoneConnection::Full
+                }
+            }
+            c => c,
+        };
+
         Thermal {
-            gap: p.thermal_gap.unwrap_or(zone.thermal_gap),
-            bridge_width: p.thermal_bridge_width.unwrap_or(zone.thermal_bridge_width),
-            bridge_angle: p.thermal_bridge_angle.unwrap_or(if round { 45.0 } else { 90.0 }),
+            connection,
+            gap: p.thermal_gap.or(rule_gap).unwrap_or(zone.thermal_gap),
+            bridge_width: p.thermal_bridge_width.or(rule_width).unwrap_or(zone.thermal_bridge_width),
+            bridge_angle: p.thermal_bridge_angle.or(rule_angle).unwrap_or(if round { 45.0 } else { 90.0 }),
+            spoke_count: rule_count.unwrap_or(4),
         }
     }
 }

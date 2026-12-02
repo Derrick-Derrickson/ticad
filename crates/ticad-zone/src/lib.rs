@@ -6,6 +6,7 @@
 //! single outlines (KiCad's `filled_polygon` form).
 
 pub mod job;
+pub mod thermal;
 
 use ticad_geom::par::{one_task, par_items, Cancelled, NoCtx, TaskCtx};
 use ticad_rules::Resolver;
@@ -21,7 +22,7 @@ use ticad_model::*;
 const MAX_ERR: f64 = 5_000.0;
 
 /// A primitive as a polygon set, inflated by `extra` nm.
-fn prim_shape(p: &Prim, extra: f64) -> Polys {
+pub(crate) fn prim_shape(p: &Prim, extra: f64) -> Polys {
     // Polygonised curves lie inside the true outline; push knockouts out by the chord error.
     let extra = if extra > 0.0 { extra + knock_margin() } else { extra };
     match p {
@@ -66,7 +67,7 @@ pub const STRIP_SPAN: i64 = 150_000_000;
 /// Copper prims of an anti-pad or thermal shape centred on `pos` and turned by `angle` degrees.
 /// A circle and an oval are exact; every other shape is its bounding rectangle, which is the
 /// safe side for a knockout.
-fn shape_prims(s: &LayerShape, pos: Point, angle: f64) -> Vec<Prim> {
+pub(crate) fn shape_prims(s: &LayerShape, pos: Point, angle: f64) -> Vec<Prim> {
     let (w, h) = s.size;
     match s.shape {
         PadShape::Circle => vec![Prim::cap(pos, pos, w / 2)],
@@ -182,19 +183,15 @@ fn ticad_route_outline(b: &Board) -> Option<Vec<P>> {
 pub struct FillStats {
     pub zones: usize,
     pub polygons: usize,
+    /// Remaining spoke count for each thermal-connected `(zone_idx, layer, fp, pad)` after
+    /// dropping spokes that would end in clearance.
+    pub spoke_counts: std::collections::BTreeMap<(usize, LayerId, u32, u32), u32>,
 }
 
-fn effective_connection(z: &Zone, f: &Footprint, p: &Pad) -> ZoneConnection {
-    let c = p.effective(f).zone_connect.unwrap_or(z.pad_connection);
-    match c {
-        ZoneConnection::ThtThermal => {
-            if p.kind == PadKind::ThruHole {
-                ZoneConnection::Thermal
-            } else {
-                ZoneConnection::Full
-            }
-        }
-        c => c,
+impl FillStats {
+    /// Remaining spoke count for pad `(fp, pad)` in `zone` on `layer`, if it used thermal relief.
+    pub fn spokes(&self, zone: usize, layer: LayerId, fp: u32, pad: u32) -> Option<u32> {
+        self.spoke_counts.get(&(zone, layer, fp, pad)).copied()
     }
 }
 
@@ -277,6 +274,7 @@ pub(crate) fn fill_selected_core(orig: &Board, selected: Option<&std::collection
         }
     }
     let filled_start = done.len();
+    let mut spoke_counts: std::collections::BTreeMap<(usize, LayerId, u32, u32), u32> = std::collections::BTreeMap::new();
     let mut k = 0;
     while k < order.len() {
         let pri = b.zones[order[k]].priority;
@@ -289,7 +287,12 @@ pub(crate) fn fill_selected_core(orig: &Board, selected: Option<&std::collection
         // Temporaries (Clipper paths, point vectors) use the global allocator, not the worker's
         // `Scratch`: that holds integer points and bytes only (see T1.052 in the stage plan).
         let results = fill_wave(b, &idx, &res, &units, board_inset.as_ref(), &done, span, ctx)?;
-        done.extend(results.into_iter().zip(&units).map(|(p, &(zi, l))| (zi, l, p)));
+        for ((p, counts), &(zi, l)) in results.into_iter().zip(&units) {
+            for ((fp, pad), cnt) in counts {
+                spoke_counts.insert((zi, l, fp, pad), cnt);
+            }
+            done.push((zi, l, p));
+        }
     }
     let newly_done = &done[filled_start..];
     // Each (zone, layer) result's islands are grouped, then each island is fractured by its own task.
@@ -315,7 +318,7 @@ pub(crate) fn fill_selected_core(orig: &Board, selected: Option<&std::collection
     let total_zones = b.zones.len();
     one_task(ctx, move || {
         let mut out: Vec<Vec<(LayerId, Vec<Point>)>> = vec![Vec::new(); total_zones];
-        let mut stats = FillStats::default();
+        let mut stats = FillStats { spoke_counts, ..Default::default() };
         for ((zi, l, _), outlines) in done[filled_start..].iter().zip(fractured) {
             stats.zones += 1;
             for outline in outlines {
@@ -338,7 +341,7 @@ fn strip_fills(b: &Board) -> Board {
     c
 }
 
-fn zone_subject(zi: usize, z: &Zone) -> Subject<'static> {
+pub(crate) fn zone_subject(zi: usize, z: &Zone) -> Subject<'static> {
     Subject { item: ItemRef::ZoneFill { zone: zi as u32, fill: 0 }, net: z.net, prims: &[] }
 }
 
@@ -353,7 +356,8 @@ struct Unit {
     region: Polys,
     knock: Polys,
     gaps: Polys,
-    spokes: Polys,
+    pad_spokes: Vec<thermal::PadSpokes>,
+    spoke_counts: thermal::SpokeCounts,
     strips: Vec<Rect>,
     /// The knockout rings of a tall zone in groups ([`KnockSet::groups`]), with the vertical
     /// extent of each group, kept for its strips.
@@ -418,7 +422,7 @@ fn stage(units: Vec<Unit>, ctx: &dyn TaskCtx, f: impl Fn(Unit) -> Unit + Sync) -
 /// small ones: the knockout build, a knockout strip, a union, the difference, an opening strip.
 /// The strip pieces are joined in strip order, so the result does not depend on task timing.
 #[allow(clippy::too_many_arguments)]
-fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, pairs: &[(usize, LayerId)], board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64, ctx: &dyn TaskCtx) -> Result<Vec<Polys>, Cancelled> {
+fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, pairs: &[(usize, LayerId)], board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64, ctx: &dyn TaskCtx) -> Result<Vec<(Polys, thermal::SpokeCounts)>, Cancelled> {
     // 1. The knockouts, gaps and spokes of each unit (the strips of a tall zone are cut here).
     let units: Vec<Unit> = par_items(pairs, ctx, |_, &(zi, l), _| prepare_unit(b, idx, res, zi, l, board, done, span))?;
     // 2. Knockout strips of the tall zones, chunked so no single clip task takes thousands of rings.
@@ -442,7 +446,7 @@ fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, pairs: &[(usize, Laye
     // consumes `knock_pieces` directly in step 4).
     let units = stage(units, ctx, |mut u| {
         if !u.skip {
-            if u.tall() && u.spokes.is_empty() {
+            if u.tall() && u.pad_spokes.is_empty() {
                 u.knock_rings = Vec::new();
             } else {
                 u.knock = if u.tall() {
@@ -569,10 +573,15 @@ fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, pairs: &[(usize, Laye
     }
     // 6. Thermal spokes, clipped to the zone region: inside the zone and out of every knockout.
     let units = stage(units, ctx, |mut u| {
-        if !u.skip && !u.spokes.is_empty() {
-            let s = poly::intersection(poly::union_all(std::mem::take(&mut u.spokes)), std::mem::take(&mut u.region), Rule::NonZero);
-            let s = poly::difference(s, std::mem::take(&mut u.knock), Rule::NonZero);
-            u.fill = poly::union(std::mem::take(&mut u.fill), s, Rule::NonZero);
+        if !u.skip && !u.pad_spokes.is_empty() {
+            let (fill, counts) = thermal::apply_spokes(
+                std::mem::take(&mut u.pad_spokes),
+                &std::mem::take(&mut u.region),
+                &std::mem::take(&mut u.knock),
+                std::mem::take(&mut u.fill),
+            );
+            u.fill = fill;
+            u.spoke_counts = counts;
         }
         u
     })?;
@@ -583,7 +592,7 @@ fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, pairs: &[(usize, Laye
         }
         u
     })?;
-    Ok(units.into_iter().map(|u| u.fill).collect())
+    Ok(units.into_iter().map(|u| (u.fill, u.spoke_counts)).collect())
 }
 
 /// Pairwise tree union of each unit's open tiles (`pieces[u]` in tile order, for the units with a
@@ -635,7 +644,8 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
         region: Polys::new(),
         knock: Polys::new(),
         gaps: Polys::new(),
-        spokes: Polys::new(),
+        pad_spokes: Vec::new(),
+        spoke_counts: Vec::new(),
         strips: Vec::new(),
         knock_rings: Vec::new(),
         knock_split: false,
@@ -662,7 +672,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
     let mut knock = KnockSet::default();
     // Thermal-gap rings: removed from the fill but *not* from the spokes that cross them.
     let mut gaps = Polys::new();
-    let mut spokes = Polys::new();
+    let mut pad_spokes = Vec::new();
     let zs = zone_subject(zi, z);
     for j in idx.query_items(l, &zb.inflate(max_clear)) {
         let it = &idx.items[j as usize];
@@ -680,51 +690,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
         }
         if same {
             if let ItemRef::Pad { fp, pad } = it.item {
-                let f = &b.footprints[fp as usize];
-                let p = &f.pads[pad as usize];
-                match effective_connection(z, f, p) {
-                    ZoneConnection::Full => {}
-                    ZoneConnection::None => {
-                        let c = res.clearance(b, zs, them, Some(l)).max(z.clearance) as f64;
-                        for pr in &it.prims {
-                            knock.add_prim(pr, c);
-                        }
-                    }
-                    _ => {
-                        // Pad values where set, else the zone's (the resolver's one thermal rule).
-                        let t = ticad_rules::Resolver::thermal(b, fp, pad, z);
-                        let gap = t.gap as f64;
-                        let spoke_w = t.bridge_width.max(z.min_thickness) as f64;
-                        let thermal = p.padstack.thermal_on(l);
-                        match thermal {
-                            // A thermal shape is the whole cut-out: no rule gap is added to it.
-                            Some(s) => {
-                                for pr in &shape_prims(s, p.pos, p.angle) {
-                                    gaps.extend(prim_shape(pr, 0.0));
-                                }
-                            }
-                            None => {
-                                for pr in &it.prims {
-                                    gaps.extend(prim_shape(pr, gap));
-                                }
-                            }
-                        }
-                        let ang = t.bridge_angle;
-                        let mut reach = (p.size.0.max(p.size.1) as f64) / 2.0 + gap + z.min_thickness as f64 * 2.0;
-                        if let Some(s) = thermal {
-                            // The spokes must end beyond the cut-out in every direction: its half diagonal, plus the margin.
-                            let (w, h) = (s.size.0 as f64, s.size.1 as f64);
-                            reach = reach.max((w * w + h * h).sqrt() / 2.0 + z.min_thickness as f64 * 2.0);
-                        }
-                        for k in 0..4 {
-                            let a = (p.angle + ang + 90.0 * k as f64).to_radians();
-                            let (dx, dy) = (a.cos(), -a.sin());
-                            let c = P::from(p.pos);
-                            let e = P::new(c.x + dx * reach, c.y + dy * reach);
-                            spokes.extend(poly::stroke(&[c, e], spoke_w / 2.0, Join::Square, End::Butt));
-                        }
-                    }
-                }
+                thermal::add_pad_connection(b, res, zi, z, l, fp, pad, it, them, &mut knock, &mut gaps, &mut pad_spokes);
             }
             continue;
         }
@@ -806,7 +772,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
     }
     unit.region = region;
     unit.gaps = gaps;
-    unit.spokes = spokes;
+    unit.pad_spokes = pad_spokes;
     unit.strips = strips;
     unit
 }
@@ -820,7 +786,7 @@ const CLIP_CHUNK: usize = 512;
 /// The knockout rings of one unit, with the source of each run of rings, so that a tall zone can
 /// cut them into groups that are safe to clip apart ([`KnockSet::groups`]).
 #[derive(Default)]
-struct KnockSet {
+pub(crate) struct KnockSet {
     polys: Polys,
     /// `(end, clean)` for each source, in order: the source's rings end at ring `end`. A clean
     /// source is Clipper output or a generated circle: its outer rings are positive, simple, and
@@ -830,19 +796,19 @@ struct KnockSet {
 
 impl KnockSet {
     /// The rings of a Clipper result (or of a generated circle).
-    fn add(&mut self, p: Polys) {
+    pub(crate) fn add(&mut self, p: Polys) {
         self.polys.extend(p);
         self.srcs.push((self.polys.len(), true));
     }
 
     /// One ring as found in the board.
-    fn add_raw(&mut self, ring: &[P]) {
+    pub(crate) fn add_raw(&mut self, ring: &[P]) {
         self.polys.push_ring(ring);
         self.srcs.push((self.polys.len(), false));
     }
 
     /// [`prim_shape`]`(p, extra)`: a polygon prim that is not inflated is the board's own ring.
-    fn add_prim(&mut self, p: &Prim, extra: f64) {
+    pub(crate) fn add_prim(&mut self, p: &Prim, extra: f64) {
         match p {
             Prim::Poly { pts } if extra <= 0.0 => self.add_raw(pts),
             _ => self.add(prim_shape(p, extra)),
