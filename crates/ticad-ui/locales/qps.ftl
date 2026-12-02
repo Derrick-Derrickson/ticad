@@ -85,6 +85,15 @@ status-software-renderer = [Şǿƒŧẇȧřḗ řḗƞƌḗřḗř ······�
 # Button in the status bar to cancel a running background job
 status-job-cancel = [Ƈȧƞċḗŀ ····]
 
+# Active recovery journal size in bytes in the status bar
+status-journal-b = [Ĵǿŭřƞȧŀ: { $size } Ɓ ·····]
+
+# Active recovery journal size in kilobytes in the status bar
+status-journal-kb = [Ĵǿŭřƞȧŀ: { $size } ƘƁ ·····]
+
+# Active recovery journal size in megabytes in the status bar
+status-journal-mb = [Ĵǿŭřƞȧŀ: { $size } ḾƁ ·····]
+
 # Severity badge for an informational message bar
 msg-badge-info = [Īƞƒǿ ···]
 

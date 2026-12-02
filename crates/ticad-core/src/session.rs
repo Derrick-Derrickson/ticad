@@ -649,6 +649,7 @@ impl Session {
         let nets = self.new_net_names();
         changes.title = title.clone();
         changes.author = user;
+        changes.added_nets = nets.clone();
         self.hist.push(title, user, inv, nets, touched_of(&changes), kind);
         self.touch(changes);
         Ok(())

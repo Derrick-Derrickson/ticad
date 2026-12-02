@@ -575,3 +575,27 @@ fn engine_reopen_same_path_clean_closes_old_journal_and_stays_journaled() {
     assert_eq!(replayed.board.tracks.len(), 1);
     engine.close_clean().unwrap();
 }
+
+// Infrastructure test, no requirement (T2.454: switching away from a clean board removes its empty journal).
+#[test]
+fn opening_different_path_clean_closes_unmodified_previous_journal() {
+    let dir = tmp("open-switch-clean");
+    let board_a = dir.join("a.kicad_pcb");
+    let board_b = dir.join("b.kicad_pcb");
+    std::fs::write(&board_a, minimal_board_text()).unwrap();
+    std::fs::write(&board_b, minimal_board_text()).unwrap();
+
+    let mut engine = Engine::new();
+    engine.open(&board_a).unwrap();
+    let j_a = Journal::path_for_board(&board_a);
+    assert!(j_a.exists(), "journal for board A should exist while open");
+
+    engine.open(&board_b).unwrap();
+    assert!(
+        !j_a.exists(),
+        "clean journal for board A should be removed when switching to board B"
+    );
+    let j_b = Journal::path_for_board(&board_b);
+    assert!(j_b.exists(), "journal for board B should exist");
+    engine.close_clean().unwrap();
+}

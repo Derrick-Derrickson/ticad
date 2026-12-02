@@ -314,6 +314,9 @@ impl Codec for usize {
 
 impl Codec for f64 {
     fn encode(&self, enc: &mut Encoder) {
+        // Canonicalize `-0.0` to `+0.0`. The board writer (`save::fmt_angle`, `save::fmt_ratio`,
+        // `save::set_at`, and `annot::text::fmt_f`) also normalizes `-0.0` to `0`, so replay
+        // produces the exact same saved bytes even if a live field held `-0.0`.
         let bits = if *self == 0.0 {
             0.0f64.to_bits()
         } else {

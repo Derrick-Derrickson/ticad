@@ -337,13 +337,15 @@ impl Engine {
 
     // ------------------------------------------------------------------ board
     pub fn open(&mut self, path: &Path) -> R<String> {
-        // Reloading the same path discards in-memory edits; clean-close the old writer so its
-        // records don't block starting a fresh journal for the reloaded session.
+        // Reloading the same path discards in-memory edits, and switching away from a clean
+        // board has nothing unsaved to recover: clean-close the old writer in both cases so no
+        // empty journal stays beside the old board (or blocks a fresh journal on reload).
         // TODO(T2.553, T2.455): when restore/revert lands, handle stale/mismatched journals via
         // restore/discard rather than running the session unjournaled.
         let same_path = self.board_path().as_deref() == Some(path);
+        let clean = same_path || !self.session.as_ref().is_some_and(Session::unsaved);
         if let Some(jw) = self.journal.take()
-            && same_path
+            && clean
         {
             let _ = jw.clean_close();
         }

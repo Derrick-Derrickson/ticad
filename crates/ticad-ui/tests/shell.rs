@@ -279,11 +279,10 @@ fn req_ui_183_autosaved_versions_added_to_history_only_when_enabled_via_preferen
     let handle = ticad_engine::handle::EngineHandle::spawn(engine);
     let mut state = ticad_ui::app::ShellState::new(handle, ticad_ui::Live::default());
 
-    // Status bar details report the active journal size.
+    // Status bar state tracks the active journal size.
     assert!(
-        state.status_bar_details().contains("Journal:"),
-        "expected journal size in status bar details: {}",
-        state.status_bar_details()
+        state.status.journal_bytes.is_some(),
+        "expected journal size in status bar state"
     );
 
     // Make an unsaved edit.

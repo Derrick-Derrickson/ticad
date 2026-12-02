@@ -181,6 +181,8 @@ impl ShellState {
         }
         let ui_tokens =
             Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
+        let mut status = crate::status::StatusBarState::new();
+        status.journal_bytes = journal_size;
         Self {
             handle,
             snapshot,
@@ -206,7 +208,7 @@ impl ShellState {
             last_autosave_check_ms: None,
             pending_autosave: None,
             frame_ms: 0.0,
-            status: crate::status::StatusBarState::new(),
+            status,
             messages: crate::status::MessageBar::new(),
             synced_jobs: false,
             status_events: Vec::new(),
@@ -364,29 +366,6 @@ impl ShellState {
         recorded
     }
 
-    /// Human-readable details shown in the status bar (including active journal size).
-    pub fn status_bar_details(&self) -> String {
-        let mut parts = Vec::new();
-        if let Some(snap) = &self.snapshot {
-            parts.push(format!("Rev {}", snap.rev));
-        }
-        if let Some(bytes) = self.journal_size {
-            let formatted = if bytes >= 1024 * 1024 {
-                format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-            } else if bytes >= 1024 {
-                format!("{:.1} KB", bytes as f64 / 1024.0)
-            } else {
-                format!("{bytes} B")
-            };
-            parts.push(format!("Journal: {formatted}"));
-        }
-        if parts.is_empty() {
-            "Ready".to_owned()
-        } else {
-            parts.join("  |  ")
-        }
-    }
-
     pub(crate) fn next_watch_poll(&self) -> Option<Instant> {
         let remote_next = self.remote.iter().filter_map(Remote::next_poll).min();
         let (enabled, interval_ms) = Self::read_autosave_prefs(self.prefs_handle.as_ref());
@@ -465,6 +444,7 @@ impl ShellState {
         }
         if changed {
             self.journal_size = self.handle.journal_size();
+            self.status.journal_bytes = self.journal_size;
         }
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -540,11 +520,7 @@ impl Shell {
             tool_options_slot: None,
             toolbox_slot: None,
             command_line_slot: None,
-            status_bar_slot: Some(Box::new(|ui, state| {
-                ui.horizontal(|ui| {
-                    ui.label(state.status_bar_details());
-                });
-            })),
+            status_bar_slot: None,
             canvas_overlay_slot: None,
             regions: RegionRects::default(),
             frame_regions: FrameRegions::default(),
