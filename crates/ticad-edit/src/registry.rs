@@ -48,6 +48,7 @@ impl CommandSpec {
 
 struct Entry {
     spec: CommandSpec,
+    palette: crate::palette::PaletteEntry,
     handler: Handler,
     enabled: Option<Enabled>,
 }
@@ -104,7 +105,8 @@ impl Registry {
         for a in &spec.aliases {
             self.aliases.insert(a.clone(), spec.id.clone());
         }
-        self.entries.insert(spec.id.clone(), Entry { spec, handler, enabled });
+        let palette = crate::palette::PaletteEntry::new(&spec);
+        self.entries.insert(spec.id.clone(), Entry { spec, palette, handler, enabled });
         Ok(())
     }
 
@@ -120,6 +122,10 @@ impl Registry {
     /// All specs sorted by ID.
     pub fn iter(&self) -> impl Iterator<Item = &CommandSpec> {
         self.entries.values().map(|e| &e.spec)
+    }
+
+    pub(crate) fn palette_entries(&self) -> impl Iterator<Item = (&CommandSpec, &crate::palette::PaletteEntry, Option<&Enabled>)> {
+        self.entries.values().map(|e| (&e.spec, &e.palette, e.enabled.as_ref()))
     }
 
     /// Ok when the command exists and can run now; otherwise the reason.
