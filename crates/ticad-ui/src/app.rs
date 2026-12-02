@@ -714,6 +714,7 @@ pub(crate) struct Core {
     canvas: crate::canvas::CanvasRenderer,
     pub(crate) canvas_dirty: bool,
     last_frame_texts: Vec<String>,
+    pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
 }
 
 fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
@@ -752,6 +753,7 @@ impl Core {
             canvas: crate::canvas::CanvasRenderer::new(),
             canvas_dirty: false,
             last_frame_texts: Vec::new(),
+            last_accesskit_update: None,
         }
     }
 
@@ -784,6 +786,7 @@ impl Core {
                     .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
             }
         });
+        self.last_accesskit_update = out.platform_output.accesskit_update.take();
 
         let scene = shell.state.scene_for_draw(&self.gpu);
         let snap_rev = shell.state.snapshot.as_ref().map(|s| s.rev);
@@ -1120,7 +1123,7 @@ pub struct HeadlessShell {
 
 impl HeadlessShell {
     pub fn new(board: Option<PathBuf>, size: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::new_with_live(board, size, Live::default())
+        Self::new_with_live_and_adapter(board, size, Live::default(), None)
     }
 
     pub fn new_with_live(
@@ -1128,7 +1131,24 @@ impl HeadlessShell {
         size: [u32; 2],
         live: Live,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let gpu = Gpu::new(None)?;
+        Self::new_with_live_and_adapter(board, size, live, None)
+    }
+
+    pub fn new_with_adapter(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        prefer_adapter: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_with_live_and_adapter(board, size, Live::default(), prefer_adapter)
+    }
+
+    pub fn new_with_live_and_adapter(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        live: Live,
+        prefer_adapter: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let gpu = Gpu::new(prefer_adapter)?;
         let mut engine = ticad_dsl::front_end_engine();
         if let Some(p) = board {
             engine.open(&p)?;
@@ -1189,6 +1209,14 @@ impl HeadlessShell {
         self.redraw.frames_presented()
     }
 
+    pub fn adapter_kind(&self) -> ticad_render::gpu::DeviceKind {
+        self.core.gpu.kind()
+    }
+
+    pub fn adapter_name(&self) -> &str {
+        &self.core.gpu.adapter_name
+    }
+
     pub fn cached_layer_count(&self) -> usize {
         self.core.canvas.cached_layer_count()
     }
@@ -1239,13 +1267,25 @@ impl HeadlessShell {
 
     /// Deliver one input event and present the resulting frame.
     pub fn step_input(&mut self, event: egui::Event, time: Duration) -> bool {
-        self.shell.latency.on_input();
+        self.step_inputs(vec![event], time)
+    }
+
+    /// Deliver a batch of input events and present the resulting frame.
+    pub fn step_inputs(&mut self, events: Vec<egui::Event>, time: Duration) -> bool {
+        for _ in &events {
+            self.shell.latency.on_input();
+        }
         self.redraw.mark_input();
         if !self.redraw.take_should_draw() {
             return false;
         }
-        self.draw_frame(vec![event], time);
+        self.draw_frame(events, time);
         true
+    }
+
+    #[cfg(feature = "testkit")]
+    pub(crate) fn take_accesskit_update(&mut self) -> Option<egui::accesskit::TreeUpdate> {
+        self.core.last_accesskit_update.take()
     }
 
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {

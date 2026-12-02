@@ -11,5 +11,7 @@ pub use live::Live;
 pub mod present;
 pub mod tokens;
 pub mod widgets;
+#[cfg(feature = "testkit")]
+pub mod testkit;
 
 pub use app::{run, run_live, snapshot, App};
