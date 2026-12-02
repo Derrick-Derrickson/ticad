@@ -1,7 +1,6 @@
 //! View commands: `view.theme` selects the canvas colour theme. Changes editor state only and
 //! makes no commit.
 
-use crate::canvas_theme::CanvasTheme;
 use crate::params::{ParamSpec, ParamType};
 use crate::prefs::{PrefType, PrefValue, Schema as PrefSchema, SettingDef};
 use crate::registry::{CommandSpec, Registry};
@@ -32,6 +31,8 @@ pub fn register_view_prefs(schema: &mut PrefSchema) {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let _ = r.prefs().register_schema(register_view_prefs);
     let appearance = r.appearance();
+    let theme_store = r.theme_store();
+    let store_save = theme_store.clone();
 
     let mut theme = CommandSpec::new("view.theme", "Set canvas colour theme");
     theme.description = "Set the canvas colour theme by name.".into();
@@ -48,7 +49,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     theme.read_only = true;
     let mut name_param = ParamSpec::required("name", ParamType::Text);
     name_param.doc =
-        "Built-in theme name: standard-dark, standard-light, colour-blind-dark, or colour-blind-light."
+        "Theme name (built-in: standard-dark, standard-light, colour-blind-dark, colour-blind-light, or a user theme)."
             .into();
     theme.params = vec![name_param];
 
@@ -56,13 +57,13 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         theme,
         Box::new(move |_: &mut Engine, p| {
             let name = p.str("name").unwrap_or_default().trim();
-            if CanvasTheme::builtin(name).is_some() {
+            if theme_store.resolve(name).is_some() {
                 appearance.set_theme_name(name);
                 Reply::text(format!("canvas theme {name}"))
             } else {
                 Reply::error(format!(
                     "view.theme: unknown theme '{name}' (expected one of: {})",
-                    CanvasTheme::builtin_names().join(", ")
+                    theme_store.names().join(", ")
                 ))
             }
         }),
@@ -104,7 +105,10 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 .map(str::to_owned);
             let board = e.board().ok();
             let app = app_save.get();
-            let cfg = ViewConfig::from_appearance(&app, board, name);
+            let theme = store_save
+                .resolve(app.theme_name())
+                .unwrap_or_else(crate::canvas_theme::CanvasTheme::standard_dark);
+            let cfg = ViewConfig::from_appearance_with_theme(&app, &theme, board, name);
             match cfg.save_to_file(path) {
                 Ok(()) => Reply::text(format!(
                     "saved view config to {file} ({} layers)",

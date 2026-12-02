@@ -364,6 +364,10 @@ fn commands_query_make_no_commit() {
         std::env::temp_dir().join(format!("ticad_commands_query_{}.toml", std::process::id()));
     let _view_cfg_guard = TempFile(view_cfg_path.clone());
     let view_cfg_str = view_cfg_path.display().to_string();
+    let theme_export_path = std::env::temp_dir()
+        .join(format!("ticad_commands_query_theme_{}.toml", std::process::id()));
+    let _theme_export_guard = TempFile(theme_export_path.clone());
+    let theme_export_str = theme_export_path.display().to_string();
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
@@ -441,6 +445,27 @@ fn commands_query_make_no_commit() {
         ("ui.theme", Params::new().text("theme", "dark")),
         ("ui.language", Params::new().text("language", "en")),
         ("edit.rotation_step", Params::new().text("angle", "45")),
+        ("theme.new", Params::new().text("name", "query-theme")),
+        (
+            "theme.set",
+            Params::new()
+                .text("name", "query-theme")
+                .text("item", "background")
+                .text("colour", "#101820"),
+        ),
+        (
+            "theme.export",
+            Params::new()
+                .text("name", "query-theme")
+                .text("file", &theme_export_str),
+        ),
+        (
+            "theme.import",
+            Params::new()
+                .text("file", &theme_export_str)
+                .text("name", "query-theme-copy"),
+        ),
+        ("theme.delete", Params::new().text("name", "query-theme")),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

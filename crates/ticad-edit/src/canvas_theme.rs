@@ -74,6 +74,8 @@ pub struct SystemColors {
     pub plated_holes: Color,
     #[serde(with = "hex_color")]
     pub non_plated_holes: Color,
+    #[serde(with = "hex_color")]
+    pub origin: Color,
 }
 
 /// Colours for canvas overlays (cursor, grid, selection, ratsnest, markers).
@@ -87,6 +89,8 @@ pub struct OverlayColors {
     pub selection: Color,
     #[serde(with = "hex_color")]
     pub hover: Color,
+    #[serde(with = "hex_color")]
+    pub highlight: Color,
     #[serde(with = "hex_color")]
     pub ratsnest: Color,
     #[serde(with = "hex_color")]
@@ -203,6 +207,40 @@ impl CanvasTheme {
     pub fn layers(&self) -> impl Iterator<Item = (LayerId, Color)> + '_ {
         self.layers.iter().map(|(k, &v)| (k.0, v))
     }
+
+    /// Set the colour for `layer`.
+    pub fn set_layer_color(&mut self, layer: LayerId, color: Color) {
+        self.layers.insert(LayerKey(layer), color);
+    }
+
+    /// Convert the theme's overlay and system colours into a renderer [`ticad_render::overlay::OverlayPalette`].
+    pub fn to_overlay_palette(&self) -> ticad_render::overlay::OverlayPalette {
+        let rgba = |c: Color| [c.r, c.g, c.b, c.a];
+        ticad_render::overlay::OverlayPalette {
+            grid: rgba(self.overlay.grid),
+            cursor: rgba(self.overlay.cursor),
+            selection: rgba(self.overlay.selection),
+            hover: rgba(self.overlay.hover),
+            highlight: rgba(self.overlay.highlight),
+            ratsnest: rgba(self.overlay.ratsnest),
+            error: rgba(self.overlay.error),
+            warning: rgba(self.overlay.warning),
+            info: rgba(self.overlay.info),
+            agent: rgba(self.overlay.agent),
+            origin: rgba(self.system.origin),
+        }
+    }
+
+    /// Normalised `[f32; 3]` RGB canvas background colour for `ticad_render::View`.
+    pub fn to_background_rgb(&self) -> [f32; 3] {
+        let [r, g, b, _] = self.background.to_f32_rgba();
+        [r, g, b]
+    }
+
+    /// Normalised `[f32; 4]` RGBA highlight colour for `ticad_render::View`.
+    pub fn to_highlight_rgba(&self) -> [f32; 4] {
+        self.overlay.highlight.to_f32_rgba()
+    }
 }
 
 #[cfg(test)]
@@ -248,5 +286,23 @@ mod tests {
             assert_eq!(theme.layer_color(LayerId::F_ADHES), theme.default_layer);
             assert_eq!(theme.layer_color(LayerId::DWGS_USER), theme.default_layer);
         }
+    }
+
+    #[test]
+    fn origin_and_highlight_are_required_and_visible_in_colour_blind_themes() {
+        let missing_origin = STANDARD_DARK_TOML.replace("origin = \"#FCFCFC\"\n", "");
+        assert!(CanvasTheme::from_toml_str(&missing_origin).is_err());
+        let missing_highlight = STANDARD_DARK_TOML.replace("highlight = \"#3DAEE9\"\n", "");
+        assert!(CanvasTheme::from_toml_str(&missing_highlight).is_err());
+
+        let cb_light = CanvasTheme::colour_blind_light();
+        assert_ne!(cb_light.system.origin, cb_light.background);
+        assert_eq!(cb_light.system.origin, cb_light.overlay.cursor);
+        assert_eq!(cb_light.overlay.highlight, cb_light.overlay.hover);
+
+        let cb_dark = CanvasTheme::colour_blind_dark();
+        assert_ne!(cb_dark.system.origin, cb_dark.background);
+        assert_eq!(cb_dark.system.origin, cb_dark.overlay.cursor);
+        assert_eq!(cb_dark.overlay.highlight, cb_dark.overlay.hover);
     }
 }

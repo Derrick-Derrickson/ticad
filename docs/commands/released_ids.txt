@@ -101,6 +101,11 @@ stack.set_material
 table.add
 table.add_generated
 text.add
+theme.delete
+theme.export
+theme.import
+theme.new
+theme.set
 variant.add
 variant.remove
 variant.select
