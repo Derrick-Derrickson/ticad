@@ -76,11 +76,12 @@ pub struct Candidate {
 /// Pick all visible, filter-matching objects within `radius` of `point` using the spatial index,
 /// ranked so the most likely object is first:
 /// 1. Unlocked before locked
-/// 2. Pads and vias before other foreground items (tracks, text, barcodes, graphics), and
-///    foreground items before containers/areas (footprints, zones, rule areas)
+/// 2. Foreground items (pads, vias, tracks, text, barcodes, graphics) before containers/areas
+///    (footprints, zones, rule areas)
 /// 3. Active layer before other visible layers
-/// 4. Smaller objects before larger ones
-/// 5. Deterministic tie-break by kind, [`ItemId`], and UUID
+/// 4. Pads and vias before other foreground items
+/// 5. Smaller objects before larger ones
+/// 6. Deterministic tie-break by kind, [`ItemId`], and UUID
 pub fn pick(
     point: Point,
     radius: Nm,
@@ -171,6 +172,7 @@ pub fn pick(
             a.locked,
             tier(a.kind),
             !a.on_active_layer,
+            foreground_rank(a.kind),
             a.area_nm2,
             kind_rank(a.kind),
             a.id,
@@ -179,6 +181,7 @@ pub fn pick(
                 b.locked,
                 tier(b.kind),
                 !b.on_active_layer,
+                foreground_rank(b.kind),
                 b.area_nm2,
                 kind_rank(b.kind),
                 b.id,
@@ -253,22 +256,7 @@ fn collect_copper_item(
                         }
                     }
                 }
-                if filter.footprints
-                    && filter.layer.is_none_or(|fl| fl == f.layer)
-                    && appearance.is_layer_visible(f.layer)
-                    && appearance.is_class_visible(footprint_class(f))
-                {
-                    insert_candidate(
-                        board,
-                        ItemId::new(ItemKind::Footprint, fp),
-                        f.uuid.clone(),
-                        f.layer,
-                        f.layer == active_layer,
-                        rect_area_nm2(&footprint_bbox(f)),
-                        filter,
-                        map,
-                    );
-                }
+                insert_footprint_candidate(board, fp, f, active_layer, filter, appearance, map);
             }
         }
         ItemRef::ZoneFill { zone, .. } => {
@@ -343,22 +331,8 @@ fn collect_copper_item(
             }
         }
         ItemRef::FpGraphic { fp, .. } | ItemRef::FpBarcode { fp, .. } => {
-            if !filter.footprints {
-                return;
-            }
             if let Some(f) = board.footprints.nth(fp as usize) {
-                if appearance.is_class_visible(footprint_class(f)) {
-                    insert_candidate(
-                        board,
-                        ItemId::new(ItemKind::Footprint, fp),
-                        f.uuid.clone(),
-                        layer,
-                        layer == active_layer,
-                        rect_area_nm2(&footprint_bbox(f)),
-                        filter,
-                        map,
-                    );
-                }
+                insert_footprint_candidate(board, fp, f, active_layer, filter, appearance, map);
             }
         }
     }
@@ -395,22 +369,8 @@ fn collect_extra_item(
             }
         }
         ExtraKind::FpGraphic { fp, .. } => {
-            if !filter.footprints {
-                return;
-            }
             if let Some(f) = board.footprints.nth(fp as usize) {
-                if appearance.is_class_visible(footprint_class(f)) {
-                    insert_candidate(
-                        board,
-                        ItemId::new(ItemKind::Footprint, fp),
-                        f.uuid.clone(),
-                        layer,
-                        layer == active_layer,
-                        rect_area_nm2(&footprint_bbox(f)),
-                        filter,
-                        map,
-                    );
-                }
+                insert_footprint_candidate(board, fp, f, active_layer, filter, appearance, map);
             }
         }
         ExtraKind::Text(i) => {
@@ -484,10 +444,44 @@ fn insert_candidate(
         });
 }
 
+fn insert_footprint_candidate(
+    board: &Board,
+    fp: u32,
+    f: &Footprint,
+    active_layer: LayerId,
+    filter: &Filter,
+    appearance: &Appearance,
+    map: &mut BTreeMap<ItemId, Candidate>,
+) {
+    if !filter.footprints
+        || !filter.layer.is_none_or(|fl| fl == f.layer)
+        || !appearance.is_layer_visible(f.layer)
+        || !appearance.is_class_visible(footprint_class(f))
+    {
+        return;
+    }
+    insert_candidate(
+        board,
+        ItemId::new(ItemKind::Footprint, fp),
+        f.uuid.clone(),
+        f.layer,
+        f.layer == active_layer,
+        rect_area_nm2(&footprint_bbox(f)),
+        filter,
+        map,
+    );
+}
+
 fn tier(kind: ItemKind) -> u8 {
     match kind {
+        ItemKind::Footprint | ItemKind::Zone | ItemKind::Area => 1,
+        _ => 0,
+    }
+}
+
+fn foreground_rank(kind: ItemKind) -> u8 {
+    match kind {
         ItemKind::Pad | ItemKind::Via => 0,
-        ItemKind::Footprint | ItemKind::Zone | ItemKind::Area => 2,
         _ => 1,
     }
 }

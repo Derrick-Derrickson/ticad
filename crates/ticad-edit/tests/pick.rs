@@ -444,7 +444,7 @@ fn deterministic_order_for_equal_rank() {
 fn filter_layer_excludes_mismatched_footprint_layer() {
     let (_dir, e) = open_corpus_copy("filter_layer_fp");
     let snap = e.snapshot().unwrap();
-    let (fp_idx, fp, pad_pos) = snap
+    let (fp_idx, pad_pos) = snap
         .board
         .footprints
         .iter()
@@ -454,10 +454,9 @@ fn filter_layer_excludes_mismatched_footprint_layer() {
                 return None;
             }
             let th_pad = f.pads.iter().find(|p| p.kind == PadKind::ThruHole)?;
-            Some((i, f, th_pad.pos))
+            Some((i, th_pad.pos))
         })
         .expect("corpus board has an F.Cu footprint with a thru-hole pad");
-    let _ = fp;
 
     let app = Appearance::default();
     let mut filter = Filter::default();
@@ -472,4 +471,72 @@ fn filter_layer_excludes_mismatched_footprint_layer() {
         !hits.iter().any(|c| c.kind == ItemKind::Footprint && c.id.index == fp_idx as u32),
         "F.Cu footprint must not be returned when Filter.layer is B.Cu: {hits:?}"
     );
+}
+
+#[test]
+fn active_layer_track_ranks_before_inactive_layer_smd_pad() {
+    let (_dir, e) = open_corpus_copy("active_track_under_inactive_smd_pad");
+    let mut board = (*e.snapshot().unwrap().board).clone();
+    let template_fp = board
+        .footprints
+        .iter()
+        .find(|f| !f.pads.is_empty())
+        .expect("corpus board has a footprint with pads")
+        .clone();
+    let template_pad = template_fp.pads[0].clone();
+
+    board.tracks.clear();
+    board.vias.clear();
+    board.footprints.clear();
+    board.zones.clear();
+
+    let center = Point::new(10_000_000, 10_000_000);
+    let mut smd_pad = template_pad;
+    smd_pad.kind = PadKind::Smd;
+    smd_pad.shape = PadShape::Rect;
+    smd_pad.pos = center;
+    smd_pad.angle = 0.0;
+    smd_pad.size = (1_000_000, 1_000_000);
+    smd_pad.drill = None;
+    smd_pad.layers = LayerSet::single(LayerId::F_CU);
+    smd_pad.padstack = Padstack::default();
+    smd_pad.uuid = "f-cu-smd-pad".to_string();
+
+    let mut fp = template_fp;
+    fp.pos = center;
+    fp.layer = LayerId::F_CU;
+    fp.locked = false;
+    fp.pads = vec![smd_pad];
+    fp.graphics.clear();
+    fp.barcodes.clear();
+    fp.zones.clear();
+    fp.uuid = "f-cu-fp".to_string();
+    board.footprints.push(fp);
+
+    board.tracks.push(Track {
+        geom: TrackGeom::Segment {
+            a: Point::new(center.x - 5_000_000, center.y),
+            b: Point::new(center.x + 5_000_000, center.y),
+        },
+        width: 250_000,
+        layer: LayerId::B_CU,
+        net: NetId::NONE,
+        locked: false,
+        uuid: "b-cu-track".to_string(),
+    });
+
+    let snap = ticad_core::Snapshot::new(1, Arc::new(board));
+    let mut app = Appearance::default();
+    app.set_active_layer(LayerId::B_CU);
+
+    let hits = pick(center, 200_000, &Filter::default(), &app, &snap);
+    assert!(
+        hits.iter().any(|c| c.uuid == "f-cu-smd-pad"),
+        "F.Cu SMD pad should also be picked: {hits:?}"
+    );
+    assert_eq!(
+        hits[0].uuid, "b-cu-track",
+        "B.Cu track on active layer must rank before F.Cu SMD pad: {hits:?}"
+    );
+    assert_eq!(hits[0].kind, ItemKind::Track);
 }
