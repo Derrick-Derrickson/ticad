@@ -67,14 +67,6 @@ mod hex_layer_map {
     }
 }
 
-fn default_origin_color() -> Color {
-    Color::rgb(0xFC, 0xFC, 0xFC)
-}
-
-fn default_highlight_color() -> Color {
-    Color::rgb(0x3D, 0xAE, 0xE9)
-}
-
 /// Colours for board-level system items not tied to a single layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SystemColors {
@@ -82,7 +74,7 @@ pub struct SystemColors {
     pub plated_holes: Color,
     #[serde(with = "hex_color")]
     pub non_plated_holes: Color,
-    #[serde(default = "default_origin_color", with = "hex_color")]
+    #[serde(with = "hex_color")]
     pub origin: Color,
 }
 
@@ -97,7 +89,7 @@ pub struct OverlayColors {
     pub selection: Color,
     #[serde(with = "hex_color")]
     pub hover: Color,
-    #[serde(default = "default_highlight_color", with = "hex_color")]
+    #[serde(with = "hex_color")]
     pub highlight: Color,
     #[serde(with = "hex_color")]
     pub ratsnest: Color,
@@ -294,5 +286,23 @@ mod tests {
             assert_eq!(theme.layer_color(LayerId::F_ADHES), theme.default_layer);
             assert_eq!(theme.layer_color(LayerId::DWGS_USER), theme.default_layer);
         }
+    }
+
+    #[test]
+    fn origin_and_highlight_are_required_and_visible_in_colour_blind_themes() {
+        let missing_origin = STANDARD_DARK_TOML.replace("origin = \"#FCFCFC\"\n", "");
+        assert!(CanvasTheme::from_toml_str(&missing_origin).is_err());
+        let missing_highlight = STANDARD_DARK_TOML.replace("highlight = \"#3DAEE9\"\n", "");
+        assert!(CanvasTheme::from_toml_str(&missing_highlight).is_err());
+
+        let cb_light = CanvasTheme::colour_blind_light();
+        assert_ne!(cb_light.system.origin, cb_light.background);
+        assert_eq!(cb_light.system.origin, cb_light.overlay.cursor);
+        assert_eq!(cb_light.overlay.highlight, cb_light.overlay.hover);
+
+        let cb_dark = CanvasTheme::colour_blind_dark();
+        assert_ne!(cb_dark.system.origin, cb_dark.background);
+        assert_eq!(cb_dark.system.origin, cb_dark.overlay.cursor);
+        assert_eq!(cb_dark.overlay.highlight, cb_dark.overlay.hover);
     }
 }

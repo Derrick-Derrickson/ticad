@@ -83,16 +83,30 @@ fn req_ui_089_create_and_edit_theme() {
     assert_eq!(theme.layer_color(LayerId::F_CU), Color::rgb(0x11, 0x22, 0x33));
     assert_eq!(theme.background, Color::rgb(0x05, 0x06, 0x07));
 
-    // Built-in themes are read-only: editing one makes a copy, leaving built-in untouched.
+    // Built-in themes are read-only: editing one makes a single <name>-custom copy,
+    // leaving the built-in untouched and reusing that copy on subsequent edits.
     let r = reg.invoke(
         &mut eng,
         "theme.set",
-            Params::new()
-                .text("name", "standard-dark")
-                .text("item", "F.Cu")
-                .text("colour", "#AABBCC"),
+        Params::new()
+            .text("name", "standard-dark")
+            .text("item", "F.Cu")
+            .text("colour", "#AABBCC"),
     );
     assert!(!r.is_error, "{}", r.text);
+    let r = reg.invoke(
+        &mut eng,
+        "theme.set",
+        Params::new()
+            .text("name", "standard-dark")
+            .text("item", "cursor")
+            .text("colour", "#DDEEFF"),
+    );
+    assert!(!r.is_error, "{}", r.text);
+    assert!(
+        reg.theme_store().get("standard-dark-custom-2").is_none(),
+        "second edit to built-in must reuse standard-dark-custom"
+    );
     assert_eq!(
         CanvasTheme::standard_dark().layer_color(LayerId::F_CU),
         Color::rgb(0xC8, 0x34, 0x34)
@@ -102,6 +116,7 @@ fn req_ui_089_create_and_edit_theme() {
         .get("standard-dark-custom")
         .expect("copy created");
     assert_eq!(copy.layer_color(LayerId::F_CU), Color::rgb(0xAA, 0xBB, 0xCC));
+    assert_eq!(copy.overlay.cursor, Color::rgb(0xDD, 0xEE, 0xFF));
 
     // Switch to user theme without restarting, then delete it -> falls back to standard-dark.
     let r = reg.invoke(&mut eng, "view.theme", Params::new().text("name", "my-dark"));
@@ -324,4 +339,53 @@ fn req_ui_094_system_item_colours() {
     assert_eq!(px_at(15, 70), [0xE8, 0x20, 0x70, 255], "drc_markers");
     assert_eq!(px_at(15, 85), [0xC0, 0xA0, 0x20, 255], "ratsnest");
     assert_eq!(px_at(55, 10), [0x90, 0x40, 0xE0, 255], "origin");
+}
+
+#[test]
+fn view_config_save_records_active_user_theme_layer_colours() {
+    let dir = TempDir::new("view_config_user_theme");
+    let reg = registry();
+    let mut eng = Engine::new();
+
+    let r = reg.invoke(
+        &mut eng,
+        "theme.new",
+        Params::new().text("name", "custom-view"),
+    );
+    assert!(!r.is_error, "{}", r.text);
+
+    let r = reg.invoke(
+        &mut eng,
+        "theme.set",
+        Params::new()
+            .text("name", "custom-view")
+            .text("item", "F.Cu")
+            .text("colour", "#12AB34"),
+    );
+    assert!(!r.is_error, "{}", r.text);
+
+    let r = reg.invoke(
+        &mut eng,
+        "view.theme",
+        Params::new().text("name", "custom-view"),
+    );
+    assert!(!r.is_error, "{}", r.text);
+
+    let cfg_path = dir.path().join("user_view.toml");
+    let r = reg.invoke(
+        &mut eng,
+        "view.config_save",
+        Params::new().text("file", &cfg_path.display().to_string()),
+    );
+    assert!(!r.is_error, "{}", r.text);
+
+    let cfg = ticad_edit::view_config::ViewConfig::load_from_file(&cfg_path)
+        .expect("load saved view config");
+    assert_eq!(cfg.theme_name, "custom-view");
+    let f_cu = cfg
+        .layers
+        .iter()
+        .find(|l| l.name == "F.Cu")
+        .expect("F.Cu entry present");
+    assert_eq!(f_cu.color, Color::rgb(0x12, 0xAB, 0x34));
 }

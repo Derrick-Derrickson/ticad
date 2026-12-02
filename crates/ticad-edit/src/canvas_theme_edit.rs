@@ -213,23 +213,8 @@ impl ThemeStore {
         Ok(theme)
     }
 
-    fn unique_copy_name(&self, base: &str) -> String {
-        let candidate = format!("{base}-custom");
-        if !is_builtin(&candidate) && !self.themes.contains_key(&candidate) {
-            return candidate;
-        }
-        let mut n = 2usize;
-        loop {
-            let candidate = format!("{base}-custom-{n}");
-            if !is_builtin(&candidate) && !self.themes.contains_key(&candidate) {
-                return candidate;
-            }
-            n += 1;
-        }
-    }
-
-    /// Set `item` in `name` to `color`. Editing a built-in theme creates a copy and returns
-    /// `(effective_name, true)`.
+    /// Set `item` in `name` to `color`. Editing a built-in theme writes to its single
+    /// `<name>-custom` copy (creating it on first edit) and returns `(effective_name, created)`.
     pub fn set_item(
         &mut self,
         name: &str,
@@ -237,14 +222,20 @@ impl ThemeStore {
         color: Color,
     ) -> Result<(String, bool), String> {
         let parsed = ThemeItem::parse(item)?;
-        if let Some(mut copy) = CanvasTheme::builtin(name) {
-            let copy_name = self.unique_copy_name(name);
-            copy.name = copy_name.clone();
-            copy.title = copy_name.clone();
+        if let Some(builtin) = CanvasTheme::builtin(name) {
+            let copy_name = format!("{name}-custom");
+            let (mut copy, created) = if let Some(existing) = self.themes.get(&copy_name).cloned() {
+                (existing, false)
+            } else {
+                let mut c = builtin;
+                c.name = copy_name.clone();
+                c.title = copy_name.clone();
+                (c, true)
+            };
             parsed.apply(&mut copy, color);
             self.persist_theme(&copy)?;
             self.themes.insert(copy_name.clone(), copy);
-            return Ok((copy_name, true));
+            return Ok((copy_name, created));
         }
         let mut theme = self
             .themes
@@ -457,11 +448,11 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(e) => return Reply::error(format!("theme.set: {e}")),
             };
             match s_set.set_item(name, item, color) {
-                Ok((effective, copied)) => {
-                    if copied && app_set.theme_name() == name {
+                Ok((effective, created)) => {
+                    if effective != name && app_set.theme_name() == name {
                         app_set.set_theme_name(&effective);
                     }
-                    if copied {
+                    if created {
                         Reply::text(format!(
                             "copied {name} to {effective} and set {item} to {}",
                             color.to_hex()
