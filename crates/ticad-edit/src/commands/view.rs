@@ -1,14 +1,27 @@
-//! View commands: `view.theme` selects the canvas colour theme. Changes editor state only and
-//! makes no commit.
+//! View commands: `view.theme`, `view.zoom_fit_board`, `view.zoom_fit_all`,
+//! `view.zoom_fit_selection`, and `view.zoom_rect`. Changes editor state only and makes no commit.
 
 use crate::canvas_theme::CanvasTheme;
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
+use crate::view_fit::{
+    fit_margin_from_prefs, register_view_fit_prefs, zoom_fit_all, zoom_fit_board,
+    zoom_fit_selection, zoom_to_rect, FitOutcome, ViewHandle,
+};
 use ticad_engine::{Engine, Reply};
+use ticad_model::units::{Point, Rect};
 
-/// Register `view.theme`.
+fn apply_fit(view: &ViewHandle, outcome: FitOutcome) -> Reply {
+    view.apply_outcome(&outcome);
+    Reply::text(outcome.status)
+}
+
+/// Register `view.theme` and zoom-to-fit / zoom-rectangle commands.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let appearance = r.appearance();
+    let view = r.view();
+    let prefs = r.prefs();
+    let _ = prefs.register_schema(register_view_fit_prefs);
 
     let mut theme = CommandSpec::new("view.theme", "Set canvas colour theme");
     theme.description = "Set the canvas colour theme by name.".into();
@@ -39,6 +52,114 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     "view.theme: unknown theme '{name}' (expected one of: {})",
                     CanvasTheme::builtin_names().join(", ")
                 ))
+            }
+        }),
+    )?;
+
+    // view.zoom_fit_board
+    let mut fit_board = CommandSpec::new("view.zoom_fit_board", "Zoom to fit board");
+    fit_board.description = "Zoom the canvas to fit the board outline within the configured margin.".into();
+    fit_board.keywords = vec!["zoom".into(), "fit".into(), "board".into(), "outline".into()];
+    fit_board.menu = Some("View/Zoom to Fit Board".into());
+    fit_board.bindings = vec!["Home".into()];
+    fit_board.example = Some("view.zoom_fit_board".into());
+    fit_board.read_only = true;
+    let v = view.clone();
+    let pr = prefs.clone();
+    r.register(
+        fit_board,
+        Box::new(move |e: &mut Engine, _| {
+            let Ok(snap) = e.snapshot() else {
+                return Reply::error("view.zoom_fit_board: no board is open");
+            };
+            let margin = fit_margin_from_prefs(&pr);
+            let outcome = zoom_fit_board(&v.view(), &snap, v.viewport(), margin);
+            apply_fit(&v, outcome)
+        }),
+    )?;
+
+    // view.zoom_fit_all
+    let mut fit_all = CommandSpec::new("view.zoom_fit_all", "Zoom to fit all objects");
+    fit_all.description = "Zoom the canvas to fit all objects on the board within the configured margin.".into();
+    fit_all.keywords = vec!["zoom".into(), "fit".into(), "all".into(), "objects".into()];
+    fit_all.menu = Some("View/Zoom to Fit All".into());
+    fit_all.example = Some("view.zoom_fit_all".into());
+    fit_all.read_only = true;
+    let v = view.clone();
+    let pr = prefs.clone();
+    r.register(
+        fit_all,
+        Box::new(move |e: &mut Engine, _| {
+            let Ok(snap) = e.snapshot() else {
+                return Reply::error("view.zoom_fit_all: no board is open");
+            };
+            let margin = fit_margin_from_prefs(&pr);
+            let outcome = zoom_fit_all(&v.view(), &snap, v.viewport(), margin);
+            apply_fit(&v, outcome)
+        }),
+    )?;
+
+    // view.zoom_fit_selection
+    let mut fit_sel = CommandSpec::new("view.zoom_fit_selection", "Zoom to fit selection");
+    fit_sel.description = "Zoom the canvas to fit the currently selected objects within the configured margin.".into();
+    fit_sel.keywords = vec!["zoom".into(), "fit".into(), "selection".into()];
+    fit_sel.menu = Some("View/Zoom to Fit Selection".into());
+    fit_sel.example = Some("view.zoom_fit_selection".into());
+    fit_sel.read_only = true;
+    let v = view.clone();
+    let pr = prefs.clone();
+    r.register(
+        fit_sel,
+        Box::new(move |e: &mut Engine, _| {
+            let Ok(snap) = e.snapshot() else {
+                return Reply::error("view.zoom_fit_selection: no board is open");
+            };
+            let margin = fit_margin_from_prefs(&pr);
+            let sel_arc = v.selection();
+            let sel = sel_arc.lock().unwrap();
+            let outcome = zoom_fit_selection(&v.view(), &snap, &sel, v.viewport(), margin);
+            drop(sel);
+            apply_fit(&v, outcome)
+        }),
+    )?;
+
+    // view.zoom_rect
+    let mut zoom_rect = CommandSpec::new("view.zoom_rect", "Zoom to rectangle");
+    zoom_rect.description = "Activate the zoom-rectangle tool, or zoom directly to the given rectangle.".into();
+    zoom_rect.keywords = vec!["zoom".into(), "rectangle".into(), "area".into(), "window".into()];
+    zoom_rect.menu = Some("View/Zoom to Rectangle".into());
+    zoom_rect.example = Some("view.zoom_rect".into());
+    zoom_rect.read_only = true;
+    zoom_rect.params = vec![
+        ParamSpec::optional_keep("x1", ParamType::Length).unit("mm"),
+        ParamSpec::optional_keep("y1", ParamType::Length).unit("mm"),
+        ParamSpec::optional_keep("x2", ParamType::Length).unit("mm"),
+        ParamSpec::optional_keep("y2", ParamType::Length).unit("mm"),
+    ];
+    let v = view.clone();
+    r.register(
+        zoom_rect,
+        Box::new(move |_: &mut Engine, p| {
+            let coords = (p.length("x1"), p.length("y1"), p.length("x2"), p.length("y2"));
+            match coords {
+                (None, None, None, None) => {
+                    v.set_zoom_rect_active(true);
+                    let msg = "zoom rectangle tool active".to_string();
+                    v.apply_outcome(&FitOutcome {
+                        view: v.view(),
+                        changed: false,
+                        status: msg.clone(),
+                    });
+                    Reply::text(msg)
+                }
+                (Some(x1), Some(y1), Some(x2), Some(y2)) => {
+                    let rect = Rect::from_points(Point::new(x1, y1), Point::new(x2, y2));
+                    let outcome = zoom_to_rect(&v.view(), rect, v.viewport());
+                    apply_fit(&v, outcome)
+                }
+                _ => Reply::error(
+                    "view.zoom_rect: provide all four of x1, y1, x2, y2 or none to activate the tool",
+                ),
             }
         }),
     )?;

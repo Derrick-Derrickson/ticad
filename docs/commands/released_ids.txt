@@ -109,6 +109,10 @@ view.render
 view.theme
 view.toggle_units
 view.units
+view.zoom_fit_all
+view.zoom_fit_board
+view.zoom_fit_selection
+view.zoom_rect
 zone.add
 zone.fill_all
 zone.fill_stale

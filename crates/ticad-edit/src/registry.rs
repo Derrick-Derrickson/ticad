@@ -8,6 +8,7 @@ use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
 use crate::theme::ThemeHandle;
 use crate::units::UnitsHandle;
+use crate::view_fit::ViewHandle;
 use std::collections::BTreeMap;
 use ticad_engine::command::{Dispatch, Params};
 use ticad_engine::{Engine, Reply};
@@ -69,6 +70,7 @@ pub struct Registry {
     prefs: PrefsHandle,
     theme: ThemeHandle,
     language: LanguageHandle,
+    view: ViewHandle,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -128,6 +130,11 @@ impl Registry {
     /// The application UI language preference; clone the handle into handlers that switch language.
     pub fn language(&self) -> LanguageHandle {
         self.language.clone()
+    }
+
+    /// The editor view context; clone the handle into handlers that pan or zoom the viewport.
+    pub fn view(&self) -> ViewHandle {
+        self.view.clone()
     }
 
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.

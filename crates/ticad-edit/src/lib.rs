@@ -25,6 +25,7 @@ pub mod tool;
 pub mod tools;
 pub mod units;
 pub mod view;
+pub mod view_fit;
 
 pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};
 pub use menu::{MenuModel, Node, ToolbarModel};
@@ -43,3 +44,4 @@ pub use tool::{
 pub use tools::{LeftDragMode, SelectTool};
 pub use units::{DisplayUnits, UnitsHandle};
 pub use view::{ScreenPoint, ViewportSize};
+pub use view_fit::{ViewHandle, ZoomRectTool};
