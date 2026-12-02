@@ -3800,6 +3800,7 @@ version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "png 0.18.1",
  "rmcp",
  "schemars",
  "serde",

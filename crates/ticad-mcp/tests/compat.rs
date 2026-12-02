@@ -195,6 +195,30 @@ fn without_timings(s: &str) -> String {
     out.into_iter().collect()
 }
 
+/// Decodes a base64 PNG to (width, height, 8-bit channels).
+fn decode_png(b64: &str) -> (u32, u32, usize, Vec<u8>) {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).expect("image is base64");
+    let mut r = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().expect("png header");
+    let mut buf = vec![0; r.output_buffer_size().expect("png size")];
+    let info = r.next_frame(&mut buf).expect("png frame");
+    buf.truncate(info.buffer_size());
+    (info.width, info.height, info.color_type.samples(), buf)
+}
+
+/// The tolerance of the software-renderer test (`ticad-render/tests/fallback.rs`): a mean absolute
+/// channel difference under 2 and under 1% of pixels with a channel more than 48 apart.
+fn assert_images_close(got: &str, want: &str, what: &str) {
+    let (w, h, n, a) = decode_png(want);
+    let (w2, h2, n2, b) = decode_png(got);
+    assert_eq!((w, h, n), (w2, h2, n2), "{what}: image size or format differs");
+    let sum: u64 = a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y) as u64).sum();
+    let mean = sum as f64 / a.len() as f64;
+    let bad = a.chunks(n).zip(b.chunks(n)).filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > 48)).count();
+    assert!(mean < 2.0, "{what}: mean channel difference {mean}");
+    assert!((bad as f64) < 0.01 * (w * h) as f64, "{what}: {bad} pixels differ strongly");
+}
+
 #[test]
 fn mcp_call_results_unchanged_on_corpus() {
     let golden: J = serde_json::from_str(RESULTS).expect("results fixture is JSON");
@@ -240,6 +264,24 @@ fn mcp_call_results_unchanged_on_corpus() {
         if let Some(c) = got["content"].as_array_mut() {
             c.truncate(n);
         }
+        // Images are rendered on whatever adapter the machine has (a GPU here, lavapipe in CI), and
+        // adapters differ in the last bit of anti-aliasing. Each image is compared within the
+        // software-renderer tolerance and then left out of the exact comparison of the rest.
+        let mut want = want.clone();
+        let (gc, wc) = (got["content"].as_array_mut(), want["content"].as_array_mut());
+        if let (Some(gc), Some(wc)) = (gc, wc) {
+            for (j, (g, w)) in gc.iter_mut().zip(wc.iter_mut()).enumerate() {
+                if let (Some(gd), Some(wd)) = (g["data"].as_str(), w["data"].as_str())
+                    && g["type"] == "image"
+                    && w["type"] == "image"
+                {
+                    assert_images_close(gd, wd, &format!("call {i}: {name} image {j}"));
+                    g["data"] = J::Null;
+                    w["data"] = J::Null;
+                }
+            }
+        }
+        let want = &want;
         assert_eq!(
             without_timings(&serde_json::to_string(&got).unwrap()),
             without_timings(&serde_json::to_string(want).unwrap()),
