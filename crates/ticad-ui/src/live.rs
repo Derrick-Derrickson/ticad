@@ -99,102 +99,91 @@ fn follow(port: &str, tx: Sender<Result<PathBuf, String>>) {
     }
 }
 
-impl crate::Ui {
-    /// A line in the log pane (and on stderr with TICAD_UI_TRACE, for scripted tests).
-    fn live_note(&mut self, s: String) {
-        if std::env::var("TICAD_UI_TRACE").is_ok() {
-            eprintln!("LIVE {s}");
-        }
-        self.log.push(s);
+fn live_note(state: &mut crate::app::ShellState, s: String) {
+    if std::env::var("TICAD_UI_TRACE").is_ok() {
+        eprintln!("LIVE {s}");
     }
+    state.log.push(s);
+}
 
-    /// Called once per frame: run requests, take updates, reload a changed file.
-    pub(crate) fn pump_remote(&mut self) {
-        let mut remotes = std::mem::take(&mut self.remote);
-        for r in &mut remotes {
-            match r {
-                Remote::Serve { port, rx, st } => {
-                    while let Ok((text, reply)) = rx.try_recv() {
-                        let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_owned();
-                        let out = serve::handle(&mut self.engine, st, &text);
-                        if !first.starts_with("@@") {
-                            let n = text.lines().filter(|l| !l.trim().is_empty()).count();
-                            self.live_note(format!("[:{port}] {first}{}", if n > 1 { format!("  (+{} lines)", n - 1) } else { String::new() }));
-                        }
-                        let _ = reply.send(out);
+/// Called once per frame / idle poll: run requests, take updates, reload a changed file.
+/// Returns `true` if any state changed.
+pub(crate) fn pump_remote(state: &mut crate::app::ShellState) -> bool {
+    let mut changed = false;
+    let mut remotes = std::mem::take(&mut state.remote);
+    for r in &mut remotes {
+        match r {
+            Remote::Serve { port, rx, st } => {
+                while let Ok((text, reply)) = rx.try_recv() {
+                    let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_owned();
+                    let _ = st;
+                    if !first.starts_with("@@") {
+                        let n = text.lines().filter(|l| !l.trim().is_empty()).count();
+                        live_note(
+                            state,
+                            format!(
+                                "[:{port}] {first}{}",
+                                if n > 1 { format!("  (+{} lines)", n - 1) } else { String::new() }
+                            ),
+                        );
                     }
-                }
-                Remote::Attach { port, rx } => {
-                    // Only the newest board matters.
-                    let mut latest = None;
-                    while let Ok(m) = rx.try_recv() {
-                        match m {
-                            Ok(p) => latest = Some(p),
-                            Err(e) => self.live_note(e),
-                        }
-                    }
-                    if let Some(p) = latest {
-                        match self.engine.open(&p) {
-                            Ok(_) => {
-                                let u = self.engine.board().map(ticad_engine::unrouted_count).unwrap_or(0);
-                                self.live_note(format!("[attached :{port}] board updated ({u} unrouted)"));
-                            }
-                            Err(e) => self.live_note(format!("[attached :{port}] could not load the update: {e}")),
-                        }
-                    }
-                }
-                Remote::Watch { mtime, rules_mtime, next, warned } => {
-                    if Instant::now() < *next {
-                        continue;
-                    }
-                    *next = Instant::now() + Duration::from_millis(500);
-                    let Some(path) = self.engine.session.as_ref().and_then(|s| s.path.clone()) else { continue };
-                    // Project rules (netclasses) are re-read whenever they change, edits or not.
-                    let rm = std::fs::metadata(path.with_extension("kicad_pro")).and_then(|m| m.modified()).ok();
-                    let dm = std::fs::metadata(path.with_extension("kicad_dru")).and_then(|m| m.modified()).ok();
-                    let rmax = rm.max(dm);
-                    if rules_mtime.is_none() {
-                        *rules_mtime = rmax;
-                    } else if rmax != *rules_mtime {
-                        *rules_mtime = rmax;
-                        let r = self.engine.reload_rules();
-                        self.live_note(match r {
-                            Ok(m) => m,
-                            Err(e) => format!("could not re-read the project rules: {e}"),
-                        });
-                    }
-                    let Ok(m) = std::fs::metadata(&path).and_then(|m| m.modified()) else { continue };
-                    if mtime.is_none() {
-                        *mtime = Some(m);
-                        continue;
-                    }
-                    if *mtime == Some(m) {
-                        continue;
-                    }
-                    let edited = self.engine.session.as_ref().is_some_and(|s| s.unsaved());
-                    // Our own save: the file holds exactly what we have.
-                    let ours = self.engine.session.as_ref().is_some_and(|s| std::fs::read_to_string(&path).is_ok_and(|t| t == s.to_kicad_string()));
-                    if ours {
-                        *mtime = Some(m);
-                    } else if edited {
-                        if !*warned {
-                            self.live_note(format!("{} changed on disk; not reloaded because you have unsaved edits here (save them, or reopen the board, to follow the file again)", path.display()));
-                            *warned = true;
-                        }
-                    } else {
-                        *warned = false;
-                        match self.engine.open(&path) {
-                            Ok(_) => {
-                                *mtime = Some(m);
-                                self.live_note(format!("reloaded {} (changed on disk)", path.display()));
-                            }
-                            // Probably caught mid-write: try again at the next poll.
-                            Err(e) => self.live_note(format!("reload of {} failed (retrying): {e}", path.display())),
-                        }
-                    }
+                    let params = ticad_engine::command::Params::new().text("line", &text);
+                    let r = state.handle.invoke_wait("tl.exec", params);
+                    let _ = reply.send(r.text);
+                    changed = true;
                 }
             }
+            Remote::Attach { port, rx } => {
+                let mut latest = None;
+                while let Ok(m) = rx.try_recv() {
+                    match m {
+                        Ok(p) => latest = Some(p),
+                        Err(e) => {
+                            live_note(state, e);
+                            changed = true;
+                        }
+                    }
+                }
+                if let Some(p) = latest {
+                    let params = ticad_engine::command::Params::new().text("path", &p.to_string_lossy());
+                    state.send_command("board.open", params);
+                    live_note(state, format!("[attached :{port}] board update queued"));
+                    changed = true;
+                }
+            }
+            Remote::Watch { mtime, rules_mtime, next, warned } => {
+                if Instant::now() < *next {
+                    continue;
+                }
+                *next = Instant::now() + Duration::from_millis(500);
+                let Some(path) = state.board_path.clone() else { continue };
+                let rm = std::fs::metadata(path.with_extension("kicad_pro")).and_then(|m| m.modified()).ok();
+                let dm = std::fs::metadata(path.with_extension("kicad_dru")).and_then(|m| m.modified()).ok();
+                let rmax = rm.max(dm);
+                if rules_mtime.is_none() {
+                    *rules_mtime = rmax;
+                } else if rmax != *rules_mtime {
+                    *rules_mtime = rmax;
+                    state.send_command("board.reload_rules", ticad_engine::command::Params::default());
+                    changed = true;
+                }
+                let Ok(m) = std::fs::metadata(&path).and_then(|m| m.modified()) else { continue };
+                if mtime.is_none() {
+                    *mtime = Some(m);
+                    continue;
+                }
+                if *mtime == Some(m) {
+                    continue;
+                }
+                *warned = false;
+                *mtime = Some(m);
+                let params = ticad_engine::command::Params::new().text("path", &path.to_string_lossy());
+                state.send_command("board.open", params);
+                live_note(state, format!("reloading {} (changed on disk)", path.display()));
+                changed = true;
+            }
         }
-        self.remote = remotes;
     }
+    state.remote = remotes;
+    changed
 }

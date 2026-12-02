@@ -1,0 +1,128 @@
+use std::time::Duration;
+use ticad_ui::app::{HeadlessShell, RegionRects};
+
+fn assert_regions_ordered(r: &RegionRects, w: f32, h: f32) {
+    let menubar = r.menubar.expect("menubar region present");
+    let toolbar = r.toolbar.expect("toolbar region present");
+    let tool_options = r.tool_options.expect("tool_options region present");
+    let toolbox = r.toolbox.expect("toolbox region present");
+    let dock_area = r.dock_area.expect("dock_area region present");
+    let canvas = r.canvas.expect("canvas region present");
+    let command_line = r.command_line.expect("command_line region present");
+    let status_bar = r.status_bar.expect("status_bar region present");
+
+    for (name, rect) in [
+        ("menubar", menubar),
+        ("toolbar", toolbar),
+        ("tool_options", tool_options),
+        ("toolbox", toolbox),
+        ("dock_area", dock_area),
+        ("canvas", canvas),
+        ("command_line", command_line),
+        ("status_bar", status_bar),
+    ] {
+        assert!(rect.width() > 0.0 && rect.height() > 0.0, "{name} has non-positive size: {rect:?}");
+    }
+
+    // UIG-007: top-to-bottom and leading-to-trailing order.
+    assert!(menubar.bottom() <= toolbar.top() + 0.5, "menubar {menubar:?} above toolbar {toolbar:?}");
+    assert!(toolbar.bottom() <= tool_options.top() + 0.5, "toolbar {toolbar:?} above tool_options {tool_options:?}");
+    assert!(tool_options.bottom() <= toolbox.top() + 0.5, "tool_options {tool_options:?} above toolbox {toolbox:?}");
+    assert!(tool_options.bottom() <= dock_area.top() + 0.5, "tool_options {tool_options:?} above dock_area {dock_area:?}");
+    assert!(toolbox.right() <= dock_area.left() + 0.5, "toolbox {toolbox:?} left of dock_area {dock_area:?}");
+    assert!(dock_area.bottom() <= command_line.top() + 0.5, "dock_area {dock_area:?} above command_line {command_line:?}");
+    assert!(command_line.bottom() <= status_bar.top() + 0.5, "command_line {command_line:?} above status_bar {status_bar:?}");
+
+    // UIG-013: canvas occupies at least 60% of the window area in the default layout.
+    let canvas_area = canvas.width() * canvas.height();
+    let window_area = w * h;
+    assert!(
+        canvas_area >= 0.60 * window_area,
+        "canvas area {canvas_area} is less than 60% of window area {window_area}"
+    );
+}
+
+fn sample_rgba(rgba: &[u8], width: u32, height: u32, pos: egui::Pos2) -> [u8; 4] {
+    let x = (pos.x.round() as u32).min(width.saturating_sub(1));
+    let y = (pos.y.round() as u32).min(height.saturating_sub(1));
+    let idx = ((y * width + x) * 4) as usize;
+    [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]]
+}
+
+// Infrastructure test, no requirement (T2.001: window regions present in a screenshot on lavapipe).
+#[test]
+fn shell_starts_headless_on_lavapipe() {
+    let size = [1280u32, 800u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts on lavapipe");
+    shell.render_initial();
+
+    let regions = shell.regions().clone();
+    assert_regions_ordered(&regions, size[0] as f32, size[1] as f32);
+
+    let rgba = shell.screenshot_rgba();
+    assert_eq!(rgba.len(), (size[0] * size[1] * 4) as usize);
+
+    // Verify the screenshot is actually rendered and chrome regions differ visually from the canvas.
+    let menubar_px = sample_rgba(&rgba, size[0], size[1], regions.menubar.unwrap().center());
+    let toolbox_px = sample_rgba(&rgba, size[0], size[1], regions.toolbox.unwrap().center());
+    let status_px = sample_rgba(&rgba, size[0], size[1], regions.status_bar.unwrap().center());
+    let canvas_px = sample_rgba(&rgba, size[0], size[1], regions.canvas.unwrap().center());
+
+    assert_ne!(menubar_px[3], 0, "menubar pixel must be opaque");
+    assert_ne!(canvas_px[3], 0, "canvas pixel must be opaque");
+    assert!(
+        menubar_px != canvas_px || toolbox_px != canvas_px || status_px != canvas_px,
+        "chrome regions should be visually distinct from canvas in screenshot: menubar={menubar_px:?} toolbox={toolbox_px:?} status={status_px:?} canvas={canvas_px:?}"
+    );
+}
+
+// Infrastructure test, no requirement (T2.001 / UIG-109: no frames presented while idle).
+#[test]
+fn redraw_only_on_input() {
+    let mut shell = HeadlessShell::new(None, [800, 600]).expect("headless shell starts");
+    shell.render_initial();
+
+    let after_init = shell.frames_presented();
+    assert!(after_init >= 1, "initial frame must be presented");
+
+    // Idle ticks with no input and no board/state change must present zero frames.
+    for i in 0..20 {
+        let presented = shell.step_idle(Duration::from_millis(16 * (i + 1)));
+        assert!(!presented, "idle tick {i} should not present a frame");
+    }
+    assert_eq!(
+        shell.frames_presented(),
+        after_init,
+        "no frames may be presented while idle"
+    );
+
+    // An input event must trigger a redraw and present a frame.
+    let presented = shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(400.0, 300.0)),
+        Duration::from_millis(400),
+    );
+    assert!(presented, "pointer input must trigger a frame");
+    let after_input = shell.frames_presented();
+    assert!(after_input > after_init, "input must increment frames_presented");
+
+    // Drain any finite egui hover/animation settle frames, then verify idle presents zero frames.
+    let mut t = 400u64;
+    let mut settle_frames = 0;
+    for _ in 0..15 {
+        t += 16;
+        if shell.step_idle(Duration::from_millis(t)) {
+            settle_frames += 1;
+        } else {
+            break;
+        }
+    }
+    assert!(settle_frames < 15, "input should settle instead of redrawing continuously");
+
+    let settled = shell.frames_presented();
+    for i in 0..20 {
+        t += 16;
+        let presented = shell.step_idle(Duration::from_millis(t));
+        assert!(!presented, "post-settle idle tick {i} should not present a frame");
+    }
+    assert_eq!(shell.frames_presented(), settled);
+}
