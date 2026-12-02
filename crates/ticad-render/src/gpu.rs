@@ -6,21 +6,29 @@ use std::sync::Arc;
 pub use ticad_gpu::device::DeviceKind;
 use wgpu::util::DeviceExt;
 
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const MSAA: u32 = 4;
+pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub(crate) const MSAA: u32 = 4;
 const U_STRIDE: u64 = 256;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct LayerU {
-    origin: [f32; 2],
-    scale: [f32; 2],
-    color: [f32; 4],
-    hl_color: [f32; 4],
-    px_mm: f32,
-    hl_net: u32,
-    dim_others: f32,
-    _pad: f32,
+pub(crate) struct LayerU {
+    pub(crate) origin: [f32; 2],
+    pub(crate) scale: [f32; 2],
+    pub(crate) color: [f32; 4],
+    pub(crate) hl_color: [f32; 4],
+    pub(crate) px_mm: f32,
+    pub(crate) hl_net: u32,
+    pub(crate) dim_others: f32,
+    pub(crate) _pad: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct CompU {
+    pub(crate) uv_offset: [f32; 2],
+    pub(crate) uv_scale: [f32; 2],
+    pub(crate) tint: [f32; 4],
 }
 
 #[repr(C)]
@@ -47,6 +55,9 @@ struct Pipelines {
     cap: wgpu::RenderPipeline,
     tri: wgpu::RenderPipeline,
     bgl: wgpu::BindGroupLayout,
+    comp: wgpu::RenderPipeline,
+    comp_bgl: wgpu::BindGroupLayout,
+    comp_sampler: wgpu::Sampler,
 }
 
 struct GpuLayer {
@@ -55,9 +66,25 @@ struct GpuLayer {
     tris: Option<(wgpu::Buffer, u32)>,
 }
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_SCENE_GEN: AtomicU64 = AtomicU64::new(1);
+
 /// A scene resident on the GPU.
 pub struct GpuScene {
+    pub(crate) generation: u64,
     layers: Vec<GpuLayer>,
+}
+
+impl GpuScene {
+    pub(crate) fn layer_index(&self, key: SceneLayer) -> Option<usize> {
+        self.layers.iter().position(|l| l.key == key)
+    }
+
+    pub(crate) fn layer_has_geom(&self, idx: usize) -> bool {
+        let l = &self.layers[idx];
+        l.caps.is_some() || l.tris.is_some()
+    }
 }
 
 #[derive(Debug)]
@@ -148,7 +175,7 @@ impl Gpu {
                 GpuLayer { key: *k, caps, tris }
             })
             .collect();
-        GpuScene { layers }
+        GpuScene { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), layers }
     }
 
     /// Render a view offscreen and read back RGBA8 pixels.
@@ -243,6 +270,126 @@ impl Gpu {
     /// Read a target back to the CPU.
     pub fn read(&self, t: &Target) -> Image {
         read_texture(self, &t.resolve, t.size.0, t.size.1)
+    }
+
+    pub(crate) fn encode_layer_pass(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        scene: &GpuScene,
+        layer_idx: usize,
+        lu: &LayerU,
+        msaa_view: &wgpu::TextureView,
+        resolve_view: &wgpu::TextureView,
+    ) {
+        let d = &self.device;
+        let ubuf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("layer u"),
+            contents: bytemuck::bytes_of(lu),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bg = d.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.inner.bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &ubuf,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(std::mem::size_of::<LayerU>() as u64),
+                }),
+            }],
+        });
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("layer cache"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: msaa_view,
+                depth_slice: None,
+                resolve_target: Some(resolve_view),
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Discard,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        let l = &scene.layers[layer_idx];
+        pass.set_bind_group(0, &bg, &[0]);
+        if let Some((buf, n)) = &l.tris {
+            pass.set_pipeline(&self.inner.tri);
+            pass.set_vertex_buffer(0, buf.slice(..));
+            pass.draw(0..*n, 0..1);
+        }
+        if let Some((buf, n)) = &l.caps {
+            pass.set_pipeline(&self.inner.cap);
+            pass.set_vertex_buffer(0, buf.slice(..));
+            pass.draw(0..6, 0..*n);
+        }
+    }
+
+    pub(crate) fn encode_composite_pass<'a>(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        target: &Target,
+        background: [f32; 3],
+        draws: &[(&'a wgpu::TextureView, CompU)],
+    ) {
+        let d = &self.device;
+        let bgs: Vec<wgpu::BindGroup> = draws
+            .iter()
+            .map(|(view, cu)| {
+                let ubuf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("comp u"),
+                    contents: bytemuck::bytes_of(cu),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+                d.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: None,
+                    layout: &self.inner.comp_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &ubuf,
+                                offset: 0,
+                                size: wgpu::BufferSize::new(std::mem::size_of::<CompU>() as u64),
+                            }),
+                        },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(view) },
+                        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.inner.comp_sampler) },
+                    ],
+                })
+            })
+            .collect();
+
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("composite"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: background[0] as f64,
+                        g: background[1] as f64,
+                        b: background[2] as f64,
+                        a: 1.0,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.inner.comp);
+        for bg in &bgs {
+            pass.set_bind_group(0, bg, &[]);
+            pass.draw(0..6, 0..1);
+        }
     }
 }
 
@@ -371,6 +518,76 @@ impl Pipelines {
             multiview_mask: None,
             cache: None,
         });
-        Pipelines { cap, tri, bgl }
+        let comp_bgl = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("comp"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<CompU>() as u64),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let comp_layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&comp_bgl)],
+            immediate_size: 0,
+        });
+        let comp_target = [Some(wgpu::ColorTargetState {
+            format: FORMAT,
+            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+        let comp = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("composite"),
+            layout: Some(&comp_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_comp"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_comp"),
+                compilation_options: Default::default(),
+                targets: &comp_target,
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let comp_sampler = d.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("comp sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        Pipelines { cap, tri, bgl, comp, comp_bgl, comp_sampler }
     }
 }
