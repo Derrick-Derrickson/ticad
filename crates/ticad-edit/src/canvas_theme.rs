@@ -19,7 +19,7 @@ pub enum ThemeKind {
     Light,
 }
 
-mod hex_color {
+pub(crate) mod hex_color {
     use super::*;
 
     pub fn serialize<S: Serializer>(color: &Color, serializer: S) -> Result<S::Ok, S::Error> {

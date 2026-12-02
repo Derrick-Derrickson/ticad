@@ -224,6 +224,8 @@ pub struct Appearance {
     #[serde(default = "default_theme_name")]
     theme_name: String,
     #[serde(default)]
+    layer_colors: BTreeMap<LayerKey, Color>,
+    #[serde(default)]
     net_colors: BTreeMap<String, Color>,
     #[serde(default)]
     net_class_colors: BTreeMap<String, Color>,
@@ -244,6 +246,7 @@ impl Default for Appearance {
             emphasis_dim_factor: default_emphasis_dim_factor(),
             zone_display: ZoneDisplayMode::Filled,
             theme_name: default_theme_name(),
+            layer_colors: BTreeMap::new(),
             net_colors: BTreeMap::new(),
             net_class_colors: BTreeMap::new(),
         }
@@ -443,6 +446,32 @@ impl Appearance {
             self.theme_name = name.to_owned();
         }
         self.bump_if(changed)
+    }
+
+    /// Override colour for `layer`, if set.
+    pub fn layer_color_override(&self, layer: LayerId) -> Option<Color> {
+        self.layer_colors.get(&LayerKey(layer)).copied()
+    }
+
+    /// Set override colour for `layer`. Returns `true` if changed.
+    pub fn set_layer_color(&mut self, layer: LayerId, color: Color) -> bool {
+        let key = LayerKey(layer);
+        let changed = self.layer_colors.get(&key).copied() != Some(color);
+        if changed {
+            self.layer_colors.insert(key, color);
+        }
+        self.bump_if(changed)
+    }
+
+    /// Remove override colour for `layer`. Returns `true` if an entry was removed.
+    pub fn remove_layer_color(&mut self, layer: LayerId) -> bool {
+        let changed = self.layer_colors.remove(&LayerKey(layer)).is_some();
+        self.bump_if(changed)
+    }
+
+    /// Iterate over all layer colour overrides in deterministic order.
+    pub fn layer_colors(&self) -> impl Iterator<Item = (LayerId, Color)> + '_ {
+        self.layer_colors.iter().map(|(k, &v)| (k.0, v))
     }
 
     /// Override colour for a named net, if set.
