@@ -512,7 +512,10 @@ fn draw_filter_bar(ui: &mut egui::Ui, tokens: &Tokens, state: &mut ItemTableStat
                 context: "Tooltip for clearing table filter"
             );
             if ui
-                .add_sized(Vec2::splat(tokens.control), egui::Button::new("×"))
+                .add_sized(Vec2::splat(tokens.control), egui::Button::new(tr!(
+                    "table-filter-clear-glyph",
+                    context: "Glyph on the button that clears the table filter"
+                )))
                 .on_hover_text(clear_tip)
                 .clicked()
             {

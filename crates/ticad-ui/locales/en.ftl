@@ -51,5 +51,6 @@ cmd-ui-language-desc = Switch the application UI language without restarting.
 
 table-filter-hint = Filter…
 table-filter-clear = Clear filter
+table-filter-clear-glyph = ×
 table-filter-empty = No rows match "{ $query }".
 table-empty-default = No items to display.
