@@ -218,9 +218,7 @@ fn req_brd_110_bulk_lock_is_one_undo_step() {
                 mixed.push(ItemRef::new(ItemKind::Graphic, uuid));
             }
             _ => {
-                let mut t = TextItem::default();
-                t.uuid = uuid.clone();
-                t.text = format!("T{idx}");
+                let t = TextItem { uuid: uuid.clone(), text: format!("T{idx}"), ..Default::default() };
                 extra_ops.push(Op::Add(Item::Text(t)));
                 mixed.push(ItemRef::new(ItemKind::Text, uuid));
             }

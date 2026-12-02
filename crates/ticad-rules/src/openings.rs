@@ -216,16 +216,13 @@ impl Resolver {
         &self,
         b: &Board,
         kind: &RuleKind,
-        item: ItemRef,
-        net: NetId,
-        prims: &[Prim],
+        a: Subject<'_>,
         tech: LayerId,
         cu: LayerId,
     ) -> Option<Nm> {
         if !self.custom.iter().any(|r| r.enabled && &r.kind == kind) {
             return None;
         }
-        let a = Subject { item, net, prims };
         let ctx = Ctx { b, a, bb: None, layer: Some(cu), cache: Some(&self.areas), maybe: None };
         let mut out = None;
         for r in self.custom.iter() {
@@ -268,8 +265,14 @@ impl Resolver {
                     Vec::new()
                 };
                 Some(
-                    self.resolve_custom_value(b, &RuleKind::SolderMaskExpansion, item, p.net, &prims, tech, cu)
-                        .unwrap_or(b.rules.pad_to_mask),
+                    self.resolve_custom_value(
+                        b,
+                        &RuleKind::SolderMaskExpansion,
+                        Subject { item, net: p.net, prims: &prims },
+                        tech,
+                        cu,
+                    )
+                    .unwrap_or(b.rules.pad_to_mask),
                 )
             }
             ItemRef::Via(via) => {
@@ -284,8 +287,14 @@ impl Resolver {
                     Vec::new()
                 };
                 Some(
-                    self.resolve_custom_value(b, &RuleKind::SolderMaskExpansion, item, v.net, &prims, tech, cu)
-                        .unwrap_or(b.rules.pad_to_mask),
+                    self.resolve_custom_value(
+                        b,
+                        &RuleKind::SolderMaskExpansion,
+                        Subject { item, net: v.net, prims: &prims },
+                        tech,
+                        cu,
+                    )
+                    .unwrap_or(b.rules.pad_to_mask),
                 )
             }
             _ => None,
@@ -319,7 +328,15 @@ impl Resolver {
             .mask_paste
             .paste_margin
             .or(f.overrides.paste_margin)
-            .or_else(|| self.resolve_custom_value(b, &RuleKind::SolderPasteAbsMargin, item, p.net, &prims, tech, cu))
+            .or_else(|| {
+                self.resolve_custom_value(
+                    b,
+                    &RuleKind::SolderPasteAbsMargin,
+                    Subject { item, net: p.net, prims: &prims },
+                    tech,
+                    cu,
+                )
+            })
             .unwrap_or(b.rules.pad_to_paste);
 
         let ratio = p
@@ -327,8 +344,14 @@ impl Resolver {
             .paste_ratio
             .or(f.mask_paste.paste_ratio)
             .or_else(|| {
-                self.resolve_custom_value(b, &RuleKind::SolderPasteRelMargin, item, p.net, &prims, tech, cu)
-                    .map(|ppm| ppm as f64 / 1_000_000.0)
+                self.resolve_custom_value(
+                    b,
+                    &RuleKind::SolderPasteRelMargin,
+                    Subject { item, net: p.net, prims: &prims },
+                    tech,
+                    cu,
+                )
+                .map(|ppm| ppm as f64 / 1_000_000.0)
             })
             .unwrap_or(b.rules.pad_to_paste_ratio);
 

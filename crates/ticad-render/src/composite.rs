@@ -369,8 +369,8 @@ pub(crate) fn plan_cache_region(view: &View, active_layers: usize, budget_bytes:
 
     // Budget forces reduced resolution: keep a modest overscan margin so panning
     // still re-composites without redrawing geometry.
-    let tight_pad_x = (w / 20).max(1).min(MAX_OVERSCAN_PX / 2);
-    let tight_pad_y = (h / 20).max(1).min(MAX_OVERSCAN_PX / 2);
+    let tight_pad_x = (w / 20).clamp(1, MAX_OVERSCAN_PX / 2);
+    let tight_pad_y = (h / 20).clamp(1, MAX_OVERSCAN_PX / 2);
     let tw = w + 2 * tight_pad_x;
     let th = h + 2 * tight_pad_y;
     let tight_bytes = n.saturating_mul(tw as usize).saturating_mul(th as usize).saturating_mul(4);
