@@ -64,11 +64,15 @@ fn req_ui_282_runs_on_vulkan_1_2_baseline() {
 
     assert_eq!(device.features(), wgpu::Features::empty(), "baseline device must not require optional features");
 
-    let gpu = Gpu::from_device(device, queue, &info);
+    let gpu = Gpu::from_adapter(device, queue, &sel.adapter);
     let summary = gpu.startup_summary();
     assert!(summary.contains(&info.name), "summary missing adapter name: {summary}");
     assert!(summary.contains("driver:"), "summary missing driver: {summary}");
     assert!(summary.contains("api:"), "summary missing api: {summary}");
+    if info.backend == wgpu::Backend::Vulkan {
+        let after = summary.split("api: Vulkan ").nth(1).expect("Vulkan summary must include version");
+        assert_eq!(after.split('.').count(), 3, "expected major.minor.patch in {summary}");
+    }
 
     render_and_compare_golden(&gpu);
 }

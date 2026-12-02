@@ -30,6 +30,31 @@ pub struct DeviceInfo {
 }
 
 impl DeviceInfo {
+    /// Build a [`DeviceInfo`] from a [`wgpu::Adapter`], including the real graphics API version
+    /// when the backend exposes it.
+    pub fn from_adapter(adapter: &wgpu::Adapter) -> Self {
+        let info = adapter.get_info();
+        Self {
+            kind: kind_of(&info),
+            name: info.name,
+            driver: info.driver,
+            driver_info: info.driver_info,
+            api: api_name_for_adapter(adapter, info.backend),
+        }
+    }
+
+    /// Build a [`DeviceInfo`] with a specific [`DeviceKind`] and [`wgpu::Adapter`].
+    pub fn with_kind_from_adapter(kind: DeviceKind, adapter: &wgpu::Adapter) -> Self {
+        let info = adapter.get_info();
+        Self {
+            kind,
+            name: info.name,
+            driver: info.driver,
+            driver_info: info.driver_info,
+            api: api_name_for_adapter(adapter, info.backend),
+        }
+    }
+
     /// Build a [`DeviceInfo`] from a wgpu [`wgpu::AdapterInfo`].
     pub fn from_adapter_info(info: &wgpu::AdapterInfo) -> Self {
         Self {
@@ -64,10 +89,10 @@ impl DeviceInfo {
     }
 }
 
-/// Human-readable graphics API name for a wgpu backend.
+/// Human-readable graphics API name for a wgpu backend (without version when no adapter is given).
 pub fn api_name(backend: wgpu::Backend) -> &'static str {
     match backend {
-        wgpu::Backend::Vulkan => "Vulkan 1.2+",
+        wgpu::Backend::Vulkan => "Vulkan",
         wgpu::Backend::Metal => "Metal",
         wgpu::Backend::Dx12 => "Direct3D 12",
         wgpu::Backend::Gl => "OpenGL",
@@ -76,12 +101,69 @@ pub fn api_name(backend: wgpu::Backend) -> &'static str {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn vulkan_api_version(adapter: &wgpu::Adapter) -> Option<(u32, u32, u32)> {
+    // SAFETY: `as_hal` only borrows the HAL adapter for the duration of the guard;
+    // we only read its immutable physical device properties.
+    let hal_adapter = unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }?;
+    let v = hal_adapter.physical_device_capabilities().properties().api_version;
+    Some(((v >> 22) & 0x7f, (v >> 12) & 0x3ff, v & 0xfff))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn vulkan_api_version(_adapter: &wgpu::Adapter) -> Option<(u32, u32, u32)> {
+    None
+}
+
+/// Human-readable graphics API name and version for `adapter` when available.
+pub fn api_name_for_adapter(adapter: &wgpu::Adapter, backend: wgpu::Backend) -> String {
+    if backend == wgpu::Backend::Vulkan
+        && let Some((maj, min, patch)) = vulkan_api_version(adapter)
+    {
+        return format!("Vulkan {maj}.{min}.{patch}");
+    }
+    api_name(backend).to_string()
+}
+
 /// Features guaranteed by the Vulkan 1.2 core baseline (no optional extensions required).
 pub const BASELINE_FEATURES: wgpu::Features = wgpu::Features::empty();
 
 /// Limits guaranteed by the Vulkan 1.2 core baseline.
 pub fn baseline_limits() -> wgpu::Limits {
-    wgpu::Limits::default()
+    wgpu::Limits {
+        max_texture_dimension_1d: 4096,
+        max_texture_dimension_2d: 4096,
+        max_texture_dimension_3d: 256,
+        max_texture_array_layers: 256,
+        max_bind_groups: 4,
+        max_bind_groups_plus_vertex_buffers: 24,
+        max_bindings_per_bind_group: 1000,
+        max_dynamic_uniform_buffers_per_pipeline_layout: 8,
+        max_dynamic_storage_buffers_per_pipeline_layout: 4,
+        max_sampled_textures_per_shader_stage: 16,
+        max_samplers_per_shader_stage: 16,
+        max_storage_buffers_per_shader_stage: 4,
+        max_storage_textures_per_shader_stage: 4,
+        max_uniform_buffers_per_shader_stage: 12,
+        max_uniform_buffer_binding_size: 16 << 10, // 16 KiB
+        max_storage_buffer_binding_size: 128 << 20, // 128 MiB
+        max_vertex_buffers: 8,
+        max_buffer_size: 256 << 20, // 256 MiB
+        max_vertex_attributes: 16,
+        max_vertex_buffer_array_stride: 2048,
+        max_inter_stage_shader_variables: 15,
+        min_uniform_buffer_offset_alignment: 256,
+        min_storage_buffer_offset_alignment: 256,
+        max_color_attachments: 4,
+        max_color_attachment_bytes_per_sample: 32,
+        max_compute_workgroup_storage_size: 16384,
+        max_compute_invocations_per_workgroup: 128,
+        max_compute_workgroup_size_x: 128,
+        max_compute_workgroup_size_y: 128,
+        max_compute_workgroup_size_z: 64,
+        max_compute_workgroups_per_dimension: 65535,
+        ..wgpu::Limits::downlevel_defaults()
+    }
 }
 
 /// Optional feature upgrade: enables only those features in `optional` that `adapter` actually supports.
@@ -89,13 +171,14 @@ pub fn checked_features(adapter: &wgpu::Adapter, optional: wgpu::Features) -> wg
     BASELINE_FEATURES | (optional & adapter.features())
 }
 
-/// Checked limit upgrades on top of [`baseline_limits`]: raises buffer limits to what `adapter`
-/// supports without exceeding them.
+/// Checked limit upgrades on top of [`baseline_limits`]: raises buffer and 2D texture limits to
+/// what `adapter` supports without exceeding them.
 pub fn checked_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
     let supported = adapter.limits();
     wgpu::Limits {
         max_buffer_size: supported.max_buffer_size,
         max_storage_buffer_binding_size: supported.max_storage_buffer_binding_size,
+        max_texture_dimension_2d: supported.max_texture_dimension_2d,
         ..baseline_limits()
     }
 }
@@ -192,7 +275,7 @@ fn enumerate() -> Vec<wgpu::Adapter> {
 fn selection_of(adapter: wgpu::Adapter) -> Selection {
     let i = adapter.get_info();
     let key = key_of(&i);
-    Selection { info: DeviceInfo::from_adapter_info(&i), key, adapter }
+    Selection { info: DeviceInfo::from_adapter(&adapter), key, adapter }
 }
 
 /// Choose an adapter. `prefer` is `Some("software")` to force the CPU adapter, any other
@@ -279,7 +362,7 @@ pub fn open_other_hardware(render: &wgpu::AdapterInfo) -> Vec<Opened> {
         if kind_of(&i) != DeviceKind::Hardware || seen.iter().any(|s| same_gpu(s, &i)) {
             continue;
         }
-        let sel = Selection { info: DeviceInfo::with_kind(DeviceKind::Hardware, &i), key: key_of(&i), adapter };
+        let sel = Selection { info: DeviceInfo::with_kind_from_adapter(DeviceKind::Hardware, &adapter), key: key_of(&i), adapter };
         if let Ok(opened) = create(sel) {
             seen.push(i);
             out.push(opened);
@@ -376,6 +459,70 @@ mod tests {
         let (d2, _, i2) = open(Some(&i1.name)).expect("by name");
         assert_eq!(i1, i2);
         assert!(d1 == d2, "same adapter must give the same device");
+    }
+
+    #[test]
+    fn baseline_limits_within_vulkan_1_2_minimums() {
+        // Vulkan 1.2 core required minimum limits (Table "Required Limits" in the Vulkan 1.2 spec),
+        // mapped to wgpu::Limits as wgpu-hal's Vulkan backend computes them.
+        let vk12_min = wgpu::Limits {
+            max_texture_dimension_1d: 4096,
+            max_texture_dimension_2d: 4096,
+            max_texture_dimension_3d: 256,
+            max_texture_array_layers: 256,
+            max_bind_groups: 4,
+            max_bind_groups_plus_vertex_buffers: 24,
+            max_bindings_per_bind_group: 1000,
+            max_dynamic_uniform_buffers_per_pipeline_layout: 8,
+            max_dynamic_storage_buffers_per_pipeline_layout: 4,
+            max_sampled_textures_per_shader_stage: 16,
+            max_samplers_per_shader_stage: 16,
+            max_storage_buffers_per_shader_stage: 4,
+            max_storage_textures_per_shader_stage: 4,
+            max_uniform_buffers_per_shader_stage: 12,
+            max_uniform_buffer_binding_size: 16 << 10,
+            max_storage_buffer_binding_size: 128 << 20,
+            max_vertex_buffers: 8,
+            max_buffer_size: 256 << 20,
+            max_vertex_attributes: 16,
+            max_vertex_buffer_array_stride: 2048,
+            max_inter_stage_shader_variables: 15,
+            min_uniform_buffer_offset_alignment: 256,
+            min_storage_buffer_offset_alignment: 256,
+            max_color_attachments: 4,
+            max_color_attachment_bytes_per_sample: 32,
+            max_compute_workgroup_storage_size: 16384,
+            max_compute_invocations_per_workgroup: 128,
+            max_compute_workgroup_size_x: 128,
+            max_compute_workgroup_size_y: 128,
+            max_compute_workgroup_size_z: 64,
+            max_compute_workgroups_per_dimension: 65535,
+            ..wgpu::Limits::downlevel_defaults()
+        };
+        assert!(
+            baseline_limits().check_limits(&vk12_min),
+            "baseline_limits() must not exceed Vulkan 1.2 core required minimums"
+        );
+    }
+
+    #[test]
+    fn vulkan_adapter_reports_api_version() {
+        let Ok(sel) = select(None) else {
+            assert!(std::env::var("TICAD_ALLOW_NO_ADAPTER").is_ok(), "no graphics adapter");
+            return;
+        };
+        if sel.adapter.get_info().backend == wgpu::Backend::Vulkan {
+            let ver = sel
+                .info
+                .api
+                .strip_prefix("Vulkan ")
+                .expect("Vulkan adapter api must start with 'Vulkan <version>'");
+            let parts: Vec<&str> = ver.split('.').collect();
+            assert_eq!(parts.len(), 3, "expected major.minor.patch, got {ver:?}");
+            for part in parts {
+                assert!(part.parse::<u32>().is_ok(), "non-numeric version part in {ver:?}");
+            }
+        }
     }
 }
 

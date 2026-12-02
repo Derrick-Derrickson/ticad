@@ -1208,7 +1208,7 @@ impl ApplicationHandler for App {
             color_space: Default::default(),
         };
         surface.configure(&device, &config);
-        let gpu = Gpu::from_device(device.clone(), queue, &adapter.get_info());
+        let gpu = Gpu::from_adapter(device.clone(), queue, &adapter);
         eprintln!("{}", gpu.startup_summary());
         let core = Core::new(gpu, format);
         let egui_state = egui_winit::State::new(

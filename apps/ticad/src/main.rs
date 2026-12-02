@@ -105,8 +105,7 @@ fn main() {
         // Before any work: the engine's jobs are built after this, with the same limit.
         ticad_engine::set_default_threads(n);
     }
-    if args.iter().any(|a| a == "--version" || a == "-V") {
-        let verbose = args.iter().any(|a| a == "--verbose" || a == "-v");
+    if let Some(verbose) = parse_version_args(&args) {
         print_version(verbose);
         return;
     }
@@ -820,6 +819,15 @@ fn send(port: &str) {
     }
 }
 
+fn parse_version_args(args: &[String]) -> Option<bool> {
+    if matches!(args.first().map(String::as_str), Some("--version" | "-V")) {
+        let verbose = args[1..].iter().any(|a| a == "--verbose" || a == "-v");
+        Some(verbose)
+    } else {
+        None
+    }
+}
+
 fn format_version(verbose: bool) -> String {
     let mut out = format!("ticad {}", env!("CARGO_PKG_VERSION"));
     if verbose {
@@ -855,5 +863,16 @@ mod version_tests {
             assert!(long.contains("driver:"), "{long}");
             assert!(long.contains("api:"), "{long}");
         }
+    }
+
+    #[test]
+    fn version_flag_only_matches_first_arg() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        assert_eq!(parse_version_args(&s(&["--version"])), Some(false));
+        assert_eq!(parse_version_args(&s(&["-V"])), Some(false));
+        assert_eq!(parse_version_args(&s(&["--version", "--verbose"])), Some(true));
+        assert_eq!(parse_version_args(&s(&["-V", "-v"])), Some(true));
+        assert_eq!(parse_version_args(&s(&["run", "board.kicad_pcb", "cmd", "--version"])), None);
+        assert_eq!(parse_version_args(&s(&["run", "board.kicad_pcb", "-V"])), None);
     }
 }

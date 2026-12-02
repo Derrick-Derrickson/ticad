@@ -217,6 +217,15 @@ impl Gpu {
         Gpu { device, queue, adapter_name: info.name.clone(), adapter_info: Some(info.clone()), device_info, kind, inner }
     }
 
+    /// Wrap an existing device and its adapter, so the real graphics API version is reported.
+    pub fn from_adapter(device: wgpu::Device, queue: wgpu::Queue, adapter: &wgpu::Adapter) -> Gpu {
+        let info = adapter.get_info();
+        let inner = Arc::new(Pipelines::new(&device));
+        let device_info = DeviceInfo::from_adapter(adapter);
+        let kind = device_info.kind;
+        Gpu { device, queue, adapter_name: info.name.clone(), adapter_info: Some(info), device_info, kind, inner }
+    }
+
     /// A render target that can be drawn into repeatedly and sampled (UI) or read back.
     pub fn target(&self, w: u32, h: u32) -> Target {
         let size = wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 };
