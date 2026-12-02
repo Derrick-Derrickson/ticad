@@ -219,3 +219,47 @@ fn describe_follows_uig_124_and_uig_126() {
     assert!(desc.contains("0.2000 mm"), "expected '0.2000 mm' in {desc}");
     assert!(desc.contains("F.Cu"), "expected 'F.Cu' in {desc}");
 }
+
+// req: REQ_RUL_156
+#[test]
+fn custom_rule_sets_violation_rule_name_and_severity() {
+    let src = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (44 "Edge.Cuts" user)
+  )
+  (net 0 "")
+  (net 1 "HV")
+  (net 2 "GND")
+  (gr_rect (start 0 0) (end 40 40) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000101"))
+  ;; Track on HV (width 0.25 mm; board min is 0.1 mm, custom rule requires 0.5 mm with warning)
+  (segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000102"))
+  ;; Track on GND (gap 0.30 mm; board min is 0.2 mm, custom rule requires 0.6 mm with warning)
+  (segment (start 10 10.55) (end 20 10.55) (width 0.25) (layer "F.Cu") (net 2) (uuid "00000000-0000-0000-0000-000000000103"))
+)"#;
+    let mut b = parse_board(src);
+    {
+        let r = std::sync::Arc::make_mut(&mut b.rules);
+        r.min_track_width = 100_000;
+        r.min_clearance = 200_000;
+    }
+    b.custom_rules = concat!(
+        "(rule \"HV_min_width\" (severity warning) (constraint track_width (min 0.5mm)) (condition \"A.NetName == 'HV'\"))\n",
+        "(rule \"HV_clearance\" (severity warning) (constraint clearance (min 0.6mm)) (condition \"A.NetName == 'HV'\"))\n",
+    )
+    .to_owned();
+
+    let idx = CopperIndex::build(&b);
+    let violations = Registry::default_checks().run(&Ctx::new(&b, &idx, &DrcOptions::default()), None);
+
+    let tw = violations.iter().find(|v| v.kind == "track_width").expect("expected track_width violation");
+    assert_eq!(tw.rule, "HV_min_width");
+    assert_eq!(tw.severity, Severity::Warning);
+    assert!(tw.describe().contains("HV_min_width"), "describe() must name rule: {}", tw.describe());
+
+    let cl = violations.iter().find(|v| v.kind == "clearance").expect("expected clearance violation");
+    assert_eq!(cl.rule, "HV_clearance");
+    assert_eq!(cl.severity, Severity::Warning);
+    assert!(cl.describe().contains("HV_clearance"), "describe() must name rule: {}", cl.describe());
+}

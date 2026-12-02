@@ -151,16 +151,28 @@ fn run_core(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_g
     check::Registry::default_checks().run_in(&c, opt.region)
 }
 
-fn clearance_rule_name(b: &Board, res: &Resolver, it: &ticad_geom::CopperItem, jt: &ticad_geom::CopperItem, l: LayerId, hole: bool, short: bool, level: Option<ticad_rules::precedence::Level>) -> String {
-    if hole {
-        return "hole clearance".to_owned();
-    }
+#[allow(clippy::too_many_arguments)]
+fn clearance_rule_name(
+    b: &Board,
+    res: &Resolver,
+    it: &ticad_geom::CopperItem,
+    jt: &ticad_geom::CopperItem,
+    l: LayerId,
+    hole: bool,
+    short: bool,
+    level: Option<ticad_rules::precedence::Level>,
+    custom_rule: Option<&str>,
+) -> String {
     if short {
         return "shorting items".to_owned();
     }
-    if level == Some(ticad_rules::precedence::Level::CustomRule)
-        && let Some(lt) = res.explain_clearance(b, it, jt).layers.into_iter().find(|x| x.layer == l)
-    {
+    if let Some(name) = custom_rule {
+        return name.to_owned();
+    }
+    if hole {
+        return "hole clearance".to_owned();
+    }
+    if let Some(lt) = res.explain_clearance(b, it, jt).layers.into_iter().find(|x| x.layer == l) {
         return lt.source;
     }
     level.map_or_else(|| "clearance".to_owned(), |lvl| lvl.name().to_owned())
@@ -202,30 +214,36 @@ fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out:
         }
     let hole = it.hole_only || jt.hole_only;
     for l in it.layers.intersect(jt.layers).iter() {
-        let (req, level) = if hole {
-            (res.hole_clearance(b, subj(it), it.hole_only, subj(jt), jt.hole_only, Some(l)), None)
+        let (req, level, custom_rule, sev) = if hole {
+            let (v, cr) = res.hole_clearance_rule(b, subj(it), it.hole_only, subj(jt), jt.hole_only, Some(l));
+            let sev = cr.map_or(rules::Severity::Error, |(_, s)| s);
+            (v, None, cr.map(|(n, _)| n), sev)
         } else {
-            let (v, lvl) = res.clearance_source(b, subj(it), subj(jt), Some(l));
-            (v, Some(lvl))
+            let (v, lvl, cr) = res.clearance_rule(b, subj(it), subj(jt), Some(l));
+            let sev = cr.map_or(rules::Severity::Error, |(_, s)| s);
+            (v, Some(lvl), cr.map(|(n, _)| n), sev)
         };
-        if !it.bbox.inflate(req).intersects(&jt.bbox) {
+        if sev == rules::Severity::Ignore || !it.bbox.inflate(req).intersects(&jt.bbox) {
             continue;
         }
         let g = idx.gap_items(i, j, l, req as f64);
         if g < req as f64 - DRC_EPSILON {
             let short = !hole && g <= 0.0 && is_short(b, it, jt);
             let kind = if hole { "hole_clearance" } else if short { "shorting_items" } else { "clearance" };
-            let rule = clearance_rule_name(b, res, it, jt, l, hole, short, level);
-            out.push(Violation::new(
-                b,
-                kind,
-                rule,
-                vec![it.item, jt.item],
-                anchor(if it.fill.is_none() { &it.prims } else { &jt.prims }),
-                Some(l),
-                Some(req),
-                Some(g.max(0.0) as Nm),
-            ));
+            let rule = clearance_rule_name(b, res, it, jt, l, hole, short, level, custom_rule);
+            out.push(
+                Violation::new(
+                    b,
+                    kind,
+                    rule,
+                    vec![it.item, jt.item],
+                    anchor(if it.fill.is_none() { &it.prims } else { &jt.prims }),
+                    Some(l),
+                    Some(req),
+                    Some(g.max(0.0) as Nm),
+                )
+                .with_severity(sev),
+            );
         }
     }
 }
@@ -401,26 +419,32 @@ fn judge_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, g: f
         }
     let hole = it.hole_only || jt.hole_only;
     for l in it.layers.intersect(jt.layers).iter() {
-        let (req, level) = if hole {
-            (res.hole_clearance(b, subj(it), it.hole_only, subj(jt), jt.hole_only, Some(l)), None)
+        let (req, level, custom_rule, sev) = if hole {
+            let (v, cr) = res.hole_clearance_rule(b, subj(it), it.hole_only, subj(jt), jt.hole_only, Some(l));
+            let sev = cr.map_or(rules::Severity::Error, |(_, s)| s);
+            (v, None, cr.map(|(n, _)| n), sev)
         } else {
-            let (v, lvl) = res.clearance_source(b, subj(it), subj(jt), Some(l));
-            (v, Some(lvl))
+            let (v, lvl, cr) = res.clearance_rule(b, subj(it), subj(jt), Some(l));
+            let sev = cr.map_or(rules::Severity::Error, |(_, s)| s);
+            (v, Some(lvl), cr.map(|(n, _)| n), sev)
         };
-        if g < req as f64 - DRC_EPSILON {
+        if sev != rules::Severity::Ignore && g < req as f64 - DRC_EPSILON {
             let short = !hole && g <= 0.0 && is_short(b, it, jt);
             let kind = if hole { "hole_clearance" } else if short { "shorting_items" } else { "clearance" };
-            let rule = clearance_rule_name(b, res, it, jt, l, hole, short, level);
-            out.push(Violation::new(
-                b,
-                kind,
-                rule,
-                vec![it.item, jt.item],
-                anchor(if it.fill.is_none() { &it.prims } else { &jt.prims }),
-                Some(l),
-                Some(req),
-                Some(g.max(0.0) as Nm),
-            ));
+            let rule = clearance_rule_name(b, res, it, jt, l, hole, short, level, custom_rule);
+            out.push(
+                Violation::new(
+                    b,
+                    kind,
+                    rule,
+                    vec![it.item, jt.item],
+                    anchor(if it.fill.is_none() { &it.prims } else { &jt.prims }),
+                    Some(l),
+                    Some(req),
+                    Some(g.max(0.0) as Nm),
+                )
+                .with_severity(sev),
+            );
         }
     }
 }
@@ -772,12 +796,11 @@ pub(crate) fn sizes_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, C
             "annular_width" => rules::RuleKind::AnnularWidth,
             _ => rules::RuleKind::HoleSize,
         };
-        let (min, max) = res.item_limits(b, &rk, s, layer);
+        let (min, max, custom_rule, sev) = res.item_limits_rule(b, &rk, s, layer);
         let bad_min = min.is_some_and(|m| (actual as f64) < m as f64 - DRC_EPSILON);
         let bad_max = max.is_some_and(|m| (actual as f64) > m as f64 + DRC_EPSILON);
-        let sev = res.severity(b, &rk, s, layer);
         if (bad_min || bad_max) && sev != rules::Severity::Ignore {
-            let rule = match (kind, bad_min) {
+            let rule = custom_rule.unwrap_or_else(|| match (kind, bad_min) {
                 ("track_width", true) => "minimum track width",
                 ("track_width", false) => "maximum track width",
                 ("via_diameter", true) => "minimum via diameter",
@@ -786,7 +809,7 @@ pub(crate) fn sizes_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, C
                 ("annular_width", false) => "maximum annular width",
                 (_, true) => "minimum hole size",
                 (_, false) => "maximum hole size",
-            };
+            });
             v.push(
                 Violation::new(b, kind, rule, vec![it], pos, layer, if bad_min { min } else { max }, Some(actual))
                     .with_severity(sev),

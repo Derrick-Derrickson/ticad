@@ -175,7 +175,7 @@ pub struct Engine {
     /// Candidate routes from the last `route_variants` call.
     pub variants: Vec<Route>,
     /// Violations present when the board was opened, so `drc` can tell new ones from old.
-    drc_baseline: Option<std::collections::HashSet<String>>,
+    drc_baseline: Option<std::collections::HashSet<ticad_drc::ViolationKey>>,
     /// The DRC stage's cache and rules epoch (see `pipeline::drc`).
     drc_shared: Arc<pipeline::drc::DrcShared>,
     /// Command registry hook (see `command.rs`).
@@ -245,13 +245,6 @@ impl Default for Engine {
     }
 }
 
-/// Identity of a violation that survives edits elsewhere (item indices shift; descriptions do not).
-fn violation_key(b: &Board, x: &ticad_drc::Violation) -> String {
-    let mut items: Vec<String> = x.items.iter().map(|i| ticad_drc::describe(b, *i)).collect();
-    items.sort();
-    format!("{}|{}", x.kind, items.join("|"))
-}
-
 pub fn mm(nm: Nm) -> String {
     fmt_mm(nm)
 }
@@ -316,7 +309,7 @@ impl Engine {
         if idx.items.len() <= 20_000 {
             let b = &self.session.as_ref().unwrap().board;
             let v = install_carrying_uuids(&jobs, || ticad_drc::run_with(b, idx, &ticad_drc::DrcOptions::default(), None));
-            self.drc_baseline = Some(v.iter().map(|x| violation_key(b, x)).collect());
+            self.drc_baseline = Some(v.iter().map(ticad_drc::Violation::key).collect());
         }
         let mut notes = self.s()?.notes.clone();
         {
@@ -1327,7 +1320,7 @@ impl Engine {
         }
         // New violations first; ones already present when the board was opened are marked. The
         // sort is stable, so each group keeps the stable key order of the check.
-        let old = |x: &pipeline::drc::Found| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&x.key()));
+        let old = |x: &pipeline::drc::Found| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&x.violation_key));
         v.sort_by_key(|x| old(x));
         let n_old = v.iter().filter(|x| old(x)).count();
         let split = if self.drc_baseline.is_some() {
