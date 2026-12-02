@@ -3772,6 +3772,7 @@ dependencies = [
  "ticad-geom",
  "ticad-model",
  "ticad-rules",
+ "ticad-sexpr",
  "tiny-skia",
  "toml",
 ]
