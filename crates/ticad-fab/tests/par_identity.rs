@@ -44,7 +44,11 @@ fn fnv(bytes: &[u8], mut h: u64) -> u64 {
 /// footprint-level `solder_mask_margin`, `solder_paste_margin` and `solder_paste_margin_ratio`
 /// (StickHub and jetson-agx-thor-baseboard set them), and grow rounded-rectangle, chamfered and
 /// custom pad openings as KiCad does, keeping the corner radius plus the margin (StickHub,
-/// RoyalBlue54L-Feather and jetson-agx-thor-baseboard change for that reason).
+/// RoyalBlue54L-Feather and jetson-agx-thor-baseboard change for that reason). Re-recorded for
+/// T2.413: negative mask/paste margins that shrink an opening to zero or negative size now omit
+/// the opening instead of emitting a zero-size flash/region (jetson-agx-thor-baseboard has
+/// `solder_paste_margin_ratio -1` and vme-wren has `solder_paste_margin -1518.485687`; the
+/// other 17 boards are byte-identical).
 const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
     ("CM5_MINIMA_3", "f7675c4e3fb1f3b1"),
     ("RoyalBlue54L-NFC-Antenna", "e064c22c01711662"),
@@ -55,7 +59,7 @@ const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
     ("ecc83-pp_v2", "84bc87c4f8154213"),
     ("interf_u", "3565e97387de362b"),
     // T1.091: the footprint text "${REFERENCE}" on F.Fab is plotted as the designator now.
-    ("jetson-agx-thor-baseboard", "97ebac3b284b4c5e"),
+    ("jetson-agx-thor-baseboard", "44363b51fe7f0f1e"),
     ("kit-dev-coldfire-xilinx_5213", "f3ca8b945a6a2fca"),
     ("microwave", "b5ffa0dd7ea3673a"),
     ("multichannel_mixer-unrouted", "5e674c0ec8a56a7a"),
@@ -65,7 +69,7 @@ const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
     ("sonde xilinx", "d280d1d911a2cb7d"),
     ("tinytapeout-demo", "59fc12d9a1ca4512"),
     ("video", "63d0cc26eddfbd00"),
-    ("vme-wren", "4cfb56dbbcc89955"),
+    ("vme-wren", "7a794211de1f00ea"),
 ];
 
 // req: REQ_UI_293

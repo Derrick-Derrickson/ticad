@@ -20,7 +20,7 @@ use ticad_model::*;
 pub struct Resolver {
     pub custom: std::sync::Arc<RuleSet>,
     has_custom_clearance: bool,
-    areas: AreaCache,
+    pub(crate) areas: AreaCache,
     pairs: PairTable,
     xnets: XNets,
 }
