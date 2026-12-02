@@ -12,6 +12,9 @@ pub enum Antialiasing {
     /// No antialiasing: 1x sampling and binary distance-function coverage (`d <= 0`).
     Off,
     /// Fast antialiasing: 1x sampling with linear distance-function coverage in the fragment shader.
+    ///
+    /// Signed-distance primitives (capsules, pads, circles) get graded edges; tessellated
+    /// triangles remain aliased because 1x sampling does not use hardware MSAA.
     Fast,
     /// High quality antialiasing: 4x MSAA combined with smoothstep distance-function coverage.
     #[default]
