@@ -14,7 +14,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use ticad_conn::Connectivity;
-use ticad_core::jobs::JobCtx;
+use ticad_core::jobs::{JobClass, JobCtx};
 use ticad_core::pipeline::{Stage, StageKey};
 use ticad_core::snapshot::{Part, Snapshot};
 use ticad_core::ChangeSet;
@@ -135,6 +135,12 @@ impl Stage for DrcStage {
 
     fn after(&self) -> &[StageKey] {
         AFTER
+    }
+
+    /// Online DRC is heavy and no synchronous query waits on it; running it as `Background` keeps
+    /// it from delaying or blocking index and connectivity stages of any board.
+    fn class(&self) -> JobClass {
+        JobClass::Background
     }
 
     fn run(&self, ctx: &JobCtx, snap: &Snapshot, dirty: &ChangeSet, previous: Option<&Part>) -> Part {
@@ -390,5 +396,90 @@ impl Check {
         }
         let out = Arc::new(finish(b, &conn, &bbox, snap.rev, self.epoch, local, stop)?);
         Some((out, note))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Condvar, Mutex};
+    use std::time::{Duration, Instant};
+    use ticad_core::jobs::Jobs;
+    use ticad_core::pipeline::Pipeline;
+    use ticad_core::Session;
+
+    struct Held {
+        inner: Arc<dyn Stage>,
+        started: Arc<AtomicBool>,
+        gate: Arc<(Mutex<bool>, Condvar)>,
+    }
+
+    impl Stage for Held {
+        fn key(&self) -> StageKey {
+            self.inner.key()
+        }
+        fn after(&self) -> &[StageKey] {
+            self.inner.after()
+        }
+        fn class(&self) -> JobClass {
+            self.inner.class()
+        }
+        fn run(&self, ctx: &JobCtx, snap: &Snapshot, dirty: &ChangeSet, previous: Option<&Part>) -> Part {
+            self.started.store(true, Ordering::SeqCst);
+            let (m, cv) = &*self.gate;
+            let mut open = m.lock().unwrap();
+            let t0 = Instant::now();
+            while !*open {
+                assert!(t0.elapsed() < Duration::from_secs(10), "drc gate never opened");
+                open = cv.wait_timeout(open, Duration::from_millis(10)).unwrap().0;
+            }
+            self.inner.run(ctx, snap, dirty, previous)
+        }
+    }
+
+    #[test]
+    fn drc_stage_runs_as_background_job_class() {
+        let jobs = Arc::new(Jobs::new(2));
+        let board = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
+        let mut s = Session::open(&board).unwrap();
+
+        let started = Arc::new(AtomicBool::new(false));
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let stages: Vec<Arc<dyn Stage>> = crate::pipeline::engine_stages(Arc::new(DrcShared::default()))
+            .into_iter()
+            .map(|st| {
+                if st.key() == KEY {
+                    Arc::new(Held { inner: st, started: started.clone(), gate: gate.clone() }) as Arc<dyn Stage>
+                } else {
+                    st
+                }
+            })
+            .collect();
+        let pipe = Arc::new(Pipeline::new(jobs.clone(), s.latest(), stages).unwrap());
+        s.set_pipeline(pipe.clone());
+
+        let t0 = Instant::now();
+        while !started.load(Ordering::SeqCst) {
+            assert!(t0.elapsed() < Duration::from_secs(10), "drc stage did not start");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        let drc_job = jobs.list().into_iter().find(|j| j.title == KEY).expect("drc job in jobs.list()");
+        assert_eq!(drc_job.class, JobClass::Background);
+
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        let t1 = Instant::now();
+        while !pipe.is_current() {
+            assert!(t1.elapsed() < Duration::from_secs(10), "pipeline did not finish");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let t2 = Instant::now();
+        while !jobs.list().is_empty() {
+            assert!(t2.elapsed() < Duration::from_secs(10), "jobs did not drain");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 }

@@ -3976,6 +3976,7 @@ dependencies = [
  "ticad-geom",
  "ticad-mcp",
  "ticad-model",
+ "ticad-project",
  "ticad-rules",
  "ticad-script",
  "ticad-sexpr",
