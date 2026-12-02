@@ -3,6 +3,7 @@
 pub mod appearance;
 pub mod appearance_cmds;
 pub mod canvas_theme;
+pub mod canvas_theme_edit;
 pub mod commands;
 pub mod context;
 pub mod grid;

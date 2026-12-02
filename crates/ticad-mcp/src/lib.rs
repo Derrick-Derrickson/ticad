@@ -28,8 +28,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 pub fn spawn_engine(mut engine: Engine) -> Arc<EngineHandle> {
     engine.route_image.terse = true;
     if engine.dispatcher().is_none() {
-        let plugins = ticad_edit::commands::script::PluginState::from_environment();
-        engine.set_dispatch(Arc::new(ticad_edit::commands::registry_with(plugins)));
+        engine.set_dispatch(Arc::new(ticad_edit::commands::registry_from_environment()));
     }
     Arc::new(EngineHandle::spawn(engine))
 }

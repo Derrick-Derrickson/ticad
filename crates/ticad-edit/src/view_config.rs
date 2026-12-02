@@ -292,7 +292,8 @@ fn collect_target_layers(appearance: &Appearance, board: Option<&Board>) -> Vec<
 }
 
 impl ViewConfig {
-    /// Capture the current `appearance` (and optional `board` layer metadata) as a [`ViewConfig`].
+    /// Capture the current `appearance` (and optional `board` layer metadata) as a [`ViewConfig`],
+    /// resolving built-in theme colours and falling back to `standard-dark` for unknown themes.
     pub fn from_appearance(
         appearance: &Appearance,
         board: Option<&Board>,
@@ -300,6 +301,17 @@ impl ViewConfig {
     ) -> Self {
         let theme = CanvasTheme::builtin(appearance.theme_name())
             .unwrap_or_else(CanvasTheme::standard_dark);
+        Self::from_appearance_with_theme(appearance, &theme, board, name)
+    }
+
+    /// Capture the current `appearance` (and optional `board` layer metadata) as a [`ViewConfig`]
+    /// using the resolved `theme` for default layer colours.
+    pub fn from_appearance_with_theme(
+        appearance: &Appearance,
+        theme: &CanvasTheme,
+        board: Option<&Board>,
+        name: Option<String>,
+    ) -> Self {
 
         let targets = collect_target_layers(appearance, board);
         let layers = targets

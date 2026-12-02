@@ -46,6 +46,16 @@ pub fn registry_with(plugins: Arc<script::PluginState>) -> Registry {
     build_registry(&plugins, None)
 }
 
+/// The registry for an interactive front end, loading user plugins and user colour themes from
+/// the platform configuration directory.
+pub fn registry_from_environment() -> Registry {
+    let reg = registry_with(script::PluginState::from_environment());
+    if let Some(dir) = crate::canvas_theme_edit::ThemeStore::default_themes_dir() {
+        let _ = reg.theme_store().attach(dir);
+    }
+    reg
+}
+
 /// The registry for `plugins`, with the plugins of its path and, when given, the `plugins`
 /// directory of `project` (the directory of the open board).
 pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option<&Path>) -> Registry {
@@ -67,6 +77,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     silk::register(&mut reg).expect("silk command family");
     units::register(&mut reg).expect("units command family");
     view::register(&mut reg).expect("view command family");
+    crate::canvas_theme_edit::register(&mut reg).expect("canvas theme edit command family");
     crate::view_zoom::register(&mut reg).expect("view zoom command family");
     crate::appearance_cmds::register(&mut reg).expect("appearance command family");
     ui::register(&mut reg).expect("ui command family");
