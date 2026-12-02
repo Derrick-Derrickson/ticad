@@ -120,6 +120,12 @@ matched.delete
 matched.set
 keys.bind
 keys.unbind
+netlist.apply
+netlist.plan
+ui.language
+ui.theme
+edit.copy
+edit.copy_data
 grid.add
 grid.edit
 grid.move

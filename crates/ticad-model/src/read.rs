@@ -424,25 +424,46 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
             }
             Some(TopItem::Zone(mut z)) => {
                 remap_zone(&mut z, &map);
+                if piece.locked && !z.uuid.is_empty() {
+                    b.locks.insert(z.uuid.clone());
+                }
                 b.zones.push(z);
             }
             Some(TopItem::Graphic(mut g)) => {
                 remap_graphic(&mut g, &map);
+                if piece.locked && !g.uuid.is_empty() {
+                    b.locks.insert(g.uuid.clone());
+                }
                 b.graphics.push(g);
             }
             Some(TopItem::Group(g)) => {
+                if piece.locked && !g.uuid.is_empty() {
+                    b.locks.insert(g.uuid.clone());
+                }
                 b.groups.push(g);
             }
             Some(TopItem::Text(t)) => {
+                if piece.locked && !t.uuid.is_empty() {
+                    b.locks.insert(t.uuid.clone());
+                }
                 b.texts.push(t);
             }
             Some(TopItem::Dimension(d)) => {
+                if piece.locked && !d.uuid.is_empty() {
+                    b.locks.insert(d.uuid.clone());
+                }
                 b.dimensions.push(d);
             }
             Some(TopItem::Leader(l)) => {
+                if piece.locked && !l.uuid.is_empty() {
+                    b.locks.insert(l.uuid.clone());
+                }
                 b.leaders.push(l);
             }
             Some(TopItem::Table(t)) => {
+                if piece.locked && !t.uuid.is_empty() {
+                    b.locks.insert(t.uuid.clone());
+                }
                 b.tables.push(t);
             }
             None => {}
@@ -466,6 +487,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
 struct Piece {
     item: Option<TopItem>,
     nets: Vec<String>,
+    locked: bool,
 }
 
 #[allow(clippy::large_enum_variant)] // short-lived private parser enum
@@ -484,6 +506,7 @@ enum TopItem {
 
 fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, copper: LayerSet, stack: &crate::stack::LayerStack) -> Piece {
     let mut ctx = Ctx::new(copper, legacy, stack);
+    let locked = yes(item, "locked");
     let built = match item.head() {
         Some("segment") => Some(TopItem::Track(Track {
             geom: TrackGeom::Segment { a: child_pt(item, "start").unwrap_or_default(), b: child_pt(item, "end").unwrap_or_default() },
@@ -535,7 +558,7 @@ fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, cop
         Some(h) if h.starts_with("gr_") => read_graphic(&mut ctx, item, None).map(TopItem::Graphic),
         _ => None,
     };
-    Piece { item: built, nets: ctx.nets }
+    Piece { item: built, nets: ctx.nets, locked }
 }
 
 /// The padstack of a via node: its per-layer sizes and its back-drill and post-machining nodes.
@@ -808,6 +831,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
             ..Default::default()
         },
         sheet_path: e.child_str("sheetname").unwrap_or("").to_owned(),
+        symbol_path: e.child_str("path").unwrap_or("").to_owned(),
         lib_id: e.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned(),
         reference,
         value,

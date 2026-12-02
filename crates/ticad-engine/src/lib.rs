@@ -65,7 +65,9 @@ pub use ticad_route::{ConflictMode, CornerStyle, OptimiserEffort, Posture, Route
 /// How long a query waits for a pipeline stage before it reports a stall.
 const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+pub mod clipboard;
 pub mod command;
+pub mod eco;
 pub mod handle;
 pub mod pipeline;
 pub mod silk;
@@ -190,6 +192,8 @@ pub struct Engine {
     deferred: Option<Deferred>,
     /// Groups entered for editing, outermost first (editor state, not part of the board).
     pub group_scope: Vec<String>,
+    /// Last planned netlist ECO awaiting `netlist.apply`, if any.
+    pub pending_eco: Option<eco::Eco>,
 }
 
 /// A command's answer that is still being computed on a worker. `wait` blocks (on the handle's
@@ -267,7 +271,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, undo_depth: usize::MAX }
     }
 
     /// Use `jobs` as this engine's scheduler instead of the process's shared one (an embedder with
@@ -365,6 +369,7 @@ impl Engine {
         self.drc_baseline = None;
         // The group stack holds UUIDs of the board that was open; they mean nothing here.
         self.group_scope.clear();
+        self.pending_eco = None;
         Ok(())
     }
 
@@ -681,6 +686,12 @@ impl Engine {
     // ------------------------------------------------------------------ edits
     pub fn apply(&mut self, ops: Vec<Op>) -> R<()> {
         self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))
+    }
+
+    /// Apply operations with an explicit lock override (for authorized system commands such as
+    /// netlist updates).
+    pub fn apply_with_lock_override(&mut self, ops: Vec<Op>) -> R<()> {
+        self.s_mut()?.apply_with_lock_override(ops).map_err(|e| EngineError(e.0))
     }
 
     pub fn place(&mut self, reference: &str, x: Option<f64>, y: Option<f64>, rot: Option<f64>) -> R<String> {

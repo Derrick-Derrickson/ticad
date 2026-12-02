@@ -39,8 +39,8 @@ fn done(r: Result<String, String>) -> Reply {
 
 /// One property of a kind, as far as the commands need it.
 #[derive(Clone, Copy, Debug)]
-struct PropInfo {
-    name: &'static str,
+pub(crate) struct PropInfo {
+    pub(crate) name: &'static str,
     ty: ValueType,
     unit: Unit,
     writable: bool,
@@ -103,7 +103,7 @@ reflected! {
 }
 
 /// Every property of a kind, the read-only UUID first.
-fn kind_props(kind: ItemKind) -> Vec<PropInfo> {
+pub(crate) fn kind_props(kind: ItemKind) -> Vec<PropInfo> {
     let mut v = vec![PropInfo {
         name: "UUID",
         ty: ValueType::Str,
@@ -562,7 +562,7 @@ fn parse_value(e: &Engine, ty: ValueType, text: &str) -> Result<Value, String> {
 }
 
 /// Text form of a value, the inverse of `parse_value`.
-fn show(b: &Board, v: &Value) -> String {
+pub(crate) fn show(b: &Board, v: &Value) -> String {
     let mm = ticad_engine::mm;
     let opt = |o: &Option<Nm>| o.map_or("-".to_owned(), mm);
     match v {
@@ -584,7 +584,7 @@ fn show(b: &Board, v: &Value) -> String {
 }
 
 /// The value of one property of an item (UUID included).
-fn prop_value(b: &Board, item: &Item, name: &str) -> Result<Value, String> {
+pub(crate) fn prop_value(b: &Board, item: &Item, name: &str) -> Result<Value, String> {
     if name == "UUID" {
         return Ok(Value::Str(item.uuid().to_owned()));
     }
@@ -678,6 +678,7 @@ fn new_item(kind: ItemKind, uuid: String, dim_defaults: &DimStyle) -> Option<Ite
             zones: Vec::new(),
             heights: Default::default(),
             sheet_path: String::new(),
+            symbol_path: String::new(),
             lib_id: String::new(),
             reference: String::new(),
             value: String::new(),
