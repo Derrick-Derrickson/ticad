@@ -1,0 +1,450 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
+use ticad_core::jobs::JobClass;
+use ticad_core::Snapshot;
+use ticad_edit::tool::{Input, Overlay, Tool, ToolStep};
+use ticad_model::numeric::LengthUnit;
+use ticad_model::units::{mm_f64, Point};
+use ticad_ui::app::HeadlessShell;
+use ticad_ui::status::{JobProgress, Message, MessageBarEvent, MessageSeverity, StatusBarEvent};
+
+struct StubRouteTool;
+
+impl Tool for StubRouteTool {
+    fn id(&self) -> &str {
+        "route.stub"
+    }
+
+    fn title(&self) -> &str {
+        "Route"
+    }
+
+    fn on_input(&mut self, _input: &Input, _snapshot: &Snapshot) -> ToolStep {
+        ToolStep::default()
+    }
+
+    fn preview(&self) -> Overlay {
+        Overlay::default()
+    }
+}
+
+// Infrastructure test, no requirement (T2.006: message bar shows info/warning/error with actions and dismisses non-modally).
+#[test]
+fn message_bar_shows_and_dismisses() {
+    let mut shell = HeadlessShell::new(None, [1024, 640]).expect("headless shell starts");
+    shell.render_initial();
+    assert!(shell.shell.state.messages.is_empty());
+
+    let info_id = shell.shell.state.notify(
+        Message::info("Zone fills are out of date.")
+            .with_key("zones-outdated")
+            .with_action("fill_zones", "Fill All Zones"),
+    );
+    let warn_id = shell.shell.state.notify(
+        Message::warning("Board file changed on disk.")
+            .with_action("reload_board", "Reload"),
+    );
+    let err_id = shell.shell.state.notify(
+        Message::error("Could not open DRC rules: file not found."),
+    );
+
+    assert_eq!(shell.shell.state.messages.len(), 3);
+    assert_eq!(
+        shell.shell.state.messages.messages()[0].severity,
+        MessageSeverity::Info
+    );
+    assert_eq!(
+        shell.shell.state.messages.messages()[1].severity,
+        MessageSeverity::Warning
+    );
+    assert_eq!(
+        shell.shell.state.messages.messages()[2].severity,
+        MessageSeverity::Error
+    );
+
+    // Render a frame and verify the message bar text and action button appear without modal dialogs.
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+        Duration::from_millis(100),
+    );
+    let texts = shell.visible_strings().join("\n");
+    assert!(
+        texts.contains("Zone fills are out of date."),
+        "info message missing from visible strings: {texts}"
+    );
+    assert!(
+        texts.contains("Fill All Zones"),
+        "action button missing from visible strings: {texts}"
+    );
+    assert!(
+        texts.contains("Board file changed on disk."),
+        "warning message missing from visible strings: {texts}"
+    );
+    assert!(
+        texts.contains("Could not open DRC rules: file not found."),
+        "error message missing from visible strings: {texts}"
+    );
+
+    // Dismissing by key or id removes the message and updates the next rendered frame.
+    assert!(shell.shell.state.messages.dismiss_key("zones-outdated"));
+    assert_eq!(shell.shell.state.messages.len(), 2);
+    assert!(shell.shell.state.messages.dismiss(warn_id));
+    assert!(shell.shell.state.messages.dismiss(err_id));
+    assert!(!shell.shell.state.messages.dismiss(info_id));
+    assert!(shell.shell.state.messages.is_empty());
+
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(12.0, 12.0)),
+        Duration::from_millis(120),
+    );
+    let after_dismiss = shell.visible_strings().join("\n");
+    assert!(!after_dismiss.contains("Zone fills are out of date."));
+    assert!(!after_dismiss.contains("Board file changed on disk."));
+    assert!(!after_dismiss.contains("Could not open DRC rules: file not found."));
+}
+
+// Infrastructure test, no requirement (T2.006: status bar fields update from editor state and background jobs).
+#[test]
+fn status_fields_update_from_editor_state() {
+    let mut shell =
+        HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+
+    // Activate a tool in EditorState and update status fields from it.
+    let snap = Snapshot::new(0, std::sync::Arc::new(ticad_model::Board::default()));
+    shell
+        .shell
+        .state
+        .editor
+        .activate_tool(Box::new(StubRouteTool), &snap);
+    shell.shell.state.status.update_from_editor(
+        &shell.shell.state.editor,
+        Some(Point::new(mm_f64(12.0), mm_f64(-4.0))),
+        Some(mm_f64(1.0)),
+        Some(150.0),
+        Some("F.Cu"),
+        LengthUnit::Mm,
+    );
+    shell.shell.state.status.set_jobs(vec![JobProgress {
+        key: "drc".to_owned(),
+        title: "Running DRC".to_owned(),
+        progress: Some((3, 10)),
+        cancelled: false,
+    }]);
+
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
+        Duration::from_millis(100),
+    );
+    let texts = shell.visible_strings().join("\n");
+    assert!(texts.contains("12.00mm"), "cursor X missing: {texts}");
+    assert!(texts.contains("-4.00mm"), "cursor Y missing: {texts}");
+    assert!(texts.contains("F.Cu"), "active layer missing: {texts}");
+    assert!(texts.contains("1.00mm"), "grid missing: {texts}");
+    assert!(
+        shell.visible_strings().iter().any(|s| s == "mm"),
+        "units cell missing: {texts}"
+    );
+    assert!(texts.contains("Route"), "active tool/mode missing: {texts}");
+    assert!(texts.contains("Running DRC"), "job progress missing: {texts}");
+
+    // Switching units to mil and popping the tool updates the status bar on the next frame.
+    shell.shell.state.editor.pop_tool(&snap);
+    shell.shell.state.status.update_from_editor(
+        &shell.shell.state.editor,
+        Some(Point::new(mm_f64(25.4), mm_f64(0.0))),
+        Some(mm_f64(1.0)),
+        Some(100.0),
+        Some("B.Cu"),
+        LengthUnit::Mil,
+    );
+    shell.shell.state.status.set_jobs(Vec::new());
+
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(22.0, 22.0)),
+        Duration::from_millis(120),
+    );
+    let updated = shell.visible_strings().join("\n");
+    assert!(
+        shell.visible_strings().iter().any(|s| s == "mil"),
+        "updated units cell missing: {updated}"
+    );
+    assert!(updated.contains("B.Cu"), "updated layer missing: {updated}");
+    assert!(updated.contains("Select"), "default mode missing: {updated}");
+    assert!(!updated.contains("Running DRC"), "cleared job still shown: {updated}");
+}
+
+fn click_at(shell: &mut HeadlessShell, pos: egui::Pos2, t_ms: u64) {
+    shell.step_input(egui::Event::PointerMoved(pos), Duration::from_millis(t_ms));
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(t_ms + 16),
+    );
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(t_ms + 32),
+    );
+}
+
+// Infrastructure test, no requirement (T2.006: clicking message bar action and status bar Cancel delivers events and cancels job).
+#[test]
+fn message_action_and_job_cancel_deliver_events() {
+    let mut shell =
+        HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+
+    // 1. Post a message with an action button and click it in HeadlessShell.
+    let msg_id = shell.shell.state.notify(
+        Message::info("Zone fills are out of date.")
+            .with_action("fill_zones", "Fill All Zones"),
+    );
+
+    // 2. Spawn a real background job on the engine's Jobs scheduler and sync the status bar.
+    let observed_cancel = Arc::new(AtomicBool::new(false));
+    let observed_cancel_bg = observed_cancel.clone();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let job_handle = shell.shell.state.jobs().spawn_titled(
+        JobClass::Foreground,
+        "drc.test",
+        "Running DRC",
+        move |ctx| {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            observed_cancel_bg.store(ctx.cancelled(), Ordering::Release);
+        },
+    );
+    started_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("background job started");
+    shell
+        .shell
+        .state
+        .status
+        .sync_from_jobs(&shell.shell.state.jobs().list());
+
+    // Render one frame so both buttons are laid out and visible.
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+        Duration::from_millis(100),
+    );
+
+    let action_rect = shell
+        .find_text_rect("Fill All Zones")
+        .expect("action button rect present");
+    click_at(&mut shell, action_rect.center(), 120);
+
+    let msg_events = shell.shell.state.drain_message_events();
+    assert_eq!(
+        msg_events,
+        vec![MessageBarEvent::Action {
+            id: msg_id,
+            action_id: "fill_zones".to_owned(),
+        }]
+    );
+    assert!(shell.shell.state.drain_message_events().is_empty());
+
+    let cancel_rect = shell
+        .find_text_rect("Cancel")
+        .expect("Cancel button rect present");
+    click_at(&mut shell, cancel_rect.center(), 200);
+
+    let status_events = shell.shell.state.drain_status_events();
+    assert_eq!(
+        status_events,
+        vec![StatusBarEvent::CancelJob {
+            key: "drc.test".to_owned(),
+        }]
+    );
+
+    let _ = release_tx.send(());
+    let _ = job_handle.recv_timeout(Duration::from_secs(2));
+    assert!(
+        observed_cancel.load(Ordering::Acquire),
+        "Jobs::cancel was not propagated to the running job"
+    );
+}
+
+// Infrastructure test, no requirement (T2.006 / UIG-015: status bar fields do not shift when delta appears).
+#[test]
+fn status_fields_do_not_shift_when_delta_appears() {
+    let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+
+    shell.shell.state.status.delta = None;
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+        Duration::from_millis(100),
+    );
+    let grid_before = shell
+        .find_text_rect("Grid: Off")
+        .expect("grid label without delta");
+
+    shell.shell.state.status.delta = Some(Point::new(mm_f64(1.5), mm_f64(-2.0)));
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(12.0, 12.0)),
+        Duration::from_millis(120),
+    );
+    let grid_after = shell
+        .find_text_rect("Grid: Off")
+        .expect("grid label with delta");
+
+    assert!(
+        (grid_before.min.x - grid_after.min.x).abs() < 0.5,
+        "grid cell shifted when delta appeared: before={} after={}",
+        grid_before.min.x,
+        grid_after.min.x
+    );
+}
+
+// Infrastructure test, no requirement (T2.006: transient message schedules wake and clears without input).
+#[test]
+fn transient_message_clears_without_input_when_ttl_expires() {
+    let mut shell =
+        HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+
+    shell
+        .shell
+        .state
+        .status
+        .set_transient_for("DRC complete", Duration::from_secs(2));
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+        Duration::from_millis(100),
+    );
+    // Drain any immediate egui layout/hover settle frames before entering idle wait.
+    let mut t_ms = 116;
+    while shell.next_repaint().is_none() && t_ms < 200 {
+        if !shell.step_idle(Duration::from_millis(t_ms)) {
+            break;
+        }
+        t_ms += 16;
+    }
+    assert!(
+        shell.visible_strings().iter().any(|s| s == "DRC complete"),
+        "transient message missing after input frame: {:?}",
+        shell.visible_strings()
+    );
+    assert!(
+        shell.next_repaint().is_some(),
+        "shell did not schedule a repaint for transient message expiry"
+    );
+    assert!(
+        !shell.step_idle(Duration::from_millis(t_ms + 5)),
+        "idle shell should not redraw before transient expiry"
+    );
+
+    std::thread::sleep(Duration::from_millis(2050));
+    assert!(
+        shell.step_idle(Duration::from_millis(t_ms + 2060)),
+        "idle shell should redraw once transient expiry deadline arrives"
+    );
+    assert!(
+        !shell.visible_strings().iter().any(|s| s == "DRC complete"),
+        "transient message should clear without input after TTL: {:?}",
+        shell.visible_strings()
+    );
+    assert!(
+        shell.next_repaint().is_none(),
+        "no further repaint should be scheduled after transient clears"
+    );
+}
+
+// Infrastructure test, no requirement (T2.006 / UIG-110: default status bar auto-syncs background jobs).
+#[test]
+fn status_bar_auto_syncs_background_jobs() {
+    let mut shell =
+        HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let job_handle = shell.shell.state.jobs().spawn_titled(
+        JobClass::Foreground,
+        "fill.auto",
+        "Filling Zones",
+        move |_ctx| {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        },
+    );
+    started_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("background job started");
+
+    // Without calling sync_from_jobs manually, the default status bar shows the job and Cancel button.
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+        Duration::from_millis(100),
+    );
+    // Drain any immediate egui layout/hover settle frames before checking the 250 ms poll schedule.
+    let mut t_ms = 116;
+    while shell.next_repaint().is_none() && t_ms < 200 {
+        if !shell.step_idle(Duration::from_millis(t_ms)) {
+            break;
+        }
+        t_ms += 16;
+    }
+    let texts = shell.visible_strings().join("\n");
+    assert!(
+        texts.contains("Filling Zones"),
+        "auto-synced job missing from status bar: {texts}"
+    );
+    assert!(
+        shell.find_text_rect("Cancel").is_some(),
+        "Cancel button missing for auto-synced job: {texts}"
+    );
+    assert!(
+        shell.next_repaint().is_some(),
+        "shell should schedule a repaint while background jobs are listed"
+    );
+
+    let _ = release_tx.send(());
+    let _ = job_handle.recv_timeout(Duration::from_secs(2));
+
+    // Wait past the 250 ms job-poll interval and verify an idle frame clears the finished job without input.
+    std::thread::sleep(Duration::from_millis(270));
+    assert!(
+        shell.step_idle(Duration::from_millis(t_ms + 280)),
+        "idle shell should redraw to poll and clear finished jobs"
+    );
+    let after = shell.visible_strings().join("\n");
+    assert!(
+        !after.contains("Filling Zones"),
+        "finished job should clear automatically without input: {after}"
+    );
+    assert!(
+        shell.next_repaint().is_none(),
+        "no further job-poll repaint should be scheduled after all jobs finish"
+    );
+}
+
+// Infrastructure test, no requirement (T2.454: status bar displays formatted recovery journal size).
+#[test]
+fn status_bar_shows_journal_size_when_set() {
+    let mut shell = HeadlessShell::new(None, [1024, 640]).expect("headless shell starts");
+    shell.render_initial();
+
+    shell.shell.state.status.journal_bytes = Some(1536);
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
+        Duration::from_millis(50),
+    );
+    let texts = shell.visible_strings().join("\n");
+    assert!(
+        texts.contains("Journal: 1.5 KB"),
+        "expected formatted journal size in status bar: {texts}"
+    );
+}

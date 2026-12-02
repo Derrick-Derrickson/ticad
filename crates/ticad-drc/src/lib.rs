@@ -18,12 +18,12 @@ pub use checks::clearance::{
     copper_clearance, copper_clearance_gpu, copper_clearance_gpu_caps, copper_clearance_in,
     copper_clearance_with_tile,
 };
+pub use checks::holes::{hole_to_hole, holes};
 pub use violation::{describe, fmt_mm_readout, item_uuid, Severity, Violation, ViolationKey, ViolationState};
 pub(crate) use violation::sort_violations_in;
 
-use ticad_model::annot::vars::resolved_graphic;
-use ticad_geom::par::{one_task, par_items, Cancelled, NoCtx, TaskCtx};
-use ticad_geom::prim::{seg_seg, P};
+use ticad_geom::par::{par_items, Cancelled, NoCtx, TaskCtx};
+use ticad_geom::prim::P;
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
@@ -116,110 +116,7 @@ pub fn board_outline_poly(b: &Board) -> Option<Vec<P>> {
     ticad_geom::contour::chain(b).bodies.into_iter().next().map(|body| body.outer)
 }
 
-pub fn edge_prims(b: &Board) -> Vec<Prim> {
-    let mut v = Vec::new();
-    let mut add = |g: &Graphic| {
-        let mut g = g.clone();
-        g.width = 0;
-        v.extend(ticad_geom::index::graphic_prims(&g).into_iter().filter(|p| !matches!(p, Prim::Poly { .. })));
-    };
-    for g in b.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS) {
-        add(&resolved_graphic(b, None, g));
-    }
-    for f in &b.footprints {
-        for (_, g) in f.board_graphics().filter(|(_, g)| g.layer == LayerId::EDGE_CUTS) {
-            add(&resolved_graphic(b, Some(f), g));
-        }
-    }
-    v
-}
-
-pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
-    edge_clearance_in(b, idx, opt, &NoCtx).expect("no cancellation")
-}
-
-pub(crate) fn edge_clearance_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    let edges = edge_prims(b);
-    if edges.is_empty() {
-        return Ok(Vec::new());
-    }
-    // The required clearance is per item (the board-outline cell of its type, else the board
-    // minimum); the bounding-box prefilter uses the largest of them.
-    let res = Resolver::new(b);
-    let reach = res.max_edge_clearance(b);
-    // With a zero edge clearance KiCad still flags copper touching/crossing the edge.
-    let violates = |g: f64, req: Nm| if req > 0 { g < req as f64 - DRC_EPSILON } else { g <= 0.0 };
-    let ebox: Vec<Rect> = edges.iter().map(|e| e.bbox()).collect();
-    // Zone fills against the edge: KiCad checks them too (fills are normally inset already).
-    // Fills only change on a refill, which is always a whole-board check: a region check
-    // (incremental DRC) leaves them out.
-    let mut fill_v: Vec<Violation> = if opt.region.is_some() {
-        Vec::new()
-    } else {
-        let fill_ids: Vec<usize> = idx.items.iter().enumerate().filter_map(|(i, it)| it.fill.as_ref().map(|_| i)).collect();
-        let parts = par_items(&fill_ids, ctx, |_, &fi, _| {
-            let it = &idx.items[fi];
-            let f = it.fill.as_ref()?;
-            let req = res.edge_clearance(b, it.item, false);
-            let mut best = f64::INFINITY;
-            for (e, eb) in edges.iter().zip(&ebox) {
-                if !eb.inflate(reach).intersects(&it.bbox) {
-                    continue;
-                }
-                for k in 0..f.pts.len() as u32 {
-                    let (a, c) = f.edge(k);
-                    best = best.min(ticad_geom::gap(&Prim::Cap { a, b: c, r: 0.0 }, e));
-                }
-            }
-            violates(best, req).then(|| {
-                Violation::new(
-                    b,
-                    "copper_edge_clearance",
-                    "copper to edge clearance",
-                    vec![it.item],
-                    Point::new(f.pts[0].x as i64, f.pts[0].y as i64),
-                    it.layers.iter().next(),
-                    Some(req),
-                    Some(best.max(0.0) as Nm),
-                )
-            })
-        })?;
-        parts.into_iter().flatten().collect()
-    };
-    let mut v: Vec<Violation> = par_chunks(idx.items.len(), 2000, ctx, |r| {
-        let mut out = Vec::new();
-        for it in &idx.items[r] {
-            if it.fill.is_some() || !opt.region.is_none_or(|reg| reg.intersects(&it.bbox)) {
-                continue;
-            }
-            let req = res.edge_clearance(b, it.item, it.hole_only);
-            let mut best = f64::INFINITY;
-            for (e, eb) in edges.iter().zip(&ebox) {
-                if !eb.inflate(reach).intersects(&it.bbox) {
-                    continue;
-                }
-                for p in &it.prims {
-                    best = best.min(ticad_geom::gap(p, e));
-                }
-            }
-            if violates(best, req) {
-                out.push(Violation::new(
-                    b,
-                    "copper_edge_clearance",
-                    "copper to edge clearance",
-                    vec![it.item],
-                    anchor(&it.prims),
-                    it.layers.iter().next(),
-                    Some(req),
-                    Some(best.max(0.0) as Nm),
-                ));
-            }
-        }
-        out
-    })?;
-    v.append(&mut fill_v);
-    Ok(v)
-}
+pub use checks::edge::{edge_clearance, edge_prims};
 
 pub fn sizes(b: &Board) -> Vec<Violation> {
     sizes_in(b, &NoCtx).expect("no cancellation")
@@ -476,65 +373,4 @@ fn seg_intersection(a: Point, b: Point, c: Point, d: Point) -> Option<(i64, i64)
     let t = (qx * v - qy * u) / den;
     let w = (qx * s - qy * r) / den;
     ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&w)).then(|| ((a.x as f64 + t * r).round() as i64, (a.y as f64 + t * s).round() as i64))
-}
-
-pub fn holes(b: &Board) -> Vec<(ItemRef, P, P, f64)> {
-    let mut h = Vec::new();
-    for (i, v) in b.vias.iter().enumerate() {
-        h.push((ItemRef::Via(i as u32), P::from(v.pos), P::from(v.pos), v.drill as f64 / 2.0));
-    }
-    for (fi, f) in b.footprints.iter().enumerate() {
-        for (pi, p) in f.pads.iter().enumerate() {
-            if let Some(d) = &p.drill {
-                let c = p.pos + d.offset.rotated(p.angle);
-                let (w, hh) = d.size;
-                let half = Point::new((w - w.min(hh)) / 2, (hh - hh.min(w)) / 2).rotated(p.angle);
-                h.push((ItemRef::Pad { fp: fi as u32, pad: pi as u32 }, P::from(c - half), P::from(c + half), w.min(hh) as f64 / 2.0));
-            }
-        }
-    }
-    h
-}
-
-pub fn hole_to_hole(b: &Board) -> Vec<Violation> {
-    hole_to_hole_in(b, &NoCtx).expect("no cancellation")
-}
-
-pub(crate) fn hole_to_hole_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    let req = b.rules.min_hole_to_hole as f64;
-    if req <= 0.0 {
-        return Ok(Vec::new());
-    }
-    let (hs, maxr) = one_task(ctx, || {
-        let mut hs = holes(b);
-        hs.sort_by(|x, y| x.1.x.total_cmp(&y.1.x));
-        let maxr = hs.iter().map(|h| h.3 + (h.2.sub(h.1)).len()).fold(0.0, f64::max);
-        (hs, maxr)
-    })?;
-    // Each hole owns the pairs with the holes after it, so every pair is produced once.
-    par_chunks(hs.len(), 500, ctx, |r| {
-        let mut v = Vec::new();
-        for i in r {
-            for j in i + 1..hs.len() {
-                if hs[j].1.x - hs[i].1.x > 2.0 * maxr + req {
-                    break;
-                }
-                let d = seg_seg(hs[i].1, hs[i].2, hs[j].1, hs[j].2) - hs[i].3 - hs[j].3;
-                // Co-located identical holes are a different check (holes_co_located); skip them.
-                if d < req - DRC_EPSILON && seg_seg(hs[i].1, hs[i].2, hs[j].1, hs[j].2) > 1.0 {
-                    v.push(Violation::new(
-                        b,
-                        "hole_to_hole",
-                        "hole to hole clearance",
-                        vec![hs[i].0, hs[j].0],
-                        Point::new(hs[i].1.x as i64, hs[i].1.y as i64),
-                        None,
-                        Some(req as Nm),
-                        Some(d.max(0.0) as Nm),
-                    ));
-                }
-            }
-        }
-        v
-    })
 }

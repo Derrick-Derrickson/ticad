@@ -23,7 +23,7 @@ const BOARDS: [&str; 4] = ["interf_u/interf_u", "ecc83/ecc83-pp", "stickhub/Stic
 /// (violations, FNV-1a of the sorted violation lines) of `ticad_drc::run` with default options.
 const BASELINE: [(&str, usize, u64); 19] = [
     ("RoyalBlue54L-NFC-Antenna/RoyalBlue54L-NFC-Antenna", 2, 1621978438029057241),
-    ("cm5_minima/CM5_MINIMA_3", 32, 18123460706143343292),
+    ("cm5_minima/CM5_MINIMA_3", 34, 3115601906754843109),
     ("complex_hierarchy/complex_hierarchy", 4, 7951641330175877989),
     ("ecc83/ecc83-pp", 2, 13881084796043976864),
     ("ecc83/ecc83-pp_v2", 0, 14695981039346656037),
@@ -31,7 +31,7 @@ const BASELINE: [(&str, usize, u64); 19] = [
     ("jetson-agx-thor-baseboard/jetson-agx-thor-baseboard", 374, 8873090964985750261),
     ("kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213", 0, 14695981039346656037),
     ("microwave/microwave", 8, 4496032253123373756),
-    ("multichannel/multichannel_mixer-unrouted", 152, 4413041188159382525),
+    ("multichannel/multichannel_mixer-unrouted", 153, 10492227757821375245),
     ("multichannel/multichannel_mixer", 29, 3236270674979821953),
     ("openair-max/One-Air-Max", 449, 12993067063308343772),
     ("pic_programmer/pic_programmer", 0, 14695981039346656037),
@@ -40,7 +40,7 @@ const BASELINE: [(&str, usize, u64); 19] = [
     ("tiny_tapeout/tinytapeout-demo", 240, 8694228444918015253),
     ("video/video", 0, 14695981039346656037),
     ("vme-wren/vme-wren", 0, 14695981039346656037),
-    ("royalblue54L_feather/RoyalBlue54L-Feather", 226, 16726648470855016473),
+    ("royalblue54L_feather/RoyalBlue54L-Feather", 227, 14976534774044013587),
 ];
 
 fn load(name: &str) -> Board {

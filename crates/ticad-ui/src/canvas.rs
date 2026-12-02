@@ -441,7 +441,7 @@ fn dispatch_tool_events(
 }
 
 fn overlay_color(c: OverlayColor) -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
+    crate::tokens::overlay_colour([c.r, c.g, c.b, c.a])
 }
 
 fn stroke_px(width_nm: i64, view: &ViewState, ppp: f32) -> f32 {

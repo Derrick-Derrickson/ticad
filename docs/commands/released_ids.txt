@@ -105,6 +105,8 @@ variant.add
 variant.remove
 variant.select
 variant.set
+view.config_load
+view.config_save
 view.fill
 view.render
 view.show

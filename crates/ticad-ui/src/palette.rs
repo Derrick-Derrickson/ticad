@@ -545,19 +545,27 @@ impl CommandPalette {
                 context: "Parameter requirement tag in command palette"
             )
         };
-        let unit_tag = param
-            .unit
-            .as_deref()
-            .map(|u| format!(", {u}"))
-            .unwrap_or_default();
+        let header = match param.unit.as_deref() {
+            Some(unit) => crate::tr!(
+                "palette-param-header-unit",
+                context: "Parameter header in command palette with unit",
+                name = param.name.as_str(),
+                ty = param.ty.name(),
+                unit = unit,
+                req = req_tag.as_str(),
+            ),
+            None => crate::tr!(
+                "palette-param-header",
+                context: "Parameter header in command palette without unit",
+                name = param.name.as_str(),
+                ty = param.ty.name(),
+                req = req_tag.as_str(),
+            ),
+        };
         ui.label(
-            egui::RichText::new(format!(
-                "{} ({}{unit_tag}, {req_tag})",
-                param.name,
-                param.ty.name()
-            ))
-            .font(tokens.text_body.clone())
-            .color(tokens.fg_text),
+            egui::RichText::new(header)
+                .font(tokens.text_body.clone())
+                .color(tokens.fg_text),
         );
         if !param.doc.is_empty() {
             ui.label(

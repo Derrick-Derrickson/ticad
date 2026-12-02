@@ -144,6 +144,9 @@ fn commands_query_make_no_commit() {
         let reply = r.invoke(&mut e, id, p);
         assert!(!reply.is_error, "setup {id}: {}", reply.text);
     }
+    let view_cfg_path = std::env::temp_dir().join(format!("ticad_commands_query_{}.toml", std::process::id()));
+    let _view_cfg_guard = TempFile(view_cfg_path.clone());
+    let view_cfg_str = view_cfg_path.display().to_string();
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
@@ -165,6 +168,8 @@ fn commands_query_make_no_commit() {
         ("view.zoom_rect", Params::new()),
         ("view.show", Params::new().text("class", "track").text("visible", "off")),
         ("view.fill", Params::new().text("class", "track").text("mode", "outline")),
+        ("view.config_save", Params::new().text("file", &view_cfg_str)),
+        ("view.config_load", Params::new().text("file", &view_cfg_str)),
         ("board.info", Params::new()),
         ("plugin.list", Params::new()),
         ("plugin.reload", Params::new()),
