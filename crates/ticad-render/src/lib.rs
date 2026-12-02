@@ -1,6 +1,7 @@
 //! ticad 2D board renderer (wgpu). One pipeline serves both the AI `view` tool (offscreen)
 //! and, later, the interactive UI.
 
+pub mod aa;
 pub mod composite;
 pub mod cull;
 pub mod gpu;
@@ -9,6 +10,7 @@ pub mod scene;
 pub mod text;
 pub mod view;
 
+pub use aa::{Antialiasing, PREF_ANTIALIASING};
 pub use composite::{CompositeLayerParam, CompositeParams, LayerCache, PassStats};
 pub use cull::DrawStats;
 pub use gpu::{Gpu, GpuError, GpuScene, Target};

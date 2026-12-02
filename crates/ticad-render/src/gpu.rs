@@ -2,12 +2,11 @@
 
 use crate::scene::{Capsule, Scene, SceneLayer};
 use crate::view::{Image, View};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 pub use ticad_gpu::device::DeviceKind;
 use wgpu::util::DeviceExt;
 
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-pub(crate) const MSAA: u32 = 4;
 const U_STRIDE: u64 = 256;
 
 #[repr(C)]
@@ -20,7 +19,7 @@ pub(crate) struct LayerU {
     pub(crate) px_mm: f32,
     pub(crate) hl_net: u32,
     pub(crate) dim_others: f32,
-    pub(crate) _pad: f32,
+    pub(crate) aa_mode: u32,
 }
 
 #[repr(C)]
@@ -52,12 +51,24 @@ pub struct Gpu {
 }
 
 struct Pipelines {
-    cap: wgpu::RenderPipeline,
-    tri: wgpu::RenderPipeline,
+    cap_1x: wgpu::RenderPipeline,
+    tri_1x: wgpu::RenderPipeline,
+    cap_4x: wgpu::RenderPipeline,
+    tri_4x: wgpu::RenderPipeline,
     bgl: wgpu::BindGroupLayout,
     comp: wgpu::RenderPipeline,
     comp_bgl: wgpu::BindGroupLayout,
     comp_sampler: wgpu::Sampler,
+}
+
+impl Pipelines {
+    fn cap(&self, sample_count: u32) -> &wgpu::RenderPipeline {
+        if sample_count > 1 { &self.cap_4x } else { &self.cap_1x }
+    }
+
+    fn tri(&self, sample_count: u32) -> &wgpu::RenderPipeline {
+        if sample_count > 1 { &self.tri_4x } else { &self.tri_1x }
+    }
 }
 
 struct GpuLayer {
@@ -125,16 +136,6 @@ impl Gpu {
     /// A render target that can be drawn into repeatedly and sampled (UI) or read back.
     pub fn target(&self, w: u32, h: u32) -> Target {
         let size = wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 };
-        let msaa = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("msaa"),
-            size,
-            mip_level_count: 1,
-            sample_count: MSAA,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
         let resolve = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("resolve"),
             size,
@@ -145,9 +146,8 @@ impl Gpu {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
-        let msaa_view = msaa.create_view(&Default::default());
         let view = resolve.create_view(&Default::default());
-        Target { size: (size.width, size.height), _msaa: msaa, msaa_view, resolve, view }
+        Target { size: (size.width, size.height), msaa: OnceLock::new(), resolve, view }
     }
 
     pub fn upload(&self, scene: &Scene) -> GpuScene {
@@ -229,6 +229,8 @@ impl Gpu {
         let px_mm = (view.size_mm.0 / w as f64) as f32;
         let origin = [(view.center_mm.0 - view.size_mm.0 / 2.0) as f32, (view.center_mm.1 - view.size_mm.1 / 2.0) as f32];
         let scale = [(2.0 / view.size_mm.0) as f32, (-2.0 / view.size_mm.1) as f32];
+        let sample_count = view.antialiasing.sample_count();
+        let aa_mode = view.antialiasing.shader_mode();
         let mut udata = vec![0u8; (order.len().max(1) as u64 * U_STRIDE) as usize];
         for (slot, (_, color)) in order.iter().enumerate() {
             let lu = LayerU {
@@ -239,7 +241,7 @@ impl Gpu {
                 px_mm,
                 hl_net: view.highlight_net,
                 dim_others: view.dim_others,
-                _pad: 0.0,
+                aa_mode,
             };
             let off = slot * U_STRIDE as usize;
             udata[off..off + std::mem::size_of::<LayerU>()].copy_from_slice(bytemuck::bytes_of(&lu));
@@ -266,16 +268,19 @@ impl Gpu {
         let mut enc = d.create_command_encoder(&Default::default());
         {
             let bgc = view.background;
+            let clear = wgpu::Color { r: bgc[0] as f64, g: bgc[1] as f64, b: bgc[2] as f64, a: 1.0 };
+            let (att_view, resolve_target, store) = if sample_count > 1 {
+                (target.msaa_view(d, sample_count), Some(&target.view), wgpu::StoreOp::Discard)
+            } else {
+                (&target.view, None, wgpu::StoreOp::Store)
+            };
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("board"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target.msaa_view,
+                    view: att_view,
                     depth_slice: None,
-                    resolve_target: Some(&target.view),
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: bgc[0] as f64, g: bgc[1] as f64, b: bgc[2] as f64, a: 1.0 }),
-                        store: wgpu::StoreOp::Discard,
-                    },
+                    resolve_target,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store },
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
@@ -285,7 +290,7 @@ impl Gpu {
             for (slot, (li, _)) in order.iter().enumerate() {
                 let l = &scene.layers[*li];
                 pass.set_bind_group(0, &bg, &[(slot as u64 * U_STRIDE) as u32]);
-                stats.add_assign(self.draw_gpu_layer(&mut pass, l, cull_params));
+                stats.add_assign(self.draw_gpu_layer(&mut pass, l, cull_params, sample_count));
             }
         }
         self.queue.submit([enc.finish()]);
@@ -297,6 +302,7 @@ impl Gpu {
         pass: &mut wgpu::RenderPass<'a>,
         l: &'a GpuLayer,
         cull: Option<([f32; 4], f32)>,
+        sample_count: u32,
     ) -> crate::cull::DrawStats {
         let mut stats = crate::cull::DrawStats {
             caps_total: l.caps.as_ref().map_or(0, |(_, n)| *n as u64),
@@ -316,7 +322,7 @@ impl Gpu {
             stats.tiles_drawn = visible_tiles.len() as u64;
 
             if let Some((buf, _)) = &l.tris {
-                pass.set_pipeline(&self.inner.tri);
+                pass.set_pipeline(self.inner.tri(sample_count));
                 pass.set_vertex_buffer(0, buf.slice(..));
                 for t in &visible_tiles {
                     let g_end = t.tri_lod_ends[geom_bucket];
@@ -334,7 +340,7 @@ impl Gpu {
                 }
             }
             if let Some((buf, _)) = &l.caps {
-                pass.set_pipeline(&self.inner.cap);
+                pass.set_pipeline(self.inner.cap(sample_count));
                 pass.set_vertex_buffer(0, buf.slice(..));
                 for t in &visible_tiles {
                     let g_end = t.cap_lod_ends[geom_bucket];
@@ -356,12 +362,12 @@ impl Gpu {
             stats.caps_drawn = stats.caps_total;
             stats.tris_drawn = stats.tris_total;
             if let Some((buf, n)) = &l.tris {
-                pass.set_pipeline(&self.inner.tri);
+                pass.set_pipeline(self.inner.tri(sample_count));
                 pass.set_vertex_buffer(0, buf.slice(..));
                 pass.draw(0..*n, 0..1);
             }
             if let Some((buf, n)) = &l.caps {
-                pass.set_pipeline(&self.inner.cap);
+                pass.set_pipeline(self.inner.cap(sample_count));
                 pass.set_vertex_buffer(0, buf.slice(..));
                 pass.draw(0..6, 0..*n);
             }
@@ -380,7 +386,7 @@ impl Gpu {
         scene: &GpuScene,
         layer_idx: usize,
         lu: &LayerU,
-        msaa_view: &wgpu::TextureView,
+        msaa: Option<(&wgpu::TextureView, u32)>,
         resolve_view: &wgpu::TextureView,
     ) {
         let d = &self.device;
@@ -401,15 +407,19 @@ impl Gpu {
                 }),
             }],
         });
+        let (att_view, resolve_target, store, sample_count) = match msaa {
+            Some((view, count)) if count > 1 => (view, Some(resolve_view), wgpu::StoreOp::Discard, count),
+            _ => (resolve_view, None, wgpu::StoreOp::Store, 1),
+        };
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("layer cache"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: msaa_view,
+                view: att_view,
                 depth_slice: None,
-                resolve_target: Some(resolve_view),
+                resolve_target,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Discard,
+                    store,
                 },
             })],
             depth_stencil_attachment: None,
@@ -428,7 +438,7 @@ impl Gpu {
             lu.origin[0] + w_mm + margin,
             lu.origin[1] + h_mm + margin,
         ];
-        let _ = self.draw_gpu_layer(&mut pass, l, Some((view_bounds_mm, lu.px_mm)));
+        let _ = self.draw_gpu_layer(&mut pass, l, Some((view_bounds_mm, lu.px_mm)), sample_count);
     }
 
     pub(crate) fn encode_composite_pass(
@@ -531,14 +541,103 @@ pub fn read_texture(gpu: &Gpu, tex: &wgpu::Texture, w: u32, h: u32) -> Image {
     }
 }
 
-/// A persistent render target (MSAA + resolved, sampleable texture).
+/// A persistent render target (sampleable texture, with lazy MSAA attachment when needed).
 pub struct Target {
     pub size: (u32, u32),
-    _msaa: wgpu::Texture,
-    msaa_view: wgpu::TextureView,
+    msaa: OnceLock<(wgpu::Texture, wgpu::TextureView)>,
     pub resolve: wgpu::Texture,
     /// Resolved colour view (RGBA8 unorm), sampleable.
     pub view: wgpu::TextureView,
+}
+
+impl Target {
+    /// Whether this target has allocated a multisampled attachment.
+    pub fn has_msaa(&self) -> bool {
+        self.msaa.get().is_some()
+    }
+
+    fn msaa_view(&self, device: &wgpu::Device, sample_count: u32) -> &wgpu::TextureView {
+        &self
+            .msaa
+            .get_or_init(|| {
+                let tex = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("msaa"),
+                    size: wgpu::Extent3d { width: self.size.0, height: self.size.1, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                });
+                let view = tex.create_view(&Default::default());
+                (tex, view)
+            })
+            .1
+    }
+}
+
+fn build_layer_pipelines(
+    d: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    target: &[Option<wgpu::ColorTargetState>],
+    sample_count: u32,
+) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+    let ms = wgpu::MultisampleState { count: sample_count, mask: !0, alpha_to_coverage_enabled: false };
+    let cap_attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Uint32];
+    let cap = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("capsules"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_cap"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<Capsule>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &cap_attrs,
+            })],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: ms,
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_cap"),
+            compilation_options: Default::default(),
+            targets: target,
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    let tri_attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint32];
+    let tri = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("triangles"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_tri"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<TriVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &tri_attrs,
+            })],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: ms,
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_tri"),
+            compilation_options: Default::default(),
+            targets: target,
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    (cap, tri)
 }
 
 impl Pipelines {
@@ -567,59 +666,8 @@ impl Pipelines {
         });
         let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
         let target = [Some(wgpu::ColorTargetState { format: FORMAT, blend, write_mask: wgpu::ColorWrites::ALL })];
-        let ms = wgpu::MultisampleState { count: MSAA, mask: !0, alpha_to_coverage_enabled: false };
-        let cap_attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Uint32];
-        let cap = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("capsules"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_cap"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Capsule>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &cap_attrs,
-                })],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: ms,
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_cap"),
-                compilation_options: Default::default(),
-                targets: &target,
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        let tri_attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint32];
-        let tri = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("triangles"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_tri"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<TriVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &tri_attrs,
-                })],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: ms,
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_tri"),
-                compilation_options: Default::default(),
-                targets: &target,
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let (cap_1x, tri_1x) = build_layer_pipelines(d, &shader, &layout, &target, 1);
+        let (cap_4x, tri_4x) = build_layer_pipelines(d, &shader, &layout, &target, 4);
         let comp_bgl = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("comp"),
             entries: &[
@@ -690,6 +738,6 @@ impl Pipelines {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        Pipelines { cap, tri, bgl, comp, comp_bgl, comp_sampler }
+        Pipelines { cap_1x, tri_1x, cap_4x, tri_4x, bgl, comp, comp_bgl, comp_sampler }
     }
 }
