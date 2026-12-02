@@ -362,3 +362,46 @@ fn session_index_while_stages_publish_keeps_every_part_current() {
         "pipeline is idle but its stage result was lost"
     );
 }
+
+#[test]
+fn dropped_pipeline_cancels_its_jobs() {
+    let jobs = Arc::new(Jobs::new(4));
+    let (mut s, _dir) = open();
+    let a_running = Arc::new(AtomicBool::new(false));
+    let a_cancelled = Arc::new(AtomicBool::new(false));
+    let b_ran = Arc::new(AtomicBool::new(false));
+    let (ar, ac, br) = (a_running.clone(), a_cancelled.clone(), b_ran.clone());
+    let p = pipeline(
+        &s,
+        &jobs,
+        vec![
+            stage("A", &[], move |ctx, snap, _dirty, _prev| {
+                ar.store(true, Ordering::SeqCst);
+                let t0 = Instant::now();
+                while !ctx.cancelled() && t0.elapsed() < T {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                if ctx.cancelled() {
+                    ac.store(true, Ordering::SeqCst);
+                }
+                Part::Stage("A", Arc::new(snap.rev))
+            }),
+            stage("B", &["A"], move |_ctx, snap, _dirty, _prev| {
+                br.store(true, Ordering::SeqCst);
+                Part::Stage("B", Arc::new(snap.rev))
+            }),
+        ],
+    );
+    add_track(&mut s, 10.0);
+    s.set_pipeline(p.clone());
+    until("stage A running", || a_running.load(Ordering::SeqCst));
+    // Drop both the local handle and the Session so Pipeline::drop runs.
+    drop(p);
+    drop(s);
+    until("stage A cancelled", || a_cancelled.load(Ordering::SeqCst));
+    until("pipeline jobs gone", || jobs.list().is_empty());
+    assert!(
+        !b_ran.load(Ordering::SeqCst),
+        "stage B must never run after pipeline drop"
+    );
+}
