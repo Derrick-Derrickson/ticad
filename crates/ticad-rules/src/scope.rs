@@ -64,7 +64,10 @@ pub enum Expr {
 #[derive(Clone, Debug, PartialEq)]
 enum Tok {
     Str(String),
-    Num(f64),
+    /// Length literal (already in nanometres).
+    Len(f64),
+    /// Area literal (already in square nanometres).
+    Area(f64),
     /// Bare numeric literal without a unit suffix (defaults to mm, or mm² when compared to `Area`).
     Bare(f64),
     Bool(bool),
@@ -79,7 +82,7 @@ impl fmt::Display for Tok {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Tok::Str(s) => write!(f, "'{s}'"),
-            Tok::Num(n) | Tok::Bare(n) => write!(f, "{n}"),
+            Tok::Len(n) | Tok::Area(n) | Tok::Bare(n) => write!(f, "{n}"),
             Tok::Bool(b) => write!(f, "{b}"),
             Tok::Ident(id) => f.write_str(id),
             Tok::Op(op) => f.write_str(op),
@@ -128,11 +131,11 @@ fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), ScopeError> {
             }
             let t: String = c[i..j].iter().collect();
             if let Some(area) = parse_area(&t) {
-                out.push(Tok::Num(area));
+                out.push(Tok::Area(area));
             } else if let Ok(bare) = t.parse::<f64>() {
                 out.push(Tok::Bare(bare));
             } else if let Some(len) = parse_len(&t) {
-                out.push(Tok::Num(len as f64));
+                out.push(Tok::Len(len as f64));
             } else {
                 return Err(ScopeError { message: format!("bad number '{t}'"), position: start });
             }
@@ -192,6 +195,12 @@ fn parse_area(s: &str) -> Option<f64> {
     None
 }
 
+enum Lit {
+    Bare(f64),
+    Len,
+    Area,
+}
+
 struct Parser {
     t: Vec<Tok>,
     pos: Vec<usize>,
@@ -235,24 +244,53 @@ impl Parser {
         }
         Ok(l)
     }
-    fn bare_or_unary(&mut self) -> Result<(Expr, Option<f64>), ScopeError> {
-        if let Some(&Tok::Bare(n)) = self.peek() {
-            self.i += 1;
-            return Ok((Expr::Num(n * 1_000_000.0), Some(n)));
+    fn bare_or_unary(&mut self) -> Result<(Expr, Option<Lit>, usize), ScopeError> {
+        let at = self.here();
+        match self.peek().cloned() {
+            Some(Tok::Bare(n)) => {
+                self.i += 1;
+                Ok((Expr::Num((n * 1_000_000.0).round()), Some(Lit::Bare(n)), at))
+            }
+            Some(Tok::Len(n)) => {
+                self.i += 1;
+                Ok((Expr::Num(n), Some(Lit::Len), at))
+            }
+            Some(Tok::Area(n)) => {
+                self.i += 1;
+                Ok((Expr::Num(n), Some(Lit::Area), at))
+            }
+            _ => Ok((self.unary()?, None, at)),
         }
-        Ok((self.unary()?, None))
     }
     fn cmp(&mut self) -> Result<Expr, ScopeError> {
-        let (mut l, l_bare) = self.bare_or_unary()?;
+        let (mut l, l_lit, l_at) = self.bare_or_unary()?;
         if let Some(Tok::Op(op)) = self.peek().cloned()
             && ["==", "!=", "<", ">", "<=", ">="].contains(&op.as_str()) {
                 self.i += 1;
-                let (mut r, r_bare) = self.bare_or_unary()?;
+                let (mut r, r_lit, r_at) = self.bare_or_unary()?;
                 let is_area = |e: &Expr| matches!(e, Expr::Prop(_, n) if n == "Area");
-                if is_area(&l) && let Some(n) = r_bare {
-                    r = Expr::Num(n * 1e12);
-                } else if is_area(&r) && let Some(n) = l_bare {
-                    l = Expr::Num(n * 1e12);
+                if is_area(&l) {
+                    match r_lit {
+                        Some(Lit::Bare(n)) => r = Expr::Num((n * 1e12).round()),
+                        Some(Lit::Len) => {
+                            return Err(ScopeError {
+                                message: "Area requires an area unit (e.g. mm2) or bare number, not a length unit".into(),
+                                position: r_at,
+                            });
+                        }
+                        _ => {}
+                    }
+                } else if is_area(&r) {
+                    match l_lit {
+                        Some(Lit::Bare(n)) => l = Expr::Num((n * 1e12).round()),
+                        Some(Lit::Len) => {
+                            return Err(ScopeError {
+                                message: "Area requires an area unit (e.g. mm2) or bare number, not a length unit".into(),
+                                position: l_at,
+                            });
+                        }
+                        _ => {}
+                    }
                 }
                 return Ok(Expr::Bin(Box::new(l), op, Box::new(r)));
             }
@@ -271,8 +309,8 @@ impl Parser {
                 Ok(e)
             }
             Some(Tok::Str(s)) => Ok(Expr::Str(s)),
-            Some(Tok::Num(n)) => Ok(Expr::Num(n)),
-            Some(Tok::Bare(n)) => Ok(Expr::Num(n * 1_000_000.0)),
+            Some(Tok::Len(n)) | Some(Tok::Area(n)) => Ok(Expr::Num(n)),
+            Some(Tok::Bare(n)) => Ok(Expr::Num((n * 1_000_000.0).round())),
             Some(Tok::Bool(b)) => Ok(Expr::Bool(b)),
             Some(Tok::Ident(id)) => {
                 let (target, name) = match id.split_once('.') {
@@ -943,5 +981,54 @@ mod tests {
 
         // Query parser accepts Resolved_Clearance.
         assert!(Expr::parse_query_located("A.Resolved_Clearance > 0.1mm").is_ok());
+    }
+
+    #[test]
+    fn bare_numbers_round_to_whole_nanometres_and_round_trip() {
+        // 1.001 * 1_000_000.0 == 1000999.9999999999 in f64; must round to exact 1_001_000.
+        assert_eq!(Expr::parse("A.Width > 1.001").unwrap(), Expr::Bin(Box::new(Expr::Prop('A', "Width".into())), ">".into(), Box::new(Expr::Num(1_001_000.0))));
+        assert_eq!(Expr::parse("A.Width > 1.005").unwrap(), Expr::Bin(Box::new(Expr::Prop('A', "Width".into())), ">".into(), Box::new(Expr::Num(1_005_000.0))));
+        // Parenthesized bare number goes through `unary`.
+        assert_eq!(Expr::parse("(1.001)").unwrap(), Expr::Num(1_001_000.0));
+        // Bare number compared to Area scales to whole nm².
+        assert_eq!(Expr::parse("A.Area > 1.001").unwrap(), Expr::Bin(Box::new(Expr::Prop('A', "Area".into())), ">".into(), Box::new(Expr::Num(1_001_000_000_000.0))));
+
+        // Strict boundary: a 1.001 mm track must NOT match `A.Width > 1.001`.
+        let expr = Expr::parse("A.Width > 1.001").unwrap();
+        let mut b = Board::default();
+        let tr = Track {
+            geom: TrackGeom::Segment { a: Point { x: 0, y: 0 }, b: Point { x: 1_000_000, y: 0 } },
+            width: 1_001_000,
+            layer: LayerId::F_CU,
+            net: NetId::NONE,
+            locked: false,
+            uuid: "t-1".into(),
+        };
+        b.tracks.push(tr);
+        let sub = Subject { item: ItemRef::Track(0), net: NetId::NONE, prims: &[] };
+        let ctx = Ctx { b: &b, a: sub, bb: None, layer: Some(LayerId::F_CU), cache: None, maybe: None };
+        assert!(!ctx.matches(&expr));
+
+        // Round-trip through write_rules and parse_rules preserves 1.001mm (not 1000999.9999999999).
+        let src = "(version 1)\n(rule \"r\" (constraint clearance (min 0.1mm)) (condition \"A.Width > 1.001\"))";
+        let rules = parse_rules(src);
+        let written = crate::write_rules(&crate::RuleSet(rules.clone(), crate::model::Layout::default()));
+        assert!(written.contains("1.001mm"), "expected 1.001mm in:\n{written}");
+        assert_eq!(parse_rules(&written), rules);
+    }
+
+    #[test]
+    fn area_rejects_length_literals() {
+        let err = Expr::parse_located("A.Area > 100mm").unwrap_err();
+        assert_eq!(err.position, 9);
+        assert!(err.message.contains("Area"), "{}", err.message);
+
+        let err = Expr::parse_located("100mm < A.Area").unwrap_err();
+        assert_eq!(err.position, 0);
+        assert!(err.message.contains("Area"), "{}", err.message);
+
+        // Area literals and bare numbers remain valid.
+        assert!(Expr::parse("A.Area > 100mm2").is_ok());
+        assert!(Expr::parse("A.Area > 100").is_ok());
     }
 }
