@@ -1,6 +1,7 @@
 //! The command registry. A `CommandSpec` is plain data that tl, MCP, menus, the palette and
 //! plugins read; the handler is separate and gets the engine and typed parameters.
 
+use crate::appearance::AppearanceHandle;
 use crate::params::{bind, ParamSpec};
 use crate::units::UnitsHandle;
 use std::collections::BTreeMap;
@@ -58,6 +59,7 @@ pub struct Registry {
     entries: BTreeMap<String, Entry>,
     aliases: BTreeMap<String, String>,
     units: UnitsHandle,
+    appearance: AppearanceHandle,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -86,6 +88,11 @@ impl Registry {
     /// The display unit state; clone the handle into handlers that write lengths.
     pub fn units(&self) -> UnitsHandle {
         self.units.clone()
+    }
+
+    /// The per-view appearance state; clone the handle into handlers that update view settings.
+    pub fn appearance(&self) -> AppearanceHandle {
+        self.appearance.clone()
     }
 
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
