@@ -458,9 +458,12 @@ impl Schema {
         let mut v = from_version;
         while v < self.version {
             let next = v + 1;
-            if let Some(m) = self.migrations.get(&(v, next)) {
-                m(table)?;
-            }
+            let Some(m) = self.migrations.get(&(v, next)) else {
+                return Err(PrefError::Migration(format!(
+                    "missing migration from version {v} to {next}"
+                )));
+            };
+            m(table)?;
             v = next;
         }
         Ok(())
@@ -725,6 +728,12 @@ impl Prefs {
             }
         };
 
+        if file_version > schema.version() {
+            return Err(PrefError::Migration(format!(
+                "preferences file has schema_version {file_version}, newer than supported version {}",
+                schema.version()
+            )));
+        }
         if file_version < schema.version() {
             schema.migrate(&mut table, file_version)?;
         }
@@ -733,7 +742,13 @@ impl Prefs {
         for def in schema.iter() {
             let segs: Vec<&str> = def.path.split('.').collect();
             let val = match remove_toml_path(&mut table, &segs) {
-                Some(raw) => PrefValue::from_toml(&def.path, &def.ty, &raw)?,
+                Some(raw) => match PrefValue::from_toml(&def.path, &def.ty, &raw) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        insert_toml_path(&mut table, &segs, raw);
+                        def.default.clone()
+                    }
+                },
                 None => def.default.clone(),
             };
             values.insert(def.path.clone(), val);
@@ -792,26 +807,61 @@ enum WriteJob {
     Flush(Sender<Result<(), PrefError>>),
 }
 
+struct WriterState {
+    tx: Sender<WriteJob>,
+    _thread: JoinHandle<()>,
+}
+
 struct PrefsInner {
     prefs: Mutex<Prefs>,
-    writer: Option<Mutex<Sender<WriteJob>>>,
-    _thread: Option<Mutex<Option<JoinHandle<()>>>>,
+    writer: Mutex<Option<WriterState>>,
 }
 
 impl Default for PrefsInner {
     fn default() -> Self {
         Self {
             prefs: Mutex::new(Prefs::default()),
-            writer: None,
-            _thread: None,
+            writer: Mutex::new(None),
         }
     }
 }
 
+fn spawn_writer(path: PathBuf) -> WriterState {
+    let (tx, rx) = mpsc::channel::<WriteJob>();
+    let handle = std::thread::spawn(move || {
+        let mut last_err: Result<(), PrefError> = Ok(());
+        while let Ok(job) = rx.recv() {
+            match job {
+                WriteJob::Save(mut latest) => {
+                    // Coalesce bursty writes into a single disk write.
+                    let mut pending_flush: Option<Sender<Result<(), PrefError>>> = None;
+                    while let Ok(next) = rx.try_recv() {
+                        match next {
+                            WriteJob::Save(s) => latest = s,
+                            WriteJob::Flush(ack) => {
+                                pending_flush = Some(ack);
+                                break;
+                            }
+                        }
+                    }
+                    last_err = write_atomic(&path, &latest);
+                    if let Some(ack) = pending_flush {
+                        let _ = ack.send(last_err.clone());
+                    }
+                }
+                WriteJob::Flush(ack) => {
+                    let _ = ack.send(last_err.clone());
+                }
+            }
+        }
+    });
+    WriterState { tx, _thread: handle }
+}
+
 /// Thread-safe handle to `Prefs`, shared between the UI, command registry, and subsystems.
 ///
-/// When created with `with_path`, mutations update memory immediately and queue a background
-/// TOML write so the UI thread never blocks on file I/O.
+/// When created with `with_path` or attached with `attach`, mutations update memory immediately
+/// and queue a background TOML write so the UI thread never blocks on file I/O.
 #[derive(Clone, Default)]
 pub struct PrefsHandle(Arc<PrefsInner>);
 
@@ -825,46 +875,31 @@ impl PrefsHandle {
     pub fn new(prefs: Prefs) -> Self {
         Self(Arc::new(PrefsInner {
             prefs: Mutex::new(prefs),
-            writer: None,
-            _thread: None,
+            writer: Mutex::new(None),
         }))
     }
 
     /// Create a handle that queues TOML writes to `path` on a background thread.
     pub fn with_path(prefs: Prefs, path: PathBuf) -> Self {
-        let (tx, rx) = mpsc::channel::<WriteJob>();
-        let handle = std::thread::spawn(move || {
-            let mut last_err: Result<(), PrefError> = Ok(());
-            while let Ok(job) = rx.recv() {
-                match job {
-                    WriteJob::Save(mut latest) => {
-                        // Coalesce bursty writes into a single disk write.
-                        let mut pending_flush: Option<Sender<Result<(), PrefError>>> = None;
-                        while let Ok(next) = rx.try_recv() {
-                            match next {
-                                WriteJob::Save(s) => latest = s,
-                                WriteJob::Flush(ack) => {
-                                    pending_flush = Some(ack);
-                                    break;
-                                }
-                            }
-                        }
-                        last_err = write_atomic(&path, &latest);
-                        if let Some(ack) = pending_flush {
-                            let _ = ack.send(last_err.clone());
-                        }
-                    }
-                    WriteJob::Flush(ack) => {
-                        let _ = ack.send(last_err.clone());
-                    }
-                }
-            }
-        });
         Self(Arc::new(PrefsInner {
             prefs: Mutex::new(prefs),
-            writer: Some(Mutex::new(tx)),
-            _thread: Some(Mutex::new(Some(handle))),
+            writer: Mutex::new(Some(spawn_writer(path))),
         }))
+    }
+
+    /// Load preferences from `path` (or defaults if missing) using the current schema, preserving
+    /// any registered subscribers, and start the background writer thread for `path`.
+    pub fn attach(&self, path: PathBuf) -> Result<(), PrefError> {
+        let mut prefs = self.0.prefs.lock().unwrap();
+        let mut writer = self.0.writer.lock().unwrap();
+        let schema = prefs.schema().clone();
+        let mut loaded = Prefs::load_or_default(schema, &path)?;
+        loaded.subscribers = std::mem::take(&mut prefs.subscribers);
+        loaded.next_sub_id = prefs.next_sub_id;
+        *prefs = loaded;
+        *writer = None;
+        *writer = Some(spawn_writer(path));
+        Ok(())
     }
 
     pub fn register_schema(&self, f: impl FnOnce(&mut Schema)) -> Result<(), PrefError> {
@@ -877,19 +912,18 @@ impl PrefsHandle {
     }
 
     pub fn set(&self, path: &str, value: PrefValue) -> Result<bool, PrefError> {
-        let (changed, subs, serialized) = {
+        let (changed, subs) = {
             let mut prefs = self.0.prefs.lock().unwrap();
             let (changed, subs) = prefs.set_collecting(path, value)?;
-            let serialized = if changed.is_some() && self.0.writer.is_some() {
-                Some(prefs.to_toml_string()?)
-            } else {
-                None
-            };
-            (changed, subs, serialized)
+            if changed.is_some() {
+                let writer = self.0.writer.lock().unwrap();
+                if let Some(w) = writer.as_ref() {
+                    let text = prefs.to_toml_string()?;
+                    let _ = w.tx.send(WriteJob::Save(text));
+                }
+            }
+            (changed, subs)
         };
-        if let Some(text) = serialized {
-            self.enqueue_write(text);
-        }
         if let Some(ev) = &changed {
             for (_, cb) in &subs {
                 cb(ev);
@@ -973,20 +1007,17 @@ impl PrefsHandle {
 
     /// Block until any queued background writes have finished.
     pub fn flush(&self) -> Result<(), PrefError> {
-        let Some(tx) = &self.0.writer else {
-            return Ok(());
-        };
         let (ack_tx, ack_rx) = mpsc::channel();
-        let _ = tx.lock().unwrap().send(WriteJob::Flush(ack_tx));
+        {
+            let writer = self.0.writer.lock().unwrap();
+            let Some(w) = writer.as_ref() else {
+                return Ok(());
+            };
+            let _ = w.tx.send(WriteJob::Flush(ack_tx));
+        }
         ack_rx
             .recv()
             .map_err(|_| PrefError::Io("preferences writer thread stopped".into()))?
-    }
-
-    fn enqueue_write(&self, text: String) {
-        if let Some(tx) = &self.0.writer {
-            let _ = tx.lock().unwrap().send(WriteJob::Save(text));
-        }
     }
 }
 

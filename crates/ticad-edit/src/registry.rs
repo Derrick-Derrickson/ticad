@@ -102,6 +102,12 @@ impl Registry {
         self.prefs.clone()
     }
 
+    /// Replace the preferences handle (call before registering `prefs.*` commands, or use
+    /// `self.prefs().attach(path)` to bind an existing handle to a file).
+    pub fn set_prefs(&mut self, prefs: PrefsHandle) {
+        self.prefs = prefs;
+    }
+
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
     pub fn register(&mut self, spec: CommandSpec, handler: Handler) -> Result<(), String> {
         self.register_with(spec, handler, None)

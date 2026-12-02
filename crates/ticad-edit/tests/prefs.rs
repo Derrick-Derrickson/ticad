@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use ticad_edit::prefs::{PrefChanged, PrefType, PrefValue, Prefs, PrefsHandle, Schema, SettingDef};
+use ticad_edit::prefs::{
+    PrefChanged, PrefError, PrefType, PrefValue, Prefs, PrefsHandle, Schema, SettingDef,
+};
+use ticad_edit::Registry;
 use ticad_engine::command::Params;
 use ticad_engine::Engine;
 
@@ -289,4 +292,121 @@ fn prefs_queued_write_persists_to_disk() {
 
     let loaded = Prefs::load(sample_schema(), &path).unwrap();
     assert_eq!(loaded.get("display.anti_alias"), Some(&PrefValue::Bool(false)));
+}
+
+#[test]
+fn prefs_set_through_registry_persists_to_attached_path() {
+    let dir = TempDir::new("registry_attach");
+    let path = dir.0.join("prefs.toml");
+
+    let reg = ticad_edit::commands::registry();
+    reg.prefs().register_schema(register_display).unwrap();
+    reg.prefs().attach(path.clone()).unwrap();
+
+    let prefs_handle = reg.prefs();
+    let mut engine = Engine::new();
+    engine.set_dispatch(Arc::new(reg));
+
+    let r = engine.invoke(
+        "prefs.set",
+        Params::new().text("path", "display.anti_alias").text("value", "false"),
+    );
+    assert!(!r.is_error, "{}", r.text);
+    prefs_handle.flush().unwrap();
+
+    let loaded = Prefs::load(sample_schema(), &path).unwrap();
+    assert_eq!(loaded.get("display.anti_alias"), Some(&PrefValue::Bool(false)));
+
+    // Also verify Registry::set_prefs before registering prefs.* commands.
+    let path2 = dir.0.join("prefs2.toml");
+    let mut reg2 = Registry::new();
+    let loaded2 = Prefs::load_or_default(sample_schema(), &path2).unwrap();
+    reg2.set_prefs(PrefsHandle::with_path(loaded2, path2.clone()));
+    ticad_edit::prefs::register(&mut reg2).unwrap();
+    let prefs2 = reg2.prefs();
+
+    let mut engine2 = Engine::new();
+    engine2.set_dispatch(Arc::new(reg2));
+    let r2 = engine2.invoke(
+        "prefs.set",
+        Params::new().text("path", "editor.autosave_secs").text("value", "420"),
+    );
+    assert!(!r2.is_error, "{}", r2.text);
+    prefs2.flush().unwrap();
+
+    let reloaded2 = Prefs::load(sample_schema(), &path2).unwrap();
+    assert_eq!(reloaded2.get("editor.autosave_secs"), Some(&PrefValue::Int(420)));
+}
+
+#[test]
+fn prefs_concurrent_sets_preserve_latest_state_on_disk() {
+    let dir = TempDir::new("concurrent_sets");
+    let path = dir.0.join("prefs.toml");
+
+    let handle = PrefsHandle::with_path(Prefs::new(sample_schema()), path.clone());
+    let mut threads = Vec::new();
+    for t in 0..4 {
+        let h = handle.clone();
+        threads.push(std::thread::spawn(move || {
+            for i in 0..50 {
+                h.set("editor.autosave_secs", PrefValue::Int((t * 100 + i) as i64))
+                    .unwrap();
+            }
+        }));
+    }
+    for th in threads {
+        th.join().unwrap();
+    }
+    handle.flush().unwrap();
+
+    let expected = handle.get("editor.autosave_secs").unwrap();
+    let loaded = Prefs::load(sample_schema(), &path).unwrap();
+    assert_eq!(loaded.get("editor.autosave_secs"), Some(&expected));
+}
+
+#[test]
+fn prefs_invalid_value_falls_back_to_default_and_preserves_other_settings() {
+    let input = r#"
+schema_version = 1
+
+[display]
+anti_alias = false
+theme = "nonexistent-theme"
+
+[editor]
+autosave_secs = "not-an-integer"
+"#;
+
+    let prefs = Prefs::from_toml_str(sample_schema(), input).unwrap();
+    assert_eq!(prefs.get("display.anti_alias"), Some(&PrefValue::Bool(false)));
+    assert_eq!(prefs.get("display.theme"), Some(&PrefValue::String("dark".into())));
+    assert_eq!(prefs.get("editor.autosave_secs"), Some(&PrefValue::Int(60)));
+}
+
+#[test]
+fn prefs_rejects_newer_version_and_migration_gaps() {
+    let newer = r#"
+schema_version = 99
+
+[display]
+anti_alias = false
+"#;
+    assert!(matches!(
+        Prefs::from_toml_str(sample_schema(), newer),
+        Err(PrefError::Migration(_))
+    ));
+
+    let mut gapped = Schema::with_version(3);
+    register_display(&mut gapped);
+    gapped.add_migration(2, 3, Arc::new(|_| Ok(())));
+    let v1 = r#"
+schema_version = 1
+
+[display]
+anti_alias = false
+"#;
+    assert!(matches!(
+        Prefs::from_toml_str(gapped, v1),
+        Err(PrefError::Migration(_))
+    ));
 }

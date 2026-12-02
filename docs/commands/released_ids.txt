@@ -120,3 +120,6 @@ matched.delete
 matched.set
 keys.bind
 keys.unbind
+prefs.get
+prefs.reset
+prefs.set
