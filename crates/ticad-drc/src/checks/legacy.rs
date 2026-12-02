@@ -52,27 +52,6 @@ impl Check for StarvedThermalsCheck {
     }
 }
 
-/// Silkscreen-over-copper check.
-pub struct SilkscreenCheck;
-
-impl Check for SilkscreenCheck {
-    fn id(&self) -> &'static str {
-        "silkscreen"
-    }
-
-    fn unit(&self) -> Unit {
-        Unit::Board
-    }
-
-    fn run(&self, ctx: &Ctx<'_>, scope: Region) -> Vec<Violation> {
-        self.run_in(ctx, scope).expect("no cancellation")
-    }
-
-    fn run_in(&self, ctx: &Ctx<'_>, _scope: Region) -> Result<Vec<Violation>, Cancelled> {
-        crate::silk::silk_over_copper_in(ctx.board, ctx.task)
-    }
-}
-
 /// Unconnected items (ratsnest).
 pub struct UnconnectedItemsCheck;
 
@@ -123,6 +102,5 @@ impl Check for UnconnectedItemsCheck {
 pub fn register(reg: &mut Registry) {
     reg.register(SizesCheck);
     reg.register(StarvedThermalsCheck);
-    reg.register(SilkscreenCheck);
     reg.register(UnconnectedItemsCheck);
 }
