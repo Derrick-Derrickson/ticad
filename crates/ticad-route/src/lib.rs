@@ -12,6 +12,7 @@ pub mod session;
 pub mod settings;
 pub mod shove;
 pub mod via;
+pub mod walk;
 
 pub use session::*;
 pub use settings::*;

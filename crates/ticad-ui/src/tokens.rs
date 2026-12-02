@@ -271,6 +271,12 @@ impl Tokens {
 }
 
 /// WCAG 2.2 relative luminance of an sRGB colour.
+/// A colour the user typed (for example in a colour field's swatch), not a theme colour. It is
+/// built here so that colour construction stays in the token file (UIG-027).
+pub fn user_colour([r, g, b, a]: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
 pub fn relative_luminance(c: Color32) -> f32 {
     let channel = |v: u8| -> f32 {
         let s = v as f32 / 255.0;

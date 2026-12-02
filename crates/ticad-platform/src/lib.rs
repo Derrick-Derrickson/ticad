@@ -224,6 +224,38 @@ pub fn apply_environment_locale() -> Option<String> {
     }
 }
 
+/// Flushes a directory's entries to disk, so a file just renamed into it survives a crash.
+/// Where directories cannot be opened for syncing (Windows), this does nothing.
+pub fn sync_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::fs::File::open(dir)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
+    }
+}
+
+/// Makes a directory refuse (`true`) or accept (`false`) new files, for tests that need a write
+/// to fail. Returns `Ok(false)` where the platform has no such permission (Windows), so the
+/// caller can skip the check.
+pub fn set_dir_write_protected(dir: &std::path::Path, protected: bool) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if protected { 0o555 } else { 0o755 };
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode))?;
+        Ok(true)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (dir, protected);
+        Ok(false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
