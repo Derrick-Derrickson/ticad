@@ -1,6 +1,7 @@
 //! Headless editor state holding view, selection, and the active-tool stack (ARCH_UI_006).
 //! Independent of egui/winit so agents and tests drive it directly.
 
+pub use crate::selection::Selection;
 use crate::tool::{Input, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
 use ticad_core::Snapshot;
 use ticad_model::units::Point;
@@ -21,57 +22,6 @@ pub struct ViewState {
 impl Default for ViewState {
     fn default() -> Self {
         Self { center: Point::ZERO, nm_per_px: 100_000.0, rotation_deg: 0.0, mirrored: false }
-    }
-}
-
-/// Ordered set of selected item UUIDs.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Selection {
-    pub items: Vec<String>,
-}
-
-impl Selection {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
-    }
-
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-
-    pub fn contains(&self, id: &str) -> bool {
-        self.items.iter().any(|item| item == id)
-    }
-
-    pub fn add(&mut self, id: String) -> bool {
-        if self.contains(&id) {
-            return false;
-        }
-        self.items.push(id);
-        true
-    }
-
-    pub fn remove(&mut self, id: &str) -> bool {
-        let Some(pos) = self.items.iter().position(|item| item == id) else {
-            return false;
-        };
-        self.items.remove(pos);
-        true
-    }
-
-    pub fn clear(&mut self) {
-        self.items.clear();
-    }
-
-    pub fn replace(&mut self, items: Vec<String>) {
-        self.items.clear();
-        for id in items {
-            self.add(id);
-        }
     }
 }
 
@@ -158,6 +108,12 @@ impl EditorState {
 
     pub fn active_tool_id(&self) -> Option<&str> {
         self.tools.active_id()
+    }
+
+    /// Reconcile editor state (including selection) against a newly committed snapshot.
+    /// Returns `true` if the selection changed.
+    pub fn sync_snapshot(&mut self, snapshot: &Snapshot) -> bool {
+        self.selection.reconcile(snapshot)
     }
 
     /// The most recent command emitted by a tool, for repeat-last-command (REQ_UI_211).
