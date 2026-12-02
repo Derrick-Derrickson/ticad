@@ -229,6 +229,12 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 ParamSpec::optional_keep("terse", ParamType::Bool).doc("Terse replies (default true over MCP): an accepted step returns only a small square image of the head, no text; a rejected step returns the full text."),
                 ParamSpec::optional_keep("terse_px", ParamType::Int).doc("Side of the terse image in pixels (default 28, about 1 vision token)."),
                 text("auto_layers").doc("Layers auto-routing (route_auto, route_variants, route_finish) may put tracks on: \"F.Cu,B.Cu\", \"all\", or \"default\" (every layer not typed power)."),
+                text("mode").doc("Conflict mode: \"reject\", \"stop\", \"ignore\", \"walkaround\", or \"shove\"."),
+                text("corner").doc("Corner style: \"45\" (default), \"90\", \"any\", \"arc45\", or \"arc90\"."),
+                text("posture").doc("Two-segment posture: \"auto\" (default), \"diagonal_first\", or \"straight_first\"."),
+                ParamSpec::optional_keep("shove_vias", ParamType::Bool).doc("Allow shoving vias in shove mode (default true)."),
+                ParamSpec::optional_keep("loop_removal", ParamType::Bool).doc("Remove redundant same-net loops automatically (default true)."),
+                text("optimiser").doc("Live route optimiser effort: \"off\", \"low\", \"medium\" (default), or \"high\"."),
             ],
             "Route/Options",
             "route.options terse=on terse_px=28",
@@ -288,6 +294,24 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
     if let Some(v) = p.num("image_size").filter(|v| *v < 0.0) {
         return Reply::error(format!("route.options: parameter 'image_size' must not be negative, got {v}"));
     }
+    let parsed_mode = match opt(p, "mode").map(ticad_engine::ConflictMode::parse).transpose() {
+        Ok(v) => v,
+        Err(err) => return Reply::error(format!("route.options: {err}")),
+    };
+    let parsed_corner = match opt(p, "corner").map(ticad_engine::CornerStyle::parse).transpose() {
+        Ok(v) => v,
+        Err(err) => return Reply::error(format!("route.options: {err}")),
+    };
+    let parsed_posture = match opt(p, "posture").map(ticad_engine::Posture::parse).transpose() {
+        Ok(v) => v,
+        Err(err) => return Reply::error(format!("route.options: {err}")),
+    };
+    let parsed_optimiser = match opt(p, "optimiser").map(ticad_engine::OptimiserEffort::parse).transpose() {
+        Ok(v) => v,
+        Err(err) => return Reply::error(format!("route.options: {err}")),
+    };
+    let parsed_shove_vias = p.bool("shove_vias");
+    let parsed_loop_removal = p.bool("loop_removal");
     if let Some(l) = opt(p, "auto_layers") {
         // Validate first so a bad value leaves every setting unchanged.
         let saved = e.auto_layers.clone();
@@ -312,12 +336,48 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
     if let Some(px) = px {
         e.route_image.terse_px = px.clamp(8, 512) as u32;
     }
+    let settings_changed = parsed_mode.is_some()
+        || parsed_corner.is_some()
+        || parsed_posture.is_some()
+        || parsed_optimiser.is_some()
+        || parsed_shove_vias.is_some()
+        || parsed_loop_removal.is_some();
+    if let Some(m) = parsed_mode {
+        e.route_settings.conflict_mode = m;
+    }
+    if let Some(c) = parsed_corner {
+        e.route_settings.corner_style = c;
+    }
+    if let Some(po) = parsed_posture {
+        e.route_settings.posture = po;
+    }
+    if let Some(o) = parsed_optimiser {
+        e.route_settings.optimiser_effort = o;
+    }
+    if let Some(sv) = parsed_shove_vias {
+        e.route_settings.shove_vias = sv;
+    }
+    if let Some(lr) = parsed_loop_removal {
+        e.route_settings.loop_removal = lr;
+    }
+    if settings_changed && let Some(r) = e.route.as_mut() {
+        r.settings = e.route_settings.clone();
+    }
     let layers_note = match opt(p, "auto_layers") {
         Some(l) => match e.set_auto_layers(Some(l)) {
             Ok(m) => format!("\n{m}"),
             Err(err) => return Reply::error(err.0),
         },
         None => String::new(),
+    };
+    let settings_note = if settings_changed {
+        let s = &e.route_settings;
+        format!(
+            "\nsettings: mode={} corner={} posture={} shove_vias={} loop_removal={} optimiser={}",
+            s.conflict_mode, s.corner_style, s.posture, s.shove_vias, s.loop_removal, s.optimiser_effort
+        )
+    } else {
+        String::new()
     };
     let ri = e.route_image;
     Reply::text(
@@ -327,6 +387,7 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
             ri.tokens,
             ri.size_mm,
             if ri.terse { format!("on ({} px image only on accept)", ri.terse_px) } else { "off".into() }
-        ) + &layers_note,
+        ) + &layers_note
+            + &settings_note,
     )
 }

@@ -60,6 +60,7 @@ use ticad_geom::{ItemRef, Prim};
 use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
 use ticad_route::{Outcome, Route, Start};
+pub use ticad_route::{ConflictMode, CornerStyle, OptimiserEffort, Posture, RouteSettings};
 
 /// How long a query waits for a pipeline stage before it reports a stall.
 const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -160,6 +161,7 @@ pub struct Engine {
     pub route: Option<Route>,
     pub tokens: TokenModel,
     pub route_image: RouteImage,
+    pub route_settings: ticad_route::RouteSettings,
     /// Copper layers the auto-routers (`>>`, `?alt`, `fin`) may put tracks on; None = the
     /// board's routing layers (every layer not typed `power`).
     pub auto_layers: Option<Vec<LayerId>>,
@@ -272,7 +274,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), undo_depth: usize::MAX }
     }
 
     /// Use `jobs` as this engine's scheduler instead of the process's shared one (an embedder with
@@ -1599,15 +1601,14 @@ impl Engine {
             Some(l) => Some(self.layer(l)?),
             None => None,
         };
-        let ix = self.item_index()?;
-        let idx = ix.copper();
-        let b = self.board()?;
+        let snap = self.checked_snapshot()?;
+        let b = &snap.board;
         let start = if let Some((x, y)) = parse_xy(from) {
             Start::Point { at: Point::mm(x, y), layer: layer.unwrap_or(LayerId::F_CU), net }
         } else {
             Start::Pad(from.trim_start_matches('@'))
         };
-        let mut r = Route::begin(b, idx, start, layer, width.map(mm_f64)).map_err(|e| EngineError(e.0))?;
+        let mut r = Route::begin_on(snap.clone(), start, layer, width.map(mm_f64), self.route_settings.clone()).map_err(|e| EngineError(e.0))?;
         // With no explicit layer, prefer one shared with the nearest unrouted target pad
         // (e.g. a THT start pad going to an SMD pad on the bottom).
         if layer.is_none()
