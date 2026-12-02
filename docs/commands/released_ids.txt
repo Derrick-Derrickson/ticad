@@ -156,3 +156,5 @@ grid.edit
 grid.move
 grid.remove
 grid.set
+snap.angle
+snap.angle_cycle
