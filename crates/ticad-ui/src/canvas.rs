@@ -154,10 +154,8 @@ pub(crate) fn canvas_ui(
 ) -> CanvasFrameOutput {
     let rect = ui.available_rect_before_wrap();
     let ppp = ui.ctx().pixels_per_point();
-    let px = (
-        (rect.width() * ppp).max(0.0) as u32,
-        (rect.height() * ppp).max(0.0) as u32,
-    );
+    state.scale.window_scale = ppp;
+    let px = state.scale.canvas_target_px(rect.size());
     let viewport = ViewportSize::new(rect.width() as f64, rect.height() as f64);
 
     let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
@@ -274,7 +272,7 @@ pub(crate) fn canvas_ui(
     let preview = state.editor.preview();
     if !preview.is_empty() {
         let painter = ui.painter().with_clip_rect(rect);
-        paint_overlay(&painter, rect, &state.editor.view, viewport, &preview);
+        paint_overlay(&painter, rect, &state.editor.view, viewport, ppp, &preview);
     }
     if let Some(slot) = overlay_slot {
         slot(ui.painter(), rect, ppp, state);
@@ -440,11 +438,12 @@ fn overlay_color(c: OverlayColor) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
 }
 
-fn stroke_px(width_nm: i64, view: &ViewState) -> f32 {
+fn stroke_px(width_nm: i64, view: &ViewState, ppp: f32) -> f32 {
     if width_nm <= 0 {
         1.5
     } else {
-        (width_nm as f64 / view.nm_per_px).max(1.0) as f32
+        let min_px = crate::scale::one_physical_pixel(ppp) as f64;
+        (width_nm as f64 / view.nm_per_px).max(min_px) as f32
     }
 }
 
@@ -453,6 +452,7 @@ fn paint_overlay(
     rect: egui::Rect,
     view: &ViewState,
     viewport: ViewportSize,
+    ppp: f32,
     overlay: &Overlay,
 ) {
     for prim in &overlay.primitives {
@@ -467,7 +467,7 @@ fn paint_overlay(
                 let pb = to_egui_pos(*b, view, viewport, rect);
                 painter.line_segment(
                     [pa, pb],
-                    egui::Stroke::new(stroke_px(*width_nm, view), overlay_color(*color)),
+                    egui::Stroke::new(stroke_px(*width_nm, view, ppp), overlay_color(*color)),
                 );
             }
             OverlayPrimitive::Polyline {
@@ -482,7 +482,7 @@ fn paint_overlay(
                         .map(|p| to_egui_pos(*p, view, viewport, rect))
                         .collect();
                     let stroke =
-                        egui::Stroke::new(stroke_px(*width_nm, view), overlay_color(*color));
+                        egui::Stroke::new(stroke_px(*width_nm, view, ppp), overlay_color(*color));
                     if *closed {
                         painter.add(egui::Shape::closed_line(pts, stroke));
                     } else {
@@ -538,7 +538,7 @@ fn paint_overlay(
                 let p2 = to_egui_pos(*end, view, viewport, rect);
                 painter.add(egui::Shape::line(
                     vec![p0, p1, p2],
-                    egui::Stroke::new(stroke_px(*width_nm, view), overlay_color(*color)),
+                    egui::Stroke::new(stroke_px(*width_nm, view, ppp), overlay_color(*color)),
                 ));
             }
             OverlayPrimitive::Marker { at, label, color } => {

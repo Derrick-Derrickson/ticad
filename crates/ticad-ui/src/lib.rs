@@ -9,6 +9,7 @@ pub mod latency;
 mod live;
 pub use live::Live;
 pub mod present;
+pub mod scale;
 pub mod tokens;
 pub mod widgets;
 #[cfg(feature = "testkit")]
