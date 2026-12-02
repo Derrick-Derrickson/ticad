@@ -131,6 +131,7 @@ fn commands_query_make_no_commit() {
         ("object.props", Params::new().text("kind", "track")),
         ("view.units", Params::new().text("unit", "mm")),
         ("view.toggle_units", Params::new()),
+        ("view.theme", Params::new().text("name", "standard-dark")),
         ("board.info", Params::new()),
         ("plugin.list", Params::new()),
         ("plugin.reload", Params::new()),

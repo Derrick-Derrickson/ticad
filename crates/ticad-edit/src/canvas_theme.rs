@@ -100,6 +100,8 @@ pub struct CanvasTheme {
     pub kind: ThemeKind,
     #[serde(with = "hex_color")]
     pub background: Color,
+    #[serde(with = "hex_color")]
+    pub default_layer: Color,
     pub system: SystemColors,
     pub overlay: OverlayColors,
     #[serde(with = "hex_layer_map")]
@@ -173,7 +175,7 @@ impl CanvasTheme {
                 }
             }
         }
-        self.overlay.ratsnest
+        self.default_layer
     }
 
     /// Iterate over all explicitly defined layer colours in deterministic order.
@@ -216,5 +218,14 @@ mod tests {
             theme.layer_color(LayerId::inner(12)),
             theme.layer_color(LayerId::inner(2))
         );
+    }
+
+    #[test]
+    fn undefined_layer_uses_default_layer_color() {
+        for name in CanvasTheme::builtin_names() {
+            let theme = CanvasTheme::builtin(name).unwrap();
+            assert_eq!(theme.layer_color(LayerId::F_ADHES), theme.default_layer);
+            assert_eq!(theme.layer_color(LayerId::DWGS_USER), theme.default_layer);
+        }
     }
 }

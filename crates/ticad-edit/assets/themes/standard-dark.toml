@@ -2,6 +2,7 @@ name = "standard-dark"
 title = "Standard dark"
 kind = "dark"
 background = "#001023"
+default_layer = "#A1A9B1"
 
 [system]
 plated_holes = "#C2C200"

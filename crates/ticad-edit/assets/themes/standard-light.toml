@@ -2,6 +2,7 @@ name = "standard-light"
 title = "Standard light"
 kind = "light"
 background = "#FCFCFC"
+default_layer = "#5C6670"
 
 [system]
 plated_holes = "#8A8A00"
@@ -18,6 +19,8 @@ warning = "#A34C00"
 info = "#1D6AA0"
 agent = "#7B3F99"
 
+# Background (#FCFCFC) and overlay tokens match the UI design guide light tokens;
+# light-canvas layer colours below are ticad's dark-ink adaptations.
 [layers]
 "F.Cu" = "#B82828"
 "B.Cu" = "#2A5DA8"
