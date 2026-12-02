@@ -445,6 +445,8 @@ fn commands_query_make_no_commit() {
         ("ui.theme", Params::new().text("theme", "dark")),
         ("ui.language", Params::new().text("language", "en")),
         ("edit.rotation_step", Params::new().text("angle", "45")),
+        ("snap.angle", Params::new().text("mode", "45")),
+        ("snap.angle_cycle", Params::new()),
         ("theme.new", Params::new().text("name", "query-theme")),
         (
             "theme.set",
