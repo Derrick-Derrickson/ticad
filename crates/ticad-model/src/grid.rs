@@ -48,6 +48,9 @@ pub struct Grid {
 
 impl Grid {
     /// Nearest grid point to `point` for a Cartesian grid, using exact integer arithmetic.
+    ///
+    /// Exact half-spacing ties round away from `self.origin` (opposite directions on each side of
+    /// the origin). Polar grids return `point` unchanged.
     pub fn nearest(&self, point: Point) -> Point {
         match self.kind {
             GridKind::Cartesian => Point {
@@ -92,6 +95,9 @@ impl Grid {
 }
 
 /// Round `v` to the nearest `origin + k * spacing` using exact `i128` arithmetic.
+///
+/// Exact half-spacing ties (`|v - origin| % spacing == spacing / 2` for even spacing) round away
+/// from `origin`, so ties round in opposite directions on each side of `origin`.
 fn nearest_axis(v: Nm, origin: Nm, spacing: Nm) -> Nm {
     if spacing <= 0 {
         return v;
@@ -287,4 +293,40 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
         return Ok(());
     }
     ext::set_value(root, EXT_KEY, &b.grids.to_value())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearest_axis_ties_and_negative_rounding() {
+        // Spacing = 100, origin = 0: exact half-spacing ties (50, -50, 150, -150) round away from 0.
+        assert_eq!(nearest_axis(50, 0, 100), 100);
+        assert_eq!(nearest_axis(-50, 0, 100), -100);
+        assert_eq!(nearest_axis(150, 0, 100), 200);
+        assert_eq!(nearest_axis(-150, 0, 100), -200);
+
+        // Non-tie negative rounding.
+        assert_eq!(nearest_axis(-49, 0, 100), 0);
+        assert_eq!(nearest_axis(-51, 0, 100), -100);
+        assert_eq!(nearest_axis(-149, 0, 100), -100);
+        assert_eq!(nearest_axis(-151, 0, 100), -200);
+
+        // Non-zero origin: ties round away from origin = 1000.
+        assert_eq!(nearest_axis(1050, 1000, 100), 1100);
+        assert_eq!(nearest_axis(950, 1000, 100), 900);
+        assert_eq!(nearest_axis(951, 1000, 100), 1000);
+        assert_eq!(nearest_axis(949, 1000, 100), 900);
+
+        // Polar grid returns point unchanged.
+        let polar = Grid {
+            name: "polar".into(),
+            spacing_x: 100,
+            spacing_y: 100,
+            origin: Point::ZERO,
+            kind: GridKind::Polar,
+        };
+        assert_eq!(polar.nearest(Point::new(37, -83)), Point::new(37, -83));
+    }
 }

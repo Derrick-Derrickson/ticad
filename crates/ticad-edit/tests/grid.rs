@@ -198,3 +198,21 @@ fn req_brd_068_separate_x_and_y_spacing() {
     assert_eq!(active.spacing_y, 200_000);
     assert_eq!(active.nearest(Point::new(360_000, 60_000)), Point::new(600_000, 150_000));
 }
+
+#[test]
+fn noop_grid_commands_do_not_commit() {
+    let (_dir, _path, mut e) = engine("noop");
+    assert_eq!(e.undo().unwrap(), "nothing to undo");
+
+    // Setting the already-active grid is a no-op.
+    invoke_ok(&mut e, "grid.set", Params::new().text("name", "1 mm"));
+    assert_eq!(e.undo().unwrap(), "nothing to undo");
+
+    // Moving a grid to its current index is a no-op.
+    invoke_ok(&mut e, "grid.move", Params::new().text("name", "1 mm").with("to", Value::Int(0)));
+    assert_eq!(e.undo().unwrap(), "nothing to undo");
+
+    // Editing a grid with no changes is a no-op.
+    invoke_ok(&mut e, "grid.edit", Params::new().text("name", "1 mm").with("x", Value::Length(1_000_000)));
+    assert_eq!(e.undo().unwrap(), "nothing to undo");
+}

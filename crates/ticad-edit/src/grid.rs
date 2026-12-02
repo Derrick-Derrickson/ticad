@@ -20,8 +20,12 @@ fn done(r: Result<String, String>) -> Reply {
 }
 
 fn edit_grids(e: &mut Engine, f: impl FnOnce(&mut GridList) -> Result<String, String>) -> Result<String, String> {
-    let mut next = e.board().map_err(|x| x.0)?.grids.clone();
+    let current = e.board().map_err(|x| x.0)?.grids.clone();
+    let mut next = current.clone();
     let msg = f(&mut next)?;
+    if next == current {
+        return Ok(msg);
+    }
     e.apply(vec![Op::SetBoardPart(BoardPart::Grids(next))]).map_err(|x| x.0)?;
     Ok(msg)
 }

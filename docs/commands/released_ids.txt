@@ -120,3 +120,8 @@ matched.delete
 matched.set
 keys.bind
 keys.unbind
+grid.add
+grid.edit
+grid.move
+grid.remove
+grid.set
