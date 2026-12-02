@@ -33,9 +33,9 @@ pub(crate) struct CompU {
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct TriVertex {
-    p: [f32; 2],
-    net: u32,
+pub(crate) struct TriVertex {
+    pub(crate) p: [f32; 2],
+    pub(crate) net: u32,
 }
 
 /// Shared GPU device + pipelines. Cheap to clone.
@@ -62,21 +62,34 @@ struct Pipelines {
 
 struct GpuLayer {
     key: SceneLayer,
+    generation: u64,
     caps: Option<(wgpu::Buffer, u32)>,
     tris: Option<(wgpu::Buffer, u32)>,
+    tiles: Vec<crate::cull::Tile>,
 }
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_SCENE_GEN: AtomicU64 = AtomicU64::new(1);
+static NEXT_LAYER_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn next_layer_gen() -> u64 {
+    NEXT_LAYER_GEN.fetch_add(1, Ordering::Relaxed)
+}
 
 /// A scene resident on the GPU.
 pub struct GpuScene {
     pub(crate) generation: u64,
+    pub(crate) last_rev: Option<u64>,
     layers: Vec<GpuLayer>,
 }
 
 impl GpuScene {
+    /// An empty GPU scene ready to be populated incrementally.
+    pub fn empty() -> Self {
+        Self { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), last_rev: None, layers: Vec::new() }
+    }
+
     pub(crate) fn layer_index(&self, key: SceneLayer) -> Option<usize> {
         self.layers.iter().position(|l| l.key == key)
     }
@@ -84,6 +97,41 @@ impl GpuScene {
     pub(crate) fn layer_has_geom(&self, idx: usize) -> bool {
         let l = &self.layers[idx];
         l.caps.is_some() || l.tris.is_some()
+    }
+
+    pub(crate) fn layer_generation(&self, idx: usize) -> u64 {
+        self.layers[idx].generation
+    }
+
+    pub(crate) fn set_layer(
+        &mut self,
+        key: SceneLayer,
+        caps: Option<(wgpu::Buffer, u32)>,
+        tris: Option<(wgpu::Buffer, u32)>,
+        tiles: Vec<crate::cull::Tile>,
+    ) {
+        let layer_gen = next_layer_gen();
+        if let Some(pos) = self.layer_index(key) {
+            if caps.is_none() && tris.is_none() {
+                self.layers.remove(pos);
+            } else {
+                self.layers[pos].caps = caps;
+                self.layers[pos].tris = tris;
+                self.layers[pos].tiles = tiles;
+                self.layers[pos].generation = layer_gen;
+            }
+        } else if caps.is_some() || tris.is_some() {
+            self.layers.push(GpuLayer { key, generation: layer_gen, caps, tris, tiles });
+        }
+        self.generation = NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn retain_layers(&mut self, keep: &std::collections::BTreeSet<SceneLayer>) {
+        let before = self.layers.len();
+        self.layers.retain(|l| keep.contains(&l.key));
+        if self.layers.len() != before {
+            self.generation = NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -155,16 +203,30 @@ impl Gpu {
             .layers
             .iter()
             .map(|(k, g)| {
+                let built_tiles;
+                let tile_idx = if g.tiles.tiles.is_empty() && (!g.caps.is_empty() || !g.tris.is_empty()) {
+                    built_tiles = crate::cull::TileIndex::build(g);
+                    &built_tiles
+                } else {
+                    &g.tiles
+                };
                 let caps = (!g.caps.is_empty()).then(|| {
+                    let ordered: Vec<Capsule> = tile_idx.cap_order.iter().map(|&i| g.caps[i as usize]).collect();
                     let b = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("caps"),
-                        contents: bytemuck::cast_slice(&g.caps),
+                        contents: bytemuck::cast_slice(&ordered),
                         usage: wgpu::BufferUsages::VERTEX,
                     });
-                    (b, g.caps.len() as u32)
+                    (b, ordered.len() as u32)
                 });
                 let tris = (!g.tris.is_empty()).then(|| {
-                    let v: Vec<TriVertex> = g.tris.iter().zip(&g.tri_nets).map(|(p, n)| TriVertex { p: *p, net: *n }).collect();
+                    let mut v: Vec<TriVertex> = Vec::with_capacity(tile_idx.tri_order.len() * 3);
+                    for &t_i in &tile_idx.tri_order {
+                        let base = (t_i as usize) * 3;
+                        for k in 0..3 {
+                            v.push(TriVertex { p: g.tris[base + k], net: g.tri_nets[base + k] });
+                        }
+                    }
                     let b = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("tris"),
                         contents: bytemuck::cast_slice(&v),
@@ -172,10 +234,10 @@ impl Gpu {
                     });
                     (b, v.len() as u32)
                 });
-                GpuLayer { key: *k, caps, tris }
+                GpuLayer { key: *k, generation: next_layer_gen(), caps, tris, tiles: tile_idx.tiles.clone() }
             })
             .collect();
-        GpuScene { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), layers }
+        GpuScene { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), last_rev: scene.last_rev, layers }
     }
 
     /// Render a view offscreen and read back RGBA8 pixels.
@@ -185,8 +247,24 @@ impl Gpu {
         self.read(&t)
     }
 
+    /// Render a view offscreen without view culling or LOD (used for parity verification).
+    pub fn render_unculled(&self, scene: &GpuScene, view: &View) -> Image {
+        let t = self.target(view.px.0, view.px.1);
+        let _ = self.draw_internal(scene, view, &t, false);
+        self.read(&t)
+    }
+
     /// Encode and submit a draw of `view` into `target` (no readback).
     pub fn draw(&self, scene: &GpuScene, view: &View, target: &Target) {
+        let _ = self.draw_internal(scene, view, target, true);
+    }
+
+    /// Encode and submit a culled draw of `view` into `target`, returning culling/LOD stats.
+    pub fn draw_with_stats(&self, scene: &GpuScene, view: &View, target: &Target) -> crate::cull::DrawStats {
+        self.draw_internal(scene, view, target, true)
+    }
+
+    fn draw_internal(&self, scene: &GpuScene, view: &View, target: &Target, cull: bool) -> crate::cull::DrawStats {
         let d = &self.device;
         // Draw order: as given by the view (bottom first). Only layers present in both.
         let order: Vec<(usize, [f32; 4])> = view
@@ -230,6 +308,8 @@ impl Gpu {
                 }),
             }],
         });
+        let cull_params = cull.then(|| (crate::cull::view_bounds_mm(view.center_mm, view.size_mm, px_mm), px_mm));
+        let mut stats = crate::cull::DrawStats::default();
         let mut enc = d.create_command_encoder(&Default::default());
         {
             let bgc = view.background;
@@ -252,19 +332,88 @@ impl Gpu {
             for (slot, (li, _)) in order.iter().enumerate() {
                 let l = &scene.layers[*li];
                 pass.set_bind_group(0, &bg, &[(slot as u64 * U_STRIDE) as u32]);
-                if let Some((buf, n)) = &l.tris {
-                    pass.set_pipeline(&self.inner.tri);
-                    pass.set_vertex_buffer(0, buf.slice(..));
-                    pass.draw(0..*n, 0..1);
-                }
-                if let Some((buf, n)) = &l.caps {
-                    pass.set_pipeline(&self.inner.cap);
-                    pass.set_vertex_buffer(0, buf.slice(..));
-                    pass.draw(0..6, 0..*n);
-                }
+                stats.add_assign(self.draw_gpu_layer(&mut pass, l, cull_params));
             }
         }
         self.queue.submit([enc.finish()]);
+        stats
+    }
+
+    fn draw_gpu_layer<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        l: &'a GpuLayer,
+        cull: Option<([f32; 4], f32)>,
+    ) -> crate::cull::DrawStats {
+        let mut stats = crate::cull::DrawStats {
+            caps_total: l.caps.as_ref().map_or(0, |(_, n)| *n as u64),
+            tris_total: l.tris.as_ref().map_or(0, |(_, n)| (*n / 3) as u64),
+            tiles_total: l.tiles.len() as u64,
+            ..Default::default()
+        };
+
+        if let Some((view_bounds, px_mm)) = cull {
+            let geom_bucket = crate::cull::lod_max_bucket(crate::cull::MIN_PRIMITIVE_PX * px_mm);
+            let text_bucket = crate::cull::lod_max_bucket(crate::cull::MIN_TEXT_PX * px_mm);
+            let visible_tiles: Vec<&crate::cull::Tile> = l
+                .tiles
+                .iter()
+                .filter(|t| crate::cull::rects_intersect(t.bounds_mm, view_bounds))
+                .collect();
+            stats.tiles_drawn = visible_tiles.len() as u64;
+
+            if let Some((buf, _)) = &l.tris {
+                pass.set_pipeline(&self.inner.tri);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                for t in &visible_tiles {
+                    let g_end = t.tri_lod_ends[geom_bucket];
+                    if g_end > t.tri_start {
+                        pass.draw(t.tri_start..g_end, 0..1);
+                        stats.tris_drawn += ((g_end - t.tri_start) / 3) as u64;
+                    }
+                    let txt_end = t.text_tri_lod_ends[text_bucket];
+                    if txt_end > t.text_tri_start {
+                        pass.draw(t.text_tri_start..txt_end, 0..1);
+                        let n = ((txt_end - t.text_tri_start) / 3) as u64;
+                        stats.tris_drawn += n;
+                        stats.text_tris_drawn += n;
+                    }
+                }
+            }
+            if let Some((buf, _)) = &l.caps {
+                pass.set_pipeline(&self.inner.cap);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                for t in &visible_tiles {
+                    let g_end = t.cap_lod_ends[geom_bucket];
+                    if g_end > t.cap_start {
+                        pass.draw(0..6, t.cap_start..g_end);
+                        stats.caps_drawn += (g_end - t.cap_start) as u64;
+                    }
+                    let txt_end = t.text_cap_lod_ends[text_bucket];
+                    if txt_end > t.text_cap_start {
+                        pass.draw(0..6, t.text_cap_start..txt_end);
+                        let n = (txt_end - t.text_cap_start) as u64;
+                        stats.caps_drawn += n;
+                        stats.text_caps_drawn += n;
+                    }
+                }
+            }
+        } else {
+            stats.tiles_drawn = stats.tiles_total;
+            stats.caps_drawn = stats.caps_total;
+            stats.tris_drawn = stats.tris_total;
+            if let Some((buf, n)) = &l.tris {
+                pass.set_pipeline(&self.inner.tri);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                pass.draw(0..*n, 0..1);
+            }
+            if let Some((buf, n)) = &l.caps {
+                pass.set_pipeline(&self.inner.cap);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                pass.draw(0..6, 0..*n);
+            }
+        }
+        stats
     }
 
     /// Read a target back to the CPU.
@@ -317,16 +466,16 @@ impl Gpu {
         });
         let l = &scene.layers[layer_idx];
         pass.set_bind_group(0, &bg, &[0]);
-        if let Some((buf, n)) = &l.tris {
-            pass.set_pipeline(&self.inner.tri);
-            pass.set_vertex_buffer(0, buf.slice(..));
-            pass.draw(0..*n, 0..1);
-        }
-        if let Some((buf, n)) = &l.caps {
-            pass.set_pipeline(&self.inner.cap);
-            pass.set_vertex_buffer(0, buf.slice(..));
-            pass.draw(0..6, 0..*n);
-        }
+        let w_mm = 2.0 / lu.scale[0];
+        let h_mm = -2.0 / lu.scale[1];
+        let margin = crate::cull::VIEW_MARGIN_PX * lu.px_mm.max(0.0);
+        let view_bounds_mm = [
+            lu.origin[0] - margin,
+            lu.origin[1] - margin,
+            lu.origin[0] + w_mm + margin,
+            lu.origin[1] + h_mm + margin,
+        ];
+        let _ = self.draw_gpu_layer(&mut pass, l, Some((view_bounds_mm, lu.px_mm)));
     }
 
     pub(crate) fn encode_composite_pass(

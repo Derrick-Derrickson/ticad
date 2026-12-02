@@ -531,11 +531,8 @@ fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), HistoryError> {
         f.write_all(bytes)?;
         f.sync_all()?;
         std::fs::rename(&tmp, path)?;
-        #[cfg(unix)]
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
-            && let Ok(dir) = std::fs::File::open(parent)
-        {
-            dir.sync_all()?;
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            ticad_platform::sync_dir(parent)?;
         }
         Ok(())
     })();
