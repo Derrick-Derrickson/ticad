@@ -131,32 +131,25 @@ impl JournalWriter {
         clock: Arc<dyn Fn() -> u64 + Send + Sync>,
         batch_window_ms: u64,
     ) -> Result<Self, JournalError> {
-        let (init_tx, init_rx) = mpsc::channel::<Result<u64, JournalError>>();
+        let (init_tx, init_rx) = mpsc::channel::<Result<(), JournalError>>();
         let size_bytes = Arc::new(AtomicU64::new(0));
         let size_shared = size_bytes.clone();
 
         let thread = thread::Builder::new()
             .name("ticad-journal".into())
             .spawn(move || {
-                let mut journal =
-                    match Journal::open_for_append_with_fs(&board_path, initial_hash, start_rev, fs.clone())
-                    {
-                        Ok(j) => {
-                            let sz = j.size_bytes();
-                            size_shared.store(sz, Ordering::Relaxed);
-                            let _ = init_tx.send(Ok(sz));
-                            j
-                        }
-                        Err(e) => {
-                            let _ = init_tx.send(Err(e));
-                            return;
-                        }
-                    };
+                if let Err(e) = Journal::check_existing_with_fs(&board_path, initial_hash, fs.as_ref())
+                {
+                    let _ = init_tx.send(Err(e));
+                    return;
+                }
+                let _ = init_tx.send(Ok(()));
 
                 run_writer_loop(
-                    &mut journal,
                     &board_path,
-                    fs.as_ref(),
+                    initial_hash,
+                    start_rev,
+                    &fs,
                     &change_rx,
                     &ctrl_rx,
                     clock.as_ref(),
@@ -167,14 +160,11 @@ impl JournalWriter {
             .expect("start ticad-journal thread");
 
         match init_rx.recv() {
-            Ok(Ok(sz)) => {
-                size_bytes.store(sz, Ordering::Relaxed);
-                Ok(Self {
-                    ctrl_tx: Some(ctrl_tx),
-                    size_bytes,
-                    thread: Some(thread),
-                })
-            }
+            Ok(Ok(())) => Ok(Self {
+                ctrl_tx: Some(ctrl_tx),
+                size_bytes,
+                thread: Some(thread),
+            }),
             Ok(Err(e)) => {
                 let _ = thread.join();
                 Err(e)
@@ -279,24 +269,48 @@ impl Drop for JournalWriter {
 
 #[allow(clippy::too_many_arguments)]
 fn run_writer_loop(
-    journal: &mut Journal,
     board_path: &Path,
-    fs: &dyn JournalFs,
+    mut current_hash: [u8; 32],
+    mut current_rev: u64,
+    fs: &Arc<dyn JournalFs>,
     change_rx: &Receiver<Arc<ChangeSet>>,
     ctrl_rx: &Receiver<CtrlMsg>,
     clock: &dyn Fn() -> u64,
     batch_window_ms: u64,
     size_shared: &AtomicU64,
 ) {
+    let mut journal: Option<Journal> = None;
     let mut pending_since: Option<u64> = None;
 
-    let drain_changes = |journal: &mut Journal,
+    let ensure_journal = |journal: &mut Option<Journal>, hash: [u8; 32], rev: u64| -> bool {
+        if journal.is_none() {
+            match Journal::create_with_fs(board_path, hash, rev, fs.clone()) {
+                Ok(j) => *journal = Some(j),
+                Err(_) => return false,
+            }
+        }
+        true
+    };
+
+    let drain_changes = |journal: &mut Option<Journal>,
+                         hash: [u8; 32],
+                         rev: u64,
                          pending_since: &mut Option<u64>,
                          disconnected: &mut bool| {
         loop {
             match change_rx.try_recv() {
                 Ok(cs) => {
-                    append_changeset(journal, &cs, clock(), pending_since, size_shared);
+                    append_changeset(
+                        journal,
+                        board_path,
+                        hash,
+                        rev,
+                        fs,
+                        &cs,
+                        clock(),
+                        pending_since,
+                        size_shared,
+                    );
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -308,7 +322,9 @@ fn run_writer_loop(
     };
 
     let handle_ctrl = |msg: CtrlMsg,
-                       journal: &mut Journal,
+                       journal: &mut Option<Journal>,
+                       current_hash: &mut [u8; 32],
+                       current_rev: &mut u64,
                        pending_since: &mut Option<u64>,
                        disconnected: &mut bool|
      -> bool {
@@ -321,19 +337,30 @@ fn run_writer_loop(
                     tool,
                     steps,
                 };
-                if journal.append_record(&rec).is_ok() {
-                    size_shared.store(journal.size_bytes(), Ordering::Relaxed);
+                if ensure_journal(journal, *current_hash, *current_rev)
+                    && let Some(j) = journal.as_mut()
+                    && j.append_record(&rec).is_ok()
+                {
+                    size_shared.store(j.size_bytes(), Ordering::Relaxed);
                     if pending_since.is_none() {
                         *pending_since = Some(now);
                     }
                 }
             }
             CtrlMsg::Tick(ack) => {
-                drain_changes(journal, pending_since, disconnected);
+                drain_changes(
+                    journal,
+                    *current_hash,
+                    *current_rev,
+                    pending_since,
+                    disconnected,
+                );
                 if let Some(t0) = *pending_since {
                     let now = clock();
                     if now.saturating_sub(t0) >= batch_window_ms {
-                        let _ = journal.flush_and_sync();
+                        if let Some(j) = journal.as_mut() {
+                            let _ = j.flush_and_sync();
+                        }
                         *pending_since = None;
                     }
                 }
@@ -342,9 +369,17 @@ fn run_writer_loop(
                 }
             }
             CtrlMsg::Flush(ack) => {
-                drain_changes(journal, pending_since, disconnected);
+                drain_changes(
+                    journal,
+                    *current_hash,
+                    *current_rev,
+                    pending_since,
+                    disconnected,
+                );
                 if pending_since.is_some() {
-                    let _ = journal.flush_and_sync();
+                    if let Some(j) = journal.as_mut() {
+                        let _ = j.flush_and_sync();
+                    }
                     *pending_since = None;
                 }
                 let _ = ack.send(());
@@ -356,22 +391,32 @@ fn run_writer_loop(
             } => {
                 while change_rx.try_recv().is_ok() {}
                 *pending_since = None;
-                let res = journal
-                    .compact(board_hash, rev)
-                    .map_err(|e| e.to_string());
-                size_shared.store(journal.size_bytes(), Ordering::Relaxed);
+                *current_hash = board_hash;
+                *current_rev = rev;
+                *journal = None;
+                let res = Journal::remove_with_fs(board_path, fs.as_ref()).map_err(|e| e.to_string());
+                size_shared.store(0, Ordering::Relaxed);
                 let _ = ack.send(res);
             }
             CtrlMsg::CleanClose(ack) => {
-                let res = Journal::remove_with_fs(board_path, fs).map_err(|e| e.to_string());
+                *journal = None;
+                let res = Journal::remove_with_fs(board_path, fs.as_ref()).map_err(|e| e.to_string());
                 size_shared.store(0, Ordering::Relaxed);
                 let _ = ack.send(res);
                 return true;
             }
             CtrlMsg::Shutdown(ack) => {
-                drain_changes(journal, pending_since, disconnected);
+                drain_changes(
+                    journal,
+                    *current_hash,
+                    *current_rev,
+                    pending_since,
+                    disconnected,
+                );
                 if pending_since.is_some() {
-                    let _ = journal.flush_and_sync();
+                    if let Some(j) = journal.as_mut() {
+                        let _ = j.flush_and_sync();
+                    }
                     *pending_since = None;
                 }
                 let _ = ack.send(());
@@ -383,10 +428,23 @@ fn run_writer_loop(
 
     loop {
         let mut disconnected = false;
-        drain_changes(journal, &mut pending_since, &mut disconnected);
+        drain_changes(
+            &mut journal,
+            current_hash,
+            current_rev,
+            &mut pending_since,
+            &mut disconnected,
+        );
 
         while let Ok(msg) = ctrl_rx.try_recv() {
-            if handle_ctrl(msg, journal, &mut pending_since, &mut disconnected) {
+            if handle_ctrl(
+                msg,
+                &mut journal,
+                &mut current_hash,
+                &mut current_rev,
+                &mut pending_since,
+                &mut disconnected,
+            ) {
                 return;
             }
         }
@@ -394,14 +452,18 @@ fn run_writer_loop(
         if let Some(t0) = pending_since {
             let now = clock();
             if now.saturating_sub(t0) >= batch_window_ms {
-                let _ = journal.flush_and_sync();
+                if let Some(j) = journal.as_mut() {
+                    let _ = j.flush_and_sync();
+                }
                 pending_since = None;
             }
         }
 
         if disconnected {
-            if pending_since.is_some() {
-                let _ = journal.flush_and_sync();
+            if pending_since.is_some()
+                && let Some(j) = journal.as_mut()
+            {
+                let _ = j.flush_and_sync();
             }
             return;
         }
@@ -409,14 +471,29 @@ fn run_writer_loop(
         match pending_since {
             None => match ctrl_rx.recv() {
                 Ok(msg) => {
-                    if handle_ctrl(msg, journal, &mut pending_since, &mut disconnected) {
+                    if handle_ctrl(
+                        msg,
+                        &mut journal,
+                        &mut current_hash,
+                        &mut current_rev,
+                        &mut pending_since,
+                        &mut disconnected,
+                    ) {
                         return;
                     }
                 }
                 Err(_) => {
-                    drain_changes(journal, &mut pending_since, &mut disconnected);
-                    if pending_since.is_some() {
-                        let _ = journal.flush_and_sync();
+                    drain_changes(
+                        &mut journal,
+                        current_hash,
+                        current_rev,
+                        &mut pending_since,
+                        &mut disconnected,
+                    );
+                    if pending_since.is_some()
+                        && let Some(j) = journal.as_mut()
+                    {
+                        let _ = j.flush_and_sync();
                     }
                     return;
                 }
@@ -425,15 +502,30 @@ fn run_writer_loop(
                 let remaining = batch_window_ms.saturating_sub(clock().saturating_sub(t0));
                 match ctrl_rx.recv_timeout(Duration::from_millis(remaining)) {
                     Ok(msg) => {
-                        if handle_ctrl(msg, journal, &mut pending_since, &mut disconnected) {
+                        if handle_ctrl(
+                            msg,
+                            &mut journal,
+                            &mut current_hash,
+                            &mut current_rev,
+                            &mut pending_since,
+                            &mut disconnected,
+                        ) {
                             return;
                         }
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => {
-                        drain_changes(journal, &mut pending_since, &mut disconnected);
-                        if pending_since.is_some() {
-                            let _ = journal.flush_and_sync();
+                        drain_changes(
+                            &mut journal,
+                            current_hash,
+                            current_rev,
+                            &mut pending_since,
+                            &mut disconnected,
+                        );
+                        if pending_since.is_some()
+                            && let Some(j) = journal.as_mut()
+                        {
+                            let _ = j.flush_and_sync();
                         }
                         return;
                     }
@@ -443,8 +535,13 @@ fn run_writer_loop(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn append_changeset(
-    journal: &mut Journal,
+    journal: &mut Option<Journal>,
+    board_path: &Path,
+    board_hash: [u8; 32],
+    start_rev: u64,
+    fs: &Arc<dyn JournalFs>,
     cs: &ChangeSet,
     now: u64,
     pending_since: &mut Option<u64>,
@@ -471,8 +568,16 @@ fn append_changeset(
     } else {
         return;
     };
-    if journal.append_record(&rec).is_ok() {
-        size_shared.store(journal.size_bytes(), Ordering::Relaxed);
+    if journal.is_none() {
+        match Journal::create_with_fs(board_path, board_hash, start_rev, fs.clone()) {
+            Ok(j) => *journal = Some(j),
+            Err(_) => return,
+        }
+    }
+    if let Some(j) = journal.as_mut()
+        && j.append_record(&rec).is_ok()
+    {
+        size_shared.store(j.size_bytes(), Ordering::Relaxed);
         if pending_since.is_none() {
             *pending_since = Some(now);
         }

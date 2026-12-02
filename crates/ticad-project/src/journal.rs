@@ -290,6 +290,36 @@ impl Journal {
         })
     }
 
+    /// Check whether an existing journal beside `board_path` is safe to overwrite/append to:
+    /// returns `Ok(())` when absent (without creating any file), removes an empty matching
+    /// leftover journal, and returns `Err` (leaving the file untouched) if corrupt, mismatched,
+    /// or containing unrecovered records.
+    pub fn check_existing_with_fs(
+        board_path: impl AsRef<Path>,
+        board_hash: [u8; 32],
+        fs: &dyn JournalFs,
+    ) -> Result<(), JournalError> {
+        let path = Self::path_for_board(&board_path);
+        if !fs.exists(&path) {
+            return Ok(());
+        }
+        let bytes = fs
+            .read_all(&path)
+            .map_err(|e| JournalError::Io(path.clone(), e))?;
+        let header = decode_header(&bytes)?;
+        if header.board_hash != board_hash {
+            return Err(JournalError::BoardMismatch {
+                path,
+                expected: board_hash,
+                actual: header.board_hash,
+            });
+        }
+        if bytes.len() > HEADER_LEN {
+            return Err(JournalError::UnrecoveredRecords { path });
+        }
+        Self::remove_with_fs(board_path, fs)
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }

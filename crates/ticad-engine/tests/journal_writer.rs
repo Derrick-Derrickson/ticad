@@ -327,8 +327,21 @@ fn journal_compacted_on_save_and_removed_on_clean_close() {
     assert!(size_before > 100);
 
     engine.save(None).unwrap();
-    let size_after = engine.journal_size().expect("compacted journal should exist");
-    assert!(size_after < size_before);
+    let size_after = engine.journal_size().expect("journal writer should remain active");
+    assert_eq!(size_after, 0);
+    assert!(!Journal::path_for_board(&board_path).exists());
+
+    // A subsequent edit lazily creates a fresh journal starting from the saved state.
+    engine
+        .apply(vec![track_op("t-after-save", 0, 1_000_000, 500_000, 1_000_000)])
+        .unwrap();
+    engine.flush_journal();
+    assert!(Journal::path_for_board(&board_path).exists());
+    let size_restarted = engine.journal_size().unwrap();
+    assert!(size_restarted > 0 && size_restarted < size_before);
+
+    engine.save(None).unwrap();
+    assert!(!Journal::path_for_board(&board_path).exists());
 
     engine.close_clean().unwrap();
     assert!(!Journal::path_for_board(&board_path).exists());
@@ -500,10 +513,11 @@ fn engine_save_as_moves_journal_to_new_path() {
     engine.save(Some(&path_b)).unwrap();
 
     assert!(!Journal::path_for_board(&path_a).exists());
-    assert!(Journal::path_for_board(&path_b).exists());
+    assert!(!Journal::path_for_board(&path_b).exists());
 
     engine.apply(vec![track_op("t-b", 0, 1_000_000, 1_000_000, 1_000_000)]).unwrap();
     engine.flush_journal();
+    assert!(Journal::path_for_board(&path_b).exists());
 
     let saved_b_bytes = std::fs::read(&path_b).unwrap();
     let saved_b_session = Session::open(&path_b).unwrap();
@@ -588,14 +602,62 @@ fn opening_different_path_clean_closes_unmodified_previous_journal() {
     let mut engine = Engine::new();
     engine.open(&board_a).unwrap();
     let j_a = Journal::path_for_board(&board_a);
-    assert!(j_a.exists(), "journal for board A should exist while open");
+    assert!(!j_a.exists(), "journal for clean board A should not be created eagerly");
 
     engine.open(&board_b).unwrap();
     assert!(
         !j_a.exists(),
-        "clean journal for board A should be removed when switching to board B"
+        "clean journal for board A should not exist when switching to board B"
     );
     let j_b = Journal::path_for_board(&board_b);
-    assert!(j_b.exists(), "journal for board B should exist");
+    assert!(!j_b.exists(), "journal for clean board B should not be created eagerly");
     engine.close_clean().unwrap();
+}
+
+#[test]
+fn journal_exists_only_for_unsaved_commits_and_replays_after_drop() {
+    let dir = tmp("lazy_lifecycle");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/exittest-route/ecc83-pp.kicad_pcb");
+    let board_path = dir.join("ecc83-pp.kicad_pcb");
+    std::fs::copy(&src, &board_path).unwrap();
+    let j_path = Journal::path_for_board(&board_path);
+
+    // 1. Open a board copy, make no edits, drop the engine -> no journal.
+    {
+        let mut engine = Engine::new();
+        engine.open(&board_path).unwrap();
+        assert!(!j_path.exists(), "no journal should be created on open");
+    }
+    assert!(!j_path.exists(), "dropping clean engine must not leave a journal");
+
+    // 2. Edit then save then drop -> no journal.
+    {
+        let mut engine = Engine::new();
+        engine.open(&board_path).unwrap();
+        engine.apply(vec![track_op("saved-t", 0, 0, 1_000_000, 0)]).unwrap();
+        engine.flush_journal();
+        assert!(j_path.exists(), "unsaved commit should create journal");
+        engine.save(None).unwrap();
+        assert!(!j_path.exists(), "save must remove journal");
+    }
+    assert!(!j_path.exists(), "dropping engine after save must not leave a journal");
+
+    // 3. Edit, no save, drop (simulating a crash) -> journal remains and replays.
+    let expected_kicad = {
+        let mut engine = Engine::new();
+        engine.open(&board_path).unwrap();
+        engine.apply(vec![track_op("unsaved-t", 0, 1_000_000, 2_000_000, 1_000_000)]).unwrap();
+        engine.s().unwrap().to_kicad_string()
+    };
+    assert!(j_path.exists(), "dropping engine with unsaved commits must keep journal");
+
+    let saved_bytes = std::fs::read(&board_path).unwrap();
+    let saved_session = Session::open(&board_path).unwrap();
+    let replayed = replay_journal_on_board(&board_path, &saved_bytes, saved_session.board)
+        .unwrap()
+        .expect("journal should replay after crash/drop");
+    assert_eq!(replayed.commits_replayed, 1);
+    let mut replay_session = Session::open(&board_path).unwrap();
+    replay_session.replace_board(replayed.board);
+    assert_eq!(replay_session.to_kicad_string(), expected_kicad);
 }
