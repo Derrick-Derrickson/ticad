@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use ticad_core::Snapshot;
 use ticad_edit::tool::{
-    Input, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Tool, ToolStep,
+    Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Tool, ToolStep,
 };
 use ticad_edit::view::{ScreenPoint, ViewportSize};
 use ticad_model::units::{Point, mm_f64};
@@ -36,7 +36,13 @@ fn sample_rgba(rgba: &[u8], width: u32, height: u32, pos: egui::Pos2) -> [u8; 4]
     [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]]
 }
 
-fn non_bg_bounds(rgba: &[u8], width: u32, height: u32, rect: egui::Rect, bg: [u8; 4]) -> Option<(u32, u32, u32, u32)> {
+fn non_bg_bounds(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    rect: egui::Rect,
+    bg: [u8; 4],
+) -> Option<(u32, u32, u32, u32)> {
     let x0 = (rect.min.x.ceil() as u32).saturating_add(4);
     let y0 = (rect.min.y.ceil() as u32).saturating_add(4);
     let x1 = (rect.max.x.floor() as u32).saturating_sub(4).min(width);
@@ -82,6 +88,14 @@ impl Tool for OverlayPreviewTool {
         ToolStep::cont()
     }
 
+    fn cancel(&mut self) -> ToolStep {
+        self.inputs.lock().unwrap().push(Input::Key {
+            key: Key::Escape,
+            modifiers: Modifiers::default(),
+        });
+        ToolStep::cont()
+    }
+
     fn preview(&self) -> Overlay {
         self.overlay.clone()
     }
@@ -105,10 +119,11 @@ fn canvas_shows_board_and_overlay() {
     });
     let inputs = Arc::new(Mutex::new(Vec::new()));
     let snap = shell.shell.state.snapshot.clone().expect("snapshot");
-    shell.shell.state.editor.activate_tool(
-        Box::new(OverlayPreviewTool { overlay, inputs }),
-        &snap,
-    );
+    shell
+        .shell
+        .state
+        .editor
+        .activate_tool(Box::new(OverlayPreviewTool { overlay, inputs }), &snap);
 
     shell.render_initial();
 
@@ -118,7 +133,10 @@ fn canvas_shows_board_and_overlay() {
 
     // Board geometry must be visible inside the canvas.
     let bounds = non_bg_bounds(&rgba, size[0], size[1], canvas_rect, bg);
-    assert!(bounds.is_some(), "board geometry should be visible on canvas");
+    assert!(
+        bounds.is_some(),
+        "board geometry should be visible on canvas"
+    );
 
     // Layer cache must have been used to composite the board.
     assert!(
@@ -142,7 +160,10 @@ fn canvas_shows_board_and_overlay() {
         &rgba,
         size[0],
         size[1],
-        egui::pos2(canvas_rect.min.x + sp.x as f32, canvas_rect.min.y + sp.y as f32),
+        egui::pos2(
+            canvas_rect.min.x + sp.x as f32,
+            canvas_rect.min.y + sp.y as f32,
+        ),
     );
     assert!(
         overlay_px[1] > 200 && overlay_px[0] < 80,
@@ -169,8 +190,8 @@ fn canvas_pan_presents_shifted_previous_image() {
         size[1],
         egui::pos2(canvas_rect.min.x + 8.0, canvas_rect.min.y + 8.0),
     );
-    let before_bounds =
-        non_bg_bounds(&before_rgba, size[0], size[1], canvas_rect, bg).expect("board visible before pan");
+    let before_bounds = non_bg_bounds(&before_rgba, size[0], size[1], canvas_rect, bg)
+        .expect("board visible before pan");
 
     let start = canvas_rect.center();
     let drag_dx = 40.0f32;
@@ -191,16 +212,22 @@ fn canvas_pan_presents_shifted_previous_image() {
 
     // Panning must present the shifted previous image immediately with 0 geometry passes.
     let stats = shell.last_canvas_stats();
-    assert_eq!(stats.geometry_passes, 0, "pan frame must not run geometry passes");
-    assert_eq!(stats.composite_passes, 1, "pan frame must composite cached layers");
+    assert_eq!(
+        stats.geometry_passes, 0,
+        "pan frame must not run geometry passes"
+    );
+    assert_eq!(
+        stats.composite_passes, 1,
+        "pan frame must composite cached layers"
+    );
     assert!(
         shell.is_canvas_rerender_pending(),
         "pan frame must mark layer re-render as pending"
     );
 
     let after_rgba = shell.screenshot_rgba();
-    let after_bounds =
-        non_bg_bounds(&after_rgba, size[0], size[1], canvas_rect, bg).expect("board visible after pan");
+    let after_bounds = non_bg_bounds(&after_rgba, size[0], size[1], canvas_rect, bg)
+        .expect("board visible after pan");
 
     let shift_x = after_bounds.0 as i32 - before_bounds.0 as i32;
     let shift_y = after_bounds.1 as i32 - before_bounds.1 as i32;
@@ -260,7 +287,10 @@ fn canvas_tool_receives_board_coordinates() {
         viewport,
     );
 
-    shell.step_input(egui::Event::PointerMoved(target_pos), Duration::from_millis(100));
+    shell.step_input(
+        egui::Event::PointerMoved(target_pos),
+        Duration::from_millis(100),
+    );
     shell.step_input(
         egui::Event::PointerButton {
             pos: target_pos,
@@ -281,13 +311,24 @@ fn canvas_tool_receives_board_coordinates() {
     );
 
     let recorded = inputs.lock().unwrap();
-    let has_move = recorded.iter().any(|i| matches!(i, Input::PointerMove { point, .. } if *point == expected));
+    let has_move = recorded
+        .iter()
+        .any(|i| matches!(i, Input::PointerMove { point, .. } if *point == expected));
     let has_down = recorded.iter().any(|i| matches!(i, Input::PointerDown { point, button: MouseButton::Left, .. } if *point == expected));
     let has_up = recorded.iter().any(|i| matches!(i, Input::PointerUp { point, button: MouseButton::Left, .. } if *point == expected));
 
-    assert!(has_move, "tool did not receive PointerMove at {expected:?}; got {recorded:?}");
-    assert!(has_down, "tool did not receive PointerDown at {expected:?}; got {recorded:?}");
-    assert!(has_up, "tool did not receive PointerUp at {expected:?}; got {recorded:?}");
+    assert!(
+        has_move,
+        "tool did not receive PointerMove at {expected:?}; got {recorded:?}"
+    );
+    assert!(
+        has_down,
+        "tool did not receive PointerDown at {expected:?}; got {recorded:?}"
+    );
+    assert!(
+        has_up,
+        "tool did not receive PointerUp at {expected:?}; got {recorded:?}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -361,7 +402,10 @@ fn canvas_wheel_zoom_acts_on_view_only() {
         .view
         .screen_to_board(screen_anchor, viewport);
 
-    shell.step_input(egui::Event::PointerMoved(anchor_pos), Duration::from_millis(100));
+    shell.step_input(
+        egui::Event::PointerMoved(anchor_pos),
+        Duration::from_millis(100),
+    );
     shell.step_input(
         egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
@@ -382,12 +426,106 @@ fn canvas_wheel_zoom_acts_on_view_only() {
         .view
         .screen_to_board(screen_anchor, viewport);
 
-    assert!(after_scale < before_scale, "scroll up must zoom in (smaller nm_per_px)");
-    assert_eq!(after_rev, before_rev, "zoom must act on View only without committing");
+    assert!(
+        after_scale < before_scale,
+        "scroll up must zoom in (smaller nm_per_px)"
+    );
+    assert_eq!(
+        after_rev, before_rev,
+        "zoom must act on View only without committing"
+    );
     assert!(
         (after_board.x - before_board.x).abs() <= after_scale.ceil() as i64
             && (after_board.y - before_board.y).abs() <= after_scale.ceil() as i64,
         "board point under cursor should stay anchored: before={before_board:?}, after={after_board:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.037: Escape reaches focused canvas tool and preserves focus).
+#[test]
+fn canvas_escape_reaches_tool_and_keeps_focus() {
+    let size = [800u32, 600u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("escape-focus");
+    setup_board_via_tl(&mut shell, &pcb);
+
+    let inputs = Arc::new(Mutex::new(Vec::new()));
+    let snap = shell.shell.state.snapshot.clone().expect("snapshot");
+    shell.shell.state.editor.activate_tool(
+        Box::new(OverlayPreviewTool {
+            overlay: Overlay::new(),
+            inputs: inputs.clone(),
+        }),
+        &snap,
+    );
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let click = canvas_rect.center();
+    shell.step_input(egui::Event::PointerMoved(click), Duration::from_millis(100));
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: click,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(116),
+    );
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: click,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(132),
+    );
+    shell.step_idle(Duration::from_millis(140));
+
+    shell.step_input(
+        egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(148),
+    );
+
+    let recorded = inputs.lock().unwrap();
+    let has_escape = recorded.iter().any(|i| {
+        matches!(
+            i,
+            Input::Key {
+                key: Key::Escape,
+                modifiers: Modifiers {
+                    shift: false,
+                    ctrl: false,
+                    alt: false,
+                }
+            }
+        )
+    });
+    assert!(
+        has_escape,
+        "tool did not receive Input::Key{{Escape}}; got {recorded:?}"
+    );
+
+    let rgba = shell.screenshot_rgba();
+    let edge_px = sample_rgba(
+        &rgba,
+        size[0],
+        size[1],
+        egui::pos2(canvas_rect.min.x + 1.0, canvas_rect.min.y + 12.0),
+    );
+    let focus = shell.shell.state.ui_tokens.focus.to_array();
+    assert_eq!(
+        edge_px, focus,
+        "canvas must keep focus (2px focus frame) after Escape"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
