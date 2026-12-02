@@ -7,6 +7,8 @@
 //! history one entry longer in each. It compares saved files, not in-memory structures, and fails
 //! when any front-end refuses the command, so it cannot pass vacuously.
 
+pub mod boards;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
