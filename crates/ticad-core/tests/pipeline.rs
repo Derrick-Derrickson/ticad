@@ -398,14 +398,8 @@ fn dropped_pipeline_cancels_its_jobs() {
     // Drop both the local handle and the Session so Pipeline::drop runs.
     drop(p);
     drop(s);
-    let t0 = Instant::now();
-    while !a_cancelled.load(Ordering::SeqCst) {
-        assert!(
-            t0.elapsed() < Duration::from_secs(2),
-            "stage A did not see cancellation within 2s"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    until("stage A cancelled", || a_cancelled.load(Ordering::SeqCst));
+    until("pipeline jobs gone", || jobs.list().is_empty());
     assert!(
         !b_ran.load(Ordering::SeqCst),
         "stage B must never run after pipeline drop"
