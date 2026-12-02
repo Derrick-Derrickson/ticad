@@ -125,3 +125,5 @@ netlist.apply
 netlist.plan
 ui.language
 ui.theme
+edit.lock
+edit.unlock

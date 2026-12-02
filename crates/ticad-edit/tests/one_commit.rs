@@ -283,6 +283,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup region.add: {}", r.text);
             Params::new().text("region", "tail").text("line", "20,10,20,30").with("angle", EValue::Angle(90.0)).with("radius", EValue::Length(1_000_000)).with("sequence", EValue::Int(1))
         }
+        "edit.lock" => Params::new().text("items", "U3"),
+        "edit.unlock" => {
+            let r = e.invoke("edit.lock", Params::new().text("items", "U3"));
+            assert!(!r.is_error, "setup edit.lock: {}", r.text);
+            Params::new().text("items", "U3")
+        }
         "text.add" => Params::new().text("text", "REV A"),
         "table.add" => Params::new().text("rows", "2").text("cols", "2"),
         "table.add_generated" => Params::new().text("source", "stack"),

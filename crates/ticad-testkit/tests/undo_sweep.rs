@@ -58,6 +58,7 @@ const NOT_SWEPT: &[(&str, &str)] = &[
 const NOT_EXERCISED: &[(&str, &str)] = &[
     ("check.repair", "its finding does not exist: check.integrity lists none on either board"),
     ("edit.delete_at", "no track or via lies at the example's point on either board"),
+    ("netlist.apply", "needs an open netlist plan from netlist.plan, whose board.net does not exist"),
     ("netlist.import", "reads board.net from the working directory, which does not exist"),
     ("place.table", "reads positions.csv from the working directory, which does not exist"),
     ("region.bend_line", "names the region flex_tail, which neither board has"),
@@ -101,6 +102,8 @@ struct Case {
 const CASES: &[Case] = &[
     Case { id: "dimension.centre_mark", setup: &[], line: "dimension.centre_mark {R0}.1" },
     Case { id: "diffpair.define", setup: &[], line: "diffpair.define USB {N0} {N1}" },
+    Case { id: "edit.lock", setup: &[], line: "edit.lock {R0}" },
+    Case { id: "edit.unlock", setup: &["edit.lock {R0}"], line: "edit.unlock {R0}" },
     Case { id: "group.create", setup: &[], line: "group.create pair {U0} {U1}" },
     Case { id: "silk.ref", setup: &[], line: "silk.ref {R0} x=12mm y=30mm rotation=90" },
     Case { id: "dimension.add", setup: &[], line: "dimension.add kind=aligned from={R0}.1 to={R0}.2" },
