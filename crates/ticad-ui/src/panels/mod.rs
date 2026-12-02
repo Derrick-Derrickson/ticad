@@ -28,6 +28,9 @@ pub enum DockEdge {
     Center,
 }
 
+/// Maximum number of panels in a single tab group (UIG-020).
+pub const MAX_PANELS_PER_TAB_GROUP: usize = 5;
+
 /// Default placement recorded when a panel is registered, used by `workspace.reset` (REQ_UI_191).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DefaultPlacement {

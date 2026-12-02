@@ -141,7 +141,14 @@ fn req_ui_189_dock_float_tab_hide_every_panel() {
             .find(|f| f.id == *id)
             .expect("floating panel entry present");
         assert_eq!(fp.position, Some(egui::pos2(2100.0, 120.0)));
+        assert_ne!(fp.viewport_id, egui::ViewportId::ROOT);
+        let vp_id = fp.viewport_id;
         headless.render_initial();
+        assert!(!headless.egui_ctx().embed_viewports());
+        let vo = headless
+            .viewport_output(vp_id)
+            .expect("floating panel must request a non-root viewport in viewport_output");
+        assert_eq!(vo.builder.position, Some(egui::pos2(2100.0, 120.0)));
 
         // 4. Hide and verify hidden state.
         assert!(headless.shell.hide_panel(id), "hide_panel({id}) must succeed");
@@ -236,4 +243,102 @@ fn default_layout_canvas_keeps_at_least_60_percent() {
             100.0 * canvas_area / window_area
         );
     }
+}
+
+#[test]
+fn canvas_survives_render_simplify_and_edge_redock() {
+    let mut headless = HeadlessShell::new(None, [1500, 950]).expect("headless shell starts");
+    register_sample_panels(&mut headless.shell);
+    headless.render_initial();
+    assert!(headless.regions().canvas.is_some());
+
+    // 1. Dock a panel to Center, render, tab it elsewhere, render (triggers simplify on Tabs[Canvas]),
+    // then dock/float/hide another panel and verify canvas is never lost.
+    assert!(headless.shell.dock_panel("properties", DockEdge::Center));
+    headless.render_initial();
+    assert!(headless.regions().canvas.is_some());
+
+    assert!(headless.shell.tab_panel("properties", "layers"));
+    headless.render_initial();
+    assert!(headless.regions().canvas.is_some());
+
+    assert!(headless.shell.dock_panel("search", DockEdge::Leading));
+    headless.render_initial();
+    assert!(headless.regions().canvas.is_some());
+
+    assert!(headless.shell.float_panel("search"));
+    headless.render_initial();
+    assert!(headless.regions().canvas.is_some());
+
+    assert!(headless.shell.hide_panel("layers"));
+    headless.render_initial();
+    assert!(headless.regions().canvas.is_some());
+
+    // 2. Single panel on Leading, render (simplify collapses Tabs[A] -> A), then dock B to Leading.
+    assert!(headless.shell.dock_panel("properties", DockEdge::Leading));
+    headless.render_initial();
+    assert!(headless.regions().canvas.is_some());
+    assert_eq!(
+        headless.shell.panel_dock_edge("properties"),
+        Some(DockEdge::Leading)
+    );
+
+    assert!(headless.shell.dock_panel("layers", DockEdge::Leading));
+    headless.render_initial();
+    assert!(headless.regions().canvas.is_some());
+    assert_eq!(
+        headless.shell.panel_dock_edge("properties"),
+        Some(DockEdge::Leading)
+    );
+    assert_eq!(
+        headless.shell.panel_dock_edge("layers"),
+        Some(DockEdge::Leading)
+    );
+    assert!(headless.shell.are_panels_tabbed("properties", "layers"));
+}
+
+#[test]
+fn default_tab_groups_are_separate_and_capped_at_five() {
+    let mut headless = HeadlessShell::new(None, [1500, 950]).expect("headless shell starts");
+    register_sample_panels(&mut headless.shell);
+    headless.render_initial();
+
+    // Properties (no group) must not be tabbed with Layers/Objects (group 1).
+    assert!(!headless.shell.are_panels_tabbed("properties", "layers"));
+    assert!(headless.shell.are_panels_tabbed("layers", "objects"));
+
+    // Tab bar must be visible for multi-tab groups (inactive tab "Objects" is rendered).
+    assert!(
+        headless.visible_strings().iter().any(|s| s == "Objects"),
+        "tab bar should render inactive tab title 'Objects', got: {:?}",
+        headless.visible_strings()
+    );
+    assert!(
+        headless.visible_strings().iter().any(|s| s == "View"),
+        "default menubar should expose View > Panels"
+    );
+
+    // UIG-020: adding 6 panels to the same (edge, tab_group) splits into a second tab group.
+    let extra_ids = ["p1", "p2", "p3", "p4", "p5", "p6"];
+    let mut ws = ticad_ui::workspace::Workspace::new();
+    for id in extra_ids {
+        ws.add_panel_with_default(
+            Box::new(TestPanel::new(id, id)),
+            DefaultPlacement::docked(DockEdge::Trailing).with_tab_group(1),
+        );
+    }
+    let max_tabs = ws
+        .tree
+        .tiles
+        .iter()
+        .filter_map(|(_, tile)| match tile {
+            egui_tiles::Tile::Container(egui_tiles::Container::Tabs(t)) => Some(t.children.len()),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_tabs <= ticad_ui::panels::MAX_PANELS_PER_TAB_GROUP,
+        "tab group exceeded 5 panels: {max_tabs}"
+    );
 }

@@ -3,7 +3,8 @@
 //! The UI thread holds only editor state and the latest immutable board snapshot; every board
 //! change is a registry command sent to the commit thread via [`EngineHandle`] (ARCH_CORE_005).
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
@@ -352,10 +353,6 @@ impl Shell {
         Self::with_state_and_latency(ShellState::new(handle, live), report_path, overlay_visible)
     }
 
-    pub(crate) fn with_state(state: ShellState) -> Self {
-        Self::with_state_and_latency(state, None, false)
-    }
-
     pub(crate) fn with_state_and_latency(
         state: ShellState,
         report_path: Option<PathBuf>,
@@ -420,6 +417,11 @@ impl Shell {
         self.canvas_overlay_slot = Some(slot);
     }
 
+    /// Draw View > Panels toggle items into a menu `Ui`.
+    pub fn view_panels_menu_ui(&mut self, ui: &mut egui::Ui) {
+        self.workspace.view_panels_menu_ui(ui);
+    }
+
     fn draw_ui(
         &mut self,
         root: &mut egui::Ui,
@@ -444,6 +446,12 @@ impl Shell {
                 let inner = ui.scope(|ui| {
                     if let Some(slot) = &mut self.menubar_slot {
                         slot(ui, &mut self.state);
+                    } else if !self.workspace.registered_panel_ids().is_empty() {
+                        ui.menu_button("View", |ui| {
+                            ui.menu_button("Panels", |ui| {
+                                self.workspace.view_panels_menu_ui(ui);
+                            });
+                        });
                     }
                 });
                 crate::a11y::label_response(
@@ -543,6 +551,7 @@ impl Shell {
             let mut bottom_view = None;
             let mut bottom_canvas_rect = None;
             let mut bottom_view_changed = false;
+            let mut pending_action = None;
             let mut behavior = DockBehavior {
                 state: &mut self.state,
                 panels: self.workspace.panels_mut(),
@@ -554,6 +563,7 @@ impl Shell {
                 overlay_slot: &mut self.canvas_overlay_slot,
                 frame_regions: &mut self.frame_regions,
                 is_bottom: true,
+                pending_action: &mut pending_action,
             };
             let r = egui::Panel::bottom("bottom_dock")
                 .resizable(true)
@@ -564,6 +574,9 @@ impl Shell {
                     bottom_tree.ui(&mut behavior, ui);
                 });
             self.workspace.bottom_tree = Some(bottom_tree);
+            if let Some((panel_id, action)) = pending_action {
+                self.apply_panel_tab_action(&panel_id, action);
+            }
             self.regions.bottom_dock = Some(r.response.rect);
             self.frame_regions.bottom_dock = Some(r.response.id);
             crate::a11y::label_response(
@@ -606,6 +619,7 @@ impl Shell {
             &mut self.workspace.tree,
             egui_tiles::Tree::empty(egui::Id::unique("ticad_dock_tmp")),
         );
+        let mut pending_action = None;
         let dock_resp = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(root, |ui| {
@@ -621,10 +635,14 @@ impl Shell {
                     overlay_slot: &mut self.canvas_overlay_slot,
                     frame_regions: &mut self.frame_regions,
                     is_bottom: false,
+                    pending_action: &mut pending_action,
                 };
                 tree.ui(&mut behavior, ui);
             });
         self.workspace.tree = tree;
+        if let Some((panel_id, action)) = pending_action {
+            self.apply_panel_tab_action(&panel_id, action);
+        }
         if self.regions.dock_area.is_none() {
             self.regions.dock_area = Some(dock_resp.response.rect);
         }
@@ -643,6 +661,29 @@ impl Shell {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PanelTabAction {
+    Float,
+    Hide,
+    Dock(DockEdge),
+}
+
+impl Shell {
+    fn apply_panel_tab_action(&mut self, panel_id: &str, action: PanelTabAction) {
+        match action {
+            PanelTabAction::Float => {
+                self.workspace.float_panel(panel_id);
+            }
+            PanelTabAction::Hide => {
+                self.workspace.hide_panel(panel_id);
+            }
+            PanelTabAction::Dock(edge) => {
+                self.workspace.dock_panel(panel_id, edge);
+            }
+        }
+    }
+}
+
 struct DockBehavior<'a> {
     state: &'a mut ShellState,
     panels: &'a mut HashMap<String, Box<dyn Panel>>,
@@ -654,6 +695,7 @@ struct DockBehavior<'a> {
     overlay_slot: &'a mut Option<CanvasOverlaySlot>,
     frame_regions: &'a mut FrameRegions,
     is_bottom: bool,
+    pending_action: &'a mut Option<(String, PanelTabAction)>,
 }
 
 impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
@@ -671,9 +713,46 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
         }
     }
 
-    fn tab_bar_height(&self, _style: &egui::Style) -> f32 {
-        // UIG-016: with one board/pane, hide the tab bar until multiple tabs exist.
-        0.0
+    fn tab_bar_height(&self, style: &egui::Style) -> f32 {
+        // UIG-016: single panes are simplified by egui_tiles (no tab bar); multi-tab groups
+        // show their tab bar so users can switch and drag tabs.
+        style.spacing.interact_size.y.max(22.0)
+    }
+
+    fn on_tab_button(
+        &mut self,
+        tiles: &mut egui_tiles::Tiles<Pane>,
+        tile_id: egui_tiles::TileId,
+        button_response: egui::Response,
+    ) -> egui::Response {
+        if let Some(egui_tiles::Tile::Pane(Pane::Panel(id))) = tiles.get(tile_id) {
+            let panel_id = id.clone();
+            button_response.context_menu(|ui| {
+                if ui.button("Float").clicked() {
+                    *self.pending_action = Some((panel_id.clone(), PanelTabAction::Float));
+                    ui.close();
+                }
+                if ui.button("Hide").clicked() {
+                    *self.pending_action = Some((panel_id.clone(), PanelTabAction::Hide));
+                    ui.close();
+                }
+                ui.separator();
+                for (label, edge) in [
+                    ("Dock Leading", DockEdge::Leading),
+                    ("Dock Trailing", DockEdge::Trailing),
+                    ("Dock Top", DockEdge::Top),
+                    ("Dock Bottom", DockEdge::Bottom),
+                    ("Dock Center", DockEdge::Center),
+                ] {
+                    if ui.button(label).clicked() {
+                        *self.pending_action =
+                            Some((panel_id.clone(), PanelTabAction::Dock(edge)));
+                        ui.close();
+                    }
+                }
+            });
+        }
+        button_response
     }
 
     fn pane_ui(
@@ -782,6 +861,7 @@ pub(crate) struct Core {
     last_frame_texts: Vec<String>,
     focus: FocusManager,
     pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
+    pub(crate) last_viewport_outputs: BTreeMap<egui::ViewportId, egui::ViewportOutput>,
 }
 
 fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
@@ -796,6 +876,14 @@ fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
     }
 }
 
+struct WinitHostArgs<'a> {
+    el: &'a ActiveEventLoop,
+    instance: &'a wgpu::Instance,
+    base_config: &'a wgpu::SurfaceConfiguration,
+    children: &'a mut HashMap<egui::ViewportId, ChildViewport>,
+    window_to_viewport: &'a mut HashMap<WindowId, egui::ViewportId>,
+}
+
 impl Core {
     pub(crate) fn new(gpu: Gpu, format: wgpu::TextureFormat) -> Self {
         Self::new_with_mode(gpu, format, ThemeResolver::system().resolve())
@@ -808,6 +896,8 @@ impl Core {
     ) -> Self {
         let egui_ctx = egui::Context::default();
         egui_ctx.enable_accesskit();
+        egui_ctx.set_embed_viewports(false);
+        egui::Context::set_immediate_viewport_renderer(render_immediate_viewport);
         Tokens::for_theme(initial_mode).apply(&egui_ctx);
         let egui_renderer = egui_wgpu::Renderer::new(
             &gpu.device,
@@ -823,15 +913,27 @@ impl Core {
             last_frame_texts: Vec::new(),
             focus: FocusManager::default(),
             last_accesskit_update: None,
+            last_viewport_outputs: BTreeMap::new(),
         }
     }
 
     fn run(
         &mut self,
         shell: &mut Shell,
+        raw: egui::RawInput,
+        target_view: &wgpu::TextureView,
+        size: [u32; 2],
+    ) -> (egui::PlatformOutput, bool) {
+        self.run_with_host(shell, raw, target_view, size, None)
+    }
+
+    fn run_with_host(
+        &mut self,
+        shell: &mut Shell,
         mut raw: egui::RawInput,
         target_view: &wgpu::TextureView,
         size: [u32; 2],
+        winit_host: Option<WinitHostArgs<'_>>,
     ) -> (egui::PlatformOutput, bool) {
         let t0 = Instant::now();
         shell.state.sync_theme();
@@ -845,6 +947,23 @@ impl Core {
         let mut want_canvas: Option<(u32, u32)> = None;
         let mut view_for_draw: Option<View> = None;
         let mut view_changed = false;
+
+        let mut host_storage = winit_host.map(|args| WinitViewportHost {
+            el: args.el,
+            instance: args.instance,
+            base_config: args.base_config,
+            gpu: &self.gpu,
+            egui_renderer: &mut self.egui_renderer,
+            children: args.children,
+            window_to_viewport: args.window_to_viewport,
+        });
+        let _host_guard = host_storage.as_mut().map(|host| {
+            let ptr = (host as *mut WinitViewportHost<'_>).cast::<WinitViewportHost<'static>>();
+            ACTIVE_VIEWPORT_HOST.with(|cell| {
+                *cell.borrow_mut() = Some(ptr);
+            });
+            ViewportHostGuard
+        });
 
         let mut out = self.egui_ctx.clone().run_ui(raw, |root| {
             let (wc, vd, vc) = shell.draw_ui(root, canvas_tex);
@@ -863,6 +982,7 @@ impl Core {
                     .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
             }
         });
+        drop(_host_guard);
         if let Some(update) = out.platform_output.accesskit_update.take() {
             self.focus.update_from_accesskit(&shell.frame_regions, &update);
             self.last_accesskit_update = Some(update);
@@ -884,56 +1004,16 @@ impl Core {
         for clipped in &out.shapes {
             collect_shape_texts(&clipped.shape, &mut self.last_frame_texts);
         }
+        self.last_viewport_outputs = out.viewport_output.clone();
 
-        let jobs = self.egui_ctx.tessellate(out.shapes, out.pixels_per_point);
-        for (id, deltas) in &out.textures_delta.set {
-            for delta in deltas {
-                self.egui_renderer
-                    .update_texture(&self.gpu.device, &self.gpu.queue, *id, delta);
-            }
-        }
-        let sd = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: size,
-            pixels_per_point: out.pixels_per_point,
-        };
-        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
-        let extra = self.egui_renderer.update_buffers(
-            &self.gpu.device,
-            &self.gpu.queue,
-            &mut enc,
-            &jobs,
-            &sd,
+        render_egui_to_view(
+            &self.gpu,
+            &mut self.egui_renderer,
+            &self.egui_ctx,
+            &mut out,
+            target_view,
+            size,
         );
-        {
-            let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("egui"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.06,
-                            g: 0.07,
-                            b: 0.09,
-                            a: 1.0,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            let mut pass = pass.forget_lifetime();
-            self.egui_renderer.render(&mut pass, &jobs, &sd);
-        }
-        self.gpu.queue.submit(extra.into_iter().chain([enc.finish()]));
-        for id in &out.textures_delta.free {
-            self.egui_renderer.free_texture(id);
-        }
-        out.textures_delta.clear();
         shell.state.frame_ms = shell.state.frame_ms * 0.9 + t0.elapsed().as_secs_f32() * 100.0;
         let egui_repaint_zero = out
             .viewport_output
@@ -943,12 +1023,196 @@ impl Core {
     }
 }
 
-struct Gfx {
+fn render_egui_to_view(
+    gpu: &Gpu,
+    egui_renderer: &mut egui_wgpu::Renderer,
+    egui_ctx: &egui::Context,
+    out: &mut egui::FullOutput,
+    target_view: &wgpu::TextureView,
+    size: [u32; 2],
+) {
+    let shapes = std::mem::take(&mut out.shapes);
+    let jobs = egui_ctx.tessellate(shapes, out.pixels_per_point);
+    for (id, deltas) in &out.textures_delta.set {
+        for delta in deltas {
+            egui_renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
+        }
+    }
+    let sd = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: size,
+        pixels_per_point: out.pixels_per_point,
+    };
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    let extra = egui_renderer.update_buffers(&gpu.device, &gpu.queue, &mut enc, &jobs, &sd);
+    {
+        let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("egui"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: 0.06,
+                        g: 0.07,
+                        b: 0.09,
+                        a: 1.0,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        let mut pass = pass.forget_lifetime();
+        egui_renderer.render(&mut pass, &jobs, &sd);
+    }
+    gpu.queue.submit(extra.into_iter().chain([enc.finish()]));
+    for id in &out.textures_delta.free {
+        egui_renderer.free_texture(id);
+    }
+    out.textures_delta.clear();
+}
+
+struct ChildViewport {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     egui_state: egui_winit::State,
+}
+
+struct WinitViewportHost<'a> {
+    el: &'a ActiveEventLoop,
+    instance: &'a wgpu::Instance,
+    base_config: &'a wgpu::SurfaceConfiguration,
+    gpu: &'a Gpu,
+    egui_renderer: &'a mut egui_wgpu::Renderer,
+    children: &'a mut HashMap<egui::ViewportId, ChildViewport>,
+    window_to_viewport: &'a mut HashMap<WindowId, egui::ViewportId>,
+}
+
+impl<'a> WinitViewportHost<'a> {
+    fn render_child(&mut self, ctx: &egui::Context, mut viewport: egui::ImmediateViewport<'_>) {
+        let vp_id = viewport.ids.this;
+        if !self.children.contains_key(&vp_id) {
+            let Ok(window) = egui_winit::create_window(ctx, self.el, &viewport.builder) else {
+                return;
+            };
+            let window = Arc::new(window);
+            let Ok(surface) = self.instance.create_surface(window.clone()) else {
+                return;
+            };
+            let size = window.inner_size();
+            let mut config = self.base_config.clone();
+            config.width = size.width.max(1);
+            config.height = size.height.max(1);
+            surface.configure(&self.gpu.device, &config);
+            let egui_state = egui_winit::State::new(
+                ctx.clone(),
+                vp_id,
+                &window,
+                Some(window.scale_factor() as f32),
+                None,
+                None,
+            );
+            self.window_to_viewport.insert(window.id(), vp_id);
+            self.children.insert(
+                vp_id,
+                ChildViewport {
+                    window,
+                    surface,
+                    config,
+                    egui_state,
+                },
+            );
+        }
+
+        let Some(child) = self.children.get_mut(&vp_id) else {
+            return;
+        };
+        let raw = child.egui_state.take_egui_input(&child.window);
+        let mut out = ctx.run_ui(raw, |ui| (viewport.viewport_ui_cb)(ui));
+        let frame = match child.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(f)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+            _ => {
+                child.surface.configure(&self.gpu.device, &child.config);
+                return;
+            }
+        };
+        let view = frame.texture.create_view(&Default::default());
+        render_egui_to_view(
+            self.gpu,
+            self.egui_renderer,
+            ctx,
+            &mut out,
+            &view,
+            [child.config.width, child.config.height],
+        );
+        child
+            .egui_state
+            .handle_platform_output(&child.window, out.platform_output);
+        if let Some(vo) = out.viewport_output.get(&vp_id) {
+            let mut info = egui::ViewportInfo::default();
+            let mut actions = Vec::new();
+            egui_winit::process_viewport_commands(
+                ctx,
+                &mut info,
+                vo.commands.clone(),
+                &child.window,
+                &mut actions,
+            );
+        }
+        self.gpu.queue.present(frame);
+    }
+}
+
+thread_local! {
+    static ACTIVE_VIEWPORT_HOST: RefCell<Option<*mut WinitViewportHost<'static>>> =
+        const { RefCell::new(None) };
+}
+
+struct ViewportHostGuard;
+
+impl Drop for ViewportHostGuard {
+    fn drop(&mut self) {
+        ACTIVE_VIEWPORT_HOST.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+    }
+}
+
+fn render_immediate_viewport(ctx: &egui::Context, mut viewport: egui::ImmediateViewport<'_>) {
+    let ptr = ACTIVE_VIEWPORT_HOST.with(|cell| *cell.borrow());
+    if let Some(ptr) = ptr {
+        // SAFETY: The pointer is installed only for the synchronous duration of `App::frame`
+        // on the main thread and cleared on drop by `ViewportHostGuard`.
+        unsafe { (*ptr).render_child(ctx, viewport) };
+    } else {
+        let size = viewport.builder.inner_size.unwrap_or(egui::vec2(320.0, 420.0));
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            viewport_id: viewport.ids.this,
+            viewports: std::iter::once((viewport.ids.this, egui::ViewportInfo::default()))
+                .collect(),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| (viewport.viewport_ui_cb)(ui));
+        out.textures_delta.clear();
+    }
+}
+
+struct Gfx {
+    window: Arc<Window>,
+    instance: wgpu::Instance,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    egui_state: egui_winit::State,
     core: Core,
+    child_viewports: HashMap<egui::ViewportId, ChildViewport>,
+    window_to_viewport: HashMap<WindowId, egui::ViewportId>,
 }
 
 /// The windowed application shell (`winit` + `egui` on `wgpu`).
@@ -993,7 +1257,7 @@ impl App {
         }
     }
 
-    fn frame(&mut self) {
+    fn frame(&mut self, el: &ActiveEventLoop) {
         let g = self.gfx.as_mut().unwrap();
         let raw = g.egui_state.take_egui_input(&g.window);
         let frame = match g.surface.get_current_texture() {
@@ -1006,10 +1270,27 @@ impl App {
         };
         let view = frame.texture.create_view(&Default::default());
         let state_changed = self.shell.state.poll_changes();
-        let (out, egui_repaint_zero) =
-            g.core
-                .run(&mut self.shell, raw, &view, [g.config.width, g.config.height]);
+        let (out, egui_repaint_zero) = g.core.run_with_host(
+            &mut self.shell,
+            raw,
+            &view,
+            [g.config.width, g.config.height],
+            Some(WinitHostArgs {
+                el,
+                instance: &g.instance,
+                base_config: &g.config,
+                children: &mut g.child_viewports,
+                window_to_viewport: &mut g.window_to_viewport,
+            }),
+        );
         g.egui_state.handle_platform_output(&g.window, out);
+        g.child_viewports.retain(|vp_id, child| {
+            let keep = g.core.last_viewport_outputs.contains_key(vp_id);
+            if !keep {
+                g.window_to_viewport.remove(&child.window.id());
+            }
+            keep
+        });
         g.core.gpu.queue.present(frame);
         self.shell.latency.on_presented();
         self.redraw
@@ -1094,10 +1375,13 @@ impl ApplicationHandler for App {
         );
         self.gfx = Some(Gfx {
             window,
+            instance,
             surface,
             config,
             egui_state,
             core,
+            child_viewports: HashMap::new(),
+            window_to_viewport: HashMap::new(),
         });
         self.redraw.mark_change();
         if let Some(g) = &self.gfx {
@@ -1105,8 +1389,38 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(g) = self.gfx.as_mut() else { return };
+        if let Some(&vp_id) = g.window_to_viewport.get(&id)
+            && let Some(child) = g.child_viewports.get_mut(&vp_id)
+        {
+            let resp = child.egui_state.on_window_event(&child.window, &event);
+            match event {
+                WindowEvent::CloseRequested => {
+                    self.redraw.mark_change();
+                    g.window.request_redraw();
+                }
+                WindowEvent::Resized(s) => {
+                    child.config.width = s.width.max(1);
+                    child.config.height = s.height.max(1);
+                    child.surface.configure(&g.core.gpu.device, &child.config);
+                    self.redraw.mark_change();
+                    g.window.request_redraw();
+                }
+                WindowEvent::RedrawRequested => {
+                    self.redraw.mark_change();
+                    g.window.request_redraw();
+                }
+                _ => {
+                    if resp.repaint {
+                        self.redraw.mark_input();
+                        g.window.request_redraw();
+                    }
+                }
+            }
+            return;
+        }
+
         let resp = g.egui_state.on_window_event(&g.window, &event);
         let is_input = matches!(
             event,
@@ -1134,7 +1448,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let _ = self.redraw.take_should_draw();
-                self.frame();
+                self.frame(el);
             }
             _ => {
                 if is_input || resp.repaint {
@@ -1279,6 +1593,14 @@ impl HeadlessShell {
 
     pub fn egui_ctx(&self) -> &egui::Context {
         &self.core.egui_ctx
+    }
+
+    pub fn viewport_output(&self, id: egui::ViewportId) -> Option<&egui::ViewportOutput> {
+        self.core.last_viewport_outputs.get(&id)
+    }
+
+    pub fn requested_viewport_ids(&self) -> Vec<egui::ViewportId> {
+        self.core.last_viewport_outputs.keys().copied().collect()
     }
 
     pub fn visible_strings(&self) -> &[String] {

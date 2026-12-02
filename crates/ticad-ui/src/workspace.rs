@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ticad_edit::{PanelToggleEntry, WorkspaceHandle};
 
 use crate::app::ShellState;
-use crate::panels::{DefaultPlacement, DockEdge, Panel, PanelToggle};
+use crate::panels::{DefaultPlacement, DockEdge, Panel, PanelToggle, MAX_PANELS_PER_TAB_GROUP};
 
 /// A leaf pane inside the `egui_tiles` dock tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,14 +54,18 @@ pub struct LayoutSnapshot {
     pub hidden: BTreeSet<String>,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct DockSlots {
+    leading: Option<egui_tiles::TileId>,
+    top: Option<egui_tiles::TileId>,
+    center: egui_tiles::TileId,
+    trailing: Option<egui_tiles::TileId>,
+}
+
 /// Manages all registered [`Panel`]s, their dock trees, floating viewports, and default layout reset.
 pub struct Workspace {
     pub tree: egui_tiles::Tree<Pane>,
     pub bottom_tree: Option<egui_tiles::Tree<Pane>>,
-    center_tile: egui_tiles::TileId,
-    leading_tile: Option<egui_tiles::TileId>,
-    trailing_tile: Option<egui_tiles::TileId>,
-    top_tile: Option<egui_tiles::TileId>,
     panels: HashMap<String, Box<dyn Panel>>,
     panel_order: Vec<String>,
     defaults: HashMap<String, DefaultPlacement>,
@@ -87,10 +91,6 @@ impl Workspace {
         Self {
             tree,
             bottom_tree: None,
-            center_tile: canvas,
-            leading_tile: None,
-            trailing_tile: None,
-            top_tile: None,
             panels: HashMap::new(),
             panel_order: Vec::new(),
             defaults: HashMap::new(),
@@ -166,21 +166,51 @@ impl Workspace {
                 .insert(id.to_owned(), PanelLocation::Docked(default.edge));
             return;
         }
-        if let Some(group) = default.tab_group
-            && let Some(partner) = self.panel_order.iter().find(|other| {
-                other.as_str() != id
-                    && !self.hidden.contains(other.as_str())
-                    && self.defaults.get(other.as_str()).is_some_and(|d| {
-                        d.visible && d.edge == default.edge && d.tab_group == Some(group)
-                    })
-            })
-        {
-            let partner = partner.clone();
-            if self.tab_panel(id, &partner) {
+        if let Some(group) = default.tab_group {
+            // Find an existing visible partner in the same (edge, group) whose tab container
+            // still has room under UIG-020 (at most MAX_PANELS_PER_TAB_GROUP panels per tab group).
+            let partner = self
+                .panel_order
+                .iter()
+                .rev()
+                .find(|other| {
+                    other.as_str() != id
+                        && !self.hidden.contains(other.as_str())
+                        && self.is_panel_placed(other.as_str())
+                        && self.defaults.get(other.as_str()).is_some_and(|d| {
+                            d.visible && d.edge == default.edge && d.tab_group == Some(group)
+                        })
+                        && self.panel_tab_group_size(other.as_str()) < MAX_PANELS_PER_TAB_GROUP
+                })
+                .cloned();
+            if let Some(partner) = partner
+                && self.tab_panel(id, &partner)
+            {
                 return;
             }
         }
-        self.dock_panel(id, default.edge);
+        self.dock_panel_in_new_slot(id, default.edge);
+    }
+
+    fn panel_tab_group_size(&self, id: &str) -> usize {
+        let count_in = |tiles: &egui_tiles::Tiles<Pane>| -> Option<usize> {
+            let tile_id = find_panel_tile(tiles, id)?;
+            for (_, tile) in tiles.iter() {
+                if let egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs)) = tile
+                    && tabs.children.contains(&tile_id)
+                {
+                    return Some(tabs.children.len());
+                }
+            }
+            Some(1)
+        };
+        count_in(&self.tree.tiles)
+            .or_else(|| {
+                self.bottom_tree
+                    .as_ref()
+                    .and_then(|t| count_in(&t.tiles))
+            })
+            .unwrap_or(0)
     }
 
     /// Registered panel IDs in registration order.
@@ -260,22 +290,23 @@ impl Workspace {
             return Some(DockEdge::Bottom);
         }
         let tile = find_panel_tile(&self.tree.tiles, id)?;
-        if self
-            .leading_tile
+        let slots = self.resolve_slots()?;
+        if slots
+            .leading
             .is_some_and(|root| subtree_contains(&self.tree.tiles, root, tile))
         {
             Some(DockEdge::Leading)
-        } else if self
-            .trailing_tile
+        } else if slots
+            .trailing
             .is_some_and(|root| subtree_contains(&self.tree.tiles, root, tile))
         {
             Some(DockEdge::Trailing)
-        } else if self
-            .top_tile
+        } else if slots
+            .top
             .is_some_and(|root| subtree_contains(&self.tree.tiles, root, tile))
         {
             Some(DockEdge::Top)
-        } else if subtree_contains(&self.tree.tiles, self.center_tile, tile) {
+        } else if subtree_contains(&self.tree.tiles, slots.center, tile) {
             Some(DockEdge::Center)
         } else {
             None
@@ -309,6 +340,15 @@ impl Workspace {
 
     /// Dock panel `id` onto `edge`.
     pub fn dock_panel(&mut self, id: &str, edge: DockEdge) -> bool {
+        self.dock_panel_inner(id, edge, false)
+    }
+
+    /// Dock panel `id` onto `edge` in its own slot rather than merging into an existing tab group.
+    fn dock_panel_in_new_slot(&mut self, id: &str, edge: DockEdge) -> bool {
+        self.dock_panel_inner(id, edge, true)
+    }
+
+    fn dock_panel_inner(&mut self, id: &str, edge: DockEdge, new_slot: bool) -> bool {
         if !self.panels.contains_key(id) {
             return false;
         }
@@ -319,40 +359,84 @@ impl Workspace {
 
         match edge {
             DockEdge::Center => {
+                let mut slots = self.resolve_slots_mut();
                 let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id.to_owned()));
-                self.center_tile = push_to_tabs_in(&mut self.tree.tiles, self.center_tile, pane_id);
-                self.rebuild_dock_layout();
+                slots.center = push_to_tabs_in(&mut self.tree.tiles, slots.center, pane_id);
+                self.rebuild_dock_layout_with(slots);
             }
             DockEdge::Leading => {
+                let mut slots = self.resolve_slots_mut();
                 let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id.to_owned()));
-                self.leading_tile = Some(match self.leading_tile {
-                    Some(t) => push_to_tabs_in(&mut self.tree.tiles, t, pane_id),
+                slots.leading = Some(match slots.leading {
+                    Some(t) if new_slot => {
+                        push_to_linear_slot(&mut self.tree.tiles, t, pane_id, egui_tiles::LinearDir::Vertical)
+                    }
+                    Some(t) => push_to_edge_slot(
+                        &mut self.tree.tiles,
+                        t,
+                        pane_id,
+                        egui_tiles::LinearDir::Vertical,
+                    ),
                     None => self.tree.tiles.insert_tab_tile(vec![pane_id]),
                 });
-                self.rebuild_dock_layout();
+                self.rebuild_dock_layout_with(slots);
             }
             DockEdge::Trailing => {
+                let mut slots = self.resolve_slots_mut();
                 let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id.to_owned()));
-                self.trailing_tile = Some(match self.trailing_tile {
-                    Some(t) => push_to_tabs_in(&mut self.tree.tiles, t, pane_id),
+                slots.trailing = Some(match slots.trailing {
+                    Some(t) if new_slot => {
+                        push_to_linear_slot(&mut self.tree.tiles, t, pane_id, egui_tiles::LinearDir::Vertical)
+                    }
+                    Some(t) => push_to_edge_slot(
+                        &mut self.tree.tiles,
+                        t,
+                        pane_id,
+                        egui_tiles::LinearDir::Vertical,
+                    ),
                     None => self.tree.tiles.insert_tab_tile(vec![pane_id]),
                 });
-                self.rebuild_dock_layout();
+                self.rebuild_dock_layout_with(slots);
             }
             DockEdge::Top => {
+                let mut slots = self.resolve_slots_mut();
                 let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id.to_owned()));
-                self.top_tile = Some(match self.top_tile {
-                    Some(t) => push_to_tabs_in(&mut self.tree.tiles, t, pane_id),
+                slots.top = Some(match slots.top {
+                    Some(t) if new_slot => push_to_linear_slot(
+                        &mut self.tree.tiles,
+                        t,
+                        pane_id,
+                        egui_tiles::LinearDir::Horizontal,
+                    ),
+                    Some(t) => push_to_edge_slot(
+                        &mut self.tree.tiles,
+                        t,
+                        pane_id,
+                        egui_tiles::LinearDir::Horizontal,
+                    ),
                     None => self.tree.tiles.insert_tab_tile(vec![pane_id]),
                 });
-                self.rebuild_dock_layout();
+                self.rebuild_dock_layout_with(slots);
             }
             DockEdge::Bottom => {
                 if let Some(bottom_tree) = &mut self.bottom_tree {
                     let pane_id = bottom_tree.tiles.insert_pane(Pane::Panel(id.to_owned()));
                     if let Some(root) = bottom_tree.root {
-                        bottom_tree.root =
-                            Some(push_to_tabs_in(&mut bottom_tree.tiles, root, pane_id));
+                        bottom_tree.root = Some(if new_slot {
+                            push_to_linear_slot(
+                                &mut bottom_tree.tiles,
+                                root,
+                                pane_id,
+                                egui_tiles::LinearDir::Horizontal,
+                            )
+                        } else {
+                            push_to_edge_slot(
+                                &mut bottom_tree.tiles,
+                                root,
+                                pane_id,
+                                egui_tiles::LinearDir::Horizontal,
+                            )
+                        });
                     } else {
                         bottom_tree.root = Some(bottom_tree.tiles.insert_tab_tile(vec![pane_id]));
                     }
@@ -394,10 +478,11 @@ impl Workspace {
         self.hidden.remove(id);
 
         if let Some(target_tile) = find_panel_tile(&self.tree.tiles, target_id) {
+            let mut slots = self.resolve_slots_mut();
             let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id.to_owned()));
             let container = insert_into_tab_with(&mut self.tree, target_tile, pane_id);
-            self.update_slot_after_tab_wrap(target_tile, container);
-            self.rebuild_dock_layout();
+            update_slot_after_tab_wrap(&mut slots, target_tile, container);
+            self.rebuild_dock_layout_with(slots);
             if let Some(edge) = self.panel_dock_edge(target_id) {
                 self.last_location
                     .insert(id.to_owned(), PanelLocation::Docked(edge));
@@ -421,28 +506,6 @@ impl Workspace {
         }
 
         false
-    }
-
-    fn update_slot_after_tab_wrap(
-        &mut self,
-        old_tile: egui_tiles::TileId,
-        new_tile: egui_tiles::TileId,
-    ) {
-        if old_tile == new_tile {
-            return;
-        }
-        if self.center_tile == old_tile {
-            self.center_tile = new_tile;
-        }
-        if self.leading_tile == Some(old_tile) {
-            self.leading_tile = Some(new_tile);
-        }
-        if self.trailing_tile == Some(old_tile) {
-            self.trailing_tile = Some(new_tile);
-        }
-        if self.top_tile == Some(old_tile) {
-            self.top_tile = Some(new_tile);
-        }
     }
 
     /// Float panel `id` as an independent egui viewport (native window).
@@ -535,10 +598,6 @@ impl Workspace {
         let canvas = tiles.insert_pane(Pane::Canvas);
         self.tree = egui_tiles::Tree::new(egui::Id::unique("ticad_dock"), canvas, tiles);
         self.bottom_tree = None;
-        self.center_tile = canvas;
-        self.leading_tile = None;
-        self.trailing_tile = None;
-        self.top_tile = None;
         self.floating.clear();
         self.hidden.clear();
         self.last_location.clear();
@@ -657,25 +716,8 @@ impl Workspace {
 
         if let Some(tile_id) = find_panel_tile(&self.tree.tiles, id) {
             remove_tile_from(&mut self.tree.tiles, tile_id);
-            if let Some(slot) = self.leading_tile
-                && is_empty_container(&self.tree.tiles, slot)
-            {
-                self.tree.tiles.remove(slot);
-                self.leading_tile = None;
-            }
-            if let Some(slot) = self.trailing_tile
-                && is_empty_container(&self.tree.tiles, slot)
-            {
-                self.tree.tiles.remove(slot);
-                self.trailing_tile = None;
-            }
-            if let Some(slot) = self.top_tile
-                && is_empty_container(&self.tree.tiles, slot)
-            {
-                self.tree.tiles.remove(slot);
-                self.top_tile = None;
-            }
-            self.rebuild_dock_layout();
+            let slots = self.resolve_slots_mut();
+            self.rebuild_dock_layout_with(slots);
         }
 
         if let Some(bottom_tree) = &mut self.bottom_tree
@@ -691,24 +733,97 @@ impl Workspace {
         }
     }
 
-    fn rebuild_dock_layout(&mut self) {
-        let center_col = match self.top_tile {
+    fn resolve_slots(&self) -> Option<DockSlots> {
+        let canvas_tile = find_canvas_tile(&self.tree.tiles)?;
+        let root = self.tree.root?;
+
+        let (leading, center_col, trailing) = match self.tree.tiles.get(root) {
+            Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(lin)))
+                if lin.dir == egui_tiles::LinearDir::Horizontal =>
+            {
+                if let Some(idx) = lin
+                    .children
+                    .iter()
+                    .position(|&c| subtree_contains(&self.tree.tiles, c, canvas_tile))
+                {
+                    let leading = lin.children[..idx]
+                        .iter()
+                        .copied()
+                        .find(|&c| !is_empty_container(&self.tree.tiles, c));
+                    let trailing = lin.children[idx + 1..]
+                        .iter()
+                        .copied()
+                        .find(|&c| !is_empty_container(&self.tree.tiles, c));
+                    (leading, lin.children[idx], trailing)
+                } else {
+                    (None, root, None)
+                }
+            }
+            _ => (None, root, None),
+        };
+
+        let (top, center) = match self.tree.tiles.get(center_col) {
+            Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(lin)))
+                if lin.dir == egui_tiles::LinearDir::Vertical =>
+            {
+                if let Some(idx) = lin
+                    .children
+                    .iter()
+                    .position(|&c| subtree_contains(&self.tree.tiles, c, canvas_tile))
+                {
+                    let top = lin.children[..idx]
+                        .iter()
+                        .copied()
+                        .find(|&c| !is_empty_container(&self.tree.tiles, c));
+                    (top, lin.children[idx])
+                } else {
+                    (None, center_col)
+                }
+            }
+            _ => (None, center_col),
+        };
+
+        Some(DockSlots {
+            leading,
+            top,
+            center,
+            trailing,
+        })
+    }
+
+    fn resolve_slots_mut(&mut self) -> DockSlots {
+        if let Some(slots) = self.resolve_slots() {
+            slots
+        } else {
+            let canvas = find_canvas_tile(&self.tree.tiles)
+                .unwrap_or_else(|| self.tree.tiles.insert_pane(Pane::Canvas));
+            DockSlots {
+                leading: None,
+                top: None,
+                center: canvas,
+                trailing: None,
+            }
+        }
+    }
+
+    fn rebuild_dock_layout_with(&mut self, slots: DockSlots) {
+        let center_col = match slots.top {
             Some(top) => {
                 let mut lin =
-                    egui_tiles::Linear::new(egui_tiles::LinearDir::Vertical, vec![top, self.center_tile]);
+                    egui_tiles::Linear::new(egui_tiles::LinearDir::Vertical, vec![top, slots.center]);
                 lin.shares.set_share(top, 1.0);
-                lin.shares.set_share(self.center_tile, 5.0);
+                lin.shares.set_share(slots.center, 5.0);
                 self.tree.tiles.insert_container(lin)
             }
-            None => self.center_tile,
+            None => slots.center,
         };
 
         let mut row_children = Vec::new();
-        if let Some(leading) = self.leading_tile {
+        if let Some(leading) = slots.leading {
             row_children.push((leading, 1.0));
         }
         row_children.push((center_col, 6.0));
-        if let Some(trailing) = self.trailing_tile {
+        if let Some(trailing) = slots.trailing {
             row_children.push((trailing, 1.0));
         }
 
@@ -725,6 +840,28 @@ impl Workspace {
     }
 }
 
+fn update_slot_after_tab_wrap(
+    slots: &mut DockSlots,
+    old_tile: egui_tiles::TileId,
+    new_tile: egui_tiles::TileId,
+) {
+    if old_tile == new_tile {
+        return;
+    }
+    if slots.center == old_tile {
+        slots.center = new_tile;
+    }
+    if slots.leading == Some(old_tile) {
+        slots.leading = Some(new_tile);
+    }
+    if slots.trailing == Some(old_tile) {
+        slots.trailing = Some(new_tile);
+    }
+    if slots.top == Some(old_tile) {
+        slots.top = Some(new_tile);
+    }
+}
+
 fn push_to_tabs_in(
     tiles: &mut egui_tiles::Tiles<Pane>,
     target: egui_tiles::TileId,
@@ -738,6 +875,67 @@ fn push_to_tabs_in(
     } else {
         tiles.insert_tab_tile(vec![target, pane_id])
     }
+}
+
+fn push_to_linear_slot(
+    tiles: &mut egui_tiles::Tiles<Pane>,
+    target: egui_tiles::TileId,
+    pane_id: egui_tiles::TileId,
+    dir: egui_tiles::LinearDir,
+) -> egui_tiles::TileId {
+    if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(lin))) =
+        tiles.get_mut(target)
+        && lin.dir == dir
+    {
+        lin.add_child(pane_id);
+        target
+    } else {
+        tiles.insert_container(egui_tiles::Linear::new(dir, vec![target, pane_id]))
+    }
+}
+
+fn push_to_edge_slot(
+    tiles: &mut egui_tiles::Tiles<Pane>,
+    target: egui_tiles::TileId,
+    pane_id: egui_tiles::TileId,
+    split_dir: egui_tiles::LinearDir,
+) -> egui_tiles::TileId {
+    match tiles.get(target) {
+        Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) => {
+            if tabs.children.len() < MAX_PANELS_PER_TAB_GROUP {
+                push_to_tabs_in(tiles, target, pane_id)
+            } else {
+                push_to_linear_slot(tiles, target, pane_id, split_dir)
+            }
+        }
+        Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(lin)))
+            if lin.dir == split_dir =>
+        {
+            if let Some(&last) = lin.children.last() {
+                let replacement = push_to_edge_slot(tiles, last, pane_id, split_dir);
+                if replacement == last {
+                    return target;
+                }
+                if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(lin_mut))) =
+                    tiles.get_mut(target)
+                    && let Some(slot) = lin_mut.children.last_mut()
+                {
+                    *slot = replacement;
+                }
+                target
+            } else {
+                push_to_linear_slot(tiles, target, pane_id, split_dir)
+            }
+        }
+        _ => tiles.insert_tab_tile(vec![target, pane_id]),
+    }
+}
+
+fn find_canvas_tile(tiles: &egui_tiles::Tiles<Pane>) -> Option<egui_tiles::TileId> {
+    tiles.iter().find_map(|(tile_id, tile)| match tile {
+        egui_tiles::Tile::Pane(Pane::Canvas) => Some(*tile_id),
+        _ => None,
+    })
 }
 
 fn find_panel_tile(tiles: &egui_tiles::Tiles<Pane>, id: &str) -> Option<egui_tiles::TileId> {
