@@ -63,6 +63,7 @@ pub struct Registry {
     entries: BTreeMap<String, Entry>,
     aliases: BTreeMap<String, String>,
     units: UnitsHandle,
+    repeat: crate::repeat::RepeatState,
     appearance: AppearanceHandle,
     keymap: KeymapHandle,
     prefs: PrefsHandle,
@@ -169,9 +170,17 @@ impl Registry {
         self.entries.values().map(|e| (&e.spec, &e.palette, e.enabled.as_ref()))
     }
 
+    /// The most recent repeatable command invoked through this registry, if any.
+    pub fn last_repeatable(&self) -> Option<crate::repeat::RecordedCommand> {
+        self.repeat.last()
+    }
+
     /// Ok when the command exists and can run now; otherwise the reason.
     pub fn enabled(&self, id: &str, engine: &Engine) -> Result<(), String> {
         let e = self.resolve(id).ok_or_else(|| self.unknown(id))?;
+        if e.spec.id == "edit.repeat" && self.repeat.last().is_none() {
+            return Err("nothing to repeat".into());
+        }
         e.enabled.as_ref().map_or(Ok(()), |f| f(engine))
     }
 
@@ -203,6 +212,12 @@ impl Registry {
         if let Some(Err(why)) = e.enabled.as_ref().map(|f| f(engine)) {
             return Reply::error(format!("{}: not available: {why}", e.spec.id));
         }
+        if e.spec.id == "edit.repeat" {
+            let Some(last) = self.repeat.last() else {
+                return Reply::error("edit.repeat: not available: nothing to repeat");
+            };
+            return self.invoke(engine, &last.id, last.params);
+        }
         // The command is one commit scope: its operations are one history entry titled with the
         // command, or none (rolled back) when it fails.
         // The entry is titled with the command's title and its canonical tl line, so two runs of
@@ -227,6 +242,13 @@ impl Registry {
                 s.abort_scope(mark);
             } else {
                 s.end_scope(&title);
+            }
+        }
+        if !reply.is_error {
+            if matches!(e.spec.id.as_str(), "board.open" | "board.new") {
+                self.repeat.clear();
+            } else if !e.spec.read_only && crate::repeat::is_repeatable(&e.spec.id) {
+                self.repeat.record(&e.spec.id, &bound);
             }
         }
         reply

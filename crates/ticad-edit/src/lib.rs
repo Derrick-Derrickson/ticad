@@ -16,6 +16,7 @@ pub mod prefs;
 pub mod pick;
 pub mod props;
 pub mod registry;
+pub mod repeat;
 pub mod selection;
 pub mod state;
 pub mod theme;
@@ -30,6 +31,7 @@ pub use context::{context_menu, tooltip, ContextMenu, ContextMenuItem, ContextSp
 pub use params::{ParamSpec, ParamType};
 pub use pick::{pick, Candidate, Filter};
 pub use registry::{CommandSpec, Handler, Registry};
+pub use repeat::{RecordedCommand, RepeatState};
 pub use selection::{Selection, SelectionChanged, SelectionFilter, SelectionListener};
 pub use state::{EditorState, RuleMode, ViewState};
 pub use theme::{ThemeHandle, ThemePreference};

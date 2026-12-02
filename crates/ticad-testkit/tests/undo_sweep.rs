@@ -48,6 +48,7 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("rules.reload", "re-reads the project files from disk: it adopts an outside edit, not a ticad change"),
     ("edit.undo", "history command: it moves through the history"),
     ("edit.redo", "history command: it moves through the history"),
+    ("edit.repeat", "re-invokes the last repeatable command, which is already swept directly"),
     ("checkpoint.", "history command: it names a point in the history"),
     ("history.", "history command: it lists or jumps through the history"),
     ("route.begin", "starts an interactive route, which the history does not hold: the sweep does not leave a route open"),
