@@ -177,9 +177,11 @@ fn history_limits_bound_age_and_size_and_gc_blobs() {
     assert_eq!(blob_count, 1);
 
     // Now test max_bytes: each distinct compressed blob is ~50-70 bytes.
+    // Set the limit to hold two blobs but not three.
     let blob_size = newest.compressed_bytes;
+    let max_bytes = blob_size * 2 + 20;
     hist.set_limits(HistoryLimits {
-        max_bytes: Some(blob_size * 2),
+        max_bytes: Some(max_bytes),
         max_age_secs: None,
         max_entries: None,
     });
@@ -189,17 +191,18 @@ fn history_limits_bound_age_and_size_and_gc_blobs() {
     now.store(1_102_000, Ordering::Relaxed);
     let e3 = hist.record("(kicad_pcb (title \"third-unique-blob\"))\n", HistoryKind::Save).unwrap();
 
+    assert!(e2.compressed_bytes + e3.compressed_bytes <= max_bytes);
+    assert!(newest.compressed_bytes + e2.compressed_bytes + e3.compressed_bytes > max_bytes);
+
     let list = hist.list().unwrap();
-    assert!(list.len() <= 2);
+    assert_eq!(list.len(), 2);
     assert_eq!(list[0].id, e3.id);
-    if list.len() == 2 {
-        assert_eq!(list[1].id, e2.id);
-    }
+    assert_eq!(list[1].id, e2.id);
     let total_blob_bytes: u64 = std::fs::read_dir(hist.dir().join("blobs"))
         .unwrap()
         .map(|r| r.unwrap().metadata().unwrap().len())
         .sum();
-    assert!(total_blob_bytes <= blob_size * 2);
+    assert!(total_blob_bytes <= max_bytes);
 }
 
 #[test]

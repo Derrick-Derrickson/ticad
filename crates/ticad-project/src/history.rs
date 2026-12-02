@@ -88,6 +88,9 @@ impl HistoryEntry {
 }
 
 /// Retention limits that keep the local history directory bounded.
+///
+/// Note: `HistoryLimits::default()` sets `max_bytes` to 50 MiB; wiring these limits to a user
+/// preference or project setting is deferred to a later task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HistoryLimits {
     /// Maximum total compressed blob bytes retained (`None` = unlimited).
@@ -527,7 +530,14 @@ fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), HistoryError> {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
-        std::fs::rename(&tmp, path)
+        std::fs::rename(&tmp, path)?;
+        #[cfg(unix)]
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
+            && let Ok(dir) = std::fs::File::open(parent)
+        {
+            dir.sync_all()?;
+        }
+        Ok(())
     })();
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp);
