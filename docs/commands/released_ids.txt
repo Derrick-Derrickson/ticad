@@ -129,3 +129,8 @@ prefs.reset
 prefs.set
 edit.copy
 edit.copy_data
+edit.lock
+edit.unlock
+setup.get
+setup.origin
+setup.set
