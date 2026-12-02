@@ -192,6 +192,9 @@ fn reflect_round_trip_existing_kinds() {
         ("Post_Machining_Top", "counterbore,size:1mm,depth:0.5mm,angle:0"),
         ("Post_Machining_Bottom", "countersink,size:1mm,depth:0.5mm,angle:90"),
         ("Test_Point", "assembly:B.Cu"),
+        ("Anti_Pad", "F.Cu:circle:1.4mm"),
+        ("Thermal_Shape", "F.Cu:rect:1.6x1.2mm"),
+        ("Keepout_Shape", "F.Cu:oval:1.8x1.2mm"),
     ] {
         v.set(k, Value::Str(val.into())).unwrap();
     }
@@ -226,6 +229,9 @@ fn reflect_round_trip_existing_kinds() {
         ("Post_Machining_Top", "counterbore,size:1mm,depth:0.5mm,angle:0"),
         ("Post_Machining_Bottom", "countersink,size:1mm,depth:0.5mm,angle:90"),
         ("Test_Point", "assembly:B.Cu"),
+        ("Anti_Pad", "F.Cu:circle:1.4mm"),
+        ("Thermal_Shape", "F.Cu:rect:1.6x1.2mm"),
+        ("Keepout_Shape", "F.Cu:oval:1.8x1.2mm"),
     ] {
         p.set(k, Value::Str(val.into())).unwrap();
     }

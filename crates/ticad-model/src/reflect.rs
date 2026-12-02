@@ -524,12 +524,18 @@ fn extra_slot_ref(e: &LayerExtra, kind: ExtraKind) -> Option<&LayerShape> {
     }
 }
 
+/// Formats a corner or chamfer ratio to 6 decimal places (lossy compared to the file format's full `f64`).
 fn fmt_ratio(x: f64) -> String {
     let s = format!("{x:.6}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s.is_empty() || s == "-0" { "0".to_owned() } else { s.to_owned() }
 }
 
+/// Formats a `LayerShape` for `object.get`.
+///
+/// Lossy for `Trapezoid`, `RoundRectAbs`, and `Custom` (which can only come from hand-edited files):
+/// they read back as `rect:...` (matching `padstack::shape_value`), so writing that value back
+/// turns them into a `rect`.
 fn format_layer_shape(s: &LayerShape) -> String {
     let size = if s.size.0 == s.size.1 { fmt_mm(s.size.0) } else { format!("{}x{}", fmt_mm(s.size.0), fmt_mm(s.size.1)) };
     match &s.shape {
@@ -568,7 +574,7 @@ fn parse_shape_size(property: &'static str, s: &str) -> Result<(Nm, Nm), ValueEr
 }
 
 fn parse_ratio(property: &'static str, s: &str) -> Result<f64, ValueError> {
-    s.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(|| invalid(property, s))
+    s.parse::<f64>().ok().filter(|v| v.is_finite() && (0.0..=0.5).contains(v)).ok_or_else(|| invalid(property, s))
 }
 
 fn parse_layer_shape(property: &'static str, spec: &str) -> Result<LayerShape, ValueError> {
@@ -583,12 +589,16 @@ fn parse_layer_shape(property: &'static str, spec: &str) -> Result<LayerShape, V
             (PadShape::ChamferedRect { rratio: parse_ratio(property, rr)?, chamfer_ratio: parse_ratio(property, cr)?, corners: 0 }, sz)
         }
         ["chamfered_rect", sz, rr, cr, c] => {
-            let corners = c.parse::<u8>().map_err(|_| invalid(property, spec))?;
+            let corners = c.parse::<u8>().ok().filter(|&v| v <= 15).ok_or_else(|| invalid(property, spec))?;
             (PadShape::ChamferedRect { rratio: parse_ratio(property, rr)?, chamfer_ratio: parse_ratio(property, cr)?, corners }, sz)
         }
         _ => return Err(invalid(property, spec)),
     };
-    Ok(LayerShape { shape, size: parse_shape_size(property, sz)? })
+    let size = parse_shape_size(property, sz)?;
+    if matches!(shape, PadShape::Circle) && size.0 != size.1 {
+        return Err(invalid(property, spec));
+    }
+    Ok(LayerShape { shape, size })
 }
 
 fn extra_shapes_set(property: &'static str, ps: &mut Padstack, kind: ExtraKind, s: &str) -> Result<(), ValueError> {
@@ -1191,5 +1201,21 @@ impl Reflect for Leader {
             ro_uuid!(),
         ];
         &P
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_layer_shape_rejects_out_of_range_values() {
+        assert!(parse_layer_shape("Anti_Pad", "circle:1.6x1.2").is_err());
+        assert!(parse_layer_shape("Anti_Pad", "circle:1.4x1.4").is_ok());
+        assert!(parse_layer_shape("Anti_Pad", "roundrect:1.5:0.51").is_err());
+        assert!(parse_layer_shape("Anti_Pad", "roundrect:1.5:0.5").is_ok());
+        assert!(parse_layer_shape("Anti_Pad", "chamfered_rect:2x1.5:0.2:0.51:15").is_err());
+        assert!(parse_layer_shape("Anti_Pad", "chamfered_rect:2x1.5:0.2:0.5:15").is_ok());
+        assert!(parse_layer_shape("Anti_Pad", "chamfered_rect:2x1.5:0.2:0.1:16").is_err());
     }
 }
