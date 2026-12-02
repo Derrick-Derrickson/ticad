@@ -1,5 +1,6 @@
 //! wgpu renderer: uploads a [`Scene`] once, renders any [`View`] offscreen.
 
+use crate::classes::ClassUniform;
 use crate::scene::{Capsule, Scene, SceneLayer};
 use crate::view::{Image, View};
 use std::sync::{Arc, OnceLock};
@@ -7,7 +8,7 @@ pub use ticad_gpu::device::DeviceKind;
 use wgpu::util::DeviceExt;
 
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const U_STRIDE: u64 = 256;
+const U_STRIDE: u64 = 512;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -20,6 +21,7 @@ pub(crate) struct LayerU {
     pub(crate) hl_net: u32,
     pub(crate) dim_others: f32,
     pub(crate) aa_mode: u32,
+    pub(crate) classes: [ClassUniform; 16],
 }
 
 #[repr(C)]
@@ -35,6 +37,7 @@ pub(crate) struct CompU {
 pub(crate) struct TriVertex {
     pub(crate) p: [f32; 2],
     pub(crate) net: u32,
+    pub(crate) class: u32,
 }
 
 /// Shared GPU device + pipelines. Cheap to clone.
@@ -75,7 +78,10 @@ struct GpuLayer {
     key: SceneLayer,
     generation: u64,
     caps: Option<(wgpu::Buffer, u32)>,
+    outline_caps: Option<(wgpu::Buffer, u32)>,
     tris: Option<(wgpu::Buffer, u32)>,
+    classes_present: u32,
+    outline_classes_present: u32,
     tiles: Vec<crate::cull::Tile>,
 }
 
@@ -107,32 +113,52 @@ impl GpuScene {
 
     pub(crate) fn layer_has_geom(&self, idx: usize) -> bool {
         let l = &self.layers[idx];
-        l.caps.is_some() || l.tris.is_some()
+        l.caps.is_some() || l.tris.is_some() || l.outline_caps.is_some()
+    }
+
+    pub(crate) fn layer_classes_present(&self, idx: usize) -> u32 {
+        self.layers[idx].classes_present
     }
 
     pub(crate) fn layer_generation(&self, idx: usize) -> u64 {
         self.layers[idx].generation
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn set_layer(
         &mut self,
         key: SceneLayer,
         caps: Option<(wgpu::Buffer, u32)>,
+        outline_caps: Option<(wgpu::Buffer, u32)>,
         tris: Option<(wgpu::Buffer, u32)>,
+        classes_present: u32,
+        outline_classes_present: u32,
         tiles: Vec<crate::cull::Tile>,
     ) {
         let layer_gen = next_layer_gen();
         if let Some(pos) = self.layer_index(key) {
-            if caps.is_none() && tris.is_none() {
+            if caps.is_none() && tris.is_none() && outline_caps.is_none() {
                 self.layers.remove(pos);
             } else {
                 self.layers[pos].caps = caps;
+                self.layers[pos].outline_caps = outline_caps;
                 self.layers[pos].tris = tris;
+                self.layers[pos].classes_present = classes_present;
+                self.layers[pos].outline_classes_present = outline_classes_present;
                 self.layers[pos].tiles = tiles;
                 self.layers[pos].generation = layer_gen;
             }
-        } else if caps.is_some() || tris.is_some() {
-            self.layers.push(GpuLayer { key, generation: layer_gen, caps, tris, tiles });
+        } else if caps.is_some() || tris.is_some() || outline_caps.is_some() {
+            self.layers.push(GpuLayer {
+                key,
+                generation: layer_gen,
+                caps,
+                outline_caps,
+                tris,
+                classes_present,
+                outline_classes_present,
+                tiles,
+            });
         }
         self.generation = NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed);
     }
@@ -219,12 +245,24 @@ impl Gpu {
                     });
                     (b, ordered.len() as u32)
                 });
+                let outline_caps = (!g.outline_caps.is_empty()).then(|| {
+                    let b = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("outline_caps"),
+                        contents: bytemuck::cast_slice(&g.outline_caps),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    });
+                    (b, g.outline_caps.len() as u32)
+                });
                 let tris = (!g.tris.is_empty()).then(|| {
                     let mut v: Vec<TriVertex> = Vec::with_capacity(tile_idx.tri_order.len() * 3);
                     for &t_i in &tile_idx.tri_order {
                         let base = (t_i as usize) * 3;
                         for k in 0..3 {
-                            v.push(TriVertex { p: g.tris[base + k], net: g.tri_nets[base + k] });
+                            v.push(TriVertex {
+                                p: g.tris[base + k],
+                                net: g.tri_nets[base + k],
+                                class: g.tri_classes[base + k],
+                            });
                         }
                     }
                     let b = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -234,7 +272,16 @@ impl Gpu {
                     });
                     (b, v.len() as u32)
                 });
-                GpuLayer { key: *k, generation: next_layer_gen(), caps, tris, tiles: tile_idx.tiles.clone() }
+                GpuLayer {
+                    key: *k,
+                    generation: next_layer_gen(),
+                    caps,
+                    outline_caps,
+                    tris,
+                    classes_present: g.classes_present,
+                    outline_classes_present: g.outline_classes_present,
+                    tiles: tile_idx.tiles.clone(),
+                }
             })
             .collect();
         GpuScene { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), last_rev: scene.last_rev, layers }
@@ -279,6 +326,7 @@ impl Gpu {
         let sample_count = view.antialiasing.sample_count();
         let aa_mode = view.antialiasing.shader_mode();
         let mut udata = vec![0u8; (order.len().max(1) as u64 * U_STRIDE) as usize];
+        let class_uniforms = view.classes.to_uniforms();
         for (slot, (_, color)) in order.iter().enumerate() {
             let lu = LayerU {
                 origin,
@@ -289,6 +337,7 @@ impl Gpu {
                 hl_net: view.highlight_net,
                 dim_others: view.dim_others,
                 aa_mode,
+                classes: class_uniforms,
             };
             let off = slot * U_STRIDE as usize;
             udata[off..off + std::mem::size_of::<LayerU>()].copy_from_slice(bytemuck::bytes_of(&lu));
@@ -334,10 +383,11 @@ impl Gpu {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            let outline_mask = view.classes.outline_mask();
             for (slot, (li, _)) in order.iter().enumerate() {
                 let l = &scene.layers[*li];
                 pass.set_bind_group(0, &bg, &[(slot as u64 * U_STRIDE) as u32]);
-                stats.add_assign(self.draw_gpu_layer(&mut pass, l, cull_params, sample_count));
+                stats.add_assign(self.draw_gpu_layer(&mut pass, l, cull_params, sample_count, outline_mask));
             }
         }
         self.queue.submit([enc.finish()]);
@@ -350,6 +400,7 @@ impl Gpu {
         l: &'a GpuLayer,
         cull: Option<([f32; 4], f32)>,
         sample_count: u32,
+        outline_mask: u32,
     ) -> crate::cull::DrawStats {
         let mut stats = crate::cull::DrawStats {
             caps_total: l.caps.as_ref().map_or(0, |(_, n)| *n as u64),
@@ -419,6 +470,13 @@ impl Gpu {
                 pass.draw(0..6, 0..*n);
             }
         }
+        if (l.outline_classes_present & outline_mask) != 0
+            && let Some((buf, n)) = &l.outline_caps
+        {
+            pass.set_pipeline(self.inner.cap(sample_count));
+            pass.set_vertex_buffer(0, buf.slice(..));
+            pass.draw(0..6, 0..*n);
+        }
         stats
     }
 
@@ -485,7 +543,8 @@ impl Gpu {
             lu.origin[0] + w_mm + margin,
             lu.origin[1] + h_mm + margin,
         ];
-        let _ = self.draw_gpu_layer(&mut pass, l, Some((view_bounds_mm, lu.px_mm)), sample_count);
+        let outline_mask = outline_mask_from_uniforms(&lu.classes);
+        let _ = self.draw_gpu_layer(&mut pass, l, Some((view_bounds_mm, lu.px_mm)), sample_count, outline_mask);
     }
 
     pub(crate) fn encode_composite_pass(
@@ -624,6 +683,16 @@ impl Target {
     }
 }
 
+fn outline_mask_from_uniforms(classes: &[ClassUniform; 16]) -> u32 {
+    let mut mask = 0u32;
+    for (i, c) in classes.iter().take(crate::classes::ObjectClass::COUNT).enumerate() {
+        if c.visible != 0 && c.opacity > 0.0 && c.outline != 0 {
+            mask |= 1u32 << i;
+        }
+    }
+    mask
+}
+
 fn build_layer_pipelines(
     d: &wgpu::Device,
     shader: &wgpu::ShaderModule,
@@ -632,7 +701,7 @@ fn build_layer_pipelines(
     sample_count: u32,
 ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
     let ms = wgpu::MultisampleState { count: sample_count, mask: !0, alpha_to_coverage_enabled: false };
-    let cap_attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Uint32];
+    let cap_attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Uint32, 4 => Uint32];
     let cap = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("capsules"),
         layout: Some(layout),
@@ -658,7 +727,7 @@ fn build_layer_pipelines(
         multiview_mask: None,
         cache: None,
     });
-    let tri_attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint32];
+    let tri_attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint32, 2 => Uint32];
     let tri = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("triangles"),
         layout: Some(layout),
