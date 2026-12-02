@@ -1,0 +1,362 @@
+//! Headless tool framework: `Tool` trait, abstract `Input`, `Overlay` preview data,
+//! `Schema` for tool options, and `ToolStack` for active-tool management (ARCH_UI_006).
+
+use crate::params::ParamSpec;
+use ticad_core::Snapshot;
+use ticad_engine::command::{Params, Value};
+use ticad_model::units::{Nm, Point};
+
+/// Mouse button for pointer input events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+}
+
+/// Modifier keys held during an input event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+}
+
+impl Modifiers {
+    pub const NONE: Modifiers = Modifiers { shift: false, ctrl: false, alt: false };
+
+    pub fn any(self) -> bool {
+        self.shift || self.ctrl || self.alt
+    }
+}
+
+/// Abstract keyboard keys consumed by tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Escape,
+    Enter,
+    Backspace,
+    Delete,
+    Tab,
+    Up,
+    Down,
+    Left,
+    Right,
+    Char(char),
+}
+
+/// Abstract input event consumed by tools (mouse, keyboard, typed coordinates, or agents).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input {
+    PointerMove { point: Point, modifiers: Modifiers },
+    PointerDown { point: Point, button: MouseButton, modifiers: Modifiers },
+    PointerUp { point: Point, button: MouseButton, modifiers: Modifiers },
+    /// Direct board-space point confirmation (e.g. typed coordinates or agent step).
+    Point(Point),
+    Key { key: Key, modifiers: Modifiers },
+    /// Typed value or tool-option update.
+    Value { name: String, value: Value },
+}
+
+/// RGBA color for overlay preview primitives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverlayColor {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl OverlayColor {
+    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self { r, g, b, a }
+    }
+
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b, a: 255 }
+    }
+}
+
+/// Pure-data geometry primitive emitted by a tool's `preview()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OverlayPrimitive {
+    Line { a: Point, b: Point, width_nm: Nm, color: OverlayColor },
+    Polyline { points: Vec<Point>, closed: bool, width_nm: Nm, color: OverlayColor },
+    Rect { a: Point, b: Point, filled: bool, color: OverlayColor },
+    Circle { center: Point, radius: Nm, filled: bool, color: OverlayColor },
+    Arc { start: Point, mid: Point, end: Point, width_nm: Nm, color: OverlayColor },
+    Marker { at: Point, label: Option<String>, color: OverlayColor },
+    Text { at: Point, text: String, color: OverlayColor },
+}
+
+/// Preview geometry returned by a tool; plain data with no drawing calls.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Overlay {
+    pub primitives: Vec<OverlayPrimitive>,
+}
+
+impl Overlay {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.primitives.is_empty()
+    }
+
+    pub fn push(&mut self, primitive: OverlayPrimitive) {
+        self.primitives.push(primitive);
+    }
+
+    pub fn extend(&mut self, other: Overlay) {
+        self.primitives.extend(other.primitives);
+    }
+}
+
+/// Per-tool options schema used to build the tool options bar.
+#[derive(Clone, Debug, Default)]
+pub struct Schema {
+    pub options: Vec<ParamSpec>,
+}
+
+impl Schema {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.options.is_empty()
+    }
+
+    pub fn with(mut self, spec: ParamSpec) -> Self {
+        self.options.push(spec);
+        self
+    }
+}
+
+/// A registry command invocation emitted by a tool when a step is confirmed or finished.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolCommand {
+    pub id: String,
+    pub params: Params,
+}
+
+impl ToolCommand {
+    pub fn new(id: impl Into<String>, params: Params) -> Self {
+        Self { id: id.into(), params }
+    }
+}
+
+/// Lifecycle outcome of a single tool step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolOutcome {
+    /// Tool stays active on the stack.
+    #[default]
+    Continue,
+    /// Tool completed its operation and should be popped.
+    Finish,
+    /// Tool cancelled and should be popped.
+    Cancel,
+}
+
+/// Result of activating, stepping, cancelling, or finishing a tool.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToolStep {
+    pub commands: Vec<ToolCommand>,
+    pub outcome: ToolOutcome,
+    pub status_hint: Option<String>,
+}
+
+impl ToolStep {
+    pub fn cont() -> Self {
+        Self { commands: Vec::new(), outcome: ToolOutcome::Continue, status_hint: None }
+    }
+
+    pub fn emit(command: ToolCommand) -> Self {
+        Self { commands: vec![command], outcome: ToolOutcome::Continue, status_hint: None }
+    }
+
+    pub fn finish(commands: Vec<ToolCommand>) -> Self {
+        Self { commands, outcome: ToolOutcome::Finish, status_hint: None }
+    }
+
+    pub fn cancel() -> Self {
+        Self { commands: Vec::new(), outcome: ToolOutcome::Cancel, status_hint: None }
+    }
+
+    pub fn with_command(mut self, command: ToolCommand) -> Self {
+        self.commands.push(command);
+        self
+    }
+
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.status_hint = Some(hint.into());
+        self
+    }
+}
+
+/// Headless interactive tool state machine (select, move, route, draw, measure).
+pub trait Tool: Send + Sync {
+    /// Stable tool identifier (e.g. `"select"`, `"move"`, `"route"`, `"draw.line"`, `"measure"`).
+    fn id(&self) -> &str;
+
+    /// Human-readable tool title.
+    fn title(&self) -> &str {
+        self.id()
+    }
+
+    /// Called when the tool becomes active on the stack.
+    fn activate(&mut self, _snapshot: &Snapshot) -> ToolStep {
+        ToolStep::cont()
+    }
+
+    /// Consume an abstract input event against the current board snapshot.
+    fn on_input(&mut self, input: &Input, snapshot: &Snapshot) -> ToolStep;
+
+    /// Pure-data preview geometry for the overlay pass.
+    fn preview(&self) -> Overlay {
+        Overlay::default()
+    }
+
+    /// Declared per-tool options.
+    fn options(&self) -> Schema {
+        Schema::default()
+    }
+
+    /// Remove the last point or segment without cancelling the tool.
+    /// Returns `true` if a step was undone.
+    fn step_back(&mut self) -> bool {
+        false
+    }
+
+    /// Cancel the current operation (e.g. on Escape). Return `ToolOutcome::Continue` if an
+    /// in-progress operation was cleared while staying in the tool, or `ToolOutcome::Cancel`
+    /// if the tool was idle and should be popped.
+    fn cancel(&mut self) -> ToolStep {
+        ToolStep::cancel()
+    }
+
+    /// Finish the current operation and emit any final commands.
+    fn finish(&mut self, _snapshot: &Snapshot) -> ToolStep {
+        ToolStep::finish(Vec::new())
+    }
+}
+
+/// Stack of active tools with an optional default (base) tool such as selection.
+#[derive(Default)]
+pub struct ToolStack {
+    default: Option<Box<dyn Tool>>,
+    stack: Vec<Box<dyn Tool>>,
+}
+
+impl ToolStack {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Create a stack with a default base tool returned to whenever no other tool is active.
+    pub fn with_default(default: Box<dyn Tool>) -> Self {
+        Self { default: Some(default), stack: Vec::new() }
+    }
+
+    /// Push a sub-tool onto the stack and activate it.
+    pub fn push(&mut self, mut tool: Box<dyn Tool>, snapshot: &Snapshot) -> ToolStep {
+        let step = tool.activate(snapshot);
+        self.stack.push(tool);
+        self.apply_outcome(step.outcome, snapshot);
+        step
+    }
+
+    /// Replace any non-default active tool(s) with `tool` and activate it.
+    pub fn replace_top(&mut self, tool: Box<dyn Tool>, snapshot: &Snapshot) -> ToolStep {
+        self.stack.clear();
+        self.push(tool, snapshot)
+    }
+
+    /// Pop the top non-default tool, returning it if one was active.
+    pub fn pop(&mut self, snapshot: &Snapshot) -> Option<Box<dyn Tool>> {
+        let popped = self.stack.pop()?;
+        if let Some(next) = self.active_mut() {
+            let _ = next.activate(snapshot);
+        }
+        Some(popped)
+    }
+
+    /// Currently active tool (top of stack, or the default tool if the stack is empty).
+    pub fn active(&self) -> Option<&dyn Tool> {
+        self.stack.last().map(|t| t.as_ref()).or(self.default.as_deref())
+    }
+
+    /// Mutable reference to the currently active tool.
+    pub fn active_mut(&mut self) -> Option<&mut (dyn Tool + '_)> {
+        if let Some(top) = self.stack.last_mut() {
+            Some(top.as_mut())
+        } else {
+            self.default.as_mut().map(|t| t.as_mut() as &mut (dyn Tool + '_))
+        }
+    }
+
+    /// Identifier of the currently active tool, if any.
+    pub fn active_id(&self) -> Option<&str> {
+        self.active().map(Tool::id)
+    }
+
+    /// Number of active tools on the stack (including the default tool if present).
+    pub fn depth(&self) -> usize {
+        self.stack.len() + usize::from(self.default.is_some())
+    }
+
+    /// Dispatch an input event to the active tool, handling Escape cancel and Backspace step-back.
+    pub fn on_input(&mut self, input: &Input, snapshot: &Snapshot) -> ToolStep {
+        if let Input::Key { key: Key::Escape, modifiers } = input
+            && !modifiers.any()
+        {
+            return self.cancel(snapshot);
+        }
+        if let Input::Key { key: Key::Backspace, modifiers } = input
+            && !modifiers.any()
+            && self.active_mut().is_some_and(Tool::step_back)
+        {
+            return ToolStep::cont();
+        }
+        let Some(tool) = self.active_mut() else {
+            return ToolStep::cont();
+        };
+        let step = tool.on_input(input, snapshot);
+        self.apply_outcome(step.outcome, snapshot);
+        step
+    }
+
+    /// Cancel the active tool's current operation, popping it if it returns `ToolOutcome::Cancel`.
+    pub fn cancel(&mut self, snapshot: &Snapshot) -> ToolStep {
+        let Some(tool) = self.active_mut() else {
+            return ToolStep::cont();
+        };
+        let step = tool.cancel();
+        if step.outcome == ToolOutcome::Cancel {
+            self.pop(snapshot);
+        }
+        step
+    }
+
+    /// Finish the active tool's operation, popping it if it returns `Finish` or `Cancel`.
+    pub fn finish(&mut self, snapshot: &Snapshot) -> ToolStep {
+        let Some(tool) = self.active_mut() else {
+            return ToolStep::cont();
+        };
+        let step = tool.finish(snapshot);
+        self.apply_outcome(step.outcome, snapshot);
+        step
+    }
+
+    /// Current preview geometry from the active tool.
+    pub fn preview(&self) -> Overlay {
+        self.active().map_or_default(Tool::preview)
+    }
+
+    fn apply_outcome(&mut self, outcome: ToolOutcome, snapshot: &Snapshot) {
+        if matches!(outcome, ToolOutcome::Finish | ToolOutcome::Cancel) && !self.stack.is_empty() {
+            self.pop(snapshot);
+        }
+    }
+}
