@@ -410,6 +410,8 @@ pub struct Shell {
     pub(crate) frame_regions: FrameRegions,
     pub latency: ShellLatency,
     pub palette: crate::palette::CommandPalette,
+    pub menus: crate::menus::MenuChrome,
+    pub menubar_visible: bool,
 }
 
 impl Shell {
@@ -448,6 +450,8 @@ impl Shell {
             frame_regions: FrameRegions::default(),
             latency,
             palette: crate::palette::CommandPalette::new(),
+            menus: crate::menus::MenuChrome::new(),
+            menubar_visible: true,
         }
     }
 
@@ -594,27 +598,34 @@ impl Shell {
         let status_bar_h = (22.0_f32).max(self.state.ui_tokens.text_body.size + 8.0);
         let command_line_h = (24.0_f32).max(self.state.ui_tokens.text_mono.size + 8.0);
 
-        // 1. Menubar (UIG-007)
-        let r = egui::Panel::top("menubar")
-            .min_size(menubar_h)
-            .frame(bar_frame(chrome_fill))
-            .show(root, |ui| {
-                let inner = ui.scope(|ui| {
-                    if let Some(slot) = &mut self.menubar_slot {
-                        slot(ui, &mut self.state);
-                    }
+        // 1. Menubar (UIG-007, UIG-008, UIG-010)
+        if self.menubar_visible {
+            let r = egui::Panel::top("menubar")
+                .min_size(menubar_h)
+                .frame(bar_frame(chrome_fill))
+                .show(root, |ui| {
+                    let inner = ui.scope(|ui| {
+                        if let Some(slot) = &mut self.menubar_slot {
+                            slot(ui, &mut self.state);
+                        } else {
+                            self.menus.draw_menubar(ui, &mut self.state);
+                        }
+                    });
+                    crate::a11y::label_response(
+                        &inner.response,
+                        egui::accesskit::Role::MenuBar,
+                        crate::tr!("region-menubar", context: "Accessible name for the menu bar"),
+                    );
+                    inner.response.id
                 });
-                crate::a11y::label_response(
-                    &inner.response,
-                    egui::accesskit::Role::MenuBar,
-                    crate::tr!("region-menubar", context: "Accessible name for the menu bar"),
-                );
-                inner.response.id
-            });
-        self.regions.menubar = Some(r.response.rect);
-        self.frame_regions.menubar = Some(r.inner);
+            self.regions.menubar = Some(r.response.rect);
+            self.frame_regions.menubar = Some(r.inner);
+        } else {
+            self.regions.menubar = None;
+            self.frame_regions.menubar = None;
+        }
 
-        // 2. Main toolbar (UIG-007)
+        // 2. Main toolbar (UIG-007, UIG-010)
         let r = egui::Panel::top("toolbar")
             .min_size(toolbar_h)
             .frame(bar_frame(bar_alt))
@@ -622,6 +633,9 @@ impl Shell {
                 let inner = ui.scope(|ui| {
                     if let Some(slot) = &mut self.toolbar_slot {
                         slot(ui, &mut self.state);
+                    } else {
+                        self.menus
+                            .draw_toolbar(ui, &mut self.state, !self.menubar_visible);
                     }
                 });
                 crate::a11y::label_response(
@@ -717,6 +731,7 @@ impl Shell {
             let mut behavior = DockBehavior {
                 state: &mut self.state,
                 panels: &mut self.panels,
+                menus: &mut self.menus,
                 canvas_tex: None,
                 want_canvas: &mut want_bottom_canvas,
                 view_for_draw: &mut bottom_view,
@@ -754,6 +769,8 @@ impl Shell {
                 let inner = ui.scope(|ui| {
                     if let Some(slot) = &mut self.toolbox_slot {
                         slot(ui, &mut self.state);
+                    } else {
+                        self.menus.draw_toolbox(ui, &mut self.state);
                     }
                 });
                 crate::a11y::label_response(
@@ -783,6 +800,7 @@ impl Shell {
                 let mut behavior = DockBehavior {
                     state: &mut self.state,
                     panels: &mut self.panels,
+                    menus: &mut self.menus,
                     canvas_tex,
                     want_canvas: &mut want_canvas,
                     view_for_draw: &mut view_for_draw,
@@ -812,6 +830,7 @@ impl Shell {
 struct DockBehavior<'a> {
     state: &'a mut ShellState,
     panels: &'a mut HashMap<String, Box<dyn Panel>>,
+    menus: &'a mut crate::menus::MenuChrome,
     canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     want_canvas: &'a mut Option<(u32, u32)>,
     view_for_draw: &'a mut Option<View>,
@@ -866,6 +885,26 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                 *self.want_canvas = out.want_px;
                 *self.view_for_draw = out.view;
                 *self.view_changed = out.view_changed;
+
+                let menu_hotkey = ui.ctx().input_mut(|i| {
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::Menu)
+                        || i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10)
+                });
+                if out.response.secondary_clicked() {
+                    let pos = out
+                        .response
+                        .interact_pointer_pos()
+                        .unwrap_or_else(|| out.rect.center());
+                    self.menus
+                        .open_canvas_context_menu(pos, out.rect, self.state);
+                } else if menu_hotkey {
+                    let pos = ui
+                        .input(|i| i.pointer.hover_pos())
+                        .filter(|p| out.rect.contains(*p))
+                        .unwrap_or_else(|| out.rect.center());
+                    self.menus
+                        .open_canvas_context_menu(pos, out.rect, self.state);
+                }
             }
             Pane::Panel(id) => {
                 if let Some(panel) = self.panels.get_mut(id) {
@@ -878,6 +917,18 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                         egui::accesskit::Role::Region,
                         title,
                     );
+                    let panel_rect = resp.response.rect;
+                    let right_click = resp.response.secondary_clicked()
+                        || (ui.rect_contains_pointer(panel_rect)
+                            && ui.input(|i| {
+                                i.pointer.button_released(egui::PointerButton::Secondary)
+                            }));
+                    if right_click {
+                        let pos = ui
+                            .input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()))
+                            .unwrap_or_else(|| panel_rect.center());
+                        self.menus.open_panel_context_menu(pos, self.state);
+                    }
                     let entry = (id.clone(), resp.response.id);
                     if self.is_bottom {
                         self.frame_regions.bottom_panels.push(entry);
@@ -1067,6 +1118,9 @@ impl Core {
             want_canvas = wc;
             view_for_draw = vd;
             view_changed = vc;
+            shell
+                .menus
+                .draw_context_menu(root.ctx(), &mut shell.state);
             shell
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
@@ -1474,7 +1528,22 @@ impl HeadlessShell {
         live: Live,
         prefer_adapter: Option<&str>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::new_inner(board, size, live, prefer_adapter, None)
+        Self::new_inner(board, size, live, prefer_adapter, None, None)
+    }
+
+    /// Build a headless shell with a caller-supplied [`ticad_engine::Engine`].
+    pub fn new_with_engine(
+        engine: ticad_engine::Engine,
+        size: [u32; 2],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_inner(
+            None,
+            size,
+            Live::default(),
+            Some("software"),
+            None,
+            Some(engine),
+        )
     }
 
     /// Build a headless shell with an isolated private `Jobs` scheduler so concurrent tests
@@ -1489,6 +1558,7 @@ impl HeadlessShell {
             Live::default(),
             None,
             Some(Arc::new(ticad_core::jobs::Jobs::new(2))),
+            None,
         )
     }
 
@@ -1498,9 +1568,10 @@ impl HeadlessShell {
         live: Live,
         prefer_adapter: Option<&str>,
         private_jobs: Option<Arc<ticad_core::jobs::Jobs>>,
+        custom_engine: Option<ticad_engine::Engine>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let gpu = Gpu::new(prefer_adapter)?;
-        let mut engine = ticad_dsl::front_end_engine();
+        let mut engine = custom_engine.unwrap_or_else(ticad_dsl::front_end_engine);
         if let Some(jobs) = private_jobs {
             engine.set_jobs(jobs);
         }

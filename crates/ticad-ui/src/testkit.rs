@@ -303,6 +303,22 @@ impl UiTestKit {
     pub fn new(board: Option<&Path>, size: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
         let headless =
             HeadlessShell::new_with_adapter(board.map(Path::to_path_buf), size, Some("software"))?;
+        Self::from_headless(headless, size)
+    }
+
+    /// Start the real application shell headlessly with a caller-supplied [`ticad_engine::Engine`].
+    pub fn with_engine(
+        engine: ticad_engine::Engine,
+        size: [u32; 2],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let headless = HeadlessShell::new_with_engine(engine, size)?;
+        Self::from_headless(headless, size)
+    }
+
+    fn from_headless(
+        headless: HeadlessShell,
+        size: [u32; 2],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         headless.egui_ctx().enable_accesskit();
         headless.egui_ctx().set_pixels_per_point(1.0);
         Ok(Self {

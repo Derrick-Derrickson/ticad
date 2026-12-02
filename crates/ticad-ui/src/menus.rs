@@ -1,0 +1,761 @@
+//! Menubar, main toolbar, toolbox, right-click/hotkey context menus, and command tooltips
+//! (T2.032, REQ_UI_195, REQ_UI_268, ARCH_UI_002, ARCH_UI_003,
+//! UIG-007..011, UIG-035, UIG-038, UIG-067, UIG-118..120).
+
+use std::collections::HashMap;
+
+use ticad_edit::keymap::Context as KeyContext;
+use ticad_edit::view::ViewportSize;
+use ticad_edit::{
+    context_menu, pick, ContextMenuItem, MenuModel, Node, Registry, ToolbarModel, Tooltip,
+};
+use ticad_engine::command::Params;
+use ticad_engine::Engine;
+use ticad_model::item::ItemKind;
+use ticad_model::{Board, Nm};
+
+use crate::app::ShellState;
+
+/// The nine top-level menus in the UI design guide's exact order (UIG-008).
+pub const GUIDE_MENUS: [&str; 9] = [
+    "File", "Edit", "View", "Place", "Route", "Inspect", "Tools", "Settings", "Help",
+];
+
+/// Toolbox stage groups in display order (UIG-011).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ToolStage {
+    SelectInspect = 0,
+    Place = 1,
+    Route = 2,
+    Draw = 3,
+    Measure = 4,
+}
+
+/// One registered canvas tool shown in the vertical toolbox (UIG-011).
+#[derive(Clone, Debug)]
+pub struct ToolEntry {
+    pub id: String,
+    pub title: String,
+    pub stage: ToolStage,
+    pub binding: Option<String>,
+    pub icon: Option<String>,
+    pub command_id: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct CmdMeta {
+    tooltip: Tooltip,
+    icon: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ContextMenuState {
+    open: bool,
+    pos: egui::Pos2,
+    items: Vec<ContextMenuItem>,
+    rect: Option<egui::Rect>,
+    just_opened: bool,
+}
+
+/// Normalise a `MenuModel` tree into the nine `GUIDE_MENUS` in order (UIG-008).
+/// Any non-guide top-level menu (e.g. `Setup`) is placed as a submenu under `Settings`,
+/// and any bare top-level command is placed under `Tools`.
+pub fn normalize_guide_menus(tree: &[Node]) -> Vec<Node> {
+    let mut buckets: Vec<Vec<Node>> = vec![Vec::new(); GUIDE_MENUS.len()];
+    let settings_idx = GUIDE_MENUS
+        .iter()
+        .position(|&m| m == "Settings")
+        .expect("Settings in GUIDE_MENUS");
+    let tools_idx = GUIDE_MENUS
+        .iter()
+        .position(|&m| m == "Tools")
+        .expect("Tools in GUIDE_MENUS");
+
+    for node in tree {
+        match node {
+            Node::Menu { name, children } => {
+                if let Some(idx) = GUIDE_MENUS.iter().position(|&g| g == name) {
+                    buckets[idx].extend(children.iter().cloned());
+                } else {
+                    buckets[settings_idx].push(Node::Menu {
+                        name: name.clone(),
+                        children: children.clone(),
+                    });
+                }
+            }
+            Node::Command(id) => {
+                buckets[tools_idx].push(Node::Command(id.clone()));
+            }
+            Node::Separator => {}
+        }
+    }
+
+    GUIDE_MENUS
+        .iter()
+        .zip(buckets)
+        .map(|(&name, children)| Node::Menu {
+            name: name.to_string(),
+            children,
+        })
+        .collect()
+}
+
+/// Resolve the live key binding for `id`, preferring `Keymap` overrides over `spec.bindings`.
+pub fn live_binding(registry: &Registry, id: &str) -> Option<String> {
+    let km_handle = registry.keymap();
+    let km = km_handle.lock();
+    for ctx in [KeyContext::Canvas, KeyContext::Panel, KeyContext::TextField] {
+        let seqs = km.bindings_for(ctx, id);
+        if let Some(first) = seqs.first() {
+            return Some(first.to_string());
+        }
+    }
+    drop(km);
+    registry.get(id).and_then(|s| s.bindings.first().cloned())
+}
+
+/// Build the stage-1 [`Tooltip`] for `id` with live keymap binding and localised title/description.
+pub fn command_tooltip(registry: &Registry, engine: &Engine, id: &str) -> Option<Tooltip> {
+    let mut tip = ticad_edit::tooltip(registry, engine, id)?;
+    if let Some(spec) = registry.get(id) {
+        tip.title = crate::i18n::command_title(spec);
+        tip.description = crate::i18n::command_description(spec);
+    }
+    tip.binding = live_binding(registry, id);
+    Some(tip)
+}
+
+/// Format a [`Tooltip`] into sentence-case display text (REQ_UI_268, UIG-038, UIG-067).
+pub fn format_tooltip_text(tip: &Tooltip) -> String {
+    let mut out = String::new();
+    match &tip.binding {
+        Some(key) if !key.is_empty() => {
+            out.push_str(&format!("{} ({key})", tip.title));
+        }
+        _ => out.push_str(&tip.title),
+    }
+    if !tip.description.is_empty() {
+        out.push('\n');
+        out.push_str(&tip.description);
+    }
+    if let Some(reason) = &tip.disabled_reason {
+        out.push('\n');
+        out.push_str(&format!("Disabled: {reason}"));
+    }
+    out
+}
+
+/// Menubar, main toolbar, toolbox, and context menu controller for [`crate::app::Shell`].
+pub struct MenuChrome {
+    menu_tree: Vec<Node>,
+    toolbar_tree: Vec<Node>,
+    cmd_meta: HashMap<String, CmdMeta>,
+    tools: Vec<ToolEntry>,
+    context: ContextMenuState,
+    last_tooltip: Option<Tooltip>,
+    initialized: bool,
+}
+
+impl Default for MenuChrome {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MenuChrome {
+    pub fn new() -> Self {
+        let select_title = crate::tr!("tool-select", context: "Default active tool name");
+        let tools = vec![ToolEntry {
+            id: "select".into(),
+            title: select_title,
+            stage: ToolStage::SelectInspect,
+            binding: Some("Esc".into()),
+            icon: Some("select".into()),
+            command_id: None,
+        }];
+        Self {
+            menu_tree: GUIDE_MENUS
+                .iter()
+                .map(|&name| Node::Menu {
+                    name: name.to_string(),
+                    children: Vec::new(),
+                })
+                .collect(),
+            toolbar_tree: Vec::new(),
+            cmd_meta: HashMap::new(),
+            tools,
+            context: ContextMenuState::default(),
+            last_tooltip: None,
+            initialized: false,
+        }
+    }
+
+    /// Top-level menu names currently in the menubar (in display order).
+    pub fn top_level_menu_names(&self) -> Vec<String> {
+        self.menu_tree
+            .iter()
+            .filter_map(|n| match n {
+                Node::Menu { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn menu_tree(&self) -> &[Node] {
+        &self.menu_tree
+    }
+
+    pub fn toolbar_tree(&self) -> &[Node] {
+        &self.toolbar_tree
+    }
+
+    pub fn tools(&self) -> &[ToolEntry] {
+        &self.tools
+    }
+
+    /// Register an additional canvas tool for the toolbox, keeping stage grouping order.
+    pub fn register_tool(&mut self, entry: ToolEntry) {
+        if let Some(existing) = self.tools.iter_mut().find(|t| t.id == entry.id) {
+            *existing = entry;
+        } else {
+            self.tools.push(entry);
+        }
+        self.tools
+            .sort_by(|a, b| (a.stage, &a.id).cmp(&(b.stage, &b.id)));
+    }
+
+    pub fn is_context_menu_open(&self) -> bool {
+        self.context.open
+    }
+
+    pub fn context_menu_items(&self) -> &[ContextMenuItem] {
+        &self.context.items
+    }
+
+    pub fn context_menu_rect(&self) -> Option<egui::Rect> {
+        self.context.rect
+    }
+
+    pub fn close_context_menu(&mut self) {
+        self.context.open = false;
+        self.context.rect = None;
+        self.context.just_opened = false;
+    }
+
+    pub fn last_tooltip(&self) -> Option<&Tooltip> {
+        self.last_tooltip.as_ref()
+    }
+
+    /// Refresh menu, toolbar, and command metadata from the engine's registry.
+    pub fn refresh(&mut self, state: &ShellState) {
+        let result = state.handle.read(|engine| {
+            let dispatcher = engine.dispatcher();
+            let reg = dispatcher
+                .as_ref()
+                .and_then(|d| d.as_any().downcast_ref::<Registry>())?;
+
+            let menu_tree = if !self.initialized {
+                Some(normalize_guide_menus(MenuModel::new(reg).tree()))
+            } else {
+                None
+            };
+            let toolbar_tree = if !self.initialized {
+                Some(ToolbarModel::new(reg).tree().to_vec())
+            } else {
+                None
+            };
+
+            let mut meta = HashMap::new();
+            for spec in reg.iter() {
+                if let Some(tooltip) = command_tooltip(reg, engine, &spec.id) {
+                    meta.insert(
+                        spec.id.clone(),
+                        CmdMeta {
+                            tooltip,
+                            icon: spec.icon.clone(),
+                        },
+                    );
+                }
+            }
+            Some((menu_tree, toolbar_tree, meta))
+        });
+
+        if let Some((menu_tree, toolbar_tree, meta)) = result {
+            if let Some(mt) = menu_tree {
+                self.menu_tree = mt;
+            }
+            if let Some(tt) = toolbar_tree {
+                self.toolbar_tree = tt;
+            }
+            self.cmd_meta = meta;
+            self.initialized = true;
+        }
+    }
+
+    /// Draw the top-level menubar with the nine guide menus in order (UIG-008).
+    pub fn draw_menubar(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
+        self.refresh(state);
+        let mut invoke: Option<(String, Params)> = None;
+        let tree = self.menu_tree.clone();
+        egui::MenuBar::new().ui(ui, |ui| {
+            for node in &tree {
+                if let Node::Menu { name, children } = node {
+                    ui.menu_button(name, |ui| {
+                        self.draw_menu_nodes(ui, children, &mut invoke);
+                    });
+                }
+            }
+        });
+        if let Some((id, params)) = invoke {
+            state.send_command(&id, params);
+        }
+    }
+
+    /// Draw the main toolbar and, when the menubar is hidden, the trailing menu button (UIG-010).
+    pub fn draw_toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &mut ShellState,
+        show_menu_button: bool,
+    ) {
+        self.refresh(state);
+        let mut invoke: Option<(String, Params)> = None;
+        let toolbar_tree = self.toolbar_tree.clone();
+        let menu_tree = if show_menu_button {
+            Some(self.menu_tree.clone())
+        } else {
+            None
+        };
+
+        ui.horizontal(|ui| {
+            for node in &toolbar_tree {
+                match node {
+                    Node::Separator => {
+                        ui.separator();
+                    }
+                    Node::Command(id) => {
+                        self.draw_toolbar_button(ui, id, &mut invoke);
+                    }
+                    Node::Menu { .. } => {}
+                }
+            }
+
+            if let Some(full_menu) = menu_tree {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let resp = ui.menu_button("Menu \u{25BE}", |ui| {
+                        self.draw_menu_nodes(ui, &full_menu, &mut invoke);
+                    });
+                    crate::a11y::label_response(
+                        &resp.response,
+                        egui::accesskit::Role::Button,
+                        "Menu",
+                    );
+                });
+            }
+        });
+
+        if let Some((id, params)) = invoke {
+            state.send_command(&id, params);
+        }
+    }
+
+    /// Draw the vertical toolbox on the leading edge of the canvas (UIG-011).
+    pub fn draw_toolbox(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
+        let active_id = state
+            .editor
+            .active_tool_id()
+            .map(str::to_owned)
+            .unwrap_or_else(|| state.active_tool.to_ascii_lowercase());
+        let tools = self.tools.clone();
+        let mut activate: Option<ToolEntry> = None;
+
+        ui.vertical_centered(|ui| {
+            let mut prev_stage: Option<ToolStage> = None;
+            for entry in &tools {
+                if let Some(prev) = prev_stage
+                    && prev != entry.stage
+                {
+                    ui.separator();
+                }
+                prev_stage = Some(entry.stage);
+
+                let is_active = active_id == entry.id.to_ascii_lowercase()
+                    || state.active_tool == entry.title;
+                let glyph = icon_glyph(entry.icon.as_deref(), &entry.id);
+                let btn = egui::Button::new(
+                    egui::RichText::new(glyph)
+                        .size(12.0)
+                        .color(if is_active {
+                            state.ui_tokens.accent
+                        } else {
+                            state.ui_tokens.fg_text
+                        }),
+                )
+                .min_size(egui::vec2(22.0, 22.0))
+                .selected(is_active);
+                let resp = ui.add(btn);
+                crate::a11y::label_response(
+                    &resp,
+                    egui::accesskit::Role::Button,
+                    &entry.title,
+                );
+
+                let tip = Tooltip {
+                    title: entry.title.clone(),
+                    description: String::new(),
+                    binding: entry.binding.clone(),
+                    disabled_reason: None,
+                };
+                if resp.hovered() || ui.rect_contains_pointer(resp.rect) {
+                    self.last_tooltip = Some(tip.clone());
+                }
+                let tip_text = format_tooltip_text(&tip);
+                resp.clone().on_hover_text(&tip_text);
+
+                if resp.clicked() {
+                    activate = Some(entry.clone());
+                }
+            }
+        });
+
+        if let Some(entry) = activate {
+            state.active_tool = entry.title.clone();
+            if let Some(cmd_id) = entry.command_id {
+                state.send_command(&cmd_id, Params::new());
+            } else if entry.id == "select"
+                && let Some(snap) = state.snapshot.clone()
+            {
+                while state
+                    .editor
+                    .active_tool_id()
+                    .is_some_and(|id| id != "select")
+                {
+                    if state.editor.pop_tool(&snap).is_none() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    fn draw_toolbar_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: &str,
+        invoke: &mut Option<(String, Params)>,
+    ) {
+        let Some(meta) = self.cmd_meta.get(id).cloned() else {
+            return;
+        };
+        let enabled = meta.tooltip.disabled_reason.is_none();
+        let glyph = icon_glyph(meta.icon.as_deref(), id);
+        let btn = egui::Button::new(egui::RichText::new(glyph).size(12.0))
+            .min_size(egui::vec2(22.0, 22.0));
+        let resp = ui.add_enabled(enabled, btn);
+        crate::a11y::label_response(
+            &resp,
+            egui::accesskit::Role::Button,
+            &meta.tooltip.title,
+        );
+
+        if resp.hovered() || ui.rect_contains_pointer(resp.rect) {
+            self.last_tooltip = Some(meta.tooltip.clone());
+        }
+        let tip_text = format_tooltip_text(&meta.tooltip);
+        resp.clone()
+            .on_hover_text(&tip_text)
+            .on_disabled_hover_text(&tip_text);
+
+        if resp.clicked() && enabled {
+            *invoke = Some((id.to_string(), Params::new()));
+        }
+    }
+
+    fn draw_menu_nodes(
+        &mut self,
+        ui: &mut egui::Ui,
+        nodes: &[Node],
+        invoke: &mut Option<(String, Params)>,
+    ) {
+        for node in nodes {
+            match node {
+                Node::Separator => {
+                    ui.separator();
+                }
+                Node::Menu { name, children } => {
+                    ui.menu_button(name, |ui| {
+                        self.draw_menu_nodes(ui, children, invoke);
+                    });
+                }
+                Node::Command(id) => {
+                    let Some(meta) = self.cmd_meta.get(id).cloned() else {
+                        continue;
+                    };
+                    let enabled = meta.tooltip.disabled_reason.is_none();
+                    let mut btn = egui::Button::new(&meta.tooltip.title);
+                    if let Some(binding) = &meta.tooltip.binding {
+                        btn = btn.shortcut_text(binding);
+                    }
+                    let resp = ui.add_enabled(enabled, btn);
+                    if resp.hovered() || ui.rect_contains_pointer(resp.rect) {
+                        self.last_tooltip = Some(meta.tooltip.clone());
+                    }
+                    let tip_text = format_tooltip_text(&meta.tooltip);
+                    resp.clone()
+                        .on_hover_text(&tip_text)
+                        .on_disabled_hover_text(&tip_text);
+
+                    if resp.clicked() && enabled {
+                        *invoke = Some((id.clone(), Params::new()));
+                        ui.close();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Open the context menu for `(under_cursor, selection, tool)` at `pos` (REQ_UI_195).
+    pub fn open_context_menu(
+        &mut self,
+        pos: egui::Pos2,
+        state: &ShellState,
+        under_cursor: Option<&str>,
+        selection: &[&str],
+        tool: Option<&str>,
+    ) {
+        self.refresh(state);
+        let items = state.handle.read(|engine| {
+            let dispatcher = engine.dispatcher();
+            let Some(reg) = dispatcher
+                .as_ref()
+                .and_then(|d| d.as_any().downcast_ref::<Registry>())
+            else {
+                return Vec::new();
+            };
+            let mut menu = context_menu(reg, under_cursor, selection, tool);
+            for item in &mut menu.items {
+                if let Some(spec) = reg.get(&item.id) {
+                    item.title = crate::i18n::command_title(spec);
+                }
+                item.binding = live_binding(reg, &item.id);
+            }
+            menu.items
+        });
+
+        self.context = ContextMenuState {
+            open: true,
+            pos,
+            items,
+            rect: None,
+            just_opened: true,
+        };
+    }
+
+    /// Draw the floating context menu if open, handling click-outside and Escape.
+    pub fn draw_context_menu(&mut self, ctx: &egui::Context, state: &mut ShellState) {
+        if !self.context.open {
+            return;
+        }
+
+        let escape_pressed = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if escape_pressed {
+            self.close_context_menu();
+            return;
+        }
+
+        let mut invoke: Option<(String, Params)> = None;
+        let items = self.context.items.clone();
+        let pos = self.context.pos;
+
+        let area_resp = egui::Area::new(egui::Id::unique("ticad_context_menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .show(ctx, |ui| {
+                egui::Frame::menu(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(180.0);
+                    if items.is_empty() {
+                        ui.add_enabled(false, egui::Label::new("No actions available"));
+                    } else {
+                        for item in &items {
+                            let meta = self.cmd_meta.get(&item.id).cloned();
+                            let enabled = meta
+                                .as_ref()
+                                .is_none_or(|m| m.tooltip.disabled_reason.is_none());
+                            let mut btn = egui::Button::new(&item.title);
+                            if let Some(binding) = &item.binding {
+                                btn = btn.shortcut_text(binding);
+                            }
+                            let resp = ui.add_enabled(enabled, btn);
+                            if let Some(meta) = meta {
+                                if resp.hovered() || ui.rect_contains_pointer(resp.rect) {
+                                    self.last_tooltip = Some(meta.tooltip.clone());
+                                }
+                                let tip_text = format_tooltip_text(&meta.tooltip);
+                                resp.clone()
+                                    .on_hover_text(&tip_text)
+                                    .on_disabled_hover_text(&tip_text);
+                            }
+                            if resp.clicked() && enabled {
+                                invoke = Some((item.id.clone(), Params::new()));
+                            }
+                        }
+                    }
+                });
+            });
+
+        let rect = area_resp.response.rect;
+        self.context.rect = Some(rect);
+
+        if let Some((id, params)) = invoke {
+            state.send_command(&id, params);
+            self.close_context_menu();
+            return;
+        }
+
+        if !self.context.just_opened {
+            let clicked_outside = ctx.input(|i| {
+                i.pointer.primary_pressed()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| !rect.contains(p))
+            });
+            if clicked_outside {
+                self.close_context_menu();
+            }
+        }
+        self.context.just_opened = false;
+    }
+
+    /// Open a context menu for the canvas at `screen_pos` using spatial picking, selection, and active tool.
+    pub fn open_canvas_context_menu(
+        &mut self,
+        screen_pos: egui::Pos2,
+        canvas_rect: egui::Rect,
+        state: &ShellState,
+    ) {
+        let viewport = ViewportSize::new(canvas_rect.width() as f64, canvas_rect.height() as f64);
+        let rel = ticad_edit::view::ScreenPoint::new(
+            (screen_pos.x - canvas_rect.left()) as f64,
+            (screen_pos.y - canvas_rect.top()) as f64,
+        );
+        let board_pt = state.editor.view.screen_to_board(rel, viewport);
+        let pick_radius = (state.editor.view.nm_per_px * 6.0).round().max(100_000.0) as Nm;
+        let mut appearance = state
+            .handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.appearance().get()))
+            .unwrap_or_default();
+
+        let under_cursor = state.snapshot.as_ref().and_then(|snap| {
+            if appearance.visible_layers().next().is_none() {
+                for l in &snap.board.layers {
+                    appearance.set_layer_visible(l.id, true);
+                }
+            }
+            pick(
+                board_pt,
+                pick_radius,
+                &ticad_edit::pick::Filter::all(),
+                &appearance,
+                snap,
+            )
+            .into_iter()
+            .next()
+            .map(|c| item_kind_name(c.kind))
+        });
+
+        let selection_kinds = selection_item_kinds(state);
+        let active_tool = active_tool_id(state);
+
+        self.open_context_menu(
+            screen_pos,
+            state,
+            under_cursor,
+            &selection_kinds,
+            active_tool.as_deref(),
+        );
+    }
+
+    /// Open a context menu for a panel at `screen_pos`.
+    pub fn open_panel_context_menu(&mut self, screen_pos: egui::Pos2, state: &ShellState) {
+        let selection_kinds = selection_item_kinds(state);
+        let active_tool = active_tool_id(state);
+        self.open_context_menu(
+            screen_pos,
+            state,
+            None,
+            &selection_kinds,
+            active_tool.as_deref(),
+        );
+    }
+}
+
+fn active_tool_id(state: &ShellState) -> Option<String> {
+    if let Some(id) = state.editor.active_tool_id() {
+        return Some(id.to_string());
+    }
+    let trimmed = state.active_tool.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_ascii_lowercase())
+    }
+}
+
+fn selection_item_kinds(state: &ShellState) -> Vec<&'static str> {
+    let Some(snap) = state.snapshot.as_ref() else {
+        return Vec::new();
+    };
+    let board = &snap.board;
+    state
+        .editor
+        .selection
+        .items()
+        .iter()
+        .filter_map(|uuid| board_uuid_kind(board, uuid))
+        .collect()
+}
+
+fn board_uuid_kind(b: &Board, uuid: &str) -> Option<&'static str> {
+    if b.tracks.by_uuid(uuid).is_some() {
+        Some("track")
+    } else if b.vias.by_uuid(uuid).is_some() {
+        Some("via")
+    } else if b.footprints.by_uuid(uuid).is_some() {
+        Some("footprint")
+    } else if b.zones.by_uuid(uuid).is_some() {
+        Some("zone")
+    } else if b.graphics.by_uuid(uuid).is_some() {
+        Some("graphic")
+    } else if b.areas().iter().any(|a| a.uuid == uuid) {
+        Some("rule_area")
+    } else {
+        None
+    }
+}
+
+fn item_kind_name(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Track => "track",
+        ItemKind::Via => "via",
+        ItemKind::Pad => "pad",
+        ItemKind::Footprint => "footprint",
+        ItemKind::Zone => "zone",
+        ItemKind::Area => "rule_area",
+        ItemKind::Text => "text",
+        ItemKind::Graphic => "graphic",
+        ItemKind::Barcode => "barcode",
+        ItemKind::Group => "group",
+        _ => "object",
+    }
+}
+
+fn icon_glyph(icon: Option<&str>, id: &str) -> String {
+    let src = icon.unwrap_or(id);
+    let ch = src
+        .split(['.', '_', '-', '/'])
+        .rfind(|seg| !seg.is_empty())
+        .and_then(|seg| seg.chars().next())
+        .unwrap_or('?');
+    ch.to_ascii_uppercase().to_string()
+}

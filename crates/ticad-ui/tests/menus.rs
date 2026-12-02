@@ -1,0 +1,570 @@
+//! Menubar, toolbars, toolbox, context menus, and tooltips tests
+//! (T2.032, REQ_UI_195, REQ_UI_268, UIG-007..011, UIG-035, UIG-038, UIG-067, UIG-118..120).
+
+mod common;
+
+use std::collections::HashMap;
+use ticad_edit::context::SelectionState;
+use ticad_edit::tool::{Input, Overlay, Tool, ToolStep};
+use ticad_edit::{
+    CommandSpec, ContextSpec, MenuModel, Node, Registry,
+};
+use ticad_engine::command::{Params, Value};
+use ticad_engine::{Engine, Reply};
+use ticad_model::units::Point;
+use ticad_ui::menus::{
+    command_tooltip, format_tooltip_text, normalize_guide_menus, ToolEntry, ToolStage,
+    GUIDE_MENUS,
+};
+use ticad_ui::testkit::UiTestKit;
+
+fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+fn right_click(kit: &mut UiTestKit, pos: egui::Pos2) {
+    kit.feed_event(egui::Event::PointerMoved(pos));
+    kit.feed_event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    kit.feed_event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    kit.settle();
+}
+
+fn hover_at(kit: &mut UiTestKit, pos: egui::Pos2) {
+    kit.feed_event(egui::Event::PointerMoved(pos));
+    kit.step_frames(4);
+}
+
+fn count_commands_in_tree(nodes: &[Node], counts: &mut HashMap<String, usize>) {
+    for node in nodes {
+        match node {
+            Node::Command(id) => *counts.entry(id.clone()).or_insert(0) += 1,
+            Node::Menu { children, .. } => count_commands_in_tree(children, counts),
+            Node::Separator => {}
+        }
+    }
+}
+
+fn collect_menu_texts(kit: &UiTestKit) -> Vec<String> {
+    kit.widget_tree()
+        .into_iter()
+        .filter_map(|n| n.name)
+        .collect()
+}
+
+struct DummyRouteTool;
+
+impl Tool for DummyRouteTool {
+    fn id(&self) -> &str {
+        "route"
+    }
+
+    fn title(&self) -> &str {
+        "Route"
+    }
+
+    fn on_input(&mut self, _input: &Input, _snapshot: &ticad_core::Snapshot) -> ToolStep {
+        ToolStep::cont()
+    }
+
+    fn preview(&self) -> Overlay {
+        Overlay::default()
+    }
+}
+
+fn register_test_context_commands(reg: &mut Registry) {
+    let mut track_cmd = CommandSpec::new("test.track_action", "Inspect Track");
+    track_cmd.description = "Inspect the track under the cursor.".into();
+    track_cmd.keywords = vec!["track".into()];
+    track_cmd.menu = Some("Route/Inspect Track".into());
+    track_cmd.example = Some("test.track_action".into());
+    track_cmd.read_only = true;
+    track_cmd.context = Some(ContextSpec {
+        cursor_kinds: vec!["track".into()],
+        selection_kinds: vec![],
+        selection: SelectionState::Any,
+        tools: vec![],
+    });
+    reg.register(track_cmd, Box::new(|_, _| Reply::text("ok")))
+        .expect("register test.track_action");
+
+    let mut fp_cmd = CommandSpec::new("test.footprint_action", "Align Footprint");
+    fp_cmd.description = "Align the selected footprint.".into();
+    fp_cmd.keywords = vec!["footprint".into()];
+    fp_cmd.menu = Some("Place/Align Footprint".into());
+    fp_cmd.example = Some("test.footprint_action".into());
+    fp_cmd.read_only = true;
+    fp_cmd.context = Some(ContextSpec {
+        cursor_kinds: vec![],
+        selection_kinds: vec!["footprint".into()],
+        selection: SelectionState::NonEmpty,
+        tools: vec![],
+    });
+    reg.register(fp_cmd, Box::new(|_, _| Reply::text("ok")))
+        .expect("register test.footprint_action");
+
+    let mut route_cmd = CommandSpec::new("test.route_action", "Switch Route Posture");
+    route_cmd.description = "Switch the active route corner posture.".into();
+    route_cmd.keywords = vec!["route".into()];
+    route_cmd.menu = Some("Route/Switch Route Posture".into());
+    route_cmd.example = Some("test.route_action".into());
+    route_cmd.read_only = true;
+    route_cmd.context = Some(ContextSpec {
+        cursor_kinds: vec![],
+        selection_kinds: vec![],
+        selection: SelectionState::Any,
+        tools: vec!["route".into()],
+    });
+    reg.register(route_cmd, Box::new(|_, _| Reply::text("ok")))
+        .expect("register test.route_action");
+}
+
+fn register_test_tooltip_command(reg: &mut Registry) {
+    let mut cmd = CommandSpec::new("test.tip_action", "Run Tip Action");
+    cmd.description = "Perform the test tooltip action.".into();
+    cmd.keywords = vec!["tip".into(), "test".into()];
+    cmd.menu = Some("Tools/Run Tip Action".into());
+    cmd.toolbar = Some("test".into());
+    cmd.bindings = vec!["Ctrl+Shift+T".into()];
+    cmd.example = Some("test.tip_action".into());
+    cmd.read_only = true;
+    reg.register(cmd, Box::new(|_, _| Reply::text("ok")))
+        .expect("register test.tip_action");
+}
+
+#[test]
+fn menubar_has_guide_menus_in_order() {
+    let reg = ticad_edit::commands::registry();
+    let model = MenuModel::new(&reg);
+    let normalized = normalize_guide_menus(model.tree());
+    let names: Vec<&str> = normalized
+        .iter()
+        .filter_map(|n| match n {
+            Node::Menu { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, GUIDE_MENUS);
+
+    // Also verify in the real shell UI that all 9 menus appear in left-to-right order,
+    // and hiding the menubar shows the trailing menu button on the toolbar (UIG-010).
+    let mut kit = common::start_shell(UiTestKit::DEFAULT_SIZE);
+    kit.render_initial();
+
+    let mut prev_x = -1.0f32;
+    for title in GUIDE_MENUS {
+        let node = kit
+            .find_by_name(title)
+            .unwrap_or_else(|| panic!("top-level menu {title:?} missing from menubar"));
+        let bounds = node.bounds.expect("menu button has bounds");
+        assert!(
+            bounds.left() >= prev_x,
+            "menu {title:?} at x={} is not after previous x={prev_x}",
+            bounds.left()
+        );
+        prev_x = bounds.right();
+    }
+
+    // Hide menubar -> menubar region disappears and toolbar shows trailing Menu button.
+    kit.shell_mut().menubar_visible = false;
+    kit.feed_event(egui::Event::PointerMoved(egui::pos2(10.0, 10.0)));
+    kit.settle();
+    assert!(
+        kit.regions().menubar.is_none(),
+        "hidden menubar must not occupy menubar region"
+    );
+    let menu_btn = kit
+        .find_by_name("Menu")
+        .expect("hidden menubar must show Menu button on toolbar");
+    let toolbar_rect = kit.regions().toolbar.expect("toolbar region present");
+    let btn_bounds = menu_btn.bounds.expect("Menu button bounds");
+    assert!(
+        toolbar_rect.intersects(btn_bounds),
+        "Menu button {btn_bounds:?} must sit inside toolbar {toolbar_rect:?}"
+    );
+}
+
+#[test]
+fn every_registry_command_is_in_exactly_one_menu() {
+    let reg = ticad_edit::commands::registry();
+    let model = MenuModel::new(&reg);
+    let normalized = normalize_guide_menus(model.tree());
+
+    assert_eq!(normalized.len(), GUIDE_MENUS.len());
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for top in &normalized {
+        assert!(matches!(top, Node::Menu { .. }));
+        count_commands_in_tree(std::slice::from_ref(top), &mut counts);
+    }
+
+    for spec in reg.iter() {
+        let c = counts.get(&spec.id).copied().unwrap_or(0);
+        assert_eq!(
+            c, 1,
+            "command '{}' appears {c} times in menubar (expected exactly 1)",
+            spec.id
+        );
+    }
+}
+
+#[test]
+fn disabled_command_shows_reason() {
+    let mut reg = ticad_edit::commands::registry();
+    let mut disabled_cmd = CommandSpec::new("test.disabled_action", "Disabled Action");
+    disabled_cmd.description = "Action disabled for testing.".into();
+    disabled_cmd.keywords = vec!["disabled".into()];
+    disabled_cmd.menu = Some("Tools/Disabled Action".into());
+    disabled_cmd.toolbar = Some("test".into());
+    disabled_cmd.example = Some("test.disabled_action".into());
+    disabled_cmd.read_only = true;
+    reg.register_with(
+        disabled_cmd,
+        Box::new(|_, _| Reply::text("ok")),
+        Some(Box::new(|_| Err("No board is open".into()))),
+    )
+    .expect("register disabled command");
+
+    let mut engine = Engine::new();
+    engine.set_dispatch(std::sync::Arc::new(reg));
+    let dispatcher = engine.dispatcher();
+    let reg_ref = dispatcher
+        .as_ref()
+        .and_then(|d| d.as_any().downcast_ref::<Registry>())
+        .expect("registry dispatcher");
+
+    let tip = command_tooltip(reg_ref, &engine, "test.disabled_action")
+        .expect("tooltip exists for disabled command");
+    assert_eq!(tip.disabled_reason.as_deref(), Some("No board is open"));
+    let text = format_tooltip_text(&tip);
+    assert!(
+        text.contains("No board is open"),
+        "formatted tooltip {text:?} must include disabled reason"
+    );
+
+    // Also verify in the real UI: disabled command is present (not hidden) in toolbar & menu,
+    // marked disabled in AccessKit, and hovering it shows its disabled reason.
+    let mut kit = UiTestKit::with_engine(engine, UiTestKit::DEFAULT_SIZE)
+        .expect("UiTestKit starts with custom engine");
+    kit.render_initial();
+
+    let tb_node = kit
+        .find_by_name("Disabled Action")
+        .expect("disabled command must be shown (not hidden) in toolbar");
+    assert!(
+        tb_node.disabled,
+        "toolbar button for disabled command must be marked disabled"
+    );
+    let tb_bounds = tb_node.bounds.expect("disabled toolbar button bounds");
+    hover_at(&mut kit, tb_bounds.center());
+    let hovered_tip = kit
+        .shell()
+        .menus
+        .last_tooltip()
+        .expect("hovering disabled toolbar button records tooltip");
+    assert_eq!(
+        hovered_tip.disabled_reason.as_deref(),
+        Some("No board is open")
+    );
+}
+
+// req: REQ_UI_195
+#[test]
+fn req_ui_195_right_click_and_hotkey_open_context_menu_for_object_selection_and_tool() {
+    let mut engine = ticad_dsl::front_end_engine();
+    let mut reg = ticad_edit::commands::registry();
+    register_test_context_commands(&mut reg);
+    engine.set_dispatch(std::sync::Arc::new(reg));
+
+    // Copy corpus board to a temp dir so corpus/boards stays untouched.
+    let temp_dir = std::env::temp_dir().join(format!(
+        "ticad-ui-menus-195-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let board_copy = temp_dir.join("ecc83-pp.kicad_pcb");
+    std::fs::copy(common::corpus_board("ecc83/ecc83-pp.kicad_pcb"), &board_copy).unwrap();
+    engine.open(&board_copy).expect("open copied corpus board");
+
+    let mut kit = UiTestKit::with_engine(engine, UiTestKit::DEFAULT_SIZE)
+        .expect("UiTestKit starts with corpus board copy");
+    kit.render_initial();
+
+    // Locate a track midpoint (not covered by a pad/via) and a footprint UUID from the loaded snapshot.
+    let snap = kit.shell().state.snapshot.clone().expect("board snapshot");
+    let mut app = ticad_edit::appearance::Appearance::default();
+    for l in &snap.board.layers {
+        app.set_layer_visible(l.id, true);
+    }
+    let track_board_pt = snap
+        .board
+        .tracks
+        .iter()
+        .map(|t| match t.geom {
+            ticad_model::TrackGeom::Segment { a, b } => {
+                Point::new((a.x + b.x) / 2, (a.y + b.y) / 2)
+            }
+            ticad_model::TrackGeom::Arc { mid, .. } => mid,
+        })
+        .find(|&pt| {
+            ticad_edit::pick(pt, 100_000, &ticad_edit::pick::Filter::all(), &app, &snap)
+                .first()
+                .is_some_and(|c| c.kind == ticad_model::item::ItemKind::Track)
+        })
+        .expect("board has an exposed track midpoint");
+    let footprint_uuid = snap
+        .board
+        .footprints
+        .iter()
+        .next()
+        .expect("board has a footprint")
+        .uuid
+        .clone();
+
+    let canvas_rect = kit.regions().canvas.expect("canvas region");
+    let viewport = ticad_edit::view::ViewportSize::new(
+        canvas_rect.width() as f64,
+        canvas_rect.height() as f64,
+    );
+    let track_screen = kit
+        .shell()
+        .state
+        .editor
+        .view
+        .board_to_screen(track_board_pt, viewport);
+    let track_pos = egui::pos2(
+        canvas_rect.left() + track_screen.x as f32,
+        canvas_rect.top() + track_screen.y as f32,
+    );
+
+    // 1. Over a track, by right-click.
+    right_click(&mut kit, track_pos);
+    assert!(
+        kit.shell().menus.is_context_menu_open(),
+        "right-click on canvas must open context menu"
+    );
+    let items_track: Vec<String> = kit
+        .shell()
+        .menus
+        .context_menu_items()
+        .iter()
+        .map(|i| i.id.clone())
+        .collect();
+    assert!(
+        items_track.contains(&"test.track_action".to_string()),
+        "track context menu missing test.track_action: {items_track:?}"
+    );
+    assert!(
+        !items_track.contains(&"test.footprint_action".to_string()),
+        "track context menu must not contain footprint action: {items_track:?}"
+    );
+    assert!(
+        !items_track.contains(&"test.route_action".to_string()),
+        "track context menu must not contain route action: {items_track:?}"
+    );
+    // Close via Escape.
+    kit.feed_event(key_event(egui::Key::Escape, egui::Modifiers::NONE));
+    kit.settle();
+    assert!(!kit.shell().menus.is_context_menu_open());
+
+    // 2. With a footprint selected (and pointer away from any track), by Menu key.
+    kit.shell_mut()
+        .state
+        .editor
+        .selection
+        .replace(vec![footprint_uuid]);
+    kit.feed_event(egui::Event::PointerMoved(egui::pos2(
+        canvas_rect.left() + 4.0,
+        canvas_rect.top() + 4.0,
+    )));
+    kit.settle();
+    kit.feed_event(key_event(egui::Key::Menu, egui::Modifiers::NONE));
+    kit.settle();
+    assert!(
+        kit.shell().menus.is_context_menu_open(),
+        "Menu key must open context menu"
+    );
+    let items_fp: Vec<String> = kit
+        .shell()
+        .menus
+        .context_menu_items()
+        .iter()
+        .map(|i| i.id.clone())
+        .collect();
+    assert!(
+        items_fp.contains(&"test.footprint_action".to_string()),
+        "footprint context menu missing test.footprint_action: {items_fp:?}"
+    );
+    assert!(
+        !items_fp.contains(&"test.track_action".to_string()),
+        "footprint context menu must not contain track action: {items_fp:?}"
+    );
+    assert!(
+        !items_fp.contains(&"test.route_action".to_string()),
+        "footprint context menu must not contain route action: {items_fp:?}"
+    );
+    kit.feed_event(key_event(egui::Key::Escape, egui::Modifiers::NONE));
+    kit.settle();
+
+    // 3. During an active route tool (selection cleared), by Shift+F10 and right-click.
+    kit.shell_mut().state.editor.selection.clear();
+    kit.shell_mut()
+        .state
+        .editor
+        .activate_tool(Box::new(DummyRouteTool), &snap);
+    kit.feed_event(key_event(egui::Key::F10, egui::Modifiers::SHIFT));
+    kit.settle();
+    assert!(
+        kit.shell().menus.is_context_menu_open(),
+        "Shift+F10 must open context menu"
+    );
+    let items_route: Vec<String> = kit
+        .shell()
+        .menus
+        .context_menu_items()
+        .iter()
+        .map(|i| i.id.clone())
+        .collect();
+    assert!(
+        items_route.contains(&"test.route_action".to_string()),
+        "route context menu missing test.route_action: {items_route:?}"
+    );
+    assert!(
+        !items_route.contains(&"test.track_action".to_string()),
+        "route context menu must not contain track action: {items_route:?}"
+    );
+    assert!(
+        !items_route.contains(&"test.footprint_action".to_string()),
+        "route context menu must not contain footprint action: {items_route:?}"
+    );
+
+    // Also verify the context menu items appear as live accessible widgets.
+    let tree_names = collect_menu_texts(&kit);
+    assert!(
+        tree_names.iter().any(|n| n == "Switch Route Posture"),
+        "context menu item not found in widget tree"
+    );
+
+    drop(kit);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+// req: REQ_UI_268
+#[test]
+fn req_ui_268_hover_shows_tooltip_with_description_and_hotkey() {
+    let mut reg = ticad_edit::commands::registry();
+    register_test_tooltip_command(&mut reg);
+    let mut engine = Engine::new();
+    engine.set_dispatch(std::sync::Arc::new(reg));
+
+    let mut kit = UiTestKit::with_engine(engine, UiTestKit::DEFAULT_SIZE)
+        .expect("UiTestKit starts with tooltip test engine");
+    kit.render_initial();
+
+    // 1. Hover over the toolbar button for test.tip_action.
+    let tb_btn = kit
+        .find_by_name("Run Tip Action")
+        .expect("toolbar button for test.tip_action present");
+    let tb_bounds = tb_btn.bounds.expect("toolbar button bounds");
+    hover_at(&mut kit, tb_bounds.center());
+
+    let tip = kit
+        .shell()
+        .menus
+        .last_tooltip()
+        .expect("hovering toolbar button produces tooltip")
+        .clone();
+    assert_eq!(tip.description, "Perform the test tooltip action.");
+    assert_eq!(tip.binding.as_deref(), Some("Ctrl+Shift+T"));
+    let tip_text = format_tooltip_text(&tip);
+    assert!(tip_text.contains("Perform the test tooltip action."));
+    assert!(tip_text.contains("Ctrl+Shift+T"));
+
+    // 2. Open Tools menu and hover over the menu entry.
+    kit.click_by_name("Tools").expect("click Tools menu");
+    let menu_item = kit
+        .find_all_by_name("Run Tip Action")
+        .into_iter()
+        .find(|n| !tb_bounds.intersects(n.bounds.unwrap_or(egui::Rect::NOTHING)))
+        .expect("Run Tip Action menu entry visible in open Tools menu");
+    hover_at(&mut kit, menu_item.bounds.expect("menu entry bounds").center());
+    let menu_tip = kit
+        .shell()
+        .menus
+        .last_tooltip()
+        .expect("hovering menu entry produces tooltip")
+        .clone();
+    assert_eq!(menu_tip.description, "Perform the test tooltip action.");
+    assert_eq!(menu_tip.binding.as_deref(), Some("Ctrl+Shift+T"));
+
+    // Close menu.
+    kit.feed_event(key_event(egui::Key::Escape, egui::Modifiers::NONE));
+    kit.settle();
+
+    // 3. Rebind the command and verify the tooltip updates to the new hotkey.
+    let mut bind_params = Params::new();
+    bind_params.0.insert("context".into(), Value::Text("canvas".into()));
+    bind_params.0.insert("key".into(), Value::Text("Ctrl+Alt+T".into()));
+    bind_params.0.insert("command".into(), Value::Text("test.tip_action".into()));
+    kit.shell_mut()
+        .state
+        .send_command("keys.bind", bind_params);
+    kit.step_frames(6);
+
+    hover_at(&mut kit, tb_bounds.center());
+    let rebound_tip = kit
+        .shell()
+        .menus
+        .last_tooltip()
+        .expect("hovering toolbar button after rebind produces tooltip")
+        .clone();
+    assert_eq!(rebound_tip.binding.as_deref(), Some("Ctrl+Alt+T"));
+    let rebound_text = format_tooltip_text(&rebound_tip);
+    assert!(
+        rebound_text.contains("Ctrl+Alt+T"),
+        "rebound tooltip {rebound_text:?} must contain new hotkey"
+    );
+}
+
+#[test]
+fn toolbox_shows_registered_tools_and_checks_active_tool() {
+    let mut kit = common::start_shell(UiTestKit::DEFAULT_SIZE);
+    kit.shell_mut().menus.register_tool(ToolEntry {
+        id: "route".into(),
+        title: "Route".into(),
+        stage: ToolStage::Route,
+        binding: Some("X".into()),
+        icon: Some("route".into()),
+        command_id: None,
+    });
+    kit.render_initial();
+
+    let select_btn = kit
+        .find_by_name("Select")
+        .expect("Select tool button present in toolbox");
+    let route_btn = kit
+        .find_by_name("Route")
+        .expect("Route tool button present in toolbox");
+    let toolbox_rect = kit.regions().toolbox.expect("toolbox region present");
+    assert!(toolbox_rect.intersects(select_btn.bounds.expect("Select bounds")));
+    assert!(toolbox_rect.intersects(route_btn.bounds.expect("Route bounds")));
+
+    // Clicking Route makes it the active tool.
+    kit.click_by_name("Route").expect("click Route tool");
+    assert_eq!(kit.shell().state.active_tool, "Route");
+}
