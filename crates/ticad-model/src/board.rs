@@ -527,6 +527,10 @@ pub struct Board {
     /// Front/back layer pairs (a layer swaps with its partner when a footprint flips).
     pub layer_pairs: crate::layerdefs::LayerPairs,
     pub origins: crate::layerdefs::Origins,
+    /// Drawing sheet size (KiCad `(paper ...)`).
+    pub sheet: crate::sheet::Sheet,
+    /// Board working extents (min/max bounds in nanometres), when set.
+    pub extents: Option<Rect>,
     /// Net names; index = NetId. `nets[0] == ""`.
     pub nets: std::sync::Arc<Vec<String>>,
     pub net_index: std::sync::Arc<HashMap<String, NetId>>,
@@ -576,6 +580,9 @@ pub struct Board {
     pub rule_sets: String,
     /// Net groups, matched groups and group rules the user defined (REQ_RUL_038, REQ_RTE_069).
     pub net_groups: crate::netgroup::NetGroups,
+    /// Netlist/object locks by item UUID (for item kinds without a dedicated `locked` field,
+    /// kept in sync with `Track::locked`, `Via::locked`, and `Footprint::locked`).
+    pub locks: std::collections::BTreeSet<String>,
     /// Per-net class membership and effective values, built once per state of the rules and
     /// net list (see `netclass::NetTable`).
     pub(crate) netclass_table: crate::netclass::TableCache,

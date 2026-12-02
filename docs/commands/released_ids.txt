@@ -120,8 +120,12 @@ matched.delete
 matched.set
 keys.bind
 keys.unbind
+netlist.apply
+netlist.plan
 ui.language
 ui.theme
 prefs.get
 prefs.reset
 prefs.set
+edit.copy
+edit.copy_data

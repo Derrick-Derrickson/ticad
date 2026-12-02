@@ -56,6 +56,7 @@ fn footprint(b: &mut Board, p: Pad) {
         zones: Vec::new(),
         heights: Default::default(),
         sheet_path: String::new(),
+        symbol_path: String::new(),
         lib_id: "Test:Pad".into(),
         reference: "U1".into(),
         value: "x".into(),

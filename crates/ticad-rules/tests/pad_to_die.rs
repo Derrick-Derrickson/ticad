@@ -50,6 +50,7 @@ fn board(pad_to_die_a: Option<Nm>) -> (Board, NetId, NetId) {
         mask_paste: Default::default(),
         heights: Default::default(),
         sheet_path: String::new(),
+        symbol_path: String::new(),
         zones: vec![],
         lib_id: "Resistor_SMD:R_0603".into(),
         reference: "U1".into(),

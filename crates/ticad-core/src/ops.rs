@@ -71,6 +71,9 @@ pub enum Op {
     /// Replace the room bindings of the board (REQ_BRD_140), keyed by the uuid of the room's
     /// keep-out zone, as a whole. Its inverse is the same op with the old bindings.
     SetRooms(std::collections::BTreeMap<String, ticad_model::area::RoomBinding>),
+    /// Lock or unlock a set of items in one operation (T2.401). Its inverse unlocks or locks
+    /// the items whose lock state actually changed.
+    SetLocked { items: Vec<ItemRef>, locked: bool },
 }
 
 /// A board-level part that a stack, layer or region command replaces whole (REQ_BRD_031 to
@@ -498,6 +501,15 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
                 return Ok(Op::SetNet { uuid, net: b.net_name(old).to_owned() });
             }
             Err(OpError(format!("no track/via {uuid}")))
+        }
+        Op::SetLocked { items, locked } => {
+            let mut changed = Vec::new();
+            for r in items {
+                if crate::lock::set_locked(b, &r.uuid, locked)? {
+                    changed.push(r);
+                }
+            }
+            Ok(Op::SetLocked { items: changed, locked: !locked })
         }
     }
 }
@@ -982,6 +994,18 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "dimension.arrow_size" => length!(b.dim_defaults.arrow_size),
         "dimension.text_size" => length!(b.dim_defaults.text_size),
         "dimension.text_offset" => length!(b.dim_defaults.text_offset),
+        "sheet.size" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            let next = ticad_model::sheet::Sheet::parse(&s).map_err(|e| bad(&e))?;
+            let old = std::mem::replace(&mut b.sheet, next);
+            Value::Str(old.format())
+        }
+        "board.extents" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            let next = ticad_model::sheet::parse_extents(&s).map_err(|e| bad(&e))?;
+            let old = std::mem::replace(&mut b.extents, next);
+            Value::Str(ticad_model::sheet::format_extents(old))
+        }
         p if stack_layer_setting(p).is_some() => {
             let name = stack_layer_setting(p).unwrap_or_default();
             let Value::Length(n) = value else { return Err(bad("expected a length")) };
