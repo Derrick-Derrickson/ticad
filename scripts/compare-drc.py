@@ -9,7 +9,7 @@ We compare at item level per violation type:
 import json, subprocess, glob, os
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 exe = os.path.join(root, "target/release/examples/drc_json")
-KINDS = ["clearance", "shorting_items", "hole_clearance", "copper_edge_clearance", "track_width", "via_diameter",
+KINDS = ["clearance", "shorting_items", "tracks_crossing", "hole_clearance", "copper_edge_clearance", "track_width", "via_diameter",
          "annular_width", "drill_out_of_range", "hole_to_hole", "starved_thermal", "silk_edge_clearance", "silk_over_copper"]
 # Known differences, each investigated against KiCad's own geometry (pcbnew Python module):
 # silk item uuid -> reason. A ticad finding that involves one of these is not counted.
