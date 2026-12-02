@@ -145,6 +145,27 @@ fn req_lib_008_set_keepout_shape_by_command() {
     set_undo_redo_and_reload(&tb, "U3.7", "Keepout_Shape", "F.Cu:circle:2.0mm", "F.Cu:circle:2");
 }
 
+// req: REQ_LIB_043
+#[test]
+fn req_lib_043_set_footprint_heights_by_command() {
+    let tb = TempBoard::copy_of(BOARD);
+    assert_eq!(set_then_read(&tb, "U3", "Height_Min=0.1mm Height_Max=1.5mm", "Height_Min"), "0.1");
+    assert_eq!(set_then_read(&tb, "U3", "Height_Min=0.1mm Height_Max=1.5mm", "Height_Max"), "1.5");
+    assert_eq!(set_then_read(&tb, "U3", "Height_Min=0.1mm Height_Max=1.5mm Height_Min=- Height_Max=-", "Height_Min"), "-");
+    assert_eq!(set_then_read(&tb, "U3", "Height_Min=0.1mm Height_Max=1.5mm Height_Min=- Height_Max=-", "Height_Max"), "-");
+    assert_eq!(set_then_read(&tb, "U3", "Region_Heights=body:0.1mm:1.2mm,leads:0:0.5mm", "Region_Heights"), "body:0.1:1.2,leads:0:0.5");
+    assert_eq!(set_then_read(&tb, "U3", "Region_Heights=body:0.1mm:1.2mm Region_Heights=", "Region_Heights"), "");
+    assert!(set_refused(&tb, "U3", "Height_Min=-1mm").contains("Height_Min"));
+    assert!(set_refused(&tb, "U3", "Height_Max=-1mm").contains("Height_Max"));
+    assert!(set_refused(&tb, "U3", "Region_Heights=body:1mm").contains("Region_Heights"));
+    assert!(set_refused(&tb, "U3", "Region_Heights=:0:1mm").contains("Region_Heights"));
+    assert!(set_refused(&tb, "U3", "Region_Heights=body:2mm:1mm").contains("Region_Heights"));
+    assert!(set_refused(&tb, "U3", "Region_Heights=body:-1mm:1mm").contains("Region_Heights"));
+    set_undo_redo_and_reload(&tb, "U3", "Height_Min", "0.25mm", "0.25");
+    set_undo_redo_and_reload(&tb, "U3", "Height_Max", "1.8mm", "1.8");
+    set_undo_redo_and_reload(&tb, "U3", "Region_Heights", "body:0.1mm:1.2mm", "body:0.1:1.2");
+}
+
 // req: REQ_LIB_005
 #[test]
 fn req_lib_005_set_padstack_mode_by_command() {
@@ -439,7 +460,7 @@ fn reflect_covers_every_pad_and_footprint_field() {
         ("datasheet", Cover::Exempt("text field, not in this stage's requirements")),
         ("fields", Cover::Exempt("field entries have their own table")),
         ("component_class", Cover::Exempt("rule scope data, not in this stage")),
-        ("heights", Cover::Exempt("component heights are T1.099 parameters")),
+        ("heights", Cover::Prop("Height_Min")),
         ("overrides", Cover::Prop("Mask_Margin")),
         ("sheet_path", Cover::Exempt("read from the file, not set by the user")),
         ("uuid", Cover::Prop("UUID")),
@@ -450,5 +471,8 @@ fn reflect_covers_every_pad_and_footprint_field() {
             Cover::Prop(p) => assert!(Footprint::property(p).is_some(), "Footprint field {field}: no property {p}"),
             Cover::Exempt(why) => assert!(!why.is_empty(), "Footprint field {field} is exempt without a reason"),
         }
+    }
+    for p in ["Height_Max", "Region_Heights"] {
+        assert!(Footprint::property(p).is_some(), "Footprint field heights: no property {p}");
     }
 }
