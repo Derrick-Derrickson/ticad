@@ -121,5 +121,15 @@ palette-no-matches = [Ńǿ ḿȧŧċħīƞɠ ċǿḿḿȧƞƌş ········
 palette-step-progress = [Şŧḗƥ { $current } / { $total } ······]
 palette-param-required = [řḗɋŭīřḗƌ ····]
 palette-param-optional = [ǿƥŧīǿƞȧŀ ····]
+palette-param-header = [{ $name } ({ $ty }, { $req }) ·······]
+palette-param-header-unit = [{ $name } ({ $ty }, { $unit }, { $req }) ·········]
 palette-step-help = [Ŧȧƀ / Şħīƒŧ+Ŧȧƀ: şŧḗƥ ƥȧřȧḿḗŧḗřş · Ḗƞŧḗř: řŭƞ · Ḗşċ: ċȧƞċḗŀ ······························]
 palette-disabled-reason = [Ḓīşȧƀŀḗƌ: { $reason } ·········]
+
+## Latency debug overlay
+
+latency-headline = { $count ->
+    [one] [Ŀȧŧḗƞċẏ: ḿȧẋ { $max_ms } ḿş (1 ḗṽḗƞŧ) ················]
+   *[other] [Ŀȧŧḗƞċẏ: ḿȧẋ { $max_ms } ḿş ({ $count } ḗṽḗƞŧş) ·················]
+}
+latency-histogram-axis = [1ŭş .. 5ḿş .. 33ḿş (ŀǿɠ2) ············]

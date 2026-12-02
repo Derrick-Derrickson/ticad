@@ -121,10 +121,13 @@ impl ShellLatency {
                     .corner_radius(tokens.radius)
                     .inner_margin(tokens.space_m)
                     .show(ui, |ui| {
+                        let max_ms_str = format!("{max_ms:.2}");
                         ui.label(
-                            egui::RichText::new(format!(
-                                "Latency: max {max_ms:.2} ms ({} events)",
-                                report.events
+                            egui::RichText::new(crate::tr!(
+                                "latency-headline",
+                                context: "Headline in latency debug overlay showing max latency and event count",
+                                max_ms = max_ms_str,
+                                count = report.events
                             ))
                             .font(tokens.text_mono.clone())
                             .color(headline_color),
@@ -169,9 +172,12 @@ impl ShellLatency {
 
                         ui.add_space(tokens.space_s);
                         ui.label(
-                            egui::RichText::new("1us .. 5ms .. 33ms (log2)")
-                                .font(tokens.text_small.clone())
-                                .color(tokens.fg_inactive),
+                            egui::RichText::new(crate::tr!(
+                                "latency-histogram-axis",
+                                context: "Axis range label under the latency debug histogram"
+                            ))
+                            .font(tokens.text_small.clone())
+                            .color(tokens.fg_inactive),
                         );
                     });
             });
