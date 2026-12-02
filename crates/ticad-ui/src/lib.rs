@@ -3,8 +3,10 @@
 //! snapshot; every board change is a registry command sent to the commit thread (ARCH_CORE_005).
 
 pub mod app;
+pub mod i18n;
 pub use ticad_core::latency;
 mod live;
 pub use live::Live;
+pub mod tokens;
 
 pub use app::{run, run_live, snapshot, App};

@@ -5,6 +5,7 @@ pub mod commands;
 pub mod context;
 pub mod group_scope;
 pub mod keymap;
+pub mod language;
 pub mod lint;
 pub mod menu;
 pub mod palette;
@@ -13,17 +14,20 @@ pub mod prefs;
 pub mod registry;
 pub mod selection;
 pub mod state;
+pub mod theme;
 pub mod tl;
 pub mod tool;
 pub mod units;
 pub mod view;
 
+pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};
 pub use menu::{MenuModel, Node, ToolbarModel};
 pub use context::{context_menu, tooltip, ContextMenu, ContextMenuItem, ContextSpec, SelectionState, Tooltip};
 pub use params::{ParamSpec, ParamType};
 pub use registry::{CommandSpec, Handler, Registry};
 pub use selection::{Selection, SelectionChanged, SelectionFilter, SelectionListener};
 pub use state::{EditorState, RuleMode, ViewState};
+pub use theme::{ThemeHandle, ThemePreference};
 pub use tool::{
     Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Schema, Tool,
     ToolCommand, ToolOutcome, ToolStack, ToolStep,

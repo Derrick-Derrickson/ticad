@@ -37,6 +37,8 @@ pub(crate) struct Found {
     pub(crate) required: Option<Nm>,
     pub(crate) actual: Option<Nm>,
     pub(crate) items: Vec<String>,
+    /// Stable cross-run identity key from `ticad_drc::Violation::key`.
+    pub(crate) violation_key: ticad_drc::ViolationKey,
     /// Bounding box of each item except zone fills: a cached violation is re-checked when an
     /// edit touches one of these (then that item is inside the re-checked area).
     pub(crate) boxes: Vec<Rect>,
@@ -53,7 +55,8 @@ impl Found {
         if boxes.is_empty() && !only_fills {
             boxes.push(Rect::from_points(v.pos, v.pos));
         }
-        Found { kind: v.kind, pos: v.pos, layer: v.layer, required: v.required, actual: v.actual, items: v.items.iter().map(|i| ticad_drc::describe(b, *i)).collect(), boxes }
+        let violation_key = v.key();
+        Found { kind: v.kind, pos: v.pos, layer: v.layer, required: v.required, actual: v.actual, items: v.items.iter().map(|i| ticad_drc::describe(b, *i)).collect(), violation_key, boxes }
     }
 
     pub(crate) fn key(&self) -> String {
@@ -288,7 +291,16 @@ fn global_checks(b: &Board, conn: &Connectivity) -> Vec<ticad_drc::Violation> {
     out.extend(ticad_drc::silk::silk_edge_clearance(b));
     out.extend(ticad_drc::silk::silk_over_copper(b));
     for e in &conn.ratsnest {
-        out.push(ticad_drc::Violation { kind: "unconnected_items", items: vec![e.a_item, e.b_item], pos: e.a, layer: None, required: None, actual: Some(e.length as Nm) });
+        out.push(ticad_drc::Violation::new(
+            b,
+            "unconnected_items",
+            "unconnected items",
+            vec![e.a_item, e.b_item],
+            e.a,
+            None,
+            None,
+            Some(e.length as Nm),
+        ));
     }
     out.retain(|v| !b.rules.ignored.iter().any(|k| k == v.kind));
     out

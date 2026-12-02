@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ticad_core::{ChangeSet, Snapshot};
+use ticad_edit::{LanguageHandle, Registry, ThemeHandle, ThemePreference};
 use ticad_engine::command::Params;
 use ticad_engine::handle::EngineHandle;
 use ticad_engine::Reply;
@@ -23,6 +24,7 @@ use winit::window::{Window, WindowId};
 
 use crate::latency::LatencyProbe;
 use crate::live::{Live, Remote};
+use crate::tokens::{PortalColorScheme, ThemeMode, ThemeResolver, Tokens};
 
 /// A dockable panel that later tasks register without editing `app.rs` (ARCH_UI_002).
 pub trait Panel {
@@ -82,6 +84,11 @@ pub struct ShellState {
     pub fitted: bool,
     pub filter: LayerFilter,
     pub tokens: TokenModel,
+    pub ui_tokens: Tokens,
+    theme_handle: Option<ThemeHandle>,
+    theme_resolver: ThemeResolver,
+    theme_dirty: bool,
+    language_handle: Option<LanguageHandle>,
     pub frame_ms: f32,
 }
 
@@ -97,6 +104,16 @@ impl ShellState {
         live: Live,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
+        Self::new_with_wake_and_resolver(handle, live, wake, ThemeResolver::system())
+    }
+
+    /// Create `ShellState` with an explicit wakeup callback and [`ThemeResolver`].
+    pub(crate) fn new_with_wake_and_resolver(
+        handle: EngineHandle,
+        live: Live,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        mut theme_resolver: ThemeResolver,
+    ) -> Self {
         let wake_commit = wake.clone();
         handle.set_wake(move || wake_commit());
         let snapshot = handle.latest();
@@ -107,14 +124,35 @@ impl ShellState {
         let mut log = Vec::new();
         if let Some(port) = &live.serve {
             remote.push(Remote::serve(port, handle.clone(), wake.clone()));
-            log.push(format!("serving this board on 127.0.0.1:{port}"));
+            log.push(crate::tr!(
+                "live-serving",
+                context: "Log message when serving the board over TCP",
+                port = port
+            ));
         }
         if let Some(port) = &live.attach {
             remote.push(Remote::attach(port, wake.clone()));
-            log.push(format!("following ticad serve :{port}"));
+            log.push(crate::tr!(
+                "live-following",
+                context: "Log message when following a remote ticad serve instance",
+                port = port
+            ));
         } else if live.watch && has_board {
             remote.push(Remote::watch());
         }
+        let theme_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.theme()));
+        let language_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.language()));
+        if let Some(th) = &theme_handle {
+            theme_resolver.set_preference(th.get());
+        }
+        if let Some(lh) = &language_handle {
+            crate::i18n::set_locale(&lh.get());
+        }
+        let ui_tokens = Tokens::for_theme(theme_resolver.resolve());
         Self {
             handle,
             snapshot,
@@ -129,8 +167,42 @@ impl ShellState {
             fitted: false,
             filter: LayerFilter::Default,
             tokens: TokenModel::default(),
+            ui_tokens,
+            theme_handle,
+            theme_resolver,
+            theme_dirty: true,
+            language_handle,
             frame_ms: 0.0,
         }
+    }
+
+    pub(crate) fn sync_theme(&mut self) -> bool {
+        if let Some(th) = &self.theme_handle {
+            let pref = th.get();
+            if pref != self.theme_resolver.preference() {
+                if pref == ThemePreference::System {
+                    self.theme_resolver.refresh_portal();
+                }
+                self.theme_resolver.set_preference(pref);
+                let next = Tokens::for_theme(self.theme_resolver.resolve());
+                if next != self.ui_tokens {
+                    self.ui_tokens = next;
+                    self.theme_dirty = true;
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(crate) fn sync_language(&mut self) -> bool {
+        if let Some(lh) = &self.language_handle {
+            let next = lh.get();
+            if next != crate::i18n::locale() && crate::i18n::set_locale(&next) {
+                return true;
+            }
+        }
+        false
     }
 
     pub(crate) fn next_watch_poll(&self) -> Option<Instant> {
@@ -182,6 +254,13 @@ impl ShellState {
         if prev_rev != next_rev || (self.snapshot.is_none() && latest.is_some()) {
             self.snapshot = latest;
             self.board_path = self.handle.path();
+            changed = true;
+        }
+
+        if self.sync_theme() {
+            changed = true;
+        }
+        if self.sync_language() {
             changed = true;
         }
 
@@ -378,7 +457,9 @@ impl Shell {
         root: &mut egui::Ui,
         canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     ) -> (Option<(u32, u32)>, Option<View>) {
-        let chrome_fill = egui::Color32::from_rgb(30, 32, 38);
+        let chrome_fill = self.state.ui_tokens.bg_window;
+        let bar_alt = self.state.ui_tokens.bg_window_alt;
+        let view_fill = self.state.ui_tokens.bg_view;
         let bar_frame = |fill: egui::Color32| {
             egui::Frame::new()
                 .fill(fill)
@@ -399,7 +480,7 @@ impl Shell {
         // 2. Main toolbar (UIG-007)
         let r = egui::Panel::top("toolbar")
             .exact_size(28.0)
-            .frame(bar_frame(egui::Color32::from_rgb(34, 36, 43)))
+            .frame(bar_frame(bar_alt))
             .show(root, |ui| {
                 if let Some(slot) = &mut self.toolbar_slot {
                     slot(ui, &mut self.state);
@@ -410,7 +491,7 @@ impl Shell {
         // 3. Tool options bar (UIG-007, UIG-012: present even when empty)
         let r = egui::Panel::top("tool_options")
             .exact_size(26.0)
-            .frame(bar_frame(egui::Color32::from_rgb(38, 40, 48)))
+            .frame(bar_frame(bar_alt))
             .show(root, |ui| {
                 if let Some(slot) = &mut self.tool_options_slot {
                     slot(ui, &mut self.state);
@@ -432,7 +513,7 @@ impl Shell {
         // 5. Command line immediately above the status bar (UIG-007, UIG-014)
         let r = egui::Panel::bottom("command_line")
             .exact_size(24.0)
-            .frame(bar_frame(egui::Color32::from_rgb(26, 28, 34)))
+            .frame(bar_frame(view_fill))
             .show(root, |ui| {
                 if let Some(slot) = &mut self.command_line_slot {
                     slot(ui, &mut self.state);
@@ -471,7 +552,7 @@ impl Shell {
         // 7. Vertical toolbox on the leading edge of the central row (UIG-007, UIG-011)
         let r = egui::Panel::left("toolbox")
             .exact_size(38.0)
-            .frame(bar_frame(egui::Color32::from_rgb(34, 36, 43)))
+            .frame(bar_frame(bar_alt))
             .show(root, |ui| {
                 if let Some(slot) = &mut self.toolbox_slot {
                     slot(ui, &mut self.state);
@@ -521,7 +602,9 @@ struct DockBehavior<'a> {
 impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
     fn tab_title_for_pane(&mut self, pane: &Pane) -> egui::WidgetText {
         match pane {
-            Pane::Canvas => "Board".into(),
+            Pane::Canvas => {
+                crate::tr!("pane-board", context: "Tab title for the main board canvas").into()
+            }
             Pane::Panel(id) => self
                 .panels
                 .get(id)
@@ -553,7 +636,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                 );
                 *self.want_canvas = Some(px);
                 ui.allocate_rect(rect, egui::Sense::click_and_drag());
-                ui.painter().rect_filled(rect, 0.0, egui::Color32::from_rgb(16, 18, 22));
+                ui.painter().rect_filled(rect, 0.0, self.state.ui_tokens.bg_view);
 
                 if let Some(snap) = &self.state.snapshot {
                     if !self.state.fitted && px.0 > 0 && px.1 > 0 {
@@ -590,7 +673,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                         id,
                         rect,
                         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                        egui::Color32::WHITE,
+                        self.state.ui_tokens.image_tint,
                     );
                 }
 
@@ -663,12 +746,33 @@ pub(crate) struct Core {
     egui_renderer: egui_wgpu::Renderer,
     canvas: Option<(Target, egui::TextureId)>,
     pub(crate) canvas_dirty: bool,
+    last_frame_texts: Vec<String>,
+}
+
+fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::epaint::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+        egui::epaint::Shape::Vec(v) => {
+            for s in v {
+                collect_shape_texts(s, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 impl Core {
     pub(crate) fn new(gpu: Gpu, format: wgpu::TextureFormat) -> Self {
+        Self::new_with_mode(gpu, format, ThemeResolver::system().resolve())
+    }
+
+    pub(crate) fn new_with_mode(
+        gpu: Gpu,
+        format: wgpu::TextureFormat,
+        initial_mode: ThemeMode,
+    ) -> Self {
         let egui_ctx = egui::Context::default();
-        egui_ctx.set_visuals(egui::Visuals::dark());
+        Tokens::for_theme(initial_mode).apply(&egui_ctx);
         let egui_renderer = egui_wgpu::Renderer::new(
             &gpu.device,
             format,
@@ -680,6 +784,7 @@ impl Core {
             egui_renderer,
             canvas: None,
             canvas_dirty: false,
+            last_frame_texts: Vec::new(),
         }
     }
 
@@ -691,6 +796,11 @@ impl Core {
         size: [u32; 2],
     ) -> (egui::PlatformOutput, bool) {
         let t0 = Instant::now();
+        shell.state.sync_theme();
+        shell.state.sync_language();
+        if std::mem::take(&mut shell.state.theme_dirty) {
+            shell.state.ui_tokens.apply(&self.egui_ctx);
+        }
         let canvas_tex = self.canvas.as_ref().map(|c| (c.1, c.0.size));
         let mut want_canvas: Option<(u32, u32)> = None;
         let mut view_for_draw: Option<View> = None;
@@ -735,6 +845,11 @@ impl Core {
                 v.px = t.size;
                 self.gpu.draw(&scene, &v, t);
             }
+        }
+
+        self.last_frame_texts.clear();
+        for clipped in &out.shapes {
+            collect_shape_texts(&clipped.shape, &mut self.last_frame_texts);
         }
 
         let jobs = self.egui_ctx.tessellate(out.shapes, out.pixels_per_point);
@@ -897,7 +1012,7 @@ impl ApplicationHandler for App {
         let window = Arc::new(
             el.create_window(
                 Window::default_attributes()
-                    .with_title("ticad")
+                    .with_title(crate::tr!("app-title", context: "Main window title"))
                     .with_inner_size(winit::dpi::LogicalSize::new(1500.0, 950.0)),
             )
             .expect("window"),
@@ -1095,13 +1210,14 @@ impl HeadlessShell {
             view_formats: &[],
         });
         let view = tex.create_view(&Default::default());
-        let core = Core::new(gpu, fmt);
+        let core = Core::new_with_mode(gpu, fmt, ThemeMode::Dark);
         let woken = Arc::new(AtomicBool::new(false));
         let wake_flag = woken.clone();
-        let state = ShellState::new_with_wake(
+        let state = ShellState::new_with_wake_and_resolver(
             handle,
             Live::default(),
             Arc::new(move || wake_flag.store(true, Ordering::Release)),
+            ThemeResolver::fixed(PortalColorScheme::PreferDark),
         );
         let shell = Shell::with_state(state);
         Ok(Self {
@@ -1117,6 +1233,14 @@ impl HeadlessShell {
 
     pub fn regions(&self) -> &RegionRects {
         &self.shell.regions
+    }
+
+    pub fn egui_ctx(&self) -> &egui::Context {
+        &self.core.egui_ctx
+    }
+
+    pub fn visible_strings(&self) -> &[String] {
+        &self.core.last_frame_texts
     }
 
     pub fn frames_presented(&self) -> u64 {

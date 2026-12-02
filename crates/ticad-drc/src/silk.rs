@@ -149,7 +149,16 @@ pub(crate) fn silk_edge_clearance_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec
             // With no clearance set, only touching or crossing counts (KiCad's collide test).
             let Some((g, e)) = best else { continue };
             if g <= 0.0 || g < req - crate::DRC_EPSILON {
-                out.push(Violation { kind: "silk_edge_clearance", items: vec![e, s.item], pos: anchor(&s.prims), layer: Some(s.layer), required: Some(req as Nm), actual: Some(g.max(0.0) as Nm) });
+                out.push(Violation::new(
+                    b,
+                    "silk_edge_clearance",
+                    "silkscreen to edge clearance",
+                    vec![e, s.item],
+                    anchor(&s.prims),
+                    Some(s.layer),
+                    Some(req as Nm),
+                    Some(g.max(0.0) as Nm),
+                ));
             }
         }
         out
@@ -267,7 +276,16 @@ pub(crate) fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Vi
                 let g = min_gap(&s.prims, prims);
                 // Strict, as KiCad's collide: silk just touching an opening is fine.
                 if g < req - crate::DRC_EPSILON {
-                    out.push(Violation { kind: "silk_over_copper", items: vec![s.item, *pad], pos: anchor(&s.prims), layer: Some(s.layer), required: Some(req as Nm), actual: Some(g.max(0.0) as Nm) });
+                    out.push(Violation::new(
+                        b,
+                        "silk_over_copper",
+                        "silkscreen over copper",
+                        vec![s.item, *pad],
+                        anchor(&s.prims),
+                        Some(s.layer),
+                        Some(req as Nm),
+                        Some(g.max(0.0) as Nm),
+                    ));
                 }
             }
         }
