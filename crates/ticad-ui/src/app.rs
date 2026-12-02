@@ -11,11 +11,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ticad_core::{ChangeSet, Snapshot};
+use ticad_edit::prefs::PrefsHandle;
 use ticad_edit::{EditorState, LanguageHandle, Registry, ThemeHandle, ThemePreference};
 use ticad_engine::command::Params;
 use ticad_engine::handle::EngineHandle;
 use ticad_engine::Reply;
-use ticad_render::{Gpu, GpuScene, LayerFilter, PassStats, Scene, TokenModel, View};
+use ticad_render::{
+    Antialiasing, Gpu, GpuScene, LayerFilter, PassStats, Scene, TokenModel, View,
+    PREF_ANTIALIASING,
+};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -87,6 +91,8 @@ pub struct ShellState {
     theme_resolver: ThemeResolver,
     theme_dirty: bool,
     language_handle: Option<LanguageHandle>,
+    prefs_handle: Option<PrefsHandle>,
+    pub antialiasing: Antialiasing,
     pub frame_ms: f32,
 }
 
@@ -144,6 +150,10 @@ impl ShellState {
         let language_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.language()));
+        let prefs_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.prefs()));
+        let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
         }
@@ -169,6 +179,8 @@ impl ShellState {
             theme_resolver,
             theme_dirty: true,
             language_handle,
+            prefs_handle,
+            antialiasing,
             frame_ms: 0.0,
         }
     }
@@ -198,6 +210,22 @@ impl ShellState {
             if next != crate::i18n::locale() && crate::i18n::set_locale(&next) {
                 return true;
             }
+        }
+        false
+    }
+
+    fn read_antialiasing(prefs: Option<&PrefsHandle>) -> Antialiasing {
+        prefs
+            .and_then(|p| p.get(PREF_ANTIALIASING))
+            .and_then(|v| v.as_str().and_then(Antialiasing::parse))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn sync_antialiasing(&mut self) -> bool {
+        let next = Self::read_antialiasing(self.prefs_handle.as_ref());
+        if next != self.antialiasing {
+            self.antialiasing = next;
+            return true;
         }
         false
     }
@@ -261,6 +289,9 @@ impl ShellState {
             changed = true;
         }
         if self.sync_language() {
+            changed = true;
+        }
+        if self.sync_antialiasing() {
             changed = true;
         }
 
@@ -767,6 +798,7 @@ impl Core {
         let t0 = Instant::now();
         shell.state.sync_theme();
         shell.state.sync_language();
+        shell.state.sync_antialiasing();
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
