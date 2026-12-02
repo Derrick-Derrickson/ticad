@@ -15,16 +15,16 @@ const SILK_CHUNK_GRAPHICS: usize = 400;
 /// Footprints per silk task (each holds several silk graphics and pads).
 const SILK_CHUNK_FOOTPRINTS: usize = 100;
 /// Silk items per check task.
-const SILK_CHUNK_ITEMS: usize = 200;
+pub(crate) const SILK_CHUNK_ITEMS: usize = 200;
 
-struct SilkItem {
-    item: ItemRef,
-    layer: LayerId,
-    prims: Vec<Prim>,
-    bbox: Rect,
+pub(crate) struct SilkItem {
+    pub(crate) item: ItemRef,
+    pub(crate) layer: LayerId,
+    pub(crate) prims: Vec<Prim>,
+    pub(crate) bbox: Rect,
 }
 
-fn bbox_of(prims: &[Prim]) -> Rect {
+pub(crate) fn bbox_of(prims: &[Prim]) -> Rect {
     prims.iter().fold(Rect::EMPTY, |r, p| r.union(&p.bbox()))
 }
 
@@ -36,7 +36,7 @@ fn outline_font(g: &Graphic) -> bool {
 /// The silk items, in a fixed order (board graphics, board texts, then each footprint's graphics).
 /// Each item's primitives are built by its own task (T1.153: this was one serial loop over every
 /// silk item of the board).
-fn silk_items_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<SilkItem>, Cancelled> {
+pub(crate) fn silk_items_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<SilkItem>, Cancelled> {
     let silk = |l: LayerId| l == LayerId::F_SILKS || l == LayerId::B_SILKS;
     let mut v: Vec<SilkItem> = par_chunks(b.graphics.len(), SILK_CHUNK_GRAPHICS, ctx, |r| {
         let mut out = Vec::new();
@@ -82,27 +82,7 @@ fn silk_items_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<SilkItem>, Cancelle
     Ok(v)
 }
 
-/// Board edges (Edge.Cuts and Margin) as (item, primitives).
-fn edges(b: &Board) -> Vec<(ItemRef, Vec<Prim>)> {
-    let edge = |l: LayerId| l == LayerId::EDGE_CUTS || l.name() == "Margin";
-    let prims = |g: &Graphic| {
-        let mut g = g.clone();
-        g.width = 0;
-        ticad_geom::index::graphic_prims(&g).into_iter().filter(|p| !matches!(p, Prim::Poly { .. })).collect::<Vec<_>>()
-    };
-    let mut v = Vec::new();
-    for (i, g) in b.graphics.iter().enumerate().filter(|(_, g)| edge(g.layer)) {
-        v.push((ItemRef::Graphic(i as u32), prims(&resolved_graphic(b, None, g))));
-    }
-    for (fi, f) in b.footprints.iter().enumerate() {
-        for (gi, g) in f.board_graphics().filter(|(_, g)| edge(g.layer)) {
-            v.push((ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 }, prims(&resolved_graphic(b, Some(f), g))));
-        }
-    }
-    v
-}
-
-fn min_gap(a: &[Prim], b: &[Prim]) -> f64 {
+pub(crate) fn min_gap(a: &[Prim], b: &[Prim]) -> f64 {
     let mut best = f64::INFINITY;
     for p in a {
         for q in b {
@@ -112,58 +92,12 @@ fn min_gap(a: &[Prim], b: &[Prim]) -> f64 {
     best
 }
 
-fn anchor(prims: &[Prim]) -> Point {
+pub(crate) fn anchor(prims: &[Prim]) -> Point {
     let a = prims[0].anchor();
     Point::new(a.x as i64, a.y as i64)
 }
 
-/// Silk too close to, or crossing, the board edge. One violation per silk item (nearest edge).
-pub fn silk_edge_clearance(b: &Board) -> Vec<Violation> {
-    silk_edge_clearance_in(b, &NoCtx).expect("no cancellation")
-}
-
-pub(crate) fn silk_edge_clearance_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    let (es, boxes) = one_task(ctx, || {
-        let es = edges(b);
-        let boxes: Vec<Rect> = es.iter().map(|(_, ep)| bbox_of(ep)).collect();
-        (es, boxes)
-    })?;
-    if es.is_empty() {
-        return Ok(Vec::new());
-    }
-    let req = b.rules.min_silk_clearance as f64;
-    let items = silk_items_in(b, ctx)?;
-    par_chunks(items.len(), SILK_CHUNK_ITEMS, ctx, |r| {
-        let mut out = Vec::new();
-        for s in &items[r] {
-            let mut best: Option<(f64, ItemRef)> = None;
-            for ((e, ep), bb) in es.iter().zip(&boxes) {
-                if !bb.inflate(req as Nm + 1).intersects(&s.bbox) {
-                    continue;
-                }
-                let g = min_gap(&s.prims, ep);
-                if best.is_none_or(|(d, _)| g < d) {
-                    best = Some((g, *e));
-                }
-            }
-            // With no clearance set, only touching or crossing counts (KiCad's collide test).
-            let Some((g, e)) = best else { continue };
-            if g <= 0.0 || g < req - crate::DRC_EPSILON {
-                out.push(Violation::new(
-                    b,
-                    "silk_edge_clearance",
-                    "silkscreen to edge clearance",
-                    vec![e, s.item],
-                    anchor(&s.prims),
-                    Some(s.layer),
-                    Some(req as Nm),
-                    Some(g.max(0.0) as Nm),
-                ));
-            }
-        }
-        out
-    })
-}
+pub use crate::checks::edge::silk_edge_clearance;
 
 /// Silk over a pad's solder mask opening (the pad's shape on the mask layer), for pads inside
 /// the board. KiCad's individual-item test (used when the board sets no minimum mask web).
