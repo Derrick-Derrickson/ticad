@@ -251,17 +251,26 @@ impl<R> JobHandle<R> {
     }
 
     pub fn recv_timeout(&self, d: Duration) -> Option<std::thread::Result<R>> {
+        assert_not_on_pool("recv_timeout");
         match self.rx.recv_timeout(d) {
             Ok(r) => self.live(r),
             Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => None,
         }
     }
 
-    /// Block the calling thread until the result is there (never call from the UI thread).
-    /// `None` if the job was superseded or never delivered.
+    /// Block the calling thread until the result is there (never call from the UI thread or a
+    /// rayon pool worker). `None` if the job was superseded or never delivered.
     pub fn recv(&self) -> Option<std::thread::Result<R>> {
+        assert_not_on_pool("recv");
         self.rx.recv().ok().and_then(|r| self.live(r))
     }
+}
+
+fn assert_not_on_pool(method: &str) {
+    assert!(
+        rayon::current_thread_index().is_none(),
+        "JobHandle::{method} called from a rayon pool worker; waiting on a scheduler job from inside the pool can deadlock",
+    );
 }
 
 impl Jobs {
