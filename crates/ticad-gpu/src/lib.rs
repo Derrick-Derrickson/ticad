@@ -7,6 +7,9 @@
 pub mod device;
 pub mod queue;
 
+pub use device::{
+    BASELINE_FEATURES, DeviceError, DeviceInfo, DeviceKind, baseline_device_descriptor, baseline_limits, checked_features, checked_limits,
+};
 pub use queue::{ComputeQueue, Flight, GpuPool, PassError, PassResult};
 
 use rayon::prelude::*;

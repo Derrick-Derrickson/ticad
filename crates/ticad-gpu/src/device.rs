@@ -24,6 +24,95 @@ impl std::fmt::Display for DeviceKind {
 pub struct DeviceInfo {
     pub kind: DeviceKind,
     pub name: String,
+    pub driver: String,
+    pub driver_info: String,
+    pub api: String,
+}
+
+impl DeviceInfo {
+    /// Build a [`DeviceInfo`] from a wgpu [`wgpu::AdapterInfo`].
+    pub fn from_adapter_info(info: &wgpu::AdapterInfo) -> Self {
+        Self {
+            kind: kind_of(info),
+            name: info.name.clone(),
+            driver: info.driver.clone(),
+            driver_info: info.driver_info.clone(),
+            api: api_name(info.backend).to_string(),
+        }
+    }
+
+    /// Build a [`DeviceInfo`] with a specific [`DeviceKind`] and [`wgpu::AdapterInfo`].
+    pub fn with_kind(kind: DeviceKind, info: &wgpu::AdapterInfo) -> Self {
+        Self {
+            kind,
+            name: info.name.clone(),
+            driver: info.driver.clone(),
+            driver_info: info.driver_info.clone(),
+            api: api_name(info.backend).to_string(),
+        }
+    }
+
+    /// One-line summary of the adapter, driver, and graphics API for start-up and `--version --verbose`.
+    pub fn summary(&self) -> String {
+        let drv = match (self.driver.is_empty(), self.driver_info.is_empty()) {
+            (false, false) => format!("{} ({})", self.driver, self.driver_info),
+            (false, true) => self.driver.clone(),
+            (true, false) => self.driver_info.clone(),
+            (true, true) => "unknown".to_string(),
+        };
+        format!("{} ({}) | driver: {} | api: {}", self.name, self.kind, drv, self.api)
+    }
+}
+
+/// Human-readable graphics API name for a wgpu backend.
+pub fn api_name(backend: wgpu::Backend) -> &'static str {
+    match backend {
+        wgpu::Backend::Vulkan => "Vulkan 1.2+",
+        wgpu::Backend::Metal => "Metal",
+        wgpu::Backend::Dx12 => "Direct3D 12",
+        wgpu::Backend::Gl => "OpenGL",
+        wgpu::Backend::BrowserWebGpu => "WebGPU",
+        wgpu::Backend::Noop => "Noop",
+    }
+}
+
+/// Features guaranteed by the Vulkan 1.2 core baseline (no optional extensions required).
+pub const BASELINE_FEATURES: wgpu::Features = wgpu::Features::empty();
+
+/// Limits guaranteed by the Vulkan 1.2 core baseline.
+pub fn baseline_limits() -> wgpu::Limits {
+    wgpu::Limits::default()
+}
+
+/// Optional feature upgrade: enables only those features in `optional` that `adapter` actually supports.
+pub fn checked_features(adapter: &wgpu::Adapter, optional: wgpu::Features) -> wgpu::Features {
+    BASELINE_FEATURES | (optional & adapter.features())
+}
+
+/// Checked limit upgrades on top of [`baseline_limits`]: raises buffer limits to what `adapter`
+/// supports without exceeding them.
+pub fn checked_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
+    let supported = adapter.limits();
+    wgpu::Limits {
+        max_buffer_size: supported.max_buffer_size,
+        max_storage_buffer_binding_size: supported.max_storage_buffer_binding_size,
+        ..baseline_limits()
+    }
+}
+
+/// Build a [`wgpu::DeviceDescriptor`] restricted to the Vulkan 1.2 core baseline, with optional
+/// features enabled only when supported by `adapter`.
+pub fn baseline_device_descriptor<'a>(
+    label: Option<&'a str>,
+    adapter: &wgpu::Adapter,
+    optional_features: wgpu::Features,
+) -> wgpu::DeviceDescriptor<'a> {
+    wgpu::DeviceDescriptor {
+        label,
+        required_features: checked_features(adapter, optional_features),
+        required_limits: checked_limits(adapter),
+        ..Default::default()
+    }
 }
 
 impl std::fmt::Display for DeviceInfo {
@@ -103,7 +192,7 @@ fn enumerate() -> Vec<wgpu::Adapter> {
 fn selection_of(adapter: wgpu::Adapter) -> Selection {
     let i = adapter.get_info();
     let key = key_of(&i);
-    Selection { info: DeviceInfo { kind: kind_of(&i), name: i.name.clone() }, key, adapter }
+    Selection { info: DeviceInfo::from_adapter_info(&i), key, adapter }
 }
 
 /// Choose an adapter. `prefer` is `Some("software")` to force the CPU adapter, any other
@@ -148,8 +237,8 @@ async fn select_async(prefer: Option<&str>) -> Result<Selection, DeviceError> {
     }
     let adapter = adapter.ok_or_else(|| {
         DeviceError(match prefer {
-            Some(p) => format!("no graphics adapter available (wanted \"{p}\"); install a Vulkan driver or lavapipe (mesa-vulkan-drivers)"),
-            None => "no graphics adapter available; install a Vulkan driver or lavapipe (mesa-vulkan-drivers)".to_string(),
+            Some(p) => format!("no graphics adapter with Vulkan 1.2 support available (wanted \"{p}\"); install a Vulkan 1.2 driver or lavapipe (mesa-vulkan-drivers)"),
+            None => "no graphics adapter with Vulkan 1.2 support available; install a Vulkan 1.2 driver or lavapipe (mesa-vulkan-drivers)".to_string(),
         })
     })?;
     Ok(selection_of(adapter))
@@ -190,7 +279,7 @@ pub fn open_other_hardware(render: &wgpu::AdapterInfo) -> Vec<Opened> {
         if kind_of(&i) != DeviceKind::Hardware || seen.iter().any(|s| same_gpu(s, &i)) {
             continue;
         }
-        let sel = Selection { info: DeviceInfo { kind: DeviceKind::Hardware, name: i.name.clone() }, key: key_of(&i), adapter };
+        let sel = Selection { info: DeviceInfo::with_kind(DeviceKind::Hardware, &i), key: key_of(&i), adapter };
         if let Ok(opened) = create(sel) {
             seen.push(i);
             out.push(opened);
@@ -250,13 +339,9 @@ pub fn open_selection(mut sel: Selection, allow_fallback: bool) -> Result<Opened
 
 fn create(sel: Selection) -> Result<Opened, DeviceError> {
     let _g = driver();
-    let lim = sel.adapter.limits();
-    let (d, q) = pollster::block_on(sel.adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("ticad"),
-        required_limits: wgpu::Limits { max_buffer_size: lim.max_buffer_size, max_storage_buffer_binding_size: lim.max_storage_buffer_binding_size, ..wgpu::Limits::default() },
-        ..Default::default()
-    }))
-    .map_err(|e| DeviceError(format!("device on {}: {e}", sel.info.name)))?;
+    let desc = baseline_device_descriptor(Some("ticad"), &sel.adapter, wgpu::Features::empty());
+    let (d, q) = pollster::block_on(sel.adapter.request_device(&desc))
+        .map_err(|e| DeviceError(format!("device on {} (requires Vulkan 1.2 baseline): {e}", sel.info.name)))?;
     Ok((d, q, sel.info))
 }
 

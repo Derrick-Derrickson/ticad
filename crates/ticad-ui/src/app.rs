@@ -1155,16 +1155,17 @@ impl ApplicationHandler for App {
             force_fallback_adapter: false,
             ..Default::default()
         }))
-        .expect("adapter");
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("ticad-ui"),
-            required_limits: wgpu::Limits {
-                max_buffer_size: adapter.limits().max_buffer_size,
-                ..wgpu::Limits::default()
-            },
-            ..Default::default()
-        }))
-        .expect("device");
+        .or_else(|_| {
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: true,
+                ..Default::default()
+            }))
+        })
+        .expect("no graphics adapter with Vulkan 1.2 support available; install a Vulkan 1.2 driver or lavapipe (mesa-vulkan-drivers)");
+        let desc = ticad_render::gpu::baseline_device_descriptor(Some("ticad-ui"), &adapter, wgpu::Features::empty());
+        let (device, queue) = pollster::block_on(adapter.request_device(&desc))
+            .unwrap_or_else(|e| panic!("Vulkan 1.2 baseline device creation failed on {}: {e}", adapter.get_info().name));
         let size = window.inner_size();
         let caps = surface.get_capabilities(&adapter);
         let format = caps
@@ -1188,6 +1189,7 @@ impl ApplicationHandler for App {
         };
         surface.configure(&device, &config);
         let gpu = Gpu::from_device(device.clone(), queue, &adapter.get_info());
+        eprintln!("{}", gpu.startup_summary());
         let core = Core::new(gpu, format);
         let egui_state = egui_winit::State::new(
             core.egui_ctx.clone(),

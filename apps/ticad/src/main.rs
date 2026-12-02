@@ -19,6 +19,7 @@ USAGE:
   ticad run BOARD COMMAND_ID [name=value ...] [--save]
                                     run any registry command without a window; --save writes the
                                     board back on success; exit 1 when the command fails
+  ticad --version [--verbose]       print version (and graphics adapter, driver and API)
   --threads N                       (before the command) worker threads for the whole run
   ticad agent BOARD [--goal TEXT]   run the native Claude harness on BOARD
   ticad bench [ARGS]                AI layout benchmark; --wait-quiet [S] waits for an idle machine first
@@ -103,6 +104,11 @@ fn main() {
     if let Some(n) = take_threads(&mut args) {
         // Before any work: the engine's jobs are built after this, with the same limit.
         ticad_engine::set_default_threads(n);
+    }
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        let verbose = args.iter().any(|a| a == "--verbose" || a == "-v");
+        print_version(verbose);
+        return;
     }
     let cmd = args.first().map(String::as_str);
     match cmd {
@@ -810,6 +816,44 @@ fn send(port: &str) {
         Err(err) => {
             eprintln!("ticad send: 127.0.0.1:{port}: {err} (is ticad serve or ticad gui --serve running?)");
             std::process::exit(1);
+        }
+    }
+}
+
+fn format_version(verbose: bool) -> String {
+    let mut out = format!("ticad {}", env!("CARGO_PKG_VERSION"));
+    if verbose {
+        let prefer = std::env::var("TICAD_GPU").ok();
+        let line = match ticad_render::Gpu::new(prefer.as_deref()) {
+            Ok(gpu) => gpu.startup_summary(),
+            Err(err) => format!("gpu: unavailable ({err})"),
+        };
+        out.push('\n');
+        out.push_str(&line);
+    }
+    out
+}
+
+fn print_version(verbose: bool) {
+    sayln!("{}", format_version(verbose));
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn version_verbose_reports_adapter_driver_api() {
+        let short = format_version(false);
+        assert!(short.starts_with("ticad "));
+        assert!(!short.contains("gpu:"));
+
+        let long = format_version(true);
+        assert!(long.starts_with("ticad "));
+        assert!(long.contains("gpu:"), "{long}");
+        if !long.contains("unavailable") {
+            assert!(long.contains("driver:"), "{long}");
+            assert!(long.contains("api:"), "{long}");
         }
     }
 }
