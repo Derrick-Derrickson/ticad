@@ -101,3 +101,72 @@ fn palette_search_under_one_millisecond() {
     let budget = if cfg!(debug_assertions) { 20_000 } else { 1000 };
     assert!(best < budget, "{best} us");
 }
+
+#[test]
+fn palette_index_updates_when_commands_are_registered() {
+    let e = Engine::new();
+    let mut r = Registry::new();
+    r.register(CommandSpec::new("edit.alpha", "Alpha Action"), Box::new(|_, _| Reply::text("a"))).unwrap();
+    assert_eq!(search(&r, "beta", &e).len(), 0);
+    assert_eq!(search(&r, "alpha", &e).len(), 1);
+
+    let mut late = CommandSpec::new("edit.beta", "Beta Action");
+    late.keywords = vec!["gamma".into()];
+    r.register(late, Box::new(|_, _| Reply::text("b"))).unwrap();
+
+    let hits = search(&r, "beta", &e);
+    assert_eq!(hits.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["edit.beta"]);
+    let kw_hits = search(&r, "gamma", &e);
+    assert_eq!(kw_hits.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["edit.beta"]);
+}
+
+#[test]
+fn palette_index_stays_fresh_across_plugin_reload() {
+    let mut e = Engine::new();
+    let mut r1 = Registry::new();
+    ticad_edit::commands::script::register(&mut r1, ticad_edit::commands::script::PluginState::new(Vec::new())).unwrap();
+    r1.register(CommandSpec::new("plugin.stale_one", "Stale One"), Box::new(|_, _| Reply::text("1"))).unwrap();
+    e.set_dispatch(Arc::new(r1));
+
+    {
+        let d = e.dispatcher().unwrap();
+        let reg = d.as_any().downcast_ref::<Registry>().unwrap();
+        assert!(search(reg, "stale_one", &e).iter().any(|m| m.id == "plugin.stale_one"));
+    }
+
+    // plugin.reload rebuilds the registry from scratch and installs it on the engine.
+    let reply = e.invoke("plugin.reload", Params::new());
+    assert!(!reply.is_error, "{}", reply.text);
+
+    {
+        let d = e.dispatcher().unwrap();
+        let reg = d.as_any().downcast_ref::<Registry>().unwrap();
+        assert!(!search(reg, "stale_one", &e).iter().any(|m| m.id == "plugin.stale_one"));
+        assert!(search(reg, "reload plugins", &e).iter().any(|m| m.id == "plugin.reload"));
+    }
+}
+
+#[test]
+fn palette_search_edge_cases_and_tiebreaking() {
+    let e = Engine::new();
+    let mut r = Registry::new();
+    let mut exact = CommandSpec::new("z.exact", "Trace");
+    exact.description = "Exact title".into();
+    let mut prefix = CommandSpec::new("a.prefix", "Traceable");
+    prefix.description = "Prefix title".into();
+    let mut substr = CommandSpec::new("b.substr", "Retrace");
+    substr.description = "Substring title".into();
+    let mut subseq = CommandSpec::new("c.subseq", "T-r-a-c-e");
+    subseq.description = "Subsequence title".into();
+    let mut typo = CommandSpec::new("d.typo", "Trkce");
+    typo.description = "Typo title".into();
+    for spec in [exact, prefix, substr, subseq, typo] {
+        r.register(spec, Box::new(|_, _| Reply::text(""))).unwrap();
+    }
+
+    let ids: Vec<String> = search(&r, "trace", &e).into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, ["z.exact", "a.prefix", "b.substr", "c.subseq", "d.typo"]);
+    assert_eq!(search(&r, "   ", &e).len(), 5);
+    assert_eq!(search(&r, "k", &e).iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["d.typo"]);
+    assert!(search(&r, "zzzz", &e).is_empty());
+}
