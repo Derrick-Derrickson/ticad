@@ -20,8 +20,9 @@ pub enum Event {
     Area { layer: LayerId, area: Rect },
     /// The nets whose membership changed: items added or removed, or moved from one net to another.
     Members(BTreeSet<String>),
-    /// A zone's fills were replaced, from `old` to `new` (the `Arc`s the zone held on each side).
-    Refill { uuid: String, old: Fills, new: Fills },
+    /// A zone's fills were replaced, from `old` to `new` (the `Arc`s the zone held on each side),
+    /// at commit revision `rev`.
+    Refill { rev: u64, uuid: String, old: Fills, new: Fills },
     /// The whole board may have changed.
     Whole,
 }
@@ -147,7 +148,7 @@ impl ChangeSet {
             Op::SetZoneFills { uuid, fills } => {
                 self.modified.push(ItemRef::new(ItemKind::Zone, uuid.as_str()));
                 if let Op::SetZoneFills { fills: old, .. } = inv {
-                    self.events.push(Event::Refill { uuid: uuid.clone(), old: old.clone(), new: fills.clone() });
+                    self.events.push(Event::Refill { rev: self.rev, uuid: uuid.clone(), old: old.clone(), new: fills.clone() });
                 }
                 if let Some(z) = b.zones.iter().find(|z| z.uuid == *uuid) {
                     insert_name(&mut self.nets, b.net_name(z.net));
@@ -292,7 +293,12 @@ fn op_layers(b: &Board, op: &Op, out: &mut LayerSet) -> bool {
     match op {
         Op::AddTrack(t) => out.insert(t.layer),
         Op::AddVia(v) => via_layers(b, v, out),
-        Op::AddPad { pad, .. } => *out = out.union(pad.layers),
+        Op::AddPad { pad, .. } => {
+            *out = out.union(pad.layers);
+            if pad.kind == ticad_model::PadKind::NpThruHole {
+                *out = out.union(LayerSet::all_copper());
+            }
+        }
         Op::RemoveTrack { uuid } | Op::SetNet { uuid, .. } => {
             // The item is on the board now, unless this op removed it (then the inverse carries it).
             if let Some(t) = b.tracks.by_uuid(uuid).and_then(|i| b.tracks.get(i)) {
@@ -350,7 +356,12 @@ fn item_layers(b: &Board, item: &Item, out: &mut LayerSet) -> bool {
     match item {
         Item::Track(t) => out.insert(t.layer),
         Item::Via(v) => via_layers(b, v, out),
-        Item::Pad(p) => *out = out.union(p.layers),
+        Item::Pad(p) => {
+            *out = out.union(p.layers);
+            if p.kind == ticad_model::PadKind::NpThruHole {
+                *out = out.union(LayerSet::all_copper());
+            }
+        }
         Item::Graphic(g) => out.insert(g.layer),
         Item::Footprint(f) => footprint_layers(f, out),
         Item::Zone(z) => {
@@ -369,6 +380,9 @@ fn item_layers(b: &Board, item: &Item, out: &mut LayerSet) -> bool {
 fn footprint_layers(f: &Footprint, out: &mut LayerSet) {
     for p in &f.pads {
         *out = out.union(p.layers);
+        if p.kind == ticad_model::PadKind::NpThruHole {
+            *out = out.union(LayerSet::all_copper());
+        }
     }
     for g in &f.graphics {
         out.insert(g.layer);

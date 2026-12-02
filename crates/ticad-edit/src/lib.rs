@@ -4,6 +4,7 @@ pub mod appearance;
 pub mod commands;
 pub mod context;
 pub mod group_scope;
+pub mod keymap;
 pub mod lint;
 pub mod menu;
 pub mod palette;

@@ -3929,7 +3929,9 @@ version = "0.2.0"
 dependencies = [
  "rayon",
  "serde_json",
+ "ticad-bridge",
  "ticad-core",
+ "ticad-drc",
  "ticad-dsl",
  "ticad-edit",
  "ticad-engine",
@@ -3938,6 +3940,7 @@ dependencies = [
  "ticad-model",
  "ticad-rules",
  "ticad-script",
+ "ticad-sexpr",
 ]
 
 [[package]]
@@ -3965,6 +3968,7 @@ dependencies = [
  "clipper2",
  "rayon",
  "ticad-bridge",
+ "ticad-core",
  "ticad-drc",
  "ticad-geom",
  "ticad-model",
