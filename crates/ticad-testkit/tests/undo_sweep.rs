@@ -23,6 +23,9 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 /// The materials library the stack.set_material example reads.
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
+/// A KiCad netlist with a net for `netlist.plan` / `netlist.apply`.
+const NETLIST_SRC: &str = "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components)\n  (nets (net (code \"1\") (name \"SWEEP_NET\"))))\n";
+
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
 
@@ -56,6 +59,8 @@ const NOT_SWEPT: &[(&str, &str)] = &[
 /// both boards, so a command that becomes runnable leaves it.
 const NOT_EXERCISED: &[(&str, &str)] = &[
     ("check.repair", "its finding does not exist: check.integrity lists none on either board"),
+    ("edit.copy", "copies to the clipboard without changing the design; example names U1, which neither board has"),
+    ("edit.copy_data", "copies object data to the clipboard without changing the design; example names U1, which neither board has"),
     ("edit.delete_at", "no track or via lies at the example's point on either board"),
     ("netlist.import", "reads board.net from the working directory, which does not exist"),
     ("place.table", "reads positions.csv from the working directory, which does not exist"),
@@ -100,6 +105,8 @@ struct Case {
 const CASES: &[Case] = &[
     Case { id: "dimension.centre_mark", setup: &[], line: "dimension.centre_mark {R0}.1" },
     Case { id: "diffpair.define", setup: &[], line: "diffpair.define USB {N0} {N1}" },
+    Case { id: "edit.lock", setup: &[], line: "edit.lock {R0}" },
+    Case { id: "edit.unlock", setup: &["edit.lock {R0}"], line: "edit.unlock {R0}" },
     Case { id: "group.create", setup: &[], line: "group.create pair {U0} {U1}" },
     Case { id: "silk.ref", setup: &[], line: "silk.ref {R0} x=12mm y=30mm rotation=90" },
     Case { id: "dimension.add", setup: &[], line: "dimension.add kind=aligned from={R0}.1 to={R0}.2" },
@@ -116,6 +123,7 @@ const CASES: &[Case] = &[
     Case { id: "clearance.clear_pair", setup: &["clearance.set_pair via track 0.3mm"], line: "clearance.clear_pair via track" },
     Case { id: "matched.delete", setup: &[NET_GROUP_BUS, MATCHED_BUS], line: "matched.delete wf_bus" },
     Case { id: "matched.set", setup: &[NET_GROUP_BUS], line: MATCHED_BUS },
+    Case { id: "netlist.apply", setup: &["netlist.plan {NETLIST}"], line: "netlist.apply" },
     Case { id: "object.remove", setup: &[], line: "object.remove {U0}" },
     Case { id: "object.set", setup: &[], line: "object.set {R0}.1 Number=A1 Size=0.5mm 0.6mm" },
     Case { id: "pinpair.define", setup: &[], line: "pinpair.define clk_pads {NP} {P0} {P1}" },
@@ -238,7 +246,7 @@ fn words(e: &Engine) -> Words {
 }
 
 /// `text` with the placeholders of `Case` filled in from `w`.
-fn fill(text: &str, w: &Words) -> String {
+fn fill(text: &str, w: &Words, netlist: &str) -> String {
     text.replace("{U0}", &w.uuids[0])
         .replace("{U1}", &w.uuids[1])
         .replace("{R0}", &w.r0)
@@ -248,6 +256,7 @@ fn fill(text: &str, w: &Words) -> String {
         .replace("{P0}", &w.pads[0])
         .replace("{P1}", &w.pads[1])
         .replace("{MATERIALS}", MATERIALS)
+        .replace("{NETLIST}", netlist)
 }
 
 /// A swept command ready to run on one board: its setup lines and its line.
@@ -258,13 +267,16 @@ struct Step {
 }
 
 /// The steps of the swept commands on `e`'s board: each case's lines, or the registry example.
-fn steps(reg: &Registry, e: &Engine) -> Vec<Step> {
+fn steps(reg: &Registry, e: &Engine, dir: &Scratch) -> Vec<Step> {
+    let netlist_path = dir.0.join("board.net");
+    std::fs::write(&netlist_path, NETLIST_SRC).expect("write netlist");
+    let netlist = netlist_path.display().to_string();
     let w = words(e);
     swept_examples(reg)
         .into_iter()
         .map(|(id, example)| match CASES.iter().find(|c| c.id == id.as_str()) {
-            Some(c) => Step { setup: c.setup.iter().map(|l| fill(l, &w)).collect(), line: fill(c.line, &w), id },
-            None => Step { setup: Vec::new(), line: fill(&example, &w), id },
+            Some(c) => Step { setup: c.setup.iter().map(|l| fill(l, &w, &netlist)).collect(), line: fill(c.line, &w, &netlist), id },
+            None => Step { setup: Vec::new(), line: fill(&example, &w, &netlist), id },
         })
         .collect()
 }
@@ -526,12 +538,12 @@ fn req_ui_174_every_design_change_undoes_and_redoes() {
 
     let fixture_dir = Scratch::new("sweep_fixture");
     let mut fixture = open_fixture(&fixture_dir, &reg);
-    let fixture_steps = steps(&reg, &fixture);
+    let fixture_steps = steps(&reg, &fixture, &fixture_dir);
     let on_fixture = sweep(&mut fixture, &fixture_dir, "the fixture", &fixture_steps);
 
     let corpus_dir = Scratch::new("sweep_corpus");
     let mut board = open_corpus(&corpus_dir, &reg);
-    let corpus_steps = steps(&reg, &board);
+    let corpus_steps = steps(&reg, &board, &corpus_dir);
     let on_corpus = sweep(&mut board, &corpus_dir, CORPUS_BOARD, &corpus_steps);
 
     check_coverage(&on_fixture, &on_corpus);
@@ -545,7 +557,7 @@ fn req_ui_174_random_sequence_undoes_and_redoes() {
     let reg = Arc::new(ticad_edit::commands::registry());
     let dir = Scratch::new("sequence_174");
     let mut e = open_corpus(&dir, &reg);
-    let pool = sequence_pool(&steps(&reg, &e));
+    let pool = sequence_pool(&steps(&reg, &e, &dir));
     let (steps_run, _) = run_sequence(&mut e, &dir, &pool, SEED);
     assert_eq!(steps_run, SEQUENCE_LEN);
 }
@@ -556,7 +568,7 @@ fn req_ui_176_every_command_is_exactly_one_step() {
     let reg = Arc::new(ticad_edit::commands::registry());
     let dir = Scratch::new("sequence_176");
     let mut e = open_corpus(&dir, &reg);
-    let pool = sequence_pool(&steps(&reg, &e));
+    let pool = sequence_pool(&steps(&reg, &e, &dir));
     let (steps_run, _) = run_sequence(&mut e, &dir, &pool, SEED ^ 0x176);
     assert_eq!(steps_run, SEQUENCE_LEN);
 }
