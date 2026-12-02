@@ -12,6 +12,7 @@ pub mod params;
 pub mod registry;
 pub mod selection;
 pub mod state;
+pub mod theme;
 pub mod tl;
 pub mod tool;
 pub mod units;
@@ -23,6 +24,7 @@ pub use params::{ParamSpec, ParamType};
 pub use registry::{CommandSpec, Handler, Registry};
 pub use selection::{Selection, SelectionChanged, SelectionFilter, SelectionListener};
 pub use state::{EditorState, RuleMode, ViewState};
+pub use theme::{ThemeHandle, ThemePreference};
 pub use tool::{
     Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Schema, Tool,
     ToolCommand, ToolOutcome, ToolStack, ToolStep,
