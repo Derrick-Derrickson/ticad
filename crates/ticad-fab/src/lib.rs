@@ -8,8 +8,10 @@
 //! chunks are numbered and written in order, so the bytes do not depend on the thread count
 //! (ARCH_OUT_001, ARCH_CORE_009).
 
-pub mod outputs;
+pub mod framework;
 pub mod gerber_read;
+pub mod legacy;
+pub mod outputs;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -328,7 +330,7 @@ enum Work<'a> {
     Via(&'a Via, usize),
 }
 
-fn work_items(b: &Board) -> Vec<Work<'_>> {
+pub(crate) fn work_items(b: &Board) -> Vec<Work<'_>> {
     let mut w = Vec::new();
     for z in &b.zones {
         for (zl, pts) in z.fills.iter() {
@@ -496,7 +498,7 @@ fn fab_attributes(b: &Board) -> String {
 }
 
 /// Gerber for one layer, from the board's work list.
-fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> String {
+pub(crate) fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> String {
     let stack = b.copper_stack();
     let function = if l.is_copper() {
         let i = stack.iter().position(|x| *x == l).unwrap_or(0) + 1;
@@ -808,7 +810,7 @@ fn write_fab_core(b: &Board, dir: &Path, name: &str) -> std::io::Result<Vec<Path
 
 /// Writes `bytes` unless the file already holds exactly those bytes, so an unchanged output keeps
 /// its timestamp and downstream tools see no change.
-fn write_if_changed(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_if_changed(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if std::fs::read(p).is_ok_and(|old| old == bytes) {
         return Ok(());
     }
