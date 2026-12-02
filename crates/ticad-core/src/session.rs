@@ -118,6 +118,19 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             _ => return None,
         },
         Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) => return None,
+        Op::SetLocked { items, .. } => {
+            let mut r = Rect::EMPTY;
+            for item_ref in items {
+                if let Some(item) = crate::ops::find_item(b, item_ref) {
+                    if let Some(ir) = item_bounds(&item) {
+                        r = r.union(&ir);
+                    } else {
+                        return None;
+                    }
+                }
+            }
+            r
+        }
         Op::Group(ops) => {
             let mut r = Rect::EMPTY;
             for o in ops {
@@ -135,7 +148,7 @@ fn feeds_tables(op: &Op) -> bool {
     let feeds_item = |i: &Item| matches!(i, Item::Track(_) | Item::Via(_) | Item::Pad(_) | Item::Footprint(_) | Item::Stackup(_) | Item::Table(_) | Item::Graphic(_));
     match op {
         Op::Group(ops) => ops.iter().any(feeds_tables),
-        Op::SetZoneFills { .. } | Op::SetNet { .. } | Op::SetNetGroups(_) | Op::SetRooms(_) => false,
+        Op::SetZoneFills { .. } | Op::SetNet { .. } | Op::SetNetGroups(_) | Op::SetRooms(_) | Op::SetLocked { .. } => false,
         Op::AddTrack(_)
         | Op::RemoveTrack { .. }
         | Op::AddVia(_)
@@ -475,21 +488,27 @@ impl Session {
 
     /// Apply a group of ops atomically (all or nothing); one undo step, titled by its operations.
     pub fn apply(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
-        self.commit(None, group)
+        self.commit(None, group, false)
+    }
+
+    /// Apply a group of ops atomically, overriding object locks (for authorized system commands
+    /// such as netlist updates).
+    pub fn apply_with_lock_override(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
+        self.commit(None, group, true)
     }
 
     /// Apply a group of ops atomically as one history entry with the given title (the command).
     /// Inside a commit scope the scope names the entry and this title is not used.
     pub fn apply_named(&mut self, title: &str, group: Vec<Op>) -> Result<(), SessionError> {
-        self.commit(Some(title), group)
+        self.commit(Some(title), group, false)
     }
 
-    fn commit(&mut self, title: Option<&str>, group: Vec<Op>) -> Result<(), SessionError> {
+    fn commit(&mut self, title: Option<&str>, group: Vec<Op>, override_lock: bool) -> Result<(), SessionError> {
         // Nothing to change (a refill that found no difference): no revision and no undo step.
         if group.is_empty() {
             return Ok(());
         }
-        let (inv, changes) = self.apply_group(group)?;
+        let (inv, changes) = self.apply_group(group, override_lock)?;
         let nets = self.new_net_names();
         if self.scope_depth > 0 {
             self.scope.push(ScopedCommit { inv, nets, touched: touched_of(&changes) });
@@ -503,7 +522,7 @@ impl Session {
 
     /// Apply a group of ops all or nothing: a failing op rolls back the ones before it and
     /// returns its error. Returns the group's inverse (in undo order) and the change it made.
-    fn apply_group(&mut self, group: Vec<Op>) -> Result<(Vec<Op>, ChangeSet), SessionError> {
+    fn apply_group(&mut self, group: Vec<Op>, override_lock: bool) -> Result<(Vec<Op>, ChangeSet), SessionError> {
         let mark = self.log.as_ref().map(Vec::len);
         let mut inv = Vec::with_capacity(group.len());
         let mut changes = ChangeSet::new(self.rev + 1);
@@ -511,6 +530,19 @@ impl Session {
         for mut op in group {
             // A new item's uuid is fixed before it is applied, so the logged op names the same item.
             crate::branch::fix_new_uuids(&mut op);
+            if !override_lock
+                && let Err(e) = crate::lock::check_op(&self.board, &op)
+            {
+                for i in inv.into_iter().rev() {
+                    let r = ops::apply(&mut self.board, i);
+                    debug_assert!(r.is_ok(), "rollback failed: {r:?}");
+                }
+                if let (Some(log), Some(m)) = (self.log.as_mut(), mark) {
+                    log.truncate(m);
+                }
+                self.board.truncate_nets(self.net_mark);
+                return Err(e.into());
+            }
             let before = op_bounds(&self.board, &op);
             let applied = op.clone();
             match ops::apply(&mut self.board, op) {
@@ -598,7 +630,7 @@ impl Session {
     fn commit_flip(&mut self, user: u32, flip: Vec<Op>, title: String, kind: Kind) -> Result<(), SessionError> {
         // Names interned since history last moved belong to no entry: drop them first.
         self.board.truncate_nets(self.net_mark);
-        let (inv, changes) = self.apply_group(flip)?;
+        let (inv, changes) = self.apply_group(flip, false)?;
         let nets = self.new_net_names();
         self.hist.push(title, user, inv, nets, touched_of(&changes), kind);
         self.touch(changes);
@@ -976,7 +1008,7 @@ fn label(inv: &[Op]) -> String {
             Op::PlaceFootprint { reference, .. } | Op::FlipFootprint { reference, .. } => moved.push(reference),
             Op::SetZoneFills { .. } => fills += 1,
             Op::SetNet { .. } | Op::SetPadNet { .. } => nets += 1,
-            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::SetPadPin { .. } | Op::SetPadPinAt { .. } | Op::Group(_) | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) => other += 1,
+            Op::Add(_) | Op::Insert { .. } | Op::AddPad { .. } | Op::Remove(_) | Op::Replace(_) | Op::SetSetting { .. } | Op::SetPadPin { .. } | Op::SetPadPinAt { .. } | Op::Group(_) | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) | Op::SetLocked { .. } => other += 1,
         }
     }
     let mut parts = Vec::new();

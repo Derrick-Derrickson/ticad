@@ -374,7 +374,7 @@ impl Eco {
         }
 
         let touched = !group.is_empty();
-        engine.apply(group)?;
+        engine.apply_with_lock_override(group)?;
         if touched {
             engine.scene = None;
             engine.route = None;

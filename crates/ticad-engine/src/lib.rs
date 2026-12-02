@@ -687,6 +687,12 @@ impl Engine {
         self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))
     }
 
+    /// Apply operations with an explicit lock override (for authorized system commands such as
+    /// netlist updates).
+    pub fn apply_with_lock_override(&mut self, ops: Vec<Op>) -> R<()> {
+        self.s_mut()?.apply_with_lock_override(ops).map_err(|e| EngineError(e.0))
+    }
+
     pub fn place(&mut self, reference: &str, x: Option<f64>, y: Option<f64>, rot: Option<f64>) -> R<String> {
         let b = self.board()?;
         let f = b.footprint(reference).ok_or_else(|| EngineError(format!("no footprint {reference}")))?;
