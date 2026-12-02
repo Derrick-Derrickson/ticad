@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use egui::accesskit::{Node, NodeId, Role, TreeUpdate};
+pub use ticad_render::gpu::DeviceKind;
 
 use crate::app::{HeadlessShell, RegionRects, Shell};
 
@@ -300,7 +301,8 @@ impl UiTestKit {
 
     /// Start the real application shell headlessly on lavapipe at `scale = 1.0`.
     pub fn new(board: Option<&Path>, size: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
-        let headless = HeadlessShell::new(board.map(Path::to_path_buf), size)?;
+        let headless =
+            HeadlessShell::new_with_adapter(board.map(Path::to_path_buf), size, Some("software"))?;
         headless.egui_ctx().enable_accesskit();
         headless.egui_ctx().set_pixels_per_point(1.0);
         Ok(Self {
@@ -369,6 +371,16 @@ impl UiTestKit {
     /// Return the layout rects recorded during the last frame.
     pub fn regions(&self) -> &RegionRects {
         self.headless.regions()
+    }
+
+    /// Return the GPU adapter kind (`DeviceKind::Software` for lavapipe).
+    pub fn adapter_kind(&self) -> DeviceKind {
+        self.headless.adapter_kind()
+    }
+
+    /// Return the GPU adapter name.
+    pub fn adapter_name(&self) -> &str {
+        self.headless.adapter_name()
     }
 
     /// Advance one idle frame (16 ms) if a repaint is pending, updating the widget tree.

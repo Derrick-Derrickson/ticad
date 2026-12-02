@@ -1,6 +1,6 @@
 mod common;
 
-use common::{CompareTolerance, UiTestKit};
+use common::{CompareTolerance, DeviceKind, UiTestKit};
 
 fn install_test_menubar(kit: &mut UiTestKit) {
     kit.shell_mut().set_menubar(Box::new(|ui, _state| {
@@ -20,6 +20,12 @@ fn install_test_menubar(kit: &mut UiTestKit) {
 #[test]
 fn testkit_drives_shell() {
     let mut kit = common::start_with_corpus("microwave/microwave.kicad_pcb", UiTestKit::DEFAULT_SIZE);
+    assert_eq!(
+        kit.adapter_kind(),
+        DeviceKind::Software,
+        "UiTestKit must run on the software (lavapipe) adapter, got {}",
+        kit.adapter_name()
+    );
     install_test_menubar(&mut kit);
     kit.render_initial();
 
@@ -48,6 +54,12 @@ fn testkit_drives_shell() {
 #[test]
 fn screenshot_compare_detects_change() {
     let mut kit = common::start_shell(UiTestKit::DEFAULT_SIZE);
+    assert_eq!(
+        kit.adapter_kind(),
+        DeviceKind::Software,
+        "UiTestKit must run on the software (lavapipe) adapter, got {}",
+        kit.adapter_name()
+    );
     install_test_menubar(&mut kit);
     kit.render_initial();
 
@@ -68,6 +80,11 @@ fn screenshot_compare_detects_change() {
         max_channel_diff: 2,
         max_diff_fraction: 0.005,
     };
+
+    // Re-render a frame with pointer movement outside the watched region so we compare
+    // two distinct renders of the same visual state rather than the same framebuffer.
+    kit.feed_event(egui::Event::PointerMoved(egui::pos2(640.0, 400.0)));
+    kit.settle();
 
     let same = kit
         .compare_region_with_golden(region, &golden_file, &tol)

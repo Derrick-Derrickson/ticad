@@ -1188,7 +1188,7 @@ pub struct HeadlessShell {
 
 impl HeadlessShell {
     pub fn new(board: Option<PathBuf>, size: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::new_with_live(board, size, Live::default())
+        Self::new_with_live_and_adapter(board, size, Live::default(), None)
     }
 
     pub fn new_with_live(
@@ -1196,7 +1196,24 @@ impl HeadlessShell {
         size: [u32; 2],
         live: Live,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let gpu = Gpu::new(None)?;
+        Self::new_with_live_and_adapter(board, size, live, None)
+    }
+
+    pub fn new_with_adapter(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        prefer_adapter: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_with_live_and_adapter(board, size, Live::default(), prefer_adapter)
+    }
+
+    pub fn new_with_live_and_adapter(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        live: Live,
+        prefer_adapter: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let gpu = Gpu::new(prefer_adapter)?;
         let mut engine = ticad_dsl::front_end_engine();
         if let Some(p) = board {
             engine.open(&p)?;
@@ -1257,6 +1274,14 @@ impl HeadlessShell {
         self.redraw.frames_presented()
     }
 
+    pub fn adapter_kind(&self) -> ticad_render::gpu::DeviceKind {
+        self.core.gpu.kind()
+    }
+
+    pub fn adapter_name(&self) -> &str {
+        &self.core.gpu.adapter_name
+    }
+
     /// Render initial frames until layout and canvas texture settle, then enter idle state.
     pub fn render_initial(&mut self) {
         for i in 0..4 {
@@ -1311,6 +1336,7 @@ impl HeadlessShell {
         true
     }
 
+    #[cfg(feature = "testkit")]
     pub(crate) fn take_accesskit_update(&mut self) -> Option<egui::accesskit::TreeUpdate> {
         self.core.last_accesskit_update.take()
     }

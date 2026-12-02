@@ -4001,6 +4001,7 @@ dependencies = [
  "ticad-engine",
  "ticad-model",
  "ticad-render",
+ "ticad-ui",
  "wgpu",
  "winit",
 ]

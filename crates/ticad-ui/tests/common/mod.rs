@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 pub use ticad_ui::testkit::{
-    compare_screenshots, AccessibleNode, CompareResult, CompareTolerance, Screenshot, UiTestKit,
+    compare_screenshots, AccessibleNode, CompareResult, CompareTolerance, DeviceKind, Screenshot,
+    UiTestKit,
 };
 
 /// Locate the repository root by searching upwards for `corpus/boards`.
