@@ -2,6 +2,8 @@
 
 use crate::areas::{membership, Membership};
 use crate::file::parse_len;
+use std::fmt;
+use ticad_geom::prim::ArcC;
 use ticad_geom::{ItemRef, Prim};
 use ticad_model::*;
 
@@ -9,12 +11,13 @@ use ticad_model::*;
 /// property name is read through the item's `Reflect` table.
 pub const BOARD_PROPS: [&str; 11] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint", "DiffPair", "DiffPairClass", "NetGroup", "ComponentClass"];
 
-/// Is `name` a property a condition may read (board-aware or in some item's `Reflect` table)?
+/// Is `name` a property a condition may read (board-aware, derived, or in some item's `Reflect` table)?
 pub fn is_property(name: &str) -> bool {
     fn in_table<T: Reflect>(name: &str) -> bool {
         T::property(name).is_some()
     }
     BOARD_PROPS.contains(&name)
+        || matches!(name, "Length" | "Area" | "Resolved_Clearance")
         || in_table::<Track>(name)
         || in_table::<Via>(name)
         || in_table::<Pad>(name)
@@ -23,10 +26,26 @@ pub fn is_property(name: &str) -> bool {
         || in_table::<Graphic>(name)
 }
 
+/// Parse error with what failed and its character position in the expression (UIG-114).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeError {
+    pub message: String,
+    pub position: usize,
+}
+
+impl fmt::Display for ScopeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} at position {}", self.message, self.position)
+    }
+}
+
+impl std::error::Error for ScopeError {}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
     Str(String),
     Num(f64),
+    Bool(bool),
     /// `A.Prop` / `B.Prop` / `AB.fn` target + property name
     Prop(char, String),
     Call(char, String, Vec<Expr>),
@@ -38,6 +57,7 @@ pub enum Expr {
 enum Tok {
     Str(String),
     Num(f64),
+    Bool(bool),
     Ident(String),
     Op(String),
     LParen,
@@ -45,8 +65,23 @@ enum Tok {
     Comma,
 }
 
+impl fmt::Display for Tok {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Tok::Str(s) => write!(f, "'{s}'"),
+            Tok::Num(n) => write!(f, "{n}"),
+            Tok::Bool(b) => write!(f, "{b}"),
+            Tok::Ident(id) => f.write_str(id),
+            Tok::Op(op) => f.write_str(op),
+            Tok::LParen => f.write_str("'('"),
+            Tok::RParen => f.write_str("')'"),
+            Tok::Comma => f.write_str("','"),
+        }
+    }
+}
+
 /// Tokens, and the character position where each one starts.
-fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
+fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), ScopeError> {
     let c: Vec<char> = s.chars().collect();
     let mut i = 0;
     let mut out = Vec::new();
@@ -62,7 +97,10 @@ fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
             while j < c.len() && c[j] != q {
                 j += 1;
             }
-            out.push(Tok::Str(c[i + 1..j.min(c.len())].iter().collect()));
+            if j >= c.len() {
+                return Err(ScopeError { message: "unterminated string literal".into(), position: start });
+            }
+            out.push(Tok::Str(c[i + 1..j].iter().collect()));
             i = j + 1;
         } else if ch == '(' {
             out.push(Tok::LParen);
@@ -75,11 +113,14 @@ fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
             i += 1;
         } else if ch.is_ascii_digit() || (ch == '.' && c.get(i + 1).is_some_and(|d| d.is_ascii_digit())) {
             let mut j = i;
-            while j < c.len() && (c[j].is_ascii_alphanumeric() || c[j] == '.') {
+            while j < c.len() && (c[j].is_alphanumeric() || c[j] == '.') {
                 j += 1;
             }
             let t: String = c[i..j].iter().collect();
-            let v = parse_len(&t).map(|n| n as f64).or_else(|| t.parse().ok()).ok_or_else(|| format!("bad number '{t}' at position {i}"))?;
+            let v = parse_len(&t)
+                .map(|n| n as f64)
+                .or_else(|| t.parse().ok())
+                .ok_or_else(|| ScopeError { message: format!("bad number '{t}'"), position: start })?;
             out.push(Tok::Num(v));
             i = j;
         } else if ch.is_alphabetic() || ch == '_' {
@@ -87,7 +128,15 @@ fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
             while j < c.len() && (c[j].is_alphanumeric() || c[j] == '_' || c[j] == '.') {
                 j += 1;
             }
-            out.push(Tok::Ident(c[i..j].iter().collect()));
+            let ident: String = c[i..j].iter().collect();
+            match ident.to_ascii_lowercase().as_str() {
+                "and" => out.push(Tok::Op("&&".into())),
+                "or" => out.push(Tok::Op("||".into())),
+                "not" => out.push(Tok::Op("!".into())),
+                "true" => out.push(Tok::Bool(true)),
+                "false" => out.push(Tok::Bool(false)),
+                _ => out.push(Tok::Ident(ident)),
+            }
             i = j;
         } else {
             let two: String = c[i..(i + 2).min(c.len())].iter().collect();
@@ -98,7 +147,7 @@ fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), String> {
                 out.push(Tok::Op(ch.to_string()));
                 i += 1;
             } else {
-                return Err(format!("unexpected '{ch}' at position {i}"));
+                return Err(ScopeError { message: format!("unexpected '{ch}'"), position: start });
             }
         }
         pos.resize(out.len(), start);
@@ -117,8 +166,8 @@ struct Parser {
 impl Parser {
     /// `msg` with the character position of the token the parser is at (the end of the text when
     /// it has run out), so every syntax error says where in the expression it is.
-    fn err(&self, msg: &str) -> String {
-        format!("{msg} at position {}", self.here())
+    fn err(&self, msg: &str) -> ScopeError {
+        ScopeError { message: msg.into(), position: self.here() }
     }
     /// The character position of the next token (the end of the text when there is none).
     fn here(&self) -> usize {
@@ -132,7 +181,7 @@ impl Parser {
         self.i += 1;
         t
     }
-    fn or(&mut self) -> Result<Expr, String> {
+    fn or(&mut self) -> Result<Expr, ScopeError> {
         let mut l = self.and()?;
         while self.peek() == Some(&Tok::Op("||".into())) {
             self.i += 1;
@@ -140,7 +189,7 @@ impl Parser {
         }
         Ok(l)
     }
-    fn and(&mut self) -> Result<Expr, String> {
+    fn and(&mut self) -> Result<Expr, ScopeError> {
         let mut l = self.cmp()?;
         while self.peek() == Some(&Tok::Op("&&".into())) {
             self.i += 1;
@@ -148,7 +197,7 @@ impl Parser {
         }
         Ok(l)
     }
-    fn cmp(&mut self) -> Result<Expr, String> {
+    fn cmp(&mut self) -> Result<Expr, ScopeError> {
         let l = self.unary()?;
         if let Some(Tok::Op(op)) = self.peek().cloned()
             && ["==", "!=", "<", ">", "<=", ">="].contains(&op.as_str()) {
@@ -157,7 +206,7 @@ impl Parser {
             }
         Ok(l)
     }
-    fn unary(&mut self) -> Result<Expr, String> {
+    fn unary(&mut self) -> Result<Expr, ScopeError> {
         let at = self.here();
         match self.next() {
             Some(Tok::Op(o)) if o == "!" => Ok(Expr::Not(Box::new(self.unary()?))),
@@ -165,12 +214,13 @@ impl Parser {
                 let e = self.or()?;
                 let at = self.here();
                 if self.next() != Some(Tok::RParen) {
-                    return Err(format!("expected ) at position {at}"));
+                    return Err(ScopeError { message: "expected )".into(), position: at });
                 }
                 Ok(e)
             }
             Some(Tok::Str(s)) => Ok(Expr::Str(s)),
             Some(Tok::Num(n)) => Ok(Expr::Num(n)),
+            Some(Tok::Bool(b)) => Ok(Expr::Bool(b)),
             Some(Tok::Ident(id)) => {
                 let (target, name) = match id.split_once('.') {
                     Some(("A", n)) => ('A', n.to_owned()),
@@ -191,30 +241,38 @@ impl Parser {
                     }
                     let at = self.here();
                     if self.next() != Some(Tok::RParen) {
-                        return Err(format!("expected ) after args at position {at}"));
+                        return Err(ScopeError { message: "expected ) after args".into(), position: at });
                     }
                     Ok(Expr::Call(target, name, args))
                 } else if is_property(&name) {
                     Ok(Expr::Prop(target, name))
                 } else {
-                    Err(format!("unknown property '{id}' at position {at}"))
+                    Err(ScopeError { message: format!("unknown property '{id}'"), position: at })
                 }
             }
-            t => Err(format!("unexpected token {t:?} at position {at}")),
+            None => Err(ScopeError { message: "expected expression".into(), position: at }),
+            Some(t) => Err(ScopeError { message: format!("unexpected token {t}"), position: at }),
         }
     }
 }
 
 impl Expr {
-    pub fn parse(s: &str) -> Result<Expr, String> {
+    pub fn parse_located(s: &str) -> Result<Expr, ScopeError> {
         let (t, pos) = lex(s)?;
         let end = s.chars().count();
+        if t.is_empty() {
+            return Err(ScopeError { message: "empty expression".into(), position: end });
+        }
         let mut p = Parser { t, pos, i: 0, end };
         let e = p.or()?;
         if p.i < p.t.len() {
             return Err(p.err("trailing tokens"));
         }
         Ok(e)
+    }
+
+    pub fn parse(s: &str) -> Result<Expr, String> {
+        Self::parse_located(s).map_err(|e| e.to_string())
     }
 }
 
@@ -283,7 +341,7 @@ pub fn area_names(e: &Expr, out: &mut Vec<String>) {
             area_names(a, out);
             area_names(c, out);
         }
-        Expr::Str(_) | Expr::Num(_) | Expr::Prop(..) => {}
+        Expr::Str(_) | Expr::Num(_) | Expr::Bool(_) | Expr::Prop(..) => {}
     }
 }
 
@@ -339,8 +397,39 @@ pub fn net_group_names(e: &Expr, out: &mut Vec<String>) {
             net_group_names(r, out);
         }
         Expr::Not(x) => net_group_names(x, out),
-        Expr::Str(_) | Expr::Num(_) | Expr::Prop(..) => {}
+        Expr::Str(_) | Expr::Num(_) | Expr::Bool(_) | Expr::Prop(..) => {}
     }
+}
+
+fn track_length(t: &Track) -> Nm {
+    match t.geom {
+        TrackGeom::Segment { a, b } => ((b.x - a.x) as f64).hypot((b.y - a.y) as f64).round() as Nm,
+        TrackGeom::Arc { start, mid, end } => match ArcC::from_3pts(start.into(), mid.into(), end.into()) {
+            Some(arc) => (arc.r * arc.sweep.abs()).round() as Nm,
+            None => ((end.x - start.x) as f64).hypot((end.y - start.y) as f64).round() as Nm,
+        },
+    }
+}
+
+fn ring_area_nm2(pts: &[Point]) -> f64 {
+    if pts.len() < 3 {
+        return 0.0;
+    }
+    let mut sum = 0.0_f64;
+    for i in 0..pts.len() {
+        let a = pts[i];
+        let b = pts[(i + 1) % pts.len()];
+        sum += (a.x as f64) * (b.y as f64) - (b.x as f64) * (a.y as f64);
+    }
+    sum.abs() * 0.5
+}
+
+fn zone_area_mm2(z: &Zone) -> f64 {
+    if let Some((outer, holes)) = z.outline.split_first() {
+        let hole_sum: f64 = holes.iter().map(|h| ring_area_nm2(h)).sum();
+        return ((ring_area_nm2(outer) - hole_sum).max(0.0)) / 1e12;
+    }
+    z.fills.iter().map(|(_, pts)| ring_area_nm2(pts)).sum::<f64>() / 1e12
 }
 
 /// Does the condition target the pin pair `pair`? True when it names the pair with
@@ -370,7 +459,7 @@ fn via_type(b: &Board, v: &Via) -> &'static str {
     let at = |l: LayerId| stack.iter().position(|x| *x == l);
     match (at(v.layers.0), at(v.layers.1)) {
         (Some(x), Some(y)) => {
-            let last = stack.len() - 1;
+            let last = stack.len().saturating_sub(1);
             let outer = |p: usize| p == 0 || p == last;
             match (outer(x), outer(y)) {
                 (true, true) => "Through",
@@ -460,6 +549,18 @@ impl Ctx<'_> {
             "DiffPairClass" => crate::diffpair::pair_class_of(b, s.net).map_or(Val::Null, Val::S),
             // The first net group (in file order) that holds the net; null when none does.
             "NetGroup" => net_groups_of(b, s.net).next().map_or(Val::Null, |g| Val::S(g.name.clone())),
+            "Length" => match s.item {
+                ItemRef::Track(i) => b.tracks.nth(i as usize).map_or(Val::Null, |t| Val::N(track_length(t) as f64)),
+                _ => Val::Null,
+            },
+            "Area" => match s.item {
+                ItemRef::ZoneFill { zone, .. } => b.zones.nth(zone as usize).map_or(Val::Null, |z| Val::N(zone_area_mm2(z))),
+                _ => Val::Null,
+            },
+            "Resolved_Clearance" => match s.item {
+                ItemRef::Track(u32::MAX) | ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. } => Val::Null,
+                _ => Val::N(crate::Resolver::new(b).clearance_bound(b, s) as f64),
+            },
             _ => self.reflected(s.item, name).map_or(Val::Null, |v| self.value(v)),
         }
     }
@@ -607,6 +708,7 @@ impl Ctx<'_> {
         match e {
             Expr::Str(s) => Val::S(s.clone()),
             Expr::Num(n) => Val::N(*n),
+            Expr::Bool(b) => Val::B(*b),
             Expr::Prop(t, n) => self.prop(*t, n),
             Expr::Call(t, n, args) => {
                 let a: Vec<Val> = args.iter().map(|x| self.eval(x)).collect();

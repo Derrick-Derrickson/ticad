@@ -8,8 +8,12 @@ use ticad_edit::query::Query;
 use ticad_edit::Registry;
 use ticad_engine::command::Params;
 use ticad_engine::Engine;
+use ticad_geom::index::{graphic_prims, pad_prims, track_prims};
+use ticad_geom::{ItemRef, Prim};
+use ticad_model::board::NetId;
 use ticad_model::item::{ItemId, ItemKind};
 use ticad_model::reflect::Value;
+use ticad_rules::scope::{Ctx, Expr as RuleExpr, Subject};
 
 struct TempDir(PathBuf);
 
@@ -53,6 +57,57 @@ fn eval_on_threads(threads: usize, q: &Query, snap: &Snapshot) -> Vec<ItemId> {
         .build()
         .expect("build rayon pool");
     pool.install(|| q.run(snap))
+}
+
+fn rule_matches_item(snap: &Snapshot, id: ItemId, expr: &RuleExpr) -> Option<bool> {
+    let b = &snap.board;
+    let i = id.index as usize;
+    let (item, net, layer, prims) = match id.kind {
+        ItemKind::Track => {
+            let t = b.tracks.nth(i)?;
+            (ItemRef::Track(id.index), t.net, Some(t.layer), track_prims(t))
+        }
+        ItemKind::Via => {
+            let v = b.vias.nth(i)?;
+            (ItemRef::Via(id.index), v.net, None, vec![Prim::cap(v.pos, v.pos, v.size / 2)])
+        }
+        ItemKind::Pad => {
+            let fp = b.footprints.nth(i)?;
+            let p = fp.pads.get(id.sub as usize)?;
+            (ItemRef::Pad { fp: id.index, pad: id.sub }, p.net, Some(fp.layer), pad_prims(p))
+        }
+        ItemKind::Zone => {
+            let z = b.zones.nth(i)?;
+            let prims = z
+                .outline
+                .first()
+                .map(|pts| vec![Prim::Poly { pts: pts.iter().map(|p| (*p).into()).collect() }])
+                .unwrap_or_default();
+            (ItemRef::ZoneFill { zone: id.index, fill: 0 }, z.net, z.layers.iter().next(), prims)
+        }
+        ItemKind::Graphic => {
+            let g = b.graphics.nth(i)?;
+            (ItemRef::Graphic(id.index), g.net, Some(g.layer), graphic_prims(g))
+        }
+        ItemKind::Text => {
+            let t = b.texts.nth(i)?;
+            (ItemRef::Text(id.index), NetId::NONE, Some(t.layer), Vec::new())
+        }
+        ItemKind::Barcode => {
+            let bc = b.barcodes.nth(i)?;
+            (ItemRef::Barcode(id.index), NetId::NONE, Some(bc.layer), Vec::new())
+        }
+        _ => return None,
+    };
+    let ctx = Ctx {
+        b,
+        a: Subject { item, net, prims: &prims },
+        bb: None,
+        layer,
+        maybe: None,
+        cache: None,
+    };
+    Some(ctx.matches(expr))
 }
 
 // req: REQ_UI_151
@@ -141,6 +196,7 @@ fn req_ui_151_query_selects_by_type_layer_net_class_property_with_boolean_logic(
         ),
         (&not_net_expr, non_net_fcu_tracks),
         (&not_kw_expr, non_net_fcu_tracks),
+        ("Type == 'Track' && Width > 0.3", wide_tracks),
         ("Type == 'Track' && Width > 0.3mm", wide_tracks),
         ("Type == 'Track' && Length > 2mm", long_tracks),
         ("Type == 'Via' && NetClass == 'Default'", default_class_vias),
@@ -150,6 +206,20 @@ fn req_ui_151_query_selects_by_type_layer_net_class_property_with_boolean_logic(
         ),
         ("Type == 'Footprint' && Reference == 'U1'", u1_footprints),
     ];
+
+    let rule_kinds = [
+        ItemKind::Track,
+        ItemKind::Via,
+        ItemKind::Pad,
+        ItemKind::Zone,
+        ItemKind::Graphic,
+        ItemKind::Text,
+        ItemKind::Barcode,
+    ];
+    let rule_ids: Vec<ItemId> = rule_kinds
+        .iter()
+        .flat_map(|&k| snap.board.item_ids(k))
+        .collect();
 
     for &(expr, expected_count) in cases {
         let q = Query::parse(expr).unwrap_or_else(|e| panic!("parse '{expr}': {e}"));
@@ -164,6 +234,22 @@ fn req_ui_151_query_selects_by_type_layer_net_class_property_with_boolean_logic(
         assert_eq!(
             got_1, got_8,
             "query '{expr}' results differ between 1 and 8 threads"
+        );
+
+        let rule_expr = RuleExpr::parse(expr).unwrap_or_else(|e| panic!("rule parse '{expr}': {e}"));
+        let query_rule_items: Vec<ItemId> = got_1
+            .iter()
+            .copied()
+            .filter(|id| rule_kinds.contains(&id.kind))
+            .collect();
+        let rule_items: Vec<ItemId> = rule_ids
+            .iter()
+            .copied()
+            .filter(|&id| rule_matches_item(&snap, id, &rule_expr) == Some(true))
+            .collect();
+        assert_eq!(
+            query_rule_items, rule_items,
+            "query '{expr}' disagrees with ticad_rules::scope::Ctx::matches on rule-covered item kinds"
         );
     }
 
@@ -208,11 +294,16 @@ fn query_error_names_position() {
         ("Type == 'Track", 8, "unterminated"),
         ("Type == 'Track' @", 16, "@"),
         ("Type == 'Track' 'extra'", 16, "trailing"),
+        ("Type == )", 8, "')'"),
     ];
 
     for &(expr, expected_pos, expected_what) in bad_cases {
         let err = Query::parse(expr).expect_err(&format!("expected error for '{expr}'"));
         let msg = err.to_string();
+        assert!(
+            !msg.contains("RParen") && !msg.contains("LParen"),
+            "error for '{expr}' should use user-facing token text, got: {msg}"
+        );
         assert!(
             msg.to_lowercase().contains(expected_what),
             "error for '{expr}' should explain '{expected_what}', got: {msg}"
