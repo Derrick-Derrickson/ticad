@@ -4,6 +4,7 @@ pub mod appearance;
 pub mod commands;
 pub mod context;
 pub mod group_scope;
+pub mod keymap;
 pub mod lint;
 pub mod menu;
 pub mod palette;
@@ -14,6 +15,7 @@ pub mod state;
 pub mod tl;
 pub mod tool;
 pub mod units;
+pub mod view;
 
 pub use menu::{MenuModel, Node, ToolbarModel};
 pub use context::{context_menu, tooltip, ContextMenu, ContextMenuItem, ContextSpec, SelectionState, Tooltip};
@@ -26,3 +28,4 @@ pub use tool::{
     ToolCommand, ToolOutcome, ToolStack, ToolStep,
 };
 pub use units::{DisplayUnits, UnitsHandle};
+pub use view::{ScreenPoint, ViewportSize};
