@@ -45,7 +45,9 @@ jobs:
         run: |
           sudo add-apt-repository -y ppa:kicad/kicad-10.0-releases
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 kicad kicad-demos python3-dev
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 kicad kicad-demos python3-dev locales
+          sudo locale-gen de_DE.UTF-8
+          sudo update-locale
           kicad-cli version
           dpkg -L kicad-demos | grep -m3 kicad_pcb || true
       - name: Corpus

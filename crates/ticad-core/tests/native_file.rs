@@ -684,6 +684,11 @@ fn native_file_child_save() {
     ) else {
         return;
     };
+    let Some(decimal) = ticad_platform::apply_environment_locale() else {
+        println!("LOCALE_NOT_INSTALLED");
+        return;
+    };
+    println!("LOCALE_DECIMAL={decimal}");
     let threads: usize = std::env::var("TICAD_T139_THREADS")
         .ok()
         .and_then(|t| t.parse().ok())
@@ -730,47 +735,106 @@ fn current_year() -> i64 {
 //
 // Linux only (ARCH_PLAT_001): the other platforms' inputs (APPDATA, drive letters, CRLF checkouts)
 // are not exercised here.
+fn run_child_save(
+    exe: &Path,
+    src: &Path,
+    dst: &Path,
+    lc: &str,
+    tz: &str,
+    cwd: &str,
+    threads: usize,
+) -> Option<String> {
+    let out = Command::new(exe)
+        .args(["--exact", "native_file_child_save", "--nocapture", "--test-threads=1"])
+        .env("LC_ALL", lc)
+        .env("LANG", lc)
+        .env("TZ", tz)
+        .env("USER", "t139user")
+        .env("LOGNAME", "t139user")
+        .env("HOSTNAME", "t139host")
+        .env("TICAD_T139_SRC", src)
+        .env("TICAD_T139_DST", dst)
+        .env("TICAD_T139_THREADS", threads.to_string())
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "child save failed under LC_ALL={lc} TZ={tz} in {cwd}: {stdout}"
+    );
+    if stdout.contains("LOCALE_NOT_INSTALLED") {
+        return None;
+    }
+    Some(stdout.into_owned())
+}
+
 // req: REQ_UI_259
 #[test]
 fn req_ui_259_board_file_bytes_independent_of_platform_inputs() {
+    const COMMA_LOCALES: &[&str] = &[
+        "de_DE.UTF-8",
+        "en_DK.utf8",
+        "en_DK.UTF-8",
+        "fr_FR.UTF-8",
+        "es_ES.UTF-8",
+        "it_IT.UTF-8",
+    ];
     let dir = TempDir::new("platform");
     let fixture = build_fixture(&dir);
     let exe = std::env::current_exe().unwrap();
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     let host = host.trim().to_owned();
     let tmp = dir.0.to_str().unwrap().to_owned();
-    // (LC_ALL, TZ, working directory, threads) per child.
-    let runs: [(&str, &str, &str, usize); 3] = [
-        ("C", "UTC", "/", 1),
-        ("de_DE.UTF-8", "Asia/Tokyo", &tmp, 8),
-        ("en_US.UTF-8", "America/New_York", "/tmp", 4),
-    ];
     let mut outputs: Vec<Vec<u8>> = Vec::new();
-    for (n, (lc, tz, cwd, threads)) in runs.iter().enumerate() {
-        if n > 0 {
-            std::thread::sleep(Duration::from_millis(1100));
+
+    // Run 0: C locale, UTC, '/', 1 thread.
+    let dst0 = dir.file("platform0.kicad_pcb");
+    let out0 = run_child_save(&exe, &fixture, &dst0, "C", "UTC", "/", 1)
+        .expect("C locale must be installed");
+    assert!(
+        out0.contains("LOCALE_DECIMAL=."),
+        "LC_ALL=C: unexpected decimal point: {out0}"
+    );
+    outputs.push(std::fs::read(&dst0).unwrap());
+
+    // Run 1: comma-decimal locale, Asia/Tokyo, temp dir, 8 threads.
+    std::thread::sleep(Duration::from_millis(1100));
+    let dst1 = dir.file("platform1.kicad_pcb");
+    let mut ran_comma = false;
+    for lc in COMMA_LOCALES {
+        if let Some(out1) = run_child_save(&exe, &fixture, &dst1, lc, "Asia/Tokyo", &tmp, 8) {
+            assert!(
+                out1.contains("LOCALE_DECIMAL=,"),
+                "LC_ALL={lc}: expected comma decimal point: {out1}"
+            );
+            outputs.push(std::fs::read(&dst1).unwrap());
+            ran_comma = true;
+            break;
         }
-        let dst = dir.file(&format!("platform{n}.kicad_pcb"));
-        let st = Command::new(&exe)
-            .args(["--exact", "native_file_child_save", "--test-threads=1"])
-            .env("LC_ALL", lc)
-            .env("LANG", lc)
-            .env("TZ", tz)
-            .env("USER", "t139user")
-            .env("LOGNAME", "t139user")
-            .env("HOSTNAME", "t139host")
-            .env("TICAD_T139_SRC", &fixture)
-            .env("TICAD_T139_DST", &dst)
-            .env("TICAD_T139_THREADS", threads.to_string())
-            .current_dir(cwd)
-            .status()
-            .unwrap();
-        assert!(
-            st.success(),
-            "child save failed under LC_ALL={lc} TZ={tz} in {cwd}"
-        );
-        outputs.push(std::fs::read(&dst).unwrap());
     }
+    if !ran_comma {
+        if std::env::var("TICAD_ALLOW_NO_LOCALE").as_deref() == Ok("1") {
+            eprintln!(
+                "SKIPPED REQ_UI_259 comma-decimal leg: no comma-decimal locale installed (TICAD_ALLOW_NO_LOCALE=1)"
+            );
+        } else {
+            panic!(
+                "no comma-decimal locale installed (tried {COMMA_LOCALES:?}); install one (e.g. locale-gen de_DE.UTF-8) or set TICAD_ALLOW_NO_LOCALE=1"
+            );
+        }
+    }
+
+    // Run 2: en_US.UTF-8, America/New_York, '/tmp', 4 threads.
+    std::thread::sleep(Duration::from_millis(1100));
+    let dst2 = dir.file("platform2.kicad_pcb");
+    let out2 = run_child_save(&exe, &fixture, &dst2, "en_US.UTF-8", "America/New_York", "/tmp", 4)
+        .expect("en_US.UTF-8 locale must be installed");
+    assert!(
+        out2.contains("LOCALE_DECIMAL=."),
+        "LC_ALL=en_US.UTF-8: unexpected decimal point: {out2}"
+    );
+    outputs.push(std::fs::read(&dst2).unwrap());
     for bytes in &outputs[1..] {
         assert!(
             bytes == &outputs[0],

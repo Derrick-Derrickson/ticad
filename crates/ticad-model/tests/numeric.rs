@@ -43,28 +43,64 @@ fn locale_child() {
     check_all();
 }
 
+const COMMA_LOCALES: &[&str] = &[
+    "de_DE.UTF-8",
+    "en_DK.utf8",
+    "en_DK.UTF-8",
+    "fr_FR.UTF-8",
+    "es_ES.UTF-8",
+    "it_IT.UTF-8",
+];
+
+fn run_locale_child(exe: &std::path::Path, loc: &str) -> Option<String> {
+    let out = Command::new(exe)
+        .args(["--exact", "locale_child", "--nocapture"])
+        .env("LC_ALL", loc)
+        .env("LANG", loc)
+        .env("TICAD_LOCALE_CHILD", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "LC_ALL={loc}: {stdout}");
+    if stdout.contains("LOCALE_NOT_INSTALLED") {
+        return None;
+    }
+    Some(stdout.into_owned())
+}
+
 // req: REQ_UI_262
 #[test]
 fn req_ui_262_parse_same_under_any_locale() {
     let exe = std::env::current_exe().unwrap();
-    for (loc, decimal) in [("de_DE.UTF-8", ","), ("C", ".")] {
-        let out = Command::new(&exe)
-            .args(["--exact", "locale_child", "--nocapture"])
-            .env("LC_ALL", loc)
-            .env("TICAD_LOCALE_CHILD", "1")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success(), "LC_ALL={loc}: {stdout}");
-        if stdout.contains("LOCALE_NOT_INSTALLED") {
-            eprintln!("SKIPPED REQ_UI_262 leg {loc}: the locale is not installed (locale-gen {loc})");
-            continue;
+
+    let mut ran_comma = false;
+    for loc in COMMA_LOCALES {
+        if let Some(stdout) = run_locale_child(&exe, loc) {
+            assert!(
+                stdout.contains("LOCALE_CHECKED DECIMAL=,"),
+                "LC_ALL={loc}: the process did not run under a comma-decimal locale: {stdout}"
+            );
+            ran_comma = true;
+            break;
         }
-        assert!(
-            stdout.contains(&format!("LOCALE_CHECKED DECIMAL={decimal}")),
-            "LC_ALL={loc}: the process did not run under that locale: {stdout}"
-        );
     }
+    if !ran_comma {
+        if std::env::var("TICAD_ALLOW_NO_LOCALE").as_deref() == Ok("1") {
+            eprintln!(
+                "SKIPPED REQ_UI_262 comma-decimal leg: no comma-decimal locale installed (TICAD_ALLOW_NO_LOCALE=1)"
+            );
+        } else {
+            panic!(
+                "no comma-decimal locale installed (tried {COMMA_LOCALES:?}); install one (e.g. locale-gen de_DE.UTF-8) or set TICAD_ALLOW_NO_LOCALE=1"
+            );
+        }
+    }
+
+    let stdout = run_locale_child(&exe, "C").expect("C locale must be installed");
+    assert!(
+        stdout.contains("LOCALE_CHECKED DECIMAL=."),
+        "LC_ALL=C: the process did not run under that locale: {stdout}"
+    );
 }
 
 #[test]
