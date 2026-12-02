@@ -18,12 +18,13 @@ pub use checks::clearance::{
     copper_clearance, copper_clearance_gpu, copper_clearance_gpu_caps, copper_clearance_in,
     copper_clearance_with_tile,
 };
+pub use checks::holes::{hole_to_hole, holes};
 pub use violation::{describe, fmt_mm_readout, item_uuid, Severity, Violation, ViolationKey, ViolationState};
 pub(crate) use violation::sort_violations_in;
 
 use ticad_model::annot::vars::resolved_graphic;
-use ticad_geom::par::{one_task, par_items, Cancelled, NoCtx, TaskCtx};
-use ticad_geom::prim::{seg_seg, P};
+use ticad_geom::par::{par_items, Cancelled, NoCtx, TaskCtx};
+use ticad_geom::prim::P;
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
@@ -476,65 +477,4 @@ fn seg_intersection(a: Point, b: Point, c: Point, d: Point) -> Option<(i64, i64)
     let t = (qx * v - qy * u) / den;
     let w = (qx * s - qy * r) / den;
     ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&w)).then(|| ((a.x as f64 + t * r).round() as i64, (a.y as f64 + t * s).round() as i64))
-}
-
-pub fn holes(b: &Board) -> Vec<(ItemRef, P, P, f64)> {
-    let mut h = Vec::new();
-    for (i, v) in b.vias.iter().enumerate() {
-        h.push((ItemRef::Via(i as u32), P::from(v.pos), P::from(v.pos), v.drill as f64 / 2.0));
-    }
-    for (fi, f) in b.footprints.iter().enumerate() {
-        for (pi, p) in f.pads.iter().enumerate() {
-            if let Some(d) = &p.drill {
-                let c = p.pos + d.offset.rotated(p.angle);
-                let (w, hh) = d.size;
-                let half = Point::new((w - w.min(hh)) / 2, (hh - hh.min(w)) / 2).rotated(p.angle);
-                h.push((ItemRef::Pad { fp: fi as u32, pad: pi as u32 }, P::from(c - half), P::from(c + half), w.min(hh) as f64 / 2.0));
-            }
-        }
-    }
-    h
-}
-
-pub fn hole_to_hole(b: &Board) -> Vec<Violation> {
-    hole_to_hole_in(b, &NoCtx).expect("no cancellation")
-}
-
-pub(crate) fn hole_to_hole_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    let req = b.rules.min_hole_to_hole as f64;
-    if req <= 0.0 {
-        return Ok(Vec::new());
-    }
-    let (hs, maxr) = one_task(ctx, || {
-        let mut hs = holes(b);
-        hs.sort_by(|x, y| x.1.x.total_cmp(&y.1.x));
-        let maxr = hs.iter().map(|h| h.3 + (h.2.sub(h.1)).len()).fold(0.0, f64::max);
-        (hs, maxr)
-    })?;
-    // Each hole owns the pairs with the holes after it, so every pair is produced once.
-    par_chunks(hs.len(), 500, ctx, |r| {
-        let mut v = Vec::new();
-        for i in r {
-            for j in i + 1..hs.len() {
-                if hs[j].1.x - hs[i].1.x > 2.0 * maxr + req {
-                    break;
-                }
-                let d = seg_seg(hs[i].1, hs[i].2, hs[j].1, hs[j].2) - hs[i].3 - hs[j].3;
-                // Co-located identical holes are a different check (holes_co_located); skip them.
-                if d < req - DRC_EPSILON && seg_seg(hs[i].1, hs[i].2, hs[j].1, hs[j].2) > 1.0 {
-                    v.push(Violation::new(
-                        b,
-                        "hole_to_hole",
-                        "hole to hole clearance",
-                        vec![hs[i].0, hs[j].0],
-                        Point::new(hs[i].1.x as i64, hs[i].1.y as i64),
-                        None,
-                        Some(req as Nm),
-                        Some(d.max(0.0) as Nm),
-                    ));
-                }
-            }
-        }
-        v
-    })
 }
