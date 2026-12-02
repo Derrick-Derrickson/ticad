@@ -99,6 +99,11 @@ const CASES: &[Case] = &[
     Case { id: "matched.check", pre: &["netgroup.define bus {NP}", "matched.set bus length longest 0.5"], line: Some("matched.check bus 10.0,10.4,9.0") },
     Case { id: "matched.delete", pre: &["netgroup.define bus {NP}", "matched.set bus length longest 0.5"], line: Some("matched.delete bus") },
     Case { id: "matched.set", pre: &["netgroup.define bus {NP}"], line: Some("matched.set bus length longest 0.5") },
+    Case { id: "theme.new", pre: &[], line: Some("theme.new my-dark standard-dark") },
+    Case { id: "theme.set", pre: &["theme.new my-dark standard-dark"], line: Some(r##"theme.set my-dark background "#101820""##) },
+    Case { id: "theme.delete", pre: &["theme.new my-dark standard-dark"], line: Some("theme.delete my-dark") },
+    Case { id: "theme.export", pre: &[], line: Some("theme.export standard-dark {DIR}/theme_export.toml") },
+    Case { id: "theme.import", pre: &["theme.export standard-dark {DIR}/theme_import.toml"], line: Some("theme.import {DIR}/theme_import.toml imported-dark") },
 ];
 
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.

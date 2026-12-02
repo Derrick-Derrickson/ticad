@@ -2,6 +2,7 @@
 //! plugins read; the handler is separate and gets the engine and typed parameters.
 
 use crate::appearance::AppearanceHandle;
+use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::keymap::KeymapHandle;
 use crate::language::LanguageHandle;
 use crate::params::{bind, ParamSpec};
@@ -66,6 +67,7 @@ pub struct Registry {
     units: UnitsHandle,
     repeat: crate::repeat::RepeatState,
     appearance: AppearanceHandle,
+    theme_store: ThemeStoreHandle,
     keymap: KeymapHandle,
     prefs: PrefsHandle,
     theme: ThemeHandle,
@@ -104,6 +106,11 @@ impl Registry {
     /// The per-view appearance state; clone the handle into handlers that update view settings.
     pub fn appearance(&self) -> AppearanceHandle {
         self.appearance.clone()
+    }
+
+    /// The user colour theme store; clone the handle into handlers that manage or resolve themes.
+    pub fn theme_store(&self) -> ThemeStoreHandle {
+        self.theme_store.clone()
     }
 
     /// The keymap state; clone the handle into handlers that bind or unbind keys.

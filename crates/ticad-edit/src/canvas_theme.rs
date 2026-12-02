@@ -60,6 +60,14 @@ mod hex_layer_map {
     }
 }
 
+fn default_origin_color() -> Color {
+    Color::rgb(0xFC, 0xFC, 0xFC)
+}
+
+fn default_highlight_color() -> Color {
+    Color::rgb(0x3D, 0xAE, 0xE9)
+}
+
 /// Colours for board-level system items not tied to a single layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SystemColors {
@@ -67,6 +75,8 @@ pub struct SystemColors {
     pub plated_holes: Color,
     #[serde(with = "hex_color")]
     pub non_plated_holes: Color,
+    #[serde(default = "default_origin_color", with = "hex_color")]
+    pub origin: Color,
 }
 
 /// Colours for canvas overlays (cursor, grid, selection, ratsnest, markers).
@@ -80,6 +90,8 @@ pub struct OverlayColors {
     pub selection: Color,
     #[serde(with = "hex_color")]
     pub hover: Color,
+    #[serde(default = "default_highlight_color", with = "hex_color")]
+    pub highlight: Color,
     #[serde(with = "hex_color")]
     pub ratsnest: Color,
     #[serde(with = "hex_color")]
@@ -181,6 +193,40 @@ impl CanvasTheme {
     /// Iterate over all explicitly defined layer colours in deterministic order.
     pub fn layers(&self) -> impl Iterator<Item = (LayerId, Color)> + '_ {
         self.layers.iter().map(|(k, &v)| (k.0, v))
+    }
+
+    /// Set the colour for `layer`.
+    pub fn set_layer_color(&mut self, layer: LayerId, color: Color) {
+        self.layers.insert(LayerKey(layer), color);
+    }
+
+    /// Convert the theme's overlay and system colours into a renderer [`ticad_render::overlay::OverlayPalette`].
+    pub fn to_overlay_palette(&self) -> ticad_render::overlay::OverlayPalette {
+        let rgba = |c: Color| [c.r, c.g, c.b, c.a];
+        ticad_render::overlay::OverlayPalette {
+            grid: rgba(self.overlay.grid),
+            cursor: rgba(self.overlay.cursor),
+            selection: rgba(self.overlay.selection),
+            hover: rgba(self.overlay.hover),
+            highlight: rgba(self.overlay.highlight),
+            ratsnest: rgba(self.overlay.ratsnest),
+            error: rgba(self.overlay.error),
+            warning: rgba(self.overlay.warning),
+            info: rgba(self.overlay.info),
+            agent: rgba(self.overlay.agent),
+            origin: rgba(self.system.origin),
+        }
+    }
+
+    /// Normalised `[f32; 3]` RGB canvas background colour for `ticad_render::View`.
+    pub fn to_background_rgb(&self) -> [f32; 3] {
+        let [r, g, b, _] = self.background.to_f32_rgba();
+        [r, g, b]
+    }
+
+    /// Normalised `[f32; 4]` RGBA highlight colour for `ticad_render::View`.
+    pub fn to_highlight_rgba(&self) -> [f32; 4] {
+        self.overlay.highlight.to_f32_rgba()
     }
 }
 
