@@ -349,6 +349,9 @@ fn op_layers(b: &Board, op: &Op, out: &mut LayerSet) -> bool {
                 out.insert(*l);
             }
         }
+        // Non-copper set-up settings touch no board layers.
+        Op::SetSetting { path, .. } if path == "sheet.size" || path == "board.extents" => {}
+        Op::SetBoardPart(crate::ops::BoardPart::Origins(_)) => {}
         // Settings are not described per layer.
         Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) | Op::SetLocked { .. } => return false,
     }

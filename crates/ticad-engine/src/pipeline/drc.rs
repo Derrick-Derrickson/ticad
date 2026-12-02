@@ -142,7 +142,9 @@ impl Stage for DrcStage {
         // A result of an older rules epoch is never a base for an incremental run.
         let prev = previous.and_then(value::<DrcOut>).filter(|o| o.epoch == epoch);
         // A rules setting in the change set may change any check: then nothing is kept.
-        let rects = if dirty.settings.is_empty() { dirty_rects(dirty) } else { None };
+        // Non-DRC settings (sheet size, board extents, origins, dimension defaults, fab flags)
+        // leave the DRC cache intact.
+        let rects = if dirty.settings.iter().all(|s| !drc_setting(s)) { dirty_rects(dirty) } else { None };
         let ix = index_of(snap);
         let conn = conn_of(snap, &ix);
         let bbox = bbox_map(ix.copper());
@@ -200,6 +202,13 @@ pub(crate) fn bbox_map(idx: &ticad_geom::CopperIndex) -> HashMap<ItemRef, Rect> 
         m.entry(it.item).and_modify(|x| *x = x.union(&it.bbox)).or_insert(it.bbox);
     }
     m
+}
+
+/// True when a setting path can affect DRC results.
+fn drc_setting(path: &str) -> bool {
+    !matches!(path, "sheet.size" | "board.extents" | "origins")
+        && !path.starts_with("dimension.")
+        && !path.starts_with("fab.")
 }
 
 /// The rectangles a change set touched: `None` (check everything) when it has no area.
