@@ -6,7 +6,7 @@ use crate::pipeline::Pipeline;
 use crate::history::{EntryId, History, Kind, Touched};
 pub use crate::history::Entry;
 use crate::snapshot::{Latest, Part, Snapshot};
-use crate::ops::{self, ItemRef, Op, OpError};
+use crate::ops::{self, BoardPart, ItemRef, Op, OpError};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
@@ -117,6 +117,8 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             (Some(a), Some(b)) => a.union(&b),
             _ => return None,
         },
+        Op::SetSetting { path, .. } if path == "sheet.size" || path == "board.extents" => Rect::EMPTY,
+        Op::SetBoardPart(BoardPart::Origins(_)) => Rect::EMPTY,
         Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) => return None,
         Op::SetLocked { items, .. } => {
             let mut r = Rect::EMPTY;
@@ -149,6 +151,8 @@ fn feeds_tables(op: &Op) -> bool {
     match op {
         Op::Group(ops) => ops.iter().any(feeds_tables),
         Op::SetZoneFills { .. } | Op::SetNet { .. } | Op::SetNetGroups(_) | Op::SetRooms(_) | Op::SetLocked { .. } => false,
+        Op::SetSetting { path, .. } if path == "sheet.size" || path == "board.extents" => false,
+        Op::SetBoardPart(BoardPart::Origins(_)) => false,
         Op::AddTrack(_)
         | Op::RemoveTrack { .. }
         | Op::AddVia(_)

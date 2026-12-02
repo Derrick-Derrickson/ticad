@@ -527,6 +527,10 @@ pub struct Board {
     /// Front/back layer pairs (a layer swaps with its partner when a footprint flips).
     pub layer_pairs: crate::layerdefs::LayerPairs,
     pub origins: crate::layerdefs::Origins,
+    /// Drawing sheet size (KiCad `(paper ...)`).
+    pub sheet: crate::sheet::Sheet,
+    /// Board working extents (min/max bounds in nanometres), when set.
+    pub extents: Option<Rect>,
     /// Net names; index = NetId. `nets[0] == ""`.
     pub nets: std::sync::Arc<Vec<String>>,
     pub net_index: std::sync::Arc<HashMap<String, NetId>>,

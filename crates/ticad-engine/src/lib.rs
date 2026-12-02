@@ -70,6 +70,7 @@ pub mod command;
 pub mod eco;
 pub mod handle;
 pub mod pipeline;
+pub mod setup;
 pub mod silk;
 pub mod structure;
 pub mod variants;

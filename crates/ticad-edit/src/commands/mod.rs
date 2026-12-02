@@ -22,6 +22,7 @@ pub mod object;
 pub mod rules;
 pub mod route;
 pub mod script;
+pub mod setup;
 pub mod silk;
 pub mod stack;
 pub mod ui;
@@ -67,6 +68,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     ui::register(&mut reg).expect("ui command family");
     stack::register(&mut reg).expect("stack command family");
     layers::register(&mut reg).expect("layer and origin command family");
+    setup::register(&mut reg).expect("setup command family");
     lock::register(&mut reg).expect("lock command family");
     rules::register(&mut reg).expect("rules exchange command family");
     crate::keymap::register(&mut reg).expect("keymap command family");

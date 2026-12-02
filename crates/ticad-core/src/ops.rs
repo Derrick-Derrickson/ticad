@@ -994,6 +994,18 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "dimension.arrow_size" => length!(b.dim_defaults.arrow_size),
         "dimension.text_size" => length!(b.dim_defaults.text_size),
         "dimension.text_offset" => length!(b.dim_defaults.text_offset),
+        "sheet.size" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            let next = ticad_model::sheet::Sheet::parse(&s).map_err(|e| bad(&e))?;
+            let old = std::mem::replace(&mut b.sheet, next);
+            Value::Str(old.format())
+        }
+        "board.extents" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            let next = ticad_model::sheet::parse_extents(&s).map_err(|e| bad(&e))?;
+            let old = std::mem::replace(&mut b.extents, next);
+            Value::Str(ticad_model::sheet::format_extents(old))
+        }
         p if stack_layer_setting(p).is_some() => {
             let name = stack_layer_setting(p).unwrap_or_default();
             let Value::Length(n) = value else { return Err(bad("expected a length")) };
