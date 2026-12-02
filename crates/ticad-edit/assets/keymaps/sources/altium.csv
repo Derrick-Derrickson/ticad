@@ -1,0 +1,107 @@
+tool_version,context,command,key,meaning,source_url
+Altium Designer (online docs),general,Undo,Ctrl+Z,Undo the last action,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Redo,Ctrl+Y,Redo the last undone action,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Cut,Ctrl+X,Cut the selected objects to the clipboard,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Copy,Ctrl+C,Copy the selected objects to the clipboard,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Paste,Ctrl+V,Paste objects from the clipboard,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Paste on Current Layer,Alt+Insert,Paste copied objects onto the currently active layer,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Rubber Stamp,Ctrl+R,Paste selected objects repeatedly,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Delete,Delete,Delete the selected objects,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Cancel,Esc,Cancel the current interactive command or tool,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Confirm,Enter,Confirm or commit the current interactive step,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Properties,Tab,Pause the active command and open the Properties panel,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Context Help,F1,Open documentation for the item under the cursor,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Shortcut Help,Shift+F1,Display available shortcuts for the active command,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Toggle Units,Q,Switch workspace units between metric and imperial,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Snap Grid Menu,G,Open the Snap Grid menu to choose a grid step,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Previous Snap Grid,Shift+G,Cycle backward through predefined snap grid settings,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Grid Properties,Ctrl+G,Open properties for the grid under the cursor,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Measure Distance,Ctrl+M,Measure the distance between two points,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Redraw Screen,End,Refresh and redraw the current board view,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Center View on Cursor,Home,Center the workspace view at the cursor location,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Zoom In,PgUp,Zoom in on the board workspace,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Zoom Out,PgDn,Zoom out of the board workspace,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Nudge Up,Up,Move selected objects up by one snap grid step,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Nudge Down,Down,Move selected objects down by one snap grid step,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Nudge Left,Left,Move selected objects left by one snap grid step,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Nudge Right,Right,Move selected objects right by one snap grid step,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Coarse Nudge Up,Ctrl+Shift+Up,Move selected objects up by 10x the snap grid step,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Coarse Nudge Down,Ctrl+Shift+Down,Move selected objects down by 10x the snap grid step,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Coarse Nudge Left,Ctrl+Shift+Left,Move selected objects left by 10x the snap grid step,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Coarse Nudge Right,Ctrl+Shift+Right,Move selected objects right by 10x the snap grid step,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Next Layer,+,Step forward to the next visible layer,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Previous Layer,-,Step backward to the previous visible layer,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,View Configuration,L,Open the View Configuration panel for layers,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,View Options,Ctrl+D,Open the View Options tab of View Configuration,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Single Layer Mode,Shift+S,Cycle through single-layer display modes,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Board Planning Mode,1,Switch to Board Planning view mode,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,2D Layout Mode,2,Switch to 2D layout view mode,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,3D Layout Mode,3,Switch to 3D layout view mode,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,2D Mode Preserving 3D State,Ctrl+Alt+2,Switch to 2D view while keeping the last 3D state,https://www.altium.com/documentation/altium-designer/altium-designer-shortcut-keys
+Altium Designer (online docs),general,Fit Board,"V,F",Zoom to fit the entire board outline in the window,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Fit Document,"V,D",Zoom to fit all design objects in the window,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Flip Board,"V,B",Flip the board view horizontally about the cursor,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Flip Board View,Ctrl+F,Flip the board over to view from the bottom side,https://www.altium.com/documentation/altium-designer/controlling-the-3d-view
+Altium Designer (online docs),general,Set Origin,"E,O,S",Set a new relative coordinate origin on the board,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Design Rules,"D,R",Open the PCB Rules and Constraints Editor,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Define Board Shape,"D,B",Access board shape definition commands,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Layer Stack Manager,"D,L",Open the Layer Stack Manager,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Design Rule Check,"T,D,R",Run Design Rule Check (DRC),https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Repour All Polygons,"T,G,A",Repour all polygon pours on the board,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Shelve All Polygons,"T,G,H",Shelve all polygon pours on the board,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Restore All Polygons,"T,G,E",Restore all shelved polygon pours,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Jump to Component,"J,C",Jump to a component by designator,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Jump to Location,"J,L",Jump to specified X/Y coordinates,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),general,Jump to Net,"J,N",Jump to a specified net,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),selection,Select Menu,S,Open the Select menu for selection tools,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),selection,Select All,Ctrl+A,Select all objects on the active board,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),selection,Select Board Objects,Ctrl+B,Select all objects inside the board outline,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),selection,Select Connected Copper,Ctrl+H,Select all electrical objects connected to the same copper,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),selection,Clear Filter,Shift+C,"Clear active display masking, highlighting, or selection",https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),selection,Find Similar Objects,Shift+F,Open Find Similar Objects based on a clicked template,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),selection,Cycle Overlapping Selection,Shift+Tab,Select the next co-located object under the cursor,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),selection,Toggle Cross Select,Ctrl+Shift+X,Toggle Cross Select Mode on or off,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),selection,Toggle Cross Select Reposition,Ctrl+Shift+Y,Toggle repositioning of cross-selected components,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),selection,Selection Memory,Ctrl+Q,Open the Selection Memory dialog,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Place Menu,P,Open the Place menu,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Place Track,"P,T",Start placing copper tracks,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Place Via,"P,V",Place a via on the board,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Place Pad,"P,P",Place a component pad,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Place Arc,"P,A",Place an arc object,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Place String,"P,S",Place a text string,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Place Line,"P,L",Place a 2D line graphic,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Rotate Object,Space,Rotate the object being placed or moved,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Flip Along X,X,Mirror the object being placed or moved along the X-axis,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Flip Along Y,Y,Mirror the object being placed or moved along the Y-axis,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Flip Layer,*,Switch the component or object to the opposite board side,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Move Menu,M,Open the Move menu,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Move Selection,"M,S",Move the currently selected objects,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Move Component,"M,C",Move a component,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Move Vertex,"M,V","Move a vertex of a track, shape, or board outline",https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Align Left,"A,L",Align selected objects by their left edges,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Align Right,"A,R",Align selected objects by their right edges,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Align Top,"A,T",Align selected objects by their top edges,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Align Bottom,"A,B",Align selected objects by their bottom edges,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Align Horizontal Centers,"A,C",Align selected objects by their horizontal centers,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Align Vertical Centers,"A,V",Align selected objects by their vertical centers,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),placement,Distribute Horizontally,"A,H",Distribute selected objects evenly horizontally,https://www.altium.com/documentation/altium-designer/pcb-editor-pcb-library-editor-shortcuts
+Altium Designer (online docs),routing,Interactive Routing,Ctrl+W,Start interactive trace routing,https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Undo Route Segment,Backspace,Remove the last placed track segment during routing,https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Toggle Corner Direction,Space,Flip the routing corner elbow orientation,https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Cycle Corner Style,Shift+Space,"Cycle through routing corner modes (45, 90, arc, any angle)",https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Cycle Conflict Mode,Shift+R,Cycle through routing conflict resolution modes,https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Cycle Gloss Effort,Ctrl+Shift+G,"Cycle through gloss effort settings (Off, Weak, Strong)",https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Cycle Miter or Width Mode,3,Cycle through track width or corner miter options,https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Choose Width,Shift+W,Open the Choose Width dialog during routing,https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Cycle Via Size,4,Cycle through available via sizes,https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Cycle Via Stack,6,Cycle through available via stacks,https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Select Via Style,8,Display a list of available via styles to select,https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Next Signal Layer,+,Switch to the next signal layer and place a via,https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Previous Signal Layer,-,Switch to the previous signal layer and place a via,https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Opposite Signal Layer,*,Switch to the opposite signal layer pair while routing,https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Increase Arc Radius,Shift+.,Increase arc corner radius by 10 mil (0.254 mm),https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),routing,Decrease Arc Radius,Shift+Comma,Decrease arc corner radius by 10 mil (0.254 mm),https://www.altium.com/documentation/altium-designer/interactive-routing
+Altium Designer (online docs),3d,Hide 3D Components,Shift+Z,Toggle visibility of 3D component bodies,https://www.altium.com/documentation/altium-designer/controlling-the-3d-view
+Altium Designer (online docs),3d,Clear 3D Measurements,Shift+C,Clear all displayed 3D measurements,https://www.altium.com/documentation/altium-designer/controlling-the-3d-view
+Altium Designer (online docs),3d,Fit 3D Board,"V,F",Fit the 3D board view to the window,https://www.altium.com/documentation/altium-designer/controlling-the-3d-view
+Altium Designer (online docs),3d,Flip 3D Board,"V,B",Flip the 3D board view to the bottom side,https://www.altium.com/documentation/altium-designer/controlling-the-3d-view
