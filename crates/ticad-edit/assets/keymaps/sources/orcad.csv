@@ -1,0 +1,46 @@
+tool_version,context,command,key,meaning,source_url
+OrCAD X Presto 24.1,general,Save,Ctrl+S,Save the current board design,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Open,Ctrl+O,Open an existing board design,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Select All,Ctrl+A,Select all selectable objects on the canvas,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Copy,Ctrl+C,Copy the selected objects,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Paste,Ctrl+V,Paste copied objects,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Paste Special,D,Paste objects with layer or shape options,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Delete,Delete,Delete the selected objects,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Undo,Ctrl+Z,Undo the last action,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Redo,Ctrl+Y,Redo the last undone action,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Cancel,Esc,Cancel the active command or deselect,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Backup,Backspace,Undo the last step within an active command,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Find,Ctrl+F,Open the find dialog or search for objects,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Help,F1,Open application documentation,https://community.cadence.com/cadence_blogs_8/b/orcad/posts/tip-of-the-week-customizing-keyboard-shortcuts-in-orcad-x-presto
+OrCAD X Presto 24.1,general,Cycle Stacked Objects,Tab,Cycle selection through overlapping objects,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Zoom In,=,Zoom in on the board canvas,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Zoom Out,-,Zoom out on the board canvas,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Zoom Fit,0,Fit the entire board in the canvas view,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Toggle Command Window at Cursor,X,Show or hide the command window at the cursor,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,general,Toggle Command Window at Stored Location,Shift+X,Show or hide the command window at its stored location,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,layout,Slide,S,Slide traces or vias while maintaining connectivity,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,layout,Via Array,V,Place an array of vias,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,layout,Fanout,F,Create fanout traces and vias from component pins,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,layout,Mirror,M,Mirror the selected component or object to the opposite side,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,layout,Rotate Right,R,Rotate the selected object clockwise,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,layout,Rotate Left,L,Rotate the selected object counterclockwise,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,routing,Add Connect,F3,Start interactive trace routing,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,routing,Add Via,V,Insert a via while routing,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,routing,Flip 45 Angle / Route From Target,T,Flip the 45-degree bend angle or route from target,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,routing,Change Via Pattern,P,Cycle through via patterns or previous guide trace,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,routing,Guide Trace Next,N,Select the next guide trace while routing,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,routing,Slide Etch Toggle,E,Toggle slide-etch mode on or off,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,shape,Add Void in Shape,S,Add a void cutout inside a copper shape,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,shape,Finish Shape,Enter,Complete and close the polygon or shape boundary,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,visibility,All Layers Off,0,Turn off visibility for all layers,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,visibility,All Layers On,9,Turn on visibility for all layers,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,visibility,Show Connections,F7,Display ratsnest connection lines,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,visibility,Hide Connections,F8,Hide ratsnest connection lines,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,3d,3D View Top,1,Switch 3D view to top orientation,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,3d,3D View Bottom,2,Switch 3D view to bottom orientation,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,3d,3D View Front,3,Switch 3D view to front orientation,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,3d,3D View Back,4,Switch 3D view to back orientation,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,3d,3D View Left,5,Switch 3D view to left orientation,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,3d,3D View Right,6,Switch 3D view to right orientation,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,3d,3D View Top Isometric,7,Switch 3D view to top isometric orientation,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
+OrCAD X Presto 24.1,3d,3D View Bottom Isometric,8,Switch 3D view to bottom isometric orientation,https://www.ema-eda.com/ema-resources/blog/accelerating-your-pcb-designs-with-orcad-x-presto-keyboard-shortcuts
