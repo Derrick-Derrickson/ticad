@@ -67,6 +67,8 @@ pub struct PreparedLayer {
     pub geom: LayerGeom,
     pub caps_bytes: Vec<u8>,
     pub caps_count: u32,
+    pub outline_caps_bytes: Vec<u8>,
+    pub outline_caps_count: u32,
     pub tris_bytes: Vec<u8>,
     pub tris_count: u32,
 }
@@ -85,6 +87,12 @@ impl PreparedLayer {
             }
             bytes
         };
+        let outline_caps_bytes = if geom.outline_caps.is_empty() {
+            Vec::new()
+        } else {
+            bytemuck::cast_slice(&geom.outline_caps).to_vec()
+        };
+        let outline_caps_count = geom.outline_caps.len() as u32;
         let tris_bytes = if geom.tris.is_empty() {
             Vec::new()
         } else {
@@ -92,7 +100,11 @@ impl PreparedLayer {
             for &t_i in &geom.tiles.tri_order {
                 let base = (t_i as usize) * 3;
                 for k in 0..3 {
-                    let v = TriVertex { p: geom.tris[base + k], net: geom.tri_nets[base + k] };
+                    let v = TriVertex {
+                        p: geom.tris[base + k],
+                        net: geom.tri_nets[base + k],
+                        class: geom.tri_classes[base + k],
+                    };
                     bytes.extend_from_slice(bytemuck::bytes_of(&v));
                 }
             }
@@ -104,13 +116,15 @@ impl PreparedLayer {
             geom,
             caps_bytes,
             caps_count,
+            outline_caps_bytes,
+            outline_caps_count,
             tris_bytes,
             tris_count,
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.geom.caps.is_empty() && self.geom.tris.is_empty()
+        self.geom.caps.is_empty() && self.geom.tris.is_empty() && self.geom.outline_caps.is_empty()
     }
 }
 
@@ -206,10 +220,16 @@ struct PendingLayerUpload {
     caps_count: u32,
     caps_buf: Option<wgpu::Buffer>,
     caps_off: usize,
+    outline_caps_bytes: Vec<u8>,
+    outline_caps_count: u32,
+    outline_caps_buf: Option<wgpu::Buffer>,
+    outline_caps_off: usize,
     tris_bytes: Vec<u8>,
     tris_count: u32,
     tris_buf: Option<wgpu::Buffer>,
     tris_off: usize,
+    classes_present: u32,
+    outline_classes_present: u32,
     tiles: Vec<crate::cull::Tile>,
 }
 
@@ -221,16 +241,24 @@ impl PendingLayerUpload {
             caps_count: prepared.caps_count,
             caps_buf: None,
             caps_off: 0,
+            outline_caps_bytes: prepared.outline_caps_bytes,
+            outline_caps_count: prepared.outline_caps_count,
+            outline_caps_buf: None,
+            outline_caps_off: 0,
             tris_bytes: prepared.tris_bytes,
             tris_count: prepared.tris_count,
             tris_buf: None,
             tris_off: 0,
+            classes_present: prepared.geom.classes_present,
+            outline_classes_present: prepared.geom.outline_classes_present,
             tiles: prepared.geom.tiles.tiles,
         }
     }
 
     fn is_complete(&self) -> bool {
-        self.caps_off >= self.caps_bytes.len() && self.tris_off >= self.tris_bytes.len()
+        self.caps_off >= self.caps_bytes.len()
+            && self.outline_caps_off >= self.outline_caps_bytes.len()
+            && self.tris_off >= self.tris_bytes.len()
     }
 }
 
@@ -303,7 +331,31 @@ impl SceneUploader {
                 front.caps_off = end;
             }
 
-            if front.caps_off >= front.caps_bytes.len() && front.tris_off < front.tris_bytes.len() {
+            if front.caps_off >= front.caps_bytes.len() && front.outline_caps_off < front.outline_caps_bytes.len() {
+                let remaining = self.max_bytes_per_frame.saturating_sub(bytes_uploaded);
+                let elem = std::mem::size_of::<Capsule>();
+                let chunk = (remaining / elem) * elem;
+                if chunk == 0 {
+                    break;
+                }
+                let buf = front.outline_caps_buf.get_or_insert_with(|| {
+                    gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("outline_caps"),
+                        size: front.outline_caps_bytes.len() as u64,
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    })
+                });
+                let end = (front.outline_caps_off + chunk).min(front.outline_caps_bytes.len());
+                gpu.queue.write_buffer(buf, front.outline_caps_off as u64, &front.outline_caps_bytes[front.outline_caps_off..end]);
+                bytes_uploaded += end - front.outline_caps_off;
+                front.outline_caps_off = end;
+            }
+
+            if front.caps_off >= front.caps_bytes.len()
+                && front.outline_caps_off >= front.outline_caps_bytes.len()
+                && front.tris_off < front.tris_bytes.len()
+            {
                 let remaining = self.max_bytes_per_frame.saturating_sub(bytes_uploaded);
                 let elem = std::mem::size_of::<TriVertex>();
                 let chunk = (remaining / elem) * elem;
@@ -327,8 +379,17 @@ impl SceneUploader {
             if front.is_complete() {
                 let done_layer = self.queue.pop_front().expect("front exists");
                 let caps = done_layer.caps_buf.map(|b| (b, done_layer.caps_count));
+                let outline_caps = done_layer.outline_caps_buf.map(|b| (b, done_layer.outline_caps_count));
                 let tris = done_layer.tris_buf.map(|b| (b, done_layer.tris_count));
-                target.set_layer(done_layer.key, caps, tris, done_layer.tiles);
+                target.set_layer(
+                    done_layer.key,
+                    caps,
+                    outline_caps,
+                    tris,
+                    done_layer.classes_present,
+                    done_layer.outline_classes_present,
+                    done_layer.tiles,
+                );
                 layers_completed += 1;
             } else {
                 break;

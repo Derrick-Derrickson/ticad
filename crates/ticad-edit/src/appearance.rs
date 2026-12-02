@@ -506,6 +506,42 @@ impl Appearance {
     pub fn from_toml_str(s: &str) -> Result<Self, toml::de::Error> {
         toml::from_str(s)
     }
+
+    /// Convert per-class visibility, opacity and fill mode into a renderer [`ticad_render::ClassTable`].
+    pub fn to_class_table(&self) -> ticad_render::ClassTable {
+        let mut table = ticad_render::ClassTable::default();
+        for &cls in ObjectClass::ALL {
+            let rcls = to_render_class(cls);
+            table.set_visible(rcls, self.is_class_visible(cls));
+            table.set_opacity(rcls, self.class_opacity(cls));
+            let rfill = match self.class_fill_mode(cls) {
+                FillMode::Filled => ticad_render::FillMode::Filled,
+                FillMode::Outline => ticad_render::FillMode::Outline,
+            };
+            table.set_fill_mode(rcls, rfill);
+        }
+        table
+    }
+}
+
+fn to_render_class(cls: ObjectClass) -> ticad_render::ObjectClass {
+    match cls {
+        ObjectClass::Track => ticad_render::ObjectClass::Track,
+        ObjectClass::Via => ticad_render::ObjectClass::Via,
+        ObjectClass::PadFront => ticad_render::ObjectClass::PadFront,
+        ObjectClass::PadBack => ticad_render::ObjectClass::PadBack,
+        ObjectClass::PadThru => ticad_render::ObjectClass::PadThru,
+        ObjectClass::Zone => ticad_render::ObjectClass::Zone,
+        ObjectClass::Graphic => ticad_render::ObjectClass::Graphic,
+        ObjectClass::Text => ticad_render::ObjectClass::Text,
+        ObjectClass::Reference => ticad_render::ObjectClass::Reference,
+        ObjectClass::Value => ticad_render::ObjectClass::Value,
+        ObjectClass::FootprintFront => ticad_render::ObjectClass::FootprintFront,
+        ObjectClass::FootprintBack => ticad_render::ObjectClass::FootprintBack,
+        ObjectClass::Ratsnest => ticad_render::ObjectClass::Ratsnest,
+        ObjectClass::DrcMarker => ticad_render::ObjectClass::DrcMarker,
+        ObjectClass::Image => ticad_render::ObjectClass::Image,
+    }
 }
 
 /// Shared, switchable handle to an [`Appearance`] value (used by the registry and commands).
@@ -536,6 +572,16 @@ impl AppearanceHandle {
     /// Set the theme name; returns `true` if changed.
     pub fn set_theme_name(&self, name: impl AsRef<str>) -> bool {
         self.0.lock().unwrap().set_theme_name(name)
+    }
+
+    /// Set visibility of an object class; returns `true` if changed.
+    pub fn set_class_visible(&self, class: ObjectClass, visible: bool) -> bool {
+        self.0.lock().unwrap().set_class_visible(class, visible)
+    }
+
+    /// Set fill mode of an object class; returns `true` if changed.
+    pub fn set_class_fill_mode(&self, class: ObjectClass, mode: FillMode) -> bool {
+        self.0.lock().unwrap().set_class_fill_mode(class, mode)
     }
 }
 
