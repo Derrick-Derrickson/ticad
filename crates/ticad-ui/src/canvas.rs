@@ -174,7 +174,7 @@ pub(crate) fn canvas_ui(
                     escape: true,
                     horizontal_arrows: true,
                     vertical_arrows: true,
-                    tab: true,
+                    tab: false,
                 },
             );
         });

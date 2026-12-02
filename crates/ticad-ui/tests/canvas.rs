@@ -530,3 +530,72 @@ fn canvas_escape_reaches_tool_and_keeps_focus() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// Infrastructure test, no requirement (T2.037 / UIG-130: Tab moves focus off the canvas).
+#[test]
+fn canvas_tab_moves_focus_off_canvas() {
+    let size = [800u32, 600u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let click = canvas_rect.center();
+    shell.step_input(egui::Event::PointerMoved(click), Duration::from_millis(100));
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: click,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(116),
+    );
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: click,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(132),
+    );
+    shell.step_idle(Duration::from_millis(140));
+
+    let focus = shell.shell.state.ui_tokens.focus.to_array();
+    let before_rgba = shell.screenshot_rgba();
+    let before_edge_px = sample_rgba(
+        &before_rgba,
+        size[0],
+        size[1],
+        egui::pos2(canvas_rect.min.x + 1.0, canvas_rect.min.y + 12.0),
+    );
+    assert_eq!(
+        before_edge_px, focus,
+        "canvas must be focused before pressing Tab"
+    );
+
+    shell.step_input(
+        egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(148),
+    );
+    // Focus transfer happens at end_pass, so step one idle frame to render the unfocused state.
+    shell.step_idle(Duration::from_millis(164));
+
+    let after_rgba = shell.screenshot_rgba();
+    let after_edge_px = sample_rgba(
+        &after_rgba,
+        size[0],
+        size[1],
+        egui::pos2(canvas_rect.min.x + 1.0, canvas_rect.min.y + 12.0),
+    );
+    assert_ne!(
+        after_edge_px, focus,
+        "Tab must move focus off the canvas (no keyboard trap)"
+    );
+}
