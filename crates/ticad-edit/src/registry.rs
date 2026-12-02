@@ -6,6 +6,7 @@ use crate::keymap::KeymapHandle;
 use crate::language::LanguageHandle;
 use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
+use crate::query::{QueryFilterHandle, SelectionHandle};
 use crate::theme::ThemeHandle;
 use crate::units::UnitsHandle;
 use std::collections::BTreeMap;
@@ -69,6 +70,8 @@ pub struct Registry {
     prefs: PrefsHandle,
     theme: ThemeHandle,
     language: LanguageHandle,
+    selection: SelectionHandle,
+    query_filter: QueryFilterHandle,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -128,6 +131,16 @@ impl Registry {
     /// The application UI language preference; clone the handle into handlers that switch language.
     pub fn language(&self) -> LanguageHandle {
         self.language.clone()
+    }
+
+    /// The editor selection handle; clone into handlers that read or update the active selection.
+    pub fn selection(&self) -> SelectionHandle {
+        self.selection.clone()
+    }
+
+    /// The active query filter handle; clone into handlers that read or update the query filter.
+    pub fn query_filter(&self) -> QueryFilterHandle {
+        self.query_filter.clone()
     }
 
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.

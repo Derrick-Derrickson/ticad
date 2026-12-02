@@ -141,3 +141,5 @@ grid.edit
 grid.move
 grid.remove
 grid.set
+select.query
+filter.query
