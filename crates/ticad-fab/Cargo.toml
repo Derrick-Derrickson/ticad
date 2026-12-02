@@ -17,3 +17,4 @@ toml = "0.8"
 png = "0.18"
 rayon = "1"
 ticad-model = { path = "../ticad-model" }
+ticad-sexpr = { path = "../ticad-sexpr" }
