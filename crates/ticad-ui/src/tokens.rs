@@ -294,6 +294,12 @@ pub fn user_colour([r, g, b, a]: [u8; 4]) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
+/// An overlay colour supplied by the render/CAD engine, not a theme colour. Built here so colour
+/// construction stays in the token file (UIG-027).
+pub fn overlay_colour([r, g, b, a]: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
 pub fn relative_luminance(c: Color32) -> f32 {
     let channel = |v: u8| -> f32 {
         let s = v as f32 / 255.0;

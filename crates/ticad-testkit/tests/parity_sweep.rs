@@ -91,6 +91,8 @@ const CASES: &[Case] = &[
     Case { id: "variant.remove", pre: &["variant.add Production"], line: None },
     Case { id: "variant.select", pre: &["variant.add Production"], line: None },
     Case { id: "variant.set", pre: &["variant.add Production", "variant.select Production"], line: None },
+    Case { id: "view.config_save", pre: &[], line: Some("view.config_save {DIR}/view_config.toml") },
+    Case { id: "view.config_load", pre: &["view.config_save {DIR}/view_config.toml"], line: Some("view.config_load {DIR}/view_config.toml") },
     Case { id: "rules.load_profile", pre: &[], line: Some("rules.load_profile {REPO}/examples/profiles/generic-class2.toml") },
     Case { id: "stack.set_material", pre: &[], line: Some("stack.set_material \"dielectric 1\" \"Generic FR-4\" {REPO}/examples/materials/generic.toml") },
     Case { id: "clearance.clear_pair", pre: &["clearance.set_pair via track 0.3mm"], line: None },
