@@ -295,6 +295,11 @@ impl Engine {
         self.jobs = Some(jobs);
     }
 
+    /// The job scheduler used by this engine.
+    pub fn jobs(&self) -> Arc<ticad_core::jobs::Jobs> {
+        self.jobs.clone().unwrap_or_else(shared_jobs)
+    }
+
     pub fn s(&self) -> R<&Session> {
         self.session.as_ref().ok_or_else(|| EngineError("no board open (use board_open)".into()))
     }

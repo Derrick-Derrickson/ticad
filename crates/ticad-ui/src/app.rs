@@ -95,6 +95,11 @@ pub struct ShellState {
     pub scale: DisplayScale,
     pub antialiasing: Antialiasing,
     pub frame_ms: f32,
+    pub status: crate::status::StatusBarState,
+    pub messages: crate::status::MessageBar,
+    synced_jobs: bool,
+    status_events: Vec<crate::status::StatusBarEvent>,
+    message_events: Vec<crate::status::MessageBarEvent>,
     pub active_tool: String,
     pub selection_count: usize,
 }
@@ -192,8 +197,49 @@ impl ShellState {
             scale,
             antialiasing,
             frame_ms: 0.0,
+            status: crate::status::StatusBarState::new(),
+            messages: crate::status::MessageBar::new(),
+            synced_jobs: false,
+            status_events: Vec::new(),
+            message_events: Vec::new(),
             active_tool: crate::tr!("tool-select", context: "Default active tool name"),
             selection_count: 0,
+        }
+    }
+
+    /// Post a non-modal inline message bar (ARCH_UI_013).
+    pub fn notify(&mut self, msg: crate::status::Message) -> u64 {
+        self.messages.notify(msg)
+    }
+
+    /// The background job scheduler used by the attached engine.
+    pub fn jobs(&self) -> Arc<ticad_core::jobs::Jobs> {
+        self.handle.jobs()
+    }
+
+    /// Drain status bar interaction events emitted since the last call.
+    pub fn drain_status_events(&mut self) -> Vec<crate::status::StatusBarEvent> {
+        std::mem::take(&mut self.status_events)
+    }
+
+    /// Drain message bar interaction events emitted since the last call.
+    pub fn drain_message_events(&mut self) -> Vec<crate::status::MessageBarEvent> {
+        std::mem::take(&mut self.message_events)
+    }
+
+    fn handle_status_events(&mut self, events: Vec<crate::status::StatusBarEvent>) {
+        for event in events {
+            match &event {
+                crate::status::StatusBarEvent::CancelJob { key } => {
+                    self.handle.jobs().cancel(key);
+                    for job in &mut self.status.jobs {
+                        if job.key == *key {
+                            job.cancelled = true;
+                        }
+                    }
+                }
+            }
+            self.status_events.push(event);
         }
     }
 
@@ -547,6 +593,19 @@ impl Shell {
                 let inner = ui.scope(|ui| {
                     if let Some(slot) = &mut self.status_bar_slot {
                         slot(ui, &mut self.state);
+                    } else {
+                        let live_jobs = self.state.jobs().list();
+                        if !live_jobs.is_empty() || self.state.synced_jobs {
+                            self.state.status.sync_from_jobs(&live_jobs);
+                            self.state.synced_jobs = !live_jobs.is_empty();
+                        }
+                        if !self.state.status.jobs.is_empty() {
+                            // Poll job progress/completion while background jobs are listed so an
+                            // idle window updates and clears finished jobs without waiting for input.
+                            ui.ctx().request_repaint_after(Duration::from_millis(250));
+                        }
+                        let events = self.state.status.show(ui, &self.state.ui_tokens);
+                        self.state.handle_status_events(events);
                     }
                 });
                 crate::a11y::label_response(
@@ -658,6 +717,10 @@ impl Shell {
         let dock_resp = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(root, |ui| {
+                if !self.state.messages.is_empty() {
+                    let events = self.state.messages.show(ui, &self.state.ui_tokens);
+                    self.state.message_events.extend(events);
+                }
                 self.regions.dock_area = Some(ui.available_rect_before_wrap());
                 let mut behavior = DockBehavior {
                     state: &mut self.state,
@@ -844,6 +907,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
 pub struct RedrawTracker {
     dirty: bool,
     frames_presented: u64,
+    next_repaint: Option<Instant>,
 }
 
 impl Default for RedrawTracker {
@@ -851,6 +915,7 @@ impl Default for RedrawTracker {
         Self {
             dirty: true,
             frames_presented: 0,
+            next_repaint: None,
         }
     }
 }
@@ -872,22 +937,46 @@ impl RedrawTracker {
         self.frames_presented
     }
 
+    /// Next scheduled wakeup deadline requested by egui (e.g. transient message expiry).
+    pub fn next_repaint(&self) -> Option<Instant> {
+        self.next_repaint
+    }
+
     /// Consume the dirty flag before presenting a frame. Returns `false` if idle.
     pub fn take_should_draw(&mut self) -> bool {
         let draw = self.dirty;
         self.dirty = false;
+        if draw {
+            self.next_repaint = None;
+        }
         draw
+    }
+
+    /// Mark dirty if a previously scheduled egui repaint deadline has arrived.
+    pub fn poll_scheduled_repaint(&mut self, now: Instant) -> bool {
+        if let Some(deadline) = self.next_repaint
+            && now >= deadline
+        {
+            self.next_repaint = None;
+            self.dirty = true;
+            return true;
+        }
+        false
     }
 
     pub fn record_presented(
         &mut self,
         canvas_dirty: bool,
-        egui_repaint_zero: bool,
+        egui_next_repaint: Option<Instant>,
         state_changed: bool,
     ) {
         self.frames_presented += 1;
-        if canvas_dirty || egui_repaint_zero || state_changed {
+        let now = Instant::now();
+        if canvas_dirty || state_changed || egui_next_repaint.is_some_and(|t| t <= now) {
             self.dirty = true;
+            self.next_repaint = None;
+        } else {
+            self.next_repaint = egui_next_repaint;
         }
     }
 }
@@ -900,17 +989,27 @@ pub(crate) struct Core {
     canvas: crate::canvas::CanvasRenderer,
     pub(crate) canvas_dirty: bool,
     last_frame_texts: Vec<String>,
+    last_frame_text_rects: Vec<(String, egui::Rect)>,
     focus: FocusManager,
     pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
     pub(crate) last_viewport_outputs: BTreeMap<egui::ViewportId, egui::ViewportOutput>,
 }
 
-fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+fn collect_shape_texts(
+    shape: &egui::epaint::Shape,
+    texts: &mut Vec<String>,
+    rects: &mut Vec<(String, egui::Rect)>,
+) {
     match shape {
-        egui::epaint::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+        egui::epaint::Shape::Text(t) => {
+            let text = t.galley.text().to_owned();
+            let rect = t.visual_bounding_rect();
+            texts.push(text.clone());
+            rects.push((text, rect));
+        }
         egui::epaint::Shape::Vec(v) => {
             for s in v {
-                collect_shape_texts(s, out);
+                collect_shape_texts(s, texts, rects);
             }
         }
         _ => {}
@@ -949,6 +1048,7 @@ impl Core {
             canvas: crate::canvas::CanvasRenderer::new(),
             canvas_dirty: false,
             last_frame_texts: Vec::new(),
+            last_frame_text_rects: Vec::new(),
             focus: FocusManager::default(),
             last_accesskit_update: None,
             last_viewport_outputs: BTreeMap::new(),
@@ -961,7 +1061,7 @@ impl Core {
         raw: egui::RawInput,
         target_view: &wgpu::TextureView,
         size: [u32; 2],
-    ) -> (egui::PlatformOutput, bool) {
+    ) -> (egui::PlatformOutput, Option<Instant>) {
         self.run_with_host(shell, raw, target_view, size, None)
     }
 
@@ -972,7 +1072,7 @@ impl Core {
         target_view: &wgpu::TextureView,
         size: [u32; 2],
         winit_host: Option<WinitHostArgs<'_>>,
-    ) -> (egui::PlatformOutput, bool) {
+    ) -> (egui::PlatformOutput, Option<Instant>) {
         let t0 = Instant::now();
         shell.state.sync_theme();
         shell.state.sync_language();
@@ -1053,8 +1153,13 @@ impl Core {
         );
 
         self.last_frame_texts.clear();
+        self.last_frame_text_rects.clear();
         for clipped in &out.shapes {
-            collect_shape_texts(&clipped.shape, &mut self.last_frame_texts);
+            collect_shape_texts(
+                &clipped.shape,
+                &mut self.last_frame_texts,
+                &mut self.last_frame_text_rects,
+            );
         }
         self.last_viewport_outputs = out.viewport_output.clone();
 
@@ -1067,11 +1172,17 @@ impl Core {
             size,
         );
         shell.state.frame_ms = shell.state.frame_ms * 0.9 + t0.elapsed().as_secs_f32() * 100.0;
-        let egui_repaint_zero = out
+        let next_repaint = out
             .viewport_output
             .get(&egui::ViewportId::ROOT)
-            .is_some_and(|v| v.repaint_delay.is_zero());
-        (out.platform_output, egui_repaint_zero)
+            .and_then(|v| {
+                if v.repaint_delay == Duration::MAX {
+                    None
+                } else {
+                    Instant::now().checked_add(v.repaint_delay)
+                }
+            });
+        (out.platform_output, next_repaint)
     }
 }
 
@@ -1333,7 +1444,7 @@ impl App {
         };
         let view = frame.texture.create_view(&Default::default());
         let state_changed = self.shell.state.poll_changes();
-        let (out, egui_repaint_zero) = g.core.run_with_host(
+        let (out, egui_next_repaint) = g.core.run_with_host(
             &mut self.shell,
             raw,
             &view,
@@ -1357,7 +1468,7 @@ impl App {
         g.core.gpu.queue.present(frame);
         self.shell.latency.on_presented();
         self.redraw
-            .record_presented(g.core.canvas_dirty, egui_repaint_zero, state_changed);
+            .record_presented(g.core.canvas_dirty, egui_next_repaint, state_changed);
         if self.redraw.is_dirty() {
             g.window.request_redraw();
         }
@@ -1537,13 +1648,21 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        let now = Instant::now();
         if self.shell.state.poll_changes() {
             self.redraw.mark_change();
-            if let Some(g) = &self.gfx {
-                g.window.request_redraw();
-            }
         }
-        el.set_control_flow(match self.shell.state.next_watch_poll() {
+        self.redraw.poll_scheduled_repaint(now);
+        if self.redraw.is_dirty()
+            && let Some(g) = &self.gfx
+        {
+            g.window.request_redraw();
+        }
+        let deadline = match (self.shell.state.next_watch_poll(), self.redraw.next_repaint()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        el.set_control_flow(match deadline {
             Some(next) => ControlFlow::WaitUntil(next),
             None => ControlFlow::Wait,
         });
@@ -1611,8 +1730,36 @@ impl HeadlessShell {
         live: Live,
         prefer_adapter: Option<&str>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_inner(board, size, live, prefer_adapter, None)
+    }
+
+    /// Build a headless shell with an isolated private `Jobs` scheduler so concurrent tests
+    /// sharing the process do not inject foreign jobs into this shell's status bar.
+    pub fn new_with_private_jobs(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_inner(
+            board,
+            size,
+            Live::default(),
+            None,
+            Some(Arc::new(ticad_core::jobs::Jobs::new(2))),
+        )
+    }
+
+    fn new_inner(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        live: Live,
+        prefer_adapter: Option<&str>,
+        private_jobs: Option<Arc<ticad_core::jobs::Jobs>>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let gpu = Gpu::new(prefer_adapter)?;
         let mut engine = ticad_dsl::front_end_engine();
+        if let Some(jobs) = private_jobs {
+            engine.set_jobs(jobs);
+        }
         if let Some(p) = board {
             engine.open(&p)?;
         }
@@ -1690,6 +1837,15 @@ impl HeadlessShell {
         &self.core.last_frame_texts
     }
 
+    /// Bounding rectangle of the first visible text matching `needle` in the last frame.
+    pub fn find_text_rect(&self, needle: &str) -> Option<egui::Rect> {
+        self.core
+            .last_frame_text_rects
+            .iter()
+            .find(|(text, _)| text == needle)
+            .map(|(_, rect)| *rect)
+    }
+
     pub fn accesskit_update(&self) -> Option<&egui::accesskit::TreeUpdate> {
         self.core.last_accesskit_update.as_ref()
     }
@@ -1716,6 +1872,11 @@ impl HeadlessShell {
 
     pub fn frames_presented(&self) -> u64 {
         self.redraw.frames_presented()
+    }
+
+    /// Next scheduled egui wakeup deadline, if any.
+    pub fn next_repaint(&self) -> Option<Instant> {
+        self.redraw.next_repaint()
     }
 
     pub fn adapter_kind(&self) -> ticad_render::gpu::DeviceKind {
@@ -1762,11 +1923,13 @@ impl HeadlessShell {
         self.step_idle(time)
     }
 
-    /// Advance one idle tick with no input. Presents a frame only if a background change arrived.
+    /// Advance one idle tick with no input. Presents a frame only if a background change
+    /// or scheduled egui repaint deadline arrived.
     pub fn step_idle(&mut self, time: Duration) -> bool {
         if self.shell.state.poll_changes() {
             self.redraw.mark_change();
         }
+        self.redraw.poll_scheduled_repaint(Instant::now());
         if !self.redraw.take_should_draw() {
             return false;
         }
@@ -1813,10 +1976,12 @@ impl HeadlessShell {
             .or_default()
             .native_pixels_per_point = Some(ppp);
         let state_changed = self.shell.state.poll_changes();
-        let (_out, egui_repaint_zero) = self.core.run(&mut self.shell, raw, &self.view, self.size);
+        let (_out, egui_next_repaint) =
+            self.core
+                .run(&mut self.shell, raw, &self.view, self.size);
         self.shell.latency.on_presented();
         self.redraw
-            .record_presented(self.core.canvas_dirty, egui_repaint_zero, state_changed);
+            .record_presented(self.core.canvas_dirty, egui_next_repaint, state_changed);
     }
 
     pub fn screenshot_rgba(&self) -> Vec<u8> {
