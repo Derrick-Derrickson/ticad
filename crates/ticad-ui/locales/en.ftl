@@ -1,0 +1,48 @@
+## ticad UI English catalogue (T2.016, UIG-125, UIG-127)
+
+# Main window title
+app-title = ticad
+
+# Tab title for the main board canvas
+pane-board = Board
+
+# Log message when serving the board over TCP
+live-serving = serving this board on 127.0.0.1:{ $port }
+
+# Log message when following a remote ticad serve instance
+live-following = following ticad serve :{ $port }
+
+# Suffix showing how many additional reply lines were omitted
+live-extra-lines = { $count ->
+    [one]   (+1 line)
+   *[other]   (+{ $count } lines)
+}
+
+# Warning when remote ticad serve does not respond
+live-serve-unanswered = ticad serve on port { $port } is not answering ({ $error }); retrying
+
+# Error when attached client fails to load board update
+live-attach-load-failed = [attached :{ $port }] could not load the update: { $error }
+
+# Status when attached client receives board update
+live-attach-updated = { $count ->
+    [one] [attached :{ $port }] board updated (1 unrouted net)
+   *[other] [attached :{ $port }] board updated ({ $count } unrouted nets)
+}
+
+# Warning when reloading modified board file fails
+live-reload-failed = reload of { $path } failed (retrying): { $error }
+
+# Status when reloading board file changed on disk
+live-reloading = reloading { $path } (changed on disk)
+
+# Warning when external file change is skipped due to unsaved local edits
+live-unsaved-skip = { $path } changed on disk; not reloaded because you have unsaved edits here (save them, or reopen the board, to follow the file again)
+
+## Registry command titles and descriptions
+
+cmd-ui-theme-title = Set UI theme
+cmd-ui-theme-desc = Set the application chrome theme to system, light or dark.
+
+cmd-ui-language-title = Set UI language
+cmd-ui-language-desc = Switch the application UI language without restarting.

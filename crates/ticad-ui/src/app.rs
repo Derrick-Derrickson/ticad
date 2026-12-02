@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ticad_core::{ChangeSet, Snapshot};
-use ticad_edit::{Registry, ThemeHandle, ThemePreference};
+use ticad_edit::{LanguageHandle, Registry, ThemeHandle, ThemePreference};
 use ticad_engine::command::Params;
 use ticad_engine::handle::EngineHandle;
 use ticad_engine::Reply;
@@ -88,6 +88,7 @@ pub struct ShellState {
     theme_handle: Option<ThemeHandle>,
     theme_resolver: ThemeResolver,
     theme_dirty: bool,
+    language_handle: Option<LanguageHandle>,
     pub frame_ms: f32,
 }
 
@@ -123,19 +124,33 @@ impl ShellState {
         let mut log = Vec::new();
         if let Some(port) = &live.serve {
             remote.push(Remote::serve(port, handle.clone(), wake.clone()));
-            log.push(format!("serving this board on 127.0.0.1:{port}"));
+            log.push(crate::tr!(
+                "live-serving",
+                context: "Log message when serving the board over TCP",
+                port = port
+            ));
         }
         if let Some(port) = &live.attach {
             remote.push(Remote::attach(port, wake.clone()));
-            log.push(format!("following ticad serve :{port}"));
+            log.push(crate::tr!(
+                "live-following",
+                context: "Log message when following a remote ticad serve instance",
+                port = port
+            ));
         } else if live.watch && has_board {
             remote.push(Remote::watch());
         }
         let theme_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.theme()));
+        let language_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.language()));
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
+        }
+        if let Some(lh) = &language_handle {
+            crate::i18n::set_locale(&lh.get());
         }
         let ui_tokens = Tokens::for_theme(theme_resolver.resolve());
         Self {
@@ -156,6 +171,7 @@ impl ShellState {
             theme_handle,
             theme_resolver,
             theme_dirty: true,
+            language_handle,
             frame_ms: 0.0,
         }
     }
@@ -173,6 +189,16 @@ impl ShellState {
                     self.ui_tokens = next;
                     self.theme_dirty = true;
                 }
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(crate) fn sync_language(&mut self) -> bool {
+        if let Some(lh) = &self.language_handle {
+            let next = lh.get();
+            if next != crate::i18n::locale() && crate::i18n::set_locale(&next) {
                 return true;
             }
         }
@@ -232,6 +258,9 @@ impl ShellState {
         }
 
         if self.sync_theme() {
+            changed = true;
+        }
+        if self.sync_language() {
             changed = true;
         }
 
@@ -573,7 +602,9 @@ struct DockBehavior<'a> {
 impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
     fn tab_title_for_pane(&mut self, pane: &Pane) -> egui::WidgetText {
         match pane {
-            Pane::Canvas => "Board".into(),
+            Pane::Canvas => {
+                crate::tr!("pane-board", context: "Tab title for the main board canvas").into()
+            }
             Pane::Panel(id) => self
                 .panels
                 .get(id)
@@ -715,6 +746,19 @@ pub(crate) struct Core {
     egui_renderer: egui_wgpu::Renderer,
     canvas: Option<(Target, egui::TextureId)>,
     pub(crate) canvas_dirty: bool,
+    last_frame_texts: Vec<String>,
+}
+
+fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::epaint::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+        egui::epaint::Shape::Vec(v) => {
+            for s in v {
+                collect_shape_texts(s, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 impl Core {
@@ -740,6 +784,7 @@ impl Core {
             egui_renderer,
             canvas: None,
             canvas_dirty: false,
+            last_frame_texts: Vec::new(),
         }
     }
 
@@ -752,6 +797,7 @@ impl Core {
     ) -> (egui::PlatformOutput, bool) {
         let t0 = Instant::now();
         shell.state.sync_theme();
+        shell.state.sync_language();
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
@@ -799,6 +845,11 @@ impl Core {
                 v.px = t.size;
                 self.gpu.draw(&scene, &v, t);
             }
+        }
+
+        self.last_frame_texts.clear();
+        for clipped in &out.shapes {
+            collect_shape_texts(&clipped.shape, &mut self.last_frame_texts);
         }
 
         let jobs = self.egui_ctx.tessellate(out.shapes, out.pixels_per_point);
@@ -961,7 +1012,7 @@ impl ApplicationHandler for App {
         let window = Arc::new(
             el.create_window(
                 Window::default_attributes()
-                    .with_title("ticad")
+                    .with_title(crate::tr!("app-title", context: "Main window title"))
                     .with_inner_size(winit::dpi::LogicalSize::new(1500.0, 950.0)),
             )
             .expect("window"),
@@ -1186,6 +1237,10 @@ impl HeadlessShell {
 
     pub fn egui_ctx(&self) -> &egui::Context {
         &self.core.egui_ctx
+    }
+
+    pub fn visible_strings(&self) -> &[String] {
+        &self.core.last_frame_texts
     }
 
     pub fn frames_presented(&self) -> u64 {

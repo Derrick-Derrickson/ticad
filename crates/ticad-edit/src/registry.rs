@@ -2,6 +2,7 @@
 //! plugins read; the handler is separate and gets the engine and typed parameters.
 
 use crate::keymap::KeymapHandle;
+use crate::language::LanguageHandle;
 use crate::params::{bind, ParamSpec};
 use crate::theme::ThemeHandle;
 use crate::units::UnitsHandle;
@@ -62,6 +63,7 @@ pub struct Registry {
     units: UnitsHandle,
     keymap: KeymapHandle,
     theme: ThemeHandle,
+    language: LanguageHandle,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -100,6 +102,11 @@ impl Registry {
     /// The application theme preference; clone the handle into handlers that change the UI theme.
     pub fn theme(&self) -> ThemeHandle {
         self.theme.clone()
+    }
+
+    /// The application UI language preference; clone the handle into handlers that switch language.
+    pub fn language(&self) -> LanguageHandle {
+        self.language.clone()
     }
 
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.

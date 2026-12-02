@@ -1,0 +1,48 @@
+## ticad UI pseudo-locale catalogue (T2.016, UIG-121: lengthened strings)
+
+# Main window title
+app-title = [ŧīċȧƌ ·····]
+
+# Tab title for the main board canvas
+pane-board = [Ɓǿȧřƌ ·····]
+
+# Log message when serving the board over TCP
+live-serving = [şḗřṽīƞɠ ŧħīş ƀǿȧřƌ ǿƞ 127.0.0.1:{ $port } ············]
+
+# Log message when following a remote ticad serve instance
+live-following = [ƒǿŀŀǿẇīƞɠ ŧīċȧƌ şḗřṽḗ :{ $port } ··········]
+
+# Suffix showing how many additional reply lines were omitted
+live-extra-lines = { $count ->
+    [one]   (+1 ŀīƞḗ ···)
+   *[other]   (+{ $count } ŀīƞḗş ···)
+}
+
+# Warning when remote ticad serve does not respond
+live-serve-unanswered = [ŧīċȧƌ şḗřṽḗ ǿƞ ƥǿřŧ { $port } īş ƞǿŧ ȧƞşẇḗřīƞɠ ({ $error }); řḗŧřẏīƞɠ ················]
+
+# Error when attached client fails to load board update
+live-attach-load-failed = [[ȧŧŧȧċħḗƌ :{ $port }] ċǿŭŀƌ ƞǿŧ ŀǿȧƌ ŧħḗ ŭƥƌȧŧḗ: { $error } ················]
+
+# Status when attached client receives board update
+live-attach-updated = { $count ->
+    [one] [[ȧŧŧȧċħḗƌ :{ $port }] ƀǿȧřƌ ŭƥƌȧŧḗƌ (1 ŭƞřǿŭŧḗƌ ƞḗŧ) ··············]
+   *[other] [[ȧŧŧȧċħḗƌ :{ $port }] ƀǿȧřƌ ŭƥƌȧŧḗƌ ({ $count } ŭƞřǿŭŧḗƌ ƞḗŧş) ··············]
+}
+
+# Warning when reloading modified board file fails
+live-reload-failed = [řḗŀǿȧƌ ǿƒ { $path } ƒȧīŀḗƌ (řḗŧřẏīƞɠ): { $error } ·············]
+
+# Status when reloading board file changed on disk
+live-reloading = [řḗŀǿȧƌīƞɠ { $path } (ċħȧƞɠḗƌ ǿƞ ƌīşķ) ·············]
+
+# Warning when external file change is skipped due to unsaved local edits
+live-unsaved-skip = [{ $path } ċħȧƞɠḗƌ ǿƞ ƌīşķ; ƞǿŧ řḗŀǿȧƌḗƌ ƀḗċȧŭşḗ ẏǿŭ ħȧṽḗ ŭƞşȧṽḗƌ ḗƌīŧş ħḗřḗ (şȧṽḗ ŧħḗḿ, ǿř řḗǿƥḗƞ ŧħḗ ƀǿȧřƌ, ŧǿ ƒǿŀŀǿẇ ŧħḗ ƒīŀḗ ȧɠȧīƞ) ············································]
+
+## Registry command titles and descriptions
+
+cmd-ui-theme-title = [Şḗŧ ŬĪ ŧħḗḿḗ ·······]
+cmd-ui-theme-desc = [Şḗŧ ŧħḗ ȧƥƥŀīċȧŧīǿƞ ċħřǿḿḗ ŧħḗḿḗ ŧǿ şẏşŧḗḿ, ŀīɠħŧ ǿř ƌȧřķ. ························]
+
+cmd-ui-language-title = [Şḗŧ ŬĪ ŀȧƞɠŭȧɠḗ ·········]
+cmd-ui-language-desc = [Şẇīŧċħ ŧħḗ ȧƥƥŀīċȧŧīǿƞ ŬĪ ŀȧƞɠŭȧɠḗ ẇīŧħǿŭŧ řḗşŧȧřŧīƞɠ. ······················]

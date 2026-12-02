@@ -46,10 +46,16 @@ impl Remote {
                 let out = serve::handle(&mut &handle, &st, &text);
                 if !first.starts_with("@@") {
                     let n = text.lines().filter(|l| !l.trim().is_empty()).count();
-                    let _ = tx.send(format!(
-                        "[:{port_tag}] {first}{}",
-                        if n > 1 { format!("  (+{} lines)", n - 1) } else { String::new() }
-                    ));
+                    let suffix = if n > 1 {
+                        crate::tr!(
+                            "live-extra-lines",
+                            context: "Suffix showing how many additional reply lines were omitted",
+                            count = n - 1
+                        )
+                    } else {
+                        String::new()
+                    };
+                    let _ = tx.send(format!("[:{port_tag}] {first}{suffix}"));
                     wake();
                 }
                 out
@@ -122,7 +128,15 @@ fn follow(port: &str, tx: Sender<Result<PathBuf, String>>, wake: Arc<dyn Fn() + 
             }
             Err(e) => {
                 if !down {
-                    if tx.send(Err(format!("ticad serve on port {port} is not answering ({e}); retrying"))).is_err() {
+                    if tx
+                        .send(Err(crate::tr!(
+                            "live-serve-unanswered",
+                            context: "Warning when remote ticad serve does not respond",
+                            port = port,
+                            error = e.to_string()
+                        )))
+                        .is_err()
+                    {
                         return;
                     }
                     wake();
@@ -160,10 +174,26 @@ pub(crate) fn pump_remote(state: &mut crate::app::ShellState) -> bool {
                     match reply_rx.try_recv() {
                         Ok(reply) => {
                             if reply.is_error {
-                                live_note(state, format!("[attached :{port}] could not load the update: {}", reply.text));
+                                live_note(
+                                    state,
+                                    crate::tr!(
+                                        "live-attach-load-failed",
+                                        context: "Error when attached client fails to load board update",
+                                        port = port,
+                                        error = reply.text
+                                    ),
+                                );
                             } else {
                                 let u = state.handle.read(|e| e.board().map(ticad_engine::unrouted_count).unwrap_or(0));
-                                live_note(state, format!("[attached :{port}] board updated ({u} unrouted)"));
+                                live_note(
+                                    state,
+                                    crate::tr!(
+                                        "live-attach-updated",
+                                        context: "Status when attached client receives board update",
+                                        port = port,
+                                        count = u
+                                    ),
+                                );
                             }
                             changed = true;
                             *pending = None;
@@ -195,10 +225,25 @@ pub(crate) fn pump_remote(state: &mut crate::app::ShellState) -> bool {
                         Ok(reply) => {
                             if reply.is_error {
                                 // Probably caught mid-write: keep old mtime so the next poll retries.
-                                live_note(state, format!("reload of {} failed (retrying): {}", path.display(), reply.text));
+                                live_note(
+                                    state,
+                                    crate::tr!(
+                                        "live-reload-failed",
+                                        context: "Warning when reloading modified board file fails",
+                                        path = path.display().to_string(),
+                                        error = reply.text
+                                    ),
+                                );
                             } else {
                                 *mtime = Some(*m);
-                                live_note(state, format!("reloading {} (changed on disk)", path.display()));
+                                live_note(
+                                    state,
+                                    crate::tr!(
+                                        "live-reloading",
+                                        context: "Status when reloading board file changed on disk",
+                                        path = path.display().to_string()
+                                    ),
+                                );
                             }
                             changed = true;
                             *pending = None;
@@ -251,9 +296,10 @@ pub(crate) fn pump_remote(state: &mut crate::app::ShellState) -> bool {
                     if !*warned {
                         live_note(
                             state,
-                            format!(
-                                "{} changed on disk; not reloaded because you have unsaved edits here (save them, or reopen the board, to follow the file again)",
-                                path.display()
+                            crate::tr!(
+                                "live-unsaved-skip",
+                                context: "Warning when external file change is skipped due to unsaved local edits",
+                                path = path.display().to_string()
                             ),
                         );
                         *warned = true;
