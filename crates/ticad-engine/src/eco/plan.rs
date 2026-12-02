@@ -382,16 +382,24 @@ impl Eco {
         }
 
         // Keep the last imported netlist with the project under a ticad-owned filename.
+        // Do not fail after the board commit has succeeded (e.g. a read-only corpus folder);
+        // report a warning line instead.
+        let mut save_warning: Option<String> = None;
         if !self.source_text.is_empty()
             && let Ok(s) = engine.s()
             && let Some(bp) = s.path.as_deref()
             && let Ok(proj) = Project::open_lenient(bp)
+            && let Err(e) = proj.save_last_netlist(&self.source_text)
         {
-            proj.save_last_netlist(&self.source_text)
-                .map_err(|e| crate::EngineError(format!("save last netlist: {e}")))?;
+            save_warning = Some(format!("  WARNING: could not save last netlist: {e}"));
         }
 
-        Ok(self.format_apply_report(engine))
+        let mut report = self.format_apply_report(engine);
+        if let Some(w) = save_warning {
+            report.push('\n');
+            report.push_str(&w);
+        }
+        Ok(report)
     }
 
     fn format_apply_report(&self, engine: &Engine) -> String {

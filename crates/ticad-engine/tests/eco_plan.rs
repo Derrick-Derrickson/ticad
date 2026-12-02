@@ -325,6 +325,9 @@ fn eco_plan_then_apply_equals_old_import() {
     )
     .unwrap();
     eco_s1.apply(&mut e_s1).unwrap();
+    e_s1.save(None).unwrap();
+    let actual_s1 = normalize_stage1_for_main_golden(&std::fs::read_to_string(&s1_board).unwrap());
+    assert_eq!(actual_s1, STAGE1_SIX_LAYER_MAIN_GOLDEN);
     let b_s1 = e_s1.board().unwrap();
     assert_eq!(b_s1.footprints.len(), 5);
     for (r, val, sp) in [
@@ -476,4 +479,409 @@ fn last_netlist_uses_ticad_owned_name() {
     let proj = ticad_project::Project::open(&board).unwrap();
     assert!(proj.last_netlist().unwrap().is_some());
     assert!(d.join("proj.ticad.net").exists());
+}
+
+fn normalize_stage1_for_main_golden(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_footprint = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("(footprint ") {
+            in_footprint = true;
+        } else if trimmed.starts_with("(gr_") {
+            in_footprint = false;
+        }
+        if in_footprint && trimmed.starts_with("(path \"/") {
+            continue;
+        }
+        if in_footprint && trimmed.starts_with("(uuid \"") && trimmed != "(uuid \"\")" {
+            let indent_len = line.len() - line.trim_start().len();
+            out.push_str(&line[..indent_len]);
+            out.push_str("(uuid \"<UUID>\")\n");
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+const STAGE1_SIX_LAYER_MAIN_GOLDEN: &str = "\
+(kicad_pcb
+\t(version 20260206)
+\t(generator \"ticad\")
+\t(generator_version \"0.1\")
+\t(general
+\t\t(thickness 1.6)
+\t\t(legacy_teardrops no)
+\t)
+\t(paper \"A4\")
+\t(layers
+\t\t(0 \"F.Cu\" signal)
+\t\t(4 \"In1.Cu\" signal)
+\t\t(6 \"In2.Cu\" signal)
+\t\t(8 \"In3.Cu\" signal)
+\t\t(10 \"In4.Cu\" signal)
+\t\t(2 \"B.Cu\" signal)
+\t\t(9 \"F.Adhes\" user \"F.Adhesive\")
+\t\t(11 \"B.Adhes\" user \"B.Adhesive\")
+\t\t(13 \"F.Paste\" user)
+\t\t(15 \"B.Paste\" user)
+\t\t(5 \"F.SilkS\" user \"F.Silkscreen\")
+\t\t(7 \"B.SilkS\" user \"B.Silkscreen\")
+\t\t(1 \"F.Mask\" user)
+\t\t(3 \"B.Mask\" user)
+\t\t(17 \"Dwgs.User\" user \"User.Drawings\")
+\t\t(19 \"Cmts.User\" user \"User.Comments\")
+\t\t(25 \"Edge.Cuts\" user)
+\t\t(27 \"Margin\" user)
+\t\t(31 \"F.CrtYd\" user \"F.Courtyard\")
+\t\t(29 \"B.CrtYd\" user \"B.Courtyard\")
+\t\t(35 \"F.Fab\" user)
+\t\t(33 \"B.Fab\" user)
+\t)
+\t(setup
+\t\t(pad_to_mask_clearance 0)
+\t\t(allow_soldermask_bridges_in_footprints no)
+\t)
+\t(footprint \"Stage1:R_Pair\"
+\t\t(layer \"F.Cu\")
+\t\t(uuid \"<UUID>\")
+\t\t(at 65.025 -0.025)
+\t\t(property \"Value\" \"100n\"
+\t\t\t(at 0 0)
+\t\t\t(layer \"F.Fab\")
+\t\t\t(hide yes)
+\t\t\t(uuid \"<UUID>\")
+\t\t\t(effects
+\t\t\t\t(font
+\t\t\t\t\t(size 1 1)
+\t\t\t\t\t(thickness 0.15)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(descr \"Two 0603-size pads one millimetre apart, for the stage 1 scenario\")
+\t\t(attr smd)
+\t\t(fp_text user \"C1\"
+\t\t\t(at 0 -1.2 0)
+\t\t\t(layer \"F.SilkS\")
+\t\t\t(uuid \"\")
+\t\t\t(effects
+\t\t\t\t(font
+\t\t\t\t\t(size 0.8 0.8)
+\t\t\t\t\t(thickness 0.12)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(pad \"1\" smd rect
+\t\t\t(at -0.5 0)
+\t\t\t(size 0.6 0.6)
+\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
+\t\t\t(net \"GND\")
+\t\t)
+\t\t(pad \"2\" smd rect
+\t\t\t(at 0.5 0)
+\t\t\t(size 0.6 0.6)
+\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
+\t\t\t(net \"/USB_P\")
+\t\t)
+\t)
+\t(footprint \"Stage1:R_Pair\"
+\t\t(layer \"F.Cu\")
+\t\t(uuid \"<UUID>\")
+\t\t(at 67.025 -0.025)
+\t\t(property \"Value\" \"100n\"
+\t\t\t(at 0 0)
+\t\t\t(layer \"F.Fab\")
+\t\t\t(hide yes)
+\t\t\t(uuid \"<UUID>\")
+\t\t\t(effects
+\t\t\t\t(font
+\t\t\t\t\t(size 1 1)
+\t\t\t\t\t(thickness 0.15)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(descr \"Two 0603-size pads one millimetre apart, for the stage 1 scenario\")
+\t\t(attr smd)
+\t\t(fp_text user \"C2\"
+\t\t\t(at 0 -1.2 0)
+\t\t\t(layer \"F.SilkS\")
+\t\t\t(uuid \"\")
+\t\t\t(effects
+\t\t\t\t(font
+\t\t\t\t\t(size 0.8 0.8)
+\t\t\t\t\t(thickness 0.12)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(pad \"1\" smd rect
+\t\t\t(at -0.5 0)
+\t\t\t(size 0.6 0.6)
+\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
+\t\t\t(net \"/USB_P\")
+\t\t)
+\t\t(pad \"2\" smd rect
+\t\t\t(at 0.5 0)
+\t\t\t(size 0.6 0.6)
+\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
+\t\t\t(net \"/USB_N\")
+\t\t)
+\t)
+\t(footprint \"Stage1:R_Pair\"
+\t\t(layer \"F.Cu\")
+\t\t(uuid \"<UUID>\")
+\t\t(at 69.025 -0.025)
+\t\t(property \"Value\" \"10k\"
+\t\t\t(at 0 0)
+\t\t\t(layer \"F.Fab\")
+\t\t\t(hide yes)
+\t\t\t(uuid \"<UUID>\")
+\t\t\t(effects
+\t\t\t\t(font
+\t\t\t\t\t(size 1 1)
+\t\t\t\t\t(thickness 0.15)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(descr \"Two 0603-size pads one millimetre apart, for the stage 1 scenario\")
+\t\t(attr smd)
+\t\t(fp_text user \"R1\"
+\t\t\t(at 0 -1.2 0)
+\t\t\t(layer \"F.SilkS\")
+\t\t\t(uuid \"\")
+\t\t\t(effects
+\t\t\t\t(font
+\t\t\t\t\t(size 0.8 0.8)
+\t\t\t\t\t(thickness 0.12)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(pad \"1\" smd rect
+\t\t\t(at -0.5 0)
+\t\t\t(size 0.6 0.6)
+\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
+\t\t\t(net \"GND\")
+\t\t)
+\t\t(pad \"2\" smd rect
+\t\t\t(at 0.5 0)
+\t\t\t(size 0.6 0.6)
+\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
+\t\t\t(net \"/DATA-0\")
+\t\t)
+\t)
+\t(footprint \"Stage1:R_Pair\"
+\t\t(layer \"F.Cu\")
+\t\t(uuid \"<UUID>\")
+\t\t(at 71.025 -0.025)
+\t\t(property \"Value\" \"10k\"
+\t\t\t(at 0 0)
+\t\t\t(layer \"F.Fab\")
+\t\t\t(hide yes)
+\t\t\t(uuid \"<UUID>\")
+\t\t\t(effects
+\t\t\t\t(font
+\t\t\t\t\t(size 1 1)
+\t\t\t\t\t(thickness 0.15)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(descr \"Two 0603-size pads one millimetre apart, for the stage 1 scenario\")
+\t\t(attr smd)
+\t\t(fp_text user \"R2\"
+\t\t\t(at 0 -1.2 0)
+\t\t\t(layer \"F.SilkS\")
+\t\t\t(uuid \"\")
+\t\t\t(effects
+\t\t\t\t(font
+\t\t\t\t\t(size 0.8 0.8)
+\t\t\t\t\t(thickness 0.12)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(pad \"1\" smd rect
+\t\t\t(at -0.5 0)
+\t\t\t(size 0.6 0.6)
+\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
+\t\t\t(net \"GND\")
+\t\t)
+\t\t(pad \"2\" smd rect
+\t\t\t(at 0.5 0)
+\t\t\t(size 0.6 0.6)
+\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
+\t\t\t(net \"/DATA-1\")
+\t\t)
+\t)
+\t(footprint \"Stage1:R_Pair\"
+\t\t(layer \"F.Cu\")
+\t\t(uuid \"<UUID>\")
+\t\t(at 73.025 -0.025)
+\t\t(property \"Value\" \"4k7\"
+\t\t\t(at 0 0)
+\t\t\t(layer \"F.Fab\")
+\t\t\t(hide yes)
+\t\t\t(uuid \"<UUID>\")
+\t\t\t(effects
+\t\t\t\t(font
+\t\t\t\t\t(size 1 1)
+\t\t\t\t\t(thickness 0.15)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(descr \"Two 0603-size pads one millimetre apart, for the stage 1 scenario\")
+\t\t(attr smd)
+\t\t(fp_text user \"R3\"
+\t\t\t(at 0 -1.2 0)
+\t\t\t(layer \"F.SilkS\")
+\t\t\t(uuid \"\")
+\t\t\t(effects
+\t\t\t\t(font
+\t\t\t\t\t(size 0.8 0.8)
+\t\t\t\t\t(thickness 0.12)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(pad \"1\" smd rect
+\t\t\t(at -0.5 0)
+\t\t\t(size 0.6 0.6)
+\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
+\t\t\t(net \"/DATA-0\")
+\t\t)
+\t\t(pad \"2\" smd rect
+\t\t\t(at 0.5 0)
+\t\t\t(size 0.6 0.6)
+\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
+\t\t\t(net \"/DATA-1\")
+\t\t)
+\t)
+\t(gr_arc
+\t\t(start 0 2)
+\t\t(mid 0.585786 0.585786)
+\t\t(end 2 0)
+\t\t(stroke
+\t\t\t(width 0.05)
+\t\t\t(type default)
+\t\t)
+\t\t(layer \"Edge.Cuts\")
+\t\t(uuid \"207347fc-613d-4465-98de-9a24065722da\")
+\t)
+\t(gr_arc
+\t\t(start 2 45)
+\t\t(mid 0.585786 44.414214)
+\t\t(end 0 43)
+\t\t(stroke
+\t\t\t(width 0.05)
+\t\t\t(type default)
+\t\t)
+\t\t(layer \"Edge.Cuts\")
+\t\t(uuid \"68205372-8b02-48fa-a05f-6174941885f2\")
+\t)
+\t(gr_arc
+\t\t(start 58 0)
+\t\t(mid 59.414214 0.585786)
+\t\t(end 60 2)
+\t\t(stroke
+\t\t\t(width 0.05)
+\t\t\t(type default)
+\t\t)
+\t\t(layer \"Edge.Cuts\")
+\t\t(uuid \"810a79ee-225b-44fc-be4d-929d7f565508\")
+\t)
+\t(gr_arc
+\t\t(start 60 43)
+\t\t(mid 59.414214 44.414214)
+\t\t(end 58 45)
+\t\t(stroke
+\t\t\t(width 0.05)
+\t\t\t(type default)
+\t\t)
+\t\t(layer \"Edge.Cuts\")
+\t\t(uuid \"3ccbac0a-25ba-4b07-bf9e-2d025512aa7b\")
+\t)
+\t(gr_line
+\t\t(start 0 43)
+\t\t(end 0 2)
+\t\t(stroke
+\t\t\t(width 0.05)
+\t\t\t(type default)
+\t\t)
+\t\t(layer \"Edge.Cuts\")
+\t\t(uuid \"4a701ed2-5dc5-47b5-8793-328703f9cb39\")
+\t)
+\t(gr_line
+\t\t(start 2 0)
+\t\t(end 58 0)
+\t\t(stroke
+\t\t\t(width 0.05)
+\t\t\t(type default)
+\t\t)
+\t\t(layer \"Edge.Cuts\")
+\t\t(uuid \"60b37d08-5476-4c1b-a222-7d908d10bcfc\")
+\t)
+\t(gr_line
+\t\t(start 58 45)
+\t\t(end 2 45)
+\t\t(stroke
+\t\t\t(width 0.05)
+\t\t\t(type default)
+\t\t)
+\t\t(layer \"Edge.Cuts\")
+\t\t(uuid \"589d7a6b-8b8d-4bbc-a996-15c7e2531cf4\")
+\t)
+\t(gr_line
+\t\t(start 60 2)
+\t\t(end 60 43)
+\t\t(stroke
+\t\t\t(width 0.05)
+\t\t\t(type default)
+\t\t)
+\t\t(layer \"Edge.Cuts\")
+\t\t(uuid \"f8d3d1d9-6ccf-494a-b145-e8777e8e142e\")
+\t)
+)
+";
+
+#[cfg(unix)]
+#[test]
+fn save_last_netlist_failure_warns_without_failing_apply() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let d = Scratch::new("ro_last_net");
+    let libs = setup_lib(&d);
+    let ro_dir = d.join("ro_board");
+    std::fs::create_dir_all(&ro_dir).unwrap();
+    let board = ro_dir.join("b.kicad_pcb");
+    std::fs::write(&board, BLANK).unwrap();
+
+    let net_path = d.join("in.net");
+    std::fs::write(
+        &net_path,
+        r#"(export (version "E")
+  (components (comp (ref "R1") (value "10k") (footprint "Custom:FP")))
+  (nets (net (code "1") (name "GND") (node (ref "R1") (pin "1")))))
+"#,
+    )
+    .unwrap();
+
+    struct RestorePerms(PathBuf);
+    impl Drop for RestorePerms {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let _guard = RestorePerms(ro_dir.clone());
+
+    let mut e = Engine::new();
+    e.open(&board).unwrap();
+    e.plan_netlist_with(&net_path, &libs, false, false).unwrap();
+    let report = e.apply_netlist(&[]).unwrap();
+    assert!(
+        report.contains("WARNING: could not save last netlist:"),
+        "expected warning in report, got:\n{report}"
+    );
+    let b = e.board().unwrap();
+    let r1 = b.footprint("R1").expect("board update must still commit");
+    assert_eq!(b.net_name(r1.pads[0].net), "GND");
+    assert!(!ro_dir.join("b.ticad.net").exists());
 }
