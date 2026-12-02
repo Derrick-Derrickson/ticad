@@ -16,8 +16,8 @@ use crate::model::{MinOptMax, RuleKind};
 use crate::resolver::Resolver;
 use crate::scope::{Ctx, Subject};
 use crate::stored::{stored_rules, StoredRule};
-use ticad_geom::index::pad_prims;
-use ticad_geom::poly::{offset_ring, Polys};
+use ticad_geom::index::{graphic_prims, pad_prims};
+use ticad_geom::poly::{offset_ring, stroke, End, Join, Polys};
 use ticad_geom::prim::{Prim, P};
 use ticad_geom::ItemRef;
 use ticad_model::geom::pad_polygon;
@@ -164,6 +164,28 @@ pub fn grow_pad_checked(p: &Pad, layer: LayerId, d: Nm) -> Option<Cow<'_, Pad>> 
     Some(Cow::Owned(Pad { shape, size, ..base }))
 }
 
+fn prim_to_polys(prim: &Prim, out: &mut Polys) {
+    match prim {
+        Prim::Poly { pts } if pts.len() >= 3 => out.push_ring(pts),
+        Prim::Cap { a, b, r } if *r > 0.0 => {
+            if (a.x - b.x).abs() < 1.0 && (a.y - b.y).abs() < 1.0 {
+                out.extend(circle_poly(Point::new(a.x.round() as Nm, a.y.round() as Nm), (2.0 * *r).round() as Nm));
+            } else {
+                out.extend(stroke(&[*a, *b], *r, Join::Round, End::Round));
+            }
+        }
+        Prim::Arc { w, .. } if *w > 0.0 => {
+            if let Some(a) = prim.arc_c() {
+                let n = ((a.sweep.abs() / (2.0 * (1.0 - ARC_ERR / a.r.max(ARC_ERR * 2.0)).acos())).ceil() as usize)
+                    .clamp(2, 720);
+                let pts: Vec<P> = (0..=n).map(|i| a.point(i as f64 / n as f64)).collect();
+                out.extend(stroke(&pts, *w, Join::Round, End::Round));
+            }
+        }
+        _ => {}
+    }
+}
+
 fn pad_to_polys(p: &Pad) -> Polys {
     let mut out = Polys::new();
     if p.size.0 > 0 && p.size.1 > 0 {
@@ -174,23 +196,15 @@ fn pad_to_polys(p: &Pad) -> Polys {
     }
     if let PadShape::Custom { prims, .. } = &p.shape {
         for g in prims {
-            let half = g.width.max(0) as f64 / 2.0;
-            match &g.geom {
-                GraphicGeom::Poly(pts) if pts.len() >= 3 => out.push_ring(&ring_from_points(pts)),
-                GraphicGeom::Simple(Shape::Circle { center, radius }) if g.filled => {
-                    let mut c = circle_poly(*center, 2 * (*radius + half.round() as Nm));
-                    if !c.is_empty() {
-                        for r in c.rings() {
-                            out.push_ring(&r);
-                        }
-                    }
-                    let _ = &mut c;
-                }
-                GraphicGeom::Simple(Shape::Rect { a, b }) if g.filled => {
-                    let ring = [*a, Point::new(b.x, a.y), *b, Point::new(a.x, b.y)];
-                    out.push_ring(&ring_from_points(&ring));
-                }
-                _ => {}
+            let prims_vec = if matches!(g.geom, GraphicGeom::Poly(_)) && !g.filled {
+                let mut gf = g.clone();
+                gf.filled = true;
+                graphic_prims(&gf)
+            } else {
+                graphic_prims(g)
+            };
+            for prim in &prims_vec {
+                prim_to_polys(prim, &mut out);
             }
         }
     }

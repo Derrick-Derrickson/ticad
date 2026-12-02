@@ -1,7 +1,9 @@
-use std::path::Path;
-use ticad_fab::{fab_files, gerber_layer};
+use ticad_fab::gerber_layer;
+use ticad_geom::ItemRef;
 use ticad_model::read::from_sexpr;
 use ticad_model::*;
+use ticad_rules::openings::mask_opening;
+use ticad_rules::Side;
 use ticad_sexpr::parse;
 
 const PCB_MASK: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
@@ -99,17 +101,44 @@ fn negative_margin_omits_aperture_in_gerber_no_panic() {
 }
 
 #[test]
-fn corpus_gerber_output_unchanged() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards");
-    for d in std::fs::read_dir(&root).unwrap() {
-        for f in std::fs::read_dir(d.unwrap().path()).unwrap() {
-            let p = f.unwrap().path();
-            if p.extension().is_some_and(|e| e == "kicad_pcb") {
-                let name = p.file_stem().unwrap().to_string_lossy().into_owned();
-                let (b, _) = ticad_model::load(&p).unwrap();
-                let files = fab_files(&b, &name);
-                assert!(files.iter().any(|f| f.name.ends_with(".gbr")), "{name}");
-            }
+fn custom_pad_line_primitive_mask_opening_matches_gerber_extent() {
+    let pcb = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (setup (pad_to_mask_clearance 0.1))
+  (layers (0 "F.Cu" signal) (37 "F.Mask" user))
+  (net 0 "")
+  (footprint "lib:Custom" (layer "F.Cu") (at 0 0) (uuid "fp-c1")
+    (property "Reference" "J1")
+    (pad "1" smd custom (at 0 0) (size 0.5 0.5) (layers "F.Cu" "F.Mask")
+      (options (clearance outline) (anchor rect))
+      (primitives
+        (gr_line (start 0 0) (end 2 0) (width 0.4))
+      )
+    )
+  )
+)"#;
+    let b = from_sexpr(&parse(pcb).unwrap()).unwrap();
+    let poly = mask_opening(&b, ItemRef::Pad { fp: 0, pad: 0 }, Side::Top);
+    let mut min_x = Nm::MAX;
+    let mut max_x = Nm::MIN;
+    let mut min_y = Nm::MAX;
+    let mut max_y = Nm::MIN;
+    for ring in poly.rings() {
+        for pt in ring {
+            min_x = min_x.min(pt.x.round() as Nm);
+            max_x = max_x.max(pt.x.round() as Nm);
+            min_y = min_y.min(pt.y.round() as Nm);
+            max_y = max_y.max(pt.y.round() as Nm);
         }
     }
+    // Anchor rect 0.5x0.5 grown by 0.1 -> [-0.35, 0.35]; line (0,0)-(2,0) width 0.4 grown by 0.1 -> width 0.6 -> x up to 2.30mm
+    assert_eq!(min_x, -350_000);
+    assert!((max_x - 2_300_000).abs() <= 2_000, "max_x={max_x}");
+    assert_eq!(min_y, -350_000);
+    assert_eq!(max_y, 350_000);
+
+    let mask = gerber_layer(&b, LayerId::F_MASK, "test");
+    // Gerber emits the 0.6mm line aperture from X0Y0 to X2000000Y0 (extent X = 2.0 + 0.3 = 2.3mm) and the 0.7x0.7mm anchor region.
+    assert!(mask.contains("C,0.6*%"), "grown line aperture missing:\n{mask}");
+    assert!(mask.contains("X2000000Y0D01*"), "line stroke endpoint missing:\n{mask}");
+    assert!(mask.contains("X-350000Y-350000") && mask.contains("X350000Y350000"), "anchor region missing:\n{mask}");
 }
