@@ -738,7 +738,7 @@ pub(crate) fn sizes_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, C
         let bad_min = min.is_some_and(|m| (actual as f64) < m as f64 - DRC_EPSILON);
         let bad_max = max.is_some_and(|m| (actual as f64) > m as f64 + DRC_EPSILON);
         if (bad_min || bad_max) && sev != rules::Severity::Ignore {
-            let rule = custom_rule.unwrap_or_else(|| match (kind, bad_min) {
+            let rule = custom_rule.unwrap_or(match (kind, bad_min) {
                 ("track_width", true) => "minimum track width",
                 ("track_width", false) => "maximum track width",
                 ("via_diameter", true) => "minimum via diameter",

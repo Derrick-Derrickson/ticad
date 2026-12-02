@@ -108,6 +108,19 @@ const EXEMPT: &[(&str, &str)] = &[
 /// The command a test plugin registers: swept like the core commands.
 fn plugin_registry() -> Registry {
     let mut r = standard_registry();
+    r.prefs()
+        .register_schema(|schema| {
+            schema
+                .register(ticad_edit::prefs::SettingDef::new(
+                    "display.anti_alias",
+                    "Display",
+                    "Anti-aliasing",
+                    "Smooth edges on the 2D board canvas.",
+                    ticad_edit::prefs::PrefValue::Bool(true),
+                ))
+                .expect("register test preference");
+        })
+        .expect("register preference schema");
     let mut s = CommandSpec::new("test.plugin_echo", "Echo a text");
     s.description = "Returns the text it is given, as a plugin command does.".into();
     s.keywords = vec!["echo".into(), "test".into()];

@@ -105,6 +105,7 @@ variant.remove
 variant.select
 variant.set
 view.render
+view.theme
 view.toggle_units
 view.units
 zone.add
@@ -124,8 +125,16 @@ netlist.apply
 netlist.plan
 ui.language
 ui.theme
+prefs.get
+prefs.reset
+prefs.set
 edit.copy
 edit.copy_data
+edit.lock
+edit.unlock
+setup.get
+setup.origin
+setup.set
 grid.add
 grid.edit
 grid.move

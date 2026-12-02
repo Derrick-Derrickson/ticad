@@ -1,9 +1,11 @@
 //! The command registry. A `CommandSpec` is plain data that tl, MCP, menus, the palette and
 //! plugins read; the handler is separate and gets the engine and typed parameters.
 
+use crate::appearance::AppearanceHandle;
 use crate::keymap::KeymapHandle;
 use crate::language::LanguageHandle;
 use crate::params::{bind, ParamSpec};
+use crate::prefs::PrefsHandle;
 use crate::theme::ThemeHandle;
 use crate::units::UnitsHandle;
 use std::collections::BTreeMap;
@@ -61,7 +63,9 @@ pub struct Registry {
     entries: BTreeMap<String, Entry>,
     aliases: BTreeMap<String, String>,
     units: UnitsHandle,
+    appearance: AppearanceHandle,
     keymap: KeymapHandle,
+    prefs: PrefsHandle,
     theme: ThemeHandle,
     language: LanguageHandle,
 }
@@ -94,9 +98,25 @@ impl Registry {
         self.units.clone()
     }
 
+    /// The per-view appearance state; clone the handle into handlers that update view settings.
+    pub fn appearance(&self) -> AppearanceHandle {
+        self.appearance.clone()
+    }
+
     /// The keymap state; clone the handle into handlers that bind or unbind keys.
     pub fn keymap(&self) -> KeymapHandle {
         self.keymap.clone()
+    }
+
+    /// The preferences store; clone the handle into handlers that read or modify preferences.
+    pub fn prefs(&self) -> PrefsHandle {
+        self.prefs.clone()
+    }
+
+    /// Replace the preferences handle (call before registering `prefs.*` commands, or use
+    /// `self.prefs().attach(path)` to bind an existing handle to a file).
+    pub fn set_prefs(&mut self, prefs: PrefsHandle) {
+        self.prefs = prefs;
     }
 
     /// The application theme preference; clone the handle into handlers that change the UI theme.

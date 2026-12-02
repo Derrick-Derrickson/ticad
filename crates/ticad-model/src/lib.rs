@@ -33,6 +33,7 @@ pub mod read;
 pub mod store;
 pub mod reflect;
 pub mod region;
+pub mod sheet;
 pub mod stack;
 pub mod text;
 pub mod units;

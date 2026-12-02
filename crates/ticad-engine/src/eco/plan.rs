@@ -792,27 +792,26 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
         }
 
         if !lib_id_matches(&f.lib_id, &c.footprint) {
-            if options.replace_footprints {
-                if let Ok(m) = load_lib(&c.footprint)
-                    && let Ok(mut new_fp) = parse_lib_footprint(b, &m, c, &options.fields)
-                {
-                    new_fp.pos = f.pos;
-                    new_fp.angle = f.angle;
-                    new_fp.layer = f.layer;
-                    new_fp.locked = f.locked;
-                    changes.push(Change {
-                        id: ChangeId(format!("replace:{}", f.uuid)),
-                        kind: ChangeKind::ReplaceFootprint {
-                            uuid: f.uuid.clone(),
-                            reference: c.reference.clone(),
-                            old_lib_id: f.lib_id.clone(),
-                            new_lib_id: c.footprint.clone(),
-                            footprint: Box::new(new_fp),
-                        },
-                        included: true,
-                    });
-                    continue;
-                }
+            if options.replace_footprints
+                && let Ok(m) = load_lib(&c.footprint)
+                && let Ok(mut new_fp) = parse_lib_footprint(b, &m, c, &options.fields)
+            {
+                new_fp.pos = f.pos;
+                new_fp.angle = f.angle;
+                new_fp.layer = f.layer;
+                new_fp.locked = f.locked;
+                changes.push(Change {
+                    id: ChangeId(format!("replace:{}", f.uuid)),
+                    kind: ChangeKind::ReplaceFootprint {
+                        uuid: f.uuid.clone(),
+                        reference: c.reference.clone(),
+                        old_lib_id: f.lib_id.clone(),
+                        new_lib_id: c.footprint.clone(),
+                        footprint: Box::new(new_fp),
+                    },
+                    included: true,
+                });
+                continue;
             }
             fp_mismatch.push(format!("{} (netlist {}, board {})", c.reference, c.footprint, f.lib_id));
         }

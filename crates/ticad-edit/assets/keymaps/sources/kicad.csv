@@ -1,0 +1,183 @@
+tool_version,context,platform,command,key,meaning,source_url
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.line,Ctrl+Shift+L,Draw graphic lines,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L105
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.graphicPolygon,Ctrl+Shift+P,Draw graphic polygons,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L115
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.circle,Ctrl+Shift+C,Draw graphic circles,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L134
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.arc,Ctrl+Shift+A,Draw graphic arcs,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L144
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.bezier,Ctrl+Shift+B,Draw graphic Bezier curves,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L154
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.text,Ctrl+Shift+T,Place graphic text,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L210
+KiCad 10.0.8,length_tuning,all,pcbnew.lengthTuner.SpacingIncrease,1,Increase length-tuning meander spacing,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L236
+KiCad 10.0.8,length_tuning,all,pcbnew.lengthTuner.SpacingDecrease,2,Decrease length-tuning meander spacing,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L245
+KiCad 10.0.8,length_tuning,all,pcbnew.lengthTuner.AmplIncrease,3,Increase length-tuning meander amplitude,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L254
+KiCad 10.0.8,length_tuning,all,pcbnew.lengthTuner.AmplDecrease,4,Decrease length-tuning meander amplitude,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L263
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.orthogonalDimension,Ctrl+Shift+H,Draw orthogonal dimensions,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L298
+KiCad 10.0.8,drawing,macos,pcbnew.InteractiveDrawing.zone,Alt+Z,Draw filled copper zones,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L315
+KiCad 10.0.8,drawing,non-macos,pcbnew.InteractiveDrawing.zone,Ctrl+Shift+Z,Draw filled copper zones,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L315
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.via,Ctrl+Shift+X,Place free-standing vias,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L330
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.ruleArea,Ctrl+Shift+K,Draw rule areas and keepouts,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L341
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.zoneCutout,Shift+C,Add a cutout to a zone or rule area,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L352
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.similarZone,Ctrl+Shift+.,Draw a zone copying an existing zone's settings,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L364
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.placeImportedGraphics,Ctrl+Shift+F,Import 2D vector graphics,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L375
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.incWidth,Ctrl++,Increase graphic line width,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L396
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.decWidth,Ctrl+-,Decrease graphic line width,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L403
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.arcPosture,/,Flip graphic arc orientation,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L410
+KiCad 10.0.8,general,all,common.Control.magneticSnapToggle,Shift+S,Toggle snapping between active and all visible layers,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L436
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.deleteLastPoint,Backspace,Remove the last point of the item being drawn,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L443
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.placeDesignBlock,Shift+B,Place a design block on the board,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L468
+KiCad 10.0.8,placement,all,pcbnew.EditorControl.EditFpInFpEditor,Ctrl+E,Open selected footprint in footprint editor,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L554
+KiCad 10.0.8,placement,all,pcbnew.EditorControl.EditLibFpInFpEditor,Ctrl+Shift+E,Edit selected footprint in library,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L562
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.FindMove,T,Find footprint by reference and move it,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L581
+KiCad 10.0.8,placement,all,pcbnew.InteractiveMove.move,M,Move selected items,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L591
+KiCad 10.0.8,placement,all,pcbnew.InteractiveMove.moveIndividually,Ctrl+M,Move selected items one by one,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L601
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.duplicateIncrementPads,Ctrl+Shift+D,Duplicate selected items with incremented pad numbers,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L628
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.moveExact,Shift+M,Move selected items by exact coordinates,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L637
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.rotateCw,Shift+R,Rotate selected items clockwise,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L660
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.rotateCcw,R,Rotate selected items counterclockwise,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L671
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.flip,F,Flip selected items to opposite board side,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L681
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.swap,Alt+S,Swap positions of selected items,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L704
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.packAndMoveFootprints,P,Pack selected footprints by size and move them,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L727
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.skip,Tab,Advance to the next item,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L735
+KiCad 10.0.8,routing,all,pcbnew.Control.changeTrackLayerNext,Ctrl++,Switch track to next enabled copper layer,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L749
+KiCad 10.0.8,routing,all,pcbnew.Control.changeTrackLayerPrev,Ctrl+-,Switch track to previous enabled copper layer,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L756
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.deleteFull,Shift+Delete,Delete selected items and connected copper tracks,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L836
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.properties,E,Open properties dialog for selected items,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L847
+KiCad 10.0.8,general,all,pcbnew.Array.createArray,Ctrl+T,Create a rectangular or circular array of items,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L857
+KiCad 10.0.8,routing,all,pcbnew.EditorControl.trackWidthInc,W,Select next predefined track width,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L1373
+KiCad 10.0.8,routing,all,pcbnew.EditorControl.trackWidthDec,Shift+W,Select previous predefined track width,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L1381
+KiCad 10.0.8,routing,all,pcbnew.EditorControl.viaSizeInc,',Select next predefined via size,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L1389
+KiCad 10.0.8,routing,all,pcbnew.EditorControl.viaSizeDec,\,Select previous predefined via size,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L1397
+KiCad 10.0.8,placement,all,pcbnew.EditorControl.placeFootprint,A,Place a footprint from libraries,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L1461
+KiCad 10.0.8,general,all,pcbnew.EditorControl.toggleLock,L,Lock or unlock selected items,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L1491
+KiCad 10.0.8,routing,all,pcbnew.EditorControl.lineModeNext,Shift+Space,Cycle track angle-snapping mode,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L1528
+KiCad 10.0.8,general,all,pcbnew.EditorControl.highlightNet,`,Highlight the net under the cursor,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L1554
+KiCad 10.0.8,general,all,pcbnew.EditorControl.clearHighlight,~,Clear net highlighting,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L1572
+KiCad 10.0.8,general,all,pcbnew.EditorControl.toggleNetHighlight,Alt+`,Toggle net highlighting,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L1578
+KiCad 10.0.8,general,all,pcbnew.Control.trackDisplayMode,K,Toggle track outline display mode,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L1723
+KiCad 10.0.8,general,all,pcbnew.Control.layerTop,PageUp,Switch to front copper layer,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L1869
+KiCad 10.0.8,general,all,pcbnew.Control.layerBottom,PageDown,Switch to back copper layer,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2125
+KiCad 10.0.8,general,all,pcbnew.Control.layerNext,+,Switch to next layer,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2135
+KiCad 10.0.8,general,all,pcbnew.Control.layerPrev,-,Switch to previous layer,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2143
+KiCad 10.0.8,general,all,pcbnew.Control.layerToggle,V,Toggle between active layer pair,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2151
+KiCad 10.0.8,general,all,pcbnew.Control.layerAlphaInc,},Increase active layer opacity,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2160
+KiCad 10.0.8,general,all,pcbnew.Control.layerAlphaDec,{,Decrease active layer opacity,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2170
+KiCad 10.0.8,general,all,pcbnew.Control.layerPairPresetCycle,Shift+V,Cycle preset layer pairs,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2180
+KiCad 10.0.8,drawing,macos,pcbnew.PointEditor.addCorner,F1,Insert a corner point on a polygon or zone,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2330
+KiCad 10.0.8,drawing,non-macos,pcbnew.PointEditor.addCorner,Insert,Insert a corner point on a polygon or zone,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2330
+KiCad 10.0.8,placement,all,pcbnew.PositionRelative.positionRelative,Shift+P,Position selected items relative to a reference,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2358
+KiCad 10.0.8,general,all,pcbnew.InteractiveSelection.SelectConnection,U,Select or expand copper connection,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2387
+KiCad 10.0.8,selection,all,pcbnew.InteractiveSelection.unrouteSegment,Backspace,Remove track segment up to nearest junction,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2403
+KiCad 10.0.8,general,all,pcbnew.InteractiveSelection.SelectUnconnected,O,Select unconnected footprints on selected nets,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2433
+KiCad 10.0.8,general,all,pcbnew.InteractiveSelection.GrabUnconnected,Shift+O,Select and move nearest unconnected footprint,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2440
+KiCad 10.0.8,general,all,pcbnew.ZoneFiller.zoneFillAll,B,Fill all copper zones,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2486
+KiCad 10.0.8,general,all,pcbnew.ZoneFiller.zoneUnfillAll,Ctrl+B,Remove copper fill from all zones,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2506
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SingleTrack,X,Route a single track,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2548
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.DiffPair,6,Route a differential pair,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2560
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SettingsDialog,Ctrl+<,Open interactive router settings,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2573
+KiCad 10.0.8,length_tuning,all,pcbnew.LengthTuner.TuneSingleTrack,7,Tune length of a single track,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2627
+KiCad 10.0.8,length_tuning,all,pcbnew.LengthTuner.TuneDiffPair,8,Tune length of a differential pair,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2639
+KiCad 10.0.8,length_tuning,all,pcbnew.LengthTuner.TuneDiffPairSkew,9,Tune skew of a differential pair,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2651
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.UndoLastSegment,Backspace,Step back one segment while routing,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2668
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.ContinueFromEnd,Ctrl+E,Commit route and continue from nearest ratsnest end,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2675
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.AttemptFinish,F,Auto-complete current route to nearest ratsnest end,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2682
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.RouteSelected,Shift+X,Route selected items from ratsnest anchor,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2690
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.RouteSelectedFromEnd,Shift+E,Route selected items from opposite ratsnest end,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2699
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.Autoroute,Shift+F,Auto-route all selected pads,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2708
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.Drag45Degree,D,Drag track segment keeping 45-degree angles,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2730
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.DragFreeAngle,G,Drag track joint at any angle,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2739
+KiCad 10.0.8,length_tuning,all,pcbnew.LengthTuner.Settings,Ctrl+L,Open length-tuning pattern settings,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/tools/pcb_actions.cpp#L2807
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.PlaceVia,V,Place a through via at current track end,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/router_tool.cpp#L143
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.PlaceBlindVia,Alt+Shift+V,Place a blind or buried via at current track end,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/router_tool.cpp#L154
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.PlaceMicroVia,Ctrl+V,Place a microvia at current track end,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/router_tool.cpp#L165
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SelLayerAndPlaceVia,<,Choose target layer and place a through via,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/router_tool.cpp#L176
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SelLayerAndPlaceBlindVia,Alt+<,Choose target layer and place a blind or buried via,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/router_tool.cpp#L187
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.CustomTrackViaSize,Q,Set custom track width and via size,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/router_tool.cpp#L207
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SwitchPosture,/,Flip posture of currently routed track,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/router_tool.cpp#L216
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SwitchRoundingToNext,Ctrl+/,Cycle track corner rounding mode,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/router_tool.cpp#L226
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SwitchRounding45,Ctrl+W,Use sharp 45-degree track corners,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/router_tool.cpp#L235
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SwitchRounding90,Ctrl+Alt+W,Use sharp 90-degree track corners,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/router_tool.cpp#L242
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SwitchRoundingArc45,Ctrl+Shift+W,Use 45-degree arc track corners,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/router_tool.cpp#L249
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SwitchRoundingArc90,Alt+W,Use 90-degree arc track corners,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/router_tool.cpp#L256
+KiCad 10.0.8,3d,all,3DViewer.Control.pivotCenter,Space,Set 3D rotation pivot point,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L76
+KiCad 10.0.8,3d,all,3DViewer.Control.rotateZclockwise,Shift+R,Rotate 3D view clockwise around Z axis,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L117
+KiCad 10.0.8,3d,all,3DViewer.Control.rotateZcounterclockwise,R,Rotate 3D view counterclockwise around Z axis,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L126
+KiCad 10.0.8,3d,all,3DViewer.Control.moveLeft,Left,Pan 3D board view left,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L135
+KiCad 10.0.8,3d,all,3DViewer.Control.moveRight,Right,Pan 3D board view right,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L144
+KiCad 10.0.8,3d,all,3DViewer.Control.moveUp,Up,Pan 3D board view up,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L153
+KiCad 10.0.8,3d,all,3DViewer.Control.moveDown,Down,Pan 3D board view down,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L162
+KiCad 10.0.8,3d,all,3DViewer.Control.homeView,Home,Reset 3D view to home position and zoom,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L171
+KiCad 10.0.8,3d,all,3DViewer.Control.flipView,F,Flip 3D board view to opposite side,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L180
+KiCad 10.0.8,3d,all,3DViewer.Control.viewFront,Y,Show front 3D view,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L198
+KiCad 10.0.8,3d,all,3DViewer.Control.viewBack,Shift+Y,Show back 3D view,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L207
+KiCad 10.0.8,3d,all,3DViewer.Control.viewLeft,Shift+X,Show left 3D view,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L216
+KiCad 10.0.8,3d,all,3DViewer.Control.viewRight,X,Show right 3D view,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L225
+KiCad 10.0.8,3d,all,3DViewer.Control.viewTop,Z,Show top 3D view,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L234
+KiCad 10.0.8,3d,all,3DViewer.Control.viewBottom,Shift+Z,Show bottom 3D view,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L243
+KiCad 10.0.8,3d,all,3DViewer.Control.attributesTHT,T,Toggle visibility of through-hole 3D models,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L311
+KiCad 10.0.8,3d,all,3DViewer.Control.attributesSMD,S,Toggle visibility of SMD 3D models,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L320
+KiCad 10.0.8,3d,all,3DViewer.Control.attributesOther,V,Toggle visibility of unspecified 3D models,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L329
+KiCad 10.0.8,3d,all,3DViewer.Control.attribute_not_in_posfile,P,Toggle visibility of 3D models absent from POS file,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L338
+KiCad 10.0.8,3d,all,3DViewer.Control.attribute_dnp,D,Toggle visibility of DNP 3D models,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/3d-viewer/3d_viewer/tools/eda_3d_actions.cpp#L347
+KiCad 10.0.8,general,all,common.Control.new,Ctrl+N,Create a new document,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L42
+KiCad 10.0.8,general,all,common.Control.open,Ctrl+O,Open an existing document,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L65
+KiCad 10.0.8,general,all,common.Control.save,Ctrl+S,Save the active document,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L88
+KiCad 10.0.8,general,all,common.Control.saveAs,Ctrl+Shift+S,Save the active document to a new path,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L97
+KiCad 10.0.8,general,all,common.Control.print,Ctrl+P,Print the active document,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L135
+KiCad 10.0.8,drawing,all,common.Interactive.finish,End,Finish the active drawing or routing tool,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L260
+KiCad 10.0.8,general,all,common.Interactive.undo,Ctrl+Z,Undo the last action,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L284
+KiCad 10.0.8,general,macos,common.Interactive.redo,Ctrl+Shift+Z,Redo the last undone action,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L292
+KiCad 10.0.8,general,non-macos,common.Interactive.redo,Ctrl+Y,Redo the last undone action,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L292
+KiCad 10.0.8,general,all,common.Interactive.cut,Ctrl+X,Cut selected items to clipboard,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L308
+KiCad 10.0.8,general,all,common.Interactive.copy,Ctrl+C,Copy selected items to clipboard,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L319
+KiCad 10.0.8,selection,all,common.Interactive.copyAsText,Ctrl+Shift+C,Copy selected items as text to clipboard,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L330
+KiCad 10.0.8,general,all,common.Interactive.paste,Ctrl+V,Paste items from clipboard,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L339
+KiCad 10.0.8,general,all,common.Interactive.selectAll,Ctrl+A,Select all items on screen,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L368
+KiCad 10.0.8,selection,all,common.Interactive.unselectAll,Ctrl+Shift+A,Deselect all items on screen,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L375
+KiCad 10.0.8,general,all,common.Interactive.pasteSpecial,Ctrl+Shift+V,Paste items from clipboard with options,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L382
+KiCad 10.0.8,general,all,common.Interactive.duplicate,Ctrl+D,Duplicate selected items,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L390
+KiCad 10.0.8,general,macos,common.Interactive.delete,Backspace,Delete selected items,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L399
+KiCad 10.0.8,general,non-macos,common.Interactive.delete,Delete,Delete selected items,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L399
+KiCad 10.0.8,table,all,pcbnew.TableEditor.editTable,Ctrl+E,Edit selected table,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L568
+KiCad 10.0.8,general,all,common.Interactive.cycleArcEditMode,Ctrl+Space,Cycle arc editing mode,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L610
+KiCad 10.0.8,general,all,common.Interactive.search,Ctrl+G,Toggle the search panel,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L617
+KiCad 10.0.8,general,all,common.Interactive.find,Ctrl+F,Open find dialog,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L626
+KiCad 10.0.8,general,all,common.Interactive.findNext,F3,Jump to next search match,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L642
+KiCad 10.0.8,general,all,common.Interactive.findPrevious,Shift+F3,Jump to previous search match,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L650
+KiCad 10.0.8,general,macos,common.Control.zoomRedraw,Ctrl+R,Redraw and refresh the canvas,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L705
+KiCad 10.0.8,general,non-macos,common.Control.zoomRedraw,F5,Redraw and refresh the canvas,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L705
+KiCad 10.0.8,general,macos,common.Control.zoomFitScreen,Ctrl+0,Zoom to fit the worksheet or edited board,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L717
+KiCad 10.0.8,general,non-macos,common.Control.zoomFitScreen,Home,Zoom to fit the worksheet or edited board,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L717
+KiCad 10.0.8,general,all,common.Control.zoomFitObjects,Ctrl+Home,Zoom to fit all objects on screen,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L730
+KiCad 10.0.8,general,macos,common.Control.zoomIn,Ctrl++,Zoom in at cursor,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L745
+KiCad 10.0.8,general,non-macos,common.Control.zoomIn,F1,Zoom in at cursor,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L745
+KiCad 10.0.8,general,macos,common.Control.zoomOut,Ctrl+-,Zoom out at cursor,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L757
+KiCad 10.0.8,general,non-macos,common.Control.zoomOut,F2,Zoom out at cursor,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L757
+KiCad 10.0.8,general,all,common.Control.zoomCenter,F4,Center view on cursor,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L809
+KiCad 10.0.8,general,all,common.Control.zoomTool,Ctrl+F5,Zoom to dragged selection area,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L817
+KiCad 10.0.8,general,all,common.Control.cursorUp,Up,Move cursor up one grid step,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L857
+KiCad 10.0.8,general,all,common.Control.cursorDown,Down,Move cursor down one grid step,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L866
+KiCad 10.0.8,general,all,common.Control.cursorLeft,Left,Move cursor left one grid step,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L875
+KiCad 10.0.8,general,all,common.Control.cursorRight,Right,Move cursor right one grid step,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L884
+KiCad 10.0.8,general,all,common.Control.cursorUpFast,Ctrl+Up,Move cursor up fast,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L894
+KiCad 10.0.8,general,all,common.Control.cursorDownFast,Ctrl+Down,Move cursor down fast,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L903
+KiCad 10.0.8,general,all,common.Control.cursorLeftFast,Ctrl+Left,Move cursor left fast,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L912
+KiCad 10.0.8,general,all,common.Control.cursorRightFast,Ctrl+Right,Move cursor right fast,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L921
+KiCad 10.0.8,general,all,common.Control.cursorClick,Enter,Synthesize left mouse click at cursor,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L930
+KiCad 10.0.8,general,all,common.Control.cursorDblClick,End,Synthesize left mouse double-click at cursor,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L941
+KiCad 10.0.8,general,all,common.Control.panUp,Shift+Up,Pan canvas up,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L989
+KiCad 10.0.8,general,all,common.Control.panDown,Shift+Down,Pan canvas down,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L997
+KiCad 10.0.8,general,all,common.Control.panLeft,Shift+Left,Pan canvas left,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1005
+KiCad 10.0.8,general,all,common.Control.panRight,Shift+Right,Pan canvas right,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1013
+KiCad 10.0.8,general,all,common.Control.gridFast1,Alt+1,Switch to fast grid 1,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1022
+KiCad 10.0.8,general,all,common.Control.gridFast2,Alt+2,Switch to fast grid 2,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1029
+KiCad 10.0.8,general,all,common.Control.gridFastCycle,Alt+4,Cycle fast grid presets,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1036
+KiCad 10.0.8,general,all,common.Control.gridNext,N,Switch to next grid,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1043
+KiCad 10.0.8,general,all,common.Control.gridPrev,Shift+N,Switch to previous grid,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1050
+KiCad 10.0.8,general,all,common.Control.toggleGridOverrides,Ctrl+Shift+G,Toggle item-specific grid overrides,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1086
+KiCad 10.0.8,general,all,common.Control.toggleUnits,Ctrl+U,Toggle between imperial and metric units,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1149
+KiCad 10.0.8,general,all,common.Control.resetLocalCoords,Space,Reset relative coordinate origin at cursor,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1166
+KiCad 10.0.8,general,all,common.Control.highContrastModeCycle,H,Cycle inactive layer contrast mode,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1212
+KiCad 10.0.8,general,all,common.Interactive.measureTool,Ctrl+Shift+M,Measure distance between points,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1235
+KiCad 10.0.8,general,all,common.Control.show3DViewer,Alt+3,Open the 3D viewer window,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1265
+KiCad 10.0.8,general,all,common.Control.showDatasheet,D,Open component datasheet in browser,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1325
+KiCad 10.0.8,general,all,common.Control.updatePcbFromSchematic,F8,Update PCB from schematic,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1334
+KiCad 10.0.8,general,all,common.SuiteControl.openPreferences,Ctrl+Comma,Open KiCad preferences dialog,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1350
+KiCad 10.0.8,general,all,common.SuiteControl.listHotKeys,Ctrl+F1,Show current hotkeys table,https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/tool/actions.cpp#L1408

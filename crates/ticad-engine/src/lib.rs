@@ -70,6 +70,7 @@ pub mod command;
 pub mod eco;
 pub mod handle;
 pub mod pipeline;
+pub mod setup;
 pub mod silk;
 pub mod structure;
 pub mod variants;
@@ -1166,7 +1167,7 @@ impl Engine {
         const UNKNOWN: &str = "zone staleness is not known yet";
         let s = self.s()?;
         let pipe = s.pipeline().ok_or_else(|| EngineError(UNKNOWN.into()))?;
-        if !pipe.wait_current(std::time::Duration::from_secs(10)) {
+        if !pipe.wait_stage(ticad_zone::job::KEY, std::time::Duration::from_secs(10)) {
             return Err(EngineError(UNKNOWN.into()));
         }
         pipeline::zones::stale_in(&s.snapshot()).ok_or_else(|| EngineError(UNKNOWN.into()))

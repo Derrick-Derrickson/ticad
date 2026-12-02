@@ -194,7 +194,7 @@ fn violation_key_stable_across_reload_and_rerun() {
             std::fs::copy(&p, tmp_dir.join(name)).unwrap();
         }
     }
-    let reloaded = ticad_model::load(&tmp_dir.join("interf_u.kicad_pcb")).unwrap().0;
+    let reloaded = ticad_model::load(tmp_dir.join("interf_u.kicad_pcb")).unwrap().0;
     let _ = std::fs::remove_dir_all(&tmp_dir);
 
     let idx2 = CopperIndex::build(&reloaded);

@@ -111,12 +111,51 @@ impl Color {
             self.a as f32 / 255.0,
         ]
     }
+
+    /// Parse `#RRGGBB` or `#RRGGBBAA` (case-insensitive).
+    pub fn from_hex(s: &str) -> Result<Self, String> {
+        let hex = s.strip_prefix('#').ok_or_else(|| format!("colour '{s}' must start with '#'"))?;
+        if !hex.is_ascii() {
+            return Err(format!("colour '{s}' must be ASCII hex"));
+        }
+        let byte = |i: usize| -> Result<u8, String> {
+            u8::from_str_radix(&hex[i..i + 2], 16)
+                .map_err(|_| format!("invalid hex byte in colour '{s}'"))
+        };
+        match hex.len() {
+            6 => Ok(Self::rgb(byte(0)?, byte(2)?, byte(4)?)),
+            8 => Ok(Self::rgba(byte(0)?, byte(2)?, byte(4)?, byte(6)?)),
+            _ => Err(format!("colour '{s}' must be #RRGGBB or #RRGGBBAA")),
+        }
+    }
+
+    /// Format as `#RRGGBB` when opaque, or `#RRGGBBAA` otherwise.
+    pub fn to_hex(self) -> String {
+        if self.a == 255 {
+            format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
+        } else {
+            format!("#{:02X}{:02X}{:02X}{:02X}", self.r, self.g, self.b, self.a)
+        }
+    }
+
+    /// WCAG 2.x relative luminance in `0.0..=1.0`.
+    pub fn relative_luminance(self) -> f32 {
+        fn linear(c: u8) -> f32 {
+            let v = c as f32 / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b)
+    }
 }
 
 /// Wrapper around `LayerId` that serialises as its canonical KiCad layer name (`"F.Cu"`, etc.)
 /// and orders deterministically by `LayerId`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct LayerKey(LayerId);
+pub(crate) struct LayerKey(pub(crate) LayerId);
 
 impl Serialize for LayerKey {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -466,6 +505,37 @@ impl Appearance {
     /// Deserialise from TOML.
     pub fn from_toml_str(s: &str) -> Result<Self, toml::de::Error> {
         toml::from_str(s)
+    }
+}
+
+/// Shared, switchable handle to an [`Appearance`] value (used by the registry and commands).
+#[derive(Clone, Debug, Default)]
+pub struct AppearanceHandle(std::sync::Arc<std::sync::Mutex<Appearance>>);
+
+impl AppearanceHandle {
+    /// Snapshot the current appearance state.
+    pub fn get(&self) -> Appearance {
+        self.0.lock().unwrap().clone()
+    }
+
+    /// Replace the appearance state.
+    pub fn set(&self, appearance: Appearance) {
+        *self.0.lock().unwrap() = appearance;
+    }
+
+    /// Current theme name.
+    pub fn theme_name(&self) -> String {
+        self.0.lock().unwrap().theme_name().to_owned()
+    }
+
+    /// Current monotonic revision.
+    pub fn revision(&self) -> u64 {
+        self.0.lock().unwrap().revision()
+    }
+
+    /// Set the theme name; returns `true` if changed.
+    pub fn set_theme_name(&self, name: impl AsRef<str>) -> bool {
+        self.0.lock().unwrap().set_theme_name(name)
     }
 }
 
