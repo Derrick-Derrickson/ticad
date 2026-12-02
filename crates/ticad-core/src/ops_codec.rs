@@ -47,8 +47,18 @@ use ticad_model::{Item, ItemKind, LayerId, LayerSet, NetId, Nm, Point};
 
 /// Magic header for encoded `Op` payloads.
 pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
+/// Magic header for encoded commit payloads (ops + net table delta).
+pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
 pub const CODEC_VERSION: u16 = 1;
+
+/// Decoded commit payload carrying operations and the commit's net-table delta.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodedCommit {
+    pub ops: Vec<Op>,
+    pub added_nets: Vec<String>,
+    pub removed_nets: usize,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodecError(pub String);
@@ -111,6 +121,67 @@ pub fn decode_op(bytes: &[u8]) -> Result<Op, CodecError> {
         return Err(err(format!("expected 1 op, got {}", ops.len())));
     }
     Ok(ops.remove(0))
+}
+
+/// Encode a commit's operations and net-table delta into a versioned canonical byte vector.
+pub fn encode_commit(
+    ops: &[Op],
+    added_nets: &[String],
+    removed_nets: usize,
+) -> Result<Vec<u8>, CodecError> {
+    let mut enc = Encoder::new();
+    enc.raw(COMMIT_CODEC_MAGIC);
+    CODEC_VERSION.encode(&mut enc);
+    (added_nets.len() as u32).encode(&mut enc);
+    for name in added_nets {
+        name.encode(&mut enc);
+    }
+    (removed_nets as u32).encode(&mut enc);
+    (ops.len() as u32).encode(&mut enc);
+    for op in ops {
+        op.encode(&mut enc);
+    }
+    Ok(enc.buf)
+}
+
+/// Decode a commit payload (accepting both `TCOC` commit payloads and legacy `TCOP` op lists).
+pub fn decode_commit(bytes: &[u8]) -> Result<DecodedCommit, CodecError> {
+    let mut dec = Decoder::new(bytes);
+    let magic = dec.take(4)?;
+    if magic == CODEC_MAGIC {
+        let ops = decode_ops(bytes)?;
+        return Ok(DecodedCommit {
+            ops,
+            added_nets: Vec::new(),
+            removed_nets: 0,
+        });
+    }
+    if magic != COMMIT_CODEC_MAGIC {
+        return Err(err("invalid ops_codec commit magic"));
+    }
+    let ver = u16::decode(&mut dec)?;
+    if ver != CODEC_VERSION {
+        return Err(err(format!("unsupported ops_codec version {ver}")));
+    }
+    let added_count = u32::decode(&mut dec)? as usize;
+    let mut added_nets = Vec::with_capacity(added_count.min(4096));
+    for _ in 0..added_count {
+        added_nets.push(String::decode(&mut dec)?);
+    }
+    let removed_nets = u32::decode(&mut dec)? as usize;
+    let ops_count = u32::decode(&mut dec)? as usize;
+    let mut ops = Vec::with_capacity(ops_count.min(4096));
+    for _ in 0..ops_count {
+        ops.push(Op::decode(&mut dec)?);
+    }
+    if dec.remaining() != 0 {
+        return Err(err(format!("{} trailing bytes in ops_codec payload", dec.remaining())));
+    }
+    Ok(DecodedCommit {
+        ops,
+        added_nets,
+        removed_nets,
+    })
 }
 
 struct Encoder {

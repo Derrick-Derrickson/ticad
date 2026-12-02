@@ -253,3 +253,82 @@ fn bottom_dock_sits_below_toolbox_and_central_row() {
         "bottom_dock {bottom_dock:?} must span under toolbox {toolbox:?}"
     );
 }
+
+// req: REQ_UI_183
+#[test]
+fn req_ui_183_autosaved_versions_added_to_history_only_when_enabled_via_preference() {
+    let dir = std::env::temp_dir().join(format!("ticad-ui-autosave-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let board = dir.join("demo.kicad_pcb");
+    std::fs::write(
+        &board,
+        "(kicad_pcb (version 20240108) (generator \"ticad\")\n  (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal))\n)\n",
+    )
+    .unwrap();
+
+    let mut engine = ticad_dsl::front_end_engine();
+    engine.open(&board).unwrap();
+    let reg = engine
+        .dispatcher()
+        .unwrap()
+        .as_any()
+        .downcast_ref::<ticad_edit::Registry>()
+        .unwrap()
+        .prefs();
+    let handle = ticad_engine::handle::EngineHandle::spawn(engine);
+    let mut state = ticad_ui::app::ShellState::new(handle, ticad_ui::Live::default());
+
+    // Status bar details report the active journal size.
+    assert!(
+        state.status_bar_details().contains("Journal:"),
+        "expected journal size in status bar details: {}",
+        state.status_bar_details()
+    );
+
+    // Make an unsaved edit.
+    let r = state.handle.invoke_wait(
+        "board.outline",
+        ticad_engine::command::Params::new().text("rect", "0,0,20,20"),
+    );
+    assert!(!r.is_error, "{}", r.text);
+
+    // Disable via preference: no autosave entry is recorded even as time advances.
+    reg.set(
+        ticad_edit::commands::board::PREF_AUTOSAVE_HISTORY,
+        ticad_edit::prefs::PrefValue::Bool(false),
+    )
+    .unwrap();
+    reg.set(
+        ticad_edit::commands::board::PREF_AUTOSAVE_SECS,
+        ticad_edit::prefs::PrefValue::Int(60),
+    )
+    .unwrap();
+    assert!(!state.sync_autosave_history_at(100_000));
+    assert!(!state.sync_autosave_history_at(200_000));
+    let hist = ticad_project::History::open(&board).unwrap();
+    assert!(hist.list().unwrap().is_empty());
+
+    // Enable via preference: autosave entry is recorded, then respects interval.
+    reg.set(
+        ticad_edit::commands::board::PREF_AUTOSAVE_HISTORY,
+        ticad_edit::prefs::PrefValue::Bool(true),
+    )
+    .unwrap();
+    assert!(state.sync_autosave_history_at(300_000));
+    assert!(!state.sync_autosave_history_at(330_000));
+    assert!(state.sync_autosave_history_at(360_000));
+    let entries = hist.list().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().all(|e| e.kind == ticad_project::HistoryKind::Autosave));
+
+    // Clean close after save removes the journal.
+    let save_r = state
+        .handle
+        .invoke_wait("board.save", ticad_engine::command::Params::default());
+    assert!(!save_r.is_error, "{}", save_r.text);
+    state.handle.close_clean().unwrap();
+    assert!(!ticad_project::Journal::path_for_board(&board).exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

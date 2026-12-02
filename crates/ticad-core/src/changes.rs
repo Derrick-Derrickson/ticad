@@ -56,6 +56,12 @@ pub struct ChangeSet {
     pub author: u32,
     /// Operations applied in this commit (for journal & replication).
     pub ops: Vec<Op>,
+    /// Net names interned or re-interned by this commit (in intern order).
+    pub added_nets: Vec<String>,
+    /// Number of trailing net names removed from the net table by this commit (undo / scope abort).
+    pub removed_nets: usize,
+    /// Full `.kicad_pcb` snapshot when a commit replaces or reloads the whole board without ops.
+    pub whole_board_kicad: Option<String>,
 }
 
 impl ChangeSet {
@@ -74,6 +80,9 @@ impl ChangeSet {
             title: String::new(),
             author: 0,
             ops: Vec::new(),
+            added_nets: Vec::new(),
+            removed_nets: 0,
+            whole_board_kicad: None,
         }
     }
 

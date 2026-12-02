@@ -46,6 +46,15 @@ enum Msg {
     Finish(Finish, Sender<Reply>),
     /// Register a callback invoked after the commit thread publishes a new state.
     SetWake(Arc<dyn Fn() + Send + Sync>),
+    /// Flush and cleanly close the open board's journal if nothing is unsaved.
+    CloseClean(Sender<Result<(), String>>),
+    /// Update autosave history policy and record a version if unsaved and due.
+    AutosaveHistory {
+        now_ms: u64,
+        enabled: bool,
+        interval_ms: u64,
+        reply: Sender<Result<bool, String>>,
+    },
 }
 
 /// The caller's end of one board's commit thread. Dropping the last handle stops the thread
@@ -179,6 +188,44 @@ impl EngineHandle {
     pub fn set_wake(&self, f: impl Fn() + Send + Sync + 'static) {
         let _ = self.tx.send(Msg::SetWake(Arc::new(f)));
     }
+
+    /// Current size in bytes of the active recovery journal, if any.
+    pub fn journal_size(&self) -> Option<u64> {
+        self.query(|e| e.journal_size()).flatten()
+    }
+
+    /// Flush all pending commits to the recovery journal and fsync.
+    pub fn flush_journal(&self) {
+        let _ = self.query(|e| e.flush_journal());
+    }
+
+    /// Cleanly close the current board (removing the recovery journal if nothing is unsaved).
+    pub fn close_clean(&self) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        self.tx
+            .send(Msg::CloseClean(tx))
+            .map_err(|_| "commit thread stopped".to_owned())?;
+        rx.recv().map_err(|_| "commit thread stopped".to_owned())?
+    }
+
+    /// Update the autosave-to-history preference and record a version if unsaved and due.
+    pub fn maybe_autosave_history(
+        &self,
+        now_ms: u64,
+        enabled: bool,
+        interval_ms: u64,
+    ) -> Result<bool, String> {
+        let (tx, rx) = mpsc::channel();
+        self.tx
+            .send(Msg::AutosaveHistory {
+                now_ms,
+                enabled,
+                interval_ms,
+                reply: tx,
+            })
+            .map_err(|_| "commit thread stopped".to_owned())?;
+        rx.recv().map_err(|_| "commit thread stopped".to_owned())?
+    }
 }
 
 /// The newest latest-snapshot pointer of the board, if one is open.
@@ -287,6 +334,24 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
             }
             Msg::SetWake(w) => {
                 wake = Some(w);
+            }
+            Msg::CloseClean(reply) => {
+                let res = engine.close_clean().map_err(|e| e.0);
+                pump(&mut engine, &published, &mut subs);
+                let _ = reply.send(res);
+            }
+            Msg::AutosaveHistory {
+                now_ms,
+                enabled,
+                interval_ms,
+                reply,
+            } => {
+                engine.set_autosave_history(enabled, interval_ms);
+                let res = engine
+                    .maybe_record_autosave_history(now_ms)
+                    .map(|e| e.is_some())
+                    .map_err(|e| e.0);
+                let _ = reply.send(res);
             }
         }
     }

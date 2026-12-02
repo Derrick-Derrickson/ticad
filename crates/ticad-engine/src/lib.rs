@@ -198,6 +198,10 @@ pub struct Engine {
     pub pending_eco: Option<eco::Eco>,
     /// Background commit journal writer for the open board file, if any.
     journal: Option<journal_writer::JournalWriter>,
+    /// Filesystem layer used by [`JournalWriter`] (real filesystem by default, injectable in tests).
+    journal_fs: Arc<dyn ticad_project::JournalFs>,
+    /// Periodic autosave-to-history policy (REQ_UI_183).
+    autosave_policy: ticad_project::AutosaveHistoryPolicy,
 }
 
 /// A command's answer that is still being computed on a worker. `wait` blocks (on the handle's
@@ -289,7 +293,12 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, journal: None, undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
+    }
+
+    /// Inject a custom [`ticad_project::JournalFs`] for subsequent [`Engine::open`] / [`Engine::save`] calls.
+    pub fn set_journal_fs(&mut self, fs: Arc<dyn ticad_project::JournalFs>) {
+        self.journal_fs = fs;
     }
 
     /// Use `jobs` as this engine's scheduler instead of the process's shared one (an embedder with
@@ -329,12 +338,21 @@ impl Engine {
         let hash = ticad_project::board_hash(&board_bytes);
         let mut s = install_carrying_uuids(&jobs, || Session::open(path)).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
-        let rx = s.subscribe();
         let rev = s.rev();
-        self.install(s)?;
-        if let Ok(jw) = journal_writer::JournalWriter::start(path.to_path_buf(), hash, rev, rx) {
-            self.journal = Some(jw);
+        let mut journal_note: Option<String> = None;
+        match journal_writer::JournalWriter::start_with_session(
+            path.to_path_buf(),
+            hash,
+            rev,
+            &mut s,
+            self.journal_fs.clone(),
+            Arc::new(journal_writer::system_clock_ms),
+            journal_writer::DEFAULT_BATCH_WINDOW_MS,
+        ) {
+            Ok(jw) => self.journal = Some(jw),
+            Err(e) => journal_note = Some(format!("WARNING: {e}")),
         }
+        self.install(s)?;
         // Snapshot existing violations (skipped on very large boards, where it is slow).
         let ix = self.item_index()?;
         let idx = ix.copper();
@@ -344,6 +362,9 @@ impl Engine {
             self.drc_baseline = Some(v.iter().map(ticad_drc::Violation::key).collect());
         }
         let mut notes = self.s()?.notes.clone();
+        if let Some(n) = journal_note {
+            notes.push(n);
+        }
         {
             let b = &self.s()?.board;
             let mut count: std::collections::BTreeMap<&str, usize> = Default::default();
@@ -369,15 +390,36 @@ impl Engine {
     /// succeeds and a `WARNING:` line is appended to the returned status message rather than
     /// failing the save.
     pub fn save(&mut self, path: Option<&Path>) -> R<String> {
+        let old_path = self.board_path();
         let p = self.s_mut()?.save(path).map_err(|e| EngineError(e.0))?;
         let saved_text = self.s()?.to_kicad_string();
         let rev = self.s()?.rev();
         let mut out = format!("saved {}", p.display());
-        if let Some(jw) = &self.journal
-            && let Ok(disk_bytes) = std::fs::read(&p)
-        {
+        let saved_to_new_path = old_path.as_deref() != Some(p.as_path());
+        if let Ok(disk_bytes) = std::fs::read(&p) {
             let hash = ticad_project::board_hash(&disk_bytes);
-            if let Err(e) = jw.compact(hash, rev) {
+            if saved_to_new_path {
+                if let Some(jw) = self.journal.take() {
+                    let _ = jw.clean_close();
+                }
+                let fs = self.journal_fs.clone();
+                if let Some(s) = self.session.as_mut() {
+                    match journal_writer::JournalWriter::start_with_session(
+                        p.clone(),
+                        hash,
+                        rev,
+                        s,
+                        fs,
+                        Arc::new(journal_writer::system_clock_ms),
+                        journal_writer::DEFAULT_BATCH_WINDOW_MS,
+                    ) {
+                        Ok(jw) => self.journal = Some(jw),
+                        Err(e) => out.push_str(&format!("\nWARNING: journal start failed: {e}")),
+                    }
+                }
+            } else if let Some(jw) = &self.journal
+                && let Err(e) = jw.compact(hash, rev)
+            {
                 out.push_str(&format!("\nWARNING: journal compaction failed: {e}"));
             }
         }
@@ -387,6 +429,32 @@ impl Engine {
             out.push_str(&format!("\nWARNING: local history not recorded: {e}"));
         }
         Ok(out)
+    }
+
+    /// Update the periodic autosave-to-history policy from user preferences (REQ_UI_183).
+    pub fn set_autosave_history(&mut self, enabled: bool, interval_ms: u64) {
+        self.autosave_policy.enabled = enabled;
+        self.autosave_policy.interval_ms = interval_ms;
+    }
+
+    /// Record an [`ticad_project::HistoryKind::Autosave`] version in the local history if
+    /// enabled, there are unsaved changes, and the interval has elapsed (REQ_UI_183).
+    pub fn maybe_record_autosave_history(
+        &mut self,
+        now_ms: u64,
+    ) -> R<Option<ticad_project::HistoryEntry>> {
+        let Some(s) = self.session.as_ref() else {
+            return Ok(None);
+        };
+        let Some(path) = s.path.as_deref() else {
+            return Ok(None);
+        };
+        let unsaved = s.unsaved();
+        let history = ticad_project::History::open(path)
+            .map_err(|e| EngineError(format!("open history {}: {e}", path.display())))?;
+        self.autosave_policy
+            .maybe_record(now_ms, unsaved, || s.to_kicad_string(), &history)
+            .map_err(|e| EngineError(format!("autosave history: {e}")))
     }
 
     /// Flush all pending commits to the recovery journal and fsync.

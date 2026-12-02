@@ -14,6 +14,8 @@ use ticad_geom::CopperIndex;
 use ticad_model::{Board, Item, ItemKind};
 use ticad_sexpr::Sexpr;
 
+type Subscriber = (mpsc::Sender<Arc<ChangeSet>>, Option<Arc<dyn Fn() + Send + Sync>>);
+
 pub struct Session {
     pub board: Board,
     /// Board as loaded (for lossless save diffing).
@@ -36,7 +38,7 @@ pub struct Session {
     /// Revision last loaded from or saved to `path` (no unsaved edits when equal to `rev`).
     saved_rev: u64,
     /// Change publication: one unbounded channel per subscriber, so sending never waits.
-    subscribers: Vec<mpsc::Sender<Arc<ChangeSet>>>,
+    subscribers: Vec<Subscriber>,
     /// The newest snapshot, shared with readers; republished after every commit.
     latest: Arc<Latest>,
     /// The derived-data stages run after every commit, if any (see `set_pipeline`).
@@ -438,7 +440,14 @@ impl Session {
     /// dropped receiver is forgotten at the next commit.
     pub fn subscribe(&mut self) -> mpsc::Receiver<Arc<ChangeSet>> {
         let (tx, rx) = mpsc::channel();
-        self.subscribers.push(tx);
+        self.subscribers.push((tx, None));
+        rx
+    }
+
+    /// Subscribe to change sets and invoke `wake` after each change set is queued.
+    pub fn subscribe_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) -> mpsc::Receiver<Arc<ChangeSet>> {
+        let (tx, rx) = mpsc::channel();
+        self.subscribers.push((tx, Some(wake)));
         rx
     }
 
@@ -514,6 +523,7 @@ impl Session {
         let resolved_title = title.map_or_else(|| label(&inv), str::to_owned);
         changes.title = resolved_title.clone();
         changes.author = self.user;
+        changes.added_nets = nets.clone();
         if self.scope_depth > 0 {
             self.scope.push(ScopedCommit { inv, nets, touched: touched_of(&changes) });
         } else {
@@ -697,9 +707,10 @@ impl Session {
             count += c.nets.len();
         }
         self.board.truncate_nets(self.net_mark);
-        let (_, changes) = self.replay(inv);
+        let (_, mut changes) = self.replay(inv);
         self.board.truncate_nets(self.board.nets.len().saturating_sub(count));
         self.net_mark = self.board.nets.len();
+        changes.removed_nets = count;
         self.touch(changes);
     }
 
@@ -794,6 +805,7 @@ impl Session {
         let (inv, mut changes) = self.replay(g);
         changes.title = format!("Undo {entry_title}");
         changes.author = self.user;
+        changes.removed_nets = nets.len();
         // The names this commit interned leave the net table with it.
         self.board.truncate_nets(self.board.nets.len().saturating_sub(nets.len()));
         self.net_mark = self.board.nets.len();
@@ -816,6 +828,7 @@ impl Session {
         let (inv, mut changes) = self.replay(g);
         changes.title = format!("Redo {entry_title}");
         changes.author = self.user;
+        changes.added_nets = nets;
         self.net_mark = self.board.nets.len();
         self.hist.put(i, inv);
         self.touch(changes);
@@ -842,6 +855,9 @@ impl Session {
     fn touch_whole_board(&mut self) {
         let mut c = ChangeSet::whole_board(self.rev + 1);
         c.events.push(crate::changes::Event::Whole);
+        if !self.subscribers.is_empty() {
+            c.whole_board_kicad = Some(self.to_kicad_string());
+        }
         self.touch(c);
     }
 
@@ -860,7 +876,16 @@ impl Session {
         if let Some(p) = &self.pipeline {
             p.on_commit(changes.clone());
         }
-        self.subscribers.retain(|tx| tx.send(changes.clone()).is_ok());
+        self.subscribers.retain(|(tx, wake)| {
+            if tx.send(changes.clone()).is_ok() {
+                if let Some(w) = wake {
+                    w();
+                }
+                true
+            } else {
+                false
+            }
+        });
     }
 
     pub fn checkpoint(&mut self, name: &str) {
@@ -1063,7 +1088,7 @@ fn write_atomic_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             .open(&tmp)?;
         f.write_all(bytes)?;
         f.flush()?;
-        f.sync_all()?;
+        ticad_platform::sync_file(&f)?;
     }
     std::fs::rename(&tmp, path)?;
     ticad_platform::sync_dir(parent)?;

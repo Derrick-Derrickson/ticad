@@ -54,7 +54,7 @@ impl JournalFile for RealJournalFile {
     }
 
     fn sync(&mut self) -> io::Result<()> {
-        self.0.sync_all()
+        ticad_platform::sync_file(&self.0)
     }
 }
 
@@ -131,6 +131,11 @@ pub enum RecordPayload {
         tool: String,
         steps: Vec<u8>,
     },
+    WholeBoard {
+        rev: u64,
+        timestamp_ms: u64,
+        board_kicad: String,
+    },
 }
 
 #[derive(Debug)]
@@ -141,6 +146,9 @@ pub enum JournalError {
         path: PathBuf,
         expected: [u8; 32],
         actual: [u8; 32],
+    },
+    UnrecoveredRecords {
+        path: PathBuf,
     },
     Replay(String),
 }
@@ -153,6 +161,11 @@ impl fmt::Display for JournalError {
             JournalError::BoardMismatch { path, .. } => write!(
                 f,
                 "journal at {} does not match the current board file and was kept without applying",
+                path.display()
+            ),
+            JournalError::UnrecoveredRecords { path } => write!(
+                f,
+                "unrecovered journal at {} has leftover records and was kept without appending",
                 path.display()
             ),
             JournalError::Replay(m) => write!(f, "journal replay error: {m}"),
@@ -239,7 +252,9 @@ impl Journal {
         Self::open_for_append_with_fs(board_path, board_hash, start_rev, Arc::new(RealJournalFs))
     }
 
-    /// Open an existing matching journal for append using `fs`, or create a new one if absent.
+    /// Open an existing empty, matching journal for append using `fs`, or create a new one if
+    /// absent. Refuses to append if the existing journal has a corrupt header, belongs to a
+    /// different board version, or contains unrecovered records / a torn tail.
     pub fn open_for_append_with_fs(
         board_path: impl AsRef<Path>,
         board_hash: [u8; 32],
@@ -250,9 +265,20 @@ impl Journal {
         if !fs.exists(&path) {
             return Self::create_with_fs(board_path, board_hash, start_rev, fs);
         }
-        let existing_len = fs
-            .metadata_len(&path)
+        let bytes = fs
+            .read_all(&path)
             .map_err(|e| JournalError::Io(path.clone(), e))?;
+        let header = decode_header(&bytes)?;
+        if header.board_hash != board_hash {
+            return Err(JournalError::BoardMismatch {
+                path,
+                expected: board_hash,
+                actual: header.board_hash,
+            });
+        }
+        if bytes.len() > HEADER_LEN {
+            return Err(JournalError::UnrecoveredRecords { path });
+        }
         let file = fs
             .open_append(&path)
             .map_err(|e| JournalError::Io(path.clone(), e))?;
@@ -260,7 +286,7 @@ impl Journal {
             path,
             fs,
             file,
-            bytes_written: existing_len,
+            bytes_written: HEADER_LEN as u64,
         })
     }
 
@@ -541,6 +567,18 @@ fn encode_record(rec: &RecordPayload) -> Vec<u8> {
             payload.extend_from_slice(&(steps.len() as u32).to_le_bytes());
             payload.extend_from_slice(steps);
         }
+        RecordPayload::WholeBoard {
+            rev,
+            timestamp_ms,
+            board_kicad,
+        } => {
+            payload.push(3u8);
+            payload.extend_from_slice(&rev.to_le_bytes());
+            payload.extend_from_slice(&timestamp_ms.to_le_bytes());
+            let kb = board_kicad.as_bytes();
+            payload.extend_from_slice(&(kb.len() as u32).to_le_bytes());
+            payload.extend_from_slice(kb);
+        }
     }
     let len = payload.len() as u32;
     let mut frame = Vec::with_capacity(4 + payload.len() + 4);
@@ -600,6 +638,20 @@ fn decode_record(bytes: &[u8], pos: usize) -> Option<(RecordPayload, usize)> {
                 timestamp_ms,
                 tool,
                 steps,
+            }
+        }
+        3 => {
+            let rev = read_u64(p, &mut cur)?;
+            let timestamp_ms = read_u64(p, &mut cur)?;
+            let kicad_bytes = read_len_bytes(p, &mut cur)?;
+            let board_kicad = std::str::from_utf8(kicad_bytes).ok()?.to_owned();
+            if cur != p.len() {
+                return None;
+            }
+            RecordPayload::WholeBoard {
+                rev,
+                timestamp_ms,
+                board_kicad,
             }
         }
         _ => return None,
