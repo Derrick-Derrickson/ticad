@@ -63,6 +63,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     stack::register(&mut reg).expect("stack command family");
     layers::register(&mut reg).expect("layer and origin command family");
     rules::register(&mut reg).expect("rules exchange command family");
+    crate::keymap::register(&mut reg).expect("keymap command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
     script::register_plugins(plugins, &mut reg, project);
     reg

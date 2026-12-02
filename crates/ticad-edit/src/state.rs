@@ -1,0 +1,110 @@
+//! Headless editor state holding view, selection, and the active-tool stack (ARCH_UI_006).
+//! Independent of egui/winit so agents and tests drive it directly.
+
+pub use crate::selection::Selection;
+use crate::tool::{Input, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
+pub use crate::view::ViewState;
+use ticad_core::Snapshot;
+
+/// Interactive rule-enforcement mode during routing, moving, and placement (REQ_RUL_172).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RuleMode {
+    Block,
+    #[default]
+    Highlight,
+    Ignore,
+}
+
+/// Headless editor state: view, selection, active tool stack, and rule mode.
+#[derive(Default)]
+pub struct EditorState {
+    pub view: ViewState,
+    pub selection: Selection,
+    pub tools: ToolStack,
+    pub rule_mode: RuleMode,
+    last_command: Option<ToolCommand>,
+}
+
+impl EditorState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Create editor state with a default base tool (e.g. the selection tool).
+    pub fn with_default_tool(default_tool: Box<dyn Tool>) -> Self {
+        Self {
+            tools: ToolStack::with_default(default_tool),
+            ..Self::default()
+        }
+    }
+
+    /// Push a sub-tool onto the active-tool stack and activate it.
+    pub fn push_tool(&mut self, tool: Box<dyn Tool>, snapshot: &Snapshot) -> ToolStep {
+        let step = self.tools.push(tool, snapshot);
+        self.record_commands(&step);
+        step
+    }
+
+    /// Replace any non-default tool with `tool` and activate it.
+    pub fn activate_tool(&mut self, tool: Box<dyn Tool>, snapshot: &Snapshot) -> ToolStep {
+        let step = self.tools.replace_top(tool, snapshot);
+        self.record_commands(&step);
+        step
+    }
+
+    /// Pop the top non-default tool, returning it if one was active.
+    pub fn pop_tool(&mut self, snapshot: &Snapshot) -> Option<Box<dyn Tool>> {
+        self.tools.pop(snapshot)
+    }
+
+    /// Dispatch an abstract input event to the active tool.
+    pub fn on_input(&mut self, input: &Input, snapshot: &Snapshot) -> ToolStep {
+        let step = self.tools.on_input(input, snapshot);
+        self.record_commands(&step);
+        step
+    }
+
+    /// Cancel the active tool's current operation (or pop it if idle).
+    pub fn cancel(&mut self, snapshot: &Snapshot) -> ToolStep {
+        let step = self.tools.cancel(snapshot);
+        self.record_commands(&step);
+        step
+    }
+
+    /// Finish the active tool's current operation and pop it.
+    pub fn finish(&mut self, snapshot: &Snapshot) -> ToolStep {
+        let step = self.tools.finish(snapshot);
+        self.record_commands(&step);
+        step
+    }
+
+    /// Pure-data preview geometry from the currently active tool.
+    pub fn preview(&self) -> Overlay {
+        self.tools.preview()
+    }
+
+    pub fn active_tool(&self) -> Option<&dyn Tool> {
+        self.tools.active()
+    }
+
+    pub fn active_tool_id(&self) -> Option<&str> {
+        self.tools.active_id()
+    }
+
+    /// Reconcile editor state (including selection) against a newly committed snapshot.
+    /// Returns `true` if the selection changed.
+    pub fn sync_snapshot(&mut self, snapshot: &Snapshot) -> bool {
+        self.selection.reconcile(snapshot)
+    }
+
+    /// The most recent command emitted by a tool, for repeat-last-command (REQ_UI_211).
+    pub fn repeat_last_command(&self) -> Option<&ToolCommand> {
+        self.last_command.as_ref()
+    }
+
+    fn record_commands(&mut self, step: &ToolStep) {
+        if let Some(cmd) = step.commands.last() {
+            self.last_command = Some(cmd.clone());
+        }
+    }
+}

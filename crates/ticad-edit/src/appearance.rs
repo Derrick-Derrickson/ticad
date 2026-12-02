@@ -1,0 +1,517 @@
+//! Per-view board appearance state (layers, object classes, opacity, fill/emphasis/zone modes,
+//! colour theme and net colours). Plain serialisable data with a monotonic revision counter.
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::{BTreeMap, BTreeSet};
+use ticad_model::LayerId;
+
+/// Object classes that can be shown/hidden, dimmed, or switched between filled and outline modes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectClass {
+    Track,
+    Via,
+    PadFront,
+    PadBack,
+    PadThru,
+    Zone,
+    Graphic,
+    Text,
+    Reference,
+    Value,
+    FootprintFront,
+    FootprintBack,
+    Ratsnest,
+    DrcMarker,
+    Image,
+}
+
+impl ObjectClass {
+    /// All object classes in canonical order.
+    pub const ALL: &'static [ObjectClass] = &[
+        ObjectClass::Track,
+        ObjectClass::Via,
+        ObjectClass::PadFront,
+        ObjectClass::PadBack,
+        ObjectClass::PadThru,
+        ObjectClass::Zone,
+        ObjectClass::Graphic,
+        ObjectClass::Text,
+        ObjectClass::Reference,
+        ObjectClass::Value,
+        ObjectClass::FootprintFront,
+        ObjectClass::FootprintBack,
+        ObjectClass::Ratsnest,
+        ObjectClass::DrcMarker,
+        ObjectClass::Image,
+    ];
+}
+
+/// Filled or outline rendering mode for an object class.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum FillMode {
+    #[default]
+    Filled,
+    Outline,
+}
+
+/// Active-layer emphasis mode (high-contrast mode).
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum EmphasisMode {
+    #[default]
+    Normal,
+    Dim,
+    Hide,
+}
+
+/// Zone fill display mode.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ZoneDisplayMode {
+    #[default]
+    Filled,
+    Outline,
+    Hidden,
+}
+
+/// 8-bit sRGBA colour value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Color {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl Color {
+    /// Construct an opaque RGB colour.
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b, a: 255 }
+    }
+
+    /// Construct an RGBA colour.
+    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self { r, g, b, a }
+    }
+
+    /// Convert to normalised `[f32; 4]` in `0.0..=1.0`.
+    pub fn to_f32_rgba(self) -> [f32; 4] {
+        [
+            self.r as f32 / 255.0,
+            self.g as f32 / 255.0,
+            self.b as f32 / 255.0,
+            self.a as f32 / 255.0,
+        ]
+    }
+}
+
+/// Wrapper around `LayerId` that serialises as its canonical KiCad layer name (`"F.Cu"`, etc.)
+/// and orders deterministically by `LayerId`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct LayerKey(LayerId);
+
+impl Serialize for LayerKey {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for LayerKey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        LayerId::from_name(&s)
+            .map(LayerKey)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown layer name: {s}")))
+    }
+}
+
+const DEFAULT_LAYERS: &[LayerId] = &[
+    LayerId::F_CU,
+    LayerId::B_CU,
+    LayerId::F_SILKS,
+    LayerId::B_SILKS,
+    LayerId::F_MASK,
+    LayerId::B_MASK,
+    LayerId::F_CRTYD,
+    LayerId::B_CRTYD,
+    LayerId::F_FAB,
+    LayerId::B_FAB,
+    LayerId::EDGE_CUTS,
+];
+
+fn default_emphasis_dim_factor() -> f32 {
+    0.25
+}
+
+fn default_theme_name() -> String {
+    "standard-dark".to_owned()
+}
+
+/// Per-view board appearance state.
+///
+/// Every mutator returns `true` and increments [`Appearance::revision`] if and only if the
+/// underlying state actually changed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Appearance {
+    #[serde(default)]
+    revision: u64,
+    active_layer: LayerKey,
+    #[serde(default)]
+    visible_layers: BTreeSet<LayerKey>,
+    #[serde(default)]
+    layer_order: Vec<LayerKey>,
+    #[serde(default)]
+    visible_classes: BTreeSet<ObjectClass>,
+    #[serde(default)]
+    layer_opacity: BTreeMap<LayerKey, f32>,
+    #[serde(default)]
+    class_opacity: BTreeMap<ObjectClass, f32>,
+    #[serde(default)]
+    class_fill_mode: BTreeMap<ObjectClass, FillMode>,
+    #[serde(default)]
+    emphasis_mode: EmphasisMode,
+    #[serde(default = "default_emphasis_dim_factor")]
+    emphasis_dim_factor: f32,
+    #[serde(default)]
+    zone_display: ZoneDisplayMode,
+    #[serde(default = "default_theme_name")]
+    theme_name: String,
+    #[serde(default)]
+    net_colors: BTreeMap<String, Color>,
+    #[serde(default)]
+    net_class_colors: BTreeMap<String, Color>,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            revision: 0,
+            active_layer: LayerKey(LayerId::F_CU),
+            visible_layers: DEFAULT_LAYERS.iter().copied().map(LayerKey).collect(),
+            layer_order: DEFAULT_LAYERS.iter().copied().map(LayerKey).collect(),
+            visible_classes: ObjectClass::ALL.iter().copied().collect(),
+            layer_opacity: BTreeMap::new(),
+            class_opacity: BTreeMap::new(),
+            class_fill_mode: BTreeMap::new(),
+            emphasis_mode: EmphasisMode::Normal,
+            emphasis_dim_factor: default_emphasis_dim_factor(),
+            zone_display: ZoneDisplayMode::Filled,
+            theme_name: default_theme_name(),
+            net_colors: BTreeMap::new(),
+            net_class_colors: BTreeMap::new(),
+        }
+    }
+}
+
+impl Appearance {
+    /// Monotonic revision counter incremented only when state changes.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn bump_if(&mut self, changed: bool) -> bool {
+        if changed {
+            self.revision = self.revision.saturating_add(1);
+        }
+        changed
+    }
+
+    /// Active layer for drawing and routing.
+    pub fn active_layer(&self) -> LayerId {
+        self.active_layer.0
+    }
+
+    /// Set the active layer. Returns `true` if changed.
+    pub fn set_active_layer(&mut self, layer: LayerId) -> bool {
+        let next = LayerKey(layer);
+        let changed = self.active_layer != next;
+        if changed {
+            self.active_layer = next;
+        }
+        self.bump_if(changed)
+    }
+
+    /// Whether `layer` is currently visible.
+    pub fn is_layer_visible(&self, layer: LayerId) -> bool {
+        self.visible_layers.contains(&LayerKey(layer))
+    }
+
+    /// Set visibility of `layer`. Returns `true` if changed.
+    pub fn set_layer_visible(&mut self, layer: LayerId, visible: bool) -> bool {
+        let key = LayerKey(layer);
+        let changed = if visible {
+            self.visible_layers.insert(key)
+        } else {
+            self.visible_layers.remove(&key)
+        };
+        self.bump_if(changed)
+    }
+
+    /// Iterate over visible layers in deterministic order.
+    pub fn visible_layers(&self) -> impl Iterator<Item = LayerId> + '_ {
+        self.visible_layers.iter().map(|k| k.0)
+    }
+
+    /// Current explicit layer draw/display order.
+    pub fn layer_order(&self) -> Vec<LayerId> {
+        self.layer_order.iter().map(|k| k.0).collect()
+    }
+
+    /// Set the explicit layer draw/display order. Returns `true` if changed.
+    pub fn set_layer_order(&mut self, order: Vec<LayerId>) -> bool {
+        let next: Vec<LayerKey> = order.into_iter().map(LayerKey).collect();
+        let changed = self.layer_order != next;
+        if changed {
+            self.layer_order = next;
+        }
+        self.bump_if(changed)
+    }
+
+    /// Whether `class` is currently visible.
+    pub fn is_class_visible(&self, class: ObjectClass) -> bool {
+        self.visible_classes.contains(&class)
+    }
+
+    /// Set visibility of `class`. Returns `true` if changed.
+    pub fn set_class_visible(&mut self, class: ObjectClass, visible: bool) -> bool {
+        let changed = if visible {
+            self.visible_classes.insert(class)
+        } else {
+            self.visible_classes.remove(&class)
+        };
+        self.bump_if(changed)
+    }
+
+    /// Iterate over visible object classes in deterministic order.
+    pub fn visible_classes(&self) -> impl Iterator<Item = ObjectClass> + '_ {
+        self.visible_classes.iter().copied()
+    }
+
+    /// Opacity of `layer` in `0.0..=1.0` (defaults to `1.0`).
+    pub fn layer_opacity(&self, layer: LayerId) -> f32 {
+        self.layer_opacity
+            .get(&LayerKey(layer))
+            .copied()
+            .unwrap_or(1.0)
+    }
+
+    /// Set opacity of `layer` (clamped to `0.0..=1.0`; `NaN` is ignored). Returns `true` if changed.
+    pub fn set_layer_opacity(&mut self, layer: LayerId, opacity: f32) -> bool {
+        let changed = set_opacity_in_map(&mut self.layer_opacity, LayerKey(layer), opacity);
+        self.bump_if(changed)
+    }
+
+    /// Opacity of `class` in `0.0..=1.0` (defaults to `1.0`).
+    pub fn class_opacity(&self, class: ObjectClass) -> f32 {
+        self.class_opacity.get(&class).copied().unwrap_or(1.0)
+    }
+
+    /// Set opacity of `class` (clamped to `0.0..=1.0`; `NaN` is ignored). Returns `true` if changed.
+    pub fn set_class_opacity(&mut self, class: ObjectClass, opacity: f32) -> bool {
+        let changed = set_opacity_in_map(&mut self.class_opacity, class, opacity);
+        self.bump_if(changed)
+    }
+
+    /// Fill mode of `class` (defaults to [`FillMode::Filled`]).
+    pub fn class_fill_mode(&self, class: ObjectClass) -> FillMode {
+        self.class_fill_mode
+            .get(&class)
+            .copied()
+            .unwrap_or(FillMode::Filled)
+    }
+
+    /// Set fill mode of `class`. Returns `true` if changed.
+    pub fn set_class_fill_mode(&mut self, class: ObjectClass, mode: FillMode) -> bool {
+        let changed = match mode {
+            FillMode::Filled => self.class_fill_mode.remove(&class).is_some(),
+            FillMode::Outline => {
+                let prev = self.class_fill_mode.get(&class).copied();
+                if prev == Some(FillMode::Outline) {
+                    false
+                } else {
+                    self.class_fill_mode.insert(class, FillMode::Outline);
+                    true
+                }
+            }
+        };
+        self.bump_if(changed)
+    }
+
+    /// Active-layer emphasis mode.
+    pub fn emphasis_mode(&self) -> EmphasisMode {
+        self.emphasis_mode
+    }
+
+    /// Set active-layer emphasis mode. Returns `true` if changed.
+    pub fn set_emphasis_mode(&mut self, mode: EmphasisMode) -> bool {
+        let changed = self.emphasis_mode != mode;
+        if changed {
+            self.emphasis_mode = mode;
+        }
+        self.bump_if(changed)
+    }
+
+    /// Dimming factor applied to inactive layers in [`EmphasisMode::Dim`] (`0.0..=1.0`).
+    pub fn emphasis_dim_factor(&self) -> f32 {
+        self.emphasis_dim_factor
+    }
+
+    /// Set dimming factor (clamped to `0.0..=1.0`; `NaN` is ignored). Returns `true` if changed.
+    pub fn set_emphasis_dim_factor(&mut self, factor: f32) -> bool {
+        if factor.is_nan() {
+            return false;
+        }
+        let clamped = factor.clamp(0.0, 1.0);
+        let changed = self.emphasis_dim_factor.to_bits() != clamped.to_bits();
+        if changed {
+            self.emphasis_dim_factor = clamped;
+        }
+        self.bump_if(changed)
+    }
+
+    /// Zone display mode.
+    pub fn zone_display(&self) -> ZoneDisplayMode {
+        self.zone_display
+    }
+
+    /// Set zone display mode. Returns `true` if changed.
+    pub fn set_zone_display(&mut self, mode: ZoneDisplayMode) -> bool {
+        let changed = self.zone_display != mode;
+        if changed {
+            self.zone_display = mode;
+        }
+        self.bump_if(changed)
+    }
+
+    /// Name of the selected canvas colour theme.
+    pub fn theme_name(&self) -> &str {
+        &self.theme_name
+    }
+
+    /// Set the canvas colour theme name. Returns `true` if changed.
+    pub fn set_theme_name(&mut self, name: impl AsRef<str>) -> bool {
+        let name = name.as_ref();
+        let changed = self.theme_name != name;
+        if changed {
+            self.theme_name = name.to_owned();
+        }
+        self.bump_if(changed)
+    }
+
+    /// Override colour for a named net, if set.
+    pub fn net_color(&self, net_name: &str) -> Option<Color> {
+        self.net_colors.get(net_name).copied()
+    }
+
+    /// Set override colour for a named net. Returns `true` if changed.
+    pub fn set_net_color(&mut self, net_name: impl Into<String>, color: Color) -> bool {
+        let key = net_name.into();
+        let changed = self.net_colors.get(&key).copied() != Some(color);
+        if changed {
+            self.net_colors.insert(key, color);
+        }
+        self.bump_if(changed)
+    }
+
+    /// Remove override colour for a named net. Returns `true` if an entry was removed.
+    pub fn remove_net_color(&mut self, net_name: &str) -> bool {
+        let changed = self.net_colors.remove(net_name).is_some();
+        self.bump_if(changed)
+    }
+
+    /// Read-only view of the net colour table in deterministic order.
+    pub fn net_colors(&self) -> &BTreeMap<String, Color> {
+        &self.net_colors
+    }
+
+    /// Override colour for a named net class, if set.
+    pub fn net_class_color(&self, class_name: &str) -> Option<Color> {
+        self.net_class_colors.get(class_name).copied()
+    }
+
+    /// Set override colour for a named net class. Returns `true` if changed.
+    pub fn set_net_class_color(&mut self, class_name: impl Into<String>, color: Color) -> bool {
+        let key = class_name.into();
+        let changed = self.net_class_colors.get(&key).copied() != Some(color);
+        if changed {
+            self.net_class_colors.insert(key, color);
+        }
+        self.bump_if(changed)
+    }
+
+    /// Remove override colour for a named net class. Returns `true` if an entry was removed.
+    pub fn remove_net_class_color(&mut self, class_name: &str) -> bool {
+        let changed = self.net_class_colors.remove(class_name).is_some();
+        self.bump_if(changed)
+    }
+
+    /// Read-only view of the net class colour table in deterministic order.
+    pub fn net_class_colors(&self) -> &BTreeMap<String, Color> {
+        &self.net_class_colors
+    }
+
+    /// Serialise to deterministic TOML.
+    pub fn to_toml_string(&self) -> Result<String, toml::ser::Error> {
+        toml::to_string_pretty(self)
+    }
+
+    /// Deserialise from TOML.
+    pub fn from_toml_str(s: &str) -> Result<Self, toml::de::Error> {
+        toml::from_str(s)
+    }
+}
+
+fn set_opacity_in_map<K: Ord>(map: &mut BTreeMap<K, f32>, key: K, opacity: f32) -> bool {
+    if opacity.is_nan() {
+        return false;
+    }
+    let clamped = opacity.clamp(0.0, 1.0);
+    if clamped == 1.0 {
+        map.remove(&key).is_some()
+    } else {
+        let prev = map.get(&key).copied().unwrap_or(1.0);
+        if prev.to_bits() == clamped.to_bits() {
+            false
+        } else {
+            map.insert(key, clamped);
+            true
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opacity_clamps_and_ignores_nan() {
+        let mut app = Appearance::default();
+        let rev0 = app.revision();
+
+        assert!(!app.set_layer_opacity(LayerId::F_CU, f32::NAN));
+        assert_eq!(app.revision(), rev0);
+
+        assert!(app.set_layer_opacity(LayerId::F_CU, -0.5));
+        assert_eq!(app.layer_opacity(LayerId::F_CU), 0.0);
+        let rev1 = app.revision();
+        assert_eq!(rev1, rev0 + 1);
+
+        assert!(app.set_layer_opacity(LayerId::F_CU, 2.5));
+        assert_eq!(app.layer_opacity(LayerId::F_CU), 1.0);
+        assert_eq!(app.revision(), rev1 + 1);
+    }
+
+    #[test]
+    fn layer_key_rejects_unknown_name() {
+        let bad = "active_layer = \"NoSuch.Layer\"";
+        assert!(Appearance::from_toml_str(bad).is_err());
+    }
+}
