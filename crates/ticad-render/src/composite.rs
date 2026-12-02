@@ -73,7 +73,7 @@ struct MsaaScratch {
 struct CachedLayer {
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
-    scene_gen: u64,
+    layer_gen: u64,
     px: (u32, u32),
     center_mm: (f64, f64),
     size_mm: (f64, f64),
@@ -161,7 +161,7 @@ impl LayerCache {
             let valid = self
                 .entries
                 .get(&param.layer)
-                .is_some_and(|e| is_entry_valid(e, scene.generation, view, planned_px_mm, param.color));
+                .is_some_and(|e| is_entry_valid(e, scene.layer_generation(idx), view, planned_px_mm, param.color));
             if valid {
                 if let Some(e) = self.entries.get_mut(&param.layer) {
                     e.last_used = clock;
@@ -202,7 +202,7 @@ impl LayerCache {
                     dim_others: view.dim_others,
                     _pad: 0.0,
                 };
-                let entry = create_cached_layer(gpu, scene.generation, cache_px, view, cache_size_mm, baked_color, clock);
+                let entry = create_cached_layer(gpu, scene.layer_generation(idx), cache_px, view, cache_size_mm, baked_color, clock);
                 gpu.encode_layer_pass(&mut enc, scene, idx, &lu, msaa_view, &entry.view);
                 stats.geometry_passes += 1;
                 if let Some(old) = self.entries.insert(param.layer, entry) {
@@ -305,7 +305,7 @@ impl LayerCache {
 
 fn create_cached_layer(
     gpu: &Gpu,
-    scene_gen: u64,
+    layer_gen: u64,
     px: (u32, u32),
     view: &View,
     size_mm: (f64, f64),
@@ -326,7 +326,7 @@ fn create_cached_layer(
     CachedLayer {
         _tex: tex,
         view: tex_view,
-        scene_gen,
+        layer_gen,
         px,
         center_mm: view.center_mm,
         size_mm,
@@ -382,8 +382,8 @@ pub(crate) fn plan_cache_region(view: &View, active_layers: usize, budget_bytes:
     ((cw, ch), (sx, sy))
 }
 
-fn is_entry_valid(entry: &CachedLayer, scene_gen: u64, view: &View, planned_px_mm: f64, color: [f32; 4]) -> bool {
-    if entry.scene_gen != scene_gen || entry.highlight_net != view.highlight_net {
+fn is_entry_valid(entry: &CachedLayer, layer_gen: u64, view: &View, planned_px_mm: f64, color: [f32; 4]) -> bool {
+    if entry.layer_gen != layer_gen || entry.highlight_net != view.highlight_net {
         return false;
     }
     if view.highlight_net != 0
