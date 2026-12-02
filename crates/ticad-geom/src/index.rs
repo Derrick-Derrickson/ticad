@@ -890,6 +890,19 @@ pub fn graphic_prims(g: &Graphic) -> Vec<Prim> {
 pub fn text_prims(t: &ticad_model::annot::TextItem) -> Vec<Prim> {
     let l = t.layout(Point::ZERO, 0.0);
     let r = l.pen / 2;
+    if l.knockout {
+        // l.bbox already includes half the pen width on each side; KiCad's knockout margin
+        // (GetKnockoutTextMargin) is max(pen / 2, text_height / 9).
+        let margin = (l.pen as f64 / 2.0).max(t.size.0 as f64 / 9.0);
+        let ring: Vec<P> = l.bbox.iter().copied().map(P::from).collect();
+        let bg = crate::poly::offset_ring(&ring, margin);
+        let ko = crate::poly::difference(bg, crate::text::ink(&l), crate::poly::Rule::NonZero);
+        return crate::poly::fracture(&ko)
+            .into_iter()
+            .filter(|pts| pts.len() >= 3)
+            .map(|pts| Prim::Poly { pts })
+            .collect();
+    }
     // An outline font's text (with its render cache) is the filled outline, as KiCad draws it.
     if !l.outline.is_empty() {
         return l.outline.iter().filter(|pts| pts.len() >= 3).map(|pts| Prim::Poly { pts: pts.iter().map(|p| P::from(*p)).collect() }).collect();
