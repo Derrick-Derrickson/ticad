@@ -76,6 +76,7 @@ fn built_rules() -> Vec<Rule> {
         rule("built_priority_42", RuleKind::ViaDiameter, vec![(LayerSel::Any, mm(4))], vec![], true, 42),
         rule("built_sides", RuleKind::AllowedSide, vec![(LayerSel::Any, MinOptMax::default())], vec!["top", "bottom"], true, 0),
         rule("built_delay", RuleKind::Delay, vec![(LayerSel::Any, MinOptMax { min: Some(100), ..Default::default() })], vec![], true, 0),
+        rule("built_paste_rel", RuleKind::SolderPasteRelMargin, vec![(LayerSel::Any, MinOptMax { opt: Some(-100_000), ..Default::default() })], vec![], true, 0),
         rule("built_disabled_layers", RuleKind::Length, vec![(LayerSel::Outer, mm(5)), (LayerSel::Inner, mm(6))], vec![], false, 0),
     ]
 }
@@ -144,6 +145,7 @@ fn built_rules_read_back_with_their_entries_and_positions() {
     assert!(text.contains("\t# ticad: disabled more\n"), "later entries carry the more flag:\n{text}");
     assert!(text.contains("(constraint allowed_side (allowed top bottom))"));
     assert!(text.contains("(min 100ps)"));
+    assert!(text.contains("(constraint solder_paste_rel_margin (opt -10%))"));
     assert_eq!(write_rules(&back), text, "canonical output is stable");
 }
 

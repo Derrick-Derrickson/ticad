@@ -2,7 +2,10 @@
 //! plugins read; the handler is separate and gets the engine and typed parameters.
 
 use crate::appearance::AppearanceHandle;
+use crate::keymap::KeymapHandle;
+use crate::language::LanguageHandle;
 use crate::params::{bind, ParamSpec};
+use crate::theme::ThemeHandle;
 use crate::units::UnitsHandle;
 use std::collections::BTreeMap;
 use ticad_engine::command::{Dispatch, Params};
@@ -60,6 +63,9 @@ pub struct Registry {
     aliases: BTreeMap<String, String>,
     units: UnitsHandle,
     appearance: AppearanceHandle,
+    keymap: KeymapHandle,
+    theme: ThemeHandle,
+    language: LanguageHandle,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -93,6 +99,21 @@ impl Registry {
     /// The per-view appearance state; clone the handle into handlers that update view settings.
     pub fn appearance(&self) -> AppearanceHandle {
         self.appearance.clone()
+    }
+
+    /// The keymap state; clone the handle into handlers that bind or unbind keys.
+    pub fn keymap(&self) -> KeymapHandle {
+        self.keymap.clone()
+    }
+
+    /// The application theme preference; clone the handle into handlers that change the UI theme.
+    pub fn theme(&self) -> ThemeHandle {
+        self.theme.clone()
+    }
+
+    /// The application UI language preference; clone the handle into handlers that switch language.
+    pub fn language(&self) -> LanguageHandle {
+        self.language.clone()
     }
 
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.

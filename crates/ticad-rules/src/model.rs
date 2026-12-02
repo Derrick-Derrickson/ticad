@@ -41,6 +41,12 @@ pub enum RuleKind {
     AllowedRotation,
     /// Placement: the height in nanometres a component may take (`max`), for example in a rule area.
     Height,
+    /// Solder mask expansion (`solder_mask_expansion`), in nanometres.
+    SolderMaskExpansion,
+    /// Solder paste absolute margin (`solder_paste_abs_margin`), in nanometres.
+    SolderPasteAbsMargin,
+    /// Solder paste relative margin (`solder_paste_rel_margin`), in parts per million (1% = 10_000).
+    SolderPasteRelMargin,
     Other(String),
 }
 
@@ -62,6 +68,9 @@ impl RuleKind {
             RuleKind::AllowedSide => "allowed_side",
             RuleKind::AllowedRotation => "allowed_rotation",
             RuleKind::Height => "height",
+            RuleKind::SolderMaskExpansion => "solder_mask_expansion",
+            RuleKind::SolderPasteAbsMargin => "solder_paste_abs_margin",
+            RuleKind::SolderPasteRelMargin => "solder_paste_rel_margin",
             RuleKind::Other(s) => s,
         }
     }
@@ -86,6 +95,9 @@ impl std::str::FromStr for RuleKind {
             "allowed_side" => RuleKind::AllowedSide,
             "allowed_rotation" => RuleKind::AllowedRotation,
             "height" => RuleKind::Height,
+            "solder_mask_expansion" => RuleKind::SolderMaskExpansion,
+            "solder_paste_abs_margin" => RuleKind::SolderPasteAbsMargin,
+            "solder_paste_rel_margin" => RuleKind::SolderPasteRelMargin,
             o => RuleKind::Other(o.to_owned()),
         })
     }

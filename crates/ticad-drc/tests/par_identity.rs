@@ -84,6 +84,23 @@ fn sorted_lines(v: &[Violation]) -> Vec<String> {
     lines
 }
 
+/// Format only the original six `Violation` fields (`kind`, `items`, `pos`, `layer`, `required`,
+/// `actual`) in the legacy `#[derive(Debug)]` layout so `drc_parity_with_kicad_unchanged` keeps
+/// its pre-T2.412 KiCad-parity baseline meaning.
+fn legacy_sorted_lines(v: &[Violation]) -> Vec<String> {
+    let mut lines: Vec<String> = v
+        .iter()
+        .map(|x| {
+            format!(
+                "Violation {{ kind: {:?}, items: {:?}, pos: {:?}, layer: {:?}, required: {:?}, actual: {:?} }}",
+                x.kind, x.items, x.pos, x.layer, x.required, x.actual
+            )
+        })
+        .collect();
+    lines.sort();
+    lines
+}
+
 fn fnv1a(lines: &[String]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for l in lines {
@@ -198,7 +215,7 @@ fn drc_parity_with_kicad_unchanged() {
         let b = load(name);
         let idx = CopperIndex::build(&b);
         let v = ticad_drc::run(&b, &idx, &DrcOptions::default());
-        let lines = sorted_lines(&v);
+        let lines = legacy_sorted_lines(&v);
         assert_eq!((lines.len(), fnv1a(&lines)), (count, digest), "{name}: DRC result changed");
     }
 }

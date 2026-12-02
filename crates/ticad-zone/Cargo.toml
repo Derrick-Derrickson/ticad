@@ -9,6 +9,7 @@ ticad-model = { path = "../ticad-model" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-drc = { path = "../ticad-drc" }
 ticad-rules = { path = "../ticad-rules" }
+ticad-core = { path = "../ticad-core" }
 rayon = "1"
 
 [dev-dependencies]

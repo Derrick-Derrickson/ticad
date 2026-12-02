@@ -56,6 +56,7 @@ const CASES: &[Case] = &[
     Case { id: "group.move", pre: &["group.create pair {U1UUID} {R3UUID}"], line: None },
     Case { id: "group.remove", pre: &["group.create pair {U1UUID} {R3UUID}"], line: Some("group.remove pair {R3UUID}") },
     Case { id: "history.jump", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: Some("history.jump 1") },
+    Case { id: "keys.unbind", pre: &["keys.bind command=view.toggle_units key=Q"], line: None },
     Case { id: "netgroup.define", pre: &[], line: Some("netgroup.define DDR_DQ /DATA-RB7,/CLOCK-RB6") },
     Case { id: "netlist.import", pre: &[], line: Some("netlist.import {DIR}/board.net") },
     Case { id: "object.remove", pre: &[], line: Some("object.remove {C9UUID}") },

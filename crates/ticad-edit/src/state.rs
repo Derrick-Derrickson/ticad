@@ -3,27 +3,8 @@
 
 pub use crate::selection::Selection;
 use crate::tool::{Input, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
+pub use crate::view::ViewState;
 use ticad_core::Snapshot;
-use ticad_model::units::Point;
-
-/// Viewport state in board coordinates.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ViewState {
-    /// View centre in board nanometres.
-    pub center: Point,
-    /// Scale in nanometres per pixel.
-    pub nm_per_px: f64,
-    /// View rotation in degrees.
-    pub rotation_deg: f64,
-    /// True when viewed from the bottom (mirrored).
-    pub mirrored: bool,
-}
-
-impl Default for ViewState {
-    fn default() -> Self {
-        Self { center: Point::ZERO, nm_per_px: 100_000.0, rotation_deg: 0.0, mirrored: false }
-    }
-}
 
 /// Interactive rule-enforcement mode during routing, moving, and placement (REQ_RUL_172).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
