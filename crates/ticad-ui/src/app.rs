@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,7 +18,7 @@ use ticad_model::to_mm;
 use ticad_render::{Gpu, GpuScene, LayerFilter, Scene, Target, TokenModel, View, ViewRequest};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
 use crate::latency::LatencyProbe;
@@ -86,6 +87,17 @@ pub struct ShellState {
 impl ShellState {
     /// Create `ShellState` backed by an `EngineHandle` on its commit thread.
     pub fn new(handle: EngineHandle, live: Live) -> Self {
+        Self::new_with_wake(handle, live, Arc::new(|| {}))
+    }
+
+    /// Create `ShellState` with a wakeup callback invoked when background state changes.
+    pub(crate) fn new_with_wake(
+        handle: EngineHandle,
+        live: Live,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        let wake_commit = wake.clone();
+        handle.set_wake(move || wake_commit());
         let snapshot = handle.latest();
         let board_path = handle.path();
         let changes_rx = handle.changes();
@@ -93,11 +105,11 @@ impl ShellState {
         let mut remote = Vec::new();
         let mut log = Vec::new();
         if let Some(port) = &live.serve {
-            remote.push(Remote::serve(port));
+            remote.push(Remote::serve(port, handle.clone(), wake.clone()));
             log.push(format!("serving this board on 127.0.0.1:{port}"));
         }
         if let Some(port) = &live.attach {
-            remote.push(Remote::attach(port));
+            remote.push(Remote::attach(port, wake.clone()));
             log.push(format!("following ticad serve :{port}"));
         } else if live.watch && has_board {
             remote.push(Remote::watch());
@@ -118,6 +130,10 @@ impl ShellState {
             tokens: TokenModel::default(),
             frame_ms: 0.0,
         }
+    }
+
+    pub(crate) fn next_watch_poll(&self) -> Option<Instant> {
+        self.remote.iter().filter_map(Remote::next_poll).min()
     }
 
     /// Send a registry command to the commit thread without blocking the UI thread.
@@ -189,6 +205,11 @@ impl ShellState {
 pub struct Shell {
     pub state: ShellState,
     pub tree: egui_tiles::Tree<Pane>,
+    center_tile: egui_tiles::TileId,
+    trailing_tile: Option<egui_tiles::TileId>,
+    bottom_tile: Option<egui_tiles::TileId>,
+    row_container: Option<egui_tiles::TileId>,
+    root_container: Option<egui_tiles::TileId>,
     panels: HashMap<String, Box<dyn Panel>>,
     menubar_slot: Option<RegionSlot>,
     toolbar_slot: Option<RegionSlot>,
@@ -202,12 +223,21 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(handle: EngineHandle, live: Live) -> Self {
+        Self::with_state(ShellState::new(handle, live))
+    }
+
+    pub(crate) fn with_state(state: ShellState) -> Self {
         let mut tiles = egui_tiles::Tiles::default();
         let canvas = tiles.insert_pane(Pane::Canvas);
         let tree = egui_tiles::Tree::new(egui::Id::unique("ticad_dock"), canvas, tiles);
         Self {
-            state: ShellState::new(handle, live),
+            state,
             tree,
+            center_tile: canvas,
+            trailing_tile: None,
+            bottom_tile: None,
+            row_container: None,
+            root_container: None,
             panels: HashMap::new(),
             menubar_slot: None,
             toolbar_slot: None,
@@ -220,35 +250,95 @@ impl Shell {
         }
     }
 
+    fn push_to_tabs(
+        &mut self,
+        target: egui_tiles::TileId,
+        pane_id: egui_tiles::TileId,
+    ) -> egui_tiles::TileId {
+        if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) =
+            self.tree.tiles.get_mut(target)
+        {
+            tabs.add_child(pane_id);
+            target
+        } else {
+            self.tree.tiles.insert_tab_tile(vec![target, pane_id])
+        }
+    }
+
+    fn set_linear_pair(
+        &mut self,
+        slot: &mut Option<egui_tiles::TileId>,
+        dir: egui_tiles::LinearDir,
+        first: egui_tiles::TileId,
+        second: egui_tiles::TileId,
+    ) -> egui_tiles::TileId {
+        if let Some(id) = *slot
+            && let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(linear))) =
+                self.tree.tiles.get_mut(id)
+        {
+            linear.dir = dir;
+            linear.children = vec![first, second];
+            linear.shares.set_share(first, 3.0);
+            linear.shares.set_share(second, 1.0);
+            return id;
+        }
+        let mut linear = egui_tiles::Linear::new(dir, vec![first, second]);
+        linear.shares.set_share(first, 3.0);
+        linear.shares.set_share(second, 1.0);
+        let id = self.tree.tiles.insert_container(linear);
+        *slot = Some(id);
+        id
+    }
+
+    fn rebuild_dock_layout(&mut self) {
+        let mut row_slot = self.row_container;
+        let central_row = match self.trailing_tile {
+            Some(trailing) => self.set_linear_pair(
+                &mut row_slot,
+                egui_tiles::LinearDir::Horizontal,
+                self.center_tile,
+                trailing,
+            ),
+            None => self.center_tile,
+        };
+        self.row_container = row_slot;
+
+        let mut root_slot = self.root_container;
+        self.tree.root = Some(match self.bottom_tile {
+            Some(bottom) => self.set_linear_pair(
+                &mut root_slot,
+                egui_tiles::LinearDir::Vertical,
+                central_row,
+                bottom,
+            ),
+            None => central_row,
+        });
+        self.root_container = root_slot;
+    }
+
     /// Register a dockable panel without modifying `app.rs`.
     pub fn add_panel(&mut self, panel: Box<dyn Panel>, side: DockSide) {
         let id = panel.id().to_owned();
         self.panels.insert(id.clone(), panel);
         let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id));
-        let Some(root) = self.tree.root else {
-            self.tree.root = Some(pane_id);
-            return;
-        };
         match side {
             DockSide::Center => {
-                let tabs = self.tree.tiles.insert_tab_tile(vec![root, pane_id]);
-                self.tree.root = Some(tabs);
+                self.center_tile = self.push_to_tabs(self.center_tile, pane_id);
             }
             DockSide::Trailing => {
-                let mut linear = egui_tiles::Linear::new(egui_tiles::LinearDir::Horizontal, vec![root, pane_id]);
-                linear.shares.set_share(root, 3.0);
-                linear.shares.set_share(pane_id, 1.0);
-                let container = self.tree.tiles.insert_container(linear);
-                self.tree.root = Some(container);
+                self.trailing_tile = Some(match self.trailing_tile {
+                    Some(t) => self.push_to_tabs(t, pane_id),
+                    None => self.tree.tiles.insert_tab_tile(vec![pane_id]),
+                });
             }
             DockSide::Bottom => {
-                let mut linear = egui_tiles::Linear::new(egui_tiles::LinearDir::Vertical, vec![root, pane_id]);
-                linear.shares.set_share(root, 3.0);
-                linear.shares.set_share(pane_id, 1.0);
-                let container = self.tree.tiles.insert_container(linear);
-                self.tree.root = Some(container);
+                self.bottom_tile = Some(match self.bottom_tile {
+                    Some(b) => self.push_to_tabs(b, pane_id),
+                    None => self.tree.tiles.insert_tab_tile(vec![pane_id]),
+                });
             }
         }
+        self.rebuild_dock_layout();
     }
 
     pub fn set_menubar(&mut self, slot: RegionSlot) {
@@ -697,6 +787,14 @@ impl App {
     }
 
     pub fn with_live(board: Option<PathBuf>, live: Live) -> App {
+        Self::with_live_and_wake(board, live, Arc::new(|| {}))
+    }
+
+    fn with_live_and_wake(
+        board: Option<PathBuf>,
+        live: Live,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> App {
         std::thread::spawn(|| ticad_model::font::FontDb::system().prepare());
         let mut engine = ticad_dsl::front_end_engine();
         if let Some(p) = board
@@ -711,7 +809,7 @@ impl App {
             .map(|p| (LatencyProbe::new(1 << 16), p));
         App {
             gfx: None,
-            shell: Shell::new(handle, live),
+            shell: Shell::with_state(ShellState::new_with_wake(handle, live, wake)),
             redraw: RedrawTracker::default(),
             probe,
             events_in: 0,
@@ -885,13 +983,26 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+    fn user_event(&mut self, _el: &ActiveEventLoop, _event: ()) {
         if self.shell.state.poll_changes() {
             self.redraw.mark_change();
             if let Some(g) = &self.gfx {
                 g.window.request_redraw();
             }
         }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.shell.state.poll_changes() {
+            self.redraw.mark_change();
+            if let Some(g) = &self.gfx {
+                g.window.request_redraw();
+            }
+        }
+        el.set_control_flow(match self.shell.state.next_watch_poll() {
+            Some(next) => ControlFlow::WaitUntil(next),
+            None => ControlFlow::Wait,
+        });
     }
 }
 
@@ -908,7 +1019,11 @@ pub fn run(board: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
 /// The GUI, optionally serving tl, following a server, or watching its file (see [`Live`]).
 pub fn run_live(board: Option<PathBuf>, live: Live) -> Result<(), Box<dyn std::error::Error>> {
     let el = EventLoop::new()?;
-    let mut app = App::with_live(board, live);
+    let proxy = el.create_proxy();
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let _ = proxy.send_event(());
+    });
+    let mut app = App::with_live_and_wake(board, live, wake);
     el.run_app(&mut app)?;
     Ok(())
 }
@@ -918,6 +1033,7 @@ pub struct HeadlessShell {
     core: Core,
     pub shell: Shell,
     redraw: RedrawTracker,
+    woken: Arc<AtomicBool>,
     tex: wgpu::Texture,
     view: wgpu::TextureView,
     size: [u32; 2],
@@ -948,11 +1064,19 @@ impl HeadlessShell {
         });
         let view = tex.create_view(&Default::default());
         let core = Core::new(gpu, fmt);
-        let shell = Shell::new(handle, Live::default());
+        let woken = Arc::new(AtomicBool::new(false));
+        let wake_flag = woken.clone();
+        let state = ShellState::new_with_wake(
+            handle,
+            Live::default(),
+            Arc::new(move || wake_flag.store(true, Ordering::Release)),
+        );
+        let shell = Shell::with_state(state);
         Ok(Self {
             core,
             shell,
             redraw: RedrawTracker::default(),
+            woken,
             tex,
             view,
             size,
@@ -973,8 +1097,22 @@ impl HeadlessShell {
             self.redraw.mark_change();
             self.draw_frame(Vec::new(), Duration::from_millis(i * 16));
         }
-        // Clear any trailing egui settle flag so idle starts cleanly.
+        // Clear any trailing egui settle flag and initial wake so idle starts cleanly.
         let _ = self.redraw.take_should_draw();
+        self.woken.store(false, Ordering::Release);
+    }
+
+    /// Returns `true` if a background wake signal arrived since the last check.
+    pub fn is_woken(&self) -> bool {
+        self.woken.load(Ordering::Acquire)
+    }
+
+    /// Simulate `ControlFlow::Wait`: only polls and draws if a background wake signal arrived.
+    pub fn step_if_woken(&mut self, time: Duration) -> bool {
+        if !self.woken.swap(false, Ordering::AcqRel) {
+            return false;
+        }
+        self.step_idle(time)
     }
 
     /// Advance one idle tick with no input. Presents a frame only if a background change arrived.
@@ -1035,9 +1173,14 @@ pub fn snapshot(
     tl: &[String],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut headless = HeadlessShell::new(board, size)?;
-    for line in tl {
-        let params = Params::new().text("line", line);
-        let _ = headless.shell.state.handle.invoke_wait("tl.exec", params);
+    for script in tl {
+        for line in script.lines() {
+            if let Some(r) = ticad_dsl::exec_line(&mut &headless.shell.state.handle, line)
+                && r.reply.is_error
+            {
+                eprintln!("ticad gui --snapshot --tl '{line}': {}", r.reply.text);
+            }
+        }
     }
     headless.render_initial();
     std::fs::write(out, headless.screenshot_png())?;

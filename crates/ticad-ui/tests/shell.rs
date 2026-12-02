@@ -126,3 +126,101 @@ fn redraw_only_on_input() {
     }
     assert_eq!(shell.frames_presented(), settled);
 }
+
+#[test]
+fn background_command_wakes_and_presents_frame() {
+    let mut shell = HeadlessShell::new(None, [800, 600]).expect("headless shell starts");
+    shell.render_initial();
+    let before = shell.frames_presented();
+
+    // No wake signal while idle -> step_if_woken must not poll or present.
+    assert!(!shell.step_if_woken(Duration::from_millis(100)));
+    assert_eq!(shell.frames_presented(), before);
+
+    // Send a board-changing command from another thread with no UI input.
+    let dir = std::env::temp_dir().join(format!("ticad-ui-wake-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pcb = dir.join("board.kicad_pcb");
+    let pcb_arg = pcb.display().to_string();
+    let handle = shell.shell.state.handle.clone();
+    let t = std::thread::spawn(move || {
+        let r = ticad_dsl::exec_line(&mut &handle, &format!("board.new path=\"{pcb_arg}\""))
+            .expect("exec board.new");
+        assert!(!r.reply.is_error, "board.new failed: {}", r.reply.text);
+    });
+    t.join().expect("worker thread");
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !shell.is_woken() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(shell.is_woken(), "commit thread must wake the UI loop");
+    assert!(
+        shell.step_if_woken(Duration::from_millis(200)),
+        "woken shell must present a frame with no input"
+    );
+    assert!(shell.frames_presented() > before);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn snapshot_executes_tl_lines() {
+    let dir = std::env::temp_dir().join(format!("ticad-ui-snap-tl-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pcb = dir.join("board.kicad_pcb");
+    let out = dir.join("snap.png");
+    let tl = vec![
+        format!("board.new path=\"{}\"", pcb.display()),
+        "outline 0,0 20,15".to_string(),
+    ];
+    ticad_ui::snapshot(None, &out, [640, 480], &tl).expect("snapshot with tl");
+    let bytes = std::fs::read(&out).expect("read snapshot png");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "output must be a valid PNG");
+}
+
+struct DummyPanel(&'static str);
+impl ticad_ui::app::Panel for DummyPanel {
+    fn id(&self) -> &str {
+        self.0
+    }
+    fn title(&self) -> &str {
+        self.0
+    }
+    fn ui(&mut self, _ui: &mut egui::Ui, _state: &mut ticad_ui::app::ShellState) {}
+}
+
+#[test]
+fn dock_panel_layout_is_order_independent() {
+    let make = |first_bottom: bool| {
+        let engine = ticad_dsl::front_end_engine();
+        let handle = ticad_engine::handle::EngineHandle::spawn(engine);
+        let mut shell = ticad_ui::app::Shell::new(handle, ticad_ui::Live::default());
+        if first_bottom {
+            shell.add_panel(Box::new(DummyPanel("bottom_p")), ticad_ui::app::DockSide::Bottom);
+            shell.add_panel(Box::new(DummyPanel("trailing_p")), ticad_ui::app::DockSide::Trailing);
+        } else {
+            shell.add_panel(Box::new(DummyPanel("trailing_p")), ticad_ui::app::DockSide::Trailing);
+            shell.add_panel(Box::new(DummyPanel("bottom_p")), ticad_ui::app::DockSide::Bottom);
+        }
+        let root_id = shell.tree.root.expect("root");
+        let egui_tiles::Tile::Container(egui_tiles::Container::Linear(root_lin)) =
+            shell.tree.tiles.get(root_id).expect("root tile")
+        else {
+            panic!("root must be vertical Linear");
+        };
+        assert_eq!(root_lin.dir, egui_tiles::LinearDir::Vertical);
+        assert_eq!(root_lin.children.len(), 2);
+        let egui_tiles::Tile::Container(egui_tiles::Container::Linear(row_lin)) =
+            shell.tree.tiles.get(root_lin.children[0]).expect("row tile")
+        else {
+            panic!("top child of root must be horizontal Linear (central row)");
+        };
+        assert_eq!(row_lin.dir, egui_tiles::LinearDir::Horizontal);
+        assert_eq!(row_lin.children.len(), 2);
+    };
+    make(true);
+    make(false);
+}
