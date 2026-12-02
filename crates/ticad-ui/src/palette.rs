@@ -42,7 +42,7 @@ impl ParamStepping {
         let values = spec.params.iter().map(default_value_text).collect();
         Self {
             cmd_id: spec.id.clone(),
-            cmd_title: spec.title.clone(),
+            cmd_title: crate::i18n::command_title(spec),
             params: spec.params.clone(),
             values,
             current: 0,
@@ -189,15 +189,13 @@ impl CommandPalette {
                 return Vec::new();
             };
             let mut raw = ticad_edit::palette::search(reg, query, engine);
-            // UIG-077: also include commands whose menu path matches when query is non-empty
-            // if not already matched.
             let mut out: Vec<PaletteRow> = raw
                 .drain(..)
                 .filter_map(|m| {
                     let spec = reg.get(&m.id)?;
                     Some(PaletteRow {
                         id: m.id,
-                        title: m.title,
+                        title: crate::i18n::command_title(spec),
                         menu: spec.menu.clone(),
                         bindings: spec.bindings.clone(),
                         tl_form: usage(spec),
@@ -355,7 +353,10 @@ impl CommandPalette {
             egui::TextEdit::singleline(&mut self.query)
                 .id(egui::Id::unique("command_palette_query"))
                 .desired_width(f32::INFINITY)
-                .hint_text("Type a command name, keyword, or description…")
+                .hint_text(crate::tr!(
+                    "palette-search-hint",
+                    context: "Hint text in command palette search box"
+                ))
                 .font(tokens.text_body.clone()),
         );
         if self.just_opened {
@@ -393,9 +394,12 @@ impl CommandPalette {
 
         if self.matches.is_empty() {
             ui.label(
-                egui::RichText::new("No matching commands")
-                    .font(tokens.text_small.clone())
-                    .color(tokens.fg_inactive),
+                egui::RichText::new(crate::tr!(
+                    "palette-no-matches",
+                    context: "Empty state in command palette when no commands match"
+                ))
+                .font(tokens.text_small.clone())
+                .color(tokens.fg_inactive),
             );
             return;
         }
@@ -412,14 +416,8 @@ impl CommandPalette {
                 for idx in range {
                     let row = &self.matches[idx];
                     let is_selected = idx == self.selected;
-                    let clicked = draw_palette_row(
-                        ui,
-                        tokens,
-                        row,
-                        is_selected,
-                        &query_words,
-                        row_h,
-                    );
+                    let clicked =
+                        draw_palette_row(ui, tokens, row, is_selected, &query_words, row_h);
                     if clicked {
                         self.selected = idx;
                         if row.enabled {
@@ -499,9 +497,14 @@ impl CommandPalette {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    egui::RichText::new(format!("Step {} / {total}", step.current + 1))
-                        .font(tokens.text_small.clone())
-                        .color(tokens.fg_inactive),
+                    egui::RichText::new(crate::tr!(
+                        "palette-step-progress",
+                        context: "Parameter step indicator in command palette",
+                        current = step.current + 1,
+                        total = total
+                    ))
+                    .font(tokens.text_small.clone())
+                    .color(tokens.fg_inactive),
                 );
             });
         });
@@ -532,9 +535,15 @@ impl CommandPalette {
 
         let param = &step.params[step.current];
         let req_tag = if param.is_required() {
-            "required"
+            crate::tr!(
+                "palette-param-required",
+                context: "Parameter requirement tag in command palette"
+            )
         } else {
-            "optional"
+            crate::tr!(
+                "palette-param-optional",
+                context: "Parameter requirement tag in command palette"
+            )
         };
         let unit_tag = param
             .unit
@@ -583,17 +592,20 @@ impl CommandPalette {
 
         ui.add_space(tokens.space_s);
         ui.label(
-            egui::RichText::new("Tab / Shift+Tab: step parameters · Enter: run · Esc: cancel")
-                .font(tokens.text_small.clone())
-                .color(tokens.fg_inactive),
+            egui::RichText::new(crate::tr!(
+                "palette-step-help",
+                context: "Keyboard shortcuts hint during parameter stepping"
+            ))
+            .font(tokens.text_small.clone())
+            .color(tokens.fg_inactive),
         );
 
         if enter {
             let given = step.build_params();
             let bound = state.handle.dispatcher().and_then(|d| {
-                d.as_any().downcast_ref::<Registry>().map(|r| {
-                    bind(&step.cmd_id, &step.params, &given, &r.units().get())
-                })
+                d.as_any()
+                    .downcast_ref::<Registry>()
+                    .map(|r| bind(&step.cmd_id, &step.params, &given, &r.units().get()))
             });
             match bound {
                 Some(Ok(params)) => {
@@ -601,11 +613,11 @@ impl CommandPalette {
                 }
                 Some(Err(err)) => {
                     // If a later required parameter is still empty, step to it instead of failing.
-                    if let Some(next_missing) = ((step.current + 1)..total).find(|&i| {
-                        step.params[i].is_required() && step.values[i].trim().is_empty()
-                    }) && (!step.params[step.current].is_required()
-                        || !step.values[step.current].trim().is_empty()
-                        || step.params[step.current].ty == ParamType::Text)
+                    if let Some(next_missing) = ((step.current + 1)..total)
+                        .find(|&i| step.params[i].is_required() && step.values[i].trim().is_empty())
+                        && (!step.params[step.current].is_required()
+                            || !step.values[step.current].trim().is_empty()
+                            || step.params[step.current].ty == ParamType::Text)
                     {
                         step.current = next_missing;
                         step.focus_requested = true;
@@ -632,17 +644,20 @@ fn draw_palette_row(
     row_height: f32,
 ) -> bool {
     let avail_w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(
-        egui::vec2(avail_w, row_height),
-        egui::Sense::click(),
-    );
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(avail_w, row_height), egui::Sense::click());
     resp.widget_info(|| {
         let mut label = row.title.clone();
         if !row.bindings.is_empty() {
             label.push_str(&format!(" ({})", row.bindings.join(", ")));
         }
         if let Some(reason) = &row.disabled_reason {
-            label.push_str(&format!(" [Disabled: {reason}]"));
+            let msg = crate::tr!(
+                "palette-disabled-reason",
+                context: "Disabled command reason label in command palette",
+                reason = reason.as_str()
+            );
+            label.push_str(&format!(" [{msg}]"));
         }
         egui::WidgetInfo::labeled(egui::Role::Button, row.enabled, label)
     });
@@ -731,9 +746,14 @@ fn draw_palette_row(
                 .color(fg_secondary),
         );
         if let Some(reason) = &row.disabled_reason {
+            let msg = crate::tr!(
+                "palette-disabled-reason",
+                context: "Disabled command reason label in command palette",
+                reason = reason.as_str()
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    egui::RichText::new(format!("Disabled: {reason}"))
+                    egui::RichText::new(msg)
                         .font(tokens.text_small.clone())
                         .color(tokens.fg_inactive),
                 );
@@ -835,7 +855,11 @@ mod tests {
     #[test]
     fn default_value_text_formats_all_types() {
         assert_eq!(
-            default_value_text(&ParamSpec::optional("a", ParamType::Text, Value::Text("top".into()))),
+            default_value_text(&ParamSpec::optional(
+                "a",
+                ParamType::Text,
+                Value::Text("top".into())
+            )),
             "top"
         );
         assert_eq!(
@@ -843,11 +867,19 @@ mod tests {
             "42"
         );
         assert_eq!(
-            default_value_text(&ParamSpec::optional("c", ParamType::Bool, Value::Bool(true))),
+            default_value_text(&ParamSpec::optional(
+                "c",
+                ParamType::Bool,
+                Value::Bool(true)
+            )),
             "true"
         );
         assert_eq!(
-            default_value_text(&ParamSpec::optional("d", ParamType::Length, Value::Length(1_500_000))),
+            default_value_text(&ParamSpec::optional(
+                "d",
+                ParamType::Length,
+                Value::Length(1_500_000)
+            )),
             "1.5"
         );
         assert_eq!(

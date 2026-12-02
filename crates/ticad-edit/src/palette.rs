@@ -10,10 +10,12 @@ pub(crate) struct PaletteEntry {
     title: String,
     id: String,
     description: String,
+    menu: String,
     keywords: Vec<(String, u64)>,
     title_mask: u64,
     id_mask: u64,
     desc_mask: u64,
+    menu_mask: u64,
     all_mask: u64,
 }
 
@@ -22,10 +24,12 @@ impl PaletteEntry {
         let title = spec.title.to_lowercase();
         let id = spec.id.to_lowercase();
         let description = spec.description.to_lowercase();
+        let menu = spec.menu.as_deref().unwrap_or("").to_lowercase();
         let title_mask = char_mask(&title);
         let id_mask = char_mask(&id);
         let desc_mask = char_mask(&description);
-        let mut all_mask = title_mask | id_mask | desc_mask;
+        let menu_mask = char_mask(&menu);
+        let mut all_mask = title_mask | id_mask | desc_mask | menu_mask;
         let keywords = spec
             .keywords
             .iter()
@@ -36,7 +40,18 @@ impl PaletteEntry {
                 (low, m)
             })
             .collect();
-        Self { title, id, description, keywords, title_mask, id_mask, desc_mask, all_mask }
+        Self {
+            title,
+            id,
+            description,
+            menu,
+            keywords,
+            title_mask,
+            id_mask,
+            desc_mask,
+            menu_mask,
+            all_mask,
+        }
     }
 }
 
@@ -80,7 +95,9 @@ fn edit_distance(a: &str, b: &str, max: usize) -> Option<usize> {
     for i in 1..=a.len() {
         cur[0] = i as u8;
         for j in 1..=b.len() {
-            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + u8::from(a[i - 1] != b[j - 1]));
+            cur[j] = (prev[j] + 1)
+                .min(cur[j - 1] + 1)
+                .min(prev[j - 1] + u8::from(a[i - 1] != b[j - 1]));
         }
         std::mem::swap(&mut prev, &mut cur);
     }
@@ -104,12 +121,17 @@ fn is_subsequence(q: &str, s: &str) -> bool {
 }
 
 fn words(s: &str) -> impl Iterator<Item = &str> {
-    s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
 }
 
 /// How well one query word matches one lowercase field; 0 = not at all.
 fn word_score(q: &str, qlen: usize, q_mask: u64, field: &str, field_mask: u64, typo: bool) -> u32 {
-    let max_edits = if typo && qlen >= 4 { (qlen / 4).min(2) } else { 0 };
+    let max_edits = if typo && qlen >= 4 {
+        (qlen / 4).min(2)
+    } else {
+        0
+    };
     if (q_mask & !field_mask).count_ones() > max_edits as u32 {
         return 0;
     }
@@ -164,7 +186,11 @@ pub fn search(registry: &Registry, text: &str, engine: &Engine) -> Vec<Match> {
         .split_whitespace()
         .map(|q| {
             let qlen = q.chars().count();
-            let max_edits = if qlen >= 4 { (qlen / 4).min(2) as u32 } else { 0 };
+            let max_edits = if qlen >= 4 {
+                (qlen / 4).min(2) as u32
+            } else {
+                0
+            };
             (q, qlen, char_mask(q), max_edits)
         })
         .collect();
@@ -172,16 +198,31 @@ pub fn search(registry: &Registry, text: &str, engine: &Engine) -> Vec<Match> {
     for (spec, entry, enabled_fn) in registry.palette_entries() {
         let mut score = 0;
         if !query.is_empty() {
-            if query.iter().any(|&(_, _, q_mask, max_edits)| (q_mask & !entry.all_mask).count_ones() > max_edits) {
+            if query.iter().any(|&(_, _, q_mask, max_edits)| {
+                (q_mask & !entry.all_mask).count_ones() > max_edits
+            }) {
                 continue;
             }
             let mut ok = true;
             for &(q, qlen, q_mask, _) in &query {
-                let kw = entry.keywords.iter().map(|(k, km)| word_score(q, qlen, q_mask, k, *km, true)).max().unwrap_or(0);
+                let kw = entry
+                    .keywords
+                    .iter()
+                    .map(|(k, km)| word_score(q, qlen, q_mask, k, *km, true))
+                    .max()
+                    .unwrap_or(0);
                 let s = (4 * word_score(q, qlen, q_mask, &entry.title, entry.title_mask, true))
                     .max(3 * kw)
                     .max(2 * word_score(q, qlen, q_mask, &entry.id, entry.id_mask, false))
-                    .max(word_score(q, qlen, q_mask, &entry.description, entry.desc_mask, false));
+                    .max(2 * word_score(q, qlen, q_mask, &entry.menu, entry.menu_mask, false))
+                    .max(word_score(
+                        q,
+                        qlen,
+                        q_mask,
+                        &entry.description,
+                        entry.desc_mask,
+                        false,
+                    ));
                 if s == 0 {
                     ok = false;
                     break;
@@ -248,7 +289,9 @@ mod tests {
             "",
             "alpha",
         ];
-        let queries = ["do", "thng", "bord", "42", "nud", "fp", "café", "ü", "zzzz", "a"];
+        let queries = [
+            "do", "thng", "bord", "42", "nud", "fp", "café", "ü", "zzzz", "a",
+        ];
         for field in fields {
             let fmask = char_mask(field);
             for q in queries {

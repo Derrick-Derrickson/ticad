@@ -32,6 +32,14 @@ fn open_palette_shortcut(kit: &mut UiTestKit) {
     kit.settle();
 }
 
+fn wait_until(kit: &mut UiTestKit, timeout: Duration, mut pred: impl FnMut(&UiTestKit) -> bool) {
+    let deadline = Instant::now() + timeout;
+    while !pred(kit) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        kit.step_frame();
+    }
+}
+
 #[test]
 fn palette_opens_filters_and_runs() {
     let mut kit = common::start_with_corpus("ecc83/ecc83-pp.kicad_pcb", UiTestKit::DEFAULT_SIZE);
@@ -41,7 +49,10 @@ fn palette_opens_filters_and_runs() {
 
     // Open with Ctrl+Shift+P.
     open_palette_shortcut(&mut kit);
-    assert!(kit.shell().palette.is_open(), "Ctrl+Shift+P must open the palette");
+    assert!(
+        kit.shell().palette.is_open(),
+        "Ctrl+Shift+P must open the palette"
+    );
 
     // UIG-076: centred at the top of the canvas area, 36 grid units wide.
     let canvas = kit.regions().canvas.expect("canvas region");
@@ -68,7 +79,10 @@ fn palette_opens_filters_and_runs() {
     // UIG-076: Escape closes the palette.
     kit.feed_event(key_event(egui::Key::Escape, egui::Modifiers::NONE));
     kit.settle();
-    assert!(!kit.shell().palette.is_open(), "Escape must close the palette");
+    assert!(
+        !kit.shell().palette.is_open(),
+        "Escape must close the palette"
+    );
 
     // Re-open with Ctrl+Alt+I, then click outside to close.
     kit.feed_event(key_event(
@@ -76,11 +90,17 @@ fn palette_opens_filters_and_runs() {
         egui::Modifiers::CTRL | egui::Modifiers::ALT,
     ));
     kit.settle();
-    assert!(kit.shell().palette.is_open(), "Ctrl+Alt+I must open the palette");
+    assert!(
+        kit.shell().palette.is_open(),
+        "Ctrl+Alt+I must open the palette"
+    );
     let palette_rect = kit.shell().palette.rect().expect("palette rect");
     let outside = egui::pos2(canvas.left() + 10.0, palette_rect.bottom() + 80.0);
     kit.click_pos(outside);
-    assert!(!kit.shell().palette.is_open(), "click outside must close the palette");
+    assert!(
+        !kit.shell().palette.is_open(),
+        "click outside must close the palette"
+    );
 
     // Open again, type to filter (focused on open without clicking), and run view.toggle_units.
     open_palette_shortcut(&mut kit);
@@ -90,7 +110,11 @@ fn palette_opens_filters_and_runs() {
         .state
         .handle
         .dispatcher()
-        .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.units().get()))
+        .and_then(|d| {
+            d.as_any()
+                .downcast_ref::<Registry>()
+                .map(|r| r.units().get())
+        })
         .expect("units handle");
 
     type_text(&mut kit, "toggle display units");
@@ -102,19 +126,39 @@ fn palette_opens_filters_and_runs() {
 
     kit.feed_event(key_event(egui::Key::Enter, egui::Modifiers::NONE));
     kit.settle();
-    assert!(!kit.shell().palette.is_open(), "running command must close palette");
+    assert!(
+        !kit.shell().palette.is_open(),
+        "running command must close palette"
+    );
 
     // Wait for commit thread reply and verify units toggled.
-    std::thread::sleep(Duration::from_millis(20));
-    kit.step_frame();
+    wait_until(&mut kit, Duration::from_secs(2), |kit| {
+        kit.shell()
+            .state
+            .handle
+            .dispatcher()
+            .and_then(|d| {
+                d.as_any()
+                    .downcast_ref::<Registry>()
+                    .map(|r| r.units().get())
+            })
+            .is_some_and(|u| u.unit != reg_units_before.unit)
+    });
     let reg_units_after = kit
         .shell()
         .state
         .handle
         .dispatcher()
-        .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.units().get()))
+        .and_then(|d| {
+            d.as_any()
+                .downcast_ref::<Registry>()
+                .map(|r| r.units().get())
+        })
         .expect("units handle");
-    assert_ne!(reg_units_before.unit, reg_units_after.unit, "view.toggle_units must run");
+    assert_ne!(
+        reg_units_before.unit, reg_units_after.unit,
+        "view.toggle_units must run"
+    );
 }
 
 #[test]
@@ -156,7 +200,10 @@ fn palette_steps_through_parameters() {
     assert_eq!(step.current, 0);
     assert_eq!(step.params[0].name, "ref");
     assert_eq!(step.params[1].name, "axis");
-    assert_eq!(step.values[1], "top-bottom", "default value must be filled in");
+    assert_eq!(
+        step.values[1], "top-bottom",
+        "default value must be filled in"
+    );
 
     // Type footprint reference into param 0.
     type_text(&mut kit, &fp_ref);
@@ -178,17 +225,32 @@ fn palette_steps_through_parameters() {
     // Enter runs the command with the stepped parameters and closes the palette.
     kit.feed_event(key_event(egui::Key::Enter, egui::Modifiers::NONE));
     kit.settle();
-    assert!(!kit.shell().palette.is_open(), "Enter in stepping must run and close");
+    assert!(
+        !kit.shell().palette.is_open(),
+        "Enter in stepping must run and close"
+    );
 
     // Wait for commit thread and poll snapshot.
-    for _ in 0..20 {
-        std::thread::sleep(Duration::from_millis(10));
-        kit.step_frame();
-        if kit.shell().state.snapshot.as_ref().unwrap().board.footprints[0].layer != initial_layer {
-            break;
-        }
-    }
-    let flipped_layer = &kit.shell().state.snapshot.as_ref().unwrap().board.footprints[0].layer;
+    wait_until(&mut kit, Duration::from_secs(2), |kit| {
+        kit.shell()
+            .state
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .board
+            .footprints[0]
+            .layer
+            != initial_layer
+    });
+    let flipped_layer = &kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .board
+        .footprints[0]
+        .layer;
     assert_ne!(
         flipped_layer, &initial_layer,
         "place.flip via palette parameter stepping must flip the footprint"
@@ -216,7 +278,11 @@ fn palette_first_results_within_budget() {
     }
 
     // UIG-081: within 5 ms (5,000 us) on optimised builds; allow 20 ms in unoptimised debug builds.
-    let budget_us = if cfg!(debug_assertions) { 20_000 } else { 5_000 };
+    let budget_us = if cfg!(debug_assertions) {
+        20_000
+    } else {
+        5_000
+    };
     assert!(
         worst_us < budget_us,
         "palette search took {worst_us} us (budget {budget_us} us)"
@@ -230,10 +296,25 @@ fn req_ui_198_palette_fuzzy_finds_any_command_shows_hotkey_and_runs_it() {
     kit.render_initial();
 
     // Make one edit so edit.undo is enabled and will visibly change the board when run.
-    let fp_ref = kit.shell().state.snapshot.as_ref().unwrap().board.footprints[0]
+    let fp_ref = kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .board
+        .footprints[0]
         .reference
         .clone();
-    let initial_layer = kit.shell().state.snapshot.as_ref().unwrap().board.footprints[0].layer;
+    let initial_layer = kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .board
+        .footprints[0]
+        .layer;
     let reply = kit
         .shell()
         .state
@@ -243,7 +324,15 @@ fn req_ui_198_palette_fuzzy_finds_any_command_shows_hotkey_and_runs_it() {
         .unwrap();
     assert!(!reply.is_error, "setup place.flip failed: {}", reply.text);
     kit.step_frame();
-    let flipped_layer = kit.shell().state.snapshot.as_ref().unwrap().board.footprints[0].layer;
+    let flipped_layer = kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .board
+        .footprints[0]
+        .layer;
     assert_ne!(flipped_layer, initial_layer);
 
     // Open palette and verify fuzzy matching by name (with typo), description, and keyword.
@@ -310,16 +399,66 @@ fn req_ui_198_palette_fuzzy_finds_any_command_shows_hotkey_and_runs_it() {
     kit.settle();
     assert!(!kit.shell().palette.is_open());
 
-    for _ in 0..20 {
-        std::thread::sleep(Duration::from_millis(10));
-        kit.step_frame();
-        if kit.shell().state.snapshot.as_ref().unwrap().board.footprints[0].layer == initial_layer {
-            break;
-        }
-    }
+    wait_until(&mut kit, Duration::from_secs(2), |kit| {
+        kit.shell()
+            .state
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .board
+            .footprints[0]
+            .layer
+            == initial_layer
+    });
     assert_eq!(
-        kit.shell().state.snapshot.as_ref().unwrap().board.footprints[0].layer,
+        kit.shell()
+            .state
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .board
+            .footprints[0]
+            .layer,
         initial_layer,
         "running edit.undo from palette must undo the flip on the board"
+    );
+}
+
+#[test]
+fn palette_finds_command_by_menu_path() {
+    let mut kit = common::start_with_corpus("ecc83/ecc83-pp.kicad_pcb", UiTestKit::DEFAULT_SIZE);
+    kit.render_initial();
+
+    // Verify board.info only mentions "file" in its menu path ("File/Board info").
+    kit.shell().state.handle.read(|engine| {
+        let d = engine.dispatcher().unwrap();
+        let reg = d.as_any().downcast_ref::<Registry>().unwrap();
+        let spec = reg.get("board.info").expect("board.info registered");
+        assert!(!spec.id.to_lowercase().contains("file"));
+        assert!(!spec.title.to_lowercase().contains("file"));
+        assert!(!spec.description.to_lowercase().contains("file"));
+        assert!(
+            spec.keywords
+                .iter()
+                .all(|k| !k.to_lowercase().contains("file"))
+        );
+        assert!(
+            spec.menu
+                .as_deref()
+                .unwrap_or("")
+                .to_lowercase()
+                .contains("file")
+        );
+    });
+
+    open_palette_shortcut(&mut kit);
+    type_text(&mut kit, "file");
+    assert!(
+        kit.shell()
+            .palette
+            .matches()
+            .iter()
+            .any(|m| m.id == "board.info"),
+        "menu-path query 'file' must find board.info via its menu path 'File/Board info'"
     );
 }
