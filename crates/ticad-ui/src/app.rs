@@ -421,8 +421,33 @@ impl ShellState {
         }
     }
 
+    fn is_ui_thread_view_command(&self, id: &str) -> bool {
+        if !id.starts_with("view.") || id == "view.render" {
+            return false;
+        }
+        self.handle
+            .dispatcher()
+            .and_then(|d| {
+                d.as_any()
+                    .downcast_ref::<Registry>()
+                    .and_then(|r| r.get(id))
+                    .map(|spec| spec.read_only)
+            })
+            .unwrap_or(false)
+    }
+
     /// Send a registry command to the commit thread without blocking the UI thread.
+    /// Read-only view commands are answered synchronously on the UI thread so they never
+    /// enter the commit queue and take effect in the same frame (ARCH_UI_005).
     pub fn send_command(&mut self, id: &str, params: Params) {
+        if self.is_ui_thread_view_command(id) {
+            let reply = self.handle.invoke_read(id, params);
+            if !reply.text.is_empty() {
+                self.log.push(reply.text);
+            }
+            self.sync_view_from_handle();
+            return;
+        }
         let rx = self.handle.invoke(id, params);
         self.pending_replies.push(rx);
     }

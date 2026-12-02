@@ -1,5 +1,6 @@
-//! Zoom commands (`view.zoom_in`, `view.zoom_out`, `view.zoom`), preset zoom levels,
-//! and wheel-zoom preferences (REQ_UI_022, REQ_UI_025, REQ_UI_033, ARCH_UI_005, ARCH_UI_004).
+//! Zoom commands (`view.zoom_in`, `view.zoom_out`, `view.zoom`, `view.zoom_preset_next`,
+//! `view.zoom_preset_prev`), preset zoom levels, and wheel-zoom preferences
+//! (REQ_UI_022, REQ_UI_025, REQ_UI_033, ARCH_UI_005, ARCH_UI_004).
 //!
 //! All operations act on editor/view state only and never reach the commit thread.
 
@@ -34,6 +35,7 @@ const MAX_ZOOM_SPEED: f64 = 10.0;
 const MAX_WHEEL_EXPONENT: f64 = 4.0;
 const MIN_ZOOM_LEVEL_PCT: f64 = 0.01;
 const MAX_ZOOM_LEVEL_PCT: f64 = 100_000_000.0;
+const PRESET_EPSILON_PCT: f64 = 1e-3;
 
 /// Mouse wheel zoom settings read from preferences.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -226,9 +228,9 @@ pub fn parse_zoom_level(text: &str) -> Result<f64, String> {
         return Ok(100.0);
     }
     let num_str = trimmed.strip_suffix('%').unwrap_or(trimmed).trim();
-    let val: f64 = num_str
-        .parse()
-        .map_err(|_| format!("invalid zoom level '{text}' (expected percentage like 100% or 1:1)"))?;
+    let val: f64 = num_str.parse().map_err(|_| {
+        format!("invalid zoom level '{text}' (expected percentage like 100% or 1:1)")
+    })?;
     if !val.is_finite() || val <= 0.0 {
         return Err(format!("zoom level must be positive, got '{text}'"));
     }
@@ -274,11 +276,7 @@ pub fn wheel_zoom(
 }
 
 /// Zoom `view` in by one step about `cursor` when over the canvas, else about `viewport` centre.
-pub fn zoom_in(
-    view: &ViewState,
-    viewport: ViewportSize,
-    cursor: Option<ScreenPoint>,
-) -> ViewState {
+pub fn zoom_in(view: &ViewState, viewport: ViewportSize, cursor: Option<ScreenPoint>) -> ViewState {
     let anchor = cursor.unwrap_or_else(|| viewport.center());
     view.zoom_by(ZOOM_STEP_FACTOR, anchor, viewport)
 }
@@ -304,12 +302,56 @@ pub fn zoom_to_level(
     view.zoom_to_scale(level_to_nm_per_px(level_pct), anchor, viewport)
 }
 
-/// Register `view.zoom_in`, `view.zoom_out`, `view.zoom`, and zoom preference settings.
+/// Zoom `view` to the next higher preset in [`PRESET_ZOOM_LEVELS`] (clamped to the highest preset),
+/// about `cursor` when over the canvas, else about `viewport` centre.
+pub fn zoom_preset_next(
+    view: &ViewState,
+    viewport: ViewportSize,
+    cursor: Option<ScreenPoint>,
+) -> ViewState {
+    let current = zoom_percent(view);
+    let target = PRESET_ZOOM_LEVELS
+        .iter()
+        .copied()
+        .find(|&lvl| lvl > current + PRESET_EPSILON_PCT)
+        .unwrap_or_else(|| *PRESET_ZOOM_LEVELS.last().unwrap_or(&100.0));
+    zoom_to_level(view, target, viewport, cursor)
+}
+
+/// Zoom `view` to the next lower preset in [`PRESET_ZOOM_LEVELS`] (clamped to the lowest preset),
+/// about `cursor` when over the canvas, else about `viewport` centre.
+pub fn zoom_preset_prev(
+    view: &ViewState,
+    viewport: ViewportSize,
+    cursor: Option<ScreenPoint>,
+) -> ViewState {
+    let current = zoom_percent(view);
+    let target = PRESET_ZOOM_LEVELS
+        .iter()
+        .rev()
+        .copied()
+        .find(|&lvl| lvl < current - PRESET_EPSILON_PCT)
+        .unwrap_or_else(|| *PRESET_ZOOM_LEVELS.first().unwrap_or(&100.0));
+    zoom_to_level(view, target, viewport, cursor)
+}
+
+fn preset_levels_list() -> String {
+    PRESET_ZOOM_LEVELS
+        .iter()
+        .map(|lvl| format!("{lvl:.0}%"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Register `view.zoom_in`, `view.zoom_out`, `view.zoom`, `view.zoom_preset_next`,
+/// `view.zoom_preset_prev`, and zoom preference settings.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let _ = r.prefs().register_schema(register_zoom_prefs);
     let view_in = r.view();
     let view_out = r.view();
     let view_level = r.view();
+    let view_preset_next = r.view();
+    let view_preset_prev = r.view();
 
     let mut zoom_in_cmd = CommandSpec::new("view.zoom_in", "Zoom in");
     zoom_in_cmd.description =
@@ -361,8 +403,10 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     zoom_cmd.example = Some("view.zoom 200%".into());
     zoom_cmd.read_only = true;
     let mut level_param = ParamSpec::required("level", ParamType::Text);
-    level_param.doc = "Target zoom level as a percentage (e.g. 50%, 100%, 200%, 400%) or 1:1."
-        .into();
+    level_param.doc = format!(
+        "Target zoom level as a percentage (presets: {}) or 1:1.",
+        preset_levels_list()
+    );
     zoom_cmd.params = vec![level_param];
     r.register(
         zoom_cmd,
@@ -375,6 +419,45 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 }
                 Err(err) => Reply::error(format!("view.zoom: {err}")),
             }
+        }),
+    )?;
+
+    let mut preset_next_cmd = CommandSpec::new("view.zoom_preset_next", "Zoom to next preset");
+    preset_next_cmd.description =
+        "Zoom in to the next preset magnification level about the cursor or viewport centre."
+            .into();
+    preset_next_cmd.keywords = vec!["zoom".into(), "preset".into(), "next".into(), "view".into()];
+    preset_next_cmd.menu = Some("View/Zoom/Next Preset".into());
+    preset_next_cmd.bindings = vec!["Ctrl+PageUp".into()];
+    preset_next_cmd.example = Some("view.zoom_preset_next".into());
+    preset_next_cmd.read_only = true;
+    r.register(
+        preset_next_cmd,
+        Box::new(move |_: &mut Engine, _| {
+            let next = view_preset_next.update(zoom_preset_next);
+            Reply::text(format!("zoom {:.0}%", zoom_percent(&next)))
+        }),
+    )?;
+
+    let mut preset_prev_cmd = CommandSpec::new("view.zoom_preset_prev", "Zoom to previous preset");
+    preset_prev_cmd.description =
+        "Zoom out to the previous preset magnification level about the cursor or viewport centre."
+            .into();
+    preset_prev_cmd.keywords = vec![
+        "zoom".into(),
+        "preset".into(),
+        "previous".into(),
+        "view".into(),
+    ];
+    preset_prev_cmd.menu = Some("View/Zoom/Previous Preset".into());
+    preset_prev_cmd.bindings = vec!["Ctrl+PageDown".into()];
+    preset_prev_cmd.example = Some("view.zoom_preset_prev".into());
+    preset_prev_cmd.read_only = true;
+    r.register(
+        preset_prev_cmd,
+        Box::new(move |_: &mut Engine, _| {
+            let next = view_preset_prev.update(zoom_preset_prev);
+            Reply::text(format!("zoom {:.0}%", zoom_percent(&next)))
         }),
     )?;
 

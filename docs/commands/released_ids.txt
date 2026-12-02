@@ -116,6 +116,8 @@ view.units
 view.zoom
 view.zoom_in
 view.zoom_out
+view.zoom_preset_next
+view.zoom_preset_prev
 zone.add
 zone.fill_all
 zone.fill_stale
