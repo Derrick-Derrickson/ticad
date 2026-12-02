@@ -452,3 +452,37 @@ fn route_options_reads_and_writes_route_settings() {
     assert!(bad_via.is_error);
     assert_eq!(e.route_settings, before);
 }
+
+#[test]
+fn route_optimise_runs_as_one_commit_and_matches_fresh_ratsnest() {
+    let rel = "corpus/boards/kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213.kicad_pcb";
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let src = [here.join("../..").join(rel), here.join("../../../../..").join(rel)]
+        .into_iter()
+        .find(|p| p.exists())
+        .expect("corpus board not found");
+    let dir = std::env::temp_dir().join(format!("ticad_opt_test_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(src.parent().unwrap()).unwrap() {
+        let p = entry.unwrap().path();
+        if p.is_file() {
+            std::fs::copy(&p, dir.join(p.file_name().unwrap())).unwrap();
+        }
+    }
+    let copy = dir.join(src.file_name().unwrap());
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(commands::registry()));
+    e.open(&copy).unwrap();
+
+    let r = e.invoke("route.optimise", Params::new().text("effort", "medium"));
+    assert!(!r.is_error, "{}", r.text);
+
+    let live_unrouted = e.unrouted(usize::MAX).unwrap();
+    std::fs::write(&copy, e.s().unwrap().to_kicad_string()).unwrap();
+    let mut f = Engine::new();
+    f.open(&copy).unwrap();
+    let fresh_unrouted = f.unrouted(usize::MAX).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(live_unrouted, fresh_unrouted);
+}

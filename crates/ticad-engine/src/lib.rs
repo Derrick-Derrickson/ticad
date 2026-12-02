@@ -1073,6 +1073,88 @@ impl Engine {
         Ok(o)
     }
 
+    /// `route.optimise` as a command reply. Optimises the selected tracks/nets (or all unlocked
+    /// routes when `items` is empty) on a snapshot off the commit thread, and applies the
+    /// resulting operations as one undoable commit.
+    pub fn route_optimise_reply(&mut self, items: Option<&str>, effort: ticad_route::OptimiserEffort) -> Reply {
+        if self.route.is_some() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let snap = match self.snapshot() {
+            Ok(s) => s,
+            Err(e) => return Reply::error(e.0),
+        };
+        let rev = snap.rev;
+        let board = &*snap.board;
+        let lines = match Self::collect_optimise_lines(board, items) {
+            Ok(l) => l,
+            Err(e) => return Reply::error(e),
+        };
+        let line_count = lines.len();
+        if line_count == 0 {
+            return Reply::text("optimised 0 line(s): nothing to optimise");
+        }
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || route_job_uuids(caller, rev, || ticad_route::optimise::optimise(&snap, &lines, effort)),
+            move |e, ops| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && e.route.is_none();
+                if !same_board {
+                    return Reply::error("the board changed while route.optimise ran, so nothing was changed: run route.optimise again");
+                }
+                if ops.is_empty() {
+                    return Reply::text(format!("optimised {line_count} line(s) ({effort}): already optimal"));
+                }
+                let n = ops.len();
+                match e.apply(ops) {
+                    Ok(()) => Reply::text(format!("optimised {line_count} line(s) ({effort}): {n} operation(s) applied")),
+                    Err(err) => Reply::error(err.0),
+                }
+            },
+        )
+    }
+
+    fn collect_optimise_lines(board: &Board, items: Option<&str>) -> Result<Vec<ticad_route::line::Line>, String> {
+    let mut selected_track_indices: Vec<usize> = Vec::new();
+    match items {
+        Some(raw) if !raw.trim().is_empty() => {
+            for tok in raw.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()) {
+                if let Some(idx) = board.tracks.iter().position(|t| t.uuid == tok) {
+                    selected_track_indices.push(idx);
+                } else if let Some(net_id) = board.net(tok) {
+                    for (idx, t) in board.tracks.iter().enumerate() {
+                        if t.net == net_id {
+                            selected_track_indices.push(idx);
+                        }
+                    }
+                } else {
+                    return Err(format!("unknown track UUID or net '{tok}'"));
+                }
+            }
+        }
+        _ => {
+            selected_track_indices.extend(0..board.tracks.len());
+        }
+    }
+
+    let mut visited = vec![false; board.tracks.len()];
+    let mut lines = Vec::new();
+    for idx in selected_track_indices {
+        if visited[idx] || board.tracks[idx].locked {
+            continue;
+        }
+        let line = ticad_route::line::Line::assemble(board, idx);
+        if line.tracks.is_empty() {
+            continue;
+        }
+        for &i in &line.tracks {
+            visited[i] = true;
+        }
+        lines.push(line);
+    }
+    Ok(lines)
+}
+
     /// Update pad nets from a KiCad netlist (`.net`, e.g. exported by Eeschema).
     pub fn import_netlist(&mut self, path: &Path) -> R<String> {
         self.import_netlist_with(path, &[])

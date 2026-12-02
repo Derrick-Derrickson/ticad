@@ -21,6 +21,7 @@ pub mod netlist;
 pub mod object;
 pub mod rules;
 pub mod route;
+pub mod route_optimise;
 pub mod script;
 pub mod setup;
 pub mod silk;
@@ -62,6 +63,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     variant::register(&mut reg).expect("variant command family");
     check::register(&mut reg).expect("check command family");
     route::register(&mut reg).expect("route command family");
+    route_optimise::register(&mut reg).expect("route optimise command");
     query::register(&mut reg).expect("query family registers");
     group::register(&mut reg).expect("group command family");
     silk::register(&mut reg).expect("silk command family");
