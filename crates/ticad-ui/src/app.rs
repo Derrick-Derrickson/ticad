@@ -11,11 +11,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ticad_core::{ChangeSet, Snapshot};
+use ticad_edit::prefs::PrefsHandle;
 use ticad_edit::{EditorState, LanguageHandle, Registry, ThemeHandle, ThemePreference};
 use ticad_engine::command::Params;
 use ticad_engine::handle::EngineHandle;
 use ticad_engine::Reply;
-use ticad_render::{Gpu, GpuScene, LayerFilter, PassStats, Scene, TokenModel, View};
+use ticad_render::{
+    Antialiasing, Gpu, GpuScene, LayerFilter, PassStats, Scene, TokenModel, View,
+    PREF_ANTIALIASING,
+};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -87,6 +91,8 @@ pub struct ShellState {
     theme_resolver: ThemeResolver,
     theme_dirty: bool,
     language_handle: Option<LanguageHandle>,
+    prefs_handle: Option<PrefsHandle>,
+    pub antialiasing: Antialiasing,
     pub frame_ms: f32,
     pub status: crate::status::StatusBarState,
     pub messages: crate::status::MessageBar,
@@ -146,6 +152,10 @@ impl ShellState {
         let language_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.language()));
+        let prefs_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.prefs()));
+        let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
         }
@@ -171,6 +181,8 @@ impl ShellState {
             theme_resolver,
             theme_dirty: true,
             language_handle,
+            prefs_handle,
+            antialiasing,
             frame_ms: 0.0,
             status: crate::status::StatusBarState::new(),
             messages: crate::status::MessageBar::new(),
@@ -207,6 +219,22 @@ impl ShellState {
             if next != crate::i18n::locale() && crate::i18n::set_locale(&next) {
                 return true;
             }
+        }
+        false
+    }
+
+    fn read_antialiasing(prefs: Option<&PrefsHandle>) -> Antialiasing {
+        prefs
+            .and_then(|p| p.get(PREF_ANTIALIASING))
+            .and_then(|v| v.as_str().and_then(Antialiasing::parse))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn sync_antialiasing(&mut self) -> bool {
+        let next = Self::read_antialiasing(self.prefs_handle.as_ref());
+        if next != self.antialiasing {
+            self.antialiasing = next;
+            return true;
         }
         false
     }
@@ -270,6 +298,9 @@ impl ShellState {
             changed = true;
         }
         if self.sync_language() {
+            changed = true;
+        }
+        if self.sync_antialiasing() {
             changed = true;
         }
 
@@ -728,6 +759,7 @@ pub(crate) struct Core {
     canvas: crate::canvas::CanvasRenderer,
     pub(crate) canvas_dirty: bool,
     last_frame_texts: Vec<String>,
+    pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
 }
 
 fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
@@ -766,6 +798,7 @@ impl Core {
             canvas: crate::canvas::CanvasRenderer::new(),
             canvas_dirty: false,
             last_frame_texts: Vec::new(),
+            last_accesskit_update: None,
         }
     }
 
@@ -779,6 +812,7 @@ impl Core {
         let t0 = Instant::now();
         shell.state.sync_theme();
         shell.state.sync_language();
+        shell.state.sync_antialiasing();
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
@@ -798,6 +832,7 @@ impl Core {
                     .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
             }
         });
+        self.last_accesskit_update = out.platform_output.accesskit_update.take();
 
         let scene = shell.state.scene_for_draw(&self.gpu);
         let snap_rev = shell.state.snapshot.as_ref().map(|s| s.rev);
@@ -1134,7 +1169,7 @@ pub struct HeadlessShell {
 
 impl HeadlessShell {
     pub fn new(board: Option<PathBuf>, size: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::new_with_live(board, size, Live::default())
+        Self::new_with_live_and_adapter(board, size, Live::default(), None)
     }
 
     pub fn new_with_live(
@@ -1142,7 +1177,24 @@ impl HeadlessShell {
         size: [u32; 2],
         live: Live,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let gpu = Gpu::new(None)?;
+        Self::new_with_live_and_adapter(board, size, live, None)
+    }
+
+    pub fn new_with_adapter(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        prefer_adapter: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_with_live_and_adapter(board, size, Live::default(), prefer_adapter)
+    }
+
+    pub fn new_with_live_and_adapter(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        live: Live,
+        prefer_adapter: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let gpu = Gpu::new(prefer_adapter)?;
         let mut engine = ticad_dsl::front_end_engine();
         if let Some(p) = board {
             engine.open(&p)?;
@@ -1203,6 +1255,14 @@ impl HeadlessShell {
         self.redraw.frames_presented()
     }
 
+    pub fn adapter_kind(&self) -> ticad_render::gpu::DeviceKind {
+        self.core.gpu.kind()
+    }
+
+    pub fn adapter_name(&self) -> &str {
+        &self.core.gpu.adapter_name
+    }
+
     pub fn cached_layer_count(&self) -> usize {
         self.core.canvas.cached_layer_count()
     }
@@ -1253,13 +1313,25 @@ impl HeadlessShell {
 
     /// Deliver one input event and present the resulting frame.
     pub fn step_input(&mut self, event: egui::Event, time: Duration) -> bool {
-        self.shell.latency.on_input();
+        self.step_inputs(vec![event], time)
+    }
+
+    /// Deliver a batch of input events and present the resulting frame.
+    pub fn step_inputs(&mut self, events: Vec<egui::Event>, time: Duration) -> bool {
+        for _ in &events {
+            self.shell.latency.on_input();
+        }
         self.redraw.mark_input();
         if !self.redraw.take_should_draw() {
             return false;
         }
-        self.draw_frame(vec![event], time);
+        self.draw_frame(events, time);
         true
+    }
+
+    #[cfg(feature = "testkit")]
+    pub(crate) fn take_accesskit_update(&mut self) -> Option<egui::accesskit::TreeUpdate> {
+        self.core.last_accesskit_update.take()
     }
 
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
