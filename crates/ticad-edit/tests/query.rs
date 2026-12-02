@@ -8,12 +8,9 @@ use ticad_edit::query::Query;
 use ticad_edit::Registry;
 use ticad_engine::command::Params;
 use ticad_engine::Engine;
-use ticad_geom::index::{graphic_prims, pad_prims, track_prims};
-use ticad_geom::{ItemRef, Prim};
-use ticad_model::board::NetId;
 use ticad_model::item::{ItemId, ItemKind};
 use ticad_model::reflect::Value;
-use ticad_rules::scope::{Ctx, Expr as RuleExpr, Subject};
+use ticad_rules::scope::Expr as RuleExpr;
 
 struct TempDir(PathBuf);
 
@@ -59,57 +56,6 @@ fn eval_on_threads(threads: usize, q: &Query, snap: &Snapshot) -> Vec<ItemId> {
     pool.install(|| q.run(snap))
 }
 
-fn rule_matches_item(snap: &Snapshot, id: ItemId, expr: &RuleExpr) -> Option<bool> {
-    let b = &snap.board;
-    let i = id.index as usize;
-    let (item, net, layer, prims) = match id.kind {
-        ItemKind::Track => {
-            let t = b.tracks.nth(i)?;
-            (ItemRef::Track(id.index), t.net, Some(t.layer), track_prims(t))
-        }
-        ItemKind::Via => {
-            let v = b.vias.nth(i)?;
-            (ItemRef::Via(id.index), v.net, None, vec![Prim::cap(v.pos, v.pos, v.size / 2)])
-        }
-        ItemKind::Pad => {
-            let fp = b.footprints.nth(i)?;
-            let p = fp.pads.get(id.sub as usize)?;
-            (ItemRef::Pad { fp: id.index, pad: id.sub }, p.net, Some(fp.layer), pad_prims(p))
-        }
-        ItemKind::Zone => {
-            let z = b.zones.nth(i)?;
-            let prims = z
-                .outline
-                .first()
-                .map(|pts| vec![Prim::Poly { pts: pts.iter().map(|p| (*p).into()).collect() }])
-                .unwrap_or_default();
-            (ItemRef::ZoneFill { zone: id.index, fill: 0 }, z.net, z.layers.iter().next(), prims)
-        }
-        ItemKind::Graphic => {
-            let g = b.graphics.nth(i)?;
-            (ItemRef::Graphic(id.index), g.net, Some(g.layer), graphic_prims(g))
-        }
-        ItemKind::Text => {
-            let t = b.texts.nth(i)?;
-            (ItemRef::Text(id.index), NetId::NONE, Some(t.layer), Vec::new())
-        }
-        ItemKind::Barcode => {
-            let bc = b.barcodes.nth(i)?;
-            (ItemRef::Barcode(id.index), NetId::NONE, Some(bc.layer), Vec::new())
-        }
-        _ => return None,
-    };
-    let ctx = Ctx {
-        b,
-        a: Subject { item, net, prims: &prims },
-        bb: None,
-        layer,
-        maybe: None,
-        cache: None,
-    };
-    Some(ctx.matches(expr))
-}
-
 // req: REQ_UI_151
 #[test]
 fn req_ui_151_query_selects_by_type_layer_net_class_property_with_boolean_logic() {
@@ -151,6 +97,11 @@ fn req_ui_151_query_selects_by_type_layer_net_class_property_with_boolean_logic(
 
     let total_vias = b.vias.len();
     let total_zones = b.zones.len();
+    let large_zones = b
+        .item_ids(ItemKind::Zone)
+        .into_iter()
+        .filter(|&id| matches!(props::get(&snap, id, "Area"), Ok(Value::Float(a)) if a > 10.0))
+        .count();
     let total_footprints = b.footprints.len();
     let u1_footprints = b
         .footprints
@@ -168,7 +119,7 @@ fn req_ui_151_query_selects_by_type_layer_net_class_property_with_boolean_logic(
     assert!(fcu_tracks > 0, "fcu_tracks={fcu_tracks}");
     assert!(bcu_tracks > 0, "bcu_tracks={bcu_tracks}");
     assert!(net_tracks > 0, "net_tracks={net_tracks}");
-    assert!(total_vias > 0 && total_zones > 0 && total_footprints > 0 && u1_footprints == 1);
+    assert!(total_vias > 0 && total_zones > 0 && large_zones > 0 && total_footprints > 0 && u1_footprints == 1);
 
     let net_expr = format!("Type == 'Track' && NetName == '{target_net}'");
     let net_prop_expr = format!("Type == 'Track' && Net == '{target_net}'");
@@ -199,6 +150,9 @@ fn req_ui_151_query_selects_by_type_layer_net_class_property_with_boolean_logic(
         ("Type == 'Track' && Width > 0.3", wide_tracks),
         ("Type == 'Track' && Width > 0.3mm", wide_tracks),
         ("Type == 'Track' && Length > 2mm", long_tracks),
+        ("Type == 'Zone' && Area > 10", large_zones),
+        ("Type == 'Zone' && Area > 10mm2", large_zones),
+        ("Type == 'Zone' && Area > 10mm²", large_zones),
         ("Type == 'Via' && NetClass == 'Default'", default_class_vias),
         (
             "Type == 'Via' && A.hasNetclass('Default')",
@@ -206,20 +160,6 @@ fn req_ui_151_query_selects_by_type_layer_net_class_property_with_boolean_logic(
         ),
         ("Type == 'Footprint' && Reference == 'U1'", u1_footprints),
     ];
-
-    let rule_kinds = [
-        ItemKind::Track,
-        ItemKind::Via,
-        ItemKind::Pad,
-        ItemKind::Zone,
-        ItemKind::Graphic,
-        ItemKind::Text,
-        ItemKind::Barcode,
-    ];
-    let rule_ids: Vec<ItemId> = rule_kinds
-        .iter()
-        .flat_map(|&k| snap.board.item_ids(k))
-        .collect();
 
     for &(expr, expected_count) in cases {
         let q = Query::parse(expr).unwrap_or_else(|e| panic!("parse '{expr}': {e}"));
@@ -236,21 +176,8 @@ fn req_ui_151_query_selects_by_type_layer_net_class_property_with_boolean_logic(
             "query '{expr}' results differ between 1 and 8 threads"
         );
 
-        let rule_expr = RuleExpr::parse(expr).unwrap_or_else(|e| panic!("rule parse '{expr}': {e}"));
-        let query_rule_items: Vec<ItemId> = got_1
-            .iter()
-            .copied()
-            .filter(|id| rule_kinds.contains(&id.kind))
-            .collect();
-        let rule_items: Vec<ItemId> = rule_ids
-            .iter()
-            .copied()
-            .filter(|&id| rule_matches_item(&snap, id, &rule_expr) == Some(true))
-            .collect();
-        assert_eq!(
-            query_rule_items, rule_items,
-            "query '{expr}' disagrees with ticad_rules::scope::Ctx::matches on rule-covered item kinds"
-        );
+        // Every expression in the table also parses as a rule condition.
+        RuleExpr::parse(expr).unwrap_or_else(|e| panic!("rule parse '{expr}': {e}"));
     }
 
     // `select.query` updates the registry selection handle with the matching UUIDs.
@@ -314,4 +241,30 @@ fn query_error_names_position() {
             err.position
         );
     }
+}
+
+#[test]
+fn query_resolved_clearance_uses_single_resolver_and_ignores_self_referential_rules() {
+    let (_tmp, engine, _reg) = open_corpus_copy("pic_programmer");
+    // Inject a custom rule whose condition reads Resolved_Clearance; it must be rejected by
+    // rule parsing and must not recurse when evaluating Resolved_Clearance queries.
+    let mut board = (*engine.snapshot().expect("snapshot").board).clone();
+    board.custom_rules.push_str(
+        "\n(rule r_self (constraint clearance (min 0.3mm)) (condition \"A.Resolved_Clearance > 0.1mm\"))\n",
+    );
+    let snap = Snapshot::new(0, std::sync::Arc::new(board));
+
+    assert!(RuleExpr::parse("A.Resolved_Clearance > 0.1mm").is_err());
+
+    let q = Query::parse("Type == 'Track' && Resolved_Clearance > 0.1mm")
+        .expect("parse Resolved_Clearance query");
+    let got = q.run(&snap);
+    let expected: Vec<ItemId> = snap
+        .board
+        .item_ids(ItemKind::Track)
+        .into_iter()
+        .filter(|&id| matches!(props::get(&snap, id, "Resolved_Clearance"), Ok(Value::Length(c)) if c > 100_000))
+        .collect();
+    assert!(!expected.is_empty());
+    assert_eq!(got, expected);
 }

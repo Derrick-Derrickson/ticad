@@ -20,6 +20,7 @@ use ticad_model::item::{ItemId, ItemKind};
 use ticad_model::layer::LayerId;
 use ticad_model::reflect::Value;
 use ticad_rules::scope::{Ctx, Expr as RuleExpr, ScopeError, Subject};
+use ticad_rules::Resolver;
 
 const CHUNK_SIZE: usize = 512;
 
@@ -86,6 +87,7 @@ pub struct Query {
     source: String,
     expr: RuleExpr,
     needs_prims: bool,
+    needs_resolver: bool,
 }
 
 fn has_area_call(e: &RuleExpr) -> bool {
@@ -100,16 +102,28 @@ fn has_area_call(e: &RuleExpr) -> bool {
     }
 }
 
+fn has_resolved_clearance(e: &RuleExpr) -> bool {
+    match e {
+        RuleExpr::Prop(_, name) => name == "Resolved_Clearance",
+        RuleExpr::Call(_, _, args) => args.iter().any(has_resolved_clearance),
+        RuleExpr::Not(x) => has_resolved_clearance(x),
+        RuleExpr::Bin(l, _, r) => has_resolved_clearance(l) || has_resolved_clearance(r),
+        RuleExpr::Str(_) | RuleExpr::Num(_) | RuleExpr::Bool(_) => false,
+    }
+}
+
 impl Query {
     /// Parse a query expression using the rule scope parser, returning a positioned error when
     /// invalid (UIG-114).
     pub fn parse(text: &str) -> Result<Query, QueryError> {
-        let expr = RuleExpr::parse_located(text)?;
-        let needs_prims = has_area_call(&expr);
+        let expr = RuleExpr::parse_query_located(text)?;
+        let needs_resolver = has_resolved_clearance(&expr);
+        let needs_prims = has_area_call(&expr) || needs_resolver;
         Ok(Query {
             source: text.to_owned(),
             expr,
             needs_prims,
+            needs_resolver,
         })
     }
 
@@ -130,13 +144,14 @@ impl Query {
         }
         let expr = &self.expr;
         let needs_prims = self.needs_prims;
+        let resolver = self.needs_resolver.then(|| Resolver::new(&snapshot.board));
         ticad_engine::run_in_pool(|| {
             ids.par_chunks(CHUNK_SIZE)
                 .map(|chunk| {
                     chunk
                         .iter()
                         .copied()
-                        .filter(|&id| eval_item(snapshot, id, expr, needs_prims))
+                        .filter(|&id| eval_item(snapshot, id, expr, needs_prims, resolver.as_ref()))
                         .collect::<Vec<_>>()
                 })
                 .collect::<Vec<_>>()
@@ -382,7 +397,7 @@ fn eval_non_ref(snap: &Snapshot, id: ItemId, e: &RuleExpr) -> Val {
     }
 }
 
-fn eval_item(snap: &Snapshot, id: ItemId, expr: &RuleExpr, needs_prims: bool) -> bool {
+fn eval_item(snap: &Snapshot, id: ItemId, expr: &RuleExpr, needs_prims: bool, resolver: Option<&Resolver>) -> bool {
     if let Some((item, net, layer, prims)) = rule_subject(&snap.board, id, needs_prims) {
         let ctx = Ctx {
             b: &snap.board,
@@ -392,7 +407,7 @@ fn eval_item(snap: &Snapshot, id: ItemId, expr: &RuleExpr, needs_prims: bool) ->
             maybe: None,
             cache: None,
         };
-        return ctx.matches(expr);
+        return ctx.matches_query(expr, resolver);
     }
     eval_non_ref(snap, id, expr).truthy()
 }

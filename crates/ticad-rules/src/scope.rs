@@ -17,13 +17,21 @@ pub fn is_property(name: &str) -> bool {
         T::property(name).is_some()
     }
     BOARD_PROPS.contains(&name)
-        || matches!(name, "Length" | "Area" | "Resolved_Clearance")
+        || matches!(name, "Length" | "Area")
         || in_table::<Track>(name)
         || in_table::<Via>(name)
         || in_table::<Pad>(name)
         || in_table::<Footprint>(name)
         || in_table::<Zone>(name)
         || in_table::<Graphic>(name)
+}
+
+/// Is `name` a query-only property (allowed in object queries, not in DRC rule conditions)?
+///
+/// `Resolved_Clearance` invokes [`crate::Resolver::clearance_bound`], which itself evaluates
+/// custom rule conditions; allowing it inside rule conditions would cause unbounded recursion.
+pub fn is_query_property(name: &str) -> bool {
+    name == "Resolved_Clearance"
 }
 
 /// Parse error with what failed and its character position in the expression (UIG-114).
@@ -57,6 +65,8 @@ pub enum Expr {
 enum Tok {
     Str(String),
     Num(f64),
+    /// Bare numeric literal without a unit suffix (defaults to mm, or mm² when compared to `Area`).
+    Bare(f64),
     Bool(bool),
     Ident(String),
     Op(String),
@@ -69,7 +79,7 @@ impl fmt::Display for Tok {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Tok::Str(s) => write!(f, "'{s}'"),
-            Tok::Num(n) => write!(f, "{n}"),
+            Tok::Num(n) | Tok::Bare(n) => write!(f, "{n}"),
             Tok::Bool(b) => write!(f, "{b}"),
             Tok::Ident(id) => f.write_str(id),
             Tok::Op(op) => f.write_str(op),
@@ -113,15 +123,19 @@ fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), ScopeError> {
             i += 1;
         } else if ch.is_ascii_digit() || (ch == '.' && c.get(i + 1).is_some_and(|d| d.is_ascii_digit())) {
             let mut j = i;
-            while j < c.len() && (c[j].is_alphanumeric() || c[j] == '.') {
+            while j < c.len() && (c[j].is_alphanumeric() || c[j] == '.' || c[j] == '²') {
                 j += 1;
             }
             let t: String = c[i..j].iter().collect();
-            let v = parse_len(&t)
-                .map(|n| n as f64)
-                .or_else(|| t.parse().ok())
-                .ok_or_else(|| ScopeError { message: format!("bad number '{t}'"), position: start })?;
-            out.push(Tok::Num(v));
+            if let Some(area) = parse_area(&t) {
+                out.push(Tok::Num(area));
+            } else if let Ok(bare) = t.parse::<f64>() {
+                out.push(Tok::Bare(bare));
+            } else if let Some(len) = parse_len(&t) {
+                out.push(Tok::Num(len as f64));
+            } else {
+                return Err(ScopeError { message: format!("bad number '{t}'"), position: start });
+            }
             i = j;
         } else if ch.is_alphabetic() || ch == '_' {
             let mut j = i;
@@ -155,12 +169,36 @@ fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), ScopeError> {
     Ok((out, pos))
 }
 
+/// Parse an area literal (`mm2`/`mm²`, `um2`/`um²`, `mil2`/`mil²`, `in2`/`in²`) into nm².
+fn parse_area(s: &str) -> Option<f64> {
+    const MM2: f64 = 1e12;
+    const UM2: f64 = 1e6;
+    const MIL2: f64 = 25_400.0 * 25_400.0;
+    const IN2: f64 = 25_400_000.0 * 25_400_000.0;
+    for (suffix, scale) in [
+        ("mm2", MM2),
+        ("mm²", MM2),
+        ("um2", UM2),
+        ("um²", UM2),
+        ("mil2", MIL2),
+        ("mil²", MIL2),
+        ("in2", IN2),
+        ("in²", IN2),
+    ] {
+        if let Some(v) = s.strip_suffix(suffix) {
+            return v.parse::<f64>().ok().map(|n| n * scale);
+        }
+    }
+    None
+}
+
 struct Parser {
     t: Vec<Tok>,
     pos: Vec<usize>,
     i: usize,
     /// Length of the input in characters: the position of the end of the text.
     end: usize,
+    allow_query_props: bool,
 }
 
 impl Parser {
@@ -197,12 +235,26 @@ impl Parser {
         }
         Ok(l)
     }
+    fn bare_or_unary(&mut self) -> Result<(Expr, Option<f64>), ScopeError> {
+        if let Some(&Tok::Bare(n)) = self.peek() {
+            self.i += 1;
+            return Ok((Expr::Num(n * 1_000_000.0), Some(n)));
+        }
+        Ok((self.unary()?, None))
+    }
     fn cmp(&mut self) -> Result<Expr, ScopeError> {
-        let l = self.unary()?;
+        let (mut l, l_bare) = self.bare_or_unary()?;
         if let Some(Tok::Op(op)) = self.peek().cloned()
             && ["==", "!=", "<", ">", "<=", ">="].contains(&op.as_str()) {
                 self.i += 1;
-                return Ok(Expr::Bin(Box::new(l), op, Box::new(self.unary()?)));
+                let (mut r, r_bare) = self.bare_or_unary()?;
+                let is_area = |e: &Expr| matches!(e, Expr::Prop(_, n) if n == "Area");
+                if is_area(&l) && let Some(n) = r_bare {
+                    r = Expr::Num(n * 1e12);
+                } else if is_area(&r) && let Some(n) = l_bare {
+                    l = Expr::Num(n * 1e12);
+                }
+                return Ok(Expr::Bin(Box::new(l), op, Box::new(r)));
             }
         Ok(l)
     }
@@ -220,6 +272,7 @@ impl Parser {
             }
             Some(Tok::Str(s)) => Ok(Expr::Str(s)),
             Some(Tok::Num(n)) => Ok(Expr::Num(n)),
+            Some(Tok::Bare(n)) => Ok(Expr::Num(n * 1_000_000.0)),
             Some(Tok::Bool(b)) => Ok(Expr::Bool(b)),
             Some(Tok::Ident(id)) => {
                 let (target, name) = match id.split_once('.') {
@@ -244,7 +297,7 @@ impl Parser {
                         return Err(ScopeError { message: "expected ) after args".into(), position: at });
                     }
                     Ok(Expr::Call(target, name, args))
-                } else if is_property(&name) {
+                } else if is_property(&name) || (self.allow_query_props && is_query_property(&name)) {
                     Ok(Expr::Prop(target, name))
                 } else {
                     Err(ScopeError { message: format!("unknown property '{id}'"), position: at })
@@ -257,18 +310,27 @@ impl Parser {
 }
 
 impl Expr {
-    pub fn parse_located(s: &str) -> Result<Expr, ScopeError> {
+    fn parse_with_mode(s: &str, allow_query_props: bool) -> Result<Expr, ScopeError> {
         let (t, pos) = lex(s)?;
         let end = s.chars().count();
         if t.is_empty() {
             return Err(ScopeError { message: "empty expression".into(), position: end });
         }
-        let mut p = Parser { t, pos, i: 0, end };
+        let mut p = Parser { t, pos, i: 0, end, allow_query_props };
         let e = p.or()?;
         if p.i < p.t.len() {
             return Err(p.err("trailing tokens"));
         }
         Ok(e)
+    }
+
+    pub fn parse_located(s: &str) -> Result<Expr, ScopeError> {
+        Self::parse_with_mode(s, false)
+    }
+
+    /// Parse an object query expression, allowing query-only properties such as `Resolved_Clearance`.
+    pub fn parse_query_located(s: &str) -> Result<Expr, ScopeError> {
+        Self::parse_with_mode(s, true)
     }
 
     pub fn parse(s: &str) -> Result<Expr, String> {
@@ -424,12 +486,14 @@ fn ring_area_nm2(pts: &[Point]) -> f64 {
     sum.abs() * 0.5
 }
 
-fn zone_area_mm2(z: &Zone) -> f64 {
+/// Zone area in nm² (`1 mm² = 1e12 nm²`), matching area literals (`mm2`, `mm²`, ...) and
+/// bare-number `Area` comparisons.
+fn zone_area_nm2(z: &Zone) -> f64 {
     if let Some((outer, holes)) = z.outline.split_first() {
         let hole_sum: f64 = holes.iter().map(|h| ring_area_nm2(h)).sum();
-        return ((ring_area_nm2(outer) - hole_sum).max(0.0)) / 1e12;
+        return (ring_area_nm2(outer) - hole_sum).max(0.0);
     }
-    z.fills.iter().map(|(_, pts)| ring_area_nm2(pts)).sum::<f64>() / 1e12
+    z.fills.iter().map(|(_, pts)| ring_area_nm2(pts)).sum::<f64>()
 }
 
 /// Does the condition target the pin pair `pair`? True when it names the pair with
@@ -492,7 +556,7 @@ impl Ctx<'_> {
         }
     }
 
-    fn prop(&self, t: char, name: &str) -> Val {
+    fn prop_with(&self, t: char, name: &str, resolver: Option<&crate::Resolver>) -> Val {
         if self.maybe == Some(t) {
             return Val::Unknown;
         }
@@ -554,12 +618,19 @@ impl Ctx<'_> {
                 _ => Val::Null,
             },
             "Area" => match s.item {
-                ItemRef::ZoneFill { zone, .. } => b.zones.nth(zone as usize).map_or(Val::Null, |z| Val::N(zone_area_mm2(z))),
+                ItemRef::ZoneFill { zone, .. } => b.zones.nth(zone as usize).map_or(Val::Null, |z| Val::N(zone_area_nm2(z))),
                 _ => Val::Null,
             },
-            "Resolved_Clearance" => match s.item {
-                ItemRef::Track(u32::MAX) | ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. } => Val::Null,
-                _ => Val::N(crate::Resolver::new(b).clearance_bound(b, s) as f64),
+            "Resolved_Clearance" => match (resolver, s.item) {
+                (Some(r), item)
+                    if !matches!(
+                        item,
+                        ItemRef::Track(u32::MAX) | ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. }
+                    ) =>
+                {
+                    Val::N(r.clearance_bound(b, s) as f64)
+                }
+                _ => Val::Null,
             },
             _ => self.reflected(s.item, name).map_or(Val::Null, |v| self.value(v)),
         }
@@ -705,22 +776,26 @@ impl Ctx<'_> {
     }
 
     fn eval(&self, e: &Expr) -> Val {
+        self.eval_with(e, None)
+    }
+
+    fn eval_with(&self, e: &Expr, resolver: Option<&crate::Resolver>) -> Val {
         match e {
             Expr::Str(s) => Val::S(s.clone()),
             Expr::Num(n) => Val::N(*n),
             Expr::Bool(b) => Val::B(*b),
-            Expr::Prop(t, n) => self.prop(*t, n),
+            Expr::Prop(t, n) => self.prop_with(*t, n, resolver),
             Expr::Call(t, n, args) => {
-                let a: Vec<Val> = args.iter().map(|x| self.eval(x)).collect();
+                let a: Vec<Val> = args.iter().map(|x| self.eval_with(x, resolver)).collect();
                 self.call(*t, n, &a)
             }
-            Expr::Not(x) => match self.eval(x) {
+            Expr::Not(x) => match self.eval_with(x, resolver) {
                 Val::Unknown => Val::Unknown,
                 v => Val::B(!v.truthy()),
             },
             Expr::Bin(l, op, r) => {
                 if op == "&&" || op == "||" {
-                    let (a, c) = (self.eval(l), self.eval(r));
+                    let (a, c) = (self.eval_with(l, resolver), self.eval_with(r, resolver));
                     let tri = |v: &Val| if *v == Val::Unknown { None } else { Some(v.truthy()) };
                     return match (op.as_str(), tri(&a), tri(&c)) {
                         ("&&", Some(false), _) | ("&&", _, Some(false)) => Val::B(false),
@@ -732,7 +807,7 @@ impl Ctx<'_> {
                 }
                 // `A.ComponentClass == 'pattern'` holds when one of the classes matches.
                 if (op == "==" || op == "!=") && matches!(&**l, Expr::Prop(_, n) if n == "ComponentClass") {
-                    return match (self.eval(l), self.eval(r)) {
+                    return match (self.eval_with(l, resolver), self.eval_with(r, resolver)) {
                         (Val::Unknown, _) | (_, Val::Unknown) => Val::Unknown,
                         (Val::S(list), Val::S(pat)) => {
                             let hit = list.split(',').any(|c| wild_eq(&pat, c));
@@ -742,7 +817,7 @@ impl Ctx<'_> {
                         _ => Val::B(false),
                     };
                 }
-                let (a, c) = (self.eval(l), self.eval(r));
+                let (a, c) = (self.eval_with(l, resolver), self.eval_with(r, resolver));
                 if a == Val::Unknown || c == Val::Unknown {
                     return Val::Unknown;
                 }
@@ -805,12 +880,17 @@ impl Ctx<'_> {
 
     /// KiCad evaluates two-item conditions for (A,B) and then (B,A).
     pub fn matches(&self, e: &Expr) -> bool {
-        if self.eval(e).truthy() {
+        self.matches_query(e, None)
+    }
+
+    /// Evaluate a query expression with an optional shared [`crate::Resolver`] for `Resolved_Clearance`.
+    pub fn matches_query(&self, e: &Expr, resolver: Option<&crate::Resolver>) -> bool {
+        if self.eval_with(e, resolver).truthy() {
             return true;
         }
         if let Some(bb) = self.bb {
             let sw = Ctx { b: self.b, a: bb, bb: Some(self.a), layer: self.layer, cache: self.cache, maybe: None };
-            return sw.eval(e).truthy();
+            return sw.eval_with(e, resolver).truthy();
         }
         false
     }
@@ -846,5 +926,22 @@ mod tests {
         assert_eq!(rules[0].name, "ok");
         assert_eq!(errors.len(), 1);
         assert!(errors[0].contains("\"bad\"") && errors[0].contains("unknown property 'A.Parent'"), "{}", errors[0]);
+    }
+    #[test]
+    fn resolved_clearance_is_rejected_in_rule_conditions_and_does_not_recurse() {
+        let src = "(version 1)\n(rule \"r\" (constraint clearance (min 0.3mm)) (condition \"A.Resolved_Clearance > 0.1mm\"))";
+        let (rules, errors) = crate::file::parse_rules_checked(src);
+        assert!(rules.is_empty(), "rule reading Resolved_Clearance must be dropped");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("unknown property 'A.Resolved_Clearance'"), "{}", errors[0]);
+
+        let mut b = Board::default();
+        b.custom_rules = src.into();
+        let r = crate::Resolver::new(&b);
+        let sub = Subject { item: ItemRef::Track(0), net: NetId::NONE, prims: &[] };
+        assert_eq!(r.clearance_bound(&b, sub), b.rules.clearance.max(b.rules.min_clearance).max(b.rules.min_hole_clearance));
+
+        // Query parser accepts Resolved_Clearance.
+        assert!(Expr::parse_query_located("A.Resolved_Clearance > 0.1mm").is_ok());
     }
 }
