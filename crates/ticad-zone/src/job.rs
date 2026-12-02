@@ -14,8 +14,9 @@ use ticad_core::jobs::JobCtx;
 use ticad_core::ops::Op;
 use ticad_core::pipeline::Stage;
 use ticad_core::snapshot::{Part, Snapshot};
-use ticad_geom::par::Cancelled;
+use ticad_geom::par::{Cancelled, TaskCtx};
 use ticad_model::{Board, LayerId, Rect, Zone};
+use ticad_rules::Resolver;
 
 use crate::{fill_selected_core, STRIP_SPAN};
 
@@ -57,12 +58,17 @@ pub fn out_of_date(snapshot: &Snapshot) -> Vec<ZoneId> {
 /// Fill the chosen `zones` on `snapshot` with progress and cancellation between tasks, returning
 /// `Op::SetZoneFills` operations for one commit.
 pub fn fill(snapshot: &Snapshot, zones: &[ZoneId], ctx: &JobCtx) -> Result<Vec<Op>, Cancelled> {
+    fill_in(snapshot, zones, &ctx.tasks())
+}
+
+/// Fill the chosen `zones` on `snapshot` through an explicit [`TaskCtx`], returning
+/// `Op::SetZoneFills` operations for one commit.
+pub fn fill_in(snapshot: &Snapshot, zones: &[ZoneId], tasks: &dyn TaskCtx) -> Result<Vec<Op>, Cancelled> {
     if zones.is_empty() {
         return Ok(Vec::new());
     }
     let selected: BTreeSet<&str> = zones.iter().map(String::as_str).collect();
-    let tasks = ctx.tasks();
-    let (fills, _) = fill_selected_core(&snapshot.board, Some(&selected), STRIP_SPAN, &tasks)?;
+    let (fills, _) = fill_selected_core(&snapshot.board, Some(&selected), STRIP_SPAN, tasks)?;
     let ops = snapshot
         .board
         .zones
@@ -96,7 +102,8 @@ impl Stage for ZoneStage {
 /// The state of one zone while the events are replayed.
 struct Track<'a> {
     zone: &'a Zone,
-    /// The zone's outline grown by its clearance: a change within it can knock the fill back.
+    /// The zone's outline grown by the largest applicable clearance: a change within it can knock
+    /// the fill back.
     reach: Rect,
     stale: bool,
     filled_at: Option<u64>,
@@ -106,6 +113,8 @@ struct Track<'a> {
 
 /// The stale state after the events of `dirty` on `b`, given the state `prev` published before them.
 fn update(b: &Board, dirty: &ChangeSet, prev: &Stale) -> Stale {
+    let res = Resolver::new(b);
+    let max_reach = res.max_clearance(b).max(res.max_edge_clearance(b));
     let mut zs: Vec<Track> = b
         .zones
         .iter()
@@ -117,7 +126,7 @@ fn update(b: &Board, dirty: &ChangeSet, prev: &Stale) -> Stale {
             }
             Track {
                 zone: z,
-                reach: outline.inflate(z.clearance),
+                reach: outline.inflate(z.clearance.max(max_reach)),
                 stale: prev.zones.contains(&z.uuid),
                 filled_at: prev.filled_at.get(&z.uuid).copied(),
                 replaced: prev.replaced.get(&z.uuid).cloned(),
@@ -141,7 +150,7 @@ fn update(b: &Board, dirty: &ChangeSet, prev: &Stale) -> Stale {
                 }
             }
             Event::Whole => zs.iter_mut().for_each(|t| t.stale = true),
-            Event::Refill { uuid, old, new } => {
+            Event::Refill { rev, uuid, old, new } => {
                 if let Some(t) = zs.iter_mut().find(|t| t.zone.uuid == *uuid) {
                     // Undoing a refill that cleared a mark restores the stale fills: stale again.
                     if t.replaced.as_ref().is_some_and(|r| Arc::ptr_eq(r, new)) {
@@ -153,7 +162,7 @@ fn update(b: &Board, dirty: &ChangeSet, prev: &Stale) -> Stale {
                             t.stale = false;
                         }
                         t.prev_filled_at = t.filled_at;
-                        t.filled_at = Some(dirty.rev);
+                        t.filled_at = Some(*rev);
                     }
                 }
             }

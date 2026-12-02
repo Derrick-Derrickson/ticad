@@ -20,8 +20,9 @@ pub enum Event {
     Area { layer: LayerId, area: Rect },
     /// The nets whose membership changed: items added or removed, or moved from one net to another.
     Members(BTreeSet<String>),
-    /// A zone's fills were replaced, from `old` to `new` (the `Arc`s the zone held on each side).
-    Refill { uuid: String, old: Fills, new: Fills },
+    /// A zone's fills were replaced, from `old` to `new` (the `Arc`s the zone held on each side),
+    /// at commit revision `rev`.
+    Refill { rev: u64, uuid: String, old: Fills, new: Fills },
     /// The whole board may have changed.
     Whole,
 }
@@ -147,7 +148,7 @@ impl ChangeSet {
             Op::SetZoneFills { uuid, fills } => {
                 self.modified.push(ItemRef::new(ItemKind::Zone, uuid.as_str()));
                 if let Op::SetZoneFills { fills: old, .. } = inv {
-                    self.events.push(Event::Refill { uuid: uuid.clone(), old: old.clone(), new: fills.clone() });
+                    self.events.push(Event::Refill { rev: self.rev, uuid: uuid.clone(), old: old.clone(), new: fills.clone() });
                 }
                 if let Some(z) = b.zones.iter().find(|z| z.uuid == *uuid) {
                     insert_name(&mut self.nets, b.net_name(z.net));

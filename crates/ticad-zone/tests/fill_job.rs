@@ -1,9 +1,11 @@
 //! Zone fill as a cancellable job with fill revision stamps (T2.407).
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use ticad_core::jobs::{JobClass, Jobs};
@@ -11,7 +13,7 @@ use ticad_core::ops::Op;
 use ticad_core::pipeline::Pipeline;
 use ticad_core::session::Session;
 use ticad_core::snapshot::Snapshot;
-use ticad_geom::par::Cancelled;
+use ticad_geom::par::{Cancelled, TaskCtx};
 use ticad_model::padstack::Padstack;
 use ticad_model::{
     Board, Drill, Footprint, Graphic, GraphicGeom, Keepout, LayerId, LayerSet, NetId, Pad,
@@ -219,14 +221,49 @@ const CORPUS: &[&str] = &[
     "stickhub/StickHub.kicad_pcb",
 ];
 
+struct ThreadCountingCtx<'a> {
+    inner: &'a dyn TaskCtx,
+    threads: Mutex<HashSet<ThreadId>>,
+}
+
+impl<'a> ThreadCountingCtx<'a> {
+    fn new(inner: &'a dyn TaskCtx) -> Self {
+        Self { inner, threads: Mutex::new(HashSet::new()) }
+    }
+}
+
+impl TaskCtx for ThreadCountingCtx<'_> {
+    fn cancelled(&self) -> bool {
+        self.inner.cancelled()
+    }
+
+    fn yield_point(&self) {
+        self.inner.yield_point();
+    }
+
+    fn scheduled(&self) -> bool {
+        self.inner.scheduled()
+    }
+
+    fn run_tasks(&self, n: usize, f: &(dyn Fn(usize) + Sync)) {
+        self.inner.run_tasks(n, &|i| {
+            self.threads.lock().unwrap().insert(std::thread::current().id());
+            f(i);
+        });
+    }
+}
+
 // req: REQ_RTE_146
 #[test]
 fn req_rte_146_fill_uses_several_threads_and_is_identical_at_1_2_4_8() {
+    let mut saw_corpus = false;
+    let mut max_threads_at_4 = 0usize;
     for rel in CORPUS {
         let Some(path) = corpus(rel) else {
             eprintln!("corpus board {rel} not found, skipping");
             continue;
         };
+        saw_corpus = true;
         let (b, _) = ticad_model::load(&path).unwrap();
         let zone_ids: Vec<String> = b
             .zones
@@ -236,25 +273,38 @@ fn req_rte_146_fill_uses_several_threads_and_is_identical_at_1_2_4_8() {
             .collect();
         let snap = Arc::new(Snapshot::new(0, Arc::new(b)));
 
-        let run_with = |threads: usize| -> (u64, usize) {
+        let run_with = |threads: usize| -> ((u64, usize), usize) {
             let jobs = Jobs::new(threads);
             let snap = snap.clone();
             let ids = zone_ids.clone();
-            let ops = jobs
+            let (ops, used_threads) = jobs
                 .spawn(JobClass::Foreground, "fill-par", move |ctx| {
-                    ticad_zone::job::fill(&snap, &ids, ctx)
+                    let tasks = ctx.tasks();
+                    let counting = ThreadCountingCtx::new(&tasks);
+                    let ops = ticad_zone::job::fill_in(&snap, &ids, &counting)?;
+                    Ok::<_, Cancelled>((ops, counting.threads.lock().unwrap().len()))
                 })
                 .recv()
                 .unwrap()
                 .unwrap()
                 .unwrap();
-            ops_hash(&ops)
+            (ops_hash(&ops), used_threads)
         };
 
-        let one = run_with(1);
+        let (one, _) = run_with(1);
         for threads in [2, 4, 8] {
-            assert_eq!(run_with(threads), one, "{rel} at {threads} threads");
+            let (hash, used) = run_with(threads);
+            assert_eq!(hash, one, "{rel} at {threads} threads");
+            if threads == 4 {
+                max_threads_at_4 = max_threads_at_4.max(used);
+            }
         }
+    }
+    if saw_corpus {
+        assert!(
+            max_threads_at_4 > 1,
+            "expected fill with Jobs::new(4) to run on > 1 thread, saw {max_threads_at_4}"
+        );
     }
 }
 
@@ -515,4 +565,55 @@ fn req_rul_101_widened_dependencies_mark_zone_out_of_date() {
     };
     s.apply(vec![Op::Add(ticad_model::Item::Footprint(fp))]).unwrap();
     assert_eq!(ticad_zone::job::out_of_date(&wait_pipeline(&s)), vec!["z-1".to_string()]);
+
+    // Refill z-1, then add an Edge.Cuts segment 0.35 mm outside z-1's outline: outside
+    // z-1.clearance (0.25 mm), but inside rules.min_copper_edge_clearance (0.50 mm).
+    fill_zones_via_job(&mut s, &["z-1".into()]);
+    assert!(ticad_zone::job::out_of_date(&wait_pipeline(&s)).is_empty());
+    s.apply(vec![Op::Add(ticad_model::Item::Graphic(line_graphic(
+        LayerId::EDGE_CUTS,
+        Point::new(1_650_000, 5_000_000),
+        Point::new(1_650_000, 10_000_000),
+        100_000,
+        "edge-near-z1",
+    )))])
+    .unwrap();
+    assert_eq!(ticad_zone::job::out_of_date(&wait_pipeline(&s)), vec!["z-1".to_string()]);
+}
+
+// req: REQ_RUL_101
+#[test]
+fn filled_at_stamp_equals_refill_rev_when_batched_with_later_edit() {
+    let mut s = make_synthetic_session();
+    fill_zones_via_job(&mut s, &["z-1".into(), "z-2".into()]);
+    let refill_rev = s.snapshot().rev;
+
+    // Apply a later edit before waiting on the pipeline so both commits are processed in one
+    // pipeline batch.
+    s.apply(vec![Op::AddTrack(Track {
+        geom: TrackGeom::Segment {
+            a: Point::new(13_000_000, 10_000_000),
+            b: Point::new(16_000_000, 10_000_000),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: NetId(0),
+        locked: false,
+        uuid: "t-in-z2".into(),
+    })])
+    .unwrap();
+    let batch_rev = s.snapshot().rev;
+    assert!(batch_rev > refill_rev);
+
+    let snap = wait_pipeline(&s);
+    assert_eq!(
+        ticad_zone::job::filled_at_in(&snap).and_then(|m| m.get("z-1").copied()),
+        Some(refill_rev),
+        "filled_at must record the refill commit's revision, not the batch's newest revision"
+    );
+    assert_eq!(
+        ticad_zone::job::filled_at_in(&snap).and_then(|m| m.get("z-2").copied()),
+        Some(refill_rev),
+    );
+    assert_eq!(ticad_zone::job::out_of_date(&snap), vec!["z-2".to_string()]);
 }
