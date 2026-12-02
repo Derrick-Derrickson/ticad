@@ -25,6 +25,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
+use crate::a11y::{FocusManager, FrameRegions};
 use crate::latency::{DEFAULT_PROBE_CAPACITY, ShellLatency};
 use crate::live::{Live, Remote};
 use crate::tokens::{PortalColorScheme, ThemeMode, ThemeResolver, Tokens};
@@ -94,6 +95,8 @@ pub struct ShellState {
     prefs_handle: Option<PrefsHandle>,
     pub antialiasing: Antialiasing,
     pub frame_ms: f32,
+    pub active_tool: String,
+    pub selection_count: usize,
 }
 
 impl ShellState {
@@ -182,6 +185,8 @@ impl ShellState {
             prefs_handle,
             antialiasing,
             frame_ms: 0.0,
+            active_tool: crate::tr!("tool-select", context: "Default active tool name"),
+            selection_count: 0,
         }
     }
 
@@ -329,6 +334,7 @@ pub struct Shell {
     status_bar_slot: Option<RegionSlot>,
     canvas_overlay_slot: Option<CanvasOverlaySlot>,
     pub regions: RegionRects,
+    pub(crate) frame_regions: FrameRegions,
     pub latency: ShellLatency,
     pub palette: crate::palette::CommandPalette,
 }
@@ -366,6 +372,7 @@ impl Shell {
             status_bar_slot: None,
             canvas_overlay_slot: None,
             regions: RegionRects::default(),
+            frame_regions: FrameRegions::default(),
             latency,
             palette: crate::palette::CommandPalette::new(),
         }
@@ -500,6 +507,7 @@ impl Shell {
         root: &mut egui::Ui,
         canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     ) -> (Option<(u32, u32)>, Option<View>, bool) {
+        self.frame_regions = FrameRegions::default();
         let chrome_fill = self.state.ui_tokens.bg_window;
         let bar_alt = self.state.ui_tokens.bg_window_alt;
         let view_fill = self.state.ui_tokens.bg_view;
@@ -514,55 +522,100 @@ impl Shell {
             .exact_size(24.0)
             .frame(bar_frame(chrome_fill))
             .show(root, |ui| {
-                if let Some(slot) = &mut self.menubar_slot {
-                    slot(ui, &mut self.state);
-                }
+                let inner = ui.scope(|ui| {
+                    if let Some(slot) = &mut self.menubar_slot {
+                        slot(ui, &mut self.state);
+                    }
+                });
+                crate::a11y::label_response(
+                    &inner.response,
+                    egui::accesskit::Role::MenuBar,
+                    crate::tr!("region-menubar", context: "Accessible name for the menu bar"),
+                );
+                inner.response.id
             });
         self.regions.menubar = Some(r.response.rect);
+        self.frame_regions.menubar = Some(r.inner);
 
         // 2. Main toolbar (UIG-007)
         let r = egui::Panel::top("toolbar")
             .exact_size(28.0)
             .frame(bar_frame(bar_alt))
             .show(root, |ui| {
-                if let Some(slot) = &mut self.toolbar_slot {
-                    slot(ui, &mut self.state);
-                }
+                let inner = ui.scope(|ui| {
+                    if let Some(slot) = &mut self.toolbar_slot {
+                        slot(ui, &mut self.state);
+                    }
+                });
+                crate::a11y::label_response(
+                    &inner.response,
+                    egui::accesskit::Role::Toolbar,
+                    crate::tr!("region-toolbar", context: "Accessible name for the main toolbar"),
+                );
+                inner.response.id
             });
         self.regions.toolbar = Some(r.response.rect);
+        self.frame_regions.toolbar = Some(r.inner);
 
         // 3. Tool options bar (UIG-007, UIG-012: present even when empty)
         let r = egui::Panel::top("tool_options")
             .exact_size(26.0)
             .frame(bar_frame(bar_alt))
             .show(root, |ui| {
-                if let Some(slot) = &mut self.tool_options_slot {
-                    slot(ui, &mut self.state);
-                }
+                let inner = ui.scope(|ui| {
+                    if let Some(slot) = &mut self.tool_options_slot {
+                        slot(ui, &mut self.state);
+                    }
+                });
+                crate::a11y::label_response(
+                    &inner.response,
+                    egui::accesskit::Role::Toolbar,
+                    crate::tr!("region-tool-options", context: "Accessible name for the tool options bar"),
+                );
+                inner.response.id
             });
         self.regions.tool_options = Some(r.response.rect);
+        self.frame_regions.tool_options = Some(r.inner);
 
         // 4. Status bar at the very bottom (UIG-007)
         let r = egui::Panel::bottom("status_bar")
             .exact_size(22.0)
             .frame(bar_frame(chrome_fill))
             .show(root, |ui| {
-                if let Some(slot) = &mut self.status_bar_slot {
-                    slot(ui, &mut self.state);
-                }
+                let inner = ui.scope(|ui| {
+                    if let Some(slot) = &mut self.status_bar_slot {
+                        slot(ui, &mut self.state);
+                    }
+                });
+                crate::a11y::label_response(
+                    &inner.response,
+                    egui::accesskit::Role::Status,
+                    crate::tr!("region-status-bar", context: "Accessible name for the status bar"),
+                );
+                inner.response.id
             });
         self.regions.status_bar = Some(r.response.rect);
+        self.frame_regions.status_bar = Some(r.inner);
 
         // 5. Command line immediately above the status bar (UIG-007, UIG-014)
         let r = egui::Panel::bottom("command_line")
             .exact_size(24.0)
             .frame(bar_frame(view_fill))
             .show(root, |ui| {
-                if let Some(slot) = &mut self.command_line_slot {
-                    slot(ui, &mut self.state);
-                }
+                let inner = ui.scope(|ui| {
+                    if let Some(slot) = &mut self.command_line_slot {
+                        slot(ui, &mut self.state);
+                    }
+                });
+                crate::a11y::label_response(
+                    &inner.response,
+                    egui::accesskit::Role::Region,
+                    crate::tr!("region-command-line", context: "Accessible name for the command line"),
+                );
+                inner.response.id
             });
         self.regions.command_line = Some(r.response.rect);
+        self.frame_regions.command_line = Some(r.inner);
 
         // 6. Bottom dock band spanning full width above the command line (UIG-007).
         if let Some(bottom_tree) = &mut self.bottom_tree {
@@ -580,6 +633,8 @@ impl Shell {
                 view_changed: &mut bottom_view_changed,
                 canvas_rect: &mut bottom_canvas_rect,
                 overlay_slot: &mut self.canvas_overlay_slot,
+                frame_regions: &mut self.frame_regions,
+                is_bottom: true,
             };
             let r = egui::Panel::bottom("bottom_dock")
                 .resizable(true)
@@ -590,8 +645,15 @@ impl Shell {
                     bottom_tree.ui(&mut behavior, ui);
                 });
             self.regions.bottom_dock = Some(r.response.rect);
+            self.frame_regions.bottom_dock = Some(r.response.id);
+            crate::a11y::label_response(
+                &r.response,
+                egui::accesskit::Role::Region,
+                crate::tr!("region-bottom-dock", context: "Accessible name for the bottom dock area"),
+            );
         } else {
             self.regions.bottom_dock = None;
+            self.frame_regions.bottom_dock = None;
         }
 
         // 7. Vertical toolbox on the leading edge of the central row (UIG-007, UIG-011)
@@ -599,11 +661,20 @@ impl Shell {
             .exact_size(38.0)
             .frame(bar_frame(bar_alt))
             .show(root, |ui| {
-                if let Some(slot) = &mut self.toolbox_slot {
-                    slot(ui, &mut self.state);
-                }
+                let inner = ui.scope(|ui| {
+                    if let Some(slot) = &mut self.toolbox_slot {
+                        slot(ui, &mut self.state);
+                    }
+                });
+                crate::a11y::label_response(
+                    &inner.response,
+                    egui::accesskit::Role::Toolbar,
+                    crate::tr!("region-toolbox", context: "Accessible name for the toolbox"),
+                );
+                inner.response.id
             });
         self.regions.toolbox = Some(r.response.rect);
+        self.frame_regions.toolbox = Some(r.inner);
 
         // 8. Central row (`egui_tiles`) holding the canvas and center/trailing dockable panels.
         let mut want_canvas = None;
@@ -624,12 +695,20 @@ impl Shell {
                     view_changed: &mut view_changed,
                     canvas_rect: &mut canvas_rect,
                     overlay_slot: &mut self.canvas_overlay_slot,
+                    frame_regions: &mut self.frame_regions,
+                    is_bottom: false,
                 };
                 self.tree.ui(&mut behavior, ui);
             });
         if self.regions.dock_area.is_none() {
             self.regions.dock_area = Some(dock_resp.response.rect);
         }
+        self.frame_regions.dock_area = Some(dock_resp.response.id);
+        crate::a11y::label_response(
+            &dock_resp.response,
+            egui::accesskit::Role::Region,
+            crate::tr!("region-dock-area", context: "Accessible name for the central workspace"),
+        );
         self.regions.canvas = canvas_rect;
 
         (want_canvas, view_for_draw, view_changed)
@@ -645,6 +724,8 @@ struct DockBehavior<'a> {
     view_changed: &'a mut bool,
     canvas_rect: &'a mut Option<egui::Rect>,
     overlay_slot: &'a mut Option<CanvasOverlaySlot>,
+    frame_regions: &'a mut FrameRegions,
+    is_bottom: bool,
 }
 
 impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
@@ -676,6 +757,16 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
         match pane {
             Pane::Canvas => {
                 let out = crate::canvas::canvas_ui(ui, self.state, self.canvas_tex, self.overlay_slot);
+                if out.response.clicked() {
+                    out.response.request_focus();
+                }
+                crate::a11y::label_canvas(
+                    &out.response,
+                    &self.state.active_tool,
+                    self.state.selection_count,
+                );
+                self.frame_regions.canvas = Some(out.response.id);
+                self.frame_regions.canvas_rect = Some(out.rect);
                 *self.canvas_rect = Some(out.rect);
                 *self.want_canvas = out.want_px;
                 *self.view_for_draw = out.view;
@@ -683,7 +774,21 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
             }
             Pane::Panel(id) => {
                 if let Some(panel) = self.panels.get_mut(id) {
-                    panel.ui(ui, self.state);
+                    let title = panel.title().to_owned();
+                    let resp = ui.scope(|ui| {
+                        panel.ui(ui, self.state);
+                    });
+                    crate::a11y::label_response(
+                        &resp.response,
+                        egui::accesskit::Role::Region,
+                        title,
+                    );
+                    let entry = (id.clone(), resp.response.id);
+                    if self.is_bottom {
+                        self.frame_regions.bottom_panels.push(entry);
+                    } else {
+                        self.frame_regions.trailing_panels.push(entry);
+                    }
                 }
             }
         }
@@ -747,6 +852,7 @@ pub(crate) struct Core {
     canvas: crate::canvas::CanvasRenderer,
     pub(crate) canvas_dirty: bool,
     last_frame_texts: Vec<String>,
+    focus: FocusManager,
     pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
 }
 
@@ -773,6 +879,7 @@ impl Core {
         initial_mode: ThemeMode,
     ) -> Self {
         let egui_ctx = egui::Context::default();
+        egui_ctx.enable_accesskit();
         Tokens::for_theme(initial_mode).apply(&egui_ctx);
         let egui_renderer = egui_wgpu::Renderer::new(
             &gpu.device,
@@ -786,6 +893,7 @@ impl Core {
             canvas: crate::canvas::CanvasRenderer::new(),
             canvas_dirty: false,
             last_frame_texts: Vec::new(),
+            focus: FocusManager::default(),
             last_accesskit_update: None,
         }
     }
@@ -793,7 +901,7 @@ impl Core {
     fn run(
         &mut self,
         shell: &mut Shell,
-        raw: egui::RawInput,
+        mut raw: egui::RawInput,
         target_view: &wgpu::TextureView,
         size: [u32; 2],
     ) -> (egui::PlatformOutput, bool) {
@@ -804,6 +912,7 @@ impl Core {
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
+        self.focus.preprocess_input(&self.egui_ctx, &mut raw);
         let canvas_tex = self.canvas.texture();
         let mut want_canvas: Option<(u32, u32)> = None;
         let mut view_for_draw: Option<View> = None;
@@ -829,13 +938,22 @@ impl Core {
             shell
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
+            self.focus.paint_focus_ring(
+                root.ctx(),
+                &shell.state.ui_tokens,
+                shell.frame_regions.canvas,
+                shell.frame_regions.canvas_rect,
+            );
             if shell.latency.overlay_visible() {
                 shell
                     .latency
                     .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
             }
         });
-        self.last_accesskit_update = out.platform_output.accesskit_update.take();
+        if let Some(update) = out.platform_output.accesskit_update.take() {
+            self.focus.update_from_accesskit(&shell.frame_regions, &update);
+            self.last_accesskit_update = Some(update);
+        }
 
         let scene = shell.state.scene_for_draw(&self.gpu);
         let snap_rev = shell.state.snapshot.as_ref().map(|s| s.rev);
@@ -1252,6 +1370,30 @@ impl HeadlessShell {
 
     pub fn visible_strings(&self) -> &[String] {
         &self.core.last_frame_texts
+    }
+
+    pub fn accesskit_update(&self) -> Option<&egui::accesskit::TreeUpdate> {
+        self.core.last_accesskit_update.as_ref()
+    }
+
+    pub fn focused_id(&self) -> Option<egui::Id> {
+        self.core.egui_ctx.memory(|m| m.focused())
+    }
+
+    pub fn focused_accesskit_node(&self) -> Option<&egui::accesskit::Node> {
+        let update = self.accesskit_update()?;
+        let target = self
+            .focused_id()
+            .map_or(update.focus, |id| id.accesskit_id());
+        update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == target)
+            .map(|(_, node)| node)
+    }
+
+    pub fn keyboard_focus_visible(&self) -> bool {
+        self.core.focus.keyboard_focus_visible()
     }
 
     pub fn frames_presented(&self) -> u64 {

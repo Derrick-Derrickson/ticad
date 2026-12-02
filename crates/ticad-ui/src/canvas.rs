@@ -19,6 +19,7 @@ pub(crate) struct CanvasFrameOutput {
     pub view: Option<View>,
     pub view_changed: bool,
     pub rect: egui::Rect,
+    pub response: egui::Response,
 }
 
 #[derive(Clone, PartialEq)]
@@ -299,6 +300,7 @@ pub(crate) fn canvas_ui(
         view,
         view_changed,
         rect,
+        response,
     }
 }
 
