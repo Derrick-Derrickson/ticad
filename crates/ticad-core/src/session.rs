@@ -509,13 +509,15 @@ impl Session {
         if group.is_empty() {
             return Ok(());
         }
-        let (inv, changes) = self.apply_group(group, override_lock)?;
+        let (inv, mut changes) = self.apply_group(group, override_lock)?;
         let nets = self.new_net_names();
+        let resolved_title = title.map_or_else(|| label(&inv), str::to_owned);
+        changes.title = resolved_title.clone();
+        changes.author = self.user;
         if self.scope_depth > 0 {
             self.scope.push(ScopedCommit { inv, nets, touched: touched_of(&changes) });
         } else {
-            let title = title.map_or_else(|| label(&inv), str::to_owned);
-            self.hist.push(title, self.user, inv, nets, touched_of(&changes), Kind::Change);
+            self.hist.push(resolved_title, self.user, inv, nets, touched_of(&changes), Kind::Change);
         }
         self.touch(changes);
         Ok(())
@@ -551,6 +553,7 @@ impl Session {
                     let after = op_bounds(&self.board, &i);
                     feeds |= feeds_tables(&applied);
                     changes.record(&self.board, &applied, &i, union_bounds(before, after));
+                    changes.ops.push(applied.clone());
                     if let Some(log) = self.log.as_mut() {
                         log.push(applied);
                     }
@@ -632,8 +635,10 @@ impl Session {
         // Names interned since history last moved belong to no entry: drop them first.
         self.board.truncate_nets(self.net_mark);
         // Undoing or redoing an already-applied history entry is never lock-gated.
-        let (inv, changes) = self.apply_group(flip, true)?;
+        let (inv, mut changes) = self.apply_group(flip, true)?;
         let nets = self.new_net_names();
+        changes.title = title.clone();
+        changes.author = user;
         self.hist.push(title, user, inv, nets, touched_of(&changes), kind);
         self.touch(changes);
         Ok(())
@@ -749,6 +754,7 @@ impl Session {
                 let after = op_bounds(&self.board, &i);
                 feeds |= feeds_tables(&applied);
                 changes.record(&self.board, &applied, &i, union_bounds(before, after));
+                changes.ops.push(applied.clone());
                 if let Some(log) = self.log.as_mut() {
                     log.push(applied);
                 }
@@ -782,9 +788,12 @@ impl Session {
             return false;
         }
         let Some((i, g, nets)) = self.hist.step_back() else { return false };
+        let entry_title = self.hist.commit(i).entry.title.clone();
         // Names interned since the last commit belong to no entry: drop them first.
         self.board.truncate_nets(self.net_mark);
-        let (inv, changes) = self.replay(g);
+        let (inv, mut changes) = self.replay(g);
+        changes.title = format!("Undo {entry_title}");
+        changes.author = self.user;
         // The names this commit interned leave the net table with it.
         self.board.truncate_nets(self.board.nets.len().saturating_sub(nets.len()));
         self.net_mark = self.board.nets.len();
@@ -798,12 +807,15 @@ impl Session {
             return false;
         }
         let Some((i, g, nets)) = self.hist.step_forward() else { return false };
+        let entry_title = self.hist.commit(i).entry.title.clone();
         self.board.truncate_nets(self.net_mark);
         // The same names, in the same order, so they get the ids the commit's operations use.
         for n in &nets {
             self.board.intern_net(n);
         }
-        let (inv, changes) = self.replay(g);
+        let (inv, mut changes) = self.replay(g);
+        changes.title = format!("Redo {entry_title}");
+        changes.author = self.user;
         self.net_mark = self.board.nets.len();
         self.hist.put(i, inv);
         self.touch(changes);
@@ -929,7 +941,7 @@ impl Session {
             return Err(SessionError(format!("not saved, the board has changes this save cannot write:\n{}", refused.join("\n"))));
         }
         let s = self.to_kicad_string();
-        std::fs::write(&p, s).map_err(|e| SessionError(format!("write {}: {e}", p.display())))?;
+        write_atomic_file(&p, s.as_bytes()).map_err(|e| SessionError(format!("write {}: {e}", p.display())))?;
         let own = Some(&p) == self.path.as_ref();
         // The netclasses are written to the project file when they changed since it was last
         // written; otherwise the project file is copied alongside if saving elsewhere.
@@ -1036,6 +1048,26 @@ fn label(inv: &[Op]) -> String {
     } else {
         parts.join(" ")
     }
+}
+
+fn write_atomic_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("board");
+    let tmp = parent.join(format!(".{name}.tmp-{}", std::process::id()));
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.flush()?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    ticad_platform::sync_dir(parent)?;
+    Ok(())
 }
 
 fn union_bounds(a: Option<ticad_model::Rect>, b: Option<ticad_model::Rect>) -> Option<ticad_model::Rect> {

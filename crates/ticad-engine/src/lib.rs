@@ -69,6 +69,7 @@ pub mod clipboard;
 pub mod command;
 pub mod eco;
 pub mod handle;
+pub mod journal_writer;
 pub mod pipeline;
 pub mod setup;
 pub mod silk;
@@ -195,6 +196,8 @@ pub struct Engine {
     pub group_scope: Vec<String>,
     /// Last planned netlist ECO awaiting `netlist.apply`, if any.
     pub pending_eco: Option<eco::Eco>,
+    /// Background commit journal writer for the open board file, if any.
+    journal: Option<journal_writer::JournalWriter>,
 }
 
 /// A command's answer that is still being computed on a worker. `wait` blocks (on the handle's
@@ -286,7 +289,7 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, journal: None, undo_depth: usize::MAX }
     }
 
     /// Use `jobs` as this engine's scheduler instead of the process's shared one (an embedder with
@@ -320,10 +323,18 @@ impl Engine {
 
     // ------------------------------------------------------------------ board
     pub fn open(&mut self, path: &Path) -> R<String> {
+        self.journal = None;
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        let board_bytes = std::fs::read(path).map_err(|e| EngineError(format!("read {}: {e}", path.display())))?;
+        let hash = ticad_project::board_hash(&board_bytes);
         let mut s = install_carrying_uuids(&jobs, || Session::open(path)).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
+        let rx = s.subscribe();
+        let rev = s.rev();
         self.install(s)?;
+        if let Ok(jw) = journal_writer::JournalWriter::start(path.to_path_buf(), hash, rev, rx) {
+            self.journal = Some(jw);
+        }
         // Snapshot existing violations (skipped on very large boards, where it is slow).
         let ix = self.item_index()?;
         let idx = ix.copper();
@@ -360,13 +371,49 @@ impl Engine {
     pub fn save(&mut self, path: Option<&Path>) -> R<String> {
         let p = self.s_mut()?.save(path).map_err(|e| EngineError(e.0))?;
         let saved_text = self.s()?.to_kicad_string();
+        let rev = self.s()?.rev();
         let mut out = format!("saved {}", p.display());
+        if let Some(jw) = &self.journal
+            && let Ok(disk_bytes) = std::fs::read(&p)
+        {
+            let hash = ticad_project::board_hash(&disk_bytes);
+            if let Err(e) = jw.compact(hash, rev) {
+                out.push_str(&format!("\nWARNING: journal compaction failed: {e}"));
+            }
+        }
         if let Err(e) = ticad_project::History::open(&p)
             .and_then(|h| h.record(&saved_text, ticad_project::HistoryKind::Save))
         {
             out.push_str(&format!("\nWARNING: local history not recorded: {e}"));
         }
         Ok(out)
+    }
+
+    /// Flush all pending commits to the recovery journal and fsync.
+    pub fn flush_journal(&self) {
+        if let Some(jw) = &self.journal {
+            jw.flush();
+        }
+    }
+
+    /// Current size in bytes of the active recovery journal (for status bar details).
+    pub fn journal_size(&self) -> Option<u64> {
+        self.journal.as_ref().map(|j| j.size_bytes())
+    }
+
+    /// Cleanly close the current board: if nothing is unsaved, remove the recovery journal.
+    pub fn close_clean(&mut self) -> R<()> {
+        let unsaved = self.session.as_ref().is_some_and(Session::unsaved);
+        if let Some(jw) = self.journal.take() {
+            if !unsaved {
+                jw.clean_close().map_err(EngineError)?;
+            } else {
+                jw.flush();
+            }
+        }
+        self.session = None;
+        self.pipeline = None;
+        Ok(())
     }
 
     /// Make `s` the open board: its derived-data pipeline starts, and the per-board state is reset.

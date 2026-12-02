@@ -50,6 +50,12 @@ pub struct ChangeSet {
     pub events: Vec<Event>,
     /// Design setting paths changed (`rules.clearance`, ...).
     pub settings: BTreeSet<String>,
+    /// Commit title (command name or operation summary).
+    pub title: String,
+    /// User who authored this commit.
+    pub author: u32,
+    /// Operations applied in this commit (for journal & replication).
+    pub ops: Vec<Op>,
 }
 
 impl ChangeSet {
@@ -65,6 +71,9 @@ impl ChangeSet {
             nets: BTreeSet::new(),
             events: Vec::new(),
             settings: BTreeSet::new(),
+            title: String::new(),
+            author: 0,
+            ops: Vec::new(),
         }
     }
 
