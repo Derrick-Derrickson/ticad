@@ -83,6 +83,13 @@ pub(crate) struct DrcOut {
     pub(crate) all: Vec<Found>,
 }
 
+#[cfg(test)]
+impl DrcOut {
+    pub(crate) fn for_test(rev: u64, all: Vec<Found>) -> Self {
+        Self { rev, epoch: 0, mode: ticad_drc::DrcMode::Batch, local: Vec::new(), all }
+    }
+}
+
 /// State shared by the stage and the foreground check: the cache of the newest foreground check
 /// (what an incremental check starts from), and the rules epoch.
 #[derive(Default)]
