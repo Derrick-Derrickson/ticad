@@ -4,7 +4,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
-use ticad_core::ops::ItemRef;
+use ticad_core::ops::{BoardPart, ItemRef};
 use ticad_core::{new_uuid, Op};
 use ticad_geom::poly::{intersection, ring_area, union, Polys, Rule};
 use ticad_geom::prim::P;
@@ -123,7 +123,7 @@ impl Engine {
     /// Merge selected overlapping zones of the same net and layers into one zone with the
     /// union outline (preserving cut-outs) and the first zone's settings, in one commit.
     pub fn merge_zones(&mut self, selectors: &[String]) -> R<String> {
-        let (merged_zone, remove_uuids, count, need_fill) = {
+        let (merged_zone, remove_uuids, count, need_fill, updated_cutouts) = {
             let b = self.board()?;
             let zones = resolve_zones(b, selectors)?;
             if zones.len() < 2 {
@@ -171,15 +171,32 @@ impl Engine {
             merged.fills = Arc::new(Vec::new());
             let remove_uuids: Vec<String> =
                 zones[1..].iter().map(|z| z.uuid.clone()).collect();
+            let mut cutouts = b.zone_cutouts.clone();
+            let mut cutouts_changed = false;
+            for uuid in &remove_uuids {
+                if let Some(absorbed) = cutouts.remove(uuid) {
+                    cutouts.entry(merged.uuid.clone()).or_default().extend(absorbed);
+                    cutouts_changed = true;
+                }
+            }
             let need_fill = first.keepout.is_none() && first.filled;
-            (merged, remove_uuids, zones.len(), need_fill)
+            (
+                merged,
+                remove_uuids,
+                zones.len(),
+                need_fill,
+                cutouts_changed.then_some(cutouts),
+            )
         };
 
         let ring_count = merged_zone.outline.len();
-        let mut ops = Vec::with_capacity(1 + remove_uuids.len());
+        let mut ops = Vec::with_capacity(2 + remove_uuids.len());
         ops.push(Op::Replace(Item::Zone(merged_zone)));
         for uuid in remove_uuids {
             ops.push(Op::Remove(ItemRef::new(ItemKind::Zone, uuid)));
+        }
+        if let Some(cutouts) = updated_cutouts {
+            ops.push(Op::SetBoardPart(BoardPart::ZoneCutouts(cutouts)));
         }
         let (all_ops, fill_msg) = self.with_zone_fills(ops, need_fill)?;
         self.s_mut()?.apply(all_ops).map_err(|e| EngineError(e.0))?;
@@ -219,12 +236,16 @@ impl Engine {
             }
             let has_copper = zones.iter().any(|z| z.keepout.is_none());
             let mut target_layers = LayerSet::EMPTY;
+            let mut target_layer_ids = Vec::with_capacity(layers.len());
             for name in layers {
                 let id = self.layer(name)?;
                 if has_copper && !b.copper_stack().contains(&id) {
                     return Err(EngineError(format!("{name} is not a copper layer")));
                 }
-                target_layers.insert(id);
+                if !target_layers.contains(id) {
+                    target_layers.insert(id);
+                    target_layer_ids.push(id);
+                }
             }
             let target_net = match net {
                 Some(n) => {
@@ -241,7 +262,9 @@ impl Engine {
                 None => None,
             };
 
-            let mut ops = Vec::with_capacity(zones.len());
+            let mut ops = Vec::with_capacity(zones.len() + 1);
+            let mut cutouts = b.zone_cutouts.clone();
+            let mut cutouts_changed = false;
             let mut need_fill = false;
             for src in &zones {
                 let mut dup = (*src).clone();
@@ -254,7 +277,25 @@ impl Engine {
                 if dup.keepout.is_none() && dup.filled {
                     need_fill = true;
                 }
+                if let Some(src_cutouts) = b.zone_cutouts.get(&src.uuid) {
+                    let mut dup_cutouts = Vec::new();
+                    for (_, pts) in src_cutouts {
+                        for &tl in &target_layer_ids {
+                            let entry = (tl, pts.clone());
+                            if !dup_cutouts.contains(&entry) {
+                                dup_cutouts.push(entry);
+                            }
+                        }
+                    }
+                    if !dup_cutouts.is_empty() {
+                        cutouts.insert(dup.uuid.clone(), dup_cutouts);
+                        cutouts_changed = true;
+                    }
+                }
                 ops.push(Op::Add(Item::Zone(dup)));
+            }
+            if cutouts_changed {
+                ops.push(Op::SetBoardPart(BoardPart::ZoneCutouts(cutouts)));
             }
             (ops, zones.len(), need_fill)
         };
