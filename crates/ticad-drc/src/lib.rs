@@ -11,7 +11,7 @@ pub mod check;
 pub mod checks;
 pub mod rules;
 pub use ticad_rules::Resolver;
-pub mod silk;
+pub use checks::silk;
 pub mod violation;
 
 pub use checks::clearance::{
