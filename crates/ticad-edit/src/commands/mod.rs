@@ -142,6 +142,7 @@ pub(crate) fn build_registry_with_macro(
     crate::rotation::register(&mut reg).expect("rotation command family");
     crate::select_slots::register(&mut reg).expect("selection slots command family");
     crate::select_all::register(&mut reg).expect("bulk selection command family");
+    crate::select_connected::register(&mut reg).expect("select connected command");
     crate::angle::register(&mut reg).expect("angle command family");
     crate::online_drc::register(&mut reg).expect("online DRC command family");
     crate::measure_objects::register(&mut reg).expect("measure objects command");
