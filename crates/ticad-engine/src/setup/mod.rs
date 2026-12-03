@@ -4,6 +4,7 @@
 
 pub mod defaults;
 pub mod layer_content;
+pub mod mask;
 pub mod symmetry;
 pub mod template;
 pub mod thickness;
@@ -19,7 +20,7 @@ use ticad_model::{Board, Value, ValueType};
 
 /// Reflected design settings reachable via `setup.set` / `setup.get` and `object.set design` /
 /// `object.get design`, with their types.
-pub const SETTINGS: [(&str, ValueType); 58] = [
+pub const SETTINGS: [(&str, ValueType); 64] = [
     ("rules.clearance", ValueType::Length),
     ("rules.track_width", ValueType::Length),
     ("rules.via_size", ValueType::Length),
@@ -33,6 +34,12 @@ pub const SETTINGS: [(&str, ValueType); 58] = [
     ("rules.min_hole_to_hole", ValueType::Length),
     ("rules.min_annular_ring", ValueType::Length),
     ("rules.pad_to_mask", ValueType::Length),
+    ("rules.min_mask_web", ValueType::Length),
+    ("rules.mask_to_copper_clearance", ValueType::Length),
+    ("rules.pad_to_paste", ValueType::Length),
+    ("rules.pad_to_paste_ratio", ValueType::Float),
+    ("rules.tent_vias_front", ValueType::Bool),
+    ("rules.tent_vias_back", ValueType::Bool),
     ("rules.min_silk_clearance", ValueType::Length),
     ("board.thickness", ValueType::Length),
     ("board.extents", ValueType::Str),
@@ -163,6 +170,12 @@ pub fn setting_get(b: &Board, path: &str) -> Option<Value> {
         "rules.min_hole_to_hole" => Value::Length(r.min_hole_to_hole),
         "rules.min_annular_ring" => Value::Length(r.min_annular_ring),
         "rules.pad_to_mask" => Value::Length(r.pad_to_mask),
+        "rules.min_mask_web" => Value::Length(r.min_mask_web),
+        "rules.mask_to_copper_clearance" => Value::Length(r.mask_to_copper_clearance),
+        "rules.pad_to_paste" => Value::Length(r.pad_to_paste),
+        "rules.pad_to_paste_ratio" => Value::Float(r.pad_to_paste_ratio),
+        "rules.tent_vias_front" => Value::Bool(r.tent_vias_front),
+        "rules.tent_vias_back" => Value::Bool(r.tent_vias_back),
         "rules.min_silk_clearance" => Value::Length(r.min_silk_clearance),
         "board.thickness" => Value::Length(b.stack.total_thickness()),
         "board.extents" => Value::Str(ticad_model::sheet::format_extents(b.extents)),
@@ -272,6 +285,7 @@ pub fn plan_design_set(b: &Board, cmd: &str, list: &[(&str, String)]) -> Result<
     for (name, text) in list {
         let ty = setting_type(name).ok_or_else(|| unknown_setting(cmd, name))?;
         let value = parse_design_value(ty, text).map_err(|m| format!("{cmd}: {name}: {m}"))?;
+        mask::validate_setting(cmd, name, &value)?;
         match (*name, &value) {
             ("fab.plated_edge", Value::Bool(v)) => fab.plated_edge = Some(*v),
             ("fab.castellation", Value::Bool(v)) => fab.castellation = Some(*v),

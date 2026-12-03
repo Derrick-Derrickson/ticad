@@ -535,7 +535,59 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::netgroup::changed(orig_board, b) {
         let _ = ticad_model::netgroup::write(b, &mut root);
     }
+    patch_setup_mask_paste(orig_board, b, &mut root);
     root
+}
+
+fn patch_setup_mask_paste(orig: &Board, b: &Board, root: &mut Sexpr) {
+    let (ro, rb) = (&orig.rules, &b.rules);
+    let mask_changed = ro.pad_to_mask != rb.pad_to_mask;
+    let web_changed = ro.min_mask_web != rb.min_mask_web;
+    let paste_changed = ro.pad_to_paste != rb.pad_to_paste;
+    let ratio_changed = ro.pad_to_paste_ratio != rb.pad_to_paste_ratio;
+    let tent_changed = ro.tent_vias_front != rb.tent_vias_front || ro.tent_vias_back != rb.tent_vias_back;
+    if !(mask_changed || web_changed || paste_changed || ratio_changed || tent_changed) {
+        return;
+    }
+    let Some(top) = root.as_list_mut() else { return };
+    let pos = match top.iter().position(|c| c.is("setup")) {
+        Some(p) => p,
+        None => {
+            let p = top.iter().position(|c| c.is("layers")).map_or(top.len().min(4), |i| i + 1);
+            top.insert(p, l(vec![a("setup")]));
+            p
+        }
+    };
+    let Some(items) = top[pos].as_list_mut() else { return };
+    let upsert = |items: &mut Vec<Sexpr>, key: &str, node: Sexpr| {
+        if let Some(i) = items.iter().position(|c| c.is(key)) {
+            items[i] = node;
+        } else {
+            items.push(node);
+        }
+    };
+    if mask_changed {
+        upsert(items, "pad_to_mask_clearance", l(vec![a("pad_to_mask_clearance"), a(fmt_mm(rb.pad_to_mask))]));
+    }
+    if web_changed {
+        upsert(items, "solder_mask_min_width", l(vec![a("solder_mask_min_width"), a(fmt_mm(rb.min_mask_web))]));
+    }
+    if paste_changed {
+        upsert(items, "pad_to_paste_clearance", l(vec![a("pad_to_paste_clearance"), a(fmt_mm(rb.pad_to_paste))]));
+    }
+    if ratio_changed {
+        upsert(items, "pad_to_paste_clearance_ratio", l(vec![a("pad_to_paste_clearance_ratio"), a(fmt_ratio(rb.pad_to_paste_ratio))]));
+    }
+    if tent_changed {
+        let mut t = vec![a("tenting")];
+        if rb.tent_vias_front {
+            t.push(a("front"));
+        }
+        if rb.tent_vias_back {
+            t.push(a("back"));
+        }
+        upsert(items, "tenting", l(t));
+    }
 }
 
 /// The changes in `b` against `orig` that the writers cannot express, one message each.

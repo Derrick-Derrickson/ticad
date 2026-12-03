@@ -154,6 +154,16 @@ pub fn with_dim_defaults(mut doc: Value, d: &ticad_model::annot::DimStyle) -> Re
     Ok(doc)
 }
 
+/// `doc` with `board.design_settings.rules` mask web and mask-to-copper clearance set.
+pub fn with_mask_settings(mut doc: Value, min_mask_web: Nm, mask_to_copper_clearance: Nm) -> Result<Value, String> {
+    let ds = design_settings_mut(&mut doc)?;
+    let rules = ds.entry("rules").or_insert_with(|| json!({}));
+    let r = rules.as_object_mut().ok_or("rules is not an object")?;
+    r.insert("solder_mask_min_width".into(), mm_json(min_mask_web));
+    r.insert("solder_mask_to_copper_clearance".into(), mm_json(mask_to_copper_clearance));
+    Ok(doc)
+}
+
 /// `doc` with its netclass content set to `state`. Classes are matched by name; patterns and
 /// assignments that are still in the state keep their entry, and new ones go at the end.
 pub fn with_netclasses(mut doc: Value, classes: &[NetClass], net_to_class: &HashMap<String, Vec<usize>>) -> Result<Value, String> {
