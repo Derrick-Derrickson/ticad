@@ -64,6 +64,7 @@ const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 pub mod clipboard;
 pub mod command;
 pub mod eco;
+pub mod explode;
 pub mod handle;
 pub mod journal_writer;
 pub mod pipeline;

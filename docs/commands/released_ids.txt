@@ -172,3 +172,5 @@ snap.angle_cycle
 outline.chamfer
 outline.dogbone
 outline.fillet
+component.absorb
+component.explode

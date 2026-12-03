@@ -104,6 +104,8 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
+    Case { id: "component.absorb", setup: &[], line: "component.absorb {R0} {G0}" },
+    Case { id: "component.explode", setup: &["object.add footprint Reference=EXP1", "component.absorb EXP1 {G0}"], line: "component.explode EXP1" },
     Case { id: "dimension.centre_mark", setup: &[], line: "dimension.centre_mark {R0}.1" },
     Case { id: "diffpair.define", setup: &[], line: "diffpair.define USB {N0} {N1}" },
     Case { id: "edit.lock", setup: &[], line: "edit.lock {R0}" },
@@ -218,6 +220,7 @@ struct Words {
     uuids: [String; 2],
     r0: String,
     r0_pad: String,
+    g0: String,
     nets: [String; 2],
     np: String,
     pads: [String; 2],
@@ -247,6 +250,7 @@ fn words(e: &Engine) -> Words {
         uuids: [uuid(0), uuid(1)],
         r0: first_fp.map_or(String::new(), |f| f.reference.clone()),
         r0_pad: first_fp.and_then(|f| f.pads.first()).map_or_else(|| "1".to_owned(), |p| p.number.clone()),
+        g0: b.graphics.iter().next().map_or(String::new(), |g| g.uuid.clone()),
         nets: [named.first().cloned().unwrap_or_default(), named.get(1).cloned().unwrap_or_default()],
         np,
         pads: [pad(0), pad(1)],
@@ -258,6 +262,7 @@ fn fill(text: &str, w: &Words, netlist: &str) -> String {
     text.replace("{U0}", &w.uuids[0])
         .replace("{U1}", &w.uuids[1])
         .replace("{R0}", &w.r0)
+        .replace("{G0}", &w.g0)
         .replace("{N0}", &w.nets[0])
         .replace("{N1}", &w.nets[1])
         .replace("{NP}", &w.np)
