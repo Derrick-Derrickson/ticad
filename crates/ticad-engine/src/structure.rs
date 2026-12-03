@@ -478,7 +478,8 @@ impl Engine {
             remove_extra,
             replace_footprints,
         };
-        let eco = crate::eco::plan_update(&snap, &nl, &opts)?;
+        let mut eco = crate::eco::plan_update(&snap, &nl, &opts)?;
+        eco.source_path = Some(path.to_path_buf());
         let summary = eco.summary();
         self.pending_eco = Some(eco);
         Ok(summary)
@@ -508,7 +509,8 @@ impl Engine {
             remove_extra: false,
             replace_footprints: false,
         };
-        let eco = crate::eco::plan_update(&snap, &nl, &opts)?;
+        let mut eco = crate::eco::plan_update(&snap, &nl, &opts)?;
+        eco.source_path = Some(path.to_path_buf());
         eco.apply(self)
     }
 

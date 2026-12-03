@@ -157,6 +157,7 @@ matched.set
 keys.bind
 keys.unbind
 netlist.apply
+netlist.log
 netlist.plan
 ui.language
 ui.theme

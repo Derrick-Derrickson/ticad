@@ -2,5 +2,6 @@
 //! filter the typed change list, and apply it in one commit.
 
 pub mod plan;
+pub mod record;
 
 pub use plan::{plan_update, Change, ChangeId, ChangeKind, Eco, PlanOptions};
