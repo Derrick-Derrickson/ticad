@@ -149,10 +149,12 @@ view.zoom_preset_next
 view.zoom_preset_prev
 view.zoom_rect
 zone.add
+zone.duplicate
 zone.fill_all
 zone.fill_stale
 zone.keepout
 zone.list
+zone.merge
 zone.set
 clearance.clear_pair
 clearance.set_pair
