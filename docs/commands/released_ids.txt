@@ -169,3 +169,6 @@ select.store
 select.unconnected
 snap.angle
 snap.angle_cycle
+outline.chamfer
+outline.dogbone
+outline.fillet
