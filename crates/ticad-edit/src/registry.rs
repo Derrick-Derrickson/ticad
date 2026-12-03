@@ -49,6 +49,8 @@ pub struct CommandSpec {
     pub read_only: bool,
     /// A long operation: the job system runs it off the calling thread with progress and cancel.
     pub long: bool,
+    /// Declared to act on the current selection (or enter a pick phase when empty, UIG-057).
+    pub acts_on_selection: bool,
     /// Where the command applies in context menus; `None` means never listed there.
     pub context: Option<crate::context::ContextSpec>,
 }

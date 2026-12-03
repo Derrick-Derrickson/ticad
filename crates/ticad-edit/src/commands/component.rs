@@ -45,6 +45,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("component_explode".into());
     s.example = Some("component.explode U1".into());
     s.context = Some(ctx.clone());
+    s.acts_on_selection = true;
     s.params = vec![
         ParamSpec::required("reference", ParamType::Text)
             .doc("Footprint reference designator (e.g. U1) or footprint UUID."),
@@ -58,6 +59,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("component_absorb".into());
     s.example = Some("component.absorb U1 5a2d7e11-0c3f-4b8e-8a64-1f0e9d2c3b7a".into());
     s.context = Some(ctx);
+    s.acts_on_selection = true;
     s.params = vec![
         ParamSpec::required("reference", ParamType::Text)
             .doc("Target footprint reference designator (e.g. U1) or footprint UUID."),
