@@ -488,6 +488,7 @@ fn commands_query_make_no_commit() {
         ),
         ("theme.delete", Params::new().text("name", "query-theme")),
         ("select.all", Params::new()),
+        ("select.set", Params::new()),
         ("select.all_on_layer", Params::new()),
         ("select.inside_outline", Params::new()),
         ("select.unconnected", Params::new()),
@@ -502,6 +503,18 @@ fn commands_query_make_no_commit() {
         ),
         ("stack.thickness", Params::new()),
         ("drc.online_mode", Params::new().text("mode", "block")),
+        ("macro.record", Params::new()),
+        ("macro.stop", Params::new()),
+        (
+            "macro.save",
+            Params::new().text(
+                "file",
+                &std::env::temp_dir()
+                    .join(format!("ticad_cq_macro_{}.tl", std::process::id()))
+                    .display()
+                    .to_string(),
+            ),
+        ),
         (
             "inspect.distance",
             Params::new().text("a", &obj_a).text("b", &obj_b),
@@ -535,4 +548,7 @@ fn commands_query_make_no_commit() {
             "{id} added history"
         );
     }
+    let _ = std::fs::remove_file(
+        std::env::temp_dir().join(format!("ticad_cq_macro_{}.tl", std::process::id())),
+    );
 }

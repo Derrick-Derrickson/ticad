@@ -1,10 +1,11 @@
 //! Headless editor state holding view, selection, and the active-tool stack (ARCH_UI_006).
 //! Independent of egui/winit so agents and tests drive it directly.
 
+pub use crate::macro_rec::MacroHandle;
 pub use crate::online_drc::OnlineDrcHandle;
 pub use crate::select_slots::SelectionSlots;
-pub use crate::selection::Selection;
-use crate::tool::{Input, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
+pub use crate::selection::{Selection, SelectionHandle};
+use crate::tool::{Input, MouseButton, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
 pub use crate::view::ViewState;
 use ticad_core::Snapshot;
 
@@ -48,6 +49,8 @@ pub struct EditorState {
     pub select_slots: SelectionSlots,
     pub tools: ToolStack,
     online_drc: OnlineDrcHandle,
+    macro_rec: MacroHandle,
+    shared_selection: Option<SelectionHandle>,
     last_command: Option<ToolCommand>,
 }
 
@@ -85,7 +88,40 @@ impl EditorState {
 
     /// Dispatch an abstract input event to the active tool.
     pub fn on_input(&mut self, input: &Input, snapshot: &Snapshot) -> ToolStep {
+        if self.macro_rec.is_recording() {
+            match input {
+                Input::Point(point) => self.macro_rec.record_point(*point),
+                Input::PointerDown {
+                    point,
+                    button: MouseButton::Left,
+                    ..
+                } => self.macro_rec.record_point(*point),
+                _ => {}
+            }
+        }
+        let prev_sel_rev = if self.macro_rec.is_recording() {
+            self.shared_selection
+                .as_ref()
+                .map(|s| s.with(|sel| sel.revision()))
+        } else {
+            None
+        };
         let step = self.tools.on_input(input, snapshot);
+        if let (Some(sel), Some(prev)) = (&self.shared_selection, prev_sel_rev)
+            && self.macro_rec.is_recording()
+        {
+            let (rev, items) = sel.with(|s| (s.revision(), s.items().to_vec()));
+            if rev != prev {
+                let line = if items.is_empty() {
+                    "select.set".to_string()
+                } else if items.len() == 1 {
+                    format!("select.set {}", crate::tl::quote(&items[0]))
+                } else {
+                    format!("select.set {}", crate::tl::quote(&items.join(" ")))
+                };
+                self.macro_rec.record_line(&line);
+            }
+        }
         self.record_commands(&step);
         step
     }
@@ -165,6 +201,22 @@ impl EditorState {
         self.online_drc.clone()
     }
 
+    /// Attach a shared [`MacroHandle`] so tool point inputs are recorded when `macro.record` is active.
+    pub fn attach_macro(&mut self, handle: MacroHandle) {
+        self.macro_rec = handle;
+    }
+
+    /// Attach the shared [`SelectionHandle`] so pointer picks in the active tool are recorded as
+    /// replayable `select.set` lines when `macro.record` is active.
+    pub fn attach_selection(&mut self, handle: SelectionHandle) {
+        self.shared_selection = Some(handle);
+    }
+
+    /// Shared handle for the macro recorder.
+    pub fn macro_rec(&self) -> MacroHandle {
+        self.macro_rec.clone()
+    }
+
     /// Check an interactive edit step against design rules under the active mode (REQ_RUL_172).
     pub fn check_step(
         &self,
@@ -175,8 +227,10 @@ impl EditorState {
     }
 
     fn record_commands(&mut self, step: &ToolStep) {
-        if let Some(cmd) = step.commands.last() {
-            self.last_command = Some(cmd.clone());
+        for cmd in &step.commands {
+            if !cmd.id.starts_with("select.") {
+                self.last_command = Some(cmd.clone());
+            }
         }
     }
 }

@@ -188,6 +188,7 @@ select.filter_by
 select.inside_outline
 select.recall
 select.recall_add
+select.set
 select.store
 select.unconnected
 snap.angle
@@ -200,4 +201,8 @@ component.absorb
 component.explode
 route.drag
 drc.online_mode
+macro.record
+macro.stop
+macro.save
+macro.play
 inspect.distance
