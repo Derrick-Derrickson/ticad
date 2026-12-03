@@ -710,6 +710,16 @@ impl Keymap {
             .collect()
     }
 
+    /// Iterate over all effective bindings `(context, sequence, command_id)` in deterministic order.
+    pub fn effective_bindings(&self) -> impl Iterator<Item = (Context, KeySequence, &str)> {
+        self.effective.iter().map(|((ctx, seq), cmd)| (*ctx, *seq, cmd.as_str()))
+    }
+
+    /// Look up the command bound to `(ctx, seq)` in the effective map.
+    pub fn get_effective(&self, ctx: Context, seq: KeySequence) -> Option<&str> {
+        self.effective.get(&(ctx, seq)).map(String::as_str)
+    }
+
     /// Resolve a key event in `context` at the current time. Allocation-free.
     pub fn resolve(&mut self, event: KeyEvent, context: Context) -> Resolve<'_> {
         let now = if self.timeout.is_some() { Instant::now() } else { return self.resolve_inner(event, context, None) };
@@ -808,42 +818,11 @@ impl Keymap {
     where
         F: FnOnce(&str) -> Vec<(Context, KeySequence, String)>,
     {
+        let entries = parse_text_entries(text)?;
         let mut preset_name = String::from("custom");
-        let mut actions: Vec<TextAction> = Vec::new();
-
-        for (line_no, raw) in text.lines().enumerate() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let tokens = tokenize_line(line).map_err(|e| format!("line {}: {e}", line_no + 1))?;
-            if tokens.is_empty() {
-                continue;
-            }
-            match tokens[0].as_str() {
-                "preset" => {
-                    if tokens.len() != 2 {
-                        return Err(format!("line {}: expected 'preset <name>'", line_no + 1));
-                    }
-                    preset_name = tokens[1].clone();
-                }
-                "bind" => {
-                    if tokens.len() != 4 {
-                        return Err(format!("line {}: expected 'bind <context> <sequence> <command>'", line_no + 1));
-                    }
-                    let ctx = Context::parse(&tokens[1]).map_err(|e| format!("line {}: {e}", line_no + 1))?;
-                    let seq = KeySequence::parse(&tokens[2]).map_err(|e| format!("line {}: {e}", line_no + 1))?;
-                    actions.push(TextAction::Bind(ctx, seq, tokens[3].clone()));
-                }
-                "unbind" => {
-                    if tokens.len() != 3 {
-                        return Err(format!("line {}: expected 'unbind <context> <sequence>'", line_no + 1));
-                    }
-                    let ctx = Context::parse(&tokens[1]).map_err(|e| format!("line {}: {e}", line_no + 1))?;
-                    let seq = KeySequence::parse(&tokens[2]).map_err(|e| format!("line {}: {e}", line_no + 1))?;
-                    actions.push(TextAction::Unbind(ctx, seq));
-                }
-                other => return Err(format!("line {}: unknown directive '{other}'", line_no + 1)),
+        for entry in &entries {
+            if let TextEntry::Preset(name) = entry {
+                preset_name = name.clone();
             }
         }
 
@@ -851,13 +830,13 @@ impl Keymap {
         let mut km = Self::with_preset(preset_name, base);
         // Apply all unbinds before binds so a user override that replaces a preset
         // binding with a longer/shorter sequence does not hit a transient prefix conflict.
-        for action in &actions {
-            if let TextAction::Unbind(ctx, seq) = action {
+        for entry in &entries {
+            if let TextEntry::Unbind(ctx, seq) = entry {
                 km.unbind(*ctx, *seq);
             }
         }
-        for action in actions {
-            if let TextAction::Bind(ctx, seq, cmd) = action {
+        for entry in entries {
+            if let TextEntry::Bind(ctx, seq, cmd) = entry {
                 km.rebind(ctx, seq, cmd).map_err(|e| e.to_string())?;
             }
         }
@@ -879,12 +858,54 @@ impl Keymap {
     }
 }
 
-enum TextAction {
+pub(crate) enum TextEntry {
+    Preset(String),
     Bind(Context, KeySequence, String),
     Unbind(Context, KeySequence),
 }
 
-fn escape_quoted(s: &str) -> String {
+pub(crate) fn parse_text_entries(text: &str) -> Result<Vec<TextEntry>, String> {
+    let mut entries = Vec::new();
+    for (line_no, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let tokens = tokenize_line(line).map_err(|e| format!("line {}: {e}", line_no + 1))?;
+        if tokens.is_empty() {
+            continue;
+        }
+        match tokens[0].as_str() {
+            "preset" => {
+                if tokens.len() != 2 {
+                    return Err(format!("line {}: expected 'preset <name>'", line_no + 1));
+                }
+                entries.push(TextEntry::Preset(tokens[1].clone()));
+            }
+            "bind" => {
+                if tokens.len() < 4 {
+                    return Err(format!("line {}: expected 'bind <context> <sequence> <command>'", line_no + 1));
+                }
+                let ctx = Context::parse(&tokens[1]).map_err(|e| format!("line {}: {e}", line_no + 1))?;
+                let seq = KeySequence::parse(&tokens[2]).map_err(|e| format!("line {}: {e}", line_no + 1))?;
+                let cmd = if tokens.len() == 4 { tokens[3].clone() } else { tokens[3..].join(" ") };
+                entries.push(TextEntry::Bind(ctx, seq, cmd));
+            }
+            "unbind" => {
+                if tokens.len() != 3 {
+                    return Err(format!("line {}: expected 'unbind <context> <sequence>'", line_no + 1));
+                }
+                let ctx = Context::parse(&tokens[1]).map_err(|e| format!("line {}: {e}", line_no + 1))?;
+                let seq = KeySequence::parse(&tokens[2]).map_err(|e| format!("line {}: {e}", line_no + 1))?;
+                entries.push(TextEntry::Unbind(ctx, seq));
+            }
+            other => return Err(format!("line {}: unknown directive '{other}'", line_no + 1)),
+        }
+    }
+    Ok(entries)
+}
+
+pub(crate) fn escape_quoted(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {

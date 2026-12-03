@@ -232,3 +232,6 @@ layer.set
 layer.next
 layer.prev
 layer.toggle_pair
+keys.export
+keys.import
+keys.list

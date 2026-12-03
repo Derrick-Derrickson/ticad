@@ -135,6 +135,7 @@ pub(crate) fn build_registry_with_macro(
     lock::register(&mut reg).expect("lock command family");
     rules::register(&mut reg).expect("rules exchange command family");
     crate::keymap::register(&mut reg).expect("keymap command family");
+    crate::keymap_io::register(&mut reg).expect("keymap io command family");
     crate::grid::register(&mut reg).expect("grid command family");
     crate::grid_switch::register(&mut reg).expect("grid switch command family");
     crate::grid_types::register(&mut reg).expect("grid types command family");

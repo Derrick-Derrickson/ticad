@@ -14,6 +14,7 @@ pub mod grid_types;
 pub mod group_scope;
 pub mod inspect_report;
 pub mod keymap;
+pub mod keymap_io;
 pub mod language;
 pub mod layer_cmds;
 pub mod lint;
