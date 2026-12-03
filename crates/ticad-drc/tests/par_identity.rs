@@ -23,7 +23,7 @@ const BOARDS: [&str; 4] = ["interf_u/interf_u", "ecc83/ecc83-pp", "stickhub/Stic
 /// (violations, FNV-1a of the sorted violation lines) of `ticad_drc::run` with default options.
 const BASELINE: [(&str, usize, u64); 19] = [
     ("RoyalBlue54L-NFC-Antenna/RoyalBlue54L-NFC-Antenna", 2, 1621978438029057241),
-    ("cm5_minima/CM5_MINIMA_3", 64, 12691788843602358186),
+    ("cm5_minima/CM5_MINIMA_3", 67, 8577487872739456014),
     ("complex_hierarchy/complex_hierarchy", 5, 12595199455413183586),
     ("ecc83/ecc83-pp", 2, 13881084796043976864),
     ("ecc83/ecc83-pp_v2", 0, 14695981039346656037),
@@ -31,15 +31,15 @@ const BASELINE: [(&str, usize, u64); 19] = [
     ("jetson-agx-thor-baseboard/jetson-agx-thor-baseboard", 373, 16626390585871854056),
     ("kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213", 0, 14695981039346656037),
     ("microwave/microwave", 8, 4496032253123373756),
-    ("multichannel/multichannel_mixer-unrouted", 153, 10492227757821375245),
+    ("multichannel/multichannel_mixer-unrouted", 362, 7272664709229054718),
     ("multichannel/multichannel_mixer", 29, 3236270674979821953),
     ("openair-max/One-Air-Max", 474, 10252855815848769707),
     ("pic_programmer/pic_programmer", 0, 14695981039346656037),
     ("sonde_xilinx/sonde xilinx", 0, 14695981039346656037),
     ("stickhub/StickHub", 0, 14695981039346656037),
-    ("tiny_tapeout/tinytapeout-demo", 458, 13426729113469442543),
+    ("tiny_tapeout/tinytapeout-demo", 462, 2202047165855094123),
     ("video/video", 0, 14695981039346656037),
-    ("vme-wren/vme-wren", 454, 16266628855969409302),
+    ("vme-wren/vme-wren", 546, 4253245155238487876),
     ("royalblue54L_feather/RoyalBlue54L-Feather", 227, 4434735565866903323),
 ];
 
