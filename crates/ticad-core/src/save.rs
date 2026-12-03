@@ -1600,7 +1600,7 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
         return footprint_node(b, nf, f);
     }
     let mut n = if f.pos != o.pos || f.angle != o.angle { patch_footprint(it, f, f.angle - o.angle) } else { it.clone() };
-    let (mut ff, of) = (f.fields_for_save(), o.fields_for_save());
+    let (mut ff, mut of) = (f.fields_for_save(), o.fields_for_save());
     if f.datasheet != o.datasheet {
         match ff.iter_mut().find(|x| x.name == "Datasheet") {
             Some(x) => x.text = f.datasheet.clone(),
@@ -1608,6 +1608,12 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
         }
     }
     if ff != of {
+        if f.angle != o.angle {
+            let delta = f.angle - o.angle;
+            for x in &mut of {
+                x.style.angle = crate::ops::norm_angle(x.style.angle + delta);
+            }
+        }
         n = crate::save_fields::patch_fields(&n, &ff, &of);
     }
     if f.symbol_path() != o.symbol_path() {

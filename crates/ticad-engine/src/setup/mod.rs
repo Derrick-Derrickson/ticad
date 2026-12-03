@@ -5,6 +5,7 @@
 pub mod defaults;
 pub mod layer_content;
 pub mod mask;
+pub mod stack;
 pub mod symmetry;
 pub mod template;
 pub mod thickness;
