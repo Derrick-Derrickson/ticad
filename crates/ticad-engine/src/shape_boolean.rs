@@ -32,6 +32,13 @@ struct PreservedArc {
     samples: Vec<Point>,
 }
 
+#[derive(Clone)]
+struct PreservedCircle {
+    center: Point,
+    radius: Nm,
+    samples: Vec<Point>,
+}
+
 struct InputShape {
     order: usize,
     polys: Polys,
@@ -76,18 +83,17 @@ fn sample_arc(start: Point, mid: Point, end: Point) -> Vec<Point> {
     pts
 }
 
-fn circle_ring(center: Point, radius: Nm) -> Polys {
+fn sample_circle(center: Point, radius: Nm) -> Vec<Point> {
     let r = radius as f64;
-    let pts: Vec<P> = (0..CIRCLE_STEPS)
+    (0..CIRCLE_STEPS)
         .map(|i| {
             let ang = (i as f64) * std::f64::consts::TAU / (CIRCLE_STEPS as f64);
-            P::new(
-                (center.x as f64 + r * ang.cos()).round(),
-                (center.y as f64 + r * ang.sin()).round(),
-            )
+            Point {
+                x: (center.x as f64 + r * ang.cos()).round() as Nm,
+                y: (center.y as f64 + r * ang.sin()).round() as Nm,
+            }
         })
-        .collect();
-    Polys::ring(&pts)
+        .collect()
 }
 
 fn chain_open_prims(
@@ -212,9 +218,28 @@ fn match_preserved_arc(ring: &[Point], start_idx: usize, arc: &PreservedArc) -> 
     None
 }
 
+fn match_preserved_circle(ring: &[Point], circle: &PreservedCircle) -> bool {
+    let n = circle.samples.len();
+    if ring.len() != n || n == 0 {
+        return false;
+    }
+    for start in 0..n {
+        if ring[0] != circle.samples[start] {
+            continue;
+        }
+        if (0..n).all(|j| ring[j] == circle.samples[(start + j) % n])
+            || (0..n).all(|j| ring[j] == circle.samples[(start + n - j) % n])
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn ring_to_graphics(
     pts: Vec<Point>,
     arcs: &[PreservedArc],
+    circles: &[PreservedCircle],
     layer: LayerId,
     width: Nm,
     filled: bool,
@@ -223,6 +248,22 @@ fn ring_to_graphics(
     let n = pts.len();
     if n < 3 {
         return Vec::new();
+    }
+
+    for circle in circles {
+        if match_preserved_circle(&pts, circle) {
+            return vec![Graphic {
+                geom: GraphicGeom::Simple(Shape::Circle {
+                    center: circle.center,
+                    radius: circle.radius,
+                }),
+                layer,
+                width,
+                filled,
+                net,
+                uuid: new_uuid(),
+            }];
+        }
     }
 
     if !arcs.is_empty() {
@@ -319,6 +360,7 @@ pub fn plan_shape_boolean(board: &Board, uuids: &[String], op: ShapeBoolOp) -> R
     let mut first_graphic: Option<&Graphic> = None;
     let mut shapes: Vec<InputShape> = Vec::new();
     let mut open_prims: Vec<OpenPrim> = Vec::new();
+    let mut preserved_circles: Vec<PreservedCircle> = Vec::new();
 
     for (order, uuid) in ordered_uuids.iter().enumerate() {
         let g = board
@@ -346,7 +388,14 @@ pub fn plan_shape_boolean(board: &Board, uuids: &[String], op: ShapeBoolOp) -> R
                 if *radius <= 0 {
                     return Err(EngineError(format!("circle '{uuid}' must have positive radius")));
                 }
-                shapes.push(InputShape { order, polys: circle_ring(*center, *radius) });
+                let samples = sample_circle(*center, *radius);
+                let ring: Vec<P> = samples.iter().map(|&p| P::from(p)).collect();
+                preserved_circles.push(PreservedCircle {
+                    center: *center,
+                    radius: *radius,
+                    samples,
+                });
+                shapes.push(InputShape { order, polys: normalized_ring(ring) });
             }
             GraphicGeom::Poly(pts) => {
                 if pts.len() < 3 {
@@ -427,7 +476,7 @@ pub fn plan_shape_boolean(board: &Board, uuids: &[String], op: ShapeBoolOp) -> R
         }
         added_rings += 1;
         let pts: Vec<Point> = ring.into_iter().map(round_point).collect();
-        for g in ring_to_graphics(pts, &preserved_arcs, target_layer, width, filled, net) {
+        for g in ring_to_graphics(pts, &preserved_arcs, &preserved_circles, target_layer, width, filled, net) {
             ops.push(Op::Add(Item::Graphic(g)));
         }
     }

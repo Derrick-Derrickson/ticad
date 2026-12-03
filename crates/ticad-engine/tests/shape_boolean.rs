@@ -76,6 +76,23 @@ fn add_rect_graphic(e: &mut Engine, layer: LayerId, x0: f64, y0: f64, x1: f64, y
     uuid
 }
 
+fn add_circle_graphic(e: &mut Engine, layer: LayerId, cx: f64, cy: f64, radius_mm: f64) -> String {
+    let uuid = ticad_core::new_uuid();
+    let g = Graphic {
+        geom: GraphicGeom::Simple(Shape::Circle {
+            center: Point::mm(cx, cy),
+            radius: (radius_mm * 1e6).round() as i64,
+        }),
+        layer,
+        width: 100_000,
+        filled: false,
+        net: NetId::NONE,
+        uuid: uuid.clone(),
+    };
+    e.apply(vec![Op::Add(Item::Graphic(g))]).unwrap();
+    uuid
+}
+
 fn graphic_area_mm2(g: &Graphic) -> f64 {
     let pts: Vec<P> = match &g.geom {
         GraphicGeom::Simple(Shape::Rect { a, b }) => vec![
@@ -229,6 +246,43 @@ fn arcs_kept_as_arcs_where_edge_unchanged() {
         })
         .collect();
     assert_eq!(new_arcs.len(), 4, "all 4 unchanged corner arcs must remain Shape::Arc");
+
+    let outline = chain(b);
+    assert!(outline.defects.is_empty(), "defects: {:?}", outline.defects);
+    assert_eq!(outline.bodies.len(), 1);
+    assert_eq!(outline.bodies[0].holes.len(), 1);
+}
+
+#[test]
+fn circle_cutout_kept_as_circle() {
+    let (_dir, mut e) = new_rect_board("circle_cutout", 80.0, 60.0, 0.0);
+    let mut selection: Vec<String> = e
+        .board()
+        .unwrap()
+        .graphics
+        .iter()
+        .filter(|g| g.layer == LayerId::EDGE_CUTS)
+        .map(|g| g.uuid.clone())
+        .collect();
+    let hole_uuid = add_circle_graphic(&mut e, LayerId::EDGE_CUTS, 40.0, 30.0, 5.0);
+    selection.push(hole_uuid);
+
+    e.shape_boolean(&selection, ShapeBoolOp::Subtract).unwrap();
+
+    let b = e.board().unwrap();
+    let circles: Vec<(Point, i64)> = b
+        .graphics
+        .iter()
+        .filter_map(|g| match g.geom {
+            GraphicGeom::Simple(Shape::Circle { center, radius }) => Some((center, radius)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        circles,
+        vec![(Point::mm(40.0, 30.0), 5_000_000)],
+        "subtracted round hole must remain Shape::Circle"
+    );
 
     let outline = chain(b);
     assert!(outline.defects.is_empty(), "defects: {:?}", outline.defects);
