@@ -542,7 +542,7 @@ fn apply_sub_pattern(sub: &SubPattern, input: &str) -> Result<String, String> {
 // Per-item property evaluation
 // ---------------------------------------------------------------------------
 
-fn eval_item_value(
+pub(crate) fn eval_item_value(
     b: &Board,
     name: &str,
     cur: &Value,

@@ -115,6 +115,7 @@ const CASES: &[Case] = &[
     Case { id: "diffpair.define", setup: &[], line: "diffpair.define USB {N0} {N1}", setup_may_refuse: false },
     Case { id: "edit.duplicate", setup: &["object.add footprint Reference=DUP_TEST1"], line: "edit.duplicate DUP_TEST1 dx=5 dy=5", setup_may_refuse: false },
     Case { id: "edit.flip", setup: &[], line: "edit.flip axis=x items={R0}", setup_may_refuse: false },
+    Case { id: "edit.global", setup: &[], line: "edit.global tracks \"layer=F.Cu\" Width 0.3mm", setup_may_refuse: false },
     Case { id: "edit.lock", setup: &[], line: "edit.lock {R0}", setup_may_refuse: false },
     Case { id: "edit.move", setup: &[], line: "edit.move +5,+0 items={R0}", setup_may_refuse: false },
     Case { id: "edit.rotate", setup: &[], line: "edit.rotate cw items={R0}", setup_may_refuse: false },
