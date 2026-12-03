@@ -206,3 +206,5 @@ macro.stop
 macro.save
 macro.play
 inspect.distance
+inspect.report
+inspect.report_copy

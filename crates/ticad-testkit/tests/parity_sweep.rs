@@ -122,6 +122,8 @@ const CASES: &[Case] = &[
     Case { id: "macro.save", pre: &["macro.record", "select.all", "macro.stop"], line: Some("macro.save {DIR}/macro.tl") },
     Case { id: "macro.play", pre: &["macro.record", "place.move U1 x=12.5 y=30", "macro.stop", "macro.save {DIR}/macro_play.tl", "edit.undo"], line: Some("macro.play {DIR}/macro_play.tl") },
     Case { id: "inspect.distance", pre: &[], line: Some("inspect.distance {U1UUID} {R3UUID}") },
+    Case { id: "inspect.report", pre: &[], line: Some("inspect.report {U1UUID}") },
+    Case { id: "inspect.report_copy", pre: &[], line: Some("inspect.report_copy {U1UUID}") },
     Case { id: "select.set", pre: &[], line: Some("select.set {U1UUID}") },
 ];
 

@@ -519,6 +519,8 @@ fn commands_query_make_no_commit() {
             "inspect.distance",
             Params::new().text("a", &obj_a).text("b", &obj_b),
         ),
+        ("inspect.report", Params::new().text("item", &obj_a)),
+        ("inspect.report_copy", Params::new().text("item", &obj_a)),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
