@@ -125,6 +125,7 @@ const CASES: &[Case] = &[
     Case { id: "grid.fast2", setup: &["grid.add fine 0.1 0.2"], line: "grid.fast2 fine", setup_may_refuse: false },
     Case { id: "grid.move", setup: &["grid.add coarse 1 1", "grid.add fine 0.1 0.2"], line: "grid.move fine 0", setup_may_refuse: false },
     Case { id: "grid.next", setup: &["grid.add fine 0.1 0.2"], line: "grid.next", setup_may_refuse: false },
+    Case { id: "grid.origin_reset", setup: &["grid.origin_set 10 20"], line: "grid.origin_reset", setup_may_refuse: false },
     Case { id: "grid.override", setup: &["grid.add fine 0.1 0.2"], line: "grid.override routing fine", setup_may_refuse: false },
     Case { id: "grid.prev", setup: &["grid.add fine 0.1 0.2"], line: "grid.prev", setup_may_refuse: false },
     Case { id: "grid.remove", setup: &["grid.add fine 0.1 0.2"], line: "grid.remove fine", setup_may_refuse: false },

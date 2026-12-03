@@ -342,6 +342,15 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup grid.add fine: {}", r.text);
             Params::new()
         }
+        "grid.origin_set" => Params::new().with("x", EValue::Length(10_000_000)).with("y", EValue::Length(20_000_000)),
+        "grid.origin_reset" => {
+            let r = e.invoke(
+                "grid.origin_set",
+                Params::new().with("x", EValue::Length(10_000_000)).with("y", EValue::Length(20_000_000)),
+            );
+            assert!(!r.is_error, "setup grid.origin_set: {}", r.text);
+            Params::new()
+        }
         "grid.fast1" | "grid.fast2" => {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
             assert!(!r.is_error, "setup grid.add fine: {}", r.text);

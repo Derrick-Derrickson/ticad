@@ -3,6 +3,7 @@
 
 pub use crate::macro_rec::MacroHandle;
 pub use crate::online_drc::OnlineDrcHandle;
+pub use crate::origin::RelativeOriginHandle;
 pub use crate::select_slots::SelectionSlots;
 pub use crate::selection::{Selection, SelectionHandle};
 use crate::tool::{Input, MouseButton, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
@@ -50,6 +51,7 @@ pub struct EditorState {
     pub tools: ToolStack,
     online_drc: OnlineDrcHandle,
     macro_rec: MacroHandle,
+    relative_origin: RelativeOriginHandle,
     shared_selection: Option<SelectionHandle>,
     last_command: Option<ToolCommand>,
 }
@@ -215,6 +217,16 @@ impl EditorState {
     /// Shared handle for the macro recorder.
     pub fn macro_rec(&self) -> MacroHandle {
         self.macro_rec.clone()
+    }
+
+    /// Attach a shared [`RelativeOriginHandle`] so `origin.relative_set` and UI readouts share one origin.
+    pub fn attach_relative_origin(&mut self, handle: RelativeOriginHandle) {
+        self.relative_origin = handle;
+    }
+
+    /// Shared handle for the relative coordinate origin.
+    pub fn relative_origin(&self) -> RelativeOriginHandle {
+        self.relative_origin.clone()
     }
 
     /// Check an interactive edit step against design rules under the active mode (REQ_RUL_172).
