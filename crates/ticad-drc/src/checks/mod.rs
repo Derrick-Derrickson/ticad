@@ -2,6 +2,7 @@
 
 pub mod clearance;
 pub mod connectivity;
+pub mod dangling;
 pub mod drill;
 pub mod edge;
 pub mod footprint;
@@ -18,6 +19,7 @@ use crate::check::Registry;
 pub fn register(reg: &mut Registry) {
     clearance::register(reg);
     connectivity::register(reg);
+    dangling::register(reg);
     drill::register(reg);
     edge::register(reg);
     footprint::register(reg);
