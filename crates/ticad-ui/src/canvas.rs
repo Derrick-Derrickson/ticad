@@ -532,6 +532,7 @@ fn dispatch_tool_events(
                         };
                         if let Some(snap) = &state.snapshot {
                             let step = state.editor.on_input(&input, snap);
+                            state.sync_tool_back_handler();
                             commands.extend(step.commands);
                         }
                     }
@@ -553,6 +554,7 @@ fn dispatch_tool_events(
                         },
                         snap,
                     );
+                    state.sync_tool_back_handler();
                     commands.extend(step.commands);
                 }
             }

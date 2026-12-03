@@ -209,6 +209,11 @@ impl Targets {
         self.objects.pop().is_some()
     }
 
+    /// Whether there is at least one picked object that [`Targets::step_back`] can remove.
+    pub fn can_step_back(&self) -> bool {
+        self.phase == TargetPhase::Picking && !self.objects.is_empty()
+    }
+
     /// Confirm the currently picked objects and transition to [`TargetPhase::Ready`].
     /// Returns `false` if no objects have been picked yet.
     pub fn confirm(&mut self) -> bool {
@@ -420,6 +425,10 @@ impl Tool for TargetPickTool {
 
     fn step_back(&mut self) -> bool {
         self.targets.step_back()
+    }
+
+    fn can_step_back(&self) -> bool {
+        self.targets.can_step_back()
     }
 
     fn status_hint(&self) -> Option<String> {

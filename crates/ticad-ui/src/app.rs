@@ -111,6 +111,8 @@ pub struct ShellState {
     message_events: Vec<crate::status::MessageBarEvent>,
     pub active_tool: String,
     pub selection_count: usize,
+    tool_back_installed: bool,
+    pending_tool_back: Arc<AtomicBool>,
 }
 
 impl ShellState {
@@ -246,6 +248,8 @@ impl ShellState {
             message_events: Vec::new(),
             active_tool: crate::tr!("tool-select", context: "Default active tool name"),
             selection_count: 0,
+            tool_back_installed: false,
+            pending_tool_back: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -480,6 +484,31 @@ impl ShellState {
             .unwrap_or(false)
     }
 
+    /// Keep the registry's `ToolBackHandle` synchronized with whether the UI's active tool
+    /// currently has a confirmed step that `tool.back` can remove.
+    pub fn sync_tool_back_handler(&mut self) {
+        let want = self.editor.can_step_back();
+        if want == self.tool_back_installed {
+            return;
+        }
+        let Some(dispatcher) = self.handle.dispatcher() else {
+            return;
+        };
+        let Some(reg) = dispatcher.as_any().downcast_ref::<Registry>() else {
+            return;
+        };
+        if want {
+            let pending = Arc::clone(&self.pending_tool_back);
+            reg.tool_back().set_handler(move || {
+                pending.store(true, Ordering::Release);
+                true
+            });
+        } else {
+            reg.tool_back().clear_handler();
+        }
+        self.tool_back_installed = want;
+    }
+
     /// Send a registry command to the commit thread without blocking the UI thread.
     /// Read-only view commands are answered synchronously on the UI thread so they never
     /// enter the commit queue and take effect in the same frame (ARCH_UI_005).
@@ -559,6 +588,12 @@ impl ShellState {
         if self.sync_view_from_handle() {
             changed = true;
         }
+        if self.pending_tool_back.swap(false, Ordering::AcqRel) {
+            let _ = self.editor.step_back();
+            changed = true;
+        }
+        self.sync_tool_back_handler();
+
         let rule_mode = self.editor.rule_mode();
         if self.status.rule_mode != rule_mode {
             self.status.rule_mode = rule_mode;

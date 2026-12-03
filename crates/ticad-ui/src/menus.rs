@@ -182,6 +182,7 @@ struct MetaCacheKey {
     snap_rev: Option<u64>,
     selection_hash: u64,
     active_tool: Option<String>,
+    can_step_back: bool,
     locale: String,
 }
 
@@ -318,6 +319,7 @@ impl MenuChrome {
             snap_rev: state.snapshot.as_ref().map(|s| s.rev),
             selection_hash: selection_hash(state),
             active_tool: active_tool_id(state),
+            can_step_back: state.editor.can_step_back() || reg.tool_back().has_handler(),
             locale: crate::i18n::locale(),
         };
 
@@ -378,6 +380,7 @@ impl MenuChrome {
         state: &mut ShellState,
         menubar_visible: &mut bool,
     ) {
+        state.sync_tool_back_handler();
         self.refresh(state);
         let mut invoke: Option<(String, Params)> = None;
         let tree = self.menu_tree.clone();
@@ -414,6 +417,7 @@ impl MenuChrome {
         state: &mut ShellState,
         menubar_visible: &mut bool,
     ) {
+        state.sync_tool_back_handler();
         self.refresh(state);
         let mut invoke: Option<(String, Params)> = None;
         let toolbar_tree = self.toolbar_tree.clone();

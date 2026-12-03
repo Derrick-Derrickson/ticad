@@ -543,3 +543,175 @@ fn palette_disables_tool_back_without_active_tool_and_sorts_below_undo() {
         reg.tool_back().clear_handler();
     });
 }
+
+#[test]
+fn target_tool_enables_and_runs_tool_back_in_palette_and_menu() {
+    use ticad_edit::pick::Filter;
+    use ticad_edit::tools::target::TargetPickTool;
+    use ticad_edit::view::ViewportSize;
+
+    let mut kit = common::start_with_corpus("ecc83/ecc83-pp.kicad_pcb", UiTestKit::DEFAULT_SIZE);
+    kit.render_initial();
+
+    let snap = kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .expect("board snapshot")
+        .clone();
+    let fp_pos = snap.board.footprints[0].pos;
+
+    let mut fp_only = Filter::all();
+    fp_only.pads = false;
+    fp_only.tracks = false;
+    fp_only.vias = false;
+    fp_only.graphics = false;
+    fp_only.text = false;
+    fp_only.zones = false;
+    fp_only.rule_areas = false;
+    fp_only.barcodes = false;
+
+    let tool = TargetPickTool::new("edit.lock", Params::new(), &kit.shell().state.editor.selection)
+        .with_filter(fp_only)
+        .with_prompt("Click footprints to lock");
+    kit.shell_mut().state.editor.activate_tool(Box::new(tool), &snap);
+    kit.settle();
+
+    assert!(
+        !kit.shell().state.editor.can_step_back(),
+        "tool.back must not be available before picking a point"
+    );
+
+    // Pick a footprint on the real canvas.
+    let canvas_rect = kit.regions().canvas.expect("canvas region");
+    let viewport = ViewportSize::new(canvas_rect.width() as f64, canvas_rect.height() as f64);
+    let sp = kit
+        .shell()
+        .state
+        .editor
+        .view
+        .board_to_screen(fp_pos, viewport);
+    let click_pt = egui::pos2(canvas_rect.left() + sp.x as f32, canvas_rect.top() + sp.y as f32);
+    kit.click_pos(click_pt);
+
+    assert!(
+        kit.shell().state.editor.can_step_back(),
+        "picking a footprint must make TargetPickTool step-backable"
+    );
+    assert!(
+        kit.shell()
+            .state
+            .editor
+            .status_hint()
+            .as_deref()
+            .is_some_and(|h| h.contains("(1 selected)")),
+        "expected 1 picked object in status hint, got {:?}",
+        kit.shell().state.editor.status_hint()
+    );
+
+    // Edit menu item ("Edit/Remove Last Point" -> "Remove last point") must be enabled.
+    kit.click_by_name("Edit").expect("open Edit menu");
+    let submenu = kit
+        .find_by_name("Remove Last Point")
+        .expect("Edit > Remove Last Point submenu");
+    kit.feed_event(egui::Event::PointerMoved(
+        submenu.bounds.expect("submenu bounds").center(),
+    ));
+    kit.step_frames(4);
+    let menu_item = kit
+        .widget_tree()
+        .into_iter()
+        .find(|n| {
+            n.name
+                .as_deref()
+                .is_some_and(|s| s.starts_with("Remove last point"))
+        })
+        .expect("Edit > Remove Last Point > Remove last point item");
+    assert!(
+        !menu_item.disabled,
+        "Edit > Remove last point must be enabled while TargetPickTool has a picked point"
+    );
+    kit.click_by_name("Edit").expect("close Edit menu");
+
+    // Palette must list tool.back enabled, and invoking it must remove the picked point.
+    open_palette_shortcut(&mut kit);
+    type_text(&mut kit, "remove last point");
+    let matches = kit.shell().palette.matches();
+    let back_idx = matches
+        .iter()
+        .position(|m| m.id == "tool.back")
+        .expect("palette must find tool.back");
+    assert!(
+        matches[back_idx].enabled,
+        "tool.back must be enabled in palette while TargetPickTool has a picked point"
+    );
+    assert_eq!(
+        back_idx, 0,
+        "expected tool.back to be the top match for 'remove last point'"
+    );
+
+    // Invoke tool.back via Enter in the palette.
+    kit.feed_event(key_event(egui::Key::Enter, egui::Modifiers::NONE));
+    kit.settle();
+    wait_until(&mut kit, Duration::from_secs(2), |k| {
+        !k.shell().state.editor.can_step_back()
+    });
+
+    assert!(
+        !kit.shell().state.editor.can_step_back(),
+        "invoking tool.back must remove the picked point"
+    );
+    assert!(
+        kit.shell()
+            .state
+            .editor
+            .status_hint()
+            .as_deref()
+            .is_some_and(|h| !h.contains("(1 selected)")),
+        "picked point count must be cleared after tool.back, got {:?}",
+        kit.shell().state.editor.status_hint()
+    );
+
+    // Both the palette and the Edit menu must now show tool.back disabled again.
+    open_palette_shortcut(&mut kit);
+    kit.shell_mut().palette.set_query("");
+    kit.step_frame();
+    type_text(&mut kit, "remove last point");
+    let back_row = kit
+        .shell()
+        .palette
+        .matches()
+        .iter()
+        .find(|m| m.id == "tool.back")
+        .expect("palette must find tool.back")
+        .clone();
+    assert!(
+        !back_row.enabled,
+        "tool.back must be disabled in palette after removing the last point"
+    );
+    kit.shell_mut().palette.close();
+    kit.settle();
+
+    kit.click_by_name("Edit").expect("open Edit menu");
+    let submenu = kit
+        .find_by_name("Remove Last Point")
+        .expect("Edit > Remove Last Point submenu");
+    kit.feed_event(egui::Event::PointerMoved(
+        submenu.bounds.expect("submenu bounds").center(),
+    ));
+    kit.step_frames(4);
+    let menu_item = kit
+        .widget_tree()
+        .into_iter()
+        .find(|n| {
+            n.name
+                .as_deref()
+                .is_some_and(|s| s.starts_with("Remove last point"))
+        })
+        .expect("Edit > Remove Last Point > Remove last point item");
+    assert!(
+        menu_item.disabled,
+        "Edit > Remove last point must be disabled after removing the last point"
+    );
+}
