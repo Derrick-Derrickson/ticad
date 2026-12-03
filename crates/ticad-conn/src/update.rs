@@ -235,6 +235,7 @@ impl Connectivity {
                 ties.insert(pair(a, c));
             }
         }
-        Some(Connectivity { cluster, ratsnest, dangling, memo: Memo { keys, refs: idx.items.iter().map(|it| it.item).collect(), ties } })
+        let item_layers = crate::unused_layers::compute_item_layers(b, idx);
+        Some(Connectivity { cluster, ratsnest, dangling, item_layers, memo: Memo { keys, refs: idx.items.iter().map(|it| it.item).collect(), ties } })
     }
 }

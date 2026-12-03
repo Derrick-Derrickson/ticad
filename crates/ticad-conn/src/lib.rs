@@ -20,11 +20,13 @@ use ticad_model::{Board, LayerId, LayerSet, NetId, Point, TrackGeom};
 
 mod dynamic;
 mod mst;
+mod unused_layers;
 mod update;
 
 use mst::{mst_edges, mst_edges_in};
 
 pub use dynamic::{dynamic_ratsnest, DynamicRatsnest, DYNAMIC_REACH};
+pub use unused_layers::{any_unused_pad_removal, copper_on, UnusedLayerMode};
 
 /// Nets with at least this many items run one contact task per layer instead of one per net.
 pub const SPLIT_MIN_ITEMS: usize = 2048;
@@ -90,8 +92,18 @@ pub struct Connectivity {
     pub ratsnest: Vec<RatsnestEdge>,
     /// Items (index ids) that are isolated copper not connected to any pad (dangling), ascending.
     pub dangling: Vec<u32>,
+    /// Copper layers on which each via or through-hole pad (with unused-layer removal enabled)
+    /// has a copper connection.
+    pub(crate) item_layers: HashMap<ItemRef, LayerSet>,
     /// What [`Connectivity::update`] reads from this value (see `update.rs`).
     memo: update::Memo,
+}
+
+impl Connectivity {
+    /// Returns `true` if `item` has a recorded copper connection on `layer`.
+    pub fn is_connected_on(&self, item: ItemRef, layer: LayerId) -> bool {
+        self.item_layers.get(&item).is_some_and(|s| s.contains(layer))
+    }
 }
 
 /// Anchor points of an item (where a ratsnest line may attach).
@@ -784,8 +796,9 @@ pub fn compute_in_with_limits(b: &Board, idx: &CopperIndex, split_min: usize, pa
         } else {
             dangling.par_sort_unstable();
         }
+        let item_layers = unused_layers::compute_item_layers(b, idx);
         let memo = update::Memo::of(b, idx, j.adjacency);
-        Connectivity { cluster, ratsnest, dangling, memo }
+        Connectivity { cluster, ratsnest, dangling, item_layers, memo }
     })
 }
 
@@ -830,8 +843,9 @@ pub fn compute_with_limits(b: &Board, idx: &CopperIndex, split_min: usize, par_m
     }
     dangling.extend(j.netless_dangling);
     dangling.par_sort_unstable();
+    let item_layers = unused_layers::compute_item_layers(b, idx);
     let memo = update::Memo::of(b, idx, j.adjacency);
-    Connectivity { cluster, ratsnest, dangling, memo }
+    Connectivity { cluster, ratsnest, dangling, item_layers, memo }
 }
 
 /// Convenience: ratsnest for a board.

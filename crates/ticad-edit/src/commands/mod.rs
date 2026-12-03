@@ -58,6 +58,7 @@ pub mod stack_thickness;
 pub mod transform;
 pub mod ui;
 pub mod units;
+pub mod unused_pads;
 pub mod variant;
 pub mod vertex;
 pub mod via_array;
@@ -173,6 +174,7 @@ pub(crate) fn build_registry_with_macro(
     defaults::register(&mut reg).expect("defaults command family");
     shape::register(&mut reg).expect("shape boolean command family");
     lock::register(&mut reg).expect("lock command family");
+    unused_pads::register(&mut reg).expect("unused_pads command family");
     rules::register(&mut reg).expect("rules exchange command family");
     crate::keymap::register(&mut reg).expect("keymap command family");
     crate::keymap_io::register(&mut reg).expect("keymap io command family");

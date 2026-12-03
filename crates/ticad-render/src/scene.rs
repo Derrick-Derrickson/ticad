@@ -10,6 +10,7 @@ use lyon_tessellation::geom::point;
 use lyon_tessellation::path::Path;
 use lyon_tessellation::{BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, VertexBuffers};
 use std::collections::{BTreeMap, BTreeSet};
+use ticad_geom::{CopperIndex, ItemRef};
 use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::geom::{arc_points, pad_polygon};
 use ticad_model::par::{par_items, NoCtx};
@@ -158,15 +159,21 @@ pub fn build_layers(
         }
     }
 
+    let conn = ticad_conn::any_unused_pad_removal(b).then(|| {
+        let idx = CopperIndex::build(b);
+        ticad_conn::compute(b, &idx)
+    });
+
     let copper = b.copper_stack();
-    for (id, v) in b.vias.iter_ids() {
+    for (v_idx, (id, v)) in b.vias.iter_ids().enumerate() {
+        let item = ItemRef::Via(v_idx as u32);
         let (top, bot) = v.layers;
         let ti = copper.iter().position(|l| *l == top).unwrap_or(0);
         let bi = copper.iter().position(|l| *l == bot).unwrap_or(copper.len().saturating_sub(1));
         let (ti, bi) = (ti.min(bi), ti.max(bi));
         for l in &copper[ti..=bi] {
             let sl = SceneLayer::Board(*l);
-            if want(sl) {
+            if want(sl) && ticad_conn::copper_on(b, item, *l, conn.as_ref()) {
                 push(sl, v.pos, DrawItem::ViaLayer(id, *l));
             }
         }
@@ -175,7 +182,7 @@ pub fn build_layers(
         }
     }
 
-    for (fp_id, f) in b.footprints.iter_ids() {
+    for (fp_idx, (fp_id, f)) in b.footprints.iter_ids().enumerate() {
         for (g_idx, g) in f.board_graphics() {
             let sl = SceneLayer::Board(g.layer);
             if want(sl) {
@@ -183,8 +190,9 @@ pub fn build_layers(
             }
         }
         for (p_idx, p) in f.pads.iter().enumerate() {
+            let item = ItemRef::Pad { fp: fp_idx as u32, pad: p_idx as u32 };
             for l in p.layers.iter() {
-                if (p.kind == PadKind::NpThruHole || p.kind.is_aperture_only()) && l.is_copper() {
+                if l.is_copper() && !ticad_conn::copper_on(b, item, l, conn.as_ref()) {
                     continue;
                 }
                 let sl = SceneLayer::Board(l);

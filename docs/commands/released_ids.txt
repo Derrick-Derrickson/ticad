@@ -320,3 +320,4 @@ array.polar
 via.array
 via.fence
 plane.split
+pads.unused_layers

@@ -245,8 +245,8 @@ enum Work<'a> {
     /// A copper barcode or QR code (board or footprint) with its layout in board coordinates. It
     /// is plotted from the same cells the copper index uses (REQ_OUT_126).
     Barcode(ticad_model::annot::BarcodeLayout),
-    /// A pad with its resolved mask and paste expansions from `ticad_rules::openings`.
-    Pad(&'a Pad, PadOpenings),
+    /// A pad with its resolved mask and paste expansions from `ticad_rules::openings` and item ref.
+    Pad(&'a Pad, PadOpenings, ticad_geom::ItemRef),
     Track(&'a Track),
     /// A via and its position in `Board::vias`, which indexes the per-mask-layer openings.
     Via(&'a Via, usize),
@@ -284,6 +284,7 @@ pub(crate) fn work_items(b: &Board) -> Vec<Work<'_>> {
                         res.paste_expansion_for(b, item, ticad_rules::Side::Bottom),
                     ],
                 },
+                item,
             )
         }));
         w.extend(f.barcodes.iter().filter(|c| c.layer.is_copper()).filter_map(|c| c.layout_in(b, Some(f)).ok()).map(Work::Barcode));
@@ -310,16 +311,9 @@ fn via_mask_openings(b: &Board, l: LayerId) -> Vec<Option<Nm>> {
         .collect()
 }
 
-/// Whether a via's layer span includes `l`.
-fn via_spans(v: &Via, l: LayerId, stack: &[LayerId]) -> bool {
-    let i0 = stack.iter().position(|x| *x == v.layers.0).unwrap_or(0);
-    let i1 = stack.iter().position(|x| *x == v.layers.1).unwrap_or(stack.len() - 1);
-    stack[i0.min(i1)..=i0.max(i1)].contains(&l)
-}
-
 /// Drawing operations of one work item on layer `l`. `openings` holds the mask openings of the
 /// vias of a mask layer (see `via_mask_openings`; empty on other layers).
-fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], openings: &[Option<Nm>], out: &mut Vec<Op>) {
+fn work_ops(w: &Work, b: &Board, conn: Option<&ticad_conn::Connectivity>, l: LayerId, openings: &[Option<Nm>], out: &mut Vec<Op>) {
     match w {
         Work::Zone(zl, pts) => {
             if *zl == l {
@@ -343,7 +337,7 @@ fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], openings: &[Option<Nm>], ou
                 }
             }
         }
-        Work::Pad(p, op) => {
+        Work::Pad(p, op, item) => {
             // Mask and paste openings follow the resolved expansions from `ticad_rules::openings`.
             let back = matches!(l, LayerId::B_MASK | LayerId::B_PASTE) as usize;
             let cu = copper_of(l);
@@ -364,7 +358,12 @@ fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], openings: &[Option<Nm>], ou
                 },
                 _ => Cow::Borrowed(p),
             };
-            if p.layers.contains(l) && !(l.is_copper() && (p.kind == PadKind::NpThruHole || p.kind.is_aperture_only())) {
+            let draw = if l.is_copper() {
+                ticad_conn::copper_on(b, *item, l, conn)
+            } else {
+                p.layers.contains(l)
+            };
+            if draw {
                 // The pad functions are copper-layer aperture functions (as KiCad writes them).
                 let function = if l.is_copper() { fab_function(p.fab_property) } else { None };
                 if let Some(f) = function {
@@ -386,8 +385,8 @@ fn work_ops(w: &Work, l: LayerId, stack: &[LayerId], openings: &[Option<Nm>], ou
         }
         Work::Via(v, i) => {
             if l.is_copper() {
-                if via_spans(v, l, stack) {
-                    out.push(Op::Flash { c: v.pos, dia: v.size });
+                if ticad_conn::copper_on(b, ticad_geom::ItemRef::Via(*i as u32), l, conn) {
+                    out.push(Op::Flash { c: v.pos, dia: v.size_on(l) });
                 }
             } else if let Some(Some(dia)) = openings.get(*i) {
                 out.push(Op::Flash { c: v.pos, dia: *dia });
@@ -492,6 +491,10 @@ pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: 
         None => ("Other,User".to_string(), "Positive"),
     };
 
+    let conn = ticad_conn::any_unused_pad_removal(b).then(|| {
+        let idx = ticad_geom::CopperIndex::build(b);
+        ticad_conn::compute(b, &idx)
+    });
     // 1. Each layer's chunks become drawing operations in parallel, preserving layer then chunk order.
     let chunks: Vec<&[Work]> = work.chunks(CHUNK).collect();
     let mut ops: Vec<Vec<Op>> = Vec::new();
@@ -504,7 +507,7 @@ pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: 
         let layer_ops: Vec<Vec<Op>> = par_items(&chunks, &NoCtx, |_, c, _| {
             let mut out = Vec::new();
             for w in c.iter() {
-                work_ops(w, l, &stack, &openings, &mut out);
+                work_ops(w, b, conn.as_ref(), l, &openings, &mut out);
             }
             out
         })
@@ -993,10 +996,9 @@ mod barcode_plot_tests {
 
     /// The regions the Gerber writer draws on F.Cu, one per ring.
     fn plotted(b: &Board) -> Vec<Vec<(i64, i64)>> {
-        let stack = b.copper_stack();
         let mut ops = Vec::new();
         for w in &work_items(b) {
-            work_ops(w, LayerId::F_CU, &stack, &[], &mut ops);
+            work_ops(w, b, None, LayerId::F_CU, &[], &mut ops);
         }
         let mut rings: Vec<Vec<(i64, i64)>> = ops
             .iter()
