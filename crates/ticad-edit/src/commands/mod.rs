@@ -19,6 +19,7 @@ pub mod cutout;
 pub mod defaults;
 pub mod duplicate;
 pub mod edit;
+pub mod flip;
 pub mod group;
 pub mod layer_content;
 pub mod layers;
@@ -96,6 +97,7 @@ pub(crate) fn build_registry_with_macro(
     edit::register(&mut reg).expect("edit command family");
     duplicate::register(&mut reg).expect("duplicate command family");
     transform::register(&mut reg).expect("transform command family");
+    flip::register(&mut reg).expect("flip command family");
     clipboard::register(&mut reg).expect("clipboard command family");
     component::register(&mut reg).expect("component command family");
     history::register(&mut reg).expect("history command family");
@@ -126,6 +128,7 @@ pub(crate) fn build_registry_with_macro(
     stack_thickness::register(&mut reg).expect("stack thickness command family");
     layers::register(&mut reg).expect("layer and origin command family");
     layer_content::register(&mut reg).expect("layer content command family");
+    crate::layer_cmds::register(&mut reg).expect("active layer command family");
     setup::register(&mut reg).expect("setup command family");
     defaults::register(&mut reg).expect("defaults command family");
     shape::register(&mut reg).expect("shape boolean command family");
