@@ -65,6 +65,7 @@ pub mod clipboard;
 pub mod command;
 pub mod cutout;
 pub mod eco;
+pub mod explode;
 pub mod handle;
 pub mod journal_writer;
 pub mod pipeline;

@@ -330,6 +330,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "outline.fillet" => Params::new().with("radius", EValue::Length(1_000_000)),
         "outline.chamfer" => Params::new().with("distance", EValue::Length(1_000_000)),
         "outline.dogbone" => Params::new().with("tool_diameter", EValue::Length(1_000_000)),
+        "component.explode" => Params::new().text("reference", "U1"),
+        "component.absorb" => {
+            let g_uuid = e.board().unwrap().graphics.iter().next().expect("board graphic").uuid.clone();
+            Params::new().text("reference", "U1").text("items", &g_uuid)
+        }
         _ => Params::new(),
     }
 }
