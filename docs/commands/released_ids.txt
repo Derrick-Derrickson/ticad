@@ -76,6 +76,7 @@ route.auto_layers
 route.begin
 route.commit
 route.finish
+route.follow
 route.optimise
 route.options
 route.pick
