@@ -302,3 +302,146 @@ fn pad_entry_fixes_end_pad_and_rotated_pad_and_route_session() {
     let _ = proto_track(net, 250_000);
     let _ = MM;
 }
+
+#[test]
+fn pad_entry_fix_route_preserves_via_and_layers_and_supports_route_undo() {
+    let net = NetId(1);
+    let pad_start = make_pad("1", pt(0.0, 0.0), (1_000_000, 1_000_000), 0.0, net, PadShape::Rect);
+    let mut pad_end = make_pad("2", pt(10.0, 4.0), (1_000_000, 1_000_000), 0.0, net, PadShape::Rect);
+    pad_end.layers = LayerSet::single(LayerId::B_CU);
+
+    let b = make_board_with_pads(vec![(pad_start, "U1"), (pad_end, "U2")]);
+    let snap = make_snapshot(b);
+    let mut route = Route::begin_on(snap.clone(), Start::Pad("U1.1"), None, None, RouteSettings::default()).unwrap();
+
+    // Diagonal segment on F.Cu to (5, 2), then via to B.Cu, then diagonal segment on B.Cu to pad_end.
+    assert!(matches!(
+        route.to(&snap.board, snap.index().unwrap(), pt(5.0, 2.0)),
+        ticad_route::Outcome::Accepted { .. }
+    ));
+    assert!(matches!(
+        route.via(&snap.board, snap.index().unwrap(), LayerId::B_CU),
+        ticad_route::Outcome::Accepted { .. }
+    ));
+    assert!(matches!(
+        route.to(&snap.board, snap.index().unwrap(), pt(10.0, 4.0)),
+        ticad_route::Outcome::Accepted { .. }
+    ));
+
+    let rules = PadEntryRules::default();
+    let outcomes = pad_entry::fix_route(&mut route, &rules);
+    assert_eq!(outcomes.len(), 2, "expected outcomes for both start and end pads");
+    assert!(
+        outcomes.iter().all(|o| o.status == FixStatus::Reshaped),
+        "both F.Cu start and B.Cu end should be reshaped: {outcomes:?}"
+    );
+
+    // Check via and layer integrity.
+    assert_eq!(route.vias.len(), 1);
+    let via_pos = route.vias[0].pos;
+    assert_eq!(via_pos, pt(5.0, 2.0));
+    let f_tracks: Vec<_> = route.tracks.iter().filter(|t| t.layer == LayerId::F_CU).collect();
+    let b_tracks: Vec<_> = route.tracks.iter().filter(|t| t.layer == LayerId::B_CU).collect();
+    assert!(!f_tracks.is_empty(), "F.Cu tracks must remain on F.Cu");
+    assert!(!b_tracks.is_empty(), "B.Cu tracks must remain on B.Cu");
+    assert_eq!(f_tracks.last().unwrap().endpoints().1, via_pos, "F.Cu run must still end at via");
+    assert_eq!(b_tracks.first().unwrap().endpoints().0, via_pos, "B.Cu run must still start at via");
+    assert_eq!(route.head, pt(10.0, 4.0));
+    assert_eq!(route.pending_len(), route.tracks.len() + route.vias.len());
+
+    // Check compliance of each run on its own layer.
+    let b_ref = &route.snapshot().unwrap().board;
+    let pad1_ref = &b_ref.footprints[0].pads[0];
+    let pad2_ref = &b_ref.footprints[1].pads[0];
+    let f_line = Line {
+        tracks: vec![],
+        pts: std::iter::once(f_tracks[0].endpoints().0)
+            .chain(f_tracks.iter().map(|t| t.endpoints().1))
+            .collect(),
+        geoms: f_tracks.iter().map(|t| t.geom.clone()).collect(),
+        net: route.net,
+        layer: LayerId::F_CU,
+        width: route.width,
+    };
+    let b_line = Line {
+        tracks: vec![],
+        pts: std::iter::once(b_tracks[0].endpoints().0)
+            .chain(b_tracks.iter().map(|t| t.endpoints().1))
+            .collect(),
+        geoms: b_tracks.iter().map(|t| t.geom.clone()).collect(),
+        net: route.net,
+        layer: LayerId::B_CU,
+        width: route.width,
+    };
+    assert!(pad_entry::is_entry_compliant(&f_line, pad1_ref, &rules));
+    assert!(pad_entry::is_entry_compliant(&b_line, pad2_ref, &rules));
+
+    // Verify route.undo(1) and full undo work cleanly after fix_route.
+    let expected_prev_head = route.tracks.last().unwrap().endpoints().0;
+    let undone = route.undo(1);
+    assert_eq!(undone, 1);
+    assert_eq!(route.head, expected_prev_head, "route.head must match the new last track's start");
+    assert_eq!(route.layer, LayerId::B_CU);
+    assert_eq!(route.pending_len(), route.tracks.len() + route.vias.len());
+
+    let total_left = route.pending_len();
+    assert_eq!(route.undo(total_left), total_left);
+    assert!(route.tracks.is_empty());
+    assert!(route.vias.is_empty());
+    assert_eq!(route.head, route.start);
+    assert_eq!(route.layer, LayerId::F_CU);
+}
+
+#[test]
+fn pad_entry_behind_face_and_short_exit_avoid_hairpins_and_pad_crossings() {
+    let net1 = NetId(1);
+    let net2 = NetId(2);
+    let pad1 = make_pad("1", pt(0.0, 0.0), (1_000_000, 1_000_000), 0.0, net1, PadShape::Rect);
+
+    // 1. Target behind/beside face with negative y: block +x, +y, -x so only -y is open,
+    // and place target at (-0.8, -0.7) -> behind +x/+y, negative ly1.
+    // Even simpler: block +x, +y, -y so -x must be used when target is at (0.65, -0.8) (sx_x1 < hw for -x, ly1 < 0),
+    // and also test sx_x1 in (hw, x_min) = (0.5, 0.625) with target at (0.55, 1.5).
+    let line_short_x = make_line(vec![pt(0.0, 0.0), pt(0.55, 1.5)], net1, 250_000);
+    let rules = PadEntryRules::default();
+    let res_short = pad_entry::fix(&line_short_x, &pad1, &rules);
+    assert_eq!(res_short.status, FixStatus::Reshaped);
+    // Must not double back: x coordinates along the path must be monotonic (0 -> 0.55 -> 0.55).
+    for w in res_short.line.pts.windows(3) {
+        let d1x = w[1].x - w[0].x;
+        let d1y = w[1].y - w[0].y;
+        let d2x = w[2].x - w[1].x;
+        let d2y = w[2].y - w[1].y;
+        let dot = (d1x as f64) * (d2x as f64) + (d1y as f64) * (d2y as f64);
+        assert!(dot >= -1.0, "reshaped path must not double back (hairpin): {:?}", res_short.line.pts);
+    }
+
+    // 2. Block +x, +y, and -x so only -y is free, with target at (-0.4, -0.6) (sy_y1 in (hh, y_min)).
+    let mut b = make_board_with_pads(vec![
+        (pad1.clone(), "U1"),
+        (make_pad("1", pt(1.1, 0.0), (600_000, 1_200_000), 0.0, net2, PadShape::Rect), "U2"),
+        (make_pad("1", pt(0.0, 1.1), (1_200_000, 600_000), 0.0, net2, PadShape::Rect), "U3"),
+        (make_pad("1", pt(-1.1, 0.0), (600_000, 1_200_000), 0.0, net2, PadShape::Rect), "U4"),
+    ]);
+    let orig = Track {
+        geom: TrackGeom::Segment { a: pt(0.0, 0.0), b: pt(-0.4, -0.6) },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: net1,
+        locked: false,
+        uuid: "orig-neg-y".to_string(),
+    };
+    b.tracks.push(orig);
+    let snap = make_snapshot(b);
+    let line = Line::assemble(&snap.board, 0);
+    let (out, ops) = pad_entry::fix_ops(&snap, &line, &pad1, &rules);
+    assert_eq!(out.status, FixStatus::Reshaped, "expected -y exit to succeed: {}", out.reply);
+    assert!(!ops.is_empty());
+    for w in out.line.pts.windows(3) {
+        let d1x = (w[1].x - w[0].x) as f64;
+        let d1y = (w[1].y - w[0].y) as f64;
+        let d2x = (w[2].x - w[1].x) as f64;
+        let d2y = (w[2].y - w[1].y) as f64;
+        assert!(d1x * d2x + d1y * d2y >= -1.0, "must not double back: {:?}", out.line.pts);
+    }
+}

@@ -751,6 +751,131 @@ impl Route {
     pub fn pending_len(&self) -> usize {
         self.steps.len()
     }
+
+    /// Return the index range of the first contiguous run of tracks on a single layer before any
+    /// via or layer change. Returns `None` if `tracks` is empty or the route starts with a via.
+    pub fn first_track_run(&self) -> Option<std::ops::Range<usize>> {
+        if self.tracks.is_empty() {
+            return None;
+        }
+        let layer0 = self.tracks[0].layer;
+        if self.steps.len() == self.tracks.len() + self.vias.len() {
+            if self.steps.first().is_some_and(|&(is_via, _, _)| is_via) {
+                return None;
+            }
+            let mut track_idx = 0;
+            for &(is_via, _, _) in &self.steps {
+                if is_via || self.tracks[track_idx].layer != layer0 {
+                    break;
+                }
+                track_idx += 1;
+            }
+            return (track_idx > 0).then_some(0..track_idx);
+        }
+        let start_pt = self.tracks[0].endpoints().0;
+        if self.vias.iter().any(|v| v.pos == start_pt) {
+            return None;
+        }
+        let mut end = 1;
+        while end < self.tracks.len() {
+            if self.tracks[end].layer != layer0 {
+                break;
+            }
+            let join = self.tracks[end].endpoints().0;
+            if self.vias.iter().any(|v| v.pos == join) {
+                break;
+            }
+            end += 1;
+        }
+        Some(0..end)
+    }
+
+    /// Return the index range of the last contiguous run of tracks on a single layer after any
+    /// via or layer change. Returns `None` if `tracks` is empty or the route ends with a via.
+    pub fn last_track_run(&self) -> Option<std::ops::Range<usize>> {
+        if self.tracks.is_empty() {
+            return None;
+        }
+        let n = self.tracks.len();
+        let layer_last = self.tracks[n - 1].layer;
+        if self.steps.len() == self.tracks.len() + self.vias.len() {
+            if self.steps.last().is_some_and(|&(is_via, _, _)| is_via) {
+                return None;
+            }
+            let mut track_idx = n;
+            for &(is_via, _, _) in self.steps.iter().rev() {
+                if is_via || self.tracks[track_idx - 1].layer != layer_last {
+                    break;
+                }
+                track_idx -= 1;
+            }
+            return (track_idx < n).then_some(track_idx..n);
+        }
+        let end_pt = self.tracks[n - 1].endpoints().1;
+        if self.vias.iter().any(|v| v.pos == end_pt) {
+            return None;
+        }
+        let mut start = n - 1;
+        while start > 0 {
+            if self.tracks[start - 1].layer != layer_last {
+                break;
+            }
+            let join = self.tracks[start].endpoints().0;
+            if self.vias.iter().any(|v| v.pos == join) {
+                break;
+            }
+            start -= 1;
+        }
+        Some(start..n)
+    }
+
+    /// Replace a contiguous same-layer run of pending tracks `range` with `new_tracks`, rebuilding
+    /// the corresponding `steps` entries and updating `start`/`head` if an endpoint moved.
+    pub fn replace_track_run(&mut self, range: std::ops::Range<usize>, new_tracks: Vec<Track>) {
+        assert!(range.start < range.end && range.end <= self.tracks.len(), "invalid track run range");
+        assert!(!new_tracks.is_empty(), "replacement track run must not be empty");
+        let old_len = self.tracks.len();
+        let has_matching_steps = self.steps.len() == self.tracks.len() + self.vias.len();
+        let mut ends_with_track_step = !has_matching_steps && self.vias.is_empty();
+        let mut starts_with_track_step = !has_matching_steps && self.vias.is_empty();
+
+        if has_matching_steps {
+            starts_with_track_step = !self.steps.first().is_some_and(|&(is_via, _, _)| is_via);
+            ends_with_track_step = !self.steps.last().is_some_and(|&(is_via, _, _)| is_via);
+
+            let mut step_start = None;
+            let mut step_end = None;
+            let mut t_idx = 0;
+            for (s_idx, &(is_via, _, _)) in self.steps.iter().enumerate() {
+                if !is_via {
+                    if t_idx == range.start {
+                        step_start = Some(s_idx);
+                    }
+                    if t_idx + 1 == range.end {
+                        step_end = Some(s_idx + 1);
+                        break;
+                    }
+                    t_idx += 1;
+                }
+            }
+            if let (Some(s0), Some(s1)) = (step_start, step_end) {
+                let new_steps: Vec<(bool, Point, LayerId)> = new_tracks
+                    .iter()
+                    .map(|t| (false, t.endpoints().0, t.layer))
+                    .collect();
+                self.steps.splice(s0..s1, new_steps);
+            }
+        }
+
+        self.tracks.splice(range.clone(), new_tracks);
+
+        if range.start == 0 && starts_with_track_step {
+            self.start = self.tracks[0].endpoints().0;
+        }
+        if range.end == old_len && ends_with_track_step {
+            self.head = self.tracks.last().unwrap().endpoints().1;
+        }
+    }
 }
 
 /// All closed board bodies on `Edge.Cuts` (outer contour with holes).

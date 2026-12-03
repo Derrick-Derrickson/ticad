@@ -289,26 +289,32 @@ fn start_candidates(p0: Point, p1: Point, width: Nm, pad: &Pad, rules: &PadEntry
                 if x_45 >= x_min {
                     let q = from_local(sx * x_45, 0.0, pad);
                     push_if_valid(vec![pad.pos, q, p1], &mut out);
+                } else if sx_x1 >= x_min {
+                    let q1 = from_local(sx * x_min, 0.0, pad);
+                    push_if_valid(vec![pad.pos, q1, p1], &mut out);
                 } else {
-                    let x_exit = sx_x1.max(x_min);
-                    let q1 = from_local(sx * x_exit, 0.0, pad);
-                    if sx_x1 >= x_exit {
-                        push_if_valid(vec![pad.pos, q1, p1], &mut out);
-                    } else {
-                        let q2 = from_local(sx * x_exit, ly1, pad);
-                        push_if_valid(vec![pad.pos, q1, q2, p1], &mut out);
-                    }
+                    // sx_x1 is in (hw, x_min): exit past hw to lx1 on the centre line, then
+                    // turn orthogonally to p1 so the path does not double back.
+                    let q1 = from_local(lx1, 0.0, pad);
+                    push_if_valid(vec![pad.pos, q1, p1], &mut out);
                 }
             } else {
                 // Target is behind or beside this face: step clear along x, then clear y, then p1.
                 let q1 = from_local(sx * x_min, 0.0, pad);
                 let y_clear = if ly1.abs() > hh + margin {
                     ly1
+                } else if ly1 < 0.0 {
+                    -(hh + margin)
                 } else {
-                    ly1.signum().max(0.0) * (hh + margin)
+                    hh + margin
                 };
                 let q2 = from_local(sx * x_min, y_clear, pad);
-                push_if_valid(vec![pad.pos, q1, q2, p1], &mut out);
+                if sx_x1 < -hw && ly1.abs() <= hh + margin {
+                    let q3 = from_local(lx1, y_clear, pad);
+                    push_if_valid(vec![pad.pos, q1, q2, q3, p1], &mut out);
+                } else {
+                    push_if_valid(vec![pad.pos, q1, q2, p1], &mut out);
+                }
             }
         }
 
@@ -321,25 +327,31 @@ fn start_candidates(p0: Point, p1: Point, width: Nm, pad: &Pad, rules: &PadEntry
                 if y_45 >= y_min {
                     let q = from_local(0.0, sy * y_45, pad);
                     push_if_valid(vec![pad.pos, q, p1], &mut out);
+                } else if sy_y1 >= y_min {
+                    let q1 = from_local(0.0, sy * y_min, pad);
+                    push_if_valid(vec![pad.pos, q1, p1], &mut out);
                 } else {
-                    let y_exit = sy_y1.max(y_min);
-                    let q1 = from_local(0.0, sy * y_exit, pad);
-                    if sy_y1 >= y_exit {
-                        push_if_valid(vec![pad.pos, q1, p1], &mut out);
-                    } else {
-                        let q2 = from_local(lx1, sy * y_exit, pad);
-                        push_if_valid(vec![pad.pos, q1, q2, p1], &mut out);
-                    }
+                    // sy_y1 is in (hh, y_min): exit past hh to ly1 on the centre line, then
+                    // turn orthogonally to p1 so the path does not double back.
+                    let q1 = from_local(0.0, ly1, pad);
+                    push_if_valid(vec![pad.pos, q1, p1], &mut out);
                 }
             } else {
                 let q1 = from_local(0.0, sy * y_min, pad);
                 let x_clear = if lx1.abs() > hw + margin {
                     lx1
+                } else if lx1 < 0.0 {
+                    -(hw + margin)
                 } else {
-                    lx1.signum().max(0.0) * (hw + margin)
+                    hw + margin
                 };
                 let q2 = from_local(x_clear, sy * y_min, pad);
-                push_if_valid(vec![pad.pos, q1, q2, p1], &mut out);
+                if sy_y1 < -hh && lx1.abs() <= hw + margin {
+                    let q3 = from_local(x_clear, ly1, pad);
+                    push_if_valid(vec![pad.pos, q1, q2, q3, p1], &mut out);
+                } else {
+                    push_if_valid(vec![pad.pos, q1, q2, p1], &mut out);
+                }
             }
         }
     }
@@ -400,16 +412,23 @@ fn replace_end_pts(orig: &Line, new_end_rev: &[Point]) -> Line {
     }
 }
 
-/// Generate all candidate `Line`s that fix every non-compliant end of `line` on `pad`.
-fn generate_candidates(line: &Line, pad: &Pad, rules: &PadEntryRules) -> Result<Vec<Line>, String> {
+/// Generate all candidate `Line`s that fix the requested ends (`check_start` / `check_end`) of
+/// `line` on `pad`.
+fn generate_candidates_for_ends(
+    line: &Line,
+    pad: &Pad,
+    rules: &PadEntryRules,
+    check_start: bool,
+    check_end: bool,
+) -> Result<Vec<Line>, String> {
     if line.pts.len() < 2 || line.geoms.is_empty() {
         return Err("no legal pad entry reshaping exists: line has fewer than 2 points".into());
     }
     if line.net != pad.net || !pad.layers.contains(line.layer) {
         return Err("route net or layer does not match pad".into());
     }
-    let start_on = pad_contains(pad, line.layer, line.pts[0]);
-    let end_on = pad_contains(pad, line.layer, *line.pts.last().unwrap());
+    let start_on = check_start && pad_contains(pad, line.layer, line.pts[0]);
+    let end_on = check_end && pad_contains(pad, line.layer, *line.pts.last().unwrap());
     if !start_on && !end_on {
         return Err("route does not start or end on the pad".into());
     }
@@ -462,8 +481,17 @@ fn generate_candidates(line: &Line, pad: &Pad, rules: &PadEntryRules) -> Result<
     Ok(stage2)
 }
 
+/// Generate all candidate `Line`s that fix every non-compliant end of `line` on `pad`.
+fn generate_candidates(line: &Line, pad: &Pad, rules: &PadEntryRules) -> Result<Vec<Line>, String> {
+    generate_candidates_for_ends(line, pad, rules, true, true)
+}
+
 /// Reshape the first and/or last segments of `line` where it starts or ends on `pad` so they
 /// follow `rules` (centre-line entry, side/corner entry, and no acute entry angle).
+///
+/// Note: `fix` is purely geometric and does **not** run [`line::verify`]. Callers that have a
+/// [`Snapshot`] should use [`fix_ops`] (or [`fix_route`] for a pending [`Route`]) to guarantee
+/// DRC safety.
 ///
 /// If no legal reshaping exists, the line is returned unchanged with an explanatory `reply`.
 pub fn fix(line: &Line, pad: &Pad, rules: &PadEntryRules) -> FixOutcome {
@@ -581,7 +609,94 @@ pub fn fix_ops(snapshot: &Snapshot, line: &Line, pad: &Pad, rules: &PadEntryRule
     )
 }
 
+/// Build a `Line` from a contiguous same-layer slice of `Route::tracks`.
+fn line_from_run(route: &Route, range: std::ops::Range<usize>) -> Line {
+    let slice = &route.tracks[range];
+    let mut pts = vec![slice[0].endpoints().0];
+    for t in slice {
+        pts.push(t.endpoints().1);
+    }
+    Line {
+        tracks: Vec::new(),
+        pts,
+        geoms: slice.iter().map(|t| t.geom.clone()).collect(),
+        net: route.net,
+        layer: slice[0].layer,
+        width: slice[0].width,
+    }
+}
+
+/// Fix pad entries on a single contiguous track run `range` of `route` for `pad`.
+fn fix_route_run_pad(
+    route: &mut Route,
+    snap: &Snapshot,
+    range: std::ops::Range<usize>,
+    pad: &Pad,
+    rules: &PadEntryRules,
+    check_start: bool,
+    check_end: bool,
+) -> FixOutcome {
+    let cur_line = line_from_run(route, range.clone());
+    let cands = match generate_candidates_for_ends(&cur_line, pad, rules, check_start, check_end) {
+        Ok(c) if c.is_empty() => {
+            return FixOutcome {
+                status: FixStatus::AlreadyCompliant,
+                line: cur_line,
+                reply: "pad entry already satisfies rules".into(),
+            };
+        }
+        Ok(c) => c,
+        Err(reason) => {
+            return FixOutcome {
+                status: FixStatus::LeftUnchanged,
+                line: cur_line,
+                reply: reason,
+            };
+        }
+    };
+
+    let proto = route.tracks[range.start].clone();
+    for cand in cands {
+        let new_tracks = cand.split(&proto);
+        let ops_list: Vec<Op> = new_tracks.iter().cloned().map(Op::AddTrack).collect();
+        let region = verify_region(snap, &cur_line, &cand, pad);
+        if let Ok(violations) = line::verify(snap, &ops_list, region)
+            && violations.is_empty()
+        {
+            route.replace_track_run(range, new_tracks);
+            return FixOutcome {
+                status: FixStatus::Reshaped,
+                line: cand,
+                reply: "reshaped pad entry to follow pad entry rules".into(),
+            };
+        }
+    }
+
+    FixOutcome {
+        status: FixStatus::LeftUnchanged,
+        line: cur_line,
+        reply: "no legal pad entry reshaping exists without DRC violation; entry left unchanged".into(),
+    }
+}
+
+/// Collect pads on `snap.board` matching `route.net` and `layer` that contain `pt`.
+fn pads_at_endpoint(snap: &Snapshot, net: ticad_model::NetId, layer: LayerId, pt: Point) -> Vec<Pad> {
+    let mut out = Vec::new();
+    for fp in &snap.board.footprints {
+        for pad in &fp.pads {
+            if pad.net == net && pad.layers.contains(layer) && pad_contains(pad, layer, pt) {
+                out.push(pad.clone());
+            }
+        }
+    }
+    out
+}
+
 /// Optimise pad entries on a pending [`Route`] whenever it starts or ends on a pad.
+///
+/// Works only on the contiguous run of tracks on each pad's layer next to that pad (stopping at
+/// any via or layer change), preserves each track's own layer, and updates `Route`'s internal
+/// undo stack and endpoints via [`Route::replace_track_run`].
 ///
 /// Uses the attached [`Snapshot`] (if present) and [`line::verify`] to ensure no DRC violation
 /// is introduced. Returns one [`FixOutcome`] per pad touched at the start or end of the route.
@@ -593,87 +708,69 @@ pub fn fix_route(route: &mut Route, rules: &PadEntryRules) -> Vec<FixOutcome> {
         return Vec::new();
     };
 
-    let mut pads_to_fix: Vec<Pad> = Vec::new();
-    for fp in &snap.board.footprints {
-        for pad in &fp.pads {
-            if pad.net != route.net || !pad.layers.contains(route.layer) {
-                continue;
-            }
-            let first_pt = route.tracks[0].endpoints().0;
-            let last_pt = route.tracks.last().unwrap().endpoints().1;
-            if pad_contains(pad, route.layer, first_pt) || pad_contains(pad, route.layer, last_pt) {
-                pads_to_fix.push(pad.clone());
+    let Some(first_run) = route.first_track_run() else {
+        // Route starts with a via; still check if the end run ends on a pad.
+        let Some(end_run) = route.last_track_run() else {
+            return Vec::new();
+        };
+        let end_layer = route.tracks[end_run.start].layer;
+        let last_pt = route.tracks[end_run.end - 1].endpoints().1;
+        return pads_at_endpoint(&snap, route.net, end_layer, last_pt)
+            .iter()
+            .map(|pad| {
+                let r = route.last_track_run().unwrap();
+                fix_route_run_pad(route, &snap, r, pad, rules, false, true)
+            })
+            .collect();
+    };
+    let last_run = route.last_track_run();
+
+    // Single contiguous same-layer run with no vias: start and end pads share the same run.
+    if last_run.as_ref() == Some(&first_run) {
+        let run_layer = route.tracks[first_run.start].layer;
+        let first_pt = route.tracks[first_run.start].endpoints().0;
+        let last_pt = route.tracks[first_run.end - 1].endpoints().1;
+        let mut pads = pads_at_endpoint(&snap, route.net, run_layer, first_pt);
+        for p in pads_at_endpoint(&snap, route.net, run_layer, last_pt) {
+            if !pads.iter().any(|existing| existing.uuid == p.uuid && existing.pos == p.pos) {
+                pads.push(p);
             }
         }
-    }
-
-    let mut outcomes = Vec::new();
-    for _pass in 0..2 {
-        let mut any_reshaped = false;
-        for pad in &pads_to_fix {
-            let mut pts = vec![route.tracks[0].endpoints().0];
-            for t in &route.tracks {
-                pts.push(t.endpoints().1);
-            }
-            let cur_line = Line {
-                tracks: Vec::new(),
-                pts,
-                geoms: route.tracks.iter().map(|t| t.geom.clone()).collect(),
-                net: route.net,
-                layer: route.layer,
-                width: route.width,
-            };
-            let cands = match generate_candidates(&cur_line, pad, rules) {
-                Ok(c) if c.is_empty() => {
-                    outcomes.push(FixOutcome {
-                        status: FixStatus::AlreadyCompliant,
-                        line: cur_line,
-                        reply: "pad entry already satisfies rules".into(),
-                    });
-                    continue;
-                }
-                Ok(c) => c,
-                Err(reason) => {
-                    outcomes.push(FixOutcome {
-                        status: FixStatus::LeftUnchanged,
-                        line: cur_line,
-                        reply: reason,
-                    });
-                    continue;
-                }
-            };
-
-            let proto = route.tracks[0].clone();
-            let mut applied = false;
-            for cand in cands {
-                let new_tracks = cand.split(&proto);
-                let ops_list: Vec<Op> = new_tracks.iter().cloned().map(Op::AddTrack).collect();
-                let region = verify_region(&snap, &cur_line, &cand, pad);
-                if let Ok(violations) = line::verify(&snap, &ops_list, region)
-                    && violations.is_empty()
-                {
-                    route.tracks = new_tracks;
-                    outcomes.push(FixOutcome {
-                        status: FixStatus::Reshaped,
-                        line: cand,
-                        reply: "reshaped pad entry to follow pad entry rules".into(),
-                    });
-                    applied = true;
+        let mut outcomes = Vec::new();
+        for _pass in 0..2 {
+            let mut any_reshaped = false;
+            for pad in &pads {
+                let r = 0..route.tracks.len();
+                let out = fix_route_run_pad(route, &snap, r, pad, rules, true, true);
+                if out.status == FixStatus::Reshaped {
                     any_reshaped = true;
-                    break;
                 }
+                outcomes.push(out);
             }
-            if !applied {
-                outcomes.push(FixOutcome {
-                    status: FixStatus::LeftUnchanged,
-                    line: cur_line,
-                    reply: "no legal pad entry reshaping exists without DRC violation; entry left unchanged".into(),
-                });
+            if !any_reshaped {
+                break;
             }
         }
-        if !any_reshaped {
-            break;
+        return outcomes;
+    }
+
+    // Separate start and end runs (route contains a via or layer change).
+    let mut outcomes = Vec::new();
+    let start_layer = route.tracks[first_run.start].layer;
+    let first_pt = route.tracks[first_run.start].endpoints().0;
+    for pad in pads_at_endpoint(&snap, route.net, start_layer, first_pt) {
+        let r = route.first_track_run().unwrap();
+        outcomes.push(fix_route_run_pad(route, &snap, r, &pad, rules, true, false));
+    }
+
+    if let Some(end_run) = route.last_track_run() {
+        let end_layer = route.tracks[end_run.start].layer;
+        let last_pt = route.tracks[end_run.end - 1].endpoints().1;
+        for pad in pads_at_endpoint(&snap, route.net, end_layer, last_pt) {
+            let r = route.last_track_run().unwrap();
+            outcomes.push(fix_route_run_pad(route, &snap, r, &pad, rules, false, true));
         }
     }
+
     outcomes
 }
