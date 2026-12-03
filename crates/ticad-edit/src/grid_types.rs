@@ -67,7 +67,7 @@ pub fn effective_grid(grids: &GridList, context: SnapContext) -> Option<&Grid> {
 
 /// Snap `point` to the effective grid selected by `context`.
 pub fn snap_point(grids: &GridList, point: Point, context: SnapContext) -> Point {
-    effective_grid(grids, context).map_or(point, |g| g.nearest(point))
+    effective_grid(grids, context).map_or(point, |g| crate::grid_polar::snap_any_grid(g, point))
 }
 
 fn done(r: Result<String, String>) -> Reply {
