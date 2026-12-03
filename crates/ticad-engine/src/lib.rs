@@ -69,6 +69,7 @@ pub mod cutout;
 pub mod duplicate;
 pub mod eco;
 pub mod explode;
+pub mod find_text;
 pub mod flip;
 pub mod graphics;
 pub mod handle;

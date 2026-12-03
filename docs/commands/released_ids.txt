@@ -268,3 +268,8 @@ draw.circle
 draw.rect
 draw.polygon
 draw.bezier
+find.text
+find.next
+find.previous
+find.replace
+find.replace_all
