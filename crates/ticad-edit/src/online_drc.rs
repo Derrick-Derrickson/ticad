@@ -6,10 +6,12 @@ use std::sync::{Arc, Mutex};
 use ticad_core::Snapshot;
 use ticad_drc::{describe, edge_prims, fmt_mm_readout, DRC_EPSILON};
 use ticad_engine::Reply;
-use ticad_geom::index::pad_prims;
+use ticad_geom::index::{pad_prims, track_prims, via_layers};
 use ticad_geom::prim::{gap, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
-use ticad_model::{Board, Footprint, LayerId, LayerSet, NetId, Nm, Point, TrackGeom};
+use ticad_model::{
+    Board, Footprint, LayerId, LayerSet, NetId, Nm, PadKind, PadShape, Point, Rect, TrackGeom,
+};
 use ticad_rules::{Resolver, Subject};
 
 use crate::params::{ParamSpec, ParamType};
@@ -117,18 +119,18 @@ pub enum StepOutcome {
 
 /// Check a single interactive edit `step` against `snapshot` under `mode`.
 ///
-/// Uses the snapshot's [`CopperIndex`] for bounded spatial queries, keeping the check
-/// frame-safe (UIG-107).
+/// Uses the snapshot's [`CopperIndex`] for bounded spatial queries when available (UIG-107).
+/// When `snapshot.index()` is `None` (for example right after an edit before a new index is
+/// published), it falls back to a bounded scan limited to the step's inflated bounding box
+/// over tracks, vias, and pads so `Block` and `Highlight` modes never fail open.
 pub fn check_step(mode: RuleMode, step: &EditStep, snapshot: &Snapshot) -> StepOutcome {
     if mode == RuleMode::Ignore {
         return StepOutcome::Allow;
     }
 
-    let Some(idx_arc) = snapshot.index() else {
-        return StepOutcome::Allow;
-    };
     let board = &snapshot.board;
-    let idx: &CopperIndex = idx_arc.as_ref();
+    let idx_arc = snapshot.index();
+    let idx: Option<&CopperIndex> = idx_arc.map(|v| &**v);
     let mut res = Resolver::new(board);
     let max_clear = res.max_clearance(board) + 1_000_000;
     let edges = edge_prims(board);
@@ -276,7 +278,7 @@ pub fn check_step(mode: RuleMode, step: &EditStep, snapshot: &Snapshot) -> StepO
 #[allow(clippy::too_many_arguments)]
 fn check_prim(
     b: &Board,
-    idx: &CopperIndex,
+    idx: Option<&CopperIndex>,
     res: &mut Resolver,
     max_clear: Nm,
     edges: &[Prim],
@@ -292,12 +294,6 @@ fn check_prim(
     }
     let bb = prim.bbox();
     let search_bb = bb.inflate(max_clear);
-    let cands: Vec<u32> = layers
-        .iter()
-        .flat_map(|&l| idx.query_items(l, &search_bb))
-        .collect();
-    res.prime_items(b, idx, &cands);
-
     let me_item = if is_via {
         ItemRef::Via(u32::MAX)
     } else {
@@ -309,46 +305,73 @@ fn check_prim(
         prims: std::slice::from_ref(prim),
     };
 
-    for &l in layers {
-        for j in idx.query_items(l, &search_bb) {
-            let it = &idx.items[j as usize];
-            if ignore.contains(&it.item) {
-                continue;
-            }
-            if it.has_net(net) && !it.hole_only {
-                continue;
-            }
-            if it.fill.is_some() {
-                continue;
-            }
-            let them = Subject {
-                item: it.item,
-                net: it.net,
-                prims: &it.prims,
-            };
-            let req = if it.hole_only {
-                res.hole_clearance(b, me_subj, is_via, them, true, Some(l))
-            } else {
-                res.clearance(b, me_subj, them, Some(l))
-            };
-            let g = idx.gap_prims_item(std::slice::from_ref(prim), l, j, req as f64);
-            if g < req as f64 - DRC_EPSILON {
-                let rule = if g <= 0.0 {
-                    "shorting_items"
-                } else {
-                    "clearance"
+    if let Some(idx) = idx {
+        let cands: Vec<u32> = layers
+            .iter()
+            .flat_map(|&l| idx.query_items(l, &search_bb))
+            .collect();
+        res.prime_items(b, idx, &cands);
+
+        for &l in layers {
+            for j in idx.query_items(l, &search_bb) {
+                let it = &idx.items[j as usize];
+                if ignore.contains(&it.item) {
+                    continue;
+                }
+                if it.has_net(net) && !it.hole_only {
+                    continue;
+                }
+                if it.fill.is_some() {
+                    continue;
+                }
+                let them = Subject {
+                    item: it.item,
+                    net: it.net,
+                    prims: &it.prims,
                 };
-                out.push(StepViolation {
-                    item: Some(it.item),
-                    rule: rule.into(),
-                    what: format!("{} on {l}", describe(b, it.item)),
-                    required: req,
-                    actual: g.max(0.0) as Nm,
-                    at: it.bbox.center(),
-                });
+                let req = if it.hole_only {
+                    res.hole_clearance(b, me_subj, is_via, them, true, Some(l))
+                } else {
+                    res.clearance(b, me_subj, them, Some(l))
+                };
+                let g = idx.gap_prims_item(std::slice::from_ref(prim), l, j, req as f64);
+                push_clearance_violation(b, l, it.item, it.bbox.center(), req, g, out);
             }
         }
+    } else {
+        let cands = collect_unindexed_candidates(b, &search_bb, layers, net, ignore);
+        let subs: Vec<Subject<'_>> = cands
+            .iter()
+            .map(|c| Subject {
+                item: c.item,
+                net: c.net,
+                prims: &c.prims,
+            })
+            .collect();
+        res.prime_areas(b, &subs);
 
+        for &l in layers {
+            for c in &cands {
+                if !c.layers.contains(l) {
+                    continue;
+                }
+                let them = Subject {
+                    item: c.item,
+                    net: c.net,
+                    prims: &c.prims,
+                };
+                let req = res.clearance(b, me_subj, them, Some(l));
+                let g = c
+                    .prims
+                    .iter()
+                    .map(|q| gap(prim, q))
+                    .fold(f64::INFINITY, f64::min);
+                push_clearance_violation(b, l, c.item, c.bbox.center(), req, g, out);
+            }
+        }
+    }
+
+    for &l in layers {
         for z in &b.zones {
             let Some(k) = &z.keepout else { continue };
             if !z.layers.contains(l) || !(if is_via { k.vias } else { k.tracks }) {
@@ -390,10 +413,180 @@ fn check_prim(
     }
 }
 
+struct UnindexedCandidate {
+    item: ItemRef,
+    net: NetId,
+    layers: LayerSet,
+    prims: Vec<Prim>,
+    bbox: Rect,
+}
+
+fn prims_bbox(prims: &[Prim]) -> Rect {
+    prims
+        .iter()
+        .map(|p| p.bbox())
+        .fold(Rect::EMPTY, |acc, r| acc.union(&r))
+}
+
+fn collect_unindexed_candidates(
+    b: &Board,
+    search_bb: &Rect,
+    layers: &[LayerId],
+    net: NetId,
+    ignore: &[ItemRef],
+) -> Vec<UnindexedCandidate> {
+    let mut out = Vec::new();
+    let same_net = |item_net: NetId| !net.is_none() && item_net == net;
+
+    for (i, t) in b.tracks.iter().enumerate() {
+        if !layers.contains(&t.layer) || same_net(t.net) {
+            continue;
+        }
+        let item = ItemRef::Track(i as u32);
+        if ignore.contains(&item) {
+            continue;
+        }
+        let (prims, bb) = match t.geom {
+            TrackGeom::Segment { a, b: end } => {
+                let mut r = Rect::EMPTY;
+                r.add_point(a);
+                r.add_point(end);
+                let bb = r.inflate(t.width / 2);
+                if !bb.intersects(search_bb) {
+                    continue;
+                }
+                (track_prims(t), bb)
+            }
+            TrackGeom::Arc { .. } => {
+                let prims = track_prims(t);
+                let bb = prims_bbox(&prims);
+                if !bb.intersects(search_bb) {
+                    continue;
+                }
+                (prims, bb)
+            }
+        };
+        out.push(UnindexedCandidate {
+            item,
+            net: t.net,
+            layers: LayerSet::single(t.layer),
+            prims,
+            bbox: bb,
+        });
+    }
+
+    if !b.vias.is_empty() {
+        let stack = b.copper_stack();
+        for (i, v) in b.vias.iter().enumerate() {
+            if same_net(v.net) {
+                continue;
+            }
+            let item = ItemRef::Via(i as u32);
+            if ignore.contains(&item) {
+                continue;
+            }
+            let v_layers = via_layers(&stack, v);
+            if !layers.iter().any(|&l| v_layers.contains(l)) {
+                continue;
+            }
+            let r = v.size / 2;
+            let bb = Rect::from_points(
+                Point::new(v.pos.x - r, v.pos.y - r),
+                Point::new(v.pos.x + r, v.pos.y + r),
+            );
+            if !bb.intersects(search_bb) {
+                continue;
+            }
+            out.push(UnindexedCandidate {
+                item,
+                net: v.net,
+                layers: v_layers,
+                prims: vec![Prim::cap(v.pos, v.pos, r)],
+                bbox: bb,
+            });
+        }
+    }
+
+    if !b.footprints.is_empty() {
+        let copper = b.copper_layers();
+        for (fi, f) in b.footprints.iter().enumerate() {
+            for (pi, p) in f.pads.iter().enumerate() {
+                if same_net(p.net)
+                    || p.kind == PadKind::NpThruHole
+                    || p.kind.is_aperture_only()
+                {
+                    continue;
+                }
+                let p_layers = p.layers.intersect(copper);
+                if p_layers.is_empty() || !layers.iter().any(|&l| p_layers.contains(l)) {
+                    continue;
+                }
+                let item = ItemRef::Pad {
+                    fp: fi as u32,
+                    pad: pi as u32,
+                };
+                if ignore.contains(&item) {
+                    continue;
+                }
+                if !matches!(p.shape, PadShape::Custom { .. }) && !p.padstack.is_per_layer() {
+                    let half = p.size.0.abs().max(p.size.1.abs());
+                    let approx = Rect::from_points(
+                        Point::new(p.pos.x - half, p.pos.y - half),
+                        Point::new(p.pos.x + half, p.pos.y + half),
+                    );
+                    if !approx.intersects(search_bb) {
+                        continue;
+                    }
+                }
+                let prims = pad_prims(p);
+                let bb = prims_bbox(&prims);
+                if !bb.intersects(search_bb) {
+                    continue;
+                }
+                out.push(UnindexedCandidate {
+                    item,
+                    net: p.net,
+                    layers: p_layers,
+                    prims,
+                    bbox: bb,
+                });
+            }
+        }
+    }
+
+    out
+}
+
+fn push_clearance_violation(
+    b: &Board,
+    l: LayerId,
+    item: ItemRef,
+    at: Point,
+    req: Nm,
+    g: f64,
+    out: &mut Vec<StepViolation>,
+) {
+    if g < req as f64 - DRC_EPSILON {
+        let rule = if g <= 0.0 {
+            "shorting_items"
+        } else {
+            "clearance"
+        };
+        out.push(StepViolation {
+            item: Some(item),
+            rule: rule.into(),
+            what: format!("{} on {l}", describe(b, item)),
+            required: req,
+            actual: g.max(0.0) as Nm,
+            at,
+        });
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check_move(
     b: &Board,
-    idx: &CopperIndex,
+    idx: Option<&CopperIndex>,
     res: &mut Resolver,
     max_clear: Nm,
     edges: &[Prim],
@@ -475,7 +668,7 @@ fn check_move(
 #[allow(clippy::too_many_arguments)]
 fn furthest_legal_point(
     b: &Board,
-    idx: &CopperIndex,
+    idx: Option<&CopperIndex>,
     res: &mut Resolver,
     max_clear: Nm,
     edges: &[Prim],

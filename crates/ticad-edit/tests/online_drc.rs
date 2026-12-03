@@ -241,3 +241,106 @@ fn move_and_placement_steps_checked_against_snapshot() {
     };
     assert_eq!(check_step(RuleMode::Block, &self_move, &snap), StepOutcome::Allow);
 }
+
+#[test]
+fn no_index_snapshot_still_enforces_block_and_highlight() {
+    // 1. Bare Snapshot without Part::Index (e.g. right after an edit before index publication).
+    let mut b = Board::new();
+    b.tracks.push(Track {
+        geom: TrackGeom::Segment {
+            a: Point::mm(10.0, 10.0),
+            b: Point::mm(20.0, 10.0),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: NetId(1),
+        uuid: "trk-foreign".into(),
+        locked: false,
+    });
+    let bare_snap = Snapshot::new(1, Arc::new(b));
+    assert!(bare_snap.index().is_none());
+
+    let violating_route = EditStep::RouteTrack {
+        net: NetId(2),
+        layer: LayerId::F_CU,
+        start: Point::mm(15.0, 5.0),
+        end: Point::mm(15.0, 15.0),
+        width: 250_000,
+    };
+    match check_step(RuleMode::Block, &violating_route, &bare_snap) {
+        StepOutcome::Reject { blocker, furthest } => {
+            assert!(blocker.item.is_some());
+            let pt = furthest.expect("route step should report furthest legal point");
+            assert!(pt.y < Point::mm(15.0, 10.0).y);
+        }
+        other => panic!("expected Reject under Block mode without index, got {other:?}"),
+    }
+    assert!(matches!(
+        check_step(RuleMode::Highlight, &violating_route, &bare_snap),
+        StepOutcome::AllowWithViolations { .. }
+    ));
+    assert_eq!(
+        check_step(RuleMode::Ignore, &violating_route, &bare_snap),
+        StepOutcome::Allow
+    );
+
+    let clean_route = EditStep::RouteTrack {
+        net: NetId(2),
+        layer: LayerId::F_CU,
+        start: Point::mm(30.0, 5.0),
+        end: Point::mm(30.0, 15.0),
+        width: 250_000,
+    };
+    assert_eq!(
+        check_step(RuleMode::Block, &clean_route, &bare_snap),
+        StepOutcome::Allow
+    );
+
+    // 2. Bare Engine::snapshot() on a corpus board (no Part::Index attached) checks pads too.
+    let dir = TempDir::new("no_index_corpus");
+    let dst = dir.path.join("pic_programmer.kicad_pcb");
+    fs::copy(corpus_board_src(), &dst).unwrap();
+    let mut e = Engine::new();
+    e.open(&dst).unwrap();
+    let raw_snap = e.snapshot().unwrap();
+    assert!(raw_snap.index().is_none());
+
+    let (fp_idx, pad_idx, mut fp) = raw_snap
+        .board
+        .footprints
+        .iter()
+        .enumerate()
+        .find_map(|(fi, f)| {
+            f.pads
+                .iter()
+                .enumerate()
+                .find(|(_, p)| p.net != NetId::NONE)
+                .map(|(pi, _)| (fi, pi, f.clone()))
+        })
+        .expect("corpus board has a footprint with a netted pad");
+    fp.pads[pad_idx].net = NetId(fp.pads[pad_idx].net.0 + 999);
+
+    let place = EditStep::PlaceFootprint {
+        footprint: Box::new(fp),
+    };
+    assert!(matches!(
+        check_step(RuleMode::Block, &place, &raw_snap),
+        StepOutcome::Reject { .. }
+    ));
+    assert!(matches!(
+        check_step(RuleMode::Highlight, &place, &raw_snap),
+        StepOutcome::AllowWithViolations { .. }
+    ));
+
+    let self_move = EditStep::Move {
+        items: vec![ItemRef::Pad {
+            fp: fp_idx as u32,
+            pad: pad_idx as u32,
+        }],
+        delta: Point::new(0 as Nm, 0 as Nm),
+    };
+    assert_eq!(
+        check_step(RuleMode::Block, &self_move, &raw_snap),
+        StepOutcome::Allow
+    );
+}
