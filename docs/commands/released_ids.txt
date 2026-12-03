@@ -197,3 +197,6 @@ component.explode
 route.drag
 drc.online_mode
 inspect.distance
+shape.merge
+shape.subtract
+shape.intersect
