@@ -188,3 +188,4 @@ outline.dogbone
 outline.fillet
 component.absorb
 component.explode
+route.drag
