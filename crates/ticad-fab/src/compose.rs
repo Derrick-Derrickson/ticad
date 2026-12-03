@@ -139,6 +139,7 @@ fn parse_files_setting(value: &toml::Value) -> Result<Vec<FileLayers>, String> {
     match value {
         toml::Value::Array(items) => {
             let mut out = Vec::with_capacity(items.len());
+            let mut seen = std::collections::HashSet::with_capacity(items.len());
             for item in items {
                 let tbl = item.as_table().ok_or_else(|| {
                     "setting `files` array entries must be tables `{ name, layers }`".to_string()
@@ -153,10 +154,18 @@ fn parse_files_setting(value: &toml::Value) -> Result<Vec<FileLayers>, String> {
                 if stem.is_empty() {
                     return Err("setting `files` entry `name` must not be empty".to_string());
                 }
+                if !seen.insert(stem.to_string()) {
+                    return Err(format!("duplicate stem `{stem}` in setting `files`"));
+                }
                 let layers_val = tbl.get("layers").ok_or_else(|| {
                     format!("setting `files` entry `{stem}` requires `layers`")
                 })?;
                 let layers = parse_layer_list(layers_val, "files.layers")?;
+                if layers.is_empty() {
+                    return Err(format!(
+                        "setting `files` entry `{stem}` must have at least one layer"
+                    ));
+                }
                 out.push(FileLayers {
                     stem: stem.to_string(),
                     layers,
@@ -171,6 +180,11 @@ fn parse_files_setting(value: &toml::Value) -> Result<Vec<FileLayers>, String> {
                     return Err("setting `files` key must not be empty".to_string());
                 }
                 let layers = parse_layer_list(layers_val, "files")?;
+                if layers.is_empty() {
+                    return Err(format!(
+                        "setting `files` entry `{stem}` must have at least one layer"
+                    ));
+                }
                 out.push(FileLayers {
                     stem: stem.clone(),
                     layers,
@@ -241,6 +255,40 @@ mod tests {
         assert_eq!(comp.files[0].layers, vec![LayerId::F_CU, LayerId::F_SILKS]);
 
         s.set("layers", toml::Value::Array(vec!["F_Cu".into()]));
+        assert!(LayerComposition::from_settings(&board, &s).is_err());
+    }
+
+    #[test]
+    fn files_rejects_duplicate_stems_and_empty_layers() {
+        let board = Board::default();
+
+        // Duplicate stems in array form.
+        let mut s = Settings::new();
+        let mut e1 = toml::map::Map::new();
+        e1.insert("name".into(), "dup".into());
+        e1.insert("layers".into(), toml::Value::Array(vec!["F.Cu".into()]));
+        let mut e2 = toml::map::Map::new();
+        e2.insert("name".into(), "dup".into());
+        e2.insert("layers".into(), toml::Value::Array(vec!["B.Cu".into()]));
+        s.set(
+            "files",
+            toml::Value::Array(vec![toml::Value::Table(e1), toml::Value::Table(e2)]),
+        );
+        assert!(LayerComposition::from_settings(&board, &s).is_err());
+
+        // Empty layers list in array form.
+        let mut s = Settings::new();
+        let mut empty_entry = toml::map::Map::new();
+        empty_entry.insert("name".into(), "empty".into());
+        empty_entry.insert("layers".into(), toml::Value::Array(Vec::new()));
+        s.set("files", toml::Value::Array(vec![toml::Value::Table(empty_entry)]));
+        assert!(LayerComposition::from_settings(&board, &s).is_err());
+
+        // Empty layers list in table form.
+        let mut s = Settings::new();
+        let mut map = toml::map::Map::new();
+        map.insert("empty".into(), toml::Value::Array(Vec::new()));
+        s.set("files", toml::Value::Table(map));
         assert!(LayerComposition::from_settings(&board, &s).is_err());
     }
 }

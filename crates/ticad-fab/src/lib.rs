@@ -480,16 +480,16 @@ pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: 
             }
         }
     };
-    let (function, polarity) = if layers.len() == 1 {
-        let l = layers[0];
-        let pol = if matches!(l, LayerId::F_MASK | LayerId::B_MASK) {
-            "Negative"
-        } else {
-            "Positive"
-        };
-        (layer_fn(l), pol)
-    } else {
-        ("Other,User".to_string(), "Positive")
+    let (function, polarity) = match layers.first().copied() {
+        Some(l) => {
+            let pol = if matches!(l, LayerId::F_MASK | LayerId::B_MASK) {
+                "Negative"
+            } else {
+                "Positive"
+            };
+            (layer_fn(l), pol)
+        }
+        None => ("Other,User".to_string(), "Positive"),
     };
 
     // 1. Each layer's chunks become drawing operations in parallel, preserving layer then chunk order.
@@ -555,7 +555,7 @@ pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: 
     .expect("no cancellation");
 
     let mut s = gerber_header(&function, polarity, name);
-    if layers.contains(&LayerId::EDGE_CUTS) {
+    if layers.first() == Some(&LayerId::EDGE_CUTS) {
         s.push_str(&fab_attributes(b));
     }
     // An aperture with a function is defined between `%TA` and `%TD`, which set the attribute
