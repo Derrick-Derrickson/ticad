@@ -30,6 +30,18 @@ impl Default for EnableState {
     }
 }
 
+impl EnableState {
+    /// Default enable state for `name` (library checks are batch-only by default).
+    pub fn default_for(name: &str) -> Self {
+        match name {
+            "lib_footprint_mismatch" | "lib_footprint_issues" => {
+                Self { online: false, batch: true }
+            }
+            _ => Self::default(),
+        }
+    }
+}
+
 /// Board-stored DRC configuration for per-check and per-rule online/batch enables.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DrcConfig {
@@ -59,26 +71,29 @@ impl DrcConfig {
         !self.enables.values().any(|s| s.online != s.batch)
     }
 
-    /// Returns whether check or rule `name` is enabled for `mode` (defaults to `true`).
+    /// Returns whether check or rule `name` is enabled for `mode`.
     pub fn is_enabled(&self, name: &str, mode: DrcMode) -> bool {
-        let Some(state) = self.enables.get(name) else {
-            return true;
-        };
+        let state = self
+            .enables
+            .get(name)
+            .copied()
+            .unwrap_or_else(|| EnableState::default_for(name));
         match mode {
             DrcMode::Online => state.online,
             DrcMode::Batch => state.batch,
         }
     }
 
-    /// Sets the enable state of `name` for `mode`, pruning entries that return to `(true, true)`.
+    /// Sets the enable state of `name` for `mode`, pruning entries that return to their default.
     pub fn set_enabled(&mut self, name: impl Into<String>, mode: DrcMode, enabled: bool) {
         let name = name.into();
-        let mut state = self.enables.get(&name).copied().unwrap_or_default();
+        let default = EnableState::default_for(&name);
+        let mut state = self.enables.get(&name).copied().unwrap_or(default);
         match mode {
             DrcMode::Online => state.online = enabled,
             DrcMode::Batch => state.batch = enabled,
         }
-        if state == EnableState::default() {
+        if state == default {
             self.enables.remove(&name);
         } else {
             self.enables.insert(name, state);
