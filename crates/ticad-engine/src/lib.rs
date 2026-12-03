@@ -68,6 +68,7 @@ pub mod bulk_edit;
 pub mod clipboard;
 pub mod clipboard_paste;
 pub mod command;
+pub mod component_text;
 pub mod convert;
 pub mod cutout;
 pub mod duplicate;

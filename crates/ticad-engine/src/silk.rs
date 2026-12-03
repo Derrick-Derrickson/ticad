@@ -81,10 +81,12 @@ fn edit_ref_node(node: &mut Sexpr, f: &Footprint, e: &RefEdit) {
     }
 }
 
-/// True if `g` is the footprint's reference text: a text whose resolved string is the
-/// reference, so `${REFERENCE}` counts as well as the literal designator.
+/// True if `g` is the footprint's silkscreen reference text: a text on `F.SilkS`/`B.SilkS`
+/// (or non-fabrication layer) whose resolved string is the reference, so `${REFERENCE}` counts
+/// as well as the literal designator, while assembly designators on `F.Fab`/`B.Fab` do not.
 fn is_ref_text(b: &Board, f: &Footprint, g: &Graphic) -> bool {
-    matches!(&resolved_graphic(b, Some(f), g).geom, GraphicGeom::Text { item, .. } if item.text == f.reference)
+    !matches!(g.layer, LayerId::F_FAB | LayerId::B_FAB)
+        && matches!(&resolved_graphic(b, Some(f), g).geom, GraphicGeom::Text { item, .. } if item.text == f.reference)
 }
 
 /// Size (w, h in nm) and font of a footprint's reference text.
@@ -120,16 +122,22 @@ impl Engine {
         let numbers = s.legacy_nets();
         let mut tree = s.current_tree();
         let mut ops = Vec::new();
+        let mut lib_texts = b.lib_texts.clone();
+        let mut lib_changed = false;
         if let Some(list) = tree.as_list_mut() {
             for n in list.iter_mut().filter(|x| x.is("footprint")) {
                 let Some(u) = n.child_str("uuid").map(str::to_owned) else { continue };
                 let Some(f) = b.footprints.iter().find(|f| f.uuid == u) else { continue };
                 if let Some((_, e)) = edits.iter().find(|(r, _)| *r == f.reference) {
                     edit_ref_node(n, f, e);
+                    lib_changed |= crate::component_text::record_lib_defaults_in_map(&mut lib_texts, f);
                     let item = s.item_from_node(n, &numbers).ok_or_else(|| EngineError(format!("{}: cannot read the footprint back", f.reference)))?;
                     ops.push(Op::Replace(item));
                 }
             }
+        }
+        if lib_changed {
+            ops.push(Op::SetBoardPart(ticad_core::ops::BoardPart::LibTexts(lib_texts)));
         }
         s.apply(ops).map_err(|e| EngineError(e.0))?;
         self.scene = None;
