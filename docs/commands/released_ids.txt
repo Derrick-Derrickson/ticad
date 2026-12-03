@@ -225,6 +225,8 @@ vertex.add
 vertex.delete
 edge.move
 edge.to_arc
+edit.flip
+component.swap
 layer.set
 layer.next
 layer.prev

@@ -138,14 +138,14 @@ pub enum FlipAxis {
 
 impl FlipAxis {
     /// The mirror of an absolute point about `origin`.
-    fn mirror(self, p: Point, origin: Point) -> Point {
+    pub fn mirror(self, p: Point, origin: Point) -> Point {
         match self {
             FlipAxis::LeftRight => Point::new(2 * origin.x - p.x, p.y),
             FlipAxis::TopBottom => Point::new(p.x, 2 * origin.y - p.y),
         }
     }
     /// The absolute angle of a footprint or pad after the mirror.
-    fn angle(self, a: f64) -> f64 {
+    pub fn angle(self, a: f64) -> f64 {
         norm_angle(match self {
             FlipAxis::LeftRight => 180.0 - a,
             FlipAxis::TopBottom => -a,
@@ -154,7 +154,7 @@ impl FlipAxis {
     /// The angle of a text (a footprint text or a field) after the mirror. KiCad flips texts with
     /// its own rule, the reverse of the footprint's: left-right gives -a and top-bottom 180 - a.
     /// KiCad stores a keep-upright text's angle modulo 180, so those compare modulo 180.
-    fn text_angle(self, a: f64) -> f64 {
+    pub fn text_angle(self, a: f64) -> f64 {
         norm_angle(match self {
             FlipAxis::LeftRight => -a,
             FlipAxis::TopBottom => 180.0 - a,
@@ -164,13 +164,13 @@ impl FlipAxis {
 
 /// A point in the own frame of a footprint or pad (its origin, its angle). Either mirror maps the
 /// frame's (x, y) to (x, -y): the mirrored frame is the same frame turned by the new angle.
-fn flip_local(p: Point) -> Point {
+pub fn flip_local(p: Point) -> Point {
     Point::new(p.x, -p.y)
 }
 
 /// Chamfer corners after the flip. The pad's own frame is mirrored top-bottom, so the top and
 /// bottom corners trade places: top_left and bottom_left, top_right and bottom_right.
-fn flip_corners(c: u8) -> u8 {
+pub fn flip_corners(c: u8) -> u8 {
     ((c & (CORNER_TL | CORNER_TR)) << 2) | ((c & (CORNER_BL | CORNER_BR)) >> 2)
 }
 
