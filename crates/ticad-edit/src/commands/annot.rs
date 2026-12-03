@@ -118,15 +118,24 @@ fn layer_of(e: &Engine, p: &Params) -> Result<ticad_model::layer::LayerId, Strin
 fn text_add(e: &mut Engine, id: &str, p: &Params) -> Result<String, String> {
     let uuid = derived_uuid(e, id, p);
     let layer = layer_of(e, p)?;
-    let size = nm(p, "size");
+    let d = e.board().map_err(|x| x.0)?.text_graphic_defaults.for_layer(layer);
+    let (size, thickness) = match p.length("size") {
+        Some(s) => ((s, s), s / 8),
+        None => (d.text_size, d.text_thickness),
+    };
     let item = TextItem {
         uuid: uuid.clone(),
         text: p.str("text").unwrap_or("").to_owned(),
         at: Point::new(nm(p, "x"), nm(p, "y")),
         angle: p.num("rotation").unwrap_or(0.0),
         layer,
-        size: (size, size),
-        thickness: size / 8,
+        size,
+        thickness,
+        style: ticad_model::annot::TextStyle {
+            italic: d.italic,
+            keep_upright: d.keep_upright,
+            ..Default::default()
+        },
         ..Default::default()
     };
     e.apply(vec![Op::Add(Item::Text(item))]).map_err(|x| x.0)?;
@@ -314,7 +323,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         length("x", 0),
         length("y", 0),
         layer(),
-        length("size", 1_000_000),
+        ParamSpec::optional_keep("size", ParamType::Length).unit("mm"),
         ParamSpec::optional("rotation", ParamType::Angle, Value::Angle(0.0)).unit("deg"),
     ];
     r.register(s, Box::new(|e, p| done(text_add(e, "text.add", p))))?;

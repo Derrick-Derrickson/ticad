@@ -342,6 +342,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         }
         "setup.set" => Params::new().text("name", "sheet.size").text("value", "A3 portrait"),
         "setup.origin" => Params::new().text("kind", "drill").text("at", "10,20"),
+        "setup.sizes" => Params::new().text("action", "add").text("kind", "track").text("value", "0.25mm"),
         "text.add" => Params::new().text("text", "REV A"),
         "table.add" => Params::new().text("rows", "2").text("cols", "2"),
         "table.add_generated" => Params::new().text("source", "stack"),

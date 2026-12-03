@@ -373,6 +373,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     }
     crate::layerdefs::read(&mut b, root);
     crate::grid::read(&mut b, root);
+    crate::defaults::read(&mut b, root);
     crate::sheet::read(&mut b, root);
     crate::diffpair::read(&mut b, root);
     crate::netgroup::read(&mut b, root);
@@ -1159,5 +1160,79 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
         r.track_width = d.track_width.unwrap_or(r.track_width);
         r.via_size = d.via_diameter.unwrap_or(r.via_size);
         r.via_drill = d.via_drill.unwrap_or(r.via_drill);
+    }
+    if b.sizes == crate::defaults::PredefinedSizes::default() {
+        b.sizes.track_widths = s.track_widths.iter().map(|w| mm(*w)).collect();
+        b.sizes.via_sizes = s
+            .via_dimensions
+            .iter()
+            .map(|(d, r)| crate::defaults::ViaSize { diameter: mm(*d), drill: mm(*r) })
+            .collect();
+        b.sizes.diff_pair_dimensions = s
+            .diff_pair_dimensions
+            .iter()
+            .map(|(w, g, vg)| crate::defaults::DiffPairSize { width: mm(*w), gap: mm(*g), via_gap: mm(*vg) })
+            .collect();
+    }
+    if b.text_graphic_defaults == crate::defaults::TextGraphicDefaults::default() {
+        let apply_cls = |dst: &mut crate::defaults::LayerClassDefaults, src: &ticad_project::ProLayerClassDefaults| {
+            if let Some(w) = src.line_width {
+                dst.line_width = mm(w);
+            }
+            if let Some(h) = src.text_size_v {
+                dst.text_size.0 = mm(h);
+            }
+            if let Some(w) = src.text_size_h {
+                dst.text_size.1 = mm(w);
+            }
+            if let Some(t) = src.text_thickness {
+                dst.text_thickness = mm(t);
+            }
+            if let Some(i) = src.italic {
+                dst.italic = i;
+            }
+            if let Some(u) = src.keep_upright {
+                dst.keep_upright = u;
+            }
+        };
+        apply_cls(&mut b.text_graphic_defaults.copper, &s.text_graphic_defaults.copper);
+        apply_cls(&mut b.text_graphic_defaults.silk, &s.text_graphic_defaults.silk);
+        apply_cls(&mut b.text_graphic_defaults.fab, &s.text_graphic_defaults.fab);
+        apply_cls(&mut b.text_graphic_defaults.other, &s.text_graphic_defaults.other);
+        if let Some(w) = s.text_graphic_defaults.courtyard_line_width {
+            b.text_graphic_defaults.courtyard_line_width = mm(w);
+        }
+        if let Some(w) = s.text_graphic_defaults.board_outline_line_width {
+            b.text_graphic_defaults.board_outline_line_width = mm(w);
+        }
+    }
+    if b.dim_defaults == crate::annot::DimStyle::default() {
+        let d = &s.dim_defaults;
+        if let Some(u) = d.unit {
+            b.dim_defaults.unit = match u {
+                0 => crate::numeric::LengthUnit::In,
+                1 => crate::numeric::LengthUnit::Mil,
+                3 => crate::numeric::LengthUnit::Um,
+                _ => crate::numeric::LengthUnit::Mm,
+            };
+        }
+        if let Some(p) = d.precision
+            && (0..=6).contains(&p)
+        {
+            b.dim_defaults.precision = Some(p as u32);
+        }
+        if let Some(a) = d.arrow_length_nm {
+            b.dim_defaults.arrow_size = a;
+        }
+        if let Some(e) = d.extension_offset_nm {
+            b.dim_defaults.ext_offset = e;
+        }
+        if let Some(k) = d.keep_text_aligned {
+            b.dim_defaults.text_orientation = if k {
+                crate::annot::TextOrientation::Aligned
+            } else {
+                crate::annot::TextOrientation::Horizontal
+            };
+        }
     }
 }
