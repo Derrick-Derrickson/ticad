@@ -311,6 +311,10 @@ fn view_options(e: &mut Engine, r: &Registry, net: &str) {
 #[test]
 fn commands_query_make_no_commit() {
     let (mut e, r) = setup();
+    let (obj_a, obj_b) = {
+        let b = e.board().unwrap();
+        (b.footprints[0].uuid.clone(), b.tracks[0].uuid.clone())
+    };
     r.prefs()
         .register_schema(|schema| {
             schema
@@ -497,6 +501,10 @@ fn commands_query_make_no_commit() {
                     .display()
                     .to_string(),
             ),
+        ),
+        (
+            "inspect.distance",
+            Params::new().text("a", &obj_a).text("b", &obj_b),
         ),
     ];
     // every read-only command and every query.* / view.* command is in the list above

@@ -194,3 +194,4 @@ macro.record
 macro.stop
 macro.save
 macro.play
+inspect.distance

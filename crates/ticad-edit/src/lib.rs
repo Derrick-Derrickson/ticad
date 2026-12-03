@@ -14,6 +14,7 @@ pub mod keymap;
 pub mod language;
 pub mod lint;
 pub mod macro_rec;
+pub mod measure_objects;
 pub mod menu;
 pub mod online_drc;
 pub mod palette;
