@@ -303,6 +303,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("items", "U3")
         }
         "edit.copy" | "edit.copy_data" | "edit.duplicate" => Params::new().text("items", "U3"),
+        "edit.paste" => Params::new().text(
+            "text",
+            "(kicad_pcb (version 20260206) (layers (0 \"F.Cu\" signal)) (segment (start 0 0) (end 10 0) (width 0.25) (layer \"F.Cu\") (net 0) (uuid \"00000000-0000-4000-8000-000000000001\")))",
+        ),
         "edit.move" => Params::new().text("target", "+5,+0").text("items", "U3"),
         "edit.rotate" => Params::new().text("direction", "cw").text("items", "U3"),
         "edit.rotate_by" => Params::new().with("angle", EValue::Angle(90.0)).text("items", "U3"),

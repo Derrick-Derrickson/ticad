@@ -12,7 +12,7 @@ use crate::EngineError;
 
 /// Split a reference designator into `(prefix, trailing_number)`.
 /// If there are no trailing ASCII digits, returns `(reference, 0)`.
-fn split_reference(reference: &str) -> (&str, usize) {
+pub(crate) fn split_reference(reference: &str) -> (&str, usize) {
     let split = reference
         .rfind(|c: char| !c.is_ascii_digit())
         .map_or(0, |i| i + reference[i..].chars().next().map_or(0, char::len_utf8));
@@ -39,7 +39,7 @@ fn next_free_reference(taken: &mut HashSet<String>, original: &str) -> String {
     }
 }
 
-fn board_has_uuid(b: &Board, uuid: &str) -> bool {
+pub(crate) fn board_has_uuid(b: &Board, uuid: &str) -> bool {
     b.footprints.iter().any(|x| x.uuid == uuid)
         || b.tracks.iter().any(|x| x.uuid == uuid)
         || b.vias.iter().any(|x| x.uuid == uuid)
