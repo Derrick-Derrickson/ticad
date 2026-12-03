@@ -144,7 +144,7 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                     let parse_val = |t: &str| match kind {
                         RuleKind::Delay => parse_ps(t),
                         RuleKind::SolderPasteRelMargin => parse_ratio(t),
-                        RuleKind::ThermalSpokeCount => parse_count(t),
+                        RuleKind::ThermalSpokeCount | RuleKind::ViaCount => parse_count(t),
                         RuleKind::ThermalSpokeAngle => parse_angle(t),
                         _ => parse_len(t),
                     };
@@ -161,9 +161,9 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                                     choices.push(atom.to_owned());
                                 } else if matches!(kind, RuleKind::ThermalSpokeCount | RuleKind::ThermalSpokeAngle) {
                                     v.opt = parse_val(atom);
-                                } else if kind == RuleKind::NeckWidth {
+                                } else if matches!(kind, RuleKind::NeckWidth | RuleKind::ParallelClearance) {
                                     v.min = parse_val(atom);
-                                } else if kind == RuleKind::NeckLength {
+                                } else if matches!(kind, RuleKind::NeckLength | RuleKind::ViaCount | RuleKind::ParallelLength) {
                                     v.max = parse_val(atom);
                                 }
                             }
@@ -500,7 +500,7 @@ fn value_text(kind: &RuleKind, n: Nm) -> String {
     if *kind == RuleKind::SolderPasteRelMargin {
         return format!("{}%", n as f64 / 10_000.0);
     }
-    if *kind == RuleKind::ThermalSpokeCount {
+    if matches!(*kind, RuleKind::ThermalSpokeCount | RuleKind::ViaCount) {
         return format!("{n}");
     }
     if *kind == RuleKind::ThermalSpokeAngle {

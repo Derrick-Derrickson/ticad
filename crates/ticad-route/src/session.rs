@@ -7,7 +7,7 @@ use ticad_geom::prim::{gap, ArcC, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
-use crate::settings::{ConflictMode, CornerStyle, Posture, RouteOptions, RouteSettings, ViaChoice, WidthChoice};
+use crate::settings::{ConflictMode, CornerStyle, RouteOptions, RouteSettings, ViaChoice, WidthChoice};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blocker {
@@ -322,16 +322,30 @@ impl Route {
                 if it.fill.is_some() && !self.opts.zones_are_obstacles {
                     continue;
                 }
-                let req = self.clearance_for(b, &res, me_item, prim, it, l);
+                let mut req = self.clearance_for(b, &res, me_item, prim, it, l);
+                let mut note = None;
+                if !is_via
+                    && let Some((par_req, par_note)) = crate::limits_net::parallel_clearance_for(
+                        b, idx, &res, self.net, &self.tracks, prim, it, l, req,
+                    )
+                {
+                    req = par_req;
+                    note = Some(par_note);
+                }
                 let g = idx.gap_prims_item(std::slice::from_ref(prim), l, j, req as f64);
                 if g < req as f64 - ticad_drc::DRC_EPSILON {
                     let deficit = req as f64 - g;
                     if worst.as_ref().is_none_or(|w| deficit > w.0) {
+                        let desc = ticad_drc::describe(b, it.item);
+                        let what = match note {
+                            Some(n) => format!("{desc} on {l} ({n})"),
+                            None => format!("{desc} on {l}"),
+                        };
                         worst = Some((
                             deficit,
                             Blocker {
                                 item: Some(it.item),
-                                what: format!("{} on {}", ticad_drc::describe(b, it.item), l),
+                                what,
                                 required: req,
                                 actual: g.max(0.0) as Nm,
                                 at: it.bbox.center(),
@@ -691,6 +705,10 @@ impl Route {
         let stack = b.copper_stack();
         let via_layers = pad.span_layers(&stack);
         let prim = Prim::cap(self.head, self.head, pad.size / 2);
+        let res = ticad_rules::Resolver::new(b);
+        if let Some(blocker) = crate::limits_net::check_via_limit(b, &res, self.net, &self.vias, self.head, &prim) {
+            return Outcome::Rejected { blocker, furthest: self.head };
+        }
         if let Some(blocker) = self.check_item(b, idx, &prim, &via_layers, true) {
             return Outcome::Rejected { blocker, furthest: self.head };
         }
@@ -914,48 +932,4 @@ pub fn board_outline(b: &Board) -> Option<Vec<P>> {
     ticad_drc::board_outline_poly(b)
 }
 
-/// Plan corner waypoints from `head` to `to` according to `corner_style` and `posture`.
-pub(crate) fn plan_waypoints(head: Point, to: Point, corner_style: CornerStyle, posture: Posture) -> Vec<Point> {
-    let dx = to.x - head.x;
-    let dy = to.y - head.y;
-    if dx == 0 && dy == 0 {
-        return Vec::new();
-    }
-    match corner_style {
-        CornerStyle::AnyAngle => vec![to],
-        CornerStyle::Ortho90 | CornerStyle::Arc90 => {
-            if dx == 0 || dy == 0 {
-                vec![to]
-            } else {
-                let corner = match posture {
-                    Posture::StraightFirst => Point::new(head.x, to.y),
-                    Posture::Auto | Posture::DiagonalFirst => Point::new(to.x, head.y),
-                };
-                vec![corner, to]
-            }
-        }
-        CornerStyle::Deg45 | CornerStyle::Arc45 => {
-            let ax = dx.abs();
-            let ay = dy.abs();
-            if ax == 0 || ay == 0 || ax == ay {
-                vec![to]
-            } else {
-                let diag = ax.min(ay);
-                let sx = dx.signum();
-                let sy = dy.signum();
-                let corner = match posture {
-                    Posture::Auto | Posture::DiagonalFirst => Point::new(head.x + sx * diag, head.y + sy * diag),
-                    Posture::StraightFirst => {
-                        let straight = ax.max(ay) - diag;
-                        if ax > ay {
-                            Point::new(head.x + sx * straight, head.y)
-                        } else {
-                            Point::new(head.x, head.y + sy * straight)
-                        }
-                    }
-                };
-                vec![corner, to]
-            }
-        }
-    }
-}
+pub(crate) use crate::corner::plan_waypoints;
