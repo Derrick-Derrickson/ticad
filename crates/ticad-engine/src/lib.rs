@@ -63,6 +63,7 @@ const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub mod bulk_edit;
 pub mod clipboard;
+pub mod clipboard_paste;
 pub mod command;
 pub mod convert;
 pub mod cutout;

@@ -173,6 +173,7 @@ edit.duplicate
 edit.global
 edit.lock
 edit.move
+edit.paste
 edit.rotate
 edit.rotate_by
 edit.rotation_step

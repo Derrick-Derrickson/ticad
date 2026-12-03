@@ -28,6 +28,7 @@ pub mod group;
 pub mod layer_content;
 pub mod layers;
 pub mod lock;
+pub mod paste;
 pub mod history;
 pub mod netlist;
 pub mod object;
@@ -110,6 +111,7 @@ pub(crate) fn build_registry_with_macro(
     global_edit::register(&mut reg).expect("global edit command family");
     flip::register(&mut reg).expect("flip command family");
     clipboard::register(&mut reg).expect("clipboard command family");
+    paste::register(&mut reg).expect("paste command family");
     component::register(&mut reg).expect("component command family");
     history::register(&mut reg).expect("history command family");
     object::register(&mut reg).expect("object command family");
