@@ -9,6 +9,10 @@ use ticad_edit::tool::{
 use ticad_edit::view::{ScreenPoint, ViewState, ViewportSize};
 use ticad_model::to_mm;
 use ticad_model::units::Point;
+use ticad_render::overlay::{
+    GlyphKind, OverlayList, OverlayPalette, OverlayPrimitive as RenderOverlayPrimitive,
+    OverlayTheme,
+};
 use ticad_render::{
     CompositeParams, Gpu, GpuScene, LayerCache, PassStats, Target, View, ViewRequest,
 };
@@ -314,10 +318,23 @@ pub(crate) fn canvas_ui(
     }
 
     // Overlay pass on top of the board image.
-    let preview = state.editor.preview();
-    if !preview.is_empty() {
-        let painter = ui.painter().with_clip_rect(rect);
-        paint_overlay(&painter, rect, &state.editor.view, viewport, ppp, &preview);
+    if let (Some(snap), Some(v)) = (state.snapshot.as_ref(), view.as_ref()) {
+        let assembled = state.overlays.assemble(snap, &state.editor, v);
+        if !assembled.is_empty() {
+            let theme = match state.ui_tokens.mode {
+                crate::tokens::ThemeMode::Dark => OverlayTheme::Dark,
+                crate::tokens::ThemeMode::Light => OverlayTheme::Light,
+            };
+            let palette = OverlayPalette::for_theme(theme);
+            let painter = ui.painter().with_clip_rect(rect);
+            paint_overlay_list(&painter, rect, &state.editor.view, viewport, &assembled, &palette);
+        }
+    } else {
+        let preview = state.editor.preview();
+        if !preview.is_empty() {
+            let painter = ui.painter().with_clip_rect(rect);
+            paint_overlay(&painter, rect, &state.editor.view, viewport, ppp, &preview);
+        }
     }
     if let Some(slot) = overlay_slot {
         slot(ui.painter(), rect, ppp, state);
@@ -618,6 +635,183 @@ fn paint_overlay(
                     egui::FontId::proportional(12.0),
                     overlay_color(*color),
                 );
+            }
+        }
+    }
+}
+
+fn paint_overlay_list(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    view: &ViewState,
+    viewport: ViewportSize,
+    list: &OverlayList,
+    palette: &OverlayPalette,
+) {
+    for prim in &list.primitives {
+        match prim {
+            RenderOverlayPrimitive::Line {
+                a_mm,
+                b_mm,
+                color,
+                width_px,
+                ..
+            } => {
+                let pa = to_egui_pos(Point::mm(a_mm.0, a_mm.1), view, viewport, rect);
+                let pb = to_egui_pos(Point::mm(b_mm.0, b_mm.1), view, viewport, rect);
+                let c = crate::tokens::overlay_colour(color.resolve(palette));
+                painter.line_segment([pa, pb], egui::Stroke::new((*width_px).max(1.0), c));
+            }
+            RenderOverlayPrimitive::Polyline {
+                points_mm,
+                closed,
+                color,
+                width_px,
+                ..
+            } => {
+                if points_mm.len() >= 2 {
+                    let pts: Vec<egui::Pos2> = points_mm
+                        .iter()
+                        .map(|p| to_egui_pos(Point::mm(p.0, p.1), view, viewport, rect))
+                        .collect();
+                    let c = crate::tokens::overlay_colour(color.resolve(palette));
+                    let stroke = egui::Stroke::new((*width_px).max(1.0), c);
+                    if *closed {
+                        painter.add(egui::Shape::closed_line(pts, stroke));
+                    } else {
+                        painter.add(egui::Shape::line(pts, stroke));
+                    }
+                }
+            }
+            RenderOverlayPrimitive::Rect {
+                min_mm,
+                max_mm,
+                stroke,
+                fill,
+                width_px,
+                ..
+            } => {
+                let pa = to_egui_pos(Point::mm(min_mm.0, min_mm.1), view, viewport, rect);
+                let pb = to_egui_pos(Point::mm(max_mm.0, max_mm.1), view, viewport, rect);
+                let r = egui::Rect::from_two_pos(pa, pb);
+                if let Some(fc) = fill {
+                    painter.rect_filled(r, 0.0, crate::tokens::overlay_colour(fc.resolve(palette)));
+                }
+                if let Some(sc) = stroke {
+                    painter.rect_stroke(
+                        r,
+                        0.0,
+                        egui::Stroke::new(
+                            (*width_px).max(1.0),
+                            crate::tokens::overlay_colour(sc.resolve(palette)),
+                        ),
+                        egui::StrokeKind::Middle,
+                    );
+                }
+            }
+            RenderOverlayPrimitive::Circle {
+                center_mm,
+                radius_mm,
+                stroke,
+                fill,
+                width_px,
+                ..
+            } => {
+                let pc = to_egui_pos(Point::mm(center_mm.0, center_mm.1), view, viewport, rect);
+                let rad_px = ((*radius_mm * 1_000_000.0) / view.nm_per_px).max(1.0) as f32;
+                if let Some(fc) = fill {
+                    painter.circle_filled(
+                        pc,
+                        rad_px,
+                        crate::tokens::overlay_colour(fc.resolve(palette)),
+                    );
+                }
+                if let Some(sc) = stroke {
+                    painter.circle_stroke(
+                        pc,
+                        rad_px,
+                        egui::Stroke::new(
+                            (*width_px).max(1.0),
+                            crate::tokens::overlay_colour(sc.resolve(palette)),
+                        ),
+                    );
+                }
+            }
+            RenderOverlayPrimitive::TextLabel {
+                at_mm,
+                offset_px,
+                text,
+                color,
+                scale,
+                ..
+            } => {
+                let p = to_egui_pos(Point::mm(at_mm.0, at_mm.1), view, viewport, rect)
+                    + egui::vec2(offset_px.0 as f32, offset_px.1 as f32);
+                let px_h = ((*scale).max(1) as f32) * 8.0;
+                painter.text(
+                    p,
+                    egui::Align2::LEFT_TOP,
+                    text,
+                    egui::FontId::proportional(px_h),
+                    crate::tokens::overlay_colour(color.resolve(palette)),
+                );
+            }
+            RenderOverlayPrimitive::GlyphMarker {
+                at_mm,
+                kind,
+                color,
+                size_px,
+                label,
+            } => {
+                let p = to_egui_pos(Point::mm(at_mm.0, at_mm.1), view, viewport, rect);
+                let c = crate::tokens::overlay_colour(color.resolve(palette));
+                let half = crate::overlays::clamp_glyph_size_px(*size_px) * 0.5;
+                let stroke = egui::Stroke::new(1.5, c);
+                match kind {
+                    GlyphKind::Cross => {
+                        painter.line_segment(
+                            [p - egui::vec2(half, 0.0), p + egui::vec2(half, 0.0)],
+                            stroke,
+                        );
+                        painter.line_segment(
+                            [p - egui::vec2(0.0, half), p + egui::vec2(0.0, half)],
+                            stroke,
+                        );
+                    }
+                    GlyphKind::Diamond => {
+                        let pts = vec![
+                            p + egui::vec2(0.0, -half),
+                            p + egui::vec2(half, 0.0),
+                            p + egui::vec2(0.0, half),
+                            p + egui::vec2(-half, 0.0),
+                        ];
+                        painter.add(egui::Shape::closed_line(pts, stroke));
+                    }
+                    GlyphKind::Triangle => {
+                        let pts = vec![
+                            p + egui::vec2(0.0, -half),
+                            p + egui::vec2(half * 0.866, half * 0.65),
+                            p + egui::vec2(-half * 0.866, half * 0.65),
+                        ];
+                        painter.add(egui::Shape::closed_line(pts, stroke));
+                    }
+                    GlyphKind::Circle => {
+                        painter.circle_stroke(p, half, stroke);
+                    }
+                    GlyphKind::Square => {
+                        let r = egui::Rect::from_center_size(p, egui::vec2(half * 2.0, half * 2.0));
+                        painter.rect_stroke(r, 0.0, stroke, egui::StrokeKind::Middle);
+                    }
+                }
+                if let Some(txt) = label {
+                    painter.text(
+                        p + egui::vec2(half + 3.0, -4.0),
+                        egui::Align2::LEFT_BOTTOM,
+                        txt,
+                        egui::FontId::proportional(11.0),
+                        c,
+                    );
+                }
             }
         }
     }
