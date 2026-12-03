@@ -148,6 +148,11 @@ const CASES: &[Case] = &[
     Case { id: "select.net", pre: &[], line: Some("select.net {NP}") },
     Case { id: "select.net_copper", pre: &[], line: Some("select.net_copper {NP}") },
     Case { id: "select.net_remove", pre: &["select.net {NP}"], line: Some("select.net_remove {NP}") },
+    Case { id: "select.footprint_items", pre: &["select.set {U1UUID}"], line: None },
+    Case { id: "select.group", pre: &["group.create pair {U1UUID} {R3UUID}", "select.set {U1UUID}"], line: None },
+    Case { id: "select.block", pre: &[], line: Some("select.block /") },
+    Case { id: "select.sheet", pre: &[], line: Some("select.sheet /") },
+    Case { id: "select.component_class", pre: &[], line: Some("select.component_class Power") },
     Case { id: "select.set", pre: &[], line: Some("select.set {U1UUID}") },
 ];
 

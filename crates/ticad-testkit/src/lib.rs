@@ -282,6 +282,7 @@ pub fn parity_reply(board: &Path, id: &str, params: Params) -> String {
 pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, params: Params) -> String {
     let line = format_line(&make(), id, &params).unwrap_or_else(|m| panic!("format_line: {m}"));
     let registry_leg = {
+        reseed();
         let reg = Arc::new(make());
         let mut e = open_with(board, &reg, pre);
         let before = saved_bytes(&mut e);
@@ -294,6 +295,7 @@ pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str
         Leg::new("registry", reply.is_error, reply.text, reply.png.is_some(), history, after, String::new())
     };
     let tl_leg = {
+        reseed();
         let reg = Arc::new(make());
         let mut e = open_with(board, &reg, pre);
         let base = history_len(&e);
@@ -302,6 +304,7 @@ pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str
         Leg::new("tl", res.reply.is_error, res.reply.text, res.reply.png.is_some(), history, saved_bytes(&mut e), String::new())
     };
     let mcp_leg = {
+        reseed();
         let reg = Arc::new(make());
         let name = mcp_name(&reg, id);
         let args = json_args(&params);
