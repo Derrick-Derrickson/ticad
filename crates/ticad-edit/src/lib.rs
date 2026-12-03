@@ -13,6 +13,7 @@ pub mod group_scope;
 pub mod keymap;
 pub mod language;
 pub mod lint;
+pub mod measure_objects;
 pub mod menu;
 pub mod online_drc;
 pub mod palette;
