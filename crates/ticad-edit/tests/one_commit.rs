@@ -301,6 +301,9 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("items", "U3")
         }
         "edit.copy" | "edit.copy_data" | "edit.duplicate" => Params::new().text("items", "U3"),
+        "edit.move" => Params::new().text("target", "+5,+0").text("items", "U3"),
+        "edit.rotate" => Params::new().text("direction", "cw").text("items", "U3"),
+        "edit.rotate_by" => Params::new().with("angle", EValue::Angle(90.0)).text("items", "U3"),
         "grid.add" => grid_add_params("fine", 100_000, 200_000),
         "grid.edit" => {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));

@@ -38,6 +38,7 @@ pub mod stack;
 pub mod stack_symmetry;
 pub mod stack_template;
 pub mod stack_thickness;
+pub mod transform;
 pub mod ui;
 pub mod units;
 pub mod variant;
@@ -93,6 +94,7 @@ pub(crate) fn build_registry_with_macro(
     annot::register(&mut reg).expect("annotation command family");
     edit::register(&mut reg).expect("edit command family");
     duplicate::register(&mut reg).expect("duplicate command family");
+    transform::register(&mut reg).expect("transform command family");
     clipboard::register(&mut reg).expect("clipboard command family");
     component::register(&mut reg).expect("component command family");
     history::register(&mut reg).expect("history command family");
