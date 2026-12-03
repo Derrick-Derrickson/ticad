@@ -322,14 +322,15 @@ where
     })
 }
 
-fn run_off_thread<F>(selection: &SelectionHandle, compute: F) -> Reply
+// Commands run on the engine thread via `EngineHandle`, so the UI thread is not blocked.
+fn apply_selection<F>(selection: &SelectionHandle, compute: F) -> Reply
 where
-    F: FnOnce() -> Vec<String> + Send + 'static,
+    F: FnOnce() -> Vec<String>,
 {
-    match spawn_select(selection.clone(), compute).join() {
-        Ok(n) => Reply::text(format!("selected {n} item(s)")),
-        Err(_) => Reply::error("selection worker panicked"),
-    }
+    let items = compute();
+    let count = items.len();
+    selection.replace(items);
+    Reply::text(format!("selected {count} item(s)"))
 }
 
 fn select_spec(id: &str, title: &str, description: &str, extra_kw: &[&str]) -> CommandSpec {
@@ -360,7 +361,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(err) => return Reply::error(format!("select.all: {}", err.0)),
             };
             let board = Arc::clone(&snap.board);
-            run_off_thread(&selection, move || collect_all(&board))
+            apply_selection(&selection, move || collect_all(&board))
         }),
     )?;
 
@@ -391,7 +392,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(err) => return Reply::error(format!("select.all_on_layer: {}", err.0)),
             };
             let board = Arc::clone(&snap.board);
-            run_off_thread(&selection, move || collect_on_layer(&board, layer))
+            apply_selection(&selection, move || collect_on_layer(&board, layer))
         }),
     )?;
 
@@ -409,7 +410,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(err) => return Reply::error(format!("select.inside_outline: {}", err.0)),
             };
             let board = Arc::clone(&snap.board);
-            run_off_thread(&selection, move || collect_inside_outline(&board))
+            apply_selection(&selection, move || collect_inside_outline(&board))
         }),
     )?;
 
@@ -435,7 +436,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(err) => return Reply::error(format!("select.unconnected: {}", err.0)),
             };
             let board = Arc::clone(&snap.board);
-            run_off_thread(&selection, move || {
+            apply_selection(&selection, move || {
                 collect_unconnected(&board, idx.copper(), &conn)
             })
         }),
