@@ -253,3 +253,131 @@ fn bottom_dock_sits_below_toolbox_and_central_row() {
         "bottom_dock {bottom_dock:?} must span under toolbox {toolbox:?}"
     );
 }
+
+// req: REQ_UI_183
+#[test]
+fn req_ui_183_autosaved_versions_added_to_history_only_when_enabled_via_preference() {
+    let dir = std::env::temp_dir().join(format!("ticad-ui-autosave-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let board = dir.join("demo.kicad_pcb");
+    std::fs::write(
+        &board,
+        "(kicad_pcb (version 20240108) (generator \"ticad\")\n  (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal))\n)\n",
+    )
+    .unwrap();
+
+    let mut engine = ticad_dsl::front_end_engine();
+    engine.open(&board).unwrap();
+    let reg = engine
+        .dispatcher()
+        .unwrap()
+        .as_any()
+        .downcast_ref::<ticad_edit::Registry>()
+        .unwrap()
+        .prefs();
+    let handle = ticad_engine::handle::EngineHandle::spawn(engine);
+    let mut state = ticad_ui::app::ShellState::new(handle, ticad_ui::Live::default());
+
+    // Status bar state tracks the active journal size.
+    assert!(
+        state.status.journal_bytes.is_some(),
+        "expected journal size in status bar state"
+    );
+
+    // Make an unsaved edit.
+    let r = state.handle.invoke_wait(
+        "board.outline",
+        ticad_engine::command::Params::new().text("rect", "0,0,20,20"),
+    );
+    assert!(!r.is_error, "{}", r.text);
+
+    // Disable via preference: no autosave entry is recorded even as time advances.
+    reg.set(
+        ticad_edit::commands::board::PREF_AUTOSAVE_HISTORY,
+        ticad_edit::prefs::PrefValue::Bool(false),
+    )
+    .unwrap();
+    reg.set(
+        ticad_edit::commands::board::PREF_AUTOSAVE_SECS,
+        ticad_edit::prefs::PrefValue::Int(60),
+    )
+    .unwrap();
+    let sync_and_drain = |state: &mut ticad_ui::app::ShellState, now_ms: u64| -> bool {
+        let _ = state.sync_autosave_history_at(now_ms);
+        // Barrier on the commit thread so the queued Msg::AutosaveHistory has completed.
+        state.handle.query(|_| ());
+        state.sync_autosave_history_at(now_ms)
+    };
+    assert!(!sync_and_drain(&mut state, 100_000));
+    assert!(!sync_and_drain(&mut state, 200_000));
+    let hist_dir = ticad_project::History::dir_for_board(&board);
+    assert!(!hist_dir.exists(), "disabled autosave must not create history dir");
+
+    // Enable via preference: first unsaved tick arms the interval, then records after 60 s.
+    reg.set(
+        ticad_edit::commands::board::PREF_AUTOSAVE_HISTORY,
+        ticad_edit::prefs::PrefValue::Bool(true),
+    )
+    .unwrap();
+    assert!(!sync_and_drain(&mut state, 300_000));
+    assert!(!sync_and_drain(&mut state, 330_000));
+    assert!(sync_and_drain(&mut state, 360_000));
+    assert!(!sync_and_drain(&mut state, 390_000));
+    assert!(sync_and_drain(&mut state, 420_000));
+    let hist = ticad_project::History::open(&board).unwrap();
+    let entries = hist.list().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().all(|e| e.kind == ticad_project::HistoryKind::Autosave));
+
+    // Clean close after save removes the journal.
+    let save_r = state
+        .handle
+        .invoke_wait("board.save", ticad_engine::command::Params::default());
+    assert!(!save_r.is_error, "{}", save_r.text);
+    state.handle.close_clean().unwrap();
+    assert!(!ticad_project::Journal::path_for_board(&board).exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn shell_poll_and_journal_size_never_block_on_busy_commit_thread() {
+    let dir = std::env::temp_dir().join(format!(
+        "ticad_shell_nonblocking_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let board = dir.join("demo.kicad_pcb");
+    std::fs::write(&board, "(kicad_pcb)\n").unwrap();
+
+    let mut engine = ticad_dsl::front_end_engine();
+    engine.open(&board).unwrap();
+    let handle = ticad_engine::handle::EngineHandle::spawn(engine);
+    let mut state = ticad_ui::app::ShellState::new(handle.clone(), ticad_ui::Live::default());
+
+    // Block the commit thread inside a query on a background thread.
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let blocker_handle = handle.clone();
+    let blocker = std::thread::spawn(move || {
+        blocker_handle.query(move |_| {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv();
+        });
+    });
+    started_rx.recv().unwrap();
+
+    // While the commit thread is blocked, journal_size(), sync_autosave_history_at(), and
+    // poll_changes() must all return without blocking.
+    assert!(state.handle.journal_size().is_some());
+    assert!(!state.sync_autosave_history_at(100_000));
+    let _ = state.poll_changes();
+
+    let _ = release_tx.send(());
+    blocker.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

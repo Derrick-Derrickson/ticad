@@ -8,37 +8,25 @@
 use crate::appearance::{Appearance, AppearanceHandle};
 use crate::registry::{CommandSpec, Registry};
 use crate::view::{ScreenPoint, ViewState, ViewportSize};
-use std::sync::{Arc, Mutex};
+use crate::view_zoom::ViewHandle;
 use ticad_engine::{Engine, Reply};
 use ticad_model::units::Point;
 use ticad_model::LayerId;
 use ticad_render::{Gpu, GpuScene, Image, SceneLayer, View};
 
-/// Shared, switchable handle to a [`ViewState`] (used by the registry and `view.flip`).
-#[derive(Clone, Debug, Default)]
-pub struct ViewHandle(Arc<Mutex<ViewState>>);
-
 impl ViewHandle {
-    /// Snapshot the current view state.
-    pub fn get(&self) -> ViewState {
-        self.0.lock().unwrap().clone()
-    }
-
-    /// Replace the view state.
-    pub fn set(&self, view: ViewState) {
-        *self.0.lock().unwrap() = view;
-    }
-
     /// Whether the view is currently mirrored (flipped to view from the bottom).
     pub fn is_flipped(&self) -> bool {
-        self.0.lock().unwrap().mirrored
+        self.0.lock().unwrap().state.mirrored
     }
 
     /// Toggle bottom-side mirroring and return the new `mirrored` state.
     pub fn toggle_flip(&self) -> bool {
         let mut guard = self.0.lock().unwrap();
-        guard.mirrored = !guard.mirrored;
-        guard.mirrored
+        guard.history.settle();
+        guard.state.mirrored = !guard.state.mirrored;
+        guard.rev = guard.rev.saturating_add(1);
+        guard.state.mirrored
     }
 }
 

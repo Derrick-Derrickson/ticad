@@ -8,6 +8,7 @@ pub mod latency;
 pub mod lock;
 pub mod netfile;
 pub mod ops;
+pub mod ops_codec;
 pub mod pipeline;
 pub mod repair;
 pub mod save;
@@ -17,6 +18,9 @@ pub mod snapshot;
 
 pub use branch::Branch;
 pub use changes::ChangeSet;
-pub use ops::{new_uuid, set_uuid_sequence, uuid_sequence, with_uuid_sequence, Op};
+pub use ops::{
+    capture_uuid_sequence, new_uuid, set_uuid_sequence, uuid_sequence,
+    with_captured_uuid_sequence, with_uuid_sequence, Op, UuidSequence,
+};
 pub use session::{Session, SessionError};
 pub use snapshot::{Latest, Snapshot};

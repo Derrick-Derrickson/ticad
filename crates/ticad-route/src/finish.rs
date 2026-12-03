@@ -63,6 +63,7 @@ pub fn finish(b: &Board, o: &FinishOptions) -> Finished {
     let mut work = b.clone();
     refill(&mut work);
     let before = unrouted(&work);
+    let mut starved = ticad_drc::starved_thermals(&work).len();
     let mut done = Finished { before, ..Default::default() };
     // Connections already given up on (net + end points), so each is tried once per state.
     let mut tried: HashSet<(NetId, Point, Point)> = HashSet::new();
@@ -93,9 +94,15 @@ pub fn finish(b: &Board, o: &FinishOptions) -> Finished {
                 refill(&mut nb);
                 let now = unrouted(&nb);
                 if now < was {
-                    work = nb;
-                    done.routed += 1;
-                    done.log.push(format!("[{name}] {} -> {}: routed", e.a, e.b));
+                    let starved_now = ticad_drc::starved_thermals(&nb).len();
+                    if starved_now <= starved {
+                        work = nb;
+                        starved = starved_now;
+                        done.routed += 1;
+                        done.log.push(format!("[{name}] {} -> {}: routed", e.a, e.b));
+                    } else {
+                        done.log.push(format!("[{name}] {} -> {}: routed, but it starved a thermal ({starved} -> {starved_now}); undone", e.a, e.b));
+                    }
                 } else {
                     done.log.push(format!("[{name}] {} -> {}: routed, but it cut a zone ({was} -> {now} unrouted); undone", e.a, e.b));
                 }
@@ -110,12 +117,18 @@ pub fn finish(b: &Board, o: &FinishOptions) -> Finished {
         let deadline = t0 + o.budget;
         match rip_and_route(&work, &idx, &e, o, &rules, 2, &HashSet::new(), deadline) {
             Ok((nb, note)) => {
-                work = nb;
-                done.routed_by_rip += 1;
-                done.log.push(format!("[{name}] {} -> {}: {note}", e.a, e.b));
-                // The board changed shape: earlier failures may succeed now.
-                tried.clear();
-                tried.insert(key(&e));
+                let starved_now = ticad_drc::starved_thermals(&nb).len();
+                if starved_now <= starved {
+                    work = nb;
+                    starved = starved_now;
+                    done.routed_by_rip += 1;
+                    done.log.push(format!("[{name}] {} -> {}: {note}", e.a, e.b));
+                    // The board changed shape: earlier failures may succeed now.
+                    tried.clear();
+                    tried.insert(key(&e));
+                } else {
+                    done.log.push(format!("[{name}] {} -> {}: {note}, but it starved a thermal ({starved} -> {starved_now}); undone", e.a, e.b));
+                }
             }
             Err(why) => done.log.push(format!("[{name}] {} -> {}: {why}", e.a, e.b)),
         }

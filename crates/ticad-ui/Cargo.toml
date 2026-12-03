@@ -26,3 +26,4 @@ png = { version = "0.18", optional = true }
 
 [dev-dependencies]
 ticad-ui = { path = ".", features = ["testkit"] }
+ticad-project = { path = "../ticad-project" }

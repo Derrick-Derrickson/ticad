@@ -1,6 +1,7 @@
 //! Geometry kernel: copper primitives, distance kernels and a per-layer spatial index.
 
 pub mod contour;
+pub mod corner;
 pub mod index;
 pub mod par;
 pub mod poly;
