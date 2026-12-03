@@ -114,8 +114,26 @@ fn insert_layer(e: &mut Engine, name: &str, kind: &str, thickness: Nm, at: i64) 
     if kind == StackKind::Copper && b.layer_by_name(name).is_none() {
         return Err(format!("copper layer {name} is not a board layer (name it F.Cu, In1.Cu, B.Cu ...)"));
     }
-    let at = usize::try_from(at.max(0)).unwrap_or(usize::MAX).min(s.layers.len());
-    s.insert_layer(at, StackLayer::new(name, kind, thickness));
+    let old_len = s.layers.len();
+    let at = usize::try_from(at.max(0)).unwrap_or(usize::MAX).min(old_len);
+    if s.symmetric && at * 2 != old_len {
+        if kind == StackKind::Copper {
+            return Err(format!(
+                "cannot insert copper layer {name} at a non-centre position while stack.symmetric is on; turn stack.symmetric off or insert at the centre"
+            ));
+        }
+        let mirror_name = format!("{name}_mirror");
+        if s.layers.iter().any(|l| l.name == mirror_name) {
+            return Err(format!(
+                "cannot mirror insert of {name}: a stack layer named {mirror_name} already exists"
+            ));
+        }
+        s.insert_layer(at, StackLayer::new(name, kind, thickness));
+        let mirror_at = if at <= old_len / 2 { old_len + 1 - at } else { old_len - at };
+        s.insert_layer(mirror_at, StackLayer::new(&mirror_name, kind, thickness));
+    } else {
+        s.insert_layer(at, StackLayer::new(name, kind, thickness));
+    }
     broken_spans(&b.stack, &s)?;
     apply(e, BoardPart::Stack(Box::new(s)))?;
     Ok(format!("inserted layer {name} at position {at}"))
@@ -129,7 +147,19 @@ fn remove_layer(e: &mut Engine, name: &str) -> Result<String, String> {
     if n > 0 {
         return Err(format!("layer {name} carries {n} object(s); remove or move them before removing the layer"));
     }
-    s.layers.remove(i);
+    let mirror = ticad_engine::setup::symmetry::mirror_index(&s, i);
+    if let Some(m) = mirror {
+        let mirror_name = &s.layers[m].name;
+        let mn = objects_on(b, mirror_name);
+        if mn > 0 {
+            return Err(format!("mirror layer {mirror_name} carries {mn} object(s); remove or move them before removing the layer"));
+        }
+        let (hi, lo) = if i > m { (i, m) } else { (m, i) };
+        s.layers.remove(hi);
+        s.layers.remove(lo);
+    } else {
+        s.layers.remove(i);
+    }
     broken_spans(&b.stack, &s)?;
     apply(e, BoardPart::Stack(Box::new(s)))?;
     Ok(format!("removed layer {name}"))
@@ -141,8 +171,22 @@ fn move_layer(e: &mut Engine, name: &str, to: i64) -> Result<String, String> {
     let i = position(&s, name)?;
     let n = s.layers.len();
     let to = usize::try_from(to).ok().filter(|t| *t < n).ok_or_else(|| format!("position {to} is outside 0..{}", n - 1))?;
+    let mirror = ticad_engine::setup::symmetry::mirror_index(&s, i);
+    if s.symmetric && mirror.is_some() && to == n - 1 - to {
+        return Err(format!(
+            "cannot move mirrored layer {name} to the centre position {to} while stack.symmetric is on"
+        ));
+    }
+    let mirror_uid = mirror.map(|m| s.layers[m].uid);
     let l = s.layers.remove(i);
     s.layers.insert(to, l);
+    if let Some(uid) = mirror_uid {
+        let m_to = n - 1 - to;
+        if let Some(m_cur) = s.layers.iter().position(|x| x.uid == uid) && m_cur != m_to {
+            let ml = s.layers.remove(m_cur);
+            s.layers.insert(m_to, ml);
+        }
+    }
     broken_spans(&b.stack, &s)?;
     apply(e, BoardPart::Stack(Box::new(s)))?;
     Ok(format!("moved layer {name} to position {to}"))
@@ -153,7 +197,10 @@ fn set_material(e: &mut Engine, name: &str, material: &str, library: &str) -> Re
     let sel = lib.select(material).ok_or_else(|| format!("no material {material} in {library}"))?;
     let mut s = board(e)?.stack.clone();
     let i = position(&s, name)?;
-    s.layers[i].apply_material(&sel);
+    ticad_engine::setup::symmetry::edit_layer_and_mirror(&mut s, i, |l| {
+        l.apply_material(&sel);
+        Ok(())
+    })?;
     apply(e, BoardPart::Stack(Box::new(s)))?;
     Ok(format!("layer {name} is {material}"))
 }

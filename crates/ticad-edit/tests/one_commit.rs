@@ -267,6 +267,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             }
         }
         "stack.add_span" => Params::new().text("name", "thru").text("kind", "through").text("from", "F.Cu").text("to", "B.Cu"),
+        "stack.fit_thickness" => Params::new().with("target", EValue::Length(2_000_000)),
         "layer.pair" => {
             for (name, function) in [("PairTop", "front note"), ("PairBottom", "back note")] {
                 let r = e.invoke("layer.add_user", Params::new().text("name", name).text("function", function));
@@ -324,6 +325,9 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "dimension.add" => Params::new().text("kind", "aligned").text("from", &format!("{}.start", t.uuids[0])).text("to", &format!("{}.end", t.uuids[0])),
         "leader.add" => Params::new().text("target", &format!("{}.start", t.uuids[0])).text("text", "NOTE").text("x", "5").text("y", "5"),
         "dimension.centre_mark" => Params::new().text("centre", "U3.1"),
+        "outline.fillet" => Params::new().with("radius", EValue::Length(1_000_000)),
+        "outline.chamfer" => Params::new().with("distance", EValue::Length(1_000_000)),
+        "outline.dogbone" => Params::new().with("tool_diameter", EValue::Length(1_000_000)),
         _ => Params::new(),
     }
 }

@@ -96,6 +96,9 @@ impl CanvasRenderer {
         let mut dirty = false;
         let realloc = self.target.as_ref().is_none_or(|(t, _)| t.size != px);
         if realloc {
+            // Re-render cached layers at the new target pixel grid (e.g. after initial layout
+            // settle or pane/window resize) rather than resampling an old-size cache entry.
+            self.layer_cache.invalidate();
             let t = gpu.target(px.0, px.1);
             let id = match self.target.take() {
                 Some((_, id)) => {
@@ -157,10 +160,8 @@ pub(crate) fn canvas_ui(
 ) -> CanvasFrameOutput {
     let rect = ui.available_rect_before_wrap();
     let ppp = ui.ctx().pixels_per_point();
-    let px = (
-        (rect.width() * ppp).max(0.0) as u32,
-        (rect.height() * ppp).max(0.0) as u32,
-    );
+    state.scale.window_scale = ppp;
+    let px = state.scale.canvas_target_px(rect.size());
     let viewport = ViewportSize::new(rect.width() as f64, rect.height() as f64);
 
     let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
@@ -184,6 +185,7 @@ pub(crate) fn canvas_ui(
     }
     ui.painter().rect_filled(rect, 0.0, state.ui_tokens.bg_view);
 
+    let mut view_changed = false;
     if !state.fitted
         && rect.width() > 0.0
         && rect.height() > 0.0
@@ -194,17 +196,26 @@ pub(crate) fn canvas_ui(
             .view
             .fit_rect(snap.board.bbox(), viewport, 0.04);
         state.fitted = true;
+        view_changed = true;
     }
-
-    let mut view_changed = false;
 
     let pointer_on_canvas = ui.rect_contains_pointer(rect);
 
-    // Mouse wheel zoom about the cursor (acts on View only).
+    // Mouse wheel zoom about the cursor (acts on View only; Shift/Ctrl+wheel reserved for pan per UIG-085).
     let (scroll_y, hover_pos, events) = ui.input(|i| {
         let mut sy = 0.0f32;
         for ev in &i.events {
-            if let egui::Event::MouseWheel { unit, delta, .. } = ev {
+            if let egui::Event::MouseWheel {
+                unit,
+                delta,
+                modifiers,
+                ..
+            } = ev
+                && !modifiers.shift
+                && !modifiers.ctrl
+                && !modifiers.alt
+                && !modifiers.command
+            {
                 let scale = match unit {
                     egui::MouseWheelUnit::Point => 1.0,
                     egui::MouseWheelUnit::Line => 24.0,
@@ -216,11 +227,26 @@ pub(crate) fn canvas_ui(
         (sy, i.pointer.hover_pos(), i.events.clone())
     });
 
+    if let Some(vh) = &state.view_handle {
+        let cursor = if pointer_on_canvas {
+            hover_pos.map(|p| to_screen_point(p, rect))
+        } else {
+            None
+        };
+        vh.set_context(viewport, cursor);
+    }
+
     if scroll_y != 0.0 && pointer_on_canvas {
         let anchor_pos = hover_pos.unwrap_or_else(|| rect.center());
         let anchor = to_screen_point(anchor_pos, rect);
-        let factor = (scroll_y as f64 * 0.002).exp();
-        state.editor.view = state.editor.view.zoom_by(factor, anchor, viewport);
+        let zoom_settings = state.zoom_settings();
+        state.editor.view = ticad_edit::view_zoom::wheel_zoom(
+            &state.editor.view,
+            scroll_y as f64,
+            anchor,
+            viewport,
+            zoom_settings,
+        );
         view_changed = true;
     }
 
@@ -234,6 +260,10 @@ pub(crate) fn canvas_ui(
                 .pan_screen(ScreenPoint::new(delta.x as f64, delta.y as f64));
             view_changed = true;
         }
+    }
+
+    if view_changed {
+        state.push_view_to_handle();
     }
 
     // Dispatch pointer and keyboard events through the view transform to the active tool.
@@ -279,7 +309,7 @@ pub(crate) fn canvas_ui(
     let preview = state.editor.preview();
     if !preview.is_empty() {
         let painter = ui.painter().with_clip_rect(rect);
-        paint_overlay(&painter, rect, &state.editor.view, viewport, &preview);
+        paint_overlay(&painter, rect, &state.editor.view, viewport, ppp, &preview);
     }
     if let Some(slot) = overlay_slot {
         slot(ui.painter(), rect, ppp, state);
@@ -443,14 +473,15 @@ fn dispatch_tool_events(
 }
 
 fn overlay_color(c: OverlayColor) -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
+    crate::tokens::overlay_colour([c.r, c.g, c.b, c.a])
 }
 
-fn stroke_px(width_nm: i64, view: &ViewState) -> f32 {
+fn stroke_px(width_nm: i64, view: &ViewState, ppp: f32) -> f32 {
     if width_nm <= 0 {
         1.5
     } else {
-        (width_nm as f64 / view.nm_per_px).max(1.0) as f32
+        let min_px = crate::scale::one_physical_pixel(ppp) as f64;
+        (width_nm as f64 / view.nm_per_px).max(min_px) as f32
     }
 }
 
@@ -459,6 +490,7 @@ fn paint_overlay(
     rect: egui::Rect,
     view: &ViewState,
     viewport: ViewportSize,
+    ppp: f32,
     overlay: &Overlay,
 ) {
     for prim in &overlay.primitives {
@@ -473,7 +505,7 @@ fn paint_overlay(
                 let pb = to_egui_pos(*b, view, viewport, rect);
                 painter.line_segment(
                     [pa, pb],
-                    egui::Stroke::new(stroke_px(*width_nm, view), overlay_color(*color)),
+                    egui::Stroke::new(stroke_px(*width_nm, view, ppp), overlay_color(*color)),
                 );
             }
             OverlayPrimitive::Polyline {
@@ -488,7 +520,7 @@ fn paint_overlay(
                         .map(|p| to_egui_pos(*p, view, viewport, rect))
                         .collect();
                     let stroke =
-                        egui::Stroke::new(stroke_px(*width_nm, view), overlay_color(*color));
+                        egui::Stroke::new(stroke_px(*width_nm, view, ppp), overlay_color(*color));
                     if *closed {
                         painter.add(egui::Shape::closed_line(pts, stroke));
                     } else {
@@ -544,7 +576,7 @@ fn paint_overlay(
                 let p2 = to_egui_pos(*end, view, viewport, rect);
                 painter.add(egui::Shape::line(
                     vec![p0, p1, p2],
-                    egui::Stroke::new(stroke_px(*width_nm, view), overlay_color(*color)),
+                    egui::Stroke::new(stroke_px(*width_nm, view, ppp), overlay_color(*color)),
                 ));
             }
             OverlayPrimitive::Marker { at, label, color } => {

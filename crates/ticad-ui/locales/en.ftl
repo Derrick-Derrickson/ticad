@@ -55,6 +55,56 @@ table-filter-clear-glyph = ×
 table-filter-empty = No rows match "{ $query }".
 table-empty-default = No items to display.
 
+## Status bar and message bar (T2.006)
+
+# Cursor coordinates in the status bar
+status-cursor = X: { $x }  Y: { $y }
+
+# Cursor coordinates placeholder in the status bar when cursor is outside the canvas
+status-cursor-empty = X: --  Y: --
+
+# Relative cursor delta and distance in the status bar
+status-delta = dX: { $dx }  dY: { $dy }  D: { $dist }
+
+# Active snap grid spacing in the status bar
+status-grid = Grid: { $grid }
+
+# Status bar label when snap grid is disabled
+status-grid-off = Grid: Off
+
+# Default active tool or mode label in the status bar when no tool is active
+status-mode-select = Select
+
+# Number of unrouted nets shown in the status bar
+status-unrouted = Unrouted: { $count }
+
+# Status bar indicator when running with a software GPU renderer
+status-software-renderer = Software renderer
+
+# Button in the status bar to cancel a running background job
+status-job-cancel = Cancel
+
+# Active recovery journal size in bytes in the status bar
+status-journal-b = Journal: { $size } B
+
+# Active recovery journal size in kilobytes in the status bar
+status-journal-kb = Journal: { $size } KB
+
+# Active recovery journal size in megabytes in the status bar
+status-journal-mb = Journal: { $size } MB
+
+# Severity badge for an informational message bar
+msg-badge-info = Info
+
+# Severity badge for a warning message bar
+msg-badge-warning = Warning
+
+# Severity badge for an error message bar
+msg-badge-error = Error
+
+# Button to dismiss a non-modal message bar
+msg-dismiss = Dismiss
+
 ## Shell regions and accessibility (T2.036)
 
 region-menubar = Menu bar
@@ -71,3 +121,22 @@ canvas-state = { $count ->
     [one] Tool: { $tool }, 1 item selected
    *[other] Tool: { $tool }, { $count } items selected
 }
+## Command palette (T2.033)
+
+palette-search-hint = Type a command name, keyword, or description…
+palette-no-matches = No matching commands
+palette-step-progress = Step { $current } / { $total }
+palette-param-required = required
+palette-param-optional = optional
+palette-param-header = { $name } ({ $ty }, { $req })
+palette-param-header-unit = { $name } ({ $ty }, { $unit }, { $req })
+palette-step-help = Tab / Shift+Tab: step parameters · Enter: run · Esc: cancel
+palette-disabled-reason = Disabled: { $reason }
+
+## Latency debug overlay
+
+latency-headline = { $count ->
+    [one] Latency: max { $max_ms } ms (1 event)
+   *[other] Latency: max { $max_ms } ms ({ $count } events)
+}
+latency-histogram-axis = 1us .. 5ms .. 33ms (log2)

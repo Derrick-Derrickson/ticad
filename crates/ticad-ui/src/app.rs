@@ -5,20 +5,21 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ticad_core::{ChangeSet, Snapshot};
+use ticad_edit::commands::board::{PREF_AUTOSAVE_HISTORY, PREF_AUTOSAVE_SECS};
 use ticad_edit::prefs::PrefsHandle;
-use ticad_edit::{EditorState, LanguageHandle, Registry, ThemeHandle, ThemePreference};
+use ticad_edit::view_zoom::{ZoomSettings, zoom_percent};
+use ticad_edit::{EditorState, LanguageHandle, Registry, ThemeHandle, ThemePreference, ViewHandle};
+use ticad_engine::Reply;
 use ticad_engine::command::Params;
 use ticad_engine::handle::EngineHandle;
-use ticad_engine::Reply;
 use ticad_render::{
-    Antialiasing, Gpu, GpuScene, LayerFilter, PassStats, Scene, TokenModel, View,
-    PREF_ANTIALIASING,
+    Antialiasing, Gpu, GpuScene, LayerFilter, PREF_ANTIALIASING, PassStats, Scene, TokenModel, View,
 };
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -28,6 +29,7 @@ use winit::window::{Window, WindowId};
 use crate::a11y::{FocusManager, FrameRegions};
 use crate::latency::{DEFAULT_PROBE_CAPACITY, ShellLatency};
 use crate::live::{Live, Remote};
+use crate::scale::{register_scale_prefs, DisplayScale};
 use crate::tokens::{PortalColorScheme, ThemeMode, ThemeResolver, Tokens};
 
 /// A dockable panel that later tasks register without editing `app.rs` (ARCH_UI_002).
@@ -93,8 +95,19 @@ pub struct ShellState {
     theme_dirty: bool,
     language_handle: Option<LanguageHandle>,
     prefs_handle: Option<PrefsHandle>,
+    pub(crate) view_handle: Option<ViewHandle>,
+    pub(crate) last_view_rev: u64,
+    pub scale: DisplayScale,
     pub antialiasing: Antialiasing,
+    pub journal_size: Option<u64>,
+    last_autosave_check_ms: Option<u64>,
+    pending_autosave: Option<Receiver<Result<bool, String>>>,
     pub frame_ms: f32,
+    pub status: crate::status::StatusBarState,
+    pub messages: crate::status::MessageBar,
+    synced_jobs: bool,
+    status_events: Vec<crate::status::StatusBarEvent>,
+    message_events: Vec<crate::status::MessageBarEvent>,
     pub active_tool: String,
     pub selection_count: usize,
 }
@@ -156,6 +169,9 @@ impl ShellState {
         let prefs_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.prefs()));
+        let view_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.view()));
         let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
@@ -163,7 +179,16 @@ impl ShellState {
         if let Some(lh) = &language_handle {
             crate::i18n::set_locale(&lh.get());
         }
-        let ui_tokens = Tokens::for_theme(theme_resolver.resolve());
+        let journal_size = handle.journal_size();
+        let mut scale = DisplayScale::default();
+        if let Some(ph) = &prefs_handle {
+            let _ = ph.register_schema(register_scale_prefs);
+            scale.sync_from_prefs(ph);
+        }
+        let ui_tokens =
+            Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
+        let mut status = crate::status::StatusBarState::new();
+        status.journal_bytes = journal_size;
         Self {
             handle,
             snapshot,
@@ -183,10 +208,57 @@ impl ShellState {
             theme_dirty: true,
             language_handle,
             prefs_handle,
+            view_handle,
+            last_view_rev: 0,
+            scale,
             antialiasing,
+            journal_size,
+            last_autosave_check_ms: None,
+            pending_autosave: None,
             frame_ms: 0.0,
+            status,
+            messages: crate::status::MessageBar::new(),
+            synced_jobs: false,
+            status_events: Vec::new(),
+            message_events: Vec::new(),
             active_tool: crate::tr!("tool-select", context: "Default active tool name"),
             selection_count: 0,
+        }
+    }
+
+    /// Post a non-modal inline message bar (ARCH_UI_013).
+    pub fn notify(&mut self, msg: crate::status::Message) -> u64 {
+        self.messages.notify(msg)
+    }
+
+    /// The background job scheduler used by the attached engine.
+    pub fn jobs(&self) -> Arc<ticad_core::jobs::Jobs> {
+        self.handle.jobs()
+    }
+
+    /// Drain status bar interaction events emitted since the last call.
+    pub fn drain_status_events(&mut self) -> Vec<crate::status::StatusBarEvent> {
+        std::mem::take(&mut self.status_events)
+    }
+
+    /// Drain message bar interaction events emitted since the last call.
+    pub fn drain_message_events(&mut self) -> Vec<crate::status::MessageBarEvent> {
+        std::mem::take(&mut self.message_events)
+    }
+
+    fn handle_status_events(&mut self, events: Vec<crate::status::StatusBarEvent>) {
+        for event in events {
+            match &event {
+                crate::status::StatusBarEvent::CancelJob { key } => {
+                    self.handle.jobs().cancel(key);
+                    for job in &mut self.status.jobs {
+                        if job.key == *key {
+                            job.cancelled = true;
+                        }
+                    }
+                }
+            }
+            self.status_events.push(event);
         }
     }
 
@@ -198,7 +270,8 @@ impl ShellState {
                     self.theme_resolver.refresh_portal();
                 }
                 self.theme_resolver.set_preference(pref);
-                let next = Tokens::for_theme(self.theme_resolver.resolve());
+                let next = Tokens::for_theme(self.theme_resolver.resolve())
+                    .with_font_scale(self.scale.effective_font_scale());
                 if next != self.ui_tokens {
                     self.ui_tokens = next;
                     self.theme_dirty = true;
@@ -207,6 +280,24 @@ impl ShellState {
             }
         }
         false
+    }
+
+    pub(crate) fn sync_scale(&mut self, window_scale: f32) -> bool {
+        let mut changed = (self.scale.window_scale - window_scale).abs() > 1e-4;
+        self.scale.window_scale = window_scale;
+        if let Some(ph) = &self.prefs_handle {
+            let prev_font = self.scale.effective_font_scale();
+            if self.scale.sync_from_prefs(ph) {
+                changed = true;
+                let next_font = self.scale.effective_font_scale();
+                if (next_font - prev_font).abs() > 1e-4 {
+                    self.ui_tokens =
+                        Tokens::for_theme(self.theme_resolver.resolve()).with_font_scale(next_font);
+                    self.theme_dirty = true;
+                }
+            }
+        }
+        changed
     }
 
     pub(crate) fn sync_language(&mut self) -> bool {
@@ -235,12 +326,128 @@ impl ShellState {
         false
     }
 
+    pub(crate) fn read_autosave_prefs(prefs: Option<&PrefsHandle>) -> (bool, u64) {
+        let enabled = prefs
+            .and_then(|p| p.get(PREF_AUTOSAVE_HISTORY))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let secs = prefs
+            .and_then(|p| p.get(PREF_AUTOSAVE_SECS))
+            .and_then(|v| v.as_int())
+            .unwrap_or(300)
+            .max(1) as u64;
+        (enabled, secs.saturating_mul(1_000))
+    }
+
+    /// Drive periodic autosave history recording from user preferences without blocking the UI
+    /// thread (REQ_UI_183).
+    ///
+    /// Returns `true` when a previously queued autosave check completed and recorded a version.
+    pub fn sync_autosave_history_at(&mut self, now_ms: u64) -> bool {
+        let mut recorded = false;
+        if let Some(rx) = &self.pending_autosave {
+            match rx.try_recv() {
+                Ok(res) => {
+                    self.pending_autosave = None;
+                    recorded = matches!(res, Ok(true));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.pending_autosave = None;
+                }
+            }
+        }
+        if self.board_path.is_none() {
+            return recorded;
+        }
+        if let Some(prev) = self.last_autosave_check_ms
+            && now_ms.saturating_sub(prev) < 1_000
+        {
+            return recorded;
+        }
+        self.last_autosave_check_ms = Some(now_ms);
+        let (enabled, interval_ms) = Self::read_autosave_prefs(self.prefs_handle.as_ref());
+        self.pending_autosave = Some(
+            self.handle
+                .trigger_autosave_history(now_ms, enabled, interval_ms),
+        );
+        recorded
+    }
+
     pub(crate) fn next_watch_poll(&self) -> Option<Instant> {
-        self.remote.iter().filter_map(Remote::next_poll).min()
+        let remote_next = self.remote.iter().filter_map(Remote::next_poll).min();
+        let (enabled, interval_ms) = Self::read_autosave_prefs(self.prefs_handle.as_ref());
+        let autosave_next = if enabled && self.board_path.is_some() {
+            Some(Instant::now() + Duration::from_millis(interval_ms.clamp(1_000, 60_000)))
+        } else {
+            None
+        };
+        match (remote_next, autosave_next) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    /// Read the active wheel-zoom settings from preferences.
+    pub(crate) fn zoom_settings(&self) -> ZoomSettings {
+        self.prefs_handle
+            .as_ref()
+            .map(ZoomSettings::from_prefs)
+            .unwrap_or_default()
+    }
+
+    /// Push local `editor.view` changes to the shared [`ViewHandle`] and update status zoom.
+    pub(crate) fn push_view_to_handle(&mut self) {
+        if let Some(vh) = &self.view_handle {
+            self.last_view_rev = vh.set_state(self.editor.view.clone());
+        }
+        self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+    }
+
+    fn sync_view_from_handle(&mut self) -> bool {
+        let Some(vh) = &self.view_handle else {
+            return false;
+        };
+        let rev = vh.rev();
+        if rev != self.last_view_rev {
+            self.editor.view = vh.state();
+            self.last_view_rev = rev;
+            self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+            true
+        } else {
+            false
+        }
+    }
+
+    fn is_ui_thread_view_command(&self, id: &str) -> bool {
+        if !id.starts_with("view.") || id == "view.render" {
+            return false;
+        }
+        self.handle
+            .dispatcher()
+            .and_then(|d| {
+                d.as_any()
+                    .downcast_ref::<Registry>()
+                    .and_then(|r| r.get(id))
+                    .map(|spec| spec.read_only)
+            })
+            .unwrap_or(false)
     }
 
     /// Send a registry command to the commit thread without blocking the UI thread.
+    /// Read-only view commands are answered synchronously on the UI thread so they never
+    /// enter the commit queue and take effect in the same frame (ARCH_UI_005).
     pub fn send_command(&mut self, id: &str, params: Params) {
+        if self.is_ui_thread_view_command(id) {
+            let reply = self.handle.invoke_read(id, params);
+            if !reply.text.is_empty() {
+                self.log.push(reply.text);
+            }
+            self.sync_view_from_handle();
+            return;
+        }
         let rx = self.handle.invoke(id, params);
         self.pending_replies.push(rx);
     }
@@ -299,6 +506,17 @@ impl ShellState {
         if self.sync_antialiasing() {
             changed = true;
         }
+        if self.sync_view_from_handle() {
+            changed = true;
+        }
+        if changed {
+            self.journal_size = self.handle.journal_size();
+            self.status.journal_bytes = self.journal_size;
+        }
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let _ = self.sync_autosave_history_at(now_ms);
 
         changed
     }
@@ -336,6 +554,7 @@ pub struct Shell {
     pub regions: RegionRects,
     pub(crate) frame_regions: FrameRegions,
     pub latency: ShellLatency,
+    pub palette: crate::palette::CommandPalette,
 }
 
 impl Shell {
@@ -373,6 +592,7 @@ impl Shell {
             regions: RegionRects::default(),
             frame_regions: FrameRegions::default(),
             latency,
+            palette: crate::palette::CommandPalette::new(),
         }
     }
 
@@ -437,7 +657,8 @@ impl Shell {
         match side {
             DockSide::Center => {
                 let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id));
-                self.center_tile = Self::push_to_tabs_in(&mut self.tree.tiles, self.center_tile, pane_id);
+                self.center_tile =
+                    Self::push_to_tabs_in(&mut self.tree.tiles, self.center_tile, pane_id);
                 self.rebuild_dock_layout();
             }
             DockSide::Trailing => {
@@ -452,11 +673,8 @@ impl Shell {
                 if let Some(bottom_tree) = &mut self.bottom_tree {
                     let pane_id = bottom_tree.tiles.insert_pane(Pane::Panel(id));
                     if let Some(root) = bottom_tree.root {
-                        bottom_tree.root = Some(Self::push_to_tabs_in(
-                            &mut bottom_tree.tiles,
-                            root,
-                            pane_id,
-                        ));
+                        bottom_tree.root =
+                            Some(Self::push_to_tabs_in(&mut bottom_tree.tiles, root, pane_id));
                     }
                 } else {
                     let mut tiles = egui_tiles::Tiles::default();
@@ -515,9 +733,15 @@ impl Shell {
                 .inner_margin(egui::Margin::symmetric(6, 2))
         };
 
+        let menubar_h = (24.0_f32).max(self.state.ui_tokens.text_body.size + 8.0);
+        let toolbar_h = (28.0_f32).max(self.state.ui_tokens.text_body.size + 12.0);
+        let tool_options_h = (26.0_f32).max(self.state.ui_tokens.text_body.size + 10.0);
+        let status_bar_h = (22.0_f32).max(self.state.ui_tokens.text_body.size + 8.0);
+        let command_line_h = (24.0_f32).max(self.state.ui_tokens.text_mono.size + 8.0);
+
         // 1. Menubar (UIG-007)
         let r = egui::Panel::top("menubar")
-            .exact_size(24.0)
+            .min_size(menubar_h)
             .frame(bar_frame(chrome_fill))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
@@ -537,7 +761,7 @@ impl Shell {
 
         // 2. Main toolbar (UIG-007)
         let r = egui::Panel::top("toolbar")
-            .exact_size(28.0)
+            .min_size(toolbar_h)
             .frame(bar_frame(bar_alt))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
@@ -557,7 +781,7 @@ impl Shell {
 
         // 3. Tool options bar (UIG-007, UIG-012: present even when empty)
         let r = egui::Panel::top("tool_options")
-            .exact_size(26.0)
+            .min_size(tool_options_h)
             .frame(bar_frame(bar_alt))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
@@ -577,12 +801,25 @@ impl Shell {
 
         // 4. Status bar at the very bottom (UIG-007)
         let r = egui::Panel::bottom("status_bar")
-            .exact_size(22.0)
+            .min_size(status_bar_h)
             .frame(bar_frame(chrome_fill))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
                     if let Some(slot) = &mut self.status_bar_slot {
                         slot(ui, &mut self.state);
+                    } else {
+                        let live_jobs = self.state.jobs().list();
+                        if !live_jobs.is_empty() || self.state.synced_jobs {
+                            self.state.status.sync_from_jobs(&live_jobs);
+                            self.state.synced_jobs = !live_jobs.is_empty();
+                        }
+                        if !self.state.status.jobs.is_empty() {
+                            // Poll job progress/completion while background jobs are listed so an
+                            // idle window updates and clears finished jobs without waiting for input.
+                            ui.ctx().request_repaint_after(Duration::from_millis(250));
+                        }
+                        let events = self.state.status.show(ui, &self.state.ui_tokens);
+                        self.state.handle_status_events(events);
                     }
                 });
                 crate::a11y::label_response(
@@ -597,7 +834,7 @@ impl Shell {
 
         // 5. Command line immediately above the status bar (UIG-007, UIG-014)
         let r = egui::Panel::bottom("command_line")
-            .exact_size(24.0)
+            .min_size(command_line_h)
             .frame(bar_frame(view_fill))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
@@ -683,6 +920,10 @@ impl Shell {
         let dock_resp = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(root, |ui| {
+                if !self.state.messages.is_empty() {
+                    let events = self.state.messages.show(ui, &self.state.ui_tokens);
+                    self.state.message_events.extend(events);
+                }
                 self.regions.dock_area = Some(ui.available_rect_before_wrap());
                 let mut behavior = DockBehavior {
                     state: &mut self.state,
@@ -754,7 +995,8 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
     ) -> egui_tiles::UiResponse {
         match pane {
             Pane::Canvas => {
-                let out = crate::canvas::canvas_ui(ui, self.state, self.canvas_tex, self.overlay_slot);
+                let out =
+                    crate::canvas::canvas_ui(ui, self.state, self.canvas_tex, self.overlay_slot);
                 if out.response.clicked() {
                     out.response.request_focus();
                 }
@@ -799,6 +1041,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
 pub struct RedrawTracker {
     dirty: bool,
     frames_presented: u64,
+    next_repaint: Option<Instant>,
 }
 
 impl Default for RedrawTracker {
@@ -806,6 +1049,7 @@ impl Default for RedrawTracker {
         Self {
             dirty: true,
             frames_presented: 0,
+            next_repaint: None,
         }
     }
 }
@@ -827,17 +1071,46 @@ impl RedrawTracker {
         self.frames_presented
     }
 
+    /// Next scheduled wakeup deadline requested by egui (e.g. transient message expiry).
+    pub fn next_repaint(&self) -> Option<Instant> {
+        self.next_repaint
+    }
+
     /// Consume the dirty flag before presenting a frame. Returns `false` if idle.
     pub fn take_should_draw(&mut self) -> bool {
         let draw = self.dirty;
         self.dirty = false;
+        if draw {
+            self.next_repaint = None;
+        }
         draw
     }
 
-    pub fn record_presented(&mut self, canvas_dirty: bool, egui_repaint_zero: bool, state_changed: bool) {
-        self.frames_presented += 1;
-        if canvas_dirty || egui_repaint_zero || state_changed {
+    /// Mark dirty if a previously scheduled egui repaint deadline has arrived.
+    pub fn poll_scheduled_repaint(&mut self, now: Instant) -> bool {
+        if let Some(deadline) = self.next_repaint
+            && now >= deadline
+        {
+            self.next_repaint = None;
             self.dirty = true;
+            return true;
+        }
+        false
+    }
+
+    pub fn record_presented(
+        &mut self,
+        canvas_dirty: bool,
+        egui_next_repaint: Option<Instant>,
+        state_changed: bool,
+    ) {
+        self.frames_presented += 1;
+        let now = Instant::now();
+        if canvas_dirty || state_changed || egui_next_repaint.is_some_and(|t| t <= now) {
+            self.dirty = true;
+            self.next_repaint = None;
+        } else {
+            self.next_repaint = egui_next_repaint;
         }
     }
 }
@@ -850,16 +1123,26 @@ pub(crate) struct Core {
     canvas: crate::canvas::CanvasRenderer,
     pub(crate) canvas_dirty: bool,
     last_frame_texts: Vec<String>,
+    last_frame_text_rects: Vec<(String, egui::Rect)>,
     focus: FocusManager,
     pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
 }
 
-fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+fn collect_shape_texts(
+    shape: &egui::epaint::Shape,
+    texts: &mut Vec<String>,
+    rects: &mut Vec<(String, egui::Rect)>,
+) {
     match shape {
-        egui::epaint::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+        egui::epaint::Shape::Text(t) => {
+            let text = t.galley.text().to_owned();
+            let rect = t.visual_bounding_rect();
+            texts.push(text.clone());
+            rects.push((text, rect));
+        }
         egui::epaint::Shape::Vec(v) => {
             for s in v {
-                collect_shape_texts(s, out);
+                collect_shape_texts(s, texts, rects);
             }
         }
         _ => {}
@@ -879,11 +1162,8 @@ impl Core {
         let egui_ctx = egui::Context::default();
         egui_ctx.enable_accesskit();
         Tokens::for_theme(initial_mode).apply(&egui_ctx);
-        let egui_renderer = egui_wgpu::Renderer::new(
-            &gpu.device,
-            format,
-            egui_wgpu::RendererOptions::default(),
-        );
+        let egui_renderer =
+            egui_wgpu::Renderer::new(&gpu.device, format, egui_wgpu::RendererOptions::default());
         Self {
             gpu,
             egui_ctx,
@@ -891,6 +1171,7 @@ impl Core {
             canvas: crate::canvas::CanvasRenderer::new(),
             canvas_dirty: false,
             last_frame_texts: Vec::new(),
+            last_frame_text_rects: Vec::new(),
             focus: FocusManager::default(),
             last_accesskit_update: None,
         }
@@ -902,25 +1183,38 @@ impl Core {
         mut raw: egui::RawInput,
         target_view: &wgpu::TextureView,
         size: [u32; 2],
-    ) -> (egui::PlatformOutput, bool) {
+    ) -> (egui::PlatformOutput, Option<Instant>) {
         let t0 = Instant::now();
         shell.state.sync_theme();
         shell.state.sync_language();
+        shell.state.sync_scale(self.egui_ctx.pixels_per_point());
         shell.state.sync_antialiasing();
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
-        self.focus.preprocess_input(&self.egui_ctx, &mut raw);
+        if !shell.palette.is_open() {
+            self.focus.preprocess_input(&self.egui_ctx, &mut raw);
+        }
         let canvas_tex = self.canvas.texture();
         let mut want_canvas: Option<(u32, u32)> = None;
         let mut view_for_draw: Option<View> = None;
         let mut view_changed = false;
 
         let mut out = self.egui_ctx.clone().run_ui(raw, |root| {
+            let open_palette = root.ctx().input_mut(|i| {
+                i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::P)
+                    || i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::ALT, egui::Key::I)
+            });
+            if open_palette {
+                shell.palette.open();
+            }
             let (wc, vd, vc) = shell.draw_ui(root, canvas_tex);
             want_canvas = wc;
             view_for_draw = vd;
             view_changed = vc;
+            shell
+                .palette
+                .draw(root.ctx(), &mut shell.state, &shell.regions);
             self.focus.paint_focus_ring(
                 root.ctx(),
                 &shell.state.ui_tokens,
@@ -934,7 +1228,8 @@ impl Core {
             }
         });
         if let Some(update) = out.platform_output.accesskit_update.take() {
-            self.focus.update_from_accesskit(&shell.frame_regions, &update);
+            self.focus
+                .update_from_accesskit(&shell.frame_regions, &update);
             self.last_accesskit_update = Some(update);
         }
 
@@ -951,8 +1246,13 @@ impl Core {
         );
 
         self.last_frame_texts.clear();
+        self.last_frame_text_rects.clear();
         for clipped in &out.shapes {
-            collect_shape_texts(&clipped.shape, &mut self.last_frame_texts);
+            collect_shape_texts(
+                &clipped.shape,
+                &mut self.last_frame_texts,
+                &mut self.last_frame_text_rects,
+            );
         }
 
         let jobs = self.egui_ctx.tessellate(out.shapes, out.pixels_per_point);
@@ -999,17 +1299,25 @@ impl Core {
             let mut pass = pass.forget_lifetime();
             self.egui_renderer.render(&mut pass, &jobs, &sd);
         }
-        self.gpu.queue.submit(extra.into_iter().chain([enc.finish()]));
+        self.gpu
+            .queue
+            .submit(extra.into_iter().chain([enc.finish()]));
         for id in &out.textures_delta.free {
             self.egui_renderer.free_texture(id);
         }
         out.textures_delta.clear();
         shell.state.frame_ms = shell.state.frame_ms * 0.9 + t0.elapsed().as_secs_f32() * 100.0;
-        let egui_repaint_zero = out
+        let next_repaint = out
             .viewport_output
             .get(&egui::ViewportId::ROOT)
-            .is_some_and(|v| v.repaint_delay.is_zero());
-        (out.platform_output, egui_repaint_zero)
+            .and_then(|v| {
+                if v.repaint_delay == Duration::MAX {
+                    None
+                } else {
+                    Instant::now().checked_add(v.repaint_delay)
+                }
+            });
+        (out.platform_output, next_repaint)
     }
 }
 
@@ -1076,14 +1384,14 @@ impl App {
         };
         let view = frame.texture.create_view(&Default::default());
         let state_changed = self.shell.state.poll_changes();
-        let (out, egui_repaint_zero) =
+        let (out, egui_next_repaint) =
             g.core
                 .run(&mut self.shell, raw, &view, [g.config.width, g.config.height]);
         g.egui_state.handle_platform_output(&g.window, out);
         g.core.gpu.queue.present(frame);
         self.shell.latency.on_presented();
         self.redraw
-            .record_presented(g.core.canvas_dirty, egui_repaint_zero, state_changed);
+            .record_presented(g.core.canvas_dirty, egui_next_repaint, state_changed);
         if self.redraw.is_dirty() {
             g.window.request_redraw();
         }
@@ -1092,6 +1400,7 @@ impl App {
 
 impl ApplicationHandler for App {
     fn exiting(&mut self, _el: &ActiveEventLoop) {
+        let _ = self.shell.state.handle.close_clean();
         if let Err(e) = self.shell.latency.flush_report() {
             eprintln!("ticad gui: latency report: {e}");
         }
@@ -1202,6 +1511,10 @@ impl ApplicationHandler for App {
                 self.redraw.mark_change();
                 g.window.request_redraw();
             }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                self.redraw.mark_change();
+                g.window.request_redraw();
+            }
             WindowEvent::RedrawRequested => {
                 let _ = self.redraw.take_should_draw();
                 self.frame();
@@ -1225,13 +1538,21 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        let now = Instant::now();
         if self.shell.state.poll_changes() {
             self.redraw.mark_change();
-            if let Some(g) = &self.gfx {
-                g.window.request_redraw();
-            }
         }
-        el.set_control_flow(match self.shell.state.next_watch_poll() {
+        self.redraw.poll_scheduled_repaint(now);
+        if self.redraw.is_dirty()
+            && let Some(g) = &self.gfx
+        {
+            g.window.request_redraw();
+        }
+        let deadline = match (self.shell.state.next_watch_poll(), self.redraw.next_repaint()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        el.set_control_flow(match deadline {
             Some(next) => ControlFlow::WaitUntil(next),
             None => ControlFlow::Wait,
         });
@@ -1269,6 +1590,7 @@ pub struct HeadlessShell {
     tex: wgpu::Texture,
     view: wgpu::TextureView,
     size: [u32; 2],
+    scale_factor: f32,
 }
 
 impl HeadlessShell {
@@ -1298,8 +1620,36 @@ impl HeadlessShell {
         live: Live,
         prefer_adapter: Option<&str>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_inner(board, size, live, prefer_adapter, None)
+    }
+
+    /// Build a headless shell with an isolated private `Jobs` scheduler so concurrent tests
+    /// sharing the process do not inject foreign jobs into this shell's status bar.
+    pub fn new_with_private_jobs(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_inner(
+            board,
+            size,
+            Live::default(),
+            None,
+            Some(Arc::new(ticad_core::jobs::Jobs::new(2))),
+        )
+    }
+
+    fn new_inner(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        live: Live,
+        prefer_adapter: Option<&str>,
+        private_jobs: Option<Arc<ticad_core::jobs::Jobs>>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let gpu = Gpu::new(prefer_adapter)?;
         let mut engine = ticad_dsl::front_end_engine();
+        if let Some(jobs) = private_jobs {
+            engine.set_jobs(jobs);
+        }
         if let Some(p) = board {
             engine.open(&p)?;
         }
@@ -1340,7 +1690,21 @@ impl HeadlessShell {
             tex,
             view,
             size,
+            scale_factor: 1.0,
         })
+    }
+
+    /// Set the simulated display scale factor (`pixels_per_point`) for headless high-DPI testing.
+    pub fn set_scale_factor(&mut self, scale: f32) {
+        let s = scale.clamp(crate::scale::MIN_SCALE_FACTOR, crate::scale::MAX_SCALE_FACTOR);
+        self.scale_factor = s;
+        self.shell.state.sync_scale(s);
+        self.redraw.mark_change();
+    }
+
+    /// Current physical pixel dimensions of the offscreen canvas target, if allocated.
+    pub fn canvas_target_size(&self) -> Option<(u32, u32)> {
+        self.core.canvas.texture().map(|(_, sz)| sz)
     }
 
     pub fn regions(&self) -> &RegionRects {
@@ -1353,6 +1717,15 @@ impl HeadlessShell {
 
     pub fn visible_strings(&self) -> &[String] {
         &self.core.last_frame_texts
+    }
+
+    /// Bounding rectangle of the first visible text matching `needle` in the last frame.
+    pub fn find_text_rect(&self, needle: &str) -> Option<egui::Rect> {
+        self.core
+            .last_frame_text_rects
+            .iter()
+            .find(|(text, _)| text == needle)
+            .map(|(_, rect)| *rect)
     }
 
     pub fn accesskit_update(&self) -> Option<&egui::accesskit::TreeUpdate> {
@@ -1381,6 +1754,11 @@ impl HeadlessShell {
 
     pub fn frames_presented(&self) -> u64 {
         self.redraw.frames_presented()
+    }
+
+    /// Next scheduled egui wakeup deadline, if any.
+    pub fn next_repaint(&self) -> Option<Instant> {
+        self.redraw.next_repaint()
     }
 
     pub fn adapter_kind(&self) -> ticad_render::gpu::DeviceKind {
@@ -1427,11 +1805,13 @@ impl HeadlessShell {
         self.step_idle(time)
     }
 
-    /// Advance one idle tick with no input. Presents a frame only if a background change arrived.
+    /// Advance one idle tick with no input. Presents a frame only if a background change
+    /// or scheduled egui repaint deadline arrived.
     pub fn step_idle(&mut self, time: Duration) -> bool {
         if self.shell.state.poll_changes() {
             self.redraw.mark_change();
         }
+        self.redraw.poll_scheduled_repaint(Instant::now());
         if !self.redraw.take_should_draw() {
             return false;
         }
@@ -1463,22 +1843,27 @@ impl HeadlessShell {
     }
 
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
-        let raw = egui::RawInput {
+        let ppp = self.scale_factor;
+        let mut raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(self.size[0] as f32, self.size[1] as f32),
+                egui::vec2(self.size[0] as f32 / ppp, self.size[1] as f32 / ppp),
             )),
             time: Some(time.as_secs_f64()),
             events,
             ..Default::default()
         };
+        raw.viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(ppp);
         let state_changed = self.shell.state.poll_changes();
-        let (_out, egui_repaint_zero) =
+        let (_out, egui_next_repaint) =
             self.core
                 .run(&mut self.shell, raw, &self.view, self.size);
         self.shell.latency.on_presented();
         self.redraw
-            .record_presented(self.core.canvas_dirty, egui_repaint_zero, state_changed);
+            .record_presented(self.core.canvas_dirty, egui_next_repaint, state_changed);
     }
 
     pub fn screenshot_rgba(&self) -> Vec<u8> {

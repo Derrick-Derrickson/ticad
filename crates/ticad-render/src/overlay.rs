@@ -18,11 +18,13 @@ pub enum OverlayToken {
     Cursor,
     Selection,
     Hover,
+    Highlight,
     Ratsnest,
     Error,
     Warning,
     Info,
     Agent,
+    Origin,
 }
 
 /// Resolved RGBA8 colour palette for overlay tokens.
@@ -32,11 +34,13 @@ pub struct OverlayPalette {
     pub cursor: [u8; 4],
     pub selection: [u8; 4],
     pub hover: [u8; 4],
+    pub highlight: [u8; 4],
     pub ratsnest: [u8; 4],
     pub error: [u8; 4],
     pub warning: [u8; 4],
     pub info: [u8; 4],
     pub agent: [u8; 4],
+    pub origin: [u8; 4],
 }
 
 impl OverlayPalette {
@@ -47,11 +51,13 @@ impl OverlayPalette {
             cursor: [0xFC, 0xFC, 0xFC, 255],
             selection: [0xFC, 0xFC, 0xFC, 255],
             hover: [0x3D, 0xAE, 0xE9, 255],
+            highlight: [0x3D, 0xAE, 0xE9, 255],
             ratsnest: [0xA1, 0xA9, 0xB1, 255],
             error: [0xF0, 0x66, 0x74, 255],
             warning: [0xF6, 0x74, 0x00, 255],
             info: [0x3D, 0xAE, 0xE9, 255],
             agent: [0x9B, 0x59, 0xB6, 255],
+            origin: [0xFC, 0xFC, 0xFC, 255],
         }
     }
 
@@ -62,11 +68,13 @@ impl OverlayPalette {
             cursor: [0x23, 0x26, 0x29, 255],
             selection: [0x00, 0x00, 0x00, 255],
             hover: [0x1D, 0x6A, 0xA0, 255],
+            highlight: [0x1D, 0x6A, 0xA0, 255],
             ratsnest: [0x5C, 0x66, 0x70, 255],
             error: [0xB0, 0x37, 0x45, 255],
             warning: [0xA3, 0x4C, 0x00, 255],
             info: [0x1D, 0x6A, 0xA0, 255],
             agent: [0x7B, 0x3F, 0x99, 255],
+            origin: [0x23, 0x26, 0x29, 255],
         }
     }
 
@@ -85,11 +93,13 @@ impl OverlayPalette {
             OverlayToken::Cursor => self.cursor,
             OverlayToken::Selection => self.selection,
             OverlayToken::Hover => self.hover,
+            OverlayToken::Highlight => self.highlight,
             OverlayToken::Ratsnest => self.ratsnest,
             OverlayToken::Error => self.error,
             OverlayToken::Warning => self.warning,
             OverlayToken::Info => self.info,
             OverlayToken::Agent => self.agent,
+            OverlayToken::Origin => self.origin,
         }
     }
 }

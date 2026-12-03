@@ -43,9 +43,10 @@ fn all_checks_board() -> Board {
   (segment (start 10 10) (end 15 10) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000010"))
   (segment (start 10 10.30) (end 15 10.30) (width 0.25) (layer "F.Cu") (net 2) (uuid "00000000-0000-0000-0000-000000000011"))
 
-  ;; 2. shorting_items: two crossing tracks on F.Cu, N1 and N2
+  ;; 2. shorting_items: two overlapping parallel tracks on F.Cu, N1 and N2 (their centrelines do
+  ;; not cross, so KiCad reports a short rather than tracks_crossing)
   (segment (start 20 10) (end 24 10) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000012"))
-  (segment (start 22 8) (end 22 12) (width 0.25) (layer "F.Cu") (net 2) (uuid "00000000-0000-0000-0000-000000000013"))
+  (segment (start 20 10.1) (end 24 10.1) (width 0.25) (layer "F.Cu") (net 2) (uuid "00000000-0000-0000-0000-000000000013"))
 
   ;; 3. copper_edge_clearance: track at x=0.1 mm from left edge (width 0.2 -> gap 0.0)
   (segment (start 0.1 20) (end 0.1 25) (width 0.2) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000014"))

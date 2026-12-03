@@ -14,11 +14,17 @@ use ticad_rules::Resolver;
 
 use crate::{prim_shape, shape_prims, zone_subject, KnockSet};
 
+/// One candidate thermal spoke with its outer tip endpoint.
+pub(crate) struct CandidateSpoke {
+    pub poly: Polys,
+    pub tip: P,
+}
+
 /// Candidate thermal spokes for one pad on one `(zone, layer)`.
 pub(crate) struct PadSpokes {
     pub fp: u32,
     pub pad: u32,
-    pub spokes: Vec<Polys>,
+    pub spokes: Vec<CandidateSpoke>,
 }
 
 /// Remaining spoke counts per `(fp, pad)` on one `(zone, layer)`.
@@ -88,7 +94,10 @@ pub(crate) fn add_pad_connection(
                     let a = (p.angle + t.bridge_angle + step * k as f64).to_radians();
                     let (dx, dy) = (a.cos(), -a.sin());
                     let e = P::new(c.x + dx * reach, c.y + dy * reach);
-                    spokes.push(poly::stroke(&[c, e], spoke_w / 2.0, Join::Square, End::Butt));
+                    spokes.push(CandidateSpoke {
+                        poly: poly::stroke(&[c, e], spoke_w / 2.0, Join::Square, End::Butt),
+                        tip: e,
+                    });
                 }
             }
             pad_spokes.push(PadSpokes { fp, pad, spokes });
@@ -135,11 +144,11 @@ impl IndexedRings {
     }
 }
 
-fn spokes_bbox(spokes: &[Polys]) -> Option<(f64, f64, f64, f64)> {
+fn spokes_bbox(spokes: &[CandidateSpoke]) -> Option<(f64, f64, f64, f64)> {
     let (mut x0, mut x1, mut y0, mut y1) =
         (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
     for sp in spokes {
-        for r in sp.rings() {
+        for r in sp.poly.rings() {
             for pt in r {
                 x0 = x0.min(pt.x);
                 x1 = x1.max(pt.x);
@@ -151,13 +160,52 @@ fn spokes_bbox(spokes: &[Polys]) -> Option<(f64, f64, f64, f64)> {
     x0.is_finite().then_some((x0 - 1.0, x1 + 1.0, y0 - 1.0, y1 + 1.0))
 }
 
-/// Clip each pad's candidate spokes to `region` outside `knock`, drop spokes that do not connect
-/// to `fill`, union the surviving spokes into `fill`, and return the updated fill along with the
-/// remaining spoke count for each `(fp, pad)`.
+struct ClippedSpoke {
+    raw: Polys,
+    clipped: Polys,
+    tip: P,
+    touches_fill: bool,
+}
+
+struct ClippedPad {
+    fp: u32,
+    pad: u32,
+    bbox: Option<(f64, f64, f64, f64)>,
+    spokes: Vec<ClippedSpoke>,
+}
+
+fn mutual_spoke_bridge(
+    pads: &[ClippedPad],
+    i: usize,
+    sp: &ClippedSpoke,
+    (ax0, ax1, ay0, ay1): (f64, f64, f64, f64),
+) -> bool {
+    pads.iter().enumerate().any(|(j, other)| {
+        if j == i {
+            return false;
+        }
+        let Some((bx0, bx1, by0, by1)) = other.bbox else {
+            return false;
+        };
+        if bx1 < ax0 || bx0 > ax1 || by1 < ay0 || by0 > ay1 {
+            return false;
+        }
+        other.spokes.iter().any(|osp| {
+            poly::contains(&osp.clipped, sp.tip) && poly::contains(&sp.clipped, osp.tip)
+        })
+    })
+}
+
+/// Clip each pad's candidate spokes to `region` outside `knock`, drop spokes that neither reach
+/// `fill` nor form a mutual spoke-to-spoke bridge with another same-net pad in the same unit,
+/// union the surviving spokes into `fill`, and return the updated fill along with the remaining
+/// spoke count for each `(fp, pad)`.
 ///
-/// Drop rule ("touches fill"): a spoke is kept when its clipped geometry (`region` minus `knock`)
-/// intersects `fill` — i.e., it reaches and connects to zone copper, even if its outer tip extends
-/// into another net's clearance or outside the zone. Spokes that never reach `fill` are dropped.
+/// Drop rule (KiCad `ZONE_FILLER::fillCopperZone` / issue 13316): a spoke survives when its
+/// clipped geometry (`region` minus `knock`) either (a) intersects `fill` (even if its outer tip
+/// extends into another net's clearance or outside the zone), or (b) its outer tip lies inside
+/// another pad's clipped candidate spoke whose outer tip also lies inside this spoke (mutual
+/// pad-to-pad thermal bridge across overlapping thermal gaps).
 ///
 /// To avoid running polygon booleans against full-zone geometry per spoke, `fill`, `region`, and
 /// `knock` are cropped once per pad to that pad's spoke bounding box, and all surviving spokes are
@@ -168,7 +216,7 @@ pub(crate) fn apply_spokes(
     knock: &Polys,
     mut fill: Polys,
 ) -> (Polys, SpokeCounts) {
-    if fill.is_empty() || region.is_empty() {
+    if pad_spokes.is_empty() || region.is_empty() {
         let counts = pad_spokes.into_iter().map(|ps| ((ps.fp, ps.pad), 0)).collect();
         return (fill, counts);
     }
@@ -177,40 +225,55 @@ pub(crate) fn apply_spokes(
     let region_idx = IndexedRings::from_polys(region);
     let knock_idx = IndexedRings::from_polys(knock);
 
-    let mut accepted = Polys::new();
-    let mut counts = Vec::with_capacity(pad_spokes.len());
+    let mut clipped_pads = Vec::with_capacity(pad_spokes.len());
     for ps in pad_spokes {
         let Some((x0, x1, y0, y1)) = spokes_bbox(&ps.spokes) else {
-            counts.push(((ps.fp, ps.pad), 0));
+            clipped_pads.push(ClippedPad { fp: ps.fp, pad: ps.pad, bbox: None, spokes: Vec::new() });
             continue;
         };
         let box_poly = Polys::ring(&[P::new(x0, y0), P::new(x1, y0), P::new(x1, y1), P::new(x0, y1)]);
-        let local_fill = fill_idx.crop(&box_poly, x0, x1, y0, y1);
-        if local_fill.is_empty() {
-            counts.push(((ps.fp, ps.pad), 0));
-            continue;
-        }
         let local_region = region_idx.crop(&box_poly, x0, x1, y0, y1);
         if local_region.is_empty() {
-            counts.push(((ps.fp, ps.pad), 0));
+            clipped_pads.push(ClippedPad { fp: ps.fp, pad: ps.pad, bbox: None, spokes: Vec::new() });
             continue;
         }
+        let local_fill = fill_idx.crop(&box_poly, x0, x1, y0, y1);
         let local_knock = knock_idx.crop(&box_poly, x0, x1, y0, y1);
 
-        let mut remaining = 0u32;
+        let mut spokes = Vec::with_capacity(ps.spokes.len());
         for sp in ps.spokes {
-            let s = poly::intersection(sp.clone(), local_region.clone(), Rule::NonZero);
+            let s = poly::intersection(sp.poly.clone(), local_region.clone(), Rule::NonZero);
             let s = if local_knock.is_empty() {
                 s
             } else {
                 poly::difference(s, local_knock.clone(), Rule::NonZero)
             };
-            if !s.is_empty() && !poly::intersection(s, local_fill.clone(), Rule::NonZero).is_empty() {
-                accepted.extend(sp);
+            if s.is_empty() {
+                continue;
+            }
+            let touches_fill = !local_fill.is_empty()
+                && !poly::intersection(s.clone(), local_fill.clone(), Rule::NonZero).is_empty();
+            spokes.push(ClippedSpoke { raw: sp.poly, clipped: s, tip: sp.tip, touches_fill });
+        }
+        let bbox = (!spokes.is_empty()).then_some((x0, x1, y0, y1));
+        clipped_pads.push(ClippedPad { fp: ps.fp, pad: ps.pad, bbox, spokes });
+    }
+
+    let mut accepted = Polys::new();
+    let mut counts = Vec::with_capacity(clipped_pads.len());
+    for (i, pad) in clipped_pads.iter().enumerate() {
+        let Some(bbox) = pad.bbox else {
+            counts.push(((pad.fp, pad.pad), 0));
+            continue;
+        };
+        let mut remaining = 0u32;
+        for sp in &pad.spokes {
+            if sp.touches_fill || mutual_spoke_bridge(&clipped_pads, i, sp, bbox) {
+                accepted.extend(sp.raw.clone());
                 remaining += 1;
             }
         }
-        counts.push(((ps.fp, ps.pad), remaining));
+        counts.push(((pad.fp, pad.pad), remaining));
     }
     if !accepted.is_empty() {
         let s = poly::intersection(poly::union_all(accepted), region.clone(), Rule::NonZero);

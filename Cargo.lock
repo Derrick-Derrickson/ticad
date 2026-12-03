@@ -3757,6 +3757,7 @@ version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
+ "ticad-conn",
  "ticad-core",
  "ticad-engine",
  "ticad-geom",
@@ -4000,6 +4001,7 @@ dependencies = [
  "ticad-edit",
  "ticad-engine",
  "ticad-model",
+ "ticad-project",
  "ticad-render",
  "ticad-ui",
  "wgpu",

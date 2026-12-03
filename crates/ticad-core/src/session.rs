@@ -14,6 +14,8 @@ use ticad_geom::CopperIndex;
 use ticad_model::{Board, Item, ItemKind};
 use ticad_sexpr::Sexpr;
 
+type Subscriber = (mpsc::Sender<Arc<ChangeSet>>, Option<Arc<dyn Fn() + Send + Sync>>);
+
 pub struct Session {
     pub board: Board,
     /// Board as loaded (for lossless save diffing).
@@ -36,7 +38,7 @@ pub struct Session {
     /// Revision last loaded from or saved to `path` (no unsaved edits when equal to `rev`).
     saved_rev: u64,
     /// Change publication: one unbounded channel per subscriber, so sending never waits.
-    subscribers: Vec<mpsc::Sender<Arc<ChangeSet>>>,
+    subscribers: Vec<Subscriber>,
     /// The newest snapshot, shared with readers; republished after every commit.
     latest: Arc<Latest>,
     /// The derived-data stages run after every commit, if any (see `set_pipeline`).
@@ -438,7 +440,14 @@ impl Session {
     /// dropped receiver is forgotten at the next commit.
     pub fn subscribe(&mut self) -> mpsc::Receiver<Arc<ChangeSet>> {
         let (tx, rx) = mpsc::channel();
-        self.subscribers.push(tx);
+        self.subscribers.push((tx, None));
+        rx
+    }
+
+    /// Subscribe to change sets and invoke `wake` after each change set is queued.
+    pub fn subscribe_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) -> mpsc::Receiver<Arc<ChangeSet>> {
+        let (tx, rx) = mpsc::channel();
+        self.subscribers.push((tx, Some(wake)));
         rx
     }
 
@@ -509,13 +518,16 @@ impl Session {
         if group.is_empty() {
             return Ok(());
         }
-        let (inv, changes) = self.apply_group(group, override_lock)?;
+        let (inv, mut changes) = self.apply_group(group, override_lock)?;
         let nets = self.new_net_names();
+        let resolved_title = title.map_or_else(|| label(&inv), str::to_owned);
+        changes.title = resolved_title.clone();
+        changes.author = self.user;
+        changes.added_nets = nets.clone();
         if self.scope_depth > 0 {
             self.scope.push(ScopedCommit { inv, nets, touched: touched_of(&changes) });
         } else {
-            let title = title.map_or_else(|| label(&inv), str::to_owned);
-            self.hist.push(title, self.user, inv, nets, touched_of(&changes), Kind::Change);
+            self.hist.push(resolved_title, self.user, inv, nets, touched_of(&changes), Kind::Change);
         }
         self.touch(changes);
         Ok(())
@@ -551,6 +563,7 @@ impl Session {
                     let after = op_bounds(&self.board, &i);
                     feeds |= feeds_tables(&applied);
                     changes.record(&self.board, &applied, &i, union_bounds(before, after));
+                    changes.ops.push(applied.clone());
                     if let Some(log) = self.log.as_mut() {
                         log.push(applied);
                     }
@@ -632,8 +645,11 @@ impl Session {
         // Names interned since history last moved belong to no entry: drop them first.
         self.board.truncate_nets(self.net_mark);
         // Undoing or redoing an already-applied history entry is never lock-gated.
-        let (inv, changes) = self.apply_group(flip, true)?;
+        let (inv, mut changes) = self.apply_group(flip, true)?;
         let nets = self.new_net_names();
+        changes.title = title.clone();
+        changes.author = user;
+        changes.added_nets = nets.clone();
         self.hist.push(title, user, inv, nets, touched_of(&changes), kind);
         self.touch(changes);
         Ok(())
@@ -692,9 +708,10 @@ impl Session {
             count += c.nets.len();
         }
         self.board.truncate_nets(self.net_mark);
-        let (_, changes) = self.replay(inv);
+        let (_, mut changes) = self.replay(inv);
         self.board.truncate_nets(self.board.nets.len().saturating_sub(count));
         self.net_mark = self.board.nets.len();
+        changes.removed_nets = count;
         self.touch(changes);
     }
 
@@ -749,6 +766,7 @@ impl Session {
                 let after = op_bounds(&self.board, &i);
                 feeds |= feeds_tables(&applied);
                 changes.record(&self.board, &applied, &i, union_bounds(before, after));
+                changes.ops.push(applied.clone());
                 if let Some(log) = self.log.as_mut() {
                     log.push(applied);
                 }
@@ -782,9 +800,13 @@ impl Session {
             return false;
         }
         let Some((i, g, nets)) = self.hist.step_back() else { return false };
+        let entry_title = self.hist.commit(i).entry.title.clone();
         // Names interned since the last commit belong to no entry: drop them first.
         self.board.truncate_nets(self.net_mark);
-        let (inv, changes) = self.replay(g);
+        let (inv, mut changes) = self.replay(g);
+        changes.title = format!("Undo {entry_title}");
+        changes.author = self.user;
+        changes.removed_nets = nets.len();
         // The names this commit interned leave the net table with it.
         self.board.truncate_nets(self.board.nets.len().saturating_sub(nets.len()));
         self.net_mark = self.board.nets.len();
@@ -798,12 +820,16 @@ impl Session {
             return false;
         }
         let Some((i, g, nets)) = self.hist.step_forward() else { return false };
+        let entry_title = self.hist.commit(i).entry.title.clone();
         self.board.truncate_nets(self.net_mark);
         // The same names, in the same order, so they get the ids the commit's operations use.
         for n in &nets {
             self.board.intern_net(n);
         }
-        let (inv, changes) = self.replay(g);
+        let (inv, mut changes) = self.replay(g);
+        changes.title = format!("Redo {entry_title}");
+        changes.author = self.user;
+        changes.added_nets = nets;
         self.net_mark = self.board.nets.len();
         self.hist.put(i, inv);
         self.touch(changes);
@@ -830,6 +856,9 @@ impl Session {
     fn touch_whole_board(&mut self) {
         let mut c = ChangeSet::whole_board(self.rev + 1);
         c.events.push(crate::changes::Event::Whole);
+        if !self.subscribers.is_empty() {
+            c.whole_board_kicad = Some(self.to_kicad_string());
+        }
         self.touch(c);
     }
 
@@ -848,7 +877,16 @@ impl Session {
         if let Some(p) = &self.pipeline {
             p.on_commit(changes.clone());
         }
-        self.subscribers.retain(|tx| tx.send(changes.clone()).is_ok());
+        self.subscribers.retain(|(tx, wake)| {
+            if tx.send(changes.clone()).is_ok() {
+                if let Some(w) = wake {
+                    w();
+                }
+                true
+            } else {
+                false
+            }
+        });
     }
 
     pub fn checkpoint(&mut self, name: &str) {
@@ -929,7 +967,7 @@ impl Session {
             return Err(SessionError(format!("not saved, the board has changes this save cannot write:\n{}", refused.join("\n"))));
         }
         let s = self.to_kicad_string();
-        std::fs::write(&p, s).map_err(|e| SessionError(format!("write {}: {e}", p.display())))?;
+        write_atomic_file(&p, s.as_bytes()).map_err(|e| SessionError(format!("write {}: {e}", p.display())))?;
         let own = Some(&p) == self.path.as_ref();
         // The netclasses are written to the project file when they changed since it was last
         // written; otherwise the project file is copied alongside if saving elsewhere.
@@ -1036,6 +1074,26 @@ fn label(inv: &[Op]) -> String {
     } else {
         parts.join(" ")
     }
+}
+
+fn write_atomic_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("board");
+    let tmp = parent.join(format!(".{name}.tmp-{}", std::process::id()));
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.flush()?;
+        ticad_platform::sync_file(&f)?;
+    }
+    std::fs::rename(&tmp, path)?;
+    ticad_platform::sync_dir(parent)?;
+    Ok(())
 }
 
 fn union_bounds(a: Option<ticad_model::Rect>, b: Option<ticad_model::Rect>) -> Option<ticad_model::Rect> {

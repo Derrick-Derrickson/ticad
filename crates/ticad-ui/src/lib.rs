@@ -9,7 +9,10 @@ pub mod i18n;
 pub mod latency;
 mod live;
 pub use live::Live;
+pub mod palette;
 pub mod present;
+pub mod scale;
+pub mod status;
 pub mod tokens;
 pub mod widgets;
 #[cfg(feature = "testkit")]

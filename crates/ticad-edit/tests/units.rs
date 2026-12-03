@@ -63,10 +63,12 @@ impl Drop for TempDir {
 fn req_brd_062_display_unit_switch_leaves_geometry() {
     // The real registry and its `view.units` command, not the toy `edit.place` above.
     let r = ticad_edit::commands::registry();
-    let mut e = Engine::new();
-    e.open(&board()).unwrap();
     let dir = TempDir(std::env::temp_dir().join(format!("ticad_units_{}", std::process::id())));
     std::fs::create_dir_all(&dir.0).unwrap();
+    let src_copy = dir.0.join("ecc83-pp.kicad_pcb");
+    std::fs::copy(board(), &src_copy).unwrap();
+    let mut e = Engine::new();
+    e.open(&src_copy).unwrap();
     let (a, b) = (dir.0.join("a.kicad_pcb"), dir.0.join("b.kicad_pcb"));
     e.save(Some(&a)).unwrap();
     let pos = e.board().unwrap().footprint("C1").unwrap().pos;
@@ -109,8 +111,12 @@ fn req_brd_062_display_unit_switch_leaves_geometry() {
 #[test]
 fn req_ui_070_lengths_accepted_and_shown_in_chosen_unit() {
     let r = registry();
+    let dir = TempDir(std::env::temp_dir().join(format!("ticad_units_070_{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let src_copy = dir.0.join("ecc83-pp.kicad_pcb");
+    std::fs::copy(board(), &src_copy).unwrap();
     let mut e = Engine::new();
-    e.open(&board()).unwrap();
+    e.open(&src_copy).unwrap();
     // Default stays millimetres.
     assert_eq!(place(&r, &mut e, "10", "20").text, "placed C1 @10.000000mm,20.000000mm");
     r.units().set(DisplayUnits::new(LengthUnit::Mil, 1));

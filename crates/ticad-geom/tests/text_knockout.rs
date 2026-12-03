@@ -54,3 +54,49 @@ fn req_lib_049_knockout_of_blank_text_is_the_background() {
     let ko = knockout(&l);
     assert_eq!(ko.len(), background(&l).len());
 }
+
+#[test]
+fn knockout_text_prims_margin_matches_kicad() {
+    use ticad_geom::index::text_prims;
+    use ticad_geom::prim::Prim;
+
+    let bbox_extents = |t: &TextItem| {
+        let mut min_x = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for prim in text_prims(t) {
+            if let Prim::Poly { pts } = prim {
+                for p in pts {
+                    min_x = min_x.min(p.x);
+                    max_x = max_x.max(p.x);
+                    min_y = min_y.min(p.y);
+                    max_y = max_y.max(p.y);
+                }
+            }
+        }
+        (min_x, max_x, min_y, max_y)
+    };
+
+    // Case 1: size 1.0 mm, pen 0.15 mm -> margin = max(0.075, 1/9) = 1/9 mm (~111_111 nm).
+    let mut t = knock_text("ot6");
+    t.size = (1_000_000, 1_000_000);
+    t.thickness = 150_000;
+    let l = t.layout(Point::ZERO, 0.0);
+    let (min_x, max_x, min_y, max_y) = bbox_extents(&t);
+    let expected = 1_000_000.0 / 9.0;
+    assert!(((l.bbox[0].x as f64 - min_x) - expected).abs() < 10.0);
+    assert!(((max_x - l.bbox[2].x as f64) - expected).abs() < 10.0);
+    assert!(((l.bbox[0].y as f64 - min_y) - expected).abs() < 10.0);
+    assert!(((max_y - l.bbox[2].y as f64) - expected).abs() < 10.0);
+
+    // Case 2: size 1.0 mm, pen 0.25 mm -> margin = max(0.125, 1/9) = 0.125 mm (125_000 nm).
+    t.thickness = 250_000;
+    let l2 = t.layout(Point::ZERO, 0.0);
+    let (min_x, max_x, min_y, max_y) = bbox_extents(&t);
+    let expected2 = 125_000.0;
+    assert!(((l2.bbox[0].x as f64 - min_x) - expected2).abs() < 10.0);
+    assert!(((max_x - l2.bbox[2].x as f64) - expected2).abs() < 10.0);
+    assert!(((l2.bbox[0].y as f64 - min_y) - expected2).abs() < 10.0);
+    assert!(((max_y - l2.bbox[2].y as f64) - expected2).abs() < 10.0);
+}

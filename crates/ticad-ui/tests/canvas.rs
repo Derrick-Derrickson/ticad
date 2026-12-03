@@ -599,3 +599,67 @@ fn canvas_tab_moves_focus_off_canvas() {
         "Tab must move focus off the canvas (no keyboard trap)"
     );
 }
+
+// arch: ARCH_UI_005
+#[test]
+fn arch_ui_005_view_zoom_in_bypasses_blocked_commit_thread() {
+    use std::sync::mpsc;
+    use ticad_edit::CommandSpec;
+    use ticad_engine::command::Params;
+    use ticad_engine::handle::EngineHandle;
+    use ticad_engine::{Engine, Reply};
+    use ticad_ui::Live;
+    use ticad_ui::app::ShellState;
+
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let release_rx = Arc::new(Mutex::new(Some(release_rx)));
+
+    let mut reg = ticad_edit::commands::registry();
+    let mut block_spec = CommandSpec::new("test.block", "Block commit thread");
+    block_spec.description = "Blocks the commit thread for testing.".into();
+    block_spec.keywords = vec!["test".into(), "block".into()];
+    block_spec.menu = Some("Test/Block".into());
+    block_spec.example = Some("test.block".into());
+    reg.register(
+        block_spec,
+        Box::new(move |_, _| {
+            let _ = started_tx.send(());
+            if let Some(rx) = release_rx.lock().unwrap().take() {
+                let _ = rx.recv_timeout(Duration::from_secs(10));
+            }
+            Reply::text("released")
+        }),
+    )
+    .expect("register test.block");
+
+    let mut engine = Engine::new();
+    engine.set_dispatch(Arc::new(reg));
+    let handle = EngineHandle::spawn(engine);
+
+    let mut state = ShellState::new(handle.clone(), Live::default());
+
+    // Block the commit thread so any queued command cannot run until released.
+    let held = handle.invoke("test.block", Params::new());
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("commit thread enters test.block");
+
+    let before = state.editor.view.clone();
+    state.send_command("view.zoom_in", Params::new());
+
+    // View must update synchronously in the same frame while the commit thread is blocked.
+    assert!(
+        state.editor.view.nm_per_px < before.nm_per_px,
+        "expected view.zoom_in to zoom in immediately while commit thread is blocked: before={} after={}",
+        before.nm_per_px,
+        state.editor.view.nm_per_px
+    );
+    assert!(state.status.zoom_pct.is_some());
+
+    let _ = release_tx.send(());
+    let reply = held
+        .recv_timeout(Duration::from_secs(5))
+        .expect("test.block completes after release");
+    assert_eq!(reply.text, "released");
+}
