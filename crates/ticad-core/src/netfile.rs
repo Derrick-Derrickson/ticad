@@ -119,15 +119,24 @@ pub fn with_dim_defaults(mut doc: Value, d: &ticad_model::annot::DimStyle) -> Re
     let ds = design_settings_mut(&mut doc)?;
     let defaults = ds.entry("defaults").or_insert_with(|| json!({}));
     let def = defaults.as_object_mut().ok_or("defaults is not an object")?;
-    let unit = match d.unit {
-        ticad_model::numeric::LengthUnit::In => 0,
-        ticad_model::numeric::LengthUnit::Mil => 1,
-        ticad_model::numeric::LengthUnit::Mm => 2,
-        ticad_model::numeric::LengthUnit::Um => 3,
-    };
-    def.insert("dimension_units".into(), json!(unit));
+    match d.unit {
+        ticad_model::numeric::LengthUnit::In => {
+            def.insert("dimension_units".into(), json!(0));
+        }
+        ticad_model::numeric::LengthUnit::Mil => {
+            def.insert("dimension_units".into(), json!(1));
+        }
+        ticad_model::numeric::LengthUnit::Mm => {
+            def.insert("dimension_units".into(), json!(2));
+        }
+        // KiCad's dimension_units=3 is AUTOMATIC; micrometres has no KiCad code.
+        ticad_model::numeric::LengthUnit::Um => {
+            def.remove("dimension_units");
+        }
+    }
     if let Some(p) = d.precision {
-        def.insert("dimension_precision".into(), json!(p));
+        // KiCad values 6..=9 are variable-precision modes; plain decimal counts max at 5.
+        def.insert("dimension_precision".into(), json!(p.min(5)));
     }
     let dims = def.entry("dimensions").or_insert_with(|| json!({}));
     let dims = dims.as_object_mut().ok_or("dimensions is not an object")?;

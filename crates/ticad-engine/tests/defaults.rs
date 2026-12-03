@@ -110,9 +110,8 @@ fn req_brd_072_size_lists_stored_and_read_by_route_settings() {
     assert!(pro_text.contains("\"diff_pair_dimensions\""), ".kicad_pro missing diff_pair_dimensions");
 }
 
-// req: REQ_BRD_073
 #[test]
-fn req_brd_073_new_text_and_graphics_take_defaults_of_their_layer_class() {
+fn engine_new_text_and_graphics_take_defaults_of_their_layer_class() {
     let (_dir, path, mut e) = open_board("073");
 
     // Set distinct defaults for copper, silk, fab, and other layer classes.
@@ -160,9 +159,8 @@ fn req_brd_073_new_text_and_graphics_take_defaults_of_their_layer_class() {
     assert!(pro_text.contains("\"silk_text_thickness\""), ".kicad_pro missing silk_text_thickness");
 }
 
-// req: REQ_BRD_074
 #[test]
-fn req_brd_074_new_dimension_takes_default_style() {
+fn engine_new_dimension_takes_default_style() {
     let (_dir, path, mut e) = open_board("074");
 
     e.setup_set("dimension.unit", "mil").unwrap();
@@ -200,4 +198,49 @@ fn req_brd_074_new_dimension_takes_default_style() {
     // Save and reload preserves dimension defaults.
     let again = reopen(&mut e, &path);
     assert_eq!(again.board().unwrap().dim_defaults, e.board().unwrap().dim_defaults);
+}
+
+#[test]
+fn kicad_pro_edits_win_on_reopen_and_um_not_written_as_3() {
+    let (_dir, path, mut e) = open_board("pro_wins");
+
+    e.setup_sizes("add", Some("track"), Some("0.25mm")).unwrap();
+    e.setup_set("defaults.copper.line_width", "0.35mm").unwrap();
+    e.setup_set("defaults.silk.text_size", "1.2mm 1.4mm").unwrap();
+    e.setup_set("dimension.unit", "um").unwrap();
+    e.setup_set("dimension.prefix", "X=").unwrap();
+    e.save(Some(&path)).unwrap();
+
+    // .kicad_pcb must not duplicate sizes or layer-class defaults; .kicad_pro must not write 3 for Um.
+    let pcb_text = std::fs::read_to_string(&path).unwrap();
+    assert!(!pcb_text.contains("ticad:sizes"), "ticad:sizes should not be written to .kicad_pcb");
+    assert!(!pcb_text.contains("ticad:text_graphic_defaults"), "ticad:text_graphic_defaults should not be written to .kicad_pcb");
+    let pro_path = path.with_extension("kicad_pro");
+    let mut pro: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&pro_path).unwrap()).unwrap();
+    assert_ne!(
+        pro.pointer("/board/design_settings/defaults/dimension_units").and_then(|v| v.as_i64()),
+        Some(3),
+        "Um must never be written as 3 (AUTOMATIC)"
+    );
+
+    // Edit ONLY .kicad_pro (simulating KiCad Board Setup edit) and reopen.
+    let ds = pro.pointer_mut("/board/design_settings").unwrap().as_object_mut().unwrap();
+    ds.insert("track_widths".into(), serde_json::json!([0.4, 0.8]));
+    ds.insert("via_dimensions".into(), serde_json::json!([{ "diameter": 0.9, "drill": 0.45 }]));
+    let def = ds.get_mut("defaults").unwrap().as_object_mut().unwrap();
+    def.insert("copper_line_width".into(), serde_json::json!(0.55));
+    def.insert("silk_text_size_h".into(), serde_json::json!(1.9));
+    def.insert("dimension_units".into(), serde_json::json!(0)); // In
+    std::fs::write(&pro_path, serde_json::to_string_pretty(&pro).unwrap()).unwrap();
+
+    let mut again = Engine::new();
+    again.open(&path).unwrap();
+    let b = again.board().unwrap();
+    assert_eq!(b.sizes.track_widths, vec![400_000, 800_000]);
+    assert_eq!(b.sizes.via_sizes, vec![ViaSize { diameter: 900_000, drill: 450_000 }]);
+    assert_eq!(b.text_graphic_defaults.copper.line_width, 550_000);
+    assert_eq!(b.text_graphic_defaults.silk.text_size.1, 1_900_000);
+    assert_eq!(b.dim_defaults.unit, LengthUnit::In);
+    // Fields KiCad lacks are still preserved from ticad:dim_defaults in .kicad_pcb.
+    assert_eq!(b.dim_defaults.prefix, "X=");
 }

@@ -118,26 +118,14 @@ fn layer_of(e: &Engine, p: &Params) -> Result<ticad_model::layer::LayerId, Strin
 fn text_add(e: &mut Engine, id: &str, p: &Params) -> Result<String, String> {
     let uuid = derived_uuid(e, id, p);
     let layer = layer_of(e, p)?;
-    let d = e.board().map_err(|x| x.0)?.text_graphic_defaults.for_layer(layer);
-    let (size, thickness) = match p.length("size") {
-        Some(s) => ((s, s), s / 8),
-        None => (d.text_size, d.text_thickness),
-    };
-    let item = TextItem {
-        uuid: uuid.clone(),
-        text: p.str("text").unwrap_or("").to_owned(),
-        at: Point::new(nm(p, "x"), nm(p, "y")),
-        angle: p.num("rotation").unwrap_or(0.0),
-        layer,
-        size,
-        thickness,
-        style: ticad_model::annot::TextStyle {
-            italic: d.italic,
-            keep_upright: d.keep_upright,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let mut item = e
+        .new_text_with_defaults(&uuid, p.str("text").unwrap_or(""), Point::new(nm(p, "x"), nm(p, "y")), layer)
+        .map_err(|x| x.0)?;
+    item.angle = p.num("rotation").unwrap_or(0.0);
+    if let Some(s) = p.length("size") {
+        item.size = (s, s);
+        item.thickness = s / 8;
+    }
     e.apply(vec![Op::Add(Item::Text(item))]).map_err(|x| x.0)?;
     Ok(format!("added text {uuid}"))
 }

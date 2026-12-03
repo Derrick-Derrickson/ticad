@@ -6,14 +6,14 @@ use std::sync::Arc;
 use ticad_edit::commands::registry;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
-use ticad_model::annot::TextOrientation;
+use ticad_model::annot::{ArrowKind, TextOrientation};
 use ticad_model::numeric::LengthUnit;
 use ticad_model::LayerId;
 
 const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
   (general (thickness 1.6))
   (paper "A4")
-  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (17 "Dwgs.User" user))
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (35 "F.Fab" user) (17 "Dwgs.User" user))
   (setup (pad_to_mask_clearance 0))
   (net 1 "VCC")
   (segment (start 1 2) (end 10 2) (width 0.25) (layer "F.Cu") (net 1) (uuid "11111111-1111-1111-1111-111111111111")))
@@ -111,4 +111,106 @@ fn commands_setup_sizes_and_item_defaults() {
     assert_eq!(d.style.unit, LengthUnit::Mil);
     assert_eq!(d.style.ext_offset, 750_000);
     assert_eq!(d.style.text_orientation, TextOrientation::Horizontal);
+}
+
+// req: REQ_BRD_073
+#[test]
+fn req_brd_073_new_text_and_graphics_take_defaults_of_their_layer_class() {
+    let dir = TempDir::new("073");
+    let mut e = open(&dir.0);
+
+    for (name, val) in [
+        ("defaults.copper.line_width", "0.35mm"),
+        ("defaults.copper.text_size", "1.8mm 2.2mm"),
+        ("defaults.copper.text_thickness", "0.32mm"),
+        ("defaults.copper.italic", "true"),
+        ("defaults.copper.keep_upright", "false"),
+        ("defaults.silk.line_width", "0.18mm"),
+        ("defaults.silk.text_size", "1.2mm 1.2mm"),
+        ("defaults.silk.text_thickness", "0.2mm"),
+        ("defaults.silk.italic", "false"),
+        ("defaults.silk.keep_upright", "true"),
+        ("defaults.fab.line_width", "0.12mm"),
+        ("defaults.fab.text_size", "0.9mm 0.9mm"),
+        ("defaults.fab.text_thickness", "0.14mm"),
+        ("defaults.fab.italic", "true"),
+        ("defaults.fab.keep_upright", "true"),
+        ("defaults.other.line_width", "0.25mm"),
+        ("defaults.other.text_size", "1.4mm 1.1mm"),
+        ("defaults.other.text_thickness", "0.18mm"),
+        ("defaults.other.italic", "false"),
+        ("defaults.other.keep_upright", "false"),
+    ] {
+        let r = call(&mut e, "setup.set", &[("name", name), ("value", val)]);
+        assert!(!r.is_error, "{name}: {}", r.text);
+    }
+
+    let cases = [
+        ("F.Cu", LayerId::F_CU, 350_000, (1_800_000, 2_200_000), 320_000, true, false),
+        ("F.SilkS", LayerId::F_SILKS, 180_000, (1_200_000, 1_200_000), 200_000, false, true),
+        ("F.Fab", LayerId::F_FAB, 120_000, (900_000, 900_000), 140_000, true, true),
+        ("Dwgs.User", LayerId::DWGS_USER, 250_000, (1_400_000, 1_100_000), 180_000, false, false),
+    ];
+
+    for (layer_name, layer_id, lw, tsize, tthick, italic, upright) in cases {
+        let r = call(&mut e, "text.add", &[("text", "LBL"), ("layer", layer_name)]);
+        assert!(!r.is_error, "text.add {layer_name}: {}", r.text);
+        let uuid = r.text.rsplit(' ').next().unwrap().to_string();
+        let t = e.board().unwrap().texts.iter().find(|t| t.uuid == uuid).unwrap();
+        assert_eq!(t.layer, layer_id);
+        assert_eq!(t.size, tsize);
+        assert_eq!(t.thickness, tthick);
+        assert_eq!(t.style.italic, italic);
+        assert_eq!(t.style.keep_upright, upright);
+
+        let r = call(&mut e, "object.add", &[("kind", "graphic"), ("props", &format!("Layer={layer_name}"))]);
+        assert!(!r.is_error, "object.add graphic {layer_name}: {}", r.text);
+        let uuid = r.text.rsplit(' ').next().unwrap().to_string();
+        let g = e.board().unwrap().graphics.iter().find(|g| g.uuid == uuid).unwrap();
+        assert_eq!(g.layer, layer_id);
+        assert_eq!(g.width, lw);
+    }
+}
+
+// req: REQ_BRD_074
+#[test]
+fn req_brd_074_new_dimension_takes_default_style() {
+    let dir = TempDir::new("074");
+    let mut e = open(&dir.0);
+
+    for (name, val) in [
+        ("dimension.unit", "mil"),
+        ("dimension.precision", "2"),
+        ("dimension.prefix", "D="),
+        ("dimension.suffix", " nom"),
+        ("dimension.arrow_size", "1.5mm"),
+        ("dimension.text_offset", "0.4mm"),
+        ("dimension.text_orientation", "horizontal"),
+        ("dimension.ext_offset", "0.6mm"),
+        ("dimension.arrow", "tick"),
+    ] {
+        let r = call(&mut e, "setup.set", &[("name", name), ("value", val)]);
+        assert!(!r.is_error, "{name}: {}", r.text);
+    }
+
+    let r = call(&mut e, "object.add", &[("kind", "dimension")]);
+    assert!(!r.is_error, "{}", r.text);
+    let uuid = r.text.rsplit(' ').next().unwrap().to_string();
+    let d = e.board().unwrap().dimensions.iter().find(|d| d.uuid == uuid).unwrap();
+    assert_eq!(d.style.unit, LengthUnit::Mil);
+    assert_eq!(d.style.precision, Some(2));
+    assert_eq!(d.style.prefix, "D=");
+    assert_eq!(d.style.suffix, " nom");
+    assert_eq!(d.style.arrow_size, 1_500_000);
+    assert_eq!(d.style.text_offset, 400_000);
+    assert_eq!(d.style.text_orientation, TextOrientation::Horizontal);
+    assert_eq!(d.style.ext_offset, 600_000);
+    assert_eq!(d.style.arrow, ArrowKind::Tick);
+
+    let path = dir.0.join("board.kicad_pcb");
+    let expected = e.board().unwrap().dim_defaults.clone();
+    e.save(Some(&path)).unwrap();
+    let mut again = Engine::new();
+    again.open(&path).unwrap();
+    assert_eq!(again.board().unwrap().dim_defaults, expected);
 }
