@@ -1045,8 +1045,26 @@ impl Engine {
             Some(Outline::Poly(p)) => p,
             Some(Outline::Rect { x0, y0, x1, y1, .. }) => vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
             None => {
-                let o = ticad_route::board_outline(b).ok_or_else(|| EngineError("the board has no closed outline: give the zone's corners".into()))?;
-                o.iter().map(|p| (p.x / 1e6, p.y / 1e6)).collect()
+                let bodies = ticad_route::board_bodies(b);
+                if bodies.is_empty() {
+                    return Err(EngineError("the board has no closed outline: give the zone's corners".into()));
+                } else if bodies.len() == 1 {
+                    bodies[0].outer.iter().map(|p| (p.x / 1e6, p.y / 1e6)).collect()
+                } else {
+                    let mut min_x = f64::INFINITY;
+                    let mut min_y = f64::INFINITY;
+                    let mut max_x = f64::NEG_INFINITY;
+                    let mut max_y = f64::NEG_INFINITY;
+                    for p in bodies.iter().flat_map(|body| body.outer.iter()) {
+                        let x = p.x / 1e6;
+                        let y = p.y / 1e6;
+                        min_x = min_x.min(x);
+                        min_y = min_y.min(y);
+                        max_x = max_x.max(x);
+                        max_y = max_y.max(y);
+                    }
+                    vec![(min_x, min_y), (max_x, min_y), (max_x, max_y), (min_x, max_y)]
+                }
             }
         };
         let s = self.s_mut()?;

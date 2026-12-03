@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ticad_core::Op;
 use ticad_drc::{run_board, DrcOptions};
+use ticad_engine::structure::ZoneSettings;
 use ticad_engine::{Engine, Outline};
 use ticad_fab::gerber_layer;
 use ticad_geom::contour::chain;
@@ -94,8 +95,9 @@ fn req_brd_003_closed_selection_becomes_outline_and_open_selection_refused_with_
         .unwrap_err();
     let msg = err.to_string();
     assert!(
-        msg.contains("open") && (msg.contains("0.000") || msg.contains("20.000")),
-        "open selection must be refused with the defect position, got: {msg}"
+        msg.contains("open end at (0.000, 0.000) mm")
+            && msg.contains("open end at (0.000, 20.000) mm"),
+        "open selection must be refused with both defect positions, got: {msg}"
     );
     assert!(
         chain(e.board().unwrap()).bodies.is_empty(),
@@ -204,7 +206,7 @@ fn two_outlines_are_two_bodies_in_drc_and_gerber() {
         "Gerber Edge.Cuts must include second body coordinates"
     );
     assert!(
-        gbr.contains("X0Y0D02") || gbr.contains("X20000000"),
+        gbr.contains("X0Y0D02*") && gbr.contains("X20000000") && gbr.contains("Y-20000000"),
         "Gerber Edge.Cuts must include first body coordinates"
     );
 
@@ -303,4 +305,72 @@ fn two_bodies_allow_routing_on_second_body() {
         matches!(outside, ticad_route::Outcome::Rejected { .. }),
         "routing into the gap between two bodies must be rejected: {outside:?}"
     );
+}
+
+#[test]
+fn zone_without_corners_on_two_body_board_fills_both_bodies() {
+    let dir = TempDir::new("zone_no_corners_two_bodies");
+    let path = dir.0.join("board.kicad_pcb");
+    let mut e = Engine::new();
+    e.new_board(
+        &path,
+        2,
+        &[],
+        Some(Outline::Rect { x0: 0.0, y0: 0.0, x1: 20.0, y1: 20.0, r: 0.0 }),
+    )
+    .unwrap();
+    add_rect(&mut e, LayerId::EDGE_CUTS, 40.0, 0.0, 60.0, 20.0);
+
+    // Register a GND net on the board via vias in both bodies so add_zone can create a filled copper zone.
+    let via1_uuid = ticad_core::new_uuid();
+    let via1 = ticad_model::board::Via {
+        pos: Point::mm(10.0, 10.0),
+        size: 800_000,
+        drill: 400_000,
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: NetId::NONE,
+        locked: false,
+        unused: Default::default(),
+        padstack: Default::default(),
+        uuid: via1_uuid.clone(),
+        drill_info: Default::default(),
+    };
+    let via2_uuid = ticad_core::new_uuid();
+    let via2 = ticad_model::board::Via {
+        pos: Point::mm(50.0, 10.0),
+        size: 800_000,
+        drill: 400_000,
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: NetId::NONE,
+        locked: false,
+        unused: Default::default(),
+        padstack: Default::default(),
+        uuid: via2_uuid.clone(),
+        drill_info: Default::default(),
+    };
+    e.apply(vec![
+        Op::AddVia(via1),
+        Op::SetNet { uuid: via1_uuid, net: "GND".into() },
+        Op::AddVia(via2),
+        Op::SetNet { uuid: via2_uuid, net: "GND".into() },
+    ])
+    .unwrap();
+
+    e.add_zone(Some("GND"), &["F.Cu".to_string()], None, &ZoneSettings::default())
+        .unwrap();
+
+    let fills: Vec<_> = e.board().unwrap().zones[0]
+        .fills
+        .iter()
+        .filter(|(l, _)| *l == LayerId::F_CU)
+        .collect();
+    assert_eq!(
+        fills.len(),
+        2,
+        "zone without corners on a two-body board must produce fill in both bodies, got {}",
+        fills.len()
+    );
+    let in_first = fills.iter().any(|(_, poly)| poly.iter().any(|p| p.x >= 0 && p.x <= 20_000_000));
+    let in_second = fills.iter().any(|(_, poly)| poly.iter().any(|p| p.x >= 40_000_000 && p.x <= 60_000_000));
+    assert!(in_first && in_second, "fills must cover both body 1 and body 2");
 }

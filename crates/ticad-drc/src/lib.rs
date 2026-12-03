@@ -115,8 +115,7 @@ pub fn board_bodies(b: &Board) -> Vec<ticad_geom::contour::Body> {
     ticad_geom::contour::chain(b).bodies
 }
 
-/// Edge.Cuts segments approximated as capsules of zero radius.
-/// Closed board outline polygon, if the Edge.Cuts form a single loop we can chain.
+/// First closed board body's outer contour on `Edge.Cuts` (first-body only; use [`board_bodies`] for multi-body boards).
 pub fn board_outline_poly(b: &Board) -> Option<Vec<P>> {
     board_bodies(b).into_iter().next().map(|body| body.outer)
 }

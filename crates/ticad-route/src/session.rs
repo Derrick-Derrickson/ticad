@@ -677,7 +677,7 @@ pub fn board_bodies(b: &Board) -> Vec<Body> {
     ticad_drc::board_bodies(b)
 }
 
-/// Closed board outline polygon, if the Edge.Cuts form a single loop we can chain.
+/// First closed board body's outer contour on `Edge.Cuts` (first-body only; use [`board_bodies`] for multi-body boards).
 pub fn board_outline(b: &Board) -> Option<Vec<P>> {
     ticad_drc::board_outline_poly(b)
 }
