@@ -12,6 +12,7 @@ pub mod drill;
 pub mod framework;
 pub mod gerber_read;
 pub mod legacy;
+pub mod origin;
 pub mod outputs;
 
 use std::borrow::Cow;
@@ -546,13 +547,21 @@ pub fn excellon(b: &Board, plated: bool) -> String {
 }
 
 /// Excellon drill file (plated or non-plated holes) with a plating allowance (in nm) added to
-/// finished sizes for plated tools.
+/// finished sizes for plated tools, using the absolute origin `(0, 0)`.
+pub fn excellon_with_allowance(b: &Board, plated: bool, plating_allowance: Nm) -> String {
+    excellon_with_origin(b, plated, plating_allowance, Point::ZERO)
+}
+
+/// Excellon drill file (plated or non-plated holes) with a plating allowance (in nm) and
+/// coordinate `origin` (in model coordinates, top-view, Y down).
+///
+/// Coordinates are written in top-view millimetres with **Y increasing upward** (`-(p.y - origin.y)`).
 ///
 /// Note: tools are merged and renumbered by `tool_size` (so `T` numbers here may differ from
 /// `DrillTool::number` when tools differ only by tolerance or symbol), keeping corpus Excellon
 /// output byte-identical. A drill-chart generator must either map by `tool_size` or use the
 /// Excellon numbering when cross-referencing `.drl` tool numbers.
-pub fn excellon_with_allowance(b: &Board, plated: bool, plating_allowance: Nm) -> String {
+pub fn excellon_with_origin(b: &Board, plated: bool, plating_allowance: Nm, origin: Point) -> String {
     let table = drill::DrillTable::from_board(b, plating_allowance);
     let mut by_tool_size: BTreeMap<Nm, Vec<&drill::DrillHit>> = BTreeMap::new();
     for tool in table.tools() {
@@ -578,10 +587,13 @@ pub fn excellon_with_allowance(b: &Board, plated: bool, plating_allowance: Nm) -
         for hit in hits {
             match hit.slot {
                 None => {
-                    let _ = writeln!(s, "X{}Y{}", f(hit.pos.x), f(-hit.pos.y));
+                    let rel = origin::relative_point(hit.pos, origin);
+                    let _ = writeln!(s, "X{}Y{}", f(rel.x), f(-rel.y));
                 }
                 Some((a, e)) => {
-                    let _ = writeln!(s, "X{}Y{}G85X{}Y{}", f(a.x), f(-a.y), f(e.x), f(-e.y));
+                    let ra = origin::relative_point(a, origin);
+                    let re = origin::relative_point(e, origin);
+                    let _ = writeln!(s, "X{}Y{}G85X{}Y{}", f(ra.x), f(-ra.y), f(re.x), f(-re.y));
                 }
             }
         }
@@ -611,10 +623,18 @@ pub(crate) fn natural_key(s: &str) -> Vec<(String, u64)> {
     out
 }
 
-/// Component placement (pick-and-place) file in KiCad's CSV format: millimetres, Y up,
-/// bottom-side parts first, references in natural order. Footprints marked
-/// `exclude_from_pos_files` are left out (KiCad keeps `board_only` ones).
+/// Component placement (pick-and-place) file in KiCad's CSV format: millimetres, top-view,
+/// Y increasing upward, bottom-side parts first, references in natural order, relative to the
+/// absolute origin `(0, 0)`. Footprints marked `exclude_from_pos_files` are left out (KiCad
+/// keeps `board_only` ones).
 pub fn position_csv(b: &Board) -> String {
+    position_csv_with_origin(b, Point::ZERO)
+}
+
+/// Component placement (pick-and-place) file in KiCad's CSV format relative to `origin` (in
+/// model coordinates, top-view, Y down). Output coordinates are in millimetres, top-view,
+/// **Y increasing upward** (`-(pos.y - origin.y)`).
+pub fn position_csv_with_origin(b: &Board, origin: Point) -> String {
     let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
     let active = b.active_variant().map(|v| v.uuid.clone());
     // `Board::resolved` finds a footprint by uuid with a linear search (the first of equal uuids)
@@ -641,13 +661,14 @@ pub fn position_csv(b: &Board) -> String {
                 rot += 360.0;
             }
             let side = if f.layer == LayerId::B_CU { "bottom" } else { "top" };
+            let rel = origin::relative_point(f.pos, origin);
             s.push_str(&format!(
                 "{},{},{},{:.6},{:.6},{:.6},{side}\n",
                 q(&f.reference),
                 q(&f.value),
                 q(package),
-                ticad_model::to_mm(f.pos.x),
-                -ticad_model::to_mm(f.pos.y),
+                ticad_model::to_mm(rel.x),
+                -ticad_model::to_mm(rel.y),
                 rot
             ));
         }
