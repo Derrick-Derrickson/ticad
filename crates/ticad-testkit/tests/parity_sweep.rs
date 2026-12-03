@@ -43,6 +43,7 @@ const CASES: &[Case] = &[
     Case { id: "board.save_template", pre: &[], line: Some("board.save_template {DIR}/templates/mine") },
     Case { id: "checkpoint.diff", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "checkpoint.restore", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
+    Case { id: "component.absorb", pre: &[], line: Some("component.absorb U1 {G0UUID}") },
     Case { id: "diffpair.define", pre: &[], line: Some("diffpair.define USB /DATA-RB7 /CLOCK-RB6") },
     Case { id: "edit.delete_at", pre: &[], line: Some("edit.delete_at 110.49 121.77 layer=F.Cu") },
     Case { id: "edit.redo", pre: &["place.move U1 x=12.5 y=30 rotation=90", "edit.undo"], line: None },
@@ -199,7 +200,8 @@ fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
         }
     }
     let (np, pads) = by_net.into_iter().find(|(_, v)| v.len() >= 2).expect("a net with two pads");
-    vec![("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
+    let g0 = b.graphics.iter().next().map(|g| g.uuid.clone()).expect("a graphic on the sweep board");
+    vec![("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{G0UUID}", g0), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
 }
 
 /// The result of the sweep.

@@ -156,6 +156,7 @@ prefs.reset
 prefs.set
 edit.copy
 edit.copy_data
+edit.duplicate
 edit.lock
 edit.rotation_step
 edit.unlock
@@ -180,3 +181,5 @@ snap.angle_cycle
 outline.chamfer
 outline.dogbone
 outline.fillet
+component.absorb
+component.explode
