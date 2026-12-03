@@ -1289,6 +1289,66 @@ impl Engine {
         )
     }
 
+    /// Drag one track segment or corner by `delta` (`"dx,dy"` in mm), applying all moved and
+    /// shoved items as one undoable commit.
+    pub fn route_drag_reply(
+        &mut self,
+        item: &str,
+        delta: &str,
+        free_angle: bool,
+        conflict_override: Option<ticad_route::ConflictMode>,
+    ) -> Reply {
+        if self.route.is_some() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let item_trimmed = item.trim();
+        if item_trimmed.is_empty() {
+            return Reply::error("route.drag: item must not be empty");
+        }
+        let Some((dx, dy)) = parse_xy_mm(delta) else {
+            return Reply::error(format!("route.drag: invalid delta '{delta}' (expected dx,dy in mm)"));
+        };
+        let drag_item = if let Some((x, y)) = parse_xy_mm(item_trimmed) {
+            ticad_route::drag::DragItem::corner(Point::mm(x, y))
+        } else {
+            ticad_route::drag::DragItem::segment(item_trimmed)
+        };
+        let snap = match self.snapshot() {
+            Ok(s) => s,
+            Err(e) => return Reply::error(e.0),
+        };
+        let rev = snap.rev;
+        let conflict = conflict_override.unwrap_or(self.route_settings.conflict_mode);
+        let drag_mode = ticad_route::drag::DragMode::new(conflict, free_angle);
+        let delta_pt = Point::mm(dx, dy);
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || {
+                route_job_uuids(caller, rev, || {
+                    ticad_route::drag::drag(&snap, &[drag_item], delta_pt, drag_mode)
+                })
+            },
+            move |e, ops| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && e.route.is_none();
+                if !same_board {
+                    return Reply::error("the board changed while route.drag ran, so nothing was changed: run route.drag again");
+                }
+                let ops = match ops {
+                    Ok(o) => o,
+                    Err(msg) => return Reply::error(msg),
+                };
+                if ops.is_empty() {
+                    return Reply::text("dragged: no change");
+                }
+                let n = ops.len();
+                match e.apply(ops) {
+                    Ok(()) => Reply::text(format!("dragged: {n} operation(s) applied")),
+                    Err(err) => Reply::error(err.0),
+                }
+            },
+        )
+    }
+
     fn collect_optimise_lines(
         board: &Board,
         items: Option<&str>,
@@ -2432,6 +2492,21 @@ pub fn parse_xy(s: &str) -> Option<(f64, f64)> {
     let mut it = s.split([',', ' ']).filter(|t| !t.is_empty());
     let x = it.next()?.parse().ok()?;
     let y = it.next()?.parse().ok()?;
+    Some((x, y))
+}
+
+fn parse_xy_mm(s: &str) -> Option<(f64, f64)> {
+    let mut it = s.split([',', ' ']).filter(|t| !t.is_empty());
+    let xs = it.next()?.trim().strip_suffix("mm").unwrap_or_else(|| it.clone().next().unwrap_or("")).trim();
+    let _ = xs;
+    let mut it = s.split([',', ' ']).filter(|t| !t.is_empty());
+    let a = it.next()?.trim();
+    let b = it.next()?.trim();
+    if it.next().is_some() {
+        return None;
+    }
+    let x = a.strip_suffix("mm").unwrap_or(a).trim().parse().ok()?;
+    let y = b.strip_suffix("mm").unwrap_or(b).trim().parse().ok()?;
     Some((x, y))
 }
 

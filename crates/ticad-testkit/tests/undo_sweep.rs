@@ -121,6 +121,7 @@ const CASES: &[Case] = &[
     Case { id: "leader.add", setup: &[], line: "leader.add target={R0}.1 text=\"Pin 1\" x=10mm y=5mm" },
     Case { id: "place.flip", setup: &[], line: "place.flip {R0} axis=left-right" },
     Case { id: "place.move", setup: &[], line: "place.move {R0} x=12.5 y=30 rotation=90" },
+    Case { id: "route.drag", setup: &[], line: "route.drag {T0} 0.05,0.05 mode=ignore" },
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}" },
     Case { id: "group.add", setup: &["group.create pair {U0}"], line: "group.add pair {U1}" },
     Case { id: "group.dissolve", setup: &[GROUP], line: "group.dissolve pair" },
@@ -223,6 +224,7 @@ struct Words {
     r0: String,
     r0_pad: String,
     g0: String,
+    t0: String,
     nets: [String; 2],
     np: String,
     pads: [String; 2],
@@ -253,6 +255,7 @@ fn words(e: &Engine) -> Words {
         r0: first_fp.map_or(String::new(), |f| f.reference.clone()),
         r0_pad: first_fp.and_then(|f| f.pads.first()).map_or_else(|| "1".to_owned(), |p| p.number.clone()),
         g0: b.graphics.iter().next().map_or(String::new(), |g| g.uuid.clone()),
+        t0: b.tracks.iter().find(|t| !t.locked && matches!(t.geom, ticad_model::TrackGeom::Segment { .. })).map_or(String::new(), |t| t.uuid.clone()),
         nets: [named.first().cloned().unwrap_or_default(), named.get(1).cloned().unwrap_or_default()],
         np,
         pads: [pad(0), pad(1)],
@@ -265,6 +268,7 @@ fn fill(text: &str, w: &Words, netlist: &str) -> String {
         .replace("{U1}", &w.uuids[1])
         .replace("{R0}", &w.r0)
         .replace("{G0}", &w.g0)
+        .replace("{T0}", &w.t0)
         .replace("{N0}", &w.nets[0])
         .replace("{N1}", &w.nets[1])
         .replace("{NP}", &w.np)

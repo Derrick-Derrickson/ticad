@@ -549,3 +549,44 @@ fn route_optimise_preserves_generated_tuning_patterns_on_openair_max() {
 
     assert_eq!(tracks_after, tracks_before, "every Generated member track must remain unchanged");
 }
+
+#[test]
+fn route_drag_runs_as_one_commit_and_supports_free_angle() {
+    let dir = std::env::temp_dir().join(format!("ticad_cmd_drag_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
+    let copy = dir.join("pic_programmer.kicad_pcb");
+    std::fs::copy(&src, &copy).unwrap();
+
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(commands::registry()));
+    e.open(&copy).unwrap();
+
+    let t0 = e
+        .board()
+        .unwrap()
+        .tracks
+        .iter()
+        .find(|t| !t.locked && matches!(t.geom, ticad_model::TrackGeom::Segment { .. }))
+        .unwrap()
+        .uuid
+        .clone();
+    let before_rev = e.s().unwrap().rev();
+    let r = e.invoke(
+        "route.drag",
+        Params::new()
+            .text("item", &t0)
+            .text("delta", "0.05,0.05")
+            .with("free", ticad_engine::command::Value::Bool(true))
+            .text("mode", "ignore"),
+    );
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(
+        e.s().unwrap().rev(),
+        before_rev + 1,
+        "route.drag must record exactly one undoable commit"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
