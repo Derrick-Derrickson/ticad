@@ -50,6 +50,7 @@ pub mod units;
 pub mod view;
 pub mod view_autopan;
 pub mod view_config;
+pub mod view_fit;
 pub mod view_history;
 pub mod view_pan;
 pub mod view_zoom;
@@ -80,6 +81,7 @@ pub use tool::{
 pub use tools::{LeftDragMode, SelectTool};
 pub use units::{DisplayUnits, UnitsHandle};
 pub use view::{ScreenPoint, ViewportSize};
+pub use view_fit::ZoomRectTool;
 pub use workspace::{PanelToggleEntry, WorkspaceHandle};
 pub use view_history::{NamedViews, ViewHistory};
 pub use view_zoom::ViewHandle;
