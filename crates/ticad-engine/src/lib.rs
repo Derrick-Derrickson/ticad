@@ -61,6 +61,7 @@ pub use ticad_route::{ConflictMode, CornerStyle, OptimiserEffort, Posture, Route
 /// How long a query waits for a pipeline stage before it reports a stall.
 const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+pub mod bulk_edit;
 pub mod clipboard;
 pub mod command;
 pub mod convert;
@@ -286,7 +287,7 @@ pub(crate) fn opt_mm(nm: Option<Nm>) -> String {
     nm.map_or("-".to_owned(), fmt_mm)
 }
 
-fn parse_layer(s: &str) -> R<LayerId> {
+pub(crate) fn parse_layer(s: &str) -> R<LayerId> {
     let s2 = match s.to_ascii_lowercase().as_str() {
         "f" | "top" | "f.cu" | "l1" => "F.Cu".to_string(),
         "b" | "bot" | "bottom" | "b.cu" => "B.Cu".to_string(),

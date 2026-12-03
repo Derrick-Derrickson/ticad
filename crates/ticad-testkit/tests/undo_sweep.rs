@@ -119,6 +119,7 @@ const CASES: &[Case] = &[
     Case { id: "edit.move", setup: &[], line: "edit.move +5,+0 items={R0}", setup_may_refuse: false },
     Case { id: "edit.rotate", setup: &[], line: "edit.rotate cw items={R0}", setup_may_refuse: false },
     Case { id: "edit.rotate_by", setup: &[], line: "edit.rotate_by 90 about=origin items={R0}", setup_may_refuse: false },
+    Case { id: "edit.set", setup: &[], line: "edit.set Width +0.1mm items={T0}", setup_may_refuse: false },
     Case { id: "edit.unlock", setup: &["edit.lock {R0}"], line: "edit.unlock {R0}", setup_may_refuse: false },
     Case { id: "grid.edit", setup: &["grid.add fine 0.1 0.2"], line: "grid.edit fine x=0.25", setup_may_refuse: false },
     Case { id: "grid.fast1", setup: &["grid.add fine 0.1 0.2"], line: "grid.fast1 fine", setup_may_refuse: false },
