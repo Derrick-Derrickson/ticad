@@ -8,7 +8,7 @@ use ticad_core::Op;
 use ticad_model::board::LayerDef;
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::stack::{LayerStack, StackKind, StackLayer};
-use ticad_model::{Board, Item, ItemKind};
+use ticad_model::{Board, Item, ItemKind, Pad, PadKind};
 
 const DEFAULT_COPPER_NM: i64 = 35_000;
 const DEFAULT_DIELECTRIC_NM: i64 = 200_000;
@@ -44,7 +44,11 @@ fn make_dielectric(name: &str, core: bool) -> StackLayer {
     d
 }
 
-fn count_items_on_layer(b: &Board, id: LayerId, all_copper: LayerSet) -> usize {
+fn is_through_hole_pad(p: &Pad) -> bool {
+    matches!(p.kind, PadKind::ThruHole | PadKind::NpThruHole)
+}
+
+fn count_items_on_layer(b: &Board, id: LayerId) -> usize {
     let tracks = b.tracks.iter().filter(|t| t.layer == id).count();
     let vias = b
         .vias
@@ -65,7 +69,7 @@ fn count_items_on_layer(b: &Board, id: LayerId, all_copper: LayerSet) -> usize {
             let pads = f
                 .pads
                 .iter()
-                .filter(|p| p.layers.contains(id) && p.layers.copper() != all_copper)
+                .filter(|p| p.layers.contains(id) && !is_through_hole_pad(p))
                 .count();
             let gs = f.graphics.iter().filter(|g| g.layer == id).count();
             pads + gs
@@ -144,7 +148,6 @@ fn remap_removed_items(
     b: &Board,
     removed: &[LayerId],
     target_id: LayerId,
-    all_copper: LayerSet,
 ) -> R<Vec<Op>> {
     let is_removed = |l: LayerId| removed.contains(&l);
     let mut res = collect_remap(
@@ -193,7 +196,7 @@ fn remap_removed_items(
         let has_pad = f
             .pads
             .iter()
-            .any(|p| p.layers.copper() != all_copper && removed.iter().any(|&r| p.layers.contains(r)));
+            .any(|p| !is_through_hole_pad(p) && removed.iter().any(|&r| p.layers.contains(r)));
         let has_graphic = f.graphics.iter().any(|g| is_removed(g.layer));
         if has_pad || has_graphic {
             return Err(EngineError(format!(
@@ -266,14 +269,13 @@ impl Engine {
             .filter(|id| !current.contains(id))
             .collect();
 
-        let all_copper = b.copper_layers();
         let mut ops = Vec::new();
 
         if !removed.is_empty() {
             let mut per_layer = Vec::new();
             let mut total_items = 0usize;
             for &id in &removed {
-                let n = count_items_on_layer(b, id, all_copper);
+                let n = count_items_on_layer(b, id);
                 if n > 0 {
                     total_items += n;
                     per_layer.push(format!("{}: {n}", b.layer_name(id)));
@@ -297,7 +299,7 @@ impl Engine {
                         kept.join(", ")
                     )));
                 }
-                ops.extend(remap_removed_items(b, &removed, target_id, all_copper)?);
+                ops.extend(remap_removed_items(b, &removed, target_id)?);
             }
         }
 
@@ -332,6 +334,14 @@ impl Engine {
         }
 
         let mut next_pairs = b.layer_pairs.clone();
+        let removed_pairs: Vec<String> = next_pairs
+            .0
+            .iter()
+            .filter(|&&(a, c)| {
+                !(next_layers.iter().any(|d| d.id == a) && next_layers.iter().any(|d| d.id == c))
+            })
+            .map(|&(a, c)| format!("{}-{}", b.layer_name(a), b.layer_name(c)))
+            .collect();
         next_pairs
             .0
             .retain(|&(a, c)| next_layers.iter().any(|d| d.id == a) && next_layers.iter().any(|d| d.id == c));
@@ -350,23 +360,21 @@ impl Engine {
             next_cu.insert(id);
         }
         let mut has_locked_tht = false;
-        if !all_copper.is_empty() && next_cu != all_copper {
-            for f in &b.footprints {
-                let mut updated = f.clone();
-                let mut changed = false;
-                for p in &mut updated.pads {
-                    if p.layers.copper() == all_copper {
-                        let non_cu = LayerSet(p.layers.0 & !all_copper.0);
-                        p.layers = non_cu.union(next_cu);
-                        changed = true;
-                    }
+        for f in &b.footprints {
+            let mut updated = f.clone();
+            let mut changed = false;
+            for p in &mut updated.pads {
+                if is_through_hole_pad(p) && !p.layers.copper().is_empty() && p.layers.copper() != next_cu {
+                    let non_cu = LayerSet(p.layers.0 & !p.layers.copper().0);
+                    p.layers = non_cu.union(next_cu);
+                    changed = true;
                 }
-                if changed {
-                    if is_locked(b, &f.uuid) {
-                        has_locked_tht = true;
-                    }
-                    ops.push(Op::Replace(Item::Footprint(updated)));
+            }
+            if changed {
+                if is_locked(b, &f.uuid) {
+                    has_locked_tht = true;
                 }
+                ops.push(Op::Replace(Item::Footprint(updated)));
             }
         }
 
@@ -381,7 +389,18 @@ impl Engine {
         } else {
             self.apply(ops)?;
         }
-        Ok(format!("set copper layer count to {count}"))
+        let mut notes = Vec::new();
+        if !invalid.is_empty() {
+            notes.push(format!("removed invalid via span(s): {}", invalid.join(", ")));
+        }
+        if !removed_pairs.is_empty() {
+            notes.push(format!("removed layer pair(s): {}", removed_pairs.join(", ")));
+        }
+        if notes.is_empty() {
+            Ok(format!("set copper layer count to {count}"))
+        } else {
+            Ok(format!("set copper layer count to {count} ({})", notes.join("; ")))
+        }
     }
 
     /// Set a copper layer's type to `signal`, `plane`, `mixed`, or `jumper` (`stack.set_layer_type`).

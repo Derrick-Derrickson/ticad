@@ -7,10 +7,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use ticad_core::ops::BoardPart;
 use ticad_core::Op;
 use ticad_engine::Engine;
-use ticad_model::board::{NetId, Track, TrackGeom};
-use ticad_model::layer::LayerId;
+use ticad_model::board::{NetId, Pad, PadKind, PadShape, Track, TrackGeom, UnusedLayers};
+use ticad_model::footprint::{Attrs, Footprint, FootprintOverrides, Heights, MountType};
+use ticad_model::layer::{LayerId, LayerSet};
+use ticad_model::pad::{FabProperty, MaskPaste};
+use ticad_model::padstack::Padstack;
 use ticad_model::stack::{StackKind, ViaKind, ViaSpan};
-use ticad_model::units::Point;
+use ticad_model::units::{mm_f64, Point};
 use ticad_model::Item;
 
 struct TempDir(PathBuf);
@@ -131,7 +134,15 @@ fn req_brd_029_copper_count_1_to_32_set_and_saved() {
     }
 
     // Reduce 4 -> 2: blind/buried spans and (In1, In2) pair are pruned; through span remains valid.
-    e.stack_set_copper_count(2, None).unwrap();
+    let msg_4_to_2 = e.stack_set_copper_count(2, None).unwrap();
+    assert!(
+        msg_4_to_2.contains("blind") && msg_4_to_2.contains("buried"),
+        "reply should name removed spans: {msg_4_to_2}"
+    );
+    assert!(
+        msg_4_to_2.contains("In1.Cu-In2.Cu"),
+        "reply should name removed layer pair: {msg_4_to_2}"
+    );
     assert_eq!(copper_count(&e), 2);
     {
         let b = e.board().unwrap();
@@ -147,7 +158,15 @@ fn req_brd_029_copper_count_1_to_32_set_and_saved() {
     }
 
     // Reduce 2 -> 1 and save/reload.
-    e.stack_set_copper_count(1, None).unwrap();
+    let msg_2_to_1 = e.stack_set_copper_count(1, None).unwrap();
+    assert!(
+        msg_2_to_1.contains("through"),
+        "reply should name removed span: {msg_2_to_1}"
+    );
+    assert!(
+        msg_2_to_1.contains("F.Cu-B.Cu"),
+        "reply should name removed layer pair: {msg_2_to_1}"
+    );
     assert_eq!(copper_count(&e), 1);
     {
         let b = e.board().unwrap();
@@ -252,4 +271,107 @@ fn req_brd_030_each_layer_type_set_and_reloaded() {
     assert_eq!(kind_of(LayerId::inner(1)), "power");
     assert_eq!(kind_of(LayerId::inner(2)), "mixed");
     assert_eq!(kind_of(LayerId::B_CU), "jumper");
+}
+
+#[test]
+fn smd_pads_on_1_layer_board_stay_on_f_cu_when_count_raised() {
+    let (_dir, path, mut e) = new_board("smd_1_to_4", 1);
+
+    let mut smd_layers = LayerSet::EMPTY;
+    smd_layers.insert(LayerId::F_CU);
+    smd_layers.insert(LayerId::F_MASK);
+    smd_layers.insert(LayerId::F_PASTE);
+
+    let mut tht_layers = LayerSet::EMPTY;
+    tht_layers.insert(LayerId::F_CU);
+    tht_layers.insert(LayerId::F_MASK);
+
+    let mk_pad = |num: &str, kind: PadKind, layers: LayerSet, x_mm: f64| Pad {
+        number: num.into(),
+        kind,
+        shape: PadShape::Rect,
+        pos: Point::new(mm_f64(x_mm), 0),
+        angle: 0.0,
+        size: (mm_f64(1.0), mm_f64(0.6)),
+        drill: None,
+        layers,
+        net: NetId::NONE,
+        clearance: None,
+        mask_margin: None,
+        mask_paste: MaskPaste::default(),
+        unused: UnusedLayers::default(),
+        padstack: Padstack::default(),
+        zone_connect: None,
+        thermal_gap: None,
+        thermal_bridge_width: None,
+        thermal_bridge_angle: None,
+        pin_function: None,
+        pin_type: None,
+        pad_to_die: None,
+        fab_property: FabProperty::None,
+        uuid: ticad_core::new_uuid(),
+    };
+
+    let fp = Footprint {
+        lib_id: "Test:R_0805".into(),
+        reference: "R1".into(),
+        value: "10k".into(),
+        pos: Point::new(0, 0),
+        angle: 0.0,
+        layer: LayerId::F_CU,
+        locked: false,
+        pads: vec![
+            mk_pad("1", PadKind::Smd, smd_layers, -1.0),
+            mk_pad("2", PadKind::Smd, smd_layers, 1.0),
+            mk_pad("3", PadKind::ThruHole, tht_layers, 3.0),
+        ],
+        graphics: Vec::new(),
+        barcodes: Vec::new(),
+        mask_paste: MaskPaste::default(),
+        zones: Vec::new(),
+        private_layers: Vec::new(),
+        net_tie_groups: Vec::new(),
+        jumper_groups: Vec::new(),
+        attrs: Attrs { mount: MountType::Smd, ..Default::default() },
+        description: String::new(),
+        keywords: String::new(),
+        datasheet: String::new(),
+        fields: Vec::new(),
+        component_class: Vec::new(),
+        heights: Heights::default(),
+        overrides: FootprintOverrides::default(),
+        sheet_path: String::new(),
+        symbol_path: String::new(),
+        uuid: ticad_core::new_uuid(),
+    };
+    e.apply(vec![Op::Add(Item::Footprint(fp))]).unwrap();
+
+    // Raise 1 -> 2 and 2 -> 4; SMD pads must remain on F.Cu only, while ThruHole expands.
+    e.stack_set_copper_count(2, None).unwrap();
+    e.stack_set_copper_count(4, None).unwrap();
+
+    e.save(None).unwrap();
+    let mut reloaded = Engine::new();
+    reloaded.open(&path).unwrap();
+    let b = reloaded.board().unwrap();
+    let r1 = &b.footprints[0];
+
+    let mut only_f_cu = LayerSet::EMPTY;
+    only_f_cu.insert(LayerId::F_CU);
+    for p in r1.pads.iter().filter(|p| p.kind == PadKind::Smd) {
+        assert_eq!(
+            p.layers.copper(),
+            only_f_cu,
+            "SMD pad {} must stay on F.Cu only, got {:?}",
+            p.number,
+            p.layers
+        );
+    }
+
+    let tht = r1.pads.iter().find(|p| p.kind == PadKind::ThruHole).unwrap();
+    assert_eq!(
+        tht.layers.copper(),
+        b.copper_layers(),
+        "ThruHole pad should span all copper layers after 1->4"
+    );
 }
