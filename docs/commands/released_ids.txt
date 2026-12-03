@@ -176,6 +176,7 @@ edit.rotation_step
 edit.set
 edit.unlock
 setup.get
+setup.import
 setup.origin
 setup.set
 setup.sizes

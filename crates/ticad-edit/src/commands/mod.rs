@@ -35,6 +35,7 @@ pub mod route_drag;
 pub mod route_optimise;
 pub mod script;
 pub mod setup;
+pub mod setup_import;
 pub mod shape;
 pub mod silk;
 pub mod stack;
@@ -135,6 +136,7 @@ pub(crate) fn build_registry_with_macro(
     layer_content::register(&mut reg).expect("layer content command family");
     crate::layer_cmds::register(&mut reg).expect("active layer command family");
     setup::register(&mut reg).expect("setup command family");
+    setup_import::register(&mut reg).expect("setup import command");
     defaults::register(&mut reg).expect("defaults command family");
     shape::register(&mut reg).expect("shape boolean command family");
     lock::register(&mut reg).expect("lock command family");
