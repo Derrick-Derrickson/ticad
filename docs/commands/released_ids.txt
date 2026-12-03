@@ -168,6 +168,8 @@ grid.edit
 grid.move
 grid.remove
 grid.set
+panel.show
+workspace.reset
 select.all
 select.all_on_layer
 select.filter_by
@@ -183,3 +185,4 @@ outline.dogbone
 outline.fillet
 component.absorb
 component.explode
+>>>>>>> main

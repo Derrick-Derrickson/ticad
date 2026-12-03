@@ -11,6 +11,7 @@ use crate::select_slots::SelectionSlotsHandle;
 use crate::selection::SelectionHandle;
 use crate::theme::ThemeHandle;
 use crate::units::UnitsHandle;
+use crate::workspace::WorkspaceHandle;
 use crate::view_zoom::ViewHandle;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -80,6 +81,7 @@ pub struct Registry {
     prefs: PrefsHandle,
     theme: ThemeHandle,
     language: LanguageHandle,
+    workspace: WorkspaceHandle,
     generation: u64,
     view: ViewHandle,
     selection: SelectionHandle,
@@ -99,6 +101,7 @@ impl Default for Registry {
             prefs: PrefsHandle::default(),
             theme: ThemeHandle::default(),
             language: LanguageHandle::default(),
+            workspace: WorkspaceHandle::default(),
             generation: next_registry_gen(),
             view: ViewHandle::default(),
             selection: SelectionHandle::default(),
@@ -169,6 +172,11 @@ impl Registry {
     /// The application UI language preference; clone the handle into handlers that switch language.
     pub fn language(&self) -> LanguageHandle {
         self.language.clone()
+    }
+
+    /// The workspace handle; clone into handlers that show panels or reset the layout.
+    pub fn workspace(&self) -> WorkspaceHandle {
+        self.workspace.clone()
     }
 
     /// Monotonic counter incremented whenever a command is registered.

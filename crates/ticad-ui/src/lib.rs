@@ -12,11 +12,13 @@ pub use live::Live;
 pub mod menus;
 pub mod overlays;
 pub mod palette;
+pub mod panels;
 pub mod present;
 pub mod scale;
 pub mod status;
 pub mod tokens;
 pub mod widgets;
+pub mod workspace;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 

@@ -35,6 +35,7 @@ pub mod view_autopan;
 pub mod view_config;
 pub mod view_history;
 pub mod view_zoom;
+pub mod workspace;
 
 pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};
 pub use menu::{MenuModel, Node, ToolbarModel};
@@ -54,5 +55,6 @@ pub use tool::{
 pub use tools::{LeftDragMode, SelectTool};
 pub use units::{DisplayUnits, UnitsHandle};
 pub use view::{ScreenPoint, ViewportSize};
+pub use workspace::{PanelToggleEntry, WorkspaceHandle};
 pub use view_history::{NamedViews, ViewHistory};
 pub use view_zoom::ViewHandle;
