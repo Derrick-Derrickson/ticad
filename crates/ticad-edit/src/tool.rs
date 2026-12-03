@@ -229,6 +229,11 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// Current status bar hint line for the active tool (UIG-058).
+    fn status_hint(&self) -> Option<String> {
+        None
+    }
+
     /// Cancel the current operation (e.g. on Escape). Return `ToolOutcome::Continue` if an
     /// in-progress operation was cleared while staying in the tool, or `ToolOutcome::Cancel`
     /// if the tool was idle and should be popped.
@@ -328,7 +333,11 @@ impl ToolStack {
             && !modifiers.any()
             && self.active_mut().is_some_and(Tool::step_back)
         {
-            return ToolStep::cont();
+            let mut step = ToolStep::cont();
+            if let Some(hint) = self.status_hint() {
+                step = step.with_hint(hint);
+            }
+            return step;
         }
         let Some(tool) = self.active_mut() else {
             return ToolStep::cont();
@@ -336,6 +345,24 @@ impl ToolStack {
         let step = tool.on_input(input, snapshot);
         self.apply_outcome(step.outcome, snapshot);
         step
+    }
+
+    /// Remove the last point or segment from the active tool without cancelling it (`tool.back`).
+    pub fn step_back(&mut self) -> ToolStep {
+        if self.active_mut().is_some_and(Tool::step_back) {
+            let mut step = ToolStep::cont();
+            if let Some(hint) = self.status_hint() {
+                step = step.with_hint(hint);
+            }
+            step
+        } else {
+            ToolStep::cont()
+        }
+    }
+
+    /// Current status bar hint line from the active tool (UIG-058).
+    pub fn status_hint(&self) -> Option<String> {
+        self.active().and_then(Tool::status_hint)
     }
 
     /// Cancel the active tool's current operation, popping it if it returns `ToolOutcome::Cancel`.

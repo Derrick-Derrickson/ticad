@@ -203,7 +203,10 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             "route.undo steps=2",
         ),
         Box::new(|e, p| match count(p, "route.undo", "steps") {
-            Ok(n) => rp(e.route_undo(n)),
+            Ok(n) => match crate::tools::steps::step_back_route(e, n) {
+                Ok(reply) => reply,
+                Err(m) => Reply::error(m),
+            },
             Err(m) => Reply::error(m),
         }),
     )?;
