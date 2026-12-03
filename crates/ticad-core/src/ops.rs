@@ -94,6 +94,8 @@ pub enum BoardPart {
     Sizes(ticad_model::defaults::PredefinedSizes),
     /// Per-layer-class text and graphics defaults (REQ_BRD_073).
     TextGraphicDefaults(ticad_model::defaults::TextGraphicDefaults),
+    /// Per-layer zone cut-outs (REQ_RTE_124), keyed by zone uuid.
+    ZoneCutouts(std::collections::BTreeMap<String, Vec<(LayerId, Vec<Point>)>>),
     /// Back-annotation swap log (REQ_LIB_160).
     SwapLog(Vec<ticad_model::swap_log::SwapLogEntry>),
 }
@@ -111,6 +113,7 @@ impl BoardPart {
             BoardPart::Grids(_) => "grids",
             BoardPart::Sizes(_) => "sizes",
             BoardPart::TextGraphicDefaults(_) => "text_graphic_defaults",
+            BoardPart::ZoneCutouts(_) => "zone_cutouts",
             BoardPart::SwapLog(_) => "swap_log",
         }
     }
@@ -127,6 +130,7 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::Grids(g) => BoardPart::Grids(std::mem::replace(&mut b.grids, g)),
         BoardPart::Sizes(s) => BoardPart::Sizes(std::mem::replace(&mut b.sizes, s)),
         BoardPart::TextGraphicDefaults(d) => BoardPart::TextGraphicDefaults(std::mem::replace(&mut b.text_graphic_defaults, d)),
+        BoardPart::ZoneCutouts(c) => BoardPart::ZoneCutouts(std::mem::replace(&mut b.zone_cutouts, c)),
         BoardPart::SwapLog(l) => BoardPart::SwapLog(std::mem::replace(&mut b.swap_log, l)),
     }
 }

@@ -560,6 +560,9 @@ pub struct Board {
     /// Room bindings (REQ_BRD_140), keyed by the uuid of the keep-out zone that is the room; see
     /// [`crate::area`]. A room is a rule area with a binding, so the binding is stored with the zone.
     pub rooms: std::collections::BTreeMap<String, crate::area::RoomBinding>,
+    /// Per-layer cut-out polygons for copper zones (REQ_RTE_124), keyed by zone uuid.
+    /// Stored in `ticad:zone_cutouts` on save.
+    pub zone_cutouts: std::collections::BTreeMap<String, Vec<(LayerId, Vec<Point>)>>,
     pub variants: Store<crate::variant::Variant>,
     pub groups: Store<crate::group::Group>,
     pub fab_notes: Store<crate::fab::FabNote>,

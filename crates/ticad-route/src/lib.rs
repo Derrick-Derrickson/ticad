@@ -7,10 +7,13 @@
 
 pub mod arc_corner;
 pub mod auto;
+pub mod corner;
 pub mod drag;
 pub mod finish;
+pub mod limits_net;
 pub mod line;
 pub mod optimise;
+pub mod pad_entry;
 pub mod session;
 pub mod settings;
 pub mod shove;

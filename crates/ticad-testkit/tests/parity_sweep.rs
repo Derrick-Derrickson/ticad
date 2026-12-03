@@ -114,6 +114,7 @@ const CASES: &[Case] = &[
     Case { id: "vertex.delete", pre: &[], line: Some("vertex.delete {Z0UUID} 0") },
     Case { id: "edge.move", pre: &[], line: Some("edge.move {Z0UUID} 0 1,0") },
     Case { id: "edge.to_arc", pre: &[], line: Some("edge.to_arc {Z0UUID} 0 1mm") },
+    Case { id: "zone.cutout", pre: &["zone.add {NP} F.Cu 120,100 135,115 name=zc1"], line: Some("zone.cutout zc1 F.Cu 124,104 130,104 130,110 124,110") },
     Case { id: "zone.duplicate", pre: &["select.set {Z0UUID}"], line: Some("zone.duplicate F.Cu") },
     Case { id: "zone.merge", pre: &["zone.add {NP} F.Cu 120,100 130,110 name=zm1", "zone.add {NP} F.Cu 125,105 135,115 name=zm2"], line: Some("zone.merge zm1 zm2") },
     Case { id: "stack.add_span", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },

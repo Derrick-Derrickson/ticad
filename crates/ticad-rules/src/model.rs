@@ -61,6 +61,12 @@ pub enum RuleKind {
     NeckWidth,
     /// Maximum continuous length of a neck-down stretch (`neck_length`), in nanometres.
     NeckLength,
+    /// Maximum/minimum via count on a net or net class (`via_count`).
+    ViaCount,
+    /// Parallel-run length threshold (`parallel_length`), in nanometres.
+    ParallelLength,
+    /// Spacing enforced once parallel length exceeds `ParallelLength` (`parallel_clearance`), in nanometres.
+    ParallelClearance,
     Other(String),
 }
 
@@ -92,6 +98,9 @@ impl RuleKind {
             RuleKind::ThermalSpokeAngle => "thermal_spoke_angle",
             RuleKind::NeckWidth => "neck_width",
             RuleKind::NeckLength => "neck_length",
+            RuleKind::ViaCount => "via_count",
+            RuleKind::ParallelLength => "parallel_length",
+            RuleKind::ParallelClearance => "parallel_clearance",
             RuleKind::Other(s) => s,
         }
     }
@@ -126,6 +135,9 @@ impl std::str::FromStr for RuleKind {
             "thermal_spoke_angle" => RuleKind::ThermalSpokeAngle,
             "neck_width" => RuleKind::NeckWidth,
             "neck_length" => RuleKind::NeckLength,
+            "via_count" => RuleKind::ViaCount,
+            "parallel_length" => RuleKind::ParallelLength,
+            "parallel_clearance" => RuleKind::ParallelClearance,
             o => RuleKind::Other(o.to_owned()),
         })
     }

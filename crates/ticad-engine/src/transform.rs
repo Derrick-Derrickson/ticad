@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 use ticad_core::lock::{describe_item, is_locked};
-use ticad_core::ops::{find_item, norm_angle, ItemRef};
+use ticad_core::ops::{find_item, norm_angle, BoardPart, ItemRef};
 use ticad_core::{Op, Snapshot};
 use ticad_model::annot::Anchor;
 use ticad_model::board::{Board, Graphic, GraphicGeom, PadShape, Shape, TrackGeom, Zone};
@@ -611,10 +611,29 @@ pub fn move_items(
             pos - anchor
         }
     };
-    Ok(targets
+    let mut ops: Vec<Op> = targets
         .iter()
         .map(|(kind, uuid)| move_one(b, *kind, uuid, delta))
-        .collect())
+        .collect();
+    let moved_zones: Vec<&str> = targets
+        .iter()
+        .filter(|(k, u)| *k == ItemKind::Zone && b.zone_cutouts.contains_key(u))
+        .map(|(_, u)| u.as_str())
+        .collect();
+    if !moved_zones.is_empty() {
+        let mut cutouts = b.zone_cutouts.clone();
+        for uuid in moved_zones {
+            if let Some(list) = cutouts.get_mut(uuid) {
+                for (_, pts) in list.iter_mut() {
+                    for p in pts.iter_mut() {
+                        *p = *p + delta;
+                    }
+                }
+            }
+        }
+        ops.push(Op::SetBoardPart(BoardPart::ZoneCutouts(cutouts)));
+    }
+    Ok(ops)
 }
 
 /// Build operations for one commit to rotate `selection` (UUIDs) by `angle_deg` degrees
@@ -631,13 +650,32 @@ pub fn rotate_items(
     let b = &snapshot.board;
     let targets = collect_targets(b, selection)?;
     let shared_pivot = (pivot == RotatePivot::Centre).then(|| selection_centre(b, &targets));
-    Ok(targets
+    let mut ops: Vec<Op> = targets
         .iter()
         .map(|(kind, uuid)| {
             let p = shared_pivot.unwrap_or_else(|| item_anchor(b, *kind, uuid));
             rotate_one(b, *kind, uuid, angle_deg, p)
         })
-        .collect())
+        .collect();
+    let rotated_zones: Vec<(&str, Point)> = targets
+        .iter()
+        .filter(|(k, u)| *k == ItemKind::Zone && b.zone_cutouts.contains_key(u))
+        .map(|(k, u)| (u.as_str(), shared_pivot.unwrap_or_else(|| item_anchor(b, *k, u))))
+        .collect();
+    if !rotated_zones.is_empty() {
+        let mut cutouts = b.zone_cutouts.clone();
+        for (uuid, p) in rotated_zones {
+            if let Some(list) = cutouts.get_mut(uuid) {
+                for (_, pts) in list.iter_mut() {
+                    for pt in pts.iter_mut() {
+                        *pt = rotate_about(*pt, p, angle_deg);
+                    }
+                }
+            }
+        }
+        ops.push(Op::SetBoardPart(BoardPart::ZoneCutouts(cutouts)));
+    }
+    Ok(ops)
 }
 
 fn is_placement_kind(kind: ItemKind) -> bool {

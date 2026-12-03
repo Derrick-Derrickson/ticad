@@ -935,7 +935,7 @@ impl ZoneSettings {
                 "tracks" => z.allow_tracks = Some(yn(v)?),
                 "vias" => z.allow_vias = Some(yn(v)?),
                 "pads" => z.allow_pads = Some(yn(v)?),
-                "pour" | "copperpour" => z.allow_pour = Some(yn(v)?),
+                "pour" | "copperpour" | "fill" => z.allow_pour = Some(yn(v)?),
                 "footprints" => z.allow_footprints = Some(yn(v)?),
                 _ => return Err(format!("unknown zone setting '{k}'")),
             }
@@ -1212,6 +1212,50 @@ impl Engine {
                 });
             }
         Ok(format!("added {what} on {} ({} corners){fill}. One undo step.", layers.join(", "), pts.len()))
+    }
+
+    /// Add a per-layer cut-out polygon inside a copper zone, then refill (T2.462, REQ_RTE_124).
+    pub fn add_zone_cutout(&mut self, zone_sel: &str, layer: &str, polygon: &[(f64, f64)]) -> R<String> {
+        if polygon.len() < 3 {
+            return Err(EngineError("zone cut-out polygon needs at least 3 points".into()));
+        }
+        if polygon.iter().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
+            return Err(EngineError("zone cut-out coordinates must be finite".into()));
+        }
+        let area2: f64 = polygon
+            .windows(2)
+            .map(|w| w[0].0 * w[1].1 - w[1].0 * w[0].1)
+            .sum::<f64>()
+            + polygon.last().unwrap().0 * polygon[0].1
+            - polygon[0].0 * polygon.last().unwrap().1;
+        if area2.abs() < 1e-12 {
+            return Err(EngineError("zone cut-out polygon has zero area".into()));
+        }
+        let lid = self.layer(layer)?;
+        let b = self.board()?;
+        if !b.copper_stack().contains(&lid) {
+            return Err(EngineError(format!("{layer} is not a copper layer")));
+        }
+        let matches: Vec<&Zone> = b
+            .zones
+            .iter()
+            .filter(|z| z.keepout.is_none() && zone_matches(b, z, zone_sel) && z.layers.contains(lid))
+            .collect();
+        let target = match matches.as_slice() {
+            [] => return Err(EngineError(format!("no copper zone matches '{zone_sel}' on {layer}"))),
+            [z] => (*z).clone(),
+            _ => return Err(EngineError(format!("multiple zones match '{zone_sel}' on {layer}; use a zone name or uuid prefix"))),
+        };
+        let pts: Vec<Point> = polygon.iter().map(|&(x, y)| Point::mm(x, y)).collect();
+        let mut cutouts = b.zone_cutouts.clone();
+        cutouts.entry(target.uuid.clone()).or_default().push((lid, pts));
+        let ops = vec![Op::SetBoardPart(ticad_core::ops::BoardPart::ZoneCutouts(cutouts))];
+        let (group, fill_msg) = self.with_zone_fills(ops, true)?;
+        self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
+        self.scene = None;
+        self.route = None;
+        self.invalidate_drc();
+        Ok(format!("added cut-out ({} corners) on {layer}; {fill_msg}. One undo step.", polygon.len()))
     }
 
     /// Change settings of the zones (or rule areas) a selector names, then refill.

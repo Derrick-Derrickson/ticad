@@ -7,7 +7,7 @@ use ticad_geom::prim::{gap, ArcC, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
-use crate::settings::{ConflictMode, CornerStyle, Posture, RouteOptions, RouteSettings, ViaChoice, WidthChoice};
+use crate::settings::{ConflictMode, CornerStyle, RouteOptions, RouteSettings, ViaChoice, WidthChoice};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blocker {
@@ -311,6 +311,7 @@ impl Route {
         let cands: Vec<u32> = layers.iter().flat_map(|&l| idx.query_items(l, &bb.inflate(max_clear))).collect();
         res.prime_items(b, idx, &cands);
         let me_item = if is_via { ItemRef::Via(u32::MAX) } else { ItemRef::Track(u32::MAX) };
+        let areas = b.areas();
         let mut worst: Option<(f64, Blocker)> = None;
         for &l in layers {
             for j in idx.query_items(l, &bb.inflate(max_clear)) {
@@ -321,16 +322,30 @@ impl Route {
                 if it.fill.is_some() && !self.opts.zones_are_obstacles {
                     continue;
                 }
-                let req = self.clearance_for(b, &res, me_item, prim, it, l);
+                let mut req = self.clearance_for(b, &res, me_item, prim, it, l);
+                let mut note = None;
+                if !is_via
+                    && let Some((par_req, par_note)) = crate::limits_net::parallel_clearance_for(
+                        b, idx, &res, self.net, &self.tracks, prim, it, l, req,
+                    )
+                {
+                    req = par_req;
+                    note = Some(par_note);
+                }
                 let g = idx.gap_prims_item(std::slice::from_ref(prim), l, j, req as f64);
                 if g < req as f64 - ticad_drc::DRC_EPSILON {
                     let deficit = req as f64 - g;
                     if worst.as_ref().is_none_or(|w| deficit > w.0) {
+                        let desc = ticad_drc::describe(b, it.item);
+                        let what = match note {
+                            Some(n) => format!("{desc} on {l} ({n})"),
+                            None => format!("{desc} on {l}"),
+                        };
                         worst = Some((
                             deficit,
                             Blocker {
                                 item: Some(it.item),
-                                what: format!("{} on {}", ticad_drc::describe(b, it.item), l),
+                                what,
                                 required: req,
                                 actual: g.max(0.0) as Nm,
                                 at: it.bbox.center(),
@@ -339,17 +354,42 @@ impl Route {
                     }
                 }
             }
-            // Keepouts.
-            for z in &b.zones {
-                let Some(k) = &z.keepout else { continue };
-                if !z.layers.contains(l) || !(if is_via { k.vias } else { k.tracks }) {
+            // Rule areas (keepouts) that forbid tracks or vias on this layer.
+            for a in &areas {
+                if !a.layers.contains(l) || !(if is_via { a.forbids.via } else { a.forbids.track }) {
                     continue;
                 }
-                for ring in &z.outline {
-                    let poly = Prim::Poly { pts: ring.iter().map(|p| P::from(*p)).collect() };
-                    if gap(prim, &poly) <= 0.0 {
+                let Some(outer) = a.outline.first().filter(|r| r.len() >= 3) else { continue };
+                let outer_poly = Prim::Poly { pts: outer.iter().map(|p| P::from(*p)).collect() };
+                if gap(prim, &outer_poly) <= 0.0 {
+                    let (pa, pb) = prim.ends();
+                    let in_hole = a.outline[1..].iter().any(|hole| {
+                        if hole.len() < 3 {
+                            return false;
+                        }
+                        let hp: Vec<P> = hole.iter().map(|p| P::from(*p)).collect();
+                        if !ticad_geom::prim::pt_in_poly(pa, &hp)
+                            || !ticad_geom::prim::pt_in_poly(pb, &hp)
+                        {
+                            return false;
+                        }
+                        let crosses_edge = match prim {
+                            Prim::Cap { a, b, .. } => (0..hp.len()).any(|i| {
+                                ticad_geom::prim::seg_intersect(*a, *b, hp[i], hp[(i + 1) % hp.len()])
+                            }),
+                            Prim::Arc { .. } => {
+                                let arc = prim.arc_c().unwrap();
+                                (0..hp.len()).any(|i| {
+                                    ticad_geom::prim::seg_arc(hp[i], hp[(i + 1) % hp.len()], &arc) <= 0.0
+                                })
+                            }
+                            Prim::Poly { .. } => false,
+                        };
+                        !crosses_edge && gap(prim, &Prim::Poly { pts: hp }) < 0.0
+                    });
+                    if !in_hole {
                         let what = if is_via { "vias" } else { "tracks" };
-                        return Some(Blocker { item: None, what: format!("rule area '{}' on {} (no {what} allowed)", z.name, l), required: 0, actual: 0, at: ring[0] });
+                        return Some(Blocker { item: None, what: format!("rule area '{}' on {} (no {what} allowed)", a.name, l), required: 0, actual: 0, at: outer[0] });
                     }
                 }
             }
@@ -665,6 +705,10 @@ impl Route {
         let stack = b.copper_stack();
         let via_layers = pad.span_layers(&stack);
         let prim = Prim::cap(self.head, self.head, pad.size / 2);
+        let res = ticad_rules::Resolver::new(b);
+        if let Some(blocker) = crate::limits_net::check_via_limit(b, &res, self.net, &self.vias, self.head, &prim) {
+            return Outcome::Rejected { blocker, furthest: self.head };
+        }
         if let Some(blocker) = self.check_item(b, idx, &prim, &via_layers, true) {
             return Outcome::Rejected { blocker, furthest: self.head };
         }
@@ -751,6 +795,131 @@ impl Route {
     pub fn pending_len(&self) -> usize {
         self.steps.len()
     }
+
+    /// Return the index range of the first contiguous run of tracks on a single layer before any
+    /// via or layer change. Returns `None` if `tracks` is empty or the route starts with a via.
+    pub fn first_track_run(&self) -> Option<std::ops::Range<usize>> {
+        if self.tracks.is_empty() {
+            return None;
+        }
+        let layer0 = self.tracks[0].layer;
+        if self.steps.len() == self.tracks.len() + self.vias.len() {
+            if self.steps.first().is_some_and(|&(is_via, _, _)| is_via) {
+                return None;
+            }
+            let mut track_idx = 0;
+            for &(is_via, _, _) in &self.steps {
+                if is_via || self.tracks[track_idx].layer != layer0 {
+                    break;
+                }
+                track_idx += 1;
+            }
+            return (track_idx > 0).then_some(0..track_idx);
+        }
+        let start_pt = self.tracks[0].endpoints().0;
+        if self.vias.iter().any(|v| v.pos == start_pt) {
+            return None;
+        }
+        let mut end = 1;
+        while end < self.tracks.len() {
+            if self.tracks[end].layer != layer0 {
+                break;
+            }
+            let join = self.tracks[end].endpoints().0;
+            if self.vias.iter().any(|v| v.pos == join) {
+                break;
+            }
+            end += 1;
+        }
+        Some(0..end)
+    }
+
+    /// Return the index range of the last contiguous run of tracks on a single layer after any
+    /// via or layer change. Returns `None` if `tracks` is empty or the route ends with a via.
+    pub fn last_track_run(&self) -> Option<std::ops::Range<usize>> {
+        if self.tracks.is_empty() {
+            return None;
+        }
+        let n = self.tracks.len();
+        let layer_last = self.tracks[n - 1].layer;
+        if self.steps.len() == self.tracks.len() + self.vias.len() {
+            if self.steps.last().is_some_and(|&(is_via, _, _)| is_via) {
+                return None;
+            }
+            let mut track_idx = n;
+            for &(is_via, _, _) in self.steps.iter().rev() {
+                if is_via || self.tracks[track_idx - 1].layer != layer_last {
+                    break;
+                }
+                track_idx -= 1;
+            }
+            return (track_idx < n).then_some(track_idx..n);
+        }
+        let end_pt = self.tracks[n - 1].endpoints().1;
+        if self.vias.iter().any(|v| v.pos == end_pt) {
+            return None;
+        }
+        let mut start = n - 1;
+        while start > 0 {
+            if self.tracks[start - 1].layer != layer_last {
+                break;
+            }
+            let join = self.tracks[start].endpoints().0;
+            if self.vias.iter().any(|v| v.pos == join) {
+                break;
+            }
+            start -= 1;
+        }
+        Some(start..n)
+    }
+
+    /// Replace a contiguous same-layer run of pending tracks `range` with `new_tracks`, rebuilding
+    /// the corresponding `steps` entries and updating `start`/`head` if an endpoint moved.
+    pub fn replace_track_run(&mut self, range: std::ops::Range<usize>, new_tracks: Vec<Track>) {
+        assert!(range.start < range.end && range.end <= self.tracks.len(), "invalid track run range");
+        assert!(!new_tracks.is_empty(), "replacement track run must not be empty");
+        let old_len = self.tracks.len();
+        let has_matching_steps = self.steps.len() == self.tracks.len() + self.vias.len();
+        let mut ends_with_track_step = !has_matching_steps && self.vias.is_empty();
+        let mut starts_with_track_step = !has_matching_steps && self.vias.is_empty();
+
+        if has_matching_steps {
+            starts_with_track_step = !self.steps.first().is_some_and(|&(is_via, _, _)| is_via);
+            ends_with_track_step = !self.steps.last().is_some_and(|&(is_via, _, _)| is_via);
+
+            let mut step_start = None;
+            let mut step_end = None;
+            let mut t_idx = 0;
+            for (s_idx, &(is_via, _, _)) in self.steps.iter().enumerate() {
+                if !is_via {
+                    if t_idx == range.start {
+                        step_start = Some(s_idx);
+                    }
+                    if t_idx + 1 == range.end {
+                        step_end = Some(s_idx + 1);
+                        break;
+                    }
+                    t_idx += 1;
+                }
+            }
+            if let (Some(s0), Some(s1)) = (step_start, step_end) {
+                let new_steps: Vec<(bool, Point, LayerId)> = new_tracks
+                    .iter()
+                    .map(|t| (false, t.endpoints().0, t.layer))
+                    .collect();
+                self.steps.splice(s0..s1, new_steps);
+            }
+        }
+
+        self.tracks.splice(range.clone(), new_tracks);
+
+        if range.start == 0 && starts_with_track_step {
+            self.start = self.tracks[0].endpoints().0;
+        }
+        if range.end == old_len && ends_with_track_step {
+            self.head = self.tracks.last().unwrap().endpoints().1;
+        }
+    }
 }
 
 /// All closed board bodies on `Edge.Cuts` (outer contour with holes).
@@ -763,48 +932,4 @@ pub fn board_outline(b: &Board) -> Option<Vec<P>> {
     ticad_drc::board_outline_poly(b)
 }
 
-/// Plan corner waypoints from `head` to `to` according to `corner_style` and `posture`.
-pub(crate) fn plan_waypoints(head: Point, to: Point, corner_style: CornerStyle, posture: Posture) -> Vec<Point> {
-    let dx = to.x - head.x;
-    let dy = to.y - head.y;
-    if dx == 0 && dy == 0 {
-        return Vec::new();
-    }
-    match corner_style {
-        CornerStyle::AnyAngle => vec![to],
-        CornerStyle::Ortho90 | CornerStyle::Arc90 => {
-            if dx == 0 || dy == 0 {
-                vec![to]
-            } else {
-                let corner = match posture {
-                    Posture::StraightFirst => Point::new(head.x, to.y),
-                    Posture::Auto | Posture::DiagonalFirst => Point::new(to.x, head.y),
-                };
-                vec![corner, to]
-            }
-        }
-        CornerStyle::Deg45 | CornerStyle::Arc45 => {
-            let ax = dx.abs();
-            let ay = dy.abs();
-            if ax == 0 || ay == 0 || ax == ay {
-                vec![to]
-            } else {
-                let diag = ax.min(ay);
-                let sx = dx.signum();
-                let sy = dy.signum();
-                let corner = match posture {
-                    Posture::Auto | Posture::DiagonalFirst => Point::new(head.x + sx * diag, head.y + sy * diag),
-                    Posture::StraightFirst => {
-                        let straight = ax.max(ay) - diag;
-                        if ax > ay {
-                            Point::new(head.x + sx * straight, head.y)
-                        } else {
-                            Point::new(head.x, head.y + sy * straight)
-                        }
-                    }
-                };
-                vec![corner, to]
-            }
-        }
-    }
-}
+pub(crate) use crate::corner::plan_waypoints;
