@@ -171,3 +171,4 @@ panel-action-dock-bottom = Dock Bottom
 panel-action-dock-center = Dock Center
 panel-action-tab-with = Tab With
 panel-actions-button = ⋯
+panel-actions-label = Panel actions

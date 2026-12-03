@@ -1212,7 +1212,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        ui.menu_button(
+                                        let btn_resp = ui.menu_button(
                                             crate::tr!(
                                                 "panel-actions-button",
                                                 context: "Button opening panel float/dock/hide menu"
@@ -1226,6 +1226,16 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                                                 );
                                             },
                                         );
+                                        let actions_label = crate::tr!(
+                                            "panel-actions-label",
+                                            context: "Accessible name and tooltip for the panel actions menu button"
+                                        );
+                                        crate::a11y::label_response(
+                                            &btn_resp.response,
+                                            egui::accesskit::Role::Button,
+                                            &actions_label,
+                                        );
+                                        btn_resp.response.on_hover_text(actions_label);
                                     },
                                 );
                             });
@@ -1668,7 +1678,8 @@ struct WinitViewportHost<'a> {
 impl<'a> WinitViewportHost<'a> {
     fn render_child(&mut self, ctx: &egui::Context, mut viewport: egui::ImmediateViewport<'_>) {
         let vp_id = viewport.ids.this;
-        if !self.children.contains_key(&vp_id) {
+        let is_init = !self.children.contains_key(&vp_id);
+        if is_init {
             let Ok(window) = egui_winit::create_window(ctx, self.el, &viewport.builder) else {
                 return;
             };
@@ -1706,14 +1717,14 @@ impl<'a> WinitViewportHost<'a> {
             return;
         };
         let mut raw = child.egui_state.take_egui_input(&child.window);
-        if let Some(info) = raw.viewports.get_mut(&vp_id) {
-            info.events.append(&mut child.viewport_info.events);
-            child.viewport_info = info.clone();
-            child.viewport_info.events.clear();
-        } else {
-            raw.viewports
-                .insert(vp_id, std::mem::take(&mut child.viewport_info));
-        }
+        let info = raw
+            .viewports
+            .entry(vp_id)
+            .or_insert_with(|| std::mem::take(&mut child.viewport_info));
+        info.events.append(&mut child.viewport_info.events);
+        egui_winit::update_viewport_info(info, ctx, &child.window, is_init);
+        child.viewport_info = info.clone();
+        child.viewport_info.events.clear();
         let mut out = ctx.run_ui(raw, |ui| (viewport.viewport_ui_cb)(ui));
         let frame = match child.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
@@ -1758,6 +1769,8 @@ thread_local! {
     static IN_RENDER_CHILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static HEADLESS_VIEWPORT_OUTPUTS: RefCell<BTreeMap<egui::ViewportId, egui::ViewportOutput>> =
         const { RefCell::new(BTreeMap::new()) };
+    static HEADLESS_VIEWPORT_OUTER_RECTS: RefCell<HashMap<egui::ViewportId, egui::Rect>> =
+        RefCell::new(HashMap::new());
 }
 
 struct ViewportHostGuard;
@@ -1799,11 +1812,16 @@ fn render_immediate_viewport(ctx: &egui::Context, mut viewport: egui::ImmediateV
         unsafe { (*ptr).render_child(ctx, viewport) };
     } else {
         let size = viewport.builder.inner_size.unwrap_or(egui::vec2(320.0, 420.0));
+        let mut info = egui::ViewportInfo::default();
+        HEADLESS_VIEWPORT_OUTER_RECTS.with(|cell| {
+            if let Some(rect) = cell.borrow().get(&viewport.ids.this).copied() {
+                info.outer_rect = Some(rect);
+            }
+        });
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             viewport_id: viewport.ids.this,
-            viewports: std::iter::once((viewport.ids.this, egui::ViewportInfo::default()))
-                .collect(),
+            viewports: std::iter::once((viewport.ids.this, info)).collect(),
             ..Default::default()
         };
         let mut out = ctx.run_ui(raw, |ui| (viewport.viewport_ui_cb)(ui));
@@ -2425,6 +2443,25 @@ impl HeadlessShell {
         self.draw_frame(Vec::new(), time);
     }
 
+    /// Seed `ViewportInfo::outer_rect` for a headless child viewport on subsequent frames.
+    pub fn set_child_viewport_outer_rect(
+        &mut self,
+        vp_id: egui::ViewportId,
+        outer_rect: Option<egui::Rect>,
+    ) {
+        HEADLESS_VIEWPORT_OUTER_RECTS.with(|cell| {
+            let mut map = cell.borrow_mut();
+            match outer_rect {
+                Some(rect) => {
+                    map.insert(vp_id, rect);
+                }
+                None => {
+                    map.remove(&vp_id);
+                }
+            }
+        });
+    }
+
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
         let ppp = self.scale_factor;
         let mut raw = egui::RawInput {
@@ -2456,6 +2493,12 @@ impl HeadlessShell {
     pub fn screenshot_png(&self) -> Vec<u8> {
         ticad_render::gpu::read_texture(&self.core.gpu, &self.tex, self.size[0], self.size[1])
             .to_png()
+    }
+}
+
+impl Drop for HeadlessShell {
+    fn drop(&mut self) {
+        HEADLESS_VIEWPORT_OUTER_RECTS.with(|cell| cell.borrow_mut().clear());
     }
 }
 

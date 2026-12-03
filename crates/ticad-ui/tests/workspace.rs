@@ -553,3 +553,41 @@ fn solo_docked_panel_exposes_actions_menu_button() {
         headless.visible_strings()
     );
 }
+
+#[test]
+fn floating_panel_outer_rect_from_child_raw_input_is_preserved_across_hide_and_show() {
+    let mut headless = HeadlessShell::new(None, [1500, 950]).expect("headless shell starts");
+    register_sample_panels(&mut headless.shell);
+    assert!(headless.shell.float_panel("properties"));
+
+    let (vp_id, fp_size) = {
+        let fp = headless
+            .shell
+            .floating_panels()
+            .into_iter()
+            .find(|fp| fp.id == "properties")
+            .expect("properties is floating");
+        (fp.viewport_id, fp.size)
+    };
+    let second_monitor_pos = egui::pos2(1920.0, 140.0);
+    headless.set_child_viewport_outer_rect(
+        vp_id,
+        Some(egui::Rect::from_min_size(second_monitor_pos, fp_size)),
+    );
+    headless.render_initial();
+
+    // Clear the seeded outer_rect so the re-shown panel must rely on observed_pos saved above.
+    headless.set_child_viewport_outer_rect(vp_id, None);
+    assert!(headless.shell.hide_panel("properties"));
+    assert!(!headless.shell.is_panel_visible("properties"));
+    assert!(headless.shell.show_panel("properties"));
+    assert!(headless.shell.is_panel_floating("properties"));
+
+    let fp_after = headless
+        .shell
+        .floating_panels()
+        .into_iter()
+        .find(|fp| fp.id == "properties")
+        .expect("properties is floating again");
+    assert_eq!(fp_after.position, Some(second_monitor_pos));
+}
