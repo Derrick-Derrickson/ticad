@@ -86,7 +86,7 @@ impl Targets {
     /// Initialize from explicit command parameters (`"items"` or `"objects"`) if provided
     /// and non-empty, otherwise fall back to [`Targets::from_selection`].
     pub fn from_params_or_selection(params: &Params, selection: &Selection) -> Self {
-        if let Some(explicit) = parse_param_objects(params) {
+        if let Some(explicit) = parse_param_objects_for(params, "items") {
             let mut t = Self::with_objects(explicit);
             t.selection_filter = selection.filter_hook();
             return t;
@@ -278,6 +278,14 @@ impl Targets {
         }
     }
 
+    fn set_explicit_objects(&mut self, objects: Vec<String>) {
+        if !objects.is_empty() {
+            self.phase = TargetPhase::Ready;
+            self.objects = objects;
+            self.cursor = None;
+        }
+    }
+
     fn allows_uuid(&self, uuid: &str) -> bool {
         self.selection_filter.as_ref().is_none_or(|f| f(uuid))
     }
@@ -319,8 +327,12 @@ impl TargetPickTool {
     }
 
     /// Override the parameter name populated with the space-separated target UUIDs (default `"items"`).
+    /// Also re-checks `params` under this parameter name so explicit agent arguments skip picking.
     pub fn with_param_name(mut self, name: impl Into<String>) -> Self {
         self.param_name = name.into();
+        if let Some(explicit) = parse_param_objects_for(&self.params, &self.param_name) {
+            self.targets.set_explicit_objects(explicit);
+        }
         self
     }
 
@@ -356,7 +368,7 @@ impl TargetPickTool {
 
     fn build_command(&self) -> ToolCommand {
         let mut params = self.params.clone();
-        if parse_param_objects(&params).is_none() {
+        if parse_param_objects_for(&params, &self.param_name).is_none() {
             params.0.insert(
                 self.param_name.clone(),
                 Value::Text(self.targets.objects().join(" ")),
@@ -432,8 +444,8 @@ impl Tool for TargetPickTool {
     }
 }
 
-fn parse_param_objects(params: &Params) -> Option<Vec<String>> {
-    for key in ["items", "objects"] {
+fn parse_param_objects_for(params: &Params, param_name: &str) -> Option<Vec<String>> {
+    for key in [param_name, "items", "objects"] {
         if let Some(raw) = params.str(key) {
             let items: Vec<String> = raw
                 .split(|c: char| c.is_whitespace() || c == ',')

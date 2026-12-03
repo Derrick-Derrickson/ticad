@@ -82,8 +82,6 @@ fn req_ui_123_command_acts_on_existing_selection() {
         "edit.duplicate",
         "edit.copy",
         "edit.copy_data",
-        "component.explode",
-        "component.absorb",
     ] {
         let spec = reg.get(id).unwrap_or_else(|| panic!("missing {id}"));
         assert!(
@@ -92,6 +90,8 @@ fn req_ui_123_command_acts_on_existing_selection() {
         );
     }
     assert!(!reg.get("board.new").unwrap().acts_on_selection);
+    assert!(!reg.get("component.explode").unwrap().acts_on_selection);
+    assert!(!reg.get("component.absorb").unwrap().acts_on_selection);
 
     let fp = snap
         .board
@@ -192,9 +192,17 @@ fn req_ui_124_command_then_pick_objects() {
         &snap,
     );
     assert_eq!(pick1.outcome, ToolOutcome::Continue);
+    assert!(
+        state
+            .status_hint()
+            .as_deref()
+            .is_some_and(|h| h.contains("(1 selected)")),
+        "expected 1 picked object in status hint, got {:?}",
+        state.status_hint()
+    );
 
-    // Pick second footprint, then step back (Backspace) to remove it without cancelling.
-    let _ = state.on_input(
+    // Pick second footprint, verify picked_count == 2, then step back (Backspace) to remove it without cancelling.
+    let pick2 = state.on_input(
         &Input::PointerDown {
             point: fp2_pos,
             button: MouseButton::Left,
@@ -202,8 +210,25 @@ fn req_ui_124_command_then_pick_objects() {
         },
         &snap,
     );
+    assert_eq!(pick2.outcome, ToolOutcome::Continue);
+    assert!(
+        state
+            .status_hint()
+            .as_deref()
+            .is_some_and(|h| h.contains("(2 selected)")),
+        "expected 2 picked objects before step_back, got {:?}",
+        state.status_hint()
+    );
     let back = state.step_back();
     assert_eq!(back.outcome, ToolOutcome::Continue);
+    assert!(
+        state
+            .status_hint()
+            .as_deref()
+            .is_some_and(|h| h.contains("(1 selected)")),
+        "expected 1 picked object after step_back, got {:?}",
+        state.status_hint()
+    );
 
     // Confirm with Enter -> emits command with the first footprint and pops back to select.
     let confirm = state.on_input(
@@ -330,6 +355,71 @@ fn agent_can_pass_objects_as_parameter() {
     assert_eq!(step.commands.len(), 1);
     assert_eq!(step.commands[0].params.str("items"), Some("U1 U2"));
     assert_eq!(state.active_tool_id(), Some("select"));
+
+    // Custom param_name ("reference"): explicit object skips pick phase and is not overwritten.
+    let mut ref_params = Params::new();
+    ref_params.0.insert("reference".into(), Value::Text("U1".into()));
+    let tool = TargetPickTool::new("component.explode", ref_params.clone(), &empty_sel)
+        .with_param_name("reference");
+    let step = state.push_tool(Box::new(tool), &snap);
+    assert_eq!(step.outcome, ToolOutcome::Finish);
+    assert_eq!(step.commands.len(), 1);
+    assert_eq!(step.commands[0].id, "component.explode");
+    assert_eq!(step.commands[0].params.str("reference"), Some("U1"));
+    assert_eq!(state.active_tool_id(), Some("select"));
+
+    // Explicit param_name also takes precedence over an existing non-empty selection.
+    let mut non_empty_sel = Selection::new();
+    non_empty_sel.add("U2".into());
+    let tool = TargetPickTool::new("component.explode", ref_params, &non_empty_sel)
+        .with_param_name("reference");
+    let step = state.push_tool(Box::new(tool), &snap);
+    assert_eq!(step.outcome, ToolOutcome::Finish);
+    assert_eq!(step.commands[0].params.str("reference"), Some("U1"));
+}
+
+#[test]
+fn all_acts_on_selection_commands_run_via_target_pick_tool() {
+    let (_dir, mut engine, snap) = open_corpus_copy("all_acts_on_selection");
+    let reg = registry();
+
+    let fp_uuid = snap
+        .board
+        .footprints
+        .iter()
+        .next()
+        .expect("corpus board should have footprints")
+        .uuid
+        .clone();
+
+    let mut sel = Selection::new();
+    assert!(sel.add(fp_uuid));
+
+    let flagged: Vec<_> = reg.iter().filter(|s| s.acts_on_selection).collect();
+    assert!(
+        !flagged.is_empty(),
+        "expected at least one command with acts_on_selection = true"
+    );
+
+    for spec in flagged {
+        let mut state = EditorState::with_default_tool(Box::new(SelectStub));
+        let tool = TargetPickTool::new(&spec.id, Params::new(), &sel);
+        let step = state.push_tool(Box::new(tool), &snap);
+        assert_eq!(
+            step.outcome,
+            ToolOutcome::Finish,
+            "TargetPickTool for {} should finish immediately with selection",
+            spec.id
+        );
+        assert_eq!(step.commands.len(), 1);
+        let cmd = &step.commands[0];
+        let reply = reg.invoke(&mut engine, &cmd.id, cmd.params.clone());
+        assert!(
+            !reply.is_error,
+            "invoking {} via TargetPickTool failed: {}",
+            spec.id, reply.text
+        );
+    }
 }
 
 #[test]
