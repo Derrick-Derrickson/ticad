@@ -998,7 +998,7 @@ fn apply_zone_settings(node: &mut Sexpr, z: &ZoneSettings) {
 }
 
 /// Which zone a selector names: "NAME", "NET@LAYER", "NET", or a uuid prefix.
-fn zone_matches(b: &Board, z: &Zone, sel: &str) -> bool {
+pub(crate) fn zone_matches(b: &Board, z: &Zone, sel: &str) -> bool {
     if !z.name.is_empty() && z.name == sel {
         return true;
     }
