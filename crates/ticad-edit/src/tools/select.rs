@@ -432,6 +432,13 @@ impl Tool for SelectTool {
             ToolStep::cont()
         }
     }
+
+    fn operation_in_progress(&self) -> bool {
+        matches!(
+            self.op,
+            Some(SelectOp::RectSelect { .. } | SelectOp::MoveDrag { .. })
+        )
+    }
 }
 
 fn resolve_footprint_for_uuid<'a>(uuid: &str, board: &'a Board) -> Option<&'a Footprint> {

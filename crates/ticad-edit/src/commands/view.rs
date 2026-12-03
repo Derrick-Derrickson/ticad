@@ -30,6 +30,7 @@ pub fn register_view_prefs(schema: &mut PrefSchema) {
 /// Register `view.theme` and the display view preference schema.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let _ = r.prefs().register_schema(register_view_prefs);
+    let _ = r.prefs().register_schema(crate::view_autopan::register_autopan_prefs);
     let appearance = r.appearance();
     let theme_store = r.theme_store();
     let store_save = theme_store.clone();

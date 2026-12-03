@@ -31,10 +31,11 @@ pub mod tool;
 pub mod tools;
 pub mod units;
 pub mod view;
-pub mod workspace;
+pub mod view_autopan;
 pub mod view_config;
 pub mod view_history;
 pub mod view_zoom;
+pub mod workspace;
 
 pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};
 pub use menu::{MenuModel, Node, ToolbarModel};
