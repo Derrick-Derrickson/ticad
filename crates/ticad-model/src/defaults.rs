@@ -221,3 +221,252 @@ impl TextGraphicDefaults {
         }
     }
 }
+
+/// Fill mode for a copper zone (REQ_BRD_079).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ZoneFillMode {
+    #[default]
+    Solid,
+    Hatch,
+}
+
+impl ZoneFillMode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Hatch => "hatch",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "solid" => Some(Self::Solid),
+            "hatch" | "hatched" => Some(Self::Hatch),
+            _ => None,
+        }
+    }
+}
+
+/// Default properties applied to every new copper zone (REQ_BRD_079).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZoneDefaults {
+    /// Default clearance to other nets (nm).
+    pub clearance: Nm,
+    /// Default minimum copper width / thickness (nm).
+    pub min_width: Nm,
+    /// Default pad connection / thermal relief mode.
+    pub pad_connection: crate::board::ZoneConnection,
+    /// Default thermal relief gap (nm).
+    pub thermal_gap: Nm,
+    /// Default thermal relief spoke / bridge width (nm).
+    pub thermal_bridge_width: Nm,
+    /// Default fill mode (solid or hatch).
+    pub fill_mode: ZoneFillMode,
+    /// Default hatch line width / thickness (nm).
+    pub hatch_width: Nm,
+    /// Default hatch gap (nm).
+    pub hatch_gap: Nm,
+    /// Default hatch orientation in microdegrees.
+    pub hatch_orientation: i64,
+    /// Default hatch origin offset `(x, y)` in nm.
+    pub hatch_offset: (Nm, Nm),
+}
+
+impl Default for ZoneDefaults {
+    fn default() -> Self {
+        Self {
+            clearance: 200_000,
+            min_width: 250_000,
+            pad_connection: crate::board::ZoneConnection::Thermal,
+            thermal_gap: 500_000,
+            thermal_bridge_width: 500_000,
+            fill_mode: ZoneFillMode::Solid,
+            hatch_width: 500_000,
+            hatch_gap: 500_000,
+            hatch_orientation: 0,
+            hatch_offset: (0, 0),
+        }
+    }
+}
+
+/// Per-zone fill mode and hatch parameters (REQ_BRD_079), keyed by zone uuid on `Board`.
+///
+/// New hatched zones also write KiCad-native `(mode hatch)`, `(hatch_thickness ...)`,
+/// `(hatch_gap ...)`, and `(hatch_orientation ...)` into their `(fill ...)` node on save;
+/// `hatch_offset` has no native KiCad field and lives here. T2.459 (hatched fill) must
+/// consume this map (and/or the `(fill ...)` hatch fields) when generating hatched copper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZoneFillStyle {
+    pub fill_mode: ZoneFillMode,
+    pub hatch_width: Nm,
+    pub hatch_gap: Nm,
+    pub hatch_orientation: i64,
+    pub hatch_offset: (Nm, Nm),
+}
+
+impl Default for ZoneFillStyle {
+    fn default() -> Self {
+        Self::from_defaults(&ZoneDefaults::default())
+    }
+}
+
+impl ZoneFillStyle {
+    /// Build a per-zone fill style from the board's [`ZoneDefaults`].
+    pub fn from_defaults(d: &ZoneDefaults) -> Self {
+        Self {
+            fill_mode: d.fill_mode,
+            hatch_width: d.hatch_width,
+            hatch_gap: d.hatch_gap,
+            hatch_orientation: d.hatch_orientation,
+            hatch_offset: d.hatch_offset,
+        }
+    }
+}
+
+const ZONE_DEFAULTS_KEY: &str = "zone_defaults";
+const ZONE_FILL_STYLES_KEY: &str = "zone_fill_styles";
+
+pub fn zone_connection_name(c: crate::board::ZoneConnection) -> &'static str {
+    match c {
+        crate::board::ZoneConnection::Thermal => "thermal",
+        crate::board::ZoneConnection::Full => "solid",
+        crate::board::ZoneConnection::None => "none",
+        crate::board::ZoneConnection::ThtThermal => "thru_hole_only",
+    }
+}
+
+pub fn zone_connection_from_name(s: &str) -> Option<crate::board::ZoneConnection> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "thermal" => Some(crate::board::ZoneConnection::Thermal),
+        "solid" | "full" => Some(crate::board::ZoneConnection::Full),
+        "none" => Some(crate::board::ZoneConnection::None),
+        "thru_hole_only" | "tht_thermal" => Some(crate::board::ZoneConnection::ThtThermal),
+        _ => None,
+    }
+}
+
+fn fill_style_to_ext(s: &ZoneFillStyle) -> crate::ext::Value {
+    use crate::ext::Value as V;
+    let mut m = std::collections::BTreeMap::new();
+    m.insert("mode".into(), V::Str(s.fill_mode.name().into()));
+    m.insert("w".into(), V::Length(s.hatch_width));
+    m.insert("g".into(), V::Length(s.hatch_gap));
+    m.insert("a".into(), V::Int(s.hatch_orientation));
+    m.insert("ox".into(), V::Length(s.hatch_offset.0));
+    m.insert("oy".into(), V::Length(s.hatch_offset.1));
+    V::Map(m)
+}
+
+fn fill_style_from_ext(v: &crate::ext::Value) -> Option<ZoneFillStyle> {
+    use crate::ext::Value as V;
+    let V::Map(m) = v else { return None };
+    let mut s = ZoneFillStyle::default();
+    if let Some(V::Str(mode)) = m.get("mode") {
+        s.fill_mode = ZoneFillMode::from_name(mode).unwrap_or_default();
+    }
+    if let Some(V::Length(n)) = m.get("w") {
+        s.hatch_width = *n;
+    }
+    if let Some(V::Length(n)) = m.get("g") {
+        s.hatch_gap = *n;
+    }
+    if let Some(V::Int(a)) = m.get("a") {
+        s.hatch_orientation = *a;
+    }
+    if let (Some(V::Length(ox)), Some(V::Length(oy))) = (m.get("ox"), m.get("oy")) {
+        s.hatch_offset = (*ox, *oy);
+    }
+    Some(s)
+}
+
+/// Whether `a` and `b` differ in zone defaults or per-zone fill styles.
+pub fn zone_defaults_changed(a: &crate::board::Board, b: &crate::board::Board) -> bool {
+    a.zone_defaults != b.zone_defaults || a.zone_fill_styles != b.zone_fill_styles
+}
+
+/// Read `ticad:zone_defaults` and `ticad:zone_fill_styles` into `b` from `root`.
+pub fn read_zone_defaults(b: &mut crate::board::Board, root: &ticad_sexpr::Sexpr) {
+    use crate::ext::{get_value, Value as V};
+    if let Some(V::Map(m)) = get_value(root, ZONE_DEFAULTS_KEY) {
+        let mut d = ZoneDefaults::default();
+        if let Some(V::Length(n)) = m.get("clearance") {
+            d.clearance = *n;
+        }
+        if let Some(V::Length(n)) = m.get("min_width") {
+            d.min_width = *n;
+        }
+        if let Some(V::Str(s)) = m.get("pad_connection")
+            && let Some(c) = zone_connection_from_name(s)
+        {
+            d.pad_connection = c;
+        }
+        if let Some(V::Length(n)) = m.get("thermal_gap") {
+            d.thermal_gap = *n;
+        }
+        if let Some(V::Length(n)) = m.get("thermal_bridge_width") {
+            d.thermal_bridge_width = *n;
+        }
+        if let Some(V::Str(s)) = m.get("fill_mode")
+            && let Some(mode) = ZoneFillMode::from_name(s)
+        {
+            d.fill_mode = mode;
+        }
+        if let Some(V::Length(n)) = m.get("hatch_width") {
+            d.hatch_width = *n;
+        }
+        if let Some(V::Length(n)) = m.get("hatch_gap") {
+            d.hatch_gap = *n;
+        }
+        if let Some(V::Int(a)) = m.get("hatch_orientation") {
+            d.hatch_orientation = *a;
+        }
+        if let (Some(V::Length(ox)), Some(V::Length(oy))) = (m.get("hatch_offset_x"), m.get("hatch_offset_y")) {
+            d.hatch_offset = (*ox, *oy);
+        }
+        b.zone_defaults = d;
+    }
+    if let Some(V::Map(m)) = get_value(root, ZONE_FILL_STYLES_KEY) {
+        for (uuid, val) in m {
+            if b.zones.iter().any(|z| z.uuid == *uuid)
+                && let Some(style) = fill_style_from_ext(&val)
+            {
+                b.zone_fill_styles.insert(uuid.clone(), style);
+            }
+        }
+    }
+}
+
+/// Write `ticad:zone_defaults` and `ticad:zone_fill_styles` onto `root` (removing when default/empty).
+pub fn write_zone_defaults(b: &crate::board::Board, root: &mut ticad_sexpr::Sexpr) -> Result<(), crate::ext::ExtError> {
+    use crate::ext::{remove, set_value, Value as V};
+    if b.zone_defaults == ZoneDefaults::default() {
+        remove(root, ZONE_DEFAULTS_KEY);
+    } else {
+        let d = &b.zone_defaults;
+        let mut m = std::collections::BTreeMap::new();
+        m.insert("clearance".into(), V::Length(d.clearance));
+        m.insert("min_width".into(), V::Length(d.min_width));
+        m.insert("pad_connection".into(), V::Str(zone_connection_name(d.pad_connection).into()));
+        m.insert("thermal_gap".into(), V::Length(d.thermal_gap));
+        m.insert("thermal_bridge_width".into(), V::Length(d.thermal_bridge_width));
+        m.insert("fill_mode".into(), V::Str(d.fill_mode.name().into()));
+        m.insert("hatch_width".into(), V::Length(d.hatch_width));
+        m.insert("hatch_gap".into(), V::Length(d.hatch_gap));
+        m.insert("hatch_orientation".into(), V::Int(d.hatch_orientation));
+        m.insert("hatch_offset_x".into(), V::Length(d.hatch_offset.0));
+        m.insert("hatch_offset_y".into(), V::Length(d.hatch_offset.1));
+        set_value(root, ZONE_DEFAULTS_KEY, &V::Map(m))?;
+    }
+    let mut styles = std::collections::BTreeMap::new();
+    for (uuid, style) in &b.zone_fill_styles {
+        if b.zones.iter().any(|z| z.uuid == *uuid) {
+            styles.insert(uuid.clone(), fill_style_to_ext(style));
+        }
+    }
+    if styles.is_empty() {
+        remove(root, ZONE_FILL_STYLES_KEY);
+    } else {
+        set_value(root, ZONE_FILL_STYLES_KEY, &V::Map(styles))?;
+    }
+    Ok(())
+}
