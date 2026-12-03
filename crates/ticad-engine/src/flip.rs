@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 use ticad_core::lock::{describe_item, is_locked};
-use ticad_core::ops::{flip_corners, flip_local};
+use ticad_core::ops::{flip_corners, flip_local, BoardPart};
 pub use ticad_core::ops::FlipAxis;
 use ticad_core::{Op, Snapshot};
 use ticad_model::board::{Board, Graphic, GraphicGeom, PadShape, Shape, TrackGeom};
@@ -366,6 +366,25 @@ pub fn flip_items(
     let mut ops = Vec::with_capacity(targets.len());
     for (kind, uuid) in &targets {
         flip_one(b, *kind, uuid, axis, sum, &mut ops);
+    }
+    let flipped_zones: Vec<&str> = targets
+        .iter()
+        .filter(|(k, u)| *k == ItemKind::Zone && b.zone_cutouts.contains_key(u))
+        .map(|(_, u)| u.as_str())
+        .collect();
+    if !flipped_zones.is_empty() {
+        let mut cutouts = b.zone_cutouts.clone();
+        for uuid in flipped_zones {
+            if let Some(list) = cutouts.get_mut(uuid) {
+                for (layer, pts) in list.iter_mut() {
+                    *layer = b.layer_pairs.partner(*layer);
+                    for p in pts.iter_mut() {
+                        *p = mirror_sum(*p, axis, sum);
+                    }
+                }
+            }
+        }
+        ops.push(Op::SetBoardPart(BoardPart::ZoneCutouts(cutouts)));
     }
     Ok(ops)
 }

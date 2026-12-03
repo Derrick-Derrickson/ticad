@@ -311,6 +311,7 @@ impl Route {
         let cands: Vec<u32> = layers.iter().flat_map(|&l| idx.query_items(l, &bb.inflate(max_clear))).collect();
         res.prime_items(b, idx, &cands);
         let me_item = if is_via { ItemRef::Via(u32::MAX) } else { ItemRef::Track(u32::MAX) };
+        let areas = b.areas();
         let mut worst: Option<(f64, Blocker)> = None;
         for &l in layers {
             for j in idx.query_items(l, &bb.inflate(max_clear)) {
@@ -340,7 +341,7 @@ impl Route {
                 }
             }
             // Rule areas (keepouts) that forbid tracks or vias on this layer.
-            for a in b.areas() {
+            for a in &areas {
                 if !a.layers.contains(l) || !(if is_via { a.forbids.via } else { a.forbids.track }) {
                     continue;
                 }
@@ -349,10 +350,28 @@ impl Route {
                 if gap(prim, &outer_poly) <= 0.0 {
                     let (pa, pb) = prim.ends();
                     let in_hole = a.outline[1..].iter().any(|hole| {
+                        if hole.len() < 3 {
+                            return false;
+                        }
                         let hp: Vec<P> = hole.iter().map(|p| P::from(*p)).collect();
-                        ticad_geom::prim::pt_in_poly(pa, &hp)
-                            && ticad_geom::prim::pt_in_poly(pb, &hp)
-                            && gap(prim, &Prim::Poly { pts: hp }) < 0.0
+                        if !ticad_geom::prim::pt_in_poly(pa, &hp)
+                            || !ticad_geom::prim::pt_in_poly(pb, &hp)
+                        {
+                            return false;
+                        }
+                        let crosses_edge = match prim {
+                            Prim::Cap { a, b, .. } => (0..hp.len()).any(|i| {
+                                ticad_geom::prim::seg_intersect(*a, *b, hp[i], hp[(i + 1) % hp.len()])
+                            }),
+                            Prim::Arc { .. } => {
+                                let arc = prim.arc_c().unwrap();
+                                (0..hp.len()).any(|i| {
+                                    ticad_geom::prim::seg_arc(hp[i], hp[(i + 1) % hp.len()], &arc) <= 0.0
+                                })
+                            }
+                            Prim::Poly { .. } => false,
+                        };
+                        !crosses_edge && gap(prim, &Prim::Poly { pts: hp }) < 0.0
                     });
                     if !in_hole {
                         let what = if is_via { "vias" } else { "tracks" };

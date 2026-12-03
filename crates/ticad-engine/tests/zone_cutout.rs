@@ -4,8 +4,9 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use ticad_core::Op;
+use ticad_engine::flip::{flip_items, FlipAxis};
 use ticad_engine::structure::{AreaMark, ZoneSettings};
-use ticad_engine::transform::{move_items, MoveTarget};
+use ticad_engine::transform::{move_items, rotate_items, MoveTarget, RotatePivot};
 use ticad_engine::{Engine, Outline};
 use ticad_geom::poly::{contains, Polys};
 use ticad_geom::prim::P;
@@ -278,6 +279,66 @@ fn cutout_moves_with_its_zone() {
     assert!(!fill_covers(b, "gnd_zone", LayerId::F_CU, 31.0, 21.0), "cutout moved with zone to (31, 21)");
     assert!(fill_covers(b, "gnd_zone", LayerId::F_CU, 25.0, 15.0), "zone copper moved to (25, 15)");
     assert!(fill_covers(b, "gnd_zone", LayerId::B_CU, 31.0, 21.0), "B.Cu fill moved without cutout");
+}
+
+#[test]
+fn cutout_flips_with_its_zone() {
+    let (_dir, _path, mut e) = new_board("flip", 40.0, 40.0);
+    let zs = ZoneSettings::parse(&["name=gnd_zone", "islands=keep"]).unwrap();
+    e.add_zone(
+        Some("GND"),
+        &["F.Cu".into()],
+        Some(Outline::Rect { x0: 2.0, y0: 2.0, x1: 22.0, y1: 22.0, r: 0.0 }),
+        &zs,
+    )
+    .unwrap();
+    e.add_zone_cutout(
+        "gnd_zone",
+        "F.Cu",
+        &[(4.0, 4.0), (8.0, 4.0), (8.0, 8.0), (4.0, 8.0)],
+    )
+    .unwrap();
+
+    let zone_uuid = e.board().unwrap().zones.iter().find(|z| z.name == "gnd_zone").unwrap().uuid.clone();
+    let snap = e.snapshot().unwrap();
+    let ops = flip_items(&snap, &[zone_uuid], FlipAxis::TopBottom).unwrap();
+    e.apply(ops).unwrap();
+    e.fill_zones().unwrap();
+
+    let b = e.board().unwrap();
+    assert!(!fill_covers(b, "gnd_zone", LayerId::B_CU, 6.0, 18.0), "cutout flipped to B.Cu at (6, 18)");
+    assert!(fill_covers(b, "gnd_zone", LayerId::B_CU, 6.0, 6.0), "old cutout spot on B.Cu is now filled");
+    assert!(!fill_covers(b, "gnd_zone", LayerId::F_CU, 6.0, 18.0), "zone itself flipped off F.Cu");
+}
+
+#[test]
+fn cutout_rotates_with_its_zone() {
+    let (_dir, _path, mut e) = new_board("rotate", 40.0, 40.0);
+    let zs = ZoneSettings::parse(&["name=gnd_zone", "islands=keep"]).unwrap();
+    e.add_zone(
+        Some("GND"),
+        &["F.Cu".into(), "B.Cu".into()],
+        Some(Outline::Rect { x0: 2.0, y0: 2.0, x1: 22.0, y1: 22.0, r: 0.0 }),
+        &zs,
+    )
+    .unwrap();
+    e.add_zone_cutout(
+        "gnd_zone",
+        "F.Cu",
+        &[(4.0, 4.0), (8.0, 4.0), (8.0, 8.0), (4.0, 8.0)],
+    )
+    .unwrap();
+
+    let zone_uuid = e.board().unwrap().zones.iter().find(|z| z.name == "gnd_zone").unwrap().uuid.clone();
+    let snap = e.snapshot().unwrap();
+    let ops = rotate_items(&snap, &[zone_uuid], 90.0, RotatePivot::Centre).unwrap();
+    e.apply(ops).unwrap();
+    e.fill_zones().unwrap();
+
+    let b = e.board().unwrap();
+    assert!(!fill_covers(b, "gnd_zone", LayerId::F_CU, 6.0, 18.0), "cutout rotated 90 deg CCW to (6, 18)");
+    assert!(fill_covers(b, "gnd_zone", LayerId::F_CU, 6.0, 6.0), "old cutout spot (6, 6) is now filled");
+    assert!(fill_covers(b, "gnd_zone", LayerId::B_CU, 6.0, 18.0), "B.Cu fill unaffected by F.Cu cutout");
 }
 
 #[test]

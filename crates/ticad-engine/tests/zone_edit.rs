@@ -305,3 +305,80 @@ fn req_rte_128_zone_duplicated_onto_other_layers() {
     e.undo().unwrap();
     assert_eq!(e.board().unwrap().zones.len(), 2);
 }
+
+#[test]
+fn zone_cutouts_carried_through_merge_and_duplicate() {
+    let (_dir, mut e) = new_4layer_board("cutout_carry", 100.0, 80.0);
+    let f_cu = LayerSet::single(LayerId::F_CU);
+
+    let u1 = add_zone_with_outline(
+        &mut e,
+        "GND",
+        f_cu,
+        "z1",
+        1,
+        0.2,
+        vec![rect_pts(2.0, 2.0, 40.0, 40.0)],
+    );
+    let u2 = add_zone_with_outline(
+        &mut e,
+        "GND",
+        f_cu,
+        "z2",
+        0,
+        0.2,
+        vec![rect_pts(30.0, 2.0, 70.0, 40.0)],
+    );
+    e.add_zone_cutout("z1", "F.Cu", &[(10.0, 10.0), (16.0, 10.0), (16.0, 16.0), (10.0, 16.0)])
+        .unwrap();
+    e.add_zone_cutout("z2", "F.Cu", &[(50.0, 10.0), (56.0, 10.0), (56.0, 16.0), (50.0, 16.0)])
+        .unwrap();
+
+    // Merge: cut-outs from both u1 and u2 must be under the surviving zone u1.
+    e.merge_zones(&[u1.clone(), u2.clone()]).unwrap();
+    let b = e.board().unwrap();
+    assert!(!b.zone_cutouts.contains_key(&u2), "absorbed zone cutout key must be removed");
+    assert_eq!(b.zone_cutouts.get(&u1).map(Vec::len), Some(2), "both cut-outs must be under surviving uuid");
+
+    let fill_has = |z_uuid: &str, layer: LayerId, x: f64, y: f64| -> bool {
+        let z = b.zones.iter().find(|z| z.uuid == z_uuid).unwrap();
+        let rings: Vec<Vec<P>> = z
+            .fills
+            .iter()
+            .filter(|(l, _)| *l == layer)
+            .map(|(_, pts)| pts.iter().map(|p| P::from(*p)).collect())
+            .collect();
+        !rings.is_empty() && contains(&Polys::from(rings), P::from(Point::mm(x, y)))
+    };
+    assert!(!fill_has(&u1, LayerId::F_CU, 13.0, 13.0), "first cut-out must punch fill after merge");
+    assert!(!fill_has(&u1, LayerId::F_CU, 53.0, 13.0), "absorbed cut-out must punch fill after merge");
+    assert!(fill_has(&u1, LayerId::F_CU, 25.0, 25.0), "copper outside cut-outs must be filled");
+
+    // Duplicate onto B.Cu and In1.Cu: cut-outs must be remapped to both target layers.
+    e.duplicate_zone(
+        std::slice::from_ref(&u1),
+        &["B.Cu".to_string(), "In1.Cu".to_string()],
+        None,
+    )
+    .unwrap();
+    let b = e.board().unwrap();
+    assert_eq!(b.zones.len(), 2);
+    let dup = &b.zones[1];
+    let dup_cutouts = b.zone_cutouts.get(&dup.uuid).expect("duplicated zone must have cut-outs");
+    assert_eq!(dup_cutouts.len(), 4, "2 cut-outs x 2 target layers = 4 entries");
+    let in1 = LayerId::from_name("In1.Cu").unwrap();
+    let dup_fill_has = |layer: LayerId, x: f64, y: f64| -> bool {
+        let rings: Vec<Vec<P>> = dup
+            .fills
+            .iter()
+            .filter(|(l, _)| *l == layer)
+            .map(|(_, pts)| pts.iter().map(|p| P::from(*p)).collect())
+            .collect();
+        !rings.is_empty() && contains(&Polys::from(rings), P::from(Point::mm(x, y)))
+    };
+    assert!(!dup_fill_has(LayerId::B_CU, 13.0, 13.0), "B.Cu duplicate must have first cut-out");
+    assert!(!dup_fill_has(LayerId::B_CU, 53.0, 13.0), "B.Cu duplicate must have second cut-out");
+    assert!(!dup_fill_has(in1, 13.0, 13.0), "In1.Cu duplicate must have first cut-out");
+    assert!(!dup_fill_has(in1, 53.0, 13.0), "In1.Cu duplicate must have second cut-out");
+    assert!(dup_fill_has(LayerId::B_CU, 25.0, 25.0), "B.Cu duplicate must be filled outside cut-outs");
+}
