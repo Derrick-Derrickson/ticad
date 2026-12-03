@@ -11,6 +11,7 @@ use crate::prefs::PrefsHandle;
 use crate::select_slots::SelectionSlotsHandle;
 use crate::selection::SelectionHandle;
 use crate::theme::ThemeHandle;
+use crate::tools::steps::ToolBackHandle;
 use crate::units::UnitsHandle;
 use crate::workspace::WorkspaceHandle;
 use crate::view_zoom::ViewHandle;
@@ -88,6 +89,7 @@ pub struct Registry {
     selection: SelectionHandle,
     select_slots: SelectionSlotsHandle,
     online_drc: OnlineDrcHandle,
+    tool_back: ToolBackHandle,
 }
 
 impl Default for Registry {
@@ -109,6 +111,7 @@ impl Default for Registry {
             selection: SelectionHandle::default(),
             select_slots: SelectionSlotsHandle::default(),
             online_drc: OnlineDrcHandle::default(),
+            tool_back: ToolBackHandle::default(),
         }
     }
 }
@@ -205,6 +208,11 @@ impl Registry {
     /// The per-session online DRC mode handle; clone into handlers or UI status readers.
     pub fn online_drc(&self) -> OnlineDrcHandle {
         self.online_drc.clone()
+    }
+
+    /// The tool step-back handle; clone into `tool.back` or attach an active tool stack.
+    pub fn tool_back(&self) -> ToolBackHandle {
+        self.tool_back.clone()
     }
 
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.

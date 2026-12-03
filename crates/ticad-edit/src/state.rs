@@ -103,6 +103,16 @@ impl EditorState {
         step
     }
 
+    /// Remove the last point or segment of the active tool without cancelling it (`tool.back`).
+    pub fn step_back(&mut self) -> ToolStep {
+        self.tools.step_back()
+    }
+
+    /// Current status bar hint line from the active tool (UIG-058).
+    pub fn status_hint(&self) -> Option<String> {
+        self.tools.status_hint()
+    }
+
     /// Pure-data preview geometry from the currently active tool.
     pub fn preview(&self) -> Overlay {
         self.tools.preview()
