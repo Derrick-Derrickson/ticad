@@ -30,7 +30,8 @@ impl CornerSmoothing {
         }
         match kind.as_str() {
             "chamfer" => Self::Chamfer(*r),
-            _ => Self::Fillet(*r),
+            "fillet" => Self::Fillet(*r),
+            _ => Self::None,
         }
     }
 }
@@ -100,7 +101,8 @@ pub fn smooth_ring(pts: &[P], mode: CornerSmoothing) -> Vec<P> {
             sweep += std::f64::consts::TAU;
         }
         a1 = a0 + sweep;
-        let k = circle_segments(rr).max(8) * (sweep.abs() / std::f64::consts::TAU) as usize + 2;
+        let k = ((circle_segments(rr) as f64 * sweep.abs() / std::f64::consts::TAU).ceil() as usize)
+            .max(2);
         for j in 0..=k {
             let ang = a0 + (a1 - a0) * j as f64 / k as f64;
             out.push(P::new(c.x + rr * ang.cos(), c.y + rr * ang.sin()));

@@ -124,12 +124,44 @@ fn req_rte_132_zone_corners_chamfered_and_filleted_by_set_amount() {
     assert!(fills_fillet[0][0].1.len() > 8);
     assert!(!filled_at(&fills_fillet[0], 0.2, 0.2), "filleted corner should be outside fill");
     assert!(filled_at(&fills_fillet[0], 0.5, 0.5), "point inside fillet arc should be inside fill");
-    assert!(fill_area_mm2(&fills_fillet[0]) > 98.0 && fill_area_mm2(&fills_fillet[0]) < 100.0);
+
+    let max_err_mm = 0.005; // MAX_ERR = 5 µm
+    let expected_area = 100.0 - 4.0 * (1.0 - std::f64::consts::FRAC_PI_4);
+    let area_tol = 2.0 * std::f64::consts::PI * 1.0 * max_err_mm;
+    let actual_area = fill_area_mm2(&fills_fillet[0]);
+    assert!(
+        (actual_area - expected_area).abs() < area_tol,
+        "fillet area {actual_area:.6} mm² differs from expected {expected_area:.6} mm² by more than {area_tol:.6} mm²"
+    );
+
+    // Every fill vertex on each corner arc must lie within MAX_ERR of radius 1 mm from its arc centre.
+    let corners = [
+        (0.0_f64, 0.0_f64, 1.0_f64, 1.0_f64),
+        (10.0, 0.0, 9.0, 1.0),
+        (10.0, 10.0, 9.0, 9.0),
+        (0.0, 10.0, 1.0, 9.0),
+    ];
+    for (kx, ky, cx, cy) in corners {
+        let mut arc_pts = 0usize;
+        for pt in &fills_fillet[0][0].1 {
+            let x = pt.x as f64 / MM_F;
+            let y = pt.y as f64 / MM_F;
+            if (x - kx).abs() <= 1.0 + 1e-6 && (y - ky).abs() <= 1.0 + 1e-6 {
+                let dist = (x - cx).hypot(y - cy);
+                assert!(
+                    (dist - 1.0).abs() <= max_err_mm,
+                    "corner ({kx},{ky}) vertex ({x:.6},{y:.6}) has radius {dist:.6} mm (expected 1.0 ± {max_err_mm})"
+                );
+                arc_pts += 1;
+            }
+        }
+        assert!(arc_pts >= 9, "corner ({kx},{ky}) only had {arc_pts} arc vertices (expected >= 9 for MAX_ERR)");
+    }
 
     // Direct check of smooth() arc geometry for 1 mm fillet on (0,0)-(10,0)-(10,10)-(0,10).
     let pts: Vec<P> = outline.iter().map(|p| P::from(*p)).collect();
     let smoothed = smooth(&pts, Some(&("fillet".into(), MM)));
-    assert!(smoothed.len() > 8);
+    assert!(smoothed.len() >= 36);
     assert_eq!(CornerSmoothing::from_zone(Some(&("fillet".into(), MM))), CornerSmoothing::Fillet(MM));
 }
 
@@ -158,78 +190,70 @@ fn smoothing_larger_than_edge_is_clamped() {
 
 #[test]
 fn matches_kicad_smoothing_on_corpus_zone() {
-    let path = corpus("stickhub/StickHub.kicad_pcb").expect("StickHub corpus board not found");
-    let (b, _) = ticad_model::load(&path).expect("load StickHub");
+    let path = corpus("cm5_minima/CM5_MINIMA_3.kicad_pcb").expect("cm5_minima corpus board not found");
+    let (b, _) = ticad_model::load(&path).expect("load CM5_MINIMA_3");
     let (zi, z) = b
         .zones
         .iter()
         .enumerate()
-        .find(|(_, z)| z.smoothing.is_some() && !z.fills.is_empty() && b.net_name(z.net) == "+1V8")
-        .expect("smoothed +1V8 zone on StickHub");
+        .find(|(_, z)| z.uuid == "6982730d-f914-45c3-b1d8-d359d85cdfb5")
+        .expect("smoothed M2_3V3 zone on CM5_MINIMA_3");
+    let r_nm = z.smoothing.as_ref().expect("smoothing").1 as f64;
+    assert!(r_nm >= 400_000.0, "expected >= 0.4 mm fillet radius, got {r_nm} nm");
 
     let (fills, _) = ticad_zone::fill_all(&b);
+    let layer = LayerId::F_CU;
     let our_polys = Polys::from(
         fills[zi]
             .iter()
+            .filter(|(l, _)| *l == layer)
             .map(|(_, pts)| pts.iter().map(|p| P::from(*p)).collect::<Vec<_>>())
             .collect::<Vec<_>>(),
     );
     let kicad_polys = Polys::from(
         z.fills
             .iter()
+            .filter(|(l, _)| *l == layer)
             .map(|(_, pts)| pts.iter().map(|p| P::from(*p)).collect::<Vec<_>>())
             .collect::<Vec<_>>(),
     );
 
-    // Rasterize both fills over the zone's bounding box on a 25 µm grid and compare IoU.
-    let mut min_x = f64::INFINITY;
-    let mut min_y = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    for r in &z.outline {
-        for p in r {
-            min_x = min_x.min(p.x as f64);
-            min_y = min_y.min(p.y as f64);
-            max_x = max_x.max(p.x as f64);
-            max_y = max_y.max(p.y as f64);
+    // Compare locally in a window around each outline corner using XOR area.
+    // An unsmoothed corner differs from a 0.5 mm fillet by ~0.0537 mm², and a 2-segment arc
+    // differs by ~0.0196 mm²; with MAX_ERR = 5 µm segmentation, XOR area per corner is < 0.005 mm².
+    let max_err_mm = 0.005;
+    let r_mm = r_nm / MM_F;
+    let corner_xor_tol_mm2 = std::f64::consts::FRAC_PI_2 * r_mm * max_err_mm;
+    let win_half = r_nm * 1.5;
+
+    let mut checked_corners = 0usize;
+    for corner in &z.outline[0] {
+        let cx = corner.x as f64;
+        let cy = corner.y as f64;
+        let win = Polys::from(vec![vec![
+            P::new(cx - win_half, cy - win_half),
+            P::new(cx + win_half, cy - win_half),
+            P::new(cx + win_half, cy + win_half),
+            P::new(cx - win_half, cy + win_half),
+        ]]);
+        let our_win = poly::intersection(our_polys.clone(), win.clone(), Rule::EvenOdd);
+        let kicad_win = poly::intersection(kicad_polys.clone(), win, Rule::EvenOdd);
+        if kicad_win.rings().is_empty() {
+            continue;
         }
+        checked_corners += 1;
+        let xor = poly::union(
+            poly::difference(our_win.clone(), kicad_win.clone(), Rule::EvenOdd),
+            poly::difference(kicad_win, our_win, Rule::EvenOdd),
+            Rule::EvenOdd,
+        );
+        let xor_area_mm2: f64 = xor.rings().iter().map(|r| poly::ring_area(r).abs()).sum::<f64>() / (MM_F * MM_F);
+        assert!(
+            xor_area_mm2 < corner_xor_tol_mm2,
+            "corner ({:.2}, {:.2}) XOR area {xor_area_mm2:.6} mm² exceeds tolerance {corner_xor_tol_mm2:.6} mm²",
+            cx / MM_F,
+            cy / MM_F,
+        );
     }
-    let step = 25_000.0; // 25 µm
-    let mut inter = 0usize;
-    let mut union = 0usize;
-    let in_polys = |polys: &Polys, pt: P| -> bool {
-        let mut inside = false;
-        for r in polys.rings() {
-            if pt_in_poly(pt, &r) {
-                inside = !inside;
-            }
-        }
-        inside
-    };
-    let mut y = min_y;
-    while y <= max_y {
-        let mut x = min_x;
-        while x <= max_x {
-            let pt = P::new(x, y);
-            let a = in_polys(&our_polys, pt);
-            let b_in = in_polys(&kicad_polys, pt);
-            if a && b_in {
-                inter += 1;
-            }
-            if a || b_in {
-                union += 1;
-            }
-            x += step;
-        }
-        y += step;
-    }
-    assert!(union > 0);
-    let iou = inter as f64 / union as f64;
-    let xor = poly::union(
-        poly::difference(our_polys.clone(), kicad_polys.clone(), Rule::EvenOdd),
-        poly::difference(kicad_polys, our_polys, Rule::EvenOdd),
-        Rule::EvenOdd,
-    );
-    let xor_area_mm2: f64 = xor.rings().iter().map(|r| poly::ring_area(r).abs()).sum::<f64>() / (MM_F * MM_F);
-    assert!(iou > 0.98, "raster IoU {iou:.4} too low (xor area {xor_area_mm2:.4} mm²)");
+    assert!(checked_corners >= 2, "expected at least 2 filled outline corners, got {checked_corners}");
 }
