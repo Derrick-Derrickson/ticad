@@ -51,8 +51,12 @@ const CASES: &[Case] = &[
     Case { id: "edit.undo", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
     Case { id: "grid.edit", pre: &["grid.add fine 0.1 0.2"], line: None },
+    Case { id: "grid.fast1", pre: &["grid.add fine 0.1 0.2"], line: Some("grid.fast1 fine") },
+    Case { id: "grid.fast2", pre: &["grid.add fine 0.1 0.2"], line: Some("grid.fast2 fine") },
     Case { id: "grid.move", pre: &["grid.add fine 0.1 0.2"], line: None },
+    Case { id: "grid.next", pre: &["grid.add fine 0.1 0.2"], line: Some("grid.next") },
     Case { id: "grid.override", pre: &["grid.add fine 0.1 0.2"], line: None },
+    Case { id: "grid.prev", pre: &["grid.add fine 0.1 0.2"], line: Some("grid.prev") },
     Case { id: "grid.remove", pre: &["grid.add fine 0.1 0.2"], line: None },
     Case { id: "grid.set", pre: &["grid.add fine 0.1 0.2"], line: None },
     Case { id: "group.add", pre: &["group.create pair {U1UUID} {R3UUID}"], line: Some("group.add pair {C9UUID}") },
@@ -117,7 +121,11 @@ const CASES: &[Case] = &[
     Case { id: "theme.delete", pre: &["theme.new my-dark standard-dark"], line: Some("theme.delete my-dark") },
     Case { id: "theme.export", pre: &[], line: Some("theme.export standard-dark {DIR}/theme_export.toml") },
     Case { id: "theme.import", pre: &["theme.export standard-dark {DIR}/theme_import.toml"], line: Some("theme.import {DIR}/theme_import.toml imported-dark") },
+    Case { id: "macro.stop", pre: &["macro.record"], line: None },
+    Case { id: "macro.save", pre: &["macro.record", "select.all", "macro.stop"], line: Some("macro.save {DIR}/macro.tl") },
+    Case { id: "macro.play", pre: &["macro.record", "place.move U1 x=12.5 y=30", "macro.stop", "macro.save {DIR}/macro_play.tl", "edit.undo"], line: Some("macro.play {DIR}/macro_play.tl") },
     Case { id: "inspect.distance", pre: &[], line: Some("inspect.distance {U1UUID} {R3UUID}") },
+    Case { id: "select.set", pre: &[], line: Some("select.set {U1UUID}") },
 ];
 
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.

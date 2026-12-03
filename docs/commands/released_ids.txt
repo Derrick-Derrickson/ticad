@@ -171,9 +171,13 @@ setup.origin
 setup.set
 grid.add
 grid.edit
+grid.fast1
+grid.fast2
 grid.move
+grid.next
 grid.override
 grid.overrides
+grid.prev
 grid.remove
 grid.set
 panel.show
@@ -184,6 +188,7 @@ select.filter_by
 select.inside_outline
 select.recall
 select.recall_add
+select.set
 select.store
 select.unconnected
 snap.angle
@@ -196,6 +201,10 @@ component.absorb
 component.explode
 route.drag
 drc.online_mode
+macro.record
+macro.stop
+macro.save
+macro.play
 inspect.distance
 shape.merge
 shape.subtract

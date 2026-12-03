@@ -69,7 +69,20 @@ pub fn registry_from_environment() -> Registry {
 /// The registry for `plugins`, with the plugins of its path and, when given, the `plugins`
 /// directory of `project` (the directory of the open board).
 pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option<&Path>) -> Registry {
+    build_registry_with_macro(plugins, project, None)
+}
+
+/// Like [`build_registry`], but preserves an existing [`crate::macro_rec::MacroHandle`] across
+/// `plugin.reload` so active macro recordings are not dropped.
+pub(crate) fn build_registry_with_macro(
+    plugins: &Arc<script::PluginState>,
+    project: Option<&Path>,
+    macro_rec: Option<crate::macro_rec::MacroHandle>,
+) -> Registry {
     let mut reg = Registry::new();
+    if let Some(handle) = macro_rec {
+        reg.set_macro_rec(handle);
+    }
     board::register(&mut reg).expect("board command family");
     corner::register(&mut reg).expect("outline corner command family");
     cutout::register(&mut reg).expect("cutout command family");
@@ -110,6 +123,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     rules::register(&mut reg).expect("rules exchange command family");
     crate::keymap::register(&mut reg).expect("keymap command family");
     crate::grid::register(&mut reg).expect("grid command family");
+    crate::grid_switch::register(&mut reg).expect("grid switch command family");
     crate::grid_types::register(&mut reg).expect("grid types command family");
     crate::prefs::register(&mut reg).expect("prefs command family");
     crate::rotation::register(&mut reg).expect("rotation command family");
@@ -119,6 +133,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     crate::online_drc::register(&mut reg).expect("online DRC command family");
     crate::measure_objects::register(&mut reg).expect("measure objects command");
     crate::tools::steps::register(&mut reg).expect("tool steps command family");
+    crate::macro_rec::register(&mut reg).expect("macro command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
     script::register_plugins(plugins, &mut reg, project);
     reg

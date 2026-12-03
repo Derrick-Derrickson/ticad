@@ -162,6 +162,8 @@ pub struct GridList {
     pub active: usize,
     pub overrides: BTreeMap<GridObjectType, String>,
     pub overrides_enabled: bool,
+    pub fast1: Option<String>,
+    pub fast2: Option<String>,
 }
 
 impl Default for GridList {
@@ -177,6 +179,8 @@ impl Default for GridList {
             active: 0,
             overrides: BTreeMap::new(),
             overrides_enabled: true,
+            fast1: None,
+            fast2: None,
         }
     }
 }
@@ -264,6 +268,11 @@ impl GridList {
                     *target = nn.clone();
                 }
             }
+            for slot in [&mut self.fast1, &mut self.fast2] {
+                if slot.as_deref() == Some(&old_name) {
+                    *slot = Some(nn.clone());
+                }
+            }
         }
         Ok(())
     }
@@ -276,6 +285,11 @@ impl GridList {
         let idx = self.index_of(name).ok_or_else(|| format!("unknown grid '{name}'"))?;
         self.grids.remove(idx);
         self.overrides.retain(|_, v| v != name);
+        for slot in [&mut self.fast1, &mut self.fast2] {
+            if slot.as_deref() == Some(name) {
+                *slot = None;
+            }
+        }
         if self.active >= self.grids.len() {
             self.active = self.grids.len() - 1;
         } else if self.active > idx {
@@ -310,6 +324,63 @@ impl GridList {
         let idx = self.index_of(name).ok_or_else(|| format!("unknown grid '{name}'"))?;
         self.active = idx;
         Ok(())
+    }
+
+    /// Advance the active grid to the next grid in the list, wrapping around at the end.
+    pub fn next_grid(&mut self) -> Option<&Grid> {
+        if self.grids.is_empty() {
+            return None;
+        }
+        self.active = (self.active + 1) % self.grids.len();
+        self.active_grid()
+    }
+
+    /// Step the active grid to the previous grid in the list, wrapping around at the start.
+    pub fn prev_grid(&mut self) -> Option<&Grid> {
+        if self.grids.is_empty() {
+            return None;
+        }
+        let len = self.grids.len();
+        self.active = (self.active + len - 1) % len;
+        self.active_grid()
+    }
+
+    fn fast_slot_mut(&mut self, slot: u8) -> Result<&mut Option<String>, String> {
+        match slot {
+            1 => Ok(&mut self.fast1),
+            2 => Ok(&mut self.fast2),
+            _ => Err(format!("invalid fast grid slot {slot} (expected 1 or 2)")),
+        }
+    }
+
+    fn fast_slot(&self, slot: u8) -> Result<&Option<String>, String> {
+        match slot {
+            1 => Ok(&self.fast1),
+            2 => Ok(&self.fast2),
+            _ => Err(format!("invalid fast grid slot {slot} (expected 1 or 2)")),
+        }
+    }
+
+    /// Assign or clear fast grid slot 1 or 2.
+    pub fn set_fast(&mut self, slot: u8, grid_name: Option<&str>) -> Result<(), String> {
+        if let Some(name) = grid_name
+            && self.index_of(name).is_none()
+        {
+            return Err(format!("unknown grid '{name}'"));
+        }
+        let target = self.fast_slot_mut(slot)?;
+        *target = grid_name.map(str::to_string);
+        Ok(())
+    }
+
+    /// Activate fast grid slot 1 or 2.
+    pub fn activate_fast(&mut self, slot: u8) -> Result<&Grid, String> {
+        let name = self
+            .fast_slot(slot)?
+            .clone()
+            .ok_or_else(|| format!("fast grid {slot} is not set"))?;
+        self.set_active(&name)?;
+        Ok(self.active_grid().expect("set_active validated index"))
     }
 
     /// Set or clear a per-object-type grid override.
@@ -357,6 +428,12 @@ impl GridList {
         if !self.overrides_enabled {
             m.insert("overrides_enabled".into(), Value::Bool(false));
         }
+        if let Some(ref f1) = self.fast1 {
+            m.insert("fast1".into(), Value::Str(f1.clone()));
+        }
+        if let Some(ref f2) = self.fast2 {
+            m.insert("fast2".into(), Value::Str(f2.clone()));
+        }
         Value::Map(m)
     }
 
@@ -382,11 +459,21 @@ impl GridList {
             Some(Value::Bool(b)) => *b,
             _ => true,
         };
+        let read_fast = |key: &str| -> Option<String> {
+            let Some(Value::Str(name)) = m.get(key) else {
+                return None;
+            };
+            grids.iter().any(|g| &g.name == name).then(|| name.clone())
+        };
+        let fast1 = read_fast("fast1");
+        let fast2 = read_fast("fast2");
         Some(GridList {
             grids,
             active: *active as usize,
             overrides,
             overrides_enabled,
+            fast1,
+            fast2,
         })
     }
 }

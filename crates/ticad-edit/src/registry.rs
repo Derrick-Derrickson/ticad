@@ -5,6 +5,7 @@ use crate::appearance::AppearanceHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::keymap::KeymapHandle;
 use crate::language::LanguageHandle;
+use crate::macro_rec::MacroHandle;
 use crate::online_drc::OnlineDrcHandle;
 use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
@@ -49,6 +50,8 @@ pub struct CommandSpec {
     pub read_only: bool,
     /// A long operation: the job system runs it off the calling thread with progress and cancel.
     pub long: bool,
+    /// Declared to act on the current selection (or enter a pick phase when empty, UIG-057).
+    pub acts_on_selection: bool,
     /// Where the command applies in context menus; `None` means never listed there.
     pub context: Option<crate::context::ContextSpec>,
 }
@@ -90,6 +93,7 @@ pub struct Registry {
     select_slots: SelectionSlotsHandle,
     online_drc: OnlineDrcHandle,
     tool_back: ToolBackHandle,
+    macro_rec: MacroHandle,
 }
 
 impl Default for Registry {
@@ -112,6 +116,7 @@ impl Default for Registry {
             select_slots: SelectionSlotsHandle::default(),
             online_drc: OnlineDrcHandle::default(),
             tool_back: ToolBackHandle::default(),
+            macro_rec: MacroHandle::default(),
         }
     }
 }
@@ -215,6 +220,15 @@ impl Registry {
         self.tool_back.clone()
     }
 
+    /// The macro recorder handle; clone into `EditorState::attach_macro` or `macro.*` commands.
+    pub fn macro_rec(&self) -> MacroHandle {
+        self.macro_rec.clone()
+    }
+
+    pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
+        self.macro_rec = handle;
+    }
+
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
     pub fn register(&mut self, spec: CommandSpec, handler: Handler) -> Result<(), String> {
         self.register_with(spec, handler, None)
@@ -304,6 +318,7 @@ impl Registry {
             };
             return self.invoke(engine, &last.id, last.params);
         }
+        let _invoke_guard = self.macro_rec.enter_invoke();
         // The command is one commit scope: its operations are one history entry titled with the
         // command, or none (rolled back) when it fails.
         // The entry is titled with the command's title and its canonical tl line, so two runs of
@@ -331,6 +346,9 @@ impl Registry {
             }
         }
         if !reply.is_error {
+            if !e.spec.id.starts_with("macro.") {
+                self.macro_rec.record_line(&line);
+            }
             if matches!(e.spec.id.as_str(), "board.open" | "board.new") {
                 self.repeat.clear();
                 self.select_slots.clear();

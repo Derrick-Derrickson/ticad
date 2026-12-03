@@ -6,11 +6,12 @@
 
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
-use crate::selection::SelectionHandle;
+use crate::selection::{board_contains_uuid, SelectionHandle};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use ticad_conn::Connectivity;
+use ticad_engine::command::Value;
 use ticad_engine::{Engine, Reply};
 use ticad_geom::index::via_layers;
 use ticad_geom::prim::{pt_in_poly, P};
@@ -439,6 +440,49 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             apply_selection(&selection, move || {
                 collect_unconnected(&board, idx.copper(), &conn)
             })
+        }),
+    )?;
+
+    let selection = r.selection();
+    let mut set_spec = select_spec(
+        "select.set",
+        "Set selection",
+        "Replace the current selection with the named objects (or clear if none are given).",
+        &["set", "items", "clear"],
+    );
+    set_spec.params = vec![
+        ParamSpec::optional("items", ParamType::Text, Value::Text(String::new()))
+            .rest()
+            .doc("Space-separated object UUIDs or footprint references (empty clears selection)."),
+    ];
+    r.register(
+        set_spec,
+        Box::new(move |e: &mut Engine, p| {
+            let raw = p.str("items").unwrap_or_default();
+            let tokens: Vec<&str> = raw.split_whitespace().collect();
+            if tokens.is_empty() {
+                selection.clear();
+                return Reply::text("selected 0 item(s)");
+            }
+            let snap = match e.snapshot() {
+                Ok(s) => s,
+                Err(err) => return Reply::error(format!("select.set: {}", err.0)),
+            };
+            let board = &snap.board;
+            let mut resolved = Vec::with_capacity(tokens.len());
+            for tok in tokens {
+                if board_contains_uuid(board, tok) {
+                    resolved.push(tok.to_string());
+                } else if let Some(fp) = board.footprints.iter().find(|f| f.reference == tok) {
+                    resolved.push(fp.uuid.clone());
+                } else {
+                    return Reply::error(format!("select.set: unknown item '{tok}'"));
+                }
+            }
+            let resolved = dedup_preserve_order(resolved);
+            let count = resolved.len();
+            selection.replace(resolved);
+            Reply::text(format!("selected {count} item(s)"))
         }),
     )?;
 
