@@ -107,7 +107,13 @@ impl Selection {
         self.filter = None;
     }
 
-    fn allows(&self, id: &str) -> bool {
+    /// Clone the active selection filter hook, if one is installed.
+    pub fn filter_hook(&self) -> Option<SelectionFilter> {
+        self.filter.clone()
+    }
+
+    /// Return `true` if `id` is allowed by the active selection filter hook.
+    pub fn allows(&self, id: &str) -> bool {
         self.filter.as_ref().is_none_or(|f| f(id))
     }
 

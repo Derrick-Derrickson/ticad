@@ -77,6 +77,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         selection: SelectionState::NonEmpty,
         ..Default::default()
     });
+    s.acts_on_selection = true;
     s.params = vec![
         ParamSpec::required("items", ParamType::Text)
             .rest()
