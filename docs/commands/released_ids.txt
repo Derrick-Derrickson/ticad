@@ -169,6 +169,7 @@ edit.unlock
 setup.get
 setup.origin
 setup.set
+setup.sizes
 grid.add
 grid.edit
 grid.fast1

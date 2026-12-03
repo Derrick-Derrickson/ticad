@@ -15,6 +15,7 @@ pub mod clipboard;
 pub mod component;
 pub mod corner;
 pub mod cutout;
+pub mod defaults;
 pub mod duplicate;
 pub mod edit;
 pub mod group;
@@ -118,6 +119,7 @@ pub(crate) fn build_registry_with_macro(
     stack_thickness::register(&mut reg).expect("stack thickness command family");
     layers::register(&mut reg).expect("layer and origin command family");
     setup::register(&mut reg).expect("setup command family");
+    defaults::register(&mut reg).expect("defaults command family");
     shape::register(&mut reg).expect("shape boolean command family");
     lock::register(&mut reg).expect("lock command family");
     rules::register(&mut reg).expect("rules exchange command family");
