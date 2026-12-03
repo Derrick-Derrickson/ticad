@@ -10,6 +10,7 @@ use crate::macro_rec::MacroHandle;
 use crate::online_drc::OnlineDrcHandle;
 use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
+use crate::select_connected::SelectConnectedHandle;
 use crate::select_slots::SelectionSlotsHandle;
 use crate::selection::SelectionHandle;
 use crate::theme::ThemeHandle;
@@ -91,6 +92,7 @@ pub struct Registry {
     generation: u64,
     view: ViewHandle,
     selection: SelectionHandle,
+    select_connected: SelectConnectedHandle,
     select_slots: SelectionSlotsHandle,
     online_drc: OnlineDrcHandle,
     tool_back: ToolBackHandle,
@@ -115,6 +117,7 @@ impl Default for Registry {
             generation: next_registry_gen(),
             view: ViewHandle::default(),
             selection: SelectionHandle::default(),
+            select_connected: SelectConnectedHandle::default(),
             select_slots: SelectionSlotsHandle::default(),
             online_drc: OnlineDrcHandle::default(),
             tool_back: ToolBackHandle::default(),
@@ -211,6 +214,11 @@ impl Registry {
     /// The selection memory slots handle; clone the handle into handlers that store or recall slots.
     pub fn select_slots(&self) -> SelectionSlotsHandle {
         self.select_slots.clone()
+    }
+
+    /// The progressive connected-copper selection state handle.
+    pub fn select_connected(&self) -> SelectConnectedHandle {
+        self.select_connected.clone()
     }
 
     /// The per-session online DRC mode handle; clone into handlers or UI status readers.
@@ -359,6 +367,7 @@ impl Registry {
             }
             if matches!(e.spec.id.as_str(), "board.open" | "board.new") {
                 self.repeat.clear();
+                self.select_connected.clear();
                 self.select_slots.clear();
                 self.selection.clear();
             } else if !e.spec.read_only && crate::repeat::is_repeatable(&e.spec.id) {

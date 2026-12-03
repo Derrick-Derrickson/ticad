@@ -188,6 +188,7 @@ panel.show
 workspace.reset
 select.all
 select.all_on_layer
+select.connected
 select.filter_by
 select.inside_outline
 select.recall
