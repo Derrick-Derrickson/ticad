@@ -68,6 +68,7 @@ query.probe
 query.unrouted
 region.add
 region.bend_line
+room.move
 route.abort
 route.arc_radius
 route.auto
@@ -308,3 +309,4 @@ align.to_grid
 array.rect
 array.polar
 via.array
+via.fence

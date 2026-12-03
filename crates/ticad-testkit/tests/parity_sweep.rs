@@ -87,6 +87,7 @@ const CASES: &[Case] = &[
     Case { id: "place.flip", pre: &[], line: Some("place.flip U1 axis=left-right") },
     Case { id: "place.table", pre: &[], line: Some("place.table {DIR}/positions.csv") },
     Case { id: "region.bend_line", pre: &["region.add flex_tail flex 10,10,40,30"], line: None },
+    Case { id: "room.move", pre: &["area.add room F.Cu 2,2 8,8 name=RF class=Analog"], line: Some("room.move RF 5,10") },
     Case { id: "route.auto", pre: &["route.begin {P0} layer=F.Cu width=0.25"], line: Some("route.auto {P1}") },
     Case { id: "route.commit", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: None },
     Case { id: "route.drag", pre: &[], line: Some("route.drag {T0} 0.05,0.05 mode=ignore") },

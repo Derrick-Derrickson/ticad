@@ -81,6 +81,7 @@ pub mod handle;
 pub mod journal_writer;
 pub mod outline;
 pub mod pipeline;
+pub mod room_move;
 pub mod setup;
 pub mod shape_boolean;
 pub mod silk;
@@ -868,7 +869,10 @@ impl Engine {
         let rn = &conn.ratsnest;
         let mut o = format!("{} unrouted connections\n", rn.len());
         for e in rn.iter().take(limit) {
-            let _ = writeln!(o, "[{}] {} -> {} ({:.2} mm)", b.net_name(e.net), self.anchor_name(b, e.a_item, e.a), self.anchor_name(b, e.b_item, e.b), e.length / 1e6);
+            let a = self.anchor_name(b, e.a_item, e.a);
+            let b_name = self.anchor_name(b, e.b_item, e.b);
+            let (first, second) = if a <= b_name { (a, b_name) } else { (b_name, a) };
+            let _ = writeln!(o, "[{}] {} -> {} ({:.2} mm)", b.net_name(e.net), first, second, e.length / 1e6);
         }
         if rn.len() > limit {
             let _ = writeln!(o, "... {} more", rn.len() - limit);
@@ -1409,6 +1413,89 @@ impl Engine {
                 let n = ops.len();
                 match e.apply(ops) {
                     Ok(()) => Reply::text(format!("dragged: {n} operation(s) applied")),
+                    Err(err) => Reply::error(err.0),
+                }
+            },
+        )
+    }
+
+    /// Place rows of ground vias along both sides of a selected route or net, applying all
+    /// placed vias and their generated group as one undoable commit.
+    pub fn via_fence_reply(
+        &mut self,
+        target: &str,
+        ground_net: &str,
+        offset: Nm,
+        pitch: Nm,
+        via_size: Option<Nm>,
+        via_drill: Option<Nm>,
+    ) -> Reply {
+        if self.route.is_some() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let target_trimmed = target.trim();
+        if target_trimmed.is_empty() {
+            return Reply::error("via.fence: target track UUID or net name must not be empty");
+        }
+        let net_trimmed = ground_net.trim();
+        if net_trimmed.is_empty() {
+            return Reply::error("via.fence: ground net name must not be empty");
+        }
+        let snap = match self.snapshot() {
+            Ok(s) => s,
+            Err(e) => return Reply::error(e.0),
+        };
+        let rev = snap.rev;
+        let is_net = snap.board.net(target_trimmed).is_some();
+        let target_owned = target_trimmed.to_owned();
+        let track_uuids: Vec<String> = if is_net {
+            Vec::new()
+        } else {
+            target_trimmed
+                .split(|c: char| c.is_whitespace() || c == ',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        };
+        let opts = ticad_route::fence::FenceOptions {
+            ground_net: net_trimmed.to_owned(),
+            offset,
+            pitch,
+            via_size,
+            via_drill,
+            layers: None,
+        };
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || {
+                route_job_uuids(caller, rev, || {
+                    let ft = if is_net {
+                        ticad_route::fence::FenceTarget::Net(&target_owned)
+                    } else {
+                        ticad_route::fence::FenceTarget::Tracks(&track_uuids)
+                    };
+                    ticad_route::fence::fence(&snap, ft, &opts)
+                })
+            },
+            move |e, res| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && e.route.is_none();
+                if !same_board {
+                    return Reply::error("the board changed while via.fence ran, so nothing was changed: run via.fence again");
+                }
+                let res = match res {
+                    Ok(r) => r,
+                    Err(err) => return Reply::error(err.0),
+                };
+                if res.ops.is_empty() {
+                    return Reply::text(format!("placed 0 fence vias ({} skipped)", res.skipped));
+                }
+                let placed = res.placed;
+                let skipped = res.skipped;
+                let group_name = res.group.name;
+                match e.apply(res.ops) {
+                    Ok(()) => Reply::text(format!(
+                        "placed {placed} fence via(s) in group '{group_name}' ({skipped} skipped)"
+                    )),
                     Err(err) => Reply::error(err.0),
                 }
             },

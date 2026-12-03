@@ -237,6 +237,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "zone.add" => Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110"),
         "zone.keepout" => Params::new().text("layers", "F.Cu").text("settings", "tracks=no"),
         "area.add" => Params::new().text("kind", "keepout").text("layers", "F.Cu").text("settings", "tracks=no"),
+        "room.move" => {
+            let r = e.invoke("area.add", Params::new().text("kind", "room").text("layers", "F.Cu").text("settings", "2,2 8,8 name=RF class=Analog"));
+            assert!(!r.is_error, "setup area.add room: {}", r.text);
+            Params::new().text("room", "RF").text("offset", "5,10")
+        }
         "variant.add" => Params::new().text("name", "Production"),
         "variant.remove" | "variant.select" => {
             let r = e.invoke("variant.add", Params::new().text("name", "Production"));
@@ -497,6 +502,22 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "route.drag" => {
             let t0 = first_track(e).uuids[0].clone();
             Params::new().text("item", &t0).text("delta", "0.05,0.05").text("mode", "ignore")
+        }
+        "via.fence" => {
+            let ft = first_track(e);
+            let t0 = ft.uuids[0].clone();
+            let b = e.board().unwrap();
+            let ground = b
+                .nets
+                .iter()
+                .find(|n| !n.is_empty() && *n != &ft.net)
+                .cloned()
+                .unwrap_or(ft.net);
+            Params::new()
+                .text("target", &t0)
+                .text("net", &ground)
+                .with("offset", EValue::Length(1_500_000))
+                .with("pitch", EValue::Length(2_500_000))
         }
         "macro.play" => {
             let path = dir.join("one_commit_macro.tl");

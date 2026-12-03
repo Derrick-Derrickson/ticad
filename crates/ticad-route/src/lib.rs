@@ -10,6 +10,7 @@ pub mod auto;
 pub mod contour;
 pub mod corner;
 pub mod drag;
+pub mod fence;
 pub mod finish;
 pub mod limits_net;
 pub mod line;

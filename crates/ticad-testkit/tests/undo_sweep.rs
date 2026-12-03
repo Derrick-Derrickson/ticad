@@ -161,6 +161,7 @@ const CASES: &[Case] = &[
     Case { id: "group.leave", setup: &[GROUP, "group.enter pair"], line: "group.leave", setup_may_refuse: false },
     Case { id: "group.move", setup: &[GROUP], line: "group.move pair 1 2", setup_may_refuse: false },
     Case { id: "group.remove", setup: &[GROUP], line: "group.remove pair {U1}", setup_may_refuse: false },
+    Case { id: "room.move", setup: &["area.add room F.Cu 2,2 8,8 name=RF class=Analog"], line: "room.move RF 5,10", setup_may_refuse: false },
     Case { id: "netgroup.define", setup: &[], line: "netgroup.define DDR_DQ {N0},{N1}", setup_may_refuse: false },
     Case { id: "clearance.clear_pair", setup: &["clearance.set_pair via track 0.3mm"], line: "clearance.clear_pair via track", setup_may_refuse: false },
     Case { id: "matched.delete", setup: &[NET_GROUP_BUS, MATCHED_BUS], line: "matched.delete wf_bus", setup_may_refuse: false },
@@ -196,6 +197,7 @@ const CASES: &[Case] = &[
     Case { id: "variant.remove", setup: &[VARIANT], line: "variant.remove Production", setup_may_refuse: false },
     Case { id: "variant.select", setup: &[VARIANT], line: "variant.select Production", setup_may_refuse: false },
     Case { id: "variant.set", setup: &[VARIANT, "variant.select Production"], line: "variant.set {R0} fitted=no", setup_may_refuse: false },
+    Case { id: "via.fence", setup: &[], line: "via.fence {T0} {N1} offset=1.5 pitch=2.5", setup_may_refuse: false },
     Case { id: "setup.import", setup: &["board.save {DIR}/import_src.kicad_pcb", "setup.sizes add track 0.77mm"], line: "setup.import {DIR}/import_src.kicad_pcb defaults", setup_may_refuse: false },
     Case { id: "macro.play", setup: &[], line: "macro.play {MACRO}", setup_may_refuse: false },
 ];
