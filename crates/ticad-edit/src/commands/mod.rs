@@ -164,6 +164,7 @@ pub(crate) fn build_registry_with_macro(
     crate::grid_types::register(&mut reg).expect("grid types command family");
     crate::prefs::register(&mut reg).expect("prefs command family");
     crate::prefs_profiles::register(&mut reg).expect("prefs profiles command family");
+    crate::query::register(&mut reg).expect("query selection command family");
     crate::rotation::register(&mut reg).expect("rotation command family");
     crate::select_slots::register(&mut reg).expect("selection slots command family");
     crate::select_filter::register(&mut reg).expect("select filter command family");

@@ -212,6 +212,8 @@ view.preset_export
 view.preset_import
 view.preset_list
 view.preset_save
+select.query
+filter.query
 panel.show
 workspace.reset
 select.all

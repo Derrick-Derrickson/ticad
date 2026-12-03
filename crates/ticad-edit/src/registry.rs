@@ -13,6 +13,7 @@ use crate::origin::RelativeOriginHandle;
 use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
 use crate::prefs_profiles::ProfileStoreHandle;
+use crate::query::QueryFilterHandle;
 use crate::select_connected::SelectConnectedHandle;
 use crate::select_filter::SelectFilterHandle;
 use crate::select_slots::SelectionSlotsHandle;
@@ -138,6 +139,7 @@ pub struct Registry {
     select_connected: SelectConnectedHandle,
     select_filter: SelectFilterHandle,
     select_slots: SelectionSlotsHandle,
+    query_filter: QueryFilterHandle,
     online_drc: OnlineDrcHandle,
     tool_back: ToolBackHandle,
     layer_change: LayerChangeHandle,
@@ -171,6 +173,7 @@ impl Default for Registry {
             select_connected: SelectConnectedHandle::default(),
             select_filter,
             select_slots: SelectionSlotsHandle::default(),
+            query_filter: QueryFilterHandle::default(),
             online_drc: OnlineDrcHandle::default(),
             tool_back: ToolBackHandle::default(),
             layer_change: LayerChangeHandle::default(),
@@ -284,6 +287,11 @@ impl Registry {
     /// The active selection handle; clone the handle into handlers that read or update selection.
     pub fn selection(&self) -> SelectionHandle {
         self.selection.clone()
+    }
+
+    /// The active query filter handle; clone into handlers that read or update the query filter.
+    pub fn query_filter(&self) -> QueryFilterHandle {
+        self.query_filter.clone()
     }
 
     /// The selection memory slots handle; clone the handle into handlers that store or recall slots.

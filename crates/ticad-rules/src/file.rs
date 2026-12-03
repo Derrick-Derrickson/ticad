@@ -539,6 +539,7 @@ fn expr_text(e: &Expr) -> String {
                 format!("{v}")
             }
         }
+        Expr::Bool(b) => b.to_string(),
         Expr::Prop(t, n) => format!("{}{n}", target_text(*t)),
         Expr::Call(t, n, args) => {
             let args: Vec<String> = args.iter().map(expr_text).collect();

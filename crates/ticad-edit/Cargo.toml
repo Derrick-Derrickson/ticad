@@ -19,6 +19,7 @@ toml = "0.8"
 ticad-rules = { path = "../ticad-rules" }
 ticad-project = { path = "../ticad-project" }
 ticad-geom = { path = "../ticad-geom" }
+rayon = "1"
 
 [dev-dependencies]
 ticad-mcp = { path = "../ticad-mcp" }
