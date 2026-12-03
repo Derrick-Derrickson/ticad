@@ -73,6 +73,7 @@ pub struct StatusBarState {
     pub software_renderer: bool,
     pub transient: Option<TransientMessage>,
     pub jobs: Vec<JobProgress>,
+    pub show_menubar_hint: bool,
 }
 
 impl Default for StatusBarState {
@@ -92,6 +93,7 @@ impl Default for StatusBarState {
             software_renderer: false,
             transient: None,
             jobs: Vec::new(),
+            show_menubar_hint: false,
         }
     }
 }
@@ -266,6 +268,20 @@ impl StatusBarState {
                         .font(tokens.text_small.clone())
                         .color(tokens.fg_text),
                 );
+            }
+
+            // Menubar restore hint (UIG-010: shown while menubar is hidden until restored once)
+            if self.show_menubar_hint {
+                let hint = crate::tr!(
+                    "status-show-menubar-hint",
+                    context: "Status bar hint shown when the menu bar is hidden"
+                );
+                let resp = ui.label(
+                    RichText::new(&hint)
+                        .font(tokens.text_small.clone())
+                        .color(tokens.fg_text),
+                );
+                crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &hint);
             }
 
             // Right-aligned indicators and background job progress (UIG-024, UIG-110)

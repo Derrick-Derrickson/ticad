@@ -161,6 +161,7 @@ pub(crate) fn canvas_ui(
     state: &mut ShellState,
     canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     overlay_slot: &mut Option<CanvasOverlaySlot>,
+    suppress_tool_keys: bool,
 ) -> CanvasFrameOutput {
     let rect = ui.available_rect_before_wrap();
     let ppp = ui.ctx().pixels_per_point();
@@ -279,7 +280,15 @@ pub(crate) fn canvas_ui(
     }
 
     // Dispatch pointer and keyboard events through the view transform to the active tool.
-    dispatch_tool_events(ui, &response, rect, viewport, &events, state);
+    dispatch_tool_events(
+        ui,
+        &response,
+        rect,
+        viewport,
+        &events,
+        state,
+        suppress_tool_keys,
+    );
 
     let view = state.snapshot.as_ref().map(|snap| {
         let req = ViewRequest {
@@ -412,6 +421,7 @@ fn dispatch_tool_events(
     viewport: ViewportSize,
     events: &[egui::Event],
     state: &mut ShellState,
+    suppress_tool_keys: bool,
 ) {
     let modifiers = map_modifiers(ui.input(|i| i.modifiers));
     let pointer_on_canvas = ui.rect_contains_pointer(rect);
@@ -474,7 +484,7 @@ fn dispatch_tool_events(
                 pressed: true,
                 modifiers: ev_mods,
                 ..
-            } if response.has_focus() => {
+            } if response.has_focus() && !suppress_tool_keys => {
                 if let Some(mapped) = map_key(*key)
                     && let Some(snap) = &state.snapshot
                 {
