@@ -350,6 +350,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "setup.set" => Params::new().text("name", "sheet.size").text("value", "A3 portrait"),
         "setup.origin" => Params::new().text("kind", "drill").text("at", "10,20"),
         "setup.sizes" => Params::new().text("action", "add").text("kind", "track").text("value", "0.25mm"),
+        "setup.import" => {
+            let src = dir.join("import_src.kicad_pcb");
+            std::fs::write(&src, "(kicad_pcb (version 20240108) (generator \"pcbnew\") (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal)) (setup (pad_to_mask_clearance 0.12)) (net 0 \"\"))").unwrap();
+            Params::new().text("file", src.to_str().unwrap()).text("categories", "rules")
+        }
         "text.add" => Params::new().text("text", "REV A"),
         "table.add" => Params::new().text("rows", "2").text("cols", "2"),
         "table.add_generated" => Params::new().text("source", "stack"),

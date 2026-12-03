@@ -3,6 +3,7 @@
 //! Later set-up tasks add operations in their own files of this module.
 
 pub mod defaults;
+pub mod import;
 pub mod layer_content;
 pub mod symmetry;
 pub mod template;

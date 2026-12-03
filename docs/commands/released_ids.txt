@@ -170,6 +170,7 @@ edit.rotate_by
 edit.rotation_step
 edit.unlock
 setup.get
+setup.import
 setup.origin
 setup.set
 setup.sizes
