@@ -16,8 +16,9 @@ use crate::selection::SelectionHandle;
 use crate::theme::ThemeHandle;
 use crate::tools::steps::ToolBackHandle;
 use crate::units::UnitsHandle;
-use crate::workspace::WorkspaceHandle;
 use crate::view_zoom::ViewHandle;
+use crate::vis_presets::VisPresetsHandle;
+use crate::workspace::WorkspaceHandle;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use ticad_engine::command::{Dispatch, Params};
@@ -88,6 +89,7 @@ pub struct Registry {
     prefs: PrefsHandle,
     theme: ThemeHandle,
     language: LanguageHandle,
+    vis_presets: VisPresetsHandle,
     workspace: WorkspaceHandle,
     generation: u64,
     view: ViewHandle,
@@ -113,6 +115,7 @@ impl Default for Registry {
             prefs: PrefsHandle::default(),
             theme: ThemeHandle::default(),
             language: LanguageHandle::default(),
+            vis_presets: VisPresetsHandle::default(),
             workspace: WorkspaceHandle::default(),
             generation: next_registry_gen(),
             view: ViewHandle::default(),
@@ -189,6 +192,11 @@ impl Registry {
     /// The application UI language preference; clone the handle into handlers that switch language.
     pub fn language(&self) -> LanguageHandle {
         self.language.clone()
+    }
+
+    /// The layer visibility presets store; clone the handle into handlers that apply or save presets.
+    pub fn vis_presets(&self) -> VisPresetsHandle {
+        self.vis_presets.clone()
     }
 
     /// The workspace handle; clone into handlers that show panels or reset the layout.
