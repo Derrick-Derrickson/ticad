@@ -592,12 +592,13 @@ fn rotate_one(b: &Board, kind: ItemKind, uuid: &str, deg: f64, pivot: Point) -> 
     Op::Replace(item)
 }
 
-/// Build operations for one commit to move `selection` (UUIDs) according to `target`.
-pub fn move_items(
+/// Build operations for one commit to move `selection` (UUIDs) according to `target`,
+/// returning the operations and any items partly outside a moved room that stayed in place.
+pub fn move_items_with_report(
     snapshot: &Snapshot,
     selection: &[String],
     target: MoveTarget,
-) -> Result<Vec<Op>, EngineError> {
+) -> Result<(Vec<Op>, Vec<String>), EngineError> {
     let b = &snapshot.board;
     let targets = collect_targets(b, selection)?;
     let delta = match target {
@@ -611,11 +612,64 @@ pub fn move_items(
             pos - anchor
         }
     };
-    let mut ops: Vec<Op> = targets
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut expanded: Vec<(ItemKind, String)> = Vec::new();
+    let mut partly_outside: Vec<String> = Vec::new();
+    let mut seen_outside: HashSet<String> = HashSet::new();
+
+    let push = |kind: ItemKind,
+                uuid: &str,
+                seen: &mut HashSet<String>,
+                expanded: &mut Vec<(ItemKind, String)>|
+     -> Result<(), EngineError> {
+        if !seen.insert(uuid.to_owned()) {
+            return Ok(());
+        }
+        if is_locked(b, uuid) {
+            return Err(EngineError(format!(
+                "{} is locked",
+                describe_item(b, Some(kind), uuid)
+            )));
+        }
+        expanded.push((kind, uuid.to_owned()));
+        Ok(())
+    };
+
+    let areas = targets
+        .iter()
+        .any(|(k, u)| *k == ItemKind::Zone && b.rooms.contains_key(u))
+        .then(|| b.areas());
+
+    for (kind, uuid) in &targets {
+        push(*kind, uuid, &mut seen, &mut expanded)?;
+        if *kind == ItemKind::Zone
+            && let Some(ref area_list) = areas
+            && let Some(room) = area_list.iter().find(|a| a.uuid == *uuid && a.room.is_some())
+        {
+            let contents = crate::room_move::collect_room_contents(b, room);
+            for u in contents.components {
+                push(ItemKind::Footprint, &u, &mut seen, &mut expanded)?;
+            }
+            for u in contents.tracks {
+                push(ItemKind::Track, &u, &mut seen, &mut expanded)?;
+            }
+            for u in contents.vias {
+                push(ItemKind::Via, &u, &mut seen, &mut expanded)?;
+            }
+            for u in contents.partly_outside {
+                if seen_outside.insert(u.clone()) {
+                    partly_outside.push(u);
+                }
+            }
+        }
+    }
+
+    let mut ops: Vec<Op> = expanded
         .iter()
         .map(|(kind, uuid)| move_one(b, *kind, uuid, delta))
         .collect();
-    let moved_zones: Vec<&str> = targets
+    let moved_zones: Vec<&str> = expanded
         .iter()
         .filter(|(k, u)| *k == ItemKind::Zone && b.zone_cutouts.contains_key(u))
         .map(|(_, u)| u.as_str())
@@ -633,7 +687,16 @@ pub fn move_items(
         }
         ops.push(Op::SetBoardPart(BoardPart::ZoneCutouts(cutouts)));
     }
-    Ok(ops)
+    Ok((ops, partly_outside))
+}
+
+/// Build operations for one commit to move `selection` (UUIDs) according to `target`.
+pub fn move_items(
+    snapshot: &Snapshot,
+    selection: &[String],
+    target: MoveTarget,
+) -> Result<Vec<Op>, EngineError> {
+    move_items_with_report(snapshot, selection, target).map(|(ops, _)| ops)
 }
 
 /// Build operations for one commit to rotate `selection` (UUIDs) by `angle_deg` degrees

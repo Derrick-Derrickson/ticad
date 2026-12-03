@@ -565,7 +565,7 @@ fn edges(ring: &[P]) -> impl Iterator<Item = (P, P)> + '_ {
 }
 
 /// A shape overlaps the region: one of its points is inside, or an edge touches the outline.
-fn overlaps(outline: &[Vec<Point>], shape: &[Point]) -> bool {
+pub fn overlaps(outline: &[Vec<Point>], shape: &[Point]) -> bool {
     let rings = to_rings(outline);
     let s: Vec<P> = shape.iter().map(|&p| q(p)).collect();
     if s.is_empty() || rings.is_empty() {
@@ -624,7 +624,7 @@ fn ring_within(a: &[P], rings: &[Vec<P>]) -> bool {
 
 /// A shape lies inside the region: its outline lies in the region, and no hole of the region
 /// lies inside the shape (a shape around a hole would otherwise cover the hole's interior).
-pub(crate) fn within(outline: &[Vec<Point>], shape: &[Point]) -> bool {
+pub fn within(outline: &[Vec<Point>], shape: &[Point]) -> bool {
     let rings = to_rings(outline);
     let s: Vec<P> = shape.iter().map(|&p| q(p)).collect();
     if s.is_empty() || rings.is_empty() {
@@ -639,6 +639,6 @@ pub(crate) fn within(outline: &[Vec<Point>], shape: &[Point]) -> bool {
 
 /// The point lies in the closed region bounded by `outline` (its holes excluded); a point on
 /// the outline counts as inside.
-pub(crate) fn outline_contains(outline: &[Vec<Point>], p: Point) -> bool {
+pub fn outline_contains(outline: &[Vec<Point>], p: Point) -> bool {
     region_side(q(p), &to_rings(outline)) != Side::Outside
 }

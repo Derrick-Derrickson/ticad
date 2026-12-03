@@ -36,6 +36,7 @@ pub mod history;
 pub mod netlist;
 pub mod object;
 pub mod outline;
+pub mod room;
 pub mod rules;
 pub mod route;
 pub mod route_drag;
@@ -129,6 +130,7 @@ pub(crate) fn build_registry_with_macro(
     zone_cutout::register(&mut reg).expect("zone cutout command");
     zone_edit::register(&mut reg).expect("zone edit command family");
     area::register(&mut reg).expect("area command family");
+    room::register(&mut reg).expect("room command family");
     convert::register(&mut reg).expect("convert command family");
     variant::register(&mut reg).expect("variant command family");
     vertex::register(&mut reg).expect("vertex command family");

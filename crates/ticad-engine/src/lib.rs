@@ -81,6 +81,7 @@ pub mod handle;
 pub mod journal_writer;
 pub mod outline;
 pub mod pipeline;
+pub mod room_move;
 pub mod setup;
 pub mod shape_boolean;
 pub mod silk;
