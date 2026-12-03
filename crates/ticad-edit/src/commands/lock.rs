@@ -59,6 +59,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("edit_lock".into());
     s.example = Some("edit.lock U1".into());
     s.context = Some(ctx.clone());
+    s.acts_on_selection = true;
     s.params = vec![items_param()];
     r.register(s, Box::new(|e, p| reply(set_lock(e, p.str("items").unwrap_or(""), true))))?;
 
@@ -71,6 +72,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("edit_unlock".into());
     s.example = Some("edit.unlock U1".into());
     s.context = Some(ctx);
+    s.acts_on_selection = true;
     s.params = vec![items_param()];
     r.register(s, Box::new(|e, p| reply(set_lock(e, p.str("items").unwrap_or(""), false))))?;
 
