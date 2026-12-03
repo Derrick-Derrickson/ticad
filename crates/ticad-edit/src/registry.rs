@@ -20,6 +20,7 @@ use crate::workspace::WorkspaceHandle;
 use crate::view_zoom::ViewHandle;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use ticad_engine::command::{Dispatch, Params};
 use ticad_engine::{Engine, Reply};
 
@@ -77,9 +78,44 @@ fn next_registry_gen() -> u64 {
     NEXT_REGISTRY_GEN.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Shared, thread-safe snapshot of registered command specs and aliases.
+#[derive(Clone, Debug, Default)]
+pub struct CommandCatalog {
+    specs: BTreeMap<String, CommandSpec>,
+    aliases: BTreeMap<String, String>,
+}
+
+/// Handle to the registry's command catalog, safe to capture in command handlers.
+#[derive(Clone, Debug, Default)]
+pub struct CommandCatalogHandle(Arc<Mutex<CommandCatalog>>);
+
+impl CommandCatalogHandle {
+    pub fn contains(&self, id_or_alias: &str) -> bool {
+        let cat = self.0.lock().unwrap();
+        cat.specs.contains_key(id_or_alias) || cat.aliases.contains_key(id_or_alias)
+    }
+
+    pub fn get(&self, id_or_alias: &str) -> Option<CommandSpec> {
+        let cat = self.0.lock().unwrap();
+        cat.specs
+            .get(id_or_alias)
+            .or_else(|| cat.aliases.get(id_or_alias).and_then(|c| cat.specs.get(c)))
+            .cloned()
+    }
+
+    fn insert(&self, spec: &CommandSpec) {
+        let mut cat = self.0.lock().unwrap();
+        for a in &spec.aliases {
+            cat.aliases.insert(a.clone(), spec.id.clone());
+        }
+        cat.specs.insert(spec.id.clone(), spec.clone());
+    }
+}
+
 pub struct Registry {
     entries: BTreeMap<String, Entry>,
     aliases: BTreeMap<String, String>,
+    catalog: CommandCatalogHandle,
     units: UnitsHandle,
     repeat: crate::repeat::RepeatState,
     appearance: AppearanceHandle,
@@ -105,6 +141,7 @@ impl Default for Registry {
         Self {
             entries: BTreeMap::new(),
             aliases: BTreeMap::new(),
+            catalog: CommandCatalogHandle::default(),
             units: UnitsHandle::default(),
             repeat: crate::repeat::RepeatState::default(),
             appearance: AppearanceHandle::default(),
@@ -148,6 +185,11 @@ fn distance(a: &str, b: &str) -> usize {
 impl Registry {
     pub fn new() -> Registry {
         Registry::default()
+    }
+
+    /// The command catalog; clone the handle into handlers that inspect registered commands.
+    pub fn catalog(&self) -> CommandCatalogHandle {
+        self.catalog.clone()
     }
 
     /// The display unit state; clone the handle into handlers that write lengths.
@@ -263,6 +305,7 @@ impl Registry {
             self.aliases.insert(a.clone(), spec.id.clone());
         }
         let palette = crate::palette::PaletteEntry::new(&spec);
+        self.catalog.insert(&spec);
         self.entries.insert(spec.id.clone(), Entry { spec, palette, handler, enabled });
         self.generation = next_registry_gen();
         Ok(())

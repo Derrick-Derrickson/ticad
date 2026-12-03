@@ -376,6 +376,16 @@ fn commands_query_make_no_commit() {
         .join(format!("ticad_commands_query_stack_{}.toml", std::process::id()));
     let _stack_template_guard = TempFile(stack_template_path.clone());
     let stack_template_str = stack_template_path.display().to_string();
+    let keys_export_path = std::env::temp_dir()
+        .join(format!("ticad_commands_query_keys_{}.keymap", std::process::id()));
+    let _keys_export_guard = TempFile(keys_export_path.clone());
+    let keys_export_str = keys_export_path.display().to_string();
+    let keys_list_html_path = std::env::temp_dir()
+        .join(format!("ticad_commands_query_keys_list_{}.html", std::process::id()));
+    let keys_list_txt_path = keys_list_html_path.with_extension("txt");
+    let _keys_list_html_guard = TempFile(keys_list_html_path.clone());
+    let _keys_list_txt_guard = TempFile(keys_list_txt_path);
+    let keys_list_str = keys_list_html_path.display().to_string();
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
@@ -443,6 +453,9 @@ fn commands_query_make_no_commit() {
                 .text("key", "Q"),
         ),
         ("keys.unbind", Params::new().text("key", "Q")),
+        ("keys.export", Params::new().text("file", &keys_export_str)),
+        ("keys.import", Params::new().text("file", &keys_export_str)),
+        ("keys.list", Params::new().text("file", &keys_list_str)),
         ("netlist.plan", Params::new().text("path", &net_str)),
         (
             "prefs.get",
