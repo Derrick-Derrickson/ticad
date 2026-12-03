@@ -10,7 +10,8 @@ use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use std::collections::HashSet;
 use ticad_engine::command::Value;
 use ticad_engine::transform::{
-    move_items, parse_move_target, rotate_by_increment, rotate_items, RotateDirection, RotatePivot,
+    move_items, parse_move_target_with_unit, rotate_by_increment, rotate_items, RotateDirection,
+    RotatePivot,
 };
 use ticad_engine::{Engine, EngineError};
 
@@ -75,6 +76,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     };
 
     let sel_move = r.selection();
+    let units_move = r.units();
     let mut s = CommandSpec::new("edit.move", "Move selection numerically");
     s.description = "Move the selected objects to an absolute position (X,Y or R<ANGLE) or by a relative offset (+DX,+DY or +R<ANGLE).".into();
     s.keywords = vec![
@@ -88,6 +90,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("edit_move".into());
     s.example = Some("edit.move +5,+0 items=U1".into());
     s.context = Some(ctx.clone());
+    s.acts_on_selection = true;
     s.params = vec![
         ParamSpec::required("target", ParamType::Text)
             .doc("Target coordinates: X,Y (absolute), +DX,+DY (relative Cartesian), or +R<ANGLE (relative polar)."),
@@ -102,9 +105,10 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         Box::new(move |e, p| {
             let res = (|| {
                 let uuids = resolve_uuids(e, &sel_move, p.str("items").unwrap_or(""))?;
-                let target = parse_move_target(
+                let target = parse_move_target_with_unit(
                     p.str("target").unwrap_or(""),
                     p.bool("relative").unwrap_or(false),
+                    units_move.get().unit,
                 )?;
                 let snap = e.snapshot()?;
                 let ops = move_items(&snap, &uuids, target)?;
@@ -131,6 +135,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("edit_rotate".into());
     s.example = Some("edit.rotate cw items=U1".into());
     s.context = Some(ctx.clone());
+    s.acts_on_selection = true;
     s.params = vec![
         ParamSpec::optional("direction", ParamType::Text, Value::Text("ccw".into()))
             .doc("Rotation direction: 'cw' (clockwise) or 'ccw' (counter-clockwise, default)."),
@@ -172,6 +177,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("edit_rotate_by".into());
     s.example = Some("edit.rotate_by 90 about=origin items=U1".into());
     s.context = Some(ctx);
+    s.acts_on_selection = true;
     s.params = vec![
         ParamSpec::required("angle", ParamType::Angle)
             .unit("deg")

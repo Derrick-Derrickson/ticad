@@ -98,3 +98,25 @@ fn edit_move_and_rotate_commands_use_selection_and_prefs() {
     assert_eq!(u1.pos, Point::mm(12.5, 30.0));
     assert_eq!(u1.angle, 90.0);
 }
+
+#[test]
+fn edit_move_follows_display_units() {
+    let (_dir, mut e) = open_pic("units");
+    let reg = registry();
+    e.set_dispatch(Arc::new(registry()));
+
+    let u1_uuid = e.board().unwrap().footprint("U1").unwrap().uuid.clone();
+    let u1_pos0 = e.board().unwrap().footprint("U1").unwrap().pos;
+    reg.selection().replace(vec![u1_uuid]);
+
+    // Switch display units to mil; bare "+100,+0" should move by 100 mil (2.54 mm).
+    let r = reg.invoke(&mut e, "view.units", params_text(&[("unit", "mil")]));
+    assert!(!r.is_error, "{}", r.text);
+
+    let r = reg.invoke(&mut e, "edit.move", params_text(&[("target", "+100,+0")]));
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(
+        e.board().unwrap().footprint("U1").unwrap().pos,
+        u1_pos0 + Point::mm(2.54, 0.0)
+    );
+}

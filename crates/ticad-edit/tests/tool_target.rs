@@ -82,6 +82,9 @@ fn req_ui_123_command_acts_on_existing_selection() {
         "edit.duplicate",
         "edit.copy",
         "edit.copy_data",
+        "edit.move",
+        "edit.rotate",
+        "edit.rotate_by",
     ] {
         let spec = reg.get(id).unwrap_or_else(|| panic!("missing {id}"));
         assert!(
@@ -403,7 +406,17 @@ fn all_acts_on_selection_commands_run_via_target_pick_tool() {
 
     for spec in flagged {
         let mut state = EditorState::with_default_tool(Box::new(SelectStub));
-        let tool = TargetPickTool::new(&spec.id, Params::new(), &sel);
+        let mut params = Params::new();
+        match spec.id.as_str() {
+            "edit.move" => {
+                params.0.insert("target".into(), Value::Text("+1,+0".into()));
+            }
+            "edit.rotate_by" => {
+                params.0.insert("angle".into(), Value::Text("90".into()));
+            }
+            _ => {}
+        }
+        let tool = TargetPickTool::new(&spec.id, params, &sel);
         let step = state.push_tool(Box::new(tool), &snap);
         assert_eq!(
             step.outcome,
@@ -419,6 +432,9 @@ fn all_acts_on_selection_commands_run_via_target_pick_tool() {
             "invoking {} via TargetPickTool failed: {}",
             spec.id, reply.text
         );
+        if !spec.read_only {
+            let _ = engine.undo();
+        }
     }
 }
 

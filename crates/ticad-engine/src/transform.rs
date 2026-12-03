@@ -6,7 +6,8 @@ use std::sync::Arc;
 use ticad_core::lock::{describe_item, is_locked};
 use ticad_core::ops::{find_item, norm_angle, ItemRef};
 use ticad_core::{Op, Snapshot};
-use ticad_model::board::{Board, Footprint, Graphic, GraphicGeom, PadShape, Shape, TrackGeom, Zone};
+use ticad_model::annot::Anchor;
+use ticad_model::board::{Board, Graphic, GraphicGeom, PadShape, Shape, TrackGeom, Zone};
 use ticad_model::geom::{graphic_bbox, pad_bbox, track_bbox};
 use ticad_model::item::{Item, ItemKind};
 use ticad_model::numeric::{parse_length, LengthUnit, Udeg, UDEG_PER_DEG};
@@ -50,15 +51,20 @@ fn parse_angle_deg(raw: &str) -> Result<f64, EngineError> {
     Ok(deg)
 }
 
-fn parse_len(raw: &str) -> Result<i64, EngineError> {
-    parse_length(raw.trim(), LengthUnit::Mm)
+fn parse_len(raw: &str, default_unit: LengthUnit) -> Result<i64, EngineError> {
+    parse_length(raw.trim(), default_unit)
         .map_err(|e| EngineError(format!("invalid length '{}': {e}", raw.trim())))
 }
 
 /// Parse a Cartesian (`X,Y` or `+DX,+DY`) or polar (`R<ANGLE` or `+R<ANGLE`) coordinate string.
 /// A leading `+` marks the coordinates as relative; when `force_relative` is true, unprefixed
-/// coordinates are also treated as relative.
-pub fn parse_move_target(raw: &str, force_relative: bool) -> Result<MoveTarget, EngineError> {
+/// coordinates are also treated as relative. Bare numbers without a unit suffix are interpreted
+/// in `default_unit`.
+pub fn parse_move_target_with_unit(
+    raw: &str,
+    force_relative: bool,
+    default_unit: LengthUnit,
+) -> Result<MoveTarget, EngineError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(EngineError(
@@ -85,7 +91,7 @@ pub fn parse_move_target(raw: &str, force_relative: bool) -> Result<MoveTarget, 
                 "invalid polar coordinates '{trimmed}': multiple '<'"
             )));
         }
-        let r_nm = parse_len(r_str)?;
+        let r_nm = parse_len(r_str, default_unit)?;
         let angle_deg = parse_angle_deg(a_str)?;
         let pt = Point::new(r_nm, 0).rotated(angle_deg);
         return Ok(if is_rel {
@@ -101,8 +107,8 @@ pub fn parse_move_target(raw: &str, force_relative: bool) -> Result<MoveTarget, 
                 "invalid Cartesian coordinates '{trimmed}': expected two values"
             )));
         }
-        let x_nm = parse_len(x_str)?;
-        let y_nm = parse_len(y_str)?;
+        let x_nm = parse_len(x_str, default_unit)?;
+        let y_nm = parse_len(y_str, default_unit)?;
         let pt = Point::new(x_nm, y_nm);
         return Ok(if is_rel {
             MoveTarget::Relative(pt)
@@ -114,6 +120,12 @@ pub fn parse_move_target(raw: &str, force_relative: bool) -> Result<MoveTarget, 
     Err(EngineError(format!(
         "invalid coordinates '{trimmed}': expected X,Y, +DX,+DY, or +R<ANGLE"
     )))
+}
+
+/// Parse a Cartesian (`X,Y` or `+DX,+DY`) or polar (`R<ANGLE` or `+R<ANGLE`) coordinate string,
+/// interpreting unsuffixed numbers in millimetres.
+pub fn parse_move_target(raw: &str, force_relative: bool) -> Result<MoveTarget, EngineError> {
+    parse_move_target_with_unit(raw, force_relative, LengthUnit::Mm)
 }
 
 fn find_target(b: &Board, uuid: &str) -> Result<Option<ItemKind>, EngineError> {
@@ -179,7 +191,71 @@ fn collect_targets(b: &Board, selection: &[String]) -> Result<Vec<(ItemKind, Str
     if out.is_empty() {
         return Err(EngineError("selection contains no movable objects".into()));
     }
+    check_anchored_dimensions(b, &out)?;
     Ok(out)
+}
+
+fn anchor_owner_uuid(b: &Board, a: &Anchor) -> Option<String> {
+    match a {
+        Anchor::Pad { uuid } => b
+            .footprints
+            .iter()
+            .find(|f| f.pads.iter().any(|p| p.uuid == *uuid))
+            .map(|f| f.uuid.clone()),
+        Anchor::TrackEnd { uuid, .. } => Some(uuid.clone()),
+        Anchor::Vertex { uuid, .. } => {
+            if b.graphics.iter().any(|g| g.uuid == *uuid) {
+                Some(uuid.clone())
+            } else {
+                b.footprints
+                    .iter()
+                    .find(|f| f.graphics.iter().any(|g| g.uuid == *uuid))
+                    .map(|f| f.uuid.clone())
+            }
+        }
+        Anchor::ArcCentre { uuid } => {
+            if b.tracks.iter().any(|t| t.uuid == *uuid)
+                || b.graphics.iter().any(|g| g.uuid == *uuid)
+            {
+                Some(uuid.clone())
+            } else {
+                b.footprints
+                    .iter()
+                    .find(|f| f.graphics.iter().any(|g| g.uuid == *uuid))
+                    .map(|f| f.uuid.clone())
+            }
+        }
+    }
+}
+
+/// Refuse transforming a dimension whose anchors still resolve unless every anchor's owning item
+/// is also in the selection; otherwise `Dimension::layout()` keeps using the unmoved anchors and
+/// the transform would have no visible effect.
+fn check_anchored_dimensions(
+    b: &Board,
+    targets: &[(ItemKind, String)],
+) -> Result<(), EngineError> {
+    let target_uuids: HashSet<&str> = targets.iter().map(|(_, u)| u.as_str()).collect();
+    for (kind, uuid) in targets {
+        if *kind != ItemKind::Dimension {
+            continue;
+        }
+        let d = b.dimensions.iter().find(|d| d.uuid == *uuid).unwrap();
+        if d.anchored_points(b).is_none() {
+            continue;
+        }
+        for anchor in [&d.a, &d.b, &d.c].into_iter().flatten() {
+            let Some(owner) = anchor_owner_uuid(b, anchor) else {
+                continue;
+            };
+            if !target_uuids.contains(owner.as_str()) {
+                return Err(EngineError(format!(
+                    "cannot transform anchored dimension {uuid} without its anchor targets"
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn item_bbox(b: &Board, kind: ItemKind, uuid: &str) -> Rect {
@@ -339,12 +415,23 @@ fn rotate_zone_about(z: &mut Zone, pivot: Point, deg: f64) {
 fn move_one(b: &Board, kind: ItemKind, uuid: &str, delta: Point) -> Op {
     match kind {
         ItemKind::Footprint => {
-            let f: &Footprint = &b.footprints[b.footprints.by_uuid(uuid).unwrap()];
-            Op::PlaceFootprint {
-                reference: f.reference.clone(),
-                pos: f.pos + delta,
-                angle: f.angle,
+            // Moved by UUID with a whole-footprint replace, not Op::PlaceFootprint (which looks
+            // up by reference and would hit only the first footprint when several share a ref,
+            // such as REF** mounting holes or unannotated parts).
+            let mut f = b.footprints[b.footprints.by_uuid(uuid).unwrap()].clone();
+            f.pos = f.pos + delta;
+            for p in &mut f.pads {
+                p.pos = p.pos + delta;
+                if let PadShape::Custom { prims, .. } = &mut p.shape {
+                    for g in prims {
+                        translate_graphic(g, delta);
+                    }
+                }
             }
+            for g in &mut f.graphics {
+                translate_graphic(g, delta);
+            }
+            Op::Replace(Item::Footprint(f))
         }
         ItemKind::Track => {
             let mut t = b.tracks[b.tracks.by_uuid(uuid).unwrap()].clone();

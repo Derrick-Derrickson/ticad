@@ -9,7 +9,7 @@ use ticad_engine::transform::{
     RotatePivot,
 };
 use ticad_engine::Engine;
-use ticad_model::annot::TextItem;
+use ticad_model::annot::{Anchor, DimKind, Dimension, TextItem};
 use ticad_model::board::{
     Graphic, GraphicGeom, NetId, Pad, PadKind, PadShape, Shape, Track, TrackGeom, UnusedLayers, Via,
 };
@@ -357,4 +357,80 @@ fn locked_item_is_reported_and_rejected() {
 
     let err = rotate_items(&snap, &[u1], 90.0, RotatePivot::Origin).unwrap_err();
     assert!(err.0.contains("U1") && err.0.contains("locked"), "unexpected error: {}", err.0);
+}
+
+#[test]
+fn move_two_footprints_sharing_reference() {
+    let (_dir, mut e) = new_engine("shared_ref");
+    let h1 = with_uuid_sequence((50, 0), || add_footprint(&mut e, "REF**", Point::mm(10.0, 10.0), 0.0));
+    let h2 = with_uuid_sequence((51, 0), || add_footprint(&mut e, "REF**", Point::mm(30.0, 10.0), 0.0));
+
+    let snap = e.snapshot().unwrap();
+    let ops = move_items(
+        &snap,
+        &[h1.clone(), h2.clone()],
+        MoveTarget::Relative(Point::mm(5.0, -2.0)),
+    )
+    .unwrap();
+    e.apply(ops).unwrap();
+
+    let b = e.board().unwrap();
+    let fp1 = &b.footprints[b.footprints.by_uuid(&h1).unwrap()];
+    let fp2 = &b.footprints[b.footprints.by_uuid(&h2).unwrap()];
+    assert_eq!(fp1.pos, Point::mm(15.0, 8.0));
+    assert_eq!(fp2.pos, Point::mm(35.0, 8.0));
+    assert_eq!(fp1.pads[0].pos, Point::mm(14.0, 8.0));
+    assert_eq!(fp2.pads[0].pos, Point::mm(34.0, 8.0));
+    assert!(check_integrity(b).is_empty());
+}
+
+#[test]
+fn anchored_dimension_requires_anchor_targets() {
+    let (_dir, mut e) = new_engine("anchored_dim");
+    let u1 = with_uuid_sequence((60, 0), || add_footprint(&mut e, "U1", Point::mm(10.0, 10.0), 0.0));
+    let (pad1_uuid, pad2_uuid) = {
+        let b = e.board().unwrap();
+        let fp = &b.footprints[b.footprints.by_uuid(&u1).unwrap()];
+        (fp.pads[0].uuid.clone(), fp.pads[1].uuid.clone())
+    };
+    let dim_uuid = with_uuid_sequence((61, 0), || {
+        let uuid = ticad_core::new_uuid();
+        let mut dim = Dimension::new(
+            &uuid,
+            DimKind::Aligned,
+            Anchor::Pad { uuid: pad1_uuid },
+            Anchor::Pad { uuid: pad2_uuid },
+            mm_f64(2.0),
+        );
+        dim.refresh(e.board().unwrap());
+        e.apply(vec![Op::Add(Item::Dimension(dim))]).unwrap();
+        uuid
+    });
+
+    // Moving or rotating the anchored dimension alone is refused.
+    let snap = e.snapshot().unwrap();
+    let err = move_items(
+        &snap,
+        std::slice::from_ref(&dim_uuid),
+        MoveTarget::Relative(Point::mm(5.0, 0.0)),
+    )
+    .unwrap_err();
+    assert!(err.0.contains("anchored"), "unexpected error: {}", err.0);
+
+    let err = rotate_items(&snap, std::slice::from_ref(&dim_uuid), 90.0, RotatePivot::Origin)
+        .unwrap_err();
+    assert!(err.0.contains("anchored"), "unexpected error: {}", err.0);
+
+    // Moving it together with its anchor footprint succeeds.
+    let ops = move_items(
+        &snap,
+        &[u1, dim_uuid.clone()],
+        MoveTarget::Relative(Point::mm(5.0, 0.0)),
+    )
+    .unwrap();
+    e.apply(ops).unwrap();
+    let b = e.board().unwrap();
+    let dim = b.dimensions.iter().find(|d| d.uuid == dim_uuid).unwrap();
+    assert_eq!(dim.last[0], Point::mm(14.0, 10.0));
+    assert_eq!(dim.last[1], Point::mm(16.0, 10.0));
 }
