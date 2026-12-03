@@ -172,3 +172,9 @@ panel-action-dock-center = Dock Center
 panel-action-tab-with = Tab With
 panel-actions-button = ⋯
 panel-actions-label = Panel actions
+
+## Online DRC mode in status bar
+
+status-drc-block = DRC: Block
+status-drc-highlight = DRC: Highlight
+status-drc-ignore = DRC: Ignore

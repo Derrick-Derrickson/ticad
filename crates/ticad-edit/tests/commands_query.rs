@@ -311,6 +311,10 @@ fn view_options(e: &mut Engine, r: &Registry, net: &str) {
 #[test]
 fn commands_query_make_no_commit() {
     let (mut e, r) = setup();
+    let (obj_a, obj_b) = {
+        let b = e.board().unwrap();
+        (b.footprints[0].uuid.clone(), b.tracks[0].uuid.clone())
+    };
     r.prefs()
         .register_schema(|schema| {
             schema
@@ -489,6 +493,11 @@ fn commands_query_make_no_commit() {
         ("select.filter_by", Params::new().with("slot", ticad_engine::command::Value::Int(1))),
         ("stack.check_symmetry", Params::new()),
         ("stack.thickness", Params::new()),
+        ("drc.online_mode", Params::new().text("mode", "block")),
+        (
+            "inspect.distance",
+            Params::new().text("a", &obj_a).text("b", &obj_b),
+        ),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

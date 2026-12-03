@@ -5,6 +5,7 @@ use crate::appearance::AppearanceHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::keymap::KeymapHandle;
 use crate::language::LanguageHandle;
+use crate::online_drc::OnlineDrcHandle;
 use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
 use crate::select_slots::SelectionSlotsHandle;
@@ -87,6 +88,7 @@ pub struct Registry {
     view: ViewHandle,
     selection: SelectionHandle,
     select_slots: SelectionSlotsHandle,
+    online_drc: OnlineDrcHandle,
     tool_back: ToolBackHandle,
 }
 
@@ -108,6 +110,7 @@ impl Default for Registry {
             view: ViewHandle::default(),
             selection: SelectionHandle::default(),
             select_slots: SelectionSlotsHandle::default(),
+            online_drc: OnlineDrcHandle::default(),
             tool_back: ToolBackHandle::default(),
         }
     }
@@ -200,6 +203,11 @@ impl Registry {
     /// The selection memory slots handle; clone the handle into handlers that store or recall slots.
     pub fn select_slots(&self) -> SelectionSlotsHandle {
         self.select_slots.clone()
+    }
+
+    /// The per-session online DRC mode handle; clone into handlers or UI status readers.
+    pub fn online_drc(&self) -> OnlineDrcHandle {
+        self.online_drc.clone()
     }
 
     /// The tool step-back handle; clone into `tool.back` or attach an active tool stack.
