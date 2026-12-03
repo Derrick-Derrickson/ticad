@@ -247,7 +247,6 @@ impl FocusManager {
                 .push((FocusRegion::CommandLine, command_line_nodes));
         }
         let mut all_toolbar_nodes = Vec::new();
-        all_toolbar_nodes.extend(menubar_nodes);
         all_toolbar_nodes.extend(toolbar_nodes);
         all_toolbar_nodes.extend(tool_options_nodes);
         all_toolbar_nodes.extend(toolbox_nodes);
@@ -454,5 +453,47 @@ mod tests {
         assert_eq!(fm.next_f6_target(Some(panel_btn), false), Some(cmd));
         assert_eq!(fm.next_f6_target(Some(cmd), false), Some(canvas));
         assert_eq!(fm.next_f6_target(Some(canvas), true), Some(cmd));
+    }
+
+    #[test]
+    fn f6_regions_exclude_menubar_and_keep_tab_order() {
+        let menu_id = egui::Id::unique("menu_bar");
+        let menu_btn = egui::Id::unique("menu_view");
+        let canvas_id = egui::Id::unique("board_canvas");
+
+        let mut menu_root = Node::new(Role::MenuBar);
+        menu_root.set_children(vec![menu_btn.accesskit_id()]);
+        let mut menu_item = Node::new(Role::Button);
+        menu_item.add_action(Action::Focus);
+        let mut canvas_node = Node::new(Role::Canvas);
+        canvas_node.add_action(Action::Focus);
+
+        let update = TreeUpdate {
+            nodes: vec![
+                (menu_id.accesskit_id(), menu_root),
+                (menu_btn.accesskit_id(), menu_item),
+                (canvas_id.accesskit_id(), canvas_node),
+            ],
+            tree: None,
+            tree_id: TreeId::ROOT,
+            focus: NodeId::from(0u64),
+        };
+        let regions = FrameRegions {
+            menubar: Some(menu_id),
+            canvas: Some(canvas_id),
+            ..Default::default()
+        };
+
+        let mut fm = FocusManager::default();
+        fm.update_from_accesskit(&regions, &update);
+
+        assert_eq!(
+            fm.tab_order,
+            vec![menu_btn.accesskit_id(), canvas_id.accesskit_id()]
+        );
+        assert_eq!(
+            fm.f6_regions,
+            vec![(FocusRegion::Canvas, vec![canvas_id.accesskit_id()])]
+        );
     }
 }

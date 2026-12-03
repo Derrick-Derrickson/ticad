@@ -449,6 +449,8 @@ fn commands_query_make_no_commit() {
         ("setup.get", Params::new().text("name", "sheet.size")),
         ("ui.theme", Params::new().text("theme", "dark")),
         ("ui.language", Params::new().text("language", "en")),
+        ("panel.show", Params::new().text("id", "properties")),
+        ("workspace.reset", Params::new()),
         ("edit.rotation_step", Params::new().text("angle", "45")),
         ("snap.angle", Params::new().text("mode", "45")),
         ("snap.angle_cycle", Params::new()),

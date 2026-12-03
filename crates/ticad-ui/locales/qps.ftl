@@ -160,3 +160,17 @@ latency-headline = { $count ->
    *[other] [Ŀȧŧḗƞċẏ: ḿȧẋ { $max_ms } ḿş ({ $count } ḗṽḗƞŧş) ·················]
 }
 latency-histogram-axis = [1ŭş .. 5ḿş .. 33ḿş (ŀǿɠ2) ············]
+
+## Panel dock/float/tab actions
+
+menu-panels = [Ƥȧƞḗŀş ···]
+panel-action-float = [Ƒŀǿȧŧ ···]
+panel-action-hide = [Ħīƌḗ ···]
+panel-action-dock-leading = [Ḓǿċķ Ŀḗȧƌīƞɠ ·····]
+panel-action-dock-trailing = [Ḓǿċķ Ŧřȧīŀīƞɠ ······]
+panel-action-dock-top = [Ḓǿċķ Ŧǿƥ ····]
+panel-action-dock-bottom = [Ḓǿċķ Ɓǿŧŧǿḿ ·····]
+panel-action-dock-center = [Ḓǿċķ Ƈḗƞŧḗř ·····]
+panel-action-tab-with = [Ŧȧƀ Ẇīŧħ ····]
+panel-actions-button = [⋯ ·]
+panel-actions-label = [Ƥȧƞḗŀ ȧƈŧīǿƞş ······]
