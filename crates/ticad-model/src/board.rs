@@ -566,6 +566,8 @@ pub struct Board {
     /// Per-layer cut-out polygons for copper zones (REQ_RTE_124), keyed by zone uuid.
     /// Stored in `ticad:zone_cutouts` on save.
     pub zone_cutouts: std::collections::BTreeMap<String, Vec<(LayerId, Vec<Point>)>>,
+    /// Recorded library text poses (`ticad:lib_texts`), keyed by footprint uuid.
+    pub lib_texts: std::collections::BTreeMap<String, crate::footprint::LibTextDefaults>,
     pub variants: Store<crate::variant::Variant>,
     pub groups: Store<crate::group::Group>,
     pub fab_notes: Store<crate::fab::FabNote>,
