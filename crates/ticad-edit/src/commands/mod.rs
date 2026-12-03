@@ -22,6 +22,7 @@ pub mod draw;
 pub mod duplicate;
 pub mod edit;
 pub mod flip;
+mod global_edit;
 pub mod group;
 pub mod layer_content;
 pub mod layers;
@@ -102,6 +103,7 @@ pub(crate) fn build_registry_with_macro(
     duplicate::register(&mut reg).expect("duplicate command family");
     transform::register(&mut reg).expect("transform command family");
     bulk_edit::register(&mut reg).expect("bulk edit command family");
+    global_edit::register(&mut reg).expect("global edit command family");
     flip::register(&mut reg).expect("flip command family");
     clipboard::register(&mut reg).expect("clipboard command family");
     component::register(&mut reg).expect("component command family");

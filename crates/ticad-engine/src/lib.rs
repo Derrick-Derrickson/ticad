@@ -70,6 +70,7 @@ pub mod duplicate;
 pub mod eco;
 pub mod explode;
 pub mod flip;
+pub mod global_edit;
 pub mod graphics;
 pub mod handle;
 pub mod journal_writer;
