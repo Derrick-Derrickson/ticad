@@ -173,7 +173,7 @@ panel-action-dock-bottom = [Ḓǿċķ Ɓǿŧŧǿḿ ·····]
 panel-action-dock-center = [Ḓǿċķ Ƈḗƞŧḗř ·····]
 panel-action-tab-with = [Ŧȧƀ Ẇīŧħ ····]
 panel-actions-button = [⋯ ·]
-panel-actions-label = [Ƥȧƞḗŀ ȧƈŧīǿƞş ······]
+panel-actions-label = [{ $panel } ȧƈŧīǿƞş ·······]
 
 ## Online DRC mode in status bar
 

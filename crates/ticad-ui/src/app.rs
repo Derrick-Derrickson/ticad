@@ -1266,7 +1266,8 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                                         );
                                         let actions_label = crate::tr!(
                                             "panel-actions-label",
-                                            context: "Accessible name and tooltip for the panel actions menu button"
+                                            context: "Accessible name and tooltip for the panel actions menu button",
+                                            panel = title.as_str()
                                         );
                                         crate::a11y::label_response(
                                             &btn_resp.response,

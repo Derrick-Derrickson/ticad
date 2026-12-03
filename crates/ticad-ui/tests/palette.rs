@@ -379,7 +379,7 @@ fn req_ui_198_palette_fuzzy_finds_any_command_shows_hotkey_and_runs_it() {
     // Narrow back to edit.undo and verify the rendered UI shows its hotkey ("Ctrl+Z").
     kit.shell_mut().palette.set_query("");
     kit.step_frame();
-    type_text(&mut kit, "undo");
+    type_text(&mut kit, "undoo last");
     assert_eq!(
         kit.shell().palette.matches().first().map(|m| m.id.as_str()),
         Some("edit.undo")
@@ -461,4 +461,85 @@ fn palette_finds_command_by_menu_path() {
             .any(|m| m.id == "board.info"),
         "menu-path query 'file' must find board.info via its menu path 'File/Board info'"
     );
+}
+
+#[test]
+fn palette_disables_tool_back_without_active_tool_and_sorts_below_undo() {
+    let mut kit = common::start_with_corpus("ecc83/ecc83-pp.kicad_pcb", UiTestKit::DEFAULT_SIZE);
+    kit.render_initial();
+
+    // Perform an edit so edit.undo is enabled, while no tool or route is active.
+    let fp_ref = kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .board
+        .footprints[0]
+        .reference
+        .clone();
+    let reply = kit
+        .shell()
+        .state
+        .handle
+        .invoke("place.flip", Params::new().text("ref", &fp_ref))
+        .recv()
+        .unwrap();
+    assert!(!reply.is_error, "setup place.flip failed: {}", reply.text);
+    kit.step_frame();
+
+    open_palette_shortcut(&mut kit);
+
+    for query in ["undoo last", "undo last"] {
+        kit.shell_mut().palette.set_query("");
+        kit.step_frame();
+        type_text(&mut kit, query);
+        let matches = kit.shell().palette.matches();
+        let undo_idx = matches
+            .iter()
+            .position(|m| m.id == "edit.undo")
+            .unwrap_or_else(|| panic!("query '{query}' must find edit.undo"));
+        let back_idx = matches
+            .iter()
+            .position(|m| m.id == "tool.back")
+            .unwrap_or_else(|| panic!("query '{query}' must find tool.back"));
+        assert!(matches[undo_idx].enabled, "edit.undo must be enabled for '{query}'");
+        assert!(
+            !matches[back_idx].enabled,
+            "tool.back must be disabled without an active tool for '{query}'"
+        );
+        assert!(
+            undo_idx < back_idx,
+            "edit.undo ({undo_idx}) must sort above disabled tool.back ({back_idx}) for '{query}'"
+        );
+    }
+
+    // With an active tool step, tool.back becomes enabled.
+    kit.shell().state.handle.read(|engine| {
+        let d = engine.dispatcher().unwrap();
+        let reg = d.as_any().downcast_ref::<Registry>().unwrap();
+        reg.tool_back().set_handler(|| true);
+    });
+    kit.shell_mut().palette.set_query("");
+    kit.step_frame();
+    type_text(&mut kit, "undo last");
+    let back_row = kit
+        .shell()
+        .palette
+        .matches()
+        .iter()
+        .find(|m| m.id == "tool.back")
+        .expect("query 'undo last' must find tool.back")
+        .clone();
+    assert!(
+        back_row.enabled,
+        "tool.back must be enabled when an active tool step is present"
+    );
+
+    kit.shell().state.handle.read(|engine| {
+        let d = engine.dispatcher().unwrap();
+        let reg = d.as_any().downcast_ref::<Registry>().unwrap();
+        reg.tool_back().clear_handler();
+    });
 }

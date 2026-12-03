@@ -102,9 +102,9 @@ fn tab_order_reaches_every_shell_control() {
         "Grid",
         "Route",
         "Board canvas",
-        "Panel actions",
+        "Properties actions",
         "Apply Property",
-        "Panel actions",
+        "Console actions",
         "Clear Console",
         "Command input",
         "Units: mm",
@@ -182,7 +182,7 @@ fn f6_cycles_regions() {
 
     // Forward cycle: Canvas -> Panel -> CommandLine -> Toolbars -> Canvas.
     assert_eq!(next_f6(false), "Board canvas");
-    assert_eq!(next_f6(false), "Panel actions");
+    assert_eq!(next_f6(false), "Inspector actions");
     assert_eq!(next_f6(false), "Command input");
     assert_eq!(next_f6(false), "Zoom in");
     assert_eq!(next_f6(false), "Board canvas");
@@ -190,7 +190,7 @@ fn f6_cycles_regions() {
     // Reverse cycle with Shift+F6: Canvas -> Toolbars -> CommandLine -> Panel -> Canvas.
     assert_eq!(next_f6(true), "Zoom in");
     assert_eq!(next_f6(true), "Command input");
-    assert_eq!(next_f6(true), "Panel actions");
+    assert_eq!(next_f6(true), "Inspector actions");
     assert_eq!(next_f6(true), "Board canvas");
 }
 
