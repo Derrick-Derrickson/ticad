@@ -2,11 +2,11 @@
 //! `setup.get`), drawing sheet size, board extents, and drill/placement origins (`setup.origin`).
 //! Later set-up tasks add operations in their own files of this module.
 
+pub mod symmetry;
+pub mod template;
 pub mod thickness;
 
 use crate::{mm, Engine, EngineError, R};
-
-pub mod symmetry;
 use ticad_core::ops::BoardPart;
 use ticad_core::Op;
 use ticad_model::fab::EdgeConnector;

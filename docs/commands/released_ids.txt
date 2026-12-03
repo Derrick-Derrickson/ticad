@@ -100,8 +100,10 @@ stack.add_span
 stack.check_symmetry
 stack.fit_thickness
 stack.insert_layer
+stack.load_template
 stack.move_layer
 stack.remove_layer
+stack.save_template
 stack.set_material
 stack.thickness
 table.add
