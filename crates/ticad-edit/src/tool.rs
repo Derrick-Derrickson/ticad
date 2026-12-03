@@ -240,6 +240,12 @@ pub trait Tool: Send + Sync {
     fn finish(&mut self, _snapshot: &Snapshot) -> ToolStep {
         ToolStep::finish(Vec::new())
     }
+
+    /// Whether the tool currently has an interactive operation in progress
+    /// (e.g. moving, routing, drawing, or dragging).
+    fn operation_in_progress(&self) -> bool {
+        false
+    }
 }
 
 /// Stack of active tools with an optional default (base) tool such as selection.
@@ -304,6 +310,11 @@ impl ToolStack {
     /// Number of active tools on the stack (including the default tool if present).
     pub fn depth(&self) -> usize {
         self.stack.len() + usize::from(self.default.is_some())
+    }
+
+    /// Whether the currently active tool reports an operation in progress.
+    pub fn operation_in_progress(&self) -> bool {
+        self.active().is_some_and(Tool::operation_in_progress)
     }
 
     /// Dispatch an input event to the active tool, handling Escape cancel and Backspace step-back.

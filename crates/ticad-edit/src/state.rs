@@ -93,6 +93,11 @@ impl EditorState {
         self.tools.active_id()
     }
 
+    /// Whether the currently active tool reports an operation in progress.
+    pub fn operation_in_progress(&self) -> bool {
+        self.tools.operation_in_progress()
+    }
+
     /// Reconcile editor state (including selection and memory slots) against a newly committed
     /// snapshot. Returns `true` if the selection changed.
     pub fn sync_snapshot(&mut self, snapshot: &Snapshot) -> bool {
