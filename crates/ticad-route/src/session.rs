@@ -56,6 +56,8 @@ pub struct Route {
     snapshot: Option<Arc<Snapshot>>,
     edges: Vec<Prim>,
     bodies: Vec<Body>,
+    start_split: Option<crate::endpoints::TrackSplit>,
+    net_endpoints: Option<crate::endpoints::NetEndpoints>,
 }
 
 impl std::fmt::Debug for Route {
@@ -87,6 +89,8 @@ pub enum Start<'a> {
     Point { at: Point, layer: LayerId, net: Option<&'a str> },
     Via { index: usize, layer: Option<LayerId> },
     TrackEnd { index: usize, at_b: bool },
+    /// Start anywhere along an existing track (splits the track in the route's commit if in the middle).
+    Track { index: usize, at: Point },
     Ratsnest { index: usize, near: Point },
 }
 
@@ -146,7 +150,7 @@ impl Route {
         width: Option<Nm>,
         settings: &RouteSettings,
     ) -> Result<Route, RouteError> {
-        let (pos, net, mut lyr, pad) = match start {
+        let (pos, net, mut lyr, pad, start_item, start_split) = match start {
             Start::Pad(spec) => {
                 let (fi, pi) = b.find_pad(spec).ok_or_else(|| RouteError(format!("no pad '{spec}' (use REF.NUMBER, e.g. U3.7)")))?;
                 let p = &b.footprints[fi].pads[pi];
@@ -156,13 +160,13 @@ impl Route {
                     Some(l) => return Err(RouteError(format!("pad {spec} is not on {l} (on {})", cu.iter().map(|l| l.name()).collect::<Vec<_>>().join(", ")))),
                     None => cu.iter().next().ok_or_else(|| RouteError(format!("pad {spec} has no copper")))?,
                 };
-                (p.pos, p.net, l, Some(spec.to_owned()))
+                (p.pos, p.net, l, Some(spec.to_owned()), Some(ItemRef::Pad { fp: fi as u32, pad: pi as u32 }), None)
             }
             Start::Point { at, layer: l, net } => {
                 let net = match net {
                     Some(n) => b.net(n).ok_or_else(|| RouteError(format!("no net '{n}'")))?,
                     None => {
-                        // Inherit the net of copper under the point.
+                        // Inherit the net of copper under the point, or start on an unassigned net in free space.
                         let pp = P::from(at);
                         let probe = Prim::Cap { a: pp, b: pp, r: 1.0 };
                         let mut found = NetId::NONE;
@@ -173,13 +177,10 @@ impl Route {
                                 break;
                             }
                         }
-                        if found.is_none() {
-                            return Err(RouteError(format!("no copper with a net at {at} on {l}; pass a net")));
-                        }
                         found
                     }
                 };
-                (at, net, l, None)
+                (at, net, l, None, None, None)
             }
             Start::Via { index, layer: via_layer } => {
                 let v = store_get(&b.vias, index).ok_or_else(|| RouteError(format!("no via at index {index}")))?;
@@ -187,7 +188,7 @@ impl Route {
                     return Err(RouteError(format!("via {index} has no net")));
                 }
                 let l = via_layer.unwrap_or(v.layers.0);
-                (v.pos, v.net, l, None)
+                (v.pos, v.net, l, None, Some(ItemRef::Via(index as u32)), None)
             }
             Start::TrackEnd { index, at_b } => {
                 let t = store_get(&b.tracks, index).ok_or_else(|| RouteError(format!("no track at index {index}")))?;
@@ -198,7 +199,11 @@ impl Route {
                     TrackGeom::Segment { a, b } => if at_b { b } else { a },
                     TrackGeom::Arc { start, end, .. } => if at_b { end } else { start },
                 };
-                (pt, t.net, t.layer, None)
+                (pt, t.net, t.layer, None, Some(ItemRef::Track(index as u32)), None)
+            }
+            Start::Track { index, at } => {
+                let (pt, l, n, split) = crate::endpoints::plan_track_start(b, index, at)?;
+                (pt, n, l, None, Some(ItemRef::Track(index as u32)), split)
             }
             Start::Ratsnest { index, near } => {
                 let computed;
@@ -221,7 +226,7 @@ impl Route {
                         .and_then(|f| f.pads.get(pad as usize).map(|p| format!("{}.{}", f.reference, p.number))),
                     _ => None,
                 };
-                (pt, e.net, l, pad_spec)
+                (pt, e.net, l, pad_spec, Some(item), None)
             }
         };
         if let Some(l) = layer {
@@ -242,6 +247,11 @@ impl Route {
         let (via_size, via_drill) = match settings.via_choice {
             ViaChoice::Rule => (resolved.via_size, resolved.via_drill),
             ViaChoice::Fixed { size, drill } => (size, drill),
+        };
+        let net_endpoints = if net.is_none() {
+            None
+        } else {
+            Some(crate::endpoints::NetEndpoints::build(b, idx, conn, net, pos, lyr, start_item))
         };
         Ok(Route {
             net,
@@ -264,6 +274,8 @@ impl Route {
             snapshot: None,
             edges: ticad_drc::edge_prims(b),
             bodies: board_bodies(b),
+            start_split,
+            net_endpoints,
         })
     }
 
@@ -273,6 +285,19 @@ impl Route {
 
     /// Replace the attached snapshot (e.g. after a shove commit advances the board revision).
     pub fn set_snapshot(&mut self, snap: Arc<Snapshot>) {
+        if !self.net.is_none()
+            && let Some(idx) = snap.index()
+        {
+            self.net_endpoints = Some(crate::endpoints::NetEndpoints::build(
+                &snap.board,
+                idx,
+                snap.connectivity().map(|c| c.as_ref()),
+                self.net,
+                self.start,
+                self.layer,
+                None,
+            ));
+        }
         self.snapshot = Some(snap);
     }
 
@@ -872,9 +897,56 @@ impl Route {
         None
     }
 
-    /// Ops that commit the pending route.
+    pub(crate) fn net_endpoints(&self) -> Option<&crate::endpoints::NetEndpoints> {
+        self.net_endpoints.as_ref()
+    }
+
+    /// Snap the end of the route to the nearest unconnected pad or track of the same net on the
+    /// active layer within `snap_radius` of `cursor` (REQ_RTE_024).
+    pub fn snap_end(&self, cursor: Point, snap_radius: Nm) -> Option<crate::endpoints::SnapTarget> {
+        let snap = self.snapshot.as_ref()?;
+        let idx = snap.index()?;
+        crate::endpoints::snap_end(self, &snap.board, idx, self.head, cursor, snap_radius)
+    }
+
+    /// [`Route::snap_end`] against an explicit board and copper index.
+    pub fn snap_end_on(
+        &self,
+        b: &Board,
+        idx: &CopperIndex,
+        head: Point,
+        cursor: Point,
+        snap_radius: Nm,
+    ) -> Option<crate::endpoints::SnapTarget> {
+        crate::endpoints::snap_end(self, b, idx, head, cursor, snap_radius)
+    }
+
+    /// Remaining ratsnest connection from `self.head` to the nearest unconnected item of the
+    /// active net (REQ_RTE_025).
+    pub fn head_ratsnest(&self) -> Option<crate::endpoints::HeadRatsnest> {
+        let snap = self.snapshot.as_ref()?;
+        let idx = snap.index()?;
+        crate::endpoints::head_ratsnest(self, &snap.board, idx)
+    }
+
+    /// [`Route::head_ratsnest`] against an explicit board and copper index.
+    pub fn head_ratsnest_on(&self, b: &Board, idx: &CopperIndex) -> Option<crate::endpoints::HeadRatsnest> {
+        crate::endpoints::head_ratsnest(self, b, idx)
+    }
+
+    /// Ops that commit the pending route (including any start track split).
     pub fn commit_ops(&self) -> Vec<Op> {
-        self.tracks.iter().cloned().map(Op::AddTrack).chain(self.vias.iter().cloned().map(Op::AddVia)).collect()
+        let mut ops = Vec::new();
+        if (!self.tracks.is_empty() || !self.vias.is_empty())
+            && let Some(split) = &self.start_split
+        {
+            ops.push(Op::RemoveTrack { uuid: split.remove_uuid.clone() });
+            ops.push(Op::AddTrack(split.parts[0].clone()));
+            ops.push(Op::AddTrack(split.parts[1].clone()));
+        }
+        ops.extend(self.tracks.iter().cloned().map(Op::AddTrack));
+        ops.extend(self.vias.iter().cloned().map(Op::AddVia));
+        ops
     }
 
     pub fn pending_len(&self) -> usize {
