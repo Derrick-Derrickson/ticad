@@ -164,6 +164,7 @@ matched.set
 keys.bind
 keys.unbind
 netlist.apply
+netlist.log
 netlist.plan
 netlist.rule_diff
 ui.language

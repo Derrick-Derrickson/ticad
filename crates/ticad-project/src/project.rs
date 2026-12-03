@@ -178,6 +178,9 @@ impl Project {
     pub fn netlist_path(&self) -> PathBuf {
         self.sibling("ticad.net")
     }
+    pub fn eco_log_path(&self) -> PathBuf {
+        self.sibling("ticad.eco.log")
+    }
     pub fn config_path(&self) -> PathBuf {
         self.dir.join("ticad.toml")
     }

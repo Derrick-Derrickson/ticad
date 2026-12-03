@@ -1,4 +1,4 @@
-//! Netlist ECO commands: `netlist.plan`, `netlist.apply`, and `netlist.rule_diff`.
+//! Netlist ECO commands: `netlist.plan`, `netlist.apply`, `netlist.log`, and `netlist.rule_diff`.
 
 use super::reply;
 use crate::params::{ParamSpec, ParamType};
@@ -89,6 +89,21 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             reply(e.apply_netlist(&exclude))
         }),
     )?;
+
+    let mut s = spec(
+        "netlist.log",
+        "Netlist ECO log",
+        "Print the project's Engineering Change Order (ECO) log of applied and excluded netlist changes.",
+    );
+    s.keywords = ["netlist", "eco", "log", "history", "changes"]
+        .iter()
+        .map(|k| k.to_string())
+        .collect();
+    s.menu = Some("File/Netlist ECO log".into());
+    s.mcp_name = Some("netlist_log".into());
+    s.read_only = true;
+    s.example = Some("netlist.log".into());
+    reg.register(s, Box::new(|e: &mut Engine, _p| reply(e.netlist_log())))?;
 
     let mut s = spec(
         "netlist.rule_diff",

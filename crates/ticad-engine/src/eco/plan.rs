@@ -219,6 +219,7 @@ pub struct Eco {
     pub fp_mismatch: Vec<String>,
     pub extra: Vec<String>,
     pub source_text: String,
+    pub source_path: Option<PathBuf>,
 }
 
 impl Eco {
@@ -436,23 +437,35 @@ impl Eco {
             engine.scene = None;
             engine.route = None;
             engine.invalidate_drc();
+            if let Ok(s) = engine.s()
+                && let Some(entry_id) = s.entries().into_iter().rfind(|e| e.applied).map(|e| e.id)
+            {
+                engine.eco_undo_meta.insert(entry_id, crate::eco::record::meta_for(self));
+            }
         }
 
-        // Keep the last imported netlist with the project under a ticad-owned filename.
+        // Keep the last imported netlist with the project under a ticad-owned filename, and
+        // append the ECO record to the project's ECO log beside the board.
         // Do not fail after the board commit has succeeded (e.g. a read-only corpus folder);
         // report a warning line instead.
-        let mut save_warning: Option<String> = None;
-        if !self.source_text.is_empty()
-            && let Ok(s) = engine.s()
+        let mut save_warnings: Vec<String> = Vec::new();
+        if let Ok(s) = engine.s()
             && let Some(bp) = s.path.as_deref()
             && let Ok(proj) = Project::open_lenient(bp)
-            && let Err(e) = proj.save_last_netlist(&self.source_text)
         {
-            save_warning = Some(format!("  WARNING: could not save last netlist: {e}"));
+            if !self.source_text.is_empty()
+                && let Err(e) = proj.save_last_netlist(&self.source_text)
+            {
+                save_warnings.push(format!("  WARNING: could not save last netlist: {e}"));
+            }
+            let ts = engine.eco_now_ms();
+            if let Err(e) = crate::eco::record::append_apply_record(self, &proj, ts) {
+                save_warnings.push(format!("  WARNING: could not append ECO log: {e}"));
+            }
         }
 
         let mut report = self.format_apply_report(engine);
-        if let Some(w) = save_warning {
+        for w in save_warnings {
             report.push('\n');
             report.push_str(&w);
         }
@@ -1156,5 +1169,6 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
         fp_mismatch,
         extra,
         source_text: nl.source_text.clone(),
+        source_path: None,
     })
 }

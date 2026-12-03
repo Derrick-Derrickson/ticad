@@ -119,3 +119,34 @@ fn netlist_plan_and_apply_parity_across_frontends() {
     let text = String::from_utf8_lossy(&out.bytes);
     assert!(text.contains("\"R1\"") && text.contains("\"R2\""), "expected R1 and R2 in board");
 }
+
+#[test]
+fn netlist_log_prints_eco_records_and_parity() {
+    let (_d, board, net, lib_root) = setup_fixture("log");
+    let net_s = net.to_string_lossy().into_owned();
+    let libs_s = lib_root.to_string_lossy().into_owned();
+
+    // Parity when no ECO has been applied yet.
+    let empty_log = ticad_testkit::parity_reply(&board, "netlist.log", Params::new());
+    assert_eq!(empty_log, "no ECO records");
+
+    // Apply via registry, then print via netlist.log.
+    let reg = registry();
+    let mut e = Engine::new();
+    e.set_eco_clock(|| 1_768_465_800_000);
+    e.open(&board).unwrap();
+    let r1 = reg.invoke(
+        &mut e,
+        "netlist.plan",
+        Params::new().text("path", &net_s).text("libs", &libs_s),
+    );
+    assert!(!r1.is_error, "{}", r1.text);
+    let r2 = reg.invoke(&mut e, "netlist.apply", Params::new());
+    assert!(!r2.is_error, "{}", r2.text);
+
+    let log_reply = reg.invoke(&mut e, "netlist.log", Params::new());
+    assert!(!log_reply.is_error, "{}", log_reply.text);
+    assert!(log_reply.text.contains("2026-01-15T08:30:00.000Z"), "{}", log_reply.text);
+    assert!(log_reply.text.contains("APPLY"), "{}", log_reply.text);
+    assert!(log_reply.text.contains("APPLIED"), "{}", log_reply.text);
+}

@@ -209,6 +209,10 @@ pub struct Engine {
     pub group_scope: Vec<String>,
     /// Last planned netlist ECO awaiting `netlist.apply`, if any.
     pub pending_eco: Option<eco::Eco>,
+    /// Clock used to timestamp ECO log entries (injectable in tests for determinism).
+    pub(crate) eco_clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// Applied ECO metadata keyed by session history entry ID, so `undo` logs a reversal.
+    pub(crate) eco_undo_meta: std::collections::HashMap<u64, eco::record::EcoLogMeta>,
     /// Background commit journal writer for the open board file, if any.
     journal: Option<journal_writer::JournalWriter>,
     /// Filesystem layer used by [`JournalWriter`] (real filesystem by default, injectable in tests).
@@ -318,7 +322,30 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
+    }
+
+    /// Inject a clock for ECO log timestamps (milliseconds since Unix epoch).
+    pub fn set_eco_clock(&mut self, clock: impl Fn() -> u64 + Send + Sync + 'static) {
+        self.eco_clock = Arc::new(clock);
+    }
+
+    /// Current ECO log timestamp in milliseconds since Unix epoch.
+    pub fn eco_now_ms(&self) -> u64 {
+        (self.eco_clock)()
+    }
+
+    /// Read the project's ECO log (`<name>.ticad.eco.log`), if any.
+    pub fn netlist_log(&self) -> R<String> {
+        let Some(bp) = self.s()?.path.as_deref() else {
+            return Ok("no ECO log (board has no file path)".to_owned());
+        };
+        let proj = ticad_project::Project::open_lenient(bp)
+            .map_err(|e| EngineError(e.to_string()))?;
+        match eco::record::read_log(&proj).map_err(EngineError)? {
+            Some(text) if !text.trim().is_empty() => Ok(text.trim_end().to_owned()),
+            _ => Ok("no ECO records".to_owned()),
+        }
     }
 
     /// Inject a custom [`ticad_project::JournalFs`] for subsequent [`Engine::open`] / [`Engine::save`] calls.
@@ -550,6 +577,9 @@ impl Engine {
         }
         self.session = None;
         self.pipeline = None;
+        self.group_scope.clear();
+        self.pending_eco = None;
+        self.eco_undo_meta.clear();
         Ok(())
     }
 
@@ -570,6 +600,7 @@ impl Engine {
         // The group stack holds UUIDs of the board that was open; they mean nothing here.
         self.group_scope.clear();
         self.pending_eco = None;
+        self.eco_undo_meta.clear();
         Ok(())
     }
 
@@ -1578,15 +1609,79 @@ impl Engine {
         Ok((all, msg))
     }
 
+    fn record_eco_history_step(&self, id: u64, undo: bool) {
+        let Some(meta) = self.eco_undo_meta.get(&id).cloned() else {
+            return;
+        };
+        let Ok(s) = self.s() else {
+            return;
+        };
+        let Some(bp) = s.path.as_deref() else {
+            return;
+        };
+        let Ok(proj) = ticad_project::Project::open_lenient(bp) else {
+            return;
+        };
+        let ts = self.eco_now_ms();
+        if undo {
+            let _ = eco::record::append_undo_record(&meta, &proj, ts);
+        } else {
+            let _ = eco::record::append_reapply_record(&meta, &proj, ts);
+        }
+    }
+
     pub fn undo(&mut self) -> R<String> {
+        let top_id = self
+            .s()
+            .ok()
+            .and_then(|s| s.entries().into_iter().rfind(|e| e.applied).map(|e| e.id));
         let ok = self.s_mut()?.undo();
         self.sync_route_sizes();
+        if ok && let Some(id) = top_id {
+            self.record_eco_history_step(id, true);
+        }
         Ok(if ok { "undone".into() } else { "nothing to undo".into() })
     }
     pub fn redo(&mut self) -> R<String> {
+        let next_id = self
+            .s()
+            .ok()
+            .and_then(|s| s.entries().into_iter().find(|e| !e.applied).map(|e| e.id));
         let ok = self.s_mut()?.redo();
         self.sync_route_sizes();
+        if ok && let Some(id) = next_id {
+            self.record_eco_history_step(id, false);
+        }
         Ok(if ok { "redone".into() } else { "nothing to redo".into() })
+    }
+    pub fn jump_to(&mut self, id: u64) -> R<bool> {
+        let before: Vec<(u64, bool)> = self
+            .s()?
+            .entries()
+            .into_iter()
+            .map(|e| (e.id, e.applied))
+            .collect();
+        let ok = self.s_mut()?.jump_to(id);
+        self.sync_route_sizes();
+        if ok {
+            let after: Vec<(u64, bool)> = self
+                .s()?
+                .entries()
+                .into_iter()
+                .map(|e| (e.id, e.applied))
+                .collect();
+            for ((eid, was), (_, now)) in before.iter().zip(after.iter()).rev() {
+                if *was && !*now {
+                    self.record_eco_history_step(*eid, true);
+                }
+            }
+            for ((eid, was), (_, now)) in before.iter().zip(after.iter()) {
+                if !*was && *now {
+                    self.record_eco_history_step(*eid, false);
+                }
+            }
+        }
+        Ok(ok)
     }
     pub fn checkpoint(&mut self, name: &str) -> R<String> {
         self.s_mut()?.checkpoint(name);
