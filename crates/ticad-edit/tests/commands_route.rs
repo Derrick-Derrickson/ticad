@@ -454,6 +454,37 @@ fn route_options_reads_and_writes_route_settings() {
 }
 
 #[test]
+fn route_arc_radius_command_sets_steps_and_updates_active_route() {
+    let mut e = engine();
+    let bare = e.invoke("route.arc_radius", Params::new());
+    assert!(!bare.is_error, "{}", bare.text);
+    assert_eq!(bare.text, "arc_radius=auto");
+
+    let plus = e.invoke("route.arc_radius", Params::new().text("value", "+"));
+    assert!(!plus.is_error, "{}", plus.text);
+    assert_eq!(plus.text, "arc_radius=1.25mm");
+    assert_eq!(e.route_settings.arc_radius, Some(ticad_model::mm_f64(1.25)));
+
+    let minus = e.invoke("route.arc_radius", Params::new().text("value", "-"));
+    assert!(!minus.is_error, "{}", minus.text);
+    assert_eq!(minus.text, "arc_radius=1mm");
+
+    let exact = e.invoke("route.arc_radius", Params::new().text("value", "0.5"));
+    assert!(!exact.is_error, "{}", exact.text);
+    assert_eq!(exact.text, "arc_radius=0.5mm");
+    assert_eq!(e.route_settings.arc_radius, Some(ticad_model::mm_f64(0.5)));
+
+    let bad = e.invoke("route.arc_radius", Params::new().text("value", "-1"));
+    assert!(bad.is_error);
+    assert_eq!(e.route_settings.arc_radius, Some(ticad_model::mm_f64(0.5)));
+
+    let auto = e.invoke("route.arc_radius", Params::new().text("value", "auto"));
+    assert!(!auto.is_error, "{}", auto.text);
+    assert_eq!(auto.text, "arc_radius=auto");
+    assert_eq!(e.route_settings.arc_radius, None);
+}
+
+#[test]
 fn route_optimise_runs_as_one_commit_and_matches_fresh_ratsnest() {
     let rel = "corpus/boards/kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213.kicad_pcb";
     let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
