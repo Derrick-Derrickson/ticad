@@ -362,6 +362,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "setup.set" => Params::new().text("name", "sheet.size").text("value", "A3 portrait"),
         "setup.origin" => Params::new().text("kind", "drill").text("at", "10,20"),
         "setup.sizes" => Params::new().text("action", "add").text("kind", "track").text("value", "0.25mm"),
+        "setup.import" => {
+            let src = dir.join("import_src.kicad_pcb");
+            std::fs::write(&src, "(kicad_pcb (version 20240108) (generator \"pcbnew\") (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal)) (setup (pad_to_mask_clearance 0.12)) (net 0 \"\"))").unwrap();
+            Params::new().text("file", src.to_str().unwrap()).text("categories", "rules")
+        }
         "text.add" => Params::new().text("text", "REV A"),
         "table.add" => Params::new().text("rows", "2").text("cols", "2"),
         "table.add_generated" => Params::new().text("source", "stack"),
@@ -374,6 +379,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "outline.fillet" => Params::new().with("radius", EValue::Length(1_000_000)),
         "outline.chamfer" => Params::new().with("distance", EValue::Length(1_000_000)),
         "outline.dogbone" => Params::new().with("tool_diameter", EValue::Length(1_000_000)),
+        "draw.line" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("end", "10,0"),
+        "draw.arc" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("mid", "5,5").text("end", "10,0"),
+        "draw.circle" => Params::new().text("layer", "Dwgs.User").text("center", "10,10").with("radius", EValue::Length(5_000_000)),
+        "draw.rect" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("end", "20,10"),
+        "draw.polygon" => Params::new().text("layer", "Dwgs.User").text("points", "0,0 10,0 10,10"),
+        "draw.bezier" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("ctrl1", "0,10").text("ctrl2", "10,10").text("end", "10,0"),
         "shape.merge" | "shape.subtract" | "shape.intersect" => {
             let r = e.invoke("outline.cutout", Params::new().text("rect", "120,110,125,115"));
             assert!(!r.is_error, "setup outline.cutout: {}", r.text);

@@ -178,6 +178,7 @@ edit.rotation_step
 edit.set
 edit.unlock
 setup.get
+setup.import
 setup.origin
 setup.set
 setup.sizes
@@ -263,3 +264,9 @@ layer.toggle_pair
 keys.export
 keys.import
 keys.list
+draw.line
+draw.arc
+draw.circle
+draw.rect
+draw.polygon
+draw.bezier
