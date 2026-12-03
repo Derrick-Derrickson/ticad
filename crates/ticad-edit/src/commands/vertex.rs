@@ -32,15 +32,18 @@ fn parse_index(v: Option<i64>, name: &str) -> Result<usize, Reply> {
     }
 }
 
+const INDEX_DOC: &str = "0-based vertex index; v[0] is the start of the first Edge.Cuts graphic in storage order (following its direction), TL of a rect (TL, TR, BR, BL), or the first stored point of a zone/poly.";
+const EDGE_DOC: &str = "0-based edge index (edge i runs v[i] to v[(i+1)%N]); v[0] is the start of the first Edge.Cuts graphic in storage order (following its direction), TL of a rect (TL, TR, BR, BL), or the first stored point of a zone/poly.";
+
 pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("vertex.move", "Move polygon vertex");
-    s.description = "Move vertex INDEX of ITEM (outline, zone, rule area, or graphic polygon) to X,Y mm.".into();
+    s.description = "Move vertex INDEX of ITEM (outline, zone, rule area, or graphic polygon) to X,Y mm, preserving ring order from v[0] (first outline graphic start, rect TL, or first stored point).".into();
     s.keywords = ["vertex", "move", "outline", "zone", "polygon"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("Edit/Vertex/Move".into());
     s.mcp_name = Some("vertex_move".into());
     s.params = vec![
         ParamSpec::required("item", ParamType::Text).doc("Target item: 'outline', UUID, UUID prefix, or zone name."),
-        ParamSpec::required("index", ParamType::Int).doc("0-based vertex index."),
+        ParamSpec::required("index", ParamType::Int).doc(INDEX_DOC),
         ParamSpec::required("at", ParamType::Text).doc("New vertex position 'x,y' in mm."),
     ];
     s.example = Some("vertex.move outline 0 5,5".into());
@@ -61,13 +64,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     )?;
 
     let mut s = CommandSpec::new("vertex.add", "Add polygon vertex");
-    s.description = "Insert a new vertex at X,Y mm on EDGE of ITEM (outline, zone, rule area, or graphic polygon).".into();
+    s.description = "Insert a new vertex at X,Y mm on EDGE of ITEM (outline, zone, rule area, or graphic polygon), where edge i runs v[i] to v[(i+1)%N] from v[0] (first outline graphic start, rect TL, or first stored point).".into();
     s.keywords = ["vertex", "add", "insert", "outline", "zone", "polygon"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("Edit/Vertex/Add".into());
     s.mcp_name = Some("vertex_add".into());
     s.params = vec![
         ParamSpec::required("item", ParamType::Text).doc("Target item: 'outline', UUID, UUID prefix, or zone name."),
-        ParamSpec::required("edge", ParamType::Int).doc("0-based edge index to split."),
+        ParamSpec::required("edge", ParamType::Int).doc(EDGE_DOC),
         ParamSpec::required("at", ParamType::Text).doc("New vertex position 'x,y' in mm."),
     ];
     s.example = Some("vertex.add outline 0 10,-2".into());
@@ -88,13 +91,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     )?;
 
     let mut s = CommandSpec::new("vertex.delete", "Delete polygon vertex");
-    s.description = "Delete vertex INDEX of ITEM (refused if the polygon would have fewer than 3 vertices).".into();
+    s.description = "Delete vertex INDEX of ITEM (refused below 3 vertices or adjacent to an arc), preserving ring order from v[0] (first outline graphic start, rect TL, or first stored point).".into();
     s.keywords = ["vertex", "delete", "remove", "outline", "zone", "polygon"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("Edit/Vertex/Delete".into());
     s.mcp_name = Some("vertex_delete".into());
     s.params = vec![
         ParamSpec::required("item", ParamType::Text).doc("Target item: 'outline', UUID, UUID prefix, or zone name."),
-        ParamSpec::required("index", ParamType::Int).doc("0-based vertex index."),
+        ParamSpec::required("index", ParamType::Int).doc(INDEX_DOC),
     ];
     s.example = Some("vertex.delete outline 1".into());
     reg.register(
@@ -110,13 +113,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     )?;
 
     let mut s = CommandSpec::new("edge.move", "Move polygon edge");
-    s.description = "Translate both endpoints of EDGE of ITEM by DX,DY mm.".into();
+    s.description = "Translate both endpoints of EDGE of ITEM by DX,DY mm, where edge i runs v[i] to v[(i+1)%N] from v[0] (first outline graphic start, rect TL, or first stored point).".into();
     s.keywords = ["edge", "move", "translate", "outline", "zone", "polygon"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("Edit/Edge/Move".into());
     s.mcp_name = Some("edge_move".into());
     s.params = vec![
         ParamSpec::required("item", ParamType::Text).doc("Target item: 'outline', UUID, UUID prefix, or zone name."),
-        ParamSpec::required("edge", ParamType::Int).doc("0-based edge index."),
+        ParamSpec::required("edge", ParamType::Int).doc(EDGE_DOC),
         ParamSpec::required("delta", ParamType::Text).doc("Translation offset 'dx,dy' in mm."),
     ];
     s.example = Some("edge.move outline 0 0,-2".into());
@@ -137,13 +140,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     )?;
 
     let mut s = CommandSpec::new("edge.to_arc", "Convert edge to arc");
-    s.description = "Convert straight EDGE of ITEM into a circular arc with sagitta HEIGHT mm.".into();
+    s.description = "Convert EDGE of ITEM into a circular arc with sagitta HEIGHT mm (0 straightens an outline arc), where edge i runs v[i] to v[(i+1)%N] from v[0] (first outline graphic start, rect TL, or first stored point).".into();
     s.keywords = ["edge", "arc", "curve", "outline", "zone", "polygon"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("Edit/Edge/To Arc".into());
     s.mcp_name = Some("edge_to_arc".into());
     s.params = vec![
         ParamSpec::required("item", ParamType::Text).doc("Target item: 'outline', UUID, UUID prefix, or zone name."),
-        ParamSpec::required("edge", ParamType::Int).doc("0-based edge index."),
+        ParamSpec::required("edge", ParamType::Int).doc(EDGE_DOC),
         ParamSpec::required("height", ParamType::Length).unit("mm").doc("Arc sagitta height in mm."),
     ];
     s.example = Some("edge.to_arc outline 0 2.0".into());

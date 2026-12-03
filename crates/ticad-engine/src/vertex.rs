@@ -7,13 +7,27 @@
 //! - Vertex `index` (`0 <= index < N`) is `v[index]`.
 //! - Edge `edge` (`0 <= edge < N`) is the directed segment from `v[edge]` to `v[(edge + 1) % N]`.
 //!
-//! Vertex order is preserved across edits:
+//! ### How `v[0]` and ring direction are determined
+//!
+//! - **Chained `Edge.Cuts` loop** (`gr_line` / `gr_arc` segments): `v[0]` is `start` of the
+//!   first `Edge.Cuts` graphic in board storage order (for the largest closed loop when
+//!   `item = "outline"`), and the ring follows that graphic's `start -> end` direction.
+//! - **Rectangle (`gr_rect`)**: `rect_vertices` orders vertices clockwise in board Y-down
+//!   coordinates: `v[0]` = top-left `(min_x, min_y)`, `v[1]` = top-right `(max_x, min_y)`,
+//!   `v[2]` = bottom-right `(max_x, max_y)`, `v[3]` = bottom-left `(min_x, max_y)`.
+//! - **Zone, rule area, or graphic polygon (`gr_poly`)**: uses its stored point order
+//!   (`v[0]` is the first stored point, following the stored sequence).
+//!
+//! Vertex order is preserved across edits (when `v[0]` is deleted, `v[1]` becomes `v[0]`):
 //! - `vertex.move` updates `v[index]` in place.
-//! - `vertex.add` inserts the new vertex at `edge + 1` (splitting edge `edge`).
-//! - `vertex.delete` removes `v[index]` (refused when `N <= 3`).
+//! - `vertex.add` inserts the new vertex at `edge + 1` (splitting edge `edge`; arc edges
+//!   are split into two arcs along the same circle).
+//! - `vertex.delete` removes `v[index]` (refused when `N <= 3` or when an adjacent
+//!   `ChainedLoop` edge is an arc).
 //! - `edge.move` translates both `v[edge]` and `v[(edge + 1) % N]` by `(dx, dy)`.
 //! - `edge.to_arc` converts edge `edge` into a circular arc with sagitta `height`
-//!   (using `Shape::Arc` on `Edge.Cuts` or sampled arc points on polygon rings).
+//!   (using `Shape::Arc` on `Edge.Cuts` or sampled arc points on polygon rings;
+//!   `height = 0` straightens an existing `ChainedLoop` arc or is a no-op on straight edges).
 //!
 //! Self-intersecting results are allowed and never silently repaired; contour
 //! validation (`ticad_geom::contour::chain`) reports them as defects.
@@ -322,6 +336,109 @@ fn target_from_graphic(board: &Board, idx: usize) -> R<Target> {
     }
 }
 
+fn fmt_mm_coord(nm: Nm) -> String {
+    let mm = nm as f64 / 1_000_000.0;
+    let s = format!("{mm:.4}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".to_string() } else { s.to_string() }
+}
+
+fn target_vertices(board: &Board, target: &Target) -> Vec<Point> {
+    match target {
+        Target::Zone(zi) => board.zones[*zi].outline.first().cloned().unwrap_or_default(),
+        Target::GraphicPoly(gi) => match &board.graphics[*gi].geom {
+            GraphicGeom::Poly(pts) => pts.clone(),
+            _ => Vec::new(),
+        },
+        Target::GraphicRect(gi) => match &board.graphics[*gi].geom {
+            GraphicGeom::Simple(Shape::Rect { a, b }) => rect_vertices(*a, *b),
+            _ => Vec::new(),
+        },
+        Target::ChainedLoop(segs) => segs.iter().map(|s| s.start).collect(),
+    }
+}
+
+fn fmt_vertex_summary(pts: &[Point]) -> String {
+    let n = pts.len();
+    let fmt_one = |i: usize, p: Point| format!("{i}:({},{})", fmt_mm_coord(p.x), fmt_mm_coord(p.y));
+    if n <= 12 {
+        let list: Vec<String> = pts.iter().enumerate().map(|(i, &p)| fmt_one(i, p)).collect();
+        format!("{n} vertices: [{}]", list.join(", "))
+    } else {
+        let head: Vec<String> = pts.iter().take(6).enumerate().map(|(i, &p)| fmt_one(i, p)).collect();
+        let tail: Vec<String> = pts.iter().enumerate().skip(n - 3).map(|(i, &p)| fmt_one(i, p)).collect();
+        format!("{n} vertices: [{}, ..., {}]", head.join(", "), tail.join(", "))
+    }
+}
+
+fn describe_target_vertices(board: &Board, item: &str) -> String {
+    match resolve_target(board, item) {
+        Ok(t) => fmt_vertex_summary(&target_vertices(board, &t)),
+        Err(_) => String::new(),
+    }
+}
+
+fn split_arc_segment(s: &ChainSeg, edge: usize, pos: Point) -> R<(Graphic, Graphic)> {
+    let Some(m) = s.mid else {
+        return Ok((
+            make_line_graphic(s.layer, s.width, s.filled, s.net, s.start, pos, s.uuid.clone()),
+            make_line_graphic(s.layer, s.width, s.filled, s.net, pos, s.end, new_uuid()),
+        ));
+    };
+    let Some(arc) = ArcC::from_3pts(P::from(s.start), P::from(m), P::from(s.end)) else {
+        return Err(EngineError(format!(
+            "cannot split arc edge {edge}: degenerate arc geometry"
+        )));
+    };
+    let pos_p = P::from(pos);
+    let a_pos = (pos_p.y - arc.c.y).atan2(pos_p.x - arc.c.x);
+    if !arc.contains_angle(a_pos) {
+        return Err(EngineError(format!(
+            "cannot split arc edge {edge}: new vertex is outside the arc's angular span"
+        )));
+    }
+    let tau = std::f64::consts::TAU;
+    let t = if arc.sweep >= 0.0 {
+        (a_pos - arc.a0).rem_euclid(tau) / arc.sweep
+    } else {
+        -((arc.a0 - a_pos).rem_euclid(tau)) / arc.sweep
+    };
+    if !(1e-6..=(1.0 - 1e-6)).contains(&t) || close_pts(pos, s.start) || close_pts(pos, s.end) {
+        return Err(EngineError(format!(
+            "cannot split arc edge {edge}: new vertex coincides with an arc endpoint"
+        )));
+    }
+    let p1 = arc.point(t * 0.5);
+    let p2 = arc.point((t + 1.0) * 0.5);
+    let mid1 = Point { x: p1.x.round() as Nm, y: p1.y.round() as Nm };
+    let mid2 = Point { x: p2.x.round() as Nm, y: p2.y.round() as Nm };
+    let first = ChainSeg {
+        graphic_idx: s.graphic_idx,
+        uuid: s.uuid.clone(),
+        layer: s.layer,
+        width: s.width,
+        filled: s.filled,
+        net: s.net,
+        start: s.start,
+        end: pos,
+        mid: Some(mid1),
+        reversed: false,
+    };
+    let second = ChainSeg {
+        graphic_idx: s.graphic_idx,
+        uuid: new_uuid(),
+        layer: s.layer,
+        width: s.width,
+        filled: s.filled,
+        net: s.net,
+        start: pos,
+        end: s.end,
+        mid: Some(mid2),
+        reversed: false,
+    };
+    Ok((seg_to_graphic(&first), seg_to_graphic(&second)))
+}
+
 fn check_index(index: usize, len: usize, kind: &str) -> R<()> {
     if index >= len {
         return Err(EngineError(format!(
@@ -526,7 +643,8 @@ impl Engine {
         };
         self.apply(ops)?;
         self.invalidate_drc();
-        Ok(format!("moved vertex {index} to {},{} mm", pos_mm.0, pos_mm.1))
+        let summary = describe_target_vertices(self.board()?, item);
+        Ok(format!("moved vertex {index} to {},{} mm ({summary})", pos_mm.0, pos_mm.1))
     }
 
     /// Add a vertex at `(x_mm, y_mm)` on `edge` of `item`.
@@ -552,25 +670,7 @@ impl Engine {
                 }
                 Target::ChainedLoop(segs) => {
                     check_index(edge, segs.len(), "edge index")?;
-                    let s = &segs[edge];
-                    let first_half = make_line_graphic(
-                        s.layer,
-                        s.width,
-                        s.filled,
-                        s.net,
-                        s.start,
-                        pos,
-                        s.uuid.clone(),
-                    );
-                    let second_half = make_line_graphic(
-                        s.layer,
-                        s.width,
-                        s.filled,
-                        s.net,
-                        pos,
-                        s.end,
-                        new_uuid(),
-                    );
+                    let (first_half, second_half) = split_arc_segment(&segs[edge], edge, pos)?;
                     vec![
                         Op::Replace(Item::Graphic(first_half)),
                         Op::Add(Item::Graphic(second_half)),
@@ -580,11 +680,14 @@ impl Engine {
         };
         self.apply(ops)?;
         self.invalidate_drc();
-        Ok(format!("added vertex at {},{} mm on edge {edge}", pos_mm.0, pos_mm.1))
+        let summary = describe_target_vertices(self.board()?, item);
+        Ok(format!("added vertex at {},{} mm on edge {edge} ({summary})", pos_mm.0, pos_mm.1))
     }
 
-    /// Delete vertex `index` of `item`. Refused when the polygon has 3 or fewer vertices.
+    /// Delete vertex `index` of `item`. Refused when the polygon has 3 or fewer vertices,
+    /// or when an adjacent `ChainedLoop` edge is an arc.
     pub fn vertex_delete(&mut self, item: &str, index: usize) -> R<String> {
+        let mut fallback_item: Option<String> = None;
         let ops = {
             let board = self.board()?;
             match resolve_target(board, item)? {
@@ -612,6 +715,12 @@ impl Engine {
                         ));
                     }
                     let prev = (index + n - 1) % n;
+                    if segs[prev].mid.is_some() || segs[index].mid.is_some() {
+                        return Err(EngineError(format!(
+                            "cannot delete vertex {index}: adjacent edge is an arc (straighten it with edge.to_arc height 0 first)"
+                        )));
+                    }
+                    fallback_item = Some(segs[prev].uuid.clone());
                     let merged = make_line_graphic(
                         segs[prev].layer,
                         segs[prev].width,
@@ -630,7 +739,15 @@ impl Engine {
         };
         self.apply(ops)?;
         self.invalidate_drc();
-        Ok(format!("deleted vertex {index}"))
+        let board = self.board()?;
+        let summary = match resolve_target(board, item) {
+            Ok(t) => fmt_vertex_summary(&target_vertices(board, &t)),
+            Err(_) => fallback_item
+                .as_deref()
+                .map(|fb| describe_target_vertices(board, fb))
+                .unwrap_or_default(),
+        };
+        Ok(format!("deleted vertex {index} ({summary})"))
     }
 
     /// Translate both endpoints of `edge` of `item` by `(dx_mm, dy_mm)`.
@@ -691,22 +808,45 @@ impl Engine {
         };
         self.apply(ops)?;
         self.invalidate_drc();
-        Ok(format!("moved edge {edge} by {},{} mm", delta_mm.0, delta_mm.1))
+        let summary = describe_target_vertices(self.board()?, item);
+        Ok(format!("moved edge {edge} by {},{} mm ({summary})", delta_mm.0, delta_mm.1))
     }
 
     /// Convert `edge` of `item` into a circular arc with sagitta `height_nm`.
     pub fn edge_to_arc(&mut self, item: &str, edge: usize, height_nm: Nm) -> R<String> {
+        let mut converted_poly_uuid: Option<String> = None;
         let ops = {
             let board = self.board()?;
-            match resolve_target(board, item)? {
+            let target = resolve_target(board, item)?;
+            match target {
                 Target::Zone(zi) => {
-                    apply_zone_ring_edit(&board.zones[zi], |r| edit_ring_edge_to_arc(r, edge, height_nm))?
+                    let z = &board.zones[zi];
+                    let ring = z.outline.first().ok_or_else(|| {
+                        EngineError(format!("zone '{}' has no valid outline ring", z.uuid))
+                    })?;
+                    check_index(edge, ring.len(), "edge index")?;
+                    if height_nm == 0 {
+                        return Ok(format!(
+                            "edge {edge} unchanged (height is 0 mm; {})",
+                            fmt_vertex_summary(ring)
+                        ));
+                    }
+                    apply_zone_ring_edit(z, |r| edit_ring_edge_to_arc(r, edge, height_nm))?
                 }
                 Target::GraphicPoly(gi) => {
                     let g = &board.graphics[gi];
                     let GraphicGeom::Poly(pts) = &g.geom else { unreachable!() };
+                    check_index(edge, pts.len(), "edge index")?;
+                    if height_nm == 0 {
+                        return Ok(format!(
+                            "edge {edge} unchanged (height is 0 mm; {})",
+                            fmt_vertex_summary(pts)
+                        ));
+                    }
                     if g.layer == LayerId::EDGE_CUTS {
-                        poly_to_edge_cuts_arc(g, pts, edge, height_nm)?
+                        let (ops, first_uuid) = poly_to_edge_cuts_arc(g, pts, edge, height_nm)?;
+                        converted_poly_uuid = Some(first_uuid);
+                        ops
                     } else {
                         apply_graphic_ring_edit(g, pts.clone(), |r| {
                             edit_ring_edge_to_arc(r, edge, height_nm)
@@ -717,14 +857,30 @@ impl Engine {
                     let g = &board.graphics[gi];
                     let GraphicGeom::Simple(Shape::Rect { a, b }) = &g.geom else { unreachable!() };
                     let pts = rect_vertices(*a, *b);
+                    check_index(edge, pts.len(), "edge index")?;
+                    if height_nm == 0 {
+                        return Ok(format!(
+                            "edge {edge} unchanged (height is 0 mm; {})",
+                            fmt_vertex_summary(&pts)
+                        ));
+                    }
                     if g.layer == LayerId::EDGE_CUTS {
-                        poly_to_edge_cuts_arc(g, &pts, edge, height_nm)?
+                        let (ops, first_uuid) = poly_to_edge_cuts_arc(g, &pts, edge, height_nm)?;
+                        converted_poly_uuid = Some(first_uuid);
+                        ops
                     } else {
                         apply_graphic_ring_edit(g, pts, |r| edit_ring_edge_to_arc(r, edge, height_nm))?
                     }
                 }
                 Target::ChainedLoop(mut segs) => {
                     check_index(edge, segs.len(), "edge index")?;
+                    if height_nm == 0 && segs[edge].mid.is_none() {
+                        let pts: Vec<Point> = segs.iter().map(|s| s.start).collect();
+                        return Ok(format!(
+                            "edge {edge} unchanged (height is 0 mm; {})",
+                            fmt_vertex_summary(&pts)
+                        ));
+                    }
                     let a = segs[edge].start;
                     let b = segs[edge].end;
                     segs[edge].mid = if height_nm == 0 {
@@ -738,14 +894,27 @@ impl Engine {
         };
         self.apply(ops)?;
         self.invalidate_drc();
-        Ok(format!("converted edge {edge} to arc"))
+        let board = self.board()?;
+        let summary = match resolve_target(board, item) {
+            Ok(t) => fmt_vertex_summary(&target_vertices(board, &t)),
+            Err(_) => converted_poly_uuid
+                .as_deref()
+                .map(|u| describe_target_vertices(board, u))
+                .unwrap_or_default(),
+        };
+        if height_nm == 0 {
+            Ok(format!("straightened edge {edge} ({summary})"))
+        } else {
+            Ok(format!("converted edge {edge} to arc ({summary})"))
+        }
     }
 }
 
-fn poly_to_edge_cuts_arc(g: &Graphic, pts: &[Point], edge: usize, height_nm: Nm) -> R<Vec<Op>> {
+fn poly_to_edge_cuts_arc(g: &Graphic, pts: &[Point], edge: usize, height_nm: Nm) -> R<(Vec<Op>, String)> {
     let n = pts.len();
     check_index(edge, n, "edge index")?;
     let mut ops = vec![Op::Remove(ItemRef::new(ItemKind::Graphic, g.uuid.clone()))];
+    let mut first_uuid = String::new();
     for i in 0..n {
         let a = pts[i];
         let b = pts[(i + 1) % n];
@@ -755,14 +924,18 @@ fn poly_to_edge_cuts_arc(g: &Graphic, pts: &[Point], edge: usize, height_nm: Nm)
         } else {
             GraphicGeom::Simple(Shape::Segment { a, b })
         };
+        let u = new_uuid();
+        if i == 0 {
+            first_uuid = u.clone();
+        }
         ops.push(Op::Add(Item::Graphic(Graphic {
             geom,
             layer: g.layer,
             width: g.width,
             filled: g.filled,
             net: g.net,
-            uuid: new_uuid(),
+            uuid: u,
         })));
     }
-    Ok(ops)
+    Ok((ops, first_uuid))
 }
