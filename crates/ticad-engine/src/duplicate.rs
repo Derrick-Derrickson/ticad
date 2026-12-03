@@ -56,7 +56,7 @@ pub(crate) fn board_has_uuid(b: &Board, uuid: &str) -> bool {
         || b.regions.iter().any(|x| x.uuid == uuid)
 }
 
-fn duplicate_footprint(
+pub(crate) fn duplicate_footprint(
     f: &Footprint,
     new_ref: String,
     delta: Point,
@@ -154,6 +154,20 @@ pub fn duplicate(
         uuid_map.insert(f.uuid.clone(), fc.uuid.clone());
         ops.push(Op::Add(Item::Footprint(fc)));
     }
+
+    duplicate_non_footprints(b, &selected, delta, &mut uuid_map, &mut ops);
+    Ok(ops)
+}
+
+/// Duplicate all selected non-footprint items by `delta`, recording UUID mappings and pushing
+/// `Op::Add` operations into `ops`.
+pub(crate) fn duplicate_non_footprints(
+    b: &Board,
+    selected: &HashSet<&str>,
+    delta: Point,
+    uuid_map: &mut HashMap<String, String>,
+    ops: &mut Vec<Op>,
+) {
 
     for t in &b.tracks {
         if selected.contains(t.uuid.as_str()) {
@@ -314,6 +328,4 @@ pub fn duplicate(
             ops.push(Op::Add(Item::Group(gc)));
         }
     }
-
-    Ok(ops)
 }

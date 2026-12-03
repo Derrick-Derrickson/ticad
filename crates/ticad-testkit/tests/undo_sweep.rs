@@ -108,6 +108,7 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
+    Case { id: "array.rect", setup: &["object.add footprint Reference=ARR_TEST1"], line: "array.rect 2 2 5 5 items=ARR_TEST1", setup_may_refuse: false },
     Case { id: "component.absorb", setup: &[], line: "component.absorb {R0} {G0}", setup_may_refuse: false },
     Case { id: "component.explode", setup: &["object.add footprint Reference=EXP1", "component.absorb EXP1 {G0}"], line: "component.explode EXP1", setup_may_refuse: false },
     Case { id: "component.swap", setup: &["object.add footprint Reference=SWAP_B"], line: "component.swap {R0} SWAP_B", setup_may_refuse: false },

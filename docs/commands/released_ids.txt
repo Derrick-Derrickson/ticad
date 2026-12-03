@@ -279,3 +279,4 @@ find.replace
 find.replace_all
 outline.from_selection
 outline.validate
+array.rect
