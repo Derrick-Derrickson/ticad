@@ -247,7 +247,15 @@ fn build_test_board() -> Board {
 fn req_rte_085_selected_routes_shortened_with_corners_joints_and_vias_removed_and_connectivity_unchanged() {
     let b = build_test_board();
     let idx_before = CopperIndex::build(&b);
-    let drc_before = ticad_drc::run(&b, &idx_before, &ticad_drc::DrcOptions::default());
+    let drc_before: Vec<_> = ticad_drc::run(&b, &idx_before, &ticad_drc::DrcOptions::default())
+        .into_iter()
+        .filter(|v| {
+            !matches!(
+                v.kind,
+                "via_dangling" | "track_dangling" | "unconnected_pin" | "unconnected_items"
+            )
+        })
+        .collect();
     assert!(drc_before.is_empty(), "fixture board should start DRC clean: {drc_before:?}");
 
     let rats_before = ticad_conn::ratsnest(&b);

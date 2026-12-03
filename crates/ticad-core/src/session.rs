@@ -125,7 +125,9 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             _ => return None,
         },
         Op::SetSetting { path, .. } if crate::ops::is_non_copper_setting(path) => Rect::EMPTY,
-        Op::SetBoardPart(BoardPart::Origins(_)) | Op::SetBoardPart(BoardPart::ZoneCutouts(_)) => Rect::EMPTY,
+        Op::SetBoardPart(BoardPart::Origins(_))
+        | Op::SetBoardPart(BoardPart::ZoneCutouts(_))
+        | Op::SetBoardPart(BoardPart::LibTexts(_)) => Rect::EMPTY,
         Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) => return None,
         Op::SetLocked { items, .. } => {
             let mut r = Rect::EMPTY;
@@ -156,7 +158,9 @@ fn feeds_tables(op: &Op) -> bool {
         Op::Group(ops) => ops.iter().any(feeds_tables),
         Op::SetZoneFills { .. } | Op::SetNet { .. } | Op::SetNetGroups(_) | Op::SetRooms(_) | Op::SetLocked { .. } => false,
         Op::SetSetting { path, .. } if crate::ops::is_non_copper_setting(path) => false,
-        Op::SetBoardPart(BoardPart::Origins(_)) | Op::SetBoardPart(BoardPart::ZoneCutouts(_)) => false,
+        Op::SetBoardPart(BoardPart::Origins(_))
+        | Op::SetBoardPart(BoardPart::ZoneCutouts(_))
+        | Op::SetBoardPart(BoardPart::LibTexts(_)) => false,
         Op::AddTrack(_)
         | Op::RemoveTrack { .. }
         | Op::AddVia(_)

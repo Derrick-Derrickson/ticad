@@ -102,6 +102,8 @@ pub enum BoardPart {
     ZoneFillStyles(std::collections::BTreeMap<String, ticad_model::defaults::ZoneFillStyle>),
     /// Back-annotation swap log (REQ_LIB_160).
     SwapLog(Vec<ticad_model::swap_log::SwapLogEntry>),
+    /// Recorded library text poses (`ticad:lib_texts`), keyed by footprint uuid.
+    LibTexts(std::collections::BTreeMap<String, ticad_model::footprint::LibTextDefaults>),
 }
 
 impl BoardPart {
@@ -121,6 +123,7 @@ impl BoardPart {
             BoardPart::ZoneDefaults(_) => "zone_defaults",
             BoardPart::ZoneFillStyles(_) => "zone_fill_styles",
             BoardPart::SwapLog(_) => "swap_log",
+            BoardPart::LibTexts(_) => "lib_texts",
         }
     }
 }
@@ -140,6 +143,7 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::ZoneDefaults(d) => BoardPart::ZoneDefaults(std::mem::replace(&mut b.zone_defaults, d)),
         BoardPart::ZoneFillStyles(s) => BoardPart::ZoneFillStyles(std::mem::replace(&mut b.zone_fill_styles, s)),
         BoardPart::SwapLog(l) => BoardPart::SwapLog(std::mem::replace(&mut b.swap_log, l)),
+        BoardPart::LibTexts(t) => BoardPart::LibTexts(std::mem::replace(&mut b.lib_texts, t)),
     }
 }
 

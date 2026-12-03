@@ -426,6 +426,21 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("file", src.to_str().unwrap()).text("categories", "rules")
         }
         "text.add" => Params::new().text("text", "REV A"),
+        "text.move" => Params::new().text("ref", "U3").text("field", "reference").text("target", "+2,-3"),
+        "text.rotate" => Params::new().text("ref", "U3").text("field", "reference").with("angle", EValue::Angle(90.0)),
+        "text.resize" => Params::new().text("ref", "U3").text("field", "reference").with("size", EValue::Length(1_500_000)),
+        "text.show" => {
+            let r = e.invoke("text.hide", Params::new().text("ref", "U3").text("field", "reference"));
+            assert!(!r.is_error, "setup text.hide: {}", r.text);
+            Params::new().text("ref", "U3").text("field", "reference")
+        }
+        "text.hide" => Params::new().text("ref", "U3").text("field", "value"),
+        "text.reset" => {
+            let r = e.invoke("text.move", Params::new().text("ref", "U3").text("field", "reference").text("target", "+2,-3"));
+            assert!(!r.is_error, "setup text.move: {}", r.text);
+            Params::new().text("ref", "U3").text("field", "reference")
+        }
+        "text.assembly" => Params::new().text("ref", "U3"),
         "table.add" => Params::new().text("rows", "2").text("cols", "2"),
         "table.add_generated" => Params::new().text("source", "stack"),
         "barcode.add" => Params::new().text("kind", "qrcode").text("content", "REV-1"),

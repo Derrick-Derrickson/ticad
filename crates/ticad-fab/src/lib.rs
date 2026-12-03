@@ -8,6 +8,7 @@
 //! chunks are numbered and written in order, so the bytes do not depend on the thread count
 //! (ARCH_OUT_001, ARCH_CORE_009).
 
+pub mod compose;
 pub mod drill;
 pub mod framework;
 pub mod gerber_read;
@@ -443,37 +444,75 @@ fn fab_attributes(b: &Board) -> String {
 
 /// Gerber for one layer, from the board's work list.
 pub(crate) fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> String {
+    layers_gerber(b, work, &[l], name)
+}
+
+/// Gerber combining an ordered list of board layers into one file.
+///
+/// Layers are drawn in slice order; within each layer, items are drawn in `work` order.
+/// When `layers` has one element, header attributes and output bytes match [`layer_gerber`]
+/// identically.
+pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: &str) -> String {
     let stack = b.copper_stack();
-    let function = if l.is_copper() {
-        let i = stack.iter().position(|x| *x == l).unwrap_or(0) + 1;
-        format!("Copper,L{i},{}", if l == LayerId::F_CU { "Top" } else if l == LayerId::B_CU { "Bot" } else { "Inr" })
-    } else {
-        match l {
-            LayerId::F_MASK => "Soldermask,Top".into(),
-            LayerId::B_MASK => "Soldermask,Bot".into(),
-            LayerId::F_SILKS => "Legend,Top".into(),
-            LayerId::B_SILKS => "Legend,Bot".into(),
-            LayerId::F_PASTE => "Paste,Top".into(),
-            LayerId::B_PASTE => "Paste,Bot".into(),
-            LayerId::EDGE_CUTS => "Profile,NP".into(),
-            _ => "Other,User".into(),
+    let layer_fn = |l: LayerId| -> String {
+        if l.is_copper() {
+            let i = stack.iter().position(|x| *x == l).unwrap_or(0) + 1;
+            format!(
+                "Copper,L{i},{}",
+                if l == LayerId::F_CU {
+                    "Top"
+                } else if l == LayerId::B_CU {
+                    "Bot"
+                } else {
+                    "Inr"
+                }
+            )
+        } else {
+            match l {
+                LayerId::F_MASK => "Soldermask,Top".into(),
+                LayerId::B_MASK => "Soldermask,Bot".into(),
+                LayerId::F_SILKS => "Legend,Top".into(),
+                LayerId::B_SILKS => "Legend,Bot".into(),
+                LayerId::F_PASTE => "Paste,Top".into(),
+                LayerId::B_PASTE => "Paste,Bot".into(),
+                LayerId::EDGE_CUTS => "Profile,NP".into(),
+                _ => "Other,User".into(),
+            }
         }
     };
-    let polarity = if matches!(l, LayerId::F_MASK | LayerId::B_MASK) { "Negative" } else { "Positive" };
-
-    // 1. Each chunk of items becomes its drawing operations (in parallel, in chunk order).
-    let chunks: Vec<&[Work]> = work.chunks(CHUNK).collect();
-    let openings = if matches!(l, LayerId::F_MASK | LayerId::B_MASK) { via_mask_openings(b, l) } else { Vec::new() };
-    let ops: Vec<Vec<Op>> = par_items(&chunks, &NoCtx, |_, c, _| {
-        let mut out = Vec::new();
-        for w in c.iter() {
-            work_ops(w, l, &stack, &openings, &mut out);
+    let (function, polarity) = match layers.first().copied() {
+        Some(l) => {
+            let pol = if matches!(l, LayerId::F_MASK | LayerId::B_MASK) {
+                "Negative"
+            } else {
+                "Positive"
+            };
+            (layer_fn(l), pol)
         }
-        out
-    })
-    .expect("no cancellation");
+        None => ("Other,User".to_string(), "Positive"),
+    };
 
-    // 2. Apertures get D codes in order of first use over the whole layer (serial, cheap). An
+    // 1. Each layer's chunks become drawing operations in parallel, preserving layer then chunk order.
+    let chunks: Vec<&[Work]> = work.chunks(CHUNK).collect();
+    let mut ops: Vec<Vec<Op>> = Vec::new();
+    for &l in layers {
+        let openings = if matches!(l, LayerId::F_MASK | LayerId::B_MASK) {
+            via_mask_openings(b, l)
+        } else {
+            Vec::new()
+        };
+        let layer_ops: Vec<Vec<Op>> = par_items(&chunks, &NoCtx, |_, c, _| {
+            let mut out = Vec::new();
+            for w in c.iter() {
+                work_ops(w, l, &stack, &openings, &mut out);
+            }
+            out
+        })
+        .expect("no cancellation");
+        ops.extend(layer_ops);
+    }
+
+    // 2. Apertures get D codes in order of first use over the whole file (serial, cheap). An
     // aperture is keyed by its size and the `.AperFunction` in force when it is selected.
     let mut codes: BTreeMap<Aper, u32> = BTreeMap::new();
     let mut next_d = 10u32;
@@ -482,10 +521,11 @@ pub(crate) fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> 
         if let Op::Function(f) = op {
             func = *f;
         } else if let Some(d) = op.aperture()
-            && let std::collections::btree_map::Entry::Vacant(e) = codes.entry((d, func)) {
-                e.insert(next_d);
-                next_d += 1;
-            }
+            && let std::collections::btree_map::Entry::Vacant(e) = codes.entry((d, func))
+        {
+            e.insert(next_d);
+            next_d += 1;
+        }
     }
     // The aperture and function a chunk starts with are the last ones in force before it.
     let mut entry = Vec::with_capacity(ops.len());
@@ -515,7 +555,7 @@ pub(crate) fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> 
     .expect("no cancellation");
 
     let mut s = gerber_header(&function, polarity, name);
-    if l == LayerId::EDGE_CUTS {
+    if layers.first() == Some(&LayerId::EDGE_CUTS) {
         s.push_str(&fab_attributes(b));
     }
     // An aperture with a function is defined between `%TA` and `%TD`, which set the attribute
@@ -539,6 +579,11 @@ pub(crate) fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> 
 /// Gerber for one board layer.
 pub fn gerber_layer(b: &Board, l: LayerId, name: &str) -> String {
     layer_gerber(b, &work_items(b), l, name)
+}
+
+/// Gerber combining an ordered list of board layers into one file (REQ_OUT_010).
+pub fn gerber_layers(b: &Board, layers: &[LayerId], name: &str) -> String {
+    layers_gerber(b, &work_items(b), layers, name)
 }
 
 /// Excellon drill file (plated or non-plated holes), reading from [`drill::DrillTable`].
