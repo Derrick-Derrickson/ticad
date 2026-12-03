@@ -111,6 +111,7 @@ const CASES: &[Case] = &[
     Case { id: "theme.delete", pre: &["theme.new my-dark standard-dark"], line: Some("theme.delete my-dark") },
     Case { id: "theme.export", pre: &[], line: Some("theme.export standard-dark {DIR}/theme_export.toml") },
     Case { id: "theme.import", pre: &["theme.export standard-dark {DIR}/theme_import.toml"], line: Some("theme.import {DIR}/theme_import.toml imported-dark") },
+    Case { id: "inspect.distance", pre: &[], line: Some("inspect.distance {U1UUID} {R3UUID}") },
 ];
 
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.
