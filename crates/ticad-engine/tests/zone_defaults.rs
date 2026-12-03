@@ -130,28 +130,15 @@ fn req_brd_079_new_zone_takes_default_clearance_width_thermal_fill_mode_and_hatc
 fn req_rte_130_rule_scoped_by_zone_name_changes_clearance_inside_that_zone() {
     let (_dir, _path, mut e) = open_board("zone_name_rule");
 
-    // Add a zone without a name first, then set its name via set_zone.
+    // Add a copper zone on F.Cu without a name, then name it 'hv_zone' via set_zone.
     let zone_rect = Outline::Rect { x0: 5.0, y0: 5.0, x1: 20.0, y1: 20.0, r: 0.0 };
-    e.add_zone(Some("GND"), &["B.Cu".into()], Some(zone_rect), &ZoneSettings::default()).unwrap();
+    e.add_zone(Some("GND"), &["F.Cu".into()], Some(zone_rect), &ZoneSettings::default()).unwrap();
     let uuid = e.board().unwrap().zones[0].uuid.clone();
     e.set_zone(&uuid[..8], &ZoneSettings { name: Some("hv_zone".into()), ..Default::default() }).unwrap();
     assert_eq!(e.board().unwrap().zones[0].name, "hv_zone");
 
-    // Set a custom rule requiring 0.5mm clearance inside 'hv_fcu' (default board clearance is 0.2mm).
-    // Add a rule area on F.Cu named "hv_fcu" so F.Cu tracks are inside it.
-    let fcu_rect = Outline::Rect { x0: 5.0, y0: 5.0, x1: 20.0, y1: 20.0, r: 0.0 };
-    e.add_zone(
-        None,
-        &["F.Cu".into()],
-        Some(fcu_rect),
-        &ZoneSettings { name: Some("hv_fcu".into()), allow_tracks: Some(true), ..Default::default() },
-    )
-    .unwrap();
-    let dru = "(version 1)\n(rule hv_clearance\n  (constraint clearance (min 0.5mm))\n  (condition \"A.insideArea('hv_fcu')\"))\n";
-    e.apply(vec![Op::SetSetting { path: "rules.custom_text".into(), value: Value::Str(dru.into()) }]).unwrap();
-
-    // Pair 1 inside hv_fcu: (10,10)-(15,10) on GND and (10,10.45)-(15,10.45) on VCC -> 0.25mm gap (< 0.5mm).
-    // Pair 2 outside hv_fcu: (25,25)-(30,25) on GND and (25,25.45)-(30,25.45) on VCC -> 0.25mm gap (>= 0.2mm).
+    // Pair 1 inside hv_zone: (10,10)-(15,10) on GND and (10,10.45)-(15,10.45) on VCC -> 0.25mm edge gap.
+    // Pair 2 outside hv_zone: (25,25)-(30,25) on GND and (25,25.45)-(30,25.45) on VCC -> 0.25mm edge gap.
     let gnd = e.board().unwrap().net("GND").unwrap();
     let vcc = e.board().unwrap().net("VCC").unwrap();
     let mk_track = |net: NetId, y: f64, x0: f64, x1: f64, uuid: &str| {
@@ -172,14 +159,25 @@ fn req_rte_130_rule_scoped_by_zone_name_changes_clearance_inside_that_zone() {
     ])
     .unwrap();
 
-    let report = e.drc(None, 0).unwrap();
+    // Control: without the custom rule, both pairs satisfy the 0.2mm board clearance (0 clearance violations).
+    let baseline = e.drc(None, 20).unwrap();
     assert!(
-        report.contains("1 clearance") || report.contains("Clearance") || report.contains("clearance"),
-        "expected a clearance violation inside hv_fcu, got:\n{report}"
+        !baseline.contains("clearance"),
+        "expected 0 clearance violations before adding hv_zone rule, got:\n{baseline}"
+    );
+
+    // Point the custom rule directly at the copper zone's name ('hv_zone').
+    let dru = "(version 1)\n(rule hv_clearance\n  (constraint clearance (min 0.5mm))\n  (condition \"A.insideArea('hv_zone')\"))\n";
+    e.apply(vec![Op::SetSetting { path: "rules.custom_text".into(), value: Value::Str(dru.into()) }]).unwrap();
+
+    let report = e.drc(None, 20).unwrap();
+    assert!(
+        report.contains("\"clearance\": 1"),
+        "expected exactly 1 clearance violation inside hv_zone, got:\n{report}"
     );
     assert!(
-        !report.contains("(25,") && !report.contains("25.0"),
-        "tracks outside hv_fcu should not violate clearance:\n{report}"
+        report.contains("10,10->15,10") && report.contains("need 0.5 have 0.25"),
+        "expected the violation on the inside pair, got:\n{report}"
     );
 }
 
@@ -287,6 +285,12 @@ fn zone_defaults_persist_across_save_and_reload() {
     let expected_defaults = e.board().unwrap().zone_defaults;
     let expected_styles = e.board().unwrap().zone_fill_styles.clone();
     e.save(None).unwrap();
+
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("(mode hatch)"), "saved zone should have KiCad-native (mode hatch):\n{saved}");
+    assert!(saved.contains("(hatch_thickness 0.22)"), "saved zone should have (hatch_thickness 0.22):\n{saved}");
+    assert!(saved.contains("(hatch_gap 0.77)"), "saved zone should have (hatch_gap 0.77):\n{saved}");
+    assert!(saved.contains("(hatch_orientation 30)"), "saved zone should have (hatch_orientation 30):\n{saved}");
 
     let mut e2 = Engine::new();
     e2.open(&path).unwrap();

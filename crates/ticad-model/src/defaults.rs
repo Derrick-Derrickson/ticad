@@ -290,6 +290,11 @@ impl Default for ZoneDefaults {
 }
 
 /// Per-zone fill mode and hatch parameters (REQ_BRD_079), keyed by zone uuid on `Board`.
+///
+/// New hatched zones also write KiCad-native `(mode hatch)`, `(hatch_thickness ...)`,
+/// `(hatch_gap ...)`, and `(hatch_orientation ...)` into their `(fill ...)` node on save;
+/// `hatch_offset` has no native KiCad field and lives here. T2.459 (hatched fill) must
+/// consume this map (and/or the `(fill ...)` hatch fields) when generating hatched copper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ZoneFillStyle {
     pub fill_mode: ZoneFillMode,

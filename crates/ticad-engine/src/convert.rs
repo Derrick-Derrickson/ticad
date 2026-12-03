@@ -359,13 +359,14 @@ impl Engine {
         let count = extracted.outlines.len();
         let zone_defaults = b.zone_defaults;
         let fill_style = ticad_model::defaults::ZoneFillStyle::from_defaults(&zone_defaults);
+        let record_style = crate::setup::zone_defaults::should_record_fill_style(fill_style);
         let mut fill_styles = b.zone_fill_styles.clone();
         let mut styles_changed = false;
 
         let mut ops = Vec::with_capacity(count + extracted.sources.len() + 1);
         for outline in extracted.outlines {
             let uuid = new_uuid();
-            let mut zone = Zone {
+            let zone = Zone {
                 net: net_id,
                 layers: layer_set,
                 name: String::new(),
@@ -385,10 +386,7 @@ impl Engine {
                 smoothing: None,
                 uuid: uuid.clone(),
             };
-            crate::setup::zone_defaults::apply_defaults_to_new_zone(&zone_defaults, &mut zone);
-            if fill_style.fill_mode == ticad_model::defaults::ZoneFillMode::Hatch
-                || fill_style != ticad_model::defaults::ZoneFillStyle::default()
-            {
+            if record_style {
                 fill_styles.insert(uuid, fill_style);
                 styles_changed = true;
             }

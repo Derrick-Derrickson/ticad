@@ -1167,12 +1167,20 @@ impl Engine {
             node.push(l(cp));
             node.push(l(vec![at("min_thickness"), at(&crate::mm(zone_defaults.min_width))]));
             node.push(l(vec![at("filled_areas_thickness"), at("no")]));
-            node.push(l(vec![
+            let mut fill_node = vec![
                 at("fill"),
                 at("yes"),
                 l(vec![at("thermal_gap"), at(&crate::mm(zone_defaults.thermal_gap))]),
                 l(vec![at("thermal_bridge_width"), at(&crate::mm(zone_defaults.thermal_bridge_width))]),
-            ]));
+            ];
+            if zone_defaults.fill_mode == ticad_model::defaults::ZoneFillMode::Hatch {
+                fill_node.push(l(vec![at("mode"), at("hatch")]));
+                fill_node.push(l(vec![at("hatch_thickness"), at(&crate::mm(zone_defaults.hatch_width))]));
+                fill_node.push(l(vec![at("hatch_gap"), at(&crate::mm(zone_defaults.hatch_gap))]));
+                let deg = zone_defaults.hatch_orientation as f64 / ticad_model::numeric::UDEG_PER_DEG as f64;
+                fill_node.push(l(vec![at("hatch_orientation"), at(&format!("{deg}"))]));
+            }
+            node.push(l(fill_node));
         } else {
             node.push(l(vec![at("connect_pads"), l(vec![at("clearance"), at("0")])]));
             node.push(l(vec![at("min_thickness"), at("0.25")]));

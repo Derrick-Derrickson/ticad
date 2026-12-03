@@ -36,11 +36,16 @@ pub fn apply_defaults_to_new_zone(d: &ZoneDefaults, z: &mut Zone) {
     z.thermal_bridge_width = d.thermal_bridge_width;
 }
 
+/// Whether `style` differs from the default solid style and should be recorded on `Board`.
+pub fn should_record_fill_style(style: ZoneFillStyle) -> bool {
+    style.fill_mode != ZoneFillMode::Solid || style != ZoneFillStyle::default()
+}
+
 /// Record the default fill style on `b.zone_fill_styles` for `zone_uuid` when needed
 /// (i.e. when `fill_mode` is `Hatch` or an explicit `style` is provided). Returns `Some(Op)`
 /// to include in the same commit as the new zone.
 pub fn fill_style_op_for_new_zone(b: &Board, zone_uuid: &str, style: ZoneFillStyle) -> Option<Op> {
-    if style.fill_mode == ZoneFillMode::Solid && style == ZoneFillStyle::default() {
+    if !should_record_fill_style(style) {
         return None;
     }
     let mut styles = b.zone_fill_styles.clone();

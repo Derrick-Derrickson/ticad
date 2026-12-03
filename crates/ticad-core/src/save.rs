@@ -942,7 +942,7 @@ fn zone_node(b: &Board, nf: &NetFmtHandle, z: &Zone, loaded: Option<(&Sexpr, &Zo
         };
         put(&mut n, &["keepout"], v, &ZONE_TAIL);
     }
-    patch_zone_fill(&mut n, z, o);
+    patch_zone_fill(&mut n, z, o, b.zone_fill_styles.get(&z.uuid));
     if ch(&|o| o.teardrop != z.teardrop) {
         let v = if z.teardrop { vec![l(vec![a("attr"), l(vec![a("teardrop"), l(vec![a("type"), a("padvia")])])])] } else { vec![] };
         put(&mut n, &["attr"], v, &ZONE_TAIL);
@@ -1027,17 +1027,22 @@ fn remove_child(n: &mut Sexpr, name: &str) {
 }
 
 /// The `(fill ...)` node: its flag, thermal values, smoothing and island settings, each written
-/// only when changed. Other children of a loaded node (`mode`, `hatch_*`) stay.
-fn patch_zone_fill(n: &mut Sexpr, z: &Zone, o: Option<&Zone>) {
+/// only when changed. For new zones with a hatched `ZoneFillStyle`, also writes KiCad's
+/// `(mode hatch)`, `(hatch_thickness ..)`, `(hatch_gap ..)`, and `(hatch_orientation ..)`.
+/// Other children of a loaded node (`mode`, `hatch_*`) stay.
+fn patch_zone_fill(n: &mut Sexpr, z: &Zone, o: Option<&Zone>, style: Option<&ticad_model::defaults::ZoneFillStyle>) {
     let ch = |f: &dyn Fn(&Zone) -> bool| o.is_none_or(f);
-    if !ch(&|o| {
-        o.filled != z.filled
-            || o.thermal_gap != z.thermal_gap
-            || o.thermal_bridge_width != z.thermal_bridge_width
-            || o.smoothing != z.smoothing
-            || o.island_removal != z.island_removal
-            || o.min_island_area != z.min_island_area
-    }) {
+    let write_hatch = o.is_none() && style.is_some_and(|s| s.fill_mode == ticad_model::defaults::ZoneFillMode::Hatch);
+    if !write_hatch
+        && !ch(&|o| {
+            o.filled != z.filled
+                || o.thermal_gap != z.thermal_gap
+                || o.thermal_bridge_width != z.thermal_bridge_width
+                || o.smoothing != z.smoothing
+                || o.island_removal != z.island_removal
+                || o.min_island_area != z.min_island_area
+        })
+    {
         return;
     }
     if n.child("fill").is_none() {
@@ -1073,6 +1078,13 @@ fn patch_zone_fill(n: &mut Sexpr, z: &Zone, o: Option<&Zone>) {
     if ch(&|o| o.island_removal != z.island_removal || o.min_island_area != z.min_island_area) {
         let v = if z.island_removal == 2 || z.min_island_area != 10.0 { vec![l(vec![a("island_area_min"), a(fmt_angle(z.min_island_area))])] } else { vec![] };
         put(f, &["island_area_min"], v, &[]);
+    }
+    if write_hatch && let Some(s) = style {
+        put(f, &["mode"], vec![l(vec![a("mode"), a("hatch")])], &[]);
+        put(f, &["hatch_thickness"], num("hatch_thickness", s.hatch_width), &[]);
+        put(f, &["hatch_gap"], num("hatch_gap", s.hatch_gap), &[]);
+        let deg = s.hatch_orientation as f64 / ticad_model::numeric::UDEG_PER_DEG as f64;
+        put(f, &["hatch_orientation"], vec![l(vec![a("hatch_orientation"), a(fmt_angle(deg))])], &[]);
     }
 }
 
