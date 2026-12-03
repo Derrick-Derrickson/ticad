@@ -1,6 +1,7 @@
 //! Shared bridge between the command registry (`panel.show`, `workspace.reset`) and the UI
 //! workspace (ARCH_UI_002, REQ_UI_189, REQ_UI_191).
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 /// Summary of a registered panel for View > Panels toggles.
@@ -17,6 +18,8 @@ struct WorkspaceBridge {
     panels: Vec<PanelToggleEntry>,
     pending_shows: Vec<String>,
     pending_reset: bool,
+    active_layout: Option<String>,
+    panel_visibility: BTreeMap<String, bool>,
 }
 
 /// Shared handle: the registry queues `panel.show` and `workspace.reset` requests, and the UI
@@ -74,6 +77,34 @@ impl WorkspaceHandle {
         let shows = std::mem::take(&mut guard.pending_shows);
         let reset = std::mem::take(&mut guard.pending_reset);
         (shows, reset)
+    }
+
+    /// Apply a named layout preset and panel visibility map (used by `profile.switch`).
+    pub fn apply_layout(&self, preset: &str, visibility: &BTreeMap<String, bool>) {
+        let mut guard = self.0.lock().unwrap();
+        let attached = guard.attached;
+        guard.active_layout = Some(preset.to_owned());
+        guard.panel_visibility = visibility.clone();
+        let mut to_show = Vec::new();
+        for panel in &mut guard.panels {
+            if let Some(&vis) = visibility.get(&panel.id) {
+                panel.visible = vis;
+                if vis && attached {
+                    to_show.push(panel.id.clone());
+                }
+            }
+        }
+        guard.pending_shows.extend(to_show);
+    }
+
+    /// Name of the currently active layout preset, if one has been applied.
+    pub fn active_layout(&self) -> Option<String> {
+        self.0.lock().unwrap().active_layout.clone()
+    }
+
+    /// Current panel visibility overrides applied by the active layout profile.
+    pub fn panel_visibility(&self) -> BTreeMap<String, bool> {
+        self.0.lock().unwrap().panel_visibility.clone()
     }
 }
 

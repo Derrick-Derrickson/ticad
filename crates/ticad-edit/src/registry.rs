@@ -11,6 +11,7 @@ use crate::online_drc::OnlineDrcHandle;
 use crate::origin::RelativeOriginHandle;
 use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
+use crate::prefs_profiles::ProfileStoreHandle;
 use crate::select_connected::SelectConnectedHandle;
 use crate::select_filter::SelectFilterHandle;
 use crate::select_slots::SelectionSlotsHandle;
@@ -125,6 +126,7 @@ pub struct Registry {
     theme_store: ThemeStoreHandle,
     keymap: KeymapHandle,
     prefs: PrefsHandle,
+    profiles: ProfileStoreHandle,
     theme: ThemeHandle,
     language: LanguageHandle,
     vis_presets: VisPresetsHandle,
@@ -156,6 +158,7 @@ impl Default for Registry {
             theme_store: ThemeStoreHandle::default(),
             keymap: KeymapHandle::default(),
             prefs,
+            profiles: ProfileStoreHandle::default(),
             theme: ThemeHandle::default(),
             language: LanguageHandle::default(),
             vis_presets: VisPresetsHandle::default(),
@@ -226,6 +229,11 @@ impl Registry {
     /// The preferences store; clone the handle into handlers that read or modify preferences.
     pub fn prefs(&self) -> PrefsHandle {
         self.prefs.clone()
+    }
+
+    /// The named preference profiles store; clone the handle into handlers that manage or switch profiles.
+    pub fn profiles(&self) -> ProfileStoreHandle {
+        self.profiles.clone()
     }
 
     /// Replace the preferences handle (call before registering `prefs.*` commands, or use
