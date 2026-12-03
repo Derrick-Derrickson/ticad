@@ -37,6 +37,7 @@ pub mod reflect;
 pub mod region;
 pub mod sheet;
 pub mod stack;
+pub mod swap_log;
 pub mod text;
 pub mod units;
 pub mod uuids;

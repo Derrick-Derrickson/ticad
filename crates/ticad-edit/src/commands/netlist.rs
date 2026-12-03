@@ -1,4 +1,5 @@
-//! Netlist ECO commands: `netlist.plan`, `netlist.apply`, `netlist.log`, and `netlist.rule_diff`.
+//! Netlist ECO commands: `netlist.plan`, `netlist.apply`, `netlist.log`, `netlist.rule_diff`,
+//! and `netlist.back_annotate`.
 
 use super::reply;
 use crate::params::{ParamSpec, ParamType};
@@ -125,6 +126,31 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         s,
         Box::new(|e: &mut Engine, p| {
             reply(e.netlist_rule_diff(Path::new(p.str("path").unwrap_or_default())))
+        }),
+    )?;
+
+    let mut s = spec(
+        "netlist.back_annotate",
+        "Back-annotate changes",
+        "Compare the board against the last imported netlist and list board-side changes (reference, footprint, value, fields, nets, and pin/gate swaps) for review or export.",
+    );
+    s.keywords = ["netlist", "back_annotate", "eco", "swap", "schematic"]
+        .iter()
+        .map(|k| k.to_string())
+        .collect();
+    s.menu = Some("File/Back-annotate to schematic".into());
+    s.params = vec![
+        ParamSpec::optional_keep("path", ParamType::Text)
+            .doc("Optional output file path to write the back-annotation change list."),
+    ];
+    s.mcp_name = Some("netlist_back_annotate".into());
+    s.read_only = true;
+    s.example = Some("netlist.back_annotate".into());
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p| {
+            let out = p.str("path").filter(|s| !s.is_empty()).map(Path::new);
+            reply(e.back_annotation_report(out))
         }),
     )
 }

@@ -780,6 +780,57 @@ impl Codec for Op {
     }
 }
 
+impl Codec for ticad_model::swap_log::SwapKind {
+    fn encode(&self, enc: &mut Encoder) {
+        match self {
+            ticad_model::swap_log::SwapKind::Pin { pin_a, pin_b, net_a, net_b } => {
+                enc.u8(0);
+                pin_a.encode(enc);
+                pin_b.encode(enc);
+                net_a.encode(enc);
+                net_b.encode(enc);
+            }
+            ticad_model::swap_log::SwapKind::Gate { gate_a, gate_b, pins } => {
+                enc.u8(1);
+                gate_a.encode(enc);
+                gate_b.encode(enc);
+                pins.encode(enc);
+            }
+        }
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        match dec.u8()? {
+            0 => Ok(ticad_model::swap_log::SwapKind::Pin {
+                pin_a: String::decode(dec)?,
+                pin_b: String::decode(dec)?,
+                net_a: String::decode(dec)?,
+                net_b: String::decode(dec)?,
+            }),
+            1 => Ok(ticad_model::swap_log::SwapKind::Gate {
+                gate_a: String::decode(dec)?,
+                gate_b: String::decode(dec)?,
+                pins: Vec::<(String, String)>::decode(dec)?,
+            }),
+            v => Err(err(format!("invalid SwapKind tag {v}"))),
+        }
+    }
+}
+
+impl Codec for ticad_model::swap_log::SwapLogEntry {
+    fn encode(&self, enc: &mut Encoder) {
+        self.symbol_path.encode(enc);
+        self.reference.encode(enc);
+        self.kind.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(ticad_model::swap_log::SwapLogEntry {
+            symbol_path: String::decode(dec)?,
+            reference: String::decode(dec)?,
+            kind: ticad_model::swap_log::SwapKind::decode(dec)?,
+        })
+    }
+}
+
 impl Codec for BoardPart {
     fn encode(&self, enc: &mut Encoder) {
         match self {
@@ -792,6 +843,7 @@ impl Codec for BoardPart {
             BoardPart::Grids(g) => { enc.u8(6); g.encode(enc); }
             BoardPart::Sizes(s) => { enc.u8(7); s.encode(enc); }
             BoardPart::TextGraphicDefaults(d) => { enc.u8(8); d.encode(enc); }
+            BoardPart::SwapLog(l) => { enc.u8(9); l.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -805,6 +857,7 @@ impl Codec for BoardPart {
             6 => Ok(BoardPart::Grids(GridList::decode(dec)?)),
             7 => Ok(BoardPart::Sizes(PredefinedSizes::decode(dec)?)),
             8 => Ok(BoardPart::TextGraphicDefaults(TextGraphicDefaults::decode(dec)?)),
+            9 => Ok(BoardPart::SwapLog(Vec::<ticad_model::swap_log::SwapLogEntry>::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }

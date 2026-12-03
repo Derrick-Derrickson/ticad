@@ -96,7 +96,12 @@ fn comp_symbol_path(comp: &Sexpr) -> String {
 
 pub fn read_netlist(path: &Path) -> R<Netlist> {
     let src = std::fs::read_to_string(path).map_err(|e| EngineError(format!("{}: {e}", path.display())))?;
-    let tree = ticad_sexpr::parse(&src).map_err(|e| EngineError(format!("{}: {e}", path.display())))?;
+    parse_netlist(&src).map_err(|e| EngineError(format!("{}: {}", path.display(), e.0)))
+}
+
+/// Parse a KiCad-compatible S-expression netlist from its text.
+pub fn parse_netlist(src: &str) -> R<Netlist> {
+    let tree = ticad_sexpr::parse(src).map_err(|e| EngineError(e.to_string()))?;
     let mut comps = Vec::new();
     if let Some(c) = tree.child("components") {
         for comp in c.children("comp") {
@@ -180,7 +185,7 @@ pub fn read_netlist(path: &Path) -> R<Netlist> {
         }
     }
     let rules = crate::eco::rules::parse_netlist_rules(&tree);
-    Ok(Netlist { comps, pins, no_connect, pin_info, net_classes, source_text: src, rules })
+    Ok(Netlist { comps, pins, no_connect, pin_info, net_classes, source_text: src.to_owned(), rules })
 }
 
 
@@ -522,6 +527,42 @@ impl Engine {
         let nl = read_netlist(path)?;
         let board = self.board()?;
         Ok(crate::eco::rules::rule_diff(board, &nl).format())
+    }
+
+    /// Compute the back-annotation change list comparing the current board against the last
+    /// imported netlist (`<board>.ticad.net`) plus any logged pin/gate swaps.
+    pub fn back_annotation(&self) -> R<crate::eco::ChangeList> {
+        let snap = self.snapshot()?;
+        let last_nl = self
+            .s()
+            .ok()
+            .and_then(|s| s.path.as_deref())
+            .and_then(|bp| Project::open_lenient(bp).ok())
+            .and_then(|proj| proj.last_netlist().ok().flatten());
+        match last_nl {
+            Some(text) => {
+                let nl = parse_netlist(&text)?;
+                Ok(crate::eco::back_annotation(&snap, &nl))
+            }
+            None => Ok(crate::eco::back_annotation_swaps_only(&snap)),
+        }
+    }
+
+    /// Review the back-annotation change list, or write the documented S-expression text form to
+    /// `out_path` when provided.
+    pub fn back_annotation_report(&self, out_path: Option<&Path>) -> R<String> {
+        let cl = self.back_annotation()?;
+        if let Some(p) = out_path {
+            let text = cl.to_back_annotation_text();
+            std::fs::write(p, &text)
+                .map_err(|e| EngineError(format!("{}: {e}", p.display())))?;
+            return Ok(format!(
+                "wrote {} back-annotation change(s) to {}",
+                cl.len(),
+                p.display()
+            ));
+        }
+        Ok(cl.format_review())
     }
 
     /// Place footprints from a table: CSV/TSV with a header naming ref, x, y and optionally
