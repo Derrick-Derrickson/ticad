@@ -264,6 +264,8 @@ pub struct LayerStack {
     pub unresolved_spans: Vec<UnresolvedSpan>,
     /// Last layer identity handed out.
     uid_next: u32,
+    /// When true, stack edits mirror to the symmetric layer about the stack centre.
+    pub symmetric: bool,
 }
 
 impl PartialEq for LayerStack {
@@ -274,6 +276,7 @@ impl PartialEq for LayerStack {
         self.via_plating == o.via_plating
             && self.copper_finish == o.copper_finish
             && self.dielectric_constraints == o.dielectric_constraints
+            && self.symmetric == o.symmetric
             && self.layers == o.layers
             && self.unresolved_spans == o.unresolved_spans
             && self.span_keys() == o.span_keys()
@@ -333,6 +336,7 @@ impl LayerStack {
             spans: Vec::new(),
             unresolved_spans: Vec::new(),
             uid_next: 0,
+            symmetric: false,
         };
         st.assign_uids();
         st
@@ -570,6 +574,9 @@ pub fn read(b: &mut Board, root: &Sexpr, general: Nm) {
         if let Some(Value::Length(p)) = m.get("via_plating") {
             st.via_plating = *p;
         }
+        if let Some(Value::Bool(sym)) = m.get("symmetric") {
+            st.symmetric = *sym;
+        }
         if let Some(Value::List(ls)) = m.get("layers") {
             for e in ls {
                 let Value::Map(e) = e else { continue };
@@ -700,6 +707,9 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ext::ExtError> {
     }
     let mut m = BTreeMap::new();
     m.insert("via_plating".to_string(), Value::Length(st.via_plating));
+    if st.symmetric {
+        m.insert("symmetric".to_string(), Value::Bool(true));
+    }
     let mut extras = Vec::new();
     for l in &st.layers {
         if l.weight.is_none() && l.roughness.model == RoughnessModel::None {

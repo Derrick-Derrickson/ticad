@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, ProgressBar, RichText, Stroke, Ui, Vec2};
 use ticad_core::jobs::JobInfo;
-use ticad_edit::state::EditorState;
+use ticad_edit::state::{EditorState, RuleMode};
 use ticad_model::numeric::{format_length, LengthUnit};
 use ticad_model::units::{Nm, Point};
 
@@ -22,6 +22,7 @@ const W_ZOOM: f32 = 56.0;
 const W_LAYER: f32 = 76.0;
 const W_UNITS: f32 = 40.0;
 const W_MODE: f32 = 90.0;
+const W_DRC_MODE: f32 = 120.0;
 
 /// Background job progress shown in the status bar (UIG-110).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,12 +67,15 @@ pub struct StatusBarState {
     pub layer: Option<String>,
     pub units: LengthUnit,
     pub mode: Option<String>,
+    pub rule_mode: RuleMode,
     pub pending_keys: Option<String>,
     pub unrouted_count: Option<usize>,
     pub live_indicator: Option<String>,
+    pub journal_bytes: Option<u64>,
     pub software_renderer: bool,
     pub transient: Option<TransientMessage>,
     pub jobs: Vec<JobProgress>,
+    pub show_menubar_hint: bool,
 }
 
 impl Default for StatusBarState {
@@ -84,12 +88,15 @@ impl Default for StatusBarState {
             layer: None,
             units: LengthUnit::Mm,
             mode: None,
+            rule_mode: RuleMode::default(),
             pending_keys: None,
             unrouted_count: None,
             live_indicator: None,
+            journal_bytes: None,
             software_renderer: false,
             transient: None,
             jobs: Vec::new(),
+            show_menubar_hint: false,
         }
     }
 }
@@ -115,6 +122,7 @@ impl StatusBarState {
         self.layer = layer.map(str::to_owned);
         self.units = units;
         self.mode = editor.active_tool().map(|t| t.title().to_owned());
+        self.rule_mode = editor.rule_mode();
     }
 
     /// Replace the displayed background jobs from `ticad_core::jobs::Jobs::list`.
@@ -230,6 +238,23 @@ impl StatusBarState {
             };
             fixed_cell(ui, W_MODE, &mode_text, tokens, false);
 
+            // Online DRC mode indicator (REQ_RUL_172)
+            let drc_text = match self.rule_mode {
+                RuleMode::Block => crate::tr!(
+                    "status-drc-block",
+                    context: "Online DRC mode indicator in the status bar when violations block the edit"
+                ),
+                RuleMode::Highlight => crate::tr!(
+                    "status-drc-highlight",
+                    context: "Online DRC mode indicator in the status bar when violations are highlighted"
+                ),
+                RuleMode::Ignore => crate::tr!(
+                    "status-drc-ignore",
+                    context: "Online DRC mode indicator in the status bar when violations are ignored"
+                ),
+            };
+            fixed_cell(ui, W_DRC_MODE, &drc_text, tokens, false);
+
             // 8. Pending key sequence (UIG-015)
             if let Some(keys) = &self.pending_keys {
                 ui.label(
@@ -266,8 +291,29 @@ impl StatusBarState {
                 );
             }
 
+            // Menubar restore hint (UIG-010: shown while menubar is hidden until restored once)
+            if self.show_menubar_hint {
+                let hint = crate::tr!(
+                    "status-show-menubar-hint",
+                    context: "Status bar hint shown when the menu bar is hidden"
+                );
+                let resp = ui.label(
+                    RichText::new(&hint)
+                        .font(tokens.text_small.clone())
+                        .color(tokens.fg_text),
+                );
+                crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &hint);
+            }
+
             // Right-aligned indicators and background job progress (UIG-024, UIG-110)
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if let Some(bytes) = self.journal_bytes {
+                    ui.label(
+                        RichText::new(format_journal_size(bytes))
+                            .font(tokens.text_small.clone())
+                            .color(tokens.fg_inactive),
+                    );
+                }
                 if self.software_renderer {
                     let sw_text = crate::tr!(
                         "status-software-renderer",
@@ -324,6 +370,28 @@ fn unit_precision(unit: LengthUnit) -> u32 {
     match unit {
         LengthUnit::Mm | LengthUnit::In => 2,
         LengthUnit::Mil | LengthUnit::Um => 1,
+    }
+}
+
+fn format_journal_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        crate::tr!(
+            "status-journal-mb",
+            context: "Active recovery journal size in megabytes in the status bar",
+            size = format!("{:.1}", bytes as f64 / (1024.0 * 1024.0))
+        )
+    } else if bytes >= 1024 {
+        crate::tr!(
+            "status-journal-kb",
+            context: "Active recovery journal size in kilobytes in the status bar",
+            size = format!("{:.1}", bytes as f64 / 1024.0)
+        )
+    } else {
+        crate::tr!(
+            "status-journal-b",
+            context: "Active recovery journal size in bytes in the status bar",
+            size = bytes
+        )
     }
 }
 

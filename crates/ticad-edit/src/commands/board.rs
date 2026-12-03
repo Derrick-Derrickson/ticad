@@ -2,6 +2,7 @@
 //! Handlers only convert parameters and call the `Engine` methods; replies are unchanged.
 
 use crate::params::{ParamSpec, ParamType};
+use crate::prefs::{PrefValue, Schema as PrefSchema, SettingDef};
 use crate::registry::{CommandSpec, Registry};
 use std::path::{Path, PathBuf};
 use ticad_engine::command::Value;
@@ -37,7 +38,35 @@ fn spec(id: &str, title: &str, description: &str) -> CommandSpec {
     s
 }
 
+/// Preference key controlling periodic autosave snapshots in local history (REQ_UI_183).
+pub const PREF_AUTOSAVE_HISTORY: &str = "editor.autosave_history";
+/// Preference key for the periodic autosave history interval in seconds (REQ_UI_183).
+pub const PREF_AUTOSAVE_SECS: &str = "editor.autosave_history_interval_secs";
+
+/// Register board/history preferences into a preference [`PrefSchema`].
+pub fn register_board_prefs(schema: &mut PrefSchema) {
+    if schema.get(PREF_AUTOSAVE_HISTORY).is_none() {
+        let _ = schema.register(SettingDef::new(
+            PREF_AUTOSAVE_HISTORY,
+            "Editor",
+            "Autosave versions to history",
+            "Periodically record unsaved changes to the local version history at the autosave interval.",
+            PrefValue::Bool(true),
+        ));
+    }
+    if schema.get(PREF_AUTOSAVE_SECS).is_none() {
+        let _ = schema.register(SettingDef::new(
+            PREF_AUTOSAVE_SECS,
+            "Editor",
+            "Autosave history interval (seconds)",
+            "Interval in seconds between automatic local history versions when autosave history is enabled.",
+            PrefValue::Int(300),
+        ));
+    }
+}
+
 pub fn register(reg: &mut Registry) -> Result<(), String> {
+    let _ = reg.prefs().register_schema(register_board_prefs);
     let mut s = spec("board.open", "Open board", "Open a KiCad .kicad_pcb board and return a summary (outline, layers, rules, unrouted count).");
     s.keywords = ["open", "load", "file", "board", "pcb"].iter().map(|k| k.to_string()).collect();
     s.example = Some("board.open path=board.kicad_pcb".into());

@@ -8,7 +8,7 @@
 //! Each scan has a number, and the functions it loads are kept under it, so a registry built by
 //! an earlier scan still runs the code it registered.
 
-use crate::commands::build_registry;
+use crate::commands::build_registry_with_macro;
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Handler, Registry};
 use std::collections::BTreeSet;
@@ -209,11 +209,16 @@ pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String>
     reload.example = Some("plugin.reload".into());
     reload.read_only = true;
     let reload_state = state.clone();
+    let macro_handle = r.macro_rec();
     r.register(
         reload,
         Box::new(move |engine, _| {
             let project = engine.board_path().and_then(|p| p.parent().map(Path::to_path_buf));
-            let reg = build_registry(&reload_state, project.as_deref());
+            let reg = build_registry_with_macro(
+                &reload_state,
+                project.as_deref(),
+                Some(macro_handle.clone()),
+            );
             let commands = reg.iter().filter(|s| s.id.starts_with("plugin.")).count();
             engine.set_dispatch(Arc::new(reg));
             Reply::text(format!("plugins reloaded; {commands} plugin command(s) registered\n{}", list_text(&reload_state)))

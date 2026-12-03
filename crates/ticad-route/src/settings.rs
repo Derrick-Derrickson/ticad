@@ -213,6 +213,8 @@ pub struct RouteSettings {
     pub shove_vias: bool,
     pub loop_removal: bool,
     pub optimiser_effort: OptimiserEffort,
+    /// Board predefined track widths, via sizes, and differential-pair dimensions (REQ_BRD_072).
+    pub predefined_sizes: ticad_model::defaults::PredefinedSizes,
 }
 
 impl Default for RouteSettings {
@@ -227,6 +229,31 @@ impl Default for RouteSettings {
             shove_vias: true,
             loop_removal: true,
             optimiser_effort: OptimiserEffort::default(),
+            predefined_sizes: ticad_model::defaults::PredefinedSizes::default(),
         }
+    }
+}
+
+impl RouteSettings {
+    /// Select a predefined track width by 0-based index, updating `width_choice`.
+    pub fn select_predefined_width(&mut self, index: usize) -> Result<Nm, String> {
+        let w = *self
+            .predefined_sizes
+            .track_widths
+            .get(index)
+            .ok_or_else(|| format!("no predefined track width at index {index}"))?;
+        self.width_choice = WidthChoice::Fixed(w);
+        Ok(w)
+    }
+
+    /// Select a predefined via size by 0-based index, updating `via_choice`.
+    pub fn select_predefined_via(&mut self, index: usize) -> Result<(Nm, Nm), String> {
+        let v = *self
+            .predefined_sizes
+            .via_sizes
+            .get(index)
+            .ok_or_else(|| format!("no predefined via size at index {index}"))?;
+        self.via_choice = ViaChoice::Fixed { size: v.diameter, drill: v.drill };
+        Ok((v.diameter, v.drill))
     }
 }

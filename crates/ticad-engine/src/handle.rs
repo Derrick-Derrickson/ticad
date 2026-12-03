@@ -14,6 +14,7 @@ use crate::{Engine, Finish, Reply};
 use arc_swap::{ArcSwap, ArcSwapOption};
 use std::any::Any;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -46,6 +47,15 @@ enum Msg {
     Finish(Finish, Sender<Reply>),
     /// Register a callback invoked after the commit thread publishes a new state.
     SetWake(Arc<dyn Fn() + Send + Sync>),
+    /// Flush and cleanly close the open board's journal if nothing is unsaved.
+    CloseClean(Sender<Result<(), String>>),
+    /// Update autosave history policy and record a version if unsaved and due.
+    AutosaveHistory {
+        now_ms: u64,
+        enabled: bool,
+        interval_ms: u64,
+        reply: Sender<Result<bool, String>>,
+    },
 }
 
 /// The caller's end of one board's commit thread. Dropping the last handle stops the thread
@@ -69,12 +79,20 @@ struct Published {
     path: ArcSwapOption<std::path::PathBuf>,
     /// The background job scheduler used by the engine.
     jobs: ArcSwap<ticad_core::jobs::Jobs>,
+    /// Shared atomic size in bytes of the active recovery journal (None: no active journal).
+    journal_size: ArcSwapOption<AtomicU64>,
 }
 
 impl EngineHandle {
     /// Move `engine` onto a new commit thread and return a handle to it.
     pub fn spawn(engine: Engine) -> EngineHandle {
-        let published = Arc::new(Published { latest: ArcSwapOption::new(current(&engine)), dispatch: ArcSwapOption::new(engine.dispatcher().map(Arc::new)), path: ArcSwapOption::new(engine.board_path().map(Arc::new)), jobs: ArcSwap::from(engine.jobs()) });
+        let published = Arc::new(Published {
+            latest: ArcSwapOption::new(current(&engine)),
+            dispatch: ArcSwapOption::new(engine.dispatcher().map(Arc::new)),
+            path: ArcSwapOption::new(engine.board_path().map(Arc::new)),
+            jobs: ArcSwap::from(engine.jobs()),
+            journal_size: ArcSwapOption::new(engine.journal_size_atomic()),
+        });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
         thread::Builder::new()
@@ -187,6 +205,58 @@ impl EngineHandle {
     pub fn set_wake(&self, f: impl Fn() + Send + Sync + 'static) {
         let _ = self.tx.send(Msg::SetWake(Arc::new(f)));
     }
+
+    /// Current size in bytes of the active recovery journal, if any (lock-free, never blocks
+    /// on the commit thread).
+    pub fn journal_size(&self) -> Option<u64> {
+        self.published
+            .journal_size
+            .load_full()
+            .map(|a| a.load(Ordering::Relaxed))
+    }
+
+    /// Flush all pending commits to the recovery journal and fsync.
+    pub fn flush_journal(&self) {
+        let _ = self.query(|e| e.flush_journal());
+    }
+
+    /// Cleanly close the current board (removing the recovery journal if nothing is unsaved).
+    pub fn close_clean(&self) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        self.tx
+            .send(Msg::CloseClean(tx))
+            .map_err(|_| "commit thread stopped".to_owned())?;
+        rx.recv().map_err(|_| "commit thread stopped".to_owned())?
+    }
+
+    /// Queue an autosave-to-history check on the commit thread without blocking.
+    pub fn trigger_autosave_history(
+        &self,
+        now_ms: u64,
+        enabled: bool,
+        interval_ms: u64,
+    ) -> Receiver<Result<bool, String>> {
+        let (tx, rx) = mpsc::channel();
+        let _ = self.tx.send(Msg::AutosaveHistory {
+            now_ms,
+            enabled,
+            interval_ms,
+            reply: tx,
+        });
+        rx
+    }
+
+    /// Update the autosave-to-history preference and record a version if unsaved and due.
+    pub fn maybe_autosave_history(
+        &self,
+        now_ms: u64,
+        enabled: bool,
+        interval_ms: u64,
+    ) -> Result<bool, String> {
+        self.trigger_autosave_history(now_ms, enabled, interval_ms)
+            .recv()
+            .map_err(|_| "commit thread stopped".to_owned())?
+    }
 }
 
 /// The newest latest-snapshot pointer of the board, if one is open.
@@ -211,6 +281,7 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
     published.dispatch.store(engine.dispatcher().map(Arc::new));
     published.path.store(engine.board_path().map(Arc::new));
     published.jobs.store(engine.jobs());
+    published.journal_size.store(engine.journal_size_atomic());
     subs.retain_mut(|sub| {
         while let Ok(cs) = sub.feed.try_recv() {
             if sub.out.send(cs).is_err() {
@@ -296,6 +367,24 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
             }
             Msg::SetWake(w) => {
                 wake = Some(w);
+            }
+            Msg::CloseClean(reply) => {
+                let res = engine.close_clean().map_err(|e| e.0);
+                pump(&mut engine, &published, &mut subs);
+                let _ = reply.send(res);
+            }
+            Msg::AutosaveHistory {
+                now_ms,
+                enabled,
+                interval_ms,
+                reply,
+            } => {
+                engine.set_autosave_history(enabled, interval_ms);
+                let res = engine
+                    .maybe_record_autosave_history(now_ms)
+                    .map(|e| e.is_some())
+                    .map_err(|e| e.0);
+                let _ = reply.send(res);
             }
         }
     }

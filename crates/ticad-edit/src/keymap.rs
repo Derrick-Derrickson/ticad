@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Bound;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use ticad_engine::command::Value;
@@ -529,6 +530,13 @@ pub struct Keymap {
     pending_context: Option<Context>,
     last_press: Option<Instant>,
     timeout: Option<Duration>,
+    generation: u64,
+}
+
+static NEXT_KEYMAP_GEN: AtomicU64 = AtomicU64::new(1);
+
+fn next_keymap_gen() -> u64 {
+    NEXT_KEYMAP_GEN.fetch_add(1, Ordering::Relaxed)
 }
 
 impl Default for Keymap {
@@ -563,7 +571,13 @@ impl Keymap {
             pending_context: None,
             last_press: None,
             timeout: None,
+            generation: next_keymap_gen(),
         }
+    }
+
+    /// Monotonic counter incremented whenever effective bindings change.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn preset_name(&self) -> &str {
@@ -621,6 +635,7 @@ impl Keymap {
             self.overrides_bind.insert((ctx, seq), cmd.clone());
         }
         self.effective.insert((ctx, seq), cmd);
+        self.generation = next_keymap_gen();
     }
 
     /// Bind `(ctx, seq)` to `cmd`. Refuses duplicates and prefix conflicts (UIG-070).
@@ -649,6 +664,7 @@ impl Keymap {
             if self.preset_bindings.contains_key(&(ctx, seq)) {
                 self.overrides_unbind.insert((ctx, seq));
             }
+            self.generation = next_keymap_gen();
         }
         existed
     }

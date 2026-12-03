@@ -599,3 +599,351 @@ fn canvas_tab_moves_focus_off_canvas() {
         "Tab must move focus off the canvas (no keyboard trap)"
     );
 }
+
+// arch: ARCH_UI_005
+#[test]
+fn arch_ui_005_view_zoom_in_bypasses_blocked_commit_thread() {
+    use std::sync::mpsc;
+    use ticad_edit::CommandSpec;
+    use ticad_engine::command::Params;
+    use ticad_engine::handle::EngineHandle;
+    use ticad_engine::{Engine, Reply};
+    use ticad_ui::Live;
+    use ticad_ui::app::ShellState;
+
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let release_rx = Arc::new(Mutex::new(Some(release_rx)));
+
+    let mut reg = ticad_edit::commands::registry();
+    let mut block_spec = CommandSpec::new("test.block", "Block commit thread");
+    block_spec.description = "Blocks the commit thread for testing.".into();
+    block_spec.keywords = vec!["test".into(), "block".into()];
+    block_spec.menu = Some("Test/Block".into());
+    block_spec.example = Some("test.block".into());
+    reg.register(
+        block_spec,
+        Box::new(move |_, _| {
+            let _ = started_tx.send(());
+            if let Some(rx) = release_rx.lock().unwrap().take() {
+                let _ = rx.recv_timeout(Duration::from_secs(10));
+            }
+            Reply::text("released")
+        }),
+    )
+    .expect("register test.block");
+
+    let mut engine = Engine::new();
+    engine.set_dispatch(Arc::new(reg));
+    let handle = EngineHandle::spawn(engine);
+
+    let mut state = ShellState::new(handle.clone(), Live::default());
+
+    // Block the commit thread so any queued command cannot run until released.
+    let held = handle.invoke("test.block", Params::new());
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("commit thread enters test.block");
+
+    let before = state.editor.view.clone();
+    state.send_command("view.zoom_in", Params::new());
+
+    // View must update synchronously in the same frame while the commit thread is blocked.
+    assert!(
+        state.editor.view.nm_per_px < before.nm_per_px,
+        "expected view.zoom_in to zoom in immediately while commit thread is blocked: before={} after={}",
+        before.nm_per_px,
+        state.editor.view.nm_per_px
+    );
+    assert!(state.status.zoom_pct.is_some());
+
+    let _ = release_tx.send(());
+    let reply = held
+        .recv_timeout(Duration::from_secs(5))
+        .expect("test.block completes after release");
+    assert_eq!(reply.text, "released");
+}
+
+// Infrastructure test, no requirement (T2.040: canvas wheel burst & middle-drag pan record one history entry).
+#[test]
+fn canvas_wheel_zoom_and_middle_pan_record_single_history_entry_each() {
+    let size = [800u32, 600u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("view-history-canvas");
+    setup_board_via_tl(&mut shell, &pcb);
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let anchor_pos = canvas_rect.center();
+    let vh = shell
+        .shell
+        .state
+        .view_handle()
+        .cloned()
+        .expect("view handle wired");
+    let initial_view = shell.shell.state.editor.view.clone();
+
+    shell.step_input(
+        egui::Event::PointerMoved(anchor_pos),
+        Duration::from_millis(100),
+    );
+    // Burst of 5 wheel notches within the settle window.
+    for i in 1..=5 {
+        shell.step_input(
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, 24.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            },
+            Duration::from_millis(100 + i * 16),
+        );
+    }
+
+    let zoomed_view = shell.shell.state.editor.view.clone();
+    assert_ne!(zoomed_view, initial_view);
+    assert_eq!(
+        vh.history_len(),
+        1,
+        "wheel burst must remain pending until settled"
+    );
+    assert!(vh.can_back());
+
+    // view.back settles the wheel burst into ONE entry and returns to initial_view.
+    shell
+        .shell
+        .state
+        .send_command("view.back", ticad_engine::command::Params::default());
+    assert_eq!(vh.history_len(), 2);
+    assert_eq!(shell.shell.state.editor.view, initial_view);
+
+    // view.forward returns to the final zoomed view of the burst.
+    shell
+        .shell
+        .state
+        .send_command("view.forward", ticad_engine::command::Params::default());
+    assert_eq!(shell.shell.state.editor.view, zoomed_view);
+
+    // Middle-drag pan across multiple frames settles into ONE entry on drag release.
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: anchor_pos,
+            button: egui::PointerButton::Middle,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(300),
+    );
+    shell.step_input(
+        egui::Event::PointerMoved(anchor_pos + egui::vec2(20.0, 10.0)),
+        Duration::from_millis(316),
+    );
+    shell.step_input(
+        egui::Event::PointerMoved(anchor_pos + egui::vec2(45.0, 25.0)),
+        Duration::from_millis(332),
+    );
+    assert_eq!(
+        vh.history_len(),
+        2,
+        "in-progress middle drag must not commit intermediate entries"
+    );
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: anchor_pos + egui::vec2(45.0, 25.0),
+            button: egui::PointerButton::Middle,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(348),
+    );
+    assert_eq!(
+        vh.history_len(),
+        3,
+        "middle-drag release must settle the pan into one history entry"
+    );
+    let panned_view = shell.shell.state.editor.view.clone();
+    assert_ne!(panned_view, zoomed_view);
+
+    shell
+        .shell
+        .state
+        .send_command("view.back", ticad_engine::command::Params::default());
+    assert_eq!(shell.shell.state.editor.view, zoomed_view);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.041: left-drag pan excludes pan button from tool dispatch).
+#[test]
+fn canvas_left_drag_pan_does_not_dispatch_to_tool() {
+    let size = [800u32, 600u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("left-drag-pan");
+    setup_board_via_tl(&mut shell, &pcb);
+
+    let reply = shell
+        .shell
+        .state
+        .handle
+        .invoke(
+            "prefs.set",
+            ticad_engine::command::Params::new()
+                .text("path", ticad_edit::view_pan::PREF_PAN_DRAG_BUTTON)
+                .text("value", "left"),
+        )
+        .recv()
+        .expect("prefs.set reply");
+    assert!(!reply.is_error, "prefs.set failed: {}", reply.text);
+
+    let inputs = Arc::new(Mutex::new(Vec::new()));
+    let snap = shell.shell.state.snapshot.clone().expect("snapshot");
+    shell.shell.state.editor.activate_tool(
+        Box::new(OverlayPreviewTool {
+            overlay: Overlay::new(),
+            inputs: inputs.clone(),
+        }),
+        &snap,
+    );
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let start = canvas_rect.center();
+    let end = start + egui::vec2(50.0, 30.0);
+    let initial_view = shell.shell.state.editor.view.clone();
+    let initial_board = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .expect("snapshot")
+        .board
+        .clone();
+    let initial_selection = shell.shell.state.editor.selection.clone();
+
+    shell.step_input(egui::Event::PointerMoved(start), Duration::from_millis(100));
+    inputs.lock().unwrap().clear();
+
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(116),
+    );
+    shell.step_input(egui::Event::PointerMoved(end), Duration::from_millis(132));
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(148),
+    );
+
+    let panned_view = &shell.shell.state.editor.view;
+    assert_ne!(
+        panned_view.center, initial_view.center,
+        "left drag should pan the view when view.pan_drag_button = left"
+    );
+
+    let recorded = inputs.lock().unwrap();
+    assert!(
+        recorded.is_empty(),
+        "tool must receive no PointerDown/PointerMove/PointerUp during left-drag pan, got: {recorded:?}"
+    );
+    assert_eq!(
+        shell.shell.state.editor.selection, initial_selection,
+        "selection must remain unchanged"
+    );
+    assert_eq!(
+        shell
+            .shell
+            .state
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .board
+            .tracks
+            .len(),
+        initial_board.tracks.len(),
+        "board must remain unchanged"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.041: Shift+wheel pans vertically and records one history entry).
+#[test]
+fn canvas_shift_wheel_pan_records_single_history_entry() {
+    let size = [800u32, 600u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("shift-wheel-pan");
+    setup_board_via_tl(&mut shell, &pcb);
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let anchor_pos = canvas_rect.center();
+    let vh = shell
+        .shell
+        .state
+        .view_handle()
+        .cloned()
+        .expect("view handle wired");
+    let initial_view = shell.shell.state.editor.view.clone();
+
+    shell.step_input(
+        egui::Event::PointerMoved(anchor_pos),
+        Duration::from_millis(100),
+    );
+    for i in 1..=3 {
+        shell.step_input(
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, 24.0),
+                modifiers: egui::Modifiers::SHIFT,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            },
+            Duration::from_millis(100 + i * 16),
+        );
+    }
+
+    let panned_view = shell.shell.state.editor.view.clone();
+    assert_ne!(
+        panned_view.center, initial_view.center,
+        "Shift+wheel must pan the view"
+    );
+    assert_eq!(
+        panned_view.nm_per_px, initial_view.nm_per_px,
+        "Shift+wheel pan must not change zoom"
+    );
+    assert_eq!(
+        vh.history_len(),
+        1,
+        "Shift+wheel pan burst must remain pending until settled"
+    );
+    assert!(vh.can_back());
+
+    shell
+        .shell
+        .state
+        .send_command("view.back", ticad_engine::command::Params::default());
+    assert_eq!(
+        vh.history_len(),
+        2,
+        "view.back must settle the Shift+wheel burst into one history entry"
+    );
+    assert_eq!(shell.shell.state.editor.view, initial_view);
+
+    shell
+        .shell
+        .state
+        .send_command("view.forward", ticad_engine::command::Params::default());
+    assert_eq!(shell.shell.state.editor.view, panned_view);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -34,19 +34,15 @@ pub fn shared_jobs() -> Arc<ticad_core::jobs::Jobs> {
 }
 
 /// Run `f` on the job pool and wait (the caller must not be a worker of that pool), so its
-/// `par_iter` calls use the thread limit. The uuid sequence belongs to a thread: carry the
-/// caller's onto the worker and its advance back.
+/// `par_iter` calls use the thread limit. The caller's uuid sequence handle is shared with the
+/// worker for the duration of `f` (never forked) and the worker's prior sequence is restored on
+/// exit, even if `f` panics or another task is stolen onto the same worker.
 fn install_carrying_uuids<T: Send>(jobs: &ticad_core::jobs::Jobs, f: impl FnOnce() -> T + Send) -> T {
     if rayon::current_thread_index().is_some() {
         return f();
     }
-    let seq = ticad_core::uuid_sequence();
-    let (out, after) = jobs.install(|| {
-        ticad_core::set_uuid_sequence(seq);
-        (f(), ticad_core::uuid_sequence())
-    });
-    ticad_core::set_uuid_sequence(after);
-    out
+    let seq = ticad_core::capture_uuid_sequence();
+    jobs.install(|| ticad_core::with_captured_uuid_sequence(seq, f))
 }
 
 /// Run `f` on the process's pool and wait, so the `par_iter` calls in it use the thread limit.
@@ -67,13 +63,21 @@ const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub mod clipboard;
 pub mod command;
+pub mod convert;
+pub mod cutout;
+pub mod duplicate;
 pub mod eco;
+pub mod explode;
 pub mod handle;
+pub mod journal_writer;
 pub mod pipeline;
 pub mod setup;
+pub mod shape_boolean;
 pub mod silk;
 pub mod structure;
+pub mod transform;
 pub mod variants;
+pub mod vertex;
 pub use structure::Outline;
 
 
@@ -195,6 +199,12 @@ pub struct Engine {
     pub group_scope: Vec<String>,
     /// Last planned netlist ECO awaiting `netlist.apply`, if any.
     pub pending_eco: Option<eco::Eco>,
+    /// Background commit journal writer for the open board file, if any.
+    journal: Option<journal_writer::JournalWriter>,
+    /// Filesystem layer used by [`JournalWriter`] (real filesystem by default, injectable in tests).
+    journal_fs: Arc<dyn ticad_project::JournalFs>,
+    /// Periodic autosave-to-history policy (REQ_UI_183).
+    autosave_policy: ticad_project::AutosaveHistoryPolicy,
 }
 
 /// A command's answer that is still being computed on a worker. `wait` blocks (on the handle's
@@ -286,7 +296,12 @@ fn parse_layer(s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
+    }
+
+    /// Inject a custom [`ticad_project::JournalFs`] for subsequent [`Engine::open`] / [`Engine::save`] calls.
+    pub fn set_journal_fs(&mut self, fs: Arc<dyn ticad_project::JournalFs>) {
+        self.journal_fs = fs;
     }
 
     /// Use `jobs` as this engine's scheduler instead of the process's shared one (an embedder with
@@ -325,9 +340,37 @@ impl Engine {
 
     // ------------------------------------------------------------------ board
     pub fn open(&mut self, path: &Path) -> R<String> {
+        // Reloading the same path discards in-memory edits, and switching away from a clean
+        // board has nothing unsaved to recover: clean-close the old writer in both cases so no
+        // empty journal stays beside the old board (or blocks a fresh journal on reload).
+        // TODO(T2.553, T2.455): when restore/revert lands, handle stale/mismatched journals via
+        // restore/discard rather than running the session unjournaled.
+        let same_path = self.board_path().as_deref() == Some(path);
+        let clean = same_path || !self.session.as_ref().is_some_and(Session::unsaved);
+        if let Some(jw) = self.journal.take()
+            && clean
+        {
+            let _ = jw.clean_close();
+        }
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        let board_bytes = std::fs::read(path).map_err(|e| EngineError(format!("read {}: {e}", path.display())))?;
+        let hash = ticad_project::board_hash(&board_bytes);
         let mut s = install_carrying_uuids(&jobs, || Session::open(path)).map_err(|e| EngineError(e.0))?;
         s.set_depth(self.undo_depth);
+        let rev = s.rev();
+        let mut journal_note: Option<String> = None;
+        match journal_writer::JournalWriter::start_with_session(
+            path.to_path_buf(),
+            hash,
+            rev,
+            &mut s,
+            self.journal_fs.clone(),
+            Arc::new(journal_writer::system_clock_ms),
+            journal_writer::DEFAULT_BATCH_WINDOW_MS,
+        ) {
+            Ok(jw) => self.journal = Some(jw),
+            Err(e) => journal_note = Some(format!("WARNING: {e}")),
+        }
         self.install(s)?;
         // Snapshot existing violations (skipped on very large boards, where it is slow).
         let ix = self.item_index()?;
@@ -338,6 +381,9 @@ impl Engine {
             self.drc_baseline = Some(v.iter().map(ticad_drc::Violation::key).collect());
         }
         let mut notes = self.s()?.notes.clone();
+        if let Some(n) = journal_note {
+            notes.push(n);
+        }
         {
             let b = &self.s()?.board;
             let mut count: std::collections::BTreeMap<&str, usize> = Default::default();
@@ -363,15 +409,130 @@ impl Engine {
     /// succeeds and a `WARNING:` line is appended to the returned status message rather than
     /// failing the save.
     pub fn save(&mut self, path: Option<&Path>) -> R<String> {
+        let old_path = self.board_path();
         let p = self.s_mut()?.save(path).map_err(|e| EngineError(e.0))?;
         let saved_text = self.s()?.to_kicad_string();
+        let rev = self.s()?.rev();
         let mut out = format!("saved {}", p.display());
+        if let Some(w) = self.take_journal_warning() {
+            out.push_str(&format!("\n{w}"));
+        }
+        let saved_to_new_path = old_path.as_deref() != Some(p.as_path());
+        if let Ok(disk_bytes) = std::fs::read(&p) {
+            let hash = ticad_project::board_hash(&disk_bytes);
+            if saved_to_new_path {
+                if let Some(jw) = self.journal.take() {
+                    let _ = jw.clean_close();
+                }
+                let fs = self.journal_fs.clone();
+                if let Some(s) = self.session.as_mut() {
+                    match journal_writer::JournalWriter::start_with_session(
+                        p.clone(),
+                        hash,
+                        rev,
+                        s,
+                        fs,
+                        Arc::new(journal_writer::system_clock_ms),
+                        journal_writer::DEFAULT_BATCH_WINDOW_MS,
+                    ) {
+                        Ok(jw) => self.journal = Some(jw),
+                        Err(e) => out.push_str(&format!("\nWARNING: journal start failed: {e}")),
+                    }
+                }
+            } else if let Some(jw) = &self.journal
+                && let Err(e) = jw.compact(hash, rev)
+            {
+                out.push_str(&format!("\nWARNING: journal compaction failed: {e}"));
+            }
+        }
         if let Err(e) = ticad_project::History::open(&p)
             .and_then(|h| h.record(&saved_text, ticad_project::HistoryKind::Save))
         {
             out.push_str(&format!("\nWARNING: local history not recorded: {e}"));
         }
         Ok(out)
+    }
+
+    /// Update the periodic autosave-to-history policy from user preferences (REQ_UI_183).
+    pub fn set_autosave_history(&mut self, enabled: bool, interval_ms: u64) {
+        self.autosave_policy.enabled = enabled;
+        self.autosave_policy.interval_ms = interval_ms;
+    }
+
+    /// Record an [`ticad_project::HistoryKind::Autosave`] version in the local history if
+    /// enabled, there are unsaved changes, and the interval has elapsed (REQ_UI_183).
+    pub fn maybe_record_autosave_history(
+        &mut self,
+        now_ms: u64,
+    ) -> R<Option<ticad_project::HistoryEntry>> {
+        let Some(s) = self.session.as_ref() else {
+            return Ok(None);
+        };
+        let Some(path) = s.path.as_deref() else {
+            return Ok(None);
+        };
+        let unsaved = s.unsaved();
+        if !self.autosave_policy.should_record(now_ms, unsaved) {
+            return Ok(None);
+        }
+        let history = ticad_project::History::open(path)
+            .map_err(|e| EngineError(format!("open history {}: {e}", path.display())))?;
+        self.autosave_policy
+            .maybe_record(now_ms, unsaved, || s.to_kicad_string(), &history)
+            .map_err(|e| EngineError(format!("autosave history: {e}")))
+    }
+
+    /// Flush all pending commits to the recovery journal and fsync.
+    pub fn flush_journal(&self) {
+        if let Some(jw) = &self.journal {
+            jw.flush();
+        }
+    }
+
+    /// Current size in bytes of the active recovery journal (for status bar details).
+    pub fn journal_size(&self) -> Option<u64> {
+        self.journal
+            .as_ref()
+            .filter(|j| j.error().is_none())
+            .map(|j| j.size_bytes())
+    }
+
+    /// Take any pending background journal failure warning (`"WARNING: ..."`), stopping the
+    /// failed writer so the session continues unjournaled.
+    pub fn take_journal_warning(&mut self) -> Option<String> {
+        let err = self.journal.as_ref()?.take_error()?;
+        self.journal = None;
+        Some(format!("WARNING: {err}"))
+    }
+
+    /// Inspect any pending background journal failure warning (`"WARNING: ..."`).
+    pub fn journal_warning(&self) -> Option<String> {
+        self.journal
+            .as_ref()?
+            .error()
+            .map(|err| format!("WARNING: {err}"))
+    }
+
+    /// Shared atomic journal size in bytes for lock-free UI/handle reads.
+    pub fn journal_size_atomic(&self) -> Option<Arc<std::sync::atomic::AtomicU64>> {
+        self.journal
+            .as_ref()
+            .map(journal_writer::JournalWriter::size_bytes_atomic)
+    }
+
+    /// Cleanly close the current board: if nothing is unsaved, remove the recovery journal.
+    pub fn close_clean(&mut self) -> R<()> {
+        let unsaved = self.session.as_ref().is_some_and(Session::unsaved);
+        if let Some(jw) = self.journal.take() {
+            if !unsaved {
+                jw.clean_close().map_err(EngineError)?;
+            } else {
+                jw.flush();
+            }
+        }
+        self.session = None;
+        self.pipeline = None;
+        Ok(())
     }
 
     /// Make `s` the open board: its derived-data pipeline starts, and the per-board state is reset.
@@ -386,6 +547,7 @@ impl Engine {
         self.session = Some(s);
         self.scene = None;
         self.route = None;
+        self.sync_route_sizes();
         self.drc_baseline = None;
         // The group stack holds UUIDs of the board that was open; they mean nothing here.
         self.group_scope.clear();
@@ -704,14 +866,24 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ edits
+    fn sync_route_sizes(&mut self) {
+        if let Some(s) = &self.session {
+            self.route_settings.predefined_sizes = s.board.sizes.clone();
+        }
+    }
+
     pub fn apply(&mut self, ops: Vec<Op>) -> R<()> {
-        self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))
+        self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
+        self.sync_route_sizes();
+        Ok(())
     }
 
     /// Apply operations with an explicit lock override (for authorized system commands such as
     /// netlist updates).
     pub fn apply_with_lock_override(&mut self, ops: Vec<Op>) -> R<()> {
-        self.s_mut()?.apply_with_lock_override(ops).map_err(|e| EngineError(e.0))
+        self.s_mut()?.apply_with_lock_override(ops).map_err(|e| EngineError(e.0))?;
+        self.sync_route_sizes();
+        Ok(())
     }
 
     pub fn place(&mut self, reference: &str, x: Option<f64>, y: Option<f64>, rot: Option<f64>) -> R<String> {
@@ -1078,6 +1250,184 @@ impl Engine {
         Ok(o)
     }
 
+    /// `route.optimise` as a command reply. Optimises `items` (or `selection` when `items` is
+    /// empty, or all unlocked non-generated routes when both are empty) on a snapshot off the
+    /// commit thread, and applies the resulting operations as one undoable commit.
+    pub fn route_optimise_reply(
+        &mut self,
+        items: Option<&str>,
+        selection: &[String],
+        effort: ticad_route::OptimiserEffort,
+    ) -> Reply {
+        if self.route.is_some() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let generated_uuids = match self.s() {
+            Ok(s) => s.generated_member_uuids(),
+            Err(e) => return Reply::error(e.0),
+        };
+        let snap = match self.snapshot() {
+            Ok(s) => s,
+            Err(e) => return Reply::error(e.0),
+        };
+        let rev = snap.rev;
+        let board = &*snap.board;
+        let lines = match Self::collect_optimise_lines(board, items, selection, &generated_uuids) {
+            Ok(l) => l,
+            Err(e) => return Reply::error(e),
+        };
+        let line_count = lines.len();
+        if line_count == 0 {
+            return Reply::text("optimised 0 line(s): nothing to optimise");
+        }
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || {
+                route_job_uuids(caller, rev, || {
+                    ticad_route::optimise::optimise_excluding(&snap, &lines, effort, &generated_uuids)
+                })
+            },
+            move |e, ops| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && e.route.is_none();
+                if !same_board {
+                    return Reply::error("the board changed while route.optimise ran, so nothing was changed: run route.optimise again");
+                }
+                if ops.is_empty() {
+                    return Reply::text(format!("optimised {line_count} line(s) ({effort}): already optimal"));
+                }
+                let n = ops.len();
+                match e.apply(ops) {
+                    Ok(()) => Reply::text(format!("optimised {line_count} line(s) ({effort}): {n} operation(s) applied")),
+                    Err(err) => Reply::error(err.0),
+                }
+            },
+        )
+    }
+
+    /// Drag one track segment or corner by `delta` (`"dx,dy"` in mm), applying all moved and
+    /// shoved items as one undoable commit.
+    pub fn route_drag_reply(
+        &mut self,
+        item: &str,
+        delta: &str,
+        free_angle: bool,
+        conflict_override: Option<ticad_route::ConflictMode>,
+    ) -> Reply {
+        if self.route.is_some() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let item_trimmed = item.trim();
+        if item_trimmed.is_empty() {
+            return Reply::error("route.drag: item must not be empty");
+        }
+        let Some((dx, dy)) = parse_xy_mm(delta) else {
+            return Reply::error(format!("route.drag: invalid delta '{delta}' (expected dx,dy in mm)"));
+        };
+        let drag_item = if let Some((x, y)) = parse_xy_mm(item_trimmed) {
+            ticad_route::drag::DragItem::corner(Point::mm(x, y))
+        } else {
+            ticad_route::drag::DragItem::segment(item_trimmed)
+        };
+        let snap = match self.snapshot() {
+            Ok(s) => s,
+            Err(e) => return Reply::error(e.0),
+        };
+        let rev = snap.rev;
+        let conflict = conflict_override.unwrap_or(self.route_settings.conflict_mode);
+        let drag_mode = ticad_route::drag::DragMode::new(conflict, free_angle);
+        let delta_pt = Point::mm(dx, dy);
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || {
+                route_job_uuids(caller, rev, || {
+                    ticad_route::drag::drag(&snap, &[drag_item], delta_pt, drag_mode)
+                })
+            },
+            move |e, ops| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && e.route.is_none();
+                if !same_board {
+                    return Reply::error("the board changed while route.drag ran, so nothing was changed: run route.drag again");
+                }
+                let ops = match ops {
+                    Ok(o) => o,
+                    Err(msg) => return Reply::error(msg),
+                };
+                if ops.is_empty() {
+                    return Reply::text("dragged: no change");
+                }
+                let n = ops.len();
+                match e.apply(ops) {
+                    Ok(()) => Reply::text(format!("dragged: {n} operation(s) applied")),
+                    Err(err) => Reply::error(err.0),
+                }
+            },
+        )
+    }
+
+    fn collect_optimise_lines(
+        board: &Board,
+        items: Option<&str>,
+        selection: &[String],
+        generated_uuids: &std::collections::HashSet<String>,
+    ) -> Result<Vec<ticad_route::line::Line>, String> {
+        let mut selected_track_indices: Vec<usize> = Vec::new();
+        match items {
+            Some(raw) if !raw.trim().is_empty() => {
+                for tok in raw.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()) {
+                    if let Some(idx) = board.tracks.iter().position(|t| t.uuid == tok) {
+                        selected_track_indices.push(idx);
+                    } else if let Some(net_id) = board.net(tok) {
+                        for (idx, t) in board.tracks.iter().enumerate() {
+                            if t.net == net_id {
+                                selected_track_indices.push(idx);
+                            }
+                        }
+                    } else {
+                        return Err(format!("unknown track UUID or net '{tok}'"));
+                    }
+                }
+            }
+            _ if !selection.is_empty() => {
+                let sel_set: std::collections::HashSet<&str> = selection.iter().map(String::as_str).collect();
+                for (idx, t) in board.tracks.iter().enumerate() {
+                    if sel_set.contains(t.uuid.as_str()) {
+                        selected_track_indices.push(idx);
+                    }
+                }
+            }
+            _ => {
+                selected_track_indices.extend(0..board.tracks.len());
+            }
+        }
+
+        let mut visited = vec![false; board.tracks.len()];
+        let mut lines = Vec::new();
+        for idx in selected_track_indices {
+            if visited[idx]
+                || board.tracks[idx].locked
+                || generated_uuids.contains(&board.tracks[idx].uuid)
+            {
+                continue;
+            }
+            let line = ticad_route::line::Line::assemble(board, idx);
+            if line.tracks.is_empty() {
+                continue;
+            }
+            if line
+                .tracks
+                .iter()
+                .any(|&i| board.tracks[i].locked || generated_uuids.contains(&board.tracks[i].uuid))
+            {
+                continue;
+            }
+            for &i in &line.tracks {
+                visited[i] = true;
+            }
+            lines.push(line);
+        }
+        Ok(lines)
+    }
+
     /// Update pad nets from a KiCad netlist (`.net`, e.g. exported by Eeschema).
     pub fn import_netlist(&mut self, path: &Path) -> R<String> {
         self.import_netlist_with(path, &[])
@@ -1211,10 +1561,14 @@ impl Engine {
     }
 
     pub fn undo(&mut self) -> R<String> {
-        Ok(if self.s_mut()?.undo() { "undone".into() } else { "nothing to undo".into() })
+        let ok = self.s_mut()?.undo();
+        self.sync_route_sizes();
+        Ok(if ok { "undone".into() } else { "nothing to undo".into() })
     }
     pub fn redo(&mut self) -> R<String> {
-        Ok(if self.s_mut()?.redo() { "redone".into() } else { "nothing to redo".into() })
+        let ok = self.s_mut()?.redo();
+        self.sync_route_sizes();
+        Ok(if ok { "redone".into() } else { "nothing to redo".into() })
     }
     pub fn checkpoint(&mut self, name: &str) -> R<String> {
         self.s_mut()?.checkpoint(name);
@@ -1223,6 +1577,7 @@ impl Engine {
     pub fn restore(&mut self, name: &str) -> R<String> {
         self.s_mut()?.restore(name).map_err(|e| EngineError(e.0))?;
         self.route = None;
+        self.sync_route_sizes();
         Ok(format!("restored '{name}'"))
     }
     pub fn diff(&self, name: &str) -> R<String> {
@@ -2160,6 +2515,18 @@ pub fn parse_xy(s: &str) -> Option<(f64, f64)> {
     Some((x, y))
 }
 
+fn parse_xy_mm(s: &str) -> Option<(f64, f64)> {
+    let mut it = s.split([',', ' ']).filter(|t| !t.is_empty());
+    let a = it.next()?.trim();
+    let b = it.next()?.trim();
+    if it.next().is_some() {
+        return None;
+    }
+    let x = a.strip_suffix("mm").unwrap_or(a).trim().parse().ok()?;
+    let y = b.strip_suffix("mm").unwrap_or(b).trim().parse().ok()?;
+    Some((x, y))
+}
+
 /// Number of unrouted connections.
 pub fn unrouted_count(b: &Board) -> usize {
     run_in_pool(|| ticad_conn::ratsnest(b).len())
@@ -2497,26 +2864,20 @@ fn run_fab_job(
     defs: Vec<ticad_fab::framework::OutputDef>,
 ) -> Result<Vec<std::path::PathBuf>, String> {
     let registry = ticad_fab::framework::Registry::with_defaults();
-    let seq = ticad_core::uuid_sequence();
+    let seq = ticad_core::capture_uuid_sequence();
     let handle = jobs.spawn_titled(
         ticad_core::jobs::JobClass::Foreground,
         "fab.export",
         "Export fabrication outputs",
         move |ctx| {
-            let prev_seq = ticad_core::uuid_sequence();
-            ticad_core::set_uuid_sequence(seq);
-            let tasks = ctx.tasks();
-            let res = ticad_fab::framework::write_outputs_ctx(&snap, &dir, &registry, &defs, &tasks, None);
-            let after = ticad_core::uuid_sequence();
-            ticad_core::set_uuid_sequence(prev_seq);
-            (res, after)
+            ticad_core::with_captured_uuid_sequence(seq, || {
+                let tasks = ctx.tasks();
+                ticad_fab::framework::write_outputs_ctx(&snap, &dir, &registry, &defs, &tasks, None)
+            })
         },
     );
     match handle.recv() {
-        Some(Ok((res, after))) => {
-            ticad_core::set_uuid_sequence(after);
-            res
-        }
+        Some(Ok(res)) => res,
         Some(Err(_)) => Err("fabrication export panicked".into()),
         None => Err("fabrication export was cancelled".into()),
     }
@@ -2552,4 +2913,55 @@ fn fill_ops(b: &Board, stale: &std::collections::BTreeSet<String>, only_stale: b
         .collect();
     let msg = format!("filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}", st.zones, st.polygons, ops.len(), t.elapsed());
     (ops, msg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Barrier;
+
+    #[test]
+    fn install_carrying_uuids_does_not_fork_or_leak_under_work_stealing() {
+        let jobs = Arc::new(ticad_core::jobs::Jobs::new(1));
+        let entered = Arc::new(Barrier::new(2));
+        let b_done = Arc::new(AtomicBool::new(false));
+
+        let jobs_b = jobs.clone();
+        let entered_b = entered.clone();
+        let b_done_b = b_done.clone();
+
+        let t_b = std::thread::spawn(move || {
+            entered_b.wait();
+            ticad_core::with_uuid_sequence((0xB, 0), || {
+                install_carrying_uuids(&jobs_b, || {
+                    let u = ticad_core::new_uuid();
+                    b_done_b.store(true, Ordering::Release);
+                    u
+                });
+                assert_eq!(ticad_core::uuid_sequence(), Some((0xB, 1)));
+            });
+        });
+
+        ticad_core::with_uuid_sequence((0xA, 100), || {
+            install_carrying_uuids(&jobs, || {
+                entered.wait();
+                // Yield on the 1-worker pool so rayon steals t_b's install task onto this worker.
+                while !b_done.load(Ordering::Acquire) {
+                    let _ = rayon::yield_now();
+                }
+            });
+            assert_eq!(
+                ticad_core::uuid_sequence(),
+                Some((0xA, 100)),
+                "caller's uuid sequence was clobbered by another caller's stolen install"
+            );
+        });
+
+        t_b.join().unwrap();
+
+        // Worker thread must not retain either caller's sequence.
+        let leftover = jobs.install(ticad_core::uuid_sequence);
+        assert_eq!(leftover, None, "worker thread retained a caller's uuid sequence");
+    }
 }

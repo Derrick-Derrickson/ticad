@@ -228,6 +228,7 @@ pub struct AccessibleNode {
 #[derive(Default)]
 struct AccessKitTree {
     root: Option<NodeId>,
+    focus: Option<NodeId>,
     nodes: HashMap<NodeId, Node>,
 }
 
@@ -236,6 +237,7 @@ impl AccessKitTree {
         if let Some(tree) = update.tree {
             self.root = Some(tree.root);
         }
+        self.focus = Some(update.focus);
         for (id, node) in update.nodes {
             self.nodes.insert(id, node);
         }
@@ -303,6 +305,22 @@ impl UiTestKit {
     pub fn new(board: Option<&Path>, size: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
         let headless =
             HeadlessShell::new_with_adapter(board.map(Path::to_path_buf), size, Some("software"))?;
+        Self::from_headless(headless, size)
+    }
+
+    /// Start the real application shell headlessly with a caller-supplied [`ticad_engine::Engine`].
+    pub fn with_engine(
+        engine: ticad_engine::Engine,
+        size: [u32; 2],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let headless = HeadlessShell::new_with_engine(engine, size)?;
+        Self::from_headless(headless, size)
+    }
+
+    fn from_headless(
+        headless: HeadlessShell,
+        size: [u32; 2],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         headless.egui_ctx().enable_accesskit();
         headless.egui_ctx().set_pixels_per_point(1.0);
         Ok(Self {
@@ -454,6 +472,12 @@ impl UiTestKit {
             .ok_or_else(|| format!("accessible widget {name:?} has no bounding rect"))?;
         self.click_pos(bounds.center());
         Ok(node)
+    }
+
+    /// Return the currently focused live node in the current AccessKit widget tree, if any.
+    pub fn focused_node(&self) -> Option<AccessibleNode> {
+        let focus = self.tree.focus?;
+        self.widget_tree().into_iter().find(|n| n.id == focus)
     }
 
     /// Return all live nodes in the current AccessKit widget tree.

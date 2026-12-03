@@ -3,16 +3,20 @@
 //! The UI thread holds only editor state and the latest immutable board snapshot; every board
 //! change is a registry command sent to the commit thread via [`EngineHandle`] (ARCH_CORE_005).
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ticad_core::{ChangeSet, Snapshot};
+use ticad_edit::commands::board::{PREF_AUTOSAVE_HISTORY, PREF_AUTOSAVE_SECS};
 use ticad_edit::prefs::PrefsHandle;
-use ticad_edit::{EditorState, LanguageHandle, Registry, ThemeHandle, ThemePreference};
+use ticad_edit::view_pan::MousePanMap;
+use ticad_edit::view_zoom::{ZoomSettings, zoom_percent};
+use ticad_edit::{EditorState, LanguageHandle, Registry, ThemeHandle, ThemePreference, ViewHandle};
 use ticad_engine::Reply;
 use ticad_engine::command::Params;
 use ticad_engine::handle::EngineHandle;
@@ -27,15 +31,10 @@ use winit::window::{Window, WindowId};
 use crate::a11y::{FocusManager, FrameRegions};
 use crate::latency::{DEFAULT_PROBE_CAPACITY, ShellLatency};
 use crate::live::{Live, Remote};
+pub use crate::panels::{DockEdge, Panel};
 use crate::scale::{register_scale_prefs, DisplayScale};
 use crate::tokens::{PortalColorScheme, ThemeMode, ThemeResolver, Tokens};
-
-/// A dockable panel that later tasks register without editing `app.rs` (ARCH_UI_002).
-pub trait Panel {
-    fn id(&self) -> &str;
-    fn title(&self) -> &str;
-    fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState);
-}
+pub use crate::workspace::{Pane, Workspace};
 
 /// Where a newly registered panel is docked in the `egui_tiles` tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,11 +44,14 @@ pub enum DockSide {
     Center,
 }
 
-/// A leaf pane inside the `egui_tiles` dock tree.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Pane {
-    Canvas,
-    Panel(String),
+impl From<DockSide> for DockEdge {
+    fn from(side: DockSide) -> Self {
+        match side {
+            DockSide::Trailing => DockEdge::Trailing,
+            DockSide::Bottom => DockEdge::Bottom,
+            DockSide::Center => DockEdge::Center,
+        }
+    }
 }
 
 /// Callback type for filling a fixed chrome region (menubar, toolbar, tool options, toolbox,
@@ -84,6 +86,7 @@ pub struct ShellState {
     pub(crate) remote: Vec<Remote>,
     scene_cache: Option<(u64, Arc<GpuScene>)>,
     pub editor: EditorState,
+    pub overlays: crate::overlays::OverlayRegistry,
     pub fitted: bool,
     pub filter: LayerFilter,
     pub tokens: TokenModel,
@@ -93,8 +96,13 @@ pub struct ShellState {
     theme_dirty: bool,
     language_handle: Option<LanguageHandle>,
     prefs_handle: Option<PrefsHandle>,
+    pub(crate) view_handle: Option<ViewHandle>,
+    pub(crate) last_view_rev: u64,
     pub scale: DisplayScale,
     pub antialiasing: Antialiasing,
+    pub journal_size: Option<u64>,
+    last_autosave_check_ms: Option<u64>,
+    pending_autosave: Option<Receiver<Result<bool, String>>>,
     pub frame_ms: f32,
     pub status: crate::status::StatusBarState,
     pub messages: crate::status::MessageBar,
@@ -162,6 +170,18 @@ impl ShellState {
         let prefs_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.prefs()));
+        let view_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.view()));
+        let online_drc_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.online_drc()));
+        let macro_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.macro_rec()));
+        let selection_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.selection()));
         let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
@@ -169,6 +189,7 @@ impl ShellState {
         if let Some(lh) = &language_handle {
             crate::i18n::set_locale(&lh.get());
         }
+        let journal_size = handle.journal_size();
         let mut scale = DisplayScale::default();
         if let Some(ph) = &prefs_handle {
             let _ = ph.register_schema(register_scale_prefs);
@@ -176,6 +197,20 @@ impl ShellState {
         }
         let ui_tokens =
             Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
+        let mut editor = EditorState::new();
+        if let Some(drc) = online_drc_handle {
+            editor.attach_online_drc(drc);
+        }
+        if let Some(macro_rec) = macro_handle {
+            editor.attach_macro(macro_rec);
+        }
+        if let Some(sel) = selection_handle {
+            editor.attach_selection(sel);
+        }
+        let mut status = crate::status::StatusBarState::new();
+        status.journal_bytes = journal_size;
+        status.rule_mode = editor.rule_mode();
+        status.grid = snapshot.as_ref().and_then(|s| s.board.grids.active_grid()).map(|g| g.spacing_x);
         Self {
             handle,
             snapshot,
@@ -185,7 +220,8 @@ impl ShellState {
             log,
             remote,
             scene_cache: None,
-            editor: EditorState::new(),
+            editor,
+            overlays: crate::overlays::OverlayRegistry::with_defaults(),
             fitted: false,
             filter: LayerFilter::Default,
             tokens: TokenModel::default(),
@@ -195,10 +231,15 @@ impl ShellState {
             theme_dirty: true,
             language_handle,
             prefs_handle,
+            view_handle,
+            last_view_rev: 0,
             scale,
             antialiasing,
+            journal_size,
+            last_autosave_check_ms: None,
+            pending_autosave: None,
             frame_ms: 0.0,
-            status: crate::status::StatusBarState::new(),
+            status,
             messages: crate::status::MessageBar::new(),
             synced_jobs: false,
             status_events: Vec::new(),
@@ -308,12 +349,149 @@ impl ShellState {
         false
     }
 
+    pub(crate) fn read_autosave_prefs(prefs: Option<&PrefsHandle>) -> (bool, u64) {
+        let enabled = prefs
+            .and_then(|p| p.get(PREF_AUTOSAVE_HISTORY))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let secs = prefs
+            .and_then(|p| p.get(PREF_AUTOSAVE_SECS))
+            .and_then(|v| v.as_int())
+            .unwrap_or(300)
+            .max(1) as u64;
+        (enabled, secs.saturating_mul(1_000))
+    }
+
+    /// Drive periodic autosave history recording from user preferences without blocking the UI
+    /// thread (REQ_UI_183).
+    ///
+    /// Returns `true` when a previously queued autosave check completed and recorded a version.
+    pub fn sync_autosave_history_at(&mut self, now_ms: u64) -> bool {
+        let mut recorded = false;
+        if let Some(rx) = &self.pending_autosave {
+            match rx.try_recv() {
+                Ok(res) => {
+                    self.pending_autosave = None;
+                    recorded = matches!(res, Ok(true));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.pending_autosave = None;
+                }
+            }
+        }
+        if self.board_path.is_none() {
+            return recorded;
+        }
+        if let Some(prev) = self.last_autosave_check_ms
+            && now_ms.saturating_sub(prev) < 1_000
+        {
+            return recorded;
+        }
+        self.last_autosave_check_ms = Some(now_ms);
+        let (enabled, interval_ms) = Self::read_autosave_prefs(self.prefs_handle.as_ref());
+        self.pending_autosave = Some(
+            self.handle
+                .trigger_autosave_history(now_ms, enabled, interval_ms),
+        );
+        recorded
+    }
+
     pub(crate) fn next_watch_poll(&self) -> Option<Instant> {
-        self.remote.iter().filter_map(Remote::next_poll).min()
+        let remote_next = self.remote.iter().filter_map(Remote::next_poll).min();
+        let (enabled, interval_ms) = Self::read_autosave_prefs(self.prefs_handle.as_ref());
+        let autosave_next = if enabled && self.board_path.is_some() {
+            Some(Instant::now() + Duration::from_millis(interval_ms.clamp(1_000, 60_000)))
+        } else {
+            None
+        };
+        match (remote_next, autosave_next) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    /// Read the active wheel-zoom settings from preferences.
+    pub(crate) fn zoom_settings(&self) -> ZoomSettings {
+        self.prefs_handle
+            .as_ref()
+            .map(ZoomSettings::from_prefs)
+            .unwrap_or_default()
+    }
+
+    /// Read the active mouse/wheel pan settings from preferences.
+    pub(crate) fn mouse_pan_map(&self) -> MousePanMap {
+        self.prefs_handle
+            .as_ref()
+            .map(MousePanMap::from_prefs)
+            .unwrap_or_default()
+    }
+
+    /// Shared view handle for synchronous view commands and history.
+    pub fn view_handle(&self) -> Option<&ViewHandle> {
+        self.view_handle.as_ref()
+    }
+
+    /// Push local `editor.view` changes to the shared [`ViewHandle`] and update status zoom.
+    pub(crate) fn push_view_to_handle(&mut self) {
+        if let Some(vh) = &self.view_handle {
+            self.last_view_rev = vh.set_state(self.editor.view.clone());
+        }
+        self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+    }
+
+    /// Push local `editor.view` changes from a continuous pan or zoom gesture to [`ViewHandle`].
+    pub(crate) fn record_view_gesture(&mut self) {
+        if let Some(vh) = &self.view_handle {
+            self.last_view_rev = vh.record_continuous(self.editor.view.clone(), Instant::now());
+        }
+        self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+    }
+
+    fn sync_view_from_handle(&mut self) -> bool {
+        let Some(vh) = &self.view_handle else {
+            return false;
+        };
+        let rev = vh.rev();
+        if rev != self.last_view_rev {
+            self.editor.view = vh.state();
+            self.last_view_rev = rev;
+            self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+            true
+        } else {
+            false
+        }
+    }
+
+    fn is_ui_thread_view_command(&self, id: &str) -> bool {
+        if !id.starts_with("view.") || id == "view.render" {
+            return false;
+        }
+        self.handle
+            .dispatcher()
+            .and_then(|d| {
+                d.as_any()
+                    .downcast_ref::<Registry>()
+                    .and_then(|r| r.get(id))
+                    .map(|spec| spec.read_only)
+            })
+            .unwrap_or(false)
     }
 
     /// Send a registry command to the commit thread without blocking the UI thread.
+    /// Read-only view commands are answered synchronously on the UI thread so they never
+    /// enter the commit queue and take effect in the same frame (ARCH_UI_005).
     pub fn send_command(&mut self, id: &str, params: Params) {
+        if self.is_ui_thread_view_command(id) {
+            let reply = self.handle.invoke_read(id, params);
+            if !reply.text.is_empty() {
+                self.log.push(reply.text);
+            }
+            self.sync_view_from_handle();
+            return;
+        }
         let rx = self.handle.invoke(id, params);
         self.pending_replies.push(rx);
     }
@@ -359,6 +537,9 @@ impl ShellState {
             self.board_path = self.handle.path();
             if let Some(snap) = &self.snapshot {
                 self.editor.sync_snapshot(snap);
+                self.status.grid = snap.board.grids.active_grid().map(|g| g.spacing_x);
+            } else {
+                self.status.grid = None;
             }
             changed = true;
         }
@@ -372,6 +553,25 @@ impl ShellState {
         if self.sync_antialiasing() {
             changed = true;
         }
+        if let Some(vh) = &self.view_handle {
+            vh.settle_history_if_idle(Instant::now());
+        }
+        if self.sync_view_from_handle() {
+            changed = true;
+        }
+        let rule_mode = self.editor.rule_mode();
+        if self.status.rule_mode != rule_mode {
+            self.status.rule_mode = rule_mode;
+            changed = true;
+        }
+        if changed {
+            self.journal_size = self.handle.journal_size();
+            self.status.journal_bytes = self.journal_size;
+        }
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let _ = self.sync_autosave_history_at(now_ms);
 
         changed
     }
@@ -390,15 +590,10 @@ impl ShellState {
     }
 }
 
-/// The application shell: fixed chrome regions + `egui_tiles` dock area.
+/// The application shell: fixed chrome regions + `egui_tiles` dockable [`Workspace`].
 pub struct Shell {
     pub state: ShellState,
-    pub tree: egui_tiles::Tree<Pane>,
-    pub bottom_tree: Option<egui_tiles::Tree<Pane>>,
-    center_tile: egui_tiles::TileId,
-    trailing_tile: Option<egui_tiles::TileId>,
-    row_container: Option<egui_tiles::TileId>,
-    panels: HashMap<String, Box<dyn Panel>>,
+    pub workspace: Workspace,
     menubar_slot: Option<RegionSlot>,
     toolbar_slot: Option<RegionSlot>,
     tool_options_slot: Option<RegionSlot>,
@@ -410,6 +605,24 @@ pub struct Shell {
     pub(crate) frame_regions: FrameRegions,
     pub latency: ShellLatency,
     pub palette: crate::palette::CommandPalette,
+    pub menus: crate::menus::MenuChrome,
+    pub menubar_visible: bool,
+    prev_menubar_visible: bool,
+    menubar_restored_once: bool,
+}
+
+impl std::ops::Deref for Shell {
+    type Target = Workspace;
+
+    fn deref(&self) -> &Self::Target {
+        &self.workspace
+    }
+}
+
+impl std::ops::DerefMut for Shell {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.workspace
+    }
 }
 
 impl Shell {
@@ -424,19 +637,19 @@ impl Shell {
         report_path: Option<PathBuf>,
         overlay_visible: bool,
     ) -> Self {
-        let mut tiles = egui_tiles::Tiles::default();
-        let canvas = tiles.insert_pane(Pane::Canvas);
-        let tree = egui_tiles::Tree::new(egui::Id::unique("ticad_dock"), canvas, tiles);
+        let mut workspace = Workspace::new();
+        if let Some(wh) = state
+            .handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.workspace()))
+        {
+            workspace.attach_handle(wh);
+        }
         let mut latency = ShellLatency::new(DEFAULT_PROBE_CAPACITY, report_path);
         latency.set_overlay_visible(overlay_visible);
         Self {
             state,
-            tree,
-            bottom_tree: None,
-            center_tile: canvas,
-            trailing_tile: None,
-            row_container: None,
-            panels: HashMap::new(),
+            workspace,
             menubar_slot: None,
             toolbar_slot: None,
             tool_options_slot: None,
@@ -448,101 +661,16 @@ impl Shell {
             frame_regions: FrameRegions::default(),
             latency,
             palette: crate::palette::CommandPalette::new(),
+            menus: crate::menus::MenuChrome::new(),
+            menubar_visible: true,
+            prev_menubar_visible: true,
+            menubar_restored_once: false,
         }
-    }
-
-    fn push_to_tabs_in(
-        tiles: &mut egui_tiles::Tiles<Pane>,
-        target: egui_tiles::TileId,
-        pane_id: egui_tiles::TileId,
-    ) -> egui_tiles::TileId {
-        if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) =
-            tiles.get_mut(target)
-        {
-            tabs.add_child(pane_id);
-            target
-        } else {
-            tiles.insert_tab_tile(vec![target, pane_id])
-        }
-    }
-
-    fn set_linear_pair(
-        &mut self,
-        slot: &mut Option<egui_tiles::TileId>,
-        dir: egui_tiles::LinearDir,
-        first: egui_tiles::TileId,
-        second: egui_tiles::TileId,
-    ) -> egui_tiles::TileId {
-        if let Some(id) = *slot
-            && let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(linear))) =
-                self.tree.tiles.get_mut(id)
-        {
-            linear.dir = dir;
-            linear.children = vec![first, second];
-            linear.shares.set_share(first, 3.0);
-            linear.shares.set_share(second, 1.0);
-            return id;
-        }
-        let mut linear = egui_tiles::Linear::new(dir, vec![first, second]);
-        linear.shares.set_share(first, 3.0);
-        linear.shares.set_share(second, 1.0);
-        let id = self.tree.tiles.insert_container(linear);
-        *slot = Some(id);
-        id
-    }
-
-    fn rebuild_dock_layout(&mut self) {
-        let mut row_slot = self.row_container;
-        self.tree.root = Some(match self.trailing_tile {
-            Some(trailing) => self.set_linear_pair(
-                &mut row_slot,
-                egui_tiles::LinearDir::Horizontal,
-                self.center_tile,
-                trailing,
-            ),
-            None => self.center_tile,
-        });
-        self.row_container = row_slot;
     }
 
     /// Register a dockable panel without modifying `app.rs`.
     pub fn add_panel(&mut self, panel: Box<dyn Panel>, side: DockSide) {
-        let id = panel.id().to_owned();
-        self.panels.insert(id.clone(), panel);
-        match side {
-            DockSide::Center => {
-                let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id));
-                self.center_tile =
-                    Self::push_to_tabs_in(&mut self.tree.tiles, self.center_tile, pane_id);
-                self.rebuild_dock_layout();
-            }
-            DockSide::Trailing => {
-                let pane_id = self.tree.tiles.insert_pane(Pane::Panel(id));
-                self.trailing_tile = Some(match self.trailing_tile {
-                    Some(t) => Self::push_to_tabs_in(&mut self.tree.tiles, t, pane_id),
-                    None => self.tree.tiles.insert_tab_tile(vec![pane_id]),
-                });
-                self.rebuild_dock_layout();
-            }
-            DockSide::Bottom => {
-                if let Some(bottom_tree) = &mut self.bottom_tree {
-                    let pane_id = bottom_tree.tiles.insert_pane(Pane::Panel(id));
-                    if let Some(root) = bottom_tree.root {
-                        bottom_tree.root =
-                            Some(Self::push_to_tabs_in(&mut bottom_tree.tiles, root, pane_id));
-                    }
-                } else {
-                    let mut tiles = egui_tiles::Tiles::default();
-                    let pane_id = tiles.insert_pane(Pane::Panel(id));
-                    let tabs = tiles.insert_tab_tile(vec![pane_id]);
-                    self.bottom_tree = Some(egui_tiles::Tree::new(
-                        egui::Id::unique("ticad_bottom_dock"),
-                        tabs,
-                        tiles,
-                    ));
-                }
-            }
-        }
+        self.workspace.add_panel(panel, side.into());
     }
 
     pub fn set_menubar(&mut self, slot: RegionSlot) {
@@ -573,11 +701,17 @@ impl Shell {
         self.canvas_overlay_slot = Some(slot);
     }
 
+    /// Draw View > Panels toggle items into a menu `Ui`.
+    pub fn view_panels_menu_ui(&mut self, ui: &mut egui::Ui) {
+        self.workspace.view_panels_menu_ui(ui);
+    }
+
     fn draw_ui(
         &mut self,
         root: &mut egui::Ui,
         canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     ) -> (Option<(u32, u32)>, Option<View>, bool) {
+        self.workspace.poll_requests();
         self.frame_regions = FrameRegions::default();
         let chrome_fill = self.state.ui_tokens.bg_window;
         let bar_alt = self.state.ui_tokens.bg_window_alt;
@@ -594,27 +728,64 @@ impl Shell {
         let status_bar_h = (22.0_f32).max(self.state.ui_tokens.text_body.size + 8.0);
         let command_line_h = (24.0_f32).max(self.state.ui_tokens.text_mono.size + 8.0);
 
-        // 1. Menubar (UIG-007)
-        let r = egui::Panel::top("menubar")
-            .min_size(menubar_h)
-            .frame(bar_frame(chrome_fill))
-            .show(root, |ui| {
-                let inner = ui.scope(|ui| {
-                    if let Some(slot) = &mut self.menubar_slot {
-                        slot(ui, &mut self.state);
-                    }
-                });
-                crate::a11y::label_response(
-                    &inner.response,
-                    egui::accesskit::Role::MenuBar,
-                    crate::tr!("region-menubar", context: "Accessible name for the menu bar"),
-                );
-                inner.response.id
-            });
-        self.regions.menubar = Some(r.response.rect);
-        self.frame_regions.menubar = Some(r.inner);
+        // Toggle menubar visibility via Ctrl+M when no text field has keyboard focus (UIG-010).
+        if !text_input_focused(root.ctx())
+            && root
+                .ctx()
+                .input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::M))
+        {
+            self.menubar_visible = !self.menubar_visible;
+        }
+        if self.menubar_visible && !self.prev_menubar_visible {
+            self.menubar_restored_once = true;
+        }
+        self.state.status.show_menubar_hint = !self.menubar_visible && !self.menubar_restored_once;
+        self.prev_menubar_visible = self.menubar_visible;
 
-        // 2. Main toolbar (UIG-007)
+        // 1. Menubar (UIG-007, UIG-008, UIG-010)
+        if self.menubar_visible {
+            let r = egui::Panel::top("menubar")
+                .min_size(menubar_h)
+                .frame(bar_frame(chrome_fill))
+                .show(root, |ui| {
+                    let inner = ui.scope(|ui| {
+                        if let Some(slot) = &mut self.menubar_slot {
+                            slot(ui, &mut self.state);
+                        } else {
+                            self.menus
+                                .draw_menubar(ui, &mut self.state, &mut self.menubar_visible);
+                            if !self.menus.has_menus()
+                                && !self.workspace.registered_panel_ids().is_empty()
+                            {
+                                ui.menu_button(
+                                    crate::tr!("menu-view", context: "View top-level menu"),
+                                    |ui| {
+                                        ui.menu_button(
+                                            crate::tr!("menu-panels", context: "View > Panels submenu"),
+                                            |ui| {
+                                                self.workspace.view_panels_menu_ui(ui);
+                                            },
+                                        );
+                                    },
+                                );
+                            }
+                        }
+                    });
+                    crate::a11y::label_response(
+                        &inner.response,
+                        egui::accesskit::Role::MenuBar,
+                        crate::tr!("region-menubar", context: "Accessible name for the menu bar"),
+                    );
+                    inner.response.id
+                });
+            self.regions.menubar = Some(r.response.rect);
+            self.frame_regions.menubar = Some(r.inner);
+        } else {
+            self.regions.menubar = None;
+            self.frame_regions.menubar = None;
+        }
+
+        // 2. Main toolbar (UIG-007, UIG-010)
         let r = egui::Panel::top("toolbar")
             .min_size(toolbar_h)
             .frame(bar_frame(bar_alt))
@@ -622,6 +793,9 @@ impl Shell {
                 let inner = ui.scope(|ui| {
                     if let Some(slot) = &mut self.toolbar_slot {
                         slot(ui, &mut self.state);
+                    } else {
+                        self.menus
+                            .draw_toolbar(ui, &mut self.state, &mut self.menubar_visible);
                     }
                 });
                 crate::a11y::label_response(
@@ -708,15 +882,19 @@ impl Shell {
         self.frame_regions.command_line = Some(r.inner);
 
         // 6. Bottom dock band spanning full width above the command line (UIG-007).
-        if let Some(bottom_tree) = &mut self.bottom_tree {
-            let default_h = (root.available_rect_before_wrap().height() * 0.25).max(80.0);
+        if let Some(mut bottom_tree) = self.workspace.bottom_tree.take() {
+            let default_h = (root.available_rect_before_wrap().height() * 0.12).max(80.0);
             let mut want_bottom_canvas = None;
             let mut bottom_view = None;
             let mut bottom_canvas_rect = None;
             let mut bottom_view_changed = false;
+            let mut pending_action = None;
+            let tabbed_panes = tabbed_panes_in(&bottom_tree);
+            let dock_targets = visible_dock_targets(&self.workspace);
             let mut behavior = DockBehavior {
                 state: &mut self.state,
-                panels: &mut self.panels,
+                panels: self.workspace.panels_mut(),
+                menus: &mut self.menus,
                 canvas_tex: None,
                 want_canvas: &mut want_bottom_canvas,
                 view_for_draw: &mut bottom_view,
@@ -725,6 +903,9 @@ impl Shell {
                 overlay_slot: &mut self.canvas_overlay_slot,
                 frame_regions: &mut self.frame_regions,
                 is_bottom: true,
+                tabbed_panes: &tabbed_panes,
+                dock_targets: &dock_targets,
+                pending_action: &mut pending_action,
             };
             let r = egui::Panel::bottom("bottom_dock")
                 .resizable(true)
@@ -734,6 +915,10 @@ impl Shell {
                 .show(root, |ui| {
                     bottom_tree.ui(&mut behavior, ui);
                 });
+            self.workspace.bottom_tree = Some(bottom_tree);
+            if let Some((panel_id, action)) = pending_action {
+                self.apply_panel_tab_action(&panel_id, action);
+            }
             self.regions.bottom_dock = Some(r.response.rect);
             self.frame_regions.bottom_dock = Some(r.response.id);
             crate::a11y::label_response(
@@ -754,6 +939,8 @@ impl Shell {
                 let inner = ui.scope(|ui| {
                     if let Some(slot) = &mut self.toolbox_slot {
                         slot(ui, &mut self.state);
+                    } else {
+                        self.menus.draw_toolbox(ui, &mut self.state);
                     }
                 });
                 crate::a11y::label_response(
@@ -772,6 +959,13 @@ impl Shell {
         let mut view_changed = false;
         let mut canvas_rect = None;
 
+        let mut tree = std::mem::replace(
+            &mut self.workspace.tree,
+            egui_tiles::Tree::empty(egui::Id::unique("ticad_dock_tmp")),
+        );
+        let mut pending_action = None;
+        let tabbed_panes = tabbed_panes_in(&tree);
+        let dock_targets = visible_dock_targets(&self.workspace);
         let dock_resp = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(root, |ui| {
@@ -782,7 +976,8 @@ impl Shell {
                 self.regions.dock_area = Some(ui.available_rect_before_wrap());
                 let mut behavior = DockBehavior {
                     state: &mut self.state,
-                    panels: &mut self.panels,
+                    panels: self.workspace.panels_mut(),
+                    menus: &mut self.menus,
                     canvas_tex,
                     want_canvas: &mut want_canvas,
                     view_for_draw: &mut view_for_draw,
@@ -791,9 +986,16 @@ impl Shell {
                     overlay_slot: &mut self.canvas_overlay_slot,
                     frame_regions: &mut self.frame_regions,
                     is_bottom: false,
+                    tabbed_panes: &tabbed_panes,
+                    dock_targets: &dock_targets,
+                    pending_action: &mut pending_action,
                 };
-                self.tree.ui(&mut behavior, ui);
+                tree.ui(&mut behavior, ui);
             });
+        self.workspace.tree = tree;
+        if let Some((panel_id, action)) = pending_action {
+            self.apply_panel_tab_action(&panel_id, action);
+        }
         if self.regions.dock_area.is_none() {
             self.regions.dock_area = Some(dock_resp.response.rect);
         }
@@ -805,13 +1007,138 @@ impl Shell {
         );
         self.regions.canvas = canvas_rect;
 
+        self.workspace
+            .draw_floating_viewports(root.ctx(), &mut self.state);
+
         (want_canvas, view_for_draw, view_changed)
+    }
+}
+
+#[derive(Clone)]
+enum PanelTabAction {
+    Float,
+    Hide,
+    Dock(DockEdge),
+    TabWith(String),
+}
+
+impl Shell {
+    fn apply_panel_tab_action(&mut self, panel_id: &str, action: PanelTabAction) {
+        match action {
+            PanelTabAction::Float => {
+                self.workspace.float_panel(panel_id);
+            }
+            PanelTabAction::Hide => {
+                self.workspace.hide_panel(panel_id);
+            }
+            PanelTabAction::Dock(edge) => {
+                self.workspace.dock_panel(panel_id, edge);
+            }
+            PanelTabAction::TabWith(target_id) => {
+                self.workspace.tab_panel(panel_id, &target_id);
+            }
+        }
+    }
+}
+
+fn tabbed_panes_in(tree: &egui_tiles::Tree<Pane>) -> std::collections::HashSet<egui_tiles::TileId> {
+    let mut set = std::collections::HashSet::new();
+    for (_, tile) in tree.tiles.iter() {
+        if let egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs)) = tile
+            && tabs.children.len() > 1
+        {
+            for &child in &tabs.children {
+                set.insert(child);
+            }
+        }
+    }
+    set
+}
+
+fn visible_dock_targets(workspace: &crate::workspace::Workspace) -> Vec<(String, String)> {
+    workspace
+        .panel_toggles()
+        .into_iter()
+        .filter(|t| t.visible && !workspace.is_panel_floating(&t.id))
+        .map(|t| (t.id, t.title))
+        .collect()
+}
+
+fn draw_panel_actions_menu(
+    ui: &mut egui::Ui,
+    panel_id: &str,
+    dock_targets: &[(String, String)],
+    pending_action: &mut Option<(String, PanelTabAction)>,
+) {
+    if ui
+        .button(crate::tr!("panel-action-float", context: "Panel menu: float window"))
+        .clicked()
+    {
+        *pending_action = Some((panel_id.to_owned(), PanelTabAction::Float));
+        ui.close();
+    }
+    if ui
+        .button(crate::tr!("panel-action-hide", context: "Panel menu: hide panel"))
+        .clicked()
+    {
+        *pending_action = Some((panel_id.to_owned(), PanelTabAction::Hide));
+        ui.close();
+    }
+    ui.separator();
+    for (label, edge) in [
+        (
+            crate::tr!("panel-action-dock-leading", context: "Panel menu: dock leading"),
+            DockEdge::Leading,
+        ),
+        (
+            crate::tr!("panel-action-dock-trailing", context: "Panel menu: dock trailing"),
+            DockEdge::Trailing,
+        ),
+        (
+            crate::tr!("panel-action-dock-top", context: "Panel menu: dock top"),
+            DockEdge::Top,
+        ),
+        (
+            crate::tr!("panel-action-dock-bottom", context: "Panel menu: dock bottom"),
+            DockEdge::Bottom,
+        ),
+        (
+            crate::tr!("panel-action-dock-center", context: "Panel menu: dock center"),
+            DockEdge::Center,
+        ),
+    ] {
+        if ui.button(label).clicked() {
+            *pending_action = Some((panel_id.to_owned(), PanelTabAction::Dock(edge)));
+            ui.close();
+        }
+    }
+    let others: Vec<&(String, String)> = dock_targets
+        .iter()
+        .filter(|(other_id, _)| other_id != panel_id)
+        .collect();
+    if !others.is_empty() {
+        ui.separator();
+        ui.menu_button(
+            crate::tr!("panel-action-tab-with", context: "Panel menu: tab with another panel"),
+            |ui| {
+                for (other_id, other_title) in others {
+                    if ui.button(other_title).clicked() {
+                        *pending_action = Some((
+                            panel_id.to_owned(),
+                            PanelTabAction::TabWith(other_id.clone()),
+                        ));
+                        ui.close();
+                    }
+                }
+            },
+        );
     }
 }
 
 struct DockBehavior<'a> {
     state: &'a mut ShellState,
     panels: &'a mut HashMap<String, Box<dyn Panel>>,
+    menus: &'a mut crate::menus::MenuChrome,
     canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     want_canvas: &'a mut Option<(u32, u32)>,
     view_for_draw: &'a mut Option<View>,
@@ -820,6 +1147,9 @@ struct DockBehavior<'a> {
     overlay_slot: &'a mut Option<CanvasOverlaySlot>,
     frame_regions: &'a mut FrameRegions,
     is_bottom: bool,
+    tabbed_panes: &'a std::collections::HashSet<egui_tiles::TileId>,
+    dock_targets: &'a [(String, String)],
+    pending_action: &'a mut Option<(String, PanelTabAction)>,
 }
 
 impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
@@ -837,21 +1167,42 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
         }
     }
 
-    fn tab_bar_height(&self, _style: &egui::Style) -> f32 {
-        // UIG-016: with one board/pane, hide the tab bar until multiple tabs exist.
-        0.0
+    fn tab_bar_height(&self, style: &egui::Style) -> f32 {
+        // UIG-016: single panes are simplified by egui_tiles (no tab bar); multi-tab groups
+        // show their tab bar so users can switch and drag tabs.
+        style.spacing.interact_size.y.max(22.0)
+    }
+
+    fn on_tab_button(
+        &mut self,
+        tiles: &mut egui_tiles::Tiles<Pane>,
+        tile_id: egui_tiles::TileId,
+        button_response: egui::Response,
+    ) -> egui::Response {
+        if let Some(egui_tiles::Tile::Pane(Pane::Panel(id))) = tiles.get(tile_id) {
+            let panel_id = id.clone();
+            button_response.context_menu(|ui| {
+                draw_panel_actions_menu(ui, &panel_id, self.dock_targets, self.pending_action);
+            });
+        }
+        button_response
     }
 
     fn pane_ui(
         &mut self,
         ui: &mut egui::Ui,
-        _tile_id: egui_tiles::TileId,
+        tile_id: egui_tiles::TileId,
         pane: &mut Pane,
     ) -> egui_tiles::UiResponse {
         match pane {
             Pane::Canvas => {
-                let out =
-                    crate::canvas::canvas_ui(ui, self.state, self.canvas_tex, self.overlay_slot);
+                let out = crate::canvas::canvas_ui(
+                    ui,
+                    self.state,
+                    self.canvas_tex,
+                    self.overlay_slot,
+                    self.menus.is_context_menu_open(),
+                );
                 if out.response.clicked() {
                     out.response.request_focus();
                 }
@@ -866,11 +1217,76 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                 *self.want_canvas = out.want_px;
                 *self.view_for_draw = out.view;
                 *self.view_changed = out.view_changed;
+
+                let text_focused = text_input_focused(ui.ctx());
+                let focused_id = ui.ctx().memory(|m| m.focused());
+                let canvas_active =
+                    !text_focused && (out.response.has_focus() || focused_id.is_none());
+                if out.response.secondary_clicked() {
+                    out.response.request_focus();
+                    let pos = out
+                        .response
+                        .interact_pointer_pos()
+                        .unwrap_or_else(|| out.rect.center());
+                    self.menus
+                        .open_canvas_context_menu(pos, out.rect, self.state);
+                } else if canvas_active && consume_context_menu_hotkey(ui.ctx()) {
+                    let pos = ui
+                        .input(|i| i.pointer.hover_pos())
+                        .filter(|p| out.rect.contains(*p))
+                        .unwrap_or_else(|| out.rect.center());
+                    self.menus
+                        .open_canvas_context_menu(pos, out.rect, self.state);
+                }
             }
             Pane::Panel(id) => {
                 if let Some(panel) = self.panels.get_mut(id) {
                     let title = panel.title().to_owned();
+                    let is_solo = !self.tabbed_panes.contains(&tile_id);
                     let resp = ui.scope(|ui| {
+                        if is_solo {
+                            let header = ui.horizontal(|ui| {
+                                ui.strong(&title);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let btn_resp = ui.menu_button(
+                                            crate::tr!(
+                                                "panel-actions-button",
+                                                context: "Button opening panel float/dock/hide menu"
+                                            ),
+                                            |ui| {
+                                                draw_panel_actions_menu(
+                                                    ui,
+                                                    id,
+                                                    self.dock_targets,
+                                                    self.pending_action,
+                                                );
+                                            },
+                                        );
+                                        let actions_label = crate::tr!(
+                                            "panel-actions-label",
+                                            context: "Accessible name and tooltip for the panel actions menu button"
+                                        );
+                                        crate::a11y::label_response(
+                                            &btn_resp.response,
+                                            egui::accesskit::Role::Button,
+                                            &actions_label,
+                                        );
+                                        btn_resp.response.on_hover_text(actions_label);
+                                    },
+                                );
+                            });
+                            header.response.context_menu(|ui| {
+                                draw_panel_actions_menu(
+                                    ui,
+                                    id,
+                                    self.dock_targets,
+                                    self.pending_action,
+                                );
+                            });
+                            ui.separator();
+                        }
                         panel.ui(ui, self.state);
                     });
                     crate::a11y::label_response(
@@ -878,6 +1294,34 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                         egui::accesskit::Role::Region,
                         title,
                     );
+                    let panel_rect = resp.response.rect;
+                    let right_click = resp.response.secondary_clicked()
+                        || (ui.rect_contains_pointer(panel_rect)
+                            && ui.input(|i| {
+                                i.pointer.button_released(egui::PointerButton::Secondary)
+                            }));
+                    let text_focused = text_input_focused(ui.ctx());
+                    let focused_rect = if !text_focused {
+                        ui.ctx()
+                            .memory(|m| m.focused())
+                            .and_then(|fid| ui.ctx().read_response(fid))
+                            .map(|r| r.rect)
+                            .filter(|r| panel_rect.intersects(*r))
+                    } else {
+                        None
+                    };
+                    let panel_focused = resp.response.has_focus() || focused_rect.is_some();
+                    if right_click {
+                        let pos = ui
+                            .input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()))
+                            .unwrap_or_else(|| panel_rect.center());
+                        self.menus.open_panel_context_menu(pos, self.state);
+                    } else if panel_focused && consume_context_menu_hotkey(ui.ctx()) {
+                        let pos = focused_rect
+                            .map(|r| r.center())
+                            .unwrap_or_else(|| panel_rect.center());
+                        self.menus.open_panel_context_menu(pos, self.state);
+                    }
                     let entry = (id.clone(), resp.response.id);
                     if self.is_bottom {
                         self.frame_regions.bottom_panels.push(entry);
@@ -889,6 +1333,18 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
         }
         egui_tiles::UiResponse::None
     }
+}
+
+fn text_input_focused(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.focused())
+        .is_some_and(|fid| egui::TextEdit::load_state(ctx, fid).is_some())
+}
+
+fn consume_context_menu_hotkey(ctx: &egui::Context) -> bool {
+    ctx.input_mut(|i| {
+        i.consume_key(egui::Modifiers::NONE, egui::Key::Menu)
+            || i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10)
+    })
 }
 
 /// Tracks whether a frame needs to be drawn and presented (UIG-109: redraw on input or change only).
@@ -981,6 +1437,7 @@ pub(crate) struct Core {
     last_frame_text_rects: Vec<(String, egui::Rect)>,
     focus: FocusManager,
     pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
+    pub(crate) last_viewport_outputs: BTreeMap<egui::ViewportId, egui::ViewportOutput>,
 }
 
 fn collect_shape_texts(
@@ -1004,6 +1461,14 @@ fn collect_shape_texts(
     }
 }
 
+struct WinitHostArgs<'a> {
+    el: &'a ActiveEventLoop,
+    instance: &'a wgpu::Instance,
+    base_config: &'a wgpu::SurfaceConfiguration,
+    children: &'a mut HashMap<egui::ViewportId, ChildViewport>,
+    window_to_viewport: &'a mut HashMap<WindowId, egui::ViewportId>,
+}
+
 impl Core {
     pub(crate) fn new(gpu: Gpu, format: wgpu::TextureFormat) -> Self {
         Self::new_with_mode(gpu, format, ThemeResolver::system().resolve())
@@ -1016,6 +1481,8 @@ impl Core {
     ) -> Self {
         let egui_ctx = egui::Context::default();
         egui_ctx.enable_accesskit();
+        egui_ctx.set_embed_viewports(false);
+        egui::Context::set_immediate_viewport_renderer(render_immediate_viewport);
         Tokens::for_theme(initial_mode).apply(&egui_ctx);
         let egui_renderer =
             egui_wgpu::Renderer::new(&gpu.device, format, egui_wgpu::RendererOptions::default());
@@ -1029,15 +1496,27 @@ impl Core {
             last_frame_text_rects: Vec::new(),
             focus: FocusManager::default(),
             last_accesskit_update: None,
+            last_viewport_outputs: BTreeMap::new(),
         }
     }
 
     fn run(
         &mut self,
         shell: &mut Shell,
+        raw: egui::RawInput,
+        target_view: &wgpu::TextureView,
+        size: [u32; 2],
+    ) -> (egui::PlatformOutput, Option<Instant>) {
+        self.run_with_host(shell, raw, target_view, size, None)
+    }
+
+    fn run_with_host(
+        &mut self,
+        shell: &mut Shell,
         mut raw: egui::RawInput,
         target_view: &wgpu::TextureView,
         size: [u32; 2],
+        winit_host: Option<WinitHostArgs<'_>>,
     ) -> (egui::PlatformOutput, Option<Instant>) {
         let t0 = Instant::now();
         shell.state.sync_theme();
@@ -1055,6 +1534,24 @@ impl Core {
         let mut view_for_draw: Option<View> = None;
         let mut view_changed = false;
 
+        let mut host_storage = winit_host.map(|args| WinitViewportHost {
+            el: args.el,
+            instance: args.instance,
+            base_config: args.base_config,
+            gpu: &self.gpu,
+            egui_renderer: &mut self.egui_renderer,
+            children: args.children,
+            window_to_viewport: args.window_to_viewport,
+        });
+        let _host_guard = host_storage.as_mut().map(|host| {
+            let ptr = (host as *mut WinitViewportHost<'_>).cast::<WinitViewportHost<'static>>();
+            ACTIVE_VIEWPORT_HOST.with(|cell| {
+                *cell.borrow_mut() = Some(ptr);
+            });
+            ViewportHostGuard
+        });
+
+        HEADLESS_VIEWPORT_OUTPUTS.with(|cell| cell.borrow_mut().clear());
         let mut out = self.egui_ctx.clone().run_ui(raw, |root| {
             let open_palette = root.ctx().input_mut(|i| {
                 i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::P)
@@ -1067,6 +1564,7 @@ impl Core {
             want_canvas = wc;
             view_for_draw = vd;
             view_changed = vc;
+            shell.menus.draw_context_menu(root.ctx(), &mut shell.state);
             shell
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
@@ -1082,6 +1580,7 @@ impl Core {
                     .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
             }
         });
+        drop(_host_guard);
         if let Some(update) = out.platform_output.accesskit_update.take() {
             self.focus
                 .update_from_accesskit(&shell.frame_regions, &update);
@@ -1109,58 +1608,25 @@ impl Core {
                 &mut self.last_frame_text_rects,
             );
         }
-
-        let jobs = self.egui_ctx.tessellate(out.shapes, out.pixels_per_point);
-        for (id, deltas) in &out.textures_delta.set {
-            for delta in deltas {
-                self.egui_renderer
-                    .update_texture(&self.gpu.device, &self.gpu.queue, *id, delta);
+        self.last_viewport_outputs = out.viewport_output.clone();
+        HEADLESS_VIEWPORT_OUTPUTS.with(|cell| {
+            let drained = std::mem::take(&mut *cell.borrow_mut());
+            for (vp_id, mut vo) in drained {
+                self.last_viewport_outputs
+                    .entry(vp_id)
+                    .and_modify(|existing| existing.commands.append(&mut vo.commands))
+                    .or_insert(vo);
             }
-        }
-        let sd = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: size,
-            pixels_per_point: out.pixels_per_point,
-        };
-        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
-        let extra = self.egui_renderer.update_buffers(
-            &self.gpu.device,
-            &self.gpu.queue,
-            &mut enc,
-            &jobs,
-            &sd,
+        });
+
+        render_egui_to_view(
+            &self.gpu,
+            &mut self.egui_renderer,
+            &self.egui_ctx,
+            &mut out,
+            target_view,
+            size,
         );
-        {
-            let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("egui"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.06,
-                            g: 0.07,
-                            b: 0.09,
-                            a: 1.0,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            let mut pass = pass.forget_lifetime();
-            self.egui_renderer.render(&mut pass, &jobs, &sd);
-        }
-        self.gpu
-            .queue
-            .submit(extra.into_iter().chain([enc.finish()]));
-        for id in &out.textures_delta.free {
-            self.egui_renderer.free_texture(id);
-        }
-        out.textures_delta.clear();
         shell.state.frame_ms = shell.state.frame_ms * 0.9 + t0.elapsed().as_secs_f32() * 100.0;
         let next_repaint = out
             .viewport_output
@@ -1176,12 +1642,248 @@ impl Core {
     }
 }
 
-struct Gfx {
+fn render_egui_to_view(
+    gpu: &Gpu,
+    egui_renderer: &mut egui_wgpu::Renderer,
+    egui_ctx: &egui::Context,
+    out: &mut egui::FullOutput,
+    target_view: &wgpu::TextureView,
+    size: [u32; 2],
+) {
+    let shapes = std::mem::take(&mut out.shapes);
+    let jobs = egui_ctx.tessellate(shapes, out.pixels_per_point);
+    for (id, deltas) in &out.textures_delta.set {
+        for delta in deltas {
+            egui_renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
+        }
+    }
+    let sd = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: size,
+        pixels_per_point: out.pixels_per_point,
+    };
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    let extra = egui_renderer.update_buffers(&gpu.device, &gpu.queue, &mut enc, &jobs, &sd);
+    {
+        let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("egui"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: 0.06,
+                        g: 0.07,
+                        b: 0.09,
+                        a: 1.0,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        let mut pass = pass.forget_lifetime();
+        egui_renderer.render(&mut pass, &jobs, &sd);
+    }
+    gpu.queue.submit(extra.into_iter().chain([enc.finish()]));
+    for id in &out.textures_delta.free {
+        egui_renderer.free_texture(id);
+    }
+    out.textures_delta.clear();
+}
+
+struct ChildViewport {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     egui_state: egui_winit::State,
+    viewport_info: egui::ViewportInfo,
+}
+
+struct WinitViewportHost<'a> {
+    el: &'a ActiveEventLoop,
+    instance: &'a wgpu::Instance,
+    base_config: &'a wgpu::SurfaceConfiguration,
+    gpu: &'a Gpu,
+    egui_renderer: &'a mut egui_wgpu::Renderer,
+    children: &'a mut HashMap<egui::ViewportId, ChildViewport>,
+    window_to_viewport: &'a mut HashMap<WindowId, egui::ViewportId>,
+}
+
+impl<'a> WinitViewportHost<'a> {
+    fn render_child(&mut self, ctx: &egui::Context, mut viewport: egui::ImmediateViewport<'_>) {
+        let vp_id = viewport.ids.this;
+        let is_init = !self.children.contains_key(&vp_id);
+        if is_init {
+            let Ok(window) = egui_winit::create_window(ctx, self.el, &viewport.builder) else {
+                return;
+            };
+            let window = Arc::new(window);
+            let Ok(surface) = self.instance.create_surface(window.clone()) else {
+                return;
+            };
+            let size = window.inner_size();
+            let mut config = self.base_config.clone();
+            config.width = size.width.max(1);
+            config.height = size.height.max(1);
+            surface.configure(&self.gpu.device, &config);
+            let egui_state = egui_winit::State::new(
+                ctx.clone(),
+                vp_id,
+                &window,
+                Some(window.scale_factor() as f32),
+                None,
+                None,
+            );
+            self.window_to_viewport.insert(window.id(), vp_id);
+            self.children.insert(
+                vp_id,
+                ChildViewport {
+                    window,
+                    surface,
+                    config,
+                    egui_state,
+                    viewport_info: egui::ViewportInfo::default(),
+                },
+            );
+        }
+
+        let Some(child) = self.children.get_mut(&vp_id) else {
+            return;
+        };
+        let mut raw = child.egui_state.take_egui_input(&child.window);
+        let info = raw
+            .viewports
+            .entry(vp_id)
+            .or_insert_with(|| std::mem::take(&mut child.viewport_info));
+        info.events.append(&mut child.viewport_info.events);
+        egui_winit::update_viewport_info(info, ctx, &child.window, is_init);
+        child.viewport_info = info.clone();
+        child.viewport_info.events.clear();
+        let mut out = ctx.run_ui(raw, |ui| (viewport.viewport_ui_cb)(ui));
+        let frame = match child.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(f)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+            _ => {
+                child.surface.configure(&self.gpu.device, &child.config);
+                return;
+            }
+        };
+        let view = frame.texture.create_view(&Default::default());
+        render_egui_to_view(
+            self.gpu,
+            self.egui_renderer,
+            ctx,
+            &mut out,
+            &view,
+            [child.config.width, child.config.height],
+        );
+        child
+            .egui_state
+            .handle_platform_output(&child.window, out.platform_output);
+        if let Some(vo) = out.viewport_output.get(&vp_id) {
+            let mut actions = Vec::new();
+            egui_winit::process_viewport_commands(
+                ctx,
+                &mut child.viewport_info,
+                vo.commands.clone(),
+                &child.window,
+                &mut actions,
+            );
+            if !child.viewport_info.events.is_empty() {
+                ctx.request_repaint();
+            }
+        }
+        self.gpu.queue.present(frame);
+    }
+}
+
+thread_local! {
+    static ACTIVE_VIEWPORT_HOST: RefCell<Option<*mut WinitViewportHost<'static>>> =
+        const { RefCell::new(None) };
+    static IN_RENDER_CHILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static HEADLESS_VIEWPORT_OUTPUTS: RefCell<BTreeMap<egui::ViewportId, egui::ViewportOutput>> =
+        const { RefCell::new(BTreeMap::new()) };
+    static HEADLESS_VIEWPORT_OUTER_RECTS: RefCell<HashMap<egui::ViewportId, egui::Rect>> =
+        RefCell::new(HashMap::new());
+}
+
+struct ViewportHostGuard;
+
+impl Drop for ViewportHostGuard {
+    fn drop(&mut self) {
+        ACTIVE_VIEWPORT_HOST.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+    }
+}
+
+struct RenderChildGuard(*mut WinitViewportHost<'static>);
+
+impl Drop for RenderChildGuard {
+    fn drop(&mut self) {
+        IN_RENDER_CHILD.with(|in_child| in_child.set(false));
+        ACTIVE_VIEWPORT_HOST.with(|cell| {
+            *cell.borrow_mut() = Some(self.0);
+        });
+    }
+}
+
+fn render_immediate_viewport(ctx: &egui::Context, mut viewport: egui::ImmediateViewport<'_>) {
+    let reentered = IN_RENDER_CHILD.with(|in_child| in_child.get());
+    assert!(
+        !reentered,
+        "nested show_viewport_immediate inside a floating panel is unsupported"
+    );
+    // Take the pointer out of ACTIVE_VIEWPORT_HOST for the duration of `render_child` so no
+    // nested call can ever alias `&mut WinitViewportHost`.
+    let ptr = ACTIVE_VIEWPORT_HOST.with(|cell| cell.borrow_mut().take());
+    if let Some(ptr) = ptr {
+        IN_RENDER_CHILD.with(|in_child| in_child.set(true));
+        let _restore = RenderChildGuard(ptr);
+        // SAFETY: The pointer is installed only for the synchronous duration of `App::frame`
+        // on the main thread, cleared on drop by `ViewportHostGuard`, and taken out of
+        // `ACTIVE_VIEWPORT_HOST` while `render_child` executes so no two `&mut` can exist.
+        unsafe { (*ptr).render_child(ctx, viewport) };
+    } else {
+        let size = viewport.builder.inner_size.unwrap_or(egui::vec2(320.0, 420.0));
+        let mut info = egui::ViewportInfo::default();
+        HEADLESS_VIEWPORT_OUTER_RECTS.with(|cell| {
+            if let Some(rect) = cell.borrow().get(&viewport.ids.this).copied() {
+                info.outer_rect = Some(rect);
+            }
+        });
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            viewport_id: viewport.ids.this,
+            viewports: std::iter::once((viewport.ids.this, info)).collect(),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| (viewport.viewport_ui_cb)(ui));
+        HEADLESS_VIEWPORT_OUTPUTS.with(|cell| {
+            let mut map = cell.borrow_mut();
+            for (vp_id, mut vo) in std::mem::take(&mut out.viewport_output) {
+                map.entry(vp_id)
+                    .and_modify(|existing| existing.commands.append(&mut vo.commands))
+                    .or_insert(vo);
+            }
+        });
+        out.textures_delta.clear();
+    }
+}
+
+struct Gfx {
+    window: Arc<Window>,
+    instance: wgpu::Instance,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    egui_state: egui_winit::State,
     core: Core,
+    child_viewports: HashMap<egui::ViewportId, ChildViewport>,
+    window_to_viewport: HashMap<WindowId, egui::ViewportId>,
 }
 
 /// The windowed application shell (`winit` + `egui` on `wgpu`).
@@ -1226,7 +1928,7 @@ impl App {
         }
     }
 
-    fn frame(&mut self) {
+    fn frame(&mut self, el: &ActiveEventLoop) {
         let g = self.gfx.as_mut().unwrap();
         let raw = g.egui_state.take_egui_input(&g.window);
         let frame = match g.surface.get_current_texture() {
@@ -1239,10 +1941,27 @@ impl App {
         };
         let view = frame.texture.create_view(&Default::default());
         let state_changed = self.shell.state.poll_changes();
-        let (out, egui_next_repaint) =
-            g.core
-                .run(&mut self.shell, raw, &view, [g.config.width, g.config.height]);
+        let (out, egui_next_repaint) = g.core.run_with_host(
+            &mut self.shell,
+            raw,
+            &view,
+            [g.config.width, g.config.height],
+            Some(WinitHostArgs {
+                el,
+                instance: &g.instance,
+                base_config: &g.config,
+                children: &mut g.child_viewports,
+                window_to_viewport: &mut g.window_to_viewport,
+            }),
+        );
         g.egui_state.handle_platform_output(&g.window, out);
+        g.child_viewports.retain(|vp_id, child| {
+            let keep = g.core.last_viewport_outputs.contains_key(vp_id);
+            if !keep {
+                g.window_to_viewport.remove(&child.window.id());
+            }
+            keep
+        });
         g.core.gpu.queue.present(frame);
         self.shell.latency.on_presented();
         self.redraw
@@ -1255,6 +1974,7 @@ impl App {
 
 impl ApplicationHandler for App {
     fn exiting(&mut self, _el: &ActiveEventLoop) {
+        let _ = self.shell.state.handle.close_clean();
         if let Err(e) = self.shell.latency.flush_report() {
             eprintln!("ticad gui: latency report: {e}");
         }
@@ -1329,10 +2049,13 @@ impl ApplicationHandler for App {
         );
         self.gfx = Some(Gfx {
             window,
+            instance,
             surface,
             config,
             egui_state,
             core,
+            child_viewports: HashMap::new(),
+            window_to_viewport: HashMap::new(),
         });
         self.redraw.mark_change();
         if let Some(g) = &self.gfx {
@@ -1340,8 +2063,39 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(g) = self.gfx.as_mut() else { return };
+        if let Some(&vp_id) = g.window_to_viewport.get(&id)
+            && let Some(child) = g.child_viewports.get_mut(&vp_id)
+        {
+            let resp = child.egui_state.on_window_event(&child.window, &event);
+            match event {
+                WindowEvent::CloseRequested => {
+                    child.viewport_info.events.push(egui::ViewportEvent::Close);
+                    self.redraw.mark_change();
+                    g.window.request_redraw();
+                }
+                WindowEvent::Resized(s) => {
+                    child.config.width = s.width.max(1);
+                    child.config.height = s.height.max(1);
+                    child.surface.configure(&g.core.gpu.device, &child.config);
+                    self.redraw.mark_change();
+                    g.window.request_redraw();
+                }
+                WindowEvent::RedrawRequested => {
+                    self.redraw.mark_change();
+                    g.window.request_redraw();
+                }
+                _ => {
+                    if resp.repaint {
+                        self.redraw.mark_input();
+                        g.window.request_redraw();
+                    }
+                }
+            }
+            return;
+        }
+
         let resp = g.egui_state.on_window_event(&g.window, &event);
         let is_input = matches!(
             event,
@@ -1373,7 +2127,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let _ = self.redraw.take_should_draw();
-                self.frame();
+                self.frame(el);
             }
             _ => {
                 if is_input || resp.repaint {
@@ -1476,7 +2230,22 @@ impl HeadlessShell {
         live: Live,
         prefer_adapter: Option<&str>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::new_inner(board, size, live, prefer_adapter, None)
+        Self::new_inner(board, size, live, prefer_adapter, None, None)
+    }
+
+    /// Build a headless shell with a caller-supplied [`ticad_engine::Engine`].
+    pub fn new_with_engine(
+        engine: ticad_engine::Engine,
+        size: [u32; 2],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_inner(
+            None,
+            size,
+            Live::default(),
+            Some("software"),
+            None,
+            Some(engine),
+        )
     }
 
     /// Build a headless shell with an isolated private `Jobs` scheduler so concurrent tests
@@ -1491,6 +2260,7 @@ impl HeadlessShell {
             Live::default(),
             None,
             Some(Arc::new(ticad_core::jobs::Jobs::new(2))),
+            None,
         )
     }
 
@@ -1500,9 +2270,10 @@ impl HeadlessShell {
         live: Live,
         prefer_adapter: Option<&str>,
         private_jobs: Option<Arc<ticad_core::jobs::Jobs>>,
+        custom_engine: Option<ticad_engine::Engine>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let gpu = Gpu::new(prefer_adapter)?;
-        let mut engine = ticad_dsl::front_end_engine();
+        let mut engine = custom_engine.unwrap_or_else(ticad_dsl::front_end_engine);
         if let Some(jobs) = private_jobs {
             engine.set_jobs(jobs);
         }
@@ -1569,6 +2340,14 @@ impl HeadlessShell {
 
     pub fn egui_ctx(&self) -> &egui::Context {
         &self.core.egui_ctx
+    }
+
+    pub fn viewport_output(&self, id: egui::ViewportId) -> Option<&egui::ViewportOutput> {
+        self.core.last_viewport_outputs.get(&id)
+    }
+
+    pub fn requested_viewport_ids(&self) -> Vec<egui::ViewportId> {
+        self.core.last_viewport_outputs.keys().copied().collect()
     }
 
     pub fn visible_strings(&self) -> &[String] {
@@ -1698,6 +2477,31 @@ impl HeadlessShell {
         self.core.last_accesskit_update.take()
     }
 
+    /// Render a single frame (useful for frame-by-frame viewport command assertions in tests).
+    pub fn render_frame(&mut self, time: std::time::Duration) {
+        self.redraw.mark_change();
+        self.draw_frame(Vec::new(), time);
+    }
+
+    /// Seed `ViewportInfo::outer_rect` for a headless child viewport on subsequent frames.
+    pub fn set_child_viewport_outer_rect(
+        &mut self,
+        vp_id: egui::ViewportId,
+        outer_rect: Option<egui::Rect>,
+    ) {
+        HEADLESS_VIEWPORT_OUTER_RECTS.with(|cell| {
+            let mut map = cell.borrow_mut();
+            match outer_rect {
+                Some(rect) => {
+                    map.insert(vp_id, rect);
+                }
+                None => {
+                    map.remove(&vp_id);
+                }
+            }
+        });
+    }
+
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
         let ppp = self.scale_factor;
         let mut raw = egui::RawInput {
@@ -1729,6 +2533,12 @@ impl HeadlessShell {
     pub fn screenshot_png(&self) -> Vec<u8> {
         ticad_render::gpu::read_texture(&self.core.gpu, &self.tex, self.size[0], self.size[1])
             .to_png()
+    }
+}
+
+impl Drop for HeadlessShell {
+    fn drop(&mut self) {
+        HEADLESS_VIEWPORT_OUTER_RECTS.with(|cell| cell.borrow_mut().clear());
     }
 }
 

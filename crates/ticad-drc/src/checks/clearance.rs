@@ -146,6 +146,11 @@ fn clearance_rule_name(
     custom_rule: Option<&str>,
 ) -> String {
     if short {
+        let n1 = b.net_name(it.net);
+        let n2 = b.net_name(jt.net);
+        if !n1.is_empty() && !n2.is_empty() {
+            return format!("shorting items ({n1}, {n2})");
+        }
         return "shorting items".to_owned();
     }
     if let Some(name) = custom_rule {
@@ -175,20 +180,24 @@ fn pair_excluded(b: &Board, it: &ticad_geom::CopperItem, jt: &ticad_geom::Copper
         return true;
     }
     // KiCad SameLogicalPadAs: pads with the same number in one footprint must share a net;
-    // no-net or both "unconnected-(" nets are fine.
+    // no-net or both "unconnected-(" nets are fine. Also exempt pads in the same net-tie group.
     if let (ItemRef::Pad { fp: f1, pad: p1 }, ItemRef::Pad { fp: f2, pad: p2 }) = (it.item, jt.item) {
         let fp = &b.footprints[f1 as usize];
-        if f1 == f2
-            && fp.pads[p1 as usize].number == fp.pads[p2 as usize].number
-            && !fp.pads[p1 as usize].number.is_empty()
-        {
-            let (n1, n2) = (b.net_name(it.net), b.net_name(jt.net));
-            if it.net.is_none()
-                || jt.net.is_none()
-                || it.net == jt.net
-                || (n1.starts_with("unconnected-(") && n2.starts_with("unconnected-("))
-            {
+        if f1 == f2 {
+            let n1_num = &fp.pads[p1 as usize].number;
+            let n2_num = &fp.pads[p2 as usize].number;
+            if fp.net_tie_groups.iter().any(|g| g.contains(n1_num) && g.contains(n2_num)) {
                 return true;
+            }
+            if n1_num == n2_num && !n1_num.is_empty() {
+                let (n1, n2) = (b.net_name(it.net), b.net_name(jt.net));
+                if it.net.is_none()
+                    || jt.net.is_none()
+                    || it.net == jt.net
+                    || (n1.starts_with("unconnected-(") && n2.starts_with("unconnected-("))
+                {
+                    return true;
+                }
             }
         }
     }
