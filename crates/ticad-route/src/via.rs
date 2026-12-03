@@ -4,7 +4,7 @@ use ticad_core::Snapshot;
 use ticad_geom::{ItemRef, Prim};
 use ticad_model::stack::{LayerUid, StackKind, ViaKind};
 use ticad_model::{Board, LayerId, NetId, Nm, Point, Via};
-use ticad_rules::{Resolver, RuleKind, Subject};
+use ticad_rules::{Resolver, Subject};
 
 use crate::session::RouteError;
 
@@ -77,20 +77,16 @@ pub(crate) fn via_for_board(
     position: Point,
 ) -> Result<Padstack, RouteError> {
     let (kind, span_name, layers) = span_for_board(b, from_layer, to_layer)?;
-    let r = &b.rules;
     let res = Resolver::new(b);
     let probe = [Prim::cap(position, position, 1)];
     let subject = Subject { item: ItemRef::Via(u32::MAX), net, prims: &probe };
-    let dv = res.value_extended(b, &RuleKind::HoleSize, subject, None);
-    let sv = res.value_extended(b, &RuleKind::ViaDiameter, subject, None);
-    let drill = dv.preferred().unwrap_or(r.min_through_hole);
-    let size = sv.preferred().unwrap_or(r.min_via_diameter).max(drill + 2 * r.min_annular_ring);
+    let style = res.via_style(b, subject);
     Ok(Padstack {
         kind,
         span_name,
         layers,
-        size,
-        drill,
+        size: style.size,
+        drill: style.drill,
         padstack: ticad_model::padstack::Padstack::default(),
     })
 }

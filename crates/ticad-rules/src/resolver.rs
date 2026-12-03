@@ -631,6 +631,16 @@ impl Resolver {
     }
 }
 
+/// Resolved via style (diameter and drill) for a net and position: preferred values for routing
+/// and the allowed `min..max` limits for DRC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViaStyle {
+    pub size: Nm,
+    pub drill: Nm,
+    pub size_limits: (Option<Nm>, Option<Nm>),
+    pub drill_limits: (Option<Nm>, Option<Nm>),
+}
+
 impl Resolver {
     /// Board-level default for `kind`: the limits DRC enforces and the preferred value tools use.
     fn default_limits(b: &Board, kind: &RuleKind) -> MinOptMax {
@@ -674,6 +684,23 @@ impl Resolver {
     /// The extended net `net` belongs to, if any.
     pub fn extended_net(&self, net: NetId) -> Option<&ExtendedNet> {
         self.xnets.of_net(net)
+    }
+
+    /// Resolves the via style (`ViaDiameter` and `HoleSize` via `value_extended`) for `subject`:
+    /// preferred `size` and `drill` (clamped and respecting `min_annular_ring`) for routing, plus
+    /// the allowed `min..max` limits for DRC.
+    pub fn via_style(&self, b: &Board, subject: Subject) -> ViaStyle {
+        let r = &b.rules;
+        let dv = self.value_extended(b, &RuleKind::HoleSize, subject, None);
+        let sv = self.value_extended(b, &RuleKind::ViaDiameter, subject, None);
+        let drill = dv.preferred().unwrap_or(r.min_through_hole);
+        let size = sv.preferred().unwrap_or(r.min_via_diameter).max(drill + 2 * r.min_annular_ring);
+        ViaStyle {
+            size,
+            drill,
+            size_limits: (sv.min, sv.max),
+            drill_limits: (dv.min, dv.max),
+        }
     }
 
     /// The `MinOptMax` for `it` when its net is a member of an extended net: the value of each

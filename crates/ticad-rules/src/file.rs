@@ -141,10 +141,11 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                     // Delay is in picoseconds; relative paste margin is a ratio/percentage;
                     // spoke count is an integer; spoke angle is in millidegrees; every other
                     // constraint is a length.
-                    let parse_val = |t: &str| match kind {
+                    let parse_val = |t: &str| match &kind {
                         RuleKind::Delay => parse_ps(t),
                         RuleKind::SolderPasteRelMargin => parse_ratio(t),
                         RuleKind::ThermalSpokeCount | RuleKind::ViaCount => parse_count(t),
+                        RuleKind::Other(k) if k == "microvia_stack_height" => parse_count(t),
                         RuleKind::ThermalSpokeAngle => parse_angle(t),
                         _ => parse_len(t),
                     };
@@ -500,7 +501,9 @@ fn value_text(kind: &RuleKind, n: Nm) -> String {
     if *kind == RuleKind::SolderPasteRelMargin {
         return format!("{}%", n as f64 / 10_000.0);
     }
-    if matches!(*kind, RuleKind::ThermalSpokeCount | RuleKind::ViaCount) {
+    if matches!(*kind, RuleKind::ThermalSpokeCount | RuleKind::ViaCount)
+        || matches!(kind, RuleKind::Other(k) if k == "microvia_stack_height")
+    {
         return format!("{n}");
     }
     if *kind == RuleKind::ThermalSpokeAngle {
