@@ -135,6 +135,24 @@ palette-param-header-unit = [{ $name } ({ $ty }, { $unit }, { $req }) ·····
 palette-step-help = [Ŧȧƀ / Şħīƒŧ+Ŧȧƀ: şŧḗƥ ƥȧřȧḿḗŧḗřş · Ḗƞŧḗř: řŭƞ · Ḗşċ: ċȧƞċḗŀ ······························]
 palette-disabled-reason = [Ḓīşȧƀŀḗƌ: { $reason } ·········]
 
+## Menus, toolbars, and context menus (T2.032)
+
+menu-file = [Ƒīŀḗ ···]
+menu-edit = [Ḗƌīŧ ···]
+menu-view = [Ṽīḗẇ ···]
+menu-place = [Ƥŀȧċḗ ···]
+menu-route = [Řǿŭŧḗ ···]
+menu-inspect = [Īƞşƥḗċŧ ····]
+menu-tools = [Ŧǿǿŀş ···]
+menu-settings = [Şḗŧŧīƞɠş ····]
+menu-help = [Ħḗŀƥ ···]
+menu-button-label = [Mḗƞŭ ▾ ···]
+menu-button-name = [Mḗƞŭ ···]
+menu-show-menubar = [Şħǿẇ Mḗƞŭƀȧř ······]
+context-menu-empty = [Ńǿ ȧċŧīǿƞş ȧṽȧīŀȧƀŀḗ ··········]
+tooltip-disabled-reason = [Ḓīşȧƀŀḗƌ: { $reason } ·········]
+status-show-menubar-hint = [Mḗƞŭƀȧř ħīƌƌḗƞ (Ƈŧřŀ+M ǿř Mḗƞŭ ▾ → Şḗŧŧīƞɠş → Şħǿẇ Mḗƞŭƀȧř ŧǿ řḗşŧǿřḗ) ·······························]
+
 ## Latency debug overlay
 
 latency-headline = { $count ->
@@ -142,3 +160,23 @@ latency-headline = { $count ->
    *[other] [Ŀȧŧḗƞċẏ: ḿȧẋ { $max_ms } ḿş ({ $count } ḗṽḗƞŧş) ·················]
 }
 latency-histogram-axis = [1ŭş .. 5ḿş .. 33ḿş (ŀǿɠ2) ············]
+
+## Panel dock/float/tab actions
+
+menu-panels = [Ƥȧƞḗŀş ···]
+panel-action-float = [Ƒŀǿȧŧ ···]
+panel-action-hide = [Ħīƌḗ ···]
+panel-action-dock-leading = [Ḓǿċķ Ŀḗȧƌīƞɠ ·····]
+panel-action-dock-trailing = [Ḓǿċķ Ŧřȧīŀīƞɠ ······]
+panel-action-dock-top = [Ḓǿċķ Ŧǿƥ ····]
+panel-action-dock-bottom = [Ḓǿċķ Ɓǿŧŧǿḿ ·····]
+panel-action-dock-center = [Ḓǿċķ Ƈḗƞŧḗř ·····]
+panel-action-tab-with = [Ŧȧƀ Ẇīŧħ ····]
+panel-actions-button = [⋯ ·]
+panel-actions-label = [Ƥȧƞḗŀ ȧƈŧīǿƞş ······]
+
+## Online DRC mode in status bar
+
+status-drc-block = [ḒŘƇ: Ɓŀǿƈķ ·····]
+status-drc-highlight = [ḒŘƇ: Ħīɠħŀīɠħŧ ·······]
+status-drc-ignore = [ḒŘƇ: Īɠƞǿřḗ ······]

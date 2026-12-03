@@ -10,8 +10,8 @@ use crate::tool::{
     Input, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Tool, ToolCommand, ToolStep,
 };
 use crate::view::{ViewState, ViewportSize};
+use crate::view_zoom::ViewHandle;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
 use ticad_core::Snapshot;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::pipeline::index::KEY as INDEX_STAGE_KEY;
@@ -39,80 +39,31 @@ pub struct FitOutcome {
     pub status: String,
 }
 
-/// Shared editor view context accessed by `view.zoom_*` registry commands.
-#[derive(Clone, Debug)]
-pub struct ViewContext {
-    pub view: ViewState,
-    pub viewport: ViewportSize,
-    pub selection: Arc<Mutex<Selection>>,
-    pub status_message: Option<String>,
-    pub zoom_rect_active: bool,
-}
-
-impl Default for ViewContext {
-    fn default() -> Self {
-        Self {
-            view: ViewState::default(),
-            viewport: ViewportSize::new(1280.0, 720.0),
-            selection: Arc::new(Mutex::new(Selection::new())),
-            status_message: None,
-            zoom_rect_active: false,
-        }
-    }
-}
-
-/// Shared, switchable handle for editor view state, viewport size, selection, and status messages.
-#[derive(Clone, Debug, Default)]
-pub struct ViewHandle(Arc<Mutex<ViewContext>>);
-
 impl ViewHandle {
-    pub fn view(&self) -> ViewState {
-        self.0.lock().unwrap().view.clone()
-    }
-
-    pub fn set_view(&self, view: ViewState) {
-        self.0.lock().unwrap().view = view;
-    }
-
-    pub fn viewport(&self) -> ViewportSize {
-        self.0.lock().unwrap().viewport
-    }
-
-    pub fn set_viewport(&self, viewport: ViewportSize) {
-        self.0.lock().unwrap().viewport = viewport;
-    }
-
-    pub fn selection(&self) -> Arc<Mutex<Selection>> {
-        Arc::clone(&self.0.lock().unwrap().selection)
-    }
-
-    pub fn set_selection(&self, selection: Arc<Mutex<Selection>>) {
-        self.0.lock().unwrap().selection = selection;
-    }
-
+    /// Most recent status-bar message recorded by a zoom-fit or zoom-rect command, if any.
     pub fn status_message(&self) -> Option<String> {
         self.0.lock().unwrap().status_message.clone()
     }
 
+    /// Take and clear the pending status-bar message recorded by a zoom-fit or zoom-rect command.
     pub fn take_status_message(&self) -> Option<String> {
         self.0.lock().unwrap().status_message.take()
     }
 
+    /// Record a status-bar message on the view handle (UIG-115).
+    pub fn set_status_message(&self, msg: impl Into<String>) {
+        self.0.lock().unwrap().status_message = Some(msg.into());
+    }
+
+    /// Mark whether the interactive zoom-rectangle tool has been requested via `view.zoom_rect`.
     pub fn set_zoom_rect_active(&self, active: bool) {
         self.0.lock().unwrap().zoom_rect_active = active;
     }
 
+    /// Take and clear the pending zoom-rectangle tool activation flag.
     pub fn take_zoom_rect_active(&self) -> bool {
         let mut guard = self.0.lock().unwrap();
         std::mem::take(&mut guard.zoom_rect_active)
-    }
-
-    pub(crate) fn apply_outcome(&self, outcome: &FitOutcome) {
-        let mut guard = self.0.lock().unwrap();
-        if outcome.changed {
-            guard.view = outcome.view.clone();
-        }
-        guard.status_message = Some(outcome.status.clone());
     }
 }
 
@@ -589,6 +540,7 @@ fn footprint_bbox(fp: &Footprint) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn outline_falls_back_to_board_extents() {

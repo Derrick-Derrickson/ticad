@@ -133,6 +133,24 @@ palette-param-header-unit = { $name } ({ $ty }, { $unit }, { $req })
 palette-step-help = Tab / Shift+Tab: step parameters · Enter: run · Esc: cancel
 palette-disabled-reason = Disabled: { $reason }
 
+## Menus, toolbars, and context menus (T2.032)
+
+menu-file = File
+menu-edit = Edit
+menu-view = View
+menu-place = Place
+menu-route = Route
+menu-inspect = Inspect
+menu-tools = Tools
+menu-settings = Settings
+menu-help = Help
+menu-button-label = Menu ▾
+menu-button-name = Menu
+menu-show-menubar = Show Menubar
+context-menu-empty = No actions available
+tooltip-disabled-reason = Disabled: { $reason }
+status-show-menubar-hint = Menubar hidden (Ctrl+M or Menu ▾ → Settings → Show Menubar to restore)
+
 ## Latency debug overlay
 
 latency-headline = { $count ->
@@ -140,3 +158,23 @@ latency-headline = { $count ->
    *[other] Latency: max { $max_ms } ms ({ $count } events)
 }
 latency-histogram-axis = 1us .. 5ms .. 33ms (log2)
+
+## Panel dock/float/tab actions
+
+menu-panels = Panels
+panel-action-float = Float
+panel-action-hide = Hide
+panel-action-dock-leading = Dock Leading
+panel-action-dock-trailing = Dock Trailing
+panel-action-dock-top = Dock Top
+panel-action-dock-bottom = Dock Bottom
+panel-action-dock-center = Dock Center
+panel-action-tab-with = Tab With
+panel-actions-button = ⋯
+panel-actions-label = Panel actions
+
+## Online DRC mode in status bar
+
+status-drc-block = DRC: Block
+status-drc-highlight = DRC: Highlight
+status-drc-ignore = DRC: Ignore

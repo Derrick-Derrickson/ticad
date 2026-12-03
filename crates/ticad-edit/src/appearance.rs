@@ -593,6 +593,16 @@ impl AppearanceHandle {
         self.0.lock().unwrap().theme_name().to_owned()
     }
 
+    /// Active layer for drawing and routing.
+    pub fn active_layer(&self) -> LayerId {
+        self.0.lock().unwrap().active_layer()
+    }
+
+    /// Set the active layer; returns `true` if changed.
+    pub fn set_active_layer(&self, layer: LayerId) -> bool {
+        self.0.lock().unwrap().set_active_layer(layer)
+    }
+
     /// Current monotonic revision.
     pub fn revision(&self) -> u64 {
         self.0.lock().unwrap().revision()
@@ -606,6 +616,11 @@ impl AppearanceHandle {
     /// Set visibility of an object class; returns `true` if changed.
     pub fn set_class_visible(&self, class: ObjectClass, visible: bool) -> bool {
         self.0.lock().unwrap().set_class_visible(class, visible)
+    }
+
+    /// Set visibility of a layer; returns `true` if changed.
+    pub fn set_layer_visible(&self, layer: LayerId, visible: bool) -> bool {
+        self.0.lock().unwrap().set_layer_visible(layer, visible)
     }
 
     /// Set fill mode of an object class; returns `true` if changed.

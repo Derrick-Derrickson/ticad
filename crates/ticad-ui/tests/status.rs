@@ -448,3 +448,118 @@ fn status_bar_shows_journal_size_when_set() {
         "expected formatted journal size in status bar: {texts}"
     );
 }
+
+// REQ_RUL_172: status bar displays the active online DRC mode set via `drc.online_mode`.
+#[test]
+fn status_bar_reflects_drc_online_mode_command() {
+    let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+
+    let initial = shell.visible_strings().join("\n");
+    assert!(
+        initial.contains("DRC: Highlight"),
+        "expected default DRC: Highlight in status bar: {initial}"
+    );
+
+    shell.shell.state.send_command(
+        "drc.online_mode",
+        ticad_engine::command::Params::new().text("mode", "block"),
+    );
+    let mut t_ms = 50;
+    for _ in 0..10 {
+        shell.step_input(
+            egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
+            Duration::from_millis(t_ms),
+        );
+        t_ms += 20;
+        if shell
+            .visible_strings()
+            .iter()
+            .any(|s| s.contains("DRC: Block"))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let after_block = shell.visible_strings().join("\n");
+    assert!(
+        after_block.contains("DRC: Block"),
+        "expected DRC: Block in status bar after drc.online_mode block: {after_block}"
+    );
+
+    shell.shell.state.send_command(
+        "drc.online_mode",
+        ticad_engine::command::Params::new().text("mode", "ignore"),
+    );
+    for _ in 0..10 {
+        shell.step_input(
+            egui::Event::PointerMoved(egui::pos2(22.0, 20.0)),
+            Duration::from_millis(t_ms),
+        );
+        t_ms += 20;
+        if shell
+            .visible_strings()
+            .iter()
+            .any(|s| s.contains("DRC: Ignore"))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let after_ignore = shell.visible_strings().join("\n");
+    assert!(
+        after_ignore.contains("DRC: Ignore"),
+        "expected DRC: Ignore in status bar after drc.online_mode ignore: {after_ignore}"
+    );
+}
+
+#[test]
+fn status_bar_grid_updates_in_same_frame() {
+    let dir = std::env::temp_dir().join(format!("ticad_status_grid_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let board_path = dir.join("board.kicad_pcb");
+    std::fs::write(
+        &board_path,
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal)) (setup (pad_to_mask_clearance 0)) (net 0 \"\"))",
+    )
+    .unwrap();
+
+    let mut shell = HeadlessShell::new(Some(board_path), [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+
+    let initial = shell.visible_strings().join("\n");
+    assert!(
+        initial.contains("1.00mm"),
+        "expected default 1.00mm grid in status bar: {initial}"
+    );
+
+    shell.shell.state.send_command(
+        "grid.add",
+        ticad_engine::command::Params::new()
+            .text("name", "fine")
+            .with("x", ticad_engine::command::Value::Length(250_000))
+            .with("y", ticad_engine::command::Value::Length(250_000)),
+    );
+    shell.shell.state.send_command("grid.next", ticad_engine::command::Params::new());
+
+    let mut t_ms = 50;
+    for _ in 0..20 {
+        shell.step_input(
+            egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
+            Duration::from_millis(t_ms),
+        );
+        t_ms += 20;
+        if shell.visible_strings().iter().any(|s| s.contains("0.25mm")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let updated = shell.visible_strings().join("\n");
+    drop(shell);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        updated.contains("0.25mm"),
+        "expected 0.25mm grid in status bar after grid.next: {updated}"
+    );
+}

@@ -64,6 +64,7 @@ pub(crate) fn remove_scratch_board(board_path: &Path) {
         std::fs::remove_file(board_path.with_extension(ext)).ok();
     }
     std::fs::remove_dir_all(ticad_project::History::dir_for_board(board_path)).ok();
+    std::fs::remove_file(ticad_project::Journal::path_for_board(board_path)).ok();
 }
 
 /// `save` writes the board to the path it is given; the bytes are read back and the files removed.
@@ -281,6 +282,7 @@ pub fn parity_reply(board: &Path, id: &str, params: Params) -> String {
 pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, params: Params) -> String {
     let line = format_line(&make(), id, &params).unwrap_or_else(|m| panic!("format_line: {m}"));
     let registry_leg = {
+        reseed();
         let reg = Arc::new(make());
         let mut e = open_with(board, &reg, pre);
         let before = saved_bytes(&mut e);
@@ -293,6 +295,7 @@ pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str
         Leg::new("registry", reply.is_error, reply.text, reply.png.is_some(), history, after, String::new())
     };
     let tl_leg = {
+        reseed();
         let reg = Arc::new(make());
         let mut e = open_with(board, &reg, pre);
         let base = history_len(&e);
@@ -301,6 +304,7 @@ pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str
         Leg::new("tl", res.reply.is_error, res.reply.text, res.reply.png.is_some(), history, saved_bytes(&mut e), String::new())
     };
     let mcp_leg = {
+        reseed();
         let reg = Arc::new(make());
         let name = mcp_name(&reg, id);
         let args = json_args(&params);

@@ -159,7 +159,7 @@ impl Stage for DrcStage {
             _ => Scope::Board,
         };
         let stop = || ctx.cancelled();
-        let out = local_violations(&snap.board, ix.copper(), &bbox, scope, None, &stop).and_then(|local| finish(&snap.board, &conn, &bbox, snap.rev, epoch, local, &stop));
+        let out = local_violations(&snap.board, ix.copper(), &bbox, scope, None, &stop).and_then(|local| finish(&snap.board, ix.copper(), &conn, &bbox, snap.rev, epoch, local, &stop));
         match out {
             Some(out) => Part::Stage(KEY, Arc::new(out)),
             // A superseded run. The pipeline discards its part (see `run_stage`), so this only
@@ -263,13 +263,14 @@ pub(crate) fn local_violations(b: &Board, idx: &ticad_geom::CopperIndex, bbox: &
 
 /// Add the whole-board checks to `local`, giving the complete result for `rev`. Both lists are
 /// sorted into the stable order. `None` when `stop` says the run was superseded.
-pub(crate) fn finish(b: &Board, conn: &Connectivity, bbox: &HashMap<ItemRef, Rect>, rev: u64, epoch: u64, mut local: Vec<Found>, stop: &dyn Fn() -> bool) -> Option<DrcOut> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finish(b: &Board, idx: &ticad_geom::CopperIndex, conn: &Connectivity, bbox: &HashMap<ItemRef, Rect>, rev: u64, epoch: u64, mut local: Vec<Found>, stop: &dyn Fn() -> bool) -> Option<DrcOut> {
     if stop() {
         return None;
     }
     // Per-item and connectivity checks are global and cheap: always run in full.
     let mut all = local.clone();
-    all.extend(global_checks(b, conn).into_iter().map(|v| Found::new(b, bbox, v)));
+    all.extend(global_checks(b, idx, conn).into_iter().map(|v| Found::new(b, bbox, v)));
     sort_stable(&mut local);
     sort_stable(&mut all);
     Some(DrcOut { rev, epoch, local, all })
@@ -299,8 +300,8 @@ fn local_checks(b: &Board, idx: &ticad_geom::CopperIndex, opt: &ticad_drc::DrcOp
 }
 
 /// Per-item sizes, hole-to-hole and unconnected items: whole-board, cheap.
-fn global_checks(b: &Board, conn: &Connectivity) -> Vec<ticad_drc::Violation> {
-    let mut out = ticad_drc::sizes(b);
+fn global_checks(b: &Board, idx: &ticad_geom::CopperIndex, conn: &Connectivity) -> Vec<ticad_drc::Violation> {
+    let mut out = ticad_drc::sizes_with_index(b, idx);
     out.extend(ticad_drc::hole_to_hole(b));
     out.extend(ticad_drc::starved_thermals(b));
     out.extend(ticad_drc::silk::silk_edge_clearance(b));
@@ -394,7 +395,7 @@ impl Check {
             let g: BTreeSet<String> = ticad_drc::copper_clearance_gpu(b, idx, bp, &opts).into_iter().map(|v| Found::new(b, &bbox, v).key()).collect();
             note = format!(" | gpu differential: {} cpu-only, {} gpu-only", cpu.difference(&g).count(), g.difference(&cpu).count());
         }
-        let out = Arc::new(finish(b, &conn, &bbox, snap.rev, self.epoch, local, stop)?);
+        let out = Arc::new(finish(b, idx, &conn, &bbox, snap.rev, self.epoch, local, stop)?);
         Some((out, note))
     }
 }

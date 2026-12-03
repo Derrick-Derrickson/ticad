@@ -164,11 +164,13 @@ fn req_ui_023_zoom_fit_board_all_and_selection() {
     assert_eq!(empty_sel_res.view, initial);
     assert!(!empty_sel_res.status.trim().is_empty());
 
-    // 6. Registry commands work end-to-end and honour the margin preference.
+    // 6. Registry commands work end-to-end, honour the margin preference, bump rev, and record view history.
     let reg: Registry = ticad_edit::commands::registry();
-    reg.view().set_viewport(vp);
+    reg.view().set_context(vp, None);
     let mut engine = engine_from_snapshot(&snap);
     let rev_before = engine.s_mut().unwrap().rev();
+    let initial_view = reg.view().state();
+    let view_rev_before = reg.view().rev();
 
     let r_margin = reg.invoke(
         &mut engine,
@@ -179,15 +181,41 @@ fn req_ui_023_zoom_fit_board_all_and_selection() {
 
     let r_board = reg.invoke(&mut engine, "view.zoom_fit_board", Params::new());
     assert!(!r_board.is_error, "{}", r_board.text);
-    assert_view_fits_bounds(&reg.view().view(), outline_rect, vp, 0.10, "cmd_fit_board");
+    assert_view_fits_bounds(&reg.view().state(), outline_rect, vp, 0.10, "cmd_fit_board");
+    assert!(reg.view().rev() > view_rev_before);
 
     let r_all = reg.invoke(&mut engine, "view.zoom_fit_all", Params::new());
     assert!(!r_all.is_error, "{}", r_all.text);
-    assert_view_fits_bounds(&reg.view().view(), all_rect, vp, 0.10, "cmd_fit_all");
+    assert_view_fits_bounds(&reg.view().state(), all_rect, vp, 0.10, "cmd_fit_all");
 
+    // View history recorded the fits: `view.back` returns to the board fit, then to initial.
+    let r_back = reg.invoke(&mut engine, "view.back", Params::new());
+    assert!(!r_back.is_error, "{}", r_back.text);
+    assert_view_fits_bounds(&reg.view().state(), outline_rect, vp, 0.10, "cmd_back_to_board_fit");
+    let r_back2 = reg.invoke(&mut engine, "view.back", Params::new());
+    assert!(!r_back2.is_error, "{}", r_back2.text);
+    assert_eq!(reg.view().state(), initial_view);
+
+    // Empty selection gives a non-empty status message (UIG-115) in both Reply and ViewHandle.
     let r_sel_empty = reg.invoke(&mut engine, "view.zoom_fit_selection", Params::new());
     assert!(!r_sel_empty.is_error, "{}", r_sel_empty.text);
     assert!(!r_sel_empty.text.trim().is_empty());
+    assert_eq!(reg.view().take_status_message().as_deref(), Some(r_sel_empty.text.as_str()));
+
+    // Populating Registry's SelectionHandle drives `view.zoom_fit_selection`.
+    reg.selection().add(sel.items()[0].clone());
+    let r_sel = reg.invoke(&mut engine, "view.zoom_fit_selection", Params::new());
+    assert!(!r_sel.is_error, "{}", r_sel.text);
+    assert_view_fits_bounds(&reg.view().state(), sel_rect, vp, 0.10, "cmd_fit_selection");
+
+    // Empty board gives a non-empty status message (UIG-115) without changing the view.
+    let mut empty_engine = engine_from_snapshot(&empty_snap);
+    let view_before_empty = reg.view().state();
+    let r_empty_board = reg.invoke(&mut empty_engine, "view.zoom_fit_board", Params::new());
+    assert!(!r_empty_board.is_error, "{}", r_empty_board.text);
+    assert!(!r_empty_board.text.trim().is_empty());
+    assert_eq!(reg.view().state(), view_before_empty);
+    assert_eq!(reg.view().take_status_message().as_deref(), Some(r_empty_board.text.as_str()));
 
     // View commands never commit to the board history.
     assert_eq!(engine.s_mut().unwrap().rev(), rev_before);
@@ -249,19 +277,19 @@ fn req_ui_024_zoom_to_dragged_rectangle() {
 
     // Executing the emitted command zooms the view to the dragged rectangle.
     let reg = ticad_edit::commands::registry();
-    reg.view().set_viewport(vp);
+    reg.view().set_context(vp, None);
     let mut engine = engine_from_snapshot(&snap);
     let cmd = &step_up.commands[0];
     let reply = reg.invoke(&mut engine, &cmd.id, cmd.params.clone());
     assert!(!reply.is_error, "{}", reply.text);
 
     let target_rect = Rect::from_points(p1, p2);
-    assert_view_fits_bounds(&reg.view().view(), target_rect, vp, 0.0, "zoom_rect_cmd");
+    assert_view_fits_bounds(&reg.view().state(), target_rect, vp, 0.0, "zoom_rect_cmd");
 
     // Direct helper agrees with the command result.
     let direct = zoom_to_rect(&ViewState::default(), target_rect, vp);
     assert!(direct.changed);
-    assert_eq!(reg.view().view(), direct.view);
+    assert_eq!(reg.view().state(), direct.view);
 
     // Invoking `view.zoom_rect` without coordinates activates the tool.
     let activate = reg.invoke(&mut engine, "view.zoom_rect", Params::new());

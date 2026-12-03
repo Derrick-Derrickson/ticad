@@ -7,6 +7,7 @@
 use crate::appearance::{Appearance, AppearanceHandle, ObjectClass, ZoneDisplayMode};
 use crate::pick::{pick, Candidate, Filter};
 use crate::prefs::{PrefType, PrefValue, PrefsHandle, Schema as PrefSchema, SettingDef};
+use crate::select_filter::{filter_allows_uuid, SelectFilterHandle};
 use crate::selection::Selection;
 use crate::tool::{
     Input, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Tool, ToolCommand,
@@ -119,7 +120,7 @@ pub struct SelectTool {
     selection: Arc<Mutex<Selection>>,
     appearance: AppearanceHandle,
     prefs: PrefsHandle,
-    filter: Filter,
+    select_filter: SelectFilterHandle,
     pick_radius: Nm,
     drag_threshold: Nm,
     op: Option<SelectOp>,
@@ -143,12 +144,23 @@ impl SelectTool {
         appearance: AppearanceHandle,
         prefs: PrefsHandle,
     ) -> Self {
+        let select_filter = SelectFilterHandle::with_prefs(prefs.clone());
+        Self::new_with_filter(selection, appearance, prefs, select_filter)
+    }
+
+    /// Create a Select tool bound to shared `selection`, `appearance`, `prefs`, and `select_filter`.
+    pub fn new_with_filter(
+        selection: Arc<Mutex<Selection>>,
+        appearance: AppearanceHandle,
+        prefs: PrefsHandle,
+        select_filter: SelectFilterHandle,
+    ) -> Self {
         let _ = prefs.register_schema(register_select_prefs);
         Self {
             selection,
             appearance,
             prefs,
-            filter: Filter::all(),
+            select_filter,
             pick_radius: DEFAULT_PICK_RADIUS_NM,
             drag_threshold: DEFAULT_DRAG_THRESHOLD_NM,
             op: None,
@@ -156,7 +168,7 @@ impl SelectTool {
     }
 
     pub fn with_filter(mut self, filter: Filter) -> Self {
-        self.filter = filter;
+        self.select_filter = SelectFilterHandle::from_filter(filter);
         self
     }
 
@@ -208,7 +220,8 @@ impl SelectTool {
 
     fn pick_top(&self, point: Point, snapshot: &Snapshot) -> Option<Candidate> {
         let app = self.appearance.get();
-        pick(point, self.pick_radius, &self.filter, &app, snapshot)
+        let filter = self.select_filter.get();
+        pick(point, self.pick_radius, &filter, &app, snapshot)
             .into_iter()
             .next()
     }
@@ -279,6 +292,10 @@ impl SelectTool {
             if !self.drag_unselected() {
                 return None;
             }
+            let filter = self.select_filter.get();
+            if !filter_allows_uuid(board, &filter, &hit_fp.uuid) {
+                return None;
+            }
             if modifiers.shift {
                 sel.add(hit_fp.uuid.clone());
             } else {
@@ -325,7 +342,8 @@ impl SelectTool {
                 let enclosing = point.x >= start.x;
                 let rect = Rect::from_points(start, point);
                 let app = self.appearance.get();
-                let uuids = rect_select_uuids(&rect, enclosing, &self.filter, &app, snapshot);
+                let filter = self.select_filter.get();
+                let uuids = rect_select_uuids(&rect, enclosing, &filter, &app, snapshot);
                 self.apply_rect_selection(uuids, effective_mods);
                 ToolStep::cont()
             }
@@ -432,6 +450,13 @@ impl Tool for SelectTool {
             ToolStep::cont()
         }
     }
+
+    fn operation_in_progress(&self) -> bool {
+        matches!(
+            self.op,
+            Some(SelectOp::RectSelect { .. } | SelectOp::MoveDrag { .. })
+        )
+    }
 }
 
 fn resolve_footprint_for_uuid<'a>(uuid: &str, board: &'a Board) -> Option<&'a Footprint> {
@@ -484,7 +509,7 @@ fn rect_select_uuids(
     let mut out = BTreeSet::new();
 
     for layer in appearance.visible_layers() {
-        if filter.layer.is_some_and(|fl| fl != layer) {
+        if !filter.matches_layer(layer) {
             continue;
         }
         for item_idx in idx.query(layer, rect) {
@@ -536,7 +561,9 @@ fn rect_select_uuids(
                     }
                     ItemRef::Barcode(i) => {
                         let Some(b) = board.barcodes.nth(i as usize) else { continue };
-                        let vis = filter.barcodes && appearance.is_class_visible(ObjectClass::Graphic);
+                        let vis = filter.other
+                            && filter.barcodes
+                            && appearance.is_class_visible(ObjectClass::Graphic);
                         (b.uuid.clone(), citem.bbox, vis)
                     }
                     ItemRef::FpGraphic { fp, .. } | ItemRef::FpBarcode { fp, .. } => {
@@ -580,11 +607,30 @@ fn rect_select_uuids(
                     }
                 }
             };
-            if !visible || (!filter.include_locked && is_locked(board, &uuid)) {
+            if !visible || !filter.matches_locked(is_locked(board, &uuid)) {
                 continue;
             }
             if rect_matches(rect, &bbox, enclosing) {
                 out.insert(uuid);
+            }
+        }
+    }
+
+    if filter.dimensions && appearance.is_class_visible(ObjectClass::Text) {
+        for dim in &board.dimensions {
+            if !appearance.is_layer_visible(dim.layer)
+                || !filter.matches_layer(dim.layer)
+                || !filter.matches_locked(is_locked(board, &dim.uuid))
+            {
+                continue;
+            }
+            let layout = dim.layout(board);
+            let mut bb = Rect::EMPTY;
+            for (a, b) in &layout.lines {
+                bb = bb.union(&Rect::from_points(*a, *b));
+            }
+            if !bb.is_empty() && rect_matches(rect, &bb, enclosing) {
+                out.insert(dim.uuid.clone());
             }
         }
     }

@@ -66,8 +66,7 @@ impl JournalFs for RealJournalFs {
     fn create_new(&self, path: &Path) -> io::Result<Box<dyn JournalFile>> {
         let f = OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .open(path)?;
         Ok(Box::new(RealJournalFile(f)))
     }
@@ -290,6 +289,37 @@ impl Journal {
         })
     }
 
+    /// Check whether an existing journal beside `board_path` is safe to replace:
+    /// returns `Ok(())` when absent (without creating any file), removes a header-only or
+    /// torn/short header-only leftover journal (which holds no records to recover), and returns
+    /// `Err` (leaving the file untouched) if it has records/trailing bytes or a corrupt header
+    /// with trailing bytes.
+    pub fn check_existing_with_fs(
+        board_path: impl AsRef<Path>,
+        board_hash: [u8; 32],
+        fs: &dyn JournalFs,
+    ) -> Result<(), JournalError> {
+        let path = Self::path_for_board(&board_path);
+        if !fs.exists(&path) {
+            return Ok(());
+        }
+        let bytes = fs
+            .read_all(&path)
+            .map_err(|e| JournalError::Io(path.clone(), e))?;
+        if bytes.len() <= HEADER_LEN {
+            return Self::remove_with_fs(board_path, fs);
+        }
+        let header = decode_header(&bytes)?;
+        if header.board_hash != board_hash {
+            return Err(JournalError::BoardMismatch {
+                path,
+                expected: board_hash,
+                actual: header.board_hash,
+            });
+        }
+        Err(JournalError::UnrecoveredRecords { path })
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -348,6 +378,11 @@ impl Journal {
             start_rev: new_rev,
         });
         {
+            if self.fs.exists(&tmp_path) {
+                self.fs
+                    .remove_file(&tmp_path)
+                    .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
+            }
             let mut tmp_file = self
                 .fs
                 .create_new(&tmp_path)

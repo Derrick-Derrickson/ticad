@@ -393,9 +393,16 @@ pub struct Rules {
     pub min_annular_ring: Nm,
     /// Board solder mask expansion (`setup pad_to_mask_clearance`).
     pub pad_to_mask: Nm,
+    /// Minimum solder mask web width (`setup solder_mask_min_width`).
+    pub min_mask_web: Nm,
+    /// Board solder mask-to-copper clearance (`board.design_settings.rules.solder_mask_to_copper_clearance`).
+    pub mask_to_copper_clearance: Nm,
     /// Board paste expansion as an absolute margin, and as a ratio of the pad's smaller side.
     pub pad_to_paste: Nm,
     pub pad_to_paste_ratio: f64,
+    /// Board-level via tenting defaults for front and back (`setup tenting`).
+    pub tent_vias_front: bool,
+    pub tent_vias_back: bool,
     /// Minimum silkscreen clearance (`min_silk_clearance` in the project rules).
     pub min_silk_clearance: Nm,
     /// Violation kinds the project sets to "ignore" (`rule_severities`): never reported.
@@ -479,8 +486,12 @@ impl Default for Rules {
             min_hole_to_hole: 250_000,
             min_annular_ring: 100_000,
             pad_to_mask: 0,
+            min_mask_web: 0,
+            mask_to_copper_clearance: 0,
             pad_to_paste: 0,
             pad_to_paste_ratio: 0.0,
+            tent_vias_front: true,
+            tent_vias_back: true,
             min_silk_clearance: 0,
             ignored: Vec::new(),
             min_resolved_spokes: 2,
@@ -562,6 +573,10 @@ pub struct Board {
     pub dimensions: Store<crate::annot::Dimension>,
     /// Default text and arrow styles for new dimensions (T1.118); a design setting.
     pub dim_defaults: crate::annot::DimStyle,
+    /// Predefined track widths, via sizes and differential-pair dimensions (REQ_BRD_072).
+    pub sizes: crate::defaults::PredefinedSizes,
+    /// Per-layer-class defaults for new text and graphics (REQ_BRD_073).
+    pub text_graphic_defaults: crate::defaults::TextGraphicDefaults,
     /// Leaders: an arrow to a board object with callout text (REQ_BRD_226, REQ_OUT_111).
     pub leaders: Store<crate::annot::Leader>,
     pub tables: Store<crate::annot::Table>,

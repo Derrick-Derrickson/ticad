@@ -129,7 +129,7 @@ impl Tl for &EngineHandle {
 /// what a front end starts with. (`Engine::new` has no registry; tl then runs the core commands only.)
 pub fn front_end_engine() -> Engine {
     let mut e = Engine::new();
-    e.set_dispatch(std::sync::Arc::new(ticad_edit::commands::registry_with(ticad_edit::commands::script::PluginState::from_environment())));
+    e.set_dispatch(std::sync::Arc::new(ticad_edit::commands::registry_from_environment()));
     e
 }
 

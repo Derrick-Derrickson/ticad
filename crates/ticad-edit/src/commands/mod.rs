@@ -10,24 +10,47 @@ use ticad_engine::{EngineError, Reply};
 pub mod area;
 pub mod annot;
 pub mod board;
+mod bulk_edit;
 pub mod check;
 pub mod clipboard;
+pub mod component;
+pub mod convert;
+pub mod corner;
+pub mod cutout;
+pub mod defaults;
+pub mod draw;
+pub mod duplicate;
 pub mod edit;
+pub mod find_text;
+pub mod flip;
+mod global_edit;
 pub mod group;
+pub mod layer_content;
 pub mod layers;
 pub mod lock;
+pub mod paste;
 pub mod history;
 pub mod netlist;
 pub mod object;
+pub mod outline;
 pub mod rules;
 pub mod route;
+pub mod route_drag;
+pub mod route_optimise;
 pub mod script;
 pub mod setup;
+pub mod setup_import;
+pub mod shape;
 pub mod silk;
 pub mod stack;
+pub mod stack_symmetry;
+pub mod stack_template;
+pub mod stack_thickness;
+pub mod transform;
 pub mod ui;
 pub mod units;
 pub mod variant;
+pub mod vertex;
 pub mod view;
 pub mod zone;
 
@@ -46,37 +69,107 @@ pub fn registry_with(plugins: Arc<script::PluginState>) -> Registry {
     build_registry(&plugins, None)
 }
 
+/// The registry for an interactive front end, loading user plugins and user colour themes from
+/// the platform configuration directory.
+pub fn registry_from_environment() -> Registry {
+    let reg = registry_with(script::PluginState::from_environment());
+    if let Some(dir) = crate::canvas_theme_edit::ThemeStore::default_themes_dir() {
+        let _ = reg.theme_store().attach(dir);
+    }
+    reg
+}
+
 /// The registry for `plugins`, with the plugins of its path and, when given, the `plugins`
 /// directory of `project` (the directory of the open board).
 pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option<&Path>) -> Registry {
+    build_registry_with_macro(plugins, project, None)
+}
+
+/// Like [`build_registry`], but preserves an existing [`crate::macro_rec::MacroHandle`] across
+/// `plugin.reload` so active macro recordings are not dropped.
+pub(crate) fn build_registry_with_macro(
+    plugins: &Arc<script::PluginState>,
+    project: Option<&Path>,
+    macro_rec: Option<crate::macro_rec::MacroHandle>,
+) -> Registry {
     let mut reg = Registry::new();
+    if let Some(handle) = macro_rec {
+        reg.set_macro_rec(handle);
+    }
     board::register(&mut reg).expect("board command family");
+    corner::register(&mut reg).expect("outline corner command family");
+    cutout::register(&mut reg).expect("cutout command family");
+    outline::register(&mut reg).expect("outline command family");
+    draw::register(&mut reg).expect("draw command family");
     netlist::register(&mut reg).expect("netlist ECO command family");
     annot::register(&mut reg).expect("annotation command family");
     edit::register(&mut reg).expect("edit command family");
+    duplicate::register(&mut reg).expect("duplicate command family");
+    transform::register(&mut reg).expect("transform command family");
+    bulk_edit::register(&mut reg).expect("bulk edit command family");
+    find_text::register(&mut reg).expect("find text command family");
+    global_edit::register(&mut reg).expect("global edit command family");
+    flip::register(&mut reg).expect("flip command family");
     clipboard::register(&mut reg).expect("clipboard command family");
+    paste::register(&mut reg).expect("paste command family");
+    component::register(&mut reg).expect("component command family");
     history::register(&mut reg).expect("history command family");
     object::register(&mut reg).expect("object command family");
     zone::register(&mut reg).expect("zone command family");
     area::register(&mut reg).expect("area command family");
+    convert::register(&mut reg).expect("convert command family");
     variant::register(&mut reg).expect("variant command family");
+    vertex::register(&mut reg).expect("vertex command family");
     check::register(&mut reg).expect("check command family");
     route::register(&mut reg).expect("route command family");
+    route_drag::register(&mut reg).expect("route drag command");
+    route_optimise::register(&mut reg).expect("route optimise command");
     query::register(&mut reg).expect("query family registers");
     group::register(&mut reg).expect("group command family");
     silk::register(&mut reg).expect("silk command family");
     units::register(&mut reg).expect("units command family");
     view::register(&mut reg).expect("view command family");
+    crate::canvas_theme_edit::register(&mut reg).expect("canvas theme edit command family");
+    crate::view_zoom::register(&mut reg).expect("view zoom command family");
+    crate::view_pan::register(&mut reg).expect("view pan command family");
+    crate::view_history::register(&mut reg).expect("view history command family");
     crate::appearance_cmds::register(&mut reg).expect("appearance command family");
+    crate::vis_presets::register(&mut reg).expect("visibility presets command family");
     ui::register(&mut reg).expect("ui command family");
     stack::register(&mut reg).expect("stack command family");
+    stack_symmetry::register(&mut reg).expect("stack symmetry command family");
+    stack_template::register(&mut reg).expect("stack template command family");
+    stack_thickness::register(&mut reg).expect("stack thickness command family");
     layers::register(&mut reg).expect("layer and origin command family");
+    layer_content::register(&mut reg).expect("layer content command family");
+    crate::layer_cmds::register(&mut reg).expect("active layer command family");
     setup::register(&mut reg).expect("setup command family");
+    setup_import::register(&mut reg).expect("setup import command");
+    defaults::register(&mut reg).expect("defaults command family");
+    shape::register(&mut reg).expect("shape boolean command family");
     lock::register(&mut reg).expect("lock command family");
     rules::register(&mut reg).expect("rules exchange command family");
     crate::keymap::register(&mut reg).expect("keymap command family");
+    crate::keymap_io::register(&mut reg).expect("keymap io command family");
     crate::grid::register(&mut reg).expect("grid command family");
+    crate::origin::register(&mut reg).expect("origin command family");
+    crate::grid_switch::register(&mut reg).expect("grid switch command family");
+    crate::grid_types::register(&mut reg).expect("grid types command family");
     crate::prefs::register(&mut reg).expect("prefs command family");
+    crate::prefs_profiles::register(&mut reg).expect("prefs profiles command family");
+    crate::rotation::register(&mut reg).expect("rotation command family");
+    crate::select_slots::register(&mut reg).expect("selection slots command family");
+    crate::select_filter::register(&mut reg).expect("select filter command family");
+    crate::select_all::register(&mut reg).expect("bulk selection command family");
+    crate::select_connected::register(&mut reg).expect("select connected command");
+    crate::select_net::register(&mut reg).expect("select net command family");
+    crate::select_structure::register(&mut reg).expect("select structure command family");
+    crate::angle::register(&mut reg).expect("angle command family");
+    crate::online_drc::register(&mut reg).expect("online DRC command family");
+    crate::measure_objects::register(&mut reg).expect("measure objects command");
+    crate::inspect_report::register(&mut reg).expect("inspect report command family");
+    crate::tools::steps::register(&mut reg).expect("tool steps command family");
+    crate::macro_rec::register(&mut reg).expect("macro command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
     script::register_plugins(plugins, &mut reg, project);
     reg

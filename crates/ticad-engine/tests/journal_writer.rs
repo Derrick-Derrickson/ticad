@@ -327,8 +327,21 @@ fn journal_compacted_on_save_and_removed_on_clean_close() {
     assert!(size_before > 100);
 
     engine.save(None).unwrap();
-    let size_after = engine.journal_size().expect("compacted journal should exist");
-    assert!(size_after < size_before);
+    let size_after = engine.journal_size().expect("journal writer should remain active");
+    assert_eq!(size_after, 0);
+    assert!(!Journal::path_for_board(&board_path).exists());
+
+    // A subsequent edit lazily creates a fresh journal starting from the saved state.
+    engine
+        .apply(vec![track_op("t-after-save", 0, 1_000_000, 500_000, 1_000_000)])
+        .unwrap();
+    engine.flush_journal();
+    assert!(Journal::path_for_board(&board_path).exists());
+    let size_restarted = engine.journal_size().unwrap();
+    assert!(size_restarted > 0 && size_restarted < size_before);
+
+    engine.save(None).unwrap();
+    assert!(!Journal::path_for_board(&board_path).exists());
 
     engine.close_clean().unwrap();
     assert!(!Journal::path_for_board(&board_path).exists());
@@ -428,6 +441,7 @@ fn engine_open_keeps_and_reports_mismatched_and_stale_journals() {
     drop(engine);
 
     // 2. Matching hash, but with leftover records and a torn tail.
+    let _ = std::fs::remove_file(&j_path);
     let current_hash = board_hash(minimal_board_text().as_bytes());
     {
         let mut j = Journal::create(&board_path, current_hash, 0).unwrap();
@@ -500,10 +514,11 @@ fn engine_save_as_moves_journal_to_new_path() {
     engine.save(Some(&path_b)).unwrap();
 
     assert!(!Journal::path_for_board(&path_a).exists());
-    assert!(Journal::path_for_board(&path_b).exists());
+    assert!(!Journal::path_for_board(&path_b).exists());
 
     engine.apply(vec![track_op("t-b", 0, 1_000_000, 1_000_000, 1_000_000)]).unwrap();
     engine.flush_journal();
+    assert!(Journal::path_for_board(&path_b).exists());
 
     let saved_b_bytes = std::fs::read(&path_b).unwrap();
     let saved_b_session = Session::open(&path_b).unwrap();
@@ -588,14 +603,230 @@ fn opening_different_path_clean_closes_unmodified_previous_journal() {
     let mut engine = Engine::new();
     engine.open(&board_a).unwrap();
     let j_a = Journal::path_for_board(&board_a);
-    assert!(j_a.exists(), "journal for board A should exist while open");
+    assert!(!j_a.exists(), "journal for clean board A should not be created eagerly");
 
     engine.open(&board_b).unwrap();
     assert!(
         !j_a.exists(),
-        "clean journal for board A should be removed when switching to board B"
+        "clean journal for board A should not exist when switching to board B"
     );
     let j_b = Journal::path_for_board(&board_b);
-    assert!(j_b.exists(), "journal for board B should exist");
+    assert!(!j_b.exists(), "journal for clean board B should not be created eagerly");
     engine.close_clean().unwrap();
+}
+
+#[test]
+fn journal_exists_only_for_unsaved_commits_and_replays_after_drop() {
+    let dir = tmp("lazy_lifecycle");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/exittest-route/ecc83-pp.kicad_pcb");
+    let board_path = dir.join("ecc83-pp.kicad_pcb");
+    std::fs::copy(&src, &board_path).unwrap();
+    let j_path = Journal::path_for_board(&board_path);
+
+    // 1. Open a board copy, make no edits, drop the engine -> no journal.
+    {
+        let mut engine = Engine::new();
+        engine.open(&board_path).unwrap();
+        assert!(!j_path.exists(), "no journal should be created on open");
+    }
+    assert!(!j_path.exists(), "dropping clean engine must not leave a journal");
+
+    // 2. Edit then save then drop -> no journal.
+    {
+        let mut engine = Engine::new();
+        engine.open(&board_path).unwrap();
+        engine.apply(vec![track_op("saved-t", 0, 0, 1_000_000, 0)]).unwrap();
+        engine.flush_journal();
+        assert!(j_path.exists(), "unsaved commit should create journal");
+        engine.save(None).unwrap();
+        assert!(!j_path.exists(), "save must remove journal");
+    }
+    assert!(!j_path.exists(), "dropping engine after save must not leave a journal");
+
+    // 3. Edit, no save, drop (simulating a crash) -> journal remains and replays.
+    let expected_kicad = {
+        let mut engine = Engine::new();
+        engine.open(&board_path).unwrap();
+        engine.apply(vec![track_op("unsaved-t", 0, 1_000_000, 2_000_000, 1_000_000)]).unwrap();
+        engine.s().unwrap().to_kicad_string()
+    };
+    assert!(j_path.exists(), "dropping engine with unsaved commits must keep journal");
+
+    let saved_bytes = std::fs::read(&board_path).unwrap();
+    let saved_session = Session::open(&board_path).unwrap();
+    let replayed = replay_journal_on_board(&board_path, &saved_bytes, saved_session.board)
+        .unwrap()
+        .expect("journal should replay after crash/drop");
+    assert_eq!(replayed.commits_replayed, 1);
+    let mut replay_session = Session::open(&board_path).unwrap();
+    replay_session.replace_board(replayed.board);
+    assert_eq!(replay_session.to_kicad_string(), expected_kicad);
+}
+
+#[test]
+fn lazy_create_failure_stops_journalling_and_surfaces_warning() {
+    use std::sync::atomic::AtomicUsize;
+
+    struct FailOnceFs {
+        calls: AtomicUsize,
+    }
+    impl JournalFs for FailOnceFs {
+        fn create_new(&self, path: &Path) -> io::Result<Box<dyn JournalFile>> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "injected create failure",
+                ));
+            }
+            RealJournalFs.create_new(path)
+        }
+        fn open_append(&self, path: &Path) -> io::Result<Box<dyn JournalFile>> {
+            RealJournalFs.open_append(path)
+        }
+        fn read_all(&self, path: &Path) -> io::Result<Vec<u8>> {
+            RealJournalFs.read_all(path)
+        }
+        fn exists(&self, path: &Path) -> bool {
+            RealJournalFs.exists(path)
+        }
+        fn rename_and_sync(&self, from: &Path, to: &Path) -> io::Result<()> {
+            RealJournalFs.rename_and_sync(from, to)
+        }
+        fn sync_dir(&self, dir: &Path) -> io::Result<()> {
+            RealJournalFs.sync_dir(dir)
+        }
+        fn remove_file(&self, path: &Path) -> io::Result<()> {
+            RealJournalFs.remove_file(path)
+        }
+        fn metadata_len(&self, path: &Path) -> io::Result<u64> {
+            RealJournalFs.metadata_len(path)
+        }
+    }
+
+    struct PingDispatch;
+    impl Dispatch for PingDispatch {
+        fn dispatch(&self, _engine: &mut Engine, _id: &str, _params: Params) -> Reply {
+            Reply::text("ok")
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    let dir = tmp("fail_once");
+    let board_path = dir.join("demo.kicad_pcb");
+    std::fs::write(&board_path, minimal_board_text()).unwrap();
+    let j_path = Journal::path_for_board(&board_path);
+
+    let fs = Arc::new(FailOnceFs {
+        calls: AtomicUsize::new(0),
+    });
+    let mut engine = Engine::new();
+    engine.set_dispatch(Arc::new(PingDispatch));
+    engine.set_journal_fs(fs.clone());
+    let open_msg = engine.open(&board_path).unwrap();
+    assert!(!open_msg.contains("WARNING:"), "unexpected warning on open: {open_msg}");
+
+    // Commit 1: lazy create fails -> journalling must stop.
+    engine.apply(vec![track_op("t1", 0, 0, 1_000_000, 0)]).unwrap();
+    engine.flush_journal();
+    assert!(!j_path.exists());
+    assert!(engine.journal_size().is_none());
+
+    // Commit 2: must NOT retry create_new or produce a journal with a gap.
+    engine.apply(vec![track_op("t2", 0, 1_000_000, 1_000_000, 1_000_000)]).unwrap();
+    engine.flush_journal();
+    assert!(!j_path.exists());
+    assert_eq!(fs.calls.load(Ordering::SeqCst), 1, "must not retry create after failure");
+
+    // Warning is surfaced through Engine::invoke (Reply.warning).
+    let rep = engine.invoke("ping", Params::default());
+    let w = rep.warning.expect("expected journal failure warning");
+    assert!(w.starts_with("WARNING:"), "unexpected warning format: {w}");
+    // Subsequent invoke does not repeat the already-surfaced warning.
+    assert!(engine.invoke("ping", Params::default()).warning.is_none());
+}
+
+#[test]
+fn replay_journal_rejects_non_consecutive_revs() {
+    let dir = tmp("replay_gap");
+    let board_path = dir.join("demo.kicad_pcb");
+    std::fs::write(&board_path, minimal_board_text()).unwrap();
+    let saved_bytes = std::fs::read(&board_path).unwrap();
+    let hash = board_hash(&saved_bytes);
+
+    let encoded_ops = ticad_core::ops_codec::encode_commit(
+        &[track_op("t-gap", 0, 0, 1_000_000, 0)],
+        &[],
+        0,
+    )
+    .unwrap();
+    let mut j = Journal::create(&board_path, hash, 0).unwrap();
+    // Skip rev 1 and write rev 2 directly.
+    j.append_record(&ticad_project::RecordPayload::Commit {
+        rev: 2,
+        timestamp_ms: 100,
+        author: 0,
+        title: "gap".into(),
+        ops: encoded_ops,
+    })
+    .unwrap();
+    j.flush_and_sync().unwrap();
+    drop(j);
+
+    let saved_session = Session::open(&board_path).unwrap();
+    let err = replay_journal_on_board(&board_path, &saved_bytes, saved_session.board)
+        .unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains("non-consecutive"),
+        "expected non-consecutive rev error, got: {msg}"
+    );
+}
+
+#[test]
+fn lazy_create_does_not_overwrite_concurrent_journal_with_records() {
+    let dir = tmp("concurrent_journal");
+    let board_path = dir.join("demo.kicad_pcb");
+    std::fs::write(&board_path, minimal_board_text()).unwrap();
+    let saved_bytes = std::fs::read(&board_path).unwrap();
+    let hash = board_hash(&saved_bytes);
+    let j_path = Journal::path_for_board(&board_path);
+
+    let mut engine = Engine::new();
+    let open_msg = engine.open(&board_path).unwrap();
+    assert!(!open_msg.contains("WARNING:"));
+    assert!(!j_path.exists());
+
+    // Another instance creates a journal with records before this engine's first edit.
+    {
+        let mut other = Journal::create(&board_path, hash, 0).unwrap();
+        other
+            .append_record(&ticad_project::RecordPayload::Commit {
+                rev: 1,
+                timestamp_ms: 100,
+                author: 0,
+                title: "other-instance".into(),
+                ops: vec![1, 2, 3],
+            })
+            .unwrap();
+        other.flush_and_sync().unwrap();
+    }
+    let concurrent_bytes = std::fs::read(&j_path).unwrap();
+
+    // First edit here must not overwrite the concurrent journal; it stops with a warning.
+    engine.apply(vec![track_op("t1", 0, 0, 1_000_000, 0)]).unwrap();
+    engine.flush_journal();
+
+    assert_eq!(
+        std::fs::read(&j_path).unwrap(),
+        concurrent_bytes,
+        "concurrent journal with records must not be overwritten"
+    );
+    assert!(engine.journal_size().is_none());
+    let w = engine
+        .take_journal_warning()
+        .expect("expected warning when concurrent journal exists");
+    assert!(w.starts_with("WARNING:"), "unexpected warning: {w}");
 }

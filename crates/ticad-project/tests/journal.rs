@@ -378,3 +378,86 @@ fn journal_never_written_on_ui_or_commit_thread() {
     assert_eq!(recorded.len(), 2);
     assert!(recorded.iter().all(|e| e.thread_name.as_deref() == Some("ticad-journal")));
 }
+
+#[test]
+fn check_existing_removes_header_only_and_short_headers_regardless_of_hash() {
+    let dir = tmp("check_existing_header_only");
+    let board = dir.join("demo.kicad_pcb");
+    let board_bytes = b"(kicad_pcb (version 20240108))\n";
+    std::fs::write(&board, board_bytes).unwrap();
+    let hash = board_hash(board_bytes);
+    let other_hash = board_hash(b"(kicad_pcb (version 99999999))\n");
+    let j_path = Journal::path_for_board(&board);
+
+    // 1. Header-only, hash matches -> removed.
+    {
+        let mut j = Journal::create(&board, hash, 0).unwrap();
+        j.flush_and_sync().unwrap();
+    }
+    assert!(j_path.exists());
+    Journal::check_existing_with_fs(&board, hash, &RealJournalFs).unwrap();
+    assert!(!j_path.exists(), "header-only matching journal should be removed");
+
+    // 2. Header-only, hash mismatch -> removed.
+    {
+        let mut j = Journal::create(&board, other_hash, 0).unwrap();
+        j.flush_and_sync().unwrap();
+    }
+    assert!(j_path.exists());
+    Journal::check_existing_with_fs(&board, hash, &RealJournalFs).unwrap();
+    assert!(!j_path.exists(), "header-only mismatched journal should be removed");
+
+    // 3. Torn/short header with no records -> removed.
+    std::fs::write(&j_path, b"TCJRNL01\x00\x01").unwrap();
+    Journal::check_existing_with_fs(&board, hash, &RealJournalFs).unwrap();
+    assert!(!j_path.exists(), "torn/short header should be removed");
+
+    // 4. Journal with a record -> kept and reported.
+    {
+        let mut j = Journal::create(&board, hash, 0).unwrap();
+        j.append_record(&RecordPayload::Commit {
+            rev: 1,
+            timestamp_ms: 100,
+            author: 0,
+            title: "edit".into(),
+            ops: vec![1, 2, 3],
+        })
+        .unwrap();
+        j.flush_and_sync().unwrap();
+    }
+    let err = Journal::check_existing_with_fs(&board, hash, &RealJournalFs).unwrap_err();
+    assert!(matches!(err, JournalError::UnrecoveredRecords { .. }));
+    assert!(j_path.exists(), "journal with records must be kept");
+}
+
+#[test]
+fn compact_succeeds_when_stale_tmp_file_exists() {
+    let dir = tmp("compact_stale_tmp");
+    let board = dir.join("demo.kicad_pcb");
+    let v1 = b"(kicad_pcb (version 20240108) (v 1))\n";
+    std::fs::write(&board, v1).unwrap();
+    let h1 = board_hash(v1);
+
+    let mut j = Journal::create(&board, h1, 0).unwrap();
+    j.append_record(&RecordPayload::Commit {
+        rev: 1,
+        timestamp_ms: 100,
+        author: 0,
+        title: "edit".into(),
+        ops: vec![1, 2, 3],
+    })
+    .unwrap();
+    j.flush_and_sync().unwrap();
+
+    let tmp_name = format!(
+        ".{}.tmp",
+        j.path().file_name().unwrap().to_str().unwrap()
+    );
+    let tmp_path = j.path().parent().unwrap().join(tmp_name);
+    std::fs::write(&tmp_path, b"stale tmp").unwrap();
+
+    let v2 = b"(kicad_pcb (version 20240108) (v 2))\n";
+    std::fs::write(&board, v2).unwrap();
+    j.compact(board_hash(v2), 1).unwrap();
+    assert!(!tmp_path.exists());
+}

@@ -14,6 +14,8 @@ pub struct Minimums {
     pub hole_to_hole: Option<f64>,
     pub annular_ring: Option<f64>,
     pub silk_clearance: Option<f64>,
+    pub solder_mask_min_width: Option<f64>,
+    pub solder_mask_to_copper_clearance: Option<f64>,
     pub resolved_spokes: Option<u32>,
 }
 
@@ -76,6 +78,48 @@ pub struct Settings {
     pub layer_presets: Vec<LayerPreset>,
     /// Object-pair clearance cells (`board.design_settings.clearance_pairs`, REQ_RUL_031).
     pub clearance_pairs: Vec<ClearancePairSetting>,
+    /// Predefined track widths in mm (`board.design_settings.track_widths`, REQ_BRD_072).
+    pub track_widths: Vec<f64>,
+    /// Predefined via sizes `(diameter, drill)` in mm (`board.design_settings.via_dimensions`, REQ_BRD_072).
+    pub via_dimensions: Vec<(f64, f64)>,
+    /// Predefined differential-pair dimensions `(width, gap, via_gap)` in mm (`board.design_settings.diff_pair_dimensions`, REQ_BRD_072).
+    pub diff_pair_dimensions: Vec<(f64, f64, f64)>,
+    /// Per-layer-class text and graphics defaults (`board.design_settings.defaults`, REQ_BRD_073).
+    pub text_graphic_defaults: ProTextGraphicDefaults,
+    /// Dimension defaults (`board.design_settings.defaults.dimensions`, REQ_BRD_074).
+    pub dim_defaults: ProDimDefaults,
+}
+
+/// Optional per-layer-class defaults read from `.kicad_pro`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProLayerClassDefaults {
+    pub line_width: Option<f64>,
+    pub text_size_h: Option<f64>,
+    pub text_size_v: Option<f64>,
+    pub text_thickness: Option<f64>,
+    pub italic: Option<bool>,
+    pub keep_upright: Option<bool>,
+}
+
+/// Optional text & graphics defaults read from `.kicad_pro`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProTextGraphicDefaults {
+    pub copper: ProLayerClassDefaults,
+    pub silk: ProLayerClassDefaults,
+    pub fab: ProLayerClassDefaults,
+    pub other: ProLayerClassDefaults,
+    pub courtyard_line_width: Option<f64>,
+    pub board_outline_line_width: Option<f64>,
+}
+
+/// Optional dimension defaults read from `.kicad_pro`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProDimDefaults {
+    pub unit: Option<i64>,
+    pub precision: Option<i64>,
+    pub arrow_length_nm: Option<i64>,
+    pub extension_offset_nm: Option<i64>,
+    pub keep_text_aligned: Option<bool>,
 }
 
 /// One cell of the object-pair clearance table: the two object-type names and the clearance in
@@ -123,6 +167,8 @@ pub fn settings_from_json(v: &Value) -> Settings {
             hole_to_hole: g("min_hole_to_hole"),
             annular_ring: g("min_via_annular_width"),
             silk_clearance: g("min_silk_clearance"),
+            solder_mask_min_width: g("solder_mask_min_width"),
+            solder_mask_to_copper_clearance: g("solder_mask_to_copper_clearance"),
             resolved_spokes: r.get("min_resolved_spokes").and_then(Value::as_u64).map(|n| n as u32),
         };
     }
@@ -182,6 +228,51 @@ pub fn settings_from_json(v: &Value) -> Settings {
             active_layer: p.get("activeLayer").and_then(Value::as_i64),
             flip_board: p.get("flipBoard").and_then(Value::as_bool).unwrap_or(false),
         });
+    }
+    if let Some(ds) = v.pointer("/board/design_settings") {
+        if let Some(arr) = ds.get("track_widths").and_then(Value::as_array) {
+            s.track_widths = arr.iter().filter_map(Value::as_f64).collect();
+        }
+        for vd in ds.get("via_dimensions").and_then(Value::as_array).into_iter().flatten() {
+            if let (Some(d), Some(r)) = (vd.get("diameter").and_then(Value::as_f64), vd.get("drill").and_then(Value::as_f64)) {
+                s.via_dimensions.push((d, r));
+            }
+        }
+        for dp in ds.get("diff_pair_dimensions").and_then(Value::as_array).into_iter().flatten() {
+            if let (Some(w), Some(g), Some(vg)) = (
+                dp.get("width").and_then(Value::as_f64),
+                dp.get("gap").and_then(Value::as_f64),
+                dp.get("via_gap").and_then(Value::as_f64),
+            ) {
+                s.diff_pair_dimensions.push((w, g, vg));
+            }
+        }
+        if let Some(def) = ds.get("defaults") {
+            let class_of = |prefix: &str| ProLayerClassDefaults {
+                line_width: def.get(format!("{prefix}_line_width")).and_then(Value::as_f64),
+                text_size_h: def.get(format!("{prefix}_text_size_h")).and_then(Value::as_f64),
+                text_size_v: def.get(format!("{prefix}_text_size_v")).and_then(Value::as_f64),
+                text_thickness: def.get(format!("{prefix}_text_thickness")).and_then(Value::as_f64),
+                italic: def.get(format!("{prefix}_text_italic")).and_then(Value::as_bool),
+                keep_upright: def.get(format!("{prefix}_text_upright")).and_then(Value::as_bool),
+            };
+            s.text_graphic_defaults = ProTextGraphicDefaults {
+                copper: class_of("copper"),
+                silk: class_of("silk"),
+                fab: class_of("fab"),
+                other: class_of("other"),
+                courtyard_line_width: def.get("courtyard_line_width").and_then(Value::as_f64),
+                board_outline_line_width: def.get("board_outline_line_width").and_then(Value::as_f64),
+            };
+            let dims = def.get("dimensions");
+            s.dim_defaults = ProDimDefaults {
+                unit: def.get("dimension_units").and_then(Value::as_i64),
+                precision: def.get("dimension_precision").and_then(Value::as_i64),
+                arrow_length_nm: dims.and_then(|d| d.get("arrow_length")).and_then(Value::as_i64),
+                extension_offset_nm: dims.and_then(|d| d.get("extension_offset")).and_then(Value::as_i64),
+                keep_text_aligned: dims.and_then(|d| d.get("keep_text_aligned")).and_then(Value::as_bool),
+            };
+        }
     }
     s
 }

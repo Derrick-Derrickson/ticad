@@ -7,6 +7,7 @@
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_core::ops::{find_item, BoardPart, ItemRef};
 use ticad_core::{new_uuid, Op};
+use ticad_engine::bulk_edit::parse_literal_value;
 use ticad_engine::command::Value as EValue;
 use ticad_engine::setup::{plan_design_set, setting_get, unknown_setting, SETTINGS};
 use ticad_engine::{Engine, Reply};
@@ -18,7 +19,7 @@ use ticad_model::footprint::Attrs;
 use ticad_model::group::Group;
 use ticad_model::item::{Item, ItemKind};
 use ticad_model::layer::{LayerId, LayerSet};
-use ticad_model::numeric::{parse_angle, parse_length, LengthUnit, UDEG_PER_DEG};
+use ticad_model::numeric::LengthUnit;
 use ticad_model::padshape::PadShapeDef;
 use ticad_model::padstack::Padstack;
 use ticad_model::reflect::{Reflect, Unit, Value, ValueError, ValueType};
@@ -388,62 +389,10 @@ fn type_name(ty: ValueType) -> &'static str {
     }
 }
 
-fn length(t: &str) -> Result<Nm, String> {
-    parse_length(t, LengthUnit::Mm).map_err(|e| e.to_string())
-}
-
-fn pair(t: &str) -> Result<(Nm, Nm), String> {
-    let mut it = t.split_whitespace();
-    match (it.next(), it.next(), it.next()) {
-        (Some(a), Some(b), None) => Ok((length(a)?, length(b)?)),
-        _ => Err("expected two lengths separated by a space".into()),
-    }
-}
-
-fn angle(t: &str) -> Result<f64, String> {
-    parse_angle(t).map(|u| u as f64 / UDEG_PER_DEG as f64).map_err(|e| e.to_string())
-}
-
 /// Parse one value text by its declared type. Lengths take units (bare numbers are mm); the
 /// layer and net names are the board's own.
 fn parse_value(e: &Engine, ty: ValueType, text: &str) -> Result<Value, String> {
-    let t = text.trim();
-    let bad = || format!("expected {}, got '{t}'", type_name(ty));
-    let absent = t.is_empty() || t == "-";
-    Ok(match ty {
-        ValueType::Bool => match t {
-            "true" | "yes" | "on" | "1" => Value::Bool(true),
-            "false" | "no" | "off" | "0" => Value::Bool(false),
-            _ => return Err(bad()),
-        },
-        ValueType::Int => Value::Int(t.parse::<i64>().map_err(|_| bad())?),
-        ValueType::Float => Value::Float(t.parse::<f64>().ok().filter(|f| f.is_finite()).ok_or_else(bad)?),
-        ValueType::OptFloat => {
-            Value::OptFloat(if absent { None } else { Some(t.parse::<f64>().ok().filter(|f| f.is_finite()).ok_or_else(bad)?) })
-        }
-        ValueType::Str => Value::Str(text.to_owned()),
-        ValueType::Length => Value::Length(length(t)?),
-        ValueType::OptLength => Value::OptLength(if absent { None } else { Some(length(t)?) }),
-        ValueType::Angle => Value::Angle(angle(t)?),
-        ValueType::OptAngle => Value::OptAngle(if absent { None } else { Some(angle(t)?) }),
-        ValueType::Point => {
-            let (x, y) = pair(t)?;
-            Value::Point(Point::new(x, y))
-        }
-        ValueType::Size => {
-            let (x, y) = pair(t)?;
-            Value::Size(x, y)
-        }
-        ValueType::Net => Value::Net(*board(e)?.net_index.get(t).ok_or_else(|| format!("no net '{t}'"))?),
-        ValueType::Layer => Value::Layer(e.layer(t).map_err(|x| x.0)?),
-        ValueType::Layers => {
-            let mut set = LayerSet(0);
-            for part in t.split(',') {
-                set.insert(e.layer(part.trim()).map_err(|x| x.0)?);
-            }
-            Value::Layers(set)
-        }
-    })
+    parse_literal_value(board(e)?, ty, text, LengthUnit::Mm)
 }
 
 /// Text form of a value, the inverse of `parse_value`.
@@ -631,9 +580,21 @@ fn new_item(kind: ItemKind, uuid: String, dim_defaults: &DimStyle) -> Option<Ite
 fn add(e: &mut Engine, kind: &str, props: &str) -> Result<String, String> {
     let kind = kind_named(kind)?;
     let uuid = new_uuid();
+    let prop_list = pairs(props)?;
     let dim_defaults = board(e)?.dim_defaults.clone();
     let mut item = new_item(kind, uuid.clone(), &dim_defaults).ok_or_else(|| format!("object.add: a {} belongs to a footprint and is not added alone", kind.name()))?;
-    for (name, text) in pairs(props)? {
+    // Apply layer-class defaults for new graphics and text before any explicit property overrides.
+    if matches!(kind, ItemKind::Graphic | ItemKind::Text) {
+        if let Some((_, layer_text)) = prop_list.iter().find(|(k, _)| *k == "Layer") {
+            set_item_prop(e, &mut item, "object.add", "Layer", layer_text)?;
+        }
+        item = match item {
+            Item::Graphic(g) => Item::Graphic(e.new_graphic_with_defaults(&uuid, g.layer).map_err(|x| x.0)?),
+            Item::Text(t) => Item::Text(e.new_text_with_defaults(&uuid, "", Point::ZERO, t.layer).map_err(|x| x.0)?),
+            other => other,
+        };
+    }
+    for (name, text) in prop_list {
         set_item_prop(e, &mut item, "object.add", name, &text)?;
     }
     e.apply(vec![Op::Add(item)]).map_err(|x| x.0)?;
@@ -649,11 +610,17 @@ fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>
         Target::Layer(name) => {
             // One new stack per command: every property of the layer is one whole-stack edit.
             let mut stack = b.stack.clone();
-            let layer = stack.layer_mut(&name).ok_or_else(|| format!("no stack layer named {name}"))?;
+            let idx = stack
+                .layers
+                .iter()
+                .position(|l| l.name == name)
+                .ok_or_else(|| format!("no stack layer named {name}"))?;
             for (prop, text) in list {
                 let ty = layer_setting_type(prop).ok_or_else(|| unknown_layer_setting(&name, prop))?;
                 let value = parse_value(e, ty, text).map_err(|m| format!("object.set: {prop}: {m}"))?;
-                layer_set(layer, prop, value)?;
+                ticad_engine::setup::symmetry::edit_layer_and_mirror(&mut stack, idx, |l| {
+                    layer_set(l, prop, value.clone())
+                })?;
             }
             Ok(vec![Op::SetBoardPart(BoardPart::Stack(Box::new(stack)))])
         }
@@ -681,7 +648,13 @@ fn set(e: &mut Engine, target: &str, props: &str) -> Result<String, String> {
     let ops = plan_set(e, target, &list)?;
     e.apply(ops).map_err(|x| x.0)?;
     let n = list.len();
-    Ok(format!("set {n} propert{} on {target}", if n == 1 { "y" } else { "ies" }))
+    let msg = format!("set {n} propert{} on {target}", if n == 1 { "y" } else { "ies" });
+    if target == "design" && list.iter().any(|(k, _)| *k == "stack.symmetric")
+        && let Some(note) = ticad_engine::setup::symmetry::symmetry_note(&board(e)?.stack)
+    {
+        return Ok(format!("{msg} ({note})"));
+    }
+    Ok(msg)
 }
 
 fn get(e: &Engine, target: &str, prop: Option<&str>) -> Result<String, String> {

@@ -10,9 +10,73 @@ use ticad_geom::prim::{gap, pt_in_poly, Prim, P};
 use ticad_geom::{ItemIndex, ItemKind as ExtraKind, ItemRef};
 use ticad_model::geom::{graphic_bbox, pad_bbox};
 use ticad_model::item::{ItemId, ItemKind};
-use ticad_model::{Board, Footprint, LayerId, Nm, PadKind, Point, Rect};
+use ticad_model::{Board, Footprint, LayerId, LayerSet, Nm, PadKind, Point, Rect};
 
-/// Filter controlling which object kinds and states [`pick`] may return.
+/// Board-side restriction for selection filtering (REQ_BRD_119).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SideFilter {
+    #[default]
+    All,
+    Front,
+    Back,
+}
+
+impl SideFilter {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "all" | "any" | "" => Ok(Self::All),
+            "front" | "top" | "f" => Ok(Self::Front),
+            "back" | "bottom" | "b" => Ok(Self::Back),
+            other => Err(format!("unknown side '{other}' (expected all, front, or back)")),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Front => "front",
+            Self::Back => "back",
+        }
+    }
+
+    pub fn matches_layer(self, layer: LayerId) -> bool {
+        match self {
+            Self::All => true,
+            Self::Front => layer.is_front(),
+            Self::Back => layer.is_back(),
+        }
+    }
+}
+
+/// Locked-state restriction for selection filtering (REQ_BRD_119).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LockedFilter {
+    #[default]
+    All,
+    Unlocked,
+    Locked,
+}
+
+impl LockedFilter {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "all" | "any" | "" => Ok(Self::All),
+            "unlocked" => Ok(Self::Unlocked),
+            "locked" => Ok(Self::Locked),
+            other => Err(format!("unknown locked filter '{other}' (expected all, unlocked, or locked)")),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Unlocked => "unlocked",
+            Self::Locked => "locked",
+        }
+    }
+}
+
+/// Filter controlling which object kinds, side, layer, and locked state [`pick`] may return.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Filter {
     pub tracks: bool,
@@ -23,8 +87,13 @@ pub struct Filter {
     pub rule_areas: bool,
     pub text: bool,
     pub graphics: bool,
+    pub dimensions: bool,
+    pub points: bool,
+    pub other: bool,
     pub barcodes: bool,
     pub include_locked: bool,
+    pub locked: LockedFilter,
+    pub side: SideFilter,
     /// Optional single-layer restriction.
     pub layer: Option<LayerId>,
 }
@@ -40,17 +109,52 @@ impl Default for Filter {
             rule_areas: true,
             text: true,
             graphics: true,
+            dimensions: true,
+            points: true,
+            other: true,
             barcodes: true,
             include_locked: true,
+            locked: LockedFilter::All,
+            side: SideFilter::All,
             layer: None,
         }
     }
 }
 
 impl Filter {
-    /// A permissive filter allowing all object kinds and locked items.
+    /// A permissive filter allowing all object kinds, sides, layers, and locked items.
     pub fn all() -> Self {
         Self::default()
+    }
+
+    /// Return `true` if `layer` satisfies both `self.layer` and `self.side`.
+    pub fn matches_layer(&self, layer: LayerId) -> bool {
+        self.layer.is_none_or(|fl| fl == layer) && self.side.matches_layer(layer)
+    }
+
+    /// Return `true` if any layer in `layers` satisfies `matches_layer`.
+    pub fn matches_layers(&self, layers: LayerSet) -> bool {
+        if let Some(fl) = self.layer {
+            return layers.contains(fl) && self.side.matches_layer(fl);
+        }
+        match self.side {
+            SideFilter::All => true,
+            SideFilter::Front => layers.iter().any(LayerId::is_front),
+            SideFilter::Back => layers.iter().any(LayerId::is_back),
+        }
+    }
+
+    /// Return `true` if an item with `is_locked` may be selected under `self.include_locked`
+    /// and `self.locked`.
+    pub fn matches_locked(&self, is_locked: bool) -> bool {
+        if is_locked && !self.include_locked {
+            return false;
+        }
+        match self.locked {
+            LockedFilter::All => true,
+            LockedFilter::Unlocked => !is_locked,
+            LockedFilter::Locked => is_locked,
+        }
     }
 }
 
@@ -106,7 +210,7 @@ pub fn pick(
     let areas = board.areas();
 
     for layer in appearance.visible_layers() {
-        if filter.layer.is_some_and(|fl| fl != layer) {
+        if !filter.matches_layer(layer) {
             continue;
         }
         let ids = idx.query(layer, &query_rect);
@@ -160,6 +264,36 @@ pub fn pick(
                     active_layer,
                     filter,
                     appearance,
+                    &mut map,
+                );
+            }
+        }
+    }
+
+    if filter.dimensions && appearance.is_class_visible(ObjectClass::Text) {
+        for (i, dim) in board.dimensions.iter().enumerate() {
+            if !appearance.is_layer_visible(dim.layer) || !filter.matches_layer(dim.layer) {
+                continue;
+            }
+            let layout = dim.layout(board);
+            let mut hit = false;
+            let mut bb = Rect::EMPTY;
+            for (a, b) in &layout.lines {
+                bb = bb.union(&Rect::from_points(*a, *b));
+                let seg = Prim::Cap { a: P::from(*a), b: P::from(*b), r: 0.0 };
+                if gap(&probe, &seg) <= 0.0 {
+                    hit = true;
+                }
+            }
+            if hit {
+                insert_candidate(
+                    board,
+                    ItemId::new(ItemKind::Dimension, i as u32),
+                    dim.uuid.clone(),
+                    dim.layer,
+                    dim.layer == active_layer,
+                    rect_area_nm2(&bb),
+                    filter,
                     &mut map,
                 );
             }
@@ -314,7 +448,7 @@ fn collect_copper_item(
             }
         }
         ItemRef::Barcode(i) => {
-            if !filter.barcodes || !appearance.is_class_visible(ObjectClass::Graphic) {
+            if !filter.other || !filter.barcodes || !appearance.is_class_visible(ObjectClass::Graphic) {
                 return;
             }
             if let Some(b) = board.barcodes.nth(i as usize) {
@@ -422,7 +556,7 @@ fn insert_candidate(
     map: &mut BTreeMap<ItemId, Candidate>,
 ) {
     let locked = is_locked(board, &uuid);
-    if locked && !filter.include_locked {
+    if !filter.matches_locked(locked) {
         return;
     }
     map.entry(id)
@@ -454,7 +588,7 @@ fn insert_footprint_candidate(
     map: &mut BTreeMap<ItemId, Candidate>,
 ) {
     if !filter.footprints
-        || !filter.layer.is_none_or(|fl| fl == f.layer)
+        || !filter.matches_layer(f.layer)
         || !appearance.is_layer_visible(f.layer)
         || !appearance.is_class_visible(footprint_class(f))
     {
@@ -492,12 +626,13 @@ fn kind_rank(kind: ItemKind) -> u8 {
         ItemKind::Via => 1,
         ItemKind::Track => 2,
         ItemKind::Text => 3,
-        ItemKind::Barcode => 4,
-        ItemKind::Graphic => 5,
-        ItemKind::Footprint => 6,
-        ItemKind::Zone => 7,
-        ItemKind::Area => 8,
-        _ => 9,
+        ItemKind::Dimension => 4,
+        ItemKind::Barcode => 5,
+        ItemKind::Graphic => 6,
+        ItemKind::Footprint => 7,
+        ItemKind::Zone => 8,
+        ItemKind::Area => 9,
+        _ => 10,
     }
 }
 

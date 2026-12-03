@@ -2,14 +2,30 @@
 //! plugins read; the handler is separate and gets the engine and typed parameters.
 
 use crate::appearance::AppearanceHandle;
+use crate::canvas_theme_edit::ThemeStoreHandle;
+use crate::commands::find_text::FindStateHandle;
 use crate::keymap::KeymapHandle;
 use crate::language::LanguageHandle;
+use crate::layer_cmds::LayerChangeHandle;
+use crate::macro_rec::MacroHandle;
+use crate::online_drc::OnlineDrcHandle;
+use crate::origin::RelativeOriginHandle;
 use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
+use crate::prefs_profiles::ProfileStoreHandle;
+use crate::select_connected::SelectConnectedHandle;
+use crate::select_filter::SelectFilterHandle;
+use crate::select_slots::SelectionSlotsHandle;
+use crate::selection::SelectionHandle;
 use crate::theme::ThemeHandle;
+use crate::tools::steps::ToolBackHandle;
 use crate::units::UnitsHandle;
-use crate::view_fit::ViewHandle;
+use crate::view_zoom::ViewHandle;
+use crate::vis_presets::VisPresetsHandle;
+use crate::workspace::WorkspaceHandle;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use ticad_engine::command::{Dispatch, Params};
 use ticad_engine::{Engine, Reply};
 
@@ -42,6 +58,8 @@ pub struct CommandSpec {
     pub read_only: bool,
     /// A long operation: the job system runs it off the calling thread with progress and cancel.
     pub long: bool,
+    /// Declared to act on the current selection (or enter a pick phase when empty, UIG-057).
+    pub acts_on_selection: bool,
     /// Where the command applies in context menus; `None` means never listed there.
     pub context: Option<crate::context::ContextSpec>,
 }
@@ -59,18 +77,108 @@ struct Entry {
     enabled: Option<Enabled>,
 }
 
-#[derive(Default)]
+static NEXT_REGISTRY_GEN: AtomicU64 = AtomicU64::new(1);
+
+fn next_registry_gen() -> u64 {
+    NEXT_REGISTRY_GEN.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Shared, thread-safe snapshot of registered command specs and aliases.
+#[derive(Clone, Debug, Default)]
+pub struct CommandCatalog {
+    specs: BTreeMap<String, CommandSpec>,
+    aliases: BTreeMap<String, String>,
+}
+
+/// Handle to the registry's command catalog, safe to capture in command handlers.
+#[derive(Clone, Debug, Default)]
+pub struct CommandCatalogHandle(Arc<Mutex<CommandCatalog>>);
+
+impl CommandCatalogHandle {
+    pub fn contains(&self, id_or_alias: &str) -> bool {
+        let cat = self.0.lock().unwrap();
+        cat.specs.contains_key(id_or_alias) || cat.aliases.contains_key(id_or_alias)
+    }
+
+    pub fn get(&self, id_or_alias: &str) -> Option<CommandSpec> {
+        let cat = self.0.lock().unwrap();
+        cat.specs
+            .get(id_or_alias)
+            .or_else(|| cat.aliases.get(id_or_alias).and_then(|c| cat.specs.get(c)))
+            .cloned()
+    }
+
+    fn insert(&self, spec: &CommandSpec) {
+        let mut cat = self.0.lock().unwrap();
+        for a in &spec.aliases {
+            cat.aliases.insert(a.clone(), spec.id.clone());
+        }
+        cat.specs.insert(spec.id.clone(), spec.clone());
+    }
+}
+
 pub struct Registry {
     entries: BTreeMap<String, Entry>,
     aliases: BTreeMap<String, String>,
+    catalog: CommandCatalogHandle,
     units: UnitsHandle,
     repeat: crate::repeat::RepeatState,
     appearance: AppearanceHandle,
+    theme_store: ThemeStoreHandle,
     keymap: KeymapHandle,
     prefs: PrefsHandle,
+    profiles: ProfileStoreHandle,
     theme: ThemeHandle,
     language: LanguageHandle,
+    vis_presets: VisPresetsHandle,
+    workspace: WorkspaceHandle,
+    generation: u64,
     view: ViewHandle,
+    selection: SelectionHandle,
+    select_connected: SelectConnectedHandle,
+    select_filter: SelectFilterHandle,
+    select_slots: SelectionSlotsHandle,
+    online_drc: OnlineDrcHandle,
+    tool_back: ToolBackHandle,
+    layer_change: LayerChangeHandle,
+    macro_rec: MacroHandle,
+    relative_origin: RelativeOriginHandle,
+    find_state: FindStateHandle,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        let prefs = PrefsHandle::default();
+        let select_filter = SelectFilterHandle::with_prefs(prefs.clone());
+        Self {
+            entries: BTreeMap::new(),
+            aliases: BTreeMap::new(),
+            catalog: CommandCatalogHandle::default(),
+            units: UnitsHandle::default(),
+            repeat: crate::repeat::RepeatState::default(),
+            appearance: AppearanceHandle::default(),
+            theme_store: ThemeStoreHandle::default(),
+            keymap: KeymapHandle::default(),
+            prefs,
+            profiles: ProfileStoreHandle::default(),
+            theme: ThemeHandle::default(),
+            language: LanguageHandle::default(),
+            vis_presets: VisPresetsHandle::default(),
+            workspace: WorkspaceHandle::default(),
+            generation: next_registry_gen(),
+            view: ViewHandle::default(),
+            selection: SelectionHandle::default(),
+            select_connected: SelectConnectedHandle::default(),
+            select_filter,
+            select_slots: SelectionSlotsHandle::default(),
+            online_drc: OnlineDrcHandle::default(),
+            tool_back: ToolBackHandle::default(),
+            layer_change: LayerChangeHandle::default(),
+            macro_rec: MacroHandle::default(),
+            relative_origin: RelativeOriginHandle::default(),
+            find_state: FindStateHandle::default(),
+        }
+    }
 }
 
 fn valid_id(id: &str) -> bool {
@@ -96,6 +204,11 @@ impl Registry {
         Registry::default()
     }
 
+    /// The command catalog; clone the handle into handlers that inspect registered commands.
+    pub fn catalog(&self) -> CommandCatalogHandle {
+        self.catalog.clone()
+    }
+
     /// The display unit state; clone the handle into handlers that write lengths.
     pub fn units(&self) -> UnitsHandle {
         self.units.clone()
@@ -104,6 +217,11 @@ impl Registry {
     /// The per-view appearance state; clone the handle into handlers that update view settings.
     pub fn appearance(&self) -> AppearanceHandle {
         self.appearance.clone()
+    }
+
+    /// The user colour theme store; clone the handle into handlers that manage or resolve themes.
+    pub fn theme_store(&self) -> ThemeStoreHandle {
+        self.theme_store.clone()
     }
 
     /// The keymap state; clone the handle into handlers that bind or unbind keys.
@@ -116,9 +234,15 @@ impl Registry {
         self.prefs.clone()
     }
 
+    /// The named preference profiles store; clone the handle into handlers that manage or switch profiles.
+    pub fn profiles(&self) -> ProfileStoreHandle {
+        self.profiles.clone()
+    }
+
     /// Replace the preferences handle (call before registering `prefs.*` commands, or use
     /// `self.prefs().attach(path)` to bind an existing handle to a file).
     pub fn set_prefs(&mut self, prefs: PrefsHandle) {
+        self.select_filter.attach_prefs(prefs.clone());
         self.prefs = prefs;
     }
 
@@ -132,11 +256,79 @@ impl Registry {
         self.language.clone()
     }
 
-    /// The editor view context; clone the handle into handlers that pan or zoom the viewport.
+    /// The layer visibility presets store; clone the handle into handlers that apply or save presets.
+    pub fn vis_presets(&self) -> VisPresetsHandle {
+        self.vis_presets.clone()
+    }
+
+    /// The workspace handle; clone into handlers that show panels or reset the layout.
+    pub fn workspace(&self) -> WorkspaceHandle {
+        self.workspace.clone()
+    }
+
+    /// Monotonic counter incremented whenever a command is registered.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The active canvas view handle; clone the handle into handlers that pan or zoom the view.
     pub fn view(&self) -> ViewHandle {
         self.view.clone()
     }
 
+    /// The active text-find session handle; clone the handle into `find.*` command handlers.
+    pub fn find_state(&self) -> FindStateHandle {
+        self.find_state.clone()
+    }
+
+    /// The active selection handle; clone the handle into handlers that read or update selection.
+    pub fn selection(&self) -> SelectionHandle {
+        self.selection.clone()
+    }
+
+    /// The selection memory slots handle; clone the handle into handlers that store or recall slots.
+    pub fn select_slots(&self) -> SelectionSlotsHandle {
+        self.select_slots.clone()
+    }
+
+    /// The progressive connected-copper selection state handle.
+    pub fn select_connected(&self) -> SelectConnectedHandle {
+        self.select_connected.clone()
+    }
+
+    /// The persistent selection filter handle; clone into pickers, tools, and select commands.
+    pub fn select_filter(&self) -> SelectFilterHandle {
+        self.select_filter.clone()
+    }
+
+    /// The per-session online DRC mode handle; clone into handlers or UI status readers.
+    pub fn online_drc(&self) -> OnlineDrcHandle {
+        self.online_drc.clone()
+    }
+
+    /// The tool step-back handle; clone into `tool.back` or attach an active tool stack.
+    pub fn tool_back(&self) -> ToolBackHandle {
+        self.tool_back.clone()
+    }
+
+    /// The active-layer change callback handle; notified when `layer.*` commands change the layer.
+    pub fn layer_change(&self) -> LayerChangeHandle {
+        self.layer_change.clone()
+    }
+
+    /// The macro recorder handle; clone into `EditorState::attach_macro` or `macro.*` commands.
+    pub fn macro_rec(&self) -> MacroHandle {
+        self.macro_rec.clone()
+    }
+
+    /// The relative (local) coordinate origin handle; clone into `origin.relative_set` or UI readouts.
+    pub fn relative_origin(&self) -> RelativeOriginHandle {
+        self.relative_origin.clone()
+    }
+
+    pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
+        self.macro_rec = handle;
+    }
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
     pub fn register(&mut self, spec: CommandSpec, handler: Handler) -> Result<(), String> {
         self.register_with(spec, handler, None)
@@ -155,7 +347,9 @@ impl Registry {
             self.aliases.insert(a.clone(), spec.id.clone());
         }
         let palette = crate::palette::PaletteEntry::new(&spec);
+        self.catalog.insert(&spec);
         self.entries.insert(spec.id.clone(), Entry { spec, palette, handler, enabled });
+        self.generation = next_registry_gen();
         Ok(())
     }
 
@@ -225,6 +419,7 @@ impl Registry {
             };
             return self.invoke(engine, &last.id, last.params);
         }
+        let _invoke_guard = self.macro_rec.enter_invoke();
         // The command is one commit scope: its operations are one history entry titled with the
         // command, or none (rolled back) when it fails.
         // The entry is titled with the command's title and its canonical tl line, so two runs of
@@ -252,8 +447,14 @@ impl Registry {
             }
         }
         if !reply.is_error {
+            if !e.spec.id.starts_with("macro.") {
+                self.macro_rec.record_line(&line);
+            }
             if matches!(e.spec.id.as_str(), "board.open" | "board.new") {
                 self.repeat.clear();
+                self.select_connected.clear();
+                self.select_slots.clear();
+                self.selection.clear();
             } else if !e.spec.read_only && crate::repeat::is_repeatable(&e.spec.id) {
                 self.repeat.record(&e.spec.id, &bound);
             }

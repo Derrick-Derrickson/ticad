@@ -1,8 +1,13 @@
 //! Headless editor state holding view, selection, and the active-tool stack (ARCH_UI_006).
 //! Independent of egui/winit so agents and tests drive it directly.
 
-pub use crate::selection::Selection;
-use crate::tool::{Input, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
+pub use crate::macro_rec::MacroHandle;
+pub use crate::online_drc::OnlineDrcHandle;
+pub use crate::origin::RelativeOriginHandle;
+pub use crate::select_slots::SelectionSlots;
+pub use crate::selection::{Selection, SelectionHandle};
+use crate::snap::{SnapContext, SnapResult, Snapper};
+use crate::tool::{Input, MouseButton, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
 pub use crate::view::ViewState;
 use ticad_core::Snapshot;
 
@@ -15,13 +20,41 @@ pub enum RuleMode {
     Ignore,
 }
 
+impl RuleMode {
+    /// Parse an online DRC mode name (`"block"`, `"highlight"`, or `"ignore"`).
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "block" => Ok(Self::Block),
+            "highlight" => Ok(Self::Highlight),
+            "ignore" => Ok(Self::Ignore),
+            other => Err(format!(
+                "unknown online DRC mode '{other}' (expected block, highlight, or ignore)"
+            )),
+        }
+    }
+
+    /// Canonical lowercase identifier for this mode.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Block => "block",
+            Self::Highlight => "highlight",
+            Self::Ignore => "ignore",
+        }
+    }
+}
+
 /// Headless editor state: view, selection, active tool stack, and rule mode.
 #[derive(Default)]
 pub struct EditorState {
     pub view: ViewState,
     pub selection: Selection,
+    pub select_slots: SelectionSlots,
     pub tools: ToolStack,
-    pub rule_mode: RuleMode,
+    pub snapper: Snapper,
+    online_drc: OnlineDrcHandle,
+    macro_rec: MacroHandle,
+    relative_origin: RelativeOriginHandle,
+    shared_selection: Option<SelectionHandle>,
     last_command: Option<ToolCommand>,
 }
 
@@ -59,7 +92,40 @@ impl EditorState {
 
     /// Dispatch an abstract input event to the active tool.
     pub fn on_input(&mut self, input: &Input, snapshot: &Snapshot) -> ToolStep {
+        if self.macro_rec.is_recording() {
+            match input {
+                Input::Point(point) => self.macro_rec.record_point(*point),
+                Input::PointerDown {
+                    point,
+                    button: MouseButton::Left,
+                    ..
+                } => self.macro_rec.record_point(*point),
+                _ => {}
+            }
+        }
+        let prev_sel_rev = if self.macro_rec.is_recording() {
+            self.shared_selection
+                .as_ref()
+                .map(|s| s.with(|sel| sel.revision()))
+        } else {
+            None
+        };
         let step = self.tools.on_input(input, snapshot);
+        if let (Some(sel), Some(prev)) = (&self.shared_selection, prev_sel_rev)
+            && self.macro_rec.is_recording()
+        {
+            let (rev, items) = sel.with(|s| (s.revision(), s.items().to_vec()));
+            if rev != prev {
+                let line = if items.is_empty() {
+                    "select.set".to_string()
+                } else if items.len() == 1 {
+                    format!("select.set {}", crate::tl::quote(&items[0]))
+                } else {
+                    format!("select.set {}", crate::tl::quote(&items.join(" ")))
+                };
+                self.macro_rec.record_line(&line);
+            }
+        }
         self.record_commands(&step);
         step
     }
@@ -78,6 +144,16 @@ impl EditorState {
         step
     }
 
+    /// Remove the last point or segment of the active tool without cancelling it (`tool.back`).
+    pub fn step_back(&mut self) -> ToolStep {
+        self.tools.step_back()
+    }
+
+    /// Current status bar hint line from the active tool (UIG-058).
+    pub fn status_hint(&self) -> Option<String> {
+        self.tools.status_hint()
+    }
+
     /// Pure-data preview geometry from the currently active tool.
     pub fn preview(&self) -> Overlay {
         self.tools.preview()
@@ -91,9 +167,15 @@ impl EditorState {
         self.tools.active_id()
     }
 
-    /// Reconcile editor state (including selection) against a newly committed snapshot.
-    /// Returns `true` if the selection changed.
+    /// Whether the currently active tool reports an operation in progress.
+    pub fn operation_in_progress(&self) -> bool {
+        self.tools.operation_in_progress()
+    }
+
+    /// Reconcile editor state (including selection and memory slots) against a newly committed
+    /// snapshot. Returns `true` if the selection changed.
     pub fn sync_snapshot(&mut self, snapshot: &Snapshot) -> bool {
+        self.select_slots.reconcile_snapshot(snapshot);
         self.selection.reconcile(snapshot)
     }
 
@@ -102,9 +184,72 @@ impl EditorState {
         self.last_command.as_ref()
     }
 
+    /// Active online DRC enforcement mode (REQ_RUL_172).
+    pub fn rule_mode(&self) -> RuleMode {
+        self.online_drc.get()
+    }
+
+    /// Set the active online DRC enforcement mode (REQ_RUL_172).
+    pub fn set_rule_mode(&self, mode: RuleMode) {
+        self.online_drc.set(mode);
+    }
+
+    /// Attach a shared [`OnlineDrcHandle`] (e.g. from [`crate::Registry::online_drc`]) so
+    /// `drc.online_mode` commands and `EditorState::check_step` share one source of truth.
+    pub fn attach_online_drc(&mut self, handle: OnlineDrcHandle) {
+        self.online_drc = handle;
+    }
+
+    /// Shared handle for the active online DRC mode.
+    pub fn online_drc(&self) -> OnlineDrcHandle {
+        self.online_drc.clone()
+    }
+
+    /// Attach a shared [`MacroHandle`] so tool point inputs are recorded when `macro.record` is active.
+    pub fn attach_macro(&mut self, handle: MacroHandle) {
+        self.macro_rec = handle;
+    }
+
+    /// Attach the shared [`SelectionHandle`] so pointer picks in the active tool are recorded as
+    /// replayable `select.set` lines when `macro.record` is active.
+    pub fn attach_selection(&mut self, handle: SelectionHandle) {
+        self.shared_selection = Some(handle);
+    }
+
+    /// Shared handle for the macro recorder.
+    pub fn macro_rec(&self) -> MacroHandle {
+        self.macro_rec.clone()
+    }
+
+    /// Attach a shared [`RelativeOriginHandle`] so `origin.relative_set` and UI readouts share one origin.
+    pub fn attach_relative_origin(&mut self, handle: RelativeOriginHandle) {
+        self.relative_origin = handle;
+    }
+
+    /// Shared handle for the relative coordinate origin.
+    pub fn relative_origin(&self) -> RelativeOriginHandle {
+        self.relative_origin.clone()
+    }
+
+    /// Snap a raw board point through the editor's [`Snapper`] (ARCH_UI_007).
+    pub fn snap(&self, raw: ticad_model::units::Point, context: &SnapContext, snapshot: &Snapshot) -> SnapResult {
+        self.snapper.snap(raw, context, snapshot)
+    }
+
+    /// Check an interactive edit step against design rules under the active mode (REQ_RUL_172).
+    pub fn check_step(
+        &self,
+        step: &crate::online_drc::EditStep,
+        snapshot: &Snapshot,
+    ) -> crate::online_drc::StepOutcome {
+        crate::online_drc::check_step(self.online_drc.get(), step, snapshot)
+    }
+
     fn record_commands(&mut self, step: &ToolStep) {
-        if let Some(cmd) = step.commands.last() {
-            self.last_command = Some(cmd.clone());
+        for cmd in &step.commands {
+            if !cmd.id.starts_with("select.") {
+                self.last_command = Some(cmd.clone());
+            }
         }
     }
 }

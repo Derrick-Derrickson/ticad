@@ -405,6 +405,16 @@ impl Resolver {
         };
         pad_to_polys(&grown)
     }
+
+    /// Board-level minimum solder mask web width (in nm).
+    pub fn min_mask_web(&self, b: &Board) -> Nm {
+        b.rules.min_mask_web
+    }
+
+    /// Board-level solder mask-to-copper clearance (in nm).
+    pub fn mask_to_copper_clearance(&self, b: &Board) -> Nm {
+        b.rules.mask_to_copper_clearance
+    }
 }
 
 /// Solder mask opening polygons of `item` (pad or via) on `side`.
@@ -415,4 +425,14 @@ pub fn mask_opening(board: &Board, item: ItemRef, side: Side) -> Polys {
 /// Solder paste opening polygons of `pad` on `side`.
 pub fn paste_opening(board: &Board, pad: ItemRef, side: Side) -> Polys {
     Resolver::new(board).paste_opening(board, pad, side)
+}
+
+/// Board-level minimum solder mask web width (in nm).
+pub fn min_mask_web(board: &Board) -> Nm {
+    Resolver::new(board).min_mask_web(board)
+}
+
+/// Board-level solder mask-to-copper clearance (in nm).
+pub fn mask_to_copper_clearance(board: &Board) -> Nm {
+    Resolver::new(board).mask_to_copper_clearance(board)
 }

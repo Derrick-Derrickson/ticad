@@ -1,0 +1,211 @@
+//! Numeric move and rotate commands: `edit.move`, `edit.rotate`, `edit.rotate_by`
+//! (T2.438, REQ_BRD_089, REQ_BRD_091, REQ_BRD_092).
+
+use super::object::{resolve, Target};
+use super::reply;
+use crate::context::{ContextSpec, SelectionState};
+use crate::rotation::{rotation_step, RotationContext};
+use crate::selection::SelectionHandle;
+use crate::{CommandSpec, ParamSpec, ParamType, Registry};
+use std::collections::HashSet;
+use ticad_engine::command::Value;
+use ticad_engine::transform::{
+    move_items, parse_move_target_with_unit, rotate_by_increment, rotate_items, RotateDirection,
+    RotatePivot,
+};
+use ticad_engine::{Engine, EngineError};
+
+pub(super) fn resolve_uuids(
+    e: &Engine,
+    selection: &SelectionHandle,
+    raw_items: &str,
+) -> Result<Vec<String>, EngineError> {
+    let tokens: Vec<&str> = raw_items
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|s| !s.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        let sel = selection.items();
+        if sel.is_empty() {
+            return Err(EngineError(
+                "nothing selected; select objects or pass their UUIDs or references".into(),
+            ));
+        }
+        return Ok(sel);
+    }
+    let b = e.board()?;
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(tokens.len());
+    for tok in tokens {
+        match resolve(b, tok).map_err(EngineError)? {
+            Target::Object(r) => {
+                if seen.insert(r.uuid.clone()) {
+                    out.push(r.uuid);
+                }
+            }
+            _ => return Err(EngineError(format!("'{tok}' is not a board object"))),
+        }
+    }
+    Ok(out)
+}
+
+fn parse_pivot(raw: &str) -> Result<RotatePivot, EngineError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "origin" => Ok(RotatePivot::Origin),
+        "centre" | "center" => Ok(RotatePivot::Centre),
+        other => Err(EngineError(format!(
+            "about must be 'origin' or 'centre', not '{other}'"
+        ))),
+    }
+}
+
+fn parse_direction(raw: &str) -> Result<RotateDirection, EngineError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "cw" | "clockwise" => Ok(RotateDirection::Cw),
+        "" | "ccw" | "counter-clockwise" | "counterclockwise" => Ok(RotateDirection::Ccw),
+        other => Err(EngineError(format!(
+            "direction must be 'cw' or 'ccw', not '{other}'"
+        ))),
+    }
+}
+
+pub fn register(r: &mut Registry) -> Result<(), String> {
+    let ctx = ContextSpec {
+        selection: SelectionState::NonEmpty,
+        ..Default::default()
+    };
+
+    let sel_move = r.selection();
+    let units_move = r.units();
+    let mut s = CommandSpec::new("edit.move", "Move selection numerically");
+    s.description = "Move the selected objects to an absolute position (X,Y or R<ANGLE) or by a relative offset (+DX,+DY or +R<ANGLE).".into();
+    s.keywords = vec![
+        "move".into(),
+        "offset".into(),
+        "polar".into(),
+        "cartesian".into(),
+        "translate".into(),
+    ];
+    s.menu = Some("Edit/Move".into());
+    s.mcp_name = Some("edit_move".into());
+    s.example = Some("edit.move +5,+0 items=U1".into());
+    s.context = Some(ctx.clone());
+    s.acts_on_selection = true;
+    s.params = vec![
+        ParamSpec::required("target", ParamType::Text)
+            .doc("Target coordinates: X,Y (absolute), +DX,+DY (relative Cartesian), or +R<ANGLE (relative polar)."),
+        ParamSpec::optional("relative", ParamType::Bool, Value::Bool(false))
+            .doc("Treat unprefixed coordinates as a relative offset (default false)."),
+        ParamSpec::optional("items", ParamType::Text, Value::Text(String::new()))
+            .rest()
+            .doc("Optional space-separated object UUIDs or footprint references (defaults to the current selection)."),
+    ];
+    r.register(
+        s,
+        Box::new(move |e, p| {
+            let res = (|| {
+                let uuids = resolve_uuids(e, &sel_move, p.str("items").unwrap_or(""))?;
+                let target = parse_move_target_with_unit(
+                    p.str("target").unwrap_or(""),
+                    p.bool("relative").unwrap_or(false),
+                    units_move.get().unit,
+                )?;
+                let snap = e.snapshot()?;
+                let ops = move_items(&snap, &uuids, target)?;
+                let n = ops.len();
+                e.apply(ops)?;
+                Ok(format!("moved {n} object(s)"))
+            })();
+            reply(res)
+        }),
+    )?;
+
+    let sel_rot = r.selection();
+    let prefs_rot = r.prefs();
+    let mut s = CommandSpec::new("edit.rotate", "Rotate selection");
+    s.description = "Rotate the selected objects clockwise or counter-clockwise by the configured rotation increment.".into();
+    s.keywords = vec![
+        "rotate".into(),
+        "turn".into(),
+        "cw".into(),
+        "ccw".into(),
+        "increment".into(),
+    ];
+    s.menu = Some("Edit/Rotate".into());
+    s.mcp_name = Some("edit_rotate".into());
+    s.example = Some("edit.rotate cw items=U1".into());
+    s.context = Some(ctx.clone());
+    s.acts_on_selection = true;
+    s.params = vec![
+        ParamSpec::optional("direction", ParamType::Text, Value::Text("ccw".into()))
+            .doc("Rotation direction: 'cw' (clockwise) or 'ccw' (counter-clockwise, default)."),
+        ParamSpec::optional("about", ParamType::Text, Value::Text("origin".into()))
+            .doc("Pivot: 'origin' (each item's own origin, default) or 'centre' (selection bounding-box centre)."),
+        ParamSpec::optional("items", ParamType::Text, Value::Text(String::new()))
+            .rest()
+            .doc("Optional space-separated object UUIDs or footprint references (defaults to the current selection)."),
+    ];
+    r.register(
+        s,
+        Box::new(move |e, p| {
+            let res = (|| {
+                let uuids = resolve_uuids(e, &sel_rot, p.str("items").unwrap_or(""))?;
+                let dir = parse_direction(p.str("direction").unwrap_or("ccw"))?;
+                let pivot = parse_pivot(p.str("about").unwrap_or("origin"))?;
+                let place_step = rotation_step(&prefs_rot, RotationContext::Placement);
+                let gfx_step = rotation_step(&prefs_rot, RotationContext::Graphics);
+                let snap = e.snapshot()?;
+                let ops = rotate_by_increment(&snap, &uuids, dir, place_step, gfx_step, pivot)?;
+                let n = ops.len();
+                e.apply(ops)?;
+                Ok(format!("rotated {n} object(s)"))
+            })();
+            reply(res)
+        }),
+    )?;
+
+    let sel_rot_by = r.selection();
+    let mut s = CommandSpec::new("edit.rotate_by", "Rotate selection by angle");
+    s.description = "Rotate the selected objects by an entered angle in degrees about each item's own origin or the selection centre.".into();
+    s.keywords = vec![
+        "rotate".into(),
+        "angle".into(),
+        "origin".into(),
+        "centre".into(),
+    ];
+    s.menu = Some("Edit/Rotate by angle".into());
+    s.mcp_name = Some("edit_rotate_by".into());
+    s.example = Some("edit.rotate_by 90 about=origin items=U1".into());
+    s.context = Some(ctx);
+    s.acts_on_selection = true;
+    s.params = vec![
+        ParamSpec::required("angle", ParamType::Angle)
+            .unit("deg")
+            .doc("Rotation angle in degrees (positive = counter-clockwise)."),
+        ParamSpec::optional("about", ParamType::Text, Value::Text("origin".into()))
+            .doc("Pivot: 'origin' (each item's own origin, default) or 'centre' (selection bounding-box centre)."),
+        ParamSpec::optional("items", ParamType::Text, Value::Text(String::new()))
+            .rest()
+            .doc("Optional space-separated object UUIDs or footprint references (defaults to the current selection)."),
+    ];
+    r.register(
+        s,
+        Box::new(move |e, p| {
+            let res = (|| {
+                let uuids = resolve_uuids(e, &sel_rot_by, p.str("items").unwrap_or(""))?;
+                let angle = p
+                    .num("angle")
+                    .ok_or_else(|| EngineError("missing angle".into()))?;
+                let pivot = parse_pivot(p.str("about").unwrap_or("origin"))?;
+                let snap = e.snapshot()?;
+                let ops = rotate_items(&snap, &uuids, angle, pivot)?;
+                let n = ops.len();
+                e.apply(ops)?;
+                Ok(format!("rotated {n} object(s) by {angle} deg"))
+            })();
+            reply(res)
+        }),
+    )?;
+
+    Ok(())
+}

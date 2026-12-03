@@ -387,11 +387,25 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
         if let Some(v) = setup.child("pad_to_mask_clearance") {
             std::sync::Arc::make_mut(&mut b.rules).pad_to_mask = mm(v.arg(0));
         }
+        if let Some(v) = setup.child("solder_mask_min_width") {
+            std::sync::Arc::make_mut(&mut b.rules).min_mask_web = mm(v.arg(0)).max(0);
+        }
         if let Some(v) = setup.child("pad_to_paste_clearance") {
             std::sync::Arc::make_mut(&mut b.rules).pad_to_paste = mm(v.arg(0));
         }
         if let Some(r) = setup.child_f64("pad_to_paste_clearance_ratio") {
             std::sync::Arc::make_mut(&mut b.rules).pad_to_paste_ratio = r;
+        }
+        if let Some(t) = setup.child("tenting") {
+            let r = std::sync::Arc::make_mut(&mut b.rules);
+            let side = |name: &str| -> bool {
+                match t.child_str(name) {
+                    Some(v) => v == "yes",
+                    None => t.args().iter().any(|a| a.as_str() == Some(name)),
+                }
+            };
+            r.tent_vias_front = side("front");
+            r.tent_vias_back = side("back");
         }
     }
 
@@ -1126,6 +1140,10 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
     set(&mut std::sync::Arc::make_mut(&mut b.rules).min_hole_to_hole, m.hole_to_hole);
     set(&mut std::sync::Arc::make_mut(&mut b.rules).min_annular_ring, m.annular_ring);
     set(&mut std::sync::Arc::make_mut(&mut b.rules).min_silk_clearance, m.silk_clearance);
+    if b.rules.min_mask_web == 0 {
+        set(&mut std::sync::Arc::make_mut(&mut b.rules).min_mask_web, m.solder_mask_min_width);
+    }
+    set(&mut std::sync::Arc::make_mut(&mut b.rules).mask_to_copper_clearance, m.solder_mask_to_copper_clearance);
     if let Some(n) = m.resolved_spokes {
         std::sync::Arc::make_mut(&mut b.rules).min_resolved_spokes = n;
     }
@@ -1159,5 +1177,74 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
         r.track_width = d.track_width.unwrap_or(r.track_width);
         r.via_size = d.via_diameter.unwrap_or(r.via_size);
         r.via_drill = d.via_drill.unwrap_or(r.via_drill);
+    }
+    b.sizes.track_widths = s.track_widths.iter().map(|w| mm(*w)).collect();
+    b.sizes.via_sizes = s
+        .via_dimensions
+        .iter()
+        .map(|(d, r)| crate::defaults::ViaSize { diameter: mm(*d), drill: mm(*r) })
+        .collect();
+    b.sizes.diff_pair_dimensions = s
+        .diff_pair_dimensions
+        .iter()
+        .map(|(w, g, vg)| crate::defaults::DiffPairSize { width: mm(*w), gap: mm(*g), via_gap: mm(*vg) })
+        .collect();
+    let apply_cls = |dst: &mut crate::defaults::LayerClassDefaults, src: &ticad_project::ProLayerClassDefaults| {
+        if let Some(w) = src.line_width {
+            dst.line_width = mm(w);
+        }
+        if let Some(h) = src.text_size_v {
+            dst.text_size.0 = mm(h);
+        }
+        if let Some(w) = src.text_size_h {
+            dst.text_size.1 = mm(w);
+        }
+        if let Some(t) = src.text_thickness {
+            dst.text_thickness = mm(t);
+        }
+        if let Some(i) = src.italic {
+            dst.italic = i;
+        }
+        if let Some(u) = src.keep_upright {
+            dst.keep_upright = u;
+        }
+    };
+    apply_cls(&mut b.text_graphic_defaults.copper, &s.text_graphic_defaults.copper);
+    apply_cls(&mut b.text_graphic_defaults.silk, &s.text_graphic_defaults.silk);
+    apply_cls(&mut b.text_graphic_defaults.fab, &s.text_graphic_defaults.fab);
+    apply_cls(&mut b.text_graphic_defaults.other, &s.text_graphic_defaults.other);
+    if let Some(w) = s.text_graphic_defaults.courtyard_line_width {
+        b.text_graphic_defaults.courtyard_line_width = mm(w);
+    }
+    if let Some(w) = s.text_graphic_defaults.board_outline_line_width {
+        b.text_graphic_defaults.board_outline_line_width = mm(w);
+    }
+    let d = &s.dim_defaults;
+    if let Some(u) = d.unit {
+        b.dim_defaults.unit = match u {
+            0 => crate::numeric::LengthUnit::In,
+            1 => crate::numeric::LengthUnit::Mil,
+            // 2 = Mm, 3 = Automatic in KiCad's DIM_UNITS_MODE.
+            _ => crate::numeric::LengthUnit::Mm,
+        };
+    }
+    if let Some(p) = d.precision
+        && (0..=9).contains(&p)
+    {
+        let p = p as u32;
+        b.dim_defaults.precision = Some(if p > 5 { p - 4 } else { p });
+    }
+    if let Some(a) = d.arrow_length_nm {
+        b.dim_defaults.arrow_size = a;
+    }
+    if let Some(e) = d.extension_offset_nm {
+        b.dim_defaults.ext_offset = e;
+    }
+    if let Some(k) = d.keep_text_aligned {
+        b.dim_defaults.text_orientation = if k {
+            crate::annot::TextOrientation::Aligned
+        } else {
+            crate::annot::TextOrientation::Horizontal
+        };
     }
 }

@@ -27,12 +27,17 @@ struct Params {
     rule_min: array<vec4<f32>, 8>,
 };
 
+struct OutBuf {
+    count: atomic<u32>,
+    _pad: u32,
+    pairs: array<vec2<u32>>,
+};
+
 @group(0) @binding(0) var<storage, read> caps: array<Cap>;
 @group(0) @binding(1) var<storage, read> cell_start: array<u32>;
 @group(0) @binding(2) var<storage, read> cell_items: array<u32>;
 @group(0) @binding(3) var<uniform> P: Params;
-@group(0) @binding(4) var<storage, read_write> out: array<vec2<u32>>;
-@group(0) @binding(5) var<storage, read_write> out_count: atomic<u32>;
+@group(0) @binding(4) var<storage, read_write> out: OutBuf;
 
 fn pt_seg(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     let ab = b - a;
@@ -93,8 +98,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     m = m & (m - 1u);
                 }
                 if (g < thr + P.margin) {
-                    let slot = atomicAdd(&out_count, 1u);
-                    if (slot < P.capacity) { out[slot] = vec2<u32>(i, j); }
+                    let slot = atomicAdd(&out.count, 1u);
+                    if (slot < P.capacity) { out.pairs[slot] = vec2<u32>(i, j); }
                 }
             }
         }

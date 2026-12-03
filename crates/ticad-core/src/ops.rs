@@ -90,6 +90,10 @@ pub enum BoardPart {
     Origins(ticad_model::layerdefs::Origins),
     /// The ordered board grid list and active grid (REQ_UI_043, REQ_BRD_068).
     Grids(ticad_model::grid::GridList),
+    /// Predefined track widths, via sizes and differential-pair dimensions (REQ_BRD_072).
+    Sizes(ticad_model::defaults::PredefinedSizes),
+    /// Per-layer-class text and graphics defaults (REQ_BRD_073).
+    TextGraphicDefaults(ticad_model::defaults::TextGraphicDefaults),
 }
 
 impl BoardPart {
@@ -103,6 +107,8 @@ impl BoardPart {
             BoardPart::LayerPairs(_) => "layer_pairs",
             BoardPart::Origins(_) => "origins",
             BoardPart::Grids(_) => "grids",
+            BoardPart::Sizes(_) => "sizes",
+            BoardPart::TextGraphicDefaults(_) => "text_graphic_defaults",
         }
     }
 }
@@ -116,6 +122,8 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::LayerPairs(p) => BoardPart::LayerPairs(std::mem::replace(&mut b.layer_pairs, p)),
         BoardPart::Origins(o) => BoardPart::Origins(std::mem::replace(&mut b.origins, o)),
         BoardPart::Grids(g) => BoardPart::Grids(std::mem::replace(&mut b.grids, g)),
+        BoardPart::Sizes(s) => BoardPart::Sizes(std::mem::replace(&mut b.sizes, s)),
+        BoardPart::TextGraphicDefaults(d) => BoardPart::TextGraphicDefaults(std::mem::replace(&mut b.text_graphic_defaults, d)),
     }
 }
 
@@ -130,14 +138,14 @@ pub enum FlipAxis {
 
 impl FlipAxis {
     /// The mirror of an absolute point about `origin`.
-    fn mirror(self, p: Point, origin: Point) -> Point {
+    pub fn mirror(self, p: Point, origin: Point) -> Point {
         match self {
             FlipAxis::LeftRight => Point::new(2 * origin.x - p.x, p.y),
             FlipAxis::TopBottom => Point::new(p.x, 2 * origin.y - p.y),
         }
     }
     /// The absolute angle of a footprint or pad after the mirror.
-    fn angle(self, a: f64) -> f64 {
+    pub fn angle(self, a: f64) -> f64 {
         norm_angle(match self {
             FlipAxis::LeftRight => 180.0 - a,
             FlipAxis::TopBottom => -a,
@@ -146,7 +154,7 @@ impl FlipAxis {
     /// The angle of a text (a footprint text or a field) after the mirror. KiCad flips texts with
     /// its own rule, the reverse of the footprint's: left-right gives -a and top-bottom 180 - a.
     /// KiCad stores a keep-upright text's angle modulo 180, so those compare modulo 180.
-    fn text_angle(self, a: f64) -> f64 {
+    pub fn text_angle(self, a: f64) -> f64 {
         norm_angle(match self {
             FlipAxis::LeftRight => -a,
             FlipAxis::TopBottom => 180.0 - a,
@@ -156,13 +164,13 @@ impl FlipAxis {
 
 /// A point in the own frame of a footprint or pad (its origin, its angle). Either mirror maps the
 /// frame's (x, y) to (x, -y): the mirrored frame is the same frame turned by the new angle.
-fn flip_local(p: Point) -> Point {
+pub fn flip_local(p: Point) -> Point {
     Point::new(p.x, -p.y)
 }
 
 /// Chamfer corners after the flip. The pad's own frame is mirrored top-bottom, so the top and
 /// bottom corners trade places: top_left and bottom_left, top_right and bottom_right.
-fn flip_corners(c: u8) -> u8 {
+pub fn flip_corners(c: u8) -> u8 {
     ((c & (CORNER_TL | CORNER_TR)) << 2) | ((c & (CORNER_BL | CORNER_BR)) >> 2)
 }
 
@@ -262,7 +270,10 @@ impl std::fmt::Display for OpError {
 }
 impl std::error::Error for OpError {}
 
-pub use ticad_model::uuids::{new_uuid, set_uuid_sequence, uuid_sequence, with_uuid_sequence};
+pub use ticad_model::uuids::{
+    capture_uuid_sequence, new_uuid, set_uuid_sequence, uuid_sequence,
+    with_captured_uuid_sequence, with_uuid_sequence, UuidSequence,
+};
 
 /// Apply one op, returning its inverse.
 pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
@@ -378,6 +389,9 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             }
             for g in f.graphics.iter_mut() {
                 transform_graphic(g, &xf, delta);
+            }
+            for fl in &mut f.fields {
+                fl.style.angle = norm_angle(fl.style.angle + delta);
             }
             f.pos = pos;
             f.angle = norm_angle(angle);
@@ -926,6 +940,36 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "rules.min_hole_to_hole" => length!(std::sync::Arc::make_mut(&mut b.rules).min_hole_to_hole),
         "rules.min_annular_ring" => length!(std::sync::Arc::make_mut(&mut b.rules).min_annular_ring),
         "rules.pad_to_mask" => length!(std::sync::Arc::make_mut(&mut b.rules).pad_to_mask),
+        "rules.min_mask_web" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            if n < 0 {
+                return Err(bad("minimum mask web must be non-negative"));
+            }
+            Value::Length(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).min_mask_web, n))
+        }
+        "rules.mask_to_copper_clearance" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            if n < 0 {
+                return Err(bad("mask-to-copper clearance must be non-negative"));
+            }
+            Value::Length(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).mask_to_copper_clearance, n))
+        }
+        "rules.pad_to_paste" => length!(std::sync::Arc::make_mut(&mut b.rules).pad_to_paste),
+        "rules.pad_to_paste_ratio" => {
+            let Value::Float(r) = value else { return Err(bad("expected a number")) };
+            if !r.is_finite() || !(-1.0..=1.0).contains(&r) {
+                return Err(bad("paste clearance ratio must be between -1.0 and 1.0"));
+            }
+            Value::Float(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).pad_to_paste_ratio, r))
+        }
+        "rules.tent_vias_front" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            Value::Bool(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).tent_vias_front, v))
+        }
+        "rules.tent_vias_back" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            Value::Bool(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).tent_vias_back, v))
+        }
         "rules.min_silk_clearance" => length!(std::sync::Arc::make_mut(&mut b.rules).min_silk_clearance),
         "board.thickness" => {
             let Value::Length(n) = value else { return Err(bad("expected a length")) };
@@ -940,6 +984,10 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             Value::Str(std::mem::replace(&mut b.stack.copper_finish, text))
         }
         "stack.via_plating" => length!(b.stack.via_plating),
+        "stack.symmetric" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            Value::Bool(std::mem::replace(&mut b.stack.symmetric, v))
+        }
         // The board's custom design rules (`.kicad_dru` text), replaced as a whole.
         "rules.custom_text" => {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
@@ -998,6 +1046,8 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "dimension.arrow_size" => length!(b.dim_defaults.arrow_size),
         "dimension.text_size" => length!(b.dim_defaults.text_size),
         "dimension.text_offset" => length!(b.dim_defaults.text_offset),
+        "dimension.ext_offset" => length!(b.dim_defaults.ext_offset),
+        p if p.starts_with("defaults.") => apply_tg_default(b, p, value)?,
         "sheet.size" => {
             let Value::Str(s) = value else { return Err(bad("expected text")) };
             let next = ticad_model::sheet::Sheet::parse(&s).map_err(|e| bad(&e))?;
@@ -1024,9 +1074,71 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
     Ok(Op::SetSetting { path: path.to_owned(), value: old })
 }
 
+/// Settings that touch no copper layers or copper-derived data (sheet, extents, mask/paste/tenting).
+pub(crate) fn is_non_copper_setting(path: &str) -> bool {
+    matches!(
+        path,
+        "sheet.size"
+            | "board.extents"
+            | "rules.pad_to_mask"
+            | "rules.min_mask_web"
+            | "rules.mask_to_copper_clearance"
+            | "rules.pad_to_paste"
+            | "rules.pad_to_paste_ratio"
+            | "rules.tent_vias_front"
+            | "rules.tent_vias_back"
+    )
+}
+
 /// The stack layer named by a `stack.<name>.thickness` setting path (the main slab's thickness).
 fn stack_layer_setting(path: &str) -> Option<&str> {
     path.strip_prefix("stack.")?.strip_suffix(".thickness").filter(|n| !n.is_empty())
+}
+
+fn apply_tg_default(b: &mut Board, path: &str, value: Value) -> Result<Value, OpError> {
+    let bad = |msg: &str| OpError(format!("set {path}: {msg}"));
+    let d = &mut b.text_graphic_defaults;
+    if path == "defaults.courtyard.line_width" {
+        let Value::Length(n) = value else { return Err(bad("expected a length")) };
+        return Ok(Value::Length(std::mem::replace(&mut d.courtyard_line_width, n)));
+    }
+    if path == "defaults.board_outline.line_width" {
+        let Value::Length(n) = value else { return Err(bad("expected a length")) };
+        return Ok(Value::Length(std::mem::replace(&mut d.board_outline_line_width, n)));
+    }
+    let rest = path.strip_prefix("defaults.").ok_or_else(|| bad("unknown setting"))?;
+    let (cls_name, field) = rest.split_once('.').ok_or_else(|| bad("unknown setting"))?;
+    let cls = match cls_name {
+        "copper" => &mut d.copper,
+        "silk" => &mut d.silk,
+        "fab" => &mut d.fab,
+        "other" => &mut d.other,
+        _ => return Err(bad("unknown layer class")),
+    };
+    Ok(match field {
+        "line_width" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            Value::Length(std::mem::replace(&mut cls.line_width, n))
+        }
+        "text_size" => {
+            let Value::Size(h, w) = value else { return Err(bad("expected a size")) };
+            let old = std::mem::replace(&mut cls.text_size, (h, w));
+            Value::Size(old.0, old.1)
+        }
+        "text_thickness" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            Value::Length(std::mem::replace(&mut cls.text_thickness, n))
+        }
+        "italic" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a bool")) };
+            Value::Bool(std::mem::replace(&mut cls.italic, v))
+        }
+        "keep_upright" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a bool")) };
+            Value::Bool(std::mem::replace(&mut cls.keep_upright, v))
+        }
+        _ => return Err(bad("unknown setting")),
+    })
 }
 
 pub fn norm_angle(a: f64) -> f64 {

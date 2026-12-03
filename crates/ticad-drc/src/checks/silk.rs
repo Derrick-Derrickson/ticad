@@ -1,12 +1,62 @@
-//! Silkscreen checks, after KiCad: silk clipped by the board edge (`silk_edge_clearance`) and
-//! silk over a solder mask opening (`silk_over_copper`).
+//! Silkscreen checks, after KiCad: silk over a solder mask opening or exposed copper
+//! (`silk_over_copper`, REQ_RUL_086) and silk-to-silk clearance (`silk_overlap`, REQ_RUL_087).
 
-use ticad_model::annot::vars::{resolved_graphic, resolved_text};
+use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{par_chunks, Violation};
+use ticad_geom::contour::{pt_in_bodies, Body};
 use ticad_geom::par::{one_task, Cancelled, NoCtx, TaskCtx};
-use ticad_geom::prim::{gap, pt_in_poly, Prim, P};
+use ticad_geom::prim::{gap, Prim, P};
 use ticad_geom::ItemRef;
+use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::*;
+
+/// Silkscreen over solder mask opening or exposed copper check (REQ_RUL_086).
+pub struct SilkOverCopperCheck;
+
+impl Check for SilkOverCopperCheck {
+    fn id(&self) -> &'static str {
+        "silk_over_copper"
+    }
+
+    fn unit(&self) -> Unit {
+        Unit::Board
+    }
+
+    fn run(&self, ctx: &Ctx<'_>, scope: Region) -> Vec<Violation> {
+        self.run_in(ctx, scope).expect("no cancellation")
+    }
+
+    fn run_in(&self, ctx: &Ctx<'_>, _scope: Region) -> Result<Vec<Violation>, Cancelled> {
+        silk_over_copper_in(ctx.board, ctx.task)
+    }
+}
+
+/// Silk-to-silk clearance check, including reference designators (REQ_RUL_087).
+pub struct SilkClearanceCheck;
+
+impl Check for SilkClearanceCheck {
+    fn id(&self) -> &'static str {
+        "silk_overlap"
+    }
+
+    fn unit(&self) -> Unit {
+        Unit::Board
+    }
+
+    fn run(&self, ctx: &Ctx<'_>, scope: Region) -> Vec<Violation> {
+        self.run_in(ctx, scope).expect("no cancellation")
+    }
+
+    fn run_in(&self, ctx: &Ctx<'_>, _scope: Region) -> Result<Vec<Violation>, Cancelled> {
+        silk_clearance_in(ctx.board, ctx.task)
+    }
+}
+
+/// Registers silkscreen DRC checks.
+pub fn register(reg: &mut Registry) {
+    reg.register(SilkOverCopperCheck);
+    reg.register(SilkClearanceCheck);
+}
 
 /// Board graphics or texts per silk task. The chunks only bound the task length (T1.158: a task
 /// must stay well under the 50 ms the scheduler allows on the reference board); the outputs are
@@ -22,15 +72,12 @@ pub(crate) struct SilkItem {
     pub(crate) layer: LayerId,
     pub(crate) prims: Vec<Prim>,
     pub(crate) bbox: Rect,
+    pub(crate) is_text: bool,
+    pub(crate) parent: Option<u32>,
 }
 
 pub(crate) fn bbox_of(prims: &[Prim]) -> Rect {
     prims.iter().fold(Rect::EMPTY, |r, p| r.union(&p.bbox()))
-}
-
-/// Text in an outline font: ticad only has KiCad's stroke font, so its shape is unknown.
-fn outline_font(g: &Graphic) -> bool {
-    matches!(&g.geom, GraphicGeom::Text { face: Some(_), .. })
 }
 
 /// The silk items, in a fixed order (board graphics, board texts, then each footprint's graphics).
@@ -42,12 +89,19 @@ pub(crate) fn silk_items_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<SilkItem
         let mut out = Vec::new();
         for i in r {
             let g = &b.graphics[i];
-            if !silk(g.layer) || outline_font(g) {
+            if !silk(g.layer) {
                 continue;
             }
             let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, None, g));
             if !prims.is_empty() {
-                out.push(SilkItem { item: ItemRef::Graphic(i as u32), layer: g.layer, bbox: bbox_of(&prims), prims });
+                out.push(SilkItem {
+                    item: ItemRef::Graphic(i as u32),
+                    layer: g.layer,
+                    bbox: bbox_of(&prims),
+                    prims,
+                    is_text: matches!(g.geom, GraphicGeom::Text { .. }),
+                    parent: None,
+                });
             }
         }
         out
@@ -61,7 +115,14 @@ pub(crate) fn silk_items_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<SilkItem
             }
             let prims = ticad_geom::index::text_prims(&resolved_text(b, None, t));
             if !prims.is_empty() {
-                out.push(SilkItem { item: ItemRef::Text(i as u32), layer: t.layer, bbox: bbox_of(&prims), prims });
+                out.push(SilkItem {
+                    item: ItemRef::Text(i as u32),
+                    layer: t.layer,
+                    bbox: bbox_of(&prims),
+                    prims,
+                    is_text: true,
+                    parent: None,
+                });
             }
         }
         out
@@ -70,10 +131,17 @@ pub(crate) fn silk_items_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<SilkItem
         let mut out = Vec::new();
         for fi in r {
             let f = &b.footprints[fi];
-            for (gi, g) in f.board_graphics().filter(|(_, g)| silk(g.layer) && !outline_font(g)) {
+            for (gi, g) in f.board_graphics().filter(|(_, g)| silk(g.layer)) {
                 let prims = ticad_geom::index::graphic_prims(&resolved_graphic(b, Some(f), g));
                 if !prims.is_empty() {
-                    out.push(SilkItem { item: ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 }, layer: g.layer, bbox: bbox_of(&prims), prims });
+                    out.push(SilkItem {
+                        item: ItemRef::FpGraphic { fp: fi as u32, idx: gi as u32 },
+                        layer: g.layer,
+                        bbox: bbox_of(&prims),
+                        prims,
+                        is_text: matches!(g.geom, GraphicGeom::Text { .. }),
+                        parent: Some(fi as u32),
+                    });
                 }
             }
         }
@@ -106,10 +174,16 @@ pub fn silk_over_copper(b: &Board) -> Vec<Violation> {
 }
 
 pub(crate) fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    let (outline, outline_edges) = one_task(ctx, || {
-        let outline: Option<Vec<P>> = ticad_route_outline(b);
-        let outline_edges: Vec<Prim> = outline.as_deref().map(outline_prims).unwrap_or_default();
-        (outline, outline_edges)
+    let (bodies, outline_edges) = one_task(ctx, || {
+        let bodies: Vec<Body> = crate::board_bodies(b);
+        let mut outline_edges: Vec<Prim> = Vec::new();
+        for body in &bodies {
+            outline_edges.extend(outline_prims(&body.outer));
+            for hole in &body.holes {
+                outline_edges.extend(outline_prims(hole));
+            }
+        }
+        (bodies, outline_edges)
     })?;
     let req = b.rules.min_silk_clearance.max(0) as f64;
     // Mask openings per side: (pad, prims grown by the mask margin, bbox).
@@ -134,9 +208,9 @@ pub(crate) fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Vi
                         continue;
                     }
                     // Only openings on the board count.
-                    if let Some(o) = &outline {
+                    if !bodies.is_empty() {
                         let c = p.pos;
-                        if !pt_in_poly(P::from(c), o) && min_gap(&prims, &outline_edges) > 0.0 {
+                        if !pt_in_bodies(P::from(c), &bodies) && min_gap(&prims, &outline_edges) > 0.0 {
                             continue;
                         }
                     }
@@ -197,7 +271,9 @@ pub(crate) fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Vi
     // The openings by grid cell (per side), so that a silk item looks only at the openings near it.
     // A cell lists opening numbers in ascending order, and a silk item visits the candidates in
     // that order, so its violations come out in the order of the full scan.
-    let grid = one_task(ctx, || OpeningGrid::new(&openings, req as Nm + 1))?;
+    let grid = one_task(ctx, || {
+        SpatialGrid::new(openings.iter().map(|(_, side, _, bb)| (*side, *bb)), req as Nm + 1)
+    })?;
     let items = silk_items_in(b, ctx)?;
     par_chunks(items.len(), SILK_CHUNK_ITEMS, ctx, |r| {
         let mut out = Vec::new();
@@ -227,32 +303,82 @@ pub(crate) fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Vi
     })
 }
 
-/// Side of a grid cell, in nm.
-const OPENING_CELL: Nm = 5_000_000;
+/// Silkscreen objects, including reference designators, closer than the silkscreen clearance.
+pub fn silk_clearance(b: &Board) -> Vec<Violation> {
+    silk_clearance_in(b, &NoCtx).expect("no cancellation")
+}
 
-/// The mask openings bucketed by (side, cell) of their boxes grown by `pad` nm.
-struct OpeningGrid {
+pub(crate) fn silk_clearance_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
+    let req = b.rules.min_silk_clearance.max(0) as f64;
+    let items = silk_items_in(b, ctx)?;
+    let grid = one_task(ctx, || {
+        SpatialGrid::new(items.iter().map(|s| (s.layer, s.bbox)), req as Nm + 1)
+    })?;
+    par_chunks(items.len(), SILK_CHUNK_ITEMS, ctx, |r| {
+        let mut out = Vec::new();
+        for i in r {
+            let s = &items[i];
+            for k in grid.near(s.layer, &s.bbox) {
+                if k as usize <= i {
+                    continue;
+                }
+                let other = &items[k as usize];
+                if other.layer != s.layer {
+                    continue;
+                }
+                // Non-text graphics of the same parent (board or one footprint) routinely join at corners.
+                if s.parent == other.parent && !s.is_text && !other.is_text {
+                    continue;
+                }
+                if !other.bbox.inflate(req as Nm + 1).intersects(&s.bbox) {
+                    continue;
+                }
+                let g = min_gap(&s.prims, &other.prims);
+                let limit = if req > 0.0 { req - crate::DRC_EPSILON } else { -1.0 };
+                if g < limit {
+                    out.push(Violation::new(
+                        b,
+                        "silk_overlap",
+                        "silkscreen clearance",
+                        vec![s.item, other.item],
+                        anchor(&s.prims),
+                        Some(s.layer),
+                        Some(req as Nm),
+                        Some(g.max(0.0) as Nm),
+                    ));
+                }
+            }
+        }
+        out
+    })
+}
+
+/// Side of a grid cell, in nm.
+const GRID_CELL: Nm = 5_000_000;
+
+/// Items bucketed by `(side, cell)` of their bounding boxes grown by `pad` nm.
+struct SpatialGrid {
     cells: std::collections::HashMap<(u8, Nm, Nm), Vec<u32>>,
 }
 
-impl OpeningGrid {
-    fn new(openings: &[(ItemRef, LayerId, Vec<Prim>, Rect)], pad: Nm) -> OpeningGrid {
+impl SpatialGrid {
+    fn new(items: impl Iterator<Item = (LayerId, Rect)>, pad: Nm) -> SpatialGrid {
         let mut cells: std::collections::HashMap<(u8, Nm, Nm), Vec<u32>> = std::collections::HashMap::new();
-        for (k, (_, side, _, bb)) in openings.iter().enumerate() {
+        for (k, (side, bb)) in items.enumerate() {
             let r = bb.inflate(pad);
-            for cy in r.min.y.div_euclid(OPENING_CELL)..=r.max.y.div_euclid(OPENING_CELL) {
-                for cx in r.min.x.div_euclid(OPENING_CELL)..=r.max.x.div_euclid(OPENING_CELL) {
+            for cy in r.min.y.div_euclid(GRID_CELL)..=r.max.y.div_euclid(GRID_CELL) {
+                for cx in r.min.x.div_euclid(GRID_CELL)..=r.max.x.div_euclid(GRID_CELL) {
                     cells.entry((side.0, cx, cy)).or_default().push(k as u32);
                 }
             }
         }
-        OpeningGrid { cells }
+        SpatialGrid { cells }
     }
-    /// The openings on `side` whose grown box shares a cell with `r`, ascending and distinct.
+    /// Items on `side` whose grown box shares a cell with `r`, ascending and distinct.
     fn near(&self, side: LayerId, r: &Rect) -> Vec<u32> {
         let mut v = Vec::new();
-        for cy in r.min.y.div_euclid(OPENING_CELL)..=r.max.y.div_euclid(OPENING_CELL) {
-            for cx in r.min.x.div_euclid(OPENING_CELL)..=r.max.x.div_euclid(OPENING_CELL) {
+        for cy in r.min.y.div_euclid(GRID_CELL)..=r.max.y.div_euclid(GRID_CELL) {
+            for cx in r.min.x.div_euclid(GRID_CELL)..=r.max.x.div_euclid(GRID_CELL) {
                 if let Some(c) = self.cells.get(&(side.0, cx, cy)) {
                     v.extend_from_slice(c);
                 }
@@ -284,9 +410,4 @@ fn grow(p: &mut Prim, d: f64) {
 
 fn outline_prims(o: &[P]) -> Vec<Prim> {
     (0..o.len()).map(|i| Prim::Cap { a: o[i], b: o[(i + 1) % o.len()], r: 0.0 }).collect()
-}
-
-/// The board outline as one closed polygon (the largest loop of Edge.Cuts).
-fn ticad_route_outline(b: &Board) -> Option<Vec<P>> {
-    crate::board_outline_poly(b)
 }

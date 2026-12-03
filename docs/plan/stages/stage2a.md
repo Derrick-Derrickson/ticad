@@ -1123,6 +1123,8 @@ tooltip models and `history.list` are stage 1 data that this part draws.
   keymap and colours change without restart).
 - Review focus: No absolute paths of the source machine survive import; switching profile does not
   touch the board.
+- Follow-up: Saved profiles currently live in memory and persist across restarts only via
+  `prefs.export` / `prefs.import`, not automatic disk storage.
 
 ### Wave 3
 
