@@ -234,7 +234,7 @@ fn req_rte_119_rows_of_ground_vias_placed_alongside_route_at_offset_and_pitch() 
 
     // Zero DRC violations on the resulting board (with skip_unconnected, or after refilling GND zone).
     let idx = CopperIndex::build(board);
-    let viols = ticad_drc::run(board, &idx, &DrcOptions::default());
+    let viols = ticad_drc::run(board, &idx, &DrcOptions { region: None, skip_unconnected: true });
     assert!(viols.is_empty(), "expected 0 DRC violations, got: {viols:#?}");
 
     // Group operations (e.g. undoing the fence commit) restore the board in one step.

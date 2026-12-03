@@ -337,13 +337,82 @@ fn req_rul_109_netted_pad_without_connection_flagged() {
     assert_eq!(pin_v.items, vec![ItemRef::Pad { fp: 0, pad: 2 }]);
 }
 
+fn enclosing_object_bounds(json_str: &str, needle_pos: usize) -> Option<(usize, usize)> {
+    let bytes = json_str.as_bytes();
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut i = needle_pos;
+    let mut start = None;
+    while i > 0 {
+        i -= 1;
+        if bytes[i] == b'"' {
+            let mut bs = 0usize;
+            let mut k = i;
+            while k > 0 && bytes[k - 1] == b'\\' {
+                bs += 1;
+                k -= 1;
+            }
+            if bs.is_multiple_of(2) {
+                in_str = !in_str;
+            }
+            continue;
+        }
+        if in_str {
+            continue;
+        }
+        match bytes[i] {
+            b'}' => depth += 1,
+            b'{' => {
+                if depth == 0 {
+                    start = Some(i);
+                    break;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    let start = start?;
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut j = needle_pos;
+    while j < bytes.len() {
+        if bytes[j] == b'"' {
+            let mut bs = 0usize;
+            let mut k = j;
+            while k > 0 && bytes[k - 1] == b'\\' {
+                bs += 1;
+                k -= 1;
+            }
+            if bs.is_multiple_of(2) {
+                in_str = !in_str;
+            }
+        } else if !in_str {
+            match bytes[j] {
+                b'{' => depth += 1,
+                b'}' => {
+                    if depth == 0 {
+                        return Some((start, j + 1));
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+        j += 1;
+    }
+    None
+}
+
 fn parse_kicad_uuids(json_str: &str, vtype: &str) -> BTreeSet<String> {
     let mut uuids = BTreeSet::new();
     let needle = format!("\"type\": \"{vtype}\"");
     let mut pos = 0;
     while let Some(idx) = json_str[pos..].find(&needle) {
-        let block_start = json_str[..pos + idx].rfind('{').unwrap_or(0);
-        let block = &json_str[block_start..pos + idx + needle.len()];
+        let abs = pos + idx;
+        let (obj_start, obj_end) =
+            enclosing_object_bounds(json_str, abs).unwrap_or((0, abs + needle.len()));
+        let block = &json_str[obj_start..obj_end];
         let mut p = 0;
         while let Some(u) = block[p..].find("\"uuid\": \"") {
             let s = p + u + 9;
@@ -354,7 +423,7 @@ fn parse_kicad_uuids(json_str: &str, vtype: &str) -> BTreeSet<String> {
                 break;
             }
         }
-        pos += idx + needle.len();
+        pos = abs + needle.len();
     }
     uuids
 }
@@ -399,6 +468,13 @@ fn kicad_agrees_on_the_fixtures() {
   )
   (via (at 20 20) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 2) (uuid "00000000-0000-4000-8000-000000000023"))
   (segment (start 20 20) (end 23 20) (width 0.25) (layer "F.Cu") (net 2) (uuid "00000000-0000-4000-8000-000000000034"))
+  (segment (start 0 25) (end 10 25) (width 0.25) (layer "F.Cu") (net 0) (uuid "00000000-0000-4000-8000-000000000035"))
+  (segment (start 10 25) (end 20 25) (width 0.25) (layer "F.Cu") (net 0) (uuid "00000000-0000-4000-8000-000000000036"))
+  (segment (start 20 25) (end 20 30) (width 0.25) (layer "B.Cu") (net 0) (uuid "00000000-0000-4000-8000-000000000037"))
+  (via (at 20 25) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 0) (uuid "00000000-0000-4000-8000-000000000024"))
+  (via (at 30 25) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 0) (uuid "00000000-0000-4000-8000-000000000025"))
+  (via (at 35 25) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 0) (uuid "00000000-0000-4000-8000-000000000026"))
+  (segment (start 35 25) (end 40 25) (width 0.25) (layer "F.Cu") (net 0) (uuid "00000000-0000-4000-8000-000000000038"))
 )"#;
     std::fs::write(&pcb_path, pcb).unwrap();
 
@@ -435,4 +511,33 @@ fn kicad_agrees_on_the_fixtures() {
 
     assert_eq!(t_trk, k_trk, "track_dangling mismatch with KiCad");
     assert_eq!(t_via, k_via, "via_dangling mismatch with KiCad");
+}
+
+#[test]
+fn skip_unconnected_disables_dangling_checks() {
+    let mut b = base_board();
+    let net_sig = b.intern_net("SIG");
+    add_track(
+        &mut b,
+        net_sig,
+        LayerId::F_CU,
+        Point::new(0, 0),
+        Point::new(5 * MM, 0),
+        "trk-dangling",
+    );
+    add_via(&mut b, net_sig, Point::new(10 * MM, 10 * MM), "via-dangling");
+
+    let idx = CopperIndex::build(&b);
+    let opts = DrcOptions {
+        region: None,
+        skip_unconnected: true,
+    };
+    let v = Registry::default_checks().run(&Ctx::new(&b, &idx, &opts), None);
+    assert!(
+        v.iter().all(|x| !matches!(
+            x.kind,
+            "track_dangling" | "via_dangling" | "unconnected_pin"
+        )),
+        "skip_unconnected must disable all dangling/unconnected checks, got: {v:?}"
+    );
 }

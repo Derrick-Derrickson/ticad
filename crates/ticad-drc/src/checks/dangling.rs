@@ -25,6 +25,10 @@ impl Check for TrackDanglingCheck {
         Unit::Net
     }
 
+    fn enabled(&self, ctx: &Ctx<'_>) -> bool {
+        !ctx.options.skip_unconnected
+    }
+
     fn run(&self, ctx: &Ctx<'_>, scope: Region) -> Vec<Violation> {
         self.run_in(ctx, scope).expect("no cancellation")
     }
@@ -44,6 +48,10 @@ impl Check for ViaDanglingCheck {
 
     fn unit(&self) -> Unit {
         Unit::Net
+    }
+
+    fn enabled(&self, ctx: &Ctx<'_>) -> bool {
+        !ctx.options.skip_unconnected
     }
 
     fn run(&self, ctx: &Ctx<'_>, scope: Region) -> Vec<Violation> {
@@ -132,9 +140,6 @@ fn point_connected_on_layer(
     radius: i64,
     cand: &mut Vec<(u32, u32)>,
 ) -> bool {
-    if net == NetId::NONE {
-        return false;
-    }
     let bbox = Rect::from_points(
         Point::new(p.x - radius - 1, p.y - radius - 1),
         Point::new(p.x + radius + 1, p.y + radius + 1),
@@ -144,7 +149,12 @@ fn point_connected_on_layer(
     idx.query_nonfill(layer, &bbox, cand);
     for &(j, _) in cand.iter() {
         let jt = &idx.items[j as usize];
-        if jt.hole_only || jt.item == self_item || !jt.has_net(net) {
+        let same_net = if net == NetId::NONE {
+            jt.net == NetId::NONE
+        } else {
+            jt.has_net(net)
+        };
+        if jt.hole_only || jt.item == self_item || !same_net {
             continue;
         }
         if idx.gap_prims_item(&prim, layer, j, 1.0) <= CONNECTIVITY_EPS_NM {
@@ -152,6 +162,9 @@ fn point_connected_on_layer(
         }
     }
 
+    if net == NetId::NONE {
+        return false;
+    }
     let pt = P::new(p.x as f64, p.y as f64);
     if idx.net_fills_containing(layer, net, pt).next().is_some() {
         return true;
@@ -253,7 +266,7 @@ pub(crate) fn via_dangling_in(
                     }
                 }
             }
-            if connected_layers >= 2 {
+            if connected_layers >= 2 || (v.net == NetId::NONE && connected_layers == 0) {
                 continue;
             }
             let prims = [Prim::cap(v.pos, v.pos, v.size / 2)];
