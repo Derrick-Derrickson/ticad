@@ -199,12 +199,24 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ext::ExtError> {
             items.push(Sexpr::list(vec![Sexpr::atom("layers")]));
         }
     if let Some(ls) = root.child_mut("layers").and_then(Sexpr::as_list_mut) {
+        ls.retain(|e| {
+            let Some(name) = e.arg(0).and_then(Sexpr::as_str) else {
+                return true;
+            };
+            match LayerId::from_name(name) {
+                Some(id) => b.layers.iter().any(|d| d.id == id),
+                None => true,
+            }
+        });
         for d in &b.layers {
             let canon = d.id.name();
             let at = ls.iter().position(|e| e.arg(0).and_then(Sexpr::as_str) == Some(canon.as_str()));
             match at {
                 Some(i) => {
                     if let Some(e) = ls[i].as_list_mut() {
+                        if e.len() >= 3 {
+                            e[2] = Sexpr::atom(d.kind.clone());
+                        }
                         e.truncate(3);
                         if let Some(n) = d.user_name.as_deref().filter(|n| !n.is_empty()) {
                             e.push(Sexpr::string(n));

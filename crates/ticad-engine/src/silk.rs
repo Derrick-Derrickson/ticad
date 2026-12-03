@@ -161,7 +161,7 @@ impl Engine {
     /// (if `hide`), else leave them where they are.
     pub fn refs_auto(&mut self, hide: bool) -> R<String> {
         let b = self.board()?;
-        let outline = ticad_route::board_outline(b);
+        let bodies = ticad_route::board_bodies(b);
         let edge_margin = 300_000;
         // Obstacles: pads (with a mask margin) and footprint silk other than references.
         let mut obstacles: Vec<Rect> = Vec::new();
@@ -175,16 +175,17 @@ impl Engine {
                 }
             }
         }
-        let inside = |r: &Rect| match &outline {
-            Some(o) => [r.min, r.max, Point::new(r.min.x, r.max.y), Point::new(r.max.x, r.min.y)]
+        let inside = |r: &Rect| {
+            if bodies.is_empty() {
+                return true;
+            }
+            let g = r.inflate(edge_margin);
+            [r.min, r.max, Point::new(r.min.x, r.max.y), Point::new(r.max.x, r.min.y)]
                 .iter()
-                .all(|p| ticad_geom::prim::pt_in_poly(ticad_geom::P::from(*p), o))
-                && {
-                    // Keep a margin from the edge: shrink test on an inflated box.
-                    let g = r.inflate(edge_margin);
-                    [g.min, g.max, Point::new(g.min.x, g.max.y), Point::new(g.max.x, g.min.y)].iter().all(|p| ticad_geom::prim::pt_in_poly(ticad_geom::P::from(*p), o))
-                },
-            None => true,
+                .all(|p| ticad_geom::contour::pt_in_bodies(ticad_geom::P::from(*p), &bodies))
+                && [g.min, g.max, Point::new(g.min.x, g.max.y), Point::new(g.max.x, g.min.y)]
+                    .iter()
+                    .all(|p| ticad_geom::contour::pt_in_bodies(ticad_geom::P::from(*p), &bodies))
         };
         let mut placed: Vec<Rect> = Vec::new();
         let mut edits: Vec<(String, RefEdit)> = Vec::new();

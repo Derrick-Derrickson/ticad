@@ -242,6 +242,7 @@ enum Inst {
     Class(Vec<(char, char)>, bool),
     Split(usize, usize),
     Jmp(usize),
+    Save(usize),
     Start,
     End,
     Match,
@@ -258,13 +259,18 @@ enum Node {
     Cat(Vec<Node>),
     Alt(Vec<Node>),
     Rep(Box<Node>, u32, Option<u32>),
+    Group(usize, Box<Node>),
 }
+
+/// Capture group spans `(start, end)` in `char` indices; index `0` is the whole match.
+pub type Captures = [Option<(usize, usize)>; 10];
 
 /// A small regular expression: literals, `.`, classes `[a-z]` `[^x]`, `\d \w \s` (and
 /// uppercase negations), escapes, groups, `|`, `* + ?`, `{n}` `{n,}` `{n,m}`, `^`, `$`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Regex {
     prog: Vec<Inst>,
+    ci: bool,
 }
 
 const MAX_PROG: usize = 5000;
@@ -276,17 +282,22 @@ const MAX_DEPTH: usize = 64;
 
 impl Regex {
     pub fn new(src: &str) -> Result<Regex, String> {
-        Self::build(src, false)
+        Self::build(src, false, false)
+    }
+
+    /// As [`Regex::new`], with configurable ASCII case-insensitivity.
+    pub fn new_ci(src: &str, case_insensitive: bool) -> Result<Regex, String> {
+        Self::build(src, false, case_insensitive)
     }
 
     /// As [`Regex::new`], but a match must span the whole text.
     pub fn new_full(src: &str) -> Result<Regex, String> {
-        Self::build(src, true)
+        Self::build(src, true, false)
     }
 
-    fn build(src: &str, full: bool) -> Result<Regex, String> {
+    fn build(src: &str, full: bool, ci: bool) -> Result<Regex, String> {
         let chars: Vec<char> = src.chars().collect();
-        let mut p = Parser { s: &chars, i: 0, depth: 0 };
+        let mut p = Parser { s: &chars, i: 0, depth: 0, next_group: 0 };
         let mut node = p.alt()?;
         if p.i < chars.len() {
             return Err("unbalanced )".into());
@@ -294,10 +305,36 @@ impl Regex {
         if full {
             node = Node::Cat(vec![Node::Start, node, Node::End]);
         }
+        node = Node::Group(0, Box::new(node));
         let mut prog = Vec::new();
         emit(&node, &mut prog, 0, &mut 0)?;
         prog.push(Inst::Match);
-        Ok(Regex { prog })
+        Ok(Regex { prog, ci })
+    }
+
+    fn char_matches(&self, pc: usize, c: char) -> bool {
+        match &self.prog[pc] {
+            Inst::Char(x) => {
+                if self.ci {
+                    x.eq_ignore_ascii_case(&c)
+                } else {
+                    *x == c
+                }
+            }
+            Inst::Any => true,
+            Inst::Class(r, neg) => {
+                let hit = r.iter().any(|&(a, b)| {
+                    if self.ci {
+                        let lc = c.to_ascii_lowercase();
+                        a.to_ascii_lowercase() <= lc && lc <= b.to_ascii_lowercase()
+                    } else {
+                        a <= c && c <= b
+                    }
+                });
+                hit != *neg
+            }
+            _ => false,
+        }
     }
 
     /// Search `text` for a match anywhere (`new`), or a match of the whole text (`new_full`).
@@ -321,6 +358,7 @@ impl Regex {
                         stack.push(*b);
                         stack.push(*a);
                     }
+                    Inst::Save(_) => stack.push(pc + 1),
                     Inst::Start => {
                         if pos == 0 {
                             stack.push(pc + 1)
@@ -341,16 +379,79 @@ impl Regex {
             let c = t[pos];
             cur = live
                 .into_iter()
-                .filter(|&pc| match &self.prog[pc] {
-                    Inst::Char(x) => *x == c,
-                    Inst::Any => true,
-                    Inst::Class(r, neg) => r.iter().any(|&(a, b)| a <= c && c <= b) != *neg,
-                    _ => false,
-                })
+                .filter(|&pc| self.char_matches(pc, c))
                 .map(|pc| pc + 1)
                 .collect();
         }
         false
+    }
+
+    /// Find the leftmost-first match in `t` at or after `start_pos`, returning capture spans.
+    pub fn find_at(&self, t: &[char], start_pos: usize) -> Option<Captures> {
+        const SLOTS: usize = 20;
+        let mut cur: Vec<(usize, [Option<usize>; SLOTS])> = Vec::new();
+        let mut seen = vec![usize::MAX; self.prog.len()];
+        let mut best: Option<[Option<usize>; SLOTS]> = None;
+
+        for pos in start_pos..=t.len() {
+            let mut stack: Vec<(usize, [Option<usize>; SLOTS])> = Vec::new();
+            if best.is_none() {
+                stack.push((0, [None; SLOTS]));
+            }
+            stack.extend(cur.into_iter().rev());
+            let mut live = Vec::new();
+            while let Some((pc, mut slots)) = stack.pop() {
+                if seen[pc] == pos {
+                    continue;
+                }
+                seen[pc] = pos;
+                match &self.prog[pc] {
+                    Inst::Jmp(a) => stack.push((*a, slots)),
+                    Inst::Split(a, b) => {
+                        stack.push((*b, slots));
+                        stack.push((*a, slots));
+                    }
+                    Inst::Save(s) => {
+                        slots[*s] = Some(pos);
+                        stack.push((pc + 1, slots));
+                    }
+                    Inst::Start => {
+                        if pos == 0 {
+                            stack.push((pc + 1, slots));
+                        }
+                    }
+                    Inst::End => {
+                        if pos == t.len() {
+                            stack.push((pc + 1, slots));
+                        }
+                    }
+                    Inst::Match => {
+                        best = Some(slots);
+                        break;
+                    }
+                    _ => live.push((pc, slots)),
+                }
+            }
+            if pos == t.len() || (live.is_empty() && best.is_some()) {
+                break;
+            }
+            let c = t[pos];
+            cur = live
+                .into_iter()
+                .filter(|(pc, _)| self.char_matches(*pc, c))
+                .map(|(pc, slots)| (pc + 1, slots))
+                .collect();
+        }
+
+        best.map(|slots| {
+            let mut caps = [None; 10];
+            for (g, cap) in caps.iter_mut().enumerate() {
+                if let (Some(a), Some(b)) = (slots[g * 2], slots[g * 2 + 1]) {
+                    *cap = Some((a, b));
+                }
+            }
+            caps
+        })
     }
 }
 
@@ -421,6 +522,11 @@ fn emit(n: &Node, p: &mut Vec<Inst>, depth: usize, work: &mut usize) -> Result<(
                 }
             }
         }
+        Node::Group(gid, inner) => {
+            p.push(Inst::Save(gid * 2));
+            emit(inner, p, depth + 1, work)?;
+            p.push(Inst::Save(gid * 2 + 1));
+        }
     }
     Ok(())
 }
@@ -429,6 +535,7 @@ struct Parser<'a> {
     s: &'a [char],
     i: usize,
     depth: usize,
+    next_group: usize,
 }
 
 impl Parser<'_> {
@@ -487,9 +594,13 @@ impl Parser<'_> {
         self.i += 1;
         Ok(match c {
             '(' => {
-                if self.s[self.i..].starts_with(&['?', ':']) {
+                let gid = if self.s[self.i..].starts_with(&['?', ':']) {
                     self.i += 2;
-                }
+                    None
+                } else {
+                    self.next_group += 1;
+                    (self.next_group <= 9).then_some(self.next_group)
+                };
                 self.depth += 1;
                 if self.depth > MAX_DEPTH {
                     return Err("pattern nested too deeply".into());
@@ -500,7 +611,10 @@ impl Parser<'_> {
                     return Err("unclosed (".into());
                 }
                 self.i += 1;
-                n
+                match gid {
+                    Some(g) => Node::Group(g, Box::new(n)),
+                    None => n,
+                }
             }
             '.' => Node::Any,
             '^' => Node::Start,
@@ -608,5 +722,19 @@ mod tests {
     fn no_catastrophic_backtracking() {
         let r = Regex::new("^(a*)*(a|aa)*b$").unwrap();
         assert!(!r.is_match(&"a".repeat(5000)));
+    }
+    #[test]
+    fn captures_and_case_insensitive() {
+        let r = Regex::new("C([0-9]+)").unwrap();
+        let t: Vec<char> = "xC42y".chars().collect();
+        let caps = r.find_at(&t, 0).unwrap();
+        assert_eq!(caps[0], Some((1, 4)));
+        assert_eq!(caps[1], Some((2, 4)));
+
+        let r_ci = Regex::new_ci("([a-z]+)", true).unwrap();
+        let t2: Vec<char> = "12ABC34".chars().collect();
+        let caps2 = r_ci.find_at(&t2, 0).unwrap();
+        assert_eq!(caps2[0], Some((2, 5)));
+        assert_eq!(caps2[1], Some((2, 5)));
     }
 }

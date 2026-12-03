@@ -57,14 +57,14 @@ fn s(p: &Path) -> String {
 #[test]
 fn commands_board_replies_match_engine_methods() {
     let reg = registry();
-    let dir = scratch("board_a");
-    let b = dir.join("pic_programmer.kicad_pcb");
+    let (dir_a, dir_b) = (scratch("board_a"), scratch("board_b"));
+    let (b1, b2) = (dir_a.join("pic_programmer.kicad_pcb"), dir_b.join("pic_programmer.kicad_pcb"));
     let mut direct = Engine::new();
     let mut via = Engine::new();
-    let want = direct.open(&b).unwrap();
-    let got = reg.invoke(&mut via, "board.open", Params::new().text("path", &s(&b)));
-    assert!(!got.is_error && got.text == want, "{}", got.text);
-    assert_eq!(reg.invoke(&mut via, "board.info", Params::new()).text, direct.info().unwrap());
+    let want = direct.open(&b1).unwrap();
+    let got = reg.invoke(&mut via, "board.open", Params::new().text("path", &s(&b2)));
+    assert!(!got.is_error && got.text.replace(&s(&dir_b), &s(&dir_a)) == want, "{}", got.text);
+    assert_eq!(reg.invoke(&mut via, "board.info", Params::new()).text.replace(&s(&dir_b), &s(&dir_a)), direct.info().unwrap());
     assert_eq!(reg.invoke(&mut via, "rules.reload", Params::new()).text, direct.reload_rules().unwrap());
     // outline: rectangle with radius, then polygon
     let want = direct.set_outline(Outline::Rect { x0: 0.0, y0: 0.0, x1: 50.0, y1: 40.0, r: 2.0 }).unwrap();
@@ -75,24 +75,24 @@ fn commands_board_replies_match_engine_methods() {
     assert_eq!(got.text, want);
     assert!(reg.invoke(&mut via, "board.outline", Params::new()).is_error);
     // save to a new path
-    let (p1, p2) = (b.with_file_name("one.kicad_pcb"), b.with_file_name("two.kicad_pcb"));
+    let (p1, p2) = (b1.with_file_name("one.kicad_pcb"), b2.with_file_name("two.kicad_pcb"));
     let want = direct.save(Some(&p1)).unwrap();
     let got = reg.invoke(&mut via, "board.save", Params::new().text("path", &s(&p2)));
-    assert_eq!(got.text.replace("two.", "one."), want);
+    assert_eq!(got.text.replace(&s(&dir_b), &s(&dir_a)).replace("two.", "one."), want);
     // omitted path overwrites the opened file
     assert!(reg.invoke(&mut via, "board.save", Params::new()).text.starts_with("saved "));
     // new board, including the refusal to overwrite
-    let (n1, n2) = (b.with_file_name("n1.kicad_pcb"), b.with_file_name("n2.kicad_pcb"));
+    let (n1, n2) = (b1.with_file_name("n1.kicad_pcb"), b2.with_file_name("n2.kicad_pcb"));
     let mut e1 = Engine::new();
     let want = e1.new_board(&n1, 4, &["In1.Cu".to_string()], Some(Outline::Rect { x0: 0.0, y0: 0.0, x1: 60.0, y1: 45.0, r: 2.0 })).unwrap();
     let got = reg.invoke(&mut via, "board.new", Params::new().text("path", &s(&n2)).text("layers", "4").text("planes", "In1.Cu").text("outline", "0,0,60,45,r2"));
-    assert_eq!(got.text.replace("n2.", "n1."), want);
+    assert_eq!(got.text.replace(&s(&dir_b), &s(&dir_a)).replace("n2.", "n1."), want);
     assert!(reg.invoke(&mut via, "board.new", Params::new().text("path", &s(&n2))).is_error);
     // netlist import: same error as the direct call
-    let nl = b.with_file_name("missing.net");
-    let want = direct.import_netlist_with(&nl, &[]).unwrap_err().0;
-    let got = reg.invoke(&mut via, "netlist.import", Params::new().text("path", &s(&nl)));
-    assert!(got.is_error && got.text == want, "{} / {want}", got.text);
+    let (nl1, nl2) = (b1.with_file_name("missing.net"), b2.with_file_name("missing.net"));
+    let want = direct.import_netlist_with(&nl1, &[]).unwrap_err().0;
+    let got = reg.invoke(&mut via, "netlist.import", Params::new().text("path", &s(&nl2)));
+    assert!(got.is_error && got.text.replace(&s(&dir_b), &s(&dir_a)) == want, "{} / {want}", got.text);
 }
 
 const BLANK: &str = "(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n\t(general (thickness 1.6))\n\t(layers\n\t\t(0 \"F.Cu\" signal)\n\t\t(2 \"B.Cu\" signal)\n\t\t(25 \"Edge.Cuts\" user)\n\t\t(31 \"F.CrtYd\" user \"F.Courtyard\")\n\t\t(35 \"F.Fab\" user)\n\t\t(5 \"F.SilkS\" user \"F.Silkscreen\")\n\t)\n\t(setup (pad_to_mask_clearance 0))\n\t(net 0 \"\")\n)\n";

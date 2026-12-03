@@ -61,15 +61,24 @@ pub use ticad_route::{ConflictMode, CornerStyle, OptimiserEffort, Posture, Route
 /// How long a query waits for a pipeline stage before it reports a stall.
 const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+pub mod align;
+pub mod array;
+pub mod bulk_edit;
 pub mod clipboard;
+pub mod clipboard_paste;
 pub mod command;
 pub mod convert;
 pub mod cutout;
 pub mod duplicate;
 pub mod eco;
 pub mod explode;
+pub mod find_text;
+pub mod flip;
+pub mod global_edit;
+pub mod graphics;
 pub mod handle;
 pub mod journal_writer;
+pub mod outline;
 pub mod pipeline;
 pub mod setup;
 pub mod shape_boolean;
@@ -77,6 +86,7 @@ pub mod silk;
 pub mod structure;
 pub mod transform;
 pub mod variants;
+pub mod vertex;
 pub use structure::Outline;
 
 
@@ -293,6 +303,18 @@ fn parse_layer(s: &str) -> R<LayerId> {
     LayerId::from_name(&s2).ok_or_else(|| EngineError(format!("unknown layer '{s}'")))
 }
 
+/// Resolve a layer name, mapping `"L1".."Ln"` to `b`'s copper stack.
+pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
+    if let Some(n) = s.strip_prefix(['L', 'l']).and_then(|n| n.parse::<usize>().ok()) {
+        let st = b.copper_stack();
+        return st
+            .get(n.wrapping_sub(1))
+            .copied()
+            .ok_or_else(|| EngineError(format!("board has {} copper layers", st.len())));
+    }
+    parse_layer(s)
+}
+
 impl Engine {
     pub fn new() -> Engine {
         Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
@@ -330,11 +352,7 @@ impl Engine {
 
     /// Resolve a layer name, mapping "L1".."Ln" to the copper stack.
     pub fn layer(&self, s: &str) -> R<LayerId> {
-        if let Some(n) = s.strip_prefix(['L', 'l']).and_then(|n| n.parse::<usize>().ok()) {
-            let st = self.board()?.copper_stack();
-            return st.get(n.wrapping_sub(1)).copied().ok_or_else(|| EngineError(format!("board has {} copper layers", st.len())));
-        }
-        parse_layer(s)
+        resolve_layer(self.board()?, s)
     }
 
     // ------------------------------------------------------------------ board
@@ -1888,11 +1906,11 @@ impl Engine {
                     (Some(info), device::DeviceKind::Hardware) => device::open_other_hardware(info),
                     _ => Vec::new(),
                 };
-                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), others))
+                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), g.device_info.clone()), others))
             }
             (Some(g), Some(w)) => {
                 let other = device::open(Some(&w)).ok()?;
-                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), vec![other]))
+                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), g.device_info.clone()), vec![other]))
             }
             (None, _) => GpuPool::open().ok(),
         }
@@ -1915,7 +1933,7 @@ impl Engine {
         if self.gpu.is_none() {
             let prefer = std::env::var("TICAD_GPU").ok();
             let gpu = Gpu::new(prefer.as_deref()).map_err(|e| EngineError(e.to_string()))?;
-            eprintln!("gpu: {} ({})", gpu.adapter_name, gpu.kind());
+            eprintln!("{}", gpu.startup_summary());
             self.gpu = Some(gpu);
         }
         Ok(self.gpu.clone().unwrap())

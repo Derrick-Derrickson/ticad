@@ -3,8 +3,9 @@
 
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{par_chunks, Violation};
+use ticad_geom::contour::{pt_in_bodies, Body};
 use ticad_geom::par::{one_task, Cancelled, NoCtx, TaskCtx};
-use ticad_geom::prim::{gap, pt_in_poly, Prim, P};
+use ticad_geom::prim::{gap, Prim, P};
 use ticad_geom::ItemRef;
 use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::*;
@@ -173,10 +174,16 @@ pub fn silk_over_copper(b: &Board) -> Vec<Violation> {
 }
 
 pub(crate) fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    let (outline, outline_edges) = one_task(ctx, || {
-        let outline: Option<Vec<P>> = ticad_route_outline(b);
-        let outline_edges: Vec<Prim> = outline.as_deref().map(outline_prims).unwrap_or_default();
-        (outline, outline_edges)
+    let (bodies, outline_edges) = one_task(ctx, || {
+        let bodies: Vec<Body> = crate::board_bodies(b);
+        let mut outline_edges: Vec<Prim> = Vec::new();
+        for body in &bodies {
+            outline_edges.extend(outline_prims(&body.outer));
+            for hole in &body.holes {
+                outline_edges.extend(outline_prims(hole));
+            }
+        }
+        (bodies, outline_edges)
     })?;
     let req = b.rules.min_silk_clearance.max(0) as f64;
     // Mask openings per side: (pad, prims grown by the mask margin, bbox).
@@ -201,9 +208,9 @@ pub(crate) fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Vi
                         continue;
                     }
                     // Only openings on the board count.
-                    if let Some(o) = &outline {
+                    if !bodies.is_empty() {
                         let c = p.pos;
-                        if !pt_in_poly(P::from(c), o) && min_gap(&prims, &outline_edges) > 0.0 {
+                        if !pt_in_bodies(P::from(c), &bodies) && min_gap(&prims, &outline_edges) > 0.0 {
                             continue;
                         }
                     }
@@ -403,9 +410,4 @@ fn grow(p: &mut Prim, d: f64) {
 
 fn outline_prims(o: &[P]) -> Vec<Prim> {
     (0..o.len()).map(|i| Prim::Cap { a: o[i], b: o[(i + 1) % o.len()], r: 0.0 }).collect()
-}
-
-/// The board outline as one closed polygon (the largest loop of Edge.Cuts).
-fn ticad_route_outline(b: &Board) -> Option<Vec<P>> {
-    crate::board_outline_poly(b)
 }

@@ -4,12 +4,13 @@
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashSet};
 use ticad_core::{new_uuid, Snapshot};
-use ticad_geom::prim::{gap, pt_in_poly, P};
+use ticad_geom::contour::{pt_in_bodies, Body};
+use ticad_geom::prim::{gap, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
 use crate::line::{cross, f, pt, F};
-use crate::session::{board_outline, plan_waypoints, Blocker, Route};
+use crate::session::{board_bodies, plan_waypoints, Blocker, Route};
 use crate::settings::{RouteOptions, RouteSettings};
 
 /// Safety margin (5 um) added to obstacle hulls so integer-nm rounding never dips below
@@ -93,7 +94,7 @@ struct WalkCtx<'a> {
     res: ticad_rules::Resolver,
     max_clear: Nm,
     edges: Vec<Prim>,
-    outline: Option<Vec<P>>,
+    bodies: Vec<Body>,
     seg_checks: usize,
 }
 
@@ -102,7 +103,7 @@ impl<'a> WalkCtx<'a> {
         let res = ticad_rules::Resolver::new(b);
         let max_clear = res.max_clearance(b) + 1_000_000;
         let edges = if pending.opts.check_edges { ticad_drc::edge_prims(b) } else { Vec::new() };
-        let outline = if pending.opts.check_edges { board_outline(b) } else { None };
+        let bodies = if pending.opts.check_edges { board_bodies(b) } else { Vec::new() };
         Self {
             b,
             idx,
@@ -110,7 +111,7 @@ impl<'a> WalkCtx<'a> {
             res,
             max_clear,
             edges,
-            outline,
+            bodies,
             seg_checks: 0,
         }
     }
@@ -216,9 +217,9 @@ impl<'a> WalkCtx<'a> {
                     }
                 }
             }
-            if let Some(outline) = &self.outline {
+            if !self.bodies.is_empty() {
                 let (a, bpt) = prim.ends();
-                if !pt_in_poly(a, outline) || !pt_in_poly(bpt, outline) {
+                if !pt_in_bodies(a, &self.bodies) || !pt_in_bodies(bpt, &self.bodies) {
                     return Err((
                         Blocker {
                             item: None,

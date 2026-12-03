@@ -387,11 +387,25 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
         if let Some(v) = setup.child("pad_to_mask_clearance") {
             std::sync::Arc::make_mut(&mut b.rules).pad_to_mask = mm(v.arg(0));
         }
+        if let Some(v) = setup.child("solder_mask_min_width") {
+            std::sync::Arc::make_mut(&mut b.rules).min_mask_web = mm(v.arg(0)).max(0);
+        }
         if let Some(v) = setup.child("pad_to_paste_clearance") {
             std::sync::Arc::make_mut(&mut b.rules).pad_to_paste = mm(v.arg(0));
         }
         if let Some(r) = setup.child_f64("pad_to_paste_clearance_ratio") {
             std::sync::Arc::make_mut(&mut b.rules).pad_to_paste_ratio = r;
+        }
+        if let Some(t) = setup.child("tenting") {
+            let r = std::sync::Arc::make_mut(&mut b.rules);
+            let side = |name: &str| -> bool {
+                match t.child_str(name) {
+                    Some(v) => v == "yes",
+                    None => t.args().iter().any(|a| a.as_str() == Some(name)),
+                }
+            };
+            r.tent_vias_front = side("front");
+            r.tent_vias_back = side("back");
         }
     }
 
@@ -1126,6 +1140,10 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
     set(&mut std::sync::Arc::make_mut(&mut b.rules).min_hole_to_hole, m.hole_to_hole);
     set(&mut std::sync::Arc::make_mut(&mut b.rules).min_annular_ring, m.annular_ring);
     set(&mut std::sync::Arc::make_mut(&mut b.rules).min_silk_clearance, m.silk_clearance);
+    if b.rules.min_mask_web == 0 {
+        set(&mut std::sync::Arc::make_mut(&mut b.rules).min_mask_web, m.solder_mask_min_width);
+    }
+    set(&mut std::sync::Arc::make_mut(&mut b.rules).mask_to_copper_clearance, m.solder_mask_to_copper_clearance);
     if let Some(n) = m.resolved_spokes {
         std::sync::Arc::make_mut(&mut b.rules).min_resolved_spokes = n;
     }
