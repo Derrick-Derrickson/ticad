@@ -4,8 +4,9 @@
 //! remain byte-for-byte identical.
 
 use crate::framework::{Generator, OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
+use crate::origin::{resolve_drill_origin, resolve_placement_origin, OutputOrigin};
 use crate::outputs::{render_output, OutputSpec};
-use crate::{excellon_with_allowance, layer_gerber, position_csv, work_items};
+use crate::{excellon_with_origin, layer_gerber, position_csv_with_origin, work_items};
 use serde::Deserialize;
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_model::LayerId;
@@ -90,6 +91,7 @@ impl Generator for ExcellonGenerator {
         Schema::new()
             .field("plated", SettingKind::Bool, "Emit only PTH (true) or NPTH (false); omit for both")
             .field("plating_allowance", SettingKind::Float, "Plating allowance in mm added to finished size for plated holes")
+            .field("origin", SettingKind::Text, "Coordinate origin: absolute (default), user, drill, or aux")
             .field("name", SettingKind::Text, "Optional output label")
     }
 
@@ -106,13 +108,15 @@ impl Generator for ExcellonGenerator {
             .get_float("plating_allowance")
             .map(|mm| (mm * 1_000_000.0).round() as ticad_model::Nm)
             .unwrap_or(0);
+        let origin_mode = OutputOrigin::from_settings(settings)?;
+        let origin = resolve_drill_origin(b, origin_mode);
         let jobs: Vec<bool> = match which {
             Some(p) => vec![p],
             None => vec![true, false],
         };
         let rendered: Vec<(String, String)> = par_items(&jobs, &NoCtx, |_, &plated, _| {
             let suffix = if plated { "PTH" } else { "NPTH" };
-            (format!("{name}-{suffix}.drl"), excellon_with_allowance(b, plated, allowance_nm))
+            (format!("{name}-{suffix}.drl"), excellon_with_origin(b, plated, allowance_nm, origin))
         })
         .expect("no cancellation");
 
@@ -132,16 +136,20 @@ impl Generator for PositionGenerator {
     }
 
     fn settings(&self) -> Schema {
-        Schema::new().field("name", SettingKind::Text, "Optional output label")
+        Schema::new()
+            .field("origin", SettingKind::Text, "Coordinate origin: absolute (default), user, placement, or aux")
+            .field("name", SettingKind::Text, "Optional output label")
     }
 
     fn generate(
         &self,
         snapshot: &Snapshot,
-        _settings: &Settings,
+        settings: &Settings,
         sink: &mut OutputSink,
     ) -> Result<(), String> {
-        let text = position_csv(&snapshot.board);
+        let origin_mode = OutputOrigin::from_settings(settings)?;
+        let origin = resolve_placement_origin(&snapshot.board, origin_mode);
+        let text = position_csv_with_origin(&snapshot.board, origin);
         sink.push_text(format!("{}-pos.csv", snapshot.name), text);
         Ok(())
     }
@@ -183,7 +191,11 @@ impl Generator for BomGenerator {
     }
 
     fn settings(&self) -> Schema {
-        template_schema()
+        template_schema().field(
+            "origin",
+            SettingKind::Text,
+            "Coordinate origin: absolute (default), user, placement, or aux",
+        )
     }
 
     fn generate(
@@ -205,7 +217,11 @@ impl Generator for PlacementGenerator {
     }
 
     fn settings(&self) -> Schema {
-        template_schema()
+        template_schema().field(
+            "origin",
+            SettingKind::Text,
+            "Coordinate origin: absolute (default), user, placement, or aux",
+        )
     }
 
     fn generate(
