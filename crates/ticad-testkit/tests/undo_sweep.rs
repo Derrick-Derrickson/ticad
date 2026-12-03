@@ -108,7 +108,16 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
+    Case { id: "align.bottom", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "edit.move 10,10 items=AL_A", "edit.move 30,25 items=AL_B"], line: "align.bottom items=AL_A,AL_B", setup_may_refuse: false },
+    Case { id: "align.centre_x", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "edit.move 10,10 items=AL_A", "edit.move 30,25 items=AL_B"], line: "align.centre_x items=AL_A,AL_B", setup_may_refuse: false },
+    Case { id: "align.centre_y", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "edit.move 10,10 items=AL_A", "edit.move 30,25 items=AL_B"], line: "align.centre_y items=AL_A,AL_B", setup_may_refuse: false },
+    Case { id: "align.left", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "edit.move 10,10 items=AL_A", "edit.move 30,25 items=AL_B"], line: "align.left items=AL_A,AL_B", setup_may_refuse: false },
+    Case { id: "align.right", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "edit.move 10,10 items=AL_A", "edit.move 30,25 items=AL_B"], line: "align.right items=AL_A,AL_B", setup_may_refuse: false },
+    Case { id: "align.to_grid", setup: &["object.add footprint Reference=AL_A", "edit.move 10.3,12.7 items=AL_A"], line: "align.to_grid items=AL_A", setup_may_refuse: false },
+    Case { id: "align.top", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "edit.move 10,10 items=AL_A", "edit.move 30,25 items=AL_B"], line: "align.top items=AL_A,AL_B", setup_may_refuse: false },
     Case { id: "array.rect", setup: &["object.add footprint Reference=ARR_TEST1"], line: "array.rect 2 2 5 5 items=ARR_TEST1", setup_may_refuse: false },
+    Case { id: "distribute.horizontal", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "object.add footprint Reference=AL_C", "edit.move 10,10 items=AL_A", "edit.move 18,12 items=AL_B", "edit.move 40,14 items=AL_C"], line: "distribute.horizontal mode=centres items=AL_A,AL_B,AL_C", setup_may_refuse: false },
+    Case { id: "distribute.vertical", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "object.add footprint Reference=AL_C", "edit.move 10,10 items=AL_A", "edit.move 12,18 items=AL_B", "edit.move 14,40 items=AL_C"], line: "distribute.vertical mode=gaps items=AL_A,AL_B,AL_C", setup_may_refuse: false },
     Case { id: "component.absorb", setup: &[], line: "component.absorb {R0} {G0}", setup_may_refuse: false },
     Case { id: "component.explode", setup: &["object.add footprint Reference=EXP1", "component.absorb EXP1 {G0}"], line: "component.explode EXP1", setup_may_refuse: false },
     Case { id: "component.swap", setup: &["object.add footprint Reference=SWAP_B"], line: "component.swap {R0} SWAP_B", setup_may_refuse: false },

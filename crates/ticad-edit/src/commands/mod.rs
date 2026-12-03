@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use ticad_engine::{EngineError, Reply};
 
+pub mod align;
 pub mod area;
 pub mod array;
 pub mod annot;
@@ -112,6 +113,7 @@ pub(crate) fn build_registry_with_macro(
     find_text::register(&mut reg).expect("find text command family");
     global_edit::register(&mut reg).expect("global edit command family");
     flip::register(&mut reg).expect("flip command family");
+    align::register(&mut reg).expect("align command family");
     clipboard::register(&mut reg).expect("clipboard command family");
     paste::register(&mut reg).expect("paste command family");
     component::register(&mut reg).expect("component command family");
