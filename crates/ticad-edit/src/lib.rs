@@ -38,6 +38,7 @@ pub mod view;
 pub mod view_autopan;
 pub mod view_config;
 pub mod view_history;
+pub mod view_pan;
 pub mod view_zoom;
 pub mod workspace;
 

@@ -142,6 +142,7 @@ const CASES: &[Case] = &[
     Case { id: "rule.enable", setup: &[RULE], line: "rule.enable fine_pitch off" },
     Case { id: "rule.remove", setup: &[RULE], line: "rule.remove fine_pitch" },
     Case { id: "ruleset.assign", setup: &[RULE_SET, "netclass.assign * Default"], line: "ruleset.assign fine class:Default" },
+    Case { id: "stack.load_template", setup: &["stack.save_template {DIR}/stack.toml", "stack.fit_thickness 2.0mm"], line: "stack.load_template {DIR}/stack.toml" },
     Case { id: "stack.remove_layer", setup: &["stack.insert_layer In3.Cu copper 0.035mm 2"], line: "stack.remove_layer In3.Cu" },
     Case { id: "stack.set_material", setup: &[], line: "stack.set_material \"dielectric 1\" \"Generic FR-4\" {MATERIALS}" },
     Case { id: "variant.remove", setup: &[VARIANT], line: "variant.remove Production" },
@@ -266,7 +267,8 @@ fn words(e: &Engine) -> Words {
 }
 
 /// `text` with the placeholders of `Case` filled in from `w`.
-fn fill(text: &str, w: &Words, netlist: &str, macro_file: &str) -> String {
+fn fill(text: &str, w: &Words, netlist: &str, macro_file: &str, dir: &Path) -> String {
+    let dir_str = dir.display().to_string();
     text.replace("{U0}", &w.uuids[0])
         .replace("{U1}", &w.uuids[1])
         .replace("{R0}", &w.r0)
@@ -280,6 +282,7 @@ fn fill(text: &str, w: &Words, netlist: &str, macro_file: &str) -> String {
         .replace("{MATERIALS}", MATERIALS)
         .replace("{NETLIST}", netlist)
         .replace("{MACRO}", macro_file)
+        .replace("{DIR}", &dir_str)
 }
 
 /// A swept command ready to run on one board: its setup lines and its line.
@@ -305,8 +308,8 @@ fn steps(reg: &Registry, e: &Engine, dir: &Scratch) -> Vec<Step> {
     swept_examples(reg)
         .into_iter()
         .map(|(id, example)| match CASES.iter().find(|c| c.id == id.as_str()) {
-            Some(c) => Step { setup: c.setup.iter().map(|l| fill(l, &w, &netlist, &macro_file)).collect(), line: fill(c.line, &w, &netlist, &macro_file), id },
-            None => Step { setup: Vec::new(), line: fill(&example, &w, &netlist, &macro_file), id },
+            Some(c) => Step { setup: c.setup.iter().map(|l| fill(l, &w, &netlist, &macro_file, &dir.0)).collect(), line: fill(c.line, &w, &netlist, &macro_file, &dir.0), id },
+            None => Step { setup: Vec::new(), line: fill(&example, &w, &netlist, &macro_file, &dir.0), id },
         })
         .collect()
 }

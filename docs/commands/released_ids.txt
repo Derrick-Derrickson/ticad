@@ -100,8 +100,10 @@ stack.add_span
 stack.check_symmetry
 stack.fit_thickness
 stack.insert_layer
+stack.load_template
 stack.move_layer
 stack.remove_layer
+stack.save_template
 stack.set_material
 stack.thickness
 table.add
@@ -122,6 +124,10 @@ view.config_save
 view.delete
 view.fill
 view.forward
+view.pan_down
+view.pan_left
+view.pan_right
+view.pan_up
 view.render
 view.restore
 view.save

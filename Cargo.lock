@@ -3781,6 +3781,7 @@ dependencies = [
  "arc-swap",
  "pollster",
  "rayon",
+ "serde",
  "serde_json",
  "ticad-conn",
  "ticad-core",
@@ -3796,6 +3797,7 @@ dependencies = [
  "ticad-rules",
  "ticad-sexpr",
  "ticad-zone",
+ "toml",
  "wgpu",
 ]
 
