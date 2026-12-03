@@ -220,3 +220,8 @@ shape.intersect
 convert.to_zone
 convert.to_rule_area
 convert.to_graphics
+vertex.move
+vertex.add
+vertex.delete
+edge.move
+edge.to_arc

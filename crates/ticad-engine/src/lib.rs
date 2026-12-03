@@ -77,6 +77,7 @@ pub mod silk;
 pub mod structure;
 pub mod transform;
 pub mod variants;
+pub mod vertex;
 pub use structure::Outline;
 
 
