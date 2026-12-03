@@ -16,6 +16,29 @@ pub enum RuleMode {
     Ignore,
 }
 
+impl RuleMode {
+    /// Parse an online DRC mode name (`"block"`, `"highlight"`, or `"ignore"`).
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "block" => Ok(Self::Block),
+            "highlight" => Ok(Self::Highlight),
+            "ignore" => Ok(Self::Ignore),
+            other => Err(format!(
+                "unknown online DRC mode '{other}' (expected block, highlight, or ignore)"
+            )),
+        }
+    }
+
+    /// Canonical lowercase identifier for this mode.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Block => "block",
+            Self::Highlight => "highlight",
+            Self::Ignore => "ignore",
+        }
+    }
+}
+
 /// Headless editor state: view, selection, active tool stack, and rule mode.
 #[derive(Default)]
 pub struct EditorState {
@@ -108,6 +131,15 @@ impl EditorState {
     /// The most recent command emitted by a tool, for repeat-last-command (REQ_UI_211).
     pub fn repeat_last_command(&self) -> Option<&ToolCommand> {
         self.last_command.as_ref()
+    }
+
+    /// Check an interactive edit step against design rules under `self.rule_mode` (REQ_RUL_172).
+    pub fn check_step(
+        &self,
+        step: &crate::online_drc::EditStep,
+        snapshot: &Snapshot,
+    ) -> crate::online_drc::StepOutcome {
+        crate::online_drc::check_step(self.rule_mode, step, snapshot)
     }
 
     fn record_commands(&mut self, step: &ToolStep) {

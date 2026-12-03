@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, ProgressBar, RichText, Stroke, Ui, Vec2};
 use ticad_core::jobs::JobInfo;
-use ticad_edit::state::EditorState;
+use ticad_edit::state::{EditorState, RuleMode};
 use ticad_model::numeric::{format_length, LengthUnit};
 use ticad_model::units::{Nm, Point};
 
@@ -66,6 +66,7 @@ pub struct StatusBarState {
     pub layer: Option<String>,
     pub units: LengthUnit,
     pub mode: Option<String>,
+    pub rule_mode: RuleMode,
     pub pending_keys: Option<String>,
     pub unrouted_count: Option<usize>,
     pub live_indicator: Option<String>,
@@ -86,6 +87,7 @@ impl Default for StatusBarState {
             layer: None,
             units: LengthUnit::Mm,
             mode: None,
+            rule_mode: RuleMode::default(),
             pending_keys: None,
             unrouted_count: None,
             live_indicator: None,
@@ -119,6 +121,7 @@ impl StatusBarState {
         self.layer = layer.map(str::to_owned);
         self.units = units;
         self.mode = editor.active_tool().map(|t| t.title().to_owned());
+        self.rule_mode = editor.rule_mode;
     }
 
     /// Replace the displayed background jobs from `ticad_core::jobs::Jobs::list`.
@@ -233,6 +236,27 @@ impl StatusBarState {
                 ),
             };
             fixed_cell(ui, W_MODE, &mode_text, tokens, false);
+
+            // Online DRC mode indicator (REQ_RUL_172)
+            let drc_text = match self.rule_mode {
+                RuleMode::Block => crate::tr!(
+                    "status-drc-block",
+                    context: "Online DRC mode indicator in the status bar when violations block the edit"
+                ),
+                RuleMode::Highlight => crate::tr!(
+                    "status-drc-highlight",
+                    context: "Online DRC mode indicator in the status bar when violations are highlighted"
+                ),
+                RuleMode::Ignore => crate::tr!(
+                    "status-drc-ignore",
+                    context: "Online DRC mode indicator in the status bar when violations are ignored"
+                ),
+            };
+            ui.label(
+                RichText::new(drc_text)
+                    .font(tokens.text_small.clone())
+                    .color(tokens.fg_neutral),
+            );
 
             // 8. Pending key sequence (UIG-015)
             if let Some(keys) = &self.pending_keys {

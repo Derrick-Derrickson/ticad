@@ -1,0 +1,523 @@
+//! Online DRC mode (`block`, `highlight`, `ignore`) and bounded single-edit check
+//! for interactive routing, moving, and placement (REQ_RUL_172, ARCH_UI_006, ARCH_DRC_001, UIG-059).
+
+use std::sync::{Arc, Mutex};
+
+use ticad_core::Snapshot;
+use ticad_drc::{describe, edge_prims, fmt_mm_readout, DRC_EPSILON};
+use ticad_engine::Reply;
+use ticad_geom::index::pad_prims;
+use ticad_geom::prim::{gap, P};
+use ticad_geom::{CopperIndex, ItemRef, Prim};
+use ticad_model::{Board, Footprint, LayerId, LayerSet, NetId, Nm, Point, TrackGeom};
+use ticad_rules::{Resolver, Subject};
+
+use crate::params::{ParamSpec, ParamType};
+use crate::registry::{CommandSpec, Registry};
+use crate::state::RuleMode;
+
+/// Shared, switchable per-session handle for the active online DRC mode.
+#[derive(Clone, Debug, Default)]
+pub struct OnlineDrcHandle(Arc<Mutex<RuleMode>>);
+
+impl OnlineDrcHandle {
+    pub fn get(&self) -> RuleMode {
+        *self.0.lock().unwrap()
+    }
+
+    pub fn set(&self, mode: RuleMode) {
+        *self.0.lock().unwrap() = mode;
+    }
+}
+
+/// Interactive edit step checked before a tool confirms a route, move, or placement.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EditStep {
+    /// A proposed copper track segment.
+    RouteTrack {
+        net: NetId,
+        layer: LayerId,
+        start: Point,
+        end: Point,
+        width: Nm,
+    },
+    /// A proposed via.
+    RouteVia {
+        net: NetId,
+        pos: Point,
+        size: Nm,
+        drill: Nm,
+        layers: LayerSet,
+    },
+    /// Moving existing board items by `delta`.
+    Move {
+        items: Vec<ItemRef>,
+        delta: Point,
+    },
+    /// Placing a footprint at its configured position and orientation.
+    PlaceFootprint {
+        footprint: Box<Footprint>,
+    },
+    /// General single-primitive check on `layers`, ignoring `ignore` items.
+    Custom {
+        net: NetId,
+        prim: Prim,
+        layers: Vec<LayerId>,
+        is_via: bool,
+        ignore: Vec<ItemRef>,
+    },
+}
+
+/// A single design-rule violation found by [`check_step`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepViolation {
+    pub item: Option<ItemRef>,
+    pub rule: String,
+    pub what: String,
+    pub required: Nm,
+    pub actual: Nm,
+    pub at: Point,
+}
+
+impl StepViolation {
+    /// Deficit in nanometres (`required - actual`, or `1` for zero-clearance keepouts).
+    fn deficit(&self) -> i64 {
+        (self.required - self.actual).max(1)
+    }
+
+    /// One-line cursor reason giving the rule, required value, and actual value (UIG-059).
+    pub fn format_reason(&self) -> String {
+        if self.required > 0 {
+            format!(
+                "{}: {} (required {}, actual {})",
+                self.rule,
+                self.what,
+                fmt_mm_readout(self.required),
+                fmt_mm_readout(self.actual)
+            )
+        } else {
+            format!("{}: {}", self.rule, self.what)
+        }
+    }
+}
+
+/// Result of [`check_step`] under the active [`RuleMode`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum StepOutcome {
+    /// Step is allowed cleanly (no violations, or mode is `Ignore`).
+    Allow,
+    /// Step is allowed with violations to highlight on the canvas (`Highlight` mode).
+    AllowWithViolations { violations: Vec<StepViolation> },
+    /// Step is rejected with the worst blocking item and optional furthest legal point (`Block` mode).
+    Reject {
+        blocker: StepViolation,
+        furthest: Option<Point>,
+    },
+}
+
+/// Check a single interactive edit `step` against `snapshot` under `mode`.
+///
+/// Uses the snapshot's [`CopperIndex`] for bounded spatial queries, keeping the check
+/// frame-safe (UIG-107).
+pub fn check_step(mode: RuleMode, step: &EditStep, snapshot: &Snapshot) -> StepOutcome {
+    if mode == RuleMode::Ignore {
+        return StepOutcome::Allow;
+    }
+
+    let board = &snapshot.board;
+    let owned_idx;
+    let idx: &CopperIndex = match snapshot.index() {
+        Some(i) => i.as_ref(),
+        None => {
+            owned_idx = CopperIndex::build(board);
+            &owned_idx
+        }
+    };
+    let edges = edge_prims(board);
+    let mut violations = Vec::new();
+
+    match step {
+        EditStep::RouteTrack {
+            net,
+            layer,
+            start,
+            end,
+            width,
+        } => {
+            let prim = Prim::cap(*start, *end, *width / 2);
+            check_prim(
+                board,
+                idx,
+                &edges,
+                *net,
+                &prim,
+                &[*layer],
+                false,
+                &[],
+                &mut violations,
+            );
+        }
+        EditStep::RouteVia {
+            net,
+            pos,
+            size,
+            drill: _,
+            layers,
+        } => {
+            let prim = Prim::cap(*pos, *pos, *size / 2);
+            let layer_vec: Vec<LayerId> = layers.iter().collect();
+            check_prim(
+                board,
+                idx,
+                &edges,
+                *net,
+                &prim,
+                &layer_vec,
+                true,
+                &[],
+                &mut violations,
+            );
+        }
+        EditStep::Move { items, delta } => {
+            check_move(board, idx, &edges, items, *delta, &mut violations);
+        }
+        EditStep::PlaceFootprint { footprint } => {
+            for pad in &footprint.pads {
+                let layers: Vec<LayerId> = pad.layers.iter().collect();
+                for prim in pad_prims(pad) {
+                    check_prim(
+                        board,
+                        idx,
+                        &edges,
+                        pad.net,
+                        &prim,
+                        &layers,
+                        false,
+                        &[],
+                        &mut violations,
+                    );
+                }
+            }
+        }
+        EditStep::Custom {
+            net,
+            prim,
+            layers,
+            is_via,
+            ignore,
+        } => {
+            check_prim(
+                board,
+                idx,
+                &edges,
+                *net,
+                prim,
+                layers,
+                *is_via,
+                ignore,
+                &mut violations,
+            );
+        }
+    }
+
+    if violations.is_empty() {
+        return StepOutcome::Allow;
+    }
+
+    match mode {
+        RuleMode::Ignore => StepOutcome::Allow,
+        RuleMode::Highlight => StepOutcome::AllowWithViolations { violations },
+        RuleMode::Block => {
+            let blocker = violations
+                .into_iter()
+                .max_by_key(StepViolation::deficit)
+                .expect("violations non-empty");
+            let furthest = match step {
+                EditStep::RouteTrack {
+                    net,
+                    layer,
+                    start,
+                    end,
+                    width,
+                } => Some(furthest_legal_point(
+                    board,
+                    idx,
+                    &edges,
+                    *net,
+                    *layer,
+                    *start,
+                    *end,
+                    *width,
+                )),
+                _ => None,
+            };
+            StepOutcome::Reject { blocker, furthest }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_prim(
+    b: &Board,
+    idx: &CopperIndex,
+    edges: &[Prim],
+    net: NetId,
+    prim: &Prim,
+    layers: &[LayerId],
+    is_via: bool,
+    ignore: &[ItemRef],
+    out: &mut Vec<StepViolation>,
+) {
+    if layers.is_empty() {
+        return;
+    }
+    let mut res = Resolver::new(b);
+    let max_clear = res.max_clearance(b) + 1_000_000;
+    let bb = prim.bbox();
+    let search_bb = bb.inflate(max_clear);
+    let cands: Vec<u32> = layers
+        .iter()
+        .flat_map(|&l| idx.query_items(l, &search_bb))
+        .collect();
+    res.prime_items(b, idx, &cands);
+
+    let me_item = if is_via {
+        ItemRef::Via(u32::MAX)
+    } else {
+        ItemRef::Track(u32::MAX)
+    };
+    let me_subj = Subject {
+        item: me_item,
+        net,
+        prims: std::slice::from_ref(prim),
+    };
+
+    for &l in layers {
+        for j in idx.query_items(l, &search_bb) {
+            let it = &idx.items[j as usize];
+            if ignore.contains(&it.item) {
+                continue;
+            }
+            if it.has_net(net) && !it.hole_only {
+                continue;
+            }
+            if it.fill.is_some() {
+                continue;
+            }
+            let them = Subject {
+                item: it.item,
+                net: it.net,
+                prims: &it.prims,
+            };
+            let req = if it.hole_only {
+                res.hole_clearance(b, me_subj, is_via, them, true, Some(l))
+            } else {
+                res.clearance(b, me_subj, them, Some(l))
+            };
+            let g = idx.gap_prims_item(std::slice::from_ref(prim), l, j, req as f64);
+            if g < req as f64 - DRC_EPSILON {
+                let rule = if g <= 0.0 {
+                    "shorting_items"
+                } else {
+                    "clearance"
+                };
+                out.push(StepViolation {
+                    item: Some(it.item),
+                    rule: rule.into(),
+                    what: format!("{} on {l}", describe(b, it.item)),
+                    required: req,
+                    actual: g.max(0.0) as Nm,
+                    at: it.bbox.center(),
+                });
+            }
+        }
+
+        for z in &b.zones {
+            let Some(k) = &z.keepout else { continue };
+            if !z.layers.contains(l) || !(if is_via { k.vias } else { k.tracks }) {
+                continue;
+            }
+            for ring in &z.outline {
+                let poly = Prim::Poly {
+                    pts: ring.iter().map(|p| P::from(*p)).collect(),
+                };
+                if gap(prim, &poly) <= 0.0 {
+                    let kind = if is_via { "vias" } else { "tracks" };
+                    out.push(StepViolation {
+                        item: None,
+                        rule: "keepout".into(),
+                        what: format!("rule area '{}' on {l} (no {kind} allowed)", z.name),
+                        required: 0,
+                        actual: 0,
+                        at: ring[0],
+                    });
+                }
+            }
+        }
+    }
+
+    let edge_req = res.edge_clearance(b, me_item, false);
+    for e in edges {
+        let g = gap(prim, e);
+        if g < edge_req as f64 - DRC_EPSILON {
+            let a = e.anchor();
+            out.push(StepViolation {
+                item: None,
+                rule: "copper_edge_clearance".into(),
+                what: "board edge (Edge.Cuts)".into(),
+                required: edge_req,
+                actual: g.max(0.0) as Nm,
+                at: Point::new(a.x as i64, a.y as i64),
+            });
+        }
+    }
+}
+
+fn check_move(
+    b: &Board,
+    idx: &CopperIndex,
+    edges: &[Prim],
+    items: &[ItemRef],
+    delta: Point,
+    out: &mut Vec<StepViolation>,
+) {
+    for &item in items {
+        match item {
+            ItemRef::Track(ti) => {
+                if (ti as usize) < b.tracks.len() {
+                    let t = &b.tracks[ti as usize];
+                    let prim = match t.geom {
+                        TrackGeom::Segment { a, b } => {
+                            Prim::cap(a + delta, b + delta, t.width / 2)
+                        }
+                        TrackGeom::Arc { start, mid, end } => {
+                            Prim::arc(start + delta, mid + delta, end + delta, t.width / 2)
+                        }
+                    };
+                    check_prim(
+                        b,
+                        idx,
+                        edges,
+                        t.net,
+                        &prim,
+                        &[t.layer],
+                        false,
+                        items,
+                        out,
+                    );
+                }
+            }
+            ItemRef::Via(vi) => {
+                if (vi as usize) < b.vias.len() {
+                    let v = &b.vias[vi as usize];
+                    let prim = Prim::cap(v.pos + delta, v.pos + delta, v.size / 2);
+                    let layers = if v.layers.0 == v.layers.1 {
+                        vec![v.layers.0]
+                    } else {
+                        vec![v.layers.0, v.layers.1]
+                    };
+                    check_prim(b, idx, edges, v.net, &prim, &layers, true, items, out);
+                }
+            }
+            ItemRef::Pad { fp, pad } => {
+                if (fp as usize) < b.footprints.len()
+                    && let Some(p) = b.footprints[fp as usize].pads.get(pad as usize)
+                {
+                    let mut moved = p.clone();
+                    moved.pos = moved.pos + delta;
+                    let layers: Vec<LayerId> = moved.layers.iter().collect();
+                    for prim in pad_prims(&moved) {
+                        check_prim(
+                            b,
+                            idx,
+                            edges,
+                            moved.net,
+                            &prim,
+                            &layers,
+                            false,
+                            items,
+                            out,
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn furthest_legal_point(
+    b: &Board,
+    idx: &CopperIndex,
+    edges: &[Prim],
+    net: NetId,
+    layer: LayerId,
+    start: Point,
+    end: Point,
+    width: Nm,
+) -> Point {
+    let mut lo = 0.0_f64;
+    let mut hi = 1.0_f64;
+    let dx = (end.x - start.x) as f64;
+    let dy = (end.y - start.y) as f64;
+    let mut buf = Vec::new();
+
+    for _ in 0..16 {
+        let mid = 0.5 * (lo + hi);
+        let pt = Point::new(
+            start.x + (dx * mid).round() as i64,
+            start.y + (dy * mid).round() as i64,
+        );
+        let prim = Prim::cap(start, pt, width / 2);
+        buf.clear();
+        check_prim(b, idx, edges, net, &prim, &[layer], false, &[], &mut buf);
+        if buf.is_empty() {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Point::new(
+        start.x + (dx * lo).round() as i64,
+        start.y + (dy * lo).round() as i64,
+    )
+}
+
+/// Register `drc.online_mode` in `r`.
+pub fn register(r: &mut Registry) -> Result<(), String> {
+    let handle = r.online_drc();
+    let mut cmd = CommandSpec::new("drc.online_mode", "Set online DRC mode");
+    cmd.description =
+        "Set the interactive online DRC enforcement mode (block, highlight, or ignore).".into();
+    cmd.keywords = vec![
+        "drc".into(),
+        "online".into(),
+        "rule".into(),
+        "block".into(),
+        "highlight".into(),
+        "ignore".into(),
+    ];
+    cmd.menu = Some("Tools/Online DRC Mode".into());
+    cmd.mcp_name = Some("drc_online_mode".into());
+    cmd.example = Some("drc.online_mode block".into());
+    cmd.read_only = true;
+    cmd.params = vec![ParamSpec::required("mode", ParamType::Text)
+        .doc("Online DRC mode: \"block\", \"highlight\", or \"ignore\".")];
+
+    r.register(
+        cmd,
+        Box::new(move |_, p| {
+            let Some(mode_str) = p.str("mode") else {
+                return Reply::error("drc.online_mode: missing required parameter 'mode'");
+            };
+            match RuleMode::parse(mode_str) {
+                Ok(mode) => {
+                    handle.set(mode);
+                    Reply::text(format!("online DRC mode: {}", mode.as_str()))
+                }
+                Err(e) => Reply::error(format!("drc.online_mode: {e}")),
+            }
+        }),
+    )
+}

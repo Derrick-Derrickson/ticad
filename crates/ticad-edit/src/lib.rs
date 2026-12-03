@@ -14,6 +14,7 @@ pub mod keymap;
 pub mod language;
 pub mod lint;
 pub mod menu;
+pub mod online_drc;
 pub mod palette;
 pub mod params;
 pub mod prefs;
@@ -40,6 +41,7 @@ pub mod workspace;
 
 pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};
 pub use menu::{MenuModel, Node, ToolbarModel};
+pub use online_drc::OnlineDrcHandle;
 pub use context::{context_menu, tooltip, ContextMenu, ContextMenuItem, ContextSpec, SelectionState, Tooltip};
 pub use params::{ParamSpec, ParamType};
 pub use pick::{pick, Candidate, Filter};

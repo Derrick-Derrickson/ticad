@@ -485,6 +485,7 @@ fn commands_query_make_no_commit() {
         ("select.filter_by", Params::new().with("slot", ticad_engine::command::Value::Int(1))),
         ("stack.check_symmetry", Params::new()),
         ("stack.thickness", Params::new()),
+        ("drc.online_mode", Params::new().text("mode", "block")),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
