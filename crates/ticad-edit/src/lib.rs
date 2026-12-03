@@ -9,6 +9,7 @@ pub mod commands;
 pub mod context;
 pub mod grid;
 pub mod grid_polar;
+pub mod grid_region;
 pub mod grid_switch;
 pub mod grid_types;
 pub mod group_scope;
