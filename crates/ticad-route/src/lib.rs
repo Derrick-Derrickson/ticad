@@ -17,6 +17,7 @@ pub mod pad_entry;
 pub mod session;
 pub mod settings;
 pub mod shove;
+pub mod sizes;
 pub mod via;
 pub mod walk;
 

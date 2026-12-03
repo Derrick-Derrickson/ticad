@@ -37,8 +37,12 @@ pub struct Route {
     pub net: NetId,
     pub layer: LayerId,
     pub width: Nm,
+    pub clearance: Nm,
     pub via_size: Nm,
     pub via_drill: Nm,
+    pub diff_pair_width: Option<Nm>,
+    pub diff_pair_gap: Option<Nm>,
+    pub diff_pair_via_gap: Option<Nm>,
     pub head: Point,
     pub start: Point,
     pub start_pad: Option<String>,
@@ -226,43 +230,29 @@ impl Route {
         if !b.copper_layers().contains(lyr) {
             return Err(RouteError(format!("{lyr} is not a copper layer of this board")));
         }
-        let r = &b.rules;
-        // The resolver supplies netclass defaults raised to the board minimums, then custom rules.
-        let res = ticad_rules::Resolver::new(b);
-        let value = |kind: &ticad_rules::RuleKind, item: ItemRef, l: Option<LayerId>| res.value(b, kind, ticad_rules::Subject { item, net, prims: &[] }, l);
-        use ticad_rules::RuleKind;
-        let wv = value(&RuleKind::TrackWidth, ItemRef::Track(u32::MAX), Some(lyr));
+        let resolved = crate::sizes::resolve_sizes(b, net, lyr, pos);
         let chosen_width = width.or(match settings.width_choice {
             WidthChoice::Rule => None,
             WidthChoice::Fixed(w) => Some(w),
         });
         let width = match chosen_width {
-            Some(w) if w < r.min_track_width => {
-                return Err(RouteError(format!("width {} is below the board minimum track width {}", fmt_mm(w), fmt_mm(r.min_track_width))))
-            }
-            Some(w) if wv.min.is_some_and(|m| w < m) || wv.max.is_some_and(|m| w > m) => {
-                return Err(RouteError(format!("width {} is outside the track width rule limits {} to {}", fmt_mm(w), wv.min.map_or("-".into(), fmt_mm), wv.max.map_or("-".into(), fmt_mm))))
-            }
-            Some(w) => w,
-            // The preferred value of the width rule for this net and layer, within its limits.
-            None => wv.preferred().unwrap_or(r.min_track_width),
+            Some(w) => crate::sizes::validate_track_width(b, resolved.track_width_limits, w).map_err(RouteError)?,
+            None => resolved.track_width,
         };
         let (via_size, via_drill) = match settings.via_choice {
-            ViaChoice::Rule => {
-                let via = ItemRef::Via(u32::MAX);
-                let (dv, sv) = (value(&RuleKind::HoleSize, via, None), value(&RuleKind::ViaDiameter, via, None));
-                let drill = dv.preferred().unwrap_or(r.min_through_hole);
-                let size = sv.preferred().unwrap_or(r.min_via_diameter).max(drill + 2 * r.min_annular_ring);
-                (size, drill)
-            }
+            ViaChoice::Rule => (resolved.via_size, resolved.via_drill),
             ViaChoice::Fixed { size, drill } => (size, drill),
         };
         Ok(Route {
             net,
             layer: lyr,
             width,
+            clearance: resolved.clearance,
             via_size,
             via_drill,
+            diff_pair_width: resolved.diff_pair_width,
+            diff_pair_gap: resolved.diff_pair_gap,
+            diff_pair_via_gap: resolved.diff_pair_via_gap,
             head: pos,
             start: pos,
             start_pad: pad,
@@ -284,6 +274,65 @@ impl Route {
     /// Replace the attached snapshot (e.g. after a shove commit advances the board revision).
     pub fn set_snapshot(&mut self, snap: Arc<Snapshot>) {
         self.snapshot = Some(snap);
+    }
+
+    /// Resolve track width, clearance, via size, and differential-pair values for the current
+    /// net, layer, and head position.
+    pub fn resolved_sizes(&self, b: &Board) -> crate::sizes::ResolvedSizes {
+        crate::sizes::resolve_sizes(b, self.net, self.layer, self.head)
+    }
+
+    /// Refresh rule-derived sizes at the current head and layer.
+    pub fn refresh_sizes(&mut self, b: &Board) {
+        let resolved = self.resolved_sizes(b);
+        self.clearance = resolved.clearance;
+        self.diff_pair_width = resolved.diff_pair_width;
+        self.diff_pair_gap = resolved.diff_pair_gap;
+        self.diff_pair_via_gap = resolved.diff_pair_via_gap;
+        if matches!(self.settings.width_choice, WidthChoice::Rule) {
+            self.width = resolved.track_width;
+        }
+        if matches!(self.settings.via_choice, ViaChoice::Rule) {
+            self.via_size = resolved.via_size;
+            self.via_drill = resolved.via_drill;
+        }
+    }
+
+    /// Override the active track width, validating against the rules at the head.
+    pub fn set_width(&mut self, b: &Board, width: Nm) -> Result<Nm, RouteError> {
+        let resolved = self.resolved_sizes(b);
+        crate::sizes::validate_track_width(b, resolved.track_width_limits, width).map_err(RouteError)?;
+        self.width = width;
+        self.settings.width_choice = WidthChoice::Fixed(width);
+        Ok(width)
+    }
+
+    /// Revert track width selection to the rule-resolved preferred width at the head.
+    pub fn use_rule_width(&mut self, b: &Board) -> Nm {
+        let resolved = self.resolved_sizes(b);
+        self.settings.width_choice = WidthChoice::Rule;
+        self.width = resolved.track_width;
+        self.width
+    }
+
+    /// Override the active via size and drill, validating against the rules at the head.
+    pub fn set_via_size(&mut self, b: &Board, size: Nm, drill: Nm) -> Result<(Nm, Nm), RouteError> {
+        let resolved = self.resolved_sizes(b);
+        crate::sizes::is_via_permitted(b, &resolved, ticad_model::defaults::ViaSize { diameter: size, drill })
+            .map_err(RouteError)?;
+        self.via_size = size;
+        self.via_drill = drill;
+        self.settings.via_choice = ViaChoice::Fixed { size, drill };
+        Ok((size, drill))
+    }
+
+    /// Revert via size selection to the rule-resolved preferred via style at the head.
+    pub fn use_rule_via_size(&mut self, b: &Board) -> (Nm, Nm) {
+        let resolved = self.resolved_sizes(b);
+        self.settings.via_choice = ViaChoice::Rule;
+        self.via_size = resolved.via_size;
+        self.via_drill = resolved.via_drill;
+        (self.via_size, self.via_drill)
     }
 
     /// Required clearance between the new `prim` (an item of kind `me`: a via or a track) and `other`.
@@ -663,6 +712,7 @@ impl Route {
             self.steps.push((false, self.head, self.layer));
             self.head = next_head;
         }
+        self.refresh_sizes(b);
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
     }
 
@@ -744,6 +794,7 @@ impl Route {
         self.vias.push(pad.to_via(self.head, self.net, new_uuid()));
         self.steps.push((true, self.head, self.layer));
         self.layer = layer;
+        self.refresh_sizes(b);
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
     }
 

@@ -621,3 +621,52 @@ fn route_drag_runs_as_one_commit_and_supports_free_angle() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn route_width_and_via_size_commands_validate_and_step() {
+    let mut e = engine();
+    // Add predefined widths and via sizes so next/previous have items to step through.
+    assert!(!e.invoke("setup.sizes", Params::new().text("action", "add").text("kind", "track").text("value", "0.25mm")).is_error);
+    assert!(!e.invoke("setup.sizes", Params::new().text("action", "add").text("kind", "track").text("value", "0.50mm")).is_error);
+    assert!(!e.invoke("setup.sizes", Params::new().text("action", "add").text("kind", "via").text("value", "1.0/0.5mm")).is_error);
+    assert!(!e.invoke("setup.sizes", Params::new().text("action", "add").text("kind", "via").text("value", "1.2/0.6mm")).is_error);
+
+    let w_rep = e.invoke("route.width", Params::new());
+    assert!(!w_rep.is_error, "{}", w_rep.text);
+    assert!(w_rep.text.contains("width="), "{}", w_rep.text);
+
+    let w_set = e.invoke("route.width", Params::new().text("value", "0.5"));
+    assert!(!w_set.is_error, "{}", w_set.text);
+    assert_eq!(w_set.text, "width=0.5mm (override)");
+
+    let w_prev = e.invoke("route.width", Params::new().text("value", "previous"));
+    assert!(!w_prev.is_error, "{}", w_prev.text);
+    assert_eq!(w_prev.text, "width=0.4mm (override)");
+
+    let w_bad = e.invoke("route.width", Params::new().text("value", "0.01"));
+    assert!(w_bad.is_error);
+    assert!(w_bad.text.contains("minimum") || w_bad.text.contains("limits"), "{}", w_bad.text);
+
+    let w_rule = e.invoke("route.width", Params::new().text("value", "rule"));
+    assert!(!w_rule.is_error, "{}", w_rule.text);
+    assert!(w_rule.text.ends_with("(rule)"), "{}", w_rule.text);
+
+    let v_rep = e.invoke("route.via_size", Params::new());
+    assert!(!v_rep.is_error, "{}", v_rep.text);
+    assert!(v_rep.text.contains("offered: "), "{}", v_rep.text);
+
+    let v_set = e.invoke("route.via_size", Params::new().text("value", "1.0/0.5"));
+    assert!(!v_set.is_error, "{}", v_set.text);
+    assert_eq!(v_set.text, "via_size=1/0.5mm (override)");
+
+    let v_next = e.invoke("route.via_size", Params::new().text("value", "next"));
+    assert!(!v_next.is_error, "{}", v_next.text);
+    assert_eq!(v_next.text, "via_size=1.2/0.6mm (override)");
+
+    let v_bad = e.invoke("route.via_size", Params::new().text("value", "0.8/0.4"));
+    assert!(v_bad.is_error);
+
+    let v_rule = e.invoke("route.via_size", Params::new().text("value", "rule"));
+    assert!(!v_rule.is_error, "{}", v_rule.text);
+    assert!(v_rule.text.ends_with("(rule)"), "{}", v_rule.text);
+}
