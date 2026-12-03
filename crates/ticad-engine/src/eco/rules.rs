@@ -37,6 +37,9 @@ pub struct NetlistRules {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchematicRuleOrigins {
     pub netclasses: BTreeSet<String>,
+    /// Schematic-owned member nets per netclass (from `(netclass ... (nets ...))`).
+    #[serde(default)]
+    pub netclass_nets: BTreeMap<String, BTreeSet<String>>,
     pub diff_pairs: BTreeSet<String>,
     pub directives: BTreeSet<String>,
     pub length_groups: BTreeSet<String>,
@@ -52,6 +55,7 @@ impl SchematicRuleOrigins {
 
     pub fn is_empty(&self) -> bool {
         self.netclasses.is_empty()
+            && self.netclass_nets.is_empty()
             && self.diff_pairs.is_empty()
             && self.directives.is_empty()
             && self.length_groups.is_empty()
@@ -252,21 +256,6 @@ fn board_length_group(board: &Board, name: &str) -> Option<NetlistLengthGroup> {
     Some(NetlistLengthGroup { group, matched })
 }
 
-fn nets_in_class(board: &Board, class_name: &str) -> Vec<String> {
-    let Some(ci) = board.rules.netclasses().iter().position(|c| c.name == class_name) else {
-        return Vec::new();
-    };
-    let mut nets: Vec<String> = board
-        .rules
-        .net_to_class()
-        .iter()
-        .filter(|(_, idxs)| idxs.contains(&ci))
-        .map(|(n, _)| n.clone())
-        .collect();
-    nets.sort();
-    nets
-}
-
 /// Plan rule changes for `Eco` from the netlist's rules, respecting schematic vs board origins.
 pub fn plan_rule_changes(board: &Board, nl: &Netlist) -> Vec<Change> {
     let origins = SchematicRuleOrigins::from_board(board);
@@ -280,10 +269,9 @@ pub fn plan_rule_changes(board: &Board, nl: &Netlist) -> Vec<Change> {
             if !origins.netclasses.contains(&nc.name) {
                 continue;
             }
-            let existing_nets = nets_in_class(board, &nc.name);
-            let mut sorted_new = new_nets.clone();
-            sorted_new.sort();
-            if existing != nc || existing_nets != sorted_new {
+            let orig_nets = origins.netclass_nets.get(&nc.name).cloned().unwrap_or_default();
+            let new_nets_set: BTreeSet<String> = new_nets.iter().cloned().collect();
+            if existing != nc || orig_nets != new_nets_set {
                 changes.push(Change {
                     id: ChangeId(format!("rule:netclass:{}", nc.name)),
                     kind: ChangeKind::ImportNetClass {
@@ -500,15 +488,32 @@ pub fn apply_rule_changes(
                         classes.push((**nc).clone());
                         classes.len() - 1
                     };
+                    let new_nets_set: BTreeSet<String> = nets.iter().cloned().collect();
+                    if let Some(prev_nets) = origins.netclass_nets.get(name) {
+                        for old_net in prev_nets {
+                            if !new_nets_set.contains(old_net)
+                                && let Some(idxs) = net_to_class.get_mut(old_net)
+                            {
+                                idxs.retain(|&i| i != ci);
+                            }
+                        }
+                        net_to_class.retain(|_, v| !v.is_empty());
+                    }
                     for n in nets {
                         let entry = net_to_class.entry(n.clone()).or_default();
                         if !entry.contains(&ci) {
                             entry.insert(0, ci);
                         }
                     }
+                    if new_nets_set.is_empty() {
+                        origins.netclass_nets.remove(name);
+                    } else {
+                        origins.netclass_nets.insert(name.clone(), new_nets_set);
+                    }
                 }
                 None => {
                     origins.netclasses.remove(name);
+                    origins.netclass_nets.remove(name);
                     if let Some(removed_idx) = classes.iter().position(|x| x.name == *name) {
                         classes.remove(removed_idx);
                         for idxs in net_to_class.values_mut() {
@@ -557,28 +562,52 @@ pub fn apply_rule_changes(
 
     // 3. Rule directives
     let mut dir_touched = false;
-    let mut dir_remove_or_replace: BTreeSet<String> = BTreeSet::new();
-    let mut dir_add: Vec<Rule> = Vec::new();
+    let mut dir_ops: BTreeMap<String, Option<Vec<Rule>>> = BTreeMap::new();
+    let mut dir_order: Vec<String> = Vec::new();
     for c in changes.iter().filter(|c| c.included) {
         if let ChangeKind::ImportRuleDirective { name, new_text, .. } = &c.kind {
             dir_touched = true;
-            dir_remove_or_replace.insert(name.clone());
+            if !dir_ops.contains_key(name) {
+                dir_order.push(name.clone());
+            }
             match new_text {
                 Some(txt) => {
                     origins.directives.insert(name.clone());
                     let parsed = RuleSet::parse(txt);
-                    dir_add.extend(parsed.0);
+                    dir_ops.insert(name.clone(), Some(parsed.0));
                 }
                 None => {
                     origins.directives.remove(name);
+                    dir_ops.insert(name.clone(), None);
                 }
             }
         }
     }
     if dir_touched {
         let mut rs = RuleSet::parse(&board.custom_rules);
-        rs.0.retain(|r| !dir_remove_or_replace.contains(&r.name));
-        rs.0.extend(dir_add);
+        let mut new_rules = Vec::with_capacity(rs.0.len() + dir_ops.len());
+        let mut replaced: BTreeSet<String> = BTreeSet::new();
+        for r in rs.0 {
+            match dir_ops.get(&r.name) {
+                Some(Some(replacements)) => {
+                    if replaced.insert(r.name.clone()) {
+                        new_rules.extend(replacements.iter().cloned());
+                    }
+                }
+                Some(None) => {
+                    replaced.insert(r.name.clone());
+                }
+                None => new_rules.push(r),
+            }
+        }
+        for name in dir_order {
+            if !replaced.contains(&name)
+                && let Some(Some(additions)) = dir_ops.get(&name)
+            {
+                new_rules.extend(additions.iter().cloned());
+            }
+        }
+        rs.0 = new_rules;
         let new_custom = if rs.0.is_empty() {
             String::new()
         } else {

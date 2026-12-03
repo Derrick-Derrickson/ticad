@@ -488,3 +488,134 @@ fn board_originated_rules_not_overwritten() {
         200_000
     );
 }
+
+#[test]
+fn netclass_update_removes_stale_nets_and_replan_is_idempotent() {
+    let d = Scratch::new("nc_stale_idempotent");
+    let board_path = d.join("b.kicad_pcb");
+    std::fs::write(&board_path, BLANK).unwrap();
+
+    let mut engine = Engine::new();
+    engine.open(&board_path).unwrap();
+
+    // v1: Power has explicit (nets "VCC" "D0"), Signal has no (nets) and is assigned via per-net (class "Signal").
+    let v1_src = r#"(export (version "E")
+  (components)
+  (libparts)
+  (nets
+    (net (code "1") (name "VCC"))
+    (net (code "2") (name "D0"))
+    (net (code "3") (name "D1") (class "Signal")))
+  (netclasses
+    (netclass "Power" (clearance 0.3mm) (nets "VCC" "D0"))
+    (netclass "Signal" (clearance 0.2mm)))
+)
+"#;
+    let v1_path = d.join("v1.net");
+    std::fs::write(&v1_path, v1_src).unwrap();
+    let nl1 = read_netlist(&v1_path).unwrap();
+    let eco1 = plan_update(&engine.snapshot().unwrap(), &nl1, &PlanOptions::default()).unwrap();
+    assert!(!eco1.changes.is_empty());
+    eco1.apply(&mut engine).unwrap();
+
+    // Re-planning the exact same netlist must report no rule changes (including Signal with per-net class).
+    let replan1 = plan_update(&engine.snapshot().unwrap(), &nl1, &PlanOptions::default()).unwrap();
+    assert!(
+        replan1.changes.is_empty(),
+        "expected idempotent re-plan after apply, got: {:#?}",
+        replan1.changes
+    );
+
+    // v2: Power drops "D0" and keeps only "VCC".
+    let v2_src = r#"(export (version "E")
+  (components)
+  (libparts)
+  (nets
+    (net (code "1") (name "VCC"))
+    (net (code "2") (name "D0"))
+    (net (code "3") (name "D1") (class "Signal")))
+  (netclasses
+    (netclass "Power" (clearance 0.3mm) (nets "VCC"))
+    (netclass "Signal" (clearance 0.2mm)))
+)
+"#;
+    let v2_path = d.join("v2.net");
+    std::fs::write(&v2_path, v2_src).unwrap();
+    let nl2 = read_netlist(&v2_path).unwrap();
+    let eco2 = plan_update(&engine.snapshot().unwrap(), &nl2, &PlanOptions::default()).unwrap();
+    eco2.apply(&mut engine).unwrap();
+
+    let b = engine.board().unwrap();
+    let power_idx = b.rules.netclasses().iter().position(|c| c.name == "Power").unwrap();
+    let signal_idx = b.rules.netclasses().iter().position(|c| c.name == "Signal").unwrap();
+    assert!(
+        b.rules.net_to_class().get("VCC").is_some_and(|v| v.contains(&power_idx)),
+        "VCC must remain in Power"
+    );
+    assert!(
+        !b.rules.net_to_class().get("D0").is_some_and(|v| v.contains(&power_idx)),
+        "stale net D0 must be removed from Power"
+    );
+    assert!(
+        b.rules.net_to_class().get("D1").is_some_and(|v| v.contains(&signal_idx)),
+        "per-net assigned D1 must remain in Signal"
+    );
+
+    // Re-planning v2 after apply must also be empty.
+    let replan2 = plan_update(&engine.snapshot().unwrap(), &nl2, &PlanOptions::default()).unwrap();
+    assert!(
+        replan2.changes.is_empty(),
+        "expected idempotent re-plan after v2 apply, got: {:#?}",
+        replan2.changes
+    );
+}
+
+#[test]
+fn directive_update_replaces_in_place() {
+    let d = Scratch::new("dir_in_place");
+    let board_path = d.join("b.kicad_pcb");
+    std::fs::write(&board_path, BLANK).unwrap();
+
+    let mut engine = Engine::new();
+    engine.open(&board_path).unwrap();
+
+    // Import v1 with sch_first.
+    let v1_src = netlist_with_rules(
+        r#"
+  (rules
+    (rule "sch_first" (constraint clearance (min 0.3mm))))"#,
+    );
+    let v1_path = d.join("v1.net");
+    std::fs::write(&v1_path, &v1_src).unwrap();
+    engine.import_netlist_with(&v1_path, &[]).unwrap();
+
+    // Add a board-originated rule after sch_first.
+    let existing = engine.board().unwrap().custom_rules.clone();
+    engine
+        .apply(vec![ticad_core::Op::SetSetting {
+            path: "rules.custom_text".into(),
+            value: ticad_model::Value::Str(format!(
+                "{existing}\n(rule \"board_second\" (constraint clearance (min 0.25mm)))\n"
+            )),
+        }])
+        .unwrap();
+
+    // Update sch_first in v2 and add sch_third.
+    let v2_src = netlist_with_rules(
+        r#"
+  (rules
+    (rule "sch_first" (constraint clearance (min 0.5mm)))
+    (rule "sch_third" (constraint clearance (min 0.4mm))))"#,
+    );
+    let v2_path = d.join("v2.net");
+    std::fs::write(&v2_path, &v2_src).unwrap();
+    engine.import_netlist_with(&v2_path, &[]).unwrap();
+
+    let rs = RuleSet::parse(&engine.board().unwrap().custom_rules);
+    let names: Vec<&str> = rs.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, vec!["sch_first", "board_second", "sch_third"]);
+    assert_eq!(
+        rs[0].bound(&ticad_rules::model::RuleKind::Clearance),
+        Some(500_000)
+    );
+}
