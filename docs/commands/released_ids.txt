@@ -69,6 +69,7 @@ query.unrouted
 region.add
 region.bend_line
 route.abort
+route.arc_radius
 route.auto
 route.auto_layers
 route.begin
