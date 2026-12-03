@@ -373,6 +373,7 @@ fn req_ui_114_filter_restricts_picking_by_type() {
         assert!(reg.select_filter().get().vias);
         assert!(reg.select_filter().get().dimensions);
         assert!(!reg.select_filter().get().points);
+        reg.prefs().flush().unwrap();
     }
 
     // Reload preferences into a fresh handle and verify the filter persisted.
@@ -681,6 +682,7 @@ fn select_filter_error_does_not_persist_partial_changes() {
     assert_eq!(reg.select_filter().get(), before);
 
     // Reloading from prefs must also still see the untouched baseline filter.
+    reg.prefs().flush().unwrap();
     let prefs2 = PrefsHandle::default();
     prefs2.attach(prefs_path).unwrap();
     let restored = SelectFilterHandle::with_prefs(prefs2).get();
