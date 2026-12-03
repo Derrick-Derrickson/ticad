@@ -419,6 +419,10 @@ fn all_acts_on_selection_commands_run_via_target_pick_tool() {
             "edit.rotate_by" => {
                 params.0.insert("angle".into(), Value::Text("90".into()));
             }
+            "edit.set" => {
+                params.0.insert("name".into(), Value::Text("Value".into()));
+                params.0.insert("value".into(), Value::Text("NEW_VAL".into()));
+            }
             "component.swap" => {
                 let two: Vec<String> = snap
                     .board
