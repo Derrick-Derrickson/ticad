@@ -54,6 +54,11 @@ impl DrcConfig {
         serde_json::to_string(self).unwrap_or_default()
     }
 
+    /// Returns whether every configured check/rule has the same enable state in online and batch modes.
+    pub fn online_equals_batch(&self) -> bool {
+        !self.enables.values().any(|s| s.online != s.batch)
+    }
+
     /// Returns whether check or rule `name` is enabled for `mode` (defaults to `true`).
     pub fn is_enabled(&self, name: &str, mode: DrcMode) -> bool {
         let Some(state) = self.enables.get(name) else {
@@ -110,7 +115,7 @@ pub fn severity_str(s: Severity) -> &'static str {
 }
 
 /// Stamps configured severity onto `v` and returns `false` if the violation is ignored.
-pub(crate) fn apply_severity(b: &Board, v: &mut Violation) -> bool {
+pub fn apply_severity(b: &Board, v: &mut Violation) -> bool {
     if b.rules.ignored.iter().any(|k| k == v.kind) || v.severity == Severity::Ignore {
         return false;
     }
@@ -122,4 +127,13 @@ pub(crate) fn apply_severity(b: &Board, v: &mut Violation) -> bool {
         }
     }
     true
+}
+
+/// Filters `out` by `DrcConfig` enables for `mode` and stamps/filters severities.
+pub fn filter_and_stamp(b: &Board, mode: DrcMode, out: &mut Vec<Violation>) {
+    let cfg = DrcConfig::from_board(b);
+    out.retain(|v| {
+        cfg.is_enabled(v.kind, mode) && (v.rule.is_empty() || cfg.is_enabled(&v.rule, mode))
+    });
+    out.retain_mut(|v| apply_severity(b, v));
 }

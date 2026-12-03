@@ -9,7 +9,7 @@ use ticad_core::ops::Op;
 use ticad_drc::config::{parse_mode, parse_severity, severity_str, DrcConfig, DrcMode};
 use ticad_engine::{Engine, EngineError};
 use ticad_model::Value;
-use ticad_rules::{write_rules, RuleSet};
+use ticad_rules::set_rule_severity_in_place;
 
 fn set_enable(e: &mut Engine, name: &str, scope: &str, state: &str) -> Result<String, EngineError> {
     let name = name.trim();
@@ -45,14 +45,7 @@ fn set_severity(e: &mut Engine, name: &str, sev_raw: &str) -> Result<String, Eng
         .ok_or_else(|| EngineError("check.severity: severity must be error, warning, or ignore".into()))?;
     let sev_label = severity_str(sev);
     let b = e.board()?;
-    let mut rs = RuleSet::parse(&b.custom_rules);
-    if rs.iter().any(|r| r.name == name) {
-        for r in &mut rs.0 {
-            if r.name == name {
-                r.severity = sev;
-            }
-        }
-        let text = write_rules(&rs);
+    if let Some(text) = set_rule_severity_in_place(&b.custom_rules, name, sev) {
         e.apply(vec![Op::SetSetting {
             path: "rules.custom_text".into(),
             value: Value::Str(text),

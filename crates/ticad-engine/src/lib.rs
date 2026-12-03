@@ -1951,10 +1951,15 @@ impl Engine {
         let lib_note = if region.is_none() { self.library_issues() } else { String::new() };
         let mut o = format!("DRC {} violations in {:.0?}{moved}: {:?}{split}{note}\n{lib_note}", v.len(), dt, counts);
         for (i, x) in v.iter().filter(|x| x.kind != "unconnected_items").take(limit).enumerate() {
+            let sev = match x.severity {
+                ticad_drc::Severity::Warning => " [warning]",
+                _ => "",
+            };
             let _ = writeln!(
                 o,
-                "#{i}{} {} @{}{}{} :: {}",
+                "#{i}{}{} {} @{}{}{} :: {}",
                 if old(x) { " [pre-existing]" } else { "" },
+                sev,
                 x.kind,
                 x.pos,
                 x.layer.map(|l| format!(" {l}")).unwrap_or_default(),
@@ -1981,13 +1986,15 @@ impl Engine {
         let gpu_mode = mode == "gpu" || (mode == "auto" && large);
         // The newest cached result, if it is for a revision no newer than `snap`, and the areas
         // changed since it.
-        let from = match self.drc_shared.last().filter(|p| p.rev <= snap.rev) {
+        let from = match self.drc_shared.last().filter(|p| p.rev <= snap.rev && p.mode == ticad_drc::DrcMode::Batch) {
             Some(p) if incremental => self.s()?.dirty_since(p.rev).map(|r| (p, r)),
             _ => None,
         };
-        // The stage's result, when it is current, is the same list a check would give (ARCH_DRC_001).
+        // The stage's result, when it is current, is the same list a check would give (ARCH_DRC_001)
+        // provided online and batch enables match.
         // A GPU copper search is not reused: its note depends on the device.
-        if incremental && !gpu_mode {
+        let same_enables = ticad_drc::DrcConfig::from_board(&snap.board).online_equals_batch();
+        if incremental && !gpu_mode && same_enables {
             // The same note an incremental run from the cache would give (the reply is frozen).
             let note = from
                 .as_ref()

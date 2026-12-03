@@ -361,7 +361,7 @@ pub fn verify(snapshot: &Snapshot, ops_list: &[Op], region: Rect) -> Result<Vec<
     let opt = DrcOptions {
         region: Some(region),
         skip_unconnected: true,
-        ..Default::default()
+        mode: ticad_drc::DrcMode::Online,
     };
     Ok(ticad_drc::run(&board, &idx, &opt))
 }

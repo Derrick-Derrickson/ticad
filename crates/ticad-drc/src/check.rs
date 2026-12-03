@@ -130,13 +130,8 @@ impl Registry {
         };
 
         let mut out = one_task(ctx.task, move || {
-            let cfg = crate::config::DrcConfig::from_board(ctx.board);
             let mut out: Vec<Violation> = parts.into_iter().flatten().collect();
-            out.retain(|v| {
-                cfg.is_enabled(v.kind, ctx.options.mode)
-                    && (v.rule.is_empty() || cfg.is_enabled(&v.rule, ctx.options.mode))
-            });
-            out.retain_mut(|v| crate::config::apply_severity(ctx.board, v));
+            crate::config::filter_and_stamp(ctx.board, ctx.options.mode, &mut out);
             if let Some(region) = scope {
                 out.retain(|v| region.contains(v.pos));
             }
