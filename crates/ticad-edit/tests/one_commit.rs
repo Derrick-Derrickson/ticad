@@ -315,6 +315,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("items", "U3")
         }
         "edit.copy" | "edit.copy_data" | "edit.duplicate" => Params::new().text("items", "U3"),
+        "array.polar" => Params::new()
+            .text("centre", "0,0")
+            .with("step", EValue::Angle(90.0))
+            .with("count", EValue::Int(4))
+            .text("items", "U3"),
         "array.rect" => Params::new()
             .with("rows", EValue::Int(2))
             .with("cols", EValue::Int(2))

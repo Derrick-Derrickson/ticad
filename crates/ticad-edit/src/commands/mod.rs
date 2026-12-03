@@ -10,6 +10,7 @@ use ticad_engine::{EngineError, Reply};
 pub mod align;
 pub mod area;
 pub mod array;
+pub mod array_polar;
 pub mod annot;
 pub mod board;
 mod bulk_edit;
@@ -109,6 +110,7 @@ pub(crate) fn build_registry_with_macro(
     edit::register(&mut reg).expect("edit command family");
     duplicate::register(&mut reg).expect("duplicate command family");
     array::register(&mut reg).expect("array command family");
+    array_polar::register(&mut reg).expect("polar array command family");
     transform::register(&mut reg).expect("transform command family");
     bulk_edit::register(&mut reg).expect("bulk edit command family");
     find_text::register(&mut reg).expect("find text command family");

@@ -27,7 +27,7 @@ pub(crate) fn split_reference(reference: &str) -> (&str, usize) {
 
 /// Pick the next free reference designator with the same prefix, skipping taken numbers,
 /// and mark it taken so no duplicate reference can result.
-fn next_free_reference(taken: &mut HashSet<String>, original: &str) -> String {
+pub(crate) fn next_free_reference(taken: &mut HashSet<String>, original: &str) -> String {
     let (prefix, num) = split_reference(original);
     let mut n = num.saturating_add(1).max(1);
     loop {

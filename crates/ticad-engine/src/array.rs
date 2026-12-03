@@ -362,14 +362,17 @@ fn rectangular_duplicate(
     Ok(ops)
 }
 
-struct ArrangeItem {
-    anchor: Point,
-    members: Vec<(ItemKind, String)>,
+pub(crate) struct ArrangeItem {
+    pub(crate) anchor: Point,
+    pub(crate) members: Vec<(ItemKind, String)>,
 }
 
 /// Collect top-level items to arrange: a selected group stays a single item anchored at its
 /// bounding-box centre so all of its members move together by one delta.
-fn collect_arrange_items(b: &Board, selection: &[String]) -> Result<Vec<ArrangeItem>, EngineError> {
+pub(crate) fn collect_arrange_items(
+    b: &Board,
+    selection: &[String],
+) -> Result<Vec<ArrangeItem>, EngineError> {
     let mut seen_top = HashSet::new();
     let mut seen_members = HashSet::new();
     let mut items = Vec::new();
