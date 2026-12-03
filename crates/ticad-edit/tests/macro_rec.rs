@@ -437,7 +437,7 @@ fn nested_invoke_records_only_outer_command() {
     let py_path = dir1.0.join("edit.py");
     std::fs::write(
         &py_path,
-        "import ticad\nticad.invoke('place.flip', reference='R3')\n",
+        "import ticad\nticad.invoke('place.flip', ref='R3')\n",
     )
     .unwrap();
     let (_dir3, mut e3, reg3) = open_corpus_copy("script_rec");

@@ -139,7 +139,7 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
         out.push(g);
     }
     // Board edge clearance and outline.
-    let outline = crate::board_outline(b);
+    let bodies = crate::board_bodies(b);
     let edges = ticad_drc::edge_prims(b);
     let ec = ticad_rules::Resolver::new(b).max_edge_clearance(b) as f64;
     // Edges: only cells near an edge primitive need the distance test.
@@ -164,18 +164,24 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
             v
         })
         .collect();
-    // Outside-the-outline: one scanline per row (even-odd crossings).
+    // Outside-the-outline: one scanline per row (even-odd crossings across all bodies and holes).
     let outside: Vec<Vec<usize>> = (0..h)
         .into_par_iter()
         .map(|cy| {
-            let Some(o) = outline.as_ref() else { return Vec::new() };
+            if bodies.is_empty() {
+                return Vec::new();
+            }
             let y = (rect.min.y + cy as Nm * pitch) as f64;
             let mut xs: Vec<f64> = Vec::new();
-            let n = o.len();
-            for i in 0..n {
-                let (a, c) = (o[i], o[(i + 1) % n]);
-                if (a.y > y) != (c.y > y) {
-                    xs.push(a.x + (y - a.y) * (c.x - a.x) / (c.y - a.y));
+            for body in &bodies {
+                for ring in std::iter::once(&body.outer).chain(body.holes.iter()) {
+                    let n = ring.len();
+                    for i in 0..n {
+                        let (a, c) = (ring[i], ring[(i + 1) % n]);
+                        if (a.y > y) != (c.y > y) {
+                            xs.push(a.x + (y - a.y) * (c.x - a.x) / (c.y - a.y));
+                        }
+                    }
                 }
             }
             xs.sort_by(|a, b| a.total_cmp(b));
@@ -245,9 +251,10 @@ pub fn plan(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_l
 pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_layers: LayerSet, o: &AutoOptions, rip: Option<&RipUp>) -> Result<Vec<Step>, String> {
     let start = route.head;
     // Endpoints outside the board can never be reached legally: fail fast.
-    if let Some(outline) = crate::board_outline(b) {
+    let bodies = crate::board_bodies(b);
+    if !bodies.is_empty() {
         for (what, p) in [("start", start), ("target", target)] {
-            if !ticad_geom::prim::pt_in_poly(P::from(p), &outline) {
+            if !ticad_geom::contour::pt_in_bodies(P::from(p), &bodies) {
                 return Err(format!("{what} {p} is outside the board outline"));
             }
         }

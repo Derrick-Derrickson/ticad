@@ -70,6 +70,8 @@ pub struct Netlist {
     pub net_classes: BTreeMap<String, String>,
     /// Raw netlist text as read from disk, for keeping the last imported netlist with the project.
     pub source_text: String,
+    /// Design rules carried in the netlist (net classes, diff pairs, directives, length groups).
+    pub rules: crate::eco::rules::NetlistRules,
 }
 
 fn comp_symbol_path(comp: &Sexpr) -> String {
@@ -177,7 +179,8 @@ pub fn read_netlist(path: &Path) -> R<Netlist> {
             pin_info.entry((c.reference.clone(), num.clone())).or_insert((function.clone(), ty.clone()));
         }
     }
-    Ok(Netlist { comps, pins, no_connect, pin_info, net_classes, source_text: src })
+    let rules = crate::eco::rules::parse_netlist_rules(&tree);
+    Ok(Netlist { comps, pins, no_connect, pin_info, net_classes, source_text: src, rules })
 }
 
 
@@ -512,6 +515,13 @@ impl Engine {
         eco.apply(self)
     }
 
+    /// Report differences between the rules carried in `path` and the rules on the board.
+    pub fn netlist_rule_diff(&self, path: &Path) -> R<String> {
+        let nl = read_netlist(path)?;
+        let board = self.board()?;
+        Ok(crate::eco::rules::rule_diff(board, &nl).format())
+    }
+
     /// Place footprints from a table: CSV/TSV with a header naming ref, x, y and optionally
     /// rotation and side (KiCad `.pos` CSV works too), or headerless `ref,x,y[,rot]`.
     pub fn place_table(&mut self, path: &Path) -> R<String> {
@@ -582,31 +592,26 @@ impl Engine {
 
     /// Replace the board outline (Edge.Cuts) with a polygon, or a rectangle with corner radius.
     pub fn set_outline(&mut self, shape: Outline) -> R<String> {
-        let numbers = self.s_mut()?.legacy_nets();
+        const OUTLINE_WIDTH_NM: Nm = 50_000;
         let mut ops: Vec<Op> = self.board()?.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS).map(|g| Op::Remove(ItemRef::new(ItemKind::Graphic, g.uuid.clone()))).collect();
         let removed = ops.len();
-        let stroke = || l(vec![at("stroke"), l(vec![at("width"), at("0.05")]), l(vec![at("type"), at("default")])]);
-        let edge = || l(vec![at("layer"), st("Edge.Cuts")]);
-        let line = |a: (f64, f64), b: (f64, f64)| l(vec![at("gr_line"), xy("start", a.0, a.1), xy("end", b.0, b.1), stroke(), edge(), uuid_node()]);
-        let mut new = Vec::new();
-        
+
         let desc = match &shape {
             Outline::Rect { x0, y0, x1, y1, r } => {
                 let (x0, x1, y0, y1) = (x0.min(*x1), x0.max(*x1), y0.min(*y1), y0.max(*y1));
                 let r = r.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
                 if r <= 0.0 {
-                    new.push(l(vec![at("gr_rect"), xy("start", x0, y0), xy("end", x1, y1), stroke(), l(vec![at("fill"), at("no")]), edge(), uuid_node()]));
+                    ops.push(crate::graphics::rect_op(LayerId::EDGE_CUTS, (x0, y0), (x1, y1), OUTLINE_WIDTH_NM)?);
                 } else {
                     let k = r * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
-                    new.push(line((x0 + r, y0), (x1 - r, y0)));
-                    new.push(line((x1, y0 + r), (x1, y1 - r)));
-                    new.push(line((x1 - r, y1), (x0 + r, y1)));
-                    new.push(line((x0, y1 - r), (x0, y0 + r)));
-                    let arc = |s: (f64, f64), m: (f64, f64), e: (f64, f64)| l(vec![at("gr_arc"), xy("start", s.0, s.1), xy("mid", m.0, m.1), xy("end", e.0, e.1), stroke(), edge(), uuid_node()]);
-                    new.push(arc((x1 - r, y0), (x1 - k, y0 + k), (x1, y0 + r)));
-                    new.push(arc((x1, y1 - r), (x1 - k, y1 - k), (x1 - r, y1)));
-                    new.push(arc((x0 + r, y1), (x0 + k, y1 - k), (x0, y1 - r)));
-                    new.push(arc((x0, y0 + r), (x0 + k, y0 + k), (x0 + r, y0)));
+                    ops.push(crate::graphics::line_op(LayerId::EDGE_CUTS, (x0 + r, y0), (x1 - r, y0), OUTLINE_WIDTH_NM)?);
+                    ops.push(crate::graphics::line_op(LayerId::EDGE_CUTS, (x1, y0 + r), (x1, y1 - r), OUTLINE_WIDTH_NM)?);
+                    ops.push(crate::graphics::line_op(LayerId::EDGE_CUTS, (x1 - r, y1), (x0 + r, y1), OUTLINE_WIDTH_NM)?);
+                    ops.push(crate::graphics::line_op(LayerId::EDGE_CUTS, (x0, y1 - r), (x0, y0 + r), OUTLINE_WIDTH_NM)?);
+                    ops.push(crate::graphics::arc_op(LayerId::EDGE_CUTS, (x1 - r, y0), (x1 - k, y0 + k), (x1, y0 + r), OUTLINE_WIDTH_NM)?);
+                    ops.push(crate::graphics::arc_op(LayerId::EDGE_CUTS, (x1, y1 - r), (x1 - k, y1 - k), (x1 - r, y1), OUTLINE_WIDTH_NM)?);
+                    ops.push(crate::graphics::arc_op(LayerId::EDGE_CUTS, (x0 + r, y1), (x0 + k, y1 - k), (x0, y1 - r), OUTLINE_WIDTH_NM)?);
+                    ops.push(crate::graphics::arc_op(LayerId::EDGE_CUTS, (x0, y0 + r), (x0 + k, y0 + k), (x0 + r, y0), OUTLINE_WIDTH_NM)?);
                 }
                 format!("{}x{} mm rectangle at {},{}{}", fmt_num(x1 - x0), fmt_num(y1 - y0), fmt_num(x0), fmt_num(y0), if r > 0.0 { format!(", corner radius {}", fmt_num(r)) } else { String::new() })
             }
@@ -615,23 +620,25 @@ impl Engine {
                     return Err(EngineError("an outline polygon needs at least 3 points".into()));
                 }
                 for i in 0..pts.len() {
-                    new.push(line(pts[i], pts[(i + 1) % pts.len()]));
+                    ops.push(crate::graphics::line_op(LayerId::EDGE_CUTS, pts[i], pts[(i + 1) % pts.len()], OUTLINE_WIDTH_NM)?);
                 }
                 format!("{}-sided polygon", pts.len())
             }
         };
-        for n in &new {
-            let item = self.s_mut()?.item_from_node(n, &numbers).ok_or_else(|| EngineError("an outline item did not read back".into()))?;
-            ops.push(Op::Add(item));
-        }
         self.apply(ops)?;
         self.scene = None;
         self.route = None;
         self.invalidate_drc();
         let b = self.board()?;
-        let outside: Vec<&str> = match ticad_route::board_outline(b) {
-            Some(o) => b.footprints.iter().filter(|f| !ticad_geom::prim::pt_in_poly(ticad_geom::P::from(f.pos), &o)).map(|f| f.reference.as_str()).collect(),
-            None => Vec::new(),
+        let bodies = ticad_route::board_bodies(b);
+        let outside: Vec<&str> = if bodies.is_empty() {
+            Vec::new()
+        } else {
+            b.footprints
+                .iter()
+                .filter(|f| !ticad_geom::contour::pt_in_bodies(ticad_geom::P::from(f.pos), &bodies))
+                .map(|f| f.reference.as_str())
+                .collect()
         };
         let mut o = format!("outline set: {desc} ({removed} old Edge.Cuts item(s) removed; this cannot be undone: undo history and checkpoints are cleared, so save a copy first if you may want the old outline). Refill zones (fill) if any follow the outline.");
         if !outside.is_empty() {
@@ -1048,8 +1055,26 @@ impl Engine {
             Some(Outline::Poly(p)) => p,
             Some(Outline::Rect { x0, y0, x1, y1, .. }) => vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
             None => {
-                let o = ticad_route::board_outline(b).ok_or_else(|| EngineError("the board has no closed outline: give the zone's corners".into()))?;
-                o.iter().map(|p| (p.x / 1e6, p.y / 1e6)).collect()
+                let bodies = ticad_route::board_bodies(b);
+                if bodies.is_empty() {
+                    return Err(EngineError("the board has no closed outline: give the zone's corners".into()));
+                } else if bodies.len() == 1 {
+                    bodies[0].outer.iter().map(|p| (p.x / 1e6, p.y / 1e6)).collect()
+                } else {
+                    let mut min_x = f64::INFINITY;
+                    let mut min_y = f64::INFINITY;
+                    let mut max_x = f64::NEG_INFINITY;
+                    let mut max_y = f64::NEG_INFINITY;
+                    for p in bodies.iter().flat_map(|body| body.outer.iter()) {
+                        let x = p.x / 1e6;
+                        let y = p.y / 1e6;
+                        min_x = min_x.min(x);
+                        min_y = min_y.min(y);
+                        max_x = max_x.max(x);
+                        max_y = max_y.max(y);
+                    }
+                    vec![(min_x, min_y), (max_x, min_y), (max_x, max_y), (min_x, max_y)]
+                }
             }
         };
         let s = self.s_mut()?;

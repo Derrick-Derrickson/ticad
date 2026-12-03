@@ -267,6 +267,8 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             }
         }
         "stack.add_span" => Params::new().text("name", "thru").text("kind", "through").text("from", "F.Cu").text("to", "B.Cu"),
+        "stack.set_copper_count" => Params::new().with("count", EValue::Int(4)),
+        "stack.set_layer_type" => Params::new().text("layer", "F.Cu").text("kind", "plane"),
         "stack.fit_thickness" => Params::new().with("target", EValue::Length(2_000_000)),
         "stack.load_template" => {
             let tpl = dir.join("stack_template.toml");
@@ -301,9 +303,33 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("items", "U3")
         }
         "edit.copy" | "edit.copy_data" | "edit.duplicate" => Params::new().text("items", "U3"),
+        "array.rect" => Params::new()
+            .with("rows", EValue::Int(2))
+            .with("cols", EValue::Int(2))
+            .with("dx", EValue::Length(5_000_000))
+            .with("dy", EValue::Length(5_000_000))
+            .text("items", "U3"),
+        "edit.paste" => Params::new().text(
+            "text",
+            "(kicad_pcb (version 20260206) (layers (0 \"F.Cu\" signal)) (segment (start 0 0) (end 10 0) (width 0.25) (layer \"F.Cu\") (net 0) (uuid \"00000000-0000-4000-8000-000000000001\")))",
+        ),
         "edit.move" => Params::new().text("target", "+5,+0").text("items", "U3"),
         "edit.rotate" => Params::new().text("direction", "cw").text("items", "U3"),
         "edit.rotate_by" => Params::new().with("angle", EValue::Angle(90.0)).text("items", "U3"),
+        "edit.flip" => Params::new().text("axis", "x").text("items", "U3"),
+        "edit.set" => Params::new().text("name", "Value").text("value", "NEW_VAL").text("items", "U3"),
+        "edit.global" => Params::new().text("kind", "tracks").text("scope", "layer=F.Cu").text("name", "Width").text("value", "0.3mm"),
+        "align.left" | "align.right" | "align.top" | "align.bottom" | "align.centre_x"
+        | "align.centre_y" => Params::new().text("items", "U1 U3"),
+        "align.to_grid" => {
+            let r = e.invoke("edit.move", Params::new().text("target", "+0.3,+0.3").text("items", "U3"));
+            assert!(!r.is_error, "setup edit.move: {}", r.text);
+            Params::new().text("items", "U3")
+        }
+        "distribute.horizontal" | "distribute.vertical" => {
+            Params::new().text("mode", "centres").text("items", "U1 R3 C9")
+        }
+        "component.swap" => Params::new().text("items", "U1 U3"),
         "grid.add" => grid_add_params("fine", 100_000, 200_000),
         "grid.edit" => {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
@@ -340,6 +366,15 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup grid.add fine: {}", r.text);
             Params::new()
         }
+        "grid.origin_set" => Params::new().with("x", EValue::Length(10_000_000)).with("y", EValue::Length(20_000_000)),
+        "grid.origin_reset" => {
+            let r = e.invoke(
+                "grid.origin_set",
+                Params::new().with("x", EValue::Length(10_000_000)).with("y", EValue::Length(20_000_000)),
+            );
+            assert!(!r.is_error, "setup grid.origin_set: {}", r.text);
+            Params::new()
+        }
         "grid.fast1" | "grid.fast2" => {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
             assert!(!r.is_error, "setup grid.add fine: {}", r.text);
@@ -348,6 +383,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "setup.set" => Params::new().text("name", "sheet.size").text("value", "A3 portrait"),
         "setup.origin" => Params::new().text("kind", "drill").text("at", "10,20"),
         "setup.sizes" => Params::new().text("action", "add").text("kind", "track").text("value", "0.25mm"),
+        "setup.import" => {
+            let src = dir.join("import_src.kicad_pcb");
+            std::fs::write(&src, "(kicad_pcb (version 20240108) (generator \"pcbnew\") (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal)) (setup (pad_to_mask_clearance 0.12)) (net 0 \"\"))").unwrap();
+            Params::new().text("file", src.to_str().unwrap()).text("categories", "rules")
+        }
         "text.add" => Params::new().text("text", "REV A"),
         "table.add" => Params::new().text("rows", "2").text("cols", "2"),
         "table.add_generated" => Params::new().text("source", "stack"),
@@ -360,6 +400,19 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "outline.fillet" => Params::new().with("radius", EValue::Length(1_000_000)),
         "outline.chamfer" => Params::new().with("distance", EValue::Length(1_000_000)),
         "outline.dogbone" => Params::new().with("tool_diameter", EValue::Length(1_000_000)),
+        "outline.from_selection" => {
+            let r = e.invoke("draw.rect", Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("end", "20,10"));
+            assert!(!r.is_error, "setup draw.rect: {}", r.text);
+            let r = e.invoke("select.all_on_layer", Params::new().text("layer", "Dwgs.User"));
+            assert!(!r.is_error, "setup select.all_on_layer: {}", r.text);
+            Params::new()
+        }
+        "draw.line" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("end", "10,0"),
+        "draw.arc" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("mid", "5,5").text("end", "10,0"),
+        "draw.circle" => Params::new().text("layer", "Dwgs.User").text("center", "10,10").with("radius", EValue::Length(5_000_000)),
+        "draw.rect" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("end", "20,10"),
+        "draw.polygon" => Params::new().text("layer", "Dwgs.User").text("points", "0,0 10,0 10,10"),
+        "draw.bezier" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("ctrl1", "0,10").text("ctrl2", "10,10").text("end", "10,0"),
         "shape.merge" | "shape.subtract" | "shape.intersect" => {
             let r = e.invoke("outline.cutout", Params::new().text("rect", "120,110,125,115"));
             assert!(!r.is_error, "setup outline.cutout: {}", r.text);
@@ -386,6 +439,26 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let z_uuid = e.board().unwrap().zones.iter().next().expect("zone").uuid.clone();
             Params::new().text("layer", "Dwgs.User").text("items", &z_uuid)
         }
+        "vertex.move" => {
+            let z_uuid = e.board().unwrap().zones.iter().next().expect("zone").uuid.clone();
+            Params::new().text("item", &z_uuid).with("index", EValue::Int(0)).text("at", "1,1")
+        }
+        "vertex.add" => {
+            let z_uuid = e.board().unwrap().zones.iter().next().expect("zone").uuid.clone();
+            Params::new().text("item", &z_uuid).with("edge", EValue::Int(0)).text("at", "2,2")
+        }
+        "vertex.delete" => {
+            let z_uuid = e.board().unwrap().zones.iter().next().expect("zone").uuid.clone();
+            Params::new().text("item", &z_uuid).with("index", EValue::Int(0))
+        }
+        "edge.move" => {
+            let z_uuid = e.board().unwrap().zones.iter().next().expect("zone").uuid.clone();
+            Params::new().text("item", &z_uuid).with("edge", EValue::Int(0)).text("delta", "1,0")
+        }
+        "edge.to_arc" => {
+            let z_uuid = e.board().unwrap().zones.iter().next().expect("zone").uuid.clone();
+            Params::new().text("item", &z_uuid).with("edge", EValue::Int(0)).with("height", EValue::Length(1_000_000))
+        }
         "component.explode" => Params::new().text("reference", "U1"),
         "component.absorb" => {
             let g_uuid = e.board().unwrap().graphics.iter().next().expect("board graphic").uuid.clone();
@@ -399,6 +472,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let path = dir.join("one_commit_macro.tl");
             std::fs::write(&path, "place.move U3 12mm 30mm\n").unwrap();
             Params::new().text("file", &path.display().to_string())
+        }
+        "find.replace" | "find.replace_all" => {
+            let val = e.board().unwrap().footprints.iter().next().expect("footprint").value.clone();
+            let r = e.invoke("find.text", Params::new().text("pattern", &val).text("in", "values"));
+            assert!(!r.is_error, "setup find.text: {}", r.text);
+            Params::new().text("text", "ONE_COMMIT_REPLACED")
         }
         _ => Params::new(),
     }

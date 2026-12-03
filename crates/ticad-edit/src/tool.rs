@@ -5,6 +5,7 @@ use crate::params::ParamSpec;
 use ticad_core::Snapshot;
 use ticad_engine::command::{Params, Value};
 use ticad_model::units::{Nm, Point};
+use ticad_model::LayerId;
 
 /// Mouse button for pointer input events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +57,8 @@ pub enum Input {
     Key { key: Key, modifiers: Modifiers },
     /// Typed value or tool-option update.
     Value { name: String, value: Value },
+    /// Active layer changed during an interactive tool (for example via a layer hotkey).
+    Layer(LayerId),
 }
 
 /// RGBA color for overlay preview primitives.

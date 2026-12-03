@@ -393,9 +393,16 @@ pub struct Rules {
     pub min_annular_ring: Nm,
     /// Board solder mask expansion (`setup pad_to_mask_clearance`).
     pub pad_to_mask: Nm,
+    /// Minimum solder mask web width (`setup solder_mask_min_width`).
+    pub min_mask_web: Nm,
+    /// Board solder mask-to-copper clearance (`board.design_settings.rules.solder_mask_to_copper_clearance`).
+    pub mask_to_copper_clearance: Nm,
     /// Board paste expansion as an absolute margin, and as a ratio of the pad's smaller side.
     pub pad_to_paste: Nm,
     pub pad_to_paste_ratio: f64,
+    /// Board-level via tenting defaults for front and back (`setup tenting`).
+    pub tent_vias_front: bool,
+    pub tent_vias_back: bool,
     /// Minimum silkscreen clearance (`min_silk_clearance` in the project rules).
     pub min_silk_clearance: Nm,
     /// Violation kinds the project sets to "ignore" (`rule_severities`): never reported.
@@ -479,8 +486,12 @@ impl Default for Rules {
             min_hole_to_hole: 250_000,
             min_annular_ring: 100_000,
             pad_to_mask: 0,
+            min_mask_web: 0,
+            mask_to_copper_clearance: 0,
             pad_to_paste: 0,
             pad_to_paste_ratio: 0.0,
+            tent_vias_front: true,
+            tent_vias_back: true,
             min_silk_clearance: 0,
             ignored: Vec::new(),
             min_resolved_spokes: 2,
@@ -584,6 +595,8 @@ pub struct Board {
     pub pin_pairs: Vec<crate::pinpair::PinPair>,
     /// Named rule sets and their assignments (REQ_RUL_010) as JSON text; see `rule_sets`.
     pub rule_sets: String,
+    /// Schematic-originated rule names (REQ_RUL_025, REQ_RUL_026) as JSON text; see `rule_origins`.
+    pub schematic_rule_origins: String,
     /// Net groups, matched groups and group rules the user defined (REQ_RUL_038, REQ_RTE_069).
     pub net_groups: crate::netgroup::NetGroups,
     /// Netlist/object locks by item UUID (for item kinds without a dedicated `locked` field,

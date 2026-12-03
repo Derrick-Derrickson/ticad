@@ -421,5 +421,44 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             ))
         }),
     )?;
+    reg.register(
+        spec(
+            "stack.set_copper_count",
+            "Set copper layer count",
+            "Set the number of copper layers (1 to 32); raising inserts inner copper and dielectric layers, and lowering removes inner layers or moves their items to `move_to`.",
+            vec![
+                ParamSpec::required("count", ParamType::Int).doc("Number of copper layers (1 to 32)."),
+                ParamSpec::optional("move_to", ParamType::Text, Value::Text(String::new()))
+                    .doc("Remaining copper layer to move items to when reducing count."),
+            ],
+            "stack.set_copper_count 4",
+        ),
+        Box::new(|e: &mut Engine, p: &Params| {
+            let count = usize::try_from(p.int("count").unwrap_or(0)).unwrap_or(0);
+            let move_to = p.str("move_to").filter(|s| !s.is_empty());
+            done(e.stack_set_copper_count(count, move_to).map_err(|x| x.0))
+        }),
+    )?;
+    reg.register(
+        spec(
+            "stack.set_layer_type",
+            "Set copper layer type",
+            "Set a copper layer's type to signal, plane, mixed or jumper.",
+            vec![
+                text("layer").doc("Copper layer name."),
+                text("kind").doc("Layer type: signal, plane, mixed or jumper."),
+            ],
+            "stack.set_layer_type F.Cu plane",
+        ),
+        Box::new(|e: &mut Engine, p: &Params| {
+            done(
+                e.stack_set_layer_type(
+                    p.str("layer").unwrap_or_default(),
+                    p.str("kind").unwrap_or_default(),
+                )
+                .map_err(|x| x.0),
+            )
+        }),
+    )?;
     Ok(())
 }

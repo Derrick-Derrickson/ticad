@@ -128,7 +128,7 @@ pub fn parse_move_target(raw: &str, force_relative: bool) -> Result<MoveTarget, 
     parse_move_target_with_unit(raw, force_relative, LengthUnit::Mm)
 }
 
-fn find_target(b: &Board, uuid: &str) -> Result<Option<ItemKind>, EngineError> {
+pub(crate) fn find_target(b: &Board, uuid: &str) -> Result<Option<ItemKind>, EngineError> {
     for kind in ItemKind::ALL {
         if find_item(b, &ItemRef::new(kind, uuid)).is_some() {
             return Ok(Some(kind));
@@ -137,7 +137,7 @@ fn find_target(b: &Board, uuid: &str) -> Result<Option<ItemKind>, EngineError> {
     Ok(None)
 }
 
-fn collect_targets(b: &Board, selection: &[String]) -> Result<Vec<(ItemKind, String)>, EngineError> {
+pub(crate) fn collect_targets(b: &Board, selection: &[String]) -> Result<Vec<(ItemKind, String)>, EngineError> {
     if selection.is_empty() {
         return Err(EngineError(
             "nothing selected; select objects or pass their UUIDs or references".into(),
@@ -258,7 +258,7 @@ fn check_anchored_dimensions(
     Ok(())
 }
 
-fn item_bbox(b: &Board, kind: ItemKind, uuid: &str) -> Rect {
+pub(crate) fn item_bbox(b: &Board, kind: ItemKind, uuid: &str) -> Rect {
     match kind {
         ItemKind::Footprint => {
             let f = &b.footprints[b.footprints.by_uuid(uuid).unwrap()];
@@ -323,7 +323,7 @@ fn item_bbox(b: &Board, kind: ItemKind, uuid: &str) -> Rect {
     }
 }
 
-fn item_anchor(b: &Board, kind: ItemKind, uuid: &str) -> Point {
+pub(crate) fn item_anchor(b: &Board, kind: ItemKind, uuid: &str) -> Point {
     match kind {
         ItemKind::Footprint => b.footprints[b.footprints.by_uuid(uuid).unwrap()].pos,
         ItemKind::Via => b.vias[b.vias.by_uuid(uuid).unwrap()].pos,
@@ -412,7 +412,7 @@ fn rotate_zone_about(z: &mut Zone, pivot: Point, deg: f64) {
     }
 }
 
-fn move_one(b: &Board, kind: ItemKind, uuid: &str, delta: Point) -> Op {
+pub(crate) fn move_one(b: &Board, kind: ItemKind, uuid: &str, delta: Point) -> Op {
     match kind {
         ItemKind::Footprint => {
             // Moved by UUID with a whole-footprint replace, not Op::PlaceFootprint (which looks
@@ -517,6 +517,9 @@ fn rotate_one(b: &Board, kind: ItemKind, uuid: &str, deg: f64, pivot: Point) -> 
             }
             for g in &mut f.graphics {
                 rotate_graphic_about(g, pivot, deg);
+            }
+            for fl in &mut f.fields {
+                fl.style.angle = norm_angle(fl.style.angle + deg);
             }
             f.pos = rotate_about(f.pos, pivot, deg);
             f.angle = norm_angle(f.angle + deg);

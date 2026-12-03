@@ -142,7 +142,7 @@ changes = {
     "via": ("Diameter", "0.6", "0.7mm", "0.7"),
     "footprint": ("Reference", "", "R_NEW", "R_NEW"),
     "zone": ("Name", "", "renamed", "renamed"),
-    "graphic": ("Width", "0.15", "0.2mm", "0.2"),
+    "graphic": ("Width", "0.381", "0.2mm", "0.2"),
     "padstack": ("Padstack_Mode", "normal", "front_inner_back", "front_inner_back"),
     "variant": ("Name", "", "V_NEW", "V_NEW"),
     "group": ("Name", "", "G_NEW", "G_NEW"),
@@ -218,7 +218,7 @@ print("restored design rules.track_width")
     assert!(has_line(out, "changed via Diameter: 0.6 -> 0.7"), "{out}");
     assert!(has_line(out, "changed footprint Reference:  -> R_NEW"), "{out}");
     assert!(has_line(out, "changed zone Name:  -> renamed"), "{out}");
-    assert!(has_line(out, "changed graphic Width: 0.15 -> 0.2"), "{out}");
+    assert!(has_line(out, "changed graphic Width: 0.381 -> 0.2"), "{out}");
     assert!(has_line(out, "changed text Text:  -> hello"), "{out}");
     assert!(has_line(out, "changed pad Size: 2.4 2.4 -> 0.9 0.9"), "{out}");
     assert!(has_line(out, "restored pad Size"), "{out}");

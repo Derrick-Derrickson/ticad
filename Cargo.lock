@@ -4008,6 +4008,7 @@ dependencies = [
  "ticad-project",
  "ticad-render",
  "ticad-ui",
+ "tiny-skia",
  "wgpu",
  "winit",
 ]

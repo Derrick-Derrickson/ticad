@@ -15,7 +15,7 @@ use ticad_engine::transform::{
 };
 use ticad_engine::{Engine, EngineError};
 
-fn resolve_uuids(
+pub(super) fn resolve_uuids(
     e: &Engine,
     selection: &SelectionHandle,
     raw_items: &str,

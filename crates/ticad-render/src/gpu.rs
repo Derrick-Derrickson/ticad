@@ -4,7 +4,9 @@ use crate::classes::ClassUniform;
 use crate::scene::{Capsule, Scene, SceneLayer};
 use crate::view::{Image, View};
 use std::sync::{Arc, OnceLock};
-pub use ticad_gpu::device::DeviceKind;
+pub use ticad_gpu::{
+    BASELINE_FEATURES, DeviceInfo, DeviceKind, baseline_device_descriptor, baseline_limits, checked_features, checked_limits,
+};
 use wgpu::util::DeviceExt;
 
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -49,6 +51,7 @@ pub struct Gpu {
     /// The adapter behind `device`, when known (devices wrapped with `from_device`), so the
     /// compute pool can find the other physical GPUs.
     pub adapter_info: Option<wgpu::AdapterInfo>,
+    pub device_info: DeviceInfo,
     kind: DeviceKind,
     inner: Arc<Pipelines>,
 }
@@ -190,8 +193,10 @@ impl Gpu {
         let (device, queue, info) = device::open_selection(sel, prefer.is_none()).map_err(|e| GpuError(e.to_string()))?;
         // After a fallback to software the device is not on `adapter`; then it is not recorded.
         let adapter_info = (info.kind == device::kind_of(&adapter)).then_some(adapter);
+        let kind = info.kind;
+        let name = info.name.clone();
         let inner = Arc::new(Pipelines::new(&device));
-        Ok(Gpu { device, queue, adapter_name: info.name, adapter_info, kind: info.kind, inner })
+        Ok(Gpu { device, queue, adapter_name: name, adapter_info, device_info: info, kind, inner })
     }
 
     /// Whether this renders on hardware or on the software (CPU) adapter.
@@ -199,11 +204,26 @@ impl Gpu {
         self.kind
     }
 
+    /// One-line adapter, driver, and graphics API summary for start-up and `--version --verbose`.
+    pub fn startup_summary(&self) -> String {
+        format!("gpu: {}", self.device_info.summary())
+    }
+
     /// Wrap an existing device (e.g. the UI's, which owns a window surface).
     pub fn from_device(device: wgpu::Device, queue: wgpu::Queue, info: &wgpu::AdapterInfo) -> Gpu {
         let inner = Arc::new(Pipelines::new(&device));
-        let kind = ticad_gpu::device::kind_of(info);
-        Gpu { device, queue, adapter_name: info.name.clone(), adapter_info: Some(info.clone()), kind, inner }
+        let device_info = DeviceInfo::from_adapter_info(info);
+        let kind = device_info.kind;
+        Gpu { device, queue, adapter_name: info.name.clone(), adapter_info: Some(info.clone()), device_info, kind, inner }
+    }
+
+    /// Wrap an existing device and its adapter, so the real graphics API version is reported.
+    pub fn from_adapter(device: wgpu::Device, queue: wgpu::Queue, adapter: &wgpu::Adapter) -> Gpu {
+        let info = adapter.get_info();
+        let inner = Arc::new(Pipelines::new(&device));
+        let device_info = DeviceInfo::from_adapter(adapter);
+        let kind = device_info.kind;
+        Gpu { device, queue, adapter_name: info.name.clone(), adapter_info: Some(info), device_info, kind, inner }
     }
 
     /// A render target that can be drawn into repeatedly and sampled (UI) or read back.

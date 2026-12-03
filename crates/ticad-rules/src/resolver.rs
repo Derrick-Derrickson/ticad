@@ -430,13 +430,17 @@ impl Resolver {
     /// Whether the solder mask is open over via `via` (its position in `Board::vias`) on the
     /// mask layer `mask`. The via's padstack value on that side decides when it is set; when it
     /// is unset the stored via rule decides (`stored` is `stored_rules(b)`); with neither the
-    /// via is tented.
+    /// board's tenting default for that side (`Rules::tent_vias_front` / `tent_vias_back`)
+    /// decides.
     pub fn via_mask_open(b: &Board, stored: &[StoredRule], via: u32, mask: LayerId) -> bool {
         let Some(v) = b.vias.nth(via as usize) else { return false };
         let set = if mask == LayerId::F_MASK { v.padstack.protection.top } else { v.padstack.protection.bottom };
         match set {
             Some(s) => s.open,
-            None => via_protection(stored, b, via) == Some(ViaProtection::Open),
+            None => match via_protection(stored, b, via) {
+                Some(p) => p == ViaProtection::Open,
+                None => !if mask == LayerId::F_MASK { b.rules.tent_vias_front } else { b.rules.tent_vias_back },
+            },
         }
     }
 

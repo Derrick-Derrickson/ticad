@@ -85,6 +85,8 @@ fn req_ui_123_command_acts_on_existing_selection() {
         "edit.move",
         "edit.rotate",
         "edit.rotate_by",
+        "edit.flip",
+        "component.swap",
     ] {
         let spec = reg.get(id).unwrap_or_else(|| panic!("missing {id}"));
         assert!(
@@ -294,9 +296,12 @@ fn pick_phase_respects_selection_filter() {
         rule_areas: false,
         text: false,
         graphics: false,
+        dimensions: false,
+        points: false,
+        other: false,
         barcodes: false,
         include_locked: true,
-        layer: None,
+        ..Default::default()
     };
     let no_items = Filter {
         footprints: false,
@@ -397,6 +402,11 @@ fn all_acts_on_selection_commands_run_via_target_pick_tool() {
 
     let mut sel = Selection::new();
     assert!(sel.add(fp_uuid));
+    // distribute.* needs at least three items.
+    let mut sel3 = Selection::new();
+    for f in snap.board.footprints.iter().take(3) {
+        assert!(sel3.add(f.uuid.clone()));
+    }
 
     let flagged: Vec<_> = reg.iter().filter(|s| s.acts_on_selection).collect();
     assert!(
@@ -414,9 +424,35 @@ fn all_acts_on_selection_commands_run_via_target_pick_tool() {
             "edit.rotate_by" => {
                 params.0.insert("angle".into(), Value::Text("90".into()));
             }
+            "edit.set" => {
+                params.0.insert("name".into(), Value::Text("Value".into()));
+                params.0.insert("value".into(), Value::Text("NEW_VAL".into()));
+            }
+            "array.rect" => {
+                for (k, v) in [("rows", 1), ("cols", 2)] {
+                    params.0.insert(k.into(), Value::Int(v));
+                }
+                params.0.insert("dx".into(), Value::Text("5".into()));
+                params.0.insert("dy".into(), Value::Text("5".into()));
+            }
+            "component.swap" => {
+                let two: Vec<String> = snap
+                    .board
+                    .footprints
+                    .iter()
+                    .take(2)
+                    .map(|f| f.uuid.clone())
+                    .collect();
+                params.0.insert("items".into(), Value::Text(two.join(" ")));
+            }
             _ => {}
         }
-        let tool = TargetPickTool::new(&spec.id, params, &sel);
+        let spec_sel = if spec.id.starts_with("distribute.") {
+            &sel3
+        } else {
+            &sel
+        };
+        let tool = TargetPickTool::new(&spec.id, params, spec_sel);
         let step = state.push_tool(Box::new(tool), &snap);
         assert_eq!(
             step.outcome,

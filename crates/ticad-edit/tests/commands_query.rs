@@ -337,6 +337,9 @@ fn commands_query_make_no_commit() {
     let net_path =
         std::env::temp_dir().join(format!("ticad_commands_query_{}.net", std::process::id()));
     let _net_guard = TempFile(net_path.clone());
+    let preset_path = std::env::temp_dir().join(format!("ticad_commands_query_{}.layerset", std::process::id()));
+    let _preset_guard = TempFile(preset_path.clone());
+    let preset_str = preset_path.display().to_string();
     std::fs::write(
         &net_path,
         "(export (version \"E\")\n  (design (source \"query\") (date \"\") (tool \"query\"))\n  (components)\n  (nets (net (code \"1\") (name \"GND\"))))\n",
@@ -376,6 +379,42 @@ fn commands_query_make_no_commit() {
         .join(format!("ticad_commands_query_stack_{}.toml", std::process::id()));
     let _stack_template_guard = TempFile(stack_template_path.clone());
     let stack_template_str = stack_template_path.display().to_string();
+    let keys_export_path = std::env::temp_dir()
+        .join(format!("ticad_commands_query_keys_{}.keymap", std::process::id()));
+    let _keys_export_guard = TempFile(keys_export_path.clone());
+    let keys_export_str = keys_export_path.display().to_string();
+    let keys_list_html_path = std::env::temp_dir()
+        .join(format!("ticad_commands_query_keys_list_{}.html", std::process::id()));
+    let keys_list_txt_path = keys_list_html_path.with_extension("txt");
+    let _keys_list_html_guard = TempFile(keys_list_html_path.clone());
+    let _keys_list_txt_guard = TempFile(keys_list_txt_path);
+    let keys_list_str = keys_list_html_path.display().to_string();
+    let prefs_export_path = std::env::temp_dir()
+        .join(format!("ticad_commands_query_prefs_{}.toml", std::process::id()));
+    let _prefs_export_guard = TempFile(prefs_export_path.clone());
+    let prefs_export_str = prefs_export_path.display().to_string();
+    r.profiles()
+        .define(ticad_edit::prefs_profiles::Profile {
+            name: "query-profile".into(),
+            layout: ticad_edit::prefs_profiles::LayoutProfile {
+                preset: "default".into(),
+                panels: Default::default(),
+            },
+            keymap_preset: "ticad".into(),
+            bindings: Vec::new(),
+            unbinds: Vec::new(),
+            ui_theme: ticad_edit::theme::ThemePreference::Dark,
+            canvas_theme: "standard-dark".into(),
+        })
+        .expect("define query-profile");
+    let grp_reply = r.invoke(
+        &mut e,
+        "group.create",
+        Params::new()
+            .text("name", "query_group")
+            .text("items", &format!("{obj_a} {obj_b}")),
+    );
+    assert!(!grp_reply.is_error, "group.create: {}", grp_reply.text);
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
@@ -405,6 +444,10 @@ fn commands_query_make_no_commit() {
         ("view.restore", Params::new().text("name", "query-view")),
         ("view.delete", Params::new().text("name", "query-view")),
         ("view.theme", Params::new().text("name", "standard-dark")),
+        ("view.zoom_fit_all", Params::new()),
+        ("view.zoom_fit_board", Params::new()),
+        ("view.zoom_fit_selection", Params::new()),
+        ("view.zoom_rect", Params::new()),
         (
             "view.show",
             Params::new().text("class", "track").text("visible", "off"),
@@ -413,6 +456,13 @@ fn commands_query_make_no_commit() {
             "view.fill",
             Params::new().text("class", "track").text("mode", "outline"),
         ),
+        ("view.flip", Params::new()),
+        ("view.preset", Params::new().text("name", "copper")),
+        ("view.preset_save", Params::new().text("name", "query_test_preset")),
+        ("view.preset_list", Params::new()),
+        ("view.preset_cycle", Params::new()),
+        ("view.preset_export", Params::new().text("name", "copper").text("file", &preset_str)),
+        ("view.preset_import", Params::new().text("file", &preset_str).text("name", "imported_copper")),
         (
             "view.config_save",
             Params::new().text("file", &view_cfg_str),
@@ -443,7 +493,11 @@ fn commands_query_make_no_commit() {
                 .text("key", "Q"),
         ),
         ("keys.unbind", Params::new().text("key", "Q")),
+        ("keys.export", Params::new().text("file", &keys_export_str)),
+        ("keys.import", Params::new().text("file", &keys_export_str)),
+        ("keys.list", Params::new().text("file", &keys_list_str)),
         ("netlist.plan", Params::new().text("path", &net_str)),
+        ("netlist.rule_diff", Params::new().text("path", &net_str)),
         (
             "prefs.get",
             Params::new().text("path", "display.anti_alias"),
@@ -458,6 +512,10 @@ fn commands_query_make_no_commit() {
             "prefs.reset",
             Params::new().text("path", "display.anti_alias"),
         ),
+        ("prefs.export", Params::new().text("file", &prefs_export_str)),
+        ("prefs.import", Params::new().text("file", &prefs_export_str)),
+        ("profile.save", Params::new().text("name", "query-saved-profile")),
+        ("profile.switch", Params::new().text("name", "query-profile")),
         ("setup.get", Params::new().text("name", "sheet.size")),
         ("ui.theme", Params::new().text("theme", "dark")),
         ("ui.language", Params::new().text("language", "en")),
@@ -490,6 +548,15 @@ fn commands_query_make_no_commit() {
         ),
         ("theme.delete", Params::new().text("name", "query-theme")),
         ("select.all", Params::new()),
+        ("select.connected", Params::new()),
+        ("select.net", Params::new().text("net", &net)),
+        ("select.net_copper", Params::new().text("net", &net)),
+        ("select.net_remove", Params::new().text("net", &net)),
+        ("select.footprint_items", Params::new().text("footprint", "U1")),
+        ("select.group", Params::new().text("group", "query_group")),
+        ("select.block", Params::new().text("name", "/")),
+        ("select.sheet", Params::new().text("name", "/")),
+        ("select.component_class", Params::new().text("name", "Power")),
         ("select.set", Params::new()),
         ("select.all_on_layer", Params::new()),
         ("select.inside_outline", Params::new()),
@@ -523,6 +590,24 @@ fn commands_query_make_no_commit() {
         ),
         ("inspect.report", Params::new().text("item", &obj_a)),
         ("inspect.report_copy", Params::new().text("item", &obj_a)),
+        ("layer.set", Params::new().text("name", "F.Cu")),
+        ("layer.next", Params::new()),
+        ("layer.prev", Params::new()),
+        ("layer.toggle_pair", Params::new()),
+        ("select.filter", Params::new()),
+        ("select.filter_reset", Params::new()),
+        ("select.filter_type", Params::new().text("type", "tracks")),
+        ("select.locked_selectable", Params::new()),
+        (
+            "origin.relative_set",
+            Params::new()
+                .with("x", ticad_engine::command::Value::Length(10_000_000))
+                .with("y", ticad_engine::command::Value::Length(20_000_000)),
+        ),
+        ("find.text", Params::new().text("pattern", "R").text("in", "refs")),
+        ("find.next", Params::new()),
+        ("find.previous", Params::new()),
+        ("outline.validate", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

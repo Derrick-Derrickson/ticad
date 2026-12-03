@@ -138,14 +138,14 @@ pub enum FlipAxis {
 
 impl FlipAxis {
     /// The mirror of an absolute point about `origin`.
-    fn mirror(self, p: Point, origin: Point) -> Point {
+    pub fn mirror(self, p: Point, origin: Point) -> Point {
         match self {
             FlipAxis::LeftRight => Point::new(2 * origin.x - p.x, p.y),
             FlipAxis::TopBottom => Point::new(p.x, 2 * origin.y - p.y),
         }
     }
     /// The absolute angle of a footprint or pad after the mirror.
-    fn angle(self, a: f64) -> f64 {
+    pub fn angle(self, a: f64) -> f64 {
         norm_angle(match self {
             FlipAxis::LeftRight => 180.0 - a,
             FlipAxis::TopBottom => -a,
@@ -154,7 +154,7 @@ impl FlipAxis {
     /// The angle of a text (a footprint text or a field) after the mirror. KiCad flips texts with
     /// its own rule, the reverse of the footprint's: left-right gives -a and top-bottom 180 - a.
     /// KiCad stores a keep-upright text's angle modulo 180, so those compare modulo 180.
-    fn text_angle(self, a: f64) -> f64 {
+    pub fn text_angle(self, a: f64) -> f64 {
         norm_angle(match self {
             FlipAxis::LeftRight => -a,
             FlipAxis::TopBottom => 180.0 - a,
@@ -164,13 +164,13 @@ impl FlipAxis {
 
 /// A point in the own frame of a footprint or pad (its origin, its angle). Either mirror maps the
 /// frame's (x, y) to (x, -y): the mirrored frame is the same frame turned by the new angle.
-fn flip_local(p: Point) -> Point {
+pub fn flip_local(p: Point) -> Point {
     Point::new(p.x, -p.y)
 }
 
 /// Chamfer corners after the flip. The pad's own frame is mirrored top-bottom, so the top and
 /// bottom corners trade places: top_left and bottom_left, top_right and bottom_right.
-fn flip_corners(c: u8) -> u8 {
+pub fn flip_corners(c: u8) -> u8 {
     ((c & (CORNER_TL | CORNER_TR)) << 2) | ((c & (CORNER_BL | CORNER_BR)) >> 2)
 }
 
@@ -375,23 +375,7 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             }
             let f = b.footprints.get_mut(id).expect("indexed footprint is live");
             let inv = Op::PlaceFootprint { reference: reference.clone(), pos: f.pos, angle: f.angle };
-            let (old_pos, old_angle) = (f.pos, f.angle);
-            let delta = angle - old_angle;
-            let xf = |p: Point| (p - old_pos).rotated(delta) + pos;
-            for p in &mut f.pads {
-                p.pos = xf(p.pos);
-                p.angle = norm_angle(p.angle + delta);
-                if let PadShape::Custom { prims, .. } = &mut p.shape {
-                    for g in prims {
-                        transform_graphic(g, &xf, delta);
-                    }
-                }
-            }
-            for g in f.graphics.iter_mut() {
-                transform_graphic(g, &xf, delta);
-            }
-            f.pos = pos;
-            f.angle = norm_angle(angle);
+            place_footprint_in_place(f, pos, angle);
             Ok(inv)
         }
         Op::SetPadNet { reference, pad, net } => {
@@ -937,6 +921,36 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "rules.min_hole_to_hole" => length!(std::sync::Arc::make_mut(&mut b.rules).min_hole_to_hole),
         "rules.min_annular_ring" => length!(std::sync::Arc::make_mut(&mut b.rules).min_annular_ring),
         "rules.pad_to_mask" => length!(std::sync::Arc::make_mut(&mut b.rules).pad_to_mask),
+        "rules.min_mask_web" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            if n < 0 {
+                return Err(bad("minimum mask web must be non-negative"));
+            }
+            Value::Length(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).min_mask_web, n))
+        }
+        "rules.mask_to_copper_clearance" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            if n < 0 {
+                return Err(bad("mask-to-copper clearance must be non-negative"));
+            }
+            Value::Length(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).mask_to_copper_clearance, n))
+        }
+        "rules.pad_to_paste" => length!(std::sync::Arc::make_mut(&mut b.rules).pad_to_paste),
+        "rules.pad_to_paste_ratio" => {
+            let Value::Float(r) = value else { return Err(bad("expected a number")) };
+            if !r.is_finite() || !(-1.0..=1.0).contains(&r) {
+                return Err(bad("paste clearance ratio must be between -1.0 and 1.0"));
+            }
+            Value::Float(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).pad_to_paste_ratio, r))
+        }
+        "rules.tent_vias_front" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            Value::Bool(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).tent_vias_front, v))
+        }
+        "rules.tent_vias_back" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            Value::Bool(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).tent_vias_back, v))
+        }
         "rules.min_silk_clearance" => length!(std::sync::Arc::make_mut(&mut b.rules).min_silk_clearance),
         "board.thickness" => {
             let Value::Length(n) = value else { return Err(bad("expected a length")) };
@@ -964,6 +978,11 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "rules.sets" => {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
             Value::Str(std::mem::replace(&mut b.rule_sets, text))
+        }
+        // Schematic-originated rule names (REQ_RUL_025), as JSON text, replaced as a whole.
+        "rules.schematic_origins" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.schematic_rule_origins, text))
         }
         // The object-pair clearance table (REQ_RUL_031) as JSON text, `[[a, b, nanometres], ...]`,
         // replaced as a whole.
@@ -1039,6 +1058,22 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         _ => return Err(bad("unknown setting")),
     };
     Ok(Op::SetSetting { path: path.to_owned(), value: old })
+}
+
+/// Settings that touch no copper layers or copper-derived data (sheet, extents, mask/paste/tenting).
+pub(crate) fn is_non_copper_setting(path: &str) -> bool {
+    matches!(
+        path,
+        "sheet.size"
+            | "board.extents"
+            | "rules.pad_to_mask"
+            | "rules.min_mask_web"
+            | "rules.mask_to_copper_clearance"
+            | "rules.pad_to_paste"
+            | "rules.pad_to_paste_ratio"
+            | "rules.tent_vias_front"
+            | "rules.tent_vias_back"
+    )
 }
 
 /// The stack layer named by a `stack.<name>.thickness` setting path (the main slab's thickness).
@@ -1130,4 +1165,29 @@ fn transform_graphic(g: &mut Graphic, xf: &impl Fn(Point) -> Point, delta: f64) 
             item.angle = norm_angle(item.angle + delta);
         }
     }
+}
+
+/// Move and rotate a footprint in place from its current `(pos, angle)` to `(pos, angle)`,
+/// transforming its pads, graphics, and absolute field angles to match `Op::PlaceFootprint`.
+pub fn place_footprint_in_place(f: &mut Footprint, pos: Point, angle: f64) {
+    let (old_pos, old_angle) = (f.pos, f.angle);
+    let delta = angle - old_angle;
+    let xf = |p: Point| (p - old_pos).rotated(delta) + pos;
+    for p in &mut f.pads {
+        p.pos = xf(p.pos);
+        p.angle = norm_angle(p.angle + delta);
+        if let PadShape::Custom { prims, .. } = &mut p.shape {
+            for g in prims {
+                transform_graphic(g, &xf, delta);
+            }
+        }
+    }
+    for g in f.graphics.iter_mut() {
+        transform_graphic(g, &xf, delta);
+    }
+    for fl in &mut f.fields {
+        fl.style.angle = norm_angle(fl.style.angle + delta);
+    }
+    f.pos = pos;
+    f.angle = norm_angle(angle);
 }

@@ -7,10 +7,13 @@
 pub mod device;
 pub mod queue;
 
+pub use device::{
+    BASELINE_FEATURES, DeviceError, DeviceInfo, DeviceKind, baseline_device_descriptor, baseline_limits, checked_features, checked_limits,
+};
 pub use queue::{ComputeQueue, Flight, GpuPool, PassError, PassResult};
 
 use rayon::prelude::*;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::Instant;
@@ -164,7 +167,7 @@ impl CapsuleBroadphase {
         let rw = wgpu::BufferBindingType::Storage { read_only: false };
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("broadphase"),
-            entries: &[entry(0, ro), entry(1, ro), entry(2, ro), entry(3, wgpu::BufferBindingType::Uniform), entry(4, rw), entry(5, rw)],
+            entries: &[entry(0, ro), entry(1, ro), entry(2, ro), entry(3, wgpu::BufferBindingType::Uniform), entry(4, rw)],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -284,9 +287,8 @@ impl Kernel {
         let items_b = buf("items", if items.is_empty() { &[0u8; 4] } else { bytemuck::cast_slice(items) }, wgpu::BufferUsages::STORAGE);
         let params = Params { origin: lo, cell, max_gap, dims, count: caps.len() as u32, capacity, margin, _p0: 0, _p1: [0; 2], rule_min };
         let params_b = buf("params", bytemuck::bytes_of(&params), wgpu::BufferUsages::UNIFORM);
-        let out_size = capacity as u64 * 8;
+        let out_size = 8 + capacity as u64 * 8;
         let out_b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("out"), size: out_size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
-        let cnt_b = buf("count", &[0u8; 4], wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let bg = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.bgl,
@@ -296,10 +298,8 @@ impl Kernel {
                 wgpu::BindGroupEntry { binding: 2, resource: items_b.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 3, resource: params_b.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 4, resource: out_b.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: cnt_b.as_entire_binding() },
             ],
         });
-        let read_cnt = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let read_out = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: out_size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut enc = d.create_command_encoder(&Default::default());
         {
@@ -308,28 +308,21 @@ impl Kernel {
             pass.set_bind_group(0, &bg, &[]);
             pass.dispatch_workgroups((caps.len() as u32).div_ceil(64), 1, 1);
         }
-        enc.copy_buffer_to_buffer(&cnt_b, 0, &read_cnt, 0, 4);
         enc.copy_buffer_to_buffer(&out_b, 0, &read_out, 0, out_size);
         q.submit([enc.finish()]);
-        // Both read-backs signal through one counter; the flight is ready at zero.
-        let pending = Arc::new(AtomicUsize::new(2));
-        let (p1, p2) = (pending.clone(), pending.clone());
-        read_cnt.slice(..).map_async(wgpu::MapMode::Read, move |_| {
-            p1.fetch_sub(1, Ordering::AcqRel);
-        });
+        let done = Arc::new(AtomicBool::new(false));
+        let done_cb = done.clone();
         read_out.slice(..).map_async(wgpu::MapMode::Read, move |_| {
-            p2.fetch_sub(1, Ordering::AcqRel);
+            done_cb.store(true, Ordering::Release);
         });
-        let ready = pending.clone();
         Flight::new(
-            move || ready.load(Ordering::Acquire) == 0,
+            move || done.load(Ordering::Acquire),
             move || {
-                let s1 = read_cnt.slice(..);
-                let total = u32::from_le_bytes(s1.get_mapped_range().expect("count")[..4].try_into().unwrap());
+                let s = read_out.slice(..);
+                let data = s.get_mapped_range().expect("pairs");
+                let total = u32::from_le_bytes(data[..4].try_into().unwrap());
                 let n = total.min(capacity) as usize;
-                let s2 = read_out.slice(..);
-                let data = s2.get_mapped_range().expect("pairs");
-                let raw: &[[u32; 2]] = bytemuck::cast_slice(&data[..n * 8]);
+                let raw: &[[u32; 2]] = bytemuck::cast_slice(&data[8..8 + n * 8]);
                 let pairs = raw.iter().map(|p| (p[0], p[1])).collect();
                 (pairs, total)
             },

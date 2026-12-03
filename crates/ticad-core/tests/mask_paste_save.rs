@@ -148,3 +148,54 @@ fn cleared_mask_and_paste_values_are_removed_from_the_file() {
     assert_eq!(r.board.footprints[0].overrides.mask_margin, None);
     assert_eq!(r.board.footprints[0].pads[0].mask_paste, MaskPaste::default());
 }
+
+#[test]
+fn setup_tenting_preserves_kicad10_nested_and_kicad9_atom_forms() {
+    let dir = Scratch::new("tenting_forms");
+
+    // KiCad 10 nested form stays nested when modified and saved.
+    let nested_src = dir.file("nested_in.kicad_pcb");
+    let nested_board = r#"(kicad_pcb (version 20241229) (generator "pcbnew") (generator_version "9.0")
+  (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user))
+  (setup (tenting (front yes) (back yes)))
+  (net 0 "")
+)
+"#;
+    std::fs::write(&nested_src, nested_board).unwrap();
+    let mut s = Session::open(&nested_src).unwrap();
+    assert!(s.board.rules.tent_vias_front);
+    assert!(s.board.rules.tent_vias_back);
+    std::sync::Arc::make_mut(&mut s.board.rules).tent_vias_front = false;
+    let nested_out = dir.file("nested_out.kicad_pcb");
+    s.save(Some(&nested_out)).unwrap();
+    let saved_nested = std::fs::read_to_string(&nested_out).unwrap();
+    assert!(saved_nested.contains("(front no)"), "{saved_nested}");
+    assert!(saved_nested.contains("(back yes)"), "{saved_nested}");
+    let reloaded_nested = Session::open(&nested_out).unwrap();
+    assert!(!reloaded_nested.board.rules.tent_vias_front);
+    assert!(reloaded_nested.board.rules.tent_vias_back);
+
+    // KiCad 9 atom form stays atom form when modified and saved.
+    let atom_src = dir.file("atom_in.kicad_pcb");
+    let atom_board = r#"(kicad_pcb (version 20240108) (generator "pcbnew") (generator_version "8.0")
+  (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user))
+  (setup (tenting front back))
+  (net 0 "")
+)
+"#;
+    std::fs::write(&atom_src, atom_board).unwrap();
+    let mut s2 = Session::open(&atom_src).unwrap();
+    assert!(s2.board.rules.tent_vias_front);
+    assert!(s2.board.rules.tent_vias_back);
+    std::sync::Arc::make_mut(&mut s2.board.rules).tent_vias_front = false;
+    let atom_out = dir.file("atom_out.kicad_pcb");
+    s2.save(Some(&atom_out)).unwrap();
+    let saved_atom = std::fs::read_to_string(&atom_out).unwrap();
+    assert!(saved_atom.contains("(tenting back)"), "{saved_atom}");
+    assert!(!saved_atom.contains("(front no)"), "{saved_atom}");
+    let reloaded_atom = Session::open(&atom_out).unwrap();
+    assert!(!reloaded_atom.board.rules.tent_vias_front);
+    assert!(reloaded_atom.board.rules.tent_vias_back);
+}

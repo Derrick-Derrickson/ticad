@@ -191,7 +191,11 @@ fn bare_property_and_unmodelled_children_survive_an_edit() {
 fn rotation_with_field_edit_rotates_field_text_alike() {
     let rot = |edit: bool, name: &str| {
         let (mut s, p, _dir) = open2(name);
-        s.board.footprints[0].angle += 90.0;
+        let (reference, pos, angle) = {
+            let f = &s.board.footprints[0];
+            (f.reference.clone(), f.pos, f.angle + 90.0)
+        };
+        s.apply(vec![ticad_core::Op::PlaceFootprint { reference, pos, angle }]).unwrap();
         if edit {
             let id = s.board.footprints.id_at(0).unwrap();
             let mut renamed = s.board.footprints[0].clone();

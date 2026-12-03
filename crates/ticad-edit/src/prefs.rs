@@ -765,6 +765,104 @@ impl Prefs {
         })
     }
 
+    /// Import preferences from a TOML string, accepting older or newer schema versions,
+    /// stripping source-machine absolute paths, preserving unknown keys, and returning
+    /// a report of imported, unknown, and skipped entries.
+    pub fn import_toml_str(&mut self, s: &str) -> Result<PrefsImportReport, PrefError> {
+        let (report, events, subs) = self.import_toml_collecting(s)?;
+        for ev in &events {
+            for (_, cb) in &subs {
+                cb(ev);
+            }
+        }
+        Ok(report)
+    }
+
+    fn import_toml_collecting(&mut self, s: &str) -> Result<CollectedImport, PrefError> {
+        let mut table: toml::Table = toml::from_str(s).map_err(|e| PrefError::Toml(e.to_string()))?;
+        let target_version = self.schema.version();
+        let file_version = match table.remove(SCHEMA_VERSION_KEY) {
+            None => target_version,
+            Some(toml::Value::Integer(v)) if v >= 0 => v as u32,
+            Some(other) => {
+                return Err(PrefError::Toml(format!(
+                    "{SCHEMA_VERSION_KEY} must be a non-negative integer, got {}",
+                    other.type_str()
+                )));
+            }
+        };
+
+        let mut report = PrefsImportReport {
+            source_version: file_version,
+            target_version,
+            ..Default::default()
+        };
+
+        if file_version < target_version
+            && let Err(e) = self.schema.migrate(&mut table, file_version)
+        {
+            report.skipped.push(format!(
+                "schema migration v{file_version} -> v{target_version}: {e}"
+            ));
+        }
+
+        let paths_and_defs: Vec<(String, PrefType)> = self
+            .schema
+            .iter()
+            .map(|d| (d.path.clone(), d.ty.clone()))
+            .collect();
+
+        let mut events = Vec::new();
+        for (path, ty) in paths_and_defs {
+            let segs: Vec<&str> = path.split('.').collect();
+            let Some(raw) = remove_toml_path(&mut table, &segs) else {
+                continue;
+            };
+            let parsed = match PrefValue::from_toml(&path, &ty, &raw) {
+                Ok(v) => v,
+                Err(e) => {
+                    report.skipped.push(format!("{path}: {e}"));
+                    continue;
+                }
+            };
+            let sanitized = match parsed {
+                PrefValue::String(st) if is_source_absolute_path(&st) => {
+                    report.skipped.push(format!(
+                        "{path}: skipped source-machine absolute path '{st}'"
+                    ));
+                    continue;
+                }
+                PrefValue::StringList(list) => {
+                    let mut kept = Vec::with_capacity(list.len());
+                    for item in list {
+                        if is_source_absolute_path(&item) {
+                            report.skipped.push(format!(
+                                "{path}: skipped source-machine absolute path '{item}'"
+                            ));
+                        } else {
+                            kept.push(item);
+                        }
+                    }
+                    PrefValue::StringList(kept)
+                }
+                other => other,
+            };
+            if let Ok((Some(ev), _)) = self.set_collecting(&path, sanitized) {
+                events.push(ev);
+                report.imported += 1;
+            }
+        }
+
+        for (k, v) in table {
+            if let Some(clean) = sanitize_toml_value(&k, v, &mut report.skipped) {
+                self.unknown.insert(k, clean);
+                report.unknown_kept += 1;
+            }
+        }
+
+        Ok((report, events, self.subscribers.clone()))
+    }
+
     /// Synchronously write preferences to `path` (creating parent directories if needed).
     pub fn save(&self, path: &Path) -> Result<(), PrefError> {
         let text = self.to_toml_string()?;
@@ -785,6 +883,73 @@ impl Prefs {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::new(schema)),
             Err(e) => Err(PrefError::Io(format!("read {}: {e}", path.display()))),
         }
+    }
+}
+
+/// Summary returned by [`Prefs::import_toml_str`] / [`PrefsHandle::import_toml_str`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrefsImportReport {
+    pub imported: usize,
+    pub unknown_kept: usize,
+    pub skipped: Vec<String>,
+    pub source_version: u32,
+    pub target_version: u32,
+}
+
+type CollectedImport = (PrefsImportReport, Vec<PrefChanged>, Vec<(usize, PrefSubscriber)>);
+
+/// Returns `true` if `s` looks like a Unix, UNC, or Windows drive absolute path.
+pub fn is_source_absolute_path(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.starts_with('/') || trimmed.starts_with("\\\\") {
+        return true;
+    }
+    let bytes = trimmed.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
+fn sanitize_toml_value(
+    path: &str,
+    val: toml::Value,
+    skipped: &mut Vec<String>,
+) -> Option<toml::Value> {
+    match val {
+        toml::Value::String(st) => {
+            if is_source_absolute_path(&st) {
+                skipped.push(format!("{path}: skipped source-machine absolute path '{st}'"));
+                None
+            } else {
+                Some(toml::Value::String(st))
+            }
+        }
+        toml::Value::Array(arr) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for (i, item) in arr.into_iter().enumerate() {
+                let item_path = format!("{path}[{i}]");
+                if let Some(clean) = sanitize_toml_value(&item_path, item, skipped) {
+                    out.push(clean);
+                }
+            }
+            Some(toml::Value::Array(out))
+        }
+        toml::Value::Table(tbl) => {
+            let mut out = toml::Table::new();
+            for (k, v) in tbl {
+                let sub_path = format!("{path}.{k}");
+                if let Some(clean) = sanitize_toml_value(&sub_path, v, skipped) {
+                    out.insert(k, clean);
+                }
+            }
+            if out.is_empty() {
+                None
+            } else {
+                Some(toml::Value::Table(out))
+            }
+        }
+        other => Some(other),
     }
 }
 
@@ -1005,6 +1170,34 @@ impl PrefsHandle {
 
     pub fn unsubscribe(&self, id: usize) -> bool {
         self.0.prefs.lock().unwrap().unsubscribe(id)
+    }
+
+    /// Serialize the current preferences (including schema version and unknown keys) to TOML.
+    pub fn to_toml_string(&self) -> Result<String, PrefError> {
+        self.0.prefs.lock().unwrap().to_toml_string()
+    }
+
+    /// Import preferences from a TOML string (cross-machine / cross-version), notify
+    /// subscribers, and schedule persistence if attached.
+    pub fn import_toml_str(&self, s: &str) -> Result<PrefsImportReport, PrefError> {
+        let (report, events, subs) = {
+            let mut prefs = self.0.prefs.lock().unwrap();
+            let (report, events, subs) = prefs.import_toml_collecting(s)?;
+            if !events.is_empty() || report.unknown_kept > 0 {
+                let writer = self.0.writer.lock().unwrap();
+                if let Some(w) = writer.as_ref() {
+                    let text = prefs.to_toml_string()?;
+                    let _ = w.tx.send(WriteJob::Save(text));
+                }
+            }
+            (report, events, subs)
+        };
+        for ev in &events {
+            for (_, cb) in &subs {
+                cb(ev);
+            }
+        }
+        Ok(report)
     }
 
     /// Block until any queued background writes have finished.

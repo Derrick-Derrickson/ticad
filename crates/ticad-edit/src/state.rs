@@ -3,8 +3,10 @@
 
 pub use crate::macro_rec::MacroHandle;
 pub use crate::online_drc::OnlineDrcHandle;
+pub use crate::origin::RelativeOriginHandle;
 pub use crate::select_slots::SelectionSlots;
 pub use crate::selection::{Selection, SelectionHandle};
+use crate::snap::{SnapContext, SnapResult, Snapper};
 use crate::tool::{Input, MouseButton, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
 pub use crate::view::ViewState;
 use ticad_core::Snapshot;
@@ -48,8 +50,10 @@ pub struct EditorState {
     pub selection: Selection,
     pub select_slots: SelectionSlots,
     pub tools: ToolStack,
+    pub snapper: Snapper,
     online_drc: OnlineDrcHandle,
     macro_rec: MacroHandle,
+    relative_origin: RelativeOriginHandle,
     shared_selection: Option<SelectionHandle>,
     last_command: Option<ToolCommand>,
 }
@@ -215,6 +219,21 @@ impl EditorState {
     /// Shared handle for the macro recorder.
     pub fn macro_rec(&self) -> MacroHandle {
         self.macro_rec.clone()
+    }
+
+    /// Attach a shared [`RelativeOriginHandle`] so `origin.relative_set` and UI readouts share one origin.
+    pub fn attach_relative_origin(&mut self, handle: RelativeOriginHandle) {
+        self.relative_origin = handle;
+    }
+
+    /// Shared handle for the relative coordinate origin.
+    pub fn relative_origin(&self) -> RelativeOriginHandle {
+        self.relative_origin.clone()
+    }
+
+    /// Snap a raw board point through the editor's [`Snapper`] (ARCH_UI_007).
+    pub fn snap(&self, raw: ticad_model::units::Point, context: &SnapContext, snapshot: &Snapshot) -> SnapResult {
+        self.snapper.snap(raw, context, snapshot)
     }
 
     /// Check an interactive edit step against design rules under the active mode (REQ_RUL_172).
