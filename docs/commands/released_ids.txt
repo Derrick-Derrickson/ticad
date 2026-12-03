@@ -50,6 +50,8 @@ object.props
 object.remove
 object.set
 origin.set
+outline.cutout
+outline.slot
 pinpair.define
 place.flip
 place.move
