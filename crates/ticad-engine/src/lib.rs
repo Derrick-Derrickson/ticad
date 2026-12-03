@@ -71,6 +71,7 @@ pub mod eco;
 pub mod explode;
 pub mod find_text;
 pub mod flip;
+pub mod global_edit;
 pub mod graphics;
 pub mod handle;
 pub mod journal_writer;
