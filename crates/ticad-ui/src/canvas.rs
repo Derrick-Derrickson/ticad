@@ -336,7 +336,16 @@ pub(crate) fn canvas_ui(
             };
             let palette = OverlayPalette::for_theme(theme);
             let painter = ui.painter().with_clip_rect(rect);
-            paint_overlay_list(&painter, rect, &state.editor.view, viewport, &assembled, &palette);
+            paint_overlay_list(
+                &painter,
+                rect,
+                &state.editor.view,
+                viewport,
+                state.scale.effective_canvas_scale(),
+                ppp,
+                &assembled,
+                &palette,
+            );
         }
     } else {
         let preview = state.editor.preview();
@@ -650,14 +659,28 @@ fn paint_overlay(
     }
 }
 
+fn overlay_stroke_width_pt(width_px: f32, canvas_scale: f32, ppp: f32) -> f32 {
+    let scale = canvas_scale.max(crate::scale::MIN_SCALE_FACTOR);
+    let min_pt = crate::scale::one_physical_pixel(ppp);
+    (width_px / scale).max(min_pt)
+}
+
+fn overlay_label_font_pt(scale: i64) -> f32 {
+    ((scale.max(1) as f32) * 8.0).max(12.0)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn paint_overlay_list(
     painter: &egui::Painter,
     rect: egui::Rect,
     view: &ViewState,
     viewport: ViewportSize,
+    canvas_scale: f32,
+    ppp: f32,
     list: &OverlayList,
     palette: &OverlayPalette,
 ) {
+    let scale_factor = canvas_scale.max(crate::scale::MIN_SCALE_FACTOR);
     for prim in &list.primitives {
         match prim {
             RenderOverlayPrimitive::Line {
@@ -670,7 +693,10 @@ fn paint_overlay_list(
                 let pa = to_egui_pos(Point::mm(a_mm.0, a_mm.1), view, viewport, rect);
                 let pb = to_egui_pos(Point::mm(b_mm.0, b_mm.1), view, viewport, rect);
                 let c = crate::tokens::overlay_colour(color.resolve(palette));
-                painter.line_segment([pa, pb], egui::Stroke::new((*width_px).max(1.0), c));
+                painter.line_segment(
+                    [pa, pb],
+                    egui::Stroke::new(overlay_stroke_width_pt(*width_px, scale_factor, ppp), c),
+                );
             }
             RenderOverlayPrimitive::Polyline {
                 points_mm,
@@ -685,7 +711,8 @@ fn paint_overlay_list(
                         .map(|p| to_egui_pos(Point::mm(p.0, p.1), view, viewport, rect))
                         .collect();
                     let c = crate::tokens::overlay_colour(color.resolve(palette));
-                    let stroke = egui::Stroke::new((*width_px).max(1.0), c);
+                    let stroke =
+                        egui::Stroke::new(overlay_stroke_width_pt(*width_px, scale_factor, ppp), c);
                     if *closed {
                         painter.add(egui::Shape::closed_line(pts, stroke));
                     } else {
@@ -712,7 +739,7 @@ fn paint_overlay_list(
                         r,
                         0.0,
                         egui::Stroke::new(
-                            (*width_px).max(1.0),
+                            overlay_stroke_width_pt(*width_px, scale_factor, ppp),
                             crate::tokens::overlay_colour(sc.resolve(palette)),
                         ),
                         egui::StrokeKind::Middle,
@@ -741,7 +768,7 @@ fn paint_overlay_list(
                         pc,
                         rad_px,
                         egui::Stroke::new(
-                            (*width_px).max(1.0),
+                            overlay_stroke_width_pt(*width_px, scale_factor, ppp),
                             crate::tokens::overlay_colour(sc.resolve(palette)),
                         ),
                     );
@@ -752,19 +779,24 @@ fn paint_overlay_list(
                 offset_px,
                 text,
                 color,
+                bg_color,
                 scale,
-                ..
             } => {
                 let p = to_egui_pos(Point::mm(at_mm.0, at_mm.1), view, viewport, rect)
-                    + egui::vec2(offset_px.0 as f32, offset_px.1 as f32);
-                let px_h = ((*scale).max(1) as f32) * 8.0;
-                painter.text(
-                    p,
-                    egui::Align2::LEFT_TOP,
-                    text,
-                    egui::FontId::proportional(px_h),
-                    crate::tokens::overlay_colour(color.resolve(palette)),
-                );
+                    + egui::vec2(
+                        offset_px.0 as f32 / scale_factor,
+                        offset_px.1 as f32 / scale_factor,
+                    );
+                let px_h = overlay_label_font_pt(*scale);
+                let fg = crate::tokens::overlay_colour(color.resolve(palette));
+                let galley =
+                    painter.layout_no_wrap(text.clone(), egui::FontId::proportional(px_h), fg);
+                if let Some(bg) = bg_color {
+                    let bg_c = crate::tokens::overlay_colour(bg.resolve(palette));
+                    let bg_rect = egui::Rect::from_min_size(p, galley.size()).expand(2.0);
+                    painter.rect_filled(bg_rect, 0.0, bg_c);
+                }
+                painter.galley(p, galley, fg);
             }
             RenderOverlayPrimitive::GlyphMarker {
                 at_mm,
@@ -824,5 +856,191 @@ fn paint_overlay_list(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::overlays::ToolPreviewProvider;
+    use ticad_edit::state::EditorState;
+    use ticad_edit::tool::{
+        Input, Overlay as ToolOverlay, OverlayColor as ToolColor,
+        OverlayPrimitive as ToolPrimitive, Tool, ToolStep,
+    };
+    use ticad_render::overlay::{OverlayList, OverlayPalette, OverlayTheme, OverlayToken};
+    use ticad_render::{TokenModel, ViewRequest};
+
+    struct StaticPreviewTool(ToolOverlay);
+
+    impl Tool for StaticPreviewTool {
+        fn id(&self) -> &str {
+            "test.static_preview"
+        }
+
+        fn on_input(&mut self, _input: &Input, _snapshot: &ticad_core::Snapshot) -> ToolStep {
+            ToolStep::cont()
+        }
+
+        fn cancel(&mut self) -> ToolStep {
+            ToolStep::cont()
+        }
+
+        fn preview(&self) -> ToolOverlay {
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn hidpi_overlay_strokes_match_logical_width_and_one_physical_px_min() {
+        let dir =
+            std::env::temp_dir().join(format!("ticad-ui-canvas-hidpi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pcb = dir.join("board.kicad_pcb");
+
+        let mut engine = ticad_dsl::front_end_engine();
+        engine.new_board(&pcb, 2, &[], None).expect("new board");
+        let handle = ticad_engine::handle::EngineHandle::spawn(engine);
+        let snap = handle.latest().expect("snapshot");
+
+        let mut editor = EditorState::new();
+        editor.view = ViewState {
+            center: Point::mm(25.0, 25.0),
+            nm_per_px: 500_000.0, // 0.5 mm per logical point
+            ..ViewState::default()
+        };
+
+        // Track preview of width 2.0 mm (= 4.0 logical points) + hairline 0.01 mm (< 1 px).
+        let mut preview = ToolOverlay::new();
+        preview.push(ToolPrimitive::Line {
+            a: Point::mm(10.0, 10.0),
+            b: Point::mm(40.0, 10.0),
+            width_nm: 2_000_000,
+            color: ToolColor::rgb(0, 255, 128),
+        });
+        preview.push(ToolPrimitive::Polyline {
+            points: vec![Point::mm(10.0, 20.0), Point::mm(40.0, 20.0)],
+            closed: false,
+            width_nm: 10_000,
+            color: ToolColor::rgb(255, 200, 0),
+        });
+        preview.push(ToolPrimitive::Text {
+            at: Point::mm(20.0, 30.0),
+            text: "2.00 mm".to_string(),
+            color: ToolColor::rgb(255, 255, 255),
+        });
+        editor.activate_tool(Box::new(StaticPreviewTool(preview)), &snap);
+
+        let canvas_scale = 2.0f32;
+        let ppp = 2.0f32;
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 300.0));
+        let viewport = ViewportSize::new(rect.width() as f64, rect.height() as f64);
+        let px = (
+            (rect.width() * canvas_scale).round() as u32,
+            (rect.height() * canvas_scale).round() as u32,
+        );
+        let view = ViewRequest {
+            center_mm: Some((to_mm(editor.view.center.x), to_mm(editor.view.center.y))),
+            size_mm: Some((
+                viewport.width * editor.view.nm_per_px / 1_000_000.0,
+                viewport.height * editor.view.nm_per_px / 1_000_000.0,
+            )),
+            px: Some(px),
+            ..Default::default()
+        }
+        .resolve(&snap.board, &TokenModel::default());
+
+        let mut list = OverlayList::new();
+        crate::overlays::OverlayProvider::build(
+            &ToolPreviewProvider,
+            &snap,
+            &editor,
+            &view,
+            &mut list,
+        );
+        // Also add a label with a background colour to verify TextLabel bg_color is painted.
+        list.text_label(
+            (15.0, 15.0),
+            (4, 4),
+            "BG".to_string(),
+            OverlayToken::Info.into(),
+            Some(ticad_render::overlay::OverlayColor::Rgba([0, 0, 0, 180])),
+            1,
+        );
+
+        let palette = OverlayPalette::for_theme(OverlayTheme::Dark);
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(rect),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    let painter = ui.painter().with_clip_rect(rect);
+                    paint_overlay_list(
+                        &painter,
+                        rect,
+                        &editor.view,
+                        viewport,
+                        canvas_scale,
+                        ppp,
+                        &list,
+                        &palette,
+                    );
+                });
+        });
+
+        let mut line_widths = Vec::new();
+        let mut text_heights = Vec::new();
+        let mut bg_rect_count = 0usize;
+        for clipped in &output.shapes {
+            match &clipped.shape {
+                egui::epaint::Shape::LineSegment { stroke, .. } => {
+                    line_widths.push(stroke.width);
+                }
+                egui::epaint::Shape::Path(path) => {
+                    line_widths.push(path.stroke.width);
+                }
+                egui::epaint::Shape::Text(t) => {
+                    text_heights.push(t.galley.size().y);
+                }
+                egui::epaint::Shape::Rect(r) if r.fill.a() > 0 => {
+                    bg_rect_count += 1;
+                }
+                _ => {}
+            }
+        }
+        output.textures_delta.clear();
+
+        assert!(
+            line_widths.iter().any(|w| (*w - 4.0).abs() < 1e-3),
+            "2 mm track at 0.5 mm/pt and 2x scale must draw at 4.0 logical pt, got {line_widths:?}"
+        );
+        assert!(
+            line_widths.iter().any(|w| (*w - 0.5).abs() < 1e-3),
+            "hairline at 2x scale must clamp to 1 physical pixel (0.5 logical pt), got {line_widths:?}"
+        );
+        assert!(
+            text_heights.iter().all(|h| *h >= 11.0),
+            "scale-1 TextLabel must not shrink to 8 pt; got galley heights {text_heights:?}"
+        );
+        assert!(
+            bg_rect_count >= 1,
+            "TextLabel bg_color must be painted on canvas"
+        );
+
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn overlay_stroke_and_label_helpers_at_fractional_scale() {
+        assert!((overlay_stroke_width_pt(6.0, 1.5, 1.5) - 4.0).abs() < 1e-6);
+        assert!((overlay_stroke_width_pt(0.5, 2.0, 2.0) - 0.5).abs() < 1e-6);
+        assert!((overlay_label_font_pt(1) - 12.0).abs() < 1e-6);
+        assert!((overlay_label_font_pt(2) - 16.0).abs() < 1e-6);
     }
 }

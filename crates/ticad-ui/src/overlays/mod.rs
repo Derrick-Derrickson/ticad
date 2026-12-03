@@ -11,9 +11,7 @@ pub use tool_preview::ToolPreviewProvider;
 
 use ticad_core::Snapshot;
 use ticad_edit::state::EditorState;
-use ticad_render::overlay::{
-    draw_overlays, GlyphKind, OverlayColor, OverlayList, OverlayPalette,
-};
+use ticad_render::overlay::{GlyphKind, OverlayColor, OverlayList, OverlayPalette, draw_overlays};
 use ticad_render::{Gpu, GpuScene, Image, View};
 
 /// Default per-provider primitive cap so no single overlay can blow the frame budget.
@@ -37,13 +35,7 @@ pub const DEFAULT_GLYPH_SIZE_PX: f32 = 14.0;
 /// A pure per-frame overlay builder.
 pub trait OverlayProvider: Send + Sync {
     /// Append overlay primitives for the current frame into `out`.
-    fn build(
-        &self,
-        snapshot: &Snapshot,
-        editor: &EditorState,
-        view: &View,
-        out: &mut OverlayList,
-    );
+    fn build(&self, snapshot: &Snapshot, editor: &EditorState, view: &View, out: &mut OverlayList);
 }
 
 struct ProviderEntry {
@@ -121,12 +113,7 @@ impl OverlayRegistry {
     }
 
     /// Assemble the per-frame [`OverlayList`], enforcing per-provider and total budgets.
-    pub fn assemble(
-        &self,
-        snapshot: &Snapshot,
-        editor: &EditorState,
-        view: &View,
-    ) -> OverlayList {
+    pub fn assemble(&self, snapshot: &Snapshot, editor: &EditorState, view: &View) -> OverlayList {
         let mut out = OverlayList::new();
         self.assemble_into(snapshot, editor, view, &mut out);
         out

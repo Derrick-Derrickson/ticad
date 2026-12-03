@@ -1,8 +1,10 @@
 use std::sync::Arc;
 use ticad_core::Snapshot;
-use ticad_engine::handle::EngineHandle;
 use ticad_edit::state::EditorState;
-use ticad_edit::tool::{Overlay, OverlayColor, OverlayPrimitive as ToolPrimitive, Tool, ToolStep, Input};
+use ticad_edit::tool::{
+    Input, Overlay, OverlayColor, OverlayPrimitive as ToolPrimitive, Tool, ToolStep,
+};
+use ticad_engine::handle::EngineHandle;
 use ticad_model::units::Point;
 use ticad_render::overlay::{
     GlyphKind, OverlayColor as RenderColor, OverlayList, OverlayPalette, OverlayPrimitive,
@@ -10,10 +12,10 @@ use ticad_render::overlay::{
 };
 use ticad_render::{Image, TokenModel, View, ViewRequest};
 use ticad_ui::overlays::{
-    clamp_glyph_size_px, draw_offscreen_overlays, push_constant_glyph, push_label_px,
-    push_scaled_label, should_draw_label, OverlayProvider, OverlayRegistry, DEFAULT_GLYPH_SIZE_PX,
-    DEFAULT_PROVIDER_BUDGET, DEFAULT_TOTAL_BUDGET, MAX_GLYPH_SIZE_PX, MIN_GLYPH_SIZE_PX,
-    MIN_LABEL_HEIGHT_PX,
+    DEFAULT_GLYPH_SIZE_PX, DEFAULT_PROVIDER_BUDGET, DEFAULT_TOTAL_BUDGET, MAX_GLYPH_SIZE_PX,
+    MIN_GLYPH_SIZE_PX, MIN_LABEL_HEIGHT_PX, OverlayProvider, OverlayRegistry, clamp_glyph_size_px,
+    draw_offscreen_overlays, push_constant_glyph, push_label_px, push_scaled_label,
+    should_draw_label,
 };
 
 fn test_view(size_mm: (f64, f64), px: (u32, u32)) -> View {
@@ -74,10 +76,8 @@ impl OverlayProvider for FloodingProvider {
 fn overlay_assembly_is_bounded() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/boards/jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb");
-    let dir = std::env::temp_dir().join(format!(
-        "ticad-ui-overlays-bounded-{}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("ticad-ui-overlays-bounded-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dst = dir.join("jetson.kicad_pcb");
@@ -198,14 +198,24 @@ fn labels_hidden_below_8_px() {
     let mut img_out = blank_image(800, 800, [20, 20, 24]);
     ticad_render::overlay::draw_overlays(&mut img_out, &zoomed_out, &list_out, &palette);
     assert!(
-        img_out.rgba.as_chunks::<4>().0.iter().all(|&p| p == [20, 20, 24, 255]),
+        img_out
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&p| p == [20, 20, 24, 255]),
         "no label pixels may be drawn below 8 px"
     );
 
     let mut img_in = blank_image(800, 800, [20, 20, 24]);
     ticad_render::overlay::draw_overlays(&mut img_in, &zoomed_in, &list_in, &palette);
     assert!(
-        img_in.rgba.as_chunks::<4>().0.iter().any(|&p| p != [20, 20, 24, 255]),
+        img_in
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|&p| p != [20, 20, 24, 255]),
         "label pixels must be drawn at >= 8 px"
     );
 }
@@ -257,10 +267,8 @@ impl Tool for DummyTool {
 // Infrastructure test, no requirement (T2.049: tool previews and offscreen views share assembly).
 #[test]
 fn tool_preview_provider_and_offscreen_assembly() {
-    let dir = std::env::temp_dir().join(format!(
-        "ticad-ui-overlays-preview-{}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("ticad-ui-overlays-preview-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let pcb = dir.join("board.kicad_pcb");
@@ -289,11 +297,16 @@ fn tool_preview_provider_and_offscreen_assembly() {
     let registry = OverlayRegistry::with_defaults();
     let palette = OverlayPalette::for_theme(OverlayTheme::Dark);
     let mut img = blank_image(200, 200, [20, 20, 24]);
-    let assembled = draw_offscreen_overlays(&mut img, &snapshot, &editor, &view, &registry, &palette);
+    let assembled =
+        draw_offscreen_overlays(&mut img, &snapshot, &editor, &view, &registry, &palette);
 
     assert_eq!(assembled.len(), 2);
     assert!(
-        img.rgba.as_chunks::<4>().0.iter().any(|&p| p != [20, 20, 24, 255]),
+        img.rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|&p| p != [20, 20, 24, 255]),
         "offscreen view must render tool preview overlays"
     );
 

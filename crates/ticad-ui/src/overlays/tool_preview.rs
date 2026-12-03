@@ -1,14 +1,14 @@
 //! Tool preview overlay provider: converts the active tool's pure-data preview geometry into
 //! [`OverlayList`] primitives (ARCH_REND_004, UIG-045, UIG-046).
 
-use super::{push_constant_glyph, push_label_px, OverlayProvider, DEFAULT_GLYPH_SIZE_PX};
+use super::{DEFAULT_GLYPH_SIZE_PX, OverlayProvider, push_constant_glyph, push_label_px};
 use ticad_core::Snapshot;
 use ticad_edit::state::EditorState;
 use ticad_edit::tool::{OverlayColor as ToolColor, OverlayPrimitive as ToolPrimitive};
 use ticad_model::to_mm;
 use ticad_model::units::Nm;
-use ticad_render::overlay::{OverlayColor, OverlayList, StrokePattern};
 use ticad_render::View;
+use ticad_render::overlay::{OverlayColor, OverlayList, StrokePattern};
 
 /// Default overlay provider for the active tool's preview geometry.
 #[derive(Clone, Copy, Debug, Default)]
@@ -50,7 +50,10 @@ impl OverlayProvider for ToolPreviewProvider {
                     color,
                 } => {
                     if points.len() >= 2 {
-                        let pts = points.into_iter().map(|p| (to_mm(p.x), to_mm(p.y))).collect();
+                        let pts = points
+                            .into_iter()
+                            .map(|p| (to_mm(p.x), to_mm(p.y)))
+                            .collect();
                         out.polyline(
                             pts,
                             closed,
