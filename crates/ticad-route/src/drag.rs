@@ -1,7 +1,7 @@
 //! Segment and corner drag with push-and-shove, walkaround, and free-angle modes
 //! (ARCH_ROUTE_002, REQ_RTE_078, REQ_RTE_079).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use ticad_core::{new_uuid, Op, Snapshot};
 use ticad_geom::{CopperIndex, ItemRef};
 use ticad_model::*;
@@ -170,7 +170,6 @@ fn tracks_at_point(b: &Board, net: NetId, layer: LayerId, p: Point) -> Vec<usize
         .filter(|(_, t)| {
             t.net == net
                 && t.layer == layer
-                && matches!(t.geom, TrackGeom::Segment { .. })
                 && (t.endpoints().0 == p || t.endpoints().1 == p)
         })
         .map(|(i, _)| i)
@@ -200,7 +199,11 @@ fn resolve_target(b: &Board, item: &DragItem) -> Result<ResolvedTarget, String> 
                     return (None, true);
                 }
                 let at = tracks_at_point(b, net, layer, p);
-                if at.len() != 2 || at.iter().any(|&i| b.tracks[i].locked) {
+                if at.len() != 2
+                    || at.iter().any(|&i| {
+                        b.tracks[i].locked || !matches!(b.tracks[i].geom, TrackGeom::Segment { .. })
+                    })
+                {
                     return (None, at.len() > 1);
                 }
                 let other = at.into_iter().find(|&i| i != seg_idx);
@@ -509,21 +512,21 @@ fn try_drag_at(
             let mut placed: Vec<Track> = Vec::new();
             let mut all_removed_tracks: Vec<String> = removed_orig;
             let mut all_removed_vias: Vec<String> = Vec::new();
-            let mut extra_tracks: HashMap<String, Track> = HashMap::new();
-            let mut extra_vias: HashMap<String, Via> = HashMap::new();
+            let mut extra_tracks: Vec<Track> = Vec::new();
+            let mut extra_vias: Vec<Via> = Vec::new();
 
             for seg in &new_tracks {
                 let p = shove::push(&work, &placed, &[], seg, 8)?;
                 for u in &p.removed {
                     work.tracks.retain(|t| &t.uuid != u);
-                    extra_tracks.remove(u);
+                    extra_tracks.retain(|t| &t.uuid != u);
                     if orig_track_uuids.contains(u) && !all_removed_tracks.contains(u) {
                         all_removed_tracks.push(u.clone());
                     }
                 }
                 for u in &p.removed_vias {
                     work.vias.retain(|v| &v.uuid != u);
-                    extra_vias.remove(u);
+                    extra_vias.retain(|v| &v.uuid != u);
                     if orig_via_uuids.contains(u) && !all_removed_vias.contains(u) {
                         all_removed_vias.push(u.clone());
                     }
@@ -531,11 +534,19 @@ fn try_drag_at(
                 for t in p.added {
                     region = region.union(&ticad_model::geom::track_bbox(&t));
                     work.tracks.push(t.clone());
-                    extra_tracks.insert(t.uuid.clone(), t);
+                    if let Some(pos) = extra_tracks.iter().position(|x| x.uuid == t.uuid) {
+                        extra_tracks[pos] = t;
+                    } else {
+                        extra_tracks.push(t);
+                    }
                 }
                 for v in p.added_vias {
                     work.vias.push(v.clone());
-                    extra_vias.insert(v.uuid.clone(), v);
+                    if let Some(pos) = extra_vias.iter().position(|x| x.uuid == v.uuid) {
+                        extra_vias[pos] = v;
+                    } else {
+                        extra_vias.push(v);
+                    }
                 }
                 placed.push(seg.clone());
             }
@@ -552,12 +563,12 @@ fn try_drag_at(
                 watch.insert(t.uuid.clone());
                 ops_list.push(Op::AddTrack(t));
             }
-            for (u, t) in extra_tracks {
-                watch.insert(u);
+            for t in extra_tracks {
+                watch.insert(t.uuid.clone());
                 ops_list.push(Op::AddTrack(t));
             }
-            for (u, v) in extra_vias {
-                watch.insert(u);
+            for v in extra_vias {
+                watch.insert(v.uuid.clone());
                 ops_list.push(Op::AddVia(v));
             }
             verify_ops(snapshot, &ops_list, region.inflate(1_000_000), &watch)?;

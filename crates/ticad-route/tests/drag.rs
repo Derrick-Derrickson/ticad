@@ -218,6 +218,45 @@ fn req_rte_078_segment_and_corner_dragged_keeping_45_degree_neighbours_with_shov
         corner_reached,
         "corner drag should pass through (6, 6.5) mm while keeping 45/90 deg neighbours"
     );
+
+    // 3. Walkaround mode: drag t-mid past a short obstacle track at (9.5, 6.8)->(10.5, 6.8) mm.
+    let mut b_walk = make_board();
+    let mut fp_walk = snap.board.footprints[0].clone();
+    fp_walk.pads = vec![
+        pad(pt(0.0, 0.0), NetId(1), layer, "1", "pad-1"),
+        pad(pt(20.0, 0.0), NetId(1), layer, "2", "pad-2"),
+    ];
+    b_walk.footprints.push(fp_walk);
+    b_walk.tracks.push(seg(pt(0.0, 0.0), pt(5.0, 5.0), NetId(1), layer, w, false, "t-left"));
+    b_walk.tracks.push(seg(pt(5.0, 5.0), pt(15.0, 5.0), NetId(1), layer, w, false, "t-mid"));
+    b_walk.tracks.push(seg(pt(15.0, 5.0), pt(20.0, 0.0), NetId(1), layer, w, false, "t-right"));
+    b_walk.tracks.push(seg(pt(9.5, 6.8), pt(10.5, 6.8), NetId(2), layer, w, true, "t-obs"));
+
+    let snap_walk = Snapshot::new(0, Arc::new(b_walk));
+    let ops_walk = drag(
+        &snap_walk,
+        &[DragItem::segment("t-mid")],
+        pt(0.0, 1.8),
+        DragMode::walkaround(),
+    )
+    .expect("segment drag with walkaround should succeed");
+    assert!(!ops_walk.is_empty(), "walkaround drag should emit operations");
+
+    let after_walk = apply_ops(&snap_walk.board, &ops_walk);
+    assert_drc_clean(&after_walk);
+    let sig1_walk_tracks: Vec<&Track> = after_walk.tracks.iter().filter(|t| t.net == NetId(1)).collect();
+    assert!(
+        sig1_walk_tracks.len() > 3,
+        "walkaround should detour around obstacle track, got {} segments",
+        sig1_walk_tracks.len()
+    );
+    assert!(
+        sig1_walk_tracks.iter().any(|t| t.endpoints().0 == pt(0.0, 0.0) || t.endpoints().1 == pt(0.0, 0.0))
+            && sig1_walk_tracks.iter().any(|t| t.endpoints().0 == pt(20.0, 0.0) || t.endpoints().1 == pt(20.0, 0.0)),
+        "walkaround must keep both end anchors attached"
+    );
+    let obs_after = after_walk.tracks.iter().find(|t| t.uuid == "t-obs").unwrap();
+    assert_eq!(obs_after.endpoints(), (pt(9.5, 6.8), pt(10.5, 6.8)));
 }
 
 // req: REQ_RTE_079
@@ -305,5 +344,64 @@ fn drag_into_locked_obstacle_stops_at_last_legal_position() {
     assert!(
         top_y > 5_000_000 && top_y < 7_600_000,
         "dragged segment should stop at last legal position (5.0 < y < 7.6 mm), got {top_y}"
+    );
+}
+
+#[test]
+fn segment_drag_keeps_arc_neighbour_attached() {
+    let mut b = make_board();
+    let layer = LayerId::F_CU;
+    let w = 250_000;
+
+    let arc = Track {
+        geom: TrackGeom::Arc {
+            start: pt(0.0, 0.0),
+            mid: pt(2.5, 2.5),
+            end: pt(5.0, 0.0),
+        },
+        width: w,
+        layer,
+        net: NetId(1),
+        locked: false,
+        uuid: "t-arc".to_string(),
+    };
+    b.tracks.push(arc);
+    b.tracks.push(seg(pt(5.0, 0.0), pt(15.0, 0.0), NetId(1), layer, w, false, "t-seg"));
+
+    let snap = Snapshot::new(0, Arc::new(b));
+    let ops_arc = drag(
+        &snap,
+        &[DragItem::segment("t-seg")],
+        pt(0.0, 2.0),
+        DragMode::shove(),
+    )
+    .expect("segment drag meeting an arc neighbour should succeed");
+    assert!(!ops_arc.is_empty());
+
+    let after = apply_ops(&snap.board, &ops_arc);
+    assert_drc_clean(&after);
+
+    let arc_after = after.tracks.iter().find(|t| t.uuid == "t-arc").expect("arc must remain");
+    assert_eq!(arc_after.endpoints(), (pt(0.0, 0.0), pt(5.0, 0.0)));
+
+    let attached_at_arc_end = after
+        .tracks
+        .iter()
+        .any(|t| t.uuid != "t-arc" && (t.endpoints().0 == pt(5.0, 0.0) || t.endpoints().1 == pt(5.0, 0.0)));
+    assert!(
+        attached_at_arc_end,
+        "dragged segment must remain attached to the arc endpoint (5, 0)"
+    );
+
+    let max_y = after
+        .tracks
+        .iter()
+        .filter(|t| t.uuid != "t-arc")
+        .flat_map(|t| [t.endpoints().0.y, t.endpoints().1.y])
+        .max()
+        .unwrap();
+    assert!(
+        (max_y - 2_000_000).abs() <= 10,
+        "dragged segment should reach y=2.0 mm, got {max_y}"
     );
 }

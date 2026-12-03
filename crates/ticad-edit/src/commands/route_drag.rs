@@ -14,7 +14,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.tl_short = Some("drag".into());
     s.mcp_name = Some("route_drag".into());
     s.long = true;
-    s.example = Some("route.drag 10,10 1,-0.5".into());
+    s.example = Some("route.drag 10,10 1,-0.5 free=true".into());
     s.context = Some(ContextSpec {
         selection: SelectionState::Any,
         ..Default::default()
@@ -25,7 +25,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ParamSpec::required("delta", ParamType::Text)
             .doc("Drag offset \"dx,dy\" in mm."),
         ParamSpec::optional("free", ParamType::Bool, Value::Bool(false))
-            .doc("Move the corner freely without enforcing 45-degree geometry."),
+            .doc("Move the corner freely without enforcing 45-degree geometry (pass free=true)."),
         ParamSpec::optional("mode", ParamType::Text, Value::Text(String::new()))
             .doc("Optional conflict mode override: reject, stop, ignore, walkaround, or shove."),
     ];

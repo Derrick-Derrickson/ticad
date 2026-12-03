@@ -2497,9 +2497,6 @@ pub fn parse_xy(s: &str) -> Option<(f64, f64)> {
 
 fn parse_xy_mm(s: &str) -> Option<(f64, f64)> {
     let mut it = s.split([',', ' ']).filter(|t| !t.is_empty());
-    let xs = it.next()?.trim().strip_suffix("mm").unwrap_or_else(|| it.clone().next().unwrap_or("")).trim();
-    let _ = xs;
-    let mut it = s.split([',', ' ']).filter(|t| !t.is_empty());
     let a = it.next()?.trim();
     let b = it.next()?.trim();
     if it.next().is_some() {
