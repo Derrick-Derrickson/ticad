@@ -152,9 +152,10 @@ fn req_rte_119_rows_of_ground_vias_placed_alongside_route_at_offset_and_pitch() 
     assert_eq!(group.members.len(), res.placed);
 
     // Every fence via is on GND, belongs to the group, and sits at ~offset from the route.
-    let mut above_first_seg = 0usize;
+    let mut upper_first_seg_xs = Vec::new();
     let mut below_first_seg = 0usize;
     let mut along_arc = 0usize;
+    let mut outer_arc_angles = Vec::new();
     let mut near_corner = 0usize;
 
     for uuid in &group.members {
@@ -174,7 +175,7 @@ fn req_rte_119_rows_of_ground_vias_placed_alongside_route_at_offset_and_pitch() 
         // Check both sides of the first segment (y = 20 ± 1.5 mm)
         if p.x >= 10.0e6 && p.x <= 23.0e6 {
             if (p.y - 21.5e6).abs() < 0.2e6 {
-                above_first_seg += 1;
+                upper_first_seg_xs.push(p.x);
             } else if (p.y - 18.5e6).abs() < 0.2e6 {
                 below_first_seg += 1;
             }
@@ -186,13 +187,50 @@ fn req_rte_119_rows_of_ground_vias_placed_alongside_route_at_offset_and_pitch() 
         // Check arc region (x in [23, 35], y in [30, 42])
         if p.x >= 23.0e6 && p.x <= 35.0e6 && p.y >= 30.0e6 && p.y <= 42.0e6 {
             along_arc += 1;
+            let dx = p.x - 35.0e6;
+            let dy = p.y - 30.0e6;
+            let r = (dx * dx + dy * dy).sqrt();
+            if (r - 11.5e6).abs() < 0.2e6 && dx <= 0.0 && dy >= 0.0 {
+                outer_arc_angles.push(dy.atan2(dx));
+            }
         }
     }
 
+    let above_first_seg = upper_first_seg_xs.len();
     assert!(above_first_seg >= 3, "expected vias on upper side of segment, got {above_first_seg}");
     assert!(below_first_seg >= 1, "expected vias on lower side away from obstacle, got {below_first_seg}");
     assert!(near_corner >= 1, "expected vias following the 90-degree corner, got {near_corner}");
     assert!(along_arc >= 3, "expected vias following the arc, got {along_arc}");
+
+    // Verify consecutive spacing equals pitch (2.5 mm) on the unobstructed upper row.
+    upper_first_seg_xs.sort_by(|a, b| a.total_cmp(b));
+    for w in upper_first_seg_xs.windows(2) {
+        let gap = w[1] - w[0];
+        assert!(
+            (gap - pitch as f64).abs() <= 0.05 * 1_000_000.0,
+            "expected consecutive upper-row via spacing ~{:.3} mm, got {:.3} mm",
+            pitch as f64 / 1e6,
+            gap / 1e6
+        );
+    }
+
+    // Verify consecutive arc-length spacing equals pitch along the outer arc row (R = 11.5 mm).
+    assert!(
+        outer_arc_angles.len() >= 3,
+        "expected at least 3 vias on outer arc row, got {}",
+        outer_arc_angles.len()
+    );
+    outer_arc_angles.sort_by(|a, b| a.total_cmp(b));
+    let arc_offset_r = 11.5e6;
+    for w in outer_arc_angles.windows(2) {
+        let arc_gap = arc_offset_r * (w[1] - w[0]);
+        assert!(
+            (arc_gap - pitch as f64).abs() <= 0.15 * 1_000_000.0,
+            "expected consecutive outer-arc via spacing ~{:.3} mm, got {:.3} mm",
+            pitch as f64 / 1e6,
+            arc_gap / 1e6
+        );
+    }
 
     // Zero DRC violations on the resulting board (with skip_unconnected, or after refilling GND zone).
     let idx = CopperIndex::build(board);
