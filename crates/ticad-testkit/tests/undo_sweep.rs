@@ -114,6 +114,7 @@ const CASES: &[Case] = &[
     Case { id: "edit.unlock", setup: &["edit.lock {R0}"], line: "edit.unlock {R0}" },
     Case { id: "grid.edit", setup: &["grid.add fine 0.1 0.2"], line: "grid.edit fine x=0.25" },
     Case { id: "grid.move", setup: &["grid.add coarse 1 1", "grid.add fine 0.1 0.2"], line: "grid.move fine 0" },
+    Case { id: "grid.override", setup: &["grid.add fine 0.1 0.2"], line: "grid.override routing fine" },
     Case { id: "grid.remove", setup: &["grid.add fine 0.1 0.2"], line: "grid.remove fine" },
     Case { id: "grid.set", setup: &["grid.add coarse 1 1", "grid.add fine 0.1 0.2"], line: "grid.set fine" },
     Case { id: "group.create", setup: &[], line: "group.create pair {U0} {U1}" },

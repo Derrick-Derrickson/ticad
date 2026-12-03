@@ -103,6 +103,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     rules::register(&mut reg).expect("rules exchange command family");
     crate::keymap::register(&mut reg).expect("keymap command family");
     crate::grid::register(&mut reg).expect("grid command family");
+    crate::grid_types::register(&mut reg).expect("grid types command family");
     crate::prefs::register(&mut reg).expect("prefs command family");
     crate::rotation::register(&mut reg).expect("rotation command family");
     crate::select_slots::register(&mut reg).expect("selection slots command family");
