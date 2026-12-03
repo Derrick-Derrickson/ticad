@@ -189,7 +189,7 @@ fn kicad_rank(head: &str) -> Option<u8> {
         h if h.starts_with("gr_") => Some(2),
         "segment" | "arc" | "via" => Some(3),
         "zone" => Some(4),
-        "group" => Some(5),
+        "group" | "generated" => Some(5),
         _ => None,
     }
 }
@@ -260,6 +260,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let orig_groups: HashMap<&str, &ticad_model::group::Group> = orig_board.groups.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let cur_groups: HashMap<&str, &ticad_model::group::Group> = b.groups.iter().map(|g| (g.uuid.as_str(), g)).collect();
     let mut seen_groups: HashSet<String> = HashSet::new();
+    let orig_generated: HashMap<&str, &ticad_model::group::Generated> = orig_board.generated.iter().map(|g| (g.uuid.as_str(), g)).collect();
+    let cur_generated: HashMap<&str, &ticad_model::group::Generated> = b.generated.iter().map(|g| (g.uuid.as_str(), g)).collect();
+    let mut seen_generated: HashSet<String> = HashSet::new();
     let orig_dims: HashMap<&str, &annot::Dimension> = orig_board.dimensions.iter().map(|d| (d.uuid.as_str(), d)).collect();
     // Refreshed copies: a dimension whose anchors moved is rewritten with its new end points.
     let cur_dims: HashMap<&str, annot::Dimension> = b
@@ -325,6 +328,19 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                     (None, _) => {}
                 }
                 seen_groups.insert(guuid);
+            }
+            Some("generated") => {
+                if let Some(parsed) = ticad_model::group::Generated::from_node(it) {
+                    let guuid = parsed.uuid;
+                    match (cur_generated.get(guuid.as_str()), orig_generated.get(guuid.as_str())) {
+                        (Some(g), Some(o)) if g == o && g.kind == "tuning_pattern" => out.push(it.clone()),
+                        (Some(g), _) if g.kind == "tuning_pattern" => out.push(g.to_node()),
+                        _ => {}
+                    }
+                    seen_generated.insert(guuid);
+                } else {
+                    out.push(it.clone());
+                }
             }
             // Board text: unchanged nodes copy through; a changed text is rewritten; a removed one
             // is dropped. A node this model does not read (or never read) stays as it is.
@@ -445,6 +461,11 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     for g in &b.groups {
         if !seen_groups.contains(&g.uuid) {
             new.push((g.uuid.clone(), set_node_locked(g.to_node_for(b.version), b.locks.contains(&g.uuid), &[])));
+        }
+    }
+    for g in &b.generated {
+        if !seen_generated.contains(&g.uuid) && g.kind == "tuning_pattern" {
+            new.push((g.uuid.clone(), g.to_node()));
         }
     }
     for t in &b.texts {

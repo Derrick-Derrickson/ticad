@@ -476,17 +476,7 @@ fn run_step(e: &mut Engine, dir: &Scratch, label: &str, step: &Step) -> Outcome 
     let before = saved_board(e);
     let before_rules = rules_state(e);
     let steps = history_len(e);
-    let line = if step.line.contains("{GLAST}") {
-        let glast = e
-            .board()
-            .ok()
-            .and_then(|b| b.graphics.iter().last().map(|g| g.uuid.clone()))
-            .unwrap_or_default();
-        step.line.replace("{GLAST}", &glast)
-    } else {
-        step.line.clone()
-    };
-    let (is_error, _) = exec(e, id, &line);
+    let (is_error, _) = exec(e, id, &step.line);
     let grew = history_len(e) - steps;
     if is_error {
         assert_eq!(history_len(e), steps, "{id} on {label}: refused but the history changed");

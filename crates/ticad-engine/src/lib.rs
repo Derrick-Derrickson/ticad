@@ -223,17 +223,6 @@ pub struct Engine {
     journal_fs: Arc<dyn ticad_project::JournalFs>,
     /// Periodic autosave-to-history policy (REQ_UI_183).
     autosave_policy: ticad_project::AutosaveHistoryPolicy,
-    /// Generated split-plane definitions on the open board (T2.466).
-    split_planes: Vec<SplitPlane>,
-}
-
-#[derive(Clone, Debug)]
-struct SplitPlane {
-    layer: LayerId,
-    gap: Nm,
-    line_uuids: Vec<String>,
-    nets: Vec<String>,
-    zone_uuids: Vec<String>,
 }
 
 /// A command's answer that is still being computed on a worker. `wait` blocks (on the handle's
@@ -337,7 +326,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX, split_planes: Vec::new() }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
     }
 
     /// Inject a clock for ECO log timestamps (milliseconds since Unix epoch).
@@ -951,10 +940,7 @@ impl Engine {
             self.s_mut()?.abort_scope(mark);
             return Err(EngineError(e.0));
         }
-        if let Err(e) = self.regenerate_split_planes(&affected) {
-            self.s_mut()?.abort_scope(mark);
-            return Err(e);
-        }
+        self.regenerate_split_planes(&affected);
         self.s_mut()?.end_scope("Regenerate split plane");
         self.scene = None;
         self.invalidate_drc();
@@ -986,16 +972,19 @@ impl Engine {
 
         let zone_uuids: Vec<String> = res.zones.iter().map(|z| z.uuid.clone()).collect();
         let zone_count = res.zones.len();
-        let ops: Vec<Op> = res.zones.into_iter().map(|z| Op::Add(Item::Zone(z))).collect();
-        let (all_ops, fill_msg) = self.with_zone_fills(ops, true)?;
-        self.s_mut()?.apply(all_ops).map_err(|e| EngineError(e.0))?;
-        self.split_planes.push(SplitPlane {
+        let params = SplitPlaneParams {
             layer: lid,
             gap,
             line_uuids: canonical_lines,
             nets: nets.to_vec(),
-            zone_uuids,
-        });
+        };
+        let gen_obj = params.to_generated(ticad_core::new_uuid(), zone_uuids);
+        let mut ops: Vec<Op> = res.zones.into_iter().map(|z| Op::Add(Item::Zone(z))).collect();
+        ops.push(Op::Add(Item::Generated(gen_obj)));
+        let (all_ops, fill_msg) = self.with_zone_fills(ops, true)?;
+        self.s_mut()?
+            .apply_named("Split plane", all_ops)
+            .map_err(|e| EngineError(e.0))?;
         self.scene = None;
         self.invalidate_drc();
         self.sync_route_sizes();
@@ -1020,54 +1009,139 @@ impl Engine {
         Ok(msg)
     }
 
-    fn affected_split_planes(&self, ops: &[Op]) -> Vec<usize> {
-        if self.split_planes.is_empty() {
-            return Vec::new();
-        }
+    fn affected_split_planes(&self, ops: &[Op]) -> Vec<String> {
         let Ok(b) = self.board() else {
             return Vec::new();
         };
+        if b.generated.is_empty() {
+            return Vec::new();
+        }
         let mut out = Vec::new();
-        for (idx, sp) in self.split_planes.iter().enumerate() {
-            let live = sp
-                .zone_uuids
+        for g in &b.generated {
+            let Some(params) = SplitPlaneParams::from_generated(g) else {
+                continue;
+            };
+            let live = g
+                .members
                 .iter()
                 .any(|u| b.zones.iter().any(|z| z.uuid == *u));
             if !live {
                 continue;
             }
             let line_set: std::collections::HashSet<&str> =
-                sp.line_uuids.iter().map(String::as_str).collect();
+                params.line_uuids.iter().map(String::as_str).collect();
             if ops.iter().any(|op| op_touches_split_line(op, &line_set, b)) {
-                out.push(idx);
+                out.push(g.uuid.clone());
             }
         }
         out
     }
 
-    fn regenerate_split_planes(&mut self, indices: &[usize]) -> R<()> {
-        for &idx in indices {
-            let sp = self.split_planes[idx].clone();
-            let (res, existing_removes) = {
-                let b = self.board()?;
-                let res = ticad_zone::split::split_plane(b, sp.layer, sp.gap, &sp.line_uuids, &sp.nets)
-                    .map_err(EngineError)?;
-                let removes: Vec<Op> = sp
-                    .zone_uuids
+    fn regenerate_split_planes(&mut self, gen_uuids: &[String]) {
+        for gen_uuid in gen_uuids {
+            let prepared = {
+                let Ok(b) = self.board() else {
+                    continue;
+                };
+                let Some(g) = b.generated.iter().find(|g| g.uuid == *gen_uuid) else {
+                    continue;
+                };
+                let Some(params) = SplitPlaneParams::from_generated(g) else {
+                    continue;
+                };
+                let Ok(res) = ticad_zone::split::split_plane(
+                    b,
+                    params.layer,
+                    params.gap,
+                    &params.line_uuids,
+                    &params.nets,
+                ) else {
+                    // Regeneration is impossible right now (e.g. split line deleted or Edge.Cuts
+                    // outline open); keep the generated object stale so the user's edit succeeds.
+                    continue;
+                };
+                let new_uuids: Vec<String> = res.zones.iter().map(|z| z.uuid.clone()).collect();
+                let mut ops: Vec<Op> = g
+                    .members
                     .iter()
                     .filter(|u| b.zones.iter().any(|z| z.uuid == **u))
                     .map(|u| Op::Remove(ticad_core::ops::ItemRef::new(ItemKind::Zone, u.clone())))
                     .collect();
-                (res, removes)
+                ops.extend(res.zones.into_iter().map(|z| Op::Add(Item::Zone(z))));
+                let mut updated = g.clone();
+                updated.members = new_uuids;
+                ops.push(Op::Replace(Item::Generated(updated)));
+                ops
             };
-            let new_uuids: Vec<String> = res.zones.iter().map(|z| z.uuid.clone()).collect();
-            let mut ops = existing_removes;
-            ops.extend(res.zones.into_iter().map(|z| Op::Add(Item::Zone(z))));
-            let (all_ops, _) = self.with_zone_fills(ops, true)?;
-            self.s_mut()?.apply(all_ops).map_err(|e| EngineError(e.0))?;
-            self.split_planes[idx].zone_uuids = new_uuids;
+            let Ok((all_ops, _)) = self.with_zone_fills(prepared, true) else {
+                continue;
+            };
+            if let Ok(s) = self.s_mut() {
+                let _ = s.apply(all_ops);
+            }
         }
-        Ok(())
+    }
+}
+
+const SPLIT_PLANE_KIND: &str = "split_plane";
+
+struct SplitPlaneParams {
+    layer: LayerId,
+    gap: Nm,
+    line_uuids: Vec<String>,
+    nets: Vec<String>,
+}
+
+impl SplitPlaneParams {
+    fn to_generated(&self, uuid: String, members: Vec<String>) -> ticad_model::group::Generated {
+        let mut lines_node = vec![ticad_sexpr::Sexpr::atom("lines")];
+        lines_node.extend(self.line_uuids.iter().map(ticad_sexpr::Sexpr::string));
+        let mut nets_node = vec![ticad_sexpr::Sexpr::atom("nets")];
+        nets_node.extend(self.nets.iter().map(ticad_sexpr::Sexpr::string));
+        ticad_model::group::Generated {
+            uuid,
+            kind: SPLIT_PLANE_KIND.to_owned(),
+            name: format!("split_plane:{}", self.layer.name()),
+            params: vec![
+                ticad_sexpr::Sexpr::List(vec![
+                    ticad_sexpr::Sexpr::atom("layer"),
+                    ticad_sexpr::Sexpr::string(self.layer.name()),
+                ]),
+                ticad_sexpr::Sexpr::List(vec![
+                    ticad_sexpr::Sexpr::atom("gap"),
+                    ticad_sexpr::Sexpr::atom(self.gap.to_string()),
+                ]),
+                ticad_sexpr::Sexpr::List(lines_node),
+                ticad_sexpr::Sexpr::List(nets_node),
+            ],
+            members,
+        }
+    }
+
+    fn from_generated(g: &ticad_model::group::Generated) -> Option<SplitPlaneParams> {
+        if g.kind != SPLIT_PLANE_KIND {
+            return None;
+        }
+        let param = |head: &str| g.params.iter().find(|p| p.is(head));
+        let layer_name = param("layer")?.arg(0)?.as_str()?;
+        let layer = LayerId::from_name(layer_name)?;
+        let gap = param("gap")?.arg(0)?.as_str()?.parse::<Nm>().ok()?;
+        let line_uuids = param("lines")?
+            .args()
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_owned))
+            .collect();
+        let nets = param("nets")?
+            .args()
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_owned))
+            .collect();
+        Some(SplitPlaneParams {
+            layer,
+            gap,
+            line_uuids,
+            nets,
+        })
     }
 }
 

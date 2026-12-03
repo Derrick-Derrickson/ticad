@@ -180,6 +180,7 @@ fn kind_type_name(kind: ItemKind) -> &'static str {
         ItemKind::Area => "Area",
         ItemKind::Variant => "Variant",
         ItemKind::Group => "Group",
+        ItemKind::Generated => "Generated",
         ItemKind::FabNote => "FabNote",
         ItemKind::Region => "Region",
         ItemKind::Dimension => "Dimension",
