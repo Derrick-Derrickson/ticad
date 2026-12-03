@@ -337,6 +337,9 @@ fn commands_query_make_no_commit() {
     let net_path =
         std::env::temp_dir().join(format!("ticad_commands_query_{}.net", std::process::id()));
     let _net_guard = TempFile(net_path.clone());
+    let preset_path = std::env::temp_dir().join(format!("ticad_commands_query_{}.layerset", std::process::id()));
+    let _preset_guard = TempFile(preset_path.clone());
+    let preset_str = preset_path.display().to_string();
     std::fs::write(
         &net_path,
         "(export (version \"E\")\n  (design (source \"query\") (date \"\") (tool \"query\"))\n  (components)\n  (nets (net (code \"1\") (name \"GND\"))))\n",
@@ -413,6 +416,12 @@ fn commands_query_make_no_commit() {
             "view.fill",
             Params::new().text("class", "track").text("mode", "outline"),
         ),
+        ("view.preset", Params::new().text("name", "copper")),
+        ("view.preset_save", Params::new().text("name", "query_test_preset")),
+        ("view.preset_list", Params::new()),
+        ("view.preset_cycle", Params::new()),
+        ("view.preset_export", Params::new().text("name", "copper").text("file", &preset_str)),
+        ("view.preset_import", Params::new().text("file", &preset_str).text("name", "imported_copper")),
         (
             "view.config_save",
             Params::new().text("file", &view_cfg_str),

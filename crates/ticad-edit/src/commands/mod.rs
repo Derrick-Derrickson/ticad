@@ -121,6 +121,7 @@ pub(crate) fn build_registry_with_macro(
     crate::view_pan::register(&mut reg).expect("view pan command family");
     crate::view_history::register(&mut reg).expect("view history command family");
     crate::appearance_cmds::register(&mut reg).expect("appearance command family");
+    crate::vis_presets::register(&mut reg).expect("visibility presets command family");
     ui::register(&mut reg).expect("ui command family");
     stack::register(&mut reg).expect("stack command family");
     stack_symmetry::register(&mut reg).expect("stack symmetry command family");
