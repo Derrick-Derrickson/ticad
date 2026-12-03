@@ -162,6 +162,7 @@ const CASES: &[Case] = &[
     // `outline.cutout` requires a closed Edge.Cuts body, which the corpus board has and the
     // all-kinds fixture lacks (its Edge.Cuts is a single open gr_line); no other command in the
     // registry adds closed graphics.
+    Case { id: "outline.from_selection", setup: &["draw.rect Dwgs.User 0,0 20,10", "select.all_on_layer Dwgs.User"], line: "outline.from_selection", setup_may_refuse: false },
     Case { id: "shape.intersect", setup: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: "shape.intersect", setup_may_refuse: true },
     Case { id: "shape.merge", setup: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: "shape.merge", setup_may_refuse: true },
     Case { id: "shape.subtract", setup: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: "shape.subtract", setup_may_refuse: true },

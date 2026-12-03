@@ -31,6 +31,7 @@ pub mod lock;
 pub mod history;
 pub mod netlist;
 pub mod object;
+pub mod outline;
 pub mod rules;
 pub mod route;
 pub mod route_drag;
@@ -97,6 +98,7 @@ pub(crate) fn build_registry_with_macro(
     board::register(&mut reg).expect("board command family");
     corner::register(&mut reg).expect("outline corner command family");
     cutout::register(&mut reg).expect("cutout command family");
+    outline::register(&mut reg).expect("outline command family");
     draw::register(&mut reg).expect("draw command family");
     netlist::register(&mut reg).expect("netlist ECO command family");
     annot::register(&mut reg).expect("annotation command family");

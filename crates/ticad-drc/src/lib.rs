@@ -110,10 +110,14 @@ fn run_core(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_g
     check::Registry::default_checks().run_in(&c, opt.region)
 }
 
-/// Edge.Cuts segments approximated as capsules of zero radius.
-/// Closed board outline polygon, if the Edge.Cuts form a single loop we can chain.
+/// All closed board bodies on `Edge.Cuts` (outer contour with its holes).
+pub fn board_bodies(b: &Board) -> Vec<ticad_geom::contour::Body> {
+    ticad_geom::contour::chain(b).bodies
+}
+
+/// First closed board body's outer contour on `Edge.Cuts` (first-body only; use [`board_bodies`] for multi-body boards).
 pub fn board_outline_poly(b: &Board) -> Option<Vec<P>> {
-    ticad_geom::contour::chain(b).bodies.into_iter().next().map(|body| body.outer)
+    board_bodies(b).into_iter().next().map(|body| body.outer)
 }
 
 pub use checks::edge::{edge_clearance, edge_prims};

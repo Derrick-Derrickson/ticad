@@ -23,6 +23,18 @@ pub struct Body {
     pub holes: Vec<Vec<P>>,
 }
 
+impl Body {
+    /// True when `p` lies inside `self.outer` and outside every hole in `self.holes`.
+    pub fn contains(&self, p: P) -> bool {
+        pt_in_poly(p, &self.outer) && !self.holes.iter().any(|h| pt_in_poly(p, h))
+    }
+}
+
+/// True when `p` lies inside any body in `bodies` (and outside its holes).
+pub fn pt_in_bodies(p: P, bodies: &[Body]) -> bool {
+    bodies.iter().any(|b| b.contains(p))
+}
+
 /// Kind of defect found while chaining outline contours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DefectKind {
@@ -137,6 +149,16 @@ pub fn chain(b: &Board) -> Outline {
         }
     }
 
+    chain_segs(segs)
+}
+
+/// Chain a specific set of graphics (e.g. a user selection) into closed board bodies and
+/// report any open ends, self-intersections, or overlapping segments with their positions.
+pub fn chain_graphics<'a>(b: &Board, graphics: impl IntoIterator<Item = &'a Graphic>) -> Outline {
+    let mut segs = Vec::new();
+    for (src, g) in graphics.into_iter().enumerate() {
+        push_graphic_segs(&resolved_graphic(b, None, g), src, &mut segs);
+    }
     chain_segs(segs)
 }
 

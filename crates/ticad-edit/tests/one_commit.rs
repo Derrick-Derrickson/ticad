@@ -380,6 +380,13 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "outline.fillet" => Params::new().with("radius", EValue::Length(1_000_000)),
         "outline.chamfer" => Params::new().with("distance", EValue::Length(1_000_000)),
         "outline.dogbone" => Params::new().with("tool_diameter", EValue::Length(1_000_000)),
+        "outline.from_selection" => {
+            let r = e.invoke("draw.rect", Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("end", "20,10"));
+            assert!(!r.is_error, "setup draw.rect: {}", r.text);
+            let r = e.invoke("select.all_on_layer", Params::new().text("layer", "Dwgs.User"));
+            assert!(!r.is_error, "setup select.all_on_layer: {}", r.text);
+            Params::new()
+        }
         "draw.line" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("end", "10,0"),
         "draw.arc" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("mid", "5,5").text("end", "10,0"),
         "draw.circle" => Params::new().text("layer", "Dwgs.User").text("center", "10,10").with("radius", EValue::Length(5_000_000)),
