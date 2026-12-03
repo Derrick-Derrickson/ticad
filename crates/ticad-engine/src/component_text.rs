@@ -202,10 +202,11 @@ fn graphic_from_field(fp: &Footprint, field: &Field, kind: TextFieldKind) -> Gra
             mirrored: field.style.mirror,
             ..TextStyle::default()
         },
+        font: field.style.face.clone(),
         ..TextItem::default()
     };
     Graphic {
-        geom: GraphicGeom::Text { item, face: None },
+        geom: GraphicGeom::Text { item, face: field.style.face.clone() },
         layer: field.layer,
         width: field.style.thickness,
         filled: false,
@@ -234,7 +235,7 @@ fn sync_field_graphic(fp: &mut Footprint, kind: TextFieldKind) {
         .find(|g| matches_field_graphic(&fp_text, &field, kind, g))
     {
         let (h, v) = justify_aligns(&field.style.justify);
-        if let GraphicGeom::Text { item, .. } = &mut g.geom {
+        if let GraphicGeom::Text { item, face } = &mut g.geom {
             item.at = pos;
             item.angle = field.style.angle;
             item.size = field.size;
@@ -242,6 +243,8 @@ fn sync_field_graphic(fp: &mut Footprint, kind: TextFieldKind) {
             item.layer = field.layer;
             item.h = h;
             item.v = v;
+            item.font = field.style.face.clone();
+            *face = field.style.face.clone();
         }
         g.layer = field.layer;
     } else if !field.text.is_empty() {
@@ -394,14 +397,18 @@ pub fn reset_component_text(
         .collect::<Result<_, _>>()?;
     let defaults = snap.board.lib_texts.get(&fp.uuid);
     let mut changed = false;
+    let mut any_recorded = false;
+    let mut missing_labels: Vec<&str> = Vec::new();
     for (&kind, idx) in target.kinds().iter().zip(indices) {
         let rec = defaults.and_then(|d| match kind {
             TextFieldKind::Reference => d.reference.as_ref(),
             TextFieldKind::Value => d.value.as_ref(),
         });
         let Some(rec) = rec else {
+            missing_labels.push(kind.label());
             continue;
         };
+        any_recorded = true;
         let f = &mut fp.fields[idx];
         if f.layer != rec.layer
             || f.position != rec.position
@@ -418,10 +425,28 @@ pub fn reset_component_text(
             changed = true;
         }
     }
-    let msg = if changed {
-        format!("{}: {} reset to library position", fp.reference, target.label())
-    } else {
+    let msg = if !any_recorded {
+        format!("{}: no library position recorded for {}", fp.reference, target.label())
+    } else if changed {
+        if missing_labels.is_empty() {
+            format!("{}: {} reset to library position", fp.reference, target.label())
+        } else {
+            format!(
+                "{}: {} reset to library position (no library position recorded for {})",
+                fp.reference,
+                target.label(),
+                missing_labels.join(", ")
+            )
+        }
+    } else if missing_labels.is_empty() {
         format!("{}: {} already at library position", fp.reference, target.label())
+    } else {
+        format!(
+            "{}: {} already at library position (no library position recorded for {})",
+            fp.reference,
+            target.label(),
+            missing_labels.join(", ")
+        )
     };
     let ops = if changed {
         vec![Op::Replace(Item::Footprint(fp))]
@@ -508,11 +533,16 @@ pub fn find_assembly_designator(fp: &Footprint) -> Option<(usize, &Graphic)> {
 
 /// Ensure `fp` has a separate assembly designator on its fabrication layer (`F.Fab`/`B.Fab`),
 /// placed at the component centre (`fp.pos`) and sized to fit. Returns `true` if modified.
+/// Leaves an existing legacy (`tstamp`, empty `uuid`) assembly designator untouched because the
+/// save path cannot rewrite a footprint text without a `uuid`.
 pub fn ensure_assembly_designator(fp: &mut Footprint) -> bool {
     let layer = fab_layer_for(fp);
     let (h, w, thickness) = assembly_designator_size(fp);
     if let Some((idx, _)) = find_assembly_designator(fp) {
         let g = &mut fp.graphics[idx];
+        if g.uuid.is_empty() {
+            return false;
+        }
         let mut changed = g.layer != layer;
         g.layer = layer;
         if let GraphicGeom::Text { item, .. } = &mut g.geom
@@ -557,21 +587,36 @@ pub fn ensure_assembly_designator(fp: &mut Footprint) -> bool {
     true
 }
 
+fn has_legacy_assembly_designator(fp: &Footprint) -> bool {
+    find_assembly_designator(fp).is_some_and(|(_, g)| g.uuid.is_empty())
+}
+
 /// Ensure assembly designators exist and are centred/sized on one component or all components.
 pub fn ensure_assembly_designators(
     snap: &Snapshot,
     component: Option<&str>,
 ) -> Result<(Vec<Op>, String), EngineError> {
     let mut ops = Vec::new();
+    let mut skipped = 0usize;
     match component {
         Some(key) => {
             let mut fp = find_footprint(snap, key)?.clone();
+            if has_legacy_assembly_designator(&fp) {
+                return Err(EngineError(format!(
+                    "{}: assembly designator is a legacy tstamp text without a uuid; cannot update",
+                    fp.reference
+                )));
+            }
             if ensure_assembly_designator(&mut fp) {
                 ops.push(Op::Replace(Item::Footprint(fp)));
             }
         }
         None => {
             for fp in &snap.board.footprints {
+                if has_legacy_assembly_designator(fp) {
+                    skipped += 1;
+                    continue;
+                }
                 let mut fp = fp.clone();
                 if ensure_assembly_designator(&mut fp) {
                     ops.push(Op::Replace(Item::Footprint(fp)));
@@ -580,5 +625,12 @@ pub fn ensure_assembly_designators(
         }
     }
     let count = ops.len();
-    Ok((ops, format!("assembly designators updated on {count} component(s)")))
+    let msg = if skipped == 0 {
+        format!("assembly designators updated on {count} component(s)")
+    } else {
+        format!(
+            "assembly designators updated on {count} component(s); skipped {skipped} component(s) with legacy tstamp text (no uuid)"
+        )
+    };
+    Ok((ops, msg))
 }

@@ -1449,6 +1449,7 @@ impl Codec for FieldStyle {
         self.mirror.encode(enc);
         self.justify.encode(enc);
         self.angle.encode(enc);
+        self.face.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         Ok(FieldStyle {
@@ -1458,6 +1459,7 @@ impl Codec for FieldStyle {
             mirror: bool::decode(dec)?,
             justify: String::decode(dec)?,
             angle: f64::decode(dec)?,
+            face: Option::<String>::decode(dec)?,
         })
     }
 }

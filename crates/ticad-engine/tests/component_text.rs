@@ -516,3 +516,89 @@ fn hide_and_show_preserves_field_justification() {
     assert_eq!(item.h, HAlign::Left);
     assert_eq!(item.v, VAlign::Bottom);
 }
+
+#[test]
+fn hide_and_show_preserves_field_font_face() {
+    let (_dir, _path, mut e) = new_engine("face_preserve");
+    add_footprint(&mut e, "R4", "1k", Point::mm(10.0, 10.0));
+    let mut r4 = fp(&e, "R4").clone();
+    r4.field_mut("Reference").unwrap().style.face = Some("Liberation Sans".into());
+    e.apply(vec![Op::Replace(Item::Footprint(r4))]).unwrap();
+
+    let snap = e.snapshot().unwrap();
+    let (ops, _) = set_component_text_visibility(&snap, "R4", TextFieldTarget::One(TextFieldKind::Reference), false).unwrap();
+    e.apply(ops).unwrap();
+
+    let snap = e.snapshot().unwrap();
+    let (ops, _) = set_component_text_visibility(&snap, "R4", TextFieldTarget::One(TextFieldKind::Reference), true).unwrap();
+    e.apply(ops).unwrap();
+
+    let r4 = fp(&e, "R4");
+    let g = r4.graphics.iter().find(|g| matches!(&g.geom, GraphicGeom::Text { item, .. } if item.text == "R4")).unwrap();
+    let GraphicGeom::Text { item, face } = &g.geom else { panic!("expected text") };
+    assert_eq!(item.font.as_deref(), Some("Liberation Sans"));
+    assert_eq!(face.as_deref(), Some("Liberation Sans"));
+}
+
+#[test]
+fn reset_without_lib_texts_record_reports_not_recorded() {
+    let dir = TmpDir::new("reset_no_record");
+    let path = dir.0.join("no_record.kicad_pcb");
+    let pcb = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (49 "F.Fab" user))
+  (net 0 "")
+  (footprint "Resistor_SMD:R_0805" (layer "F.Cu") (at 20 20) (uuid "fp-norec-1")
+    (property "Reference" "R5" (at 0 -1.5 0) (layer "F.SilkS") (uuid "txt-ref-5") (effects (font (size 1 1) (thickness 0.15))))
+    (property "Value" "1k" (at 0 1.5 0) (layer "F.Fab") (uuid "txt-val-5") (effects (font (size 1 1) (thickness 0.15))))
+  )
+)"#;
+    std::fs::write(&path, pcb).unwrap();
+    let e = open_engine(&path);
+
+    let snap = e.snapshot().unwrap();
+    let (ops, msg) = reset_component_text(&snap, "R5", TextFieldTarget::Both).unwrap();
+    assert!(ops.is_empty());
+    assert!(
+        msg.contains("no library position recorded"),
+        "expected 'no library position recorded' reply, got: {msg}"
+    );
+}
+
+#[test]
+fn kicad7_tstamp_board_text_assembly_saves_cleanly() {
+    let dir = TmpDir::new("kicad7_assembly_save");
+    let path = dir.0.join("kicad7.kicad_pcb");
+    let pcb = r#"(kicad_pcb (version 20221018) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (49 "F.Fab" user))
+  (net 0 "")
+  (footprint "Resistor_SMD:R_0805" (layer "F.Cu") (at 20 20) (uuid "fp-legacy-1")
+    (fp_text reference "R1" (at 0 -1.5) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))) (tstamp "txt-ref-1"))
+    (fp_text value "10k" (at 0 1.5) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))) (tstamp "txt-val-1"))
+  )
+  (footprint "Resistor_SMD:R_0805" (layer "F.Cu") (at 30 20) (uuid "fp-legacy-2")
+    (fp_text reference "R2" (at 0 -1.5) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))) (tstamp "txt-ref-2"))
+    (fp_text value "22k" (at 0 1.5) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))) (tstamp "txt-val-2"))
+    (fp_text user "${REFERENCE}" (at 1 1) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))) (tstamp "txt-fab-2"))
+  )
+)"#;
+    std::fs::write(&path, pcb).unwrap();
+    let mut e = open_engine(&path);
+
+    let snap = e.snapshot().unwrap();
+    let (ops, msg) = ensure_assembly_designators(&snap, None).unwrap();
+    assert!(msg.contains("skipped 1"), "expected skipped legacy tstamp note, got: {msg}");
+    e.apply(ops).unwrap();
+
+    // Must save cleanly without refusing on either footprint.
+    e.save(None).unwrap();
+
+    // Targeting the legacy-tstamp designator footprint directly is refused cleanly.
+    let snap = e.snapshot().unwrap();
+    let err = ensure_assembly_designators(&snap, Some("R2")).unwrap_err();
+    assert!(err.0.contains("legacy tstamp"), "unexpected error: {}", err.0);
+
+    // Reload and verify R1's new assembly designator survived.
+    let reloaded = open_engine(&path);
+    let r1 = fp(&reloaded, "R1");
+    assert!(find_assembly_designator(r1).is_some(), "R1 assembly designator should persist");
+}

@@ -754,6 +754,7 @@ fn read_field(ctx: &Ctx, p: &Sexpr, name: &str, text: String) -> Field {
             mirror: justify.is_some_and(|j| j.has_flag("mirror")),
             justify: justify.map(|j| j.args().iter().filter_map(|a| a.as_str()).filter(|s| *s != "mirror").collect::<Vec<_>>().join(" ")).unwrap_or_default(),
             angle: at.and_then(|a| a.arg(2)).and_then(|a| a.as_f64()).unwrap_or(0.0),
+            face: font.and_then(|f| f.child_str("face")).map(str::to_owned),
         },
         visible: !(flag(p, "hide") || eff.is_some_and(|f| flag(f, "hide"))),
     }

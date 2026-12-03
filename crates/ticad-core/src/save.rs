@@ -725,10 +725,23 @@ fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String
                     user_o.into_iter().zip(user_f).collect()
                 } else {
                     let mut pairs = Vec::new();
+                    let mut matched_o = vec![false; user_o.len()];
                     for fg in &user_f {
-                        if let Some(eg) = user_o.iter().find(|eg| !eg.uuid.is_empty() && eg.uuid == fg.uuid) {
-                            pairs.push((*eg, *fg));
-                        } else if fg.uuid.is_empty() {
+                        if !fg.uuid.is_empty() {
+                            if let Some(i) = user_o
+                                .iter()
+                                .enumerate()
+                                .position(|(i, eg)| !matched_o[i] && eg.uuid == fg.uuid)
+                            {
+                                matched_o[i] = true;
+                                pairs.push((user_o[i], *fg));
+                            }
+                        } else if let Some(i) = user_o.iter().enumerate().position(|(i, eg)| {
+                            !matched_o[i] && eg.uuid.is_empty() && text_of(eg) == text_of(fg)
+                        }) {
+                            matched_o[i] = true;
+                            pairs.push((user_o[i], *fg));
+                        } else {
                             return Err("a footprint text was added without a uuid; texts are written as fields".into());
                         }
                     }

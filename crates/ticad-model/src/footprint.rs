@@ -60,11 +60,21 @@ pub struct FieldStyle {
     pub justify: String,
     /// Rotation in degrees (absolute board angle).
     pub angle: f64,
+    /// Outline font face name (`(font (face "..."))`); `None` for the stroke font.
+    pub face: Option<String>,
 }
 
 impl Default for FieldStyle {
     fn default() -> Self {
-        FieldStyle { thickness: 150_000, bold: false, italic: false, mirror: false, justify: String::new(), angle: 0.0 }
+        FieldStyle {
+            thickness: 150_000,
+            bold: false,
+            italic: false,
+            mirror: false,
+            justify: String::new(),
+            angle: 0.0,
+            face: None,
+        }
     }
 }
 
@@ -531,6 +541,9 @@ impl LibTextPose {
         m.insert("mirror".to_owned(), Value::Bool(self.style.mirror));
         m.insert("justify".to_owned(), Value::Str(self.style.justify.clone()));
         m.insert("angle".to_owned(), Value::Str(format!("{}", self.style.angle)));
+        if let Some(face) = &self.style.face {
+            m.insert("face".to_owned(), Value::Str(face.clone()));
+        }
         m.insert("visible".to_owned(), Value::Bool(self.visible));
         Value::Map(m)
     }
@@ -568,6 +581,10 @@ impl LibTextPose {
             Some(Value::Str(s)) => s.parse::<f64>().ok()?,
             _ => 0.0,
         };
+        let face = match m.get("face") {
+            Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+            _ => None,
+        };
         let visible = match m.get("visible") {
             Some(Value::Bool(b)) => *b,
             _ => true,
@@ -583,6 +600,7 @@ impl LibTextPose {
                 mirror: bool_at("mirror"),
                 justify,
                 angle,
+                face,
             },
             visible,
         })
