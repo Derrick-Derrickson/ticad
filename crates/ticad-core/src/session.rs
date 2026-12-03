@@ -396,6 +396,20 @@ impl Session {
         crate::save::update_tree(&self.tree, &self.orig_board, &self.board)
     }
 
+    /// The parsed `.kicad_pcb` S-expression tree as loaded.
+    pub fn tree(&self) -> &Sexpr {
+        &self.tree
+    }
+
+    /// Member UUIDs of all top-level `(generated ...)` nodes in the session tree.
+    pub fn generated_member_uuids(&self) -> std::collections::HashSet<String> {
+        self.tree
+            .children("generated")
+            .filter_map(ticad_model::group::Generated::from_node)
+            .flat_map(|g| g.members)
+            .collect()
+    }
+
     /// The nets of this board by the numbers a numbered-net file gives them now (the numbers
     /// `save` writes). Pass the result to [`Session::item_from_node`] for nodes that refer to nets
     /// by number.

@@ -118,6 +118,7 @@ const CASES: &[Case] = &[
     Case { id: "leader.add", setup: &[], line: "leader.add target={R0}.1 text=\"Pin 1\" x=10mm y=5mm" },
     Case { id: "place.flip", setup: &[], line: "place.flip {R0} axis=left-right" },
     Case { id: "place.move", setup: &[], line: "place.move {R0} x=12.5 y=30 rotation=90" },
+    Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}" },
     Case { id: "group.add", setup: &["group.create pair {U0}"], line: "group.add pair {U1}" },
     Case { id: "group.dissolve", setup: &[GROUP], line: "group.dissolve pair" },
     Case { id: "group.enter", setup: &[GROUP], line: "group.enter pair" },
