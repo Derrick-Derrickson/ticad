@@ -88,6 +88,7 @@ pub mod structure;
 pub mod transform;
 pub mod variants;
 pub mod vertex;
+pub mod via_array;
 pub mod zone_edit;
 pub use structure::Outline;
 
