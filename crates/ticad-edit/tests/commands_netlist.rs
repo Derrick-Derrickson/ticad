@@ -150,3 +150,36 @@ fn netlist_log_prints_eco_records_and_parity() {
     assert!(log_reply.text.contains("APPLY"), "{}", log_reply.text);
     assert!(log_reply.text.contains("APPLIED"), "{}", log_reply.text);
 }
+
+#[test]
+fn netlist_back_annotate_parity_across_frontends() {
+    let (_d, board, net, lib_root) = setup_fixture("back_annotate");
+    let net_s = net.to_string_lossy().into_owned();
+    let libs_s = lib_root.to_string_lossy().into_owned();
+
+    // Parity when no netlist has been imported yet.
+    let empty_reply = ticad_testkit::parity_reply(&board, "netlist.back_annotate", Params::new());
+    assert_eq!(empty_reply, "no back-annotation changes");
+
+    // Import netlist, rename R1 -> R10, then check netlist.back_annotate reply.
+    let reg = registry();
+    let mut e = Engine::new();
+    e.open(&board).unwrap();
+    let r1 = reg.invoke(
+        &mut e,
+        "netlist.plan",
+        Params::new().text("path", &net_s).text("libs", &libs_s),
+    );
+    assert!(!r1.is_error, "{}", r1.text);
+    let r2 = reg.invoke(&mut e, "netlist.apply", Params::new());
+    assert!(!r2.is_error, "{}", r2.text);
+
+    let mut fp = e.board().unwrap().footprint("R1").unwrap().clone();
+    fp.reference = "R10".into();
+    e.apply(vec![ticad_core::Op::Replace(ticad_model::Item::Footprint(fp))])
+        .unwrap();
+
+    let ba_reply = reg.invoke(&mut e, "netlist.back_annotate", Params::new());
+    assert!(!ba_reply.is_error, "{}", ba_reply.text);
+    assert!(ba_reply.text.contains("/1001") && ba_reply.text.contains("R10"), "{}", ba_reply.text);
+}

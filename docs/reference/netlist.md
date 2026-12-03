@@ -88,3 +88,21 @@ Imported rules carry their schematic origin so subsequent netlist updates replac
 - On matched footprints, `plan_update` / `netlist.import` updates `Reference` (when re-annotated with a matching `symbol_path`), `Value`, configured user fields, pad nets, pad pin metadata, and missing `symbol_path` links (`(path ...)`).
 - Newly added footprints receive a `Value` property even when the library `.kicad_mod` has none.
 - The last imported netlist text is saved beside the board as `<board>.ticad.net` so it never overwrites a KiCad-exported `<board>.net`.
+
+## Back-annotation
+
+`netlist.back_annotate` compares the board against `<board>.ticad.net` and lists board-side changes (reference, footprint assignment, value, user fields, pad nets, and logged pin/gate swaps), keyed by persistent `symbol_path`.
+
+- Without `path`: prints a human-readable review list of changes.
+- With `path`: writes the S-expression back-annotation file:
+
+```lisp
+(ticad_back_annotation (version 1)
+  (change (symbol_path "/1001") (ref "R10") (kind "reference") (from "R1") (to "R10"))
+  (change (symbol_path "/1001") (ref "R10") (kind "footprint") (from "Custom:FP") (to "Custom:FP_ALT"))
+  (change (symbol_path "/1001") (ref "R10") (kind "value") (from "10k") (to "22k"))
+  (change (symbol_path "/1001") (ref "R10") (kind "field") (name "MPN") (from "OLD") (to "NEW"))
+  (change (symbol_path "/1001") (ref "R10") (kind "net") (pad "1") (from "VCC") (to "GND"))
+  (change (symbol_path "/1002") (ref "U1") (kind "pin_swap") (pin_a "1") (pin_b "2") (net_a "SIG_A") (net_b "SIG_B"))
+  (change (symbol_path "/1002") (ref "U1") (kind "gate_swap") (gate_a "A") (gate_b "B") (pins ("1" "4") ("2" "5"))))
+```

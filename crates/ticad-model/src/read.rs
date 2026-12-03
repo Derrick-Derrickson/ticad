@@ -494,6 +494,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::pinpair::read(&mut b, root);
     crate::rule_sets::read(&mut b, root);
     crate::rule_origins::read(&mut b, root);
+    crate::swap_log::read(&mut b, root);
     crate::annot::dimension::read(&mut b, root);
     crate::annot::leader::read(&mut b, root);
     Ok(b)
