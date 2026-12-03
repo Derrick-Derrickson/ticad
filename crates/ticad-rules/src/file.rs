@@ -147,6 +147,7 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                         RuleKind::ThermalSpokeCount | RuleKind::ViaCount => parse_count(t),
                         RuleKind::Other(k) if k == "microvia_stack_height" => parse_count(t),
                         RuleKind::ThermalSpokeAngle => parse_angle(t),
+                        RuleKind::Other(k) if k == "track_angle" => parse_angle(t),
                         _ => parse_len(t),
                     };
                     let val = text.and_then(parse_val);
@@ -506,7 +507,9 @@ fn value_text(kind: &RuleKind, n: Nm) -> String {
     {
         return format!("{n}");
     }
-    if *kind == RuleKind::ThermalSpokeAngle {
+    if *kind == RuleKind::ThermalSpokeAngle
+        || matches!(kind, RuleKind::Other(k) if k == "track_angle")
+    {
         return format!("{}", n as f64 / 1000.0);
     }
     mm_text(n)
@@ -560,5 +563,26 @@ fn target_text(t: char) -> &'static str {
         'B' => "B.",
         'X' => "AB.",
         _ => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_rules, write_rules};
+    use crate::model::{RuleKind, RuleSet};
+
+    #[test]
+    fn track_angle_parses_and_writes_degrees() {
+        let src = "(version 1)\n\n(rule \"angle_limits\"\n\t(constraint track_angle (min 45deg) (max 135.5))\n)\n";
+        let rules = parse_rules(src);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].kind, RuleKind::Other("track_angle".into()));
+        assert_eq!(rules[0].values.0[0].1.min, Some(45_000));
+        assert_eq!(rules[0].values.0[0].1.max, Some(135_500));
+
+        let rs = RuleSet(rules, Default::default());
+        let written = write_rules(&rs);
+        assert!(written.contains("(constraint track_angle (min 45) (max 135.5))"), "got:\n{written}");
+        assert_eq!(parse_rules(&written), rs.0);
     }
 }
