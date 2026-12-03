@@ -38,6 +38,7 @@ pub mod select_filter;
 pub mod select_net;
 pub mod select_slots;
 pub mod selection;
+pub mod snap;
 pub mod state;
 pub mod theme;
 pub mod tl;
@@ -67,6 +68,7 @@ pub use select_connected::{ConnectedLevel, SelectConnectedHandle};
 pub use select_filter::{SelectFilterHandle, PREF_LOCKED_SELECTABLE};
 pub use select_slots::{SelectionSlots, SelectionSlotsHandle};
 pub use selection::{Selection, SelectionChanged, SelectionFilter, SelectionHandle, SelectionListener};
+pub use snap::{SnapContext, SnapGuide, SnapKind, SnapResult, SnapSource, Snapper};
 pub use state::{EditorState, RuleMode, ViewState};
 pub use theme::{ThemeHandle, ThemePreference};
 pub use tool::{
