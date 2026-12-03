@@ -1,12 +1,13 @@
 //! T2.508: Via style (REQ_RUL_066), via type/span (REQ_RUL_068), and microvia stack rules (REQ_RTE_103).
 
 use ticad_drc::{DrcOptions, Violation};
-use ticad_geom::CopperIndex;
+use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::board::NetClass;
 use ticad_model::stack::{LayerStack, ViaKind, ViaSpan};
 use ticad_model::{
     Board, Keepout, LayerDef, LayerId, LayerSet, NetId, Nm, Point, Via, Zone, ZoneConnection,
 };
+use ticad_rules::{Resolver, Subject};
 
 const MM: Nm = 1_000_000;
 
@@ -173,29 +174,43 @@ fn req_rul_066_via_differing_from_allowed_style_flagged() {
     b.custom_rules = concat!(
         "(version 1)\n",
         "(rule \"bga_via\" (condition \"A.intersectsArea('BGA')\") ",
-        "(constraint via_diameter (opt 0.45mm)) ",
-        "(constraint hole_size (opt 0.22mm)))\n",
+        "(constraint via_diameter (min 0.45mm) (opt 0.45mm) (max 0.45mm)) ",
+        "(constraint hole_size (min 0.22mm) (opt 0.22mm) (max 0.22mm)))\n",
+        "(rule \"pwr_via\" (condition \"A.NetClass == 'Power'\") ",
+        "(constraint via_diameter (min 0.90mm) (max 1.30mm)) ",
+        "(constraint hole_size (min 0.45mm) (max 0.65mm)))\n",
     )
     .to_owned();
 
-    // Clean vias matching the allowed style for their net and region:
-    b.vias.push(make_via(Point::new(5 * MM, 0), 650_000, 300_000, (LayerId::F_CU, LayerId::B_CU), sig, "v-sig-ok"));
+    // Clean vias:
+    // - Netclass opt (650k, 300k) and another size within min..max (800k, 300k) are both allowed.
+    b.vias.push(make_via(Point::new(5 * MM, 0), 650_000, 300_000, (LayerId::F_CU, LayerId::B_CU), sig, "v-sig-opt-ok"));
+    b.vias.push(make_via(Point::new(5 * MM, 2 * MM), 800_000, 300_000, (LayerId::F_CU, LayerId::B_CU), sig, "v-sig-range-ok"));
     b.vias.push(make_via(Point::new(5 * MM, 5 * MM), 1_100_000, 550_000, (LayerId::F_CU, LayerId::B_CU), pwr, "v-pwr-ok"));
     b.vias.push(make_via(Point::new(20 * MM, 0), 450_000, 220_000, (LayerId::F_CU, LayerId::B_CU), sig, "v-bga-ok"));
 
-    // Differing pad diameter on SIG1 outside BGA:
-    b.vias.push(make_via(Point::new(5 * MM, -5 * MM), 800_000, 300_000, (LayerId::F_CU, LayerId::B_CU), sig, "v-sig-bad-size"));
-    // Differing drill on PWR1 outside BGA:
+    // Router's via_style matches DRC with 0 violations:
+    let res = Resolver::new(&b);
+    let bga_pos = Point::new(20 * MM, -2 * MM);
+    let probe = [Prim::cap(bga_pos, bga_pos, 1)];
+    let resolved = res.via_style(&b, Subject { item: ItemRef::Via(u32::MAX), net: sig, prims: &probe });
+    assert_eq!((resolved.size, resolved.drill), (450_000, 220_000));
+    b.vias.push(make_via(bga_pos, resolved.size, resolved.drill, (LayerId::F_CU, LayerId::B_CU), sig, "v-router-ok"));
+
+    // Below board min_via_diameter (0.40mm):
+    b.vias.push(make_via(Point::new(5 * MM, -5 * MM), 350_000, 200_000, (LayerId::F_CU, LayerId::B_CU), sig, "v-sig-bad-size"));
+    // Below Power min hole_size (0.45mm):
     b.vias.push(make_via(Point::new(5 * MM, -10 * MM), 1_100_000, 400_000, (LayerId::F_CU, LayerId::B_CU), pwr, "v-pwr-bad-drill"));
-    // SIG1 inside BGA using outside style instead of BGA style:
+    // SIG1 inside BGA differing from explicit exact style (0.45mm / 0.22mm):
     b.vias.push(make_via(Point::new(20 * MM, 2 * MM), 650_000, 300_000, (LayerId::F_CU, LayerId::B_CU), sig, "v-bga-bad"));
 
     let mut flagged: Vec<String> = run_drc(&b)
         .into_iter()
-        .filter(|v| v.kind == "via_style")
+        .filter(|v| matches!(v.kind, "via_style" | "via_diameter" | "drill_out_of_range"))
         .map(|v| v.item_uuids[0].clone())
         .collect();
     flagged.sort();
+    flagged.dedup();
 
     assert_eq!(
         flagged,
@@ -250,66 +265,116 @@ fn req_rul_068_via_type_or_span_not_allowed_for_layer_pair_flagged() {
     );
 }
 
+#[test]
+fn imported_board_without_span_table_allows_blind_buried_micro_vias() {
+    let mut b = Board::new();
+    for id in [LayerId::F_CU, LayerId::inner(1), LayerId::inner(2), LayerId::B_CU] {
+        b.layers.push(LayerDef { id, kind: "signal".into(), user_name: None, function: None });
+    }
+    b.stack = LayerStack::default_for(
+        &["F.Cu".to_owned(), "In1.Cu".to_owned(), "In2.Cu".to_owned(), "B.Cu".to_owned()],
+        1_600_000,
+    );
+    assert!(b.stack.spans.is_empty());
+    let net = b.intern_net("SIG");
+
+    b.vias.push(make_via(Point::new(0, 0), 600_000, 300_000, (LayerId::F_CU, LayerId::B_CU), net, "v-through"));
+    b.vias.push(make_via(Point::new(5 * MM, 0), 600_000, 300_000, (LayerId::F_CU, LayerId::inner(2)), net, "v-blind"));
+    b.vias.push(make_via(Point::new(10 * MM, 0), 600_000, 300_000, (LayerId::inner(1), LayerId::inner(2)), net, "v-buried"));
+    b.vias.push(make_via(Point::new(15 * MM, 0), 300_000, 150_000, (LayerId::F_CU, LayerId::inner(1)), net, "v-micro"));
+    b.vias.push(make_via(Point::new(20 * MM, 0), 600_000, 300_000, (LayerId::F_CU, LayerId::F_CU), net, "v-same-bad"));
+
+    let flagged: Vec<String> = run_drc(&b)
+        .into_iter()
+        .filter(|v| v.kind == "via_span")
+        .map(|v| v.item_uuids[0].clone())
+        .collect();
+    assert_eq!(flagged, vec!["v-same-bad".to_owned()]);
+}
+
+fn three_layer_micro_board() -> Board {
+    let mut b = Board::new();
+    for id in [LayerId::F_CU, LayerId::inner(1), LayerId::B_CU] {
+        b.layers.push(LayerDef { id, kind: "signal".into(), user_name: None, function: None });
+    }
+    b.stack = LayerStack::default_for(
+        &["F.Cu".to_owned(), "In1.Cu".to_owned(), "B.Cu".to_owned()],
+        1_600_000,
+    );
+    let uid = |name: &str| b.stack.layer(name).unwrap().uid;
+    let (f, i1, bcu) = (uid("F.Cu"), uid("In1.Cu"), uid("B.Cu"));
+    b.stack.add_span(ViaSpan { name: "micro_top".into(), kind: ViaKind::Micro, from: f, to: i1 }).unwrap();
+    b.stack.add_span(ViaSpan { name: "micro_bot".into(), kind: ViaKind::Micro, from: i1, to: bcu }).unwrap();
+    b
+}
+
 // req: REQ_RTE_103
 #[test]
 fn req_rte_103_stacked_and_staggered_microvia_rules_checked() {
-    let mut b = six_layer_hdi_board();
+    // Part A: 3-layer board with ViaKind::Micro on both outer-to-inner pairs.
+    let mut b = three_layer_micro_board();
     let net = b.intern_net("SIG");
-    b.custom_rules = concat!(
+
+    // 1. Stacked microvia pair (F.Cu..In1.Cu + In1.Cu..B.Cu at (0, 0)):
+    b.vias.push(make_via(Point::new(0, 0), 250_000, 100_000, (LayerId::F_CU, LayerId::inner(1)), net, "s2-a"));
+    b.vias.push(make_via(Point::new(0, 0), 250_000, 100_000, (LayerId::inner(1), LayerId::B_CU), net, "s2-b"));
+
+    // 2. Staggered microvia pair below min stagger 0.30mm (0.20mm apart):
+    b.vias.push(make_via(Point::new(15 * MM, 0), 250_000, 100_000, (LayerId::F_CU, LayerId::inner(1)), net, "stag-bad-a"));
+    b.vias.push(make_via(Point::new(15 * MM + 200_000, 0), 250_000, 100_000, (LayerId::inner(1), LayerId::B_CU), net, "stag-bad-b"));
+
+    // 3. Staggered microvia pair >= 0.30mm (0.35mm apart):
+    b.vias.push(make_via(Point::new(20 * MM, 0), 250_000, 100_000, (LayerId::F_CU, LayerId::inner(1)), net, "stag-ok-a"));
+    b.vias.push(make_via(Point::new(20 * MM + 350_000, 0), 250_000, 100_000, (LayerId::inner(1), LayerId::B_CU), net, "stag-ok-b"));
+
+    // With NO microvia_stack_height rule set, the 2-high stack is not flagged for stack height.
+    b.custom_rules = "(version 1)\n(rule \"hdi_stagger\" (constraint microvia_stagger (min 0.30mm)))\n".to_owned();
+    let viols_no_limit: Vec<Violation> = run_drc(&b).into_iter().filter(|v| v.kind == "microvia_stack").collect();
+    let uuids_no_limit: Vec<&str> = viols_no_limit.iter().flat_map(|v| v.item_uuids.iter().map(String::as_str)).collect();
+    assert!(!uuids_no_limit.contains(&"s2-a"), "no stack-height rule should not flag 2-high stack");
+    assert!(!uuids_no_limit.contains(&"stag-ok-a"), "0.35mm stagger should be allowed");
+    assert!(uuids_no_limit.iter().any(|u| *u == "stag-bad-a" || *u == "stag-bad-b"), "0.20mm stagger should be flagged");
+
+    // With max 2, 2-high stack is allowed; with max 1, 2-high stack is flagged as count 2 > 1.
+    b.custom_rules = "(version 1)\n(rule \"hdi_stack\" (constraint microvia_stack_height (max 2)))\n".to_owned();
+    let viols_max2: Vec<Violation> = run_drc(&b).into_iter().filter(|v| v.kind == "microvia_stack").collect();
+    assert!(viols_max2.iter().all(|v| !v.item_uuids.iter().any(|u| u == "s2-a")), "max 2 should allow 2-high stack");
+
+    b.custom_rules = "(version 1)\n(rule \"hdi_stack\" (constraint microvia_stack_height (max 1)))\n".to_owned();
+    let viols_max1: Vec<Violation> = run_drc(&b).into_iter().filter(|v| v.kind == "microvia_stack").collect();
+    let stack_viol = viols_max1.iter().find(|v| v.item_uuids.iter().any(|u| u == "s2-a")).expect("max 1 should flag 2-high stack");
+    assert_eq!(stack_viol.required, Some(1));
+    assert_eq!(stack_viol.actual, Some(2));
+
+    // Part B: 6-layer board with microvia + buried vias.
+    let mut b6 = six_layer_hdi_board();
+    let net6 = b6.intern_net("SIG");
+    b6.custom_rules = concat!(
         "(version 1)\n",
-        "(rule \"hdi_stack\" (constraint microvia_stack_height (max 2)))\n",
+        "(rule \"hdi_stack\" (constraint microvia_stack_height (max 1)))\n",
         "(rule \"hdi_stagger\" (constraint microvia_stagger (min 0.30mm)))\n",
     )
     .to_owned();
 
-    // 1. Valid 2-high stacked microvia (F.Cu..In1.Cu + In1.Cu..In2.Cu at (0, 0)):
-    b.vias.push(make_via(Point::new(0, 0), 250_000, 100_000, (LayerId::F_CU, LayerId::inner(1)), net, "s2-a"));
-    b.vias.push(make_via(Point::new(0, 0), 250_000, 100_000, (LayerId::inner(1), LayerId::inner(2)), net, "s2-b"));
+    // Microvia (F.Cu..In1.Cu) stacked on a buried via (In1.Cu..In4.Cu) -> flagged!
+    b6.vias.push(make_via(Point::new(10 * MM, 0), 250_000, 100_000, (LayerId::F_CU, LayerId::inner(1)), net6, "sb-micro"));
+    b6.vias.push(make_via(Point::new(10 * MM, 0), 400_000, 200_000, (LayerId::inner(1), LayerId::inner(4)), net6, "sb-buried"));
 
-    // 2. Invalid 3-high stacked microvia (F.Cu..In1.Cu + In1.Cu..In2.Cu + In2.Cu..In3.Cu at (5mm, 0)):
-    b.vias.push(make_via(Point::new(5 * MM, 0), 250_000, 100_000, (LayerId::F_CU, LayerId::inner(1)), net, "s3-a"));
-    b.vias.push(make_via(Point::new(5 * MM, 0), 250_000, 100_000, (LayerId::inner(1), LayerId::inner(2)), net, "s3-b"));
-    b.vias.push(make_via(Point::new(5 * MM, 0), 250_000, 100_000, (LayerId::inner(2), LayerId::inner(3)), net, "s3-c"));
+    // Adjacent buried vias (In1.Cu..In2.Cu + In2.Cu..In3.Cu, ViaKind::Buried) -> NOT microvias, so NOT flagged by microvia_stack!
+    b6.vias.push(make_via(Point::new(20 * MM, 0), 400_000, 200_000, (LayerId::inner(1), LayerId::inner(2)), net6, "buried-12"));
+    b6.vias.push(make_via(Point::new(20 * MM, 0), 400_000, 200_000, (LayerId::inner(2), LayerId::inner(3)), net6, "buried-23"));
 
-    // 3. Invalid microvia stacked on a buried via (F.Cu..In1.Cu + buried In1.Cu..In4.Cu at (10mm, 0)):
-    b.vias.push(make_via(Point::new(10 * MM, 0), 250_000, 100_000, (LayerId::F_CU, LayerId::inner(1)), net, "sb-micro"));
-    b.vias.push(make_via(Point::new(10 * MM, 0), 400_000, 200_000, (LayerId::inner(1), LayerId::inner(4)), net, "sb-buried"));
-
-    // 4. Invalid staggered microvia pair below min stagger 0.30mm (0.20mm apart at (15mm, 0) and (15.20mm, 0)):
-    b.vias.push(make_via(Point::new(15 * MM, 0), 250_000, 100_000, (LayerId::F_CU, LayerId::inner(1)), net, "stag-bad-a"));
-    b.vias.push(make_via(Point::new(15 * MM + 200_000, 0), 250_000, 100_000, (LayerId::inner(1), LayerId::inner(2)), net, "stag-bad-b"));
-
-    // 5. Valid staggered microvia pair >= 0.30mm (0.35mm apart at (20mm, 0) and (20.35mm, 0)):
-    b.vias.push(make_via(Point::new(20 * MM, 0), 250_000, 100_000, (LayerId::F_CU, LayerId::inner(1)), net, "stag-ok-a"));
-    b.vias.push(make_via(Point::new(20 * MM + 350_000, 0), 250_000, 100_000, (LayerId::inner(1), LayerId::inner(2)), net, "stag-ok-b"));
-
-    let viols: Vec<Violation> = run_drc(&b)
+    let flagged6: Vec<String> = run_drc(&b6)
         .into_iter()
         .filter(|v| v.kind == "microvia_stack")
+        .flat_map(|v| v.item_uuids)
         .collect();
-
-    // Check that 3-high stack, microvia-on-buried, and insufficient-stagger are flagged,
-    // while the 2-high stack and 0.35mm staggered pair are clean.
-    let flagged_uuids: Vec<&str> = viols
-        .iter()
-        .flat_map(|v| v.item_uuids.iter().map(String::as_str))
-        .collect();
-
-    assert!(!flagged_uuids.contains(&"s2-a"), "2-high stack should be allowed");
-    assert!(!flagged_uuids.contains(&"s2-b"), "2-high stack should be allowed");
-    assert!(!flagged_uuids.contains(&"stag-ok-a"), "0.35mm stagger should be allowed");
-    assert!(!flagged_uuids.contains(&"stag-ok-b"), "0.35mm stagger should be allowed");
-
     assert!(
-        flagged_uuids.iter().any(|u| *u == "s3-a" || *u == "s3-b" || *u == "s3-c"),
-        "3-high stack should be flagged, got: {flagged_uuids:?}"
+        flagged6.iter().any(|s| s == "sb-micro") && flagged6.iter().any(|s| s == "sb-buried"),
+        "microvia on buried via should be flagged, got {flagged6:?}"
     );
     assert!(
-        flagged_uuids.iter().any(|u| *u == "sb-micro" || *u == "sb-buried"),
-        "microvia stacked on buried via should be flagged, got: {flagged_uuids:?}"
-    );
-    assert!(
-        flagged_uuids.iter().any(|u| *u == "stag-bad-a" || *u == "stag-bad-b"),
-        "0.20mm stagger (< 0.30mm) should be flagged, got: {flagged_uuids:?}"
+        !flagged6.iter().any(|s| s == "buried-12" || s == "buried-23"),
+        "buried vias should not trigger microvia_stack, got {flagged6:?}"
     );
 }

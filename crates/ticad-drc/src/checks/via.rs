@@ -1,10 +1,10 @@
 //! Via style (REQ_RUL_066), via type/span (REQ_RUL_068), and microvia stack/stagger (REQ_RTE_103) checks.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use ticad_geom::par::{one_task, Cancelled, TaskCtx};
 use ticad_geom::{ItemRef, Prim};
-use ticad_model::stack::{LayerUid, StackKind};
+use ticad_model::stack::{LayerUid, StackKind, ViaKind};
 use ticad_model::{Board, LayerId, Nm, Point, Via};
 use ticad_rules::{Resolver, RuleKind, Severity};
 
@@ -81,10 +81,11 @@ pub fn register(reg: &mut Registry) {
     reg.register(MicroviaStackCheck);
 }
 
-/// Checks each via against the same `via_for` resolver query used by the router.
+/// Checks each via against the same `via_style` resolver query used by the router, flagging
+/// values outside the resolved `min..max` range that are not already reported by the base
+/// `via_diameter` / `drill_out_of_range` checks (e.g. extended-net constraints).
 pub(crate) fn via_style_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let res = Resolver::new(b);
-    let r = &b.rules;
     par_chunks(b.vias.len(), 2000, ctx, |range| {
         let mut out = Vec::new();
         for i in range {
@@ -92,31 +93,28 @@ pub(crate) fn via_style_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation
             let it = ItemRef::Via(i as u32);
             let probe = [Prim::cap(via.pos, via.pos, 1)];
             let subject = rules::Subject { item: it, net: via.net, prims: &probe };
-            let dv = res.value_extended(b, &RuleKind::HoleSize, subject, None);
-            let sv = res.value_extended(b, &RuleKind::ViaDiameter, subject, None);
-            let has_netclass_style = b
-                .net_params(via.net)
-                .is_some_and(|c| c.name != "Default" && (c.via_diameter > 0 || c.via_drill > 0));
-            let default_drill_opt = r.via_drill.max(r.min_through_hole);
-            let default_size_opt = r.via_size.max(r.min_via_diameter);
-            let has_custom_style = dv.opt != Some(default_drill_opt) || sv.opt != Some(default_size_opt);
-            if !has_netclass_style && !has_custom_style {
-                continue;
-            }
-            let allowed_drill = dv.preferred().unwrap_or(r.min_through_hole);
-            let allowed_size = sv
-                .preferred()
-                .unwrap_or(r.min_via_diameter)
-                .max(allowed_drill + 2 * r.min_annular_ring);
-            let size_diff = (via.size - allowed_size).abs() as f64 > DRC_EPSILON;
-            let drill_diff = (via.drill - allowed_drill).abs() as f64 > DRC_EPSILON;
-            if size_diff || drill_diff {
-                let (rule, req, act) = if size_diff {
-                    ("via style diameter", allowed_size, via.size)
+            let style = res.via_style(b, subject);
+            let out_of_range = |val: Nm, (min, max): (Option<Nm>, Option<Nm>)| -> Option<Nm> {
+                if min.is_some_and(|m| (val as f64) < m as f64 - DRC_EPSILON) {
+                    min
+                } else if max.is_some_and(|m| (val as f64) > m as f64 + DRC_EPSILON) {
+                    max
                 } else {
-                    ("via style drill", allowed_drill, via.drill)
-                };
-                out.push(Violation::new(b, "via_style", rule, vec![it], via.pos, None, Some(req), Some(act)));
+                    None
+                }
+            };
+            if let Some(req) = out_of_range(via.size, style.size_limits) {
+                let base = res.item_limits(b, &RuleKind::ViaDiameter, subject, None);
+                if out_of_range(via.size, base).is_none() {
+                    out.push(Violation::new(b, "via_style", "via style diameter", vec![it], via.pos, None, Some(req), Some(via.size)));
+                    continue;
+                }
+            }
+            if let Some(req) = out_of_range(via.drill, style.drill_limits) {
+                let base = res.item_limits(b, &RuleKind::HoleSize, subject, None);
+                if out_of_range(via.drill, base).is_none() {
+                    out.push(Violation::new(b, "via_style", "via style drill", vec![it], via.pos, None, Some(req), Some(via.drill)));
+                }
             }
         }
         out
@@ -137,7 +135,8 @@ fn copper_layers(b: &Board) -> Vec<(LayerId, LayerUid)> {
     b.copper_stack().into_iter().map(|id| (id, LayerUid(0))).collect()
 }
 
-/// Checks each via's type and layer span against `b.stack.spans` (or through-only if empty).
+/// Checks each via's type and layer span against `b.stack.spans` (or any two distinct copper
+/// layers when `b.stack.spans` is empty, as on imported KiCad boards).
 pub(crate) fn via_span_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let copper = copper_layers(b);
     let pos_of = |layer: LayerId| copper.iter().position(|(id, _)| *id == layer);
@@ -155,11 +154,7 @@ pub(crate) fn via_span_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>
                 continue;
             }
             let (lo, hi) = (a.min(c), a.max(c));
-            if b.stack.spans.is_empty() {
-                if lo != 0 || hi + 1 != copper.len() {
-                    out.push(Violation::new(b, "via_span", "via span not permitted", vec![it], via.pos, None, None, None));
-                }
-            } else if b.stack.spans_between(copper[lo].1, copper[hi].1).is_empty() {
+            if !b.stack.spans.is_empty() && b.stack.spans_between(copper[lo].1, copper[hi].1).is_empty() {
                 out.push(Violation::new(b, "via_span", "via span not permitted", vec![it], via.pos, None, None, None));
             }
         }
@@ -171,40 +166,79 @@ fn dist(a: Point, b: Point) -> f64 {
     ((a.x - b.x) as f64).hypot((a.y - b.y) as f64)
 }
 
-fn span_indices(stack: &[LayerId], via: &Via) -> Option<(usize, usize)> {
-    let a = stack.iter().position(|&l| l == via.layers.0)?;
-    let c = stack.iter().position(|&l| l == via.layers.1)?;
-    Some((a.min(c), a.max(c)))
-}
-
 fn is_stacked(a: &Via, b: &Via) -> bool {
     dist(a.pos, b.pos) <= (a.drill + b.drill) as f64 / 2.0 + DRC_EPSILON
 }
 
+struct HdiVia<'a> {
+    idx: usize,
+    lo: usize,
+    hi: usize,
+    is_micro: bool,
+    is_buried: bool,
+    stagger_min: Option<Nm>,
+    stagger_rule: Option<&'a str>,
+    stagger_sev: Severity,
+}
+
 fn microvia_stack(b: &Board) -> Vec<Violation> {
-    let stack = b.copper_stack();
-    let n = stack.len();
+    let copper = copper_layers(b);
+    let n = copper.len();
     if n < 3 || b.vias.is_empty() {
         return Vec::new();
     }
-
-    let spans: Vec<Option<(usize, usize)>> = b.vias.iter().map(|v| span_indices(&stack, v)).collect();
-    let is_micro_stage = |idx: usize| -> bool {
-        spans[idx].is_some_and(|(lo, hi)| hi - lo == 1)
-    };
-    let is_buried_core = |idx: usize| -> bool {
-        spans[idx].is_some_and(|(lo, hi)| lo > 0 && hi + 1 < n && hi - lo >= 2)
-    };
+    let pos_of = |layer: LayerId| copper.iter().position(|(id, _)| *id == layer);
+    let has_spans = !b.stack.spans.is_empty();
 
     let res = Resolver::new(b);
     let stack_height_kind = RuleKind::Other("microvia_stack_height".into());
     let stagger_kind = RuleKind::Other("microvia_stagger".into());
+
+    let mut hdi = Vec::new();
+    let mut max_cell: Nm = 1_000_000;
+    for (idx, via) in b.vias.iter().enumerate() {
+        let (Some(a), Some(c)) = (pos_of(via.layers.0), pos_of(via.layers.1)) else {
+            continue;
+        };
+        if a == c {
+            continue;
+        }
+        let (lo, hi) = (a.min(c), a.max(c));
+        let (is_micro, is_buried) = if has_spans {
+            let matching = b.stack.spans_between(copper[lo].1, copper[hi].1);
+            (
+                matching.iter().any(|s| s.kind == ViaKind::Micro),
+                matching.iter().any(|s| s.kind == ViaKind::Buried),
+            )
+        } else {
+            let outer_ends = (lo == 0 || lo + 1 == n) as u8 + (hi == 0 || hi + 1 == n) as u8;
+            (outer_ends == 1 && hi - lo == 1, outer_ends == 0)
+        };
+        if !is_micro && !is_buried {
+            continue;
+        }
+        let probe = [Prim::cap(via.pos, via.pos, 1)];
+        let subj = rules::Subject { item: ItemRef::Via(idx as u32), net: via.net, prims: &probe };
+        let (stagger_min, _, stagger_rule, stagger_sev) = res.item_limits_rule(b, &stagger_kind, subj, None);
+        max_cell = max_cell.max(via.size).max(stagger_min.unwrap_or(0));
+        hdi.push(HdiVia { idx, lo, hi, is_micro, is_buried, stagger_min, stagger_rule, stagger_sev });
+    }
+    if hdi.is_empty() {
+        return Vec::new();
+    }
+
+    let cell_of = |p: Point| (p.x.div_euclid(max_cell), p.y.div_euclid(max_cell));
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::with_capacity(hdi.len());
+    for (hi_idx, hv) in hdi.iter().enumerate() {
+        grid.entry(cell_of(b.vias[hv.idx].pos)).or_default().push(hi_idx);
+    }
+
     let mut out = Vec::new();
 
     // 1. Maximum stack height across connected stacked microvia stages.
-    let mut visited = vec![false; b.vias.len()];
-    for start in 0..b.vias.len() {
-        if visited[start] || !is_micro_stage(start) {
+    let mut visited = vec![false; hdi.len()];
+    for start in 0..hdi.len() {
+        if visited[start] || !hdi[start].is_micro {
             continue;
         }
         let mut comp = Vec::new();
@@ -212,16 +246,25 @@ fn microvia_stack(b: &Board) -> Vec<Violation> {
         visited[start] = true;
         q.push_back(start);
         while let Some(u) = q.pop_front() {
-            comp.push(u);
-            let (lo_u, hi_u) = spans[u].unwrap();
-            for v in 0..b.vias.len() {
-                if visited[v] || !is_micro_stage(v) || b.vias[v].net != b.vias[u].net {
-                    continue;
-                }
-                let (lo_v, hi_v) = spans[v].unwrap();
-                if (hi_u == lo_v || hi_v == lo_u) && is_stacked(&b.vias[u], &b.vias[v]) {
-                    visited[v] = true;
-                    q.push_back(v);
+            comp.push(hdi[u].idx);
+            let via_u = &b.vias[hdi[u].idx];
+            let (cx, cy) = cell_of(via_u.pos);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    let Some(bucket) = grid.get(&(cx + dx, cy + dy)) else { continue };
+                    for &v in bucket {
+                        if visited[v] || !hdi[v].is_micro {
+                            continue;
+                        }
+                        let via_v = &b.vias[hdi[v].idx];
+                        if via_v.net != via_u.net {
+                            continue;
+                        }
+                        if (hdi[u].hi == hdi[v].lo || hdi[v].hi == hdi[u].lo) && is_stacked(via_u, via_v) {
+                            visited[v] = true;
+                            q.push_back(v);
+                        }
+                    }
                 }
             }
         }
@@ -233,10 +276,8 @@ fn microvia_stack(b: &Board) -> Vec<Violation> {
         let probe = [Prim::cap(anchor.pos, anchor.pos, 1)];
         let subj = rules::Subject { item: ItemRef::Via(comp[0] as u32), net: anchor.net, prims: &probe };
         let (_, max_raw, custom_rule, sev) = res.item_limits_rule(b, &stack_height_kind, subj, None);
-        let max_height = match max_raw {
-            Some(m) if m >= 1_000_000 => (m / 1_000_000) as usize,
-            Some(m) if m > 0 => m as usize,
-            _ => 2,
+        let Some(max_height) = max_raw.filter(|&m| m > 0).map(|m| m as usize) else {
+            continue;
         };
         if comp.len() > max_height && sev != Severity::Ignore {
             let items: Vec<ItemRef> = comp.iter().map(|&i| ItemRef::Via(i as u32)).collect();
@@ -258,61 +299,61 @@ fn microvia_stack(b: &Board) -> Vec<Violation> {
     }
 
     // 2. Microvia stacked on a buried via & 3. Minimum stagger between offset microvias.
-    for i in 0..b.vias.len() {
-        let Some((lo_i, hi_i)) = spans[i] else { continue };
-        let micro_i = is_micro_stage(i);
-        let buried_i = is_buried_core(i);
-        if !micro_i && !buried_i {
-            continue;
-        }
-        for (j, span_j) in spans.iter().enumerate().skip(i + 1) {
-            if b.vias[i].net != b.vias[j].net {
-                continue;
-            }
-            let Some((lo_j, hi_j)) = *span_j else { continue };
-            if hi_i != lo_j && hi_j != lo_i {
-                continue;
-            }
-            let micro_j = is_micro_stage(j);
-            let buried_j = is_buried_core(j);
-            if !micro_i && !micro_j {
-                continue;
-            }
-            let stacked = is_stacked(&b.vias[i], &b.vias[j]);
-            if stacked && ((micro_i && buried_j) || (micro_j && buried_i)) {
-                out.push(Violation::new(
-                    b,
-                    "microvia_stack",
-                    "microvia stacked on buried via",
-                    vec![ItemRef::Via(i as u32), ItemRef::Via(j as u32)],
-                    b.vias[i].pos,
-                    None,
-                    None,
-                    None,
-                ));
-                continue;
-            }
-            if !stacked && (micro_i || buried_i) && (micro_j || buried_j) {
-                let d = dist(b.vias[i].pos, b.vias[j].pos);
-                let probe = [Prim::cap(b.vias[i].pos, b.vias[i].pos, 1)];
-                let subj = rules::Subject { item: ItemRef::Via(i as u32), net: b.vias[i].net, prims: &probe };
-                let (min_rule, _, custom_rule, sev) = res.item_limits_rule(b, &stagger_kind, subj, None);
-                let min_stagger = min_rule.unwrap_or((b.vias[i].size + b.vias[j].size) / 2);
-                if d < min_stagger as f64 - DRC_EPSILON && sev != Severity::Ignore {
-                    let rule = custom_rule.unwrap_or("microvia minimum stagger");
-                    out.push(
-                        Violation::new(
+    for (hi_i, hv_i) in hdi.iter().enumerate() {
+        let via_i = &b.vias[hv_i.idx];
+        let (cx, cy) = cell_of(via_i.pos);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                let Some(bucket) = grid.get(&(cx + dx, cy + dy)) else { continue };
+                for &hi_j in bucket {
+                    if hi_j <= hi_i {
+                        continue;
+                    }
+                    let hv_j = &hdi[hi_j];
+                    let via_j = &b.vias[hv_j.idx];
+                    if via_i.net != via_j.net {
+                        continue;
+                    }
+                    if hv_i.hi != hv_j.lo && hv_j.hi != hv_i.lo {
+                        continue;
+                    }
+                    if !hv_i.is_micro && !hv_j.is_micro {
+                        continue;
+                    }
+                    let stacked = is_stacked(via_i, via_j);
+                    if stacked && ((hv_i.is_micro && hv_j.is_buried) || (hv_j.is_micro && hv_i.is_buried)) {
+                        out.push(Violation::new(
                             b,
                             "microvia_stack",
-                            rule,
-                            vec![ItemRef::Via(i as u32), ItemRef::Via(j as u32)],
-                            b.vias[i].pos,
+                            "microvia stacked on buried via",
+                            vec![ItemRef::Via(hv_i.idx as u32), ItemRef::Via(hv_j.idx as u32)],
+                            via_i.pos,
                             None,
-                            Some(min_stagger),
-                            Some(d.round() as Nm),
-                        )
-                        .with_severity(sev),
-                    );
+                            None,
+                            None,
+                        ));
+                        continue;
+                    }
+                    if !stacked {
+                        let d = dist(via_i.pos, via_j.pos);
+                        let min_stagger = hv_i.stagger_min.unwrap_or((via_i.size + via_j.size) / 2);
+                        if d < min_stagger as f64 - DRC_EPSILON && hv_i.stagger_sev != Severity::Ignore {
+                            let rule = hv_i.stagger_rule.unwrap_or("microvia minimum stagger");
+                            out.push(
+                                Violation::new(
+                                    b,
+                                    "microvia_stack",
+                                    rule,
+                                    vec![ItemRef::Via(hv_i.idx as u32), ItemRef::Via(hv_j.idx as u32)],
+                                    via_i.pos,
+                                    None,
+                                    Some(min_stagger),
+                                    Some(d.round() as Nm),
+                                )
+                                .with_severity(hv_i.stagger_sev),
+                            );
+                        }
+                    }
                 }
             }
         }
