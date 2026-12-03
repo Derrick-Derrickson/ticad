@@ -3,7 +3,7 @@
 use crate::changes::ChangeSet;
 use crate::netfile;
 use crate::pipeline::Pipeline;
-use crate::history::{EntryId, History, Kind, Touched};
+use crate::history::{EntryId, History, Kind, Payload, Touched};
 pub use crate::history::Entry;
 use crate::snapshot::{Latest, Part, Snapshot};
 use crate::ops::{self, BoardPart, ItemRef, Op, OpError};
@@ -74,9 +74,9 @@ pub struct Session {
     log_foreign: bool,
 }
 
-/// One commit made inside a scope: its inverse operations and the net names it interned.
+/// One commit made inside a scope: its flip payload and the net names it interned.
 struct ScopedCommit {
-    inv: Vec<Op>,
+    payload: Payload,
     nets: Vec<String>,
     touched: Touched,
 }
@@ -559,7 +559,7 @@ impl Session {
         changes.author = self.user;
         changes.added_nets = nets.clone();
         if self.scope_depth > 0 {
-            self.scope.push(ScopedCommit { inv, nets, touched: touched_of(&changes) });
+            self.scope.push(ScopedCommit { payload: Payload::Ops(inv), nets, touched: touched_of(&changes) });
         } else {
             self.hist.push(resolved_title, self.user, inv, nets, touched_of(&changes), Kind::Change);
         }
@@ -635,7 +635,7 @@ impl Session {
             (c.entry.id, c.entry.title.clone())
         };
         self.check_clashes(i, user, &format!("undo user {user}'s change '{title}'"))?;
-        let flip = self.hist.flip_ops(i);
+        let flip = self.hist.flip_payload(i);
         self.commit_flip(user, flip, format!("Undo {title}"), Kind::Undo(id))?;
         Ok(true)
     }
@@ -652,7 +652,7 @@ impl Session {
         let base = title.strip_prefix("Undo ").unwrap_or(&title).to_owned();
         self.check_clashes(i, user, &format!("redo user {user}'s change '{base}'"))?;
         // The undo's flip operations are the ones that apply its reverted edit again.
-        let flip = self.hist.flip_ops(i);
+        let flip = self.hist.flip_payload(i);
         self.commit_flip(user, flip, format!("Redo {base}"), Kind::Redo(id))?;
         Ok(true)
     }
@@ -673,20 +673,33 @@ impl Session {
         Ok(())
     }
 
-    /// Apply the stored flip operations of a per-user undo or redo all or nothing, and record the
+    /// Apply the stored flip payload of a per-user undo or redo all or nothing, and record the
     /// result as a commit by `user` of kind `kind`. The board is unchanged when this fails.
-    fn commit_flip(&mut self, user: u32, flip: Vec<Op>, title: String, kind: Kind) -> Result<(), SessionError> {
-        // Names interned since history last moved belong to no entry: drop them first.
-        self.board.truncate_nets(self.net_mark);
-        // Undoing or redoing an already-applied history entry is never lock-gated.
-        let (inv, mut changes) = self.apply_group(flip, true)?;
-        let nets = self.new_net_names();
-        changes.title = title.clone();
-        changes.author = user;
-        changes.added_nets = nets.clone();
-        self.hist.push(title, user, inv, nets, touched_of(&changes), kind);
-        self.touch(changes);
-        Ok(())
+    fn commit_flip(&mut self, user: u32, flip: Payload, title: String, kind: Kind) -> Result<(), SessionError> {
+        match flip {
+            Payload::WholeBoard(b) => {
+                self.board.truncate_nets(self.net_mark);
+                let prev = std::mem::replace(&mut self.board, *b);
+                self.net_mark = self.board.nets.len();
+                self.hist.push_payload(title.clone(), user, Payload::WholeBoard(Box::new(prev)), Vec::new(), Touched::default(), kind);
+                let c = self.whole_board_changeset(title, user);
+                self.touch(c);
+                Ok(())
+            }
+            Payload::Ops(ops) => {
+                // Names interned since history last moved belong to no entry: drop them first.
+                self.board.truncate_nets(self.net_mark);
+                // Undoing or redoing an already-applied history entry is never lock-gated.
+                let (inv, mut changes) = self.apply_group(ops, true)?;
+                let nets = self.new_net_names();
+                changes.title = title.clone();
+                changes.author = user;
+                changes.added_nets = nets.clone();
+                self.hist.push(title, user, inv, nets, touched_of(&changes), kind);
+                self.touch(changes);
+                Ok(())
+            }
+        }
     }
 
     /// Open a commit scope: until the matching [`Session::end_scope`] or [`Session::abort_scope`],
@@ -709,6 +722,11 @@ impl Session {
             return;
         }
         let commits = std::mem::take(&mut self.scope);
+        if commits.len() == 1 && matches!(commits[0].payload, Payload::WholeBoard(_)) {
+            let c = commits.into_iter().next().unwrap();
+            self.hist.push_payload(title.to_owned(), self.user, c.payload, c.nets, c.touched, Kind::Change);
+            return;
+        }
         let mut inv = Vec::new();
         let mut nets = Vec::new();
         let mut touched = Touched::default();
@@ -719,7 +737,9 @@ impl Session {
         }
         // Undo order: the last commit's inverse first.
         for c in commits.into_iter().rev() {
-            inv.extend(c.inv);
+            if let Payload::Ops(ops) = c.payload {
+                inv.extend(ops);
+            }
         }
         self.hist.push(title.to_owned(), self.user, inv, nets, touched, Kind::Change);
     }
@@ -737,9 +757,23 @@ impl Session {
         let removed = self.scope.split_off(mark);
         let mut inv = Vec::new();
         let mut count = 0;
-        for c in removed.iter().rev() {
-            inv.extend(c.inv.iter().cloned());
-            count += c.nets.len();
+        for c in removed.into_iter().rev() {
+            match c.payload {
+                Payload::WholeBoard(b) => {
+                    self.board = *b;
+                    self.net_mark = self.board.nets.len();
+                    inv.clear();
+                    count = 0;
+                }
+                Payload::Ops(ops) => {
+                    inv.extend(ops);
+                    count += c.nets.len();
+                }
+            }
+        }
+        if inv.is_empty() && count == 0 {
+            self.touch_whole_board();
+            return;
         }
         self.board.truncate_nets(self.net_mark);
         let (_, mut changes) = self.replay(inv);
@@ -767,6 +801,38 @@ impl Session {
         ticad_model::annot::table_gen::refresh_all(&mut self.board);
         self.hist.clear();
         self.touch_whole_board();
+    }
+
+    /// Replace the whole board as one undoable history entry (REQ_UI_185, REQ_UI_186).
+    pub fn replace_board_undoable(&mut self, title: &str, b: Board) {
+        let old_board = std::mem::replace(&mut self.board, b);
+        self.net_mark = self.board.nets.len();
+        ticad_model::annot::dimension::refresh_all(&mut self.board);
+        ticad_model::annot::leader::refresh_all(&mut self.board);
+        ticad_model::annot::table_gen::refresh_all(&mut self.board);
+        if self.scope_depth > 0 {
+            self.scope.push(ScopedCommit {
+                payload: Payload::WholeBoard(Box::new(old_board)),
+                nets: Vec::new(),
+                touched: Touched::default(),
+            });
+        } else {
+            self.hist.push_payload(
+                title.to_owned(),
+                self.user,
+                Payload::WholeBoard(Box::new(old_board)),
+                Vec::new(),
+                Touched::default(),
+                Kind::Change,
+            );
+        }
+        let c = self.whole_board_changeset(title.to_owned(), self.user);
+        self.touch(c);
+    }
+
+    /// Mark the current revision as matching the saved file on disk.
+    pub fn mark_saved(&mut self) {
+        self.saved_rev = self.rev;
     }
 
     /// Areas changed after revision `rev`, or None if unknown (whole board, or log dropped).
@@ -833,19 +899,30 @@ impl Session {
         if !self.scope.is_empty() {
             return false;
         }
-        let Some((i, g, nets)) = self.hist.step_back() else { return false };
+        let Some((i, payload, nets)) = self.hist.step_back() else { return false };
         let entry_title = self.hist.commit(i).entry.title.clone();
         // Names interned since the last commit belong to no entry: drop them first.
         self.board.truncate_nets(self.net_mark);
-        let (inv, mut changes) = self.replay(g);
-        changes.title = format!("Undo {entry_title}");
-        changes.author = self.user;
-        changes.removed_nets = nets.len();
-        // The names this commit interned leave the net table with it.
-        self.board.truncate_nets(self.board.nets.len().saturating_sub(nets.len()));
-        self.net_mark = self.board.nets.len();
-        self.hist.put(i, inv);
-        self.touch(changes);
+        match payload {
+            Payload::WholeBoard(b) => {
+                let prev = std::mem::replace(&mut self.board, *b);
+                self.net_mark = self.board.nets.len();
+                self.hist.put(i, Payload::WholeBoard(Box::new(prev)));
+                let c = self.whole_board_changeset(format!("Undo {entry_title}"), self.user);
+                self.touch(c);
+            }
+            Payload::Ops(g) => {
+                let (inv, mut changes) = self.replay(g);
+                changes.title = format!("Undo {entry_title}");
+                changes.author = self.user;
+                changes.removed_nets = nets.len();
+                // The names this commit interned leave the net table with it.
+                self.board.truncate_nets(self.board.nets.len().saturating_sub(nets.len()));
+                self.net_mark = self.board.nets.len();
+                self.hist.put(i, Payload::Ops(inv));
+                self.touch(changes);
+            }
+        }
         true
     }
 
@@ -853,20 +930,31 @@ impl Session {
         if !self.scope.is_empty() {
             return false;
         }
-        let Some((i, g, nets)) = self.hist.step_forward() else { return false };
+        let Some((i, payload, nets)) = self.hist.step_forward() else { return false };
         let entry_title = self.hist.commit(i).entry.title.clone();
         self.board.truncate_nets(self.net_mark);
-        // The same names, in the same order, so they get the ids the commit's operations use.
-        for n in &nets {
-            self.board.intern_net(n);
+        match payload {
+            Payload::WholeBoard(b) => {
+                let prev = std::mem::replace(&mut self.board, *b);
+                self.net_mark = self.board.nets.len();
+                self.hist.put(i, Payload::WholeBoard(Box::new(prev)));
+                let c = self.whole_board_changeset(format!("Redo {entry_title}"), self.user);
+                self.touch(c);
+            }
+            Payload::Ops(g) => {
+                // The same names, in the same order, so they get the ids the commit's operations use.
+                for n in &nets {
+                    self.board.intern_net(n);
+                }
+                let (inv, mut changes) = self.replay(g);
+                changes.title = format!("Redo {entry_title}");
+                changes.author = self.user;
+                changes.added_nets = nets;
+                self.net_mark = self.board.nets.len();
+                self.hist.put(i, Payload::Ops(inv));
+                self.touch(changes);
+            }
         }
-        let (inv, mut changes) = self.replay(g);
-        changes.title = format!("Redo {entry_title}");
-        changes.author = self.user;
-        changes.added_nets = nets;
-        self.net_mark = self.board.nets.len();
-        self.hist.put(i, inv);
-        self.touch(changes);
         true
     }
 
@@ -886,13 +974,21 @@ impl Session {
         true
     }
 
-    /// A change that is not described per item: the whole board may have changed.
-    fn touch_whole_board(&mut self) {
+    /// Build a whole-board `ChangeSet` for the next revision.
+    fn whole_board_changeset(&self, title: String, author: u32) -> ChangeSet {
         let mut c = ChangeSet::whole_board(self.rev + 1);
+        c.title = title;
+        c.author = author;
         c.events.push(crate::changes::Event::Whole);
         if !self.subscribers.is_empty() {
             c.whole_board_kicad = Some(self.to_kicad_string());
         }
+        c
+    }
+
+    /// A change that is not described per item: the whole board may have changed.
+    fn touch_whole_board(&mut self) {
+        let c = self.whole_board_changeset(String::new(), self.user);
         self.touch(c);
     }
 

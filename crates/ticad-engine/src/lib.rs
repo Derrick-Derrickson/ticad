@@ -530,6 +530,105 @@ impl Engine {
             .map_err(|e| EngineError(format!("autosave history: {e}")))
     }
 
+    /// Replace the open session's board with `board` as one undoable step and reset per-board
+    /// derived caches without dropping the session, pipeline, or view.
+    fn apply_whole_board_replacement(&mut self, title: &str, mut board: Board, mark_saved: bool) -> R<()> {
+        ticad_model::annot::table_gen::refresh_all(&mut board);
+        let s = self.s_mut()?;
+        s.replace_board_undoable(title, board);
+        if mark_saved {
+            s.mark_saved();
+        }
+        self.scene = None;
+        self.route = None;
+        self.sync_route_sizes();
+        self.group_scope.clear();
+        self.pending_eco = None;
+        self.eco_undo_meta.clear();
+        Ok(())
+    }
+
+    /// Discard unsaved changes and reload the last saved board file as one undoable step
+    /// (REQ_UI_186).
+    pub fn revert_to_saved(&mut self) -> R<String> {
+        let path = self
+            .board_path()
+            .ok_or_else(|| EngineError("no board file path (save the board first)".into()))?;
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        let (board, _tree, _notes) = install_carrying_uuids(&jobs, || {
+            ticad_model::read::load_with_notes(&path)
+        })
+        .map_err(|e| EngineError(format!("read {}: {e}", path.display())))?;
+        self.apply_whole_board_replacement("Revert to saved", board, true)?;
+        Ok(format!("reverted to {}", path.display()))
+    }
+
+    /// List local history versions for the open board, newest first (REQ_UI_185).
+    pub fn history_list(&self, limit: Option<usize>) -> R<Vec<ticad_project::HistoryEntry>> {
+        let path = self
+            .board_path()
+            .ok_or_else(|| EngineError("no board file path".into()))?;
+        if !ticad_project::History::dir_for_board(&path).exists() {
+            return Ok(Vec::new());
+        }
+        let history = ticad_project::History::open(&path)
+            .map_err(|e| EngineError(format!("open history {}: {e}", path.display())))?;
+        let mut entries = history
+            .list()
+            .map_err(|e| EngineError(format!("list history {}: {e}", path.display())))?;
+        if let Some(n) = limit {
+            entries.truncate(n);
+        }
+        Ok(entries)
+    }
+
+    /// Replace the open board with the version `id` (or `"latest"`) from local history as one
+    /// undoable step (REQ_UI_185).
+    pub fn history_restore(&mut self, id: &str) -> R<String> {
+        let id = id.trim();
+        if id.is_empty() {
+            return Err(EngineError("history version ID cannot be empty".into()));
+        }
+        let path = self
+            .board_path()
+            .ok_or_else(|| EngineError("no board file path".into()))?;
+        let history = ticad_project::History::open(&path)
+            .map_err(|e| EngineError(format!("open history {}: {e}", path.display())))?;
+        let resolved_id = if id == "latest" {
+            history
+                .list()
+                .map_err(|e| EngineError(format!("list history {}: {e}", path.display())))?
+                .into_iter()
+                .next()
+                .ok_or_else(|| EngineError("no local history versions".into()))?
+                .id
+        } else {
+            id.to_owned()
+        };
+        let text = history
+            .read(&resolved_id)
+            .map_err(|e| EngineError(format!("read history version '{resolved_id}': {e}")))?;
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        let board = install_carrying_uuids(&jobs, || {
+            let mut tree = ticad_model::read::parse_parallel(&text)
+                .map_err(|e| EngineError(format!("parse history version '{resolved_id}': {e}")))?;
+            ticad_model::read::dedup_uuids(&mut tree);
+            ticad_model::read::board_from_tree(&tree, Some(&path))
+                .map_err(|e| EngineError(format!("load history version '{resolved_id}': {e}")))
+        })?;
+        self.apply_whole_board_replacement(
+            &format!("Restore from history {resolved_id}"),
+            board,
+            false,
+        )?;
+        let reply = if id == "latest" {
+            "restored latest history version".to_owned()
+        } else {
+            format!("restored history version {resolved_id}")
+        };
+        Ok(reply)
+    }
+
     /// Flush all pending commits to the recovery journal and fsync.
     pub fn flush_journal(&self) {
         if let Some(jw) = &self.journal {
