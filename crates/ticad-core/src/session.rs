@@ -205,6 +205,7 @@ fn item_bounds(item: &ticad_model::Item) -> Option<ticad_model::Rect> {
         | Item::Area(_)
         | Item::Variant(_)
         | Item::Group(_)
+        | Item::Generated(_)
         | Item::FabNote(_)
         | Item::Region(_)
         | Item::Text(_)
@@ -430,12 +431,12 @@ impl Session {
         &self.tree
     }
 
-    /// Member UUIDs of all top-level `(generated ...)` nodes in the session tree.
+    /// Member UUIDs of all `(generated ...)` objects on the board.
     pub fn generated_member_uuids(&self) -> std::collections::HashSet<String> {
-        self.tree
-            .children("generated")
-            .filter_map(ticad_model::group::Generated::from_node)
-            .flat_map(|g| g.members)
+        self.board
+            .generated
+            .iter()
+            .flat_map(|g| g.members.iter().cloned())
             .collect()
     }
 

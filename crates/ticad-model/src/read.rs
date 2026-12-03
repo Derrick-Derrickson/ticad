@@ -140,6 +140,7 @@ pub fn item_from_node(b: &mut Board, node: &Sexpr, legacy: &std::collections::Ha
             Item::Graphic(g)
         }
         TopItem::Group(g) => Item::Group(g),
+        TopItem::Generated(g) => Item::Generated(g),
         TopItem::Text(t) => Item::Text(t),
         TopItem::Dimension(d) => Item::Dimension(d),
         TopItem::Table(t) => Item::Table(t),
@@ -457,6 +458,12 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
                 }
                 b.groups.push(g);
             }
+            Some(TopItem::Generated(g)) => {
+                if piece.locked && !g.uuid.is_empty() {
+                    b.locks.insert(g.uuid.clone());
+                }
+                b.generated.push(g);
+            }
             Some(TopItem::Text(t)) => {
                 if piece.locked && !t.uuid.is_empty() {
                     b.locks.insert(t.uuid.clone());
@@ -518,6 +525,7 @@ enum TopItem {
     Zone(Zone),
     Graphic(Graphic),
     Group(crate::group::Group),
+    Generated(crate::group::Generated),
     Text(crate::annot::TextItem),
     Dimension(crate::annot::Dimension),
     Leader(crate::annot::Leader),
@@ -569,6 +577,7 @@ fn read_top(item: &Sexpr, legacy: &std::collections::HashMap<String, NetId>, cop
         Some("footprint") => Some(TopItem::Footprint(read_footprint(&mut ctx, item))),
         Some("zone") => Some(TopItem::Zone(read_zone(&mut ctx, item))),
         Some("group") => Some(TopItem::Group(crate::group::Group::from_node(item))),
+        Some("generated") => crate::group::Generated::from_node(item).map(TopItem::Generated),
         Some("gr_text") | Some("gr_text_box") => crate::annot::TextItem::from_node(item).map(TopItem::Text),
         Some("dimension") => match crate::annot::Leader::from_node(item) {
             Some(l) => Some(TopItem::Leader(l)),

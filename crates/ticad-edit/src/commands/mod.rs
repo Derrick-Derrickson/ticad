@@ -35,6 +35,7 @@ pub mod layer_content;
 pub mod layers;
 pub mod lock;
 pub mod paste;
+pub mod plane;
 pub mod history;
 pub mod netlist;
 pub mod object;
@@ -134,6 +135,7 @@ pub(crate) fn build_registry_with_macro(
     zone::register(&mut reg).expect("zone command family");
     zone_cutout::register(&mut reg).expect("zone cutout command");
     zone_edit::register(&mut reg).expect("zone edit command family");
+    plane::register(&mut reg).expect("plane command family");
     area::register(&mut reg).expect("area command family");
     room::register(&mut reg).expect("room command family");
     convert::register(&mut reg).expect("convert command family");

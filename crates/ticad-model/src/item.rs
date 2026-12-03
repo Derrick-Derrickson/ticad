@@ -4,7 +4,7 @@ use crate::annot::{Barcode, Dimension, Leader, Table, TextItem};
 use crate::area::Area;
 use crate::board::{Board, Footprint, Graphic, Pad, Track, Via, Zone};
 use crate::fab::FabNote;
-use crate::group::Group;
+use crate::group::{Generated, Group};
 use crate::padshape::PadShapeDef;
 use crate::padstack::Padstack;
 use crate::region::BoardRegion;
@@ -26,6 +26,7 @@ pub enum ItemKind {
     Area,
     Variant,
     Group,
+    Generated,
     FabNote,
     Region,
     Text,
@@ -36,7 +37,7 @@ pub enum ItemKind {
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 19] = [
+    pub const ALL: [ItemKind; 20] = [
         ItemKind::Track,
         ItemKind::Via,
         ItemKind::Pad,
@@ -49,6 +50,7 @@ impl ItemKind {
         ItemKind::Area,
         ItemKind::Variant,
         ItemKind::Group,
+        ItemKind::Generated,
         ItemKind::FabNote,
         ItemKind::Region,
         ItemKind::Text,
@@ -72,6 +74,7 @@ impl ItemKind {
             ItemKind::Area => "area",
             ItemKind::Variant => "variant",
             ItemKind::Group => "group",
+            ItemKind::Generated => "generated",
             ItemKind::FabNote => "fab_note",
             ItemKind::Region => "region",
             ItemKind::Text => "text",
@@ -118,6 +121,7 @@ pub enum Item {
     Area(Area),
     Variant(Variant),
     Group(Group),
+    Generated(Generated),
     FabNote(FabNote),
     Region(BoardRegion),
     Text(TextItem),
@@ -142,6 +146,7 @@ impl Item {
             Item::Area(_) => ItemKind::Area,
             Item::Variant(_) => ItemKind::Variant,
             Item::Group(_) => ItemKind::Group,
+            Item::Generated(_) => ItemKind::Generated,
             Item::FabNote(_) => ItemKind::FabNote,
             Item::Region(_) => ItemKind::Region,
             Item::Text(_) => ItemKind::Text,
@@ -166,6 +171,7 @@ impl Item {
             Item::Area(x) => &x.uuid,
             Item::Variant(x) => &x.uuid,
             Item::Group(x) => &x.uuid,
+            Item::Generated(x) => &x.uuid,
             Item::FabNote(x) => &x.uuid,
             Item::Region(x) => &x.uuid,
             Item::Text(x) => &x.uuid,
@@ -199,6 +205,7 @@ impl Board {
             ItemKind::Area => n(self.areas.len()),
             ItemKind::Variant => n(self.variants.len()),
             ItemKind::Group => n(self.groups.len()),
+            ItemKind::Generated => n(self.generated.len()),
             ItemKind::FabNote => n(self.fab_notes.len()),
             ItemKind::Region => n(self.regions.len()),
             ItemKind::Text => n(self.texts.len()),
@@ -225,6 +232,7 @@ impl Board {
             ItemKind::Area => Item::Area(self.areas.nth(i)?.clone()),
             ItemKind::Variant => Item::Variant(self.variants.nth(i)?.clone()),
             ItemKind::Group => Item::Group(self.groups.nth(i)?.clone()),
+            ItemKind::Generated => Item::Generated(self.generated.nth(i)?.clone()),
             ItemKind::FabNote => Item::FabNote(self.fab_notes.nth(i)?.clone()),
             ItemKind::Region => Item::Region(self.regions.nth(i)?.clone()),
             ItemKind::Text => Item::Text(self.texts.nth(i)?.clone()),

@@ -299,6 +299,7 @@ uuid_kinds!(
     crate::area::Area,
     crate::variant::Variant,
     crate::group::Group,
+    crate::group::Generated,
     crate::fab::FabNote,
     crate::region::BoardRegion
 );
@@ -570,6 +571,7 @@ pub struct Board {
     pub lib_texts: std::collections::BTreeMap<String, crate::footprint::LibTextDefaults>,
     pub variants: Store<crate::variant::Variant>,
     pub groups: Store<crate::group::Group>,
+    pub generated: Store<crate::group::Generated>,
     pub fab_notes: Store<crate::fab::FabNote>,
     /// Board fabrication parameters (see [`crate::fab::FabParams`]).
     pub fab: crate::fab::FabParams,

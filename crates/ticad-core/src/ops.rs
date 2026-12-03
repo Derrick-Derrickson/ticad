@@ -537,7 +537,7 @@ macro_rules! item_vecs {
     ($m:ident) => {
         $m! {
             Track tracks, Via vias, Footprint footprints, Zone zones, Stackup stackups, Padstack padstacks,
-            PadShape pad_shapes, Area areas, Variant variants, Group groups, FabNote fab_notes, Region regions,
+            PadShape pad_shapes, Area areas, Variant variants, Group groups, Generated generated, FabNote fab_notes, Region regions,
             Text texts, Dimension dimensions, Table tables, Barcode barcodes, Leader leaders
         }
     };
@@ -548,7 +548,7 @@ macro_rules! item_vec_only {
     ($m:ident) => {
         $m! {
             Footprint footprints, Zone zones, Stackup stackups, Padstack padstacks,
-            PadShape pad_shapes, Area areas, Variant variants, Group groups, FabNote fab_notes, Region regions,
+            PadShape pad_shapes, Area areas, Variant variants, Group groups, Generated generated, FabNote fab_notes, Region regions,
             Text texts, Dimension dimensions, Table tables, Barcode barcodes
         }
     };
@@ -760,7 +760,7 @@ fn restore_store_item(b: &mut Board, item: Item, slot: u32) -> Result<Op, OpErro
         };
     }
     restore_kind!(Track tracks, Via vias, Footprint footprints, Zone zones, Stackup stackups, Padstack padstacks,
-        PadShape pad_shapes, Area areas, Variant variants, Group groups, FabNote fab_notes, Region regions,
+        PadShape pad_shapes, Area areas, Variant variants, Group groups, Generated generated, FabNote fab_notes, Region regions,
         Text texts, Dimension dimensions, Table tables, Barcode barcodes, Leader leaders, Graphic graphics);
     Ok(Op::Remove(ItemRef::new(kind, uuid)))
 }

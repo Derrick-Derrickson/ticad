@@ -152,6 +152,7 @@ fn count(b: &Board, kind: ItemKind) -> usize {
         ItemKind::Area => b.areas.len(),
         ItemKind::Variant => b.variants.len(),
         ItemKind::Group => b.groups.len(),
+        ItemKind::Generated => b.generated.len(),
         ItemKind::FabNote => b.fab_notes.len(),
         ItemKind::Region => b.regions.len(),
         ItemKind::Text => b.texts.len(),
@@ -473,6 +474,13 @@ fn build_fixture(dir: &TempDir) -> PathBuf {
         })),
         Op::Add(Item::FabNote(FabNote {
             uuid: "fn1".into(),
+        })),
+        Op::Add(Item::Generated(ticad_model::group::Generated {
+            uuid: "gen1".into(),
+            kind: "split_plane".into(),
+            name: "split_plane:B.Cu".into(),
+            params: Vec::new(),
+            members: vec!["z1".into()],
         })),
         Op::Add(Item::Region(BoardRegion {
             uuid: "rg1".into(),
