@@ -20,6 +20,7 @@ use ticad_model::*;
 pub struct Resolver {
     pub custom: std::sync::Arc<RuleSet>,
     has_custom_clearance: bool,
+    has_parallel: bool,
     pub(crate) areas: AreaCache,
     pairs: PairTable,
     xnets: XNets,
@@ -47,7 +48,55 @@ impl Resolver {
     pub fn new(b: &Board) -> Resolver {
         let custom = custom_rules(b);
         let has_custom_clearance = custom.iter().any(|r| r.kind == RuleKind::Clearance);
-        Resolver { custom, has_custom_clearance, areas: Default::default(), pairs: PairTable::from_board(b), xnets: XNets::default() }
+        let has_parallel = custom.iter().any(|r| r.kind == RuleKind::ParallelLength);
+        Resolver { custom, has_custom_clearance, has_parallel, areas: Default::default(), pairs: PairTable::from_board(b), xnets: XNets::default() }
+    }
+
+    /// Whether the board has any `parallel_length` custom rules.
+    pub fn has_parallel_rules(&self) -> bool {
+        self.has_parallel
+    }
+
+    /// Highest-priority matching `(threshold_length, parallel_clearance, rule_name)` for `(a, c)` on `layer`.
+    pub fn parallel_clearance_rule(&self, b: &Board, a: Subject, c: Subject, layer: Option<LayerId>) -> Option<(Nm, Nm, &str)> {
+        if !self.has_parallel {
+            return None;
+        }
+        let ctx_ab = Ctx { b, a, bb: Some(c), layer, cache: Some(&self.areas), maybe: None };
+        let ctx_ba = Ctx { b, a: c, bb: Some(a), layer, cache: Some(&self.areas), maybe: None };
+        let mut out = None;
+        for r_len in self.custom.iter() {
+            if r_len.kind != RuleKind::ParallelLength || !r_len.enabled {
+                continue;
+            }
+            let Some(v_len) = r_len.value_on(&RuleKind::ParallelLength, layer, b) else {
+                continue;
+            };
+            let Some(threshold) = v_len.max.or(v_len.opt).or(v_len.min) else {
+                continue;
+            };
+            if !r_len.condition.as_ref().is_none_or(|e| ctx_ab.matches(e) || ctx_ba.matches(e)) {
+                continue;
+            }
+            let spacing = self
+                .custom
+                .iter()
+                .rev()
+                .filter(|r| {
+                    r.kind == RuleKind::ParallelClearance
+                        && r.enabled
+                        && r.name == r_len.name
+                        && (r.priority == r_len.priority || r.condition == r_len.condition)
+                })
+                .find_map(|r| {
+                    r.value_on(&RuleKind::ParallelClearance, layer, b)
+                        .and_then(|v| v.min.or(v.opt).or(v.max))
+                });
+            if let Some(sp) = spacing {
+                out = Some((threshold, sp, r_len.name.as_str()));
+            }
+        }
+        out
     }
 
     /// The object-pair clearance table this resolver consults.
@@ -125,7 +174,12 @@ impl Resolver {
     /// Largest clearance any pair of items on `b` can be required to keep (board minimums,
     /// netclasses, zone and pad overrides, custom rules). Search margin for every tool.
     pub fn max_clearance(&self, b: &Board) -> Nm {
-        let max_custom = self.custom.iter().filter_map(|r| r.bound(&RuleKind::Clearance)).max().unwrap_or(0);
+        let max_custom = self
+            .custom
+            .iter()
+            .filter_map(|r| r.bound(&RuleKind::Clearance).or_else(|| r.bound(&RuleKind::ParallelClearance)))
+            .max()
+            .unwrap_or(0);
         b.rules
             .netclasses()
             .iter()

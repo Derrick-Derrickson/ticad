@@ -322,16 +322,30 @@ impl Route {
                 if it.fill.is_some() && !self.opts.zones_are_obstacles {
                     continue;
                 }
-                let req = self.clearance_for(b, &res, me_item, prim, it, l);
+                let mut req = self.clearance_for(b, &res, me_item, prim, it, l);
+                let mut note = None;
+                if !is_via
+                    && let Some((par_req, par_note)) = crate::limits_net::parallel_clearance_for(
+                        b, idx, &res, self.net, &self.tracks, prim, it, l, req,
+                    )
+                {
+                    req = par_req;
+                    note = Some(par_note);
+                }
                 let g = idx.gap_prims_item(std::slice::from_ref(prim), l, j, req as f64);
                 if g < req as f64 - ticad_drc::DRC_EPSILON {
                     let deficit = req as f64 - g;
                     if worst.as_ref().is_none_or(|w| deficit > w.0) {
+                        let desc = ticad_drc::describe(b, it.item);
+                        let what = match note {
+                            Some(n) => format!("{desc} on {l} ({n})"),
+                            None => format!("{desc} on {l}"),
+                        };
                         worst = Some((
                             deficit,
                             Blocker {
                                 item: Some(it.item),
-                                what: format!("{} on {}", ticad_drc::describe(b, it.item), l),
+                                what,
                                 required: req,
                                 actual: g.max(0.0) as Nm,
                                 at: it.bbox.center(),
@@ -691,6 +705,10 @@ impl Route {
         let stack = b.copper_stack();
         let via_layers = pad.span_layers(&stack);
         let prim = Prim::cap(self.head, self.head, pad.size / 2);
+        let res = ticad_rules::Resolver::new(b);
+        if let Some(blocker) = crate::limits_net::check_via_limit(b, &res, self.net, &self.vias, self.head, &prim) {
+            return Outcome::Rejected { blocker, furthest: self.head };
+        }
         if let Some(blocker) = self.check_item(b, idx, &prim, &via_layers, true) {
             return Outcome::Rejected { blocker, furthest: self.head };
         }
