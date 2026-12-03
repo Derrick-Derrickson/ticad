@@ -565,3 +565,24 @@ fn target_text(t: char) -> &'static str {
         _ => "",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_rules, write_rules};
+    use crate::model::{RuleKind, RuleSet};
+
+    #[test]
+    fn track_angle_parses_and_writes_degrees() {
+        let src = "(version 1)\n\n(rule \"angle_limits\"\n\t(constraint track_angle (min 45deg) (max 135.5))\n)\n";
+        let rules = parse_rules(src);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].kind, RuleKind::Other("track_angle".into()));
+        assert_eq!(rules[0].values.0[0].1.min, Some(45_000));
+        assert_eq!(rules[0].values.0[0].1.max, Some(135_500));
+
+        let rs = RuleSet(rules, Default::default());
+        let written = write_rules(&rs);
+        assert!(written.contains("(constraint track_angle (min 45) (max 135.5))"), "got:\n{written}");
+        assert_eq!(parse_rules(&written), rs.0);
+    }
+}

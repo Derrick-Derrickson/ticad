@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ticad_conn::CONNECTIVITY_EPS_NM;
 use ticad_geom::index::via_layers;
 use ticad_geom::par::{one_task, Cancelled, TaskCtx};
 use ticad_geom::prim::ArcC;
@@ -11,9 +12,6 @@ use ticad_rules::{Resolver, RuleKind, Severity};
 
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{par_chunks, rules, Violation, DRC_EPSILON};
-
-/// Endpoint connection tolerance matching connectivity (`ticad-conn` `gap <= 0.5` nm).
-const CONNECTIVITY_EPS: f64 = 0.5;
 
 /// Angular tolerance in millidegrees (0.001 deg) to avoid floating-point boundary false positives.
 const ANGLE_EPS_MDEG: f64 = 1.0;
@@ -193,7 +191,7 @@ fn track_angle(b: &Board) -> Vec<Violation> {
                 for dy in -1..=1 {
                     if let Some(list) = buckets.get(&(ti.layer, ti.net, cx + dx, cy + dy)) {
                         for &(j, pj, end_j) in list {
-                            if j > i && pi.dist(pj) <= CONNECTIVITY_EPS {
+                            if j > i && pi.dist(pj) <= CONNECTIVITY_EPS_NM {
                                 neighbors.push((j, pj, end_j));
                             }
                         }
@@ -255,6 +253,13 @@ pub(crate) fn track_segment_length_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Ve
     let len_kind = RuleKind::Other("track_segment_length".into());
     let res = Resolver::new(b);
 
+    let mut centered_vias: HashSet<(LayerId, NetId, Point)> = HashSet::with_capacity(b.tracks.len() * 2);
+    for t in &b.tracks {
+        let (a, e) = t.endpoints();
+        centered_vias.insert((t.layer, t.net, a));
+        centered_vias.insert((t.layer, t.net, e));
+    }
+
     par_chunks(b.tracks.len(), 4000, ctx, |r| {
         let mut out = Vec::new();
         for i in r {
@@ -296,6 +301,12 @@ pub(crate) fn track_segment_length_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Ve
 }
 
 pub(crate) fn track_not_centered_on_via_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
+    // KiCad 10 defaults `track_not_centered_on_via` to "ignore" unless .kicad_pro raises it.
+    let sev = match b.rules.rule_severities.get("track_not_centered_on_via").map(String::as_str) {
+        Some("warning") => Severity::Warning,
+        Some("error") => Severity::Error,
+        _ => return Ok(Vec::new()),
+    };
     if b.vias.is_empty() || b.tracks.is_empty() {
         return Ok(Vec::new());
     }
@@ -325,12 +336,20 @@ pub(crate) fn track_not_centered_on_via_in(b: &Board, ctx: &dyn TaskCtx) -> Resu
             .push(vi);
     }
 
+    let mut centered_vias: HashSet<(LayerId, NetId, Point)> = HashSet::with_capacity(b.tracks.len() * 2);
+    for t in &b.tracks {
+        let (a, e) = t.endpoints();
+        centered_vias.insert((t.layer, t.net, a));
+        centered_vias.insert((t.layer, t.net, e));
+    }
+
     par_chunks(b.tracks.len(), 4000, ctx, |r| {
         let mut out = Vec::new();
         for ti in r {
             let t = &b.tracks[ti];
             let (a, e) = t.endpoints();
             let pts = if a == e { vec![a] } else { vec![a, e] };
+            let mut seen_vias: HashSet<usize> = HashSet::new();
             for p in pts {
                 let cx0 = (p.x - max_r).div_euclid(cell);
                 let cx1 = (p.x + max_r).div_euclid(cell);
@@ -345,8 +364,15 @@ pub(crate) fn track_not_centered_on_via_in(b: &Board, ctx: &dyn TaskCtx) -> Resu
                     }
                 }
                 candidates.sort_unstable();
+                candidates.dedup();
                 for vi in candidates {
+                    if seen_vias.contains(&vi) {
+                        continue;
+                    }
                     let v = &b.vias[vi];
+                    if centered_vias.contains(&(t.layer, t.net, v.pos)) {
+                        continue;
+                    }
                     if !via_layers(&stack, v).contains(t.layer) {
                         continue;
                     }
@@ -355,17 +381,21 @@ pub(crate) fn track_not_centered_on_via_in(b: &Board, ctx: &dyn TaskCtx) -> Resu
                         continue;
                     }
                     let d = p.dist(v.pos);
-                    if d > DRC_EPSILON && d <= pad_r {
-                        out.push(Violation::new(
-                            b,
-                            "track_not_centered_on_via",
-                            "track not centered on via",
-                            vec![ItemRef::Track(ti as u32), ItemRef::Via(vi as u32)],
-                            p,
-                            Some(t.layer),
-                            Some(0),
-                            Some(d.round() as Nm),
-                        ));
+                    if p != v.pos && d <= pad_r {
+                        seen_vias.insert(vi);
+                        out.push(
+                            Violation::new(
+                                b,
+                                "track_not_centered_on_via",
+                                "track not centered on via",
+                                vec![ItemRef::Track(ti as u32), ItemRef::Via(vi as u32)],
+                                p,
+                                Some(t.layer),
+                                Some(0),
+                                Some(d.round() as Nm),
+                            )
+                            .with_severity(sev),
+                        );
                     }
                 }
             }

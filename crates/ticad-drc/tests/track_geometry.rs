@@ -167,21 +167,34 @@ fn req_rul_062_track_end_off_via_centre_flagged() {
 
   (via (at 0 0) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000301"))
   (segment (start -5 0) (end 0.15 0) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000302"))
-  (segment (start 0 0) (end 5 0) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000303"))
   (segment (start 0.6 0) (end 5 2) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000304"))
   (segment (start 0.15 5) (end 0.15 0.1) (width 0.25) (layer "F.Cu") (net 2) (uuid "00000000-0000-0000-0000-000000000305"))
+
+  (via (at 20 0) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000306"))
+  (segment (start 20 0) (end 25 0) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000303"))
 
   (via (at 10 0) (size 0.8) (drill 0.4) (layers "F.Cu" "In1.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000401"))
   (segment (start 5 0) (end 10.15 0) (width 0.25) (layer "B.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000402"))
 )
 "#;
-    let b = board_from_sexpr(src);
-    let got: Vec<(String, Vec<String>)> = run_drc(&b)
+    let mut b = board_from_sexpr(src);
+    // KiCad 10 defaults `track_not_centered_on_via` to ignore unless .kicad_pro enables it.
+    let default_got: Vec<_> = run_drc(&b)
+        .into_iter()
+        .filter(|v| v.kind == "track_not_centered_on_via")
+        .collect();
+    assert!(default_got.is_empty(), "expected no violations by default, got: {default_got:?}");
+
+    std::sync::Arc::make_mut(&mut b.rules)
+        .rule_severities
+        .insert("track_not_centered_on_via".to_owned(), "warning".to_owned());
+
+    let got: Vec<(String, ticad_drc::Severity, Vec<String>)> = run_drc(&b)
         .into_iter()
         .filter(|v| v.kind == "track_not_centered_on_via")
         .map(|mut v| {
             v.item_uuids.sort();
-            (v.kind.to_owned(), v.item_uuids)
+            (v.kind.to_owned(), v.severity, v.item_uuids)
         })
         .collect();
 
@@ -189,12 +202,96 @@ fn req_rul_062_track_end_off_via_centre_flagged() {
         got,
         vec![(
             "track_not_centered_on_via".to_owned(),
+            ticad_drc::Severity::Warning,
             vec![
                 "00000000-0000-0000-0000-000000000301".to_owned(),
                 "00000000-0000-0000-0000-000000000302".to_owned(),
             ]
         )]
     );
+}
+
+#[test]
+fn kicad_agrees_for_track_not_centered_on_via() {
+    if Command::new("kicad-cli").arg("--version").output().is_err() {
+        panic!("kicad-cli not found in PATH");
+    }
+    let pcb = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (general (thickness 1.6))
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (44 "Edge.Cuts" user)
+  )
+  (setup (pad_to_mask_clearance 0))
+  (net 0 "")
+  (net 1 "A")
+  (gr_rect (start -10 -10) (end 50 20) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
+
+  (via (at 0 0) (size 1.0) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000100"))
+  (segment (start 0 0) (end -5 0) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000101"))
+
+  (via (at 10 0) (size 1.0) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000200"))
+  (segment (start 10.0001 0) (end 10 5) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000201"))
+
+  (via (at 20 0) (size 1.0) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000300"))
+  (segment (start 20.5 0) (end 25 0) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000301"))
+
+  (via (at 30 0) (size 1.0) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000400"))
+  (segment (start 30.499 0) (end 35 0) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000401"))
+
+  (via (at 40 0) (size 1.0) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000500"))
+  (segment (start 40.1 0) (end 40.2 0) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000501"))
+
+  (via (at 50 0) (size 1.0) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000600"))
+  (segment (start 50 0) (end 55 0) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000601"))
+  (segment (start 50.2 0) (end 50.2 5) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000602"))
+  (segment (start 50.2 0) (end 50.2 -5) (width 0.25) (layer "B.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000603"))
+)
+"#;
+    let pro = r#"{"board":{"design_settings":{"rule_severities":{"track_not_centered_on_via":"warning"}}}}"#;
+
+    let guard = TempDirGuard::new("kicad_via_center");
+    let pcb_path = guard.0.join("fixture.kicad_pcb");
+    let pro_path = guard.0.join("fixture.kicad_pro");
+    let json_path = guard.0.join("drc.json");
+    std::fs::write(&pcb_path, pcb).unwrap();
+    std::fs::write(&pro_path, pro).unwrap();
+
+    let status = Command::new("kicad-cli")
+        .args(["pcb", "drc", "--severity-all", "--format", "json", "-o"])
+        .arg(&json_path)
+        .arg(&pcb_path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "kicad-cli pcb drc failed");
+    let kicad_out = std::fs::read_to_string(&json_path).unwrap();
+    let (board, _) = ticad_model::load(&pcb_path).unwrap();
+
+    let ours: Vec<(String, Vec<String>)> = {
+        let mut v: Vec<(String, Vec<String>)> = run_drc(&board)
+            .into_iter()
+            .filter(|v| v.kind == "track_not_centered_on_via")
+            .map(|mut v| {
+                v.item_uuids.sort();
+                (v.kind.to_owned(), v.item_uuids)
+            })
+            .collect();
+        v.sort();
+        v
+    };
+
+    let kicad_viols: Vec<(String, Vec<String>)> = {
+        let mut v: Vec<(String, Vec<String>)> = parse_kicad_violations(&kicad_out)
+            .into_iter()
+            .filter(|(k, _)| k == "track_not_centered_on_via")
+            .collect();
+        v.sort();
+        v
+    };
+
+    assert_eq!(kicad_viols.len(), 5);
+    assert_eq!(kicad_viols, ours, "kicad-cli violations disagree with ticad: {kicad_out}");
 }
 
 #[test]

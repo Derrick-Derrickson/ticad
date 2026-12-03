@@ -1,5 +1,7 @@
 //! Typed views of the project files. All lengths are millimetres as stored by KiCad.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 
 /// Board minimums (`board.design_settings.rules`); `None` when the key is absent.
@@ -70,6 +72,8 @@ pub struct Settings {
     pub minimums: Minimums,
     /// Names of design checks whose severity is "ignore".
     pub ignored_checks: Vec<String>,
+    /// Explicit rule severities from `board.design_settings.rule_severities` (`"ignore"`, `"warning"`, `"error"`).
+    pub rule_severities: BTreeMap<String, String>,
     pub net_classes: Vec<NetClassSetting>,
     /// (net, class name) explicit assignments; a net with several classes has several entries,
     /// in the stored order.
@@ -154,6 +158,10 @@ pub fn settings_from_json(v: &Value) -> Settings {
     let mut s = Settings::default();
     if let Some(sev) = v.pointer("/board/design_settings/rule_severities").and_then(Value::as_object) {
         s.ignored_checks = sev.iter().filter(|(_, v)| v.as_str() == Some("ignore")).map(|(k, _)| k.clone()).collect();
+        s.rule_severities = sev
+            .iter()
+            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
+            .collect();
     }
     if let Some(r) = v.pointer("/board/design_settings/rules") {
         let g = |k: &str| r.get(k).and_then(Value::as_f64);
