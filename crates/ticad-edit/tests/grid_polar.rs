@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use ticad_edit::commands::registry;
 use ticad_edit::grid::{Grid, GridKind, GridList};
-use ticad_edit::grid_polar::{snap_any_grid, PolarGrid};
-use ticad_engine::command::{Params, Value};
+use ticad_edit::grid_polar::{PolarGrid, snap_any_grid};
+use ticad_edit::grid_types::{SnapContext, snap_point};
 use ticad_engine::Engine;
+use ticad_engine::command::{Params, Value};
 use ticad_model::numeric::UDEG_PER_DEG;
 use ticad_model::units::{Point, Rect};
 
@@ -22,7 +23,10 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("ticad_grid_polar_test_{}_{tag}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "ticad_grid_polar_test_{}_{tag}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir)
@@ -66,7 +70,10 @@ fn req_brd_071_polar_grid_origin_and_steps() {
     list.add(grid.clone()).unwrap();
     list.set_active("polar-15deg").unwrap();
     let active = list.active_grid().unwrap();
-    assert_eq!(snap_any_grid(active, Point::mm(12.1, 20.1)), Point::mm(12.0, 20.0));
+    assert_eq!(
+        snap_any_grid(active, Point::mm(12.1, 20.1)),
+        Point::mm(12.0, 20.0)
+    );
 
     // Board grid persists across save/open via grid.add / grid.set.
     let dir = TempDir::new("071");
@@ -88,6 +95,14 @@ fn req_brd_071_polar_grid_origin_and_steps() {
     assert!(!r.is_error, "grid.add failed: {}", r.text);
     let r = engine.invoke("grid.set", Params::new().text("name", "polar-15deg"));
     assert!(!r.is_error, "grid.set failed: {}", r.text);
+    assert_eq!(
+        snap_point(
+            &engine.board().unwrap().grids,
+            Point::mm(12.1, 20.1),
+            SnapContext::none()
+        ),
+        Point::mm(12.0, 20.0)
+    );
 
     let saved_path = dir.0.join("saved.kicad_pcb");
     engine.save(Some(&saved_path)).unwrap();
@@ -127,10 +142,22 @@ fn req_ui_048_radial_and_angular_snap() {
     assert_eq!(snapped_tie, polar.grid_point(3, 45 * UDEG_PER_DEG));
 
     // Cardinal rays produce exact integer coordinates without floating-point drift.
-    assert_eq!(polar.nearest(Point::mm(9.2, -2.8)), origin + Point::mm(4.0, 0.0));
-    assert_eq!(polar.nearest(Point::mm(4.9, 1.1)), origin + Point::mm(0.0, 4.0));
-    assert_eq!(polar.nearest(Point::mm(0.9, -3.1)), origin + Point::mm(-4.0, 0.0));
-    assert_eq!(polar.nearest(Point::mm(5.1, -7.2)), origin + Point::mm(0.0, -4.0));
+    assert_eq!(
+        polar.nearest(Point::mm(9.2, -2.8)),
+        origin + Point::mm(4.0, 0.0)
+    );
+    assert_eq!(
+        polar.nearest(Point::mm(4.9, 1.1)),
+        origin + Point::mm(0.0, 4.0)
+    );
+    assert_eq!(
+        polar.nearest(Point::mm(0.9, -3.1)),
+        origin + Point::mm(-4.0, 0.0)
+    );
+    assert_eq!(
+        polar.nearest(Point::mm(5.1, -7.2)),
+        origin + Point::mm(0.0, -4.0)
+    );
 
     // Diagonal 45° snap and wrap-around near 360° -> 0°.
     let polar_15 = PolarGrid::from_degrees(Point::ZERO, 1_000_000, 15.0).unwrap();
@@ -141,12 +168,14 @@ fn req_ui_048_radial_and_angular_snap() {
     // Non-divisor angular step (25°): 356° is 4° from 0° vs 6° from 350°, so it wraps to 0°.
     let polar_25 = PolarGrid::from_degrees(Point::ZERO, 1_000_000, 25.0).unwrap();
     let angle_356 = (-4.0_f64).to_radians();
-    let p_356 = Point::new((3_000_000.0 * angle_356.cos()).round() as i64, (3_000_000.0 * angle_356.sin()).round() as i64);
+    let p_356 = Point::new(
+        (3_000_000.0 * angle_356.cos()).round() as i64,
+        (3_000_000.0 * angle_356.sin()).round() as i64,
+    );
     assert_eq!(polar_25.nearest(p_356), Point::mm(3.0, 0.0));
 
-    // Exact half-angular-step tie (22.5° on 45° grid) rounds CCW to 45°.
+    // Exact half-angular-step tie (45° on 90° grid) between 0° and 90° rounds clockwise on screen (toward +Y) to 90°.
     let polar_90 = PolarGrid::from_degrees(Point::ZERO, 1_000_000, 90.0).unwrap();
-    // 45° on 90° grid is exact tie between 0° and 90° -> rounds CCW to 90°.
     assert_eq!(polar_90.nearest(Point::mm(2.0, 2.0)), Point::mm(0.0, 3.0));
 
     // Deterministic across repeated calls.

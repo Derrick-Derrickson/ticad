@@ -6,7 +6,8 @@
 //! nanometres (`Nm`), and a positive `angular_step_udeg` in millionths of a degree (`Udeg`).
 //! The centre `origin` (ring `0`) is always a grid point.
 //!
-//! Angles are measured counter-clockwise from the `+X` axis (`atan2(dy, dx)` in `[0°, 360°)`).
+//! Angles are measured from the `+X` axis increasing toward `+Y` (clockwise on screen in
+//! KiCad's `+Y`-down coordinate convention, matching `atan2(dy, dx)` in `[0°, 360°)`).
 //! Snapping a point `(px, py)` is deterministic and proceeds as follows:
 //!
 //! 1. **Radial rounding:** Let `r = hypot(px - origin.x, py - origin.y)`. `r` is rounded to the
@@ -17,13 +18,13 @@
 //! 2. **Angular rounding:** When `k >= 1`, `θ = atan2(dy, dx)` in `[0°, 360°)` is rounded to the
 //!    nearest ray `m * angular_step_udeg` in `[0°, 360°)` (wrapping across `360° -> 0°` when
 //!    `angular_step_udeg` does not evenly divide `360°`). Exact half-step ties round
-//!    **counter-clockwise** (toward the larger angle, wrapping `360°` to `0°`).
+//!    **clockwise on screen** (toward the larger angle / `+Y`, wrapping `360°` to `0°`).
 //! 3. **Cartesian conversion:** Cardinal rays (`0°`, `90°`, `180°`, `270°`) use exact integer
 //!    offsets from `origin` with zero floating-point drift; all other rays use
 //!    `round(r_snapped * cos(θ))` and `round(r_snapped * sin(θ))`.
 
 use crate::grid::{Grid, GridKind};
-use ticad_model::numeric::{Udeg, UDEG_PER_DEG};
+use ticad_model::numeric::{UDEG_PER_DEG, Udeg};
 use ticad_model::units::{Nm, Point, Rect};
 
 /// Full circle in millionths of a degree (`360°`).
@@ -55,7 +56,11 @@ impl PolarGrid {
     }
 
     /// Construct a polar grid with `angular_step_deg` given in degrees.
-    pub fn from_degrees(origin: Point, radial_step: Nm, angular_step_deg: f64) -> Result<Self, String> {
+    pub fn from_degrees(
+        origin: Point,
+        radial_step: Nm,
+        angular_step_deg: f64,
+    ) -> Result<Self, String> {
         if !angular_step_deg.is_finite() || angular_step_deg <= 0.0 || angular_step_deg > 360.0 {
             return Err("polar grid angular step must be a finite angle in (0°, 360°]".into());
         }
@@ -158,7 +163,9 @@ fn nearest_ring(dx: Nm, dy: Nm, radial_step: Nm) -> u64 {
     let ax = dx.unsigned_abs() as u128;
     let ay = dy.unsigned_abs() as u128;
     let dr = radial_step as u128;
-    if let Some(r_sq) = ax.checked_mul(ax).and_then(|x2| ay.checked_mul(ay).and_then(|y2| x2.checked_add(y2)))
+    if let Some(r_sq) = ax
+        .checked_mul(ax)
+        .and_then(|x2| ay.checked_mul(ay).and_then(|y2| x2.checked_add(y2)))
         && let Some(four_r_sq) = r_sq.checked_mul(4)
         && let Some(dr_sq) = dr.checked_mul(dr)
     {
@@ -222,7 +229,7 @@ mod tests {
     #[test]
     fn nearest_angle_ties_and_wrap() {
         let step90 = 90 * UDEG_PER_DEG;
-        // Exact tie at 45° (dx == dy) rounds CCW to 90°.
+        // Exact tie at 45° (dx == dy) rounds clockwise on screen (toward +Y) to 90°.
         assert_eq!(nearest_angle_udeg(1_000_000, 1_000_000, step90), step90);
 
         // 359° on 15° grid wraps to 0°.
