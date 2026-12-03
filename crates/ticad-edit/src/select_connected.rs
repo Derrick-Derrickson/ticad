@@ -314,6 +314,7 @@ fn run_select_connected(
     e: &mut Engine,
     selection: &SelectionHandle,
     state: &SelectConnectedHandle,
+    filter: &crate::select_filter::SelectFilterHandle,
 ) -> Reply {
     let (current_items, sel_rev) = selection.with(|s| (s.items().to_vec(), s.revision()));
     if current_items.is_empty() {
@@ -337,7 +338,11 @@ fn run_select_connected(
     if seed_cu.is_empty() {
         return Reply::error("select.connected: selection contains no copper item");
     }
-    let items = collect_connected(&snap.board, idx.copper(), &conn, &seed_cu, level);
+    let items = crate::select_filter::filter_uuids(
+        &snap.board,
+        &filter.get(),
+        collect_connected(&snap.board, idx.copper(), &conn, &seed_cu, level),
+    );
     let count = items.len();
     let new_rev = selection.with(|s| {
         s.replace(items);
@@ -354,6 +359,7 @@ fn run_select_connected(
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let selection = r.selection();
     let state = r.select_connected();
+    let filter = r.select_filter();
     let mut spec = CommandSpec::new("select.connected", "Select connected copper");
     spec.description =
         "Select connected copper and widen on repeat from segment to track, connection, and net."
@@ -371,6 +377,6 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     spec.read_only = true;
     r.register(
         spec,
-        Box::new(move |e: &mut Engine, _| run_select_connected(e, &selection, &state)),
+        Box::new(move |e: &mut Engine, _| run_select_connected(e, &selection, &state, &filter)),
     )
 }
