@@ -4,7 +4,7 @@
 pub use crate::macro_rec::MacroHandle;
 pub use crate::online_drc::OnlineDrcHandle;
 pub use crate::select_slots::SelectionSlots;
-pub use crate::selection::Selection;
+pub use crate::selection::{Selection, SelectionHandle};
 use crate::tool::{Input, MouseButton, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
 pub use crate::view::ViewState;
 use ticad_core::Snapshot;
@@ -50,6 +50,7 @@ pub struct EditorState {
     pub tools: ToolStack,
     online_drc: OnlineDrcHandle,
     macro_rec: MacroHandle,
+    shared_selection: Option<SelectionHandle>,
     last_command: Option<ToolCommand>,
 }
 
@@ -98,7 +99,29 @@ impl EditorState {
                 _ => {}
             }
         }
+        let prev_sel_rev = if self.macro_rec.is_recording() {
+            self.shared_selection
+                .as_ref()
+                .map(|s| s.with(|sel| sel.revision()))
+        } else {
+            None
+        };
         let step = self.tools.on_input(input, snapshot);
+        if let (Some(sel), Some(prev)) = (&self.shared_selection, prev_sel_rev)
+            && self.macro_rec.is_recording()
+        {
+            let (rev, items) = sel.with(|s| (s.revision(), s.items().to_vec()));
+            if rev != prev {
+                let line = if items.is_empty() {
+                    "select.set".to_string()
+                } else if items.len() == 1 {
+                    format!("select.set {}", crate::tl::quote(&items[0]))
+                } else {
+                    format!("select.set {}", crate::tl::quote(&items.join(" ")))
+                };
+                self.macro_rec.record_line(&line);
+            }
+        }
         self.record_commands(&step);
         step
     }
@@ -183,6 +206,12 @@ impl EditorState {
         self.macro_rec = handle;
     }
 
+    /// Attach the shared [`SelectionHandle`] so pointer picks in the active tool are recorded as
+    /// replayable `select.set` lines when `macro.record` is active.
+    pub fn attach_selection(&mut self, handle: SelectionHandle) {
+        self.shared_selection = Some(handle);
+    }
+
     /// Shared handle for the macro recorder.
     pub fn macro_rec(&self) -> MacroHandle {
         self.macro_rec.clone()
@@ -198,8 +227,10 @@ impl EditorState {
     }
 
     fn record_commands(&mut self, step: &ToolStep) {
-        if let Some(cmd) = step.commands.last() {
-            self.last_command = Some(cmd.clone());
+        for cmd in &step.commands {
+            if !cmd.id.starts_with("select.") {
+                self.last_command = Some(cmd.clone());
+            }
         }
     }
 }

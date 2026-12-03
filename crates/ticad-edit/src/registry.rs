@@ -223,6 +223,10 @@ impl Registry {
         self.macro_rec.clone()
     }
 
+    pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
+        self.macro_rec = handle;
+    }
+
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
     pub fn register(&mut self, spec: CommandSpec, handler: Handler) -> Result<(), String> {
         self.register_with(spec, handler, None)
@@ -312,6 +316,7 @@ impl Registry {
             };
             return self.invoke(engine, &last.id, last.params);
         }
+        let _invoke_guard = self.macro_rec.enter_invoke();
         // The command is one commit scope: its operations are one history entry titled with the
         // command, or none (rolled back) when it fails.
         // The entry is titled with the command's title and its canonical tl line, so two runs of

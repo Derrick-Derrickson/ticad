@@ -480,6 +480,7 @@ fn commands_query_make_no_commit() {
         ),
         ("theme.delete", Params::new().text("name", "query-theme")),
         ("select.all", Params::new()),
+        ("select.set", Params::new()),
         ("select.all_on_layer", Params::new()),
         ("select.inside_outline", Params::new()),
         ("select.unconnected", Params::new()),

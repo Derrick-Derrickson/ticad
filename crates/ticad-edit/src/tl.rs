@@ -1,6 +1,6 @@
-//! The tl text of a registry command: `quote` and `format_line` (the canonical line of an
-//! invocation, which the registry titles its history entry with) and `usage`. The tl parser and
-//! tokenizer live in `ticad-dsl`.
+//! The tl text and parser for registry commands: `quote`, `format_line` (the canonical line
+//! of an invocation, which the registry titles its history entry with), `usage`, `strip_comment`,
+//! and `parse_line`. `ticad-dsl` re-exports these.
 
 use crate::params::ParamSpec;
 use crate::registry::{CommandSpec, Registry};

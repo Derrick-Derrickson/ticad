@@ -178,6 +178,7 @@ select.filter_by
 select.inside_outline
 select.recall
 select.recall_add
+select.set
 select.store
 select.unconnected
 snap.angle

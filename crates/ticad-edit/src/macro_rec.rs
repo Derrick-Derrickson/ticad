@@ -16,6 +16,7 @@ use ticad_model::units::{fmt_mm, Point};
 struct MacroState {
     recording: bool,
     playing: bool,
+    invoke_depth: usize,
     lines: Vec<String>,
 }
 
@@ -23,12 +24,27 @@ struct MacroState {
 #[derive(Clone, Debug, Default)]
 pub struct MacroHandle(Arc<Mutex<MacroState>>);
 
-struct PlayGuard(MacroHandle);
+/// RAII guard for a `Registry::invoke` frame on [`MacroHandle`].
+pub struct InvokeGuard(MacroHandle);
+
+impl Drop for InvokeGuard {
+    fn drop(&mut self) {
+        if let Ok(mut g) = self.0.0.lock() {
+            g.invoke_depth = g.invoke_depth.saturating_sub(1);
+        }
+    }
+}
+
+struct PlayGuard {
+    handle: MacroHandle,
+    saved_depth: usize,
+}
 
 impl Drop for PlayGuard {
     fn drop(&mut self) {
-        if let Ok(mut g) = self.0.0.lock() {
+        if let Ok(mut g) = self.handle.0.lock() {
             g.playing = false;
+            g.invoke_depth = self.saved_depth;
         }
     }
 }
@@ -69,14 +85,21 @@ impl MacroHandle {
         self.0.lock().unwrap().lines.clone()
     }
 
-    /// Append a canonical tl line if recording is active and not currently replaying.
+    /// Enter a `Registry::invoke` frame; only top-level frames (`invoke_depth <= 1`) record lines.
+    pub fn enter_invoke(&self) -> InvokeGuard {
+        let mut g = self.0.lock().unwrap();
+        g.invoke_depth += 1;
+        InvokeGuard(self.clone())
+    }
+
+    /// Append a canonical tl line if recording is active and at a top-level invocation.
     pub fn record_line(&self, line: &str) {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             return;
         }
         let mut g = self.0.lock().unwrap();
-        if g.recording && !g.playing {
+        if g.recording && g.invoke_depth <= 1 {
             g.lines.push(trimmed.to_owned());
         }
     }
@@ -125,8 +148,15 @@ impl MacroHandle {
         if g.playing {
             return Err("macro.play: recursive playback is not allowed".into());
         }
+        let saved_depth = g.invoke_depth;
         g.playing = true;
-        Ok(PlayGuard(self.clone()))
+        // Reset depth for the playback loop so each replayed top-level command is recorded
+        // when an outer recording is active, while nested calls inside it are not.
+        g.invoke_depth = 0;
+        Ok(PlayGuard {
+            handle: self.clone(),
+            saved_depth,
+        })
     }
 }
 
