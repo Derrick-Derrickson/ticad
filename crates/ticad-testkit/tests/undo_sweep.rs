@@ -158,6 +158,9 @@ const CASES: &[Case] = &[
     Case { id: "shape.intersect", setup: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: "shape.intersect", setup_may_refuse: true },
     Case { id: "shape.merge", setup: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: "shape.merge", setup_may_refuse: true },
     Case { id: "shape.subtract", setup: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: "shape.subtract", setup_may_refuse: true },
+    Case { id: "convert.to_graphics", setup: &["select.set {Z0}"], line: "convert.to_graphics Dwgs.User", setup_may_refuse: true },
+    Case { id: "convert.to_rule_area", setup: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: "convert.to_rule_area F.Cu tracks=no", setup_may_refuse: true },
+    Case { id: "convert.to_zone", setup: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: "convert.to_zone {N0} F.Cu", setup_may_refuse: true },
     Case { id: "stack.load_template", setup: &["stack.save_template {DIR}/stack.toml", "stack.fit_thickness 2.0mm"], line: "stack.load_template {DIR}/stack.toml", setup_may_refuse: false },
     Case { id: "stack.remove_layer", setup: &["stack.insert_layer In3.Cu copper 0.035mm 2"], line: "stack.remove_layer In3.Cu", setup_may_refuse: false },
     Case { id: "stack.set_material", setup: &[], line: "stack.set_material \"dielectric 1\" \"Generic FR-4\" {MATERIALS}", setup_may_refuse: false },
@@ -245,6 +248,7 @@ struct Words {
     r0_pad: String,
     g0: String,
     t0: String,
+    z0: String,
     nets: [String; 2],
     np: String,
     pads: [String; 2],
@@ -276,6 +280,7 @@ fn words(e: &Engine) -> Words {
         r0_pad: first_fp.and_then(|f| f.pads.first()).map_or_else(|| "1".to_owned(), |p| p.number.clone()),
         g0: b.graphics.iter().next().map_or(String::new(), |g| g.uuid.clone()),
         t0: b.tracks.iter().find(|t| !t.locked && matches!(t.geom, ticad_model::TrackGeom::Segment { .. })).map_or(String::new(), |t| t.uuid.clone()),
+        z0: b.zones.iter().next().map_or(String::new(), |z| z.uuid.clone()),
         nets: [named.first().cloned().unwrap_or_default(), named.get(1).cloned().unwrap_or_default()],
         np,
         pads: [pad(0), pad(1)],
@@ -290,6 +295,7 @@ fn fill(text: &str, w: &Words, netlist: &str, macro_file: &str, dir: &Path) -> S
         .replace("{R0}", &w.r0)
         .replace("{G0}", &w.g0)
         .replace("{T0}", &w.t0)
+        .replace("{Z0}", &w.z0)
         .replace("{N0}", &w.nets[0])
         .replace("{N1}", &w.nets[1])
         .replace("{NP}", &w.np)

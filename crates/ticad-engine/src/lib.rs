@@ -63,6 +63,7 @@ const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub mod clipboard;
 pub mod command;
+pub mod convert;
 pub mod cutout;
 pub mod duplicate;
 pub mod eco;
@@ -545,6 +546,7 @@ impl Engine {
         self.session = Some(s);
         self.scene = None;
         self.route = None;
+        self.sync_route_sizes();
         self.drc_baseline = None;
         // The group stack holds UUIDs of the board that was open; they mean nothing here.
         self.group_scope.clear();
@@ -863,14 +865,24 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ edits
+    fn sync_route_sizes(&mut self) {
+        if let Some(s) = &self.session {
+            self.route_settings.predefined_sizes = s.board.sizes.clone();
+        }
+    }
+
     pub fn apply(&mut self, ops: Vec<Op>) -> R<()> {
-        self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))
+        self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
+        self.sync_route_sizes();
+        Ok(())
     }
 
     /// Apply operations with an explicit lock override (for authorized system commands such as
     /// netlist updates).
     pub fn apply_with_lock_override(&mut self, ops: Vec<Op>) -> R<()> {
-        self.s_mut()?.apply_with_lock_override(ops).map_err(|e| EngineError(e.0))
+        self.s_mut()?.apply_with_lock_override(ops).map_err(|e| EngineError(e.0))?;
+        self.sync_route_sizes();
+        Ok(())
     }
 
     pub fn place(&mut self, reference: &str, x: Option<f64>, y: Option<f64>, rot: Option<f64>) -> R<String> {
@@ -1548,10 +1560,14 @@ impl Engine {
     }
 
     pub fn undo(&mut self) -> R<String> {
-        Ok(if self.s_mut()?.undo() { "undone".into() } else { "nothing to undo".into() })
+        let ok = self.s_mut()?.undo();
+        self.sync_route_sizes();
+        Ok(if ok { "undone".into() } else { "nothing to undo".into() })
     }
     pub fn redo(&mut self) -> R<String> {
-        Ok(if self.s_mut()?.redo() { "redone".into() } else { "nothing to redo".into() })
+        let ok = self.s_mut()?.redo();
+        self.sync_route_sizes();
+        Ok(if ok { "redone".into() } else { "nothing to redo".into() })
     }
     pub fn checkpoint(&mut self, name: &str) -> R<String> {
         self.s_mut()?.checkpoint(name);
@@ -1560,6 +1576,7 @@ impl Engine {
     pub fn restore(&mut self, name: &str) -> R<String> {
         self.s_mut()?.restore(name).map_err(|e| EngineError(e.0))?;
         self.route = None;
+        self.sync_route_sizes();
         Ok(format!("restored '{name}'"))
     }
     pub fn diff(&self, name: &str) -> R<String> {

@@ -95,6 +95,9 @@ const CASES: &[Case] = &[
     Case { id: "shape.intersect", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("shape.intersect") },
     Case { id: "shape.merge", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("shape.merge") },
     Case { id: "shape.subtract", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("shape.subtract") },
+    Case { id: "convert.to_graphics", pre: &["select.set {Z0UUID}"], line: Some("convert.to_graphics Dwgs.User") },
+    Case { id: "convert.to_rule_area", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("convert.to_rule_area F.Cu tracks=no") },
+    Case { id: "convert.to_zone", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("convert.to_zone {NP} F.Cu") },
     Case { id: "stack.add_span", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
     Case { id: "stack.load_template", pre: &["stack.save_template {DIR}/stack.toml"], line: Some("stack.load_template {DIR}/stack.toml") },
     Case { id: "stack.move_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
@@ -220,7 +223,8 @@ fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     let (np, pads) = by_net.into_iter().find(|(_, v)| v.len() >= 2).expect("a net with two pads");
     let g0 = b.graphics.iter().next().map(|g| g.uuid.clone()).expect("a graphic on the sweep board");
     let t0 = b.tracks.iter().find(|t| !t.locked && matches!(t.geom, ticad_model::TrackGeom::Segment { .. })).map(|t| t.uuid.clone()).expect("an unlocked track on the sweep board");
-    vec![("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{G0UUID}", g0), ("{T0}", t0), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
+    let z0 = b.zones.iter().next().map(|z| z.uuid.clone()).expect("a zone on the sweep board");
+    vec![("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{G0UUID}", g0), ("{T0}", t0), ("{Z0UUID}", z0), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
 }
 
 /// The result of the sweep.

@@ -172,6 +172,7 @@ edit.unlock
 setup.get
 setup.origin
 setup.set
+setup.sizes
 grid.add
 grid.edit
 grid.fast1
@@ -214,3 +215,6 @@ inspect.report_copy
 shape.merge
 shape.subtract
 shape.intersect
+convert.to_zone
+convert.to_rule_area
+convert.to_graphics
