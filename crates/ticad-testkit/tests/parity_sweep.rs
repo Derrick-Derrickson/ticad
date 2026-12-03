@@ -80,6 +80,7 @@ const CASES: &[Case] = &[
     Case { id: "netlist.apply", pre: &["netlist.plan {DIR}/board.net"], line: None },
     Case { id: "netlist.import", pre: &[], line: Some("netlist.import {DIR}/board.net") },
     Case { id: "netlist.plan", pre: &[], line: Some("netlist.plan {DIR}/board.net") },
+    Case { id: "netlist.rule_diff", pre: &[], line: Some("netlist.rule_diff {DIR}/board.net") },
     Case { id: "object.remove", pre: &[], line: Some("object.remove {C9UUID}") },
     Case { id: "object.set", pre: &[], line: Some("object.set U1.7 Number=A1 Size=0.5mm 0.6mm") },
     Case { id: "pinpair.define", pre: &[], line: Some("pinpair.define clk_pads {NP} {P0} {P1}") },

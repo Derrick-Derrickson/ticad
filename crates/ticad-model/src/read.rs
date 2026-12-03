@@ -493,6 +493,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     // After the nets are interned: a pin pair names its net, which must be on the board.
     crate::pinpair::read(&mut b, root);
     crate::rule_sets::read(&mut b, root);
+    crate::rule_origins::read(&mut b, root);
     crate::annot::dimension::read(&mut b, root);
     crate::annot::leader::read(&mut b, root);
     Ok(b)

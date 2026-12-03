@@ -98,6 +98,27 @@ pub enum ChangeKind {
         old_class: Option<String>,
         new_class: String,
     },
+    ImportNetClass {
+        name: String,
+        old: Option<Box<NetClass>>,
+        new: Option<Box<NetClass>>,
+        nets: Vec<String>,
+    },
+    ImportDiffPair {
+        name: String,
+        old: Option<ticad_model::diffpair::DiffPair>,
+        new: Option<ticad_model::diffpair::DiffPair>,
+    },
+    ImportRuleDirective {
+        name: String,
+        old_text: Option<String>,
+        new_text: Option<String>,
+    },
+    ImportLengthGroup {
+        name: String,
+        old: Option<Box<crate::eco::rules::NetlistLengthGroup>>,
+        new: Option<Box<crate::eco::rules::NetlistLengthGroup>>,
+    },
 }
 
 /// One item in an [`Eco`] change list.
@@ -154,6 +175,30 @@ impl Change {
                     old_class.as_deref().unwrap_or("Default"),
                 )
             }
+            ChangeKind::ImportNetClass { name, old, new, .. } => match (old, new) {
+                (None, Some(_)) => format!("add netclass \"{name}\""),
+                (Some(_), Some(_)) => format!("update netclass \"{name}\""),
+                (Some(_), None) => format!("remove netclass \"{name}\""),
+                (None, None) => format!("netclass \"{name}\""),
+            },
+            ChangeKind::ImportDiffPair { name, old, new } => match (old, new) {
+                (None, Some(dp)) => format!("add diffpair \"{name}\" ({}/{})", dp.positive, dp.negative),
+                (Some(_), Some(dp)) => format!("update diffpair \"{name}\" ({}/{})", dp.positive, dp.negative),
+                (Some(_), None) => format!("remove diffpair \"{name}\""),
+                (None, None) => format!("diffpair \"{name}\""),
+            },
+            ChangeKind::ImportRuleDirective { name, old_text, new_text } => match (old_text, new_text) {
+                (None, Some(_)) => format!("add rule directive \"{name}\""),
+                (Some(_), Some(_)) => format!("update rule directive \"{name}\""),
+                (Some(_), None) => format!("remove rule directive \"{name}\""),
+                (None, None) => format!("rule directive \"{name}\""),
+            },
+            ChangeKind::ImportLengthGroup { name, old, new } => match (old, new) {
+                (None, Some(_)) => format!("add length group \"{name}\""),
+                (Some(_), Some(_)) => format!("update length group \"{name}\""),
+                (Some(_), None) => format!("remove length group \"{name}\""),
+                (None, None) => format!("length group \"{name}\""),
+            },
         }
     }
 }
@@ -327,7 +372,18 @@ impl Eco {
         }
         group.extend(net_ops);
 
-        // Net class assignments, batched into one Op::SetNetclasses if any are included.
+        // Rule definitions (netclasses, diffpairs, directives, length groups) and net class
+        // assignments, batched into single Ops.
+        let mut classes: Vec<NetClass> = board.rules.netclasses().to_vec();
+        let mut net_to_class: HashMap<String, Vec<usize>> = board.rules.net_to_class().clone();
+        let mut nc_touched = crate::eco::rules::apply_rule_changes(
+            &board,
+            &self.changes,
+            &mut classes,
+            &mut net_to_class,
+            &mut group,
+        );
+
         let nc_changes: Vec<(&str, &str)> = self
             .changes
             .iter()
@@ -342,8 +398,7 @@ impl Eco {
             })
             .collect();
         if !nc_changes.is_empty() {
-            let mut classes: Vec<NetClass> = board.rules.netclasses().to_vec();
-            let mut net_to_class: HashMap<String, Vec<usize>> = board.rules.net_to_class().clone();
+            nc_touched = true;
             for (net, cls_name) in nc_changes {
                 let ci = match classes.iter().position(|c| c.name == cls_name) {
                     Some(i) => i,
@@ -370,6 +425,8 @@ impl Eco {
                     entry.insert(0, ci);
                 }
             }
+        }
+        if nc_touched {
             group.push(Op::SetNetclasses { classes, net_to_class });
         }
 
@@ -1083,6 +1140,8 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
             included: true,
         });
     }
+
+    changes.extend(crate::eco::rules::plan_rule_changes(&planned, nl));
 
     Ok(Eco {
         base_rev: snapshot.rev,
