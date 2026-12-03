@@ -108,6 +108,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     crate::select_slots::register(&mut reg).expect("selection slots command family");
     crate::select_all::register(&mut reg).expect("bulk selection command family");
     crate::angle::register(&mut reg).expect("angle command family");
+    crate::tools::steps::register(&mut reg).expect("tool steps command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
     script::register_plugins(plugins, &mut reg, project);
     reg
