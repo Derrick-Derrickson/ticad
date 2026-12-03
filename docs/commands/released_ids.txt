@@ -308,6 +308,7 @@ align.to_grid
 array.rect
 array.polar
 via.array
+via.fence
 file.revert
 file.history_list
 file.history_restore
