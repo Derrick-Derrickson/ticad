@@ -2,6 +2,7 @@
 //! `setup.get`), drawing sheet size, board extents, and drill/placement origins (`setup.origin`).
 //! Later set-up tasks add operations in their own files of this module.
 
+pub mod layer_content;
 pub mod symmetry;
 pub mod template;
 pub mod thickness;

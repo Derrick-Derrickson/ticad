@@ -208,3 +208,5 @@ macro.play
 inspect.distance
 inspect.report
 inspect.report_copy
+layer.move_content
+layer.swap_content

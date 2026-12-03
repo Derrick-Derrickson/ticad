@@ -18,6 +18,7 @@ pub mod cutout;
 pub mod duplicate;
 pub mod edit;
 pub mod group;
+pub mod layer_content;
 pub mod layers;
 pub mod lock;
 pub mod history;
@@ -116,6 +117,7 @@ pub(crate) fn build_registry_with_macro(
     stack_template::register(&mut reg).expect("stack template command family");
     stack_thickness::register(&mut reg).expect("stack thickness command family");
     layers::register(&mut reg).expect("layer and origin command family");
+    layer_content::register(&mut reg).expect("layer content command family");
     setup::register(&mut reg).expect("setup command family");
     lock::register(&mut reg).expect("lock command family");
     rules::register(&mut reg).expect("rules exchange command family");
