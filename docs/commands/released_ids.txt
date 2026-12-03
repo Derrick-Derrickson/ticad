@@ -209,3 +209,6 @@ macro.play
 inspect.distance
 inspect.report
 inspect.report_copy
+shape.merge
+shape.subtract
+shape.intersect

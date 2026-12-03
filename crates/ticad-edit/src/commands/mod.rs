@@ -30,6 +30,7 @@ pub mod route_drag;
 pub mod route_optimise;
 pub mod script;
 pub mod setup;
+pub mod shape;
 pub mod silk;
 pub mod stack;
 pub mod stack_symmetry;
@@ -119,6 +120,7 @@ pub(crate) fn build_registry_with_macro(
     layers::register(&mut reg).expect("layer and origin command family");
     setup::register(&mut reg).expect("setup command family");
     defaults::register(&mut reg).expect("defaults command family");
+    shape::register(&mut reg).expect("shape boolean command family");
     lock::register(&mut reg).expect("lock command family");
     rules::register(&mut reg).expect("rules exchange command family");
     crate::keymap::register(&mut reg).expect("keymap command family");

@@ -102,57 +102,66 @@ struct Case {
     id: &'static str,
     setup: &'static [&'static str],
     line: &'static str,
+    /// True when the setup itself requires a board feature (e.g. a closed Edge.Cuts outline for
+    /// `outline.cutout`) that only one of the two test boards has.
+    setup_may_refuse: bool,
 }
 
 const CASES: &[Case] = &[
-    Case { id: "component.absorb", setup: &[], line: "component.absorb {R0} {G0}" },
-    Case { id: "component.explode", setup: &["object.add footprint Reference=EXP1", "component.absorb EXP1 {G0}"], line: "component.explode EXP1" },
-    Case { id: "dimension.centre_mark", setup: &[], line: "dimension.centre_mark {R0}.1" },
-    Case { id: "diffpair.define", setup: &[], line: "diffpair.define USB {N0} {N1}" },
-    Case { id: "edit.duplicate", setup: &["object.add footprint Reference=DUP_TEST1"], line: "edit.duplicate DUP_TEST1 dx=5 dy=5" },
-    Case { id: "edit.lock", setup: &[], line: "edit.lock {R0}" },
-    Case { id: "edit.unlock", setup: &["edit.lock {R0}"], line: "edit.unlock {R0}" },
-    Case { id: "grid.edit", setup: &["grid.add fine 0.1 0.2"], line: "grid.edit fine x=0.25" },
-    Case { id: "grid.fast1", setup: &["grid.add fine 0.1 0.2"], line: "grid.fast1 fine" },
-    Case { id: "grid.fast2", setup: &["grid.add fine 0.1 0.2"], line: "grid.fast2 fine" },
-    Case { id: "grid.move", setup: &["grid.add coarse 1 1", "grid.add fine 0.1 0.2"], line: "grid.move fine 0" },
-    Case { id: "grid.next", setup: &["grid.add fine 0.1 0.2"], line: "grid.next" },
-    Case { id: "grid.override", setup: &["grid.add fine 0.1 0.2"], line: "grid.override routing fine" },
-    Case { id: "grid.prev", setup: &["grid.add fine 0.1 0.2"], line: "grid.prev" },
-    Case { id: "grid.remove", setup: &["grid.add fine 0.1 0.2"], line: "grid.remove fine" },
-    Case { id: "grid.set", setup: &["grid.add coarse 1 1", "grid.add fine 0.1 0.2"], line: "grid.set fine" },
-    Case { id: "group.create", setup: &[], line: "group.create pair {U0} {U1}" },
-    Case { id: "silk.ref", setup: &[], line: "silk.ref {R0} x=12mm y=30mm rotation=90" },
-    Case { id: "dimension.add", setup: &[], line: "dimension.add kind=aligned from={R0}.1 to={R0}.2" },
-    Case { id: "leader.add", setup: &[], line: "leader.add target={R0}.1 text=\"Pin 1\" x=10mm y=5mm" },
-    Case { id: "place.flip", setup: &[], line: "place.flip {R0} axis=left-right" },
-    Case { id: "place.move", setup: &[], line: "place.move {R0} x=12.5 y=30 rotation=90" },
-    Case { id: "route.drag", setup: &[], line: "route.drag {T0} 0.05,0.05 mode=ignore" },
-    Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}" },
-    Case { id: "group.add", setup: &["group.create pair {U0}"], line: "group.add pair {U1}" },
-    Case { id: "group.dissolve", setup: &[GROUP], line: "group.dissolve pair" },
-    Case { id: "group.enter", setup: &[GROUP], line: "group.enter pair" },
-    Case { id: "group.leave", setup: &[GROUP, "group.enter pair"], line: "group.leave" },
-    Case { id: "group.move", setup: &[GROUP], line: "group.move pair 1 2" },
-    Case { id: "group.remove", setup: &[GROUP], line: "group.remove pair {U1}" },
-    Case { id: "netgroup.define", setup: &[], line: "netgroup.define DDR_DQ {N0},{N1}" },
-    Case { id: "clearance.clear_pair", setup: &["clearance.set_pair via track 0.3mm"], line: "clearance.clear_pair via track" },
-    Case { id: "matched.delete", setup: &[NET_GROUP_BUS, MATCHED_BUS], line: "matched.delete wf_bus" },
-    Case { id: "matched.set", setup: &[NET_GROUP_BUS], line: MATCHED_BUS },
-    Case { id: "netlist.apply", setup: &["netlist.plan {NETLIST}"], line: "netlist.apply" },
-    Case { id: "object.remove", setup: &[], line: "object.remove {U0}" },
-    Case { id: "object.set", setup: &[], line: "object.set {R0}.1 Number=A1 Size=0.5mm 0.6mm" },
-    Case { id: "pinpair.define", setup: &[], line: "pinpair.define clk_pads {NP} {P0} {P1}" },
-    Case { id: "rule.enable", setup: &[RULE], line: "rule.enable fine_pitch off" },
-    Case { id: "rule.remove", setup: &[RULE], line: "rule.remove fine_pitch" },
-    Case { id: "ruleset.assign", setup: &[RULE_SET, "netclass.assign * Default"], line: "ruleset.assign fine class:Default" },
-    Case { id: "stack.load_template", setup: &["stack.save_template {DIR}/stack.toml", "stack.fit_thickness 2.0mm"], line: "stack.load_template {DIR}/stack.toml" },
-    Case { id: "stack.remove_layer", setup: &["stack.insert_layer In3.Cu copper 0.035mm 2"], line: "stack.remove_layer In3.Cu" },
-    Case { id: "stack.set_material", setup: &[], line: "stack.set_material \"dielectric 1\" \"Generic FR-4\" {MATERIALS}" },
-    Case { id: "variant.remove", setup: &[VARIANT], line: "variant.remove Production" },
-    Case { id: "variant.select", setup: &[VARIANT], line: "variant.select Production" },
-    Case { id: "variant.set", setup: &[VARIANT, "variant.select Production"], line: "variant.set {R0} fitted=no" },
-    Case { id: "macro.play", setup: &[], line: "macro.play {MACRO}" },
+    Case { id: "component.absorb", setup: &[], line: "component.absorb {R0} {G0}", setup_may_refuse: false },
+    Case { id: "component.explode", setup: &["object.add footprint Reference=EXP1", "component.absorb EXP1 {G0}"], line: "component.explode EXP1", setup_may_refuse: false },
+    Case { id: "dimension.centre_mark", setup: &[], line: "dimension.centre_mark {R0}.1", setup_may_refuse: false },
+    Case { id: "diffpair.define", setup: &[], line: "diffpair.define USB {N0} {N1}", setup_may_refuse: false },
+    Case { id: "edit.duplicate", setup: &["object.add footprint Reference=DUP_TEST1"], line: "edit.duplicate DUP_TEST1 dx=5 dy=5", setup_may_refuse: false },
+    Case { id: "edit.lock", setup: &[], line: "edit.lock {R0}", setup_may_refuse: false },
+    Case { id: "edit.unlock", setup: &["edit.lock {R0}"], line: "edit.unlock {R0}", setup_may_refuse: false },
+    Case { id: "grid.edit", setup: &["grid.add fine 0.1 0.2"], line: "grid.edit fine x=0.25", setup_may_refuse: false },
+    Case { id: "grid.fast1", setup: &["grid.add fine 0.1 0.2"], line: "grid.fast1 fine", setup_may_refuse: false },
+    Case { id: "grid.fast2", setup: &["grid.add fine 0.1 0.2"], line: "grid.fast2 fine", setup_may_refuse: false },
+    Case { id: "grid.move", setup: &["grid.add coarse 1 1", "grid.add fine 0.1 0.2"], line: "grid.move fine 0", setup_may_refuse: false },
+    Case { id: "grid.next", setup: &["grid.add fine 0.1 0.2"], line: "grid.next", setup_may_refuse: false },
+    Case { id: "grid.override", setup: &["grid.add fine 0.1 0.2"], line: "grid.override routing fine", setup_may_refuse: false },
+    Case { id: "grid.prev", setup: &["grid.add fine 0.1 0.2"], line: "grid.prev", setup_may_refuse: false },
+    Case { id: "grid.remove", setup: &["grid.add fine 0.1 0.2"], line: "grid.remove fine", setup_may_refuse: false },
+    Case { id: "grid.set", setup: &["grid.add coarse 1 1", "grid.add fine 0.1 0.2"], line: "grid.set fine", setup_may_refuse: false },
+    Case { id: "group.create", setup: &[], line: "group.create pair {U0} {U1}", setup_may_refuse: false },
+    Case { id: "silk.ref", setup: &[], line: "silk.ref {R0} x=12mm y=30mm rotation=90", setup_may_refuse: false },
+    Case { id: "dimension.add", setup: &[], line: "dimension.add kind=aligned from={R0}.1 to={R0}.2", setup_may_refuse: false },
+    Case { id: "leader.add", setup: &[], line: "leader.add target={R0}.1 text=\"Pin 1\" x=10mm y=5mm", setup_may_refuse: false },
+    Case { id: "place.flip", setup: &[], line: "place.flip {R0} axis=left-right", setup_may_refuse: false },
+    Case { id: "place.move", setup: &[], line: "place.move {R0} x=12.5 y=30 rotation=90", setup_may_refuse: false },
+    Case { id: "route.drag", setup: &[], line: "route.drag {T0} 0.05,0.05 mode=ignore", setup_may_refuse: false },
+    Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },
+    Case { id: "group.add", setup: &["group.create pair {U0}"], line: "group.add pair {U1}", setup_may_refuse: false },
+    Case { id: "group.dissolve", setup: &[GROUP], line: "group.dissolve pair", setup_may_refuse: false },
+    Case { id: "group.enter", setup: &[GROUP], line: "group.enter pair", setup_may_refuse: false },
+    Case { id: "group.leave", setup: &[GROUP, "group.enter pair"], line: "group.leave", setup_may_refuse: false },
+    Case { id: "group.move", setup: &[GROUP], line: "group.move pair 1 2", setup_may_refuse: false },
+    Case { id: "group.remove", setup: &[GROUP], line: "group.remove pair {U1}", setup_may_refuse: false },
+    Case { id: "netgroup.define", setup: &[], line: "netgroup.define DDR_DQ {N0},{N1}", setup_may_refuse: false },
+    Case { id: "clearance.clear_pair", setup: &["clearance.set_pair via track 0.3mm"], line: "clearance.clear_pair via track", setup_may_refuse: false },
+    Case { id: "matched.delete", setup: &[NET_GROUP_BUS, MATCHED_BUS], line: "matched.delete wf_bus", setup_may_refuse: false },
+    Case { id: "matched.set", setup: &[NET_GROUP_BUS], line: MATCHED_BUS, setup_may_refuse: false },
+    Case { id: "netlist.apply", setup: &["netlist.plan {NETLIST}"], line: "netlist.apply", setup_may_refuse: false },
+    Case { id: "object.remove", setup: &[], line: "object.remove {U0}", setup_may_refuse: false },
+    Case { id: "object.set", setup: &[], line: "object.set {R0}.1 Number=A1 Size=0.5mm 0.6mm", setup_may_refuse: false },
+    Case { id: "pinpair.define", setup: &[], line: "pinpair.define clk_pads {NP} {P0} {P1}", setup_may_refuse: false },
+    Case { id: "rule.enable", setup: &[RULE], line: "rule.enable fine_pitch off", setup_may_refuse: false },
+    Case { id: "rule.remove", setup: &[RULE], line: "rule.remove fine_pitch", setup_may_refuse: false },
+    Case { id: "ruleset.assign", setup: &[RULE_SET, "netclass.assign * Default"], line: "ruleset.assign fine class:Default", setup_may_refuse: false },
+    // `outline.cutout` requires a closed Edge.Cuts body, which the corpus board has and the
+    // all-kinds fixture lacks (its Edge.Cuts is a single open gr_line); no other command in the
+    // registry adds closed graphics.
+    Case { id: "shape.intersect", setup: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: "shape.intersect", setup_may_refuse: true },
+    Case { id: "shape.merge", setup: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: "shape.merge", setup_may_refuse: true },
+    Case { id: "shape.subtract", setup: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: "shape.subtract", setup_may_refuse: true },
+    Case { id: "stack.load_template", setup: &["stack.save_template {DIR}/stack.toml", "stack.fit_thickness 2.0mm"], line: "stack.load_template {DIR}/stack.toml", setup_may_refuse: false },
+    Case { id: "stack.remove_layer", setup: &["stack.insert_layer In3.Cu copper 0.035mm 2"], line: "stack.remove_layer In3.Cu", setup_may_refuse: false },
+    Case { id: "stack.set_material", setup: &[], line: "stack.set_material \"dielectric 1\" \"Generic FR-4\" {MATERIALS}", setup_may_refuse: false },
+    Case { id: "variant.remove", setup: &[VARIANT], line: "variant.remove Production", setup_may_refuse: false },
+    Case { id: "variant.select", setup: &[VARIANT], line: "variant.select Production", setup_may_refuse: false },
+    Case { id: "variant.set", setup: &[VARIANT, "variant.select Production"], line: "variant.set {R0} fitted=no", setup_may_refuse: false },
+    Case { id: "macro.play", setup: &[], line: "macro.play {MACRO}", setup_may_refuse: false },
 ];
 
 /// A directory under the system temp dir, removed on drop.
@@ -294,6 +303,7 @@ struct Step {
     id: String,
     setup: Vec<String>,
     line: String,
+    setup_may_refuse: bool,
 }
 
 /// The steps of the swept commands on `e`'s board: each case's lines, or the registry example.
@@ -312,8 +322,8 @@ fn steps(reg: &Registry, e: &Engine, dir: &Scratch) -> Vec<Step> {
     swept_examples(reg)
         .into_iter()
         .map(|(id, example)| match CASES.iter().find(|c| c.id == id.as_str()) {
-            Some(c) => Step { setup: c.setup.iter().map(|l| fill(l, &w, &netlist, &macro_file, &dir.0)).collect(), line: fill(c.line, &w, &netlist, &macro_file, &dir.0), id },
-            None => Step { setup: Vec::new(), line: fill(&example, &w, &netlist, &macro_file, &dir.0), id },
+            Some(c) => Step { setup: c.setup.iter().map(|l| fill(l, &w, &netlist, &macro_file, &dir.0)).collect(), line: fill(c.line, &w, &netlist, &macro_file, &dir.0), id, setup_may_refuse: c.setup_may_refuse },
+            None => Step { setup: Vec::new(), line: fill(&example, &w, &netlist, &macro_file, &dir.0), id, setup_may_refuse: false },
         })
         .collect()
 }
@@ -453,11 +463,20 @@ fn sweep(e: &mut Engine, dir: &Scratch, label: &str, steps: &[Step]) -> Vec<(Str
         let origin_steps = history_len(e);
         let origin_board = saved_board(e);
         let origin_rules = rules_state(e);
+        let mut setup_refused = false;
         for line in &step.setup {
             let (is_error, text) = exec(e, &step.id, line);
-            assert!(!is_error, "{} on {label}: setup '{line}' refused: {text}", step.id);
+            if is_error {
+                assert!(step.setup_may_refuse, "{} on {label}: setup '{line}' refused: {text}", step.id);
+                setup_refused = true;
+                break;
+            }
         }
-        let outcome = run_step(e, dir, label, step);
+        let outcome = if setup_refused {
+            Outcome::Refused
+        } else {
+            run_step(e, dir, label, step)
+        };
         while history_len(e) > origin_steps {
             e.undo().unwrap_or_else(|err| panic!("{} on {label}: undo of its setup: {}", step.id, err.0));
         }
@@ -471,7 +490,11 @@ fn sweep(e: &mut Engine, dir: &Scratch, label: &str, steps: &[Step]) -> Vec<(Str
 /// cannot run. A draw that is refused or changes nothing is skipped, so a command whose
 /// precondition the sequence has not made yet is drawn again later.
 fn sequence_pool(steps: &[Step]) -> Vec<(String, String)> {
-    steps.iter().filter(|s| !NOT_EXERCISED.iter().any(|(x, _)| *x == s.id)).map(|s| (s.id.clone(), s.line.clone())).collect()
+    steps
+        .iter()
+        .filter(|s| !NOT_EXERCISED.iter().any(|(x, _)| *x == s.id))
+        .map(|s| (s.id.clone(), s.line.clone()))
+        .collect()
 }
 
 /// A 64-bit xorshift generator: the sequence depends only on its seed.

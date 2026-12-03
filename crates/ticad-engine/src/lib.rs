@@ -71,6 +71,7 @@ pub mod handle;
 pub mod journal_writer;
 pub mod pipeline;
 pub mod setup;
+pub mod shape_boolean;
 pub mod silk;
 pub mod structure;
 pub mod variants;
